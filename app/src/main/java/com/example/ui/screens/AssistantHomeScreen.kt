@@ -27,7 +27,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
@@ -66,7 +65,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -266,17 +264,7 @@ private fun HomeContent(
 
   Box(
     modifier =
-      Modifier.fillMaxSize()
-        .background(
-          Brush.verticalGradient(
-            colors =
-              listOf(
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
-                MaterialTheme.colorScheme.background,
-                MaterialTheme.colorScheme.background,
-              )
-          )
-        ),
+      Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
     contentAlignment = Alignment.TopCenter,
   ) {
     Column(
@@ -370,7 +358,7 @@ private fun HomeHeader(contextLabel: String?, simple: Boolean, healthIssues: Int
     Column(Modifier.weight(1f).padding(end = 8.dp)) {
       Text(
         text = stringResource(R.string.app_name),
-        style = MaterialTheme.typography.headlineMedium,
+        style = MaterialTheme.typography.headlineLarge,
         color = MaterialTheme.colorScheme.onBackground,
       )
       Row(verticalAlignment = Alignment.CenterVertically) {
@@ -381,7 +369,7 @@ private fun HomeHeader(contextLabel: String?, simple: Boolean, healthIssues: Int
         }
         Text(
           text = contextLabel ?: if (simple) stringResource(R.string.home_car_mode) else stringResource(R.string.home_subtitle),
-          style = MaterialTheme.typography.bodyMedium,
+          style = MaterialTheme.typography.labelMedium,
           color =
             if (contextLabel != null || simple) MaterialTheme.colorScheme.primary
             else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -424,7 +412,7 @@ private fun BigTalkButton(onClick: () -> Unit) {
   Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
     FilledIconButton(
       onClick = onClick,
-      shape = CircleShape,
+      shape = MaterialTheme.shapes.large,
       modifier = Modifier.size(168.dp).testTag("talk_to_insto_button"),
     ) {
       Icon(Icons.Filled.Mic, contentDescription = stringResource(R.string.home_talk_to_insto), modifier = Modifier.size(72.dp))
@@ -442,9 +430,10 @@ private fun ReadinessCard(steps: List<ReadinessStep>) {
   val colors = MaterialTheme.colorScheme
   Surface(
     shape = MaterialTheme.shapes.large,
-    color = if (ready) colors.primaryContainer.copy(alpha = 0.55f) else colors.tertiaryContainer.copy(alpha = 0.75f),
-    contentColor = if (ready) colors.onPrimaryContainer else colors.onTertiaryContainer,
-    border = BorderStroke(1.dp, (if (ready) colors.primary else colors.tertiary).copy(alpha = 0.35f)),
+    // Listo: un bloque más, en silencio. Pendiente: contorno blanco, para que se vea primero.
+    color = colors.surface,
+    contentColor = colors.onSurface,
+    border = BorderStroke(1.dp, if (ready) colors.outlineVariant else colors.primary),
     modifier = Modifier.fillMaxWidth().testTag("readiness_card"),
   ) {
     Column(Modifier.animateContentSize()) {
@@ -547,8 +536,8 @@ private fun PinnedContactCard(
       BorderStroke(
         width = 1.dp,
         color =
-          if (contact != null) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
-          else MaterialTheme.colorScheme.outline,
+          if (contact != null) MaterialTheme.colorScheme.outline
+          else MaterialTheme.colorScheme.outlineVariant,
       ),
     modifier =
       Modifier.fillMaxWidth()
@@ -562,10 +551,9 @@ private fun PinnedContactCard(
       horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
       Surface(
-        shape = CircleShape,
-        color =
-          if (contact != null) MaterialTheme.colorScheme.primaryContainer
-          else MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.small,
+        color = if (contact != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.background,
+        border = if (contact != null) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.size(50.dp),
       ) {
         Box(contentAlignment = Alignment.Center) {
@@ -574,7 +562,7 @@ private fun PinnedContactCard(
               text = contact.initials,
               style = MaterialTheme.typography.titleLarge,
               fontWeight = FontWeight.Bold,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
+              color = MaterialTheme.colorScheme.onPrimary,
             )
           } else {
             Icon(
@@ -594,7 +582,7 @@ private fun PinnedContactCard(
           Text(
             text = stringResource(if (contact != null) R.string.contact_label_target else R.string.contact_label_none),
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.primary,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
           if (isCarOrBluetoothActive) {
             Icon(

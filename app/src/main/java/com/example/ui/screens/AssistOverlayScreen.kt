@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -202,8 +201,8 @@ fun AssistOverlayScreen(
       color = colors.surface,
       contentColor = colors.onSurface,
       border = BorderStroke(1.dp, colors.outline),
-      tonalElevation = 3.dp,
-      shadowElevation = 8.dp,
+      tonalElevation = 0.dp,
+      shadowElevation = 0.dp,
       onClick = {},
     ) {
       Column(
@@ -583,7 +582,7 @@ private fun Waveform(state: FloatingAssistantState) {
         val half = 2f + size.height * 0.45f * state.amplitude * shape
         val x = size.width * (i + 0.5f) / 32f
         drawLine(accent, Offset(x, size.height / 2 - half),
-          Offset(x, size.height / 2 + half), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+          Offset(x, size.height / 2 + half), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Butt)
       }
     }
     Text(if (state.mode == FloatingMode.RECORDING) "%d:%02d".format(state.elapsedMs / 60000, state.elapsedMs / 1000 % 60)
@@ -612,7 +611,7 @@ private fun InputRow(
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
       verticalArrangement = Arrangement.spacedBy(12.dp)) {
       FilledIconButton(
-        onClick = onMicrophone, enabled = micEnabled, shape = CircleShape,
+        onClick = onMicrophone, enabled = micEnabled, shape = MaterialTheme.shapes.large,
         modifier = Modifier.size(112.dp).testTag("overlay_microphone"),
       ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone), modifier = Modifier.size(52.dp)) }
       if (recording || listening || state.mode == FloatingMode.AUDIO_READY || busy) {

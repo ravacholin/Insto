@@ -11,7 +11,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
@@ -24,7 +25,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Close
@@ -49,7 +49,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -69,7 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.OrbHoldBehavior
 import com.example.ui.RecordingUiState
-import com.example.ui.theme.CoralPulse
+import com.example.ui.theme.Signal
 import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.cos
@@ -142,13 +141,13 @@ fun PingOrb(
   val openChatLabel = stringResource(R.string.orb_open_chat)
 
   val primaryColor = MaterialTheme.colorScheme.primary
-  val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
+  val outlineColor = MaterialTheme.colorScheme.outline
   val activeColor by
     animateColorAsState(
       targetValue =
         when {
-          isRecording -> CoralPulse
-          isFingerDown && contactName != null && holdProgress > 0.72f -> CoralPulse.copy(alpha = 0.85f)
+          isRecording -> Signal
+          isFingerDown && contactName != null && holdProgress > 0.72f -> Signal.copy(alpha = 0.85f)
           contactName != null -> primaryColor
           else -> MaterialTheme.colorScheme.secondary
         },
@@ -214,41 +213,41 @@ fun PingOrb(
                 y = center.y + (endR * sin(angleRad)).toFloat(),
               )
             drawLine(
-              color = CoralPulse.copy(alpha = 0.45f + 0.55f * amp),
+              color = Signal.copy(alpha = 0.45f + 0.55f * amp),
               start = start,
               end = end,
-              strokeWidth = 5.dp.toPx(),
-              cap = StrokeCap.Round,
+              strokeWidth = 3.dp.toPx(),
+              cap = StrokeCap.Butt,
             )
           }
         } else if (holdProgress > 0f) {
           // Progressive live hold arc: 0 -> 100% fills up to transition from Open Chat into Voice Recording
           val ringRadius = baseRadius + 10.dp.toPx()
           drawCircle(
-            color = activeColor.copy(alpha = 0.22f),
+            color = outlineColor,
             radius = ringRadius,
             center = center,
-            style = Stroke(width = 6.dp.toPx()),
+            style = Stroke(width = 1.dp.toPx()),
           )
           drawArc(
-            color = if (holdProgress > 0.72f) CoralPulse else primaryColor,
+            color = if (holdProgress > 0.72f) Signal else primaryColor,
             startAngle = -90f,
             sweepAngle = 360f * holdProgress,
             useCenter = false,
             topLeft = Offset(center.x - ringRadius, center.y - ringRadius),
             size = Size(ringRadius * 2f, ringRadius * 2f),
-            style = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round),
+            style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Butt),
           )
         } else {
           for (ringIdx in 0..1) {
             val phase = (sonarProgress + ringIdx * 0.5f) % 1f
             val ringRadius = baseRadius + (phase * 42.dp.toPx())
-            val alpha = (1f - phase) * if (contactName != null) 0.36f else 0.16f
+            val alpha = (1f - phase) * if (contactName != null) 0.5f else 0.2f
             drawCircle(
               color = activeColor.copy(alpha = alpha),
               radius = ringRadius,
               center = center,
-              style = Stroke(width = 2.dp.toPx()),
+              style = Stroke(width = 1.dp.toPx()),
             )
           }
         }
@@ -366,18 +365,11 @@ fun PingOrb(
             Modifier.size(orbSize)
               .scale(orbScale)
               .clip(CircleShape)
-              .background(
-                brush =
-                  Brush.radialGradient(
-                    colors = listOf(activeColor.copy(alpha = 0.28f), surfaceColor)
-                  )
-              ),
+              .border(1.dp, outlineColor, CircleShape),
         ) {
           Surface(
             shape = CircleShape,
             color = activeColor,
-            tonalElevation = 8.dp,
-            shadowElevation = 12.dp,
             modifier = Modifier.size(orbSize - 26.dp),
           ) {
             Column(
@@ -463,8 +455,9 @@ fun PingOrb(
     Spacer(modifier = Modifier.height(if (compactMode) 6.dp else 10.dp))
 
     Surface(
-      shape = RoundedCornerShape(16.dp),
-      color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+      shape = MaterialTheme.shapes.small,
+      color = MaterialTheme.colorScheme.background,
+      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
       Text(
         text =

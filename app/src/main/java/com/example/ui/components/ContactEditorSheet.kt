@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Contacts
@@ -119,7 +118,7 @@ fun ContactEditorSheet(
               pickerNotice = "No contacts app available. Enter the number manually below."
             }
         },
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth().height(52.dp).testTag("pick_from_contacts_button"),
       ) {
         Icon(Icons.Filled.Contacts, contentDescription = null, modifier = Modifier.size(20.dp))
@@ -143,7 +142,7 @@ fun ContactEditorSheet(
         leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth().testTag("contact_name_input"),
       )
 
@@ -163,13 +162,13 @@ fun ContactEditorSheet(
           }
         },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-        shape = RoundedCornerShape(16.dp),
+        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth().testTag("contact_phone_input"),
       )
 
       if (jidPreview != null) {
         Surface(
-          shape = RoundedCornerShape(12.dp),
+          shape = MaterialTheme.shapes.small,
           color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
         ) {
           Row(
@@ -191,7 +190,7 @@ fun ContactEditorSheet(
       ) {
         OutlinedButton(
           onClick = onDismiss,
-          shape = RoundedCornerShape(16.dp),
+          shape = MaterialTheme.shapes.medium,
           modifier = Modifier.weight(1f).height(50.dp).testTag("cancel_contact_button"),
         ) {
           Text("Cancel")
@@ -200,7 +199,7 @@ fun ContactEditorSheet(
         Button(
           onClick = { onSaveContact(name.ifBlank { phone }, phone) },
           enabled = isPhoneValid,
-          shape = RoundedCornerShape(16.dp),
+          shape = MaterialTheme.shapes.medium,
           modifier = Modifier.weight(1f).height(50.dp).testTag("save_contact_button"),
         ) {
           Text("Save Contact")

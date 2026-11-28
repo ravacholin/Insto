@@ -3,8 +3,8 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
     <!-- Espejo de ui/theme/Color.kt para vistas sin Compose (botón flotante del servicio de accesibilidad). -->
-    <color name="insto_electric_mint">#FF10D98B</color>
-    <color name="insto_coral_pulse">#FFFF5468</color>
-    <color name="insto_obsidian_surface_translucent">#E60F1916</color>
-    <color name="insto_on_coral">#FFFFFFFF</color>
+    <color name="insto_accent">#FFFFFFFF</color>
+    <color name="insto_signal">#FFFF3B30</color>
+    <color name="insto_surface_translucent">#E6000000</color>
+    <color name="insto_on_signal">#FFFFFFFF</color>
 </resources>

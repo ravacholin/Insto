@@ -42,9 +42,9 @@ fun SettingsTopBar(title: String, onBack: () -> Unit, actions: @Composable RowSc
 fun SettingsGroupHeader(title: String, modifier: Modifier = Modifier) {
   Text(
     title,
-    style = MaterialTheme.typography.labelLarge,
-    color = MaterialTheme.colorScheme.primary,
-    modifier = modifier.semantics { heading() }.padding(start = 4.dp, top = 8.dp),
+    style = MaterialTheme.typography.labelMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = modifier.semantics { heading() }.padding(start = 4.dp, top = 16.dp),
   )
 }
 
@@ -87,11 +87,11 @@ fun SettingsCategory(
         Icon(
           if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
           contentDescription = null,
-          tint = MaterialTheme.colorScheme.primary,
+          tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
       }
       if (expanded) {
-        HorizontalDivider()
+        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
       }
     }
@@ -166,6 +166,8 @@ fun <T> SettingsChoices(
         shape = MaterialTheme.shapes.small,
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
         contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
+        border = BorderStroke(1.dp,
+          if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
       ) {
         Row(
           Modifier.fillMaxWidth().then(itemModifier(option))

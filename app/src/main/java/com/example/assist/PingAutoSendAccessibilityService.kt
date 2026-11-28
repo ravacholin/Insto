@@ -949,20 +949,20 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   private fun buildPillDrawable(isRecording: Boolean): GradientDrawable {
-    val strokePx = dp(2f)
+    val strokePx = dp(1f)
     return GradientDrawable().apply {
       shape = GradientDrawable.OVAL
       setColor(
         ContextCompat.getColor(
           this@PingAutoSendAccessibilityService,
-          if (isRecording) R.color.insto_coral_pulse else R.color.insto_obsidian_surface_translucent,
+          if (isRecording) R.color.insto_signal else R.color.insto_surface_translucent,
         )
       )
       setStroke(
         strokePx,
         ContextCompat.getColor(
           this@PingAutoSendAccessibilityService,
-          if (isRecording) R.color.insto_on_coral else R.color.insto_electric_mint,
+          if (isRecording) R.color.insto_on_signal else R.color.insto_accent,
         ),
       )
     }
