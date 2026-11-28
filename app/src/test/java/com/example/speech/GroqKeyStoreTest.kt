@@ -65,4 +65,27 @@ class GroqKeyStoreTest {
     assertFalse(StoredKey.Unreadable.toString().contains("gsk"))
     assertFalse(file.readText(Charsets.ISO_8859_1).contains("gsk_do-not-print"))
   }
+
+  @Test fun theProcessMemoDecryptsOnceAndFollowsEveryChangeToTheFile() {
+    var decryptions = 0
+    val memoized = GroqKeyStore(dir, "gemini", memoize = true) { decryptions++; key }
+    val other = GroqKeyStore(dir, "gemini", memoize = true) { decryptions++; key }
+    val gemini = File(dir, "gemini-key.enc")
+    memoized.save("AIza-one")
+    decryptions = 0
+    assertEquals("AIza-one", memoized.readValue())
+    assertEquals("AIza-one", other.readValue())
+    assertEquals("AIza-one", memoized.readValue())
+    assertEquals("Every instance shares one decryption", 1, decryptions)
+
+    other.save("AIza-two-longer")
+    assertEquals("A save replaces the memo, even from another instance", "AIza-two-longer", memoized.readValue())
+
+    gemini.writeBytes(ByteArray(64) { it.toByte() })
+    assertEquals("A damaged file is decrypted again, never served from memory", StoredKey.Unreadable, memoized.read())
+
+    memoized.save("AIza-three")
+    other.clear()
+    assertEquals(StoredKey.Missing, memoized.read())
+  }
 }

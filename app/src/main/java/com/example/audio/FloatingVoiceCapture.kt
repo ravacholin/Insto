@@ -116,6 +116,7 @@ class FloatingVoiceCapture internal constructor(
     }
     try {
       var offset = 0
+      var frames = 0
       while (session.running) {
         val read = session.input.read(frame, offset, frame.size - offset)
         if (!session.running) break
@@ -123,7 +124,9 @@ class FloatingVoiceCapture internal constructor(
         offset += read
         if (offset < frame.size) continue
         offset = 0
-        check(!session.input.silenced) { "Android silenció el micrófono. Reactivá la escucha cuando esté disponible." }
+        // `silenced` asks the audio server over Binder; once every few frames is enough to notice it.
+        if (++frames % SILENCE_CHECK_FRAMES == 0)
+          check(!session.input.silenced) { "Android silenció el micrófono. Reactivá la escucha cuando esté disponible." }
         val speech = detector.isSpeech(frame)
         val elapsed = clock() - started
         val state = policy.update(elapsed, speech)
@@ -201,6 +204,8 @@ class FloatingVoiceCapture internal constructor(
     val PREROLL_FRAMES = (VoiceSessionPolicy.PREROLL_MS / VoiceSessionPolicy.FRAME_MS).toInt()
     /** An unconfirmed candidate lasts about two seconds at most; this only bounds memory. */
     const val MAX_PENDING_FRAMES = 250
+    /** How often the capture asks Android whether it silenced the microphone: every 200 ms instead of every 20 ms. */
+    const val SILENCE_CHECK_FRAMES = 10
 
     @SuppressLint("MissingPermission")
     fun openMicrophone(): CaptureInput {

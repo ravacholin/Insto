@@ -370,6 +370,9 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     clockAutomation?.interrupt()
     clockAutomation = null
     autoSendPoll?.let { mainHandler.removeCallbacks(it) }
+    // A volume key still held when the service stops must not open the assistant afterwards.
+    volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
+    volumeHoldRunnable = null
     if (connectedInstance === this) connectedInstance = null
     val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     audioDeviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }

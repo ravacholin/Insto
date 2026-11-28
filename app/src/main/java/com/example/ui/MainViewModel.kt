@@ -1315,7 +1315,9 @@ class MainViewModel @JvmOverloads constructor(
     }
     workflowLoadError?.let {floatingState.value = floatingState.value.copy(error = it)}
     val gemini = com.example.phone.GeminiSettings(getApplication())
-    floatingState.value = floatingState.value.copy(geminiConfigured = gemini.readKey() != null, geminiEnabled = gemini.isEnabled())
+    // One Keystore decryption, not two: this runs on the main thread every time the panel opens.
+    val configured = gemini.readKey() != null
+    floatingState.value = floatingState.value.copy(geminiConfigured = configured, geminiEnabled = configured && gemini.enabledFlag())
   }
 
   private var floatingPrefsLoad: Job? = null

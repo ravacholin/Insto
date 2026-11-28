@@ -74,8 +74,10 @@ class WhatsAppAudioAutoSendTest {
     try {
       val field = PingAutoSendAccessibilityService::class.java.getDeclaredField("connectedInstance").apply { isAccessible = true }
       val service = field.get(null) as PingAutoSendAccessibilityService
-      val method = service.javaClass.getDeclaredMethod("openFloatingAssistant").apply { isAccessible = true }
-      assertEquals(true, method.invoke(service))
+      // `record: Boolean = false` compiles to one method that takes the Boolean; Kotlin defaults add no overload.
+      val method = service.javaClass.getDeclaredMethod("openFloatingAssistant", Boolean::class.javaPrimitiveType)
+        .apply { isAccessible = true }
+      assertEquals(true, method.invoke(service, false))
       val intent = shadowOf(app).nextStartedActivity
       assertEquals("com.example.assist.AssistActivity", intent.component!!.className)
       assertEquals(Intent.ACTION_ASSIST, intent.action)
