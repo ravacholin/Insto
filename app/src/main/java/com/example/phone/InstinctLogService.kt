@@ -32,8 +32,9 @@ class InstinctLogSettings(context: Context) {
     val newToken = token.trim().takeIf { it.isNotEmpty() }
     if (newToken == null && token() == null) return false
     if (newToken != null && !InstinctLogConfig.validToken(newToken)) return false
-    urlFile.writeText(cleanUrl)
-    newToken?.let(tokenFile::writeText)
+    // Each file atomically (temporary, synced, renamed): a crash never leaves a half-written URL or token.
+    newToken?.let { writeAtomically(tokenFile, it, "insto-log-token-") }
+    writeAtomically(urlFile, cleanUrl, "insto-log-url-")
     // Events that waited for a configuration go out now, and the phone's state starts being published.
     InstinctLog.rearm(app)
     InstinctStatePublisher.rearm(app)

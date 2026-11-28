@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
@@ -175,6 +176,16 @@ class MainViewModel @JvmOverloads constructor(
   /** Never read on the main thread through DataStore: the cached value, or a suspension during a cold start. */
   private val preferencesCache = com.example.data.AssistantPreferencesCache.of(application)
   private suspend fun currentPrefs(): AssistantPreferences = preferencesCache.awaitCurrent()
+
+  /**
+   * The saved preferences now, for a user action. [uiState] only follows DataStore while the home screen collects
+   * it (and starts from defaults), so reading it from the floating panel or right after launch gave stale prefs.
+   */
+  private fun livePreferences(): AssistantPreferences = preferencesCache.current ?: uiState.value.preferences
+
+  /** The contact the route sends to now (car, headphones…), else the pinned one. */
+  private fun liveContact(prefs: AssistantPreferences) =
+    ContextRoutingEngine.resolveRoute(getApplication(), prefs).contact ?: prefs.pinnedContact
   private val vocabularyHints = VocabularyHintProvider(application, learnedPhrases)
   private val audioTranscriber = audioTranscriber ?: GroqTranscriber(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
@@ -1879,15 +1890,23 @@ class MainViewModel @JvmOverloads constructor(
     audioManager?.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
   }
 
+  /**
+   * Preferences with their route. The route asks AudioManager and UiModeManager, so it is resolved only when the
+   * preferences or the context change (not on every recording tick) and off the main thread, with the parsing.
+   */
+  private val routedPreferences =
+    combine(repository.preferencesFlow, contextRefreshTick) { prefs, _ ->
+        prefs to ContextRoutingEngine.resolveRoute(getApplication(), prefs)
+      }
+      .flowOn(Dispatchers.Default)
+
   val uiState: StateFlow<PingAssistUiState> =
     combine(
-        repository.preferencesFlow,
+        routedPreferences,
         recordingState,
         systemState,
         bannerState,
-        contextRefreshTick,
-      ) { prefs, rec, sys, banner, _ ->
-        val route = ContextRoutingEngine.resolveRoute(getApplication(), prefs)
+      ) { (prefs, route), rec, sys, banner ->
         PingAssistUiState(
           preferences = prefs,
           effectiveRoute = route,
@@ -1900,7 +1919,7 @@ class MainViewModel @JvmOverloads constructor(
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = PingAssistUiState(systemState = readSystemState(application)),
+        initialValue = PingAssistUiState(systemState = systemState.value),
       )
 
   fun refreshSystemStatus() {
@@ -2005,13 +2024,8 @@ class MainViewModel @JvmOverloads constructor(
    *   [uiState] has had time to emit real data.
    */
   fun openPinnedWhatsAppChat(freshPrefs: AssistantPreferences? = null): Boolean {
-    val prefs = freshPrefs ?: uiState.value.preferences
-    val contact =
-      if (freshPrefs != null) {
-        ContextRoutingEngine.resolveRoute(getApplication(), freshPrefs).contact
-      } else {
-        uiState.value.effectiveRoute.contact
-      } ?: prefs.pinnedContact
+    val prefs = freshPrefs ?: livePreferences()
+    val contact = liveContact(prefs)
     if (contact == null) {
       bannerState.value = "Select a WhatsApp contact first." to true
       return false
@@ -2223,7 +2237,7 @@ class MainViewModel @JvmOverloads constructor(
     if (stopDispatchJob?.isActive == true) return false
 
     val app = getApplication<Application>()
-    val prefs = uiState.value.preferences
+    val prefs = livePreferences()
 
     val hasMicPermission =
       ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
@@ -2235,7 +2249,7 @@ class MainViewModel @JvmOverloads constructor(
       return false
     }
 
-    val contact = uiState.value.effectiveRoute.contact ?: prefs.pinnedContact
+    val contact = liveContact(prefs)
     if (contact == null) {
       EyesFreeFeedbackManager.playErrorCue(app, prefs.eyesFreeAudioCues)
       bannerState.value = "Pin a WhatsApp contact before recording." to true
@@ -2326,7 +2340,7 @@ class MainViewModel @JvmOverloads constructor(
         amplitudeJob?.cancel()
         amplitudeJob = null
 
-        val prefs = uiState.value.preferences
+        val prefs = livePreferences()
         val recordedAudio = recorder.stopRecording()
         if (recordedAudio == null) {
           recordingState.value = RecordingUiState.Idle
@@ -2336,7 +2350,7 @@ class MainViewModel @JvmOverloads constructor(
           return@launch
         }
 
-        val contact = uiState.value.effectiveRoute.contact ?: prefs.pinnedContact
+        val contact = liveContact(prefs)
         if (contact == null) {
           recordedAudio.file.delete()
           recordingState.value = RecordingUiState.Idle

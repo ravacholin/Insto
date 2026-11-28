@@ -99,13 +99,14 @@ object InstinctScheduler {
   fun cancel(context: Context, id: String): Boolean {
     val order = store(context).pending().firstOrNull { it.id == id } ?: return false
     alarms(context.applicationContext, order, false)
+    takeAckKey(id)
     return store(context).remove(id)
   }
 
   /** «#insto cancelar programada <id>» and the button in Settings: the order, or the whole recurrence. */
   fun cancelShort(context: Context, shortId: String): List<ScheduledOrder> {
     val cancelled = runCatching { store(context).cancelShort(shortId) }.getOrDefault(emptyList())
-    cancelled.forEach { alarms(context.applicationContext, it, false) }
+    cancelled.forEach { alarms(context.applicationContext, it, false); takeAckKey(it.id) }
     return cancelled
   }
 
@@ -175,7 +176,7 @@ object InstinctScheduler {
   /** «#insto cancelar programadas», the switch turned off, or every cancel button at once. */
   fun cancelAll(context: Context): Int {
     val cancelled = runCatching { store(context).cancelAll() }.getOrDefault(emptyList())
-    cancelled.forEach { alarms(context.applicationContext, it, false) }
+    cancelled.forEach { alarms(context.applicationContext, it, false); takeAckKey(it.id) }
     return cancelled.size
   }
 

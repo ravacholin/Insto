@@ -141,7 +141,10 @@ class AlarmVoiceStopService : Service() {
           ui.value = AlarmVoiceUiState(status = "Escuchando…", listening = true, remainingSeconds = remaining)
         }
         val n = record.read(frame, 0, frame.size)
-        if (n <= 0) continue
+        // A negative value is an AudioRecord error (dead object, invalid operation): it would repeat at once, spinning
+        // the CPU until the deadline. Stop listening instead.
+        if (n < 0) { outcome = "error del micrófono ($n)"; break }
+        if (n == 0) continue
         if (!captured && (0 until n).any { frame[it] != 0.toShort() }) {
           captured = true
           if (!test) health?.report("alarm.listening", com.example.phone.HealthCode.VERIFIED)

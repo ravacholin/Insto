@@ -59,10 +59,11 @@ interface RestoreMarker {
 
 class FileRestoreMarker(private val file: File) : RestoreMarker {
   override fun begin(categories: List<BackupCategory>) {
-    val temporary = File(file.parentFile, file.name + ".tmp")
-    temporary.writeText(JSONObject().put("categories", org.json.JSONArray(categories.map { it.id }))
-      .put("at", System.currentTimeMillis()).toString())
-    check(temporary.renameTo(file)) { "No se pudo iniciar la restauración" }
+    val text = JSONObject().put("categories", org.json.JSONArray(categories.map { it.id }))
+      .put("at", System.currentTimeMillis()).toString()
+    try {
+      com.example.phone.writeAtomically(file, text, "insto-restore-marker-")
+    } catch (e: IllegalStateException) { throw IllegalStateException("No se pudo iniciar la restauración", e) }
   }
   override fun end() { if (file.exists()) file.delete() }
   override fun pending(): List<String>? {

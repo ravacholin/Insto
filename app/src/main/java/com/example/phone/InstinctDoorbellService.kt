@@ -54,7 +54,7 @@ class InstinctDoorbellSettings(context: Context) {
     if (value == null) sealedFile.delete() else writeAtomically(sealedFile, value, "insto-doorbell-sealed-")
   }
 
-  fun state(): DoorbellState = synchronized(LOCK) { runCatching { DoorbellState.decode(stateFile.readText()) }.getOrDefault(DoorbellState()) }
+  fun state(): DoorbellState = synchronized(LOCK) { DurableFiles.readOrSetAside(stateFile, DoorbellState()) { DoorbellState.decode(it) } }
   internal fun update(change: (DoorbellState) -> DoorbellState): DoorbellState = synchronized(LOCK) {
     change(state()).also { runCatching { writeAtomically(stateFile, it.encode(), "insto-doorbell-state-") } }
   }
