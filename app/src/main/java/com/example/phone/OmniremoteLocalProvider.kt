@@ -196,11 +196,11 @@ internal class OmniremoteLocalProvider(
     var mayHaveRun = false
     return try {
       session.use {
-        fun Device.canPressMute() = allowMuteKey && setting == Setting.Mute(true) && hasMuteKey
+        val canPressMute = allowMuteKey && setting == Setting.Mute(true)
         val device = session.metadata(context, deviceId, deadline(CATALOG_TIMEOUT)) {
-          it != null && (control in it.controls || it.canPressMute())
+          it != null && (control in it.controls || canPressMute)
         } ?: return rejected(UNKNOWN_DEVICE)
-        val pressMute = control !in device.controls && device.canPressMute()
+        val pressMute = control !in device.controls && canPressMute
         if (control !in device.controls && !pressMute) return rejected(UNSUPPORTED_CONTROL)
         if (!canDispatch()) return rejected("Se canceló el pedido.")
         // POWER_ON uses Wake-on-LAN. A sleeping device need not answer on its control channel.
@@ -340,8 +340,7 @@ internal class OmniremoteLocalProvider(
       if ("SET_MUTE" in commands) add(Control.MUTE)
     }
     val fields = if ("GET_STATE" in commands) data.getJSONArray("stateFields").strings() else emptySet()
-    val hasMuteKey = "KEY" in commands && data.optJSONArray("keys")?.strings()?.contains("MUTE") == true
-    return Device("$ID_PREFIX$deviceId", controls, data.optString("name", "").trim(), data.optString("room", "").trim(), fields, hasMuteKey)
+    return Device("$ID_PREFIX$deviceId", controls, data.optString("name", "").trim(), data.optString("room", "").trim(), fields)
   }
 
   private fun Session.send(deviceId: Long, id: String, command: String, arguments: String,

@@ -234,6 +234,24 @@ class OmniremoteLocalProviderTest {
     assertEquals(1, remote.requests.count { it.command == "KEY" })
   }
 
+  @Test fun directSamsungMuteUsesBinderWhenTheCatalogueDoesNotListTheMuteKey() = offMain {
+    remote.device = { id ->
+      device(id, "SAMSUNG_TIZEN", listOf("GET_STATE", "KEY"), listOf("controlReachable"))
+        .put("keys", JSONArray(listOf("VOL_UP"))).put("name", "Samsung")
+    }
+    OmniremoteAliases(context).save(TV, "Living")
+    val order = requireNotNull(OmniremoteCommands.parse("Mutear living"))
+    val route = OmniremoteCommands.resolve(context, order)
+    assertTrue(route.toString(), route is PhoneRoute.Local)
+    val result = PhoneActionExecutor(context).execute((route as PhoneRoute.Local).command,
+      executionId = "samsung-mute-incomplete-catalogue", foreground = true)
+    assertEquals(PhoneActionOutcome.UNCERTAIN, result.outcome)
+    val request = remote.requests.single()
+    assertEquals(ID, request.deviceId)
+    assertEquals("KEY", request.command)
+    assertEquals("MUTE", JSONObject(request.arguments).getString("key"))
+  }
+
   @Test fun ambiguousRoomsRequireAUniqueAliasAndNeverDispatch() = offMain {
     remote.pages = mapOf(0L to (listOf(ID, ID + 1) to null))
     remote.device = { id -> defaultDevice(id).put("name", "TV $id").put("room", "Living") }
