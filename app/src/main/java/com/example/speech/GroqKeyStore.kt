@@ -39,45 +39,61 @@ sealed interface StoredKey {
 class GroqKeyStore internal constructor(
   directory: File,
   provider: String,
+  /** Keeps the decrypted value in memory for the process; on for the Android Keystore store. */
+  private val memoize: Boolean = false,
   /** The AES key. Android Keystore in the app; tests inject a software key or a failure. */
   private val secret: (alias: String) -> SecretKey,
 ) {
-  constructor(context: Context, provider: String = "groq") : this(context.noBackupFilesDir, provider, ::keystoreSecret)
+  constructor(context: Context, provider: String = "groq") :
+    this(context.noBackupFilesDir, provider, memoize = true, secret = ::keystoreSecret)
 
   init { require(provider in setOf("groq", "gemini")) }
   private val file = File(directory, "$provider-key.enc")
   private val alias = "insto.$provider.personal.v1"
 
-  @Synchronized fun read(): StoredKey {
-    if (!file.exists()) return StoredKey.Missing
+  fun read(): StoredKey = synchronized(LOCK) {
+    if (!file.exists()) return@synchronized StoredKey.Missing
+    // Every Keystore decryption is a Binder call; the panel reads the key several times per opening, on Main.
+    // Only a successful read is kept, tied to the file's size and date, so a new or damaged file is read again.
+    val stamp = file.lastModified() to file.length()
+    if (memoize) memo[file.path]?.takeIf { it.first == stamp }?.let { return@synchronized StoredKey.Present(it.second) }
     // Any failure means the saved key cannot be used; the cause is deliberately not kept, since it may quote data.
-    return runCatching {
+    runCatching {
       val bytes = file.readBytes()
       require(bytes.size > 28)
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")
       cipher.init(Cipher.DECRYPT_MODE, secret(alias), GCMParameterSpec(128, bytes.copyOfRange(0, 12)))
       cipher.doFinal(bytes.copyOfRange(12, bytes.size)).toString(Charsets.UTF_8).also { require(it.isNotBlank()) }
-    }.fold(onSuccess = { StoredKey.Present(it) }, onFailure = { StoredKey.Unreadable })
+    }.fold(onSuccess = { value ->
+      if (memoize) memo[file.path] = stamp to value
+      StoredKey.Present(value)
+    }, onFailure = { memo.remove(file.path); StoredKey.Unreadable })
   }
 
   /** The usable key, or null when it is missing or unreadable. For providers, which only need a valid value. */
   fun readValue(): String? = read().valueOrNull()
 
-  @Synchronized fun save(value: String) {
+  fun save(value: String) = synchronized(LOCK) {
     val text = value.trim()
     require(text.isNotEmpty() && text.length <= 512 && text.none { it.isWhitespace() })
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, secret(alias))
     val bytes = cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8))
     // Atomic replacement: a reader sees the old file or the new one, never a partial write.
+    memo.remove(file.path)
     val temporary = File(file.parentFile, "${file.name}.tmp")
     temporary.writeBytes(bytes)
     check(temporary.renameTo(file)) { "No se pudo guardar la clave" }
   }
 
-  @Synchronized fun clear() { if (file.exists()) check(file.delete()) }
+  fun clear() = synchronized(LOCK) { memo.remove(file.path); if (file.exists()) check(file.delete()) }
 
   companion object {
+    /** One lock for every instance: a read never stores a value that a concurrent save just replaced. */
+    private val LOCK = Any()
+    /** Decrypted values by file path, with the file's (date, size) when they were read. Shared by every instance. */
+    private val memo = java.util.concurrent.ConcurrentHashMap<String, Pair<Pair<Long, Long>, String>>()
+
     /** Shown instead of «Sin clave» when a saved key exists but cannot be decrypted. */
     const val UNREADABLE_MESSAGE = "La clave guardada no se puede leer; volvé a cargarla."
 
