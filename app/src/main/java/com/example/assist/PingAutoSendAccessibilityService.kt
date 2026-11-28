@@ -7,7 +7,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -80,6 +79,10 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private var pillParams: WindowManager.LayoutParams? = null
   private var pillHoldRunnable: Runnable? = null
   private var isPillRecording = false
+  private var pillDimRunnable: Runnable? = null
+  private var pillSnapAnimator: android.animation.ValueAnimator? = null
+  private var fullscreenCheck: Runnable? = null
+  @Volatile private var foregroundIsFullscreen = false
 
   private var audioDeviceCallback: AudioDeviceCallback? = null
 
@@ -92,6 +95,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       repository.preferencesFlow.collect { prefs ->
         cachedPrefs = prefs
         syncFloatingPillVisibility()
+        scheduleFullscreenCheck()
       }
     }
 
@@ -112,6 +116,10 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+    if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
+      event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+      scheduleFullscreenCheck()
+    }
     val pkg = event?.packageName?.toString() ?: return
 
     // Track last non-WhatsApp foreground app for Boomerang return
@@ -365,6 +373,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     if (connectedInstance === this) connectedInstance = null
     val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     audioDeviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
+    fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
+    fullscreenCheck = null
     removeFloatingPill()
     HotkeyHoldTracker.reset()
     serviceScope.cancel()
@@ -625,15 +635,15 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   /** Every floating/volume voice activation enters the same capture → Groq → routing flow. */
-  private fun openFloatingAssistant(): Boolean = runCatching {
+  private fun openFloatingAssistant(record: Boolean = false): Boolean = runCatching {
     startActivity(Intent(this, AssistActivity::class.java).apply {
-      action = Intent.ACTION_ASSIST
+      action = if (record) AssistActivity.ACTION_RECORD_AUDIO else Intent.ACTION_ASSIST
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     })
     true
   }.getOrElse {
     EyesFreeFeedbackManager.playErrorCue(this, cachedPrefs.eyesFreeAudioCues)
-    android.widget.Toast.makeText(this, "No se pudo abrir el asistente.", android.widget.Toast.LENGTH_LONG).show()
+    android.widget.Toast.makeText(this, getString(R.string.pill_open_failed), android.widget.Toast.LENGTH_LONG).show()
     false
   }
 
@@ -666,6 +676,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
         FloatingPillMode.ALWAYS_ON -> true
         FloatingPillMode.CAR_OR_BLUETOOTH_ONLY ->
           route.isCarOrBluetoothActive
+        FloatingPillMode.ALWAYS_EXCEPT_FULLSCREEN -> !foregroundIsFullscreen
       }
 
     if (shouldShow) {
@@ -675,12 +686,101 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     }
   }
 
+  /**
+   * Only for [FloatingPillMode.ALWAYS_EXCEPT_FULLSCREEN]: window bounds and types, never window content. Full screen
+   * means no system bar window is on screen while an app window covers the display (video, games, immersive mode).
+   */
+  private fun scheduleFullscreenCheck() {
+    if (cachedPrefs.floatingPillMode != FloatingPillMode.ALWAYS_EXCEPT_FULLSCREEN) return
+    fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
+    val check = Runnable {
+      fullscreenCheck = null
+      val now = detectFullscreen()
+      if (now != foregroundIsFullscreen) {
+        foregroundIsFullscreen = now
+        syncFloatingPillVisibility()
+      }
+    }
+    fullscreenCheck = check
+    mainHandler.postDelayed(check, 250L)
+  }
+
+  private fun detectFullscreen(): Boolean = runCatching {
+    val screen = screenBounds()
+    val all = windows
+    val appCoversScreen = all.any { window ->
+      if (window.type != AccessibilityWindowInfo.TYPE_APPLICATION) return@any false
+      val bounds = Rect().also { window.getBoundsInScreen(it) }
+      bounds.width() >= screen.width() && bounds.height() >= screen.height()
+    }
+    val systemBarVisible = all.any { window ->
+      if (window.type != AccessibilityWindowInfo.TYPE_SYSTEM) return@any false
+      val bounds = Rect().also { window.getBoundsInScreen(it) }
+      !bounds.isEmpty && bounds.height() < screen.height() / 4 && bounds.width() >= screen.width() / 2
+    }
+    appCoversScreen && !systemBarVisible
+  }.getOrDefault(false)
+
+  private fun dp(value: Float): Int =
+    TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value, resources.displayMetrics).toInt()
+
+  private fun screenBounds(): Rect {
+    val wm = windowManager
+    if (wm != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+      return Rect(wm.currentWindowMetrics.bounds)
+    }
+    val metrics = resources.displayMetrics
+    return Rect(0, 0, metrics.widthPixels, metrics.heightPixels)
+  }
+
+  /** Top and bottom space taken by the status and navigation bars, so the pill never sits under them. */
+  private fun systemBarInsets(): Pair<Int, Int> {
+    val wm = windowManager
+    if (wm != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+      val insets = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
+        android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
+      )
+      return insets.top to insets.bottom
+    }
+    fun dimen(name: String): Int {
+      val id = resources.getIdentifier(name, "dimen", "android")
+      return if (id > 0) resources.getDimensionPixelSize(id) else 0
+    }
+    return dimen("status_bar_height") to dimen("navigation_bar_height")
+  }
+
+  /** The area the pill may occupy: inside every edge, below the status bar and above the navigation bar. */
+  private fun pillLimits(sizePx: Int): Rect {
+    val screen = screenBounds()
+    val (top, bottom) = systemBarInsets()
+    val margin = dp(PILL_EDGE_MARGIN_DP)
+    val maxX = (screen.width() - sizePx - margin).coerceAtLeast(margin)
+    val maxY = (screen.height() - bottom - sizePx - margin).coerceAtLeast(top + margin)
+    return Rect(margin, top + margin, maxX, maxY)
+  }
+
+  private val pillPositions by lazy { getSharedPreferences(PILL_PREFS, Context.MODE_PRIVATE) }
+
+  private fun savePillPosition(params: WindowManager.LayoutParams, sizePx: Int) {
+    val limits = pillLimits(sizePx)
+    val onRight = params.x > (limits.left + limits.right) / 2
+    val fraction = if (limits.height() > 0) (params.y - limits.top).toFloat() / limits.height() else 0f
+    pillPositions.edit().putBoolean(KEY_PILL_RIGHT, onRight).putFloat(KEY_PILL_Y, fraction.coerceIn(0f, 1f)).apply()
+  }
+
+  private fun restorePillPosition(params: WindowManager.LayoutParams, sizePx: Int) {
+    val limits = pillLimits(sizePx)
+    val onRight = pillPositions.getBoolean(KEY_PILL_RIGHT, true)
+    val fraction = pillPositions.getFloat(KEY_PILL_Y, DEFAULT_PILL_Y)
+    params.x = if (onRight) limits.right else limits.left
+    params.y = (limits.top + fraction * limits.height()).toInt().coerceIn(limits.top, limits.bottom)
+  }
+
   private fun showFloatingPill() {
     if (pillView != null) return
     val wm = windowManager ?: return
 
-    val sizePx =
-      TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 52f, resources.displayMetrics).toInt()
+    val sizePx = dp(52f)
     val view =
       ImageView(this).apply {
         setImageResource(R.drawable.ic_mic_pulse)
@@ -688,8 +788,18 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
         val pad = (sizePx * 0.24f).toInt()
         setPadding(pad, pad, pad, pad)
         background = buildPillDrawable(isRecording = false)
-        contentDescription = "Insto · botón flotante"
+        contentDescription = getString(R.string.pill_description)
+        isClickable = true
+        isFocusable = true
+        // A plain click (TalkBack double tap, Switch Access, a keyboard) opens the assistant like a tap.
+        setOnClickListener { openFloatingAssistant() }
       }
+    androidx.core.view.ViewCompat.addAccessibilityAction(view, getString(R.string.pill_action_open)) { _, _ ->
+      openFloatingAssistant()
+    }
+    androidx.core.view.ViewCompat.addAccessibilityAction(view, getString(R.string.pill_action_record)) { _, _ ->
+      openFloatingAssistant(record = true)
+    }
 
     val params =
       WindowManager.LayoutParams(
@@ -701,17 +811,55 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
           PixelFormat.TRANSLUCENT,
         )
         .apply {
-          gravity = Gravity.TOP or Gravity.END
-          x = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 12f, resources.displayMetrics).toInt()
-          y = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 220f, resources.displayMetrics).toInt()
+          gravity = Gravity.TOP or Gravity.LEFT
         }
+    restorePillPosition(params, sizePx)
 
-    attachPillTouchListener(view, params, wm)
+    attachPillTouchListener(view, params, wm, sizePx)
 
     runCatching {
       wm.addView(view, params)
       pillView = view
       pillParams = params
+      scheduleIdleDim(view)
+    }
+  }
+
+  /** After a few seconds untouched the pill fades so it covers less of the app below. */
+  private fun scheduleIdleDim(view: View) {
+    pillDimRunnable?.let { mainHandler.removeCallbacks(it) }
+    val dim = Runnable { view.animate().alpha(PILL_IDLE_ALPHA).setDuration(300L).start() }
+    pillDimRunnable = dim
+    mainHandler.postDelayed(dim, PILL_IDLE_DIM_MS)
+  }
+
+  private fun wakePill(view: View) {
+    pillDimRunnable?.let { mainHandler.removeCallbacks(it) }
+    pillDimRunnable = null
+    view.animate().cancel()
+    view.alpha = 1f
+  }
+
+  /** On release the pill snaps to the nearer side edge with a short animation, then its position is saved. */
+  private fun snapPillToEdge(view: View, params: WindowManager.LayoutParams, wm: WindowManager, sizePx: Int) {
+    val limits = pillLimits(sizePx)
+    params.y = params.y.coerceIn(limits.top, limits.bottom)
+    val target = if (params.x + sizePx / 2 > (limits.left + limits.right + sizePx) / 2) limits.right else limits.left
+    pillSnapAnimator?.cancel()
+    pillSnapAnimator = android.animation.ValueAnimator.ofInt(params.x, target).apply {
+      duration = 180L
+      interpolator = android.view.animation.DecelerateInterpolator()
+      addUpdateListener {
+        if (pillView !== view) return@addUpdateListener
+        params.x = it.animatedValue as Int
+        runCatching { wm.updateViewLayout(view, params) }
+      }
+      addListener(object : android.animation.AnimatorListenerAdapter() {
+        override fun onAnimationEnd(animation: android.animation.Animator) {
+          if (pillView === view) savePillPosition(params, sizePx)
+        }
+      })
+      start()
     }
   }
 
@@ -719,6 +867,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     view: ImageView,
     params: WindowManager.LayoutParams,
     wm: WindowManager,
+    sizePx: Int,
   ) {
     val touchSlopPx = ViewConfiguration.get(this).scaledTouchSlop.toFloat().coerceAtLeast(36f)
     var downRawX = 0f
@@ -727,9 +876,11 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     var startY = 0
     var moved = false
 
-    view.setOnTouchListener { _, event ->
+    view.setOnTouchListener { touched, event ->
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
+          wakePill(view)
+          pillSnapAnimator?.cancel()
           downRawX = event.rawX
           downRawY = event.rawY
           startX = params.x
@@ -752,11 +903,12 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
         MotionEvent.ACTION_MOVE -> {
           val dx = event.rawX - downRawX
           val dy = event.rawY - downRawY
-          if (!isPillRecording && (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx)) {
+          if (!isPillRecording && (moved || abs(dx) > touchSlopPx || abs(dy) > touchSlopPx)) {
             moved = true
             pillHoldRunnable?.let { mainHandler.removeCallbacks(it) }
-            params.x = (startX - dx.toInt()).coerceAtLeast(0)
-            params.y = (startY + dy.toInt()).coerceAtLeast(60)
+            val limits = pillLimits(sizePx)
+            params.x = (startX + dx.toInt()).coerceIn(limits.left, limits.right)
+            params.y = (startY + dy.toInt()).coerceIn(limits.top, limits.bottom)
             runCatching { wm.updateViewLayout(view, params) }
           }
           true
@@ -769,9 +921,13 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
           if (isPillRecording) {
             isPillRecording = false
             view.background = buildPillDrawable(isRecording = false)
-          } else if (!moved && event.actionMasked == MotionEvent.ACTION_UP) {
-            openFloatingAssistant()
+          } else if (moved) {
+            snapPillToEdge(view, params, wm, sizePx)
+          } else if (event.actionMasked == MotionEvent.ACTION_UP) {
+            // Goes through the click listener, so accessibility services see the same click.
+            touched.performClick()
           }
+          scheduleIdleDim(view)
           true
         }
         else -> false
@@ -782,6 +938,10 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private fun removeFloatingPill() {
     pillHoldRunnable?.let { mainHandler.removeCallbacks(it) }
     pillHoldRunnable = null
+    pillDimRunnable?.let { mainHandler.removeCallbacks(it) }
+    pillDimRunnable = null
+    pillSnapAnimator?.cancel()
+    pillSnapAnimator = null
     val view = pillView ?: return
     runCatching { windowManager?.removeView(view) }
     pillView = null
@@ -789,16 +949,33 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   private fun buildPillDrawable(isRecording: Boolean): GradientDrawable {
-    val strokePx =
-      TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 2f, resources.displayMetrics).toInt()
+    val strokePx = dp(2f)
     return GradientDrawable().apply {
       shape = GradientDrawable.OVAL
-      setColor(if (isRecording) Color.parseColor("#FF5468") else Color.parseColor("#E6101B18"))
-      setStroke(strokePx, if (isRecording) Color.WHITE else Color.parseColor("#10D98B"))
+      setColor(
+        ContextCompat.getColor(
+          this@PingAutoSendAccessibilityService,
+          if (isRecording) R.color.insto_coral_pulse else R.color.insto_obsidian_surface_translucent,
+        )
+      )
+      setStroke(
+        strokePx,
+        ContextCompat.getColor(
+          this@PingAutoSendAccessibilityService,
+          if (isRecording) R.color.insto_on_coral else R.color.insto_electric_mint,
+        ),
+      )
     }
   }
 
   companion object {
+    private const val PILL_PREFS = "insto_floating_pill"
+    private const val KEY_PILL_RIGHT = "right_edge"
+    private const val KEY_PILL_Y = "y_fraction"
+    private const val DEFAULT_PILL_Y = 0.3f
+    private const val PILL_EDGE_MARGIN_DP = 8f
+    private const val PILL_IDLE_DIM_MS = 4_000L
+    private const val PILL_IDLE_ALPHA = 0.45f
     private const val FIRST_POLL_MS = 450L
     private const val POLL_MS = 180L
     private const val EVENT_DEBOUNCE_MS = 60L

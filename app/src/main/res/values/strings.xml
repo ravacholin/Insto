@@ -9,4 +9,130 @@
     <string name="shortcut_open_chat_long">Abrir el chat de WhatsApp</string>
     <string name="shortcut_voice_short">Insto · voz</string>
     <string name="shortcut_voice_long">Grabar y enviar un audio</string>
+
+    <!-- Home -->
+    <string name="home_subtitle">Maneja tu teléfono y habla con Instinct</string>
+    <string name="home_settings">Ajustes</string>
+    <string name="home_talk_to_insto">Hablar con Insto</string>
+    <string name="home_talk_to_insto_hint">Abre el panel: pedí algo del teléfono o consultá a Instinct</string>
+    <string name="home_whatsapp_shortcut_title">Atajo a WhatsApp</string>
+    <string name="home_health_badge">Salud: %1$d</string>
+    <string name="home_health_badge_description">El Centro de salud encontró %1$d problemas. Abrir ajustes.</string>
+    <string name="home_ready_all">Todo listo</string>
+    <string name="home_ready_all_detail">Asistente, micrófono y accesibilidad activos</string>
+    <plurals name="home_ready_pending">
+        <item quantity="one">%1$d cosa por activar</item>
+        <item quantity="other">%1$d cosas por activar</item>
+    </plurals>
+    <string name="home_ready_next">Siguiente: %1$s</string>
+    <string name="home_ready_mic">Permitir el micrófono</string>
+    <string name="home_ready_assistant">Elegir Insto como asistente</string>
+    <string name="home_ready_accessibility">Activar la accesibilidad de Insto</string>
+    <string name="home_ready_contact">Elegir el contacto de WhatsApp</string>
+    <string name="home_instinct_title">Instinct</string>
+    <string name="home_instinct_off">Órdenes de Instinct desactivadas</string>
+    <string name="home_instinct_no_pending">Sin propuestas pendientes</string>
+    <plurals name="home_instinct_pending">
+        <item quantity="one">%1$d propuesta pendiente</item>
+        <item quantity="other">%1$d propuestas pendientes</item>
+    </plurals>
+    <string name="home_instinct_last">Última: %1$s</string>
+    <string name="home_instinct_last_none">Todavía no ejecutó ninguna acción</string>
+    <string name="home_car_mode">Modo auto</string>
+    <string name="home_car_mode_description">Modo auto o Bluetooth activo</string>
+    <string name="contact_label_target">CONTACTO DE WHATSAPP</string>
+    <string name="contact_label_none">SIN CONTACTO FIJADO</string>
+    <string name="contact_choose">Elegí un contacto de WhatsApp</string>
+    <string name="contact_tap_to_select">Tocá para elegir el contacto</string>
+    <string name="contact_mode_direct">WhatsApp directo</string>
+    <string name="contact_mode_link">Modo enlace</string>
+    <string name="contact_change">Cambiar contacto fijado</string>
+
+    <!-- Orbe -->
+    <string name="orb_description_contact">Atajo a WhatsApp con %1$s. Soltá antes de %2$s para abrir el chat, o mantené presionado más de %2$s para grabar y enviar un audio.</string>
+    <string name="orb_description_no_contact">Elegir contacto de WhatsApp</string>
+    <string name="orb_hold_progressive">2,5 segundos</string>
+    <string name="orb_hold_instant">0,3 segundos</string>
+    <string name="orb_sending">Enviando…</string>
+    <string name="orb_listening">ESCUCHANDO…</string>
+    <string name="orb_set_contact">ELEGIR CONTACTO</string>
+    <string name="orb_countdown">CHAT · %1$s s → MIC</string>
+    <string name="orb_hold_for_audio">MANTENÉ PARA GRABAR</string>
+    <string name="orb_open_chat">ABRIR CHAT</string>
+    <string name="orb_tap_to_send">TOCÁ PARA ENVIAR</string>
+    <string name="orb_release_to_send">SOLTÁ PARA ENVIAR</string>
+    <string name="orb_cancel_recording">Cancelar grabación</string>
+    <string name="orb_contact_fallback">el contacto</string>
+    <string name="orb_hint_recording_tap">Grabando para %1$s… Tocá el orbe para enviar</string>
+    <string name="orb_hint_recording_release">Grabando audio para %1$s… Soltá para enviar</string>
+    <string name="orb_hint_sending">Enviando por WhatsApp…</string>
+    <string name="orb_hint_release_now">Soltá ahora para abrir el chat · Seguí manteniendo para grabar…</string>
+    <string name="orb_hint_keep_holding">Seguí manteniendo para empezar el audio…</string>
+    <string name="orb_hint_no_contact">Tocá para elegir tu contacto de WhatsApp</string>
+    <string name="orb_hint_no_mic">Tocá: abrir %1$s · Mantené presionado: permitir el micrófono y grabar</string>
+    <string name="orb_hint_progressive">Tocá: abrir %1$s · Mantené 2,5 s: grabar un audio</string>
+    <string name="orb_hint_instant">Tocá: abrir %1$s · Mantené y soltá: enviar audio</string>
+
+    <!-- Panel flotante -->
+    <string name="overlay_open_instinct">Abrir el chat de Instinct</string>
+    <string name="overlay_send_to_instinct">Enviar el texto al chat de Instinct</string>
+    <string name="overlay_title">Teléfono + %1$s</string>
+    <string name="overlay_subtitle">Destino automático</string>
+    <string name="overlay_settings">Ajustes de voz e IA</string>
+    <string name="overlay_close">Cerrar asistente</string>
+    <string name="overlay_selected_text">Texto seleccionado</string>
+    <string name="overlay_shared_text">Texto compartido</string>
+    <string name="overlay_remove">Quitar</string>
+    <string name="overlay_context_hint">Pedí: resumime esto, traducilo o agendá la fecha. Una URL compartida aporta el enlace; para trabajar con el contenido, seleccioná su texto.</string>
+    <plurals name="overlay_setup_chip">
+        <item quantity="one">%1$d cosa por activar</item>
+        <item quantity="other">%1$d cosas por activar</item>
+    </plurals>
+    <string name="overlay_setup_gemini">Configurar la clave de Gemini</string>
+    <string name="overlay_setup_clock">Activar Accesibilidad para el cronómetro</string>
+    <string name="overlay_setup_whatsapp">Activar el envío automático de WhatsApp</string>
+    <string name="overlay_setup_groq">Configurar mi clave de Groq</string>
+    <string name="overlay_mode_listening">Te escucho… o tocá para escribir</string>
+    <string name="overlay_mode_recording">Grabando · se cierra solo cuando dejás de hablar</string>
+    <string name="overlay_mode_typing">Pedido o consulta · micrófono apagado</string>
+    <string name="overlay_mode_sending">Interpretando pedido…</string>
+    <string name="overlay_mode_audio_ready">Audio guardado · podés reintentar sin grabar de nuevo</string>
+    <string name="overlay_mode_idle">Escribí o activá el micrófono</string>
+    <string name="overlay_mode_idle_no_mic">Podés escribir o permitir el micrófono</string>
+    <string name="overlay_retry">Reintentar</string>
+    <string name="overlay_configure_contact">Configurar contacto de Instinct</string>
+    <string name="overlay_proposal_waiting_one">Instinct propuso una acción. Aparece cuando termines o canceles este pedido.</string>
+    <string name="overlay_proposal_waiting_many">Instinct propuso %1$d acciones. Aparecen de a una cuando termines o canceles este pedido.</string>
+    <string name="overlay_workflow_continue">Ya lo revisé · continuar sin repetir</string>
+    <string name="overlay_workflow_retry">Reintentar solo este paso</string>
+    <string name="overlay_workflow_cancel">Cancelar pasos pendientes</string>
+    <string name="overlay_access_settings">Habilitar acceso en Ajustes</string>
+    <string name="overlay_examples">Ejemplos de pedidos</string>
+    <string name="overlay_examples_hide">Ocultar ejemplos</string>
+    <string name="overlay_examples_note">Las llamadas y eventos se revisan en su propia app.</string>
+    <string name="overlay_placeholder">Pedime algo del teléfono o consultá a %1$s</string>
+    <string name="overlay_remove_attachment">Quitar adjunto</string>
+    <string name="overlay_heard">Escuché: %1$s</string>
+    <string name="overlay_send_query">Enviar consulta a Instinct</string>
+    <string name="overlay_confirm">Confirmar</string>
+    <string name="overlay_cancel">Cancelar</string>
+    <string name="overlay_manual_review">Abrir el chat para revisar</string>
+    <string name="overlay_manual_send">Abrir el chat y enviar a mano</string>
+    <string name="overlay_attach">Adjuntar imagen o documento</string>
+    <string name="overlay_microphone">Activar escucha</string>
+    <string name="overlay_button_send">Enviar</string>
+    <string name="overlay_button_done">Listo</string>
+    <string name="overlay_button_retry">Reintentar</string>
+    <string name="overlay_discard_title">¿Descartar el pedido?</string>
+    <string name="overlay_discard_text">Se pierde lo que escribiste o grabaste.</string>
+    <string name="overlay_discard_confirm">Descartar</string>
+    <string name="overlay_discard_keep">Seguir</string>
+    <string name="overlay_big_mic">Hablar</string>
+    <string name="overlay_car_mode">Modo auto · tocá el micrófono y hablá</string>
+
+    <!-- Botón flotante -->
+    <string name="pill_description">Insto · botón flotante. Tocá para abrir el asistente.</string>
+    <string name="pill_action_open">Abrir asistente</string>
+    <string name="pill_action_record">Grabar</string>
+    <string name="pill_open_failed">No se pudo abrir el asistente.</string>
 </resources>

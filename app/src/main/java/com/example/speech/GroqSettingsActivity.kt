@@ -11,8 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -27,6 +25,7 @@ import com.example.ui.screens.LearnedPhrasesContent
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsSection
 import com.example.ui.components.SettingsSwitch
+import com.example.ui.components.SettingsTopBar
 import com.example.ui.theme.PingAssistTheme
 import java.io.IOException
 import com.example.phone.DecisionException
@@ -109,17 +108,7 @@ class GroqSettingsActivity : ComponentActivity() {
           modifier = Modifier.imePadding(),
           containerColor = MaterialTheme.colorScheme.background,
           snackbarHost = { SnackbarHost(snackbars) },
-          topBar = {
-            TopAppBar(
-              title = { Text(title) },
-              colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-              navigationIcon = {
-                IconButton(onClick = back) {
-                  Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
-                }
-              },
-            )
-          },
+          topBar = { SettingsTopBar(title, onBack = back) },
         ) { padding ->
           Box(Modifier.fillMaxSize().padding(padding), contentAlignment = Alignment.TopCenter) {
             key(section) {

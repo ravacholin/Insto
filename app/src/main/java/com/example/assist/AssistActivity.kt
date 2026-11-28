@@ -85,7 +85,24 @@ class AssistActivity : ComponentActivity() {
       PingAssistTheme {
         val state by viewModel.floatingAssistant.collectAsStateWithLifecycle()
         val gemini = remember { com.example.phone.GeminiSettings(this@AssistActivity) }
-        var showGeminiSetup by remember { mutableStateOf(gemini.shouldPromptSetup()) }
+        // Car or Bluetooth audio: simple panel with a big microphone. Read once per panel; routing is unchanged.
+        var carMode by remember {
+          mutableStateOf(AssistantPreferencesCache.of(this@AssistActivity).current
+            ?.let { ContextRoutingEngine.resolveRoute(this@AssistActivity, it).isCarOrBluetoothActive } == true)
+        }
+        LaunchedEffect(Unit) {
+          val prefs = AssistantPreferencesCache.of(this@AssistActivity).awaitCurrent()
+          carMode = ContextRoutingEngine.resolveRoute(this@AssistActivity, prefs).isCarOrBluetoothActive
+        }
+        // While driving, listening starts at once instead of waiting on the Gemini setup prompt.
+        var showGeminiSetup by remember { mutableStateOf(!carMode && gemini.shouldPromptSetup()) }
+        val learnedPhrases by remember {
+          com.example.data.LearnedPhraseStore(this@AssistActivity).uiSettings
+        }.collectAsStateWithLifecycle(initialValue = null)
+        val phraseSuggestions = remember(learnedPhrases) {
+          learnedPhrases?.takeIf { it.enabled }?.entries.orEmpty().sortedByDescending { it.uses }
+            .take(3).map { it.display ?: it.phrase }
+        }
         var hasMic by remember { mutableStateOf(hasMicrophonePermission()) }
         var startAfterPermission by remember { mutableStateOf(false) }
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -207,7 +224,7 @@ class AssistActivity : ComponentActivity() {
           },
           onConfigureClockAccessibility = {
             viewModel.pauseFloatingAssistant()
-            startActivity(Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            com.example.ui.AccessibilitySetup.open(this)
           },
           onConfigureContact = {
             viewModel.pauseFloatingAssistant()
@@ -222,6 +239,8 @@ class AssistActivity : ComponentActivity() {
           onInstinct = { viewModel.openFloatingInstinct { finish() } },
           onManualSend = { viewModel.openFloatingInstinctManually { finish() } },
           onDismissOverlay = dismiss,
+          simpleMode = carMode,
+          learnedPhrases = phraseSuggestions,
         )
       }
     }

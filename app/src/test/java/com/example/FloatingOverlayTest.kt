@@ -53,6 +53,8 @@ class FloatingOverlayTest {
           needsWhatsAppAccessibility = true), true, true, {}, {}, {}, {}, {})
       }
     }
+    // Pending setup is grouped in one chip that expands.
+    composeRule.onNodeWithTag("overlay_setup_chip").performScrollTo().performClick()
     composeRule.onNodeWithTag("overlay_enable_auto_send").performScrollTo().assertIsDisplayed()
   }
 
@@ -87,7 +89,8 @@ class FloatingOverlayTest {
       }
     }
     composeRule.onNodeWithTag("overlay_send_button").assertIsNotEnabled()
-    composeRule.onNodeWithTag("overlay_microphone").performScrollTo().performClick()
+    // The input row is fixed at the bottom of the panel, outside the scrolling area.
+    composeRule.onNodeWithTag("overlay_microphone").performClick()
     composeRule.runOnIdle { assertTrue(restarted) }
   }
 
@@ -101,5 +104,31 @@ class FloatingOverlayTest {
     }
     composeRule.onNodeWithTag("overlay_send_button").performClick()
     composeRule.runOnIdle { assertTrue(sent) }
+  }
+  @Test fun `tapping outside with written text asks before discarding`() {
+    var dismissed = false
+    composeRule.setContent {
+      PingAssistTheme {
+        AssistOverlayScreen(FloatingAssistantState(mode = FloatingMode.TYPING, text = "Llamá a Ana"), true, true,
+          {}, {}, {}, {}, { dismissed = true })
+      }
+    }
+    composeRule.onRoot().performTouchInput { click(topCenter) }
+    composeRule.onNodeWithTag("overlay_discard_keep").assertIsDisplayed().performClick()
+    composeRule.runOnIdle { assertFalse(dismissed) }
+    composeRule.onRoot().performTouchInput { click(topCenter) }
+    composeRule.onNodeWithTag("overlay_discard_confirm").performClick()
+    composeRule.runOnIdle { assertTrue(dismissed) }
+  }
+
+  @Test fun `written text turns the microphone into send`() {
+    composeRule.setContent {
+      PingAssistTheme {
+        AssistOverlayScreen(FloatingAssistantState(mode = FloatingMode.TYPING, text = "Pausá la música"), true, true,
+          {}, {}, {}, {}, {})
+      }
+    }
+    composeRule.onNodeWithTag("overlay_microphone").assertDoesNotExist()
+    composeRule.onNodeWithTag("overlay_send_button").assertIsEnabled().assert(hasText("Enviar"))
   }
 }

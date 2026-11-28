@@ -59,12 +59,14 @@ import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.R
 import com.example.data.OrbHoldBehavior
 import com.example.ui.RecordingUiState
 import com.example.ui.theme.CoralPulse
@@ -123,6 +125,21 @@ fun PingOrb(
     } else {
       0f
     }
+
+  val holdDurationLabel =
+    stringResource(
+      if (holdBehavior == OrbHoldBehavior.PROGRESSIVE_CHAT_THEN_AUDIO) R.string.orb_hold_progressive
+      else R.string.orb_hold_instant
+    )
+  val orbDescription =
+    if (contactName != null) stringResource(R.string.orb_description_contact, contactName, holdDurationLabel)
+    else stringResource(R.string.orb_description_no_contact)
+  val contactLabel = contactName ?: stringResource(R.string.orb_contact_fallback)
+  val sendingLabel = stringResource(R.string.orb_sending)
+  val listeningLabel = stringResource(R.string.orb_listening)
+  val setContactLabel = stringResource(R.string.orb_set_contact)
+  val holdForAudioLabel = stringResource(R.string.orb_hold_for_audio)
+  val openChatLabel = stringResource(R.string.orb_open_chat)
 
   val primaryColor = MaterialTheme.colorScheme.primary
   val surfaceColor = MaterialTheme.colorScheme.surfaceVariant
@@ -244,12 +261,7 @@ fun PingOrb(
           Modifier.size(orbSize)
             .testTag("assistant_ping_orb")
             .semantics {
-              contentDescription =
-                if (contactName != null) {
-                  "Direct WhatsApp button for $contactName. Release within 2.5 seconds to open chat, or keep holding past 2.5 seconds to record and send audio."
-                } else {
-                  "Select WhatsApp contact"
-                }
+              contentDescription = orbDescription
             }
             .pointerInput(holdBehavior) {
               awaitEachGesture {
@@ -393,19 +405,19 @@ fun PingOrb(
                 text =
                   when (recordingState) {
                     is RecordingUiState.Recording -> formatElapsed(recordingState.elapsedMs)
-                    RecordingUiState.Sending -> "Sending..."
+                    RecordingUiState.Sending -> sendingLabel
                     is RecordingUiState.ListeningWindow,
-                    RecordingUiState.HoldPending -> "LISTENING…"
+                    RecordingUiState.HoldPending -> listeningLabel
                     RecordingUiState.Idle ->
                       when {
-                        contactName == null -> "SET CONTACT"
+                        contactName == null -> setContactLabel
                         isFingerDown && holdBehavior == OrbHoldBehavior.PROGRESSIVE_CHAT_THEN_AUDIO -> {
                           val remainingTenths = ((holdThresholdMs - holdElapsedMs).coerceAtLeast(0L) / 100L)
                           val sec = remainingTenths / 10f
-                          String.format(Locale.US, "CHAT · %.1fs → MIC", sec)
+                          stringResource(R.string.orb_countdown, String.format(Locale.forLanguageTag("es-AR"), "%.1f", sec))
                         }
-                        isFingerDown -> "HOLD FOR AUDIO"
-                        else -> "OPEN CHAT"
+                        isFingerDown -> holdForAudioLabel
+                        else -> openChatLabel
                       }
                   },
                 style =
@@ -420,7 +432,10 @@ fun PingOrb(
               )
               if (isRecording) {
                 Text(
-                  text = if (isTapToStopMode) "TAP TO SEND" else "RELEASE TO SEND",
+                  text =
+                    stringResource(
+                      if (isTapToStopMode) R.string.orb_tap_to_send else R.string.orb_release_to_send
+                    ),
                   style = MaterialTheme.typography.labelSmall,
                   color = Color.White.copy(alpha = 0.92f),
                   textAlign = TextAlign.Center,
@@ -440,7 +455,7 @@ fun PingOrb(
               .size(48.dp)
               .testTag("cancel_recording_button"),
         ) {
-          Icon(Icons.Filled.Close, contentDescription = "Cancel recording")
+          Icon(Icons.Filled.Close, contentDescription = stringResource(R.string.orb_cancel_recording))
         }
       }
     }
@@ -454,20 +469,17 @@ fun PingOrb(
       Text(
         text =
           when {
-            isRecording && isTapToStopMode ->
-              "Recording for ${contactName ?: "contact"}… Tap orb to send"
-            isRecording ->
-              "Recording audio for ${contactName ?: "contact"}… Release to send"
-            isSending -> "Sending directly to WhatsApp…"
+            isRecording && isTapToStopMode -> stringResource(R.string.orb_hint_recording_tap, contactLabel)
+            isRecording -> stringResource(R.string.orb_hint_recording_release, contactLabel)
+            isSending -> stringResource(R.string.orb_hint_sending)
             isFingerDown && contactName != null && holdBehavior == OrbHoldBehavior.PROGRESSIVE_CHAT_THEN_AUDIO ->
-              "Release now to open chat · Keep holding for audio…"
-            isFingerDown && contactName != null -> "Keep holding to start voice note…"
-            contactName == null -> "Tap to choose your WhatsApp contact"
-            !hasAudioPermission ->
-              "Tap/0–2.5s: open $contactName · Hold 2.5s+: grant mic & record"
+              stringResource(R.string.orb_hint_release_now)
+            isFingerDown && contactName != null -> stringResource(R.string.orb_hint_keep_holding)
+            contactName == null -> stringResource(R.string.orb_hint_no_contact)
+            !hasAudioPermission -> stringResource(R.string.orb_hint_no_mic, contactLabel)
             holdBehavior == OrbHoldBehavior.PROGRESSIVE_CHAT_THEN_AUDIO ->
-              "0–2.5s: open $contactName · Keep holding (2.5s+): record audio"
-            else -> "Tap: open $contactName · Hold & release: send audio"
+              stringResource(R.string.orb_hint_progressive, contactLabel)
+            else -> stringResource(R.string.orb_hint_instant, contactLabel)
           },
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,

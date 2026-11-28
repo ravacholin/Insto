@@ -1,40 +1,89 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material3.*
-import com.example.phone.AppOption
-import com.example.phone.ContactOption
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.WarningAmber
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
@@ -42,8 +91,31 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.phone.AppOption
+import com.example.phone.ContactOption
+import com.example.ui.AccessibilitySetup
 import com.example.ui.FloatingAssistantState
 import com.example.ui.FloatingMode
+
+/** Built-in request examples; tapping one fills the text field. */
+private val requestExamples = listOf(
+  "Llevame a Plaza de Mayo",
+  "Llevame a pie a Retiro",
+  "Llevame a casa",
+  "Buscá farmacias cerca",
+  "Llamá a Ana",
+  "Agendá reunión mañana a las 17:00 durante una hora",
+  "Abrí la cámara para grabar",
+  "Buscá jazz en YouTube",
+  "Poné música de Soda Stereo",
+  "Pausá la música",
+  "Qué tengo mañana",
+  "Mostrá mis rutinas",
+  "Silenciá el teléfono durante una hora",
+)
+
+private data class SetupItem(val label: String, val tag: String?, val onClick: () -> Unit)
 
 /** Assistant input lives here; WhatsApp is only brought forward at dispatch time. */
 @Composable
@@ -70,246 +142,524 @@ fun AssistOverlayScreen(
   onCancelWorkflow: () -> Unit = {},
   onInstinct: () -> Unit = {},
   onManualSend: () -> Unit = {},
+  /** Car or Bluetooth audio: big microphone, fewer controls. */
+  simpleMode: Boolean = false,
+  /** A few of the person's learned phrases, offered next to the built-in examples. */
+  learnedPhrases: List<String> = emptyList(),
 ) {
-  var showExamples by remember { mutableStateOf(false) }
+  var showExamples by rememberSaveable { mutableStateOf(false) }
+  var setupExpanded by rememberSaveable { mutableStateOf(false) }
+  var confirmDiscard by remember { mutableStateOf(false) }
   val context = LocalContext.current
-  val accent = Color.White
-  val secondary = Color(0xFFAAAAAA)
-  val edge = Color(0xFF555555)
-  val controlShape = RoundedCornerShape(2.dp)
+  val haptic = LocalHapticFeedback.current
+  val colors = MaterialTheme.colorScheme
   val busy = state.mode == FloatingMode.SENDING
   val recording = state.mode == FloatingMode.RECORDING
   val listening = state.mode == FloatingMode.LISTENING
+  val idleControls = !busy && !recording && !listening
   val canSend = state.attachment != null || recording || state.mode == FloatingMode.AUDIO_READY ||
     (state.mode == FloatingMode.TYPING && state.text.isNotBlank())
   val focus = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
+  // What a tap outside would throw away: written text, a recording in progress, a saved audio or an attachment.
+  val hasDraft = state.text.isNotBlank() || recording || state.mode == FloatingMode.AUDIO_READY ||
+    state.attachment != null
+  val dismissFromOutside = { if (hasDraft) confirmDiscard = true else onDismissOverlay() }
+
+  // Same touch feedback as the home orb: start of a recording, a send, an error.
+  LaunchedEffect(state.mode) {
+    when (state.mode) {
+      FloatingMode.RECORDING -> haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+      FloatingMode.SENDING -> haptic.performHapticFeedback(HapticFeedbackType.Confirm)
+      else -> Unit
+    }
+  }
+  LaunchedEffect(state.error) {
+    if (state.error != null) haptic.performHapticFeedback(HapticFeedbackType.Reject)
+  }
+
+  val setupItems = buildList {
+    if (!state.geminiConfigured) add(SetupItem(stringResource(R.string.overlay_setup_gemini), null, onConfigureGroq))
+    if (state.needsClockAccessibility) {
+      add(SetupItem(stringResource(R.string.overlay_setup_clock), null, onConfigureClockAccessibility))
+    }
+    if (state.needsWhatsAppAccessibility) {
+      add(SetupItem(stringResource(R.string.overlay_setup_whatsapp), "overlay_enable_auto_send") {
+        AccessibilitySetup.open(context)
+      })
+    }
+    if (state.needsGroqKey) add(SetupItem(stringResource(R.string.overlay_setup_groq), null, onConfigureGroq))
+  }
 
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
     Box(Modifier.matchParentSize().clickable(
       interactionSource = remember { MutableInteractionSource() }, indication = null,
-      onClick = onDismissOverlay))
+      onClick = dismissFromOutside))
     Surface(
       modifier = Modifier.imePadding().navigationBarsPadding().padding(12.dp)
         .widthIn(max = 560.dp).fillMaxWidth(),
-      shape = RoundedCornerShape(4.dp),
-      color = Color(0xFF111111),
-      contentColor = Color.White,
-      border = BorderStroke(1.dp, edge),
-      shadowElevation = 0.dp,
+      shape = MaterialTheme.shapes.extraLarge,
+      color = colors.surface,
+      contentColor = colors.onSurface,
+      border = BorderStroke(1.dp, colors.outline),
+      tonalElevation = 3.dp,
+      shadowElevation = 8.dp,
       onClick = {},
     ) {
-      Column(Modifier.heightIn(max = 640.dp).verticalScroll(rememberScrollState()).padding(20.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-          IconButton(
-            onClick = { keyboard?.hide(); onInstinct() },
-            enabled = !busy,
-            modifier = Modifier.testTag("overlay_instinct_button"),
-          ) {
-            Box(Modifier.size(34.dp).background(Color.White, controlShape), contentAlignment = Alignment.Center) {
-              Icon(
-                painterResource(com.example.R.drawable.ic_chat_bubble),
-                if (state.text.isBlank()) "Abrir chat de Instinct" else "Enviar texto a Instinct",
-                tint = Color.Black, modifier = Modifier.size(19.dp),
-              )
-            }
-          }
-          Spacer(Modifier.width(10.dp))
-          Column(Modifier.weight(1f)) {
-            Text("Teléfono + ${state.contactName}", fontWeight = FontWeight.Bold,
-              style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text("DESTINO AUTOMÁTICO · ${com.example.BuildConfig.VERSION_NAME}", color = secondary,
-              style = MaterialTheme.typography.labelSmall)
-          }
-          TextButton(onClick = onConfigureGroq, enabled = !busy) { Text("IA", color = secondary) }
-          IconButton(onClick = onDismissOverlay, modifier = Modifier.testTag("overlay_close_button")) {
-            Icon(Icons.Filled.Close, "Cerrar asistente", tint = secondary)
-          }
-        }
-        HorizontalDivider(color = edge)
-        state.sourceContext?.let { reference ->
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("overlay_context")) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-              Text(if (reference.source == com.example.context.SharedTextContext.Source.SELECTED) "Texto seleccionado" else "Texto compartido",
-                modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium)
-              TextButton(onClick = onRemoveContext, enabled = !busy || state.deciding,
-                modifier = Modifier.testTag("overlay_remove_context")) { Text("Quitar") }
-            }
-            Text(reference.text, maxLines = 4, overflow = TextOverflow.Ellipsis, color = secondary,
-              style = MaterialTheme.typography.bodySmall)
-            Text("Pedí: resumime esto, traducilo o agendá la fecha. Una URL compartida aporta el enlace; para trabajar con el contenido, seleccioná su texto.",
-              color = secondary, style = MaterialTheme.typography.labelSmall)
-          }
-        }
-        if (!state.geminiConfigured) {
-          Text("Gemini Decisions sin configurar", color = secondary, style = MaterialTheme.typography.bodySmall)
-          TextButton(onClick = onConfigureGroq, enabled = !busy) { Text("Configurar clave de Gemini", color = Color.White) }
-        } else {
-          Text(if (state.geminiEnabled) "Gemini Decisions activado" else "Gemini Decisions desactivado", color = secondary, style = MaterialTheme.typography.bodySmall)
-        }
-        if (state.needsClockAccessibility) {
-          TextButton(onClick = onConfigureClockAccessibility, enabled = !busy) { Text("Activar Accesibilidad para el cronómetro", color = Color.White) }
-        }
-        Text(
-          text = when (state.mode) {
-            FloatingMode.LISTENING -> "Te escucho… o tocá para escribir"
-            FloatingMode.RECORDING -> "Grabando · cierre automático según la duración de tu voz"
-            FloatingMode.TYPING -> "Pedido o consulta · micrófono apagado"
-            FloatingMode.SENDING -> state.status ?: "Interpretando pedido…"
-            FloatingMode.AUDIO_READY -> "Audio guardado · podés reintentar sin grabar de nuevo"
-            FloatingMode.IDLE -> if (hasAudioPermission) "Escribí o activá el micrófono"
-              else "Podés escribir o permitir el micrófono"
-          },
-          color = accent, style = MaterialTheme.typography.bodySmall,
-          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-        )
-        if (!busy) state.status?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodySmall,
-          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }) }
-        state.error?.let { Text(it, color = Color.White, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Bold,
-          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Assertive }) }
-        if (state.proposalsWaiting > 0) Text(
-          if (state.proposalsWaiting == 1) "Instinct propuso una acción. Aparece cuando termines o canceles este pedido."
-          else "Instinct propuso ${state.proposalsWaiting} acciones. Aparecen de a una cuando termines o canceles este pedido.",
-          color = secondary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.testTag("overlay_proposals_waiting"))
-        if (state.workflowLines.isNotEmpty()) {
-          Text(state.workflowLines.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
-        }
-        if (state.workflowActive && !busy && !recording && !listening) {
-          Column {
-            if (state.workflowCanContinue) TextButton(onClick = onContinueWorkflow) { Text("Ya lo revisé · continuar sin repetir") }
-            if (state.workflowCanRetry) TextButton(onClick = onRetryWorkflow) { Text("Reintentar solo este paso") }
-            TextButton(onClick = onCancelWorkflow) { Text("Cancelar pasos pendientes") }
-          }
-        }
-        state.accessSettingsAction?.let { action ->
-          TextButton(onClick = { context.startActivity(android.content.Intent(action).apply {
-            if (action == android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS) data = android.net.Uri.fromParts("package", context.packageName, null)
-          }) }, enabled = !busy) { Text("Habilitar acceso en Ajustes") }
-        }
-        if (!busy && !recording && !listening) {
-          TextButton(onClick = { showExamples = !showExamples }) {
-            Text(if (showExamples) "Ocultar ejemplos" else "Ejemplos de pedidos", color = secondary)
-          }
-          if (showExamples) Text(
-            "Llevame a Plaza de Mayo · Llevame a pie a Retiro\n" +
-              "Guardá mi casa en Av. Córdoba 1234 · Llevame a casa\n" +
-              "Buscá farmacias cerca · Llamá a Ana\n" +
-              "Agendá reunión mañana a las 17:00 durante una hora\n" +
-              "Abrí la cámara para grabar · Buscá jazz en YouTube\n" +
-              "Poné música de Soda Stereo · Pausá la música\n" +
-              "Qué tengo mañana · Mostrá mis rutinas\n" +
-              "Silenciá el teléfono durante una hora\n" +
-              "Las llamadas y eventos se revisan en su propia app.",
-            color = secondary, style = MaterialTheme.typography.bodySmall)
-        }
-        if (recording || listening) {
-          Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Canvas(Modifier.weight(1f).height(26.dp)) {
-              repeat(32) { i ->
-                val shape = 0.25f + 0.75f * kotlin.math.abs(kotlin.math.sin(i * 1.7f))
-                val half = 2f + size.height * 0.45f * state.amplitude * shape
-                val x = size.width * (i + 0.5f) / 32f
-                drawLine(accent, Offset(x, size.height / 2 - half),
-                  Offset(x, size.height / 2 + half), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Butt)
+      Column(
+        Modifier.heightIn(max = 640.dp).animateContentSize(tween(220)).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onConfigureGroq, onDismissOverlay)
+        HorizontalDivider(color = colors.outlineVariant)
+
+        // Everything transient sits here, above the fixed input row.
+        Column(
+          Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+          verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+          state.sourceContext?.let { reference ->
+            Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
+              modifier = Modifier.fillMaxWidth().testTag("overlay_context")) {
+              Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                  Text(
+                    stringResource(
+                      if (reference.source == com.example.context.SharedTextContext.Source.SELECTED) R.string.overlay_selected_text
+                      else R.string.overlay_shared_text
+                    ),
+                    modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+                  )
+                  TextButton(onClick = onRemoveContext, enabled = !busy || state.deciding,
+                    modifier = Modifier.testTag("overlay_remove_context")) { Text(stringResource(R.string.overlay_remove)) }
+                }
+                Text(reference.text, maxLines = 4, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
+                  style = MaterialTheme.typography.bodySmall)
+                Text(stringResource(R.string.overlay_context_hint), color = colors.onSurfaceVariant,
+                  style = MaterialTheme.typography.labelSmall)
               }
             }
-            Text(if (recording) "%d:%02d".format(state.elapsedMs / 60000, state.elapsedMs / 1000 % 60)
-              else "${(4 - state.elapsedMs / 1000).coerceAtLeast(0)} s",
-              style = MaterialTheme.typography.labelSmall, color = accent)
+          }
+
+          if (setupItems.isNotEmpty() && (!simpleMode || state.needsGroqKey)) {
+            SetupChip(setupItems, setupExpanded, enabled = !busy) { setupExpanded = !setupExpanded }
+          }
+
+          if (state.proposalsWaiting > 0) Text(
+            if (state.proposalsWaiting == 1) stringResource(R.string.overlay_proposal_waiting_one)
+            else stringResource(R.string.overlay_proposal_waiting_many, state.proposalsWaiting),
+            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.testTag("overlay_proposals_waiting"))
+
+          if (state.workflowLines.isNotEmpty()) {
+            Text(state.workflowLines.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+          }
+          if (state.workflowActive && idleControls) {
+            Column {
+              if (state.workflowCanContinue) TextButton(onClick = onContinueWorkflow) { Text(stringResource(R.string.overlay_workflow_continue)) }
+              if (state.workflowCanRetry) TextButton(onClick = onRetryWorkflow) { Text(stringResource(R.string.overlay_workflow_retry)) }
+              TextButton(onClick = onCancelWorkflow) { Text(stringResource(R.string.overlay_workflow_cancel)) }
+            }
+          }
+          state.accessSettingsAction?.let { action ->
+            OutlinedButton(onClick = {
+              if (action == android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS) AccessibilitySetup.open(context)
+              else runCatching {
+                context.startActivity(android.content.Intent(action).apply {
+                  if (action == android.provider.Settings.ACTION_MANAGE_WRITE_SETTINGS) {
+                    data = android.net.Uri.fromParts("package", context.packageName, null)
+                  }
+                })
+              }
+            }, enabled = !busy) { Text(stringResource(R.string.overlay_access_settings)) }
+          }
+
+          state.transcript?.let {
+            Text(stringResource(R.string.overlay_heard, it), color = colors.onSurfaceVariant,
+              style = MaterialTheme.typography.bodySmall, maxLines = 3)
+          }
+          if (com.example.BuildConfig.DEBUG) state.voiceLatency?.takeIf { it.finalizationMs != null }?.let {
+            Text(it.summary(), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
+              modifier = Modifier.testTag("overlay_voice_latency"))
+          }
+
+          if (state.needsConfirmation && idleControls) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(stringResource(if (state.queryPreview) R.string.overlay_send_query else R.string.overlay_confirm))
+              }
+              OutlinedButton(onClick = { onConfirm(false) }, shape = MaterialTheme.shapes.small,
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_cancel)) }
+            }
+          }
+          state.appOptions.forEachIndexed { index, app ->
+            OptionRow("${index + 1}. ${app.label}", enabled = idleControls) { onChooseApp(app) }
+          }
+          state.contactOptions.forEachIndexed { index, contact ->
+            OptionRow("${index + 1}. ${contact.name} · ${contact.number}", enabled = idleControls) { onChooseContact(contact) }
+          }
+
+          state.autoSendHealth?.takeIf { it.state != com.example.assist.AutoSendHealth.State.READY }?.let { health ->
+            Text("${health.state.title}. ${health.reason}", color = colors.onSurfaceVariant,
+              style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_autosend_health"))
+            OutlinedButton(onClick = onManualSend, enabled = idleControls,
+              modifier = Modifier.testTag("overlay_manual_send")) {
+              Text(stringResource(if (health.lastUncertain) R.string.overlay_manual_review else R.string.overlay_manual_send))
+            }
+          }
+
+          if (idleControls && !simpleMode) {
+            ExamplesSection(
+              expanded = showExamples,
+              onToggle = { showExamples = !showExamples },
+              learnedPhrases = learnedPhrases,
+              onPick = { example ->
+                onTextFocus()
+                onTextChange(example)
+              },
+            )
           }
         }
-        OutlinedTextField(
-          value = state.text, onValueChange = onTextChange,
-          modifier = Modifier.fillMaxWidth().testTag("overlay_text_input")
-            .onFocusChanged { if (it.isFocused) onTextFocus() },
-          placeholder = { Text("Pedime algo del teléfono o consultá a ${state.contactName}", color = secondary) },
-          enabled = !busy || state.deciding, maxLines = 4, shape = controlShape,
-          keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-          keyboardActions = KeyboardActions(onSend = { if (canSend && !busy) onSend() }),
-          colors = OutlinedTextFieldDefaults.colors(
-            focusedTextColor = Color.White, unfocusedTextColor = Color.White,
-            focusedContainerColor = Color(0xFF191919), unfocusedContainerColor = Color(0xFF191919),
-            disabledContainerColor = Color(0xFF191919), disabledTextColor = secondary,
-            disabledBorderColor = edge, selectionColors = androidx.compose.foundation.text.selection.TextSelectionColors(
-              handleColor = Color.White, backgroundColor = Color(0xFF555555)),
-            cursorColor = accent, focusedBorderColor = accent,
-            unfocusedBorderColor = edge),
+
+        StatusSpace(
+          state = state,
+          hasAudioPermission = hasAudioPermission,
+          simpleMode = simpleMode,
+          onRetry = when {
+            state.mode == FloatingMode.AUDIO_READY && !busy -> onSend
+            state.workflowCanRetry && idleControls -> onRetryWorkflow
+            else -> null
+          },
+          onConfigureContact = onConfigureContact.takeIf { state.error?.contains("contacto") == true },
         )
+
+        if (!simpleMode || state.text.isNotBlank() || state.mode == FloatingMode.TYPING) {
+          OutlinedTextField(
+            value = state.text, onValueChange = onTextChange,
+            modifier = Modifier.fillMaxWidth().testTag("overlay_text_input")
+              .onFocusChanged { if (it.isFocused) onTextFocus() },
+            placeholder = { Text(stringResource(R.string.overlay_placeholder, state.contactName)) },
+            enabled = !busy || state.deciding, maxLines = 4, shape = MaterialTheme.shapes.medium,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { if (canSend && !busy) onSend() }),
+          )
+        }
         state.attachment?.let { attachment ->
           Row(verticalAlignment = Alignment.CenterVertically) {
             Text(attachment.name, modifier = Modifier.weight(1f).testTag("overlay_attachment"),
               maxLines = 2, overflow = TextOverflow.Ellipsis)
             IconButton(onClick = onRemoveAttachment, enabled = !busy) {
-              Icon(Icons.Filled.Close, "Quitar adjunto")
+              Icon(Icons.Filled.Close, stringResource(R.string.overlay_remove_attachment))
             }
           }
         }
-        if (com.example.BuildConfig.DEBUG) state.voiceLatency?.takeIf { it.finalizationMs != null }?.let {
-          Text(it.summary(), color = secondary, style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.testTag("overlay_voice_latency"))
+
+        InputRow(
+          state = state,
+          busy = busy,
+          recording = recording,
+          listening = listening,
+          canSend = canSend,
+          simpleMode = simpleMode,
+          onAttach = { focus.clearFocus(); keyboard?.hide(); onAttach() },
+          onMicrophone = { focus.clearFocus(); keyboard?.hide(); onMicrophone() },
+          onSend = onSend,
+        )
+      }
+    }
+  }
+
+  if (confirmDiscard) {
+    AlertDialog(
+      onDismissRequest = { confirmDiscard = false },
+      title = { Text(stringResource(R.string.overlay_discard_title)) },
+      text = { Text(stringResource(R.string.overlay_discard_text)) },
+      dismissButton = {
+        TextButton(onClick = { confirmDiscard = false }, modifier = Modifier.testTag("overlay_discard_keep")) {
+          Text(stringResource(R.string.overlay_discard_keep))
         }
-        state.transcript?.let { Text("Escuché: $it", color = secondary, style = MaterialTheme.typography.bodySmall, maxLines = 3) }
-        if (state.needsConfirmation && !busy && !recording && !listening) {
-          Row {
-            TextButton(onClick = { onConfirm(true) }) { Text(if (state.queryPreview) "Enviar consulta a Instinct" else "Confirmar") }
-            TextButton(onClick = { onConfirm(false) }) { Text("Cancelar") }
-          }
+      },
+      confirmButton = {
+        TextButton(onClick = { confirmDiscard = false; onDismissOverlay() }, modifier = Modifier.testTag("overlay_discard_confirm")) {
+          Text(stringResource(R.string.overlay_discard_confirm), color = MaterialTheme.colorScheme.error)
         }
-        state.appOptions.forEachIndexed { index, app ->
-          TextButton(onClick = { onChooseApp(app) }, enabled = !busy && !recording && !listening) { Text("${index + 1}. ${app.label}") }
-        }
-        state.contactOptions.forEachIndexed { index, contact ->
-          TextButton(onClick = { onChooseContact(contact) }, enabled = !busy && !recording && !listening) {
-            Text("${index + 1}. ${contact.name} · ${contact.number}")
-          }
-        }
-        if (state.needsGroqKey) TextButton(onClick = onConfigureGroq) { Text("Configurar mi clave de Groq") }
-        if (state.error?.contains("contacto") == true) TextButton(onClick = onConfigureContact) { Text("Configurar contacto de Instinct") }
-          state.autoSendHealth?.takeIf { it.state != com.example.assist.AutoSendHealth.State.READY }?.let { health ->
-          Text("${health.state.title}. ${health.reason}", color = secondary, style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.testTag("overlay_autosend_health"))
-          if (health.state != com.example.assist.AutoSendHealth.State.READY) {
-            TextButton(onClick = onManualSend, enabled = !busy && !recording && !listening,
-              modifier = Modifier.testTag("overlay_manual_send")) {
-              Text(if (health.lastUncertain) "Abrir el chat para revisar" else "Abrir el chat y enviar a mano", color = accent)
-            }
-          }
-        }
-          if (state.needsWhatsAppAccessibility) {
-          Text("Para enviar sin volver a tocar WhatsApp, activá «Insto · accesibilidad» en Android.",
-            color = secondary, style = MaterialTheme.typography.labelSmall)
-          TextButton(onClick = {
-            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS))
-          }, modifier = Modifier.testTag("overlay_enable_auto_send")) {
-            Text("Activar envío automático", color = accent)
-          }
-        }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.SpaceBetween) {
-          IconButton(onClick = { focus.clearFocus(); keyboard?.hide(); onAttach() },
-            enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
-            Icon(Icons.Filled.Add, "Adjuntar imagen o documento", tint = accent)
-          }
-          IconButton(
-            onClick = { focus.clearFocus(); keyboard?.hide(); onMicrophone() },
-            enabled = !busy && !recording && !listening && state.attachment == null,
-            modifier = Modifier.size(48.dp).background(Color(0xFF292929), controlShape)
-              .testTag("overlay_microphone"),
-          ) {
-            Icon(Icons.Filled.Mic, "Activar escucha", tint = if (busy || recording || listening) secondary else accent)
-          }
-          Button(onClick = onSend, enabled = canSend && !busy,
-            shape = controlShape,
-            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black,
-              disabledContainerColor = Color(0xFF292929), disabledContentColor = secondary),
-            modifier = Modifier.height(48.dp).testTag("overlay_send_button")) {
-            if (busy) CircularProgressIndicator(Modifier.size(18.dp), color = secondary, strokeWidth = 2.dp)
-            else Icon(Icons.AutoMirrored.Filled.Send, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text(if (state.mode == FloatingMode.AUDIO_READY) "REINTENTAR" else "LISTO", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+      },
+    )
+  }
+}
+
+@Composable
+private fun OverlayHeader(
+  state: FloatingAssistantState,
+  busy: Boolean,
+  keyboardHide: () -> Unit,
+  onInstinct: () -> Unit,
+  onSettings: () -> Unit,
+  onClose: () -> Unit,
+) {
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    // Labelled so it reads as «open Instinct's chat», not as a generic chat icon.
+    FilledTonalButton(
+      onClick = { keyboardHide(); onInstinct() },
+      enabled = !busy,
+      shape = MaterialTheme.shapes.small,
+      contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+      modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_instinct_button"),
+    ) {
+      Icon(
+        painterResource(R.drawable.ic_chat_bubble),
+        stringResource(if (state.text.isBlank()) R.string.overlay_open_instinct else R.string.overlay_send_to_instinct),
+        modifier = Modifier.size(18.dp),
+      )
+      Spacer(Modifier.width(6.dp))
+      Text(state.contactName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+    }
+    Spacer(Modifier.width(10.dp))
+    Column(Modifier.weight(1f)) {
+      Text(stringResource(R.string.overlay_title, state.contactName), fontWeight = FontWeight.Bold,
+        style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(stringResource(R.string.overlay_subtitle), color = MaterialTheme.colorScheme.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall, maxLines = 1)
+    }
+    IconButton(onClick = onSettings, enabled = !busy) {
+      Icon(Icons.Filled.Settings, stringResource(R.string.overlay_settings),
+        tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    IconButton(onClick = onClose, modifier = Modifier.testTag("overlay_close_button")) {
+      Icon(Icons.Filled.Close, stringResource(R.string.overlay_close), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+  }
+}
+
+@Composable
+private fun SetupChip(items: List<SetupItem>, expanded: Boolean, enabled: Boolean, onToggle: () -> Unit) {
+  val colors = MaterialTheme.colorScheme
+  Surface(shape = MaterialTheme.shapes.medium, color = colors.tertiaryContainer, contentColor = colors.onTertiaryContainer,
+    modifier = Modifier.fillMaxWidth()) {
+    Column {
+      Row(
+        Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = 48.dp)
+          .padding(horizontal = 12.dp).testTag("overlay_setup_chip"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        Icon(Icons.Filled.WarningAmber, null, modifier = Modifier.size(18.dp))
+        Text(pluralStringResource(R.plurals.overlay_setup_chip, items.size, items.size),
+          modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+        Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
+      }
+      AnimatedVisibility(expanded) {
+        Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) {
+          items.forEach { item ->
+            TextButton(
+              onClick = item.onClick, enabled = enabled,
+              modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .then(item.tag?.let { Modifier.testTag(it) } ?: Modifier),
+            ) { Text(item.label, modifier = Modifier.fillMaxWidth(), color = colors.onTertiaryContainer) }
           }
         }
       }
     }
+  }
+}
+
+@Composable
+private fun ExamplesSection(expanded: Boolean, onToggle: () -> Unit, learnedPhrases: List<String>, onPick: (String) -> Unit) {
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+    TextButton(onClick = onToggle) {
+      Text(stringResource(if (expanded) R.string.overlay_examples_hide else R.string.overlay_examples),
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    AnimatedVisibility(expanded) {
+      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("overlay_examples")) {
+          (learnedPhrases + requestExamples).distinct().forEach { example ->
+            SuggestionChip(onClick = { onPick(example) }, label = { Text(example) }, shape = MaterialTheme.shapes.small)
+          }
+        }
+        Text(stringResource(R.string.overlay_examples_note), color = MaterialTheme.colorScheme.onSurfaceVariant,
+          style = MaterialTheme.typography.labelSmall)
+      }
+    }
+  }
+}
+
+@Composable
+private fun OptionRow(label: String, enabled: Boolean, onClick: () -> Unit) {
+  Surface(
+    onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.small,
+    color = MaterialTheme.colorScheme.surfaceVariant,
+    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+  ) {
+    Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
+      Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
+  }
+}
+
+private sealed interface StatusContent {
+  data class Error(val message: String) : StatusContent
+  data class Info(val line: String, val detail: String?, val wave: Boolean) : StatusContent
+}
+
+/** The single status area above the field. Errors look different from states and are announced assertively. */
+@Composable
+private fun StatusSpace(
+  state: FloatingAssistantState,
+  hasAudioPermission: Boolean,
+  simpleMode: Boolean,
+  onRetry: (() -> Unit)?,
+  onConfigureContact: (() -> Unit)?,
+) {
+  val colors = MaterialTheme.colorScheme
+  val busy = state.mode == FloatingMode.SENDING
+  val modeLine = when (state.mode) {
+    FloatingMode.LISTENING -> stringResource(R.string.overlay_mode_listening)
+    FloatingMode.RECORDING -> stringResource(R.string.overlay_mode_recording)
+    FloatingMode.TYPING -> stringResource(R.string.overlay_mode_typing)
+    FloatingMode.SENDING -> state.status ?: stringResource(R.string.overlay_mode_sending)
+    FloatingMode.AUDIO_READY -> stringResource(R.string.overlay_mode_audio_ready)
+    FloatingMode.IDLE -> when {
+      simpleMode -> stringResource(R.string.overlay_car_mode)
+      hasAudioPermission -> stringResource(R.string.overlay_mode_idle)
+      else -> stringResource(R.string.overlay_mode_idle_no_mic)
+    }
+  }
+  val content: StatusContent = state.error?.let { StatusContent.Error(it) }
+    ?: StatusContent.Info(modeLine, state.status.takeIf { !busy }, state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING)
+
+  AnimatedContent(
+    targetState = content,
+    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+    contentKey = { if (it is StatusContent.Error) "error:${it.message}" else "info:${(it as StatusContent.Info).line}" },
+    label = "overlay_status",
+  ) { shown ->
+    when (shown) {
+      is StatusContent.Error -> Surface(
+        shape = MaterialTheme.shapes.medium, color = colors.errorContainer, contentColor = colors.onErrorContainer,
+        modifier = Modifier.fillMaxWidth().testTag("overlay_error"),
+      ) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Icon(Icons.Filled.ErrorOutline, null, modifier = Modifier.size(20.dp))
+            Text(shown.message, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
+              modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive })
+          }
+          if (onRetry != null || onConfigureContact != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              onRetry?.let {
+                AssistChip(onClick = it, label = { Text(stringResource(R.string.overlay_retry)) },
+                  leadingIcon = { Icon(Icons.Filled.Replay, null, Modifier.size(AssistChipDefaults.IconSize)) },
+                  modifier = Modifier.testTag("overlay_error_retry"))
+              }
+              onConfigureContact?.let {
+                AssistChip(onClick = it, label = { Text(stringResource(R.string.overlay_configure_contact)) })
+              }
+            }
+          }
+        }
+      }
+      is StatusContent.Info -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.bodySmall,
+          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        shown.detail?.let {
+          Text(it, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        }
+        if (shown.wave) Waveform(state)
+      }
+    }
+  }
+}
+
+@Composable
+private fun Waveform(state: FloatingAssistantState) {
+  val accent = if (state.mode == FloatingMode.RECORDING) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+  Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Canvas(Modifier.weight(1f).height(26.dp)) {
+      repeat(32) { i ->
+        val shape = 0.25f + 0.75f * kotlin.math.abs(kotlin.math.sin(i * 1.7f))
+        val half = 2f + size.height * 0.45f * state.amplitude * shape
+        val x = size.width * (i + 0.5f) / 32f
+        drawLine(accent, Offset(x, size.height / 2 - half),
+          Offset(x, size.height / 2 + half), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Round)
+      }
+    }
+    Text(if (state.mode == FloatingMode.RECORDING) "%d:%02d".format(state.elapsedMs / 60000, state.elapsedMs / 1000 % 60)
+      else "${(4 - state.elapsedMs / 1000).coerceAtLeast(0)} s",
+      style = MaterialTheme.typography.labelSmall, color = accent)
+  }
+}
+
+@Composable
+private fun InputRow(
+  state: FloatingAssistantState,
+  busy: Boolean,
+  recording: Boolean,
+  listening: Boolean,
+  canSend: Boolean,
+  simpleMode: Boolean,
+  onAttach: () -> Unit,
+  onMicrophone: () -> Unit,
+  onSend: () -> Unit,
+) {
+  val micEnabled = !busy && !recording && !listening && state.attachment == null
+  // The microphone becomes «Enviar» once there is written text.
+  val showMic = state.text.isBlank()
+  val (label, icon) = primaryButton(state.mode, recording || listening)
+  if (simpleMode && showMic) {
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
+      verticalArrangement = Arrangement.spacedBy(12.dp)) {
+      FilledIconButton(
+        onClick = onMicrophone, enabled = micEnabled, shape = CircleShape,
+        modifier = Modifier.size(112.dp).testTag("overlay_microphone"),
+      ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone), modifier = Modifier.size(52.dp)) }
+      if (recording || listening || state.mode == FloatingMode.AUDIO_READY || busy) {
+        PrimaryButton(label, icon, canSend, busy, onSend, Modifier.fillMaxWidth())
+      }
+    }
+    return
+  }
+  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (!simpleMode) {
+      IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
+        Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach))
+      }
+    }
+    Spacer(Modifier.weight(1f))
+    if (showMic) {
+      FilledTonalIconButton(
+        onClick = onMicrophone, enabled = micEnabled,
+        modifier = Modifier.size(48.dp).testTag("overlay_microphone"),
+      ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone)) }
+    }
+    PrimaryButton(label, icon, canSend, busy, onSend)
+  }
+}
+
+@Composable
+private fun primaryButton(mode: FloatingMode, capturing: Boolean): Pair<String, ImageVector> = when {
+  capturing -> stringResource(R.string.overlay_button_done) to Icons.Filled.Check
+  mode == FloatingMode.AUDIO_READY -> stringResource(R.string.overlay_button_retry) to Icons.Filled.Replay
+  else -> stringResource(R.string.overlay_button_send) to Icons.AutoMirrored.Filled.Send
+}
+
+@Composable
+private fun PrimaryButton(
+  label: String,
+  icon: ImageVector,
+  canSend: Boolean,
+  busy: Boolean,
+  onSend: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  Button(onClick = onSend, enabled = canSend && !busy, shape = MaterialTheme.shapes.small,
+    modifier = modifier.height(48.dp).testTag("overlay_send_button")) {
+    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+    else Icon(icon, null, modifier = Modifier.size(18.dp))
+    Spacer(Modifier.width(8.dp))
+    Text(label, style = MaterialTheme.typography.labelLarge)
   }
 }

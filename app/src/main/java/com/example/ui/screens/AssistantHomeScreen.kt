@@ -1,7 +1,13 @@
 package com.example.ui.screens
 
 import android.content.Intent
-import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,7 +20,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -22,28 +28,27 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Assistant
 import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PersonAdd
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
@@ -51,8 +56,6 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,24 +70,34 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.assist.AssistActivity
 import com.example.data.FloatingPillMode
 import com.example.data.OrbHoldBehavior
 import com.example.data.PinnedContact
 import com.example.data.VolumeKeyTrigger
 import com.example.data.WhatsAppFlavor
+import com.example.ui.AccessibilitySetup
 import com.example.ui.PingAssistUiState
 import com.example.ui.components.PingOrb
-import com.example.ui.components.SettingsCategory
-import com.example.ui.components.SettingsChoices
-import com.example.ui.components.SettingsDescription
-import com.example.ui.components.SettingsSwitch
 import com.example.whatsapp.PhoneNumberUtils
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+
+/** One thing still to turn on, in the order the readiness card offers them. */
+private data class ReadinessStep(
+  val label: String,
+  val done: Boolean,
+  val icon: ImageVector,
+  val tag: String,
+  val onClick: () -> Unit,
+)
 
 @Composable
 fun AssistantHomeScreen(
@@ -117,7 +130,8 @@ fun AssistantHomeScreen(
 ) {
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
-  var showSetupSheet by rememberSaveable { mutableStateOf(false) }
+  // null: home. Otherwise the settings screen, opened on that row ("" opens it with nothing expanded).
+  var settingsEntry by rememberSaveable { mutableStateOf<String?>(null) }
 
   LaunchedEffect(uiState.statusBanner) {
     val msg = uiState.statusBanner
@@ -131,6 +145,30 @@ fun AssistantHomeScreen(
   val route = uiState.effectiveRoute
   val displayContact = route.contact ?: prefs.pinnedContact
   val system = uiState.systemState
+  val healthIssues = rememberHealthIssueCount()
+  val instinct = rememberInstinctSummary()
+  val openSettings: (String?) -> Unit = { settingsEntry = it ?: "" }
+  val talkToInsto = {
+    runCatching {
+      context.startActivity(Intent(context, AssistActivity::class.java).apply {
+        action = Intent.ACTION_ASSIST
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      })
+    }
+    Unit
+  }
+
+  val steps = listOf(
+    ReadinessStep(stringResource(R.string.home_ready_contact), displayContact != null, Icons.Filled.PersonAdd,
+      "readiness_contact", onEditContactClick),
+    ReadinessStep(stringResource(R.string.home_ready_mic), hasAudioPermission, Icons.Filled.Mic,
+      "mic_permission_pill", onRequestAudioPermission),
+    ReadinessStep(stringResource(R.string.home_ready_assistant), system.isDefaultAssistant, Icons.Filled.Assistant,
+      "assistant_role_badge", onSetDefaultAssistantClick),
+    // The same Accessibility flow as Ajustes and the floating panel.
+    ReadinessStep(stringResource(R.string.home_ready_accessibility), system.isAutoSendEnabled, Icons.Filled.AccessibilityNew,
+      "accessibility_settings_button") { AccessibilitySetup.open(context) },
+  )
 
   Scaffold(
     modifier = modifier.fillMaxSize(),
@@ -150,79 +188,154 @@ fun AssistantHomeScreen(
       }
     },
   ) { innerPadding ->
-    Box(
+    AnimatedContent(
+      targetState = settingsEntry,
+      transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+      contentKey = { it != null },
+      label = "home_settings",
+      modifier = Modifier.fillMaxSize().padding(innerPadding),
+    ) { entry ->
+      if (entry != null) {
+        AssistantSettingsScreen(
+          uiState = uiState,
+          initialEntry = entry.ifEmpty { null },
+          onBack = { settingsEntry = null },
+          onOpenProviderSettings = onOpenProviderSettings,
+          onOpenLearnedPhrases = onOpenLearnedPhrases,
+          onConfigurationImported = onConfigurationImported,
+          onSelectOrbHoldBehavior = onSelectOrbHoldBehavior,
+          onSelectWhatsAppFlavor = onSelectWhatsAppFlavor,
+          onSelectVolumeKeyTrigger = onSelectVolumeKeyTrigger,
+          onSelectFloatingPillMode = onSelectFloatingPillMode,
+          onToggleEyesFreeCues = onToggleEyesFreeCues,
+          onTestAudioCue = onTestAudioCue,
+          onToggleBoomerangReturn = onToggleBoomerangReturn,
+          onToggleCarBtAutoVoice = onToggleCarBtAutoVoice,
+          onToggleNightWindow = onToggleNightWindow,
+          onEditDrivingContactClick = onEditDrivingContactClick,
+          onClearDrivingContact = onClearDrivingContact,
+          onSetDefaultAssistantClick = onSetDefaultAssistantClick,
+          onClearLogs = onClearLogs,
+          healthIssues = healthIssues,
+        )
+      } else {
+        HomeContent(
+          uiState = uiState,
+          hasAudioPermission = hasAudioPermission,
+          displayContact = displayContact,
+          steps = steps,
+          healthIssues = healthIssues,
+          instinct = instinct,
+          onOpenSettings = openSettings,
+          onTalkToInsto = talkToInsto,
+          onEditContactClick = onEditContactClick,
+          onTapOpenChat = onTapOpenChat,
+          onStartRecording = onStartRecording,
+          onStopAndSend = onStopAndSend,
+          onCancelRecording = onCancelRecording,
+          onRequestAudioPermission = onRequestAudioPermission,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+private fun HomeContent(
+  uiState: PingAssistUiState,
+  hasAudioPermission: Boolean,
+  displayContact: PinnedContact?,
+  steps: List<ReadinessStep>,
+  healthIssues: Int,
+  instinct: InstinctSummary?,
+  onOpenSettings: (String?) -> Unit,
+  onTalkToInsto: () -> Unit,
+  onEditContactClick: () -> Unit,
+  onTapOpenChat: () -> Unit,
+  onStartRecording: () -> Boolean,
+  onStopAndSend: () -> Unit,
+  onCancelRecording: () -> Unit,
+  onRequestAudioPermission: () -> Unit,
+) {
+  val prefs = uiState.preferences
+  val route = uiState.effectiveRoute
+  val system = uiState.systemState
+  // In the car or with Bluetooth audio: a big microphone, fewer controls.
+  val simple = route.isCarOrBluetoothActive
+  val pending = steps.filterNot { it.done }
+
+  Box(
+    modifier =
+      Modifier.fillMaxSize()
+        .background(
+          Brush.verticalGradient(
+            colors =
+              listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
+                MaterialTheme.colorScheme.background,
+                MaterialTheme.colorScheme.background,
+              )
+          )
+        ),
+    contentAlignment = Alignment.TopCenter,
+  ) {
+    Column(
       modifier =
-        Modifier.fillMaxSize()
-          .background(
-            Brush.verticalGradient(
-              colors =
-                listOf(
-                  MaterialTheme.colorScheme.primary.copy(alpha = 0.09f),
-                  MaterialTheme.colorScheme.background,
-                  MaterialTheme.colorScheme.background,
-                )
-            )
-          )
-          .padding(innerPadding),
-      contentAlignment = Alignment.Center,
+        Modifier.widthIn(max = 580.dp)
+          .fillMaxSize()
+          .verticalScroll(rememberScrollState())
+          .padding(horizontal = 20.dp, vertical = 16.dp)
+          .animateContentSize(),
+      verticalArrangement = Arrangement.spacedBy(16.dp),
+      horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-      Column(
-        modifier =
-          Modifier.widthIn(max = 580.dp)
-            .fillMaxSize()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.SpaceBetween,
-        horizontalAlignment = Alignment.CenterHorizontally,
-      ) {
-        // Top Header + Pinned Contact
-        Column(
-          modifier = Modifier.fillMaxWidth(),
-          verticalArrangement = Arrangement.spacedBy(12.dp),
+      HomeHeader(
+        contextLabel = route.activeContextLabel,
+        simple = simple,
+        healthIssues = healthIssues,
+        onOpenSettings = onOpenSettings,
+      )
+
+      if (!simple) {
+        PinnedContactCard(
+          contact = displayContact,
+          hasWhatsApp = system.installedWhatsApp.hasAnyWhatsApp,
+          isCarOrBluetoothActive = route.isCarOrBluetoothActive,
+          onEditClick = onEditContactClick,
+        )
+      }
+
+      if (!simple || pending.isNotEmpty()) {
+        ReadinessCard(steps)
+      }
+
+      if (simple) {
+        BigTalkButton(onTalkToInsto)
+      } else {
+        Button(
+          onClick = onTalkToInsto,
+          shape = MaterialTheme.shapes.large,
+          modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("talk_to_insto_button"),
         ) {
-          Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-          ) {
-            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-              Text(
-                text = "Insto",
-                style = MaterialTheme.typography.headlineMedium,
-                color = MaterialTheme.colorScheme.onBackground,
-              )
-              Text(
-                text = route.activeContextLabel ?: "Direct WhatsApp assistant",
-                style = MaterialTheme.typography.bodyMedium,
-                color =
-                  if (route.activeContextLabel != null) MaterialTheme.colorScheme.primary
-                  else MaterialTheme.colorScheme.onSurfaceVariant,
-              )
-            }
-
-            OutlinedButton(
-              onClick = { showSetupSheet = true },
-              shape = RoundedCornerShape(20.dp),
-              modifier = Modifier.height(48.dp).testTag("open_setup_sheet_button"),
-            ) {
-              Icon(
-                imageVector = Icons.Filled.Tune,
-                contentDescription = null,
-                modifier = Modifier.size(18.dp),
-              )
-              Spacer(modifier = Modifier.width(6.dp))
-              Text("Ajustes")
-            }
+          Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(24.dp))
+          Spacer(Modifier.width(10.dp))
+          Column(horizontalAlignment = Alignment.Start) {
+            Text(stringResource(R.string.home_talk_to_insto), style = MaterialTheme.typography.titleMedium)
+            Text(stringResource(R.string.home_talk_to_insto_hint), style = MaterialTheme.typography.bodySmall,
+              maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
-
-          PinnedContactCard(
-            contact = displayContact,
-            hasWhatsApp = system.installedWhatsApp.hasAnyWhatsApp,
-            isCarOrBluetoothActive = route.isCarOrBluetoothActive,
-            onEditClick = onEditContactClick,
-          )
         }
+      }
 
-        // Centerpiece: Direct Action Orb (no intermediate menu!)
+      // The orb is now the WhatsApp shortcut, and says so.
+      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+          text = stringResource(R.string.home_whatsapp_shortcut_title) +
+            (displayContact?.displayName?.let { " · $it" } ?: ""),
+          style = MaterialTheme.typography.titleMedium,
+          color = MaterialTheme.colorScheme.onSurfaceVariant,
+          textAlign = TextAlign.Center,
+        )
         PingOrb(
           contactName = displayContact?.displayName,
           recordingState = uiState.recordingState,
@@ -235,338 +348,188 @@ fun AssistantHomeScreen(
           onStopAndSend = onStopAndSend,
           onCancelRecording = onCancelRecording,
           onRequestAudioPermission = onRequestAudioPermission,
-          orbSize = 200.dp,
+          orbSize = if (simple) 150.dp else 168.dp,
+          compactMode = simple,
         )
+      }
 
-        // Bottom Compact Readiness Strip
-        Row(
-          modifier = Modifier.fillMaxWidth(),
-          horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-          if (!hasAudioPermission) {
-            StatusPill(
-              label = "Enable Mic",
-              active = false,
-              icon = Icons.Filled.WarningAmber,
-              onClick = onRequestAudioPermission,
-              modifier = Modifier.weight(1f).testTag("mic_permission_pill"),
+      if (!simple) {
+        InstinctSummaryCard(instinct) { onOpenSettings(SettingsKeys.PROPOSALS) }
+      }
+    }
+  }
+}
+
+@Composable
+private fun HomeHeader(contextLabel: String?, simple: Boolean, healthIssues: Int, onOpenSettings: (String?) -> Unit) {
+  Row(
+    modifier = Modifier.fillMaxWidth(),
+    horizontalArrangement = Arrangement.SpaceBetween,
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(Modifier.weight(1f).padding(end = 8.dp)) {
+      Text(
+        text = stringResource(R.string.app_name),
+        style = MaterialTheme.typography.headlineMedium,
+        color = MaterialTheme.colorScheme.onBackground,
+      )
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        if (simple) {
+          Icon(Icons.Filled.DirectionsCar, contentDescription = stringResource(R.string.home_car_mode_description),
+            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+          Spacer(Modifier.width(4.dp))
+        }
+        Text(
+          text = contextLabel ?: if (simple) stringResource(R.string.home_car_mode) else stringResource(R.string.home_subtitle),
+          style = MaterialTheme.typography.bodyMedium,
+          color =
+            if (contextLabel != null || simple) MaterialTheme.colorScheme.primary
+            else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+      }
+    }
+
+    if (healthIssues > 0) {
+      val description = stringResource(R.string.home_health_badge_description, healthIssues)
+      Surface(
+        onClick = { onOpenSettings(SettingsKeys.HEALTH) },
+        shape = MaterialTheme.shapes.small,
+        color = MaterialTheme.colorScheme.errorContainer,
+        contentColor = MaterialTheme.colorScheme.onErrorContainer,
+        modifier = Modifier.padding(end = 8.dp).heightIn(min = 48.dp).testTag("health_badge")
+          .semantics { contentDescription = description },
+      ) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+          Icon(Icons.Filled.WarningAmber, contentDescription = null, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(4.dp))
+          Text(stringResource(R.string.home_health_badge, healthIssues), style = MaterialTheme.typography.labelLarge)
+        }
+      }
+    }
+
+    OutlinedButton(
+      onClick = { onOpenSettings(null) },
+      shape = MaterialTheme.shapes.large,
+      modifier = Modifier.height(48.dp).testTag("open_setup_sheet_button"),
+    ) {
+      Icon(imageVector = Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+      Spacer(modifier = Modifier.width(6.dp))
+      Text(stringResource(R.string.home_settings))
+    }
+  }
+}
+
+@Composable
+private fun BigTalkButton(onClick: () -> Unit) {
+  Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    FilledIconButton(
+      onClick = onClick,
+      shape = CircleShape,
+      modifier = Modifier.size(168.dp).testTag("talk_to_insto_button"),
+    ) {
+      Icon(Icons.Filled.Mic, contentDescription = stringResource(R.string.home_talk_to_insto), modifier = Modifier.size(72.dp))
+    }
+    Text(stringResource(R.string.home_talk_to_insto), style = MaterialTheme.typography.titleLarge)
+  }
+}
+
+/** One card instead of three status pills: «Todo listo» or «N cosas por activar», leading to the next step. */
+@Composable
+private fun ReadinessCard(steps: List<ReadinessStep>) {
+  val pending = steps.filterNot { it.done }
+  val ready = pending.isEmpty()
+  var showAll by rememberSaveable { mutableStateOf(false) }
+  val colors = MaterialTheme.colorScheme
+  Surface(
+    shape = MaterialTheme.shapes.large,
+    color = if (ready) colors.primaryContainer.copy(alpha = 0.55f) else colors.tertiaryContainer.copy(alpha = 0.75f),
+    contentColor = if (ready) colors.onPrimaryContainer else colors.onTertiaryContainer,
+    border = BorderStroke(1.dp, (if (ready) colors.primary else colors.tertiary).copy(alpha = 0.35f)),
+    modifier = Modifier.fillMaxWidth().testTag("readiness_card"),
+  ) {
+    Column(Modifier.animateContentSize()) {
+      Row(
+        Modifier.fillMaxWidth()
+          .clickable { if (ready) showAll = !showAll else pending.first().onClick() }
+          .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+      ) {
+        Icon(if (ready) Icons.Filled.CheckCircle else Icons.Filled.WarningAmber, contentDescription = null)
+        Column(Modifier.weight(1f)) {
+          Text(
+            if (ready) stringResource(R.string.home_ready_all)
+            else pluralStringResource(R.plurals.home_ready_pending, pending.size, pending.size),
+            style = MaterialTheme.typography.titleMedium,
+          )
+          Text(
+            if (ready) stringResource(R.string.home_ready_all_detail)
+            else stringResource(R.string.home_ready_next, pending.first().label),
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2, overflow = TextOverflow.Ellipsis,
+          )
+        }
+        if (!ready) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
+      }
+      AnimatedVisibility(!ready || showAll) {
+        Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
+          (if (ready) steps else pending).forEach { step ->
+            Row(
+              Modifier.fillMaxWidth().clip(MaterialTheme.shapes.small)
+                .clickable(onClick = step.onClick).heightIn(min = 48.dp)
+                .padding(horizontal = 8.dp).testTag(step.tag),
+              verticalAlignment = Alignment.CenterVertically,
+              horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+              Icon(
+                if (step.done) Icons.Filled.CheckCircle else Icons.Filled.RadioButtonUnchecked,
+                contentDescription = null, modifier = Modifier.size(20.dp),
+              )
+              Icon(step.icon, contentDescription = null, modifier = Modifier.size(18.dp))
+              Text(step.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun InstinctSummaryCard(summary: InstinctSummary?, onClick: () -> Unit) {
+  Card(
+    onClick = onClick,
+    shape = MaterialTheme.shapes.large,
+    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+    modifier = Modifier.fillMaxWidth().testTag("instinct_summary"),
+  ) {
+    AnimatedContent(targetState = summary, label = "instinct_summary") { shown ->
+      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(stringResource(R.string.home_instinct_title), style = MaterialTheme.typography.titleMedium)
+        when {
+          shown == null -> Text("…", style = MaterialTheme.typography.bodyMedium)
+          !shown.enabled -> Text(stringResource(R.string.home_instinct_off), style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+          else -> {
+            Text(
+              if (shown.pending == 0) stringResource(R.string.home_instinct_no_pending)
+              else pluralStringResource(R.plurals.home_instinct_pending, shown.pending, shown.pending),
+              style = MaterialTheme.typography.bodyMedium,
+              fontWeight = if (shown.pending > 0) FontWeight.SemiBold else FontWeight.Normal,
+              color = if (shown.pending > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            )
+            Text(
+              shown.lastAction?.let { stringResource(R.string.home_instinct_last, it) }
+                ?: stringResource(R.string.home_instinct_last_none),
+              style = MaterialTheme.typography.bodySmall,
+              color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
           }
-
-          StatusPill(
-            label = if (system.isDefaultAssistant) "Assistant On" else "Set Assistant",
-            active = system.isDefaultAssistant,
-            icon = if (system.isDefaultAssistant) Icons.Filled.CheckCircle else Icons.Filled.Assistant,
-            onClick = onSetDefaultAssistantClick,
-            modifier = Modifier.weight(1f).testTag("assistant_role_badge"),
-          )
-
-          StatusPill(
-            label = if (system.isAutoSendEnabled) "Auto-Send On" else "Auto-Send",
-            active = system.isAutoSendEnabled,
-            icon =
-              if (system.isAutoSendEnabled) Icons.Filled.CheckCircle
-              else Icons.Filled.AccessibilityNew,
-            onClick = {
-              runCatching {
-                context.startActivity(
-                  Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                  }
-                )
-              }
-            },
-            modifier = Modifier.weight(1f).testTag("accessibility_settings_button"),
-          )
         }
       }
     }
-  }
-
-  if (showSetupSheet) {
-    AssistantSetupSheet(
-      uiState = uiState,
-      onDismiss = { showSetupSheet = false },
-      onOpenProviderSettings = onOpenProviderSettings,
-      onOpenLearnedPhrases = onOpenLearnedPhrases,
-      onConfigurationImported = onConfigurationImported,
-      onSelectOrbHoldBehavior = onSelectOrbHoldBehavior,
-      onSelectWhatsAppFlavor = onSelectWhatsAppFlavor,
-      onSelectVolumeKeyTrigger = onSelectVolumeKeyTrigger,
-      onSelectFloatingPillMode = onSelectFloatingPillMode,
-      onToggleEyesFreeCues = onToggleEyesFreeCues,
-      onTestAudioCue = onTestAudioCue,
-      onToggleBoomerangReturn = onToggleBoomerangReturn,
-      onToggleCarBtAutoVoice = onToggleCarBtAutoVoice,
-      onToggleNightWindow = onToggleNightWindow,
-      onEditDrivingContactClick = {
-        showSetupSheet = false
-        onEditDrivingContactClick()
-      },
-      onClearDrivingContact = onClearDrivingContact,
-      onSetDefaultAssistantClick = onSetDefaultAssistantClick,
-      onOpenAccessibilitySettings = {
-        runCatching {
-          context.startActivity(
-            Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).apply {
-              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-          )
-        }
-      },
-      onClearLogs = onClearLogs,
-    )
-  }
-}
-
-@Composable
-private fun StatusPill(
-  label: String,
-  active: Boolean,
-  icon: ImageVector,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  Surface(
-    shape = RoundedCornerShape(16.dp),
-    color =
-      if (active) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
-      else MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.75f),
-    border =
-      BorderStroke(
-        width = 1.dp,
-        color =
-          if (active) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
-          else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.4f),
-      ),
-    modifier = modifier.height(48.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick),
-  ) {
-    Row(
-      modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
-      verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.Center,
-    ) {
-      Icon(
-        imageVector = icon,
-        contentDescription = null,
-        tint =
-          if (active) MaterialTheme.colorScheme.onPrimaryContainer
-          else MaterialTheme.colorScheme.onTertiaryContainer,
-        modifier = Modifier.size(16.dp),
-      )
-      Spacer(modifier = Modifier.width(6.dp))
-      Text(
-        text = label,
-        style = MaterialTheme.typography.labelLarge,
-        color =
-          if (active) MaterialTheme.colorScheme.onPrimaryContainer
-          else MaterialTheme.colorScheme.onTertiaryContainer,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-      )
-    }
-  }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun AssistantSetupSheet(
-  uiState: PingAssistUiState,
-  onDismiss: () -> Unit,
-  onOpenProviderSettings: () -> Unit,
-  onOpenLearnedPhrases: () -> Unit = {},
-  onConfigurationImported: () -> Unit = {},
-  onSelectOrbHoldBehavior: (OrbHoldBehavior) -> Unit,
-  onSelectWhatsAppFlavor: (WhatsAppFlavor) -> Unit,
-  onSelectVolumeKeyTrigger: (VolumeKeyTrigger) -> Unit,
-  onSelectFloatingPillMode: (FloatingPillMode) -> Unit,
-  onToggleEyesFreeCues: (Boolean) -> Unit,
-  onTestAudioCue: () -> Unit,
-  onToggleBoomerangReturn: (Boolean) -> Unit,
-  onToggleCarBtAutoVoice: (Boolean) -> Unit,
-  onToggleNightWindow: (Boolean) -> Unit,
-  onEditDrivingContactClick: () -> Unit,
-  onClearDrivingContact: () -> Unit,
-  onSetDefaultAssistantClick: () -> Unit,
-  onOpenAccessibilitySettings: () -> Unit,
-  onClearLogs: () -> Unit,
-) {
-  val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-  val prefs = uiState.preferences
-  val system = uiState.systemState
-
-  var confirmClearLogs by rememberSaveable { mutableStateOf(false) }
-  var expandedCategory by rememberSaveable { mutableStateOf<String?>(null) }
-  val toggleCategory: (String) -> Unit = { category ->
-    expandedCategory = if (expandedCategory == category) null else category
-  }
-
-  ModalBottomSheet(
-    onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = MaterialTheme.colorScheme.background,
-  ) {
-    Column(
-      Modifier.align(Alignment.CenterHorizontally).widthIn(max = 620.dp).fillMaxWidth()
-        .navigationBarsPadding().verticalScroll(rememberScrollState())
-        .padding(start = 20.dp, end = 20.dp, bottom = 24.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Ajustes", Modifier.weight(1f), style = MaterialTheme.typography.headlineMedium)
-        IconButton(onClick = onDismiss) {
-          Icon(Icons.Filled.Close, contentDescription = "Cerrar ajustes")
-        }
-      }
-
-      SettingsCategory("Asistente y accesos rápidos", expandedCategory == "access", { toggleCategory("access") }) {
-        Text("Asistente predeterminado", style = MaterialTheme.typography.titleMedium)
-        SettingsDescription(
-          if (system.isDefaultAssistant) "Insto está activo como asistente de Android."
-          else "Elegí Insto en Android para abrir el panel flotante y hablar o escribir.",
-          modifier = Modifier.testTag("floating_assistant_hint"),
-        )
-        OutlinedButton(onClick = onSetDefaultAssistantClick, modifier = Modifier.testTag("set_default_assistant_button")) {
-          Text(if (system.isDefaultAssistant) "Cambiar asistente" else "Elegir asistente")
-        }
-        HorizontalDivider()
-        Text("Servicio de accesibilidad", style = MaterialTheme.typography.titleMedium)
-        SettingsDescription(
-          if (system.isAutoSendEnabled) "Activo. Controla los atajos de volumen, el botón flotante y el envío automático."
-          else "Activá «Insto · accesibilidad» en Android para usar los atajos de volumen, el botón flotante y el envío automático.",
-        )
-        OutlinedButton(onClick = onOpenAccessibilitySettings) { Text("Abrir Accesibilidad") }
-        Text("Mantener presionado un botón de volumen", style = MaterialTheme.typography.titleMedium)
-        SettingsChoices(VolumeKeyTrigger.entries, prefs.volumeKeyTrigger, onSelectVolumeKeyTrigger, label = {
-          when (it) {
-            VolumeKeyTrigger.DISABLED -> "Desactivado"
-            VolumeKeyTrigger.VOLUME_DOWN_HOLD -> "Bajar volumen"
-            VolumeKeyTrigger.VOLUME_UP_HOLD -> "Subir volumen"
-          }
-        })
-        Text("Botón flotante", style = MaterialTheme.typography.titleMedium)
-        SettingsChoices(FloatingPillMode.entries, prefs.floatingPillMode, onSelectFloatingPillMode, label = {
-          when (it) {
-            FloatingPillMode.OFF -> "Oculto"
-            FloatingPillMode.CAR_OR_BLUETOOTH_ONLY -> "Solo en el auto o con Bluetooth"
-            FloatingPillMode.ALWAYS_ON -> "Siempre visible"
-          }
-        })
-      }
-
-      SettingsCategory("WhatsApp y notas de voz", expandedCategory == "whatsapp", { toggleCategory("whatsapp") }) {
-        if (!system.installedWhatsApp.hasAnyWhatsApp) {
-          Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
-            Text("WhatsApp no está instalado. Insto usará un enlace para abrir el chat.", Modifier.padding(12.dp))
-          }
-        }
-        Text("Aplicación para abrir chats", style = MaterialTheme.typography.titleMedium)
-        SettingsChoices(WhatsAppFlavor.entries, prefs.preferredFlavor, onSelectWhatsAppFlavor, label = {
-          if (it == WhatsAppFlavor.AUTO) "Detectar automáticamente" else it.label
-        })
-        HorizontalDivider()
-        AutoSendDiagnostics(prefs.preferredFlavor)
-        HorizontalDivider()
-        Text("Botón principal", style = MaterialTheme.typography.titleMedium)
-        SettingsDescription("Tocá para abrir el chat. Mantené presionado para grabar y soltá para enviar.")
-        SettingsChoices(
-          OrbHoldBehavior.entries, prefs.orbHoldBehavior, onSelectOrbHoldBehavior,
-          label = { if (it == OrbHoldBehavior.PROGRESSIVE_CHAT_THEN_AUDIO) "Grabar después de 2,5 s" else "Grabar después de 0,3 s" },
-          itemModifier = { Modifier.testTag("orb_hold_${it.name.lowercase()}") },
-        )
-      }
-
-      SettingsCategory("Propuestas de Instinct", expandedCategory == "proposals", { toggleCategory("proposals") }) {
-        InstinctProposalSettingsSection(prefs.pinnedContact, prefs.preferredFlavor)
-      }
-
-      SettingsCategory("Centro de salud", expandedCategory == "health", { toggleCategory("health") }) {
-        CapabilityHealthSettings()
-      }
-
-      SettingsCategory("Omniremote", expandedCategory == "omniremote", { toggleCategory("omniremote") }) {
-        OmniremoteSettingsSection()
-      }
-
-      SettingsCategory("Callar alarma con la voz", expandedCategory == "alarmvoice", { toggleCategory("alarmvoice") }) {
-        AlarmVoiceSettingsSection()
-      }
-
-      SettingsCategory("Conducción y horarios", expandedCategory == "driving", { toggleCategory("driving") }) {
-        SettingsSwitch("Modo de voz en el auto o con Bluetooth", prefs.contextRule.switchToVoiceInCarOrBluetooth,
-          onToggleCarBtAutoVoice, "Da prioridad a la grabación de voz cuando detecta el modo auto o audio Bluetooth.")
-        HorizontalDivider()
-        Text("Contacto al conducir", style = MaterialTheme.typography.titleMedium)
-        SettingsDescription(prefs.contextRule.drivingContact?.displayName ?: "Se usa el contacto fijado.")
-        OutlinedButton(onClick = onEditDrivingContactClick) {
-          Text(if (prefs.contextRule.drivingContact == null) "Elegir contacto" else "Cambiar contacto")
-        }
-        if (prefs.contextRule.drivingContact != null) {
-          TextButton(onClick = onClearDrivingContact) { Text("Usar contacto fijado") }
-        }
-        HorizontalDivider()
-        SettingsSwitch("Volver a Maps o Waze", prefs.boomerangReturnEnabled, onToggleBoomerangReturn,
-          "Vuelve a la navegación después de enviar una nota de voz. Requiere el servicio de Accesibilidad.")
-        SettingsSwitch("Modo de voz nocturno", prefs.contextRule.nightWindowEnabled, onToggleNightWindow,
-          "Da prioridad a la grabación de voz de 21:00 a 07:00.")
-      }
-
-      SettingsCategory("Sonido y vibración", expandedCategory == "feedback", { toggleCategory("feedback") }) {
-        SettingsSwitch("Avisos al grabar y enviar", prefs.eyesFreeAudioCues, onToggleEyesFreeCues,
-          "Reproduce señales distintas al empezar a grabar, al enviar y si ocurre un error.")
-        OutlinedButton(onClick = onTestAudioCue, modifier = Modifier.testTag("test_audio_cue_button")) {
-          Text("Probar aviso de grabación")
-        }
-      }
-
-      SettingsCategory("Accesos directos", expandedCategory == "shortcuts", { toggleCategory("shortcuts") }) {
-        AppShortcutSettings()
-      }
-
-      SettingsCategory("Frases aprendidas", expandedCategory == "phrases", { toggleCategory("phrases") }) {
-        SettingsDescription("Atajos con tus palabras: elegí qué hace Insto cuando decís una frase. Podés agregarlas, editarlas y borrarlas.")
-        OutlinedButton(onClick = onOpenLearnedPhrases) { Text("Editar frases") }
-      }
-
-      SettingsCategory("Reconocimiento e interpretación", expandedCategory == "providers", { toggleCategory("providers") }) {
-        SettingsDescription("Configurá Groq para transcribir audio y Gemini para interpretar pedidos.")
-        OutlinedButton(onClick = onOpenProviderSettings) { Text("Abrir ajustes de voz e IA") }
-      }
-
-      SettingsCategory("Copia de seguridad y restauración", expandedCategory == "backup", { toggleCategory("backup") }) {
-        BackupRestoreSettings(onImported = onConfigurationImported)
-      }
-
-      if (prefs.recentLogs.isNotEmpty()) {
-        SettingsCategory("Actividad reciente", expandedCategory == "activity", { toggleCategory("activity") }) {
-          prefs.recentLogs.take(5).forEach { log ->
-            val timeText = remember(log.timestampMillis) {
-              SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(log.timestampMillis))
-            }
-            Column {
-              Text("${log.statusLabel} (${log.contactName})", style = MaterialTheme.typography.bodyMedium)
-              SettingsDescription(timeText)
-            }
-          }
-          TextButton(onClick = { confirmClearLogs = true }) {
-            Text("Borrar historial", color = MaterialTheme.colorScheme.error)
-          }
-        }
-      }
-    }
-  }
-  if (confirmClearLogs) {
-    AlertDialog(
-      onDismissRequest = { confirmClearLogs = false },
-      title = { Text("¿Borrar la actividad reciente?") },
-      dismissButton = { TextButton(onClick = { confirmClearLogs = false }) { Text("Cancelar") } },
-      confirmButton = {
-        TextButton(onClick = {
-          confirmClearLogs = false
-          onClearLogs()
-        }) { Text("Borrar historial", color = MaterialTheme.colorScheme.error) }
-      },
-    )
   }
 }
 
@@ -578,7 +541,7 @@ private fun PinnedContactCard(
   onEditClick: () -> Unit,
 ) {
   Card(
-    shape = RoundedCornerShape(22.dp),
+    shape = MaterialTheme.shapes.large,
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border =
       BorderStroke(
@@ -589,7 +552,7 @@ private fun PinnedContactCard(
       ),
     modifier =
       Modifier.fillMaxWidth()
-        .clip(RoundedCornerShape(22.dp))
+        .clip(MaterialTheme.shapes.large)
         .clickable { onEditClick() }
         .testTag("pinned_contact_card"),
   ) {
@@ -629,14 +592,14 @@ private fun PinnedContactCard(
           horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
           Text(
-            text = if (contact != null) "TARGET CONTACT" else "NO CONTACT PINNED",
+            text = stringResource(if (contact != null) R.string.contact_label_target else R.string.contact_label_none),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.primary,
           )
           if (isCarOrBluetoothActive) {
             Icon(
               imageVector = Icons.Filled.DirectionsCar,
-              contentDescription = "Car or Bluetooth context active",
+              contentDescription = stringResource(R.string.home_car_mode_description),
               tint = MaterialTheme.colorScheme.primary,
               modifier = Modifier.size(14.dp),
             )
@@ -649,7 +612,7 @@ private fun PinnedContactCard(
           }
         }
         Text(
-          text = contact?.displayName ?: "Choose WhatsApp Contact",
+          text = contact?.displayName ?: stringResource(R.string.contact_choose),
           style = MaterialTheme.typography.titleLarge,
           color = MaterialTheme.colorScheme.onSurface,
           maxLines = 1,
@@ -658,10 +621,10 @@ private fun PinnedContactCard(
         Text(
           text =
             if (contact != null) {
-              PhoneNumberUtils.formatForDisplay(contact.phoneNumber) +
-                if (hasWhatsApp) " · Direct WhatsApp" else " · Link mode"
+              PhoneNumberUtils.formatForDisplay(contact.phoneNumber) + " · " +
+                stringResource(if (hasWhatsApp) R.string.contact_mode_direct else R.string.contact_mode_link)
             } else {
-              "Tap to select contact"
+              stringResource(R.string.contact_tap_to_select)
             },
           style = MaterialTheme.typography.labelMedium,
           color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -676,7 +639,7 @@ private fun PinnedContactCard(
       ) {
         Icon(
           imageVector = Icons.Filled.Edit,
-          contentDescription = "Change pinned contact",
+          contentDescription = stringResource(R.string.contact_change),
           tint = MaterialTheme.colorScheme.primary,
         )
       }
