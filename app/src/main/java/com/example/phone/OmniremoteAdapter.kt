@@ -36,6 +36,7 @@ internal class OmniremoteAdapter(private val providers: List<Provider> = emptyLi
     val name: String = "",
     val room: String = "",
     val stateFields: Set<String> = emptySet(),
+    val hasMuteKey: Boolean = false,
   ) {
     val label: String get() = listOf(name, room).filter(String::isNotBlank).distinct().joinToString(" · ").ifEmpty { id }
   }
@@ -113,13 +114,13 @@ internal class OmniremoteAdapter(private val providers: List<Provider> = emptyLi
     executeAuthorized(context, spec, params, executionId) { true }
 
   fun executeAuthorized(context: Context, spec: InstinctCapabilities.Spec, params: JSONObject, executionId: String,
-    canDispatch: () -> Boolean): PhoneActionResult {
+    allowMuteKey: Boolean = false, canDispatch: () -> Boolean): PhoneActionResult {
     val control = control(spec.id)
     val id = params.getString("device")
     val setting = setting(control, params)
     val local = providers.singleOrNull() as? OmniremoteLocalProvider
     if (local != null) {
-      val dispatch = local.set(context, id, setting, executionId, canDispatch)
+      val dispatch = local.set(context, id, setting, executionId, allowMuteKey, canDispatch)
       return if (setting.matches(dispatch.observed)) verified() else dispatch.result.copy(verifiedLocally = false)
     }
     val found = candidates(context, control, id)

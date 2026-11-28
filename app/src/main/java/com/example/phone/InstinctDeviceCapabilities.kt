@@ -100,7 +100,8 @@ internal object InstinctDeviceCapabilities {
     if (!spec.runsLocked && !foreground)
       return PhoneActionResult("Abrí Insto para continuar con esta acción.", outcome = PhoneActionOutcome.NEEDS_INPUT)
     if (!canDispatch()) return rejected("Se canceló el pedido.")
-    return if (remote) omniremote.executeAuthorized(context, spec, params, executionId, canDispatch)
+    return if (remote) omniremote.executeAuthorized(context, spec, params, executionId,
+      allowMuteKey = foreground, canDispatch = canDispatch)
     else registry.getValue(spec.adapter).execute(context, spec, params, executionId)
   }
 

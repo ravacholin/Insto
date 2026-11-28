@@ -137,7 +137,8 @@ internal class OmniremoteLocalProvider(
   override fun set(context: Context, id: String, setting: Setting, executionId: String): Dispatch =
     set(context, id, setting, executionId) { true }
 
-  fun set(context: Context, id: String, setting: Setting, executionId: String, canDispatch: () -> Boolean): Dispatch {
+  fun set(context: Context, id: String, setting: Setting, executionId: String, allowMuteKey: Boolean = false,
+    canDispatch: () -> Boolean): Dispatch {
     try {
       OmniremoteBinding.requireWorkerThread()
     } catch (error: Unavailable) {
@@ -177,7 +178,7 @@ internal class OmniremoteLocalProvider(
       if (!orderGate.tryAcquire()) return rejected("Omniremote está ocupado con otro control.", HealthCode.RATE_LIMIT)
       try {
         orders.incrementAndGet()
-        perform(context, deviceId, setting, control, executionId, command, arguments, canDispatch)
+        perform(context, deviceId, setting, control, executionId, command, arguments, allowMuteKey, canDispatch)
       } finally {
         orderGate.release()
       }
@@ -189,20 +190,23 @@ internal class OmniremoteLocalProvider(
   }
 
   private fun perform(context: Context, deviceId: Long, setting: Setting, control: Control, executionId: String,
-    command: String, arguments: JSONObject, canDispatch: () -> Boolean): Dispatch {
+    command: String, arguments: JSONObject, allowMuteKey: Boolean, canDispatch: () -> Boolean): Dispatch {
     val session = binding.open(context)
     var dispatchFinished: Long? = null
     var mayHaveRun = false
     return try {
       session.use {
+        fun Device.canPressMute() = allowMuteKey && setting == Setting.Mute(true) && hasMuteKey
         val device = session.metadata(context, deviceId, deadline(CATALOG_TIMEOUT)) {
-          it != null && control in it.controls
+          it != null && (control in it.controls || it.canPressMute())
         } ?: return rejected(UNKNOWN_DEVICE)
-        if (control !in device.controls) return rejected(UNSUPPORTED_CONTROL)
+        val pressMute = control !in device.controls && device.canPressMute()
+        if (control !in device.controls && !pressMute) return rejected(UNSUPPORTED_CONTROL)
         if (!canDispatch()) return rejected("Se canceló el pedido.")
         // POWER_ON uses Wake-on-LAN. A sleeping device need not answer on its control channel.
         mayHaveRun = true
-        val reply = session.send(deviceId, remoteExecutionId(executionId), command, arguments.toString()) {
+        val reply = session.send(deviceId, remoteExecutionId(executionId), if (pressMute) "KEY" else command,
+          if (pressMute) """{"key":"MUTE"}""" else arguments.toString()) {
           dispatchTimes.add(it)
           dispatchFinished = SystemClock.elapsedRealtime()
         }
@@ -210,12 +214,13 @@ internal class OmniremoteLocalProvider(
         val dispatch = when {
           reply == null -> uncertain(health = HealthCode.NO_RESULT)
           reply.status == "REJECTED" || reply.status == "UNSUPPORTED" -> return rejected(reply.message(), reply.healthCode())
+          pressMute && reply.status == "SENT" -> uncertain("Omniremote envió la tecla Mute a ${device.label}. El televisor no informa su estado de silencio.")
           reply.status == "SENT" -> uncertain("Orden enviada a ${device.label}. Omniremote todavía no confirmó el cambio.")
           reply.status == "VERIFIED" -> uncertain("Omniremote respondió sin confirmar el estado solicitado.")
             .copy(observed = reply.observed(control))
           else -> uncertain(reply.message(), reply.healthCode())
         }
-        if (setting.matches(dispatch.observed) || dispatch.result.healthCode == HealthCode.PROVIDER_UNTRUSTED.name ||
+        if (pressMute || setting.matches(dispatch.observed) || dispatch.result.healthCode == HealthCode.PROVIDER_UNTRUSTED.name ||
           control.field !in device.stateFields) return dispatch
 
         val checked = try {
@@ -335,7 +340,8 @@ internal class OmniremoteLocalProvider(
       if ("SET_MUTE" in commands) add(Control.MUTE)
     }
     val fields = if ("GET_STATE" in commands) data.getJSONArray("stateFields").strings() else emptySet()
-    return Device("$ID_PREFIX$deviceId", controls, data.optString("name", "").trim(), data.optString("room", "").trim(), fields)
+    val hasMuteKey = "KEY" in commands && data.optJSONArray("keys")?.strings()?.contains("MUTE") == true
+    return Device("$ID_PREFIX$deviceId", controls, data.optString("name", "").trim(), data.optString("room", "").trim(), fields, hasMuteKey)
   }
 
   private fun Session.send(deviceId: Long, id: String, command: String, arguments: String,
