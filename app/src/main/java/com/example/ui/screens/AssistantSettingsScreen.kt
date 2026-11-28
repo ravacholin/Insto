@@ -1,0 +1,383 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import com.example.data.FloatingPillMode
+import com.example.data.OrbHoldBehavior
+import com.example.data.VolumeKeyTrigger
+import com.example.data.WhatsAppFlavor
+import com.example.speech.StoredKey
+import com.example.ui.AccessibilitySetup
+import com.example.ui.PingAssistUiState
+import com.example.ui.components.SettingsCategory
+import com.example.ui.components.SettingsChoices
+import com.example.ui.components.SettingsDescription
+import com.example.ui.components.SettingsGroupHeader
+import com.example.ui.components.SettingsSwitch
+import com.example.ui.components.SettingsTopBar
+import java.text.Normalizer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Keys of the rows that the home can open directly (readiness card, health badge, Instinct summary). */
+internal object SettingsKeys {
+  const val ASSISTANT = "assistant"
+  const val ACCESSIBILITY = "accessibility"
+  const val HEALTH = "health"
+  const val PROPOSALS = "proposals"
+}
+
+private class SettingsEntry(
+  val key: String,
+  val title: String,
+  val status: String?,
+  /** Extra words the search matches, besides the title and the status. */
+  val keywords: String,
+  val content: @Composable ColumnScope.() -> Unit,
+)
+
+private class SettingsGroup(val title: String, val entries: List<SettingsEntry>)
+
+internal fun pillModeLabel(mode: FloatingPillMode): String = when (mode) {
+  FloatingPillMode.OFF -> "Oculto"
+  FloatingPillMode.CAR_OR_BLUETOOTH_ONLY -> "Solo en el auto o con Bluetooth"
+  FloatingPillMode.ALWAYS_ON -> "Siempre visible"
+  FloatingPillMode.ALWAYS_EXCEPT_FULLSCREEN -> "Ocultar en pantalla completa y video"
+}
+
+private fun volumeLabel(trigger: VolumeKeyTrigger): String = when (trigger) {
+  VolumeKeyTrigger.DISABLED -> "Desactivado"
+  VolumeKeyTrigger.VOLUME_DOWN_HOLD -> "Bajar volumen"
+  VolumeKeyTrigger.VOLUME_UP_HOLD -> "Subir volumen"
+}
+
+private fun holdLabel(behavior: OrbHoldBehavior): String =
+  if (behavior == OrbHoldBehavior.PROGRESSIVE_CHAT_THEN_AUDIO) "Grabar después de 2,5 s" else "Grabar después de 0,3 s"
+
+private fun normalized(text: String): String =
+  Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+
+/** What the provider rows say without opening them; read off the main thread. */
+private data class ProviderStatus(val groq: StoredKey.Status, val gemini: StoredKey.Status, val geminiEnabled: Boolean)
+
+@Composable
+internal fun AssistantSettingsScreen(
+  uiState: PingAssistUiState,
+  initialEntry: String?,
+  onBack: () -> Unit,
+  onOpenProviderSettings: () -> Unit,
+  onOpenLearnedPhrases: () -> Unit,
+  onConfigurationImported: () -> Unit,
+  onSelectOrbHoldBehavior: (OrbHoldBehavior) -> Unit,
+  onSelectWhatsAppFlavor: (WhatsAppFlavor) -> Unit,
+  onSelectVolumeKeyTrigger: (VolumeKeyTrigger) -> Unit,
+  onSelectFloatingPillMode: (FloatingPillMode) -> Unit,
+  onToggleEyesFreeCues: (Boolean) -> Unit,
+  onTestAudioCue: () -> Unit,
+  onToggleBoomerangReturn: (Boolean) -> Unit,
+  onToggleCarBtAutoVoice: (Boolean) -> Unit,
+  onToggleNightWindow: (Boolean) -> Unit,
+  onEditDrivingContactClick: () -> Unit,
+  onClearDrivingContact: () -> Unit,
+  onSetDefaultAssistantClick: () -> Unit,
+  onClearLogs: () -> Unit,
+  healthIssues: Int,
+) {
+  val context = LocalContext.current
+  val prefs = uiState.preferences
+  val system = uiState.systemState
+
+  BackHandler(onBack = onBack)
+
+  var confirmClearLogs by rememberSaveable { mutableStateOf(false) }
+  var expanded by rememberSaveable { mutableStateOf(initialEntry) }
+  var query by rememberSaveable { mutableStateOf("") }
+  val toggle: (String) -> Unit = { key -> expanded = if (expanded == key) null else key }
+
+  // Re-read when the screen comes back from the provider settings.
+  var providerRevision by remember { mutableIntStateOf(0) }
+  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { providerRevision++ }
+  var providers by remember { mutableStateOf<ProviderStatus?>(null) }
+  LaunchedEffect(providerRevision) {
+    providers = withContext(Dispatchers.IO) {
+      runCatching {
+        val gemini = com.example.phone.GeminiSettings(context)
+        ProviderStatus(com.example.speech.GroqKeyStore(context).read().status, gemini.keyStatus(), gemini.isEnabled())
+      }.getOrNull()
+    }
+  }
+  val learned by remember { com.example.data.LearnedPhraseStore(context).uiSettings }.collectAsState(initial = null)
+  val proposalsEnabled = remember(expanded, providerRevision) { com.example.phone.InstinctProposalSettings(context).isEnabled() }
+  val alarmVoiceEnabled = remember(expanded, providerRevision) { com.example.alarmvoice.AlarmVoiceSettings(context).isEnabled() }
+
+  fun keyLabel(status: StoredKey.Status?) = when (status) {
+    StoredKey.Status.PRESENT -> "con clave"
+    StoredKey.Status.UNREADABLE -> "clave ilegible"
+    null -> "…"
+    else -> "sin clave"
+  }
+
+  val groups = listOf(
+    SettingsGroup("Activación", listOf(
+      SettingsEntry(SettingsKeys.ASSISTANT, "Asistente predeterminado",
+        if (system.isDefaultAssistant) "Asistente: Insto activo" else "Asistente: sin elegir",
+        "android gesto asistente digital panel flotante") {
+        SettingsDescription(
+          if (system.isDefaultAssistant) "Insto está activo como asistente de Android."
+          else "Elegí Insto en Android para abrir el panel flotante y hablar o escribir.",
+          modifier = Modifier.testTag("floating_assistant_hint"),
+        )
+        OutlinedButton(onClick = onSetDefaultAssistantClick, modifier = Modifier.testTag("set_default_assistant_button")) {
+          Text(if (system.isDefaultAssistant) "Cambiar asistente" else "Elegir asistente")
+        }
+      },
+      SettingsEntry(SettingsKeys.ACCESSIBILITY, "Accesibilidad",
+        if (system.isAutoSendEnabled) "Accesibilidad: activa" else "Accesibilidad: inactiva",
+        "servicio envío automático whatsapp cronómetro") {
+        SettingsDescription(
+          if (system.isAutoSendEnabled) "Activo. Controla los atajos de volumen, el botón flotante y el envío automático."
+          else "Activá «Insto · accesibilidad» en Android para usar los atajos de volumen, el botón flotante y el envío automático.",
+        )
+        OutlinedButton(onClick = { AccessibilitySetup.open(context) }, modifier = Modifier.testTag("open_accessibility_settings")) {
+          Text("Abrir Accesibilidad")
+        }
+        HorizontalDivider()
+        AutoSendDiagnostics(prefs.preferredFlavor)
+      },
+      SettingsEntry("volume", "Botón de volumen", "Volumen: ${volumeLabel(prefs.volumeKeyTrigger).lowercase()}",
+        "mantener presionado tecla atajo") {
+        Text("Mantener presionado un botón de volumen", style = MaterialTheme.typography.titleMedium)
+        SettingsChoices(VolumeKeyTrigger.entries, prefs.volumeKeyTrigger, onSelectVolumeKeyTrigger, label = ::volumeLabel)
+      },
+      SettingsEntry("pill", "Botón flotante", "Botón flotante: ${pillModeLabel(prefs.floatingPillMode).lowercase()}",
+        "burbuja pastilla flotante pantalla completa video") {
+        SettingsDescription("Arrastralo a cualquier borde; se queda donde lo dejás. Se atenúa cuando no lo usás.")
+        SettingsChoices(FloatingPillMode.entries, prefs.floatingPillMode, onSelectFloatingPillMode, label = ::pillModeLabel,
+          itemModifier = { Modifier.testTag("pill_mode_${it.name.lowercase()}") })
+      },
+      SettingsEntry("whatsapp", "WhatsApp y botón principal",
+        "${if (prefs.preferredFlavor == WhatsAppFlavor.AUTO) "WhatsApp automático" else prefs.preferredFlavor.label} · " +
+          holdLabel(prefs.orbHoldBehavior).lowercase(),
+        "notas de voz audio orbe chat business") {
+        if (!system.installedWhatsApp.hasAnyWhatsApp) {
+          Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
+            Text("WhatsApp no está instalado. Insto usará un enlace para abrir el chat.", Modifier.padding(12.dp))
+          }
+        }
+        Text("Aplicación para abrir chats", style = MaterialTheme.typography.titleMedium)
+        SettingsChoices(WhatsAppFlavor.entries, prefs.preferredFlavor, onSelectWhatsAppFlavor, label = {
+          if (it == WhatsAppFlavor.AUTO) "Detectar automáticamente" else it.label
+        })
+        HorizontalDivider()
+        Text("Atajo a WhatsApp de la pantalla principal", style = MaterialTheme.typography.titleMedium)
+        SettingsDescription("Tocá para abrir el chat. Mantené presionado para grabar y soltá para enviar.")
+        SettingsChoices(
+          OrbHoldBehavior.entries, prefs.orbHoldBehavior, onSelectOrbHoldBehavior,
+          label = ::holdLabel,
+          itemModifier = { Modifier.testTag("orb_hold_${it.name.lowercase()}") },
+        )
+      },
+    )),
+    SettingsGroup("Voz e IA", listOf(
+      SettingsEntry("providers", "Reconocimiento e interpretación",
+        providers?.let {
+          "Groq: ${keyLabel(it.groq)} · Gemini: " +
+            if (it.gemini == StoredKey.Status.PRESENT) (if (it.geminiEnabled) "activo" else "desactivado") else keyLabel(it.gemini)
+        } ?: "Groq y Gemini",
+        "groq gemini clave api transcripción proveedores") {
+        SettingsDescription("Configurá Groq para transcribir audio y Gemini para interpretar pedidos.")
+        OutlinedButton(onClick = onOpenProviderSettings) { Text("Abrir ajustes de voz e IA") }
+      },
+      SettingsEntry("phrases", "Frases aprendidas",
+        learned?.let { if (!it.enabled) "Desactivadas" else "${it.entries.size} frases" } ?: "…",
+        "atajos palabras enseñar") {
+        SettingsDescription("Atajos con tus palabras: elegí qué hace Insto cuando decís una frase. Podés agregarlas, editarlas y borrarlas.")
+        OutlinedButton(onClick = onOpenLearnedPhrases) { Text("Editar frases") }
+      },
+      SettingsEntry("shortcuts", "Accesos directos", "Atajos de apps de Android", "apps atajos shortcuts") {
+        AppShortcutSettings()
+      },
+      SettingsEntry("alarmvoice", "Callar alarma con la voz",
+        if (alarmVoiceEnabled) "Callar alarma: activo" else "Callar alarma: desactivado",
+        "alarma despertador reloj voz") {
+        AlarmVoiceSettingsSection()
+      },
+    )),
+    SettingsGroup("Instinct", listOf(
+      SettingsEntry(SettingsKeys.PROPOSALS, "Propuestas de Instinct",
+        if (proposalsEnabled) "Órdenes de Instinct: activadas" else "Órdenes de Instinct: desactivadas",
+        "órdenes insto autonomía bitácora respuestas") {
+        InstinctProposalSettingsSection(prefs.pinnedContact, prefs.preferredFlavor)
+      },
+      SettingsEntry("omniremote", "Omniremote", "Control de dispositivos de la casa", "control remoto tv dispositivos") {
+        OmniremoteSettingsSection()
+      },
+    )),
+    SettingsGroup("Conducción y sonido", listOf(
+      SettingsEntry("driving", "Modo auto y Bluetooth",
+        if (prefs.contextRule.switchToVoiceInCarOrBluetooth) "Voz en el auto: activa" else "Voz en el auto: desactivada",
+        "conducir auto bluetooth maps waze contacto") {
+        SettingsSwitch("Modo de voz en el auto o con Bluetooth", prefs.contextRule.switchToVoiceInCarOrBluetooth,
+          onToggleCarBtAutoVoice, "Da prioridad a la grabación de voz cuando detecta el modo auto o audio Bluetooth.")
+        HorizontalDivider()
+        Text("Contacto al conducir", style = MaterialTheme.typography.titleMedium)
+        SettingsDescription(prefs.contextRule.drivingContact?.displayName ?: "Se usa el contacto fijado.")
+        OutlinedButton(onClick = onEditDrivingContactClick) {
+          Text(if (prefs.contextRule.drivingContact == null) "Elegir contacto" else "Cambiar contacto")
+        }
+        if (prefs.contextRule.drivingContact != null) {
+          TextButton(onClick = onClearDrivingContact) { Text("Usar contacto fijado") }
+        }
+        HorizontalDivider()
+        SettingsSwitch("Volver a Maps o Waze", prefs.boomerangReturnEnabled, onToggleBoomerangReturn,
+          "Vuelve a la navegación después de enviar una nota de voz. Requiere el servicio de Accesibilidad.")
+      },
+      SettingsEntry("night", "Horario nocturno",
+        if (prefs.contextRule.nightWindowEnabled) "Voz de 21:00 a 07:00: activa" else "Voz de noche: desactivada",
+        "noche horarios") {
+        SettingsSwitch("Modo de voz nocturno", prefs.contextRule.nightWindowEnabled, onToggleNightWindow,
+          "Da prioridad a la grabación de voz de 21:00 a 07:00.")
+      },
+      SettingsEntry("feedback", "Sonido y vibración",
+        if (prefs.eyesFreeAudioCues) "Avisos sonoros: activos" else "Avisos sonoros: desactivados",
+        "sonido vibración avisos señales") {
+        SettingsSwitch("Avisos al grabar y enviar", prefs.eyesFreeAudioCues, onToggleEyesFreeCues,
+          "Reproduce señales distintas al empezar a grabar, al enviar y si ocurre un error.")
+        OutlinedButton(onClick = onTestAudioCue, modifier = Modifier.testTag("test_audio_cue_button")) {
+          Text("Probar aviso de grabación")
+        }
+      },
+    )),
+    SettingsGroup("Mantenimiento", buildList {
+      add(SettingsEntry(SettingsKeys.HEALTH, "Centro de salud",
+        if (healthIssues > 0) "Salud: $healthIssues ${if (healthIssues == 1) "aviso" else "avisos"}" else "Salud: sin avisos",
+        "diagnóstico problemas recuperación") {
+        CapabilityHealthSettings()
+      })
+      add(SettingsEntry("backup", "Copia de seguridad y restauración", "Exportar o importar la configuración",
+        "backup exportar importar restaurar") {
+        BackupRestoreSettings(onImported = onConfigurationImported)
+      })
+      if (prefs.recentLogs.isNotEmpty()) add(SettingsEntry("activity", "Actividad reciente",
+        "${prefs.recentLogs.size} registros", "historial registro envíos") {
+        prefs.recentLogs.take(5).forEach { log ->
+          val timeText = remember(log.timestampMillis) {
+            SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(log.timestampMillis))
+          }
+          Column {
+            Text("${log.statusLabel} (${log.contactName})", style = MaterialTheme.typography.bodyMedium)
+            SettingsDescription(timeText)
+          }
+        }
+        TextButton(onClick = { confirmClearLogs = true }) {
+          Text("Borrar historial", color = MaterialTheme.colorScheme.error)
+        }
+      })
+    }),
+  )
+
+  val needle = normalized(query.trim())
+  val visibleGroups = if (needle.isEmpty()) groups else groups.mapNotNull { group ->
+    val matches = group.entries.filter { entry ->
+      normalized("${group.title} ${entry.title} ${entry.status.orEmpty()} ${entry.keywords}").contains(needle)
+    }
+    if (matches.isEmpty()) null else SettingsGroup(group.title, matches)
+  }
+  // A search with a single match opens it.
+  val onlyMatch = visibleGroups.flatMap { it.entries }.singleOrNull()?.key?.takeIf { needle.isNotEmpty() }
+
+  Column(Modifier.fillMaxSize()) {
+    SettingsTopBar("Ajustes", onBack = onBack)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+      Column(
+        Modifier.widthIn(max = 620.dp).fillMaxWidth().navigationBarsPadding()
+          .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+      ) {
+        OutlinedTextField(
+          value = query, onValueChange = { query = it },
+          modifier = Modifier.fillMaxWidth().testTag("settings_search"),
+          placeholder = { Text("Buscar en Ajustes") },
+          leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+          trailingIcon = {
+            if (query.isNotEmpty()) IconButton(onClick = { query = "" }) {
+              Icon(Icons.Filled.Clear, contentDescription = "Borrar búsqueda")
+            }
+          },
+          singleLine = true,
+          shape = MaterialTheme.shapes.medium,
+        )
+        if (visibleGroups.isEmpty()) {
+          SettingsDescription("No hay ajustes que coincidan con «${query.trim()}».", Modifier.padding(8.dp))
+        }
+        visibleGroups.forEach { group ->
+          SettingsGroupHeader(group.title)
+          group.entries.forEach { entry ->
+            SettingsCategory(
+              entry.title,
+              expanded == entry.key || onlyMatch == entry.key,
+              { toggle(entry.key) },
+              status = entry.status,
+              modifier = Modifier.testTag("settings_row_${entry.key}"),
+              content = entry.content,
+            )
+          }
+        }
+      }
+    }
+  }
+
+  if (confirmClearLogs) {
+    AlertDialog(
+      onDismissRequest = { confirmClearLogs = false },
+      title = { Text("¿Borrar la actividad reciente?") },
+      dismissButton = { TextButton(onClick = { confirmClearLogs = false }) { Text("Cancelar") } },
+      confirmButton = {
+        TextButton(onClick = {
+          confirmClearLogs = false
+          onClearLogs()
+        }) { Text("Borrar historial", color = MaterialTheme.colorScheme.error) }
+      },
+    )
+  }
+}

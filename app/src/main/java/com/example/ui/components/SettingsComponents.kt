@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.foundation.selection.selectable
@@ -13,21 +14,51 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
+/** The same top bar, with «Volver», on every settings screen (Ajustes, Voz e IA, Frases aprendidas). */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsTopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
+  TopAppBar(
+    title = { Text(title) },
+    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+    navigationIcon = {
+      IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
+        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
+      }
+    },
+    actions = actions,
+  )
+}
+
+/** Heading of a settings group (Activación, Voz e IA, …). */
+@Composable
+fun SettingsGroupHeader(title: String, modifier: Modifier = Modifier) {
+  Text(
+    title,
+    style = MaterialTheme.typography.labelLarge,
+    color = MaterialTheme.colorScheme.primary,
+    modifier = modifier.semantics { heading() }.padding(start = 4.dp, top = 8.dp),
+  )
+}
+
 @Composable
 fun SettingsCategory(
   title: String,
   expanded: Boolean,
   onClick: () -> Unit,
+  status: String? = null,
+  modifier: Modifier = Modifier,
   content: @Composable ColumnScope.() -> Unit,
 ) {
   Surface(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = modifier.fillMaxWidth(),
     shape = MaterialTheme.shapes.medium,
     color = MaterialTheme.colorScheme.surface,
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
@@ -41,11 +72,18 @@ fun SettingsCategory(
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
       ) {
-        Text(
-          title,
-          modifier = Modifier.weight(1f).semantics { heading() },
-          style = MaterialTheme.typography.titleMedium,
-        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(
+            title,
+            modifier = Modifier.semantics { heading() },
+            style = MaterialTheme.typography.titleMedium,
+          )
+          // One line of state, readable without expanding the row («Accesibilidad: activa»).
+          status?.let {
+            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+              maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+          }
+        }
         Icon(
           if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
           contentDescription = null,

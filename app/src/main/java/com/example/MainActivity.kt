@@ -85,10 +85,10 @@ class MainActivity : ComponentActivity() {
           ) { granted ->
             hasAudioPermission = granted
             if (granted) {
-              viewModel.showInfoBanner("Microphone ready! Hold & release the orb to send audio.")
+              viewModel.showInfoBanner("Micrófono listo. Mantené presionado el atajo a WhatsApp y soltá para enviar un audio.")
             } else {
               viewModel.showErrorBanner(
-                "Microphone permission denied. Tap Enable Mic or open App Settings."
+                "No se permitió el micrófono. Tocá «Permitir el micrófono» o abrilo desde los ajustes de la app."
               )
             }
           }
