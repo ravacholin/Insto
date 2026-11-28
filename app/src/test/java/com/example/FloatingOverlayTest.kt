@@ -131,4 +131,18 @@ class FloatingOverlayTest {
     composeRule.onNodeWithTag("overlay_microphone").assertDoesNotExist()
     composeRule.onNodeWithTag("overlay_send_button").assertIsEnabled().assert(hasText("Enviar"))
   }
+
+  @Test fun `car mode keeps the keyboard, attachments and examples`() {
+    var typed = ""
+    composeRule.setContent {
+      PingAssistTheme {
+        AssistOverlayScreen(FloatingAssistantState(), true, true, {}, { typed = it }, {}, {}, {}, simpleMode = true)
+      }
+    }
+    composeRule.onNodeWithTag("overlay_text_input").assertIsEnabled().performTextInput("Llamá a Ana")
+    composeRule.runOnIdle { assertEquals("Llamá a Ana", typed) }
+    composeRule.onNodeWithTag("overlay_attach_button").assertExists()
+    composeRule.onNodeWithTag("overlay_microphone").assertExists()
+    composeRule.onNodeWithText("Ejemplos de pedidos").assertExists()
+  }
 }
