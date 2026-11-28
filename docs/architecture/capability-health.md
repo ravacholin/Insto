@@ -32,3 +32,5 @@ Un proveedor integra sus comprobaciones implementando `CapabilityHealthContribut
 ## Verificación física
 
 En Android 15 y 16 queda por comprobar el micrófono durante grabaciones concurrentes, Vosk con audio real, voces TTS offline, alarmas y temporizadores reales, activaciones de hardware, comportamiento con bloqueo y Doze, accesos directos de apps instaladas, push de Instinct y Omniremote firmado contra televisores y computadoras. El pipeline sin red requiere el modelo Vosk de español instalado. Shizuku sólo corresponde si se integra un proveedor que lo requiera.
+
+[Rendimiento del Centro de salud y Omniremote](health-omniremote-performance.md)

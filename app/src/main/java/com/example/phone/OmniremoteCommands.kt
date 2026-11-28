@@ -37,7 +37,7 @@ internal object OmniremoteCommands {
   /** Resolve against the authorized catalogue on a worker thread. */
   fun resolve(context: Context, order: Order): PhoneRoute? {
     val devices = try {
-      OmniremoteLocalProvider().devices(context)
+      InstinctDeviceCapabilities.omniremoteProvider.devices(context)
     } catch (error: OmniremoteAdapter.DiscoveryFailure) {
       return PhoneRoute.Unsupported("${error.message} Revisá Ajustes → Omniremote.")
     }
@@ -71,14 +71,25 @@ internal object OmniremoteCommands {
 
 /** Aliases belong to this Android profile and reference Omniremote's local device IDs. */
 internal class OmniremoteAliases(context: Context) {
-  private val file = AtomicFile(File(context.noBackupFilesDir, "omniremote-aliases.json"))
+  private val app = context.applicationContext
+  private val file = AtomicFile(File(app.noBackupFilesDir, "omniremote-aliases.json"))
 
   fun read(): Map<String, List<String>> = synchronized(lock) {
-    val stored = runCatching { JSONObject(file.readFully().toString(Charsets.UTF_8)) }.getOrElse { JSONObject() }
-    stored.keys().asSequence().mapNotNull { id ->
+    if (owner === app) cached?.let { return it }
+    val stored = try {
+      JSONObject(file.readFully().toString(Charsets.UTF_8))
+    } catch (_: java.io.FileNotFoundException) {
+      JSONObject()
+    } catch (_: Exception) {
+      return emptyMap()
+    }
+    val values = stored.keys().asSequence().mapNotNull { id ->
       val aliases = stored.optJSONArray(id) ?: return@mapNotNull null
       id to (0 until aliases.length()).mapNotNull { aliases.opt(it) as? String }
     }.toMap()
+    owner = app
+    cached = values
+    values
   }
 
   fun save(id: String, input: String): List<String> = synchronized(lock) {
@@ -103,11 +114,15 @@ internal class OmniremoteAliases(context: Context) {
       file.failWrite(stream)
       throw error
     }
+    owner = app
+    cached = stored.toMap()
     names
   }
 
   private companion object {
     val lock = Any()
+    var owner: Context? = null
+    var cached: Map<String, List<String>>? = null
     val aliasPattern = Regex("[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N} _-]*")
   }
 }

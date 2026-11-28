@@ -47,11 +47,12 @@ internal object InstinctDeviceCapabilities {
   data class Discovery(val blocker: Block?, val targets: List<String> = emptyList())
 
   internal val omniremoteProvider = OmniremoteLocalProvider()
+  private val omniremote = OmniremoteAdapter(listOf(omniremoteProvider))
 
   private val registry = mapOf(
     InstinctCapabilities.Adapter.ANDROID_LOCAL to AndroidLocalCapabilities,
     InstinctCapabilities.Adapter.ANDROID_INTENT to AndroidIntentCapabilities,
-    InstinctCapabilities.Adapter.OMNIREMOTE to OmniremoteAdapter(listOf(omniremoteProvider)),
+    InstinctCapabilities.Adapter.OMNIREMOTE to omniremote,
   )
 
   fun granted(context: Context, permission: String): Boolean = when (permission) {
@@ -71,6 +72,13 @@ internal object InstinctDeviceCapabilities {
     return if (blocker != null) Discovery(blocker) else discovery
   }
 
+  fun discoverOmniremote(context: Context): Map<String, Discovery> {
+    val specs = InstinctCapabilities.specs.values.filter { it.adapter == InstinctCapabilities.Adapter.OMNIREMOTE }
+    return omniremote.discoverLocal(context, specs).mapValues { (id, discovery) ->
+      permissionBlocker(context, InstinctCapabilities.specs.getValue(id), discovery.blocker)?.let { Discovery(it) } ?: discovery
+    }
+  }
+
   fun blockers(context: Context, spec: InstinctCapabilities.Spec, params: JSONObject? = null): Block? =
     permissionBlocker(context, spec, registry.getValue(spec.adapter).blocker(context, spec, params))
 
@@ -85,18 +93,23 @@ internal object InstinctDeviceCapabilities {
     canDispatch: () -> Boolean = { true }): PhoneActionResult {
     val (spec, params) = InstinctCapabilities.platform(command)
     if (executionId == null) return rejected("Falta el identificador de ejecución de la acción.")
-    blockers(context, spec, params)?.let { return PhoneActionResult(it.reason,
+    val remote = spec.adapter == InstinctCapabilities.Adapter.OMNIREMOTE
+    val blocker = if (remote) permissionBlocker(context, spec, null) else blockers(context, spec, params)
+    blocker?.let { return PhoneActionResult(it.reason,
       outcome = if (it.pending) PhoneActionOutcome.NEEDS_INPUT else PhoneActionOutcome.REJECTED) }
     if (!spec.runsLocked && !foreground)
       return PhoneActionResult("Abrí Insto para continuar con esta acción.", outcome = PhoneActionOutcome.NEEDS_INPUT)
     if (!canDispatch()) return rejected("Se canceló el pedido.")
-    return registry.getValue(spec.adapter).execute(context, spec, params, executionId)
+    return if (remote) omniremote.executeAuthorized(context, spec, params, executionId, canDispatch)
+    else registry.getValue(spec.adapter).execute(context, spec, params, executionId)
   }
 
   /** Recovery can observe a provider only while its current authorization still permits the read. */
   fun observe(context: Context, command: PhoneCommand.Platform, executionId: String): PhoneActionResult? {
     val (spec, params) = InstinctCapabilities.platform(command)
-    if (blockers(context, spec, params) != null) return null
+    val blocker = if (spec.adapter == InstinctCapabilities.Adapter.OMNIREMOTE) permissionBlocker(context, spec, null)
+      else blockers(context, spec, params)
+    if (blocker != null) return null
     return registry.getValue(spec.adapter).observe(context, spec, params, executionId)?.takeIf { it.verifiedLocally }
   }
 }

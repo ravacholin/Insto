@@ -93,13 +93,38 @@ internal class OmniremoteAdapter(private val providers: List<Provider> = emptyLi
   private fun Candidates.blockerIfEmpty(): InstinctDeviceCapabilities.Block? =
     InstinctDeviceCapabilities.Block(reason, pending = false).takeIf { entries.isEmpty() }
 
-  override fun execute(context: Context, spec: InstinctCapabilities.Spec, params: JSONObject, executionId: String): PhoneActionResult {
+  fun discoverLocal(context: Context, specs: Collection<InstinctCapabilities.Spec>): Map<String, InstinctDeviceCapabilities.Discovery> {
+    val provider = providers.single() as OmniremoteLocalProvider
+    val devices = try {
+      provider.devices(context)
+    } catch (failure: DiscoveryFailure) {
+      return specs.associate { it.id to InstinctDeviceCapabilities.Discovery(
+        InstinctDeviceCapabilities.Block(failure.message.orEmpty(), pending = false)) }
+    }
+    return specs.associate { spec ->
+      val ids = devices.filter { control(spec.id) in it.controls }.map { it.id }.distinct().sorted()
+      spec.id to InstinctDeviceCapabilities.Discovery(
+        InstinctDeviceCapabilities.Block("No hay un dispositivo disponible para este control en Omniremote.", pending = false)
+          .takeIf { ids.isEmpty() }, ids)
+    }
+  }
+
+  override fun execute(context: Context, spec: InstinctCapabilities.Spec, params: JSONObject, executionId: String): PhoneActionResult =
+    executeAuthorized(context, spec, params, executionId) { true }
+
+  fun executeAuthorized(context: Context, spec: InstinctCapabilities.Spec, params: JSONObject, executionId: String,
+    canDispatch: () -> Boolean): PhoneActionResult {
     val control = control(spec.id)
     val id = params.getString("device")
+    val setting = setting(control, params)
+    val local = providers.singleOrNull() as? OmniremoteLocalProvider
+    if (local != null) {
+      val dispatch = local.set(context, id, setting, executionId, canDispatch)
+      return if (setting.matches(dispatch.observed)) verified() else dispatch.result.copy(verifiedLocally = false)
+    }
     val found = candidates(context, control, id)
     val provider = found.entries.firstOrNull()?.first
       ?: return PhoneActionResult(found.reason, outcome = PhoneActionOutcome.REJECTED, healthCode = found.health.name)
-    val setting = setting(control, params)
     val dispatch = runCatching { provider.set(context, id, setting, executionId) }.getOrNull()
     val result = dispatch?.result
     if (result?.outcome == PhoneActionOutcome.REJECTED || result?.outcome == PhoneActionOutcome.NEEDS_INPUT)
@@ -113,7 +138,8 @@ internal class OmniremoteAdapter(private val providers: List<Provider> = emptyLi
   override fun observe(context: Context, spec: InstinctCapabilities.Spec, params: JSONObject, executionId: String): PhoneActionResult? {
     val control = control(spec.id)
     val id = params.getString("device")
-    val provider = candidates(context, control, id).entries.firstOrNull()?.first ?: return null
+    val provider = providers.singleOrNull() as? OmniremoteLocalProvider
+      ?: candidates(context, control, id).entries.firstOrNull()?.first ?: return null
     return verified().takeIf {
       setting(control, params).matches(runCatching { provider.recover(context, id, control, executionId) }.getOrNull())
     }

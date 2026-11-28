@@ -2,10 +2,7 @@ package com.example.phone
 
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.SystemClock
 import kotlinx.coroutines.runInterruptible
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 
 /** Catalog success establishes the local contract and caller authorization. Device state is a separate check. */
 internal class OmniremoteHealth(
@@ -13,13 +10,11 @@ internal class OmniremoteHealth(
   private val provider: OmniremoteAdapter.Provider = InstinctDeviceCapabilities.omniremoteProvider,
   private val onDevice: (HealthCheck) -> Unit,
 ) : CapabilityHealthContributor {
-  private val lock = Mutex()
-  @Volatile private var cached: Catalog? = null
+  private val local = provider as? OmniremoteLocalProvider
 
-  internal data class Catalog(val code: HealthCode, val devices: List<OmniremoteAdapter.Device> = emptyList(),
-    val at: Long = SystemClock.elapsedRealtime())
+  private data class Catalog(val code: HealthCode, val devices: List<OmniremoteAdapter.Device> = emptyList())
 
-  fun invalidate() { cached = null }
+  fun invalidate() { local?.invalidate() }
 
   private fun installed(): Boolean = try {
     val pm = app.packageManager
@@ -30,15 +25,16 @@ internal class OmniremoteHealth(
     false
   }
 
-  private suspend fun catalog(): Catalog = lock.withLock {
-    cached?.takeIf { SystemClock.elapsedRealtime() - it.at < 45_000L }?.let { return@withLock it }
-    val found = if (!installed()) Catalog(HealthCode.PROVIDER_MISSING)
+  private suspend fun catalog(): Catalog {
+    local?.evidence(app)?.code?.takeIf { it != HealthCode.VERIFIED }?.let { return Catalog(it) }
+    val recent = local?.recentDevices(app)
+    val found = if (recent != null) Catalog(HealthCode.VERIFIED, recent)
+    else if (!installed()) Catalog(HealthCode.PROVIDER_MISSING)
     else try {
       Catalog(HealthCode.VERIFIED, runInterruptible { provider.devices(app) })
     } catch (error: OmniremoteAdapter.DiscoveryFailure) {
       Catalog(error.health)
     }
-    cached = found
     found.devices.take(24).forEach { device ->
       onDevice(HealthCheck(deviceId(device.id), "Dispositivo Omniremote · ${device.label}") {
         val updated = catalog()
@@ -63,7 +59,7 @@ internal class OmniremoteHealth(
           evidence = HealthEvidence.ACTIVE_TEST)
       })
     }
-    found
+    return found
   }
 
   override fun checks() = buildList {
@@ -71,13 +67,13 @@ internal class OmniremoteHealth(
       val present = installed()
       status(if (present) HealthCode.VERIFIED else HealthCode.PROVIDER_MISSING, configured = present)
     })
-    add(HealthCheck("omniremote.catalog", "Catálogo de Omniremote", timeoutMillis = 17_000L, recovery = { invalidate() }) {
+    add(HealthCheck("omniremote.catalog", "Catálogo de Omniremote", timeoutMillis = 17_000L) {
       status(catalog().code, evidence = HealthEvidence.TRANSPORT)
     })
     listOf("binder" to "Conexión Binder", "contract" to "Contrato y versión AIDL",
       "authorization" to "Autorización de firma en Omniremote").forEach { (key, label) ->
       add(HealthCheck("omniremote.$key", label, timeoutMillis = 17_000L) {
-        val code = catalog().code
+        val code = local?.evidence(app)?.code ?: catalog().code
         status(when {
           key == "binder" && code in setOf(HealthCode.VERSION, HealthCode.RESPONSE) -> HealthCode.VERIFIED
           key == "contract" && code == HealthCode.PROVIDER_UNTRUSTED -> HealthCode.UNKNOWN

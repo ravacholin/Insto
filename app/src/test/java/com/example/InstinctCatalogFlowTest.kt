@@ -81,6 +81,19 @@ class InstinctCatalogFlowTest {
     assertTrue(InstinctProposalCenter.answer(app, ProposalCheck.QueryKind.CATALOG).endsWith("hash ${posts[1].getString("hash")}."))
   }
 
+  @Test fun `changes during publication schedule another pass`() {
+    assertTrue(InstinctLogSettings(app).save(url, token))
+    val before = jobs
+    val running = InstinctCatalogPublisher.jobStarted()
+    try {
+      repeat(20) { InstinctCatalogPublisher.changed(app) }
+      assertEquals(before, jobs)
+    } finally {
+      InstinctCatalogPublisher.jobCompleted(app, running, retry = false)
+    }
+    assertEquals(before + 1, jobs)
+  }
+
   @Test fun `a script older than 1_18_0 or a rejected token wait for the person, a network failure retries`() {
     assertTrue(InstinctLogSettings(app).save(url, token))
     answer = { """{"ok":true,"accepted":[]}""" }

@@ -416,7 +416,10 @@ object InstinctPlanEngine {
       AutonomyDecision.Run -> Unit
     }
     if (invocation != null) {
-      InstinctDeviceCapabilities.blockers(app, invocation.spec, JSONObject(invocation.parameters))?.let {
+      // The Omniremote dispatcher checks the cached target and lets the provider authorize the actual IPC.
+      val blocker = if (invocation.spec.adapter == InstinctCapabilities.Adapter.OMNIREMOTE) null
+        else InstinctDeviceCapabilities.blockers(app, invocation.spec, JSONObject(invocation.parameters))
+      blocker?.let {
         return if (it.pending) block(app, plan, line, it.reason) else failed(app, plan, action, line, it.reason)
       }
     } else if (structured) {
