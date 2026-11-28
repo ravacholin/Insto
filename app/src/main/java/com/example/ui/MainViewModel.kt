@@ -1373,7 +1373,6 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun startFloatingListening(onDispatched: () -> Unit) {
-    prepareFloatingAssistant()
     if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
     sessions.begin(com.example.session.SessionState.CAPTURING)
     pendingQuery = null; approvedQueryText = null
@@ -1382,7 +1381,10 @@ class MainViewModel @JvmOverloads constructor(
     pendingFloatingAudio?.file?.delete()
     pendingFloatingAudio = null
     pendingTranscript = null
+    // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
+    // and used to delay the first captured frame by its reads.
     val result = floatingCapture.start()
+    prepareFloatingAssistant()
     if (result.isFailure) {
       CapabilityHealthRuntime.current()?.report("microphone", HealthCode.MICROPHONE,
         stage = HealthStage.CAPTURE)
@@ -2341,7 +2343,8 @@ class MainViewModel @JvmOverloads constructor(
         amplitudeJob = null
 
         val prefs = livePreferences()
-        val recordedAudio = recorder.stopRecording()
+        // MediaRecorder.stop() finalizes the MP4 container: it can block for a while, so not on the main thread.
+        val recordedAudio = withContext(Dispatchers.IO) { recorder.stopRecording() }
         if (recordedAudio == null) {
           recordingState.value = RecordingUiState.Idle
           EyesFreeFeedbackManager.playErrorCue(getApplication(), prefs.eyesFreeAudioCues)

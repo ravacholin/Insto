@@ -88,12 +88,19 @@ class FloatingVoiceCapture internal constructor(
     val detector = newDetector()
     try {
       val dir = directory().apply { mkdirs() }
-      val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-      dir.listFiles()?.filter { it.name.startsWith("instinct_") && it.lastModified() < cutoff }
-        ?.forEach { it.delete() }
       session.output = File.createTempFile("instinct_", ".m4a", dir)
       session.running = true
       session.worker = thread(name = "InstinctVoiceCapture") { capture(session, detector) }
+      // Old recordings are swept after the microphone is already capturing, off the caller's thread.
+      val current = session.output
+      thread(name = "InstinctVoiceSweep", isDaemon = true) {
+        val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        runCatching {
+          dir.listFiles()?.filter { it.name.startsWith("instinct_") && it != current && it.lastModified() < cutoff }
+            ?.forEach { it.delete() }
+        }
+      }
+      Unit
     } catch (failure: Throwable) {
       session.running = false
       detector.close()
@@ -206,13 +213,18 @@ class FloatingVoiceCapture internal constructor(
     const val MAX_PENDING_FRAMES = 250
     /** How often the capture asks Android whether it silenced the microphone: every 200 ms instead of every 20 ms. */
     const val SILENCE_CHECK_FRAMES = 10
+    /**
+     * One second of 16 kHz mono PCM. When speech is confirmed the AAC encoder starts and the pre-roll is written at
+     * once; a 200 ms buffer could overrun meanwhile and lose the first words.
+     */
+    const val MIC_BUFFER_BYTES = 32_000
 
     @SuppressLint("MissingPermission")
     fun openMicrophone(): CaptureInput {
       val minimum = AudioRecord.getMinBufferSize(16000, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
       check(minimum > 0) { "El micrófono no admite audio de 16 kHz" }
       val device = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, 16000,
-        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, 6400))
+        AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum, MIC_BUFFER_BYTES))
       try {
         check(device.state == AudioRecord.STATE_INITIALIZED) { "Micrófono no disponible" }
         device.startRecording()

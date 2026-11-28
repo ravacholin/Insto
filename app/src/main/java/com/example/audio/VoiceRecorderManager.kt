@@ -22,8 +22,8 @@ class VoiceRecorderManager(private val context: Context) {
     val mimeType: String,
   )
 
-  private var recorder: MediaRecorder? = null
-  private var activeOutputFile: File? = null
+  @Volatile private var recorder: MediaRecorder? = null
+  @Volatile private var activeOutputFile: File? = null
   private var activeMimeType: String = "audio/mp4"
   private var startedAtMillis: Long = 0L
 
