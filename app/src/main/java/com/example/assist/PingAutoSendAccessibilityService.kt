@@ -635,7 +635,10 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   /** Every floating/volume voice activation enters the same capture → Groq → routing flow. */
-  private fun openFloatingAssistant(record: Boolean = false): Boolean = runCatching {
+  private fun openFloatingAssistant(): Boolean = openFloatingAssistant(record = false)
+
+  /** [record]: the «Grabar» accessibility action, the same entry point as the widget's microphone. */
+  private fun openFloatingAssistant(record: Boolean): Boolean = runCatching {
     startActivity(Intent(this, AssistActivity::class.java).apply {
       action = if (record) AssistActivity.ACTION_RECORD_AUDIO else Intent.ACTION_ASSIST
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
