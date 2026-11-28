@@ -1,6 +1,7 @@
 package com.example.phone
 
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
@@ -10,6 +11,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -123,8 +127,9 @@ internal data class HealthDiagnostic(
   val state get() = observation.code.state
   fun at(now: Long) = if (now in checkedAt until expiresAt) this
     else copy(observation = HealthObservation(HealthCode.UNKNOWN, HealthEvidence.DEFINITION))
-  // Publication refreshes on evidence changes and at most once per validity window for repeated evidence.
-  fun publicationKey() = Triple(observation, expiresAt != 0L,
+  val advertisedStatus get() = observation.code to (observation.configured to observation.authorized)
+
+  fun publicationKey() = Triple(advertisedStatus, expiresAt != 0L,
     if (expiresAt > checkedAt) checkedAt / (expiresAt - checkedAt) else 0L)
 
   fun percentile(percent: Int): Long? = durations.sorted().let { it.getOrNull((it.size * percent + 99) / 100 - 1) }
@@ -134,6 +139,7 @@ internal data class HealthIncident(
   val id: String, val code: HealthCode, val at: Long, val stage: HealthStage? = null,
   val recovery: Boolean? = null,
   val executionRef: String? = null,
+  val occurrences: Long = 1,
 ) {
   // Older stores included missing permissions from preflight and unsupported capabilities in the history.
   val reportable get() = recovery != null || code.state.isProblem &&
@@ -178,7 +184,7 @@ internal class HealthOverview(rows: Collection<HealthDiagnostic>) {
 }
 
 /** The only data admitted to persistence is typed evidence. IDs must come from the registered catalog. */
-internal class HealthStore(private val file: File) {
+internal class HealthStore(private val file: File, private val beforeCommit: () -> Unit = {}) {
   fun load(ids: Set<String>): HealthSnapshot = runCatching {
     require(file.length() <= 512_000L)
     val root = JSONObject(file.readText())
@@ -201,7 +207,7 @@ internal class HealthStore(private val file: File) {
         val id = row.getString("id").takeIf { it in ids || DEVICE.matches(it) } ?: return@runCatching null
         HealthIncident(id, HealthCode.valueOf(row.getString("code")), row.getLong("at"),
           row.optString("stage").takeIf(String::isNotEmpty)?.let(HealthStage::valueOf), row.booleanOrNull("recovery"),
-          row.optString("execution").takeIf(REFERENCE::matches))
+          row.optString("execution").takeIf(REFERENCE::matches), row.optLong("occurrences", 1))
       }.getOrNull() }.filter(HealthIncident::reportable))
   }.getOrDefault(HealthSnapshot())
 
@@ -216,9 +222,9 @@ internal class HealthStore(private val file: File) {
     })
     val incidents = JSONArray(snapshot.incidents.map { row ->
       JSONObject().put("id", row.id).put("code", row.code.name).put("at", row.at)
-        .put("stage", row.stage?.name).put("recovery", row.recovery).put("execution", row.executionRef?.takeIf(REFERENCE::matches))
+        .put("stage", row.stage?.name).put("recovery", row.recovery).put("occurrences", row.occurrences).put("execution", row.executionRef?.takeIf(REFERENCE::matches))
     })
-    writeAtomically(file, JSONObject().put("records", records).put("incidents", incidents).toString(), "insto-health-")
+    writeAtomically(file, JSONObject().put("records", records).put("incidents", incidents).toString(), "insto-health-", beforeCommit)
   }
 
   private companion object {
@@ -238,9 +244,24 @@ internal class CapabilityHealthEngine(
   private val monotonic: () -> Long = { System.nanoTime() / 1_000_000 },
   parallelism: Int = 4,
   private val disk: CoroutineDispatcher = Dispatchers.IO,
+  private val persistenceIntervalMillis: Long = 5_000,
 ) {
+  class Metrics {
+    val writes = AtomicLong()
+    val ordinaryWrites = AtomicLong()
+    val writeFailures = AtomicLong()
+    val writeMillis = AtomicLong()
+    val lockWaitMillis = AtomicLong()
+    val avoidedChecks = AtomicLong()
+    val recoveryMillis = AtomicLong()
+    val recoveries = AtomicLong()
+  }
+
+  val metrics = Metrics()
   private val registry = java.util.concurrent.ConcurrentHashMap(checks.associateBy(HealthCheck::id))
   val checks: Map<String, HealthCheck> get() = registry.toSortedMap()
+
+  fun contains(id: String) = registry.containsKey(id)
 
   fun register(check: HealthCheck) {
     synchronized(registry) {
@@ -251,45 +272,84 @@ internal class CapabilityHealthEngine(
   private val permits = Semaphore(parallelism)
   private val current = MutableStateFlow(HealthSnapshot())
   val snapshots = current.asStateFlow()
+  private val initial = scope.async(disk, start = CoroutineStart.LAZY) { store.load(registry.keys) }
   private var loaded = false
+  private val writer = Mutex()
+  private val dirty = Channel<Unit>(Channel.CONFLATED)
+  private data class Revision(val number: Long, val snapshot: HealthSnapshot)
+  private var revision = Revision(0, current.value)
+  private var persisted = 0L
+  private var consecutiveWriteFailures = 0
   private val generations = mutableMapOf<String, Long>()
   private data class Flight(val result: Deferred<HealthDiagnostic>, var callers: Int = 0)
   private val flights = mutableMapOf<Pair<String, Boolean>, Flight>()
   private val recovering = mutableSetOf<String>()
 
-  suspend fun load() = lock.withLock { loadLocked() }
+  init {
+    require(persistenceIntervalMillis > 0)
+    scope.launch {
+      for (signal in dirty) {
+        delay(persistenceIntervalMillis)
+        // A signal arriving after this drain remains queued for the next batch.
+        dirty.tryReceive()
+        val latest = state { revision }
+        persist(latest, ordinary = true)
+      }
+    }
+  }
 
-  private suspend fun loadLocked() {
-    if (loaded) return
-    current.value = withContext(disk) { store.load(registry.keys) }
-    loaded = true
+  private suspend inline fun <T> state(action: () -> T): T {
+    val started = monotonic()
+    return lock.withLock {
+      metrics.lockWaitMillis.addAndGet((monotonic() - started).coerceAtLeast(0))
+      action()
+    }
+  }
+
+  suspend fun load() {
+    val snapshot = initial.await()
+    state {
+      if (!loaded) {
+        current.value = snapshot
+        loaded = true
+      }
+    }
   }
 
   fun result(id: String): HealthDiagnostic = (current.value.diagnostics[id] ?: HealthDiagnostic(id)).at(wallClock())
 
-  suspend fun invalidate(ids: Set<String>) = lock.withLock {
-    loadLocked()
-    ids.filter(registry::containsKey).forEach {
-      generations[it] = generation(it) + 1
-      flights.keys.removeAll { key -> key.first == it }
+  suspend fun invalidate(ids: Set<String>): Boolean {
+    load()
+    val pending = state {
+      ids.filter(registry::containsKey).forEach {
+        generations[it] = generation(it) + 1
+        flights.keys.removeAll { key -> key.first == it }
+      }
+      val snapshot = current.value
+      val affected = ids.mapNotNull { id -> snapshot.diagnostics[id]?.takeIf { it.expiresAt != 0L } }
+      if (affected.isEmpty()) null else commit(snapshot.copy(
+        diagnostics = snapshot.diagnostics + affected.associate { it.id to it.copy(expiresAt = 0) }), critical = true)
     }
-    val revised = current.value.diagnostics.mapValues { (id, row) -> if (id in ids) row.copy(expiresAt = 0) else row }
-    if (revised != current.value.diagnostics) save(current.value.copy(diagnostics = revised))
+    return pending?.let { persist(it) } ?: true
   }
 
   suspend fun check(id: String, refresh: Boolean = false, authorized: Boolean = false): HealthDiagnostic {
     val spec = registry[id] ?: return HealthDiagnostic(id)
     if (spec.effect != HealthEffect.READ_ONLY && !authorized)
       return HealthDiagnostic(id, HealthObservation(HealthCode.CONSENT))
-    val key = id to authorized
-    val flight = lock.withLock {
-      loadLocked()
-      val cached = result(id)
-      if (!refresh && cached.observation.code != HealthCode.UNKNOWN) return cached
+    load()
+    val key = id to (authorized && spec.effect != HealthEffect.READ_ONLY)
+    val flight = state {
+      val cached = current.value.diagnostics[id]
+      if (!refresh && cached != null && wallClock() in cached.checkedAt until cached.expiresAt) {
+        metrics.avoidedChecks.incrementAndGet()
+        return cached
+      }
+      if (key in flights) metrics.avoidedChecks.incrementAndGet()
       flights.getOrPut(key) {
         val generation = generation(id)
         Flight(scope.async(start = CoroutineStart.LAZY) {
-          permits.withPermit { probe(spec, generation) }
+          probe(spec, generation)
         })
       }.also { it.callers++ }
     }
@@ -297,7 +357,7 @@ internal class CapabilityHealthEngine(
       flight.result.await()
     } finally {
       withContext(NonCancellable) {
-        lock.withLock {
+        state {
           if (--flight.callers == 0) {
             flight.result.cancel()
             if (flights[key] === flight) flights.remove(key)
@@ -307,8 +367,11 @@ internal class CapabilityHealthEngine(
     }
   }
 
-  suspend fun checkAll(refresh: Boolean = true, timeoutMillis: Long = 30_000): Map<String, HealthDiagnostic> {
+  suspend fun checkAll(refresh: Boolean = false, timeoutMillis: Long = 30_000): Map<String, HealthDiagnostic> {
+    load()
+    val snapshot = current.value.diagnostics
     val safe = registry.values.filter { it.effect == HealthEffect.READ_ONLY }
+      .sortedByDescending { snapshot[it.id]?.let { row -> maxOf(row.lastSuccess ?: 0, row.lastFailure ?: 0) } ?: 0 }
     val initial = safe.mapTo(mutableSetOf(), HealthCheck::id)
     withTimeoutOrNull(timeoutMillis) {
       coroutineScope { safe.map { async { check(it.id, refresh = refresh) } }.awaitAll() }
@@ -319,43 +382,50 @@ internal class CapabilityHealthEngine(
   }
 
   private suspend fun probe(spec: HealthCheck, generation: Long): HealthDiagnostic {
-    val started = monotonic()
-    val observation = withTimeoutOrNull(spec.timeoutMillis) {
-      try {
-        spec.probe()
-      } catch (error: CancellationException) {
-        throw error
-      } catch (_: SecurityException) {
-        HealthObservation(HealthCode.SYSTEM)
-      } catch (_: Exception) {
-        HealthObservation(HealthCode.INTERNAL)
-      }
-    } ?: HealthObservation(HealthCode.TIMEOUT)
-    return lock.withLock {
-      if (generation != generation(spec.id)) return@withLock result(spec.id)
-      val elapsed = monotonic() - started
-      val result = update(spec, observation, elapsed, null, operation = false)
-      spec.verifies?.let { id -> registry[id]?.let { primary ->
-        generations[id] = generation(id) + 1
-        update(primary, observation, elapsed, null, operation = true)
-      } }
-      result
+    val (observation, elapsed) = permits.withPermit {
+      val started = monotonic()
+      val observation = withTimeoutOrNull(spec.timeoutMillis) {
+        try {
+          spec.probe()
+        } catch (error: CancellationException) {
+          throw error
+        } catch (_: SecurityException) {
+          HealthObservation(HealthCode.SYSTEM)
+        } catch (_: Exception) {
+          HealthObservation(HealthCode.INTERNAL)
+        }
+      } ?: HealthObservation(HealthCode.TIMEOUT)
+      observation to (monotonic() - started)
     }
+    val (row, pending) = state {
+      if (generation != generation(spec.id)) return@state result(spec.id) to null
+      val updated = update(spec, observation, elapsed, null, operation = false)
+      val verified = spec.verifies?.let(registry::get)?.let { primary ->
+        generations[primary.id] = generation(primary.id) + 1
+        update(primary, observation, elapsed, null, operation = true)
+      }
+      updated.first to (verified?.second ?: updated.second)
+    }
+    pending?.let { persist(it) }
+    return row
   }
 
   suspend fun record(id: String, observation: HealthObservation, duration: Long? = null, stage: HealthStage? = null,
-    executionRef: String? = null) {
+    executionRef: String? = null, count: Long = 1, samples: List<Long> = listOfNotNull(duration)) {
     val spec = registry[id] ?: return
-    lock.withLock {
-      loadLocked()
+    load()
+    val pending = state {
       generations[id] = generation(id) + 1
       flights.keys.removeAll { it.first == id }
-      update(spec, observation, duration, stage, operation = true, executionRef = executionRef)
+      update(spec, observation, duration, stage, operation = true, executionRef = executionRef,
+        count = count, samples = samples).second
     }
+    pending?.let { persist(it) }
   }
 
-  private suspend fun update(spec: HealthCheck, observation: HealthObservation, duration: Long?, stage: HealthStage?,
-    operation: Boolean, executionRef: String? = null): HealthDiagnostic {
+  private fun update(spec: HealthCheck, observation: HealthObservation, duration: Long?, stage: HealthStage?,
+    operation: Boolean, executionRef: String? = null, count: Long = 1,
+    samples: List<Long> = listOfNotNull(duration)): Pair<HealthDiagnostic, Revision?> {
     val snapshot = current.value
     val now = wallClock()
     val old = snapshot.diagnostics[spec.id] ?: HealthDiagnostic(spec.id)
@@ -364,30 +434,40 @@ internal class CapabilityHealthEngine(
     val permissionGranted = old.observation.code == HealthCode.PERMISSION &&
       code == HealthCode.PREFLIGHT && observation.authorized == true
     if (!operation && !permissionGranted && code in setOf(HealthCode.PREFLIGHT, HealthCode.DECLARATION) &&
-      old.at(now).state !in setOf(HealthState.UNKNOWN, HealthState.AVAILABLE)) return old
+      old.at(now).state !in setOf(HealthState.UNKNOWN, HealthState.AVAILABLE)) return old to null
     val success = code == HealthCode.VERIFIED
     val failure = code.state.isProblem && code != HealthCode.CONSENT && (operation || code != HealthCode.PERMISSION)
     val elapsed = duration?.coerceAtLeast(0)
+    val ttl = when {
+      operation || spec.effect != HealthEffect.READ_ONLY -> spec.ttlMillis
+      code.transient -> minOf(spec.ttlMillis, 120_000L * (1 + old.consecutiveFailures.coerceAtMost(3)))
+      observation == old.observation && old.checkedAt > 0 -> spec.ttlMillis * 2
+      else -> spec.ttlMillis
+    }
     val updated = old.copy(
       observation = observation.copy(configured = observation.configured ?: old.observation.configured,
         authorized = observation.authorized ?: old.observation.authorized),
-      checkedAt = now, expiresAt = now + spec.ttlMillis,
+      checkedAt = now, expiresAt = now + ttl,
       lastSuccess = if (success) now else old.lastSuccess,
       lastFailure = if (failure) now else old.lastFailure,
-      consecutiveFailures = if (success) 0 else old.consecutiveFailures + if (failure && (operation || old.observation.code != code)) 1 else 0,
+      consecutiveFailures = if (success) 0 else old.consecutiveFailures + if (failure && (operation || old.observation.code != code)) count.coerceAtMost(Int.MAX_VALUE - old.consecutiveFailures.toLong()).toInt() else 0,
       latencyMillis = elapsed,
-      successes = old.successes + if (operation && success) 1 else 0,
-      failures = old.failures + if (operation && failure) 1 else 0,
-      timeouts = old.timeouts + if (code == HealthCode.TIMEOUT) 1 else 0,
-      durations = if (operation && elapsed != null) (old.durations + elapsed).takeLast(32) else old.durations,
+      successes = old.successes + if (operation && success) count else 0,
+      failures = old.failures + if (operation && failure) count else 0,
+      timeouts = old.timeouts + if (code == HealthCode.TIMEOUT) count else 0,
+      durations = if (operation && samples.isNotEmpty()) (old.durations + samples.map { it.coerceAtLeast(0) }).takeLast(32) else old.durations,
       recoveryAttempts = if (success) 0 else old.recoveryAttempts,
       retryAt = if (success) 0 else old.retryAt,
     )
     val incidentStage = stage ?: HealthStage.PERMISSION.takeIf { operation && code == HealthCode.PERMISSION }
     val incidents = if (failure && (operation || old.observation.code != code))
-      snapshot.incidents + HealthIncident(spec.id, code, now, incidentStage, executionRef = executionRef) else snapshot.incidents
-    save(HealthSnapshot(snapshot.diagnostics + (spec.id to updated), incidents.takeLast(64)))
-    return updated
+      snapshot.incidents + HealthIncident(spec.id, code, now, incidentStage, executionRef = executionRef, occurrences = count) else snapshot.incidents
+    val critical = incidents !== snapshot.incidents || updated.observation.authorized != old.observation.authorized ||
+      updated.observation.configured != old.observation.configured || updated.retryAt != old.retryAt ||
+      old.state.available == true && code.state.available != true ||
+      old.state == HealthState.VERIFIED && code.state != HealthState.VERIFIED ||
+      (code.state.isProblem || old.state.isProblem) && code != old.observation.code
+    return updated to commit(HealthSnapshot(snapshot.diagnostics + (spec.id to updated), incidents.takeLast(64)), critical)
   }
 
   /** Runs only the registered safe repair, never an execution supplied by a caller. Budget is durable before repair. */
@@ -395,17 +475,20 @@ internal class CapabilityHealthEngine(
     val spec = registry[id] ?: return null
     val repair = spec.recovery ?: return null
     if (spec.effect != HealthEffect.READ_ONLY) return null
-    lock.withLock {
-      loadLocked()
+    load()
+    val reservation = state {
       val row = result(id)
       val now = wallClock()
       if (!row.observation.code.transient || id in recovering || row.retryAt > now || row.recoveryAttempts >= 2) return null
       val reserved = row.copy(recoveryAttempts = row.recoveryAttempts + 1,
         retryAt = now + 60_000L * (row.recoveryAttempts + 1))
-      if (!save(current.value.copy(diagnostics = current.value.diagnostics + (id to reserved)))) return null
       recovering += id
+      checkNotNull(commit(current.value.copy(diagnostics = current.value.diagnostics + (id to reserved)), critical = true))
     }
+    val started = monotonic()
     try {
+      if (!persist(reservation)) return null
+      if (state { current.value.diagnostics[id]?.retryAt != reservation.snapshot.diagnostics[id]?.retryAt }) return null
       val repaired = withTimeoutOrNull(spec.timeoutMillis) {
         try {
           repair()
@@ -417,23 +500,53 @@ internal class CapabilityHealthEngine(
         }
       } == true
       val verified = repaired && check(id, refresh = true).state == HealthState.VERIFIED
-      lock.withLock {
+      val pending = state {
         val snapshot = current.value
         val row = snapshot.diagnostics.getValue(id)
-        save(snapshot.copy(diagnostics = snapshot.diagnostics + (id to row.copy(
+        commit(snapshot.copy(diagnostics = snapshot.diagnostics + (id to row.copy(
           recoveries = row.recoveries + if (verified) 1 else 0)),
-          incidents = (snapshot.incidents + HealthIncident(id, row.observation.code, wallClock(), recovery = verified)).takeLast(64)))
+          incidents = (snapshot.incidents + HealthIncident(id, row.observation.code, wallClock(), recovery = verified)).takeLast(64)),
+          critical = true)
       }
+      pending?.let { persist(it) }
+      metrics.recoveries.incrementAndGet()
+      metrics.recoveryMillis.addAndGet((monotonic() - started).coerceAtLeast(0))
       return verified
     } finally {
-      withContext(NonCancellable) { lock.withLock { recovering -= id } }
+      withContext(NonCancellable) { state { recovering -= id } }
     }
   }
 
   private fun generation(id: String) = generations[id] ?: 0
-  private suspend fun save(value: HealthSnapshot): Boolean = withContext(disk + NonCancellable) {
-    val persisted = runCatching { store.save(value) }.isSuccess
+
+  private fun commit(value: HealthSnapshot, critical: Boolean): Revision? {
+    revision = Revision(revision.number + 1, value)
     current.value = value
-    persisted
+    if (critical) return revision
+    dirty.trySend(Unit)
+    return null
+  }
+
+  private suspend fun persist(requested: Revision, ordinary: Boolean = false): Boolean = withContext(disk + NonCancellable) {
+    writer.withLock {
+      if (requested.number <= persisted) return@withLock true
+      // Always write the newest revision available at the start of the serialized write.
+      val latest = state { revision }
+      val started = monotonic()
+      try {
+        store.save(latest.snapshot)
+        persisted = latest.number
+        consecutiveWriteFailures = 0
+        metrics.writes.incrementAndGet()
+        if (ordinary) metrics.ordinaryWrites.incrementAndGet()
+        true
+      } catch (_: Exception) {
+        metrics.writeFailures.incrementAndGet()
+        if (++consecutiveWriteFailures <= 3) dirty.trySend(Unit)
+        false
+      } finally {
+        metrics.writeMillis.addAndGet((monotonic() - started).coerceAtLeast(0))
+      }
+    }
   }
 }

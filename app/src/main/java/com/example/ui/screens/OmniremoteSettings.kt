@@ -19,7 +19,6 @@ import com.example.phone.InstinctCapabilities
 import com.example.phone.InstinctDeviceCapabilities
 import com.example.phone.OmniremoteAdapter
 import com.example.phone.OmniremoteAliases
-import com.example.phone.OmniremoteLocalProvider
 import com.example.phone.PhoneCommand
 import com.example.ui.components.SettingsDescription
 import java.io.IOException
@@ -33,7 +32,7 @@ import org.json.JSONObject
 internal fun OmniremoteSettingsSection() {
   val context = LocalContext.current.applicationContext
   val scope = rememberCoroutineScope()
-  val provider = remember { OmniremoteLocalProvider() }
+  val provider = InstinctDeviceCapabilities.omniremoteProvider
   val aliasStore = remember(context) { OmniremoteAliases(context) }
   var devices by remember { mutableStateOf<List<OmniremoteAdapter.Device>?>(null) }
   var aliases by remember { mutableStateOf<Map<String, List<String>>>(emptyMap()) }
@@ -42,14 +41,14 @@ internal fun OmniremoteSettingsSection() {
   var testing by remember { mutableStateOf(false) }
   var result by remember { mutableStateOf<String?>(null) }
 
-  suspend fun checkConnection() {
+  suspend fun checkConnection(refresh: Boolean = false) {
     if (checking) return
     checking = true
     connectionError = null
     result = null
     try {
       val (catalog, savedAliases) = withContext(Dispatchers.IO) {
-        provider.devices(context) to aliasStore.read()
+        provider.discover(context, refresh = refresh) to aliasStore.read()
       }
       devices = catalog.sortedBy { it.label }
       aliases = savedAliases
@@ -62,7 +61,7 @@ internal fun OmniremoteSettingsSection() {
   }
 
   LaunchedEffect(context) { checkConnection() }
-  OutlinedButton(enabled = !checking && !testing, onClick = { scope.launch { checkConnection() } }) {
+  OutlinedButton(enabled = !checking && !testing, onClick = { scope.launch { checkConnection(refresh = true) } }) {
     Text("Comprobar conexión")
   }
 

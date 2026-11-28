@@ -1,5 +1,6 @@
 # Próxima versión de Insto
 
+- [Insto 1.27.0 · Rendimiento del Centro de salud y Omniremote](Insto-1.27.0.md).
 - [Insto 1.26.0 · Centro de salud](Insto-1.26.0.md).
 
 - Nueva sección **Accesos directos** con descubrimiento de Android, buscador, pruebas, alias, favoritos, habilitación y diagnóstico de permisos.

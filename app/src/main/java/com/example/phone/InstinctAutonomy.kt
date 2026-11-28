@@ -537,11 +537,12 @@ object InstinctAutonomyCatalog {
 }
 
 /** One file written atomically, like [ConfiguredRoutineStore]: a temporary file, synced, then renamed. */
-internal fun writeAtomically(file: File, text: String, prefix: String) {
+internal fun writeAtomically(file: File, text: String, prefix: String, beforeCommit: () -> Unit = {}) {
   file.parentFile?.mkdirs()
   val temporary = File.createTempFile(prefix, ".tmp", file.absoluteFile.parentFile)
   try {
     FileOutputStream(temporary).use { it.write(text.toByteArray(Charsets.UTF_8)); it.fd.sync() }
+    beforeCommit()
     check(temporary.renameTo(file)) { "No se pudo guardar ${file.name}" }
   } finally { temporary.delete() }
 }

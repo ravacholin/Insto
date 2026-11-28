@@ -11,6 +11,9 @@ import com.example.phone.OmniremoteBinding.Companion.API_VERSION
 import com.example.phone.OmniremoteBinding.Session
 import com.example.phone.OmniremoteBinding.Unavailable
 import java.util.UUID
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -19,22 +22,127 @@ internal class OmniremoteLocalProvider(
   private val binding: OmniremoteBinding = OmniremoteBinding(),
 ) : OmniremoteAdapter.Provider {
   override val transport = OmniremoteAdapter.Transport.LOCAL_API
+  private val catalog = OmniremoteCatalog(binding.generation::get)
+  // Independent devices can progress concurrently. A stripe is held through verification.
+  private val operations = Array(32) { ReentrantLock(true) }
+  private val orderGate = java.util.concurrent.Semaphore(4, true)
+  private val orders = AtomicLong()
+  private val uncertainOrders = AtomicLong()
+  private val orderConnections = AtomicLong()
+  private val orderTransactions = AtomicLong()
+  private val dispatchTimes = RecentTimings()
+  private val verificationTimes = RecentTimings()
 
-  override fun devices(context: Context, id: String?): List<Device> = try {
-    binding.open(context).use { session ->
-      val deadline = deadline(CATALOG_TIMEOUT)
-      val ids = if (id == null) session.listDeviceIds(deadline) else listOfNotNull(deviceId(id))
-      ids.mapNotNull { deviceId -> session.device(deviceId, deadline) }
-    }
-  } catch (error: SecurityException) {
-    throw OmniremoteAdapter.DiscoveryFailure(CALLER_DENIED, HealthCode.PROVIDER_UNTRUSTED)
-  } catch (error: Unavailable) {
-    throw OmniremoteAdapter.DiscoveryFailure(error.reason, error.health)
-  } catch (error: JSONException) {
-    throw OmniremoteAdapter.DiscoveryFailure(INVALID_REPLY, HealthCode.RESPONSE)
+  init {
+    binding.onLost = { context, stamp -> observed(context, stamp, HealthCode.PROVIDER_DOWN) }
   }
 
-  override fun set(context: Context, id: String, setting: Setting, executionId: String): Dispatch {
+  fun invalidate() {
+    binding.invalidate()
+    catalog.invalidate()
+  }
+
+  fun evidence(context: Context) = catalog.recent(context)
+
+  fun recentDevices(context: Context) = catalog.recentDevices(context)
+
+  private fun observed(context: Context, stamp: OmniremoteBinding.Observation?, code: HealthCode, version: Int? = null) {
+    if (stamp == null) return
+    catalog.observed(context, stamp, code, version) { previous ->
+      CapabilityHealthRuntime.current()?.omniremoteEvidence(code, previous)
+    }
+  }
+
+  override fun devices(context: Context, id: String?): List<Device> = discover(context, id)
+
+  fun discover(context: Context, id: String? = null, refresh: Boolean = false): List<Device> {
+    val session = binding.open(context)
+    return try {
+      OmniremoteBinding.requireWorkerThread()
+      session.use {
+        val deadline = deadline(CATALOG_TIMEOUT)
+        var authorizedVersion: Int? = null
+        val found = if (id == null) catalog.all(context, deadline, refresh, authorize = {
+          authorizedVersion = session.authorize(context, deadline)
+        }, onTargetsChanged = { ids, loss ->
+          CapabilityHealthRuntime.current()?.omniremoteTargetsChanged(ids, loss)
+        }) {
+          session.listDeviceIds(deadline).distinct().mapNotNull { target ->
+            session.metadata(context, target, deadline) { !refresh }
+          }
+        } else {
+          val target = deviceId(id) ?: return emptyList()
+          val device = session.metadata(context, target, deadline) { !refresh }
+          authorizedVersion = session.authorize(context, deadline)
+          listOfNotNull(device)
+        }
+        observed(context, session.observation, HealthCode.VERIFIED, authorizedVersion ?: session.contractVersion())
+        found
+      }
+    } catch (error: SecurityException) {
+      observed(context, session.observation, HealthCode.PROVIDER_UNTRUSTED)
+      throw OmniremoteAdapter.DiscoveryFailure(CALLER_DENIED, HealthCode.PROVIDER_UNTRUSTED)
+    } catch (error: Unavailable) {
+      observed(context, session.observation, error.health)
+      throw OmniremoteAdapter.DiscoveryFailure(error.reason, error.health)
+    } catch (error: JSONException) {
+      observed(context, session.observation, HealthCode.RESPONSE)
+      throw OmniremoteAdapter.DiscoveryFailure(INVALID_REPLY, HealthCode.RESPONSE)
+    }
+  }
+
+  private fun Session.authorize(context: Context, deadline: Long): Int {
+    val version = call(deadline) { it.apiVersion }
+    if (version < API_VERSION) throw OmniremoteBinding.versionMismatch()
+    observed(context, observation, HealthCode.VERIFIED, version)
+    return version
+  }
+
+  private fun Session.metadata(context: Context, id: Long, deadline: Long, acceptsCached: (Device?) -> Boolean = { true }) =
+    catalog.device(context, id, deadline, acceptsCached) { device(id, deadline) }
+
+  fun metrics(): Map<String, Any> = mapOf(
+    "orders" to orders.get(), "uncertain" to uncertainOrders.get(),
+    "connections" to binding.metrics.connections.get(), "reuses" to binding.metrics.reused.get(),
+    "order_connections" to orderConnections.get(), "order_transactions" to orderTransactions.get(),
+    "reuse_percent" to reusePercent(),
+    "transactions" to binding.metrics.transactions.get(), "timeouts" to binding.metrics.timeouts.get(),
+    "worker_rejections" to binding.metrics.rejected.get(), "reconnects" to binding.metrics.reconnects.get(),
+    "cache_hits" to catalog.hits.get(), "cache_misses" to catalog.misses.get(), "shared_reads" to catalog.shared.get(),
+    "dispatch" to dispatchTimes.percentiles(), "verification" to verificationTimes.percentiles(),
+  )
+
+  private fun reusePercent(): Double {
+    val reused = binding.metrics.reused.get()
+    val total = binding.metrics.connections.get() + reused
+    return if (total == 0L) 0.0 else 100.0 * reused / total
+  }
+
+  private class RecentTimings {
+    private val samples = ArrayDeque<Long>()
+    @Synchronized fun add(millis: Long) {
+      if (samples.size == 128) samples.removeFirst()
+      samples.addLast(millis)
+    }
+
+    @Synchronized fun percentiles(): Map<String, Long> {
+      val sorted = samples.sorted()
+      return if (sorted.isEmpty()) emptyMap() else mapOf(
+        "p50_ms" to sorted[(sorted.size * 50 + 99) / 100 - 1],
+        "p95_ms" to sorted[(sorted.size * 95 + 99) / 100 - 1],
+      )
+    }
+  }
+
+  override fun set(context: Context, id: String, setting: Setting, executionId: String): Dispatch =
+    set(context, id, setting, executionId) { true }
+
+  fun set(context: Context, id: String, setting: Setting, executionId: String, canDispatch: () -> Boolean): Dispatch {
+    try {
+      OmniremoteBinding.requireWorkerThread()
+    } catch (error: Unavailable) {
+      return rejected(error.reason, error.health)
+    }
     val deviceId = deviceId(id) ?: return rejected(UNKNOWN_DEVICE)
     val control: Control
     val command: String
@@ -57,29 +165,89 @@ internal class OmniremoteLocalProvider(
       }
     }
 
+    val gate = operations[deviceId.hashCode() and (operations.size - 1)]
+    val acquired = try {
+      gate.tryLock(2, TimeUnit.SECONDS)
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+      return rejected("Se canceló el pedido.")
+    }
+    if (!acquired) return rejected("Omniremote está ocupado con otro control.", HealthCode.RATE_LIMIT)
+    val dispatch = try {
+      if (!orderGate.tryAcquire()) return rejected("Omniremote está ocupado con otro control.", HealthCode.RATE_LIMIT)
+      try {
+        orders.incrementAndGet()
+        perform(context, deviceId, setting, control, executionId, command, arguments, canDispatch)
+      } finally {
+        orderGate.release()
+      }
+    } finally {
+      gate.unlock()
+    }
+    if (dispatch.result.outcome == PhoneActionOutcome.UNCERTAIN && !setting.matches(dispatch.observed)) uncertainOrders.incrementAndGet()
+    return dispatch
+  }
+
+  private fun perform(context: Context, deviceId: Long, setting: Setting, control: Control, executionId: String,
+    command: String, arguments: JSONObject, canDispatch: () -> Boolean): Dispatch {
+    val session = binding.open(context)
+    var dispatchFinished: Long? = null
+    var mayHaveRun = false
     return try {
-      binding.open(context).use { session ->
-        val device = session.device(deviceId, deadline(CATALOG_TIMEOUT)) ?: return rejected(UNKNOWN_DEVICE)
+      session.use {
+        val device = session.metadata(context, deviceId, deadline(CATALOG_TIMEOUT)) {
+          it != null && control in it.controls
+        } ?: return rejected(UNKNOWN_DEVICE)
         if (control !in device.controls) return rejected(UNSUPPORTED_CONTROL)
+        if (!canDispatch()) return rejected("Se canceló el pedido.")
         // POWER_ON uses Wake-on-LAN. A sleeping device need not answer on its control channel.
-        val reply = session.send(deviceId, remoteExecutionId(executionId), command, arguments.toString())
-        when {
-          reply == null -> uncertain()
-          reply.status == "REJECTED" || reply.status == "UNSUPPORTED" -> rejected(reply.message(), reply.healthCode())
+        mayHaveRun = true
+        val reply = session.send(deviceId, remoteExecutionId(executionId), command, arguments.toString()) {
+          dispatchTimes.add(it)
+          dispatchFinished = SystemClock.elapsedRealtime()
+        }
+        reply?.let { session.noteReply(context, deviceId, it) }
+        val dispatch = when {
+          reply == null -> uncertain(health = HealthCode.NO_RESULT)
+          reply.status == "REJECTED" || reply.status == "UNSUPPORTED" -> return rejected(reply.message(), reply.healthCode())
           reply.status == "SENT" -> uncertain("Orden enviada a ${device.label}. Omniremote todavía no confirmó el cambio.")
-          reply.status == "VERIFIED" -> Dispatch(
-            PhoneActionResult("Omniremote respondió sin confirmar el estado solicitado.", outcome = PhoneActionOutcome.UNCERTAIN),
-            reply.observed(control),
-          )
+          reply.status == "VERIFIED" -> uncertain("Omniremote respondió sin confirmar el estado solicitado.")
+            .copy(observed = reply.observed(control))
           else -> uncertain(reply.message(), reply.healthCode())
         }
+        if (setting.matches(dispatch.observed) || dispatch.result.healthCode == HealthCode.PROVIDER_UNTRUSTED.name ||
+          control.field !in device.stateFields) return dispatch
+
+        val checked = try {
+          session.freshState(context, deviceId, control)
+        } catch (_: SecurityException) {
+          observed(context, session.observation, HealthCode.PROVIDER_UNTRUSTED)
+          return uncertain(CALLER_DENIED, HealthCode.PROVIDER_UNTRUSTED)
+        } catch (error: Unavailable) {
+          observed(context, session.observation, error.health)
+          null
+        } catch (_: JSONException) {
+          observed(context, session.observation, HealthCode.RESPONSE)
+          null
+        }
+        dispatch.copy(observed = checked)
       }
-    } catch (error: SecurityException) {
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+      if (mayHaveRun) uncertain(health = HealthCode.NO_RESULT) else rejected("Se canceló el pedido.")
+    } catch (_: SecurityException) {
+      observed(context, session.observation, HealthCode.PROVIDER_UNTRUSTED)
       rejected(CALLER_DENIED, HealthCode.PROVIDER_UNTRUSTED)
     } catch (error: Unavailable) {
+      observed(context, session.observation, error.health)
       rejected(error.reason, error.health)
-    } catch (error: JSONException) {
-      rejected(INVALID_REPLY, HealthCode.RESPONSE)
+    } catch (_: JSONException) {
+      observed(context, session.observation, HealthCode.RESPONSE)
+      if (mayHaveRun) uncertain(INVALID_REPLY, HealthCode.RESPONSE) else rejected(INVALID_REPLY, HealthCode.RESPONSE)
+    } finally {
+      orderConnections.addAndGet(session.connections)
+      orderTransactions.addAndGet(session.transactions)
+      dispatchFinished?.let { verificationTimes.add(SystemClock.elapsedRealtime() - it) }
     }
   }
 
@@ -90,18 +258,51 @@ internal class OmniremoteLocalProvider(
 
   private fun readState(context: Context, id: String, control: Control, recoveryId: String?): Setting? {
     val deviceId = deviceId(id) ?: return null
-    return binding.open(context).use { session ->
-      val device = session.device(deviceId, deadline(CATALOG_TIMEOUT)) ?: return null
-      if (control !in device.controls) return null
-      var confirmedPowerOff: Setting? = null
-      if (recoveryId != null) {
-        val result = session.result(recoveryId, deadline(EXECUTION_TIMEOUT)) ?: return null
-        if (result.status !in setOf("VERIFIED", "SENT", "UNCERTAIN") || result.code == "STORAGE_UNAVAILABLE") return null
-        // A device that confirmed power-off may stop serving fresh state immediately afterward.
-        confirmedPowerOff = result.observed(control).takeIf { it == Setting.Power(false) }
+    OmniremoteBinding.requireWorkerThread()
+    val session = binding.open(context)
+    try {
+      return session.use {
+        val receipt = recoveryId?.let { session.result(it, deadline(EXECUTION_TIMEOUT)) ?: return null }
+        receipt?.let {
+          session.noteReply(context, deviceId, it)
+          if (it.status !in setOf("VERIFIED", "SENT", "UNCERTAIN") ||
+            it.code in setOf("STORAGE_UNAVAILABLE", "CALLER_NO_LONGER_AUTHORIZED")) return null
+        }
+        // Confirmed power-off is usable even when fresh verification is no longer possible.
+        val confirmedPowerOff = receipt?.observed(control).takeIf { it == Setting.Power(false) }
+        val device = session.metadata(context, deviceId, deadline(CATALOG_TIMEOUT)) ?: return null
+        if (control !in device.controls) return null
+        if (control.field !in device.stateFields) return confirmedPowerOff
+        try {
+          session.freshState(context, deviceId, control) ?: confirmedPowerOff
+        } catch (error: Unavailable) {
+          if (confirmedPowerOff == null) throw error
+          confirmedPowerOff
+        }
       }
-      if (control.field !in device.stateFields) return confirmedPowerOff
-      session.send(deviceId, newStateId(), "GET_STATE", "{}")?.observed(control) ?: confirmedPowerOff
+    } catch (error: SecurityException) {
+      observed(context, session.observation, HealthCode.PROVIDER_UNTRUSTED)
+      throw error
+    } catch (error: Unavailable) {
+      observed(context, session.observation, error.health)
+      throw error
+    }
+  }
+
+  private fun Session.freshState(context: Context, id: Long, control: Control): Setting? =
+    send(id, newStateId(), "GET_STATE", "{}")?.let {
+      noteReply(context, id, it)
+      it.observed(control)
+    }
+
+  private fun Session.noteReply(context: Context, id: Long, reply: Reply) {
+    when (val health = reply.healthCode()) {
+      HealthCode.PROVIDER_UNTRUSTED, HealthCode.VERSION -> observed(context, observation, health)
+      HealthCode.DEVICE_MISSING, HealthCode.UNSUPPORTED -> {
+        catalog.invalidate(context, id)
+        observed(context, observation, HealthCode.VERIFIED)
+      }
+      else -> observed(context, observation, HealthCode.VERIFIED)
     }
   }
 
@@ -137,14 +338,19 @@ internal class OmniremoteLocalProvider(
     return Device("$ID_PREFIX$deviceId", controls, data.optString("name", "").trim(), data.optString("room", "").trim(), fields)
   }
 
-  private fun Session.send(deviceId: Long, id: String, command: String, arguments: String): Reply? {
+  private fun Session.send(deviceId: Long, id: String, command: String, arguments: String,
+    onDispatch: (Long) -> Unit = {}): Reply? {
+    val started = SystemClock.elapsedRealtime()
     val deadline = deadline(EXECUTION_TIMEOUT)
     val initial = try {
       call(deadline) { parseReply(it.execute(API_VERSION, id, deviceId, command, arguments), id) }
-    } catch (_: Unavailable) {
+    } catch (error: Unavailable) {
+      if (!error.mayHaveRun) throw error
       null
     } catch (_: JSONException) {
       null
+    } finally {
+      onDispatch(SystemClock.elapsedRealtime() - started)
     }
     if (initial != null && initial.status != "PENDING") return initial
     // Only query the ledger after an ambiguous send. Even UNKNOWN_EXECUTION can race acceptance.
@@ -157,9 +363,10 @@ internal class OmniremoteLocalProvider(
   }
 
   private fun Session.result(id: String, deadline: Long, waitForAdmission: Boolean = false): Reply? {
+    var interval = 100L
     while (SystemClock.elapsedRealtime() < deadline) {
       val reply = try {
-        call(deadline) { parseReply(it.getExecution(API_VERSION, id), id) }
+        call(deadline, receipt = true) { parseReply(it.getExecution(API_VERSION, id), id) }
       } catch (_: Unavailable) {
         null
       } catch (_: JSONException) {
@@ -168,7 +375,8 @@ internal class OmniremoteLocalProvider(
       if (reply != null && reply.status != "PENDING" && (!waitForAdmission || reply.code != "UNKNOWN_EXECUTION"))
         return reply
       val remaining = deadline - SystemClock.elapsedRealtime()
-      if (remaining > 0) Thread.sleep(minOf(remaining, POLL_INTERVAL))
+      if (remaining > 0) Thread.sleep(minOf(remaining, interval))
+      interval = minOf(interval * 2, 800L)
     }
     return null
   }
@@ -226,7 +434,6 @@ internal class OmniremoteLocalProvider(
     private const val CATALOG_TIMEOUT = 15_000L
     // The service allows 35 seconds for admitted work. Leave time for the Binder call and polling.
     private const val EXECUTION_TIMEOUT = 42_000L
-    private const val POLL_INTERVAL = 400L
     private const val CALLER_DENIED = "Omniremote no autoriza a Insto en este perfil."
     private const val UNKNOWN_DEVICE = "El dispositivo ya no está disponible en Omniremote."
     private const val UNSUPPORTED_CONTROL = "El dispositivo no admite este control en Omniremote."

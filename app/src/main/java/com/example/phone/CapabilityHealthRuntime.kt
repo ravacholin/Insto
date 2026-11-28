@@ -14,12 +14,6 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.channels.BufferOverflow
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /** Process wiring. The engine only handles typed evidence and can run independently of Android or the UI. */
@@ -29,8 +23,11 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   val engine: CapabilityHealthEngine = CapabilityHealthEngine(scope, HealthStore(File(app.noBackupFilesDir, FILE)),
     listOf(AndroidHealthChecks(app), AiHealthChecks(app), InstinctHealthChecks(app), omniremote).flatMap { it.checks() },
     monotonic = SystemClock::elapsedRealtime)
-  private val pending = Channel<suspend () -> Unit>(128, BufferOverflow.DROP_OLDEST)
+  private val pending = HealthObservations()
+  private val catalogUpdates = HealthCatalogUpdates()
+  private var loggedDrops = 0L
   private val lastReactive = mutableMapOf<String, Long>()
+  private val started = SystemClock.elapsedRealtime()
   private val process = java.util.UUID.randomUUID().toString()
 
   // Watch only configuration writes. Health, journal and transport writes never feed back into invalidation.
@@ -59,24 +56,42 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       val bootMarker = runCatching { android.provider.Settings.Global.getInt(app.contentResolver, "boot_count", -1) }.getOrDefault(-1)
       val file = File(app.noBackupFilesDir, BOOT_FILE)
       if (bootMarker >= 0 && runCatching { file.readText().toInt() }.getOrNull() != bootMarker) {
-        engine.invalidate(engine.checks.keys)
-        runCatching { writeAtomically(file, bootMarker.toString(), "insto-health-boot-") }
+        if (engine.invalidate(engine.checks.keys)) runCatching { writeAtomically(file, bootMarker.toString(), "insto-health-boot-") }
       }
-      for (update in pending) {
-        try { update() } catch (error: kotlinx.coroutines.CancellationException) { throw error } catch (_: Exception) {
-          // Observability cannot interrupt commands or disable subsequent observations.
+      while (true) {
+        try {
+          when (val next = pending.receive()) {
+            is HealthObservations.Item.Invalidation -> engine.invalidate(next.ids)
+            is HealthObservations.Item.Observation -> with(next.value) {
+              val authorized = when {
+                id == "omniremote.authorization" && code == HealthCode.VERIFIED -> true
+                id == "omniremote.authorization" && code == HealthCode.PROVIDER_UNTRUSTED -> false
+                else -> null
+              }
+              engine.record(id, status(code, authorized = authorized, evidence = evidence), duration, stage, executionRef, count, samples)
+              if (code.state.isProblem && code !in setOf(HealthCode.CONSENT, HealthCode.UNLOCK)) reactive(id, code)
+            }
+          }
+          val stats = pending.stats()
+          if (stats.dropped > loggedDrops) {
+            loggedDrops = stats.dropped
+            android.util.Log.w("InstoHealth", "Observaciones descartadas: ${stats.dropped}; incidentes compactados: ${stats.criticalCompacted}")
+          }
+        } catch (error: kotlinx.coroutines.CancellationException) {
+          throw error
+        } catch (_: Exception) {
+          android.util.Log.w("InstoHealth", "No se pudo registrar una observación")
         }
       }
     }
     scope.launch {
-      engine.snapshots.map { snapshot ->
-        snapshot.diagnostics.filterKeys { it in InstinctCapabilities.specs || it in publicOperations || it.startsWith("omniremote.device.") && !it.endsWith(".read") }
-          .mapValues { (_, row) -> row.publicationKey() }
-      }.distinctUntilChanged().collectLatest {
-        if (it.isNotEmpty()) {
-          delay(5_000)
-          InstinctCatalogPublisher.changed(app)
-        }
+      engine.snapshots.collect { snapshot ->
+        catalogUpdates.observe(snapshot.diagnostics.filterKeys(::publishedId), System.currentTimeMillis())
+      }
+    }
+    scope.launch {
+      catalogUpdates.publish {
+        InstinctCatalogPublisher.changed(app)
       }
     }
     scope.launch { runCatching { watch(); configuration.startWatching() } }
@@ -86,20 +101,73 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
 
   fun report(id: String, code: HealthCode, duration: Long? = null, stage: HealthStage? = null,
     evidence: HealthEvidence = HealthEvidence.EXECUTION, executionRef: String? = null) {
-    pending.trySend {
-      engine.record(id, status(code, evidence = evidence), duration, stage, executionRef)
-      if (code.state.isProblem && code !in setOf(HealthCode.CONSENT, HealthCode.UNLOCK)) reactive(id, code)
+    if (!engine.contains(id)) return
+    pending.offer(PendingHealthObservation(id, code, evidence, duration, stage, executionRef))
+  }
+
+  private fun publishedId(id: String) = id in InstinctCapabilities.specs || id in publicOperations || id in omniremotePublicationSignals ||
+    id.startsWith("omniremote.device.") && !id.endsWith(".read")
+
+  fun omniremoteEvidence(code: HealthCode, previous: HealthCode?) {
+    report("omniremote.binder", code, evidence = HealthEvidence.TRANSPORT)
+    when (code) {
+      HealthCode.VERIFIED, HealthCode.PROVIDER_UNTRUSTED -> report("omniremote.authorization", code, evidence = HealthEvidence.TRANSPORT)
+      else -> Unit
     }
+    if (code in omniremoteProviderErrors) {
+      report("omniremote.catalog", code, evidence = HealthEvidence.TRANSPORT)
+      val controls = OmniremoteAdapter.Control.entries.mapTo(mutableSetOf()) { it.capability }
+      val dependent = engine.checks.keys.filterTo(controls) {
+        it == "omniremote.contract" || it.startsWith("omniremote.device.") && !it.endsWith(".read")
+      }
+      invalidate(dependent)
+    } else if (code == HealthCode.VERIFIED && previous in omniremoteProviderErrors) {
+      invalidate(setOf("omniremote.catalog", "omniremote.contract"))
+    }
+  }
+
+  fun omniremoteTargetsChanged(targets: Set<String>, loss: Boolean) {
+    val affected = OmniremoteAdapter.Control.entries.mapTo(mutableSetOf()) { it.capability }
+    targets.forEach { target ->
+      val id = OmniremoteHealth.deviceId(target)
+      affected.add(id)
+      affected.add("$id.read")
+    }
+    invalidate(affected)
+    catalogUpdates.request(loss)
+  }
+
+  fun performance(): Map<String, Any> {
+    val queue = pending.stats()
+    val health = engine.metrics
+    val uptime = (SystemClock.elapsedRealtime() - started).coerceAtLeast(1)
+    val vm = Runtime.getRuntime()
+    return mapOf(
+      "elapsed_ms" to uptime,
+      "health" to mapOf(
+        "writes" to health.writes.get(), "ordinary_writes" to health.ordinaryWrites.get(),
+        "writes_per_minute" to health.writes.get() * 60_000.0 / uptime,
+        "write_ms" to health.writeMillis.get(), "write_failures" to health.writeFailures.get(),
+        "mutex_wait_ms" to health.lockWaitMillis.get(), "checks_avoided" to health.avoidedChecks.get(),
+        "consolidated" to queue.consolidated, "discarded" to queue.dropped,
+        "critical_compacted" to queue.criticalCompacted, "queue_peak" to queue.peak,
+        "publications" to InstinctCatalogPublisher.publications.get(),
+        "process_java_heap_bytes" to vm.totalMemory() - vm.freeMemory(),
+        "recovery_ms" to health.recoveryMillis.get(), "recovery_attempts" to health.recoveries.get(),
+      ),
+      "omniremote" to InstinctDeviceCapabilities.omniremoteProvider.metrics(),
+    )
   }
 
   private fun reactive(id: String, code: HealthCode) {
     val now = SystemClock.elapsedRealtime()
+    // The shared connection manager owns Omniremote reconnects and its short failure cooldown.
+    if (id.startsWith("omniremote") && code in omniremoteProviderErrors) return
     val previous = lastReactive[id]
     if (previous != null && now - previous < 60_000L) return
     if (id !in engine.checks) return
     lastReactive[id] = now
     val related = when {
-      id.startsWith("omniremote") && code in omniremoteProviderErrors -> setOf("omniremote.catalog", "omniremote.package")
       id == "alarm.listening" || id == "vosk.load" -> setOf("vosk.files", "microphone.permission")
       id == ShortcutResolver.CAPABILITY -> setOf(id)
       id == "microphone" -> setOf("microphone.permission")
@@ -110,10 +178,8 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     // The existing catalog job owns transport retries.
     if (id == "instinct.catalog") return
     scope.launch {
-      if (related.contains("omniremote.catalog")) omniremote.invalidate()
-      related.forEach { engine.check(it, refresh = true) }
+      related.forEach { engine.check(it) }
       val recovery = when {
-        "omniremote.catalog" in related -> "omniremote.catalog"
         "instinct.poll_job" in related -> "instinct.poll_job"
         else -> id
       }
@@ -231,7 +297,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   }
 
   private fun invalidate(ids: Set<String>) {
-    pending.trySend { engine.invalidate(ids) }
+    pending.invalidate(ids.filter(engine::contains).toSet())
   }
 
   private fun watch() {
@@ -255,6 +321,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       addAction(Intent.ACTION_PACKAGE_ADDED)
       addAction(Intent.ACTION_PACKAGE_REMOVED)
       addAction(Intent.ACTION_PACKAGE_REPLACED)
+      addAction(Intent.ACTION_PACKAGE_DATA_CLEARED)
       addDataScheme("package")
     }
     registerReceiver(packages) { intent ->
@@ -309,6 +376,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     private val observedSettings = setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF,
       PlatformAction.VIBRATE_ON, PlatformAction.DND_ON, PlatformAction.DND_OFF)
     private val networkChecks = setOf("ai.gemini", "ai.groq", "ai.llm", "ai.transcription", "ai.fallback", "instinct.channel")
+    private val omniremotePublicationSignals = setOf("omniremote.authorization", "omniremote.catalog")
     private val omniremoteProviderErrors = setOf(HealthCode.PROVIDER_DOWN, HealthCode.PROVIDER_UNTRUSTED,
       HealthCode.RESPONSE, HealthCode.VERSION, HealthCode.PROVIDER_MISSING, HealthCode.TIMEOUT)
     @Volatile private var instance: CapabilityHealthRuntime? = null

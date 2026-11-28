@@ -30,6 +30,26 @@ object InstinctCatalogPublisher {
   internal var client: () -> InstinctLogClient = { InstinctLog.client() }
   internal var instoVersion: () -> String = { com.example.BuildConfig.VERSION_NAME }
   private val lock = Any()
+  private val jobLock = Any()
+  private var revision = 0L
+  internal class JobRun(val revision: Long)
+  private var running: JobRun? = null
+  private var scheduled = false
+  internal val publications = java.util.concurrent.atomic.AtomicLong()
+
+  internal fun jobStarted(): JobRun = synchronized(jobLock) {
+    scheduled = false
+    JobRun(revision).also { running = it }
+  }
+
+  internal fun jobCompleted(context: Context, started: JobRun, retry: Boolean) {
+    val changed = synchronized(jobLock) {
+      if (running !== started) return
+      running = null
+      revision != started.revision
+    }
+    if (changed && !retry) runCatching { schedule(context) }
+  }
 
   /** The last result: the hash and time of the last catalog the script took, and the last failure, if any. */
   data class Last(val hash: String?, val at: Long?, val failure: String?)
@@ -64,8 +84,12 @@ object InstinctCatalogPublisher {
     val calendarAccess = InstinctCalendarAccess(app)
     val enabledCalendars = calendars.map { it.id }.intersect(calendarAccess.enabled()).sorted()
     val writableCalendars = calendars.filter { it.writable }.map { it.id }.intersect(calendarAccess.enabled(write = true)).sorted()
+    val remote = if (channels.mailbox) runCatching { InstinctDeviceCapabilities.discoverOmniremote(app) }.getOrDefault(emptyMap())
+      else emptyMap()
     val discovery = if (channels.mailbox) InstinctCapabilities.specs.mapValues { (_, spec) ->
-      runCatching { InstinctDeviceCapabilities.discover(app, spec) }.getOrElse {
+      if (spec.adapter == InstinctCapabilities.Adapter.OMNIREMOTE) {
+        remote[spec.id] ?: InstinctDeviceCapabilities.Discovery(InstinctDeviceCapabilities.Block("No se pudo comprobar la disponibilidad.", false))
+      } else runCatching { InstinctDeviceCapabilities.discover(app, spec) }.getOrElse {
         InstinctDeviceCapabilities.Discovery(InstinctDeviceCapabilities.Block("No se pudo comprobar la disponibilidad.", false))
       }
     } else emptyMap()
@@ -112,7 +136,11 @@ object InstinctCatalogPublisher {
   fun changed(context: Context) {
     val app = context.applicationContext
     if (!runCatching { active(app) }.getOrDefault(false)) return
-    runCatching { schedule(app) }
+    val idle = synchronized(jobLock) {
+      revision++
+      running == null
+    }
+    if (idle) runCatching { schedule(app) }
   }
 
   sealed interface Outcome {
@@ -142,6 +170,7 @@ object InstinctCatalogPublisher {
     val outcome = parse(raw, catalog.hash)
     when (outcome) {
       is Outcome.Published -> {
+        publications.incrementAndGet()
         writeLast(app, Last(catalog.hash, clock(), null))
         CapabilityHealthRuntime.current()?.report("instinct.catalog", HealthCode.VERIFIED, evidence = HealthEvidence.TRANSPORT)
       }
@@ -187,7 +216,10 @@ object InstinctCatalogPublisher {
       .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
       .setBackoffCriteria(BACKOFF_MILLIS, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
       .build()
-    runCatching { scheduler.schedule(job) }
+    synchronized(jobLock) {
+      if (running != null || scheduled && scheduler.getPendingJob(JOB_ID) != null) return
+      scheduled = scheduler.schedule(job) == JobScheduler.RESULT_SUCCESS
+    }
   }
 }
 
@@ -210,6 +242,7 @@ object InstinctCatalogText {
 /** Publishes the catalog on its own thread, with backoff. Not exported: only the system's JobScheduler binds it. */
 class InstinctCatalogJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
+    val version = InstinctCatalogPublisher.jobStarted()
     Thread({
       val retry = when (val outcome = runCatching { InstinctCatalogPublisher.publish(applicationContext) }.getOrNull()) {
         is InstinctCatalogPublisher.Outcome.Failed -> outcome.retry
@@ -217,6 +250,7 @@ class InstinctCatalogJobService : JobService() {
         else -> false
       }
       jobFinished(params, retry)
+      InstinctCatalogPublisher.jobCompleted(applicationContext, version, retry)
     }, "insto-catalogo").start()
     return true
   }

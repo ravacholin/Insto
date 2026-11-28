@@ -2,8 +2,10 @@ package com.example.phone
 
 import java.io.File
 import kotlinx.coroutines.async
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.*
@@ -16,6 +18,91 @@ class CapabilityHealthEngineTest {
   @get:Rule val folder = TemporaryFolder()
   private val id = "microphone"
   private fun file() = File(folder.root, "health.json")
+
+  @Test fun measuresFileWritesOverOneVirtualMinute() = runTest {
+    val store = HealthStore(file())
+    val engine = CapabilityHealthEngine(backgroundScope, store, listOf(HealthCheck(id) {
+      HealthObservation(HealthCode.PREFLIGHT)
+    }), wallClock = { 1_000L + testScheduler.currentTime }, disk = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler))
+    val watcher = java.nio.file.FileSystems.getDefault().newWatchService()
+    watcher.use {
+      folder.root.toPath().register(watcher, java.nio.file.StandardWatchEventKinds.ENTRY_CREATE)
+      repeat(60) {
+        engine.record(id, HealthObservation(HealthCode.VERIFIED, HealthEvidence.EXECUTION), duration = 2)
+        advanceTimeBy(1_000)
+      }
+      runCurrent()
+      assertEquals(60L, store.load(setOf(id)).diagnostics.getValue(id).successes)
+      val writes = generateSequence(watcher::poll)
+        .sumOf { key -> key.pollEvents().count { it.context().toString().startsWith("insto-health-") }.also { key.reset() } }
+      println("HEALTH_PERF elapsed_virtual_ms=60000 observations=60 writes=$writes")
+    }
+  }
+
+  @Test fun ordinaryWritesBatchAtFixedDeadlineAndCriticalIncidentsSurviveRestart() = runTest {
+    val store = HealthStore(file())
+    val engine = CapabilityHealthEngine(backgroundScope, store, listOf(HealthCheck(id) {
+      HealthObservation(HealthCode.PREFLIGHT)
+    }), wallClock = { 1_000L + testScheduler.currentTime }, disk = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler),
+      persistenceIntervalMillis = 100)
+    repeat(20) {
+      engine.record(id, HealthObservation(HealthCode.VERIFIED, HealthEvidence.EXECUTION), duration = 2)
+      advanceTimeBy(5)
+    }
+    assertEquals(0L, engine.metrics.writes.get())
+    runCurrent()
+    assertEquals(1L, engine.metrics.writes.get())
+    assertEquals(20L, store.load(setOf(id)).diagnostics.getValue(id).successes)
+
+    engine.record(id, HealthObservation(HealthCode.NO_RESULT, HealthEvidence.EXECUTION), stage = HealthStage.VERIFICATION)
+    assertEquals(2L, engine.metrics.writes.get())
+    val recovered = store.load(setOf(id))
+    assertEquals(HealthCode.NO_RESULT, recovered.incidents.single().code)
+    assertEquals(20L, recovered.diagnostics.getValue(id).successes)
+  }
+
+  @Test fun interruptedWriteLeavesThePreviousSnapshotReadable() {
+    val store = HealthStore(file())
+    val previous = HealthSnapshot(mapOf(id to HealthDiagnostic(id, successes = 1)))
+    store.save(previous)
+    val replacement = HealthStore(file()) { throw java.io.IOException("Interrumpido antes de reemplazar el archivo") }
+    val failed = runCatching { replacement.save(HealthSnapshot(mapOf(id to HealthDiagnostic(id, successes = 2)))) }
+    assertTrue(failed.isFailure)
+    assertEquals(previous, store.load(setOf(id)))
+  }
+
+  @Test fun diskIOBetweenRevisionsDoesNotHoldTheStateLockOrRollBack() = runTest {
+    val started = kotlinx.coroutines.CompletableDeferred<Unit>()
+    val release = java.util.concurrent.CountDownLatch(1)
+    val dispatcher = java.util.concurrent.Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    try {
+      var writes = 0
+      val store = HealthStore(file()) {
+        if (++writes == 1) {
+          started.complete(Unit)
+          check(release.await(5, java.util.concurrent.TimeUnit.SECONDS))
+        }
+      }
+      val engine = CapabilityHealthEngine(backgroundScope, store, listOf(HealthCheck(id) {
+        HealthObservation(HealthCode.PREFLIGHT)
+      }), disk = dispatcher)
+      val failure = async { engine.record(id, HealthObservation(HealthCode.TIMEOUT), stage = HealthStage.EXECUTION) }
+      started.await()
+      val success = async { engine.record(id, HealthObservation(HealthCode.VERIFIED), duration = 2) }
+      runCurrent()
+      assertEquals(HealthCode.VERIFIED, engine.result(id).observation.code)
+      assertFalse(failure.isCompleted)
+      release.countDown()
+      failure.await()
+      success.await()
+      val restored = store.load(setOf(id))
+      assertEquals(HealthCode.VERIFIED, restored.diagnostics.getValue(id).observation.code)
+      assertEquals(HealthCode.TIMEOUT, restored.incidents.single().code)
+    } finally {
+      release.countDown()
+      dispatcher.close()
+    }
+  }
 
   @Test fun permissionIsNotVerificationAndSuccessExpires() = runTest {
     var time = 10_000L
