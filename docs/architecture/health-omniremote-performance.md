@@ -28,6 +28,17 @@ AIDL v1 carece de notificaciones de dispositivos o resultados. La espera del reg
 
 Las pruebas `measuresFileWritesOverOneVirtualMinute` y `measuresRepeatedVoiceDispatchWithTheSameProviderFixture` usan el mismo escenario en el commit base y en la rama del PR. La primera procesa 60 observaciones de éxito en un minuto virtual y cuenta las escrituras reales del archivo temporal. La segunda ejecuta 12 órdenes por nombre contra el mismo servicio de prueba y registra enlaces, consultas de metadatos, transacciones y latencia total. Estos escenarios controlados miden operaciones del cliente. Las cifras de latencia física, memoria y batería se obtienen por separado en un teléfono.
 
+| Escenario controlado | `main` | Insto 1.27.0 | Variación |
+| --- | ---: | ---: | ---: |
+| Escrituras, 60 observaciones ordinarias en un minuto virtual | 60 | 10 | −83,3 % |
+| Conexiones, 12 órdenes por nombre | 60 | 1 | −98,3 % |
+| Consultas de metadatos, 12 órdenes por nombre | 72 | 2 | −97,2 % |
+| Transacciones, 12 órdenes por nombre | 156 | 38 | −75,6 % |
+| Latencia p50 total, mediana de tres ejecuciones JVM | 21,6 ms | 9,6 ms | −55,7 % |
+| Latencia p95 total, mediana de tres ejecuciones JVM | 1.417 ms | 1.684 ms | +18,8 % |
+
+Para Binder se ejecutaron los clientes de ambos commits contra un proveedor y una conexión Android simulados en JVM. Los conteos coincidieron en las tres repeticiones. Los percentiles incluyen el arranque de la JVM y variaron con la carga del host compartido. El p95 de este ensayo no mostró una mejora. Las verificaciones físicas, la latencia de cola en Android y el consumo en reposo siguen pendientes de medición en dispositivo.
+
 En Ajustes → Centro de salud → Exportar informe, el campo `performance` contiene los contadores acumulados desde el inicio del proceso y percentiles de las últimas 128 muestras por tipo. Para comparar intervalos o aislar una orden, exportá un informe antes y otro después y calculá las diferencias. Las transacciones totales incluyen el descubrimiento y la actividad de Instinct. La memoria informada corresponde al heap Java de todo el proceso.
 
 ## Verificación en Android 15 y 16
@@ -37,3 +48,5 @@ En Ajustes → Centro de salud → Exportar informe, el campo `performance` cont
 3. Lanzá órdenes sobre destinos independientes. Repetí con Omniremote cerrado a la fuerza durante un despacho, luego volvé a abrirlo y revisá que Insto recupere el resultado con el mismo ID. Revocá la autorización para confirmar que una orden y el catálogo respetan el cambio incluso con metadatos vigentes.
 4. Con Instinct configurado, provocá pérdida y restablecimiento de disponibilidad mientras llega actividad. Compará el catálogo publicado con Ajustes y revisá el informe técnico con dos capturas antes y después de la carga.
 5. Para comparar batería y memoria, repetí en ambos APK una hora de reposo con la misma red y ajustes y muestreá `adb shell dumpsys batterystats` y `adb shell dumpsys meminfo com.aistudio.pingassist.qvrtkm`. Medí las órdenes físicas con el mismo hardware y la misma versión de Omniremote.
+
+[AIDL v1 de Omniremote](https://github.com/ravacholin/Omniremote/blob/c8e715a8af4fda01021bd3399d8e75c70b5bb552/docs/EXTERNAL-CONTROL-API.md)

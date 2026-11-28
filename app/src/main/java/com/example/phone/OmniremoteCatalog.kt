@@ -74,7 +74,7 @@ internal class OmniremoteCatalog(private val generation: () -> Long) {
   }
 
   fun all(context: Context, deadline: Long, refresh: Boolean, authorize: () -> Unit,
-    fetch: () -> List<Device>): List<Device> {
+    onTargetsChanged: (Set<String>, Boolean) -> Unit, fetch: () -> List<Device>): List<Device> {
     val (epoch, flight, source) = synchronized(lock) {
       prepare(context)
       val recent = rows
@@ -99,16 +99,32 @@ internal class OmniremoteCatalog(private val generation: () -> Long) {
     }
     try {
       val result = fetch()
-      synchronized(lock) {
+      val previous = synchronized(lock) {
         prepare(context)
         if (epoch != revision) throw Unavailable()
+        val previous = rows
         if (result.size <= MAX_ENTRIES) {
           rows = result
           loadedAt = now()
-          devices.keys.removeAll { id -> result.none { it.id == "omniremote:$id" } }
+          val present = result.mapTo(hashSetOf(), Device::id)
+          devices.keys.removeAll { "omniremote:$it" !in present }
         }
+        previous
       }
       flight.complete(result)
+      if (previous != null) {
+        val old = previous.associateBy(Device::id)
+        val latest = result.associateBy(Device::id)
+        val changed = (old.keys + latest.keys).filterTo(mutableSetOf()) { id ->
+          val before = old[id]
+          val after = latest[id]
+          before?.controls != after?.controls || before?.stateFields != after?.stateFields
+        }
+        if (changed.isNotEmpty()) onTargetsChanged(changed, changed.any { id ->
+          val before = old[id]?.controls.orEmpty()
+          !latest[id]?.controls.orEmpty().containsAll(before)
+        })
+      }
       return result
     } catch (error: Exception) {
       flight.completeExceptionally(error)

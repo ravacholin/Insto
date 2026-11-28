@@ -64,6 +64,8 @@ internal class OmniremoteLocalProvider(
         var authorizedVersion: Int? = null
         val found = if (id == null) catalog.all(context, deadline, refresh, authorize = {
           authorizedVersion = session.authorize(context, deadline)
+        }, onTargetsChanged = { ids, loss ->
+          CapabilityHealthRuntime.current()?.omniremoteTargetsChanged(ids, loss)
         }) {
           session.listDeviceIds(deadline).distinct().mapNotNull { target ->
             session.metadata(context, target, deadline) { !refresh }

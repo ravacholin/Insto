@@ -28,8 +28,12 @@ internal class HealthCatalogUpdates(private val intervalMillis: Long = 5_000) {
     }
     if (changed) {
       advertised = latest
-      if (loss) losses.trySend(Unit) else changes.trySend(Unit)
+      request(loss)
     }
+  }
+
+  fun request(loss: Boolean) {
+    if (loss) losses.trySend(Unit) else changes.trySend(Unit)
   }
 
   suspend fun publish(send: () -> Unit) {

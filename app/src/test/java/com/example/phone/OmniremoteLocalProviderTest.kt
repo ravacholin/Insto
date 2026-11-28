@@ -329,6 +329,23 @@ class OmniremoteLocalProviderTest {
     assertEquals(listOf("SET_MUTE"), remote.requests.map { it.command })
   }
 
+  @Test fun refreshedCatalogReportsOnlyTargetsWithChangedControls() = offMain {
+    val catalog = OmniremoteCatalog { 0L }
+    val before = OmniremoteAdapter.Device(TV, setOf(OmniremoteAdapter.Control.POWER), "Tele")
+    val other = OmniremoteAdapter.Device("omniremote:${ID + 1}", setOf(OmniremoteAdapter.Control.VOLUME))
+    val changes = mutableListOf<Pair<Set<String>, Boolean>>()
+    val deadline = android.os.SystemClock.elapsedRealtime() + 2_000L
+    fun current(devices: List<OmniremoteAdapter.Device>) = catalog.all(
+      context, deadline, refresh = true, authorize = {}, onTargetsChanged = { ids, loss -> changes += ids to loss },
+    ) { devices }
+
+    current(listOf(before, other))
+    current(listOf(before.copy(name = "Otra etiqueta"), other))
+    assertTrue(changes.isEmpty())
+    current(listOf(before.copy(controls = emptySet()), other))
+    assertEquals(listOf(setOf(TV) to true), changes)
+  }
+
   @Test fun lateEvidenceCannotOverwriteANewerAuthorizationOrConnection() = offMain {
     var generation = 1L
     val catalog = OmniremoteCatalog { generation }

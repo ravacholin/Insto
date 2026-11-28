@@ -126,6 +126,17 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     }
   }
 
+  fun omniremoteTargetsChanged(targets: Set<String>, loss: Boolean) {
+    val affected = OmniremoteAdapter.Control.entries.mapTo(mutableSetOf()) { it.capability }
+    targets.forEach { target ->
+      val id = OmniremoteHealth.deviceId(target)
+      affected.add(id)
+      affected.add("$id.read")
+    }
+    invalidate(affected)
+    catalogUpdates.request(loss)
+  }
+
   fun performance(): Map<String, Any> {
     val queue = pending.stats()
     val health = engine.metrics
