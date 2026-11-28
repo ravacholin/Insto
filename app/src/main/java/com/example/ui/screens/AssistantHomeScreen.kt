@@ -284,7 +284,7 @@ private fun HomeContent(
         onOpenSettings = onOpenSettings,
       )
 
-      if (!simple) {
+      run {
         PinnedContactCard(
           contact = displayContact,
           hasWhatsApp = system.installedWhatsApp.hasAnyWhatsApp,
@@ -293,7 +293,7 @@ private fun HomeContent(
         )
       }
 
-      if (!simple || pending.isNotEmpty()) {
+      run {
         ReadinessCard(steps)
       }
 
@@ -341,7 +341,7 @@ private fun HomeContent(
         )
       }
 
-      if (!simple) {
+      run {
         InstinctSummaryCard(instinct) { onOpenSettings(SettingsKeys.PROPOSALS) }
       }
     }
