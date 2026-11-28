@@ -24,7 +24,9 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Insto"
-            android:textColor="#10D98B"
+            android:textColor="#8A8A8A"
+            android:fontFamily="monospace"
+            android:letterSpacing="0.12"
             android:textSize="11sp"
             android:textStyle="bold" />
 
@@ -35,7 +37,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Elegir contacto"
-            android:textColor="#F1F7F5"
+            android:textColor="#FFFFFF"
             android:textSize="15sp"
             android:textStyle="bold" />
     </LinearLayout>

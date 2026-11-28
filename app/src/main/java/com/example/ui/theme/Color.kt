@@ -2,39 +2,18 @@ package com.example.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// Dark Emerald-Obsidian Palette
-val ObsidianCanvas = Color(0xFF080E0C)
-val ObsidianSurface = Color(0xFF0F1916)
-val ObsidianSurfaceElevated = Color(0xFF15241F)
-val ObsidianSurfaceHighest = Color(0xFF1C3029)
-val ObsidianOutline = Color(0xFF28463C)
+// Monocromo: negro, blanco y una escala de grises. El único color fuera de la escala es Signal,
+// reservado para grabar y para errores.
+val Ink = Color(0xFF000000)
+val Carbon = Color(0xFF0A0A0A)
+val Graphite = Color(0xFF141414)
+val Iron = Color(0xFF1C1C1C)
+val Steel = Color(0xFF2A2A2A)
+val Slate = Color(0xFF3D3D3D)
+val Ash = Color(0xFF8A8A8A)
+val Fog = Color(0xFFBDBDBD)
+val Bone = Color(0xFFE8E8E8)
+val Paper = Color(0xFFFFFFFF)
 
-val ElectricMint = Color(0xFF10D98B)
-val ElectricMintDark = Color(0xFF00A86B)
-val MintContainerDark = Color(0xFF0A3B28)
-val OnMintDark = Color(0xFF032115)
-
-val SoftSage = Color(0xFF8CD3B8)
-val SageContainerDark = Color(0xFF1A352C)
-
-val CoralPulse = Color(0xFFFF5468)
-val CoralContainerDark = Color(0xFF4B131C)
-
-val AmberWarning = Color(0xFFFFB020)
-val AmberContainerDark = Color(0xFF3A2807)
-
-val TextPrimaryDark = Color(0xFFF0F7F4)
-val TextSecondaryDark = Color(0xFF9EB8AE)
-
-// Light Forest-Alabaster Palette
-val AlabasterCanvas = Color(0xFFF3F8F6)
-val AlabasterSurface = Color(0xFFFFFFFF)
-val AlabasterSurfaceElevated = Color(0xFFE8F1ED)
-val AlabasterOutline = Color(0xFFC5DBD2)
-
-val ForestPrimary = Color(0xFF007A53)
-val MintContainerLight = Color(0xFFC6F6DF)
-val OnForestContainer = Color(0xFF002114)
-
-val TextPrimaryLight = Color(0xFF0D1F18)
-val TextSecondaryLight = Color(0xFF4B685C)
+val Signal = Color(0xFFFF3B30)
+val SignalContainer = Color(0xFF2A0D0B)
