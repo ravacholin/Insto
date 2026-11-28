@@ -52,7 +52,9 @@ internal object OmniremoteCommands {
     val device = matches.singleOrNull() ?: return PhoneRoute.Unsupported(
       "«${order.target}» coincide con ${matches.joinToString { it.label }}. Usá un nombre único o elegí un alias en Ajustes → Omniremote.",
     )
-    if (order.control !in device.controls) return PhoneRoute.Unsupported("${device.label} no admite ese control en Omniremote.")
+    val canPressMute = order.setting == Setting.Mute(true) && device.hasMuteKey
+    if (order.control !in device.controls && !canPressMute)
+      return PhoneRoute.Unsupported("${device.label} no admite ese control en Omniremote.")
     val params = JSONObject().put("device", device.id)
     when (val setting = order.setting) {
       is Setting.Power -> params.put("on", setting.on)

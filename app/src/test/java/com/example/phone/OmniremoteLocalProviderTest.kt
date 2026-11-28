@@ -191,6 +191,49 @@ class OmniremoteLocalProviderTest {
     }
   }
 
+  @Test fun directOrdersUseSavedAliasesAndTheSamsungMuteKey() = offMain {
+    val samsung = ID + 1
+    val other = ID + 2
+    remote.pages = mapOf(0L to (listOf(ID, samsung, other) to null))
+    remote.device = { id ->
+      val entry = when (id) {
+        ID -> defaultDevice(id).put("name", "FlowBox-Z3")
+        samsung -> device(id, "SAMSUNG_TIZEN", listOf("GET_STATE", "POWER_ON", "POWER_OFF", "KEY"),
+          listOf("controlReachable")).put("name", "[TV] Samsung 7 Series (50)").put("keys", JSONArray(listOf("MUTE")))
+        else -> defaultDevice(id).put("name", "Otro televisor")
+      }
+      entry.put("room", "Living Room")
+    }
+    val aliases = OmniremoteAliases(context)
+    aliases.save("omniremote:$samsung", "Living, Samsung")
+    aliases.save(TV, "Cuarto")
+
+    val expected = listOf(
+      "Encender living" to Triple(samsung, "POWER_ON", "{}"),
+      "Apagar cuarto" to Triple(ID, "POWER_OFF", "{}"),
+      "Mutear Samsung" to Triple(samsung, "KEY", """{"key":"MUTE"}"""),
+    )
+    for ((index, entry) in expected.withIndex()) {
+      val (text, request) = entry
+      val order = requireNotNull(OmniremoteCommands.parse(text))
+      val route = OmniremoteCommands.resolve(context, order)
+      assertTrue("$text: $route", route is PhoneRoute.Local)
+      val command = (route as PhoneRoute.Local).command
+      val result = PhoneActionExecutor(context).execute(command, executionId = "alias-test:$index", foreground = true)
+      assertEquals(text, request.first == ID, result.verifiedLocally)
+      val dispatched = remote.requests.last { it.command != "GET_STATE" }
+      assertEquals(text, request, Triple(dispatched.deviceId, dispatched.command, dispatched.arguments))
+    }
+    assertEquals(listOf("POWER_ON", "POWER_OFF", "GET_STATE", "KEY"), remote.requests.map { it.command })
+
+    val unmute = requireNotNull(OmniremoteCommands.parse("Desmutear Samsung"))
+    assertTrue(OmniremoteCommands.resolve(context, unmute) is PhoneRoute.Unsupported)
+    val absolute = InstinctCapabilities.command(mute.id, params("muted", true).put("device", "omniremote:$samsung")) as PhoneCommand.Platform
+    val unattended = InstinctDeviceCapabilities.execute(context, absolute, "absolute-mute", foreground = false)
+    assertEquals(PhoneActionOutcome.REJECTED, unattended.outcome)
+    assertEquals(1, remote.requests.count { it.command == "KEY" })
+  }
+
   @Test fun ambiguousRoomsRequireAUniqueAliasAndNeverDispatch() = offMain {
     remote.pages = mapOf(0L to (listOf(ID, ID + 1) to null))
     remote.device = { id -> defaultDevice(id).put("name", "TV $id").put("room", "Living") }
@@ -599,6 +642,10 @@ class OmniremoteLocalProviderTest {
           "POWER_OFF" -> state.put("power", false)
           "SET_VOLUME" -> state.put("volume", JSONObject(argumentsJson).getInt("level"))
           "SET_MUTE" -> state.put("muted", JSONObject(argumentsJson).getBoolean("muted"))
+          "KEY" -> {
+            assertEquals("MUTE", JSONObject(argumentsJson).getString("key"))
+            state.put("muted", !state.getBoolean("muted"))
+          }
           else -> fail("unexpected command $command")
         }
         reply("SENT", "DISPATCHED", id = executionId)
