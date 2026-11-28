@@ -240,7 +240,7 @@ fun AssistOverlayScreen(
             }
           }
 
-          if (setupItems.isNotEmpty() && (!simpleMode || state.needsGroqKey)) {
+          if (setupItems.isNotEmpty()) {
             SetupChip(setupItems, setupExpanded, enabled = !busy) { setupExpanded = !setupExpanded }
           }
 
@@ -308,7 +308,7 @@ fun AssistOverlayScreen(
             }
           }
 
-          if (idleControls && !simpleMode) {
+          if (idleControls) {
             ExamplesSection(
               expanded = showExamples,
               onToggle = { showExamples = !showExamples },
@@ -333,7 +333,8 @@ fun AssistOverlayScreen(
           onConfigureContact = onConfigureContact.takeIf { state.error?.contains("contacto") == true },
         )
 
-        if (!simpleMode || state.text.isNotBlank() || state.mode == FloatingMode.TYPING) {
+        // Always there: the car mode only makes the microphone bigger, it never takes the keyboard away.
+        run {
           OutlinedTextField(
             value = state.text, onValueChange = onTextChange,
             modifier = Modifier.fillMaxWidth().testTag("overlay_text_input")
@@ -607,28 +608,23 @@ private fun InputRow(
   // The microphone becomes «Enviar» once there is written text.
   val showMic = state.text.isBlank()
   val (label, icon) = primaryButton(state.mode, recording || listening)
-  if (simpleMode && showMic) {
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally,
-      verticalArrangement = Arrangement.spacedBy(12.dp)) {
+  // Car mode: the same controls, with a big microphone on top.
+  val bigMic = simpleMode && showMic
+  if (bigMic) {
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
       FilledIconButton(
         onClick = onMicrophone, enabled = micEnabled, shape = MaterialTheme.shapes.large,
         modifier = Modifier.size(112.dp).testTag("overlay_microphone"),
       ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone), modifier = Modifier.size(52.dp)) }
-      if (recording || listening || state.mode == FloatingMode.AUDIO_READY || busy) {
-        PrimaryButton(label, icon, canSend, busy, onSend, Modifier.fillMaxWidth())
-      }
     }
-    return
   }
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    if (!simpleMode) {
-      IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
-        Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach))
-      }
+    IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
+      Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach))
     }
     Spacer(Modifier.weight(1f))
-    if (showMic) {
+    if (showMic && !bigMic) {
       FilledTonalIconButton(
         onClick = onMicrophone, enabled = micEnabled,
         modifier = Modifier.size(48.dp).testTag("overlay_microphone"),
