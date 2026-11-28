@@ -36,7 +36,6 @@ internal class OmniremoteAdapter(private val providers: List<Provider> = emptyLi
     val name: String = "",
     val room: String = "",
     val stateFields: Set<String> = emptySet(),
-    val hasMuteKey: Boolean = false,
   ) {
     val label: String get() = listOf(name, room).filter(String::isNotBlank).distinct().joinToString(" · ").ifEmpty { id }
   }
