@@ -42,7 +42,8 @@ object InstinctScheduler {
   internal var calendar: (Context, Long) -> List<CalendarInstance>? = { context, now -> InstinctCalendarReader(context).instances(now) }
   /** Runs a firing started by the phone's state (headphones, unlock) off the caller; tests run it inline. */
   internal var launch: (suspend () -> Unit) -> Unit = { block ->
-    CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch { runCatching { block() } }
+    // Off the main thread: a firing reads and writes the schedule file, the journal and the calendar.
+    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { block() } }
   }
 
   /** What makes [fire] run: its alarm, or the phone's state for a state trigger. */
@@ -413,7 +414,7 @@ class InstinctScheduleReceiver : BroadcastReceiver() {
         val id = intent.getStringExtra(InstinctScheduler.EXTRA_ID) ?: return
         val token = intent.getStringExtra(InstinctScheduler.EXTRA_TOKEN) ?: return
         val pending = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate).launch {
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
           try { runCatching { InstinctScheduler.fire(context, id, token) } } finally { pending.finish() }
         }
       }
@@ -421,9 +422,20 @@ class InstinctScheduleReceiver : BroadcastReceiver() {
       InstinctPlanEngine.ACTION_TICK -> plans(context)
       Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED,
       Intent.ACTION_TIMEZONE_CHANGED, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
-        runCatching { InstinctCatalogPublisher.changed(context) }
-        runCatching { InstinctScheduler.rearm(context, zoneChanged = intent.action == Intent.ACTION_TIMEZONE_CHANGED) }
-        if (InstinctExecutions.existingJournal(context) != null) { contextRules(context); plans(context) }
+        val app = context.applicationContext
+        val zoneChanged = intent.action == Intent.ACTION_TIMEZONE_CHANGED
+        val pending = goAsync()
+        // Re-arming reads and rewrites the schedule and opens the journal: on the worker, not the main thread.
+        InstinctStatePublisher.background(Runnable {
+          try {
+            runCatching { InstinctCatalogPublisher.changed(app) }
+            runCatching { InstinctScheduler.rearm(app, zoneChanged = zoneChanged) }
+            if (InstinctExecutions.existingJournal(app) != null) {
+              runCatching { InstinctContextScheduler.evaluate(app) }
+              runCatching { InstinctPlanEngine.recover(app) }
+            }
+          } finally { pending?.finish() }
+        })
       }
     }
   }

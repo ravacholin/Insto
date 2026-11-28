@@ -30,6 +30,9 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     db?.takeIf { it.isOpen }?.let { return it }
     file.parentFile?.mkdirs()
     val opened = SQLiteDatabase.openOrCreateDatabase(file, null)
+    // WAL: each state transition appends instead of rewriting a rollback journal, and readers on the main thread do
+    // not wait behind a worker's write. The database is opened only here, by this process.
+    runCatching { opened.enableWriteAheadLogging() }
     try {
       if (opened.version < VERSION) {
         opened.beginTransaction()

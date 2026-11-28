@@ -79,7 +79,15 @@ data class ClockDiagnostic(
 object AlarmVoiceDiagnostics {
   private const val FILE = "alarm-voice-last-clock.properties"
 
+  /** The last one written, without its time: a clock repeats the same shape every second (stopwatch, timer). */
+  @Volatile private var lastWritten: Pair<ClockDiagnostic, Long>? = null
+  private const val REWRITE_MILLIS = 60_000L
+
   fun record(context: Context, d: ClockDiagnostic) {
+    // The same notification shape again within a minute changes nothing worth a file write on the main thread.
+    val same = d.copy(at = 0L)
+    lastWritten?.let { (previous, at) -> if (previous == same && d.at - at in 0 until REWRITE_MILLIS) return }
+    lastWritten = same to d.at
     val p = Properties()
     p.setProperty("at", d.at.toString()); p.setProperty("package", d.packageName)
     p.setProperty("category", d.category ?: ""); p.setProperty("channel", d.channelId ?: "")
@@ -97,7 +105,7 @@ object AlarmVoiceDiagnostics {
       p.getProperty("fullScreen").toBoolean(), p.getProperty("insistent").toBoolean(), p.getProperty("verdict"))
   }.getOrNull()
 
-  fun clear(context: Context) { File(context.noBackupFilesDir, FILE).delete() }
+  fun clear(context: Context) { lastWritten = null; File(context.noBackupFilesDir, FILE).delete() }
 }
 
 /**
