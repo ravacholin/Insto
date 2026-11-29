@@ -380,6 +380,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     fullscreenCheck = null
     removeFloatingPill()
     HotkeyHoldTracker.reset()
+    // Confirmation checks and the return to the previous app were posted without a handle: drop them with the service.
+    mainHandler.removeCallbacksAndMessages(null)
     serviceScope.cancel()
     super.onDestroy()
   }
@@ -462,27 +464,22 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   private data class ShareUiEvidence(val labels: List<String>, val hasAudioControls: Boolean)
 
-  private fun collectShareUi(root: AccessibilityNodeInfo): ShareUiEvidence {
+  /**
+   * From the check's own walk ([UiTree.walk]: the same limits, 800 nodes and depth 28, and the same copied fields),
+   * instead of walking the live window a second time.
+   */
+  private fun collectShareUi(tree: UiTree): ShareUiEvidence {
     val labels = mutableListOf<String>()
     var audioControls = false
-    var visited = 0
-    fun walk(node: AccessibilityNodeInfo, depth: Int) {
-      if (visited++ >= 800 || depth > 28) return
-      if (node.isVisibleToUser) {
-        node.text?.toString()?.take(512)?.let { labels.add(it) }
-        node.contentDescription?.toString()?.take(512)?.let { labels.add(it) }
-        val id = node.viewIdResourceName.orEmpty().lowercase(java.util.Locale.ROOT)
-        if (listOf("audio", "waveform", "seekbar", "play_button", "play_btn").any { id.contains(it) }) audioControls = true
-        val controlLabel = (node.contentDescription?.toString() ?: node.text?.toString()).orEmpty().lowercase(java.util.Locale.ROOT).trim()
-        if ((node.isClickable || node.className?.toString()?.endsWith("Button") == true) && controlLabel in
-          listOf("reproducir", "play", "pausar", "pause", "reproducir audio", "play audio")) audioControls = true
-      }
-      for (i in 0 until node.childCount) {
-        val child = node.getChild(i) ?: continue
-        try { walk(child, depth + 1) } finally { child.recycle() }
-      }
+    for (node in tree.walk()) {
+      if (!node.visible) continue
+      node.text?.let { labels.add(it) }
+      node.description?.let { labels.add(it) }
+      val id = node.id.orEmpty().lowercase(java.util.Locale.ROOT)
+      if (AUDIO_CONTROL_IDS.any { id.contains(it) }) audioControls = true
+      val controlLabel = (node.description ?: node.text).orEmpty().lowercase(java.util.Locale.ROOT).trim()
+      if ((node.clickable || node.className?.endsWith("Button") == true) && controlLabel in AUDIO_CONTROL_LABELS) audioControls = true
     }
-    walk(root, 0)
     return ShareUiEvidence(labels, audioControls)
   }
 
@@ -511,7 +508,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     val surface = "${positive.id}|$label"
     val postConfirmation = attempt.isPostConfirmationSurface(root.windowId, surface)
     val postSend = attempt.isPostSendSurface(root.windowId, surface)
-    val evidence = collectShareUi(root)
+    val evidence = collectShareUi(tree)
     val composerText = WhatsAppSelectors.composer(tree, pkg, "").node?.text
     val allowed = ShareConfirmationPolicy.canConfirm(request, AutoSendCoordinator.shareLaunchCommittedRequestId,
       AutoSendCoordinator.isFreshShareWindow(request, root.windowId) || evidence.labels.any { it == file } || postConfirmation || postSend,
@@ -981,6 +978,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     private const val PILL_IDLE_ALPHA = 0.45f
     private const val FIRST_POLL_MS = 450L
     private const val POLL_MS = 180L
+    private val AUDIO_CONTROL_IDS = listOf("audio", "waveform", "seekbar", "play_button", "play_btn")
+    private val AUDIO_CONTROL_LABELS = setOf("reproducir", "play", "pausar", "pause", "reproducir audio", "play audio")
     private const val EVENT_DEBOUNCE_MS = 60L
     @Volatile private var connectedInstance: PingAutoSendAccessibilityService? = null
 

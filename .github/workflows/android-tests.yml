@@ -11,8 +11,9 @@ on:
 permissions:
   contents: read
 
+# One run per branch: a push to a feat/** branch with an open pull request starts both events; the later one wins.
 concurrency:
-  group: android-tests-${{ github.ref }}
+  group: android-tests-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 jobs:
@@ -40,6 +41,9 @@ jobs:
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v5
+      - name: Relay unit tests
+        working-directory: relay/insto-webpush-relay
+        run: npm test
       - name: Create ephemeral debug signing key
         run: >-
           keytool -genkeypair -noprompt -keystore debug.keystore
@@ -48,7 +52,8 @@ jobs:
           -keyalg RSA -keysize 2048 -validity 10000
       - name: Run Android unit tests and build debug APK
         id: unit
-        run: ./gradlew --no-daemon --stacktrace testDebugUnitTest assembleDebug
+        # With coverage on, so the JaCoCo report below reuses this run instead of running the suite a second time.
+        run: ./gradlew --no-daemon --stacktrace -PinstoCoverage testDebugUnitTest assembleDebug
       - name: Upload verified debug APK
         uses: actions/upload-artifact@v5
         with:

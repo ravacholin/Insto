@@ -239,6 +239,9 @@ data class ScheduledOrder(
  * noBackupFilesDir, so a restore never brings them back.
  */
 class InstinctScheduleStore(private val file: File, private val clock: () -> Long = System::currentTimeMillis) {
+  /** Shared by every instance on this file: call sites build a new store each time. */
+  private val lock: Any = DurableFiles.lockFor(file)
+
   sealed interface Add {
     data class Added(val order: ScheduledOrder) : Add
     data object Full : Add
@@ -250,11 +253,11 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
   /** A consumed order and, for a recurrence, its next occurrence, written in the same step. */
   data class Consumed(val order: ScheduledOrder, val successor: ScheduledOrder?)
 
-  @Synchronized fun read(): List<ScheduledOrder> = if (!file.exists()) emptyList() else runCatching { decode(file.readText()) }.getOrDefault(emptyList())
+  fun read(): List<ScheduledOrder> = synchronized(lock) { DurableFiles.readOrSetAside(file, emptyList()) { decode(it) } }
 
-  @Synchronized fun pending(): List<ScheduledOrder> = read().filter { it.state == ScheduledOrder.State.PENDING }.sortedBy { it.fireAt }
+  fun pending(): List<ScheduledOrder> = synchronized(lock) { read().filter { it.state == ScheduledOrder.State.PENDING }.sortedBy { it.fireAt } }
 
-  @Synchronized fun add(order: ScheduledOrder): Add {
+  fun add(order: ScheduledOrder): Add = synchronized(lock) {
     val now = clock()
     val all = read()
     val pending = all.filter { it.state == ScheduledOrder.State.PENDING }
@@ -272,16 +275,17 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
   }
 
   /** The pending order [id] with [token], without touching it: to decide what its alarm means. */
-  @Synchronized fun peek(id: String, token: String?): ScheduledOrder? =
+  fun peek(id: String, token: String?): ScheduledOrder? = synchronized(lock) {
     read().firstOrNull { it.id == id && it.state == ScheduledOrder.State.PENDING && (token == null || it.token == token) }
+  }
 
   /**
    * Marks [id] consumed on disk; only the one caller that found it pending with [token] gets it. A recurrence's
    * next occurrence after [now] (local time in [zone]) is written in the same step, as a new pending order with
    * its own id and token: each occurrence runs at most once and an uncertain one never stops the next.
    */
-  @Synchronized fun consumeOccurrence(id: String, token: String?, now: Long = clock(),
-    zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Consumed? {
+  fun consumeOccurrence(id: String, token: String?, now: Long = clock(),
+    zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Consumed? = synchronized(lock) {
     val all = read()
     val order = all.firstOrNull { it.id == id && it.state == ScheduledOrder.State.PENDING && (token == null || it.token == token) } ?: return null
     val consumed = order.copy(state = ScheduledOrder.State.CONSUMED)
@@ -296,10 +300,10 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
   }
 
   /** [consumeOccurrence] without the successor, as before 1.17.0. */
-  @Synchronized fun consume(id: String, token: String?): ScheduledOrder? = consumeOccurrence(id, token)?.order
+  fun consume(id: String, token: String?): ScheduledOrder? = synchronized(lock) { consumeOccurrence(id, token)?.order }
 
   /** A pending order moves (an event that changed its time, a recurrence after a time zone change). */
-  @Synchronized fun reschedule(id: String, trigger: Trigger, fireAt: Long, label: String): ScheduledOrder? {
+  fun reschedule(id: String, trigger: Trigger, fireAt: Long, label: String): ScheduledOrder? = synchronized(lock) {
     val all = read()
     val order = all.firstOrNull { it.id == id && it.state == ScheduledOrder.State.PENDING } ?: return null
     val moved = order.copy(trigger = trigger, fireAt = fireAt, label = label)
@@ -308,14 +312,14 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
   }
 
   /** Cancels every pending order of the recurrence or order whose short id is [shortId]; returns them. */
-  @Synchronized fun cancelShort(shortId: String): List<ScheduledOrder> {
+  fun cancelShort(shortId: String): List<ScheduledOrder> = synchronized(lock) {
     val all = read()
     val matched = all.filter { it.state == ScheduledOrder.State.PENDING && it.shortId == shortId.lowercase() }
     if (matched.isNotEmpty()) write(all - matched.toSet())
     return matched
   }
 
-  @Synchronized fun remove(id: String): Boolean {
+  fun remove(id: String): Boolean = synchronized(lock) {
     val all = read()
     if (all.none { it.id == id }) return false
     write(all.filterNot { it.id == id })
@@ -323,7 +327,7 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
   }
 
   /** Cancels every pending order; returns them. Consumed ones are left for [recoverInterrupted]. */
-  @Synchronized fun cancelAll(): List<ScheduledOrder> {
+  fun cancelAll(): List<ScheduledOrder> = synchronized(lock) {
     val all = read()
     val pending = all.filter { it.state == ScheduledOrder.State.PENDING }
     if (pending.isNotEmpty()) write(all - pending.toSet())
@@ -331,7 +335,7 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
   }
 
   /** Orders left CONSUMED by a process death: they may have run. Removed and returned, to be reported, never run. */
-  @Synchronized fun recoverInterrupted(running: Set<String> = emptySet()): List<ScheduledOrder> {
+  fun recoverInterrupted(running: Set<String> = emptySet()): List<ScheduledOrder> = synchronized(lock) {
     val all = read()
     val interrupted = all.filter { it.state == ScheduledOrder.State.CONSUMED && it.id !in running }
     if (interrupted.isNotEmpty()) write(all - interrupted.toSet())

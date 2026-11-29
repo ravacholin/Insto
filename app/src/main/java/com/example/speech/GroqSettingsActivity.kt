@@ -1,5 +1,6 @@
 package com.example.speech
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -70,7 +71,7 @@ class GroqSettingsActivity : ComponentActivity() {
         var geminiUnreadable by remember { mutableStateOf(initialGemini == StoredKey.Status.UNREADABLE) }
         var hybridEnabled by remember { mutableStateOf(gemini.isEnabled()) }
         val scope = rememberCoroutineScope()
-        val assistantPrefs by preferences.preferencesFlow.collectAsState(initial = null)
+        val assistantPrefs by preferences.preferencesFlow.collectAsStateWithLifecycle(initialValue = null)
         var probeJob by remember { mutableStateOf<Job?>(null) }
         var probing by remember { mutableStateOf(false) }
         var diagnostics by remember { mutableStateOf(GeminiDiagnostics.snapshot()) }

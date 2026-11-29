@@ -39,7 +39,7 @@ import kotlinx.coroutines.withContext
 fun LearnedPhrasesContent(store: LearnedPhraseStore, onMessage: (String) -> Unit) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
-  val settings by store.uiSettings.collectAsState(initial = null)
+  val settings by store.uiSettings.collectAsStateWithLifecycle(initialValue = null)
   var editing by remember { mutableStateOf<PhraseEditor?>(null) }
   var confirmDeleteAll by remember { mutableStateOf(false) }
   var query by rememberSaveable { mutableStateOf("") }

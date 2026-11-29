@@ -9,13 +9,18 @@ import android.view.accessibility.AccessibilityNodeInfo
  */
 class AccessibilityUiTree(private val root: AccessibilityNodeInfo) : UiTree {
   private var walked: List<UiNode>? = null
+  /**
+   * One tree is one check of one screen: the same id is asked several times in it (headers for the recipient and the
+   * chat, the composer, Send), and each lookup is a cross-process call. The first answer is kept for the check.
+   */
+  private val lookups = HashMap<String, List<UiNode>>()
 
-  override fun byId(fullId: String): List<UiNode> {
+  override fun byId(fullId: String): List<UiNode> = lookups.getOrPut(fullId) {
     val nodes = runCatching { root.findAccessibilityNodeInfosByViewId(fullId) }.getOrNull().orEmpty()
-    if (nodes.isNotEmpty()) return nodes.map { node -> snapshot(node).also { node.recycle() } }
+    if (nodes.isNotEmpty()) nodes.map { node -> snapshot(node).also { node.recycle() } }
     // The framework searches the whole window; when it finds nothing, the bounded walk (shared per check) cannot
     // find more in practice. It does matter for detached snapshots, such as the synthetic trees of the tests.
-    return walk().filter { it.id == fullId }.toList()
+    else walk().filter { it.id == fullId }.toList()
   }
 
   /** Walked once per tree: several selectors share the same snapshot in one check. */

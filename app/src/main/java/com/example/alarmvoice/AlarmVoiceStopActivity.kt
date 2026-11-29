@@ -1,5 +1,6 @@
 package com.example.alarmvoice
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -22,7 +23,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,7 +125,7 @@ class AlarmVoiceStopActivity : ComponentActivity() {
 
   @androidx.compose.runtime.Composable
   private fun Screen() {
-    val ui by AlarmVoiceCoordinator.uiState.collectAsState()
+    val ui by AlarmVoiceCoordinator.uiState.collectAsStateWithLifecycle()
     val words = androidx.compose.runtime.remember { AlarmVoiceSettings(this).keywords() }
     LaunchedEffect(ui.finished) { if (ui.finished) { delay(if (test) 2_500 else 1_200); finish() } }
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {

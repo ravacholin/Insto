@@ -47,6 +47,8 @@ class InstinctDeferredFlowTest {
   private val torchCalls = mutableListOf<Boolean>()
 
   @Before fun setUp() {
+    // Background work (headless proposals, re-arming after boot) runs inline, as in the other flow tests.
+    InstinctStatePublisher.background = { it.run() }
     InstinctProposalCenter.clock = { fakeNow }
     InstinctScheduler.wallClock = { wall }
     InstinctScheduler.alarms = { _, order, arm -> armed += order.id to arm }

@@ -15,13 +15,18 @@ object AlarmVoiceEngine {
   private val lock = Object()
   private var model: Model? = null
   private var loading = false
+  /** [release] arrived while a load was running: the loaded model is closed instead of kept (~40 MB native). */
+  private var releaseRequested = false
 
   fun preload(context: Context) {
     val dir = AlarmVoiceModel(context).takeIf { it.isInstalled() }?.directory ?: return
-    synchronized(lock) { if (model != null || loading) return; loading = true }
+    synchronized(lock) { releaseRequested = false; if (model != null || loading) return; loading = true }
     thread(name = "alarm-voice-model", isDaemon = true) {
       val loaded = runCatching { LibVosk.setLogLevel(LogLevel.WARNINGS); Model(dir.absolutePath) }.getOrNull()
-      synchronized(lock) { if (model == null) model = loaded else loaded?.close(); loading = false; lock.notifyAll() }
+      synchronized(lock) {
+        if (model == null && !releaseRequested) model = loaded else runCatching { loaded?.close() }
+        releaseRequested = false; loading = false; lock.notifyAll()
+      }
     }
   }
 
@@ -39,7 +44,10 @@ object AlarmVoiceEngine {
   }
 
   fun release() {
-    synchronized(lock) { if (loading) return; runCatching { model?.close() }; model = null }
+    synchronized(lock) {
+      if (loading) { releaseRequested = true; return }
+      runCatching { model?.close() }; model = null
+    }
   }
 
   /** Words and confidences of a Vosk final result (with setWords(true)); falls back to its «text». */

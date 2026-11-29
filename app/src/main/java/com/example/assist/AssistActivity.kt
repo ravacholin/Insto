@@ -191,6 +191,8 @@ class AssistActivity : ComponentActivity() {
         }
         val dismiss = { viewModel.dismissFloatingAssistant(); finish() }
         BackHandler(onBack = dismiss)
+        val level = viewModel.floatingAmplitude.collectAsStateWithLifecycle()
+        androidx.compose.runtime.CompositionLocalProvider(com.example.ui.screens.LocalFloatingLevel provides level) {
         AssistOverlayScreen(
           state = state,
           hasAudioPermission = hasMic,
@@ -247,6 +249,7 @@ class AssistActivity : ComponentActivity() {
           simpleMode = carMode,
           learnedPhrases = phraseSuggestions,
         )
+        }
       }
     }
   }

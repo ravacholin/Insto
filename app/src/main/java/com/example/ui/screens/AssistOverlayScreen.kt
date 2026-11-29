@@ -573,14 +573,19 @@ private fun StatusSpace(
   }
 }
 
+/** The live microphone level ([com.example.ui.MainViewModel.floatingAmplitude]); null falls back to the state's. */
+val LocalFloatingLevel = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Float>?> { null }
+
 @Composable
 private fun Waveform(state: FloatingAssistantState) {
+  val level = LocalFloatingLevel.current
   val accent = if (state.mode == FloatingMode.RECORDING) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     Canvas(Modifier.weight(1f).height(26.dp)) {
       repeat(32) { i ->
         val shape = 0.25f + 0.75f * kotlin.math.abs(kotlin.math.sin(i * 1.7f))
-        val half = 2f + size.height * 0.45f * state.amplitude * shape
+        // Read while drawing: a new level redraws the bars without recomposing the panel.
+        val half = 2f + size.height * 0.45f * (level?.value ?: state.amplitude) * shape
         val x = size.width * (i + 0.5f) / 32f
         drawLine(accent, Offset(x, size.height / 2 - half),
           Offset(x, size.height / 2 + half), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Butt)

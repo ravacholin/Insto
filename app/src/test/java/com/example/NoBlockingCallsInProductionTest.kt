@@ -26,4 +26,28 @@ class NoBlockingCallsInProductionTest {
     }
     assertEquals("runBlocking in production code:\n" + offenders.joinToString("\n"), emptyList<String>(), offenders)
   }
+
+  /**
+   * `Thread.sleep` blocks whatever thread runs it. These files sleep only on worker threads (each one checks the
+   * Looper or runs on its own executor); a new file that sleeps must show the same and be added here.
+   */
+  private val sleepAllowlist = setOf(
+    "java/com/example/alarmvoice/AlarmVoiceCoordinator.kt",
+    "java/com/example/phone/AndroidActionOutcomeVerifier.kt",
+    "java/com/example/phone/InstinctProposalCenter.kt",
+    "java/com/example/phone/OmniremoteLocalProvider.kt",
+    "java/com/example/phone/InstinctDoorbellService.kt",
+  )
+
+  @Test fun productionSourcesSleepOnlyWhereAllowed() {
+    val main = listOf(File("src/main"), File("app/src/main")).firstOrNull { it.isDirectory }
+      ?: error("app/src/main not found from ${File(".").absolutePath}")
+    val offenders = main.walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }.flatMap { file ->
+      val path = file.relativeTo(main).invariantSeparatorsPath
+      file.readLines().mapIndexedNotNull { index, line ->
+        "$path:${index + 1}: ${line.trim()}".takeIf { "Thread.sleep(" in line && path !in sleepAllowlist }
+      }.asSequence()
+    }.toList()
+    assertEquals("Thread.sleep outside the allowlist:\n" + offenders.joinToString("\n"), emptyList<String>(), offenders)
+  }
 }

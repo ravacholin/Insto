@@ -493,17 +493,26 @@ object InstinctProposalCenter {
     }
     val notUnderstood = checks.any { it is ProposalCheck.Invalid && !InstinctQuestion.isRelated(it.order) }
     if (offered.isEmpty() && !notUnderstood) return
+    val headless = Runnable {
+      offered.forEach { runInBackground(app, it) }
+      if (notUnderstood) notifyNotUnderstood(app)
+    }
     val run = Runnable {
       val target = listener
       if (target != null) {
         offered.forEach(target::onProposal)
         if (notUnderstood) target.onNotUnderstood()
-      } else {
-        offered.forEach { runInBackground(app, it) }
-        if (notUnderstood) notifyNotUnderstood(app)
-      }
+      } else if (Looper.myLooper() == Looper.getMainLooper()) {
+        // With the panel closed nothing needs the main thread: the journal, the action and its verification (which
+        // waits for the result to settle only off the main thread) run on the background worker.
+        InstinctStatePublisher.background(headless)
+      } else headless.run()
     }
-    if (Looper.myLooper() == Looper.getMainLooper()) run.run() else main.post(run)
+    when {
+      Looper.myLooper() == Looper.getMainLooper() -> run.run()
+      listener == null -> headless.run()
+      else -> main.post(run)
+    }
   }
 
   /**

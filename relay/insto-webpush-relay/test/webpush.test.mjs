@@ -144,6 +144,20 @@ test('el relé solo publica en hosts permitidos y por https', async () => {
   const own = await handle(request({ endpoint: 'https://push.mio.example/up1', p256dh: s.p256dh, auth: s.authB64, payload: 'x' }),
     { RELAY_SECRET: SECRET, ALLOWED_HOSTS: 'ntfy.sh, push.mio.example' }, ok);
   assert.equal(own.status, 200);
+  // Another port of an allowed host is another service: it must be listed with its port.
+  const port = { endpoint: 'https://ntfy.sh:8443/up', p256dh: s.p256dh, auth: s.authB64, payload: 'x' };
+  assert.equal((await handle(request(port), { RELAY_SECRET: SECRET }, never)).status, 400);
+  assert.equal((await handle(request(port), { RELAY_SECRET: SECRET, ALLOWED_HOSTS: 'ntfy.sh:8443' }, ok)).status, 200);
+});
+
+test('el relé no sigue redirecciones y no espera para siempre al push', async () => {
+  const s = await subscription();
+  let init;
+  const redirect = async (_, i) => { init = i; return new Response(null, { status: 307, headers: { Location: 'https://evil.example/' } }); };
+  const res = await handle(request({ endpoint: ENDPOINT, p256dh: s.p256dh, auth: s.authB64, payload: 'x' }), { RELAY_SECRET: SECRET }, redirect);
+  assert.deepEqual(await res.json(), { ok: false, codigo: 307 });
+  assert.equal(init.redirect, 'manual');
+  assert.ok(init.signal instanceof AbortSignal);
 });
 
 test('el relé rechaza claves, payload o cuerpo inválidos sin publicar', async () => {

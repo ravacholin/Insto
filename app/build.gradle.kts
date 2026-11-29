@@ -62,7 +62,13 @@ android {
     compose = true
     buildConfig = true
   }
-  testOptions { unitTests { isIncludeAndroidResources = true } }
+  testOptions {
+    unitTests {
+      isIncludeAndroidResources = true
+      // Robolectric suites are CPU-bound and each fork is its own JVM, so singletons stay isolated per fork.
+      all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1) }
+    }
+  }
   dependenciesInfo {
     includeInApk = false
     includeInBundle = true
@@ -86,7 +92,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.okhttp)
-  implementation("com.google.code.gson:gson:2.13.2")
+  implementation(libs.gson)
   implementation(libs.unifiedpush.connector)
   implementation(libs.tink)
   // «Callar alarma con la voz» (1.25.0): on-device keyword recognition. The Spanish model is downloaded, not bundled.

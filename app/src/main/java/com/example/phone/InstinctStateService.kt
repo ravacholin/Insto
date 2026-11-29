@@ -245,6 +245,23 @@ class InstinctStateJobService : JobService() {
  */
 internal class InstinctStateWatcher(private val context: Context) {
   private val handler = Handler(Looper.getMainLooper())
+  /** Percent and charging of the last battery broadcast that reached the rules. */
+  private var lastBattery: Pair<Int, Boolean>? = null
+
+  /**
+   * BATTERY_CHANGED arrives every few seconds while charging (temperature, voltage); rules only read the percent and
+   * whether it charges. Any other action always passes.
+   */
+  private fun batteryMoved(intent: Intent): Boolean {
+    if (intent.action != Intent.ACTION_BATTERY_CHANGED) return true
+    val level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+    val scale = intent.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, 100).takeIf { it > 0 } ?: 100
+    val plugged = intent.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) != 0
+    val now = (if (level < 0) -1 else level * 100 / scale) to plugged
+    if (now == lastBattery) return false
+    lastBattery = now
+    return true
+  }
   private val receiver = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
       if (intent.action != Intent.ACTION_BATTERY_CHANGED && intent.action != Intent.ACTION_SCREEN_ON)
@@ -253,7 +270,7 @@ internal class InstinctStateWatcher(private val context: Context) {
       if (isInitialStickyBroadcast) return
       if (intent.action == Intent.ACTION_SCREEN_OFF || intent.action == Intent.ACTION_SCREEN_ON || intent.action == Intent.ACTION_USER_PRESENT)
         InstinctStatePublisher.background(Runnable { InstinctQuestionNotifications.refreshExisting(context) })
-      if (intent.action != Intent.ACTION_USER_PRESENT) InstinctContextScheduler.signal(context)
+      if (intent.action != Intent.ACTION_USER_PRESENT && batteryMoved(intent)) InstinctContextScheduler.signal(context)
       when (intent.action) {
         AudioManager.RINGER_MODE_CHANGED_ACTION -> InstinctPlanEngine.settingChanged(context, setOf(PlanSetting.RINGER, PlanSetting.DND))
         NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> InstinctPlanEngine.settingChanged(context, setOf(PlanSetting.DND))

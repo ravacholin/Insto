@@ -137,8 +137,7 @@ object InstinctLogConfig {
 class InstinctLogOutbox(private val file: File) {
   data class Snapshot(val events: List<InstinctLogEvent>, val dropped: Int)
 
-  @Synchronized fun read(): Snapshot = if (!file.exists()) Snapshot(emptyList(), 0)
-    else runCatching { decode(file.readText()) }.getOrDefault(Snapshot(emptyList(), 0))
+  @Synchronized fun read(): Snapshot = DurableFiles.readOrSetAside(file, Snapshot(emptyList(), 0)) { decode(it) }
 
   @Synchronized fun size(): Int = read().events.size
   @Synchronized fun dropped(): Int = read().dropped

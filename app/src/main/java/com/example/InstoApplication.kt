@@ -10,6 +10,13 @@ open class InstoApplication:Application() {
 
  override fun onCreate() {
   super.onCreate()
+  // Debug builds only: disk or network work on the main thread, and leaked streams, show up in logcat («StrictMode»).
+  if (BuildConfig.DEBUG) {
+   android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder()
+    .detectDiskReads().detectDiskWrites().detectNetwork().penaltyLog().build())
+   android.os.StrictMode.setVmPolicy(android.os.StrictMode.VmPolicy.Builder()
+    .detectLeakedClosableObjects().detectLeakedSqlLiteObjects().penaltyLog().build())
+  }
   runCatching { com.example.phone.CapabilityHealthRuntime.start(this) }
   preferencesCache // Starts loading now, before any screen, tile or widget asks for it.
   // A gap between processes may contain manual changes that no observer could see: a value that differs from the one

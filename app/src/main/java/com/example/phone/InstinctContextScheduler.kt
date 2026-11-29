@@ -94,10 +94,18 @@ internal object InstinctContextScheduler {
       (latest?.let { " · ejecución ${it.shortId}: ${it.state.code}, ${it.reason ?: it.result.orEmpty()}" } ?: "")
   }
 
+  /** An evaluation is waiting on the worker: further plain signals join it, since it reads the state when it runs. */
+  private val evaluationQueued = java.util.concurrent.atomic.AtomicBoolean(false)
+
   fun signal(context: Context, unlock: Boolean = false) {
     val app = context.applicationContext
     if (!InstinctProposalSettings(app).isEnabled() || InstinctExecutions.existingJournal(app) == null) return
-    InstinctStatePublisher.background(Runnable { runCatching { evaluate(app, unlock) } })
+    // Battery, network and audio signals come in bursts; an unlock is a pulse of its own and is never merged.
+    if (!unlock && !evaluationQueued.compareAndSet(false, true)) return
+    InstinctStatePublisher.background(Runnable {
+      if (!unlock) evaluationQueued.set(false)
+      runCatching { evaluate(app, unlock) }
+    })
   }
 
   fun stop(app: Context) {

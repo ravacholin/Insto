@@ -186,13 +186,12 @@ class InstinctPushInbox(private val file: File, private val clock: () -> Long = 
   private fun nextSeq(all: List<PushEntry>): Long = maxOf(all.maxOfOrNull { it.seq } ?: 0L, lastSeq) + 1
 
   private fun read(): List<PushEntry> {
-    if (!file.exists()) return emptyList()
-    return runCatching {
-      val o = JSONObject(file.readText().also { require(it.length <= 262_144) })
+    return DurableFiles.readOrSetAside(file, emptyList()) { text ->
+      val o = JSONObject(text.also { require(it.length <= 262_144) })
       lastSeq = maxOf(lastSeq, o.optLong("lastSeq"))
       val array = o.getJSONArray("entries")
       (0 until array.length()).mapNotNull { PushEntry.from(array.getJSONObject(it)) }.sortedBy { it.seq }
-    }.getOrDefault(emptyList())
+    }
   }
 
   /** Orders past their window are gone; a claimed one is kept until dispatch decides (it may need «incierta»). */

@@ -22,8 +22,8 @@ class VoiceRecorderManager(private val context: Context) {
     val mimeType: String,
   )
 
-  private var recorder: MediaRecorder? = null
-  private var activeOutputFile: File? = null
+  @Volatile private var recorder: MediaRecorder? = null
+  @Volatile private var activeOutputFile: File? = null
   private var activeMimeType: String = "audio/mp4"
   private var startedAtMillis: Long = 0L
 
@@ -193,6 +193,7 @@ class VoiceRecorderManager(private val context: Context) {
   private fun cleanupOldFiles(dir: File) {
     val files = dir.listFiles() ?: return
     val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L // keep last 1h only
-    files.filter { it.lastModified() < cutoff }.forEach { it.delete() }
+    // Only this recorder's own files: the floating capture keeps its `instinct_*` recordings (retry, share) for 24 h.
+    files.filter { it.name.startsWith("ping_voice_") && it.lastModified() < cutoff }.forEach { it.delete() }
   }
 }

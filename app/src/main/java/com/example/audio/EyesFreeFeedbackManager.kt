@@ -58,22 +58,20 @@ object EyesFreeFeedbackManager {
       runCatching { audioManager.requestAudioFocus(focusRequest) }
     }
 
-    runCatching {
-      val generator = ToneGenerator(AudioManager.STREAM_MUSIC, 80)
-      generator.startTone(toneType, durationMs)
-      mainHandler.postDelayed(
-        {
-          runCatching { generator.release() }
-          if (audioManager != null &&
-            focusRequest != null &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-          ) {
-            runCatching { audioManager.abandonAudioFocusRequest(focusRequest) }
-          }
-        },
-        durationMs.toLong() + 120L,
-      )
-    }
+    // Focus is given back on every path: if the tone cannot play, other audio (the car's music) must not stay ducked.
+    val generator = runCatching { ToneGenerator(AudioManager.STREAM_MUSIC, 80).also { it.startTone(toneType, durationMs) } }.getOrNull()
+    mainHandler.postDelayed(
+      {
+        generator?.let { runCatching { it.release() } }
+        if (audioManager != null &&
+          focusRequest != null &&
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+        ) {
+          runCatching { audioManager.abandonAudioFocusRequest(focusRequest) }
+        }
+      },
+      if (generator != null) durationMs.toLong() + 120L else 0L,
+    )
   }
 
   private fun vibratePattern(context: Context, timings: LongArray) {

@@ -13,7 +13,7 @@ Worker usa Web Crypto (estándar en Cloudflare Workers) y solo compone las primi
 - Recibe del Apps Script `POST {endpoint, p256dh, auth, payload[, ttl, urgency]}` con `Authorization: Bearer <RELAY_SECRET>`.
 - Cifra `payload` (como mucho 3993 bytes) para esa suscripción y lo publica en `endpoint` con `Content-Encoding: aes128gcm`,
   `TTL` y `Urgency: high`. Responde `{ok, codigo}`.
-- **Solo publica en los hosts de `ALLOWED_HOSTS`** (por defecto `ntfy.sh`) y por HTTPS: no es un relé abierto.
+- **Solo publica en los hosts de `ALLOWED_HOSTS`** (por defecto `ntfy.sh`) y por HTTPS: no es un relé abierto. Un puerto que no sea el 443 se escribe junto al host (`push.midominio.ar:8443`). No sigue redirecciones y corta el envío si el servidor de push no responde en 10 segundos.
 - No guarda nada, no tiene almacenamiento ni bindings y no registra el contenido, las claves ni el endpoint.
 - **No autoriza nada.** La orden sigue firmada con HMAC con una clave que el relé no conoce: no puede crear ni cambiar
   órdenes. El cifrado protege el transporte; la firma autoriza la orden.

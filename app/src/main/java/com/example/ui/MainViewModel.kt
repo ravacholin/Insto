@@ -22,7 +22,6 @@ import com.example.speech.GroqTranscriber
 import com.example.speech.TranscriptionException
 import com.example.speech.VocabularyHintProvider
 import com.example.assist.AssistantRoleHelper
-import com.example.assist.HotkeyHoldTracker
 import com.example.assist.PingAssistWidgetProvider
 import com.example.assist.PingAutoSendAccessibilityService
 import com.example.assist.ShortcutHelper
@@ -60,6 +59,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
@@ -175,6 +175,16 @@ class MainViewModel @JvmOverloads constructor(
   /** Never read on the main thread through DataStore: the cached value, or a suspension during a cold start. */
   private val preferencesCache = com.example.data.AssistantPreferencesCache.of(application)
   private suspend fun currentPrefs(): AssistantPreferences = preferencesCache.awaitCurrent()
+
+  /**
+   * The saved preferences now, for a user action. [uiState] only follows DataStore while the home screen collects
+   * it (and starts from defaults), so reading it from the floating panel or right after launch gave stale prefs.
+   */
+  private fun livePreferences(): AssistantPreferences = preferencesCache.current ?: uiState.value.preferences
+
+  /** The contact the route sends to now (car, headphones…), else the pinned one. */
+  private fun liveContact(prefs: AssistantPreferences) =
+    ContextRoutingEngine.resolveRoute(getApplication(), prefs).contact ?: prefs.pinnedContact
   private val vocabularyHints = VocabularyHintProvider(application, learnedPhrases)
   private val audioTranscriber = audioTranscriber ?: GroqTranscriber(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
@@ -182,6 +192,9 @@ class MainViewModel @JvmOverloads constructor(
   private val recorder = VoiceRecorderManager(application)
   private val floatingState = MutableStateFlow(FloatingAssistantState())
   val floatingAssistant: StateFlow<FloatingAssistantState> = floatingState
+  private val floatingLevel = MutableStateFlow(0f)
+  /** The microphone level while listening, for the waveform only (read in its draw phase). */
+  val floatingAmplitude: StateFlow<Float> = floatingLevel
   private var floatingJob: Job? = null
   /** Identity and state of floating requests: a result applies only while its request is current. */
   private val sessions = com.example.session.SessionLifecycle()
@@ -1362,7 +1375,6 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun startFloatingListening(onDispatched: () -> Unit) {
-    prepareFloatingAssistant()
     if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
     sessions.begin(com.example.session.SessionState.CAPTURING)
     pendingQuery = null; approvedQueryText = null
@@ -1371,7 +1383,10 @@ class MainViewModel @JvmOverloads constructor(
     pendingFloatingAudio?.file?.delete()
     pendingFloatingAudio = null
     pendingTranscript = null
+    // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
+    // and used to delay the first captured frame by its reads.
     val result = floatingCapture.start()
+    prepareFloatingAssistant()
     if (result.isFailure) {
       CapabilityHealthRuntime.current()?.report("microphone", HealthCode.MICROPHONE,
         stage = HealthStage.CAPTURE)
@@ -1397,9 +1412,15 @@ class MainViewModel @JvmOverloads constructor(
             sendFloatingAudio(onDispatched)
             return@launch
           }
-          else -> floatingState.value = floatingState.value.copy(
-            mode = if (sample.state == VoiceSessionPolicy.State.RECORDING) FloatingMode.RECORDING else FloatingMode.LISTENING,
-            elapsedMs = sample.elapsedMs, amplitude = sample.amplitude)
+          else -> {
+            // The level changes every frame and only the waveform draws it; the panel's state changes only with the
+            // mode or the second it shows, instead of copying the whole state 25 times a second.
+            floatingLevel.value = sample.amplitude
+            val mode = if (sample.state == VoiceSessionPolicy.State.RECORDING) FloatingMode.RECORDING else FloatingMode.LISTENING
+            val current = floatingState.value
+            if (current.mode != mode || current.elapsedMs / 1000 != sample.elapsedMs / 1000)
+              floatingState.value = current.copy(mode = mode, elapsedMs = sample.elapsedMs, amplitude = sample.amplitude)
+          }
         }
         delay(40)
       }
@@ -1850,6 +1871,11 @@ class MainViewModel @JvmOverloads constructor(
 
 
   private val recordingState = MutableStateFlow<RecordingUiState>(RecordingUiState.Idle)
+  /**
+   * The orb's recording state on its own: it changes every 65 ms while recording (elapsed time, amplitudes), and as
+   * part of [uiState] it rebuilt and recomposed the whole home screen at that rate. Only the orb reads it.
+   */
+  val recordingUi: StateFlow<RecordingUiState> = recordingState
   private val systemState = MutableStateFlow(readSystemState(application))
   private val contextRefreshTick = MutableStateFlow(0L)
   private val bannerState = MutableStateFlow<Pair<String?, Boolean>>(null to false)
@@ -1858,7 +1884,6 @@ class MainViewModel @JvmOverloads constructor(
   private var stopDispatchJob: Job? = null
   private var dynamicSessionJob: Job? = null
   private var holdSessionJob: Job? = null
-  private var dynamicHoldLocked = false
   private var audioCallback: AudioDeviceCallback? = null
 
   init {
@@ -1879,19 +1904,25 @@ class MainViewModel @JvmOverloads constructor(
     audioManager?.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
   }
 
+  /**
+   * Preferences with their route. The route asks AudioManager and UiModeManager, so it is resolved only when the
+   * preferences or the context change (not on every recording tick) and off the main thread, with the parsing.
+   */
+  private val routedPreferences =
+    combine(repository.preferencesFlow, contextRefreshTick) { prefs, _ ->
+        prefs to ContextRoutingEngine.resolveRoute(getApplication(), prefs)
+      }
+      .flowOn(Dispatchers.Default)
+
   val uiState: StateFlow<PingAssistUiState> =
     combine(
-        repository.preferencesFlow,
-        recordingState,
+        routedPreferences,
         systemState,
         bannerState,
-        contextRefreshTick,
-      ) { prefs, rec, sys, banner, _ ->
-        val route = ContextRoutingEngine.resolveRoute(getApplication(), prefs)
+      ) { (prefs, route), sys, banner ->
         PingAssistUiState(
           preferences = prefs,
           effectiveRoute = route,
-          recordingState = rec,
           systemState = sys,
           statusBanner = banner.first,
           isBannerError = banner.second,
@@ -1900,7 +1931,7 @@ class MainViewModel @JvmOverloads constructor(
       .stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = PingAssistUiState(systemState = readSystemState(application)),
+        initialValue = PingAssistUiState(systemState = systemState.value),
       )
 
   fun refreshSystemStatus() {
@@ -2005,13 +2036,8 @@ class MainViewModel @JvmOverloads constructor(
    *   [uiState] has had time to emit real data.
    */
   fun openPinnedWhatsAppChat(freshPrefs: AssistantPreferences? = null): Boolean {
-    val prefs = freshPrefs ?: uiState.value.preferences
-    val contact =
-      if (freshPrefs != null) {
-        ContextRoutingEngine.resolveRoute(getApplication(), freshPrefs).contact
-      } else {
-        uiState.value.effectiveRoute.contact
-      } ?: prefs.pinnedContact
+    val prefs = freshPrefs ?: livePreferences()
+    val contact = liveContact(prefs)
     if (contact == null) {
       bannerState.value = "Select a WhatsApp contact first." to true
       return false
@@ -2047,175 +2073,6 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  /**
-   * Starts a 2.2s dynamic assistant window:
-   * - Listens silently via mic (capturing audio immediately so first syllables are never lost).
-   * - If speech energy rises OR the user holds the pill -> seamlessly locks into Recording and auto-sends on trailing silence or release.
-   * - If 2.2s elapses silently without holding -> cancels temp audio and opens the WhatsApp chat directly.
-   */
-  fun startDynamicAssistantSession(
-    onFinished: () -> Unit,
-  ) {
-    dynamicSessionJob?.cancel()
-    dynamicHoldLocked = false
-
-    val app = getApplication<Application>()
-    val hasMicPermission =
-      ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
-        PackageManager.PERMISSION_GRANTED
-
-    if (!hasMicPermission) {
-      openPinnedWhatsAppChat()
-      onFinished()
-      return
-    }
-
-    val startResult = recorder.startRecording()
-    if (startResult.isFailure) {
-      openPinnedWhatsAppChat()
-      onFinished()
-      return
-    }
-
-    dynamicSessionJob =
-      viewModelScope.launch {
-        val windowMs = 2_200L
-        val tickMs = 65L
-        val speechThreshold = 1_850
-        val silenceThreshold = 1_250
-        val maxTrailingSilenceMs = 1_550L
-
-        var speechHits = 0
-        var lockedIntoVoice = false
-        var startedRecordingPhaseAt = 0L
-        var silenceAccumulatedMs = 0L
-        val rolling = MutableList(24) { 0.12f }
-
-        while (isActive && recorder.isRecording) {
-          val rawAmp = recorder.sampleRawMaxAmplitude()
-          val normAmp = (rawAmp / 22_000f).coerceIn(0.08f, 1f)
-          val elapsed = recorder.elapsedMillis()
-
-          if (!lockedIntoVoice) {
-            if (rawAmp >= speechThreshold) {
-              speechHits++
-            } else {
-              speechHits = (speechHits - 1).coerceAtLeast(0)
-            }
-
-            if (dynamicHoldLocked || speechHits >= 2) {
-              lockedIntoVoice = true
-              startedRecordingPhaseAt = elapsed
-              silenceAccumulatedMs = 0L
-              // The recorder already runs, so a cold-start wait for preferences loses no audio.
-              EyesFreeFeedbackManager.playStartCue(app, currentPrefs().eyesFreeAudioCues)
-              recordingState.value =
-                RecordingUiState.Recording(
-                  elapsedMs = elapsed,
-                  amplitudes = rolling.toList(),
-                  isLockedHandsFree = !dynamicHoldLocked,
-                )
-            } else if (elapsed >= windowMs) {
-              recorder.cancelRecording()
-              recordingState.value = RecordingUiState.Idle
-              openPinnedWhatsAppChat()
-              onFinished()
-              return@launch
-            } else {
-              recordingState.value =
-                RecordingUiState.ListeningWindow(
-                  elapsedMs = elapsed,
-                  windowMs = windowMs,
-                  speechEnergy = (rawAmp / 6_000f).coerceIn(0f, 1f),
-                )
-            }
-          } else {
-            rolling.removeAt(0)
-            rolling.add(normAmp)
-
-            val recordingDuration = elapsed - startedRecordingPhaseAt
-            if (!dynamicHoldLocked) {
-              if (rawAmp < silenceThreshold) {
-                silenceAccumulatedMs += tickMs
-              } else {
-                silenceAccumulatedMs = 0L
-              }
-              if (recordingDuration >= 1_200L && silenceAccumulatedMs >= maxTrailingSilenceMs) {
-                stopAndSendRecording { onFinished() }
-                return@launch
-              }
-            }
-
-            recordingState.value =
-              RecordingUiState.Recording(
-                elapsedMs = elapsed,
-                amplitudes = rolling.toList(),
-                isLockedHandsFree = !dynamicHoldLocked,
-              )
-          }
-
-          delay(tickMs)
-        }
-      }
-  }
-
-  /**
-   * Tap-vs-hold session for the assistant hotkey. The mic starts immediately so no syllable is
-   * lost, then:
-   * - key released within [HOLD_GRACE_MS] -> it was a tap: discard audio and open the chat.
-   * - key still down after that -> it is a hold: keep recording and send when the key is released.
-   */
-  fun startHoldToTalkSession(heldKey: HotkeyHoldTracker.HeldKey, onFinished: () -> Unit) {
-    if (holdSessionJob?.isActive == true || stopDispatchJob?.isActive == true) return
-    dynamicSessionJob?.cancel()
-    dynamicSessionJob = null
-
-    val app = getApplication<Application>()
-
-    // The microphone starts before preferences are needed, so no syllable waits for them.
-    if (recorder.startRecording().isFailure) {
-      holdSessionJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-        openPinnedWhatsAppChat(currentPrefs())
-        onFinished()
-      }
-      return
-    }
-    recordingState.value = RecordingUiState.HoldPending
-
-    holdSessionJob =
-      viewModelScope.launch {
-        val releasedAsTap =
-          withTimeoutOrNull(HOLD_GRACE_MS) { HotkeyHoldTracker.awaitRelease(heldKey) } != null
-        val prefs = currentPrefs()
-        if (releasedAsTap) {
-          recorder.cancelRecording()
-          recordingState.value = RecordingUiState.Idle
-          openPinnedWhatsAppChat(prefs)
-          onFinished()
-          return@launch
-        }
-
-        EyesFreeFeedbackManager.playStartCue(app, prefs.eyesFreeAudioCues)
-        launchAmplitudeUpdates(lockedHandsFree = false)
-        HotkeyHoldTracker.awaitRelease(heldKey)
-        holdSessionJob = null
-        stopAndSendRecording { onFinished() }
-      }
-  }
-
-  fun lockDynamicSessionByHold() {
-    dynamicHoldLocked = true
-  }
-
-  fun skipDynamicWindowAndOpenChat(onFinished: () -> Unit) {
-    dynamicSessionJob?.cancel()
-    dynamicSessionJob = null
-    recorder.cancelRecording()
-    recordingState.value = RecordingUiState.Idle
-    openPinnedWhatsAppChat()
-    onFinished()
-  }
-
   fun startRecording(lockedHandsFree: Boolean = false): Boolean {
     dynamicSessionJob?.cancel()
     dynamicSessionJob = null
@@ -2223,7 +2080,7 @@ class MainViewModel @JvmOverloads constructor(
     if (stopDispatchJob?.isActive == true) return false
 
     val app = getApplication<Application>()
-    val prefs = uiState.value.preferences
+    val prefs = livePreferences()
 
     val hasMicPermission =
       ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
@@ -2235,7 +2092,7 @@ class MainViewModel @JvmOverloads constructor(
       return false
     }
 
-    val contact = uiState.value.effectiveRoute.contact ?: prefs.pinnedContact
+    val contact = liveContact(prefs)
     if (contact == null) {
       EyesFreeFeedbackManager.playErrorCue(app, prefs.eyesFreeAudioCues)
       bannerState.value = "Pin a WhatsApp contact before recording." to true
@@ -2326,8 +2183,9 @@ class MainViewModel @JvmOverloads constructor(
         amplitudeJob?.cancel()
         amplitudeJob = null
 
-        val prefs = uiState.value.preferences
-        val recordedAudio = recorder.stopRecording()
+        val prefs = livePreferences()
+        // MediaRecorder.stop() finalizes the MP4 container: it can block for a while, so not on the main thread.
+        val recordedAudio = withContext(Dispatchers.IO) { recorder.stopRecording() }
         if (recordedAudio == null) {
           recordingState.value = RecordingUiState.Idle
           EyesFreeFeedbackManager.playErrorCue(getApplication(), prefs.eyesFreeAudioCues)
@@ -2336,7 +2194,7 @@ class MainViewModel @JvmOverloads constructor(
           return@launch
         }
 
-        val contact = uiState.value.effectiveRoute.contact ?: prefs.pinnedContact
+        val contact = liveContact(prefs)
         if (contact == null) {
           recordedAudio.file.delete()
           recordingState.value = RecordingUiState.Idle

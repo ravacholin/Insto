@@ -235,8 +235,11 @@ private fun Requirements(
     OutlinedButton(enabled = !downloading, onClick = onDownload) { Text("Descargar modelo") }
   }
   if (installed) {
-    val size = remember(revision) { model.sizeOnDisk() / (1024 * 1024) }
-    SettingsDescription("Modelo ${AlarmVoiceModel.MODEL_NAME} · $size MB en el teléfono.")
+    // Walking the model's files (about 40 MB, many of them) is disk work: off the main thread, not in composition.
+    val size by androidx.compose.runtime.produceState<Long?>(null, revision) {
+      value = withContext(Dispatchers.IO) { runCatching { model.sizeOnDisk() / (1024 * 1024) }.getOrNull() }
+    }
+    SettingsDescription("Modelo ${AlarmVoiceModel.MODEL_NAME}" + (size?.let { " · $it MB en el teléfono." } ?: "."))
   }
   Requirement(assistant || fullScreen, "Abrir la pantalla sobre el bloqueo",
     "Insto necesita ser el asistente digital predeterminado o tener el permiso de pantalla completa. Sin ninguno, " +

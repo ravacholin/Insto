@@ -1,9 +1,9 @@
 package com.example.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,7 +58,7 @@ internal fun rememberHealthIssueCount(): Int {
   val context = LocalContext.current
   val runtime = remember(context) { runCatching { CapabilityHealthRuntime.start(context) }.getOrNull() } ?: return 0
   val engine = runtime.engine
-  val snapshot by engine.snapshots.collectAsState()
+  val snapshot by engine.snapshots.collectAsStateWithLifecycle()
   LaunchedEffect(engine) { runCatching { engine.load() } }
   return remember(snapshot) {
     runCatching {

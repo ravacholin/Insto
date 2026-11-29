@@ -44,6 +44,8 @@ class InstinctAutonomyFlowTest {
   private val autonomy get() = InstinctAutonomySettings(app)
 
   @Before fun setUp() {
+    // Background work (headless proposals, re-arming after boot) runs inline, as in the other flow tests.
+    InstinctStatePublisher.background = { it.run() }
     InstinctProposalCenter.clock = { fakeNow }
     InstinctScheduler.wallClock = { wall }
     InstinctScheduler.alarms = { _, _, _ -> }

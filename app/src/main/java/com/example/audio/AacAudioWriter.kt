@@ -45,7 +45,8 @@ class AacAudioWriter(file: File) : Closeable {
       val input = checkNotNull(codec.getInputBuffer(index)).apply { clear(); order(ByteOrder.LITTLE_ENDIAN) }
       val count = minOf(samples.size - offset, input.remaining() / 2)
       check(count > 0) { "El codificador no ofrece espacio de entrada" }
-      repeat(count) { input.putShort(samples[offset + it]) }
+      // One bulk copy instead of a putShort per sample; the view shares the buffer's position-independent storage.
+      input.asShortBuffer().put(samples, offset, count)
       codec.queueInputBuffer(index, 0, count * 2, samplesWritten * 1_000_000L / SAMPLE_RATE, 0)
       samplesWritten += count
       offset += count
