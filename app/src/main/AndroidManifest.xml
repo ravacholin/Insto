@@ -207,6 +207,15 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".assist.TileTrampolineActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.ASSIST" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -216,15 +225,6 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
-
-        <!-- Quick settings tile: lets the shade close before Insto looks at the screen. Draws nothing. -->
-        <activity
-            android:name=".assist.TileTrampolineActivity"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:noHistory="true"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <activity
             android:name=".assist.ShareToInstinctActivity"
@@ -244,7 +244,7 @@
             android:exported="true"
             android:icon="@mipmap/ic_launcher"
             android:label="@string/direct_voice_label"
-            android:targetActivity=".assist.AssistActivity">
+            android:targetActivity=".assist.TileTrampolineActivity">
             <intent-filter>
                 <action android:name="com.example.assist.ACTION_RECORD_AUDIO" />
                 <category android:name="android.intent.category.DEFAULT" />

@@ -26,6 +26,8 @@ import com.example.assist.PingAssistWidgetProvider
 import com.example.assist.PingAutoSendAccessibilityService
 import com.example.assist.ShortcutHelper
 import com.example.audio.EyesFreeFeedbackManager
+import com.example.assist.ScreenCapture
+import com.example.assist.ScreenshotFiles
 import com.example.audio.FloatingAudioCapture
 import com.example.audio.FloatingVoiceCapture
 import com.example.audio.RecordedAudio
@@ -117,24 +119,6 @@ enum class FloatingMode { IDLE, LISTENING, RECORDING, TYPING, SENDING, AUDIO_REA
 
 data class FloatingAttachment(val uri: android.net.Uri, val name: String, val mimeType: String)
 
-/**
- * «Preguntarle a la pantalla»: the answer card. [text] is the answer (null while [loading] or after a failure that
- * keeps the request for [canRetry]). Never in [toString]: neither the answer nor the request is logged.
- */
-data class ScreenAnswerUi(
-  val appLabel: String,
-  val loading: Boolean = false,
-  val text: String? = null,
-  val cut: Boolean = false,
-  val canRetry: Boolean = false,
-  val needsKey: Boolean = false,
-  val speaking: Boolean = false,
-  /** The answer used the image (Gemini); a missing key then means the Gemini key. */
-  val withImage: Boolean = false,
-) {
-  override fun toString() = "ScreenAnswerUi(loading=$loading, chars=${text?.length ?: 0}, canRetry=$canRetry, needsKey=$needsKey, image=$withImage)"
-}
-
 data class FloatingAssistantState(
   val mode: FloatingMode = FloatingMode.IDLE,
   val text: String = "",
@@ -171,21 +155,14 @@ data class FloatingAssistantState(
   val autoSendHealth: com.example.assist.AutoSendHealth.Status? = null,
   /** Instinct's proposals waiting until the request in progress ends; none is shown over a draft or a confirmation. */
   val proposalsWaiting: Int = 0,
-  /** What was on screen under the panel (system assistant only). In memory; cleared when the panel closes. */
-  val screenContext: com.example.context.ScreenContext? = null,
-  /** The system sent no screen: «Usar texto de la pantalla» is off for the default assistant. */
-  val screenHint: Boolean = false,
-  /** The screen text a pending query would send, shown in its preview before it leaves the phone. */
-  val queryOutgoing: String? = null,
-  /** The answer about the screen shown in the panel (fase 2), or its loading and retry states. */
-  val screenAnswer: ScreenAnswerUi? = null,
-  /** First time (or «Preguntar antes de enviar la pantalla»): the screen text waits for consent to go to Groq. */
-  val needsScreenConsent: Boolean = false,
-  /** The consent asked is the separate one for images (fase 3): the capture would go to Gemini. */
-  val screenConsentForImage: Boolean = false,
-  /** Cropping the capture to a marked zone, off the main thread. */
-  val screenZoneBusy: Boolean = false,
-)
+  val screenshotAvailable: Boolean = false,
+  val screenshotSelected: Boolean = false,
+) {
+  val canSelectScreenshot: Boolean
+    get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
+      attachment == null && sourceContext == null && !needsConfirmation && !workflowActive &&
+      appOptions.isEmpty() && contactOptions.isEmpty()
+}
 
 class MainViewModel @JvmOverloads constructor(
   application: Application,
@@ -203,11 +180,6 @@ class MainViewModel @JvmOverloads constructor(
   private val operationalContext: com.example.phone.OperationalContext = com.example.phone.OperationalContext.shared,
   /** SMN temperature and rain queries; process-wide in-memory cache and cooldown. */
   private val weather: com.example.phone.weather.WeatherQueries = com.example.phone.weather.SmnWeatherService.shared,
-  /** «Resumime esto», «traducilo»: answered in the panel by Groq with the transcription key. */
-  private val screenAnswers: com.example.context.ScreenAnswerClient =
-    com.example.context.ScreenAnswerClient({ GroqKeyStore(application).readValue() },
-      visionKey = { GeminiSettings(application).readKey() },
-      base64 = { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }),
 ) : AndroidViewModel(application) {
 
   private val repository = AssistantPreferencesRepository(application)
@@ -304,59 +276,7 @@ class MainViewModel @JvmOverloads constructor(
   }
   private data class QueryPreview(val text: String, val generation: Long)
   private var pendingQuery: QueryPreview? = null
-  /** The screen promoted to a quoted reference for exactly one request text («resumime esto»). */
-  private data class ScreenQuery(val text: String, val reference: SharedTextContext)
-  private var screenQuery: ScreenQuery? = null
-  /** The invocation whose screen this panel waits for; a delivery from another one is ignored. */
-  private var expectedScreenInvocation: String? = null
-  /** A screen that arrived during a request applies from the next one on. */
-  private var screenMinGeneration = 0L
-  /** A request about the screen waiting for consent, a key or a manual retry. In memory only. */
-  private data class ScreenAsk(val text: String, val screen: com.example.context.ScreenContext, val spoken: Boolean,
-    val withImage: Boolean = false) {
-    override fun toString() = "ScreenAsk(chars=${text.length}, spoken=$spoken, image=$withImage)"
-  }
-  private var pendingScreenAsk: ScreenAsk? = null
-  /** The whole screen while a marked zone stands in for it; the zone lasts one request. In memory only. */
-  private var screenZoneBase: com.example.context.ScreenContext? = null
-  private var screenZoneJob: Job? = null
-  /** Up to three previous turns about the same screen, for follow-ups. Cleared with the screen or the panel. */
-  private val screenConversation = com.example.context.ScreenConversation()
-  private val screenSettings = com.example.context.ScreenContextSettings(application)
-  /**
-   * «Manos» (Insto mira, fase 4): touching, typing and scrolling in other apps, only at the person's request from this
-   * panel, with numbered marks, a highlight and a confirmation. Never reachable from Instinct.
-   */
-  private val screenHandsController = ScreenHandsController(screenSettings, viewModelScope,
-    com.example.assist.ScreenPlanner({ GeminiSettings(application).readKey() },
-      base64 = { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }),
-    com.example.assist.ScreenActionMetricsStore(application)::record)
-  val screenHands: kotlinx.coroutines.flow.StateFlow<HandsUi> = screenHandsController.ui
-
-  /** «Señalar» in the panel. */
-  fun startScreenHands() = screenHandsController.show()
-  /** «Parar» in the compact bar. */
-  fun stopScreenHands() = screenHandsController.stop()
-  fun confirmScreenHands(accept: Boolean) = screenHandsController.confirm(accept)
-
-  /**
-   * «Mandar a Instinct» by the log (Insto mira, fase 5): one attempt, no outbox, nothing on disk. The payload, the
-   * image and the network run on IO; the result comes back by the channels that already exist.
-   */
-  // [audioDispatcher] is the injected IO dispatcher (Dispatchers.IO in the app, a test dispatcher in tests).
-  private val screenForward = com.example.context.ScreenForwardSession(viewModelScope, audioDispatcher,
-    config = { com.example.phone.InstinctLogSettings(application).let { log -> log.url()?.let { url -> log.token()?.let { url to it } } } },
-    forwarder = com.example.context.ScreenForwarder(),
-    reduce = { image, step -> com.example.assist.ScreenBitmaps.encode(image, step.maxSide, step.quality) },
-    base64 = { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) },
-    skipPreview = screenSettings::forwardSkipPreview,
-    wakeEnabled = screenSettings::forwardWake,
-    onSent = { draft, wake -> onScreenForwarded(draft, wake) })
-  val screenForwardUi: kotlinx.coroutines.flow.StateFlow<com.example.context.ForwardUi> = screenForward.ui
-  /** Closes the panel once the screen is in the log and, if asked, Instinct was woken up. */
-  private var screenForwardDispatched: (() -> Unit)? = null
-  /** Only the latest reading may mark the card as no longer speaking. */
-  private var screenSpeech = 0L
+  private var screenshotInvocation: String? = null
   private var approvedQueryText: String? = null
   private var previewInvalidatedByEdit = false
   private val workflowStore = WorkflowStore(application)
@@ -417,6 +337,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun cancelFloatingWorkflow() {
+    clearScreenshot()
     learningPreview = null
     patternExample = null
     // Cancelling ends the operational session: the next order cannot lean on what came before.
@@ -556,11 +477,11 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun confirmFloatingAction(accept: Boolean, onDispatched: () -> Unit = {}) {
+    clearScreenshot()
     pendingQuery?.let { query ->
       pendingQuery = null
-      floatingState.value = floatingState.value.copy(needsConfirmation = false, queryPreview = false, queryOutgoing = null)
+      floatingState.value = floatingState.value.copy(needsConfirmation = false, queryPreview = false)
       if (!accept || query.generation != floatingGeneration) {
-        screenQuery = null
         floatingState.value = floatingState.value.copy(status = "Consulta cancelada.")
         return
       }
@@ -785,11 +706,6 @@ class MainViewModel @JvmOverloads constructor(
   /** Returns false only when this is a general query for Instinct. */
   private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit): Boolean {
     retainLocalAudio = false
-    // «Tocá el 3», «escribí "hola" en el 2», «mostrame qué puedo tocar»: the person's words in this panel only.
-    if (screenHandsController.handle(text, floatingState.value.screenContext)) {
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null, status = null)
-      return true
-    }
     val normalized = PhoneCommandParser.normalize(text)
     val diagnostic = CapabilityHealthCommand.of(
       (LocalIntentRegistry.default.matchPhrase(PhoneCommandParser.canonicalRequest(normalized)) as? PhoneRoute.Local)?.command)
@@ -922,9 +838,6 @@ class MainViewModel @JvmOverloads constructor(
     }
     retryLocalCommand = null; retryLocalText = null
     if (searchQuery == null) RequestSafetyPolicy.rejection(text)?.let { retainDecisionRequest(it); return true }
-    // «Resumime esto», «llamá a ese»: only with a screen and words that point at it. Valid for this request only.
-    screenQuery = null
-    if (searchQuery == null) resolveScreenDeixis(text, local is PhoneRoute.Local, onDispatched)?.let { return it }
     val correction = Regex("^(?:mejor|cambia|cambiale|que dure|durante|a las?|de la|el segundo|la segunda|el primero|la primera)\\b").containsMatchIn(normalized)
     if (searchQuery == null && semanticDraft != null && (local !is PhoneRoute.Local || correction)) {
       workflow.invalidatePreview(); syncWorkflow()
@@ -1304,7 +1217,7 @@ class MainViewModel @JvmOverloads constructor(
     return activeProposal != null || activeWorkflow() != null || semanticDraft != null || clarification != null ||
       confirmation != null || pendingQuery != null || pendingFloatingAudio != null || decidingRequest || transcribingAudio ||
       cameraCommand != null || contactsCommand != null || notificationsCommand != null || calendarQuery != null ||
-      state.text.isNotBlank() || state.attachment != null || state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty() ||
+      state.text.isNotBlank() || state.attachment != null || state.screenshotSelected || state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty() ||
       state.mode != FloatingMode.IDLE && state.mode != FloatingMode.TYPING
   }
 
@@ -1459,549 +1372,49 @@ class MainViewModel @JvmOverloads constructor(
     return generation == floatingGeneration
   }
 
-  private fun str(id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
-  private fun plural(id: Int, count: Int): String = getApplication<Application>().resources.getQuantityString(id, count, count)
-
-  /** The system assistant opened this panel and may send the screen for [invocationId]. Clears an older screen. */
-  fun expectScreenContext(invocationId: String) {
-    expectedScreenInvocation = invocationId
-    screenQuery = null
-    clearScreenZone()
-    floatingState.value = floatingState.value.copy(screenContext = null, screenHint = false)
+  fun attachScreenshot(invocation: String?) {
+    clearScreenshot()
+    screenshotInvocation = invocation
+    refreshScreenshot()
   }
 
-  /**
-   * Shows the screen that was under the panel. Unlike [setFloatingContext] it changes nothing else: the microphone,
-   * the draft, a plan or a request being interpreted continue as they were. A screen that arrives while a request is
-   * interpreted applies only to the next one. Deliveries from another invocation or older than 15 s are ignored.
-   */
-  fun attachScreenContext(delivery: com.example.context.ScreenContextBridge.Delivery, now: Long = android.os.SystemClock.elapsedRealtime()) {
-    if (!com.example.context.ScreenContextBridge.accepts(delivery, expectedScreenInvocation, now)) return
-    expectedScreenInvocation = null
-    com.example.context.ScreenContextBridge.clear(delivery.invocationId)
-    when (val capture = delivery.capture) {
-      is com.example.context.ScreenContextBridge.Capture.Read -> {
-        val state = floatingState.value
-        val busy = decidingRequest || transcribingAudio || state.mode == FloatingMode.SENDING
-        screenMinGeneration = if (busy) floatingGeneration + 1 else 0L
-        if (state.screenContext != capture.context) forgetScreenAnswers()
-        clearScreenZone()
-        floatingState.value = floatingState.value.copy(screenContext = capture.context, screenHint = false)
-      }
-      com.example.context.ScreenContextBridge.Capture.Unavailable ->
-        floatingState.value = floatingState.value.copy(screenContext = null, screenHint = true)
-      com.example.context.ScreenContextBridge.Capture.Skipped -> Unit
-    }
+  fun refreshScreenshot() {
+    val available = ScreenCapture.image(screenshotInvocation) != null
+    if (!available && floatingState.value.screenshotSelected) clearScreenshot()
+    else floatingState.value = floatingState.value.copy(screenshotAvailable = available)
   }
 
-  /** «Quitar»: the screen is forgotten; a query preview that would send it is cancelled. */
-  fun removeScreenContext() {
-    if (screenForward.ui.value.phase != com.example.context.ForwardUi.Phase.SENDING) cancelScreenForward()
-    if (screenQuery != null && pendingQuery?.text == screenQuery?.text) {
-      pendingQuery = null; approvedQueryText = null
-      floatingState.value = floatingState.value.copy(needsConfirmation = false, queryPreview = false)
-    }
-    screenQuery = null
-    forgetScreenAnswers()
-    clearScreenZone()
-    floatingState.value = floatingState.value.copy(screenContext = null, screenHint = false, queryOutgoing = null)
-  }
-
-  /**
-   * «Quitar imagen»: the capture is forgotten, the text stays. A screen that had only the image goes whole. The
-   * answers about it go too, since they may have used the image.
-   */
-  fun removeScreenImage() {
-    val screen = floatingState.value.screenContext ?: return
-    if (screen.image == null || floatingState.value.mode == FloatingMode.SENDING) return
-    val base = screenZoneBase ?: screen
-    if (base.text.isBlank()) { removeScreenContext(); return }
-    forgetScreenAnswers()
-    clearScreenZone()
-    floatingState.value = floatingState.value.copy(screenContext = base.copy(image = null))
-  }
-
-  /**
-   * «Marcar zona» → Confirmar: the capture is cropped off the main thread and, when the tree and the capture share
-   * coordinates, the text and the chips keep only the lines inside it. Valid for the next request; discardable.
-   */
-  fun applyScreenZone(zone: com.example.context.ScreenZone) {
-    val base = screenZoneBase ?: floatingState.value.screenContext ?: return
-    val image = base.image ?: return
-    if (floatingState.value.mode == FloatingMode.SENDING) return
-    val normalized = com.example.context.ScreenImageMath.normalize(zone, image.width, image.height) ?: run {
-      floatingState.value = floatingState.value.copy(error = str(com.example.R.string.zone_too_small)); return
-    }
-    screenZoneJob?.cancel()
-    floatingState.value = floatingState.value.copy(screenZoneBusy = true, error = null)
-    screenZoneJob = viewModelScope.launch {
-      val cropped = withContext(Dispatchers.Default) {
-        runCatching { com.example.assist.ScreenBitmaps.crop(image, normalized) }.getOrNull()
-          ?.let { com.example.context.ScreenZones.apply(base, normalized, it) }
-      }
-      screenZoneJob = null
-      // The screen changed or was removed meanwhile: the zone belongs to nothing.
-      if ((screenZoneBase ?: floatingState.value.screenContext) !== base) {
-        floatingState.value = floatingState.value.copy(screenZoneBusy = false); return@launch
-      }
-      if (cropped == null) {
-        floatingState.value = floatingState.value.copy(screenZoneBusy = false, error = str(com.example.R.string.zone_failed))
-        return@launch
-      }
-      forgetScreenAnswers()
-      screenZoneBase = base
-      floatingState.value = floatingState.value.copy(screenContext = cropped, screenZoneBusy = false)
-    }
-  }
-
-  /** «Descartar zona»: back to the whole screen. */
-  fun discardScreenZone() {
-    val base = screenZoneBase ?: return
-    if (floatingState.value.mode == FloatingMode.SENDING) return
-    forgetScreenAnswers()
-    clearScreenZone()
-    floatingState.value = floatingState.value.copy(screenContext = base)
-  }
-
-  /** The zone served its one request: the whole screen comes back, without forgetting the answer just shown. */
-  private fun endScreenZone() {
-    val base = screenZoneBase ?: return
-    screenZoneBase = null
-    if (floatingState.value.screenContext?.zoned == true) floatingState.value = floatingState.value.copy(screenContext = base)
-  }
-
-  private fun clearScreenZone() {
-    screenZoneJob?.cancel()
-    screenZoneJob = null
-    screenZoneBase = null
-    if (floatingState.value.screenZoneBusy) floatingState.value = floatingState.value.copy(screenZoneBusy = false)
-  }
-
-  fun dismissScreenHint() { floatingState.value = floatingState.value.copy(screenHint = false) }
-
-  /** A chip: the same local path as the spoken request, with its confirmations. */
-  fun useScreenEntity(entity: com.example.context.ScreenEntity, onDispatched: () -> Unit) {
+  fun toggleScreenshot() {
     val state = floatingState.value
-    if (state.screenContext?.entities?.contains(entity) != true || state.mode == FloatingMode.SENDING) return
-    if (entity.kind in COPY_KINDS) { copyScreenValue(entity); return }
-    if (activeWorkflow()?.confirmed == true || activeProposal != null) {
-      floatingState.value = state.copy(error = str(com.example.R.string.screen_busy)); return
+    if (state.screenshotSelected) {
+      clearScreenshot()
+      return
     }
-    enterFloatingTextMode() // A tap is a new request: it stops the microphone like focusing the text field.
-    learningPreview = null; patternExample = null
-    semanticDraft = null; conversation.clear(); clarification = null; clarificationRequest = null
-    confirmation = null; cameraCommand = null; contactsCommand = null; notificationsCommand = null
-    appChoiceCommand = null; contactChoiceCommand = null; calendarQuery = null; retryLocalCommand = null; retryLocalText = null
-    floatingState.value = floatingState.value.copy(needsConfirmation = false, appOptions = emptyList(), contactOptions = emptyList(),
-      needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false)
-    workflow.invalidatePreview(); syncWorkflow()
-    sessions.begin(com.example.session.SessionState.INTERPRETING)
-    applyScreenEntity(entity, onDispatched)
+    if (!state.canSelectScreenshot || ScreenCapture.image(screenshotInvocation) == null) return
+    floatingState.value = state.copy(screenshotSelected = true, error = null, status = null, needsGroqKey = false)
   }
 
-  /**
-   * Null when the request does not use the screen; otherwise whether it was handled (always true). [localCommand]:
-   * the local grammar already understood the words as a command, so a question-shaped follow-up is not one.
-   */
-  private suspend fun resolveScreenDeixis(text: String, localCommand: Boolean, onDispatched: () -> Unit): Boolean? {
+  fun clearScreenshot() {
+    val id = screenshotInvocation
+    screenshotInvocation = null
+    if (id != null) ScreenCapture.clear(id)
     val state = floatingState.value
-    // Text shared or selected explicitly wins over the screen; a pending choice or plan keeps its own replies.
-    if (state.sourceContext != null || activeWorkflow() != null || semanticDraft != null || clarification != null ||
-      confirmation != null || state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty()) return null
-    val screen = state.screenContext?.takeIf { floatingGeneration >= screenMinGeneration }
-    if (screen == null) {
-      // «Resumime esto» from the pill or with «Usar texto de la pantalla» off: never sent to Instinct.
-      if (!com.example.context.ScreenDeixis.needsScreen(text)) return null
-      retainDecisionRequest(str(if (state.screenContext != null) com.example.R.string.screen_arrived_late
-        else com.example.R.string.screen_not_visible))
-      if (state.screenContext == null) floatingState.value = floatingState.value.copy(screenHint = true)
-      return true
-    }
-    val intent = com.example.context.ScreenDeixis.resolve(text, screen)
-      ?: com.example.context.ScreenDeixis.Intent.Query.takeIf {
-        !localCommand && screenConversation.hasTurns(screen) && com.example.context.ScreenDeixis.isFollowUp(text)
-      } ?: return null
-    if (intent == com.example.context.ScreenDeixis.Intent.Forward) {
-      forwardScreen(text, screen, onDispatched); return true
-    }
-    if (intent == com.example.context.ScreenDeixis.Intent.Query) {
-      askScreen(text, screen); return true
-    }
-    val matches = screen.entities.filter { it.kind in com.example.context.ScreenDeixis.kinds(intent) }
-    when (matches.size) {
-      0 -> retainDecisionRequest(str(when (intent) {
-        com.example.context.ScreenDeixis.Intent.Call -> com.example.R.string.screen_none_phone
-        com.example.context.ScreenDeixis.Intent.Schedule -> com.example.R.string.screen_none_date
-        com.example.context.ScreenDeixis.Intent.Open -> com.example.R.string.screen_none_url
-        else -> com.example.R.string.screen_none_copy
-      }))
-      1 -> applyScreenEntity(matches.single(), onDispatched)
-      else -> retainDecisionRequest(plural(when (intent) {
-        com.example.context.ScreenDeixis.Intent.Call -> com.example.R.plurals.screen_many_phone
-        com.example.context.ScreenDeixis.Intent.Schedule -> com.example.R.plurals.screen_many_date
-        com.example.context.ScreenDeixis.Intent.Open -> com.example.R.plurals.screen_many_url
-        else -> com.example.R.plurals.screen_many_copy
-      }, matches.size))
-    }
-    return true
-  }
-
-  /**
-   * «Resumime esto»: answered in the panel, which stays open. The first time (or with «Preguntar antes de enviar la
-   * pantalla») the request waits for consent; nothing leaves the phone before it.
-   */
-  private suspend fun askScreen(text: String, screen: com.example.context.ScreenContext) {
-    // The image goes only when the setting and the request call for it (fase 3); otherwise the text alone, to Groq.
-    val withImage = screen.image != null &&
-      com.example.context.ScreenImagePolicy.shouldSend(screenSettings.imageMode(), text, screen.text)
-    val ask = ScreenAsk(text, screen, spoken = pendingFloatingAudio != null, withImage = withImage)
-    pendingScreenAsk = ask
-    if (if (withImage) screenSettings.needsImageConsentDialog() else screenSettings.needsConsentDialog()) {
-      sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-      retainLocalAudio = true
-      floatingState.value = floatingState.value.copy(
-        mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
-        needsScreenConsent = true, screenConsentForImage = withImage,
-        status = str(if (withImage) com.example.R.string.screen_image_consent_waiting else com.example.R.string.screen_consent_waiting),
-        error = null)
-      return
-    }
-    runScreenAnswer(ask)
-  }
-
-  /** The consent dialog: accepting is stored (revocable in Insto mira) and the waiting request goes out. */
-  fun respondScreenConsent(accept: Boolean) {
-    if (!floatingState.value.needsScreenConsent) return
-    floatingState.value = floatingState.value.copy(needsScreenConsent = false, screenConsentForImage = false)
-    val ask = pendingScreenAsk ?: return
-    if (!accept || floatingState.value.screenContext != ask.screen) {
-      pendingScreenAsk = null
-      sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
-      floatingState.value = floatingState.value.copy(status = str(if (ask.withImage) com.example.R.string.screen_image_consent_declined
-        else com.example.R.string.screen_consent_declined), error = null)
-      return
-    }
-    if (ask.withImage) screenSettings.setImageConsent(true) else screenSettings.setGroqConsent(true)
-    launchScreenAnswer(ask)
-  }
-
-  /** There is a request about the screen kept for a retry (after a failure, a missing key or a pause). */
-  fun hasPendingScreenAnswer(): Boolean = pendingScreenAsk != null && !floatingState.value.needsScreenConsent
-
-  /** «Reintentar» on the answer card, or the Groq key was just saved: the same request, once, by hand. */
-  fun retryScreenAnswer() {
-    val ask = pendingScreenAsk ?: return
-    if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.needsScreenConsent) return
-    if (floatingState.value.screenContext != ask.screen) { pendingScreenAsk = null; return }
-    floatingPaused = false
-    launchScreenAnswer(ask)
-  }
-
-  private fun launchScreenAnswer(ask: ScreenAsk) {
-    stopFloatingCapture(discard = true)
-    sessions.begin(com.example.session.SessionState.INTERPRETING)
-    floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { runScreenAnswer(ask) }
-  }
-
-  /**
-   * Same pattern as [queryFloatingWeather]: the generation guards a late answer, cancellation propagates (closing
-   * or pausing the panel cancels the call) and a failure keeps the request for a manual retry. The panel stays open.
-   */
-  private suspend fun runScreenAnswer(ask: ScreenAsk) {
-    val generation = floatingGeneration
-    stopScreenSpeech()
-    decidingRequest = true
-    retainLocalAudio = true
-    val loading = when {
-      !ask.withImage -> str(com.example.R.string.screen_answer_loading, ask.screen.appLabel)
-      ask.screen.text.isBlank() -> str(com.example.R.string.screen_answer_loading_image_only, ask.screen.appLabel)
-      else -> str(com.example.R.string.screen_answer_loading_image, ask.screen.appLabel)
-    }
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null,
-      status = loading, needsGroqKey = false,
-      screenAnswer = ScreenAnswerUi(ask.screen.appLabel, loading = true, withImage = ask.withImage))
-    val history = screenConversation.turns(ask.screen)
-    val outcome: Result<com.example.context.ScreenAnswerPrompt.Answer> = try {
-      Result.success(screenAnswers.answer(ask.screen, history, ask.text, withImage = ask.withImage))
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-      if (generation == floatingGeneration) decidingRequest = false
-      // Paused or edited: the request is kept for a retry; closed: the state is already reset.
-      floatingState.value.screenAnswer?.takeIf { it.loading }?.let { card ->
-        floatingState.value = floatingState.value.copy(screenAnswer = if (pendingScreenAsk == null) null
-          else card.copy(loading = false, canRetry = true))
-      }
-      throw cancelled
-    } catch (failure: com.example.context.ScreenAnswerClient.Failure) {
-      Result.failure(failure)
-    } catch (_: Exception) {
-      Result.failure(com.example.context.ScreenAnswerClient.Failure(com.example.context.ScreenAnswerClient.Kind.INVALID))
-    }
-    // A late answer of another request (or of a paused panel) is never shown.
-    if (generation != floatingGeneration || floatingPaused) return
-    decidingRequest = false
-    val answer = outcome.getOrNull()
-    if (answer == null) {
-      val kind = (outcome.exceptionOrNull() as? com.example.context.ScreenAnswerClient.Failure)?.kind
-        ?: com.example.context.ScreenAnswerClient.Kind.INVALID
-      val needsKey = kind == com.example.context.ScreenAnswerClient.Kind.MISSING_KEY ||
-        kind == com.example.context.ScreenAnswerClient.Kind.AUTH
-      sessions.transition(generation, com.example.session.SessionState.IDLE)
-      retainDecisionRequest(str(screenFailureMessage(kind, ask.withImage)))
-      floatingState.value = floatingState.value.copy(needsGroqKey = needsKey && !ask.withImage,
-        screenAnswer = ScreenAnswerUi(ask.screen.appLabel, canRetry = true, needsKey = needsKey, withImage = ask.withImage))
-      return
-    }
-    pendingScreenAsk = null
-    // A marked zone served this request; follow-ups go back to the whole screen.
-    endScreenZone()
-    screenConversation.add(ask.screen, com.example.context.ScreenAnswerPrompt.Turn(ask.text, answer.text))
-    sessions.transition(generation, com.example.session.SessionState.COMPLETED)
-    retainLocalAudio = false
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
-    val speak = ask.spoken && screenSettings.readAloud()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = null, error = null,
-      needsGroqKey = false, screenAnswer = ScreenAnswerUi(ask.screen.appLabel, text = answer.text, cut = answer.cut, speaking = speak,
-        withImage = ask.withImage))
-    if (speak) {
-      val reading = ++screenSpeech
-      healthSpeech.speak(answer.text, maxChars = com.example.context.ScreenAnswerPrompt.MAX_ANSWER_CHARS) {
-        if (reading == screenSpeech) floatingState.value.screenAnswer?.let { card ->
-          floatingState.value = floatingState.value.copy(screenAnswer = card.copy(speaking = false))
-        }
-      }
-    }
-  }
-
-  private fun screenFailureMessage(kind: com.example.context.ScreenAnswerClient.Kind, withImage: Boolean): Int = if (withImage) when (kind) {
-    com.example.context.ScreenAnswerClient.Kind.MISSING_KEY -> com.example.R.string.screen_answer_no_gemini_key
-    com.example.context.ScreenAnswerClient.Kind.AUTH -> com.example.R.string.screen_answer_image_auth
-    com.example.context.ScreenAnswerClient.Kind.QUOTA -> com.example.R.string.screen_answer_image_quota
-    com.example.context.ScreenAnswerClient.Kind.TIMEOUT -> com.example.R.string.screen_answer_image_timeout
-    com.example.context.ScreenAnswerClient.Kind.NETWORK -> com.example.R.string.screen_answer_image_network
-    com.example.context.ScreenAnswerClient.Kind.SERVER -> com.example.R.string.screen_answer_image_server
-    com.example.context.ScreenAnswerClient.Kind.INVALID -> com.example.R.string.screen_answer_image_invalid
-    com.example.context.ScreenAnswerClient.Kind.IMAGE_TOO_LARGE -> com.example.R.string.screen_answer_image_too_large
-  } else when (kind) {
-    com.example.context.ScreenAnswerClient.Kind.IMAGE_TOO_LARGE -> com.example.R.string.screen_answer_invalid
-    com.example.context.ScreenAnswerClient.Kind.MISSING_KEY -> com.example.R.string.screen_answer_no_key
-    com.example.context.ScreenAnswerClient.Kind.AUTH -> com.example.R.string.screen_answer_auth
-    com.example.context.ScreenAnswerClient.Kind.QUOTA -> com.example.R.string.screen_answer_quota
-    com.example.context.ScreenAnswerClient.Kind.TIMEOUT -> com.example.R.string.screen_answer_timeout
-    com.example.context.ScreenAnswerClient.Kind.NETWORK -> com.example.R.string.screen_answer_network
-    com.example.context.ScreenAnswerClient.Kind.SERVER -> com.example.R.string.screen_answer_server
-    com.example.context.ScreenAnswerClient.Kind.INVALID -> com.example.R.string.screen_answer_invalid
-  }
-
-  /** «Frenar»: stops reading the answer aloud. */
-  fun stopScreenSpeech() {
-    screenSpeech++
-    healthSpeech.stop()
-    floatingState.value.screenAnswer?.takeIf { it.speaking }?.let { card ->
-      floatingState.value = floatingState.value.copy(screenAnswer = card.copy(speaking = false))
-    }
-  }
-
-  /** «Copiar» on the answer card. Insto writes the clipboard; it never reads it. */
-  fun copyScreenAnswer() {
-    val text = floatingState.value.screenAnswer?.text ?: return
-    val clipboard = getApplication<Application>().getSystemService(android.content.ClipboardManager::class.java)
-    val copied = runCatching { clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Insto", text)) != null }.getOrDefault(false)
-    floatingState.value = floatingState.value.copy(
-      status = if (copied) str(com.example.R.string.screen_answer_copied) else null,
-      error = if (copied) null else str(com.example.R.string.screen_copy_failed))
-  }
-
-  /** «Cerrar» on the answer card: the card goes, the panel and the screen stay (follow-ups still work). */
-  fun closeScreenAnswer() {
-    stopScreenSpeech()
-    if (floatingState.value.screenAnswer?.loading == true) return
-    if (floatingState.value.screenAnswer?.canRetry == true) pendingScreenAsk = null
-    floatingState.value = floatingState.value.copy(screenAnswer = null)
-  }
-
-  /** The screen changed, was removed or the panel closed: answers, follow-ups and a waiting request are forgotten. */
-  private fun forgetScreenAnswers() {
-    if (floatingState.value.screenAnswer?.loading == true && decidingRequest) {
-      pendingScreenAsk = null
+    if (state.screenshotSelected) {
       sessions.cancel()
-      floatingJob?.cancel()
-      floatingJob = null
-      decidingRequest = false
-      floatingState.value = floatingState.value.copy(
-        mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING, status = null)
+      stopFloatingCapture(discard = true)
+      transcribingAudio = false
+      pendingFloatingAudio?.file?.delete()
+      pendingFloatingAudio = null
+      pendingTranscript = null
+      floatingState.value = state.copy(mode = FloatingMode.TYPING, text = "", transcript = null, status = null,
+        amplitude = 0f, error = null, needsGroqKey = false, screenshotAvailable = false, screenshotSelected = false)
+    } else if (state.screenshotAvailable) {
+      floatingState.value = state.copy(screenshotAvailable = false)
     }
-    pendingScreenAsk = null
-    screenConversation.clear()
-    stopScreenSpeech()
-    floatingState.value = floatingState.value.copy(screenAnswer = null, needsScreenConsent = false, screenConsentForImage = false)
-  }
-
-  /**
-   * «Mandale esto a Instinct» or «Mandar a Instinct»: by the log when it is configured, with its own preview;
-   * otherwise the old WhatsApp path with its preview, plus how to set up the log.
-   */
-  private suspend fun forwardScreen(text: String, screen: com.example.context.ScreenContext, onDispatched: () -> Unit, spoken: Boolean = true) {
-    val app = getApplication<Application>()
-    val configured = withContext(audioDispatcher) { com.example.phone.InstinctLogSettings(app).configured() }
-    when (com.example.context.ScreenForward.route(configured)) {
-      com.example.context.ScreenForward.Route.WHATSAPP -> {
-        if (!spoken) prepareScreenForwardRequest()
-        previewScreenQuery(text, screen, logHint = true)
-      }
-      com.example.context.ScreenForward.Route.LOG -> {
-        val excluded = screenSettings.excludedPackages()
-        val draft = withContext(audioDispatcher) {
-          com.example.context.ScreenForward.draft(java.util.UUID.randomUUID().toString(),
-            com.example.phone.InstinctLogEvents.iso(System.currentTimeMillis()), text, screen, app.packageName, excluded)
-        }
-        // A marked zone served this request: only the zone goes; the whole screen comes back afterwards.
-        endScreenZone()
-        screenForwardDispatched = onDispatched
-        if (spoken) {
-          sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
-          pendingFloatingAudio?.file?.delete()
-          pendingFloatingAudio = null; pendingTranscript = null
-          floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = "", transcript = null, error = null, status = null)
-        } else {
-          enterFloatingTextMode()
-          floatingState.value = floatingState.value.copy(text = "")
-        }
-        screenForward.start(draft)
-      }
-    }
-  }
-
-  /** A tap is a new request: like a chip, it stops the microphone and forgets pending choices first. */
-  private fun prepareScreenForwardRequest() {
-    enterFloatingTextMode()
-    sessions.begin(com.example.session.SessionState.INTERPRETING)
-  }
-
-  /**
-   * The «Mandar a Instinct» button on the «Mirando» card or the answer card. The instruction is what the person typed,
-   * or a fixed one when the field is empty.
-   */
-  fun forwardScreenToInstinct(onDispatched: () -> Unit) {
-    val state = floatingState.value
-    val screen = state.screenContext ?: return
-    if (state.mode == FloatingMode.SENDING || screenForward.ui.value.phase == com.example.context.ForwardUi.Phase.SENDING) return
-    val typed = state.text.takeIf { state.mode == FloatingMode.TYPING }?.trim().orEmpty()
-    val instruction = typed.ifBlank { com.example.context.ScreenForward.DEFAULT_INSTRUCTION }
-    viewModelScope.launch { forwardScreen(instruction, screen, onDispatched, spoken = false) }
-  }
-
-  fun setScreenForwardImage(include: Boolean) = screenForward.setIncludeImage(include)
-  fun confirmScreenForward() = screenForward.confirm()
-  fun retryScreenForward() = screenForward.retry()
-  fun cancelScreenForward() { screenForward.cancel(); screenForwardDispatched = null }
-
-  /**
-   * The script confirmed the screen. With «Avisarle a Instinct por WhatsApp» on, one short fixed message (id and
-   * request, never the screen) goes through the usual WhatsApp send, which also closes the panel.
-   */
-  private fun onScreenForwarded(draft: com.example.context.ScreenForwardDraft, wake: String?) {
-    val close = screenForwardDispatched
-    screenForwardDispatched = null
-    floatingState.value = floatingState.value.copy(error = null, status = str(com.example.R.string.screen_forward_sent))
-    if (wake == null) return
-    val contact = floatingContact
-    val prefs = floatingPrefs
-    if (contact == null || prefs == null) {
-      floatingState.value = floatingState.value.copy(error = str(com.example.R.string.screen_forward_wake_no_contact)); return
-    }
-    val result = WhatsAppDispatcher.sendWhatsAppText(getApplication(), contact.phoneNumber, wake, prefs.preferredFlavor,
-      PingAutoSendAccessibilityService.isEnabled(getApplication()), contact.displayName, floatingReturnPackage)
-    if (result is DispatchResult.Error) {
-      floatingState.value = floatingState.value.copy(error = str(com.example.R.string.screen_forward_wake_failed, draft.shortId, result.message),
-        needsWhatsAppAccessibility = result.message.contains("Accesibilidad"))
-    } else {
-      screenForward.dismiss()
-      close?.invoke()
-    }
-  }
-
-  /** The existing query preview (no log: WhatsApp), with the screen text shown before it leaves the phone. */
-  private fun previewScreenQuery(text: String, screen: com.example.context.ScreenContext, logHint: Boolean = false) {
-    // The same anti-loop guard as the log: no line of the quoted screen may start with «#insto».
-    val reference = com.example.context.ScreenForward.whatsappReference(screen) ?: run {
-      retainDecisionRequest(str(com.example.R.string.screen_forward_whatsapp_no_text)); return
-    }
-    screenQuery = ScreenQuery(text, reference)
-    sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-    pendingQuery = QueryPreview(text, floatingGeneration)
-    retainLocalAudio = true
-    floatingState.value = floatingState.value.copy(
-      mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
-      status = str(com.example.R.string.screen_query_preview, floatingState.value.contactName, screen.appLabel, reference.text.length) +
-        (if (logHint) " " + str(com.example.R.string.screen_forward_log_hint) else ""),
-      needsConfirmation = true, queryPreview = true, queryOutgoing = reference.text, error = null)
-  }
-
-  private fun applyScreenEntity(entity: com.example.context.ScreenEntity, onDispatched: () -> Unit) {
-    // A marked zone served this request.
-    endScreenZone()
-    when (entity.kind) {
-      com.example.context.ScreenEntity.Kind.PHONE -> runPhoneCommand(PhoneCommand.Dial(entity.value))
-      com.example.context.ScreenEntity.Kind.DATE -> scheduleScreenDate(entity)
-      com.example.context.ScreenEntity.Kind.URL -> openScreenUrl(entity, onDispatched)
-      else -> copyScreenValue(entity)
-    }
-  }
-
-  /** An event on that date, through the plan preview: nothing is written before the person confirms. */
-  private fun scheduleScreenDate(entity: com.example.context.ScreenEntity) {
-    val screen = floatingState.value.screenContext
-    val title = (screen?.title?.takeIf { it.isNotBlank() } ?: screen?.appLabel ?: "Evento").take(60)
-    val time = entity.time ?: run {
-      retainDecisionRequest(str(com.example.R.string.screen_date_needs_time))
-      if (pendingFloatingAudio == null) floatingState.value = floatingState.value.copy(text = "Agendá $title el ${entity.value} a las ")
-      return
-    }
-    val requestText = "agendá $title el ${entity.value} a las $time"
-    when (val route = CalendarRequestParser { java.util.Calendar.getInstance() }.create(title, entity.value, time, 3600, null)) {
-      is PhoneRoute.Local -> applyInterpretation(InterpretationResult.Direct(route.command), requestText)
-      is PhoneRoute.Clarify -> retainDecisionRequest(route.prompt)
-      is PhoneRoute.Unsupported -> retainDecisionRequest(route.message)
-      else -> retainDecisionRequest(str(com.example.R.string.screen_none_date))
-    }
-  }
-
-  private fun openScreenUrl(entity: com.example.context.ScreenEntity, onDispatched: () -> Unit) {
-    val uri = Uri.parse(entity.value)
-    if (uri.scheme?.lowercase() !in setOf("http", "https")) { retainDecisionRequest(str(com.example.R.string.screen_none_url)); return }
-    try {
-      getApplication<Application>().startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    } catch (_: RuntimeException) {
-      retainDecisionRequest(str(com.example.R.string.screen_link_unavailable)); return
-    }
-    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = null)
-    onDispatched()
-  }
-
-  /** Writes to the clipboard; Insto never reads it. */
-  private fun copyScreenValue(entity: com.example.context.ScreenEntity) {
-    val app = getApplication<Application>()
-    val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
-    val clip = android.content.ClipData.newPlainText(entity.kind.name, entity.value)
-    if (android.os.Build.VERSION.SDK_INT >= 33 && entity.kind != com.example.context.ScreenEntity.Kind.EMAIL) {
-      clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
-    }
-    val copied = clipboard?.let { runCatching { it.setPrimaryClip(clip) }.isSuccess } == true
-    if (!copied) { floatingState.value = floatingState.value.copy(error = str(com.example.R.string.screen_copy_failed)); return }
-    floatingState.value = floatingState.value.copy(error = null, status = str(when (entity.kind) {
-      com.example.context.ScreenEntity.Kind.CBU -> com.example.R.string.screen_copied_cbu
-      com.example.context.ScreenEntity.Kind.ALIAS -> com.example.R.string.screen_copied_alias
-      else -> com.example.R.string.screen_copied_email
-    }))
   }
 
   fun setFloatingContext(context: SharedTextContext?, error: String? = null) {
+    if (floatingState.value.screenshotSelected) clearScreenshot()
     prepareFloatingAssistant()
     if (activeWorkflow()?.confirmed == true || floatingState.value.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) {
       floatingState.value = floatingState.value.copy(error = "Terminá o cancelá el pedido actual antes de cambiar el contexto.")
@@ -2029,7 +1442,7 @@ class MainViewModel @JvmOverloads constructor(
     // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
     // and used to delay the first captured frame by its reads.
     val result = floatingCapture.start()
-    prepareFloatingAssistant()
+    if (!floatingState.value.screenshotSelected) prepareFloatingAssistant()
     if (result.isFailure) {
       CapabilityHealthRuntime.current()?.report("microphone", HealthCode.MICROPHONE,
         stage = HealthStage.CAPTURE)
@@ -2140,27 +1553,69 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun sendFloatingAttachment(onDispatched: () -> Unit) {
-    if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment == null) return
-    // Synchronous whenever preferences are loaded; during a cold start it waits without blocking.
-    viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) { sendFloatingAttachmentNow(onDispatched) }
-  }
-
-  private suspend fun sendFloatingAttachmentNow(onDispatched: () -> Unit) {
-    if (!prepareFloatingAssistantWithPrefs() || floatingState.value.mode == FloatingMode.SENDING) return
-    val attachment = floatingState.value.attachment ?: return
-    val contact = floatingContact
-    val prefs = floatingPrefs
-    if (contact == null || prefs == null) {
-      floatingState.value = floatingState.value.copy(error = "Configurá el contacto de Instinct para enviar el adjunto.")
-      return
-    }
+    val state = floatingState.value
+    if (state.mode == FloatingMode.SENDING) return
+    val screenshot = if (state.screenshotSelected) {
+      if (state.text.isBlank() || state.mode != FloatingMode.TYPING) return
+      ScreenCapture.image(screenshotInvocation) ?: return clearScreenshot()
+    } else null
+    if (screenshot == null && state.attachment == null) return
+    if (screenshot == null) clearScreenshot()
+    // Lock before any suspension, so a second tap cannot start another share.
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
-    val result = WhatsAppDispatcher.sendWhatsAppAttachment(getApplication(), contact.phoneNumber,
-      attachment.uri, attachment.name, attachment.mimeType, floatingState.value.text,
-      prefs.preferredFlavor, contact.displayName, floatingReturnPackage)
-    if (result is DispatchResult.Error) {
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, error = result.message, needsWhatsAppAccessibility = result.message.contains("Accesibilidad"))
-    } else onDispatched()
+    floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+      val app = getApplication<Application>()
+      var cleanup: (() -> Unit)? = null
+      var handedOff = false
+      fun failed(message: String) {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, error = message,
+          needsWhatsAppAccessibility = message.contains("Accesibilidad"))
+      }
+      try {
+        val prefs = if (screenshot != null) currentPrefs() else {
+          if (!prepareFloatingAssistantWithPrefs()) return@launch
+          floatingPrefs
+        }
+        val contact = prefs?.pinnedContact
+        if (contact == null || prefs == null) {
+          failed("Configurá el contacto de Instinct para enviar el adjunto.")
+          return@launch
+        }
+        val attachment = state.attachment ?: withContext(audioDispatcher) {
+          runCatching {
+            val file = screenshot?.writeJpeg(app) ?: return@runCatching null
+            try {
+              val uri = ScreenshotFiles.uri(app, file)
+              cleanup = ScreenshotFiles.cleanup(app, file, uri)
+              FloatingAttachment(uri, file.name, "image/jpeg")
+            } catch (failure: Exception) {
+              file.delete()
+              throw failure
+            }
+          }.getOrNull()
+        }
+        if (screenshot != null && (ScreenCapture.image(screenshotInvocation) !== screenshot || !ScreenCapture.unlocked(app))) {
+          clearScreenshot()
+          return@launch
+        }
+        if (attachment == null) {
+          failed(app.getString(com.example.R.string.screenshot_prepare_failed))
+          return@launch
+        }
+        val result = WhatsAppDispatcher.sendWhatsAppAttachment(app, contact.phoneNumber,
+          attachment.uri, attachment.name, attachment.mimeType, state.text,
+          prefs.preferredFlavor, contact.displayName, floatingReturnPackage, onConfirmed = cleanup)
+        if (result is DispatchResult.Error) failed(result.message)
+        else {
+          // WhatsApp now owns the open share. Closing here must never launch that share again.
+          handedOff = true
+          if (screenshot != null) clearScreenshot()
+          onDispatched()
+        }
+      } finally {
+        if (!handedOff) cleanup?.invoke()
+      }
+    }
   }
 
   private fun stopFloatingCapture(discard: Boolean) {
@@ -2182,9 +1637,6 @@ class MainViewModel @JvmOverloads constructor(
 
   fun pauseFloatingAssistant(error: String? = null) {
     floatingPaused = true
-    // The panel went behind another window: no step runs without it on screen.
-    if (screenHandsController.ui.value.active) screenHandsController.stop()
-    stopScreenSpeech()
     if (transcribingAudio || decidingRequest) {
       // The request is kept for a retry; its late answer must not apply.
       sessions.cancel()
@@ -2243,18 +1695,14 @@ class MainViewModel @JvmOverloads constructor(
     confirmation = null
     cameraCommand = null
     contactsCommand = null
-    screenQuery = null; expectedScreenInvocation = null
-    screenHandsController.stop()
-    // The request and the screen live only in memory: closing the panel forgets them.
-    cancelScreenForward()
-    forgetScreenAnswers()
-    clearScreenZone()
-    com.example.context.ScreenContextBridge.clear()
-    floatingState.value = floatingState.value.copy(sourceContext = null, screenContext = null, screenHint = false, queryOutgoing = null, queryPreview = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null)
+    clearScreenshot()
+    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null)
   }
 
   fun sendFloatingAudio(onDispatched: () -> Unit) {
     if (floatingState.value.mode !in listOf(FloatingMode.RECORDING, FloatingMode.AUDIO_READY)) return
+    val attachingScreenshot = floatingState.value.screenshotSelected
+    if (!attachingScreenshot) clearScreenshot()
     floatingJob?.cancel()
     floatingJob = null
     val generation = sessions.begin(com.example.session.SessionState.TRANSCRIBING)
@@ -2263,7 +1711,7 @@ class MainViewModel @JvmOverloads constructor(
     val endpoint = floatingCapture.snapshot.speechEndAtMs?.let { (sendStarted - it).coerceAtLeast(0) }
     val latency = if (pendingFloatingAudio != null) previousLatency ?: VoiceLatency() else VoiceLatency(endpointMs = endpoint)
     floatingPaused = false
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Interpretando tu audio…", needsGroqKey = false, voiceLatency = latency)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = if (attachingScreenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false, voiceLatency = latency)
     floatingJob = viewModelScope.launch {
       val reusedAudio = pendingFloatingAudio != null
       val health = CapabilityHealthRuntime.current()
@@ -2327,7 +1775,7 @@ class MainViewModel @JvmOverloads constructor(
         val transcriptionError = failure as? TranscriptionException
         floatingState.value = floatingState.value.copy(needsGroqKey = transcriptionError?.needsKey == true)
         val state = floatingState.value
-        if (state.sourceContext == null && activeWorkflow() == null && workflowLoadError == null &&
+        if (!attachingScreenshot && state.sourceContext == null && activeWorkflow() == null && workflowLoadError == null &&
           semanticDraft == null && clarification == null && confirmation == null && pendingQuery == null &&
           retryLocalCommand == null && state.appOptions.isEmpty() && state.contactOptions.isEmpty() &&
           !state.needsCamera && !state.needsContacts && !state.needsNotifications && !state.needsCalendarRead) {
@@ -2339,11 +1787,23 @@ class MainViewModel @JvmOverloads constructor(
       }
       if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
       transcribingAudio = false
-      sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
       if (!reusedTranscript) CapabilityHealthRuntime.current()?.report(
         if (offlineDiagnostic) "voice.vosk_diagnostics" else "ai.transcription",
         HealthCode.VERIFIED, monotonicClock() - transcriptionStarted, HealthStage.TRANSCRIPTION)
       if (!reusedTranscript) updateVoiceLatency(floatingState.value.voiceLatency!!.copy(transcriptionMs = monotonicClock() - transcriptionStarted))
+      if (attachingScreenshot) {
+        audio.file.delete()
+        pendingFloatingAudio = null
+        pendingTranscript = null
+        if (ScreenCapture.image(screenshotInvocation) == null) clearScreenshot()
+        else {
+          sessions.transition(generation, com.example.session.SessionState.IDLE)
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = transcript,
+            transcript = null, status = null, amplitude = 0f)
+        }
+        return@launch
+      }
+      sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
       pendingTranscript = transcript
       floatingState.value = floatingState.value.copy(transcript = transcript)
       val interpretationStarted = monotonicClock()
@@ -2361,7 +1821,7 @@ class MainViewModel @JvmOverloads constructor(
         }
         return@launch
       }
-      if (floatingState.value.sourceContext != null || screenQuery?.text == transcript) {
+      if (floatingState.value.sourceContext != null) {
         dispatchFloatingTextQuery(transcript, onDispatched)
         return@launch
       }
@@ -2398,7 +1858,8 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun openFloatingInstinct(onDispatched: () -> Unit) {
-    if (floatingState.value.mode == FloatingMode.SENDING) return
+    if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.screenshotSelected) return
+    clearScreenshot()
     // Synchronous whenever preferences are loaded; during a cold start it waits without blocking.
     viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
       val generation = floatingGeneration
@@ -2440,7 +1901,8 @@ class MainViewModel @JvmOverloads constructor(
    * never arms the accessibility service. After an uncertain send it only opens the chat, so nothing is sent twice.
    */
   fun openFloatingInstinctManually(onDispatched: () -> Unit) {
-    if (floatingState.value.mode == FloatingMode.SENDING) return
+    if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.screenshotSelected) return
+    clearScreenshot()
     viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
       val generation = floatingGeneration
       val prefs = currentPrefs()
@@ -2478,7 +1940,9 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun sendFloatingText(onDispatched: () -> Unit) {
-    if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.text.isBlank()) return
+    if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.text.isBlank() ||
+      floatingState.value.screenshotSelected) return
+    clearScreenshot()
     stopFloatingCapture(discard = true)
     val text = floatingState.value.text
     val generation = sessions.begin(com.example.session.SessionState.INTERPRETING)
@@ -2506,8 +1970,7 @@ class MainViewModel @JvmOverloads constructor(
         error = "Configurá el contacto de Instinct para enviar esta consulta.")
       return
     }
-    val payload = floatingState.value.sourceContext?.query(text)
-      ?: screenQuery?.takeIf { it.text == text }?.reference?.query(text) ?: text
+    val payload = floatingState.value.sourceContext?.query(text) ?: text
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a Instinct…")
     val result = WhatsAppDispatcher.sendWhatsAppText(getApplication(), contact.phoneNumber,
       payload, prefs.preferredFlavor, PingAutoSendAccessibilityService.isEnabled(getApplication()), contact.displayName, floatingReturnPackage)
@@ -2518,7 +1981,6 @@ class MainViewModel @JvmOverloads constructor(
       sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
       pendingFloatingAudio?.file?.delete()
       pendingFloatingAudio = null; pendingTranscript = null
-      screenQuery = null
       onDispatched()
     }
   }
@@ -2952,7 +2414,6 @@ class MainViewModel @JvmOverloads constructor(
   companion object {
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L
-    private val COPY_KINDS = setOf(com.example.context.ScreenEntity.Kind.CBU, com.example.context.ScreenEntity.Kind.ALIAS,
-      com.example.context.ScreenEntity.Kind.EMAIL)
+
   }
 }

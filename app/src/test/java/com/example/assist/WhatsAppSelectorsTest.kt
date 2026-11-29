@@ -7,6 +7,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WhatsAppSelectorsTest {
+  @Test fun imageSendRequiresOneCaptionFieldAndTheMediaSendControl() {
+    for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+      val caption = "Leé esta imagen."
+      val field = UiNode(text = caption, editable = true)
+      val send = UiNode(id = "$pkg:id/media_caption_send_btn", clickable = true)
+      fun tree(vararg nodes: UiNode) = WhatsAppSelectorFixtures.Tree(
+        WhatsAppSelectorFixtures.Node(UiNode(), nodes.map { WhatsAppSelectorFixtures.Node(it) }))
+      assertTrue(WhatsAppSelectors.imagePreviewSend(tree(field, send), pkg, caption) is WhatsAppSelectors.Result.Found)
+      assertEquals(WhatsAppSelectors.Result.NotFound, WhatsAppSelectors.imagePreviewSend(tree(field, send), pkg, caption + "!"))
+      assertEquals(WhatsAppSelectors.Result.NotFound,
+        WhatsAppSelectors.imagePreviewSend(tree(field, send.copy(id = "$pkg:id/send")), pkg, caption))
+      assertTrue(WhatsAppSelectors.imagePreviewSend(tree(field, send, send.copy(bounds = UiNode.Box(1, 2, 3, 4))),
+        pkg, caption) is WhatsAppSelectors.Result.Ambiguous)
+    }
+  }
+
   private fun check(fixture: String, element: String, expected: Expectation, actual: WhatsAppSelectors.Result) {
     val label = "$fixture $element"
     when (expected) {

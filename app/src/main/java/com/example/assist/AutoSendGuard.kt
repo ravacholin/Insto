@@ -25,6 +25,10 @@ object AutoSendGuard {
     }
   }
 
+  /** A share chooser can display another contact in a fresh window. Require the configured number for an image. */
+  fun imageRecipientMatches(phone: String, headers: List<String>): Boolean =
+    headers.isNotEmpty() && headers.all { recipientMatches(phone, listOf(it)) }
+
   fun launchMatches(request: Long, text: String?, fileName: String?, textLaunch: Long, shareLaunch: Long): Boolean =
     when {
       text != null -> textLaunch == request

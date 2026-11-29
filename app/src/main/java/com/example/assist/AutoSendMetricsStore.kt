@@ -65,6 +65,7 @@ class AutoSendMetricsStore(context: Context) {
 fun AutoSendCoordinator.finishReport(context: Context, request: Long, outcome: AutoSendMetrics.Outcome) {
   val report = reportFor(request) ?: return
   if (!report.finish()) return
+  if (outcome == AutoSendMetrics.Outcome.CONFIRMED) report.onConfirmed?.invoke()
   AutoSendMetricsStore(context).record(report.packageName, report.kind, report.strategy, outcome)
 }
 

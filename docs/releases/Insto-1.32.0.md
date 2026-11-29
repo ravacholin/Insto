@@ -9,4 +9,4 @@
 - **Privacidad:** la imagen vive solo en memoria, reducida y comprimida. Nunca va a disco, copias de seguridad, registros ni métricas, y se borra al cerrar el panel, al quitarla o al terminar el proceso. Se descarta si la app está en «Apps que Insto no mira», si se ve un campo de contraseña o si la app bloqueó parte de la pantalla para el asistente. Para mandar imágenes se pide un consentimiento aparte (la imagen incluye todo lo que se ve), que se puede revocar.
 - La Accesibilidad solo lee: no hace gestos, toques ni escritura nuevos. El envío automático de WhatsApp y el cronómetro de Reloj no cambian.
 
-[Cómo funciona Insto mira](../SCREEN-CONTEXT.md)
+[Cambios de esta versión](https://github.com/ravacholin/Insto/pull/108)

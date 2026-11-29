@@ -10,4 +10,4 @@
 - **Errores claros:** sin clave de Groq, el pedido espera y se reintenta al guardarla. Con la clave rechazada, sin cuota, sin red o si Groq tarda, el panel lo dice y ofrece **Reintentar** sin perder el pedido. Cerrar o pausar el panel cancela la consulta, y una respuesta tardía no se muestra.
 - Los chips y las acciones locales (llamar, agendar, copiar, abrir un enlace) no cambian. No hay permisos nuevos, capturas de imagen ni cambios en Accesibilidad.
 
-[Cómo funciona Insto mira](../SCREEN-CONTEXT.md)
+[Cambios de esta versión](https://github.com/ravacholin/Insto/pull/107)

@@ -11,4 +11,4 @@ Protocolo Insto v9, código de versión 46.
 - **Sin bitácora** sigue el camino de antes, por WhatsApp y solo con texto, con un aviso de cómo configurarla.
 - **Para actualizar:** pegá el `instinct-bitacora.gs` nuevo (conservá tu token), implementá una versión nueva y autorizá Drive la primera vez. Copiá otra vez las instrucciones para Instinct (v9). El script es compatible con las versiones anteriores de Insto.
 
-[Cómo funciona](../SCREEN-CONTEXT.md#mandar-a-instinct-fase-5-instinct-con-ojos) · [Pantallas para Instinct](../INSTINCT-PROPUESTAS.md#pantallas-para-instinct-1340)
+[Cambios de esta versión](https://github.com/ravacholin/Insto/pull/110)
