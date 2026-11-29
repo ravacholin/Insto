@@ -42,7 +42,7 @@ class CapabilityHealthProtocolTest {
     assertEquals(first.hash, catalog(good).hash)
     assertNotEquals(first.hash, catalog(bad).hash)
     val root = JSONObject(first.canonical)
-    assertEquals(8, root.getInt("version_protocolo"))
+    assertEquals(InstinctProtocolCatalog.VERSION, root.getInt("version_protocolo"))
     val capabilities = root.getJSONArray("capacidades")
     val entries = (0 until capabilities.length()).map(capabilities::getJSONObject).associateBy { it.getString("id") }
     assertEquals("disponible", entries.getValue("volume").getString("disponibilidad"))

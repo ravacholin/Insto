@@ -62,7 +62,7 @@ def main():
              "InstinctReplies", "InstinctRoutines", "InstinctProtocolCatalog",
              "InstinctSchedule", "InstinctUndo", "InstinctLog", "InstinctAutonomy", "InstinctState", "InstinctMailbox",
              "InstinctDoorbell", "InstinctTriggers", "InstinctContextRule", "InstinctPushInbox", "InstinctExecution", "InstinctQuestion", "ActionOutcome",
-             "CapabilityHealth", "CapabilityHealthProtocol", "CapabilityHealthCommands", "HealthObservations", "HealthCatalogUpdates"]
+             "DurableFiles", "CapabilityHealth", "CapabilityHealthProtocol", "CapabilityHealthCommands", "HealthObservations", "HealthCatalogUpdates"]
     sources = [str(source / (name + ".kt")) for name in names if (source / (name + ".kt")).exists()]
     # SMN weather clients: pure JVM (OkHttp, org.json, coroutines), no Android types.
     sources += [str(path) for path in sorted((source / "weather").glob("*.kt"))]
@@ -110,9 +110,13 @@ def main():
         tests.append(path)
     with tempfile.TemporaryDirectory(prefix="insto-core-") as directory:
         classes = str(Path(directory) / "classes")
+        # DurableFiles logs with android.util.Log (inside runCatching); a no-op stub keeps it compilable on the JVM.
+        stub = Path(directory) / "AndroidLogStub.kt"
+        stub.write_text("package android.util\n\nobject Log {\n"
+                        "  @JvmStatic fun w(tag: String?, msg: String?, tr: Throwable?): Int = 0\n}\n")
         command = ["java", "-cp", classpath, "org.jetbrains.kotlin.cli.jvm.K2JVMCompiler",
                    "-no-stdlib", "-no-reflect", "-jvm-target", "11", "-classpath", classpath,
-                   "-d", classes] + sources + [str(path) for path in tests]
+                   "-d", classes, str(stub)] + sources + [str(path) for path in tests]
         subprocess.run(command, check=True, cwd=ROOT)
         selected = sys.argv[1:] or [".".join(path.relative_to(ROOT / "app/src/test/java").with_suffix("").parts)
                                     for path in tests if path.stem.endswith("Test")]
