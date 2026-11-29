@@ -59,8 +59,8 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
     val required = definition.decisionParameters.joinToString()
     if (required.isEmpty()) definition.decisionDescription else "${definition.decisionDescription} Obligatorios: $required."
   } + mapOf(
-    "instinct" to "Consultas generales, explicaciones, redacción o investigación sin una operación del teléfono.",
-    "unsupported" to "Pedido ambiguo, fuera del catálogo o con condiciones y detalles que la acción no puede representar.",
+    "instinct" to "Consultas generales, explicaciones, redacción o investigación, sin operar el teléfono.",
+    "unsupported" to "Ambiguo, fuera del catálogo o con condiciones o detalles que la acción no representa.",
   )
 
   internal fun verificationCriterion(id: String): String? = byId[id]?.let { definition ->

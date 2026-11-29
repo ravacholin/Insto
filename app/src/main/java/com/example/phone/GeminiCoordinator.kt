@@ -153,6 +153,9 @@ class GeminiCoordinator(
         }
       }
     }
+    // A general-knowledge question needs no classifier: it goes to Instinct as any query would (see OpenQuestionFilter).
+    if (isSingleNewTurn && local == PhoneRoute.Instinct && request.sourceContext == null && canDeferToInstinct &&
+      router.isEnabled() && OpenQuestionFilter.matches(request.text)) return InterpretationResult.Query()
     if (isSingleNewTurn && local == PhoneRoute.Instinct && resolveShortcutWithDecisions != null && ShortcutResolver.explicitTarget(request.text) != null) {
       return when (val route = timedStage(InterpretationStage.DECISIONS) { resolveShortcutWithDecisions.invoke(request.text) }) {
         is PhoneRoute.Local -> InterpretationResult.Direct(route.command)
