@@ -978,7 +978,7 @@
       }
     ]
   },
-  "hash": "572c7adf133dda445920ffe4806fa25db8a8185f85f355187520da21e8930845",
+  "hash": "8b26913fd238dec86a396d9865a8d3d35f434e10e6ad836ad9cb919f775057ae",
   "horas_de_silencio": null,
   "integraciones": {
     "appfunctions": "sin proveedor autorizado",
@@ -1099,7 +1099,7 @@
     "rutinas que no están habilitadas",
     "varias acciones juntas fuera de un plan"
   ],
-  "protocolo": "Protocolo Insto v8",
+  "protocolo": "Protocolo Insto v9",
   "reglas": [
     "Para algo que depende de un momento del día o del teléfono, preferí dejar un disparador antes que vigilar el estado y mandar la orden después.",
     "Si no estás seguro de una forma o de si va a quedar esperando, probala antes con \"probar <orden>\"."
@@ -1129,5 +1129,5 @@
   },
   "rutinas": [],
   "version_insto": "1.24.0",
-  "version_protocolo": 8
+  "version_protocolo": 9
 }

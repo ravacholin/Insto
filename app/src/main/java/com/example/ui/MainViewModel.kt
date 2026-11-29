@@ -338,6 +338,23 @@ class MainViewModel @JvmOverloads constructor(
   /** «Parar» in the compact bar. */
   fun stopScreenHands() = screenHandsController.stop()
   fun confirmScreenHands(accept: Boolean) = screenHandsController.confirm(accept)
+
+  /**
+   * «Mandar a Instinct» by the log (Insto mira, fase 5): one attempt, no outbox, nothing on disk. The payload, the
+   * image and the network run on IO; the result comes back by the channels that already exist.
+   */
+  // [audioDispatcher] is the injected IO dispatcher (Dispatchers.IO in the app, a test dispatcher in tests).
+  private val screenForward = com.example.context.ScreenForwardSession(viewModelScope, audioDispatcher,
+    config = { com.example.phone.InstinctLogSettings(application).let { log -> log.url()?.let { url -> log.token()?.let { url to it } } } },
+    forwarder = com.example.context.ScreenForwarder(),
+    reduce = { image, step -> com.example.assist.ScreenBitmaps.encode(image, step.maxSide, step.quality) },
+    base64 = { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) },
+    skipPreview = screenSettings::forwardSkipPreview,
+    wakeEnabled = screenSettings::forwardWake,
+    onSent = { draft, wake -> onScreenForwarded(draft, wake) })
+  val screenForwardUi: kotlinx.coroutines.flow.StateFlow<com.example.context.ForwardUi> = screenForward.ui
+  /** Closes the panel once the screen is in the log and, if asked, Instinct was woken up. */
+  private var screenForwardDispatched: (() -> Unit)? = null
   /** Only the latest reading may mark the card as no longer speaking. */
   private var screenSpeech = 0L
   private var approvedQueryText: String? = null
@@ -1479,6 +1496,7 @@ class MainViewModel @JvmOverloads constructor(
 
   /** «Quitar»: the screen is forgotten; a query preview that would send it is cancelled. */
   fun removeScreenContext() {
+    if (screenForward.ui.value.phase != com.example.context.ForwardUi.Phase.SENDING) cancelScreenForward()
     if (screenQuery != null && pendingQuery?.text == screenQuery?.text) {
       pendingQuery = null; approvedQueryText = null
       floatingState.value = floatingState.value.copy(needsConfirmation = false, queryPreview = false)
@@ -1604,7 +1622,7 @@ class MainViewModel @JvmOverloads constructor(
         !localCommand && screenConversation.hasTurns(screen) && com.example.context.ScreenDeixis.isFollowUp(text)
       } ?: return null
     if (intent == com.example.context.ScreenDeixis.Intent.Forward) {
-      previewScreenQuery(text, screen); return true
+      forwardScreen(text, screen, onDispatched); return true
     }
     if (intent == com.example.context.ScreenDeixis.Intent.Query) {
       askScreen(text, screen); return true
@@ -1820,16 +1838,104 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(screenAnswer = null, needsScreenConsent = false, screenConsentForImage = false)
   }
 
-  /** The existing query preview, with the screen text shown before it leaves the phone. */
-  private fun previewScreenQuery(text: String, screen: com.example.context.ScreenContext) {
-    val reference = screen.asReference()
+  /**
+   * «Mandale esto a Instinct» or «Mandar a Instinct»: by the log when it is configured, with its own preview;
+   * otherwise the old WhatsApp path with its preview, plus how to set up the log.
+   */
+  private suspend fun forwardScreen(text: String, screen: com.example.context.ScreenContext, onDispatched: () -> Unit, spoken: Boolean = true) {
+    val app = getApplication<Application>()
+    val configured = withContext(audioDispatcher) { com.example.phone.InstinctLogSettings(app).configured() }
+    when (com.example.context.ScreenForward.route(configured)) {
+      com.example.context.ScreenForward.Route.WHATSAPP -> {
+        if (!spoken) prepareScreenForwardRequest()
+        previewScreenQuery(text, screen, logHint = true)
+      }
+      com.example.context.ScreenForward.Route.LOG -> {
+        val excluded = screenSettings.excludedPackages()
+        val draft = withContext(audioDispatcher) {
+          com.example.context.ScreenForward.draft(java.util.UUID.randomUUID().toString(),
+            com.example.phone.InstinctLogEvents.iso(System.currentTimeMillis()), text, screen, app.packageName, excluded)
+        }
+        // A marked zone served this request: only the zone goes; the whole screen comes back afterwards.
+        endScreenZone()
+        screenForwardDispatched = onDispatched
+        if (spoken) {
+          sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+          pendingFloatingAudio?.file?.delete()
+          pendingFloatingAudio = null; pendingTranscript = null
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = "", transcript = null, error = null, status = null)
+        } else {
+          enterFloatingTextMode()
+          floatingState.value = floatingState.value.copy(text = "")
+        }
+        screenForward.start(draft)
+      }
+    }
+  }
+
+  /** A tap is a new request: like a chip, it stops the microphone and forgets pending choices first. */
+  private fun prepareScreenForwardRequest() {
+    enterFloatingTextMode()
+    sessions.begin(com.example.session.SessionState.INTERPRETING)
+  }
+
+  /**
+   * The «Mandar a Instinct» button on the «Mirando» card or the answer card. The instruction is what the person typed,
+   * or a fixed one when the field is empty.
+   */
+  fun forwardScreenToInstinct(onDispatched: () -> Unit) {
+    val state = floatingState.value
+    val screen = state.screenContext ?: return
+    if (state.mode == FloatingMode.SENDING || screenForward.ui.value.phase == com.example.context.ForwardUi.Phase.SENDING) return
+    val typed = state.text.takeIf { state.mode == FloatingMode.TYPING }?.trim().orEmpty()
+    val instruction = typed.ifBlank { com.example.context.ScreenForward.DEFAULT_INSTRUCTION }
+    viewModelScope.launch { forwardScreen(instruction, screen, onDispatched, spoken = false) }
+  }
+
+  fun setScreenForwardImage(include: Boolean) = screenForward.setIncludeImage(include)
+  fun confirmScreenForward() = screenForward.confirm()
+  fun retryScreenForward() = screenForward.retry()
+  fun cancelScreenForward() { screenForward.cancel(); screenForwardDispatched = null }
+
+  /**
+   * The script confirmed the screen. With «Avisarle a Instinct por WhatsApp» on, one short fixed message (id and
+   * request, never the screen) goes through the usual WhatsApp send, which also closes the panel.
+   */
+  private fun onScreenForwarded(draft: com.example.context.ScreenForwardDraft, wake: String?) {
+    val close = screenForwardDispatched
+    screenForwardDispatched = null
+    floatingState.value = floatingState.value.copy(error = null, status = str(com.example.R.string.screen_forward_sent))
+    if (wake == null) return
+    val contact = floatingContact
+    val prefs = floatingPrefs
+    if (contact == null || prefs == null) {
+      floatingState.value = floatingState.value.copy(error = str(com.example.R.string.screen_forward_wake_no_contact)); return
+    }
+    val result = WhatsAppDispatcher.sendWhatsAppText(getApplication(), contact.phoneNumber, wake, prefs.preferredFlavor,
+      PingAutoSendAccessibilityService.isEnabled(getApplication()), contact.displayName, floatingReturnPackage)
+    if (result is DispatchResult.Error) {
+      floatingState.value = floatingState.value.copy(error = str(com.example.R.string.screen_forward_wake_failed, draft.shortId, result.message),
+        needsWhatsAppAccessibility = result.message.contains("Accesibilidad"))
+    } else {
+      screenForward.dismiss()
+      close?.invoke()
+    }
+  }
+
+  /** The existing query preview (no log: WhatsApp), with the screen text shown before it leaves the phone. */
+  private fun previewScreenQuery(text: String, screen: com.example.context.ScreenContext, logHint: Boolean = false) {
+    // The same anti-loop guard as the log: no line of the quoted screen may start with «#insto».
+    val reference = com.example.context.ScreenForward.whatsappReference(screen) ?: run {
+      retainDecisionRequest(str(com.example.R.string.screen_forward_whatsapp_no_text)); return
+    }
     screenQuery = ScreenQuery(text, reference)
     sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
     pendingQuery = QueryPreview(text, floatingGeneration)
     retainLocalAudio = true
     floatingState.value = floatingState.value.copy(
       mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
-      status = str(com.example.R.string.screen_query_preview, floatingState.value.contactName, screen.appLabel, reference.text.length),
+      status = str(com.example.R.string.screen_query_preview, floatingState.value.contactName, screen.appLabel, reference.text.length) +
+        (if (logHint) " " + str(com.example.R.string.screen_forward_log_hint) else ""),
       needsConfirmation = true, queryPreview = true, queryOutgoing = reference.text, error = null)
   }
 
@@ -2139,6 +2245,8 @@ class MainViewModel @JvmOverloads constructor(
     contactsCommand = null
     screenQuery = null; expectedScreenInvocation = null
     screenHandsController.stop()
+    // The request and the screen live only in memory: closing the panel forgets them.
+    cancelScreenForward()
     forgetScreenAnswers()
     clearScreenZone()
     com.example.context.ScreenContextBridge.clear()

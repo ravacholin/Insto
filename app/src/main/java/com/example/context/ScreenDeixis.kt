@@ -44,6 +44,12 @@ object ScreenDeixis {
   private val copy = Regex("\\b(?:copia(?:lo|la|me)?|copiar)\\b")
   /** Only a request that names Instinct forwards the screen there. */
   private val instinct = Regex("\\binstinct\\b")
+  /**
+   * «Pasale la captura a Instinct», «mandale la pantalla a Instinct» (fase 5): a sending verb and the screen named as
+   * a thing, without «esto». Only together with [instinct].
+   */
+  private val forwardRequest = Regex("\\b(?:manda|pasa|envia|reenvia|comparti|mostra)(?:le|selo|sela|les)?\\b.*\\b(?:la |esta |esa )?" +
+    "(?:pantalla|captura|imagen|foto)\\b")
   /** Words that can only mean the screen, even without one: «resumime», «qué dice», «lo que dice la pantalla». */
   private val explicitScreen = Regex("\\b(?:en (?:la )?pantalla|lo que (?:dice|veo|estoy viendo|estoy leyendo|aparece|sale))\\b")
   /** «¿Y cuánto sale?», «¿quién lo firma?»: a short question that continues an answer about the same screen. */
@@ -66,8 +72,10 @@ object ScreenDeixis {
 
   /** Null unless there is a screen and the request points at it. */
   fun resolve(text: String, screen: ScreenContext?): Intent? {
-    if (screen == null || !refersToScreen(text)) return null
+    if (screen == null) return null
     val folded = fold(text)
+    if (instinct.containsMatchIn(folded) && forwardRequest.containsMatchIn(folded)) return Intent.Forward
+    if (!refersToScreen(text)) return null
     return when {
       // Naming Instinct is explicit: the screen goes there as a quoted reference, after its preview.
       instinct.containsMatchIn(folded) -> Intent.Forward

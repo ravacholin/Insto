@@ -6,7 +6,8 @@ import android.content.Context
  * «Mirar la pantalla al abrir Insto» (on by default), «Apps que Insto no mira» (empty by default) and, since the
  * second phase, the consent to send the screen text to Groq, «Preguntar antes de enviar la pantalla» (off) and
  * «Leer respuestas en voz alta» (on, only for spoken requests) and, since the third phase, the separate consent for
- * images and «Mandar imagen» (when needed). Only these choices are stored; what was on screen,
+ * images and «Mandar imagen» (when needed) and, since the fifth phase, «Mandar a Instinct sin vista previa» (off)
+ * and «Avisarle a Instinct por WhatsApp que dejé una pantalla» (on). Only these choices are stored; what was on screen,
  * the requests and the answers never are.
  */
 class ScreenContextSettings(context: Context) {
@@ -59,6 +60,20 @@ class ScreenContextSettings(context: Context) {
     prefs.getString(KEY_HANDS_MODE, null)?.let { stored -> HandsMode.entries.firstOrNull { it.name == stored } } ?: HandsMode.CONFIRM_EACH
   fun setHandsMode(value: HandsMode) { prefs.edit().putString(KEY_HANDS_MODE, value.name).apply() }
 
+  /**
+   * «Mandar a Instinct sin vista previa» (fase 5): OFF by default, so the exact text, the thumbnail and «Incluir
+   * imagen» are shown before anything goes to the log.
+   */
+  fun forwardSkipPreview(): Boolean = prefs.getBoolean(KEY_FORWARD_SKIP_PREVIEW, false)
+  fun setForwardSkipPreview(value: Boolean) { prefs.edit().putBoolean(KEY_FORWARD_SKIP_PREVIEW, value).apply() }
+
+  /**
+   * «Avisarle a Instinct por WhatsApp que dejé una pantalla» (fase 5): ON by default. A short fixed message with the
+   * id and the request, never the screen. Off when Instinct reads the sheet on its own.
+   */
+  fun forwardWake(): Boolean = prefs.getBoolean(KEY_FORWARD_WAKE, true)
+  fun setForwardWake(value: Boolean) { prefs.edit().putBoolean(KEY_FORWARD_WAKE, value).apply() }
+
   /** Whether a request that sends the image must show the image consent dialog first. */
   fun needsImageConsentDialog(): Boolean = !imageConsent() || askBeforeSending()
 
@@ -77,6 +92,8 @@ class ScreenContextSettings(context: Context) {
     private const val KEY_HANDS = "hands_enabled"
     private const val KEY_HANDS_EXPLAINED = "hands_explained"
     private const val KEY_HANDS_MODE = "hands_mode"
+    private const val KEY_FORWARD_SKIP_PREVIEW = "forward_skip_preview"
+    private const val KEY_FORWARD_WAKE = "forward_wake"
   }
 }
 

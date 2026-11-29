@@ -201,9 +201,17 @@ class InstinctLogOutbox(private val file: File) {
  * script.googleusercontent.com: it is followed with a GET (only to Google's hosts, over HTTPS) and the final JSON
  * {ok, accepted:[ids]} is read. 15 seconds for the whole exchange. Blocking: called from a job's own thread.
  */
-class InstinctLogClient(base: OkHttpClient = OkHttpClient()) {
+class InstinctLogClient(
+  base: OkHttpClient = OkHttpClient(),
+  /** 15 s by default; «Mandar a Instinct» (1.34.0) gives the screen and its image 30 s. */
+  timeoutSeconds: Long = TIMEOUT_SECONDS,
+  /** Only «Mandar a Instinct» tells a timeout apart; every other caller keeps seeing [Failure.NETWORK]. */
+  private val reportTimeouts: Boolean = false,
+) {
   enum class Failure(val label: String) {
-    NETWORK("sin red"), TOKEN("token rechazado"), INVALID("respuesta inválida"), HTTP("HTTP"), NOT_CONFIGURED("falta la URL o el token"),
+    NETWORK("sin red"),
+    /** Only with reportTimeouts: the whole exchange took longer than its timeout. */
+    TIMEOUT("tiempo agotado"), TOKEN("token rechazado"), INVALID("respuesta inválida"), HTTP("HTTP"), NOT_CONFIGURED("falta la URL o el token"),
     /** Google sent the request to its sign-in page: the deployment is not «Quién tiene acceso: cualquier usuario». */
     LOGIN("Google pidió iniciar sesión: en la implementación, «Quién tiene acceso» tiene que ser «Cualquier usuario»"),
   }
@@ -217,8 +225,11 @@ class InstinctLogClient(base: OkHttpClient = OkHttpClient()) {
   }
 
   private val http = base.newBuilder().followRedirects(false).followSslRedirects(false)
-    .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
-    .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
+    .callTimeout(timeoutSeconds, TimeUnit.SECONDS).connectTimeout(timeoutSeconds, TimeUnit.SECONDS)
+    .readTimeout(timeoutSeconds, TimeUnit.SECONDS).writeTimeout(timeoutSeconds, TimeUnit.SECONDS).build()
+
+  private fun failed(error: IOException): Raw.Failed =
+    Raw.Failed(if (reportTimeouts && error is java.io.InterruptedIOException) Failure.TIMEOUT else Failure.NETWORK)
 
   fun send(url: String, token: String, events: List<InstinctLogEvent>): Result {
     if (!InstinctLogConfig.validUrl(url) || !InstinctLogConfig.validToken(token)) return Result.Failed(Failure.NOT_CONFIGURED)
@@ -242,7 +253,7 @@ class InstinctLogClient(base: OkHttpClient = OkHttpClient()) {
   fun post(url: String, json: String): Raw {
     if (!InstinctLogConfig.validUrl(url)) return Raw.Failed(Failure.NOT_CONFIGURED)
     val first = Request.Builder().url(url.trim()).post(json.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-    return try { exchange(first) } catch (_: IOException) { Raw.Failed(Failure.NETWORK) }
+    return try { exchange(first) } catch (error: IOException) { failed(error) }
   }
 
   /** A GET of the Apps Script with [query] parameters (encoded), following its redirect. */
@@ -250,7 +261,7 @@ class InstinctLogClient(base: OkHttpClient = OkHttpClient()) {
     if (!InstinctLogConfig.validUrl(url)) return Raw.Failed(Failure.NOT_CONFIGURED)
     val target = url.trim().toHttpUrlOrNull()?.newBuilder()?.apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }?.build()
       ?: return Raw.Failed(Failure.NOT_CONFIGURED)
-    return try { exchange(Request.Builder().url(target).get().build(), if (mailbox) 524_288 else MAX_RESPONSE_BYTES) } catch (_: IOException) { Raw.Failed(Failure.NETWORK) }
+    return try { exchange(Request.Builder().url(target).get().build(), if (mailbox) 524_288 else MAX_RESPONSE_BYTES) } catch (error: IOException) { failed(error) }
   }
 
   /** The request, then at most [MAX_HOPS] redirects, each one a GET to a Google host over HTTPS. */

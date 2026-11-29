@@ -58,6 +58,8 @@ internal fun ScreenContextSettingsSection() {
   var handsEnabled by remember { mutableStateOf(settings.handsEnabled()) }
   var handsMode by remember { mutableStateOf(settings.handsMode()) }
   var explainHands by remember { mutableStateOf(false) }
+  var forwardSkipPreview by remember { mutableStateOf(settings.forwardSkipPreview()) }
+  var forwardWake by remember { mutableStateOf(settings.forwardWake()) }
   var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
   var picking by remember { mutableStateOf(false) }
   LaunchedEffect(Unit) {
@@ -147,6 +149,17 @@ internal fun ScreenContextSettingsSection() {
     },
     dismissButton = { TextButton(onClick = { explainHands = false }) { Text(stringResource(R.string.overlay_cancel)) } },
   )
+  HorizontalDivider()
+  Text(stringResource(R.string.settings_screen_forward), style = MaterialTheme.typography.titleMedium)
+  SettingsDescription(stringResource(R.string.settings_screen_forward_description))
+  SettingsSwitch(stringResource(R.string.settings_screen_forward_skip_preview), forwardSkipPreview, {
+    forwardSkipPreview = it
+    settings.setForwardSkipPreview(it)
+  }, stringResource(R.string.settings_screen_forward_skip_preview_description))
+  SettingsSwitch(stringResource(R.string.settings_screen_forward_wake), forwardWake, {
+    forwardWake = it
+    settings.setForwardWake(it)
+  }, stringResource(R.string.settings_screen_forward_wake_description))
   HorizontalDivider()
   Text(stringResource(R.string.settings_screen_excluded), style = MaterialTheme.typography.titleMedium)
   if (excluded.isEmpty()) SettingsDescription(stringResource(R.string.settings_screen_excluded_empty))
