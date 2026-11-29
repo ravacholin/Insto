@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Looper
 import android.text.InputType
+import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import androidx.test.core.app.ApplicationProvider
@@ -15,9 +16,11 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
@@ -85,6 +88,37 @@ class ScreenCaptureTest {
     }))
     assertFalse(permits(window("normal.app") { isAccessibilityDataSensitive = true }))
     assertFalse(permits(window("own.app")))
+  }
+
+  @Test fun bubbleContentChangesDoNotInvalidateTheCapture() {
+    val controller = Robolectric.buildService(PingAutoSendAccessibilityService::class.java).create()
+    val service = controller.get()
+    ReflectionHelpers.setField(service, "checkingScreenshot", "capture-in-progress")
+    try {
+      service.onAccessibilityEvent(AccessibilityEvent(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED).apply {
+        packageName = service.packageName
+        contentChangeTypes = AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE
+      })
+      assertEquals(0L, ReflectionHelpers.getField<Long>(service, "captureWindowVersion"))
+    } finally {
+      controller.destroy()
+    }
+  }
+
+  @Test fun externalContentAndWindowChangesStillInvalidateTheCapture() {
+    val controller = Robolectric.buildService(PingAutoSendAccessibilityService::class.java).create()
+    val service = controller.get()
+    ReflectionHelpers.setField(service, "checkingScreenshot", "capture-in-progress")
+    try {
+      service.onAccessibilityEvent(AccessibilityEvent(AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED).apply {
+        packageName = "other.app"
+      })
+      assertEquals(1L, ReflectionHelpers.getField<Long>(service, "captureWindowVersion"))
+      service.onAccessibilityEvent(AccessibilityEvent(AccessibilityEvent.TYPE_WINDOWS_CHANGED))
+      assertEquals(2L, ReflectionHelpers.getField<Long>(service, "captureWindowVersion"))
+    } finally {
+      controller.destroy()
+    }
   }
 
   @Test fun preservesThePreviousNeverCaptureChoiceAndAppExclusions() {

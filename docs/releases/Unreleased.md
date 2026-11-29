@@ -1,5 +1,6 @@
 # Próxima versión de Insto
 
+- [Insto 1.35.1 · Corrección de la captura desde la burbuja](Insto-1.35.1.md).
 - [Insto 1.35.0 · Captura por WhatsApp](Insto-1.35.0.md).
 - [Insto 1.34.0 · Instinct con ojos](Insto-1.34.0.md).
 - [Insto 1.33.0 · Insto mira con manos](Insto-1.33.0.md).

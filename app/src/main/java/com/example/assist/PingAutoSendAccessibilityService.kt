@@ -127,10 +127,13 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     val type = event?.eventType ?: return
     val windowChange = type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
     if (windowChange) scheduleFullscreenCheck()
-    if (checkingScreenshot != null && (windowChange || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
-        type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) captureWindowVersion++
+    val pkg = event.packageName?.toString()
+    // The bubble's scale animation emits subtree changes. The privacy scan already excludes its overlay.
+    val externalContentChange = pkg != packageName &&
+      (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
+    if (checkingScreenshot != null && (windowChange || externalContentChange)) captureWindowVersion++
 
-    val pkg = event.packageName?.toString() ?: return
+    if (pkg == null) return
     if (type == AccessibilityEvent.TYPE_VIEW_CLICKED && AutoSendCoordinator.isArmedFor(pkg) &&
       AutoSendCoordinator.expectsImageCaption && AutoSendCoordinator.isFreshShareWindow(AutoSendCoordinator.requestId, event.windowId)) {
       // The person has interacted with this preview. They can complete it manually.
