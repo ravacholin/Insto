@@ -5,6 +5,8 @@
 import { b64urlDecode, encrypt, MAX_PLAINTEXT_BYTES, validPublicKey } from './webpush.js';
 
 const MAX_BODY_CHARS = 16384;
+/** The push service must answer within this time; otherwise the script gets «push» and retries later. */
+const PUSH_TIMEOUT_MS = 10000;
 const URGENCIES = new Set(['very-low', 'low', 'normal', 'high']);
 const encoder = new TextEncoder();
 
@@ -30,7 +32,8 @@ function endpointAllowed(endpoint, env) {
   if (typeof endpoint !== 'string' || endpoint.length > 1000) return false;
   let url;
   try { url = new URL(endpoint); } catch (_) { return false; }
-  return url.protocol === 'https:' && !url.username && !url.password && allowedHosts(env).has(url.hostname.toLowerCase());
+  // `host` includes a non-default port: «ntfy.sh» allows only port 443; another port must be listed as «host:port».
+  return url.protocol === 'https:' && !url.username && !url.password && allowedHosts(env).has(url.host.toLowerCase());
 }
 
 /**
@@ -68,10 +71,15 @@ export async function handle(request, env, send = fetch) {
       method: 'POST',
       headers: { 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: String(ttl), Urgency: urgency },
       body: sealed,
+      // A redirect could lead outside ALLOWED_HOSTS: it is reported as the push's status, never followed.
+      redirect: 'manual',
+      signal: AbortSignal.timeout(PUSH_TIMEOUT_MS),
     });
   } catch (_) {
     return json(502, { ok: false, error: 'push' });
   }
+  // Only the status matters; the push service's body is released instead of left pending.
+  try { await response.body?.cancel(); } catch (_) { /* nothing to release */ }
   return json(200, { ok: response.status >= 200 && response.status < 300, codigo: response.status });
 }
 

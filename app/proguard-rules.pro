@@ -12,13 +12,10 @@
 #   public *;
 #}
 
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# Line numbers for stack traces: with the mapping.txt the release workflow keeps, a crash in a release build can be
+# retraced to the line. The source file name itself is hidden.
+-keepattributes SourceFile,LineNumberTable
+-renamesourcefileattribute SourceFile
 
 # JNI del AAR WebRTC VAD y puntos de entrada que instancia Android.
 -keep class com.konovalov.vad.webrtc.** { *; }
@@ -33,7 +30,6 @@
 -keepclassmembers class com.example.ui.MainViewModel {
     public <init>(android.app.Application);
 }
--keep class org.json.** { *; }
 
 # Adaptadores TLS opcionales de OkHttp. En Android se usa la plataforma del sistema.
 -dontwarn org.bouncycastle.jsse.BCSSLParameters

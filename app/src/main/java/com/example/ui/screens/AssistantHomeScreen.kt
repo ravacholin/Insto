@@ -126,9 +126,9 @@ fun AssistantHomeScreen(
   onSetDefaultAssistantClick: () -> Unit,
   onClearLogs: () -> Unit,
   onDismissBanner: () -> Unit,
-  modifier: Modifier = Modifier,
   /** The orb's live state ([com.example.ui.MainViewModel.recordingUi]); without it, [PingAssistUiState.recordingState]. */
   recording: State<RecordingUiState>? = null,
+  modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
