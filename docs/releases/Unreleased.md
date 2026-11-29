@@ -9,6 +9,7 @@
 - **CI más rápida y completa:** un job rápido de chequeos (biblioteca VAD, Apps Script de la bitácora y relé), las pruebas JVM de `scripts/test-phone-core.py` en paralelo, y una sola invocación de Gradle con `--continue` para pruebas, APK, lint y cobertura.
 - **Volver a Insto cuesta menos:** lo que Insto hace al abrir su pantalla (buzón, preguntas pendientes, calendario, reglas de contexto, catálogo y prerrequisitos de planes) pasa por un solo coordinador y no se repite si se vuelve antes de 5 s (rotar, un diálogo de permisos, volver de un ajuste). Los accesos directos siguen registrando la pantalla en cada vuelta.
 - **Pedido a Decisions más corto:** las instrucciones de clasificación y de seguridad dicen lo mismo con 331 bytes menos (de 1448 a 1117) y algunas descripciones del catálogo se acortaron, sin quitar ninguna categoría. Las preguntas de cultura general («¿Cuál es la capital de Uruguay?») van a Instinct sin consultar a Decisions: solo con signo de pregunta, encabezadas por qué, cómo, quién, cuál, por qué o para qué, y sin palabras del teléfono ni primera persona, para que «¿qué tengo mañana?» o «¿qué temperatura hace?» sigan su camino.
+- **Plazos que no se pisan:** dentro de los 12 s de una interpretación, cada etapa recibe lo que queda (Decisions hasta 4 s, extracción hasta 4 u 8 s, Groq hasta 6 s, verificación hasta 1,5 s). Si Decisions y la extracción agotaron el tiempo, Groq ya no arranca un pedido que no podría terminar.
 
 ## Diagnóstico y copias al día
 

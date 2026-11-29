@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -185,7 +186,8 @@ class GeminiCoordinator(
     val start = System.nanoTime()
     var failure: GeminiFailureKind? = null
     try {
-      return withTimeout(12_000) {
+      // Each stage gets what is left of the global deadline, never a fixed limit that outlives it.
+      return withContext(InterpretationBudget(TOTAL_MILLIS)) { withTimeout(TOTAL_MILLIS) {
         if (request.draft != null || directSequence || isSingleNewTurn && (
             local is PhoneRoute.Unsupported && local.recoverable ||
               local is PhoneRoute.Clarify && request.sourceContext != null
@@ -233,7 +235,7 @@ class GeminiCoordinator(
               val confirmed = try {
                 verifier?.let {
                   GeminiDiagnostics.verification()
-                  withTimeoutOrNull(1500) { it.confirm(request, decision.choice) }
+                  withTimeoutOrNull(remaining(1_500)) { it.confirm(request, decision.choice) }
                 }
               } catch (error: CancellationException) {
                 throw error
@@ -288,7 +290,7 @@ class GeminiCoordinator(
         } finally {
           speculative?.cancel()
         }
-      }
+      } }
     } catch (error: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
       failure = GeminiFailureKind.TIMEOUT
@@ -303,10 +305,15 @@ class GeminiCoordinator(
     } finally { GeminiDiagnostics.finish((System.nanoTime() - start) / 1000000, failure) }
   }
 
+  private companion object {
+    /** The whole interpretation with providers, from the first request to the last answer. */
+    const val TOTAL_MILLIS = 12_000L
+  }
+
   private suspend fun classify(request: InterpretationRequest, attempt: DecisionsCircuitBreaker.Attempt): SemanticDecision {
     GeminiDiagnostics.decision()
     try {
-      val result = timedStage(InterpretationStage.DECISIONS) { withTimeoutOrNull(4_000) { router.classify(request) } }
+      val result = timedStage(InterpretationStage.DECISIONS) { withTimeoutOrNull(remaining(4_000)) { router.classify(request) } }
         ?: throw DecisionException("Decisions timeout", GeminiFailureKind.TIMEOUT)
       currentCoroutineContext().ensureActive()
       try {
@@ -471,7 +478,7 @@ class GeminiCoordinator(
     request: InterpretationRequest, provider: StructuredCommandExtractor, fallback: Boolean, timeout: Long,
   ): InterpretationResult {
     val result = try {
-      withTimeoutOrNull(timeout) { provider.interpret(request) }
+      withTimeoutOrNull(remaining(timeout)) { provider.interpret(request) }
     } catch (_: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
       null
@@ -493,6 +500,20 @@ class GeminiCoordinator(
     }
   }
 }
+
+/** The deadline of one interpretation, carried in the coroutine context so every stage can read what is left. */
+private class InterpretationBudget(totalMillis: Long) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+  companion object Key : kotlin.coroutines.CoroutineContext.Key<InterpretationBudget>
+  private val deadline = System.nanoTime() + totalMillis * 1_000_000L
+  fun remainingMillis(): Long = ((deadline - System.nanoTime()) / 1_000_000L).coerceAtLeast(0)
+}
+
+/**
+ * The limit of a stage: its own ([stageMillis]: Decisions 4 s, extraction 4 or 8 s, Groq 6 s, verification 1,5 s)
+ * or what is left of the interpretation's deadline, whichever is less. Zero times out at once, as a timeout.
+ */
+private suspend fun remaining(stageMillis: Long): Long =
+  currentCoroutineContext()[InterpretationBudget]?.let { minOf(stageMillis, it.remainingMillis()) } ?: stageMillis
 
 /** Patterns used inside functions, compiled once instead of on every call. */
 private object GeminiCoordinatorPatterns {
