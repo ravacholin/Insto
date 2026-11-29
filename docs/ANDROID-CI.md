@@ -3,7 +3,7 @@
 El workflow **Android tests** ejecuta `testDebugUnitTest` y `assembleDebug` en
 cada PR y push a `main`. También se puede iniciar desde **Actions → Android
 tests → Run workflow**. `lintDebug` corre como paso separado y bloquea el check
-cuando existe `app/lint-baseline.xml`. El reporte JaCoCo es informativo y se
+cuando existe `app/lint-baseline.xml`. El reporte JaCoCo es informativo, se genera solo en `main` y se
 publica como `android-unit-test-coverage` cuando se pudo generar.
 
 ## Exigir el check para fusionar a main
@@ -22,9 +22,12 @@ Con el Android SDK (`platforms;android-36.1`, `build-tools;36.0.0`) en `local.pr
 debug efímera que crea el workflow y Java 21:
 
 ```sh
-./gradlew testDebugUnitTest assembleDebug lintDebug
+scripts/test.sh all                  # toda la suite; `scripts/test.sh` solo corre lo relacionado con el cambio
+./gradlew assembleDebug lintDebug
 python3 scripts/test-phone-core.py   # pruebas JVM sin Android, incluidas red y sesiones puras
 ```
+
+Ver [`TESTING.md`](TESTING.md) para elegir qué pruebas correr y por qué fallaban en algunos entornos.
 
 La compilación release necesita la clave de distribución. Para verificarla sin ella, sin tocar la configuración,
 alcanza con una clave efímera indicada por las variables que ya lee el build (`KEYSTORE_PATH`, `STORE_PASSWORD`,

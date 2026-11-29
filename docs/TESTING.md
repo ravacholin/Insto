@@ -1,0 +1,56 @@
+# Pruebas de Insto
+
+Hay unas 1.430 pruebas unitarias: unas 920 JVM puras y unas 500 con Robolectric (Android simulado). Con las
+imágenes de Android ya descargadas, la suite entera tarda alrededor de un minuto y medio en una máquina de 4 núcleos.
+No son demasiadas: lo que la volvía lenta y poco confiable era el entorno (ver «Qué fallaba» abajo).
+
+## Qué correr
+
+Un solo punto de entrada, `scripts/test.sh`. Elegí el conjunto más chico que cubra el cambio:
+
+| Comando | Qué corre | Tiempo aprox. (ya compilado) |
+| --- | --- | --- |
+| `scripts/test.sh` (= `changed`) | las pruebas de los archivos cambiados respecto de `origin/main` | segundos |
+| `scripts/test.sh jvm` | solo las pruebas JVM, sin Robolectric | ~20 s |
+| `scripts/test.sh robolectric` | solo las pruebas Robolectric | ~50 s |
+| `scripts/test.sh all` | toda la suite, como en CI | ~1,5 min |
+| `scripts/test.sh InstinctDoorbellFlowTest '*Gemini*'` | las clases que coinciden | según la clase |
+| `scripts/test.sh core` | `scripts/test-phone-core.py`: el núcleo sin Android SDK | ~1 min (compila) |
+
+`changed` toma cada `Foo.kt` cambiado en `app/src/main` y corre `*Foo*Test`; los tests cambiados corren tal cual.
+Un archivo sin prueba propia no es un error. Antes de abrir un PR conviene `scripts/test.sh all`; CI lo corre igual.
+
+Por debajo son propiedades de Gradle, que también se pueden usar directo:
+`./gradlew testDebugUnitTest -PinstoTests=jvm|robolectric|all`. Una clase es «Robolectric» si su archivo menciona
+`RobolectricTestRunner` o `AndroidJUnit4`; la lista se calcula sola en `app/build.gradle.kts`.
+
+## Qué fallaba y cómo se resolvió
+
+- **Descargas bloqueadas.** Robolectric baja en el momento de la prueba un jar de Android por nivel de SDK
+  (100–220 MB cada uno) desde Maven Central. En sesiones en la nube y detrás de algunos proxies Central responde
+  403/429, y entonces fallaban *todas* las pruebas Robolectric, siempre. `scripts/test.sh` detecta esa respuesta (o
+  `INSTO_MAVEN_MIRROR=1`) y usa el espejo de Maven Central de Google mediante
+  `scripts/gradle/central-mirror.init.gradle.kts`, tanto para Gradle como para Robolectric. `test-phone-core.py`
+  reintenta con espera, alterna con el mismo espejo y reutiliza los jars del caché de Gradle.
+- **CI descargaba ~750 MB por corrida.** Esos jars quedan en `~/.m2`, fuera del caché de `setup-gradle`. Ahora el
+  workflow los cachea (`Cache Robolectric Android images`).
+- **Cobertura en cada PR.** JaCoCo instrumenta todas las clases y hace más lenta la suite; ahora corre solo en `main`.
+- **Niveles de SDK.** Cada nivel es un jar más y un sandbox más por proceso (3–5 s de arranque). Se usan solo
+  `sdk = [28]` (API vieja), `[36]` (la de compilación) y `[35, 36]` donde una prueba quiere comparar ambas.
+  No agregues otros niveles salvo que la prueba dependa de un comportamiento propio de esa versión.
+- **Esperas reales.** `InstinctDoorbellFlowTest` esperaba 8 s el presupuesto del camino rápido en tres pruebas que
+  descartan el despachador (ahora `InstinctPushIntake.budgetMillis = 50`), y una aserción de reloj
+  (`onReceive < 300 ms`) podía fallar en un runner cargado: ahora es determinista con un latch. La clase pasó de
+  29 s a 11 s.
+- **Memoria.** El heap por defecto de las pruebas de Gradle (512 MB) es poco para Robolectric; ahora es de 2 GB.
+- **Fallas visibles.** Cada prueba que falla se imprime en la consola con su causa completa, sin abrir el reporte.
+
+## Reglas para pruebas nuevas
+
+- Preferí JVM pura: es 10–50 veces más rápida. Usá Robolectric solo si la prueba necesita clases de Android reales.
+- Sin `Thread.sleep` ni aserciones de tiempo de pared: usá `runTest` (tiempo virtual), latches o un reloj inyectable.
+  Si el código espera un plazo, acortalo en la prueba (los objetos lo exponen como `internal var`) y restauralo en
+  `@After`.
+- Todo singleton que una prueba modifica se restaura en `@After`.
+- Las métricas y benchmarks que imprimen números (`*_METRICS`, `*_PERF`) deben seguir siendo baratos; si una crece,
+  reducí las repeticiones.
