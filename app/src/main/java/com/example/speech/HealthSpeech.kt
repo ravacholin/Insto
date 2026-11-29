@@ -144,11 +144,20 @@ internal object HealthSpeechRecognition {
   }
 }
 
-/** Short diagnostic responses using a locally installed Spanish voice when available. */
+/**
+ * Short spoken responses using a locally installed Spanish voice when available: diagnostics and, since Insto mira
+ * fase 2, answers about the screen. [onEnd] runs on the main thread when the utterance ends, fails or is stopped.
+ */
 internal class HealthSpeech(private val context: Context, private val scope: CoroutineScope) {
   private var speaking: Job? = null
 
-  fun speak(message: String) {
+  /** Stops what is being read, if anything. */
+  fun stop() {
+    speaking?.cancel()
+    speaking = null
+  }
+
+  fun speak(message: String, maxChars: Int = 350, onEnd: () -> Unit = {}) {
     speaking?.cancel()
     speaking = scope.launch(Dispatchers.Main.immediate) {
       val initialized = Channel<Int>(1)
@@ -156,7 +165,8 @@ internal class HealthSpeech(private val context: Context, private val scope: Cor
       val tts = TextToSpeech(context) { initialized.trySend(it) }
       var code = HealthCode.UNSUPPORTED
       try {
-        val success = withTimeoutOrNull(12_000L) {
+        // About 15 characters per second: a long answer is not cut by the diagnostic deadline.
+        val success = withTimeoutOrNull(12_000L + message.length.coerceAtMost(maxChars) * 70L) {
           if (initialized.receive() != TextToSpeech.SUCCESS) return@withTimeoutOrNull false
           val voice = tts.voices?.firstOrNull { it.locale.language == "es" && !it.isNetworkConnectionRequired &&
             TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features } ?: return@withTimeoutOrNull false
@@ -169,7 +179,8 @@ internal class HealthSpeech(private val context: Context, private val scope: Cor
             override fun onError(utteranceId: String?) { if (utteranceId == id) finished.trySend(false) }
           })
           code = HealthCode.NO_RESULT
-          if (tts.speak(message.take(350), TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS)
+          val limit = maxChars.coerceIn(1, TextToSpeech.getMaxSpeechInputLength())
+          if (tts.speak(message.take(limit), TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS)
             return@withTimeoutOrNull false
           finished.receive()
         }
@@ -181,6 +192,7 @@ internal class HealthSpeech(private val context: Context, private val scope: Cor
         tts.shutdown()
         initialized.close()
         finished.close()
+        onEnd()
       }
     }
   }

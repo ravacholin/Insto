@@ -92,14 +92,15 @@ class ScreenContextAttachTest {
     } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
   }
 
-  @Test fun pointingAtTheScreenPreviewsWhatLeavesThePhoneAndClosingForgetsIt() = runTest {
+  @Test fun forwardingTheScreenToInstinctPreviewsWhatLeavesThePhoneAndClosingForgetsIt() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val vm = MainViewModel(app, Capture(), StandardTestDispatcher(testScheduler))
     try {
       vm.expectScreenContext("inv-4")
       vm.attachScreenContext(read("inv-4", "La nota dice que el tren sale a las 9.", 0), now = 0)
-      vm.updateFloatingText("Resumime esto")
+      // Only a request that names Instinct keeps the 1.30.0 path; «resumime esto» is answered in the panel.
+      vm.updateFloatingText("Mandale esto a Instinct")
       vm.sendFloatingText { fail("Nothing leaves before the preview is confirmed") }
       advanceUntilIdle()
       val state = vm.floatingAssistant.value

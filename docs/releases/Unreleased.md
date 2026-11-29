@@ -1,5 +1,6 @@
 # Próxima versión de Insto
 
+- [Insto 1.31.0 · Preguntarle a la pantalla](Insto-1.31.0.md).
 - [Insto 1.30.0 · Insto mira](Insto-1.30.0.md).
 - [Insto 1.29.0 · Arreglos y rendimiento](Insto-1.29.0.md).
 - [Insto 1.27.0 · Rendimiento del Centro de salud y Omniremote](Insto-1.27.0.md).
