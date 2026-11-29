@@ -1,5 +1,11 @@
 # Próxima versión de Insto
 
+## Diagnóstico y copias al día
+
+- El **diagnóstico general** del Centro de salud suma WhatsApp y la captura para Instinct: WhatsApp instalado, contacto de Instinct, envío automático por Accesibilidad y captura de pantalla (ajuste, permiso de Accesibilidad y Android 11 o posterior). Se vuelven a comprobar al instalar o quitar apps y al cambiar la Accesibilidad.
+- El inventario de backup clasifica la posición de la pill flotante y las cachés de notas de voz y de capturas. La prueba del inventario ahora también detecta preferencias nombradas con constantes y carpetas en `filesDir` y `cacheDir`.
+- El backup propio de Android deja de copiar lo que el inventario ata a este teléfono: el modelo Vosk (que superaba el límite de 25 MB de la copia en la nube y podía hacerla fallar entera), las capturas de fotos, videos y audios, los ajustes de captura de pantalla y la posición de la pill. Una prueba exige que las reglas sigan al inventario.
+
 - [Insto 1.35.1 · Corrección de la captura desde la burbuja](Insto-1.35.1.md).
 - [Insto 1.35.0 · Captura por WhatsApp](Insto-1.35.0.md).
 - [Insto 1.34.0 · Instinct con ojos](Insto-1.34.0.md).

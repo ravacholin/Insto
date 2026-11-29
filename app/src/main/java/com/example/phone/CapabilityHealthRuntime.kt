@@ -21,7 +21,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val omniremote = OmniremoteHealth(app, onDevice = ::register)
   val engine: CapabilityHealthEngine = CapabilityHealthEngine(scope, HealthStore(File(app.noBackupFilesDir, FILE)),
-    listOf(AndroidHealthChecks(app), AiHealthChecks(app), InstinctHealthChecks(app), omniremote).flatMap { it.checks() },
+    listOf(AndroidHealthChecks(app), AiHealthChecks(app), WhatsAppHealthChecks(app), InstinctHealthChecks(app), omniremote).flatMap { it.checks() },
     monotonic = SystemClock::elapsedRealtime)
   private val pending = HealthObservations()
   private val catalogUpdates = HealthCatalogUpdates()
@@ -325,7 +325,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       addDataScheme("package")
     }
     registerReceiver(packages) { intent ->
-      invalidate(setOf("open_app", ShortcutResolver.CAPABILITY, "voice.tts", "voice.recognizer"))
+      invalidate(setOf("open_app", ShortcutResolver.CAPABILITY, "voice.tts", "voice.recognizer", "whatsapp.installed", "whatsapp.autosend"))
       if (intent.data?.schemeSpecificPart == OmniremoteBinding.PACKAGE) {
         omniremote.invalidate()
         invalidate(engine.checks.keys.filter { it.startsWith("omniremote") }.toSet())
@@ -342,7 +342,8 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     }
     val settingsObserver = object : android.database.ContentObserver(null) {
       override fun onChange(selfChange: Boolean) {
-        invalidate(setOf("notifications.listener", "notifications.media", "system.accessibility", "assistant.role"))
+        invalidate(setOf("notifications.listener", "notifications.media", "system.accessibility", "assistant.role",
+          "whatsapp.autosend", "screen.capture"))
       }
     }
     listOf("enabled_notification_listeners", android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, "assistant")

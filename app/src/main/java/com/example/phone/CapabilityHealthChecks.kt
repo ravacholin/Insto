@@ -208,6 +208,42 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
   }
 }
 
+/**
+ * WhatsApp is how Insto reaches Instinct and sends voice notes; the screen capture (1.35.0) travels the same way.
+ * These probes only read local state: an installed package, the configured contact, the accessibility service and
+ * the capture settings. A real send is still the only evidence that WhatsApp accepted it.
+ */
+internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealthContributor {
+  private suspend fun preferences() = com.example.data.AssistantPreferencesCache.of(app).awaitCurrent()
+
+  override fun checks(): List<HealthCheck> = listOf(
+    HealthCheck("whatsapp.installed", "WhatsApp instalado") {
+      configured(com.example.whatsapp.WhatsAppDispatcher.resolveTargetPackage(app, preferences().preferredFlavor) != null)
+    },
+    HealthCheck("whatsapp.contact", "Contacto de Instinct") { configured(preferences().pinnedContact != null) },
+    HealthCheck("whatsapp.autosend", "Envío automático por WhatsApp") {
+      val health = com.example.assist.AutoSendHealthReader.read(app, preferences().preferredFlavor)
+      when (health.state) {
+        com.example.assist.AutoSendHealth.State.DISABLED -> permission(false)
+        com.example.assist.AutoSendHealth.State.NEEDS_REVIEW -> status(HealthCode.LIMITED, authorized = true)
+        com.example.assist.AutoSendHealth.State.READY -> permission(true)
+      }
+    },
+    HealthCheck("screen.capture", "Captura de pantalla para Instinct") {
+      val accessibility = com.example.assist.PingAutoSendAccessibilityService
+      when {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> status(HealthCode.UNSUPPORTED)
+        !com.example.assist.ScreenshotSettings(app).enabled() -> configured(false)
+        !accessibility.isEnabled(app) -> permission(false)
+        !accessibility.isConnected() -> status(HealthCode.PROVIDER_DOWN, authorized = true)
+        accessibility.needsReactivationForImages() -> status(HealthCode.SYSTEM, authorized = false)
+        preferences().pinnedContact == null -> status(HealthCode.CONFIG, configured = false, authorized = true)
+        else -> status(HealthCode.PREFLIGHT, configured = true, authorized = true)
+      }
+    },
+  )
+}
+
 internal class InstinctHealthChecks(private val app: Context) : CapabilityHealthContributor {
   override fun checks(): List<HealthCheck> = buildList {
     add(HealthCheck("instinct.channel", "Comunicación con Instinct") {
@@ -311,7 +347,7 @@ internal fun healthSettings(app: Context, id: String): Intent {
     "notifications.listener", "notifications.media" -> InstinctReadiness.Capability.NOTIFICATION_LISTENER
     "notifications.post" -> InstinctReadiness.Capability.NOTIFICATIONS
     "system.exact_alarms" -> InstinctReadiness.Capability.EXACT_ALARMS
-    "system.accessibility" -> InstinctReadiness.Capability.ACCESSIBILITY
+    "system.accessibility", "whatsapp.autosend", "screen.capture" -> InstinctReadiness.Capability.ACCESSIBILITY
     "system.battery" -> InstinctReadiness.Capability.BATTERY
     else -> null
   }

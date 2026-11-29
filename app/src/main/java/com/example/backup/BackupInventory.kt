@@ -60,6 +60,10 @@ object BackupInventory {
     Item("screen_context", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null,
       "captura automática y exclusiones de captura del teléfono"),
     f("screen-actions-metrics.json", Class.TRANSIENT, null, "archivo legado de Insto Mira que se limpia al iniciar"),
+    Item("instinct_screenshots", Kind.DIRECTORY, Class.TRANSIENT, null,
+      "caché: JPEG de una captura enviada a Instinct, hasta que WhatsApp la confirma o vence el plazo de entrega"),
+    Item("insto_floating_pill", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null,
+      "lado y altura de la pill flotante, relativos a la pantalla de este teléfono"),
     // «Callar alarma con la voz» (1.25.0): nothing travels in a backup; it needs this phone's model and permissions.
     f("alarm-voice-enabled", Class.DEVICE_BOUND, null, "«Callar alarma con la voz»: se activa a mano en cada teléfono, con su modelo"),
     f("alarm-voice.properties", Class.DEVICE_BOUND, null, "palabras, ventana de escucha, volumen y modo diagnóstico de la función"),
@@ -117,6 +121,7 @@ object BackupInventory {
     f("temporary-phone-mode.json", Class.TRANSIENT, null, "modo temporal activo"),
     f("phone-workflow.json", Class.TRANSIENT, null, "secuencia en curso del panel"),
     f("autosend-metrics.json", Class.HISTORY, null, "métricas del envío automático"),
+    Item("voice_notes", Kind.DIRECTORY, Class.TRANSIENT, null, "caché: notas de voz grabadas mientras se envían"),
     f("restore-in-progress.json", Class.TRANSIENT, null, "marca de restauración interrumpida"),
     Item("captures", Kind.DIRECTORY, Class.NOT_EXPORTABLE, null, "fotos, videos y audios capturados"),
   )

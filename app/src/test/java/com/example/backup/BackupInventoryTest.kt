@@ -38,9 +38,50 @@ class BackupInventoryTest {
     val repository = sources.entries.first { it.key.name == "AssistantPreferencesRepository.kt" }.value
     val keys = Regex("""(?:string|boolean|int|long|float)PreferencesKey\("([^"]+)"\)""").findAll(repository).map { it.groupValues[1] }.toSet()
     assertTrue(keys.size >= 15)
-    val stores = found(Regex("""preferencesDataStore\(name = "([^"]+)""""), Regex("""getSharedPreferences\("([^"]+)""""))
+    val stores = found(Regex("""preferencesDataStore\(name = "([^"]+)""""), Regex("""getSharedPreferences\("([^"]+)"""")) +
+      sharedPreferencesByConstant()
     val missing = (keys + stores).filter { BackupInventory.named(it) == null }.sorted()
     assertEquals("Clasificá en BackupInventory: $missing", emptyList<String>(), missing)
+  }
+
+  /** `getSharedPreferences(PILL_PREFS, …)`: the name is a constant of the same file, resolved here. */
+  private fun sharedPreferencesByConstant(): Set<String> = sources.values.flatMap { text ->
+    Regex("""getSharedPreferences\(([A-Z_]+),""").findAll(text).mapNotNull { use ->
+      Regex("""const val ${use.groupValues[1]} *= *"([^"]+)"""").find(text)?.groupValues?.get(1)
+    }.toList()
+  }.toSet()
+
+  @Test fun `every directory in internal storage or the cache is in the inventory`() {
+    // A name built from a template (the partial download of the Vosk ZIP) is not a store of its own.
+    val directories = found(Regex("""\b(?:filesDir|cacheDir), *"([^"$]+)""""))
+    assertTrue("the scan finds the directories: $directories", "vosk" in directories && "instinct_screenshots" in directories)
+    val missing = directories.filter { BackupInventory.named(it) == null }.sorted()
+    assertEquals("Clasificá en BackupInventory: $missing", emptyList<String>(), missing)
+  }
+
+  /**
+   * Android's own backup copies `filesDir` and SharedPreferences (never `noBackupFilesDir`). What the inventory says
+   * stays on this phone must be excluded there too, or the copy carries it anyway. The Vosk model alone exceeds the
+   * 25 MB of the cloud backup and would make the whole backup fail.
+   */
+  @Test fun `android backup rules exclude what the inventory keeps on this phone`() {
+    val res = File(main.parentFile, "res/xml")
+    val local = BackupInventory.items.filter { it.cls == BackupInventory.Class.DEVICE_BOUND || it.cls == BackupInventory.Class.NOT_EXPORTABLE }
+    val expected = local.mapNotNull { item ->
+      when {
+        item.kind == BackupInventory.Kind.SHARED_PREFERENCES -> """domain="sharedpref" path="${item.name}.xml""""
+        item.kind == BackupInventory.Kind.DIRECTORY && sources.values.any { Regex("""\bfilesDir, *"${item.name}"""").containsMatchIn(it) } ->
+          """domain="file" path="${item.name}""""
+        else -> null
+      }
+    }
+    assertTrue("vosk, captures and the device-bound preferences: $expected", expected.size >= 4)
+    val fullBackup = File(res, "backup_rules.xml").readText()
+    val extraction = File(res, "data_extraction_rules.xml").readText()
+    val cloud = extraction.substringAfter("<cloud-backup").substringBefore("</cloud-backup>")
+    val transfer = extraction.substringAfter("<device-transfer").substringBefore("</device-transfer>")
+    for (rule in expected) for ((name, text) in listOf("backup_rules" to fullBackup, "cloud-backup" to cloud, "device-transfer" to transfer))
+      assertTrue("Falta <exclude $rule/> en $name", "<exclude $rule/>" in text)
   }
 
   @Test fun `what is exportable has a category, what is not has none`() {

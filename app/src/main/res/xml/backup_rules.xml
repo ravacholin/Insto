@@ -1,15 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?><!--
-   Sample backup rules file; uncomment and customize as necessary.
-   See https://developer.android.com/guide/topics/data/autobackup
-   for details.
-   Note: This file is ignored for devices older than API 31
-   See https://developer.android.com/about/versions/12/backup-restore
+   Android's own backup (Android 11 and earlier; see data_extraction_rules.xml for Android 12+).
+   noBackupFilesDir is never copied. What BackupInventory classifies as bound to this phone or not exportable is
+   excluded here; BackupInventoryTest checks it. Insto's own backup file is the way to move a configuration.
 -->
 <full-backup-content>
-    <!--
-   <include domain="sharedpref" path="."/>
-   <exclude domain="sharedpref" path="device.xml"/>
--->
     <exclude domain="file" path="datastore/learned_phrases.preferences_pb"/>
     <exclude domain="file" path="datastore/learned_phrases.preferences_pb.tmp"/>
+    <exclude domain="file" path="vosk"/>
+    <exclude domain="file" path="captures"/>
+    <exclude domain="sharedpref" path="screen_context.xml"/>
+    <exclude domain="sharedpref" path="insto_floating_pill.xml"/>
 </full-backup-content>
