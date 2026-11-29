@@ -238,7 +238,7 @@ class AssistActivity : ComponentActivity() {
         if (hands.active) {
           com.example.ui.screens.ScreenHandsBar(hands, state.mode, onMicrophone = listenForHands,
             onStop = viewModel::stopScreenHands, onConfirm = viewModel::confirmScreenHands)
-        } else
+        } else {
         androidx.compose.runtime.CompositionLocalProvider(com.example.ui.screens.LocalFloatingLevel provides level) {
         AssistOverlayScreen(
           state = state,
@@ -332,6 +332,7 @@ class AssistActivity : ComponentActivity() {
           onForwardCancel = viewModel::cancelScreenForward,
           onForwardRetry = viewModel::retryScreenForward,
         )
+        }
         }
         // «Marcar zona»: full screen over the panel, on the capture of the whole screen.
         val zoneImage = state.screenContext?.takeIf { !it.zoned }?.image

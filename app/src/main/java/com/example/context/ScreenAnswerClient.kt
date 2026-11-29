@@ -24,8 +24,8 @@ class ScreenAnswerClient(
   private val timeoutMillis: Long = TIMEOUT_MILLIS,
   /** Gemini key for requests with an image (fase 3); null when none is saved. */
   private val visionKey: () -> String? = { null },
-  /** JPEG → base64 without line breaks. Android's encoder in production (java.util.Base64 needs API 26). */
-  private val base64: (ByteArray) -> String = { java.util.Base64.getEncoder().encodeToString(it) },
+  /** JPEG → base64 without line breaks. Android's encoder in production; Kotlin's (any API level) by default. */
+  private val base64: (ByteArray) -> String = { kotlin.io.encoding.Base64.Default.encode(it) },
 ) {
   class Failure(val kind: Kind) : Exception(kind.name)
 
