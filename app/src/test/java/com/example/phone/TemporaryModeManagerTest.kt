@@ -9,7 +9,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[33])
+@Config(sdk = [36])
 class TemporaryModeManagerTest {
  @Test fun deniedNotificationPermissionDoesNotApplyTemporaryMode() {
   val app=ApplicationProvider.getApplicationContext<Application>()

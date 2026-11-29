@@ -165,6 +165,7 @@ class InstinctDoorbellFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctPushIntake.budgetMillis = InstinctPushPolicy.FAST_PATH_BUDGET_MILLIS
     InstinctDoorbell.endToEndWaitMillis = InstinctDoorbellPolicy.TEST_WAIT_MILLIS
     InstinctDoorbell.setWithOrder(app, false)
     InstinctDoorbell.setEnabled(app, false)
@@ -541,17 +542,21 @@ class InstinctDoorbellFlowTest {
 
   @Test fun `the main thread is never held while the mailbox is slow`() {
     val token = register()
-    // Real threads for receiving, dispatching and polling; the sheet answers after 1.5 seconds.
+    // Real threads for receiving, dispatching and polling; the sheet does not answer until onReceive has returned,
+    // so a receiver that waited for it would never return (deterministic, unlike a wall-clock bound).
     InstinctPushIntake.execute = { Thread(it).start() }
     InstinctPushDispatcher.execute = { Thread(it).start() }
     InstinctMailbox.background = { Thread(it).start() }
-    val slow = FakeHttp { Thread.sleep(1_500); FakeHttp.Reply(200, """{"ok":true,"ordenes":[]}""") }
+    val returned = java.util.concurrent.CountDownLatch(1)
+    val slow = FakeHttp {
+      returned.await(10, java.util.concurrent.TimeUnit.SECONDS)
+      FakeHttp.Reply(200, """{"ok":true,"ordenes":[]}""")
+    }
     InstinctMailbox.client = { InstinctMailboxClient(InstinctLogClient(OkHttpClient.Builder().addInterceptor(slow).build())) }
     val finishes = java.util.concurrent.atomic.AtomicInteger()
-    val started = System.nanoTime()
     deliverAsync(UnifiedPush.ACTION_MESSAGE, token, finishes) { putExtra(UnifiedPush.EXTRA_BYTES_MESSAGE, sealed(PLAIN)) }
-    val elapsed = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-    assertTrue("onReceive took $elapsed ms", elapsed < 300)
+    assertEquals("onReceive returned before the mailbox answered", 0, finishes.get())
+    returned.countDown()
     val deadline = System.currentTimeMillis() + 10_000
     while (finishes.get() == 0 && System.currentTimeMillis() < deadline) Thread.sleep(20)
     assertEquals("finished once, after the poll", 1, finishes.get())
@@ -589,6 +594,7 @@ class InstinctDoorbellFlowTest {
     InstinctDoorbell.setWithOrder(app, true)
     // The process «dies» right after storing: the dispatcher never runs.
     InstinctPushDispatcher.execute = { }
+    InstinctPushIntake.budgetMillis = 50
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
     val order = order("#insto poner el volumen al 40 por ciento")
     ringWith(token, payload(order))
@@ -612,6 +618,8 @@ class InstinctDoorbellFlowTest {
     val token = register()
     InstinctDoorbell.setWithOrder(app, true)
     InstinctPushDispatcher.execute = { }
+    // Nothing dispatches, so the receiving thread would wait the whole fast-path budget (8 s) for nothing.
+    InstinctPushIntake.budgetMillis = 50
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
     ringWith(token, payload(order("#insto poner el volumen al 40 por ciento")))
     wall += 16 * 60_000L
@@ -624,6 +632,8 @@ class InstinctDoorbellFlowTest {
     val token = register()
     InstinctDoorbell.setWithOrder(app, true)
     InstinctPushDispatcher.execute = { }
+    // Nothing dispatches, so the receiving thread would wait the whole fast-path budget (8 s) for nothing.
+    InstinctPushIntake.budgetMillis = 50
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
     ringWith(token, payload(order("#insto poner el volumen al 40 por ciento")))
     box.setEnabled(false)

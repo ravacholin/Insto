@@ -41,6 +41,14 @@ jobs:
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v5
+      # Robolectric downloads one Android image per SDK level (100-220 MB each) into ~/.m2 at test time, outside the
+      # Gradle cache: without this every run downloaded them again.
+      - name: Cache Robolectric Android images
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
       - name: Relay unit tests
         working-directory: relay/insto-webpush-relay
         run: npm test
@@ -52,8 +60,9 @@ jobs:
           -keyalg RSA -keysize 2048 -validity 10000
       - name: Run Android unit tests and build debug APK
         id: unit
-        # With coverage on, so the JaCoCo report below reuses this run instead of running the suite a second time.
-        run: ./gradlew --no-daemon --stacktrace -PinstoCoverage testDebugUnitTest assembleDebug
+        # Coverage instruments every class and slows the suite: only on main, where the JaCoCo report below reuses
+        # this run instead of running the suite a second time. Pull requests get the plain, faster run.
+        run: ./gradlew --no-daemon --stacktrace ${{ github.ref == 'refs/heads/main' && '-PinstoCoverage' || '' }} testDebugUnitTest assembleDebug
       - name: Upload verified debug APK
         uses: actions/upload-artifact@v5
         with:
@@ -103,7 +112,7 @@ jobs:
           if-no-files-found: ignore
       - name: Generate JaCoCo unit test coverage
         id: coverage
-        if: ${{ !cancelled() && steps.unit.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.unit.outcome == 'success' && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         run: ./gradlew --no-daemon -PinstoCoverage :app:createDebugUnitTestCoverageReport
       - name: Upload JaCoCo coverage
