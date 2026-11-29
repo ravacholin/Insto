@@ -91,6 +91,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private var audioDeviceCallback: AudioDeviceCallback? = null
   /** Insto mira's choices; its file is warmed on the screen worker when the service connects. */
   private var screenSettings: com.example.context.ScreenContextSettings? = null
+  /** «Manos» (Insto mira, fase 4): acts only when the panel asks, after the person confirmed. */
+  private var screenActuator: ScreenActuator? = null
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -120,10 +122,13 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     audioManager?.registerAudioDeviceCallback(callback, mainHandler)
     screenSettings = com.example.context.ScreenContextSettings(this)
     ScreenCaptureWorker.warm(applicationContext)
+    screenActuator = ScreenActuator(this, mainHandler)
     connectedInstance = this
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+    // «Manos» only notes that the app it just acted on changed its window; it never reads the event's content.
+    if (event != null) screenActuator?.onWindowEvent(event.packageName?.toString(), event.eventType)
     if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
       event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
       scheduleFullscreenCheck()
@@ -372,6 +377,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     volumeHoldRunnable = null
     HotkeyHoldTracker.reset()
     AutoSendCoordinator.disarm()
+    screenActuator?.clearOverlay()
   }
 
   override fun onDestroy() {
@@ -382,6 +388,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
     volumeHoldRunnable = null
     if (connectedInstance === this) connectedInstance = null
+    screenActuator?.release()
+    screenActuator = null
     val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     audioDeviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
     fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
@@ -1162,6 +1170,14 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     @Volatile private var connectedInstance: PingAutoSendAccessibilityService? = null
 
     fun isConnected(): Boolean = connectedInstance != null
+
+    /** Runs [block] on the service's thread with its «manos» actuator; false when the service is not connected. */
+    internal fun onHands(block: (ScreenActuator) -> Unit): Boolean {
+      val service = connectedInstance ?: return false
+      val actuator = service.screenActuator ?: return false
+      service.mainHandler.post { if (service.screenActuator === actuator) block(actuator) }
+      return true
+    }
 
     /**
      * True when the connected service lacks «canTakeScreenshot» on Android 11+: Android grants a new capability only

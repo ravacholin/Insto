@@ -1,0 +1,14 @@
+# Insto 1.33.0 · Insto mira con manos
+
+- **Insto puede tocar, escribir y desplazarse en la app que tenés abierta**, por Accesibilidad, pero solo cuando se lo pedís desde el panel. Viene **apagado**: se prende en Configuración → Activación → Insto mira → **Manos**, con una explicación la primera vez.
+- **Señalar:** el botón «Señalar» del panel (o decir «mostrame qué puedo tocar») numera sobre la pantalla real lo que se puede tocar, escribir, desplazar o tildar, hasta 30 elementos. El panel se achica a una barra con el micrófono y **Parar**, para no tapar nada.
+- **Elegí un número:** tocá la insignia o decí «el 3». Antes de hacer nada, Insto resalta el elemento con su etiqueta y te pide **Confirmar**.
+- **Órdenes directas, sin IA:** «tocá el 3», «tocá Aceptar», «apretá Buscar», «escribí "hola" en el 2», «escribí pizza en el campo de búsqueda», «escribí ese número», «bajá», «subí», «volvé», «tildá el 4», «destildá el 4». Si una etiqueta coincide con varios elementos, Insto los resalta y te pregunta cuál. Lo que va a escribir se muestra exacto antes de confirmar.
+- **«Hacé que…» (opcional):** para pedidos libres («hacé que ordene por precio») Insto le pregunta a Gemini **un paso por vez**, con la imagen de la pantalla y los números, y cada paso se resalta, se confirma, se hace y se verifica. Como máximo 6 pasos. El modelo solo puede contestar un número de los que están en pantalla: nunca coordenadas, apps ni código. Necesita la clave de Gemini y el consentimiento para imágenes.
+- **Seguridad:** enviar, pagar, transferir, comprar, confirmar, borrar, aceptar, permitir, instalar, publicar o cerrar sesión **siempre** piden confirmación, y en «hacé que…» los decidís vos. Insto nunca toca campos de contraseña, pantallas protegidas, las apps de «Apps que Insto no mira», Insto mismo, el teléfono bloqueado, Ajustes, los diálogos de permisos, el instalador de apps ni Google Play. Instinct, el buzón, las notificaciones, las rutinas y las propuestas **no pueden** usar estas acciones.
+- **Modo de confirmación:** «Confirmar cada paso» (por defecto) o «Seguir sin preguntar los pasos de bajo riesgo», que muestra cada paso un momento antes de hacerlo. Escribir y los pasos de riesgo alto siempre preguntan.
+- **Siempre te dice qué hizo:** «Listo», «No pude confirmar que haya funcionado» (y no lo repite) o «La pantalla cambió» (y no toca nada), y el panel muestra «Insto hizo: tocó "Aceptar" en Chrome».
+- **Privacidad:** lo que escribe, las etiquetas y la imagen viven solo en memoria. Se guarda únicamente cuántas acciones de cada tipo se hicieron y cómo terminaron, fuera de las copias de seguridad.
+- Necesita Android 11 o posterior y la Accesibilidad de Insto activa (si actualizaste, apagala y prendela una vez). El envío automático de WhatsApp y el cronómetro de Reloj no cambian.
+
+[Cómo funciona Insto mira](../SCREEN-CONTEXT.md)

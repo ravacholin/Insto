@@ -1,8 +1,8 @@
-# Insto mira: la pantalla como contexto, preguntarle a la pantalla y ojos
+# Insto mira: la pantalla como contexto, preguntarle a la pantalla, ojos y manos
 
-Fase 1 desde Insto 1.30.0; fase 2 («preguntarle a la pantalla») desde 1.31.0; fase 3 («ojos»: imagen, zona, pastilla y mosaico) desde 1.32.0. Cuando abrís Insto como **asistente del sistema** (gesto, botón de encendido, «Ok…» según el teléfono) o, desde 1.32.0, con la **pastilla flotante, el botón de volumen o el mosaico de ajustes rápidos**, el panel flotante puede ver el **texto** de la pantalla que había debajo y una **captura de imagen**, y ofrecerlos como contexto: decís «resumime esto», «qué es esto», «traducilo», «llamá a ese número» o «agendá esa fecha», o tocás un chip.
+Fase 1 desde Insto 1.30.0; fase 2 («preguntarle a la pantalla») desde 1.31.0; fase 3 («ojos»: imagen, zona, pastilla y mosaico) desde 1.32.0; fase 4 («manos»: tocar, escribir y desplazarse, ver «Manos») desde 1.33.0. Cuando abrís Insto como **asistente del sistema** (gesto, botón de encendido, «Ok…» según el teléfono) o, desde 1.32.0, con la **pastilla flotante, el botón de volumen o el mosaico de ajustes rápidos**, el panel flotante puede ver el **texto** de la pantalla que había debajo y una **captura de imagen**, y ofrecerlos como contexto: decís «resumime esto», «qué es esto», «traducilo», «llamá a ese número» o «agendá esa fecha», o tocás un chip.
 
-Solo lectura. No hay acciones nuevas por Accesibilidad (gestos, toques, escritura: eso es la fase 4), no se piden permisos nuevos fuera de la capacidad de captura del servicio de Accesibilidad (`canTakeScreenshot`) y no se usa la red para leer. Para **responder** sobre la pantalla, su texto sale hacia Groq y, si hace falta, su imagen hacia Gemini, cada uno con tu consentimiento: ver «Preguntarle a la pantalla», «Imagen de la pantalla» y «Privacidad».
+Las fases 1 a 3 son solo lectura. La fase 4 agrega acciones por Accesibilidad (tocar, escribir, desplazarse), apagadas por defecto y solo a pedido de la persona desde el panel: ver «Manos». No se piden permisos nuevos fuera de la capacidad de captura del servicio de Accesibilidad (`canTakeScreenshot`) y no se usa la red para leer. Para **responder** sobre la pantalla, su texto sale hacia Groq y, si hace falta, su imagen hacia Gemini, cada uno con tu consentimiento: ver «Preguntarle a la pantalla», «Imagen de la pantalla» y «Privacidad».
 
 ## Cómo funciona
 
@@ -111,6 +111,97 @@ Insto **escribe** en el portapapeles al copiar; **nunca lo lee**.
 - **Errores:** sin clave de Groq se conserva el pedido y se ofrece «Configurar clave de Groq» (el mismo flujo que la transcripción); al guardarla, el pedido se reintenta una vez. Clave rechazada, cuota, tiempo agotado, red, servidor o respuesta inválida: un mensaje claro y **Reintentar** a mano, con el mismo pedido. No hay efectos que duplicar: reintentar solo vuelve a preguntar.
 - Los chips y las acciones locales (llamar, agendar, copiar, abrir enlace) no cambian.
 
+## Manos (fase 4)
+
+Desde 1.33.0 Insto puede **tocar, escribir y desplazarse** en la app que está debajo del panel, por la Accesibilidad que ya tiene. Solo a pedido de la persona desde el panel, con elementos numerados, resaltado y confirmación.
+
+### Encenderlo
+
+- Configuración → Activación → Insto mira → **Manos** → «Permitir que Insto toque y escriba en otras apps». **Apagado por defecto.** La primera vez que se enciende, un diálogo explica qué hace y qué nunca hace; sin aceptarlo no se enciende. Es un ajuste por teléfono (`screen_context`, `DEVICE_BOUND`): una copia restaurada nunca lo trae encendido.
+- Modo: **Confirmar cada paso** (por defecto) o **Seguir sin preguntar los pasos de bajo riesgo** (hasta 6 en un «hacé que…»). En el segundo, un paso de riesgo bajo queda resaltado 0,9 s con su descripción y después se hace; escribir (riesgo medio) y los de riesgo alto siempre preguntan.
+- Necesita Android 11 o posterior, la Accesibilidad de Insto conectada y la capacidad de captura (`canTakeScreenshot`, ver «Reactivar Accesibilidad»): la captura es la única forma que tiene Insto de saber si la ventana está protegida (`FLAG_SECURE`). Si no la puede comprobar, no actúa.
+
+### Marcas (`ScreenMarks`, `ScreenActuator`)
+
+1. **Ventana objetivo** (`ScreenActuator.targetWindow`): de las ventanas del servicio (ya con `flagRetrieveInteractiveWindows`), la de aplicación (`TYPE_APPLICATION`) de mayor capa cuyo paquete no es Insto. Así se excluyen el teclado, la barra del sistema, las superposiciones y el propio panel, que puede estar abierto encima.
+2. **Elementos** (`ScreenMarks.actionables`, lógica pura sobre `UiNode`): nodos visibles y habilitados, de al menos 8 px de lado, que sean editables (`TYPE`), tildables (`TOGGLE`), clickeables (`TAP`) o desplazables (`SCROLL`). Se descartan los repetidos (mismo tipo y bounds), los contenedores que contienen otro elemento tocable, tildable o editable (una lista desplazable se conserva) y lo que queda debajo de una ventana de Insto. Los campos de contraseña (flag o id, pista o descripción tipo «contraseña», «password», «PIN») nunca son elementos.
+3. **Etiqueta:** el texto (no el marcador de un campo vacío), la descripción o la pista; un contenedor sin etiqueta toma el primer texto que tiene adentro.
+4. **Numeración:** 1..N en el mismo orden de lectura que `ScreenContextFlattener` (filas de ±12 px, de arriba abajo y de izquierda a derecha; el orden se comparte con `ScreenContextFlattener.readingOrder`). Como máximo **30**.
+5. El recorrido es el mismo que el de los selectores de WhatsApp (`AccessibilityUiTree`, 800 nodos, profundidad 28) y corre en el hilo del servicio.
+
+### Lo que se ve
+
+- **Señalar** en el panel, o decir «mostrame qué puedo tocar» / «señalá». El panel se reduce a una **barra compacta** abajo (micrófono, mensaje y **Parar**): la ventana pasa a `WRAP_CONTENT` con `FLAG_NOT_TOUCH_MODAL` y `FLAG_NOT_FOCUSABLE`, sin atenuar lo de atrás. Así no tapa los elementos y «volvé» o escribir van a la app de abajo.
+- Las **insignias numeradas** se dibujan sobre la pantalla real en una ventana `TYPE_ACCESSIBILITY_OVERLAY` (el tipo que ya usa la pastilla), que termina arriba de la barra.
+- **Elegir:** tocar una insignia o decir «el 3». Tocar algo que no es una insignia es un toque de la persona: cancela el paso que espera y corta un «hacé que…».
+- Antes de ejecutar, el elemento queda **resaltado** (marco y atenuado del resto) con su etiqueta, y la barra muestra qué va a hacer («Tocar «Aceptar» en Chrome»), el texto **exacto** que va a escribir y **Confirmar** / **Cancelar**. Los de riesgo alto se ven en rojo.
+- Después: «Listo», «No pude confirmar que haya funcionado. No lo repito.», «La pantalla cambió. No toqué nada.» o «Ahí no puedo tocar ni escribir.», y un registro visible: «Insto hizo: tocó «Aceptar» en Chrome» (los últimos cinco, solo en memoria). Las marcas se vuelven a leer y numerar.
+
+### Verbos locales (`ScreenVerbs`, sin LLM)
+
+| Pedido | Qué hace |
+|---|---|
+| «mostrame qué puedo tocar», «qué puedo tocar», «señalá» | numera la pantalla |
+| «el 3», «la tres» | elige la marca 3: toca, tilda/destilda, baja, o en un campo espera «escribí …» |
+| «tocá el 3», «tocá Aceptar», «apretá Buscar», «hacé clic en Enviar» | tocar |
+| «escribí "texto" en el 2», «escribí «pizza» en el campo de búsqueda», «escribí Juan en el 5», «escribí ese número» | escribir (`ACTION_SET_TEXT`) |
+| «bajá», «subí», «bajá en el 2» | desplazar (la lista más grande si no se nombra una) |
+| «volvé», «atrás» | `GLOBAL_ACTION_BACK`, solo si la ventana con foco es la de la app |
+| «tildá el 4», «destildá el 4» | tildar o destildar; si ya estaba así, no toca nada |
+| «sí», «dale», «confirmo» / «no», «cancelá» | responden al paso que espera |
+| «pará», «basta», «frená» | corta todo y saca las insignias |
+| «hacé que …» | el modo con LLM (abajo) |
+
+- **Etiquetas** (`ScreenLabels.resolve`): sin tildes ni mayúsculas. Primero la coincidencia exacta; si no hay, cada palabra con sentido del pedido tiene que compartir raíz con una palabra de la etiqueta (cuatro letras, la palabra corta entera o tres letras entre palabras largas: «búsqueda» encuentra «Buscar»). Con una coincidencia, la usa; con varias, las resalta y pregunta el número; sin ninguna, lo dice.
+- **El texto a escribir** sale solo de lo que dijo la persona: entre comillas (`"…"`, `«…»`, `'…'`), o lo que sigue a «escribí» hasta «en el N» / «en el campo …», o una entidad de la pantalla nombrada («escribí ese número / mail / link / alias / CBU / esa fecha»), que se usa si hay exactamente una (`ScreenEntities`, como en la fase 1). Se conservan mayúsculas y tildes, hasta 500 caracteres, sin caracteres de control.
+- **Sin choques con lo de siempre:** «el 3», «sí», «bajá», «volvé», «pará» y un «escribí …» sin destino solo se toman como manos mientras hay insignias en pantalla; con el interruptor apagado, «escribí a mamá que…» sigue yendo a mensajes y «bajá el volumen» al volumen. Con el interruptor apagado, una orden inequívoca de manos («tocá el 3», «mostrame qué puedo tocar») contesta cómo encenderlo y no va a Instinct.
+
+### «Hacé que…» (opcional, con LLM)
+
+- Se activa con «hacé que …» o con cualquier pedido libre mientras las insignias están en pantalla («poné el filtro más barato»).
+- **Proveedor:** el mismo de las imágenes de la fase 3, **Gemini generateContent** (`ScreenAnswerPrompt.VISION_MODEL`) con la clave de Gemini, porque Groq no tiene hoy un modelo de visión estable. Mismo transporte (`ProviderHttp`, 20 s, 64 KiB, sin redirecciones ni reintentos); el JSON y el base64 se arman en `Dispatchers.IO`. Necesita el consentimiento para imágenes de la fase 3 (la imagen incluye todo lo visible).
+- **Un paso por vez** (`ScreenPlanner`): con las insignias ya dibujadas se capturan las marcas y la imagen (que muestra los mismos números; si las marcas cambiaron entre la lectura y la captura, va sin imagen). El pedido lleva la lista de marcas (número, tipo, etiqueta, estado) en un bloque `<marcas>` marcado como **dato no confiable**, la imagen, los pasos ya hechos y el pedido de la persona. `responseMimeType: application/json` con un `responseSchema` cerrado.
+- **Validación** (`ScreenPlan.validate`), además del esquema del proveedor: un objeto con solo `action`, `mark`, `text`, `reason`; `action` ∈ `tap`, `type`, `scroll_down`, `scroll_up`, `toggle`, `back`, `done`, `unsure`; `mark` entero de una marca **actual** y del tipo que corresponde (`tap`→tocable, `type`→campo, `toggle`→tildable, `scroll`→desplazable u omitido); `text` solo para `type` (hasta 500, sin control); `back`, `done` y `unsure` sin marca. Cualquier otra clave (coordenadas, `bounds`, `intent`, `package`, código), una acción desconocida, una marca inexistente o de otro tipo, un número no entero o un JSON inválido son `Invalid` y **cortan el lazo**.
+- Cada paso válido se **resalta, se confirma** (según el modo), se **ejecuta**, se **verifica** y se vuelve a leer la pantalla. El motivo del modelo se muestra en la barra.
+- **Cortes** (`ScreenLoop.decide`, lógica pura): toque de la persona o «Parar»; cambio de app; cambio de ventana después de un paso que no lo explica (solo tocar, escribir o volver pueden cambiarla); un paso repetido (el mismo paso con la misma marca; un desplazamiento puede repetirse una vez); `done`; `unsure`; un elemento de **riesgo alto** (el lazo para, lo resalta y le dice a la persona que lo decida ella con «tocá el N»: el modelo nunca dispara un paso de riesgo alto); 6 pasos; un resultado incierto o fallido.
+
+### Ejecución y verificación (`ScreenActuator.perform`)
+
+1. Se vuelve a buscar la ventana objetivo: si cambió (otro id o paquete), «La pantalla cambió».
+2. Se vuelven a leer las marcas y se busca la confirmada por tipo, id de vista, clase, etiqueta (salvo en campos, cuyo texto cambia al escribir) y bounds con una tolerancia de 24 px por borde (`ScreenMarks.resolve`). Si no hay exactamente una, «La pantalla cambió» y no se toca nada. Se comprueban otra vez las reglas de prohibidos y que no sea un campo de contraseña.
+3. **Primero `performAction` sobre el nodo vivo**: `ACTION_CLICK` (tocar, tildar), `ACTION_SET_TEXT` (escribir), `ACTION_SCROLL_FORWARD`/`BACKWARD` (desplazar), `GLOBAL_ACTION_BACK` (volver). **El gesto** (`dispatchGesture`, un único toque de 60 ms en el centro del nodo) es solo respaldo de un toque cuyo `ACTION_CLICK` falló, y únicamente si ninguna ventana de Insto cubre ese punto; la superposición se quita antes. Nunca se repite, el mismo criterio que el envío automático de WhatsApp.
+4. **Verificación** hasta 1,8 s: tocar o volver se confirman por un evento de ventana de esa app (`TYPE_WINDOW_STATE_CHANGED`/`TYPE_WINDOWS_CHANGED`, del que solo se mira el paquete) o por un cambio en lo visible; escribir, por el texto del campo igual al pedido; tildar, por el estado del nodo; desplazar, por un cambio en lo visible. Si no se confirma: «No pude confirmar», y una acción de resultado incierto **nunca se repite**.
+5. Si la app abre otra pantalla que queda encima del panel, el panel se pausa y las manos se apagan (nada sigue sin el panel visible).
+
+### Riesgo (`ScreenRisk`)
+
+- **Alto** si la etiqueta o el id de vista tienen palabras como enviar, pagar, transferir, comprar, suscribirse, confirmar, eliminar, borrar, quitar, descartar, aceptar, permitir, autorizar, instalar, desinstalar, actualizar, publicar, compartir, cerrar sesión, restablecer, firmar (y sus equivalentes en inglés: send, pay, buy, checkout, delete, accept, allow, install, post, share, log out…). Siempre piden confirmación explícita, también en «Seguir sin preguntar», y en rojo.
+- **Medio:** escribir. Siempre pide confirmación.
+- **Bajo:** el resto (tocar, tildar, desplazar, volver).
+
+### Qué nunca hace (`ScreenForbidden`)
+
+- Nunca actúa en: **campos de contraseña**; **ventanas protegidas** (`FLAG_SECURE`, detectadas porque la captura devuelve `ERROR_TAKE_SCREENSHOT_SECURE_WINDOW`; si la captura no se puede hacer, tampoco actúa); las apps de **«Apps que Insto no mira»**; **ventanas de Insto**; con el **teléfono bloqueado** (`KeyguardManager.isKeyguardLocked`); y una lista fija de paquetes del sistema:
+  - controlador de permisos: `com.google.android.permissioncontroller` (Google, Android 10+) y `com.android.permissioncontroller` (AOSP);
+  - instalador de paquetes: `com.google.android.packageinstaller` y `com.android.packageinstaller` (que en Android 9 también mostraba los permisos);
+  - **Ajustes** entero (`com.android.settings`, donde están Seguridad y Accesibilidad en AOSP, Pixel y Samsung), TalkBack/Accesibilidad (`com.google.android.marvin.talkback`, `com.samsung.accessibility`, `com.samsung.android.accessibility.talkback`) y `com.android.systemui`;
+  - **Google Play** (`com.android.vending`), que dibuja los diálogos de compra (la `ProxyBillingActivity` de cada app es transparente y abre la hoja de compra de Play);
+  - además, cualquier paquete cuyo nombre contenga «permissioncontroller» o «packageinstaller» (variantes de fabricantes).
+- **No se dispara desde Instinct**, el buzón HTTP, el push, las rutinas ni las propuestas: no es una capacidad de `InstinctCapabilities`, ni una `InstinctCategory`, ni una `PlatformAction`, y no usa `InstinctAutonomy`. Solo el panel (`ScreenHandsController`, desde `MainViewModel.routeFloatingRequest` con las palabras o toques de la persona) llama a `ScreenHands`. `InstinctCannotTouchScreenTest` lo verifica, también recorriendo las fuentes.
+- No cambia `accessibility_service_config.xml` (ya tenía `canPerformGestures` y `canTakeScreenshot`), el envío automático de WhatsApp ni el cronómetro de Reloj.
+
+### Privacidad de las manos
+
+- Lo escrito, las etiquetas, la imagen y el pedido viven solo en memoria y se borran al parar, cerrar o pausar el panel. `Mark`, `HandsUi`, `ScreenVerb` y `ScreenPlan.Parsed` no los incluyen en `toString()`.
+- Solo se guardan **contadores** de tipo de acción y resultado (`screen-actions-metrics.json` en `noBackupFilesDir`, `ScreenActionMetrics`, como `AutoSendMetrics`): ni etiquetas, ni textos, ni paquetes, ni horarios. No viajan en las copias de seguridad.
+- «Hacé que…» manda a Gemini la imagen, las etiquetas de las marcas, los pasos hechos y el pedido, con el consentimiento de imágenes.
+
+### Limitaciones
+
+- Depende de que la app exponga sus elementos a Accesibilidad: vistas dibujadas a mano, juegos o mapas pueden no tener marcas.
+- Si tocar abre una pantalla de otra tarea que queda encima de Insto, el panel queda detrás y las manos se apagan; volvé a abrir Insto para seguir.
+- No se midió todavía en teléfono la tasa de verificación por tipo de acción (los contadores ya la registran).
+
 ## Privacidad
 
 - El contexto vive en memoria: nunca se persiste, no se escribe en registros (`ScreenContext.toString()` no incluye el texto) y no entra en copias de seguridad. Se borra al cerrar el panel, al terminar la actividad y con el proceso.
@@ -134,5 +225,6 @@ Insto **escribe** en el portapapeles al copiar; **nunca lo lee**.
 
 - Lógica pura (`scripts/test-phone-core.py`): `ScreenContextFlattenerTest` (orden, filtros, recorte), `ScreenEntitiesTest` (extracción) y `ScreenDeixisTest` (compuerta y vigencia de 15 s).
 - Lógica pura de la fase 2: `ScreenAnswerPromptTest` (delimitación del bloque e intento de inyección, idioma de destino, tope de historial, cuerpo del pedido, lectura y limpieza de la respuesta) y, en `ScreenDeixisTest`, la separación Query/Forward, el pedido sin pantalla y el seguimiento.
+- Lógica pura de la fase 4: `ScreenHandsTest` (numeración, orden y filtrado de marcas con árboles sintéticos, contenedores y duplicados, panel encima, resolución de una marca confirmada, etiquetas exactas, por raíz y ambiguas, clasificador de riesgo, lista de prohibidos, gramática de los verbos y origen del texto a escribir, validación del JSON del planner con acciones desconocidas, coordenadas, claves extra y marcas inexistentes, condiciones de corte del lazo y contadores) e `InstinctCannotTouchScreenTest` (Instinct no puede invocar acciones de pantalla).
 - Lógica pura de la fase 3: `ScreenImageTest` (política «cuando haga falta» y pedidos visuales, reglas de descarte, reducción, alineación, normalización y recorte de la zona, intersección zona→nodos, zona sin alineación, líneas con bounds y JSON de Gemini con la imagen y el prompt de seguridad, lectura de la respuesta).
 - Robolectric (Gradle): `ScreenContextAttachTest` verifica que adjuntar la pantalla no interrumpe la grabación ni el borrador, que se ignoran otras invocaciones y entregas viejas, la vista previa de «mandale esto a Instinct» y el pedido de tocar un chip con varios teléfonos. `ScreenAnswerFlowTest` (con `FakeHttp`) verifica que la respuesta se ve en el panel sin cerrarlo, que nada sale antes del consentimiento, que un error conserva el pedido y un reintento lo manda una sola vez, que la respuesta tardía de un pedido pausado no se muestra y que sin pantalla nada sale.

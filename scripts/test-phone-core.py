@@ -73,6 +73,8 @@ def main():
     sources += [str(ROOT / "app/src/main/java/com/example" / path) for path in (
         "assist/AutoSendGuard.kt", "assist/ShareConfirmationPolicy.kt", "assist/ShareSendAttempt.kt",
         "assist/WhatsAppSelectors.kt", "assist/AutoSendMetrics.kt", "assist/AutoSendHealth.kt",
+        # Insto mira, fase 4 («manos»): marks, grammar, planner schema and loop, without Android.
+        "assist/ScreenMarks.kt", "assist/ScreenVerbs.kt", "assist/ScreenPlan.kt", "assist/ScreenPlanner.kt",
         "data/AssistantModels.kt", "backup/BackupCrypto.kt", "backup/BackupFormat.kt",
         "backup/ConfigurationBackupManager.kt", "backup/BackupSections.kt", "backup/InstinctBackupSection.kt", "backup/BackupInventory.kt",
         "whatsapp/PhoneNumberUtils.kt", "speech/AudioTranscriber.kt",
@@ -92,7 +94,7 @@ def main():
         "AutoSendGuardTest.kt", "ShareConfirmationPolicyTest.kt",
         "speech/GroqTranscriberTest.kt", "speech/VocabularyHintsTest.kt")]
     tests += [ROOT / "app/src/test/java/com/example/assist" / name for name in (
-        "WhatsAppSelectorFixtures.kt", "WhatsAppSelectorsTest.kt", "AutoSendMetricsTest.kt")]
+        "WhatsAppSelectorFixtures.kt", "WhatsAppSelectorsTest.kt", "AutoSendMetricsTest.kt", "ScreenHandsTest.kt")]
     # Shared HTTP test double: replaces the network, keeps the transport policies.
     tests += [ROOT / "app/src/test/java/com/example/phone/FakeHttp.kt"]
     tests += sorted((ROOT / "app/src/test/java/com/example/backup").glob("*Test.kt"))

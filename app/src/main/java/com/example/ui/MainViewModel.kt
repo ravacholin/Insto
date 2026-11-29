@@ -323,6 +323,21 @@ class MainViewModel @JvmOverloads constructor(
   /** Up to three previous turns about the same screen, for follow-ups. Cleared with the screen or the panel. */
   private val screenConversation = com.example.context.ScreenConversation()
   private val screenSettings = com.example.context.ScreenContextSettings(application)
+  /**
+   * «Manos» (Insto mira, fase 4): touching, typing and scrolling in other apps, only at the person's request from this
+   * panel, with numbered marks, a highlight and a confirmation. Never reachable from Instinct.
+   */
+  private val screenHandsController = ScreenHandsController(screenSettings, viewModelScope,
+    com.example.assist.ScreenPlanner({ GeminiSettings(application).readKey() },
+      base64 = { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }),
+    com.example.assist.ScreenActionMetricsStore(application)::record)
+  val screenHands: kotlinx.coroutines.flow.StateFlow<HandsUi> = screenHandsController.ui
+
+  /** «Señalar» in the panel. */
+  fun startScreenHands() = screenHandsController.show()
+  /** «Parar» in the compact bar. */
+  fun stopScreenHands() = screenHandsController.stop()
+  fun confirmScreenHands(accept: Boolean) = screenHandsController.confirm(accept)
   /** Only the latest reading may mark the card as no longer speaking. */
   private var screenSpeech = 0L
   private var approvedQueryText: String? = null
@@ -753,6 +768,11 @@ class MainViewModel @JvmOverloads constructor(
   /** Returns false only when this is a general query for Instinct. */
   private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit): Boolean {
     retainLocalAudio = false
+    // «Tocá el 3», «escribí "hola" en el 2», «mostrame qué puedo tocar»: the person's words in this panel only.
+    if (screenHandsController.handle(text, floatingState.value.screenContext)) {
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null, status = null)
+      return true
+    }
     val normalized = PhoneCommandParser.normalize(text)
     val diagnostic = CapabilityHealthCommand.of(
       (LocalIntentRegistry.default.matchPhrase(PhoneCommandParser.canonicalRequest(normalized)) as? PhoneRoute.Local)?.command)
@@ -2056,6 +2076,8 @@ class MainViewModel @JvmOverloads constructor(
 
   fun pauseFloatingAssistant(error: String? = null) {
     floatingPaused = true
+    // The panel went behind another window: no step runs without it on screen.
+    if (screenHandsController.ui.value.active) screenHandsController.stop()
     stopScreenSpeech()
     if (transcribingAudio || decidingRequest) {
       // The request is kept for a retry; its late answer must not apply.
@@ -2116,6 +2138,7 @@ class MainViewModel @JvmOverloads constructor(
     cameraCommand = null
     contactsCommand = null
     screenQuery = null; expectedScreenInvocation = null
+    screenHandsController.stop()
     forgetScreenAnswers()
     clearScreenZone()
     com.example.context.ScreenContextBridge.clear()
