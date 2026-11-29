@@ -78,7 +78,7 @@
     <string name="overlay_send_to_instinct">Enviar el texto al chat de Instinct</string>
     <string name="overlay_title">Teléfono + %1$s</string>
     <string name="overlay_subtitle">Destino automático</string>
-    <string name="overlay_settings">Ajustes de voz e IA</string>
+    <string name="overlay_settings">Ajustes de Insto</string>
     <string name="overlay_close">Cerrar asistente</string>
     <string name="overlay_selected_text">Texto seleccionado</string>
     <string name="overlay_shared_text">Texto compartido</string>
