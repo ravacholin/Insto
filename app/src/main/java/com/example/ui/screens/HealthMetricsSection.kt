@@ -17,6 +17,9 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.example.audio.VoiceLatencyDays
 import com.example.audio.VoiceLatencyStore
+import com.example.phone.LocalCounterDays
+import com.example.phone.LocalCounters
+import com.example.phone.LocalCountersStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -41,6 +44,32 @@ internal fun VoiceLatencySection() {
       Text(day.day, style = MaterialTheme.typography.titleSmall)
       VoiceLatencyDays.summary(day).forEach { row ->
         Text("${row.stage.label}: p50 ${row.p50} ms · p95 ${row.p95} ms (${row.count})")
+      }
+    }
+  }
+}
+
+/** Centro de salud: local counters per day (accessibility events, mailbox polls by origin, HTTP exchanges). */
+@Composable
+internal fun LocalCountersSection() {
+  val context = LocalContext.current
+  var open by remember { mutableStateOf(false) }
+  var days by remember { mutableStateOf<List<LocalCounterDays.Day>?>(null) }
+  TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar contadores locales" else "Contadores locales") }
+  if (!open) return
+  LaunchedEffect(Unit) { days = withContext(Dispatchers.IO) { LocalCountersStore(context).read() } }
+  val loaded = days ?: return
+  if (loaded.isEmpty()) {
+    Text("Todavía no hay actividad contada.")
+    return
+  }
+  loaded.take(3).forEach { day ->
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(day.day, style = MaterialTheme.typography.titleSmall)
+      LocalCounters.Key.entries.forEach { key -> day.counts[key]?.let { Text("${key.label}: $it") } }
+      LocalCounterDays.exchangesPerPoll(day)?.let {
+        Text("Intercambios HTTP por sondeo: ${"%.1f".format(java.util.Locale("es", "AR"), it)}",
+          style = MaterialTheme.typography.bodySmall)
       }
     }
   }

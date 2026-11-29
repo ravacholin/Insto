@@ -50,7 +50,7 @@ class MainActivity : ComponentActivity() {
     super.onResume()
     com.example.phone.AndroidShortcutEngine.of(this).visible(this)
     // Insto opened: the signed mailbox is read at once (off the main thread, at most every 20 seconds).
-    runCatching { com.example.phone.InstinctMailbox.pollSoon(this) }
+    runCatching { com.example.phone.InstinctMailbox.pollSoon(this, com.example.phone.MailboxPollOrigin.APP_OPENED) }
     com.example.phone.InstinctQuestionNotifications.recoverSoon(this)
     com.example.phone.NotificationAccessService.connected?.calendarPermissionChanged()
     com.example.phone.InstinctContextScheduler.signal(this)

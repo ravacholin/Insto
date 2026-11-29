@@ -18,6 +18,8 @@ open class InstoApplication:Application() {
     .detectLeakedClosableObjects().detectLeakedSqlLiteObjects().penaltyLog().build())
   }
   runCatching { com.example.phone.CapabilityHealthRuntime.start(this) }
+  // Centro de salud: local counters (accessibility events, mailbox polls) reach disk once a minute.
+  runCatching { com.example.phone.LocalCountersStore.start(this) }
   com.example.assist.ScreenshotFiles.cleanOnStart(this)
   preferencesCache // Starts loading now, before any screen, tile or widget asks for it.
   // A gap between processes may contain manual changes that no observer could see: a value that differs from the one

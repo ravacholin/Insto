@@ -392,7 +392,7 @@ object InstinctDoorbell {
   internal fun pollForRing(context: Context): InstinctMailbox.Result {
     val app = context.applicationContext
     countPoll(app)
-    val result = runCatching { InstinctMailbox.poll(app) }.getOrElse { InstinctMailbox.Result.Failed(InstinctLogClient.Failure.NETWORK.label) }
+    val result = runCatching { InstinctMailbox.poll(app, MailboxPollOrigin.DOORBELL) }.getOrElse { InstinctMailbox.Result.Failed(InstinctLogClient.Failure.NETWORK.label) }
     if (result is InstinctMailbox.Result.Failed && result.reason == InstinctLogClient.Failure.NETWORK.label) schedule(app, KIND_RING, null)
     if (result is InstinctMailbox.Result.Failed && result.reason != "apagado")
       settings(app).update { it.copy(lastError = "el sondeo por timbre falló (${result.reason.take(120)})") }
@@ -549,7 +549,7 @@ object InstinctDoorbell {
       after.plainPushes > before.plainPushes -> Step("Descifrado", false, "llegó sin cifrar (modo heredado, no conforme con UnifiedPush).")
       else -> Step("Descifrado", null, "sin push que descifrar.")
     }
-    if (!seen.contains(id)) runCatching { InstinctMailbox.poll(app) }
+    if (!seen.contains(id)) runCatching { InstinctMailbox.poll(app, MailboxPollOrigin.DOORBELL) }
     val verified = seen.contains(id)
     steps += Step("Verificación de la orden", verified, if (verified) "firma, vigencia e id válidos." else "la orden de prueba no se verificó.")
     val direct = s.state().directOrders > before.directOrders

@@ -3,6 +3,7 @@
 ## Rendimiento, costo y arquitectura
 
 - **Latencia de voz** en el Centro de salud: por día, p50 y p95 de cada pedido de voz desde el fin del habla hasta el resultado, separados por etapa (transcripción, parser local, Decisions, extracción y respaldo de Groq). Se guardan solo duraciones, de los últimos 7 días, en un archivo local fuera de los backups.
+- **Contadores locales** en el Centro de salud, por día: eventos de accesibilidad recibidos, sondeos del buzón según el motivo (panel, al abrir Insto, notificación de Instinct, timbre y respaldo) e intercambios HTTP del buzón, con el promedio por sondeo (la bitácora de Apps Script hace 2 por la redirección 302). Solo cuentas, en memoria y a disco una vez por minuto.
 
 ## Diagnóstico y copias al día
 

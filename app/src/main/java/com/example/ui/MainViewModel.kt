@@ -1147,7 +1147,7 @@ class MainViewModel @JvmOverloads constructor(
     proposalsAttached = true
     InstinctProposalCenter.attach(proposalListener)
     // The panel opened: a good moment to read the signed mailbox (off the main thread, at most every 20 seconds).
-    runCatching { com.example.phone.InstinctMailbox.pollSoon(getApplication()) }
+    runCatching { com.example.phone.InstinctMailbox.pollSoon(getApplication(), com.example.phone.MailboxPollOrigin.PANEL) }
   }
 
   /** The panel is no longer visible: proposals it could not show go back to notifications while they are valid. */

@@ -88,6 +88,15 @@ class InstinctMailboxSettings(context: Context) {
   }
 }
 
+/** Why a poll of the mailbox ran, for the local counters of the Centro de salud. */
+enum class MailboxPollOrigin(val counter: LocalCounters.Key) {
+  PANEL(LocalCounters.Key.POLL_PANEL),
+  APP_OPENED(LocalCounters.Key.POLL_APP_OPENED),
+  NOTIFICATION(LocalCounters.Key.POLL_NOTIFICATION),
+  DOORBELL(LocalCounters.Key.POLL_DOORBELL),
+  BACKUP(LocalCounters.Key.POLL_BACKUP),
+}
+
 /**
  * Polls the mailbox: one-shot JobScheduler jobs with a network constraint, each rescheduling the next; at once when
  * Insto or the floating panel opens and when any WhatsApp notification of Instinct's contact arrives. The cycle is:
@@ -136,14 +145,14 @@ object InstinctMailbox {
     context.getSystemService(JobScheduler::class.java)?.getPendingJob(JOB_ID) != null
 
   /** At once, off the main thread, unless one ran in the last 20 seconds. */
-  fun pollSoon(context: Context) {
+  fun pollSoon(context: Context, origin: MailboxPollOrigin = MailboxPollOrigin.APP_OPENED) {
     val app = context.applicationContext
     if (InstinctMailboxSettings(app).blocker() != null) return
     val now = SystemClock.elapsedRealtime()
     if (lastPollAt != 0L && now - lastPollAt < MIN_SPACING_MILLIS) return
     lastPollAt = now
     background(Runnable {
-      runCatching { poll(app) }
+      runCatching { poll(app, origin) }
       // Pushes left on disk by a process that died (1.19.0): opening Insto dispatches them too.
       runCatching { if (InstinctPushDispatcher.inbox(app).size() > 0) InstinctPushDispatcher.kick(app) }
       // So are the journal's unfinished rows (1.20.0).
@@ -160,7 +169,8 @@ object InstinctMailbox {
    * One cycle, and one more while a doorbell ring arrived during it (that cycle may have read the sheet before the
    * order was written). Blocking: call it from a job's thread or [background].
    */
-  fun poll(context: Context): Result = synchronized(lock) {
+  fun poll(context: Context, origin: MailboxPollOrigin? = null): Result = synchronized(lock) {
+    origin?.let { LocalCounters.add(it.counter) }
     var result: Result
     do {
       gate.begin()
@@ -272,7 +282,7 @@ object InstinctMailbox {
 class InstinctMailboxJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
     Thread({
-      runCatching { InstinctMailbox.poll(applicationContext) }
+      runCatching { InstinctMailbox.poll(applicationContext, MailboxPollOrigin.BACKUP) }
       jobFinished(params, false)
       InstinctMailbox.rearm(applicationContext)
     }, "insto-buzon-job").start()

@@ -124,6 +124,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+    com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ACCESSIBILITY_EVENTS)
     val type = event?.eventType ?: return
     val windowChange = type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
     if (windowChange) scheduleFullscreenCheck()
