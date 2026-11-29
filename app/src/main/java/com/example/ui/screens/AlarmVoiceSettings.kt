@@ -133,8 +133,19 @@ fun AlarmVoiceSettingsSection() {
     HorizontalDivider()
     KeywordsEditor(settings, revision) { revision++ }
 
+    Text("Espera antes de escuchar", style = MaterialTheme.typography.bodyLarge)
+    SettingsDescription("Cuánto suena la alarma a su volumen normal antes de que Insto la baje y empiece a escuchar. " +
+      "Mientras tanto podés apagarla con el botón «Detener» de Insto.")
+    val delay = remember(revision) { settings.delaySeconds() }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      AlarmVoiceSettings.DELAY_CHOICES.forEach { s ->
+        FilterChip(selected = delay == s, onClick = { settings.setDelaySeconds(s); revision++ },
+          label = { Text(if (s == 0) "Enseguida" else "$s s") })
+      }
+    }
+
     Text("Ventana de escucha", style = MaterialTheme.typography.bodyLarge)
-    SettingsDescription("Cuánto escucha como máximo. Al vencer deja de escuchar y la alarma sigue sonando.")
+    SettingsDescription("Cuánto escucha como máximo, contado desde que termina la espera. Al vencer deja de escuchar y la alarma sigue sonando.")
     val window = remember(revision) { settings.windowSeconds() }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       AlarmVoiceSettings.WINDOW_CHOICES.forEach { s ->
