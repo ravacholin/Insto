@@ -81,6 +81,9 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private var isPillRecording = false
   private var pillDimRunnable: Runnable? = null
   private var pillSnapAnimator: android.animation.ValueAnimator? = null
+  private var pillPulseAnimator: android.animation.ValueAnimator? = null
+  /** A pill playing its exit animation; removed at once if the service stops first. */
+  private var pillExiting: View? = null
   private var fullscreenCheck: Runnable? = null
   @Volatile private var foregroundIsFullscreen = false
 
@@ -378,7 +381,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     audioDeviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
     fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
     fullscreenCheck = null
-    removeFloatingPill()
+    // The service is going away: no exit animation, the window must be gone now.
+    removeFloatingPill(animate = false)
     HotkeyHoldTracker.reset()
     // Confirmation checks and the return to the previous app were posted without a handle: drop them with the service.
     mainHandler.removeCallbacksAndMessages(null)
@@ -818,11 +822,46 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     attachPillTouchListener(view, params, wm, sizePx)
 
     runCatching {
+      // Arrives small and transparent and opens to full size with a slight overshoot.
+      view.alpha = 0f
+      view.scaleX = PILL_ENTER_SCALE
+      view.scaleY = PILL_ENTER_SCALE
       wm.addView(view, params)
       pillView = view
       pillParams = params
+      view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(PILL_ENTER_MS)
+        .setInterpolator(android.view.animation.OvershootInterpolator(1.4f)).start()
       scheduleIdleDim(view)
     }
+  }
+
+  private fun animationsEnabled(): Boolean =
+    android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
+      android.animation.ValueAnimator.areAnimatorsEnabled()
+
+  /** While the pill records it breathes, so it reads as live even at a glance. */
+  private fun startPillPulse(view: View) {
+    stopPillPulse(view)
+    if (!animationsEnabled()) return
+    pillPulseAnimator = android.animation.ValueAnimator.ofFloat(1f, PILL_PULSE_SCALE).apply {
+      duration = 560L
+      repeatMode = android.animation.ValueAnimator.REVERSE
+      repeatCount = android.animation.ValueAnimator.INFINITE
+      interpolator = android.view.animation.AccelerateDecelerateInterpolator()
+      addUpdateListener {
+        val scale = it.animatedValue as Float
+        view.scaleX = scale
+        view.scaleY = scale
+      }
+      start()
+    }
+  }
+
+  private fun stopPillPulse(view: View?) {
+    pillPulseAnimator?.cancel()
+    pillPulseAnimator = null
+    view?.animate()?.scaleX(1f)?.scaleY(1f)?.setDuration(160L)
+      ?.setInterpolator(android.view.animation.DecelerateInterpolator())?.start()
   }
 
   /** After a few seconds untouched the pill fades so it covers less of the app below. */
@@ -840,6 +879,17 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     view.alpha = 1f
   }
 
+  /** The finger presses the pill in; on release it springs back. */
+  private fun pressPill(view: View, pressed: Boolean) {
+    if (pressed) {
+      view.animate().scaleX(PILL_PRESSED_SCALE).scaleY(PILL_PRESSED_SCALE).setDuration(90L)
+        .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+    } else {
+      view.animate().scaleX(1f).scaleY(1f).setDuration(220L)
+        .setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
+    }
+  }
+
   /** On release the pill snaps to the nearer side edge with a short animation, then its position is saved. */
   private fun snapPillToEdge(view: View, params: WindowManager.LayoutParams, wm: WindowManager, sizePx: Int) {
     val limits = pillLimits(sizePx)
@@ -847,8 +897,9 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     val target = if (params.x + sizePx / 2 > (limits.left + limits.right + sizePx) / 2) limits.right else limits.left
     pillSnapAnimator?.cancel()
     pillSnapAnimator = android.animation.ValueAnimator.ofInt(params.x, target).apply {
-      duration = 180L
-      interpolator = android.view.animation.DecelerateInterpolator()
+      duration = 260L
+      // Lands against the edge with a small give, like a magnet catching it.
+      interpolator = android.view.animation.OvershootInterpolator(0.9f)
       addUpdateListener {
         if (pillView !== view) return@addUpdateListener
         params.x = it.animatedValue as Int
@@ -880,6 +931,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       when (event.actionMasked) {
         MotionEvent.ACTION_DOWN -> {
           wakePill(view)
+          pressPill(view, pressed = true)
           pillSnapAnimator?.cancel()
           downRawX = event.rawX
           downRawY = event.rawY
@@ -893,6 +945,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
               isPillRecording = openFloatingAssistant()
               if (isPillRecording) {
                 view.background = buildPillDrawable(isRecording = true)
+                startPillPulse(view)
               }
             }
           }
@@ -904,6 +957,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
           val dx = event.rawX - downRawX
           val dy = event.rawY - downRawY
           if (!isPillRecording && (moved || abs(dx) > touchSlopPx || abs(dy) > touchSlopPx)) {
+            if (!moved) pressPill(view, pressed = false)
             moved = true
             pillHoldRunnable?.let { mainHandler.removeCallbacks(it) }
             val limits = pillLimits(sizePx)
@@ -921,11 +975,15 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
           if (isPillRecording) {
             isPillRecording = false
             view.background = buildPillDrawable(isRecording = false)
+            stopPillPulse(view)
           } else if (moved) {
             snapPillToEdge(view, params, wm, sizePx)
-          } else if (event.actionMasked == MotionEvent.ACTION_UP) {
-            // Goes through the click listener, so accessibility services see the same click.
-            touched.performClick()
+          } else {
+            pressPill(view, pressed = false)
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+              // Goes through the click listener, so accessibility services see the same click.
+              touched.performClick()
+            }
           }
           scheduleIdleDim(view)
           true
@@ -935,17 +993,42 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     }
   }
 
-  private fun removeFloatingPill() {
+  private fun removeFloatingPill(animate: Boolean = true) {
     pillHoldRunnable?.let { mainHandler.removeCallbacks(it) }
     pillHoldRunnable = null
     pillDimRunnable?.let { mainHandler.removeCallbacks(it) }
     pillDimRunnable = null
     pillSnapAnimator?.cancel()
     pillSnapAnimator = null
+    pillPulseAnimator?.cancel()
+    pillPulseAnimator = null
+    val wm = windowManager
+    // Only one pill leaves at a time: an older one still fading goes now (or when the service stops).
+    if (!animate || pillView != null) pillExiting?.let { leaving ->
+      leaving.animate().cancel()
+      runCatching { wm?.removeView(leaving) }
+      pillExiting = null
+    }
     val view = pillView ?: return
-    runCatching { windowManager?.removeView(view) }
     pillView = null
     pillParams = null
+    view.setOnTouchListener(null)
+    view.animate().cancel()
+    if (animate && animationsEnabled() && view.isAttachedToWindow) {
+      // Shrinks and fades before the window goes, instead of vanishing mid-frame.
+      pillExiting = view
+      view.animate().alpha(0f).scaleX(PILL_ENTER_SCALE).scaleY(PILL_ENTER_SCALE).setDuration(PILL_EXIT_MS)
+        .setInterpolator(android.view.animation.AccelerateInterpolator())
+        .withEndAction {
+          if (pillExiting === view) {
+            pillExiting = null
+            runCatching { wm?.removeView(view) }
+          }
+        }
+        .start()
+    } else {
+      runCatching { wm?.removeView(view) }
+    }
   }
 
   private fun buildPillDrawable(isRecording: Boolean): GradientDrawable {
@@ -976,6 +1059,11 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     private const val PILL_EDGE_MARGIN_DP = 8f
     private const val PILL_IDLE_DIM_MS = 4_000L
     private const val PILL_IDLE_ALPHA = 0.45f
+    private const val PILL_ENTER_SCALE = 0.6f
+    private const val PILL_ENTER_MS = 280L
+    private const val PILL_EXIT_MS = 160L
+    private const val PILL_PRESSED_SCALE = 0.88f
+    private const val PILL_PULSE_SCALE = 1.1f
     private const val FIRST_POLL_MS = 450L
     private const val POLL_MS = 180L
     private val AUDIO_CONTROL_IDS = listOf("audio", "waveform", "seekbar", "play_button", "play_btn")

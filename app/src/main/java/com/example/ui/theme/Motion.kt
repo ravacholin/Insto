@@ -1,0 +1,212 @@
+package com.example.ui.theme
+
+import android.provider.Settings
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * Movimiento de Insto: corto, seco y con una sola curva. Nada rebota salvo lo que se toca; las
+ * cosas entran desde abajo como si se apoyaran, y lo que trabaja se ve como una línea que recorre
+ * el contorno, nunca como un spinner de colores.
+ */
+object InstoMotion {
+  /** Arranca rápido y se apoya despacio: la curva de todo lo que entra. */
+  val Emphasized = CubicBezierEasing(0.2f, 0f, 0f, 1f)
+  /** Para lo que sale: acelera y se va. */
+  val Exit = CubicBezierEasing(0.3f, 0f, 1f, 1f)
+
+  const val Short = 140
+  const val Medium = 240
+  const val Long = 420
+  /** Entre bloque y bloque cuando una pantalla aparece en cascada. */
+  const val Stagger = 45
+}
+
+/**
+ * Animaciones decorativas que se repiten (el brillo del contorno, la línea que barre) se apagan si
+ * la persona quitó las animaciones del sistema. Las transiciones cortas siguen: Compose ya las
+ * acelera con la misma escala.
+ */
+@Composable
+fun rememberReducedMotion(): Boolean {
+  val context = LocalContext.current
+  return remember(context) {
+    runCatching {
+      Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+    }.getOrDefault(false)
+  }
+}
+
+/** Entrada en cascada: sube 14 dp y aparece, [index] bloques después del primero. Una sola vez. */
+fun Modifier.revealIn(index: Int, distance: Dp = 14.dp): Modifier = composed {
+  val progress = remember { Animatable(0f) }
+  val distancePx = with(LocalDensity.current) { distance.toPx() }
+  LaunchedEffect(Unit) {
+    progress.animateTo(
+      1f,
+      tween(InstoMotion.Long, delayMillis = index * InstoMotion.Stagger, easing = InstoMotion.Emphasized),
+    )
+  }
+  graphicsLayer {
+    val p = progress.value
+    alpha = p
+    translationY = (1f - p) * distancePx
+  }
+}
+
+/** Al apretar, el bloque se hunde apenas. Usa el mismo [interaction] que el clic. */
+fun Modifier.pressSink(interaction: MutableInteractionSource, pressedScale: Float = 0.97f): Modifier =
+  composed {
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+      targetValue = if (pressed) pressedScale else 1f,
+      animationSpec = spring(dampingRatio = 0.6f, stiffness = 900f),
+      label = "press_sink",
+    )
+    graphicsLayer {
+      scaleX = scale
+      scaleY = scale
+    }
+  }
+
+/**
+ * Un brillo blanco que recorre el contorno de 1 dp, de izquierda a derecha, cada tanto: «esto
+ * espera algo de vos» sin agregar color.
+ */
+fun Modifier.outlineSheen(
+  enabled: Boolean,
+  cornerRadius: Dp,
+  base: Color,
+  highlight: Color = Paper,
+  periodMs: Int = 3200,
+): Modifier = composed {
+  if (!enabled || rememberReducedMotion()) return@composed this
+  val transition = rememberInfiniteTransition(label = "outline_sheen")
+  val phase by transition.animateFloat(
+    initialValue = -0.4f,
+    targetValue = 1.4f,
+    animationSpec = infiniteRepeatable(
+      keyframes {
+        durationMillis = periodMs
+        -0.4f at 0 using InstoMotion.Emphasized
+        1.4f at (periodMs * 0.55f).toInt()
+        1.4f at periodMs
+      },
+      RepeatMode.Restart,
+    ),
+    label = "outline_sheen_phase",
+  )
+  drawWithContent {
+    drawContent()
+    val stroke = 1.dp.toPx()
+    val x = size.width * phase
+    val spread = size.width * 0.35f
+    drawRoundRect(
+      brush = Brush.linearGradient(
+        colors = listOf(base.copy(alpha = 0f), highlight, base.copy(alpha = 0f)),
+        start = Offset(x - spread, 0f),
+        end = Offset(x + spread, size.height),
+      ),
+      topLeft = Offset(stroke / 2, stroke / 2),
+      size = Size(size.width - stroke, size.height - stroke),
+      cornerRadius = CornerRadius(cornerRadius.toPx()),
+      style = Stroke(stroke),
+    )
+  }
+}
+
+/** Un temblor horizontal corto cada vez que cambia [key] (y no es null): el «no» del error. */
+fun Modifier.shakeOn(key: Any?, amplitude: Dp = 6.dp): Modifier = composed {
+  val offset = remember { Animatable(0f) }
+  val amplitudePx = with(LocalDensity.current) { amplitude.toPx() }
+  LaunchedEffect(key) {
+    if (key == null) return@LaunchedEffect
+    offset.snapTo(0f)
+    offset.animateTo(
+      0f,
+      keyframes {
+        durationMillis = 360
+        -amplitudePx at 45
+        amplitudePx at 105
+        -amplitudePx * 0.6f at 165
+        amplitudePx * 0.4f at 225
+        -amplitudePx * 0.2f at 285
+      },
+    )
+  }
+  graphicsLayer { translationX = offset.value }
+}
+
+/**
+ * Línea de 1 dp que reemplaza al divisor. Quieta es un divisor; con [active], un tramo blanco la
+ * barre de punta a punta: el panel está trabajando.
+ */
+@Composable
+fun ScanLine(active: Boolean, base: Color, modifier: Modifier = Modifier, highlight: Color = Paper) {
+  val reduced = rememberReducedMotion()
+  val presence by animateFloatAsState(
+    targetValue = if (active) 1f else 0f,
+    animationSpec = tween(InstoMotion.Medium, easing = InstoMotion.Emphasized),
+    label = "scan_presence",
+  )
+  val transition = rememberInfiniteTransition(label = "scan_line")
+  val sweep by transition.animateFloat(
+    initialValue = 0f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+    label = "scan_sweep",
+  )
+  Canvas(modifier.fillMaxWidth().height(1.dp)) {
+    drawRect(base)
+    if (presence <= 0f) return@Canvas
+    if (reduced) {
+      drawRect(highlight.copy(alpha = 0.6f * presence))
+      return@Canvas
+    }
+    // El tramo crece al centro y se encoge en las puntas, como un cabezal que acelera y frena.
+    val eased = InstoMotion.Emphasized.transform(sweep)
+    val segment = size.width * (0.18f + 0.22f * kotlin.math.sin(sweep * kotlin.math.PI).toFloat())
+    val head = -segment + (size.width + segment) * eased
+    drawRect(
+      brush = Brush.horizontalGradient(
+        colors = listOf(highlight.copy(alpha = 0f), highlight.copy(alpha = presence)),
+        startX = head,
+        endX = head + segment,
+      ),
+      topLeft = Offset(head, 0f),
+      size = Size(segment, size.height),
+    )
+  }
+}
