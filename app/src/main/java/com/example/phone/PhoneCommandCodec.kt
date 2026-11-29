@@ -69,47 +69,111 @@ object PhoneCommandCodec {
         (content == null || content.toLongOrNull()?.let { it >= 0 && it.toString() == content } == true))
       return PhoneCommand.Platform(action, argument, content = content)
     }
-    val targetActions = setOf(PlatformAction.CALL_DIRECT,PlatformAction.MESSAGE_SEND,PlatformAction.ROUTINE_RUN,PlatformAction.CALENDAR_QUERY,PlatformAction.CALENDAR_UPDATE,PlatformAction.CALENDAR_DELETE,PlatformAction.FILE_OPEN,PlatformAction.FILE_SEARCH,PlatformAction.FILE_SHARE,PlatformAction.FILE_RENAME,PlatformAction.FILE_COPY,PlatformAction.FILE_MOVE,PlatformAction.FILE_DELETE,PlatformAction.ALARM_DISMISS,PlatformAction.CONTACT_SEARCH,PlatformAction.CONTACT_PHONES,PlatformAction.APP_SETTINGS,PlatformAction.NOTIFICATION_OPEN,PlatformAction.NOTIFICATION_DISMISS)
-    if(action==PlatformAction.WEATHER_TEMPERATURE) require(argument==null || argument==WeatherIntentParser.FEELS_LIKE)
-    val optionalTargets=setOf(PlatformAction.WEATHER_TEMPERATURE,PlatformAction.FILE_OPEN,PlatformAction.FILE_SEARCH,PlatformAction.FILE_SHARE,PlatformAction.FILE_COPY,PlatformAction.FILE_MOVE,PlatformAction.FILE_DELETE)
-    require(if(action in optionalTargets) true else (argument != null) == (action in targetActions))
-    val requiredContent=setOf(PlatformAction.MESSAGE_SEND,PlatformAction.TEXT_SHARE,PlatformAction.FILE_RENAME)
-    val optionalContent=CalendarSelection.actions
-    require(if(action in requiredContent) content != null else action in optionalContent || content == null)
-    if(action==PlatformAction.FILE_RENAME) require(content !in setOf(".","..") && content!!.none {it=='/' || it=='\\' || it.code<32})
-    if(action==PlatformAction.CALL_DIRECT) require(PhoneNumbers.canonical(argument!!) == argument)
+    val targetActions = setOf(
+      PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.ROUTINE_RUN,
+      PlatformAction.CALENDAR_QUERY, PlatformAction.CALENDAR_UPDATE, PlatformAction.CALENDAR_DELETE,
+      PlatformAction.FILE_OPEN, PlatformAction.FILE_SEARCH, PlatformAction.FILE_SHARE, PlatformAction.FILE_RENAME,
+      PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE, PlatformAction.ALARM_DISMISS,
+      PlatformAction.CONTACT_SEARCH, PlatformAction.CONTACT_PHONES, PlatformAction.APP_SETTINGS,
+      PlatformAction.NOTIFICATION_OPEN, PlatformAction.NOTIFICATION_DISMISS,
+    )
+    if (action == PlatformAction.WEATHER_TEMPERATURE) require(argument == null || argument == WeatherIntentParser.FEELS_LIKE)
+    val optionalTargets = setOf(
+      PlatformAction.WEATHER_TEMPERATURE, PlatformAction.FILE_OPEN, PlatformAction.FILE_SEARCH, PlatformAction.FILE_SHARE,
+      PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE,
+    )
+    require(if (action in optionalTargets) true else (argument != null) == (action in targetActions))
+    val requiredContent = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.TEXT_SHARE, PlatformAction.FILE_RENAME)
+    val optionalContent = CalendarSelection.actions
+    require(if (action in requiredContent) content != null else action in optionalContent || content == null)
+    if (action == PlatformAction.FILE_RENAME)
+      require(content !in setOf(".", "..") && content!!.none { it == '/' || it == '\\' || it.code < 32 })
+    if (action == PlatformAction.CALL_DIRECT) require(PhoneNumbers.canonical(argument!!) == argument)
     // WhatsApp also accepts one contact name, or a name and text still to split; both become a number before the confirmation.
-    if(action==PlatformAction.MESSAGE_SEND) require(PhoneNumbers.canonical(argument!!) == argument || ExtendedLocalIntents.whatsappRecipient(argument) == argument ||
-      ExtendedLocalIntents.isUnsplitWhatsApp(PhoneCommand.Platform(action,argument,content=content)))
-    PhoneCommand.Platform(action,argument,percent,content).also { command ->
+    if (action == PlatformAction.MESSAGE_SEND) require(
+      PhoneNumbers.canonical(argument!!) == argument || ExtendedLocalIntents.whatsappRecipient(argument) == argument ||
+        ExtendedLocalIntents.isUnsplitWhatsApp(PhoneCommand.Platform(action, argument, content = content)))
+    PhoneCommand.Platform(action, argument, percent, content).also { command ->
       if (action in CalendarSelection.actions) CalendarSelection.decode(command)
     }
    }
-   "timer" -> { fields("seconds","label"); PhoneCommand.Timer(integer("seconds",1..Int.MAX_VALUE), str("label", "")) }
-   "alarm" -> { fields("hour","minute","days","label","date");
-    val date=if(o.has("date")) str("date").also { value ->
+   "timer" -> {
+    fields("seconds", "label")
+    PhoneCommand.Timer(integer("seconds", 1..Int.MAX_VALUE), str("label", ""))
+   }
+   "alarm" -> {
+    fields("hour", "minute", "days", "label", "date")
+    val date = if (o.has("date")) str("date").also { value ->
       require(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}").matches(value))
-      require(java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.ROOT).apply {isLenient=false}.parse(value)!=null)
-    } else null;
-    require(date==null || !o.has("days") || o.getJSONArray("days").length()==0);
- require(!o.has("days") || o.get("days") is JSONArray); val days = o.optJSONArray("days") ?: JSONArray(); require(days.length() <= 7); val values = (0 until days.length()).map { require(days.get(it) is Number); val n=days.getInt(it); require(n in 1..7 && days.getDouble(it) == n.toDouble()); n }; PhoneCommand.Alarm(integer("hour",0..23),integer("minute",0..59),values.distinct(),str("label", ""),date) }
-   "volume" -> { fields("operation","percent"); val op=VolumeOp.valueOf(str("operation"));require(op!=VolumeOp.SET || o.has("percent")); PhoneCommand.Volume(op,integer("percent",0..100,0)) }
+      require(java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.ROOT).apply { isLenient = false }.parse(value) != null)
+    } else null
+    require(date == null || !o.has("days") || o.getJSONArray("days").length() == 0)
+    require(!o.has("days") || o.get("days") is JSONArray)
+    val days = o.optJSONArray("days") ?: JSONArray()
+    require(days.length() <= 7)
+    val values = (0 until days.length()).map {
+      require(days.get(it) is Number)
+      val n = days.getInt(it)
+      require(n in 1..7 && days.getDouble(it) == n.toDouble())
+      n
+    }
+    PhoneCommand.Alarm(integer("hour", 0..23), integer("minute", 0..59), values.distinct(), str("label", ""), date)
+   }
+   "volume" -> {
+    fields("operation", "percent")
+    val op = VolumeOp.valueOf(str("operation"))
+    require(op != VolumeOp.SET || o.has("percent"))
+    PhoneCommand.Volume(op, integer("percent", 0..100, 0))
+   }
    "torch" -> { fields("enabled"); PhoneCommand.Torch(bool("enabled")) }
    "open_app" -> { fields("name"); PhoneCommand.OpenApp(str("name")) }
-   "navigate" -> { fields("destination","mode"); PhoneCommand.Navigate(str("destination"),TravelMode.valueOf(str("mode","DRIVING"))) }
+   "navigate" -> {
+    fields("destination", "mode")
+    PhoneCommand.Navigate(str("destination"), TravelMode.valueOf(str("mode", "DRIVING")))
+   }
    "maps" -> { fields("query"); PhoneCommand.MapSearch(str("query")) }
    "dial" -> { fields("target"); PhoneCommand.Dial(str("target")) }
-   "calendar" -> { fields("title","beginMillis","endMillis","description"); val begin=num("beginMillis"); val end=num("endMillis"); require(begin > 0 && end > begin && end-begin <= Int.MAX_VALUE.toLong()*1000); PhoneCommand.CalendarEvent(str("title"),begin,end,if(o.has("description")) str("description") else null) }
+   "calendar" -> {
+    fields("title", "beginMillis", "endMillis", "description")
+    val begin = num("beginMillis")
+    val end = num("endMillis")
+    require(begin > 0 && end > begin && end - begin <= Int.MAX_VALUE.toLong() * 1000)
+    PhoneCommand.CalendarEvent(str("title"), begin, end, if (o.has("description")) str("description") else null)
+   }
    "camera" -> { fields("video"); PhoneCommand.Camera(bool("video",false)) }
    "youtube" -> { fields("query"); PhoneCommand.YouTubeSearch(str("query")) }
    "spotify" -> { fields("query"); PhoneCommand.SpotifySearch(str("query")) }
-   "music" -> { fields("query", "app"); PhoneCommand.MusicSearch(str("query"), if (o.has("app")) MediaApp.valueOf(str("app")) else null) }
+   "music" -> {
+    fields("query", "app")
+    PhoneCommand.MusicSearch(str("query"), if (o.has("app")) MediaApp.valueOf(str("app")) else null)
+   }
    "stopwatch" -> { fields("operation"); PhoneCommand.Stopwatch(StopwatchOp.valueOf(str("operation"))) }
    "clock_list" -> { fields("alarms"); PhoneCommand.ClockList(bool("alarms")) }
-   "settings" -> { fields("kind"); val k=str("kind"); require(k in listOf("wifi","bluetooth","internet","conectividad","ajustes")); PhoneCommand.Settings(k) }
-   "save_place" -> { fields("alias","address"); val a=str("alias"); require(a in listOf("casa","trabajo")); PhoneCommand.SavePlace(a,str("address")) }
-   "media" -> { fields("operation","packageName"); val pkg=if(o.has("packageName")) str("packageName") else null; require(pkg == null || Regex("[a-zA-Z][a-zA-Z0-9_.]+").matches(pkg)); PhoneCommand.Media(MediaOp.valueOf(str("operation")),pkg) }
-   "temporary_mode" -> { fields("kind","seconds","percent","approximate","deadlineMillis"); val kind=ModeKind.valueOf(str("kind"));require(kind!=ModeKind.MEDIA_VOLUME || o.has("percent")); PhoneCommand.TemporaryMode(kind,integer("seconds",1..86400),integer("percent",0..100,0),bool("approximate",false), if (o.has("deadlineMillis")) num("deadlineMillis").also { require(it > 0) } else null) }
+   "settings" -> {
+    fields("kind")
+    val k = str("kind")
+    require(k in listOf("wifi", "bluetooth", "internet", "conectividad", "ajustes"))
+    PhoneCommand.Settings(k)
+   }
+   "save_place" -> {
+    fields("alias", "address")
+    val a = str("alias")
+    require(a in listOf("casa", "trabajo"))
+    PhoneCommand.SavePlace(a, str("address"))
+   }
+   "media" -> {
+    fields("operation", "packageName")
+    val pkg = if (o.has("packageName")) str("packageName") else null
+    require(pkg == null || Regex("[a-zA-Z][a-zA-Z0-9_.]+").matches(pkg))
+    PhoneCommand.Media(MediaOp.valueOf(str("operation")), pkg)
+   }
+   "temporary_mode" -> {
+    fields("kind", "seconds", "percent", "approximate", "deadlineMillis")
+    val kind = ModeKind.valueOf(str("kind"))
+    require(kind != ModeKind.MEDIA_VOLUME || o.has("percent"))
+    PhoneCommand.TemporaryMode(kind, integer("seconds", 1..86400), integer("percent", 0..100, 0), bool("approximate", false),
+      if (o.has("deadlineMillis")) num("deadlineMillis").also { require(it > 0) } else null)
+   }
    "end_mode" -> { fields(); PhoneCommand.EndMode }
    else -> throw IllegalArgumentException("Capacidad no admitida")
   }

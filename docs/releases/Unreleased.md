@@ -14,6 +14,7 @@
 - Los ajustes de la pantalla principal (contactos, modos, señales, horario nocturno) pasan a `SettingsActions`.
 - La sesión de voz y texto del panel (identidad del pedido sobre `SessionLifecycle`, captura del micrófono y audio retenido para reintentar) pasa a `FloatingSessionController`. La captura de pantalla y el flujo heredado de grabación no se movieron.
 - **Trabajo de fondo acotado:** los trabajos de la bitácora, el catálogo, el latido de estado y el buzón ya no crean un hilo por ejecución: usan el `BackgroundScope` de la app (corrutinas con `SupervisorJob` y hasta 4 hilos, más un pool de hasta 4 hilos para los trabajos del sistema). Lo mismo los disparos del programador de Instinct y el widget. Nueva guía [`architecture/persistence.md`](../architecture/persistence.md): cuándo usar DataStore, SQLite o un archivo atómico en `noBackupFilesDir`, y dónde está cada store hoy.
+- **Ícono más liviano:** el primer plano del ícono pasa de un JPEG opaco de 332 KB a un WebP con transparencia de 78 KB (`drawable-nodpi/ic_ping_assist_foreground.webp`), con el mismo aspecto sobre el fondo del ícono. Se reformatearon, sin cambiar la lógica, las líneas más densas de `PhoneCommandCodec.kt` y `RoutineImportActivity.kt`.
 
 ## Diagnóstico y copias al día
 
