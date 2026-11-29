@@ -60,7 +60,7 @@ object BackupInventory {
     // «Insto mira» (1.30.0, 1.31.0): only settings are stored; what was on screen, the requests and the answers never are.
     // The Groq consent is per phone on purpose: a restored copy never sends a screen without asking again.
     Item("screen_context", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null,
-      "«Mirar la pantalla al abrir Insto», «Apps que Insto no mira», el consentimiento para Groq, «Preguntar antes de enviar la pantalla», «Leer respuestas en voz alta» y, desde 1.33.0, «Permitir que Insto toque y escriba en otras apps» y su modo: se eligen en cada teléfono, y las manos nunca se restauran encendidas"),
+      "«Mirar la pantalla al abrir Insto», «Apps que Insto no mira», el consentimiento para Groq, «Preguntar antes de enviar la pantalla», «Leer respuestas en voz alta» y, desde 1.33.0, «Permitir que Insto toque y escriba en otras apps» y su modo y, desde 1.34.0, «Mandar a Instinct sin vista previa» y «Avisarle a Instinct por WhatsApp que dejé una pantalla»: se eligen en cada teléfono, y las manos nunca se restauran encendidas"),
     // «Callar alarma con la voz» (1.25.0): nothing travels in a backup; it needs this phone's model and permissions.
     f("alarm-voice-enabled", Class.DEVICE_BOUND, null, "«Callar alarma con la voz»: se activa a mano en cada teléfono, con su modelo"),
     f("alarm-voice.properties", Class.DEVICE_BOUND, null, "palabras, ventana de escucha, volumen y modo diagnóstico de la función"),

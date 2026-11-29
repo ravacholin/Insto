@@ -69,7 +69,9 @@ def main():
     sources += [str(ROOT / "app/src/main/java/com/example/audio/VoiceSessionPolicy.kt")]
     sources += [str(ROOT / "app/src/main/java/com/example/context" / name) for name in (
         "SharedTextContext.kt", "ScreenContext.kt", "ScreenEntities.kt", "ScreenDeixis.kt", "ScreenContextBridge.kt",
-        "ScreenAnswer.kt", "ScreenAnswerClient.kt", "ScreenImage.kt")]
+        "ScreenAnswer.kt", "ScreenAnswerClient.kt", "ScreenImage.kt",
+        # Insto mira, fase 5 («Instinct con ojos»): payload, neutralization, image policy, client and session.
+        "ScreenForward.kt", "ScreenForwarder.kt", "ScreenForwardSession.kt")]
     sources += [str(ROOT / "app/src/main/java/com/example" / path) for path in (
         "assist/AutoSendGuard.kt", "assist/ShareConfirmationPolicy.kt", "assist/ShareSendAttempt.kt",
         "assist/WhatsAppSelectors.kt", "assist/AutoSendMetrics.kt", "assist/AutoSendHealth.kt",
@@ -86,7 +88,7 @@ def main():
         "VoiceSessionPolicyTest.kt", "VoiceCaptureTraceTest.kt")]
     tests += [ROOT / "app/src/test/java/com/example/context" / name for name in (
         "SharedTextContextTest.kt", "ScreenContextFlattenerTest.kt", "ScreenEntitiesTest.kt", "ScreenDeixisTest.kt",
-        "ScreenAnswerPromptTest.kt", "ScreenImageTest.kt")]
+        "ScreenAnswerPromptTest.kt", "ScreenImageTest.kt", "ScreenForwardTest.kt")]
     # Session identity and state machine; the ledger test also uses Android-backed auto-send types (Gradle only).
     tests += [ROOT / "app/src/test/java/com/example/session/SessionLifecycleTest.kt"]
     tests += [ROOT / "app/src/test/java/com/example/alarmvoice/AlarmVoiceLogicTest.kt"]

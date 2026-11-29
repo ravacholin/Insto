@@ -93,6 +93,27 @@ internal object ScreenBitmaps {
     }
   }
 
+  /**
+   * «Mandar a Instinct» (fase 5): [image] again at one reduction step (longer side and JPEG quality), in memory.
+   * Null when it cannot be decoded or encoded. Background thread only.
+   */
+  fun encode(image: ScreenImage, maxSide: Int, quality: Int): ByteArray? {
+    val decoded = BitmapFactory.decodeByteArray(image.jpeg, 0, image.jpeg.size) ?: return null
+    try {
+      val (width, height) = ScreenImageMath.reduced(decoded.width, decoded.height, maxSide)
+      val scaled = if (width == decoded.width && height == decoded.height) decoded
+        else Bitmap.createScaledBitmap(decoded, width, height, true)
+      try {
+        val out = ByteArrayOutputStream()
+        return if (scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)) out.toByteArray() else null
+      } finally {
+        if (scaled !== decoded) scaled.recycle()
+      }
+    } finally {
+      decoded.recycle()
+    }
+  }
+
   /** A small copy for the panel's thumbnail. */
   fun thumbnail(image: ScreenImage, maxSide: Int): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }

@@ -182,6 +182,13 @@ fun AssistOverlayScreen(
   handsEnabled: Boolean = false,
   handsUi: com.example.ui.HandsUi? = null,
   onPoint: () -> Unit = {},
+  /** «Mandar a Instinct» (Insto mira, fase 5): the button on both cards, the preview and its result. */
+  forwardUi: com.example.context.ForwardUi? = null,
+  onForwardScreen: () -> Unit = {},
+  onForwardIncludeImage: (Boolean) -> Unit = {},
+  onForwardSend: () -> Unit = {},
+  onForwardCancel: () -> Unit = {},
+  onForwardRetry: () -> Unit = {},
 ) {
   var showExamples by rememberSaveable { mutableStateOf(false) }
   var setupExpanded by rememberSaveable { mutableStateOf(false) }
@@ -292,14 +299,21 @@ fun AssistOverlayScreen(
             }
           }
 
+          val forwarding = forwardUi?.phase?.let { it != com.example.context.ForwardUi.Phase.IDLE } == true
           state.screenContext?.let { screen ->
             ScreenContextCard(screen, enabled = !busy && !state.screenZoneBusy, onRemove = onRemoveScreen, onEntity = onScreenEntity,
-              onRemoveImage = onRemoveScreenImage, onMarkZone = onMarkScreenZone, onDiscardZone = onDiscardScreenZone)
+              onRemoveImage = onRemoveScreenImage, onMarkZone = onMarkScreenZone, onDiscardZone = onDiscardScreenZone,
+              onForward = onForwardScreen.takeIf { !forwarding && !simpleMode })
           }
           state.screenAnswer?.let { answer ->
             ScreenAnswerCard(answer, busy = busy, onCopy = onCopyScreenAnswer, onClose = onCloseScreenAnswer,
               onRetry = onRetryScreenAnswer, onConfigureKey = if (answer.withImage) onConfigureGeminiForScreen else onConfigureGroq,
-              onStop = onStopScreenSpeech)
+              onStop = onStopScreenSpeech,
+              onForward = onForwardScreen.takeIf { !forwarding && state.screenContext != null && !answer.loading })
+          }
+          forwardUi?.let { forward ->
+            ScreenForwardCard(forward, onIncludeImage = onForwardIncludeImage, onSend = onForwardSend, onCancel = onForwardCancel,
+              onRetry = onForwardRetry, onOpenSettings = onOpenSettings)
           }
           if (state.screenHint && state.screenContext == null) {
             Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
@@ -576,6 +590,7 @@ private fun ScreenAnswerCard(
   onRetry: () -> Unit,
   onConfigureKey: () -> Unit,
   onStop: () -> Unit,
+  onForward: (() -> Unit)? = null,
 ) {
   val colors = MaterialTheme.colorScheme
   Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
@@ -606,6 +621,8 @@ private fun ScreenAnswerCard(
         }
         else if (answer.canRetry) TextButton(onClick = onRetry, enabled = !busy,
           modifier = Modifier.testTag("overlay_screen_answer_retry")) { Text(stringResource(R.string.screen_answer_retry)) }
+        if (onForward != null) TextButton(onClick = onForward, enabled = !busy,
+          modifier = Modifier.testTag("overlay_screen_answer_forward")) { Text(stringResource(R.string.screen_forward_button)) }
         if (!answer.loading) TextButton(onClick = onClose, modifier = Modifier.testTag("overlay_screen_answer_close")) {
           Text(stringResource(R.string.screen_answer_close))
         }
@@ -623,6 +640,7 @@ private fun ScreenContextCard(
   onRemoveImage: () -> Unit = {},
   onMarkZone: () -> Unit = {},
   onDiscardZone: () -> Unit = {},
+  onForward: (() -> Unit)? = null,
 ) {
   val colors = MaterialTheme.colorScheme
   Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
@@ -674,6 +692,8 @@ private fun ScreenContextCard(
       }
       Text(stringResource(R.string.overlay_screen_hint), color = colors.onSurfaceVariant,
         style = MaterialTheme.typography.labelSmall)
+      if (onForward != null) OutlinedButton(onClick = onForward, enabled = enabled,
+        modifier = Modifier.testTag("overlay_screen_forward_button")) { Text(stringResource(R.string.screen_forward_button)) }
     }
   }
 }

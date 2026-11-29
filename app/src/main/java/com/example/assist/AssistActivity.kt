@@ -227,6 +227,7 @@ class AssistActivity : ComponentActivity() {
         BackHandler(onBack = dismiss)
         val level = viewModel.floatingAmplitude.collectAsStateWithLifecycle()
         val hands by viewModel.screenHands.collectAsStateWithLifecycle()
+        val forward by viewModel.screenForwardUi.collectAsStateWithLifecycle()
         // With the marks on screen the panel is a compact bar: the app under it stays visible and its badges reachable.
         LaunchedEffect(hands.active) { compactWindow(hands.active) }
         val listenForHands = {
@@ -324,6 +325,12 @@ class AssistActivity : ComponentActivity() {
           handsEnabled = handsEnabled,
           handsUi = hands,
           onPoint = viewModel::startScreenHands,
+          forwardUi = forward,
+          onForwardScreen = { viewModel.forwardScreenToInstinct { finish() } },
+          onForwardIncludeImage = viewModel::setScreenForwardImage,
+          onForwardSend = viewModel::confirmScreenForward,
+          onForwardCancel = viewModel::cancelScreenForward,
+          onForwardRetry = viewModel::retryScreenForward,
         )
         }
         // «Marcar zona»: full screen over the panel, on the capture of the whole screen.
