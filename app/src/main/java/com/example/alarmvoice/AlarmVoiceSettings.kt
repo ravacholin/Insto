@@ -44,6 +44,10 @@ class AlarmVoiceSettings(context: Context) {
   fun windowSeconds(): Int = props().getProperty("window")?.toIntOrNull()?.coerceIn(MIN_WINDOW, MAX_WINDOW) ?: DEFAULT_WINDOW
   fun setWindowSeconds(value: Int) = save { setProperty("window", value.coerceIn(MIN_WINDOW, MAX_WINDOW).toString()) }
 
+  /** Seconds the alarm rings untouched (full volume, microphone closed) before Insto ducks it and listens. */
+  fun delaySeconds(): Int = props().getProperty("delay")?.toIntOrNull()?.coerceIn(0, MAX_DELAY) ?: DEFAULT_DELAY
+  fun setDelaySeconds(value: Int) = save { setProperty("delay", value.coerceIn(0, MAX_DELAY).toString()) }
+
   fun duckEnabled(): Boolean = props().getProperty("duck")?.toBooleanStrictOrNull() ?: true
   fun setDuckEnabled(value: Boolean) = save { setProperty("duck", value.toString()) }
 
@@ -59,6 +63,9 @@ class AlarmVoiceSettings(context: Context) {
     const val MIN_WINDOW = 10
     const val MAX_WINDOW = 180
     const val DEFAULT_DUCK_PERCENT = 40
+    const val DEFAULT_DELAY = 0
+    const val MAX_DELAY = 120
+    val DELAY_CHOICES = listOf(0, 5, 10, 20, 30, 60)
     val WINDOW_CHOICES = listOf(15, 30, 60, 90, 120)
     val DUCK_CHOICES = listOf(20, 30, 40, 50, 60)
   }

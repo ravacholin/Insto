@@ -105,6 +105,11 @@ class AlarmVoiceStopService : Service() {
       AlarmVoiceLog.add(this, "No se pudo cargar el modelo de voz")
       AlarmVoiceCoordinator.finishUi("No se pudo cargar el modelo de voz."); return
     }
+    if (!test) waitBeforeListening(id, settings.delaySeconds())?.let { reason ->
+      AlarmVoiceLog.add(this, "Fin de la espera previa: $reason")
+      AlarmVoiceCoordinator.finishUi(if (reason == "alarma apagada a mano") "La alarma ya no está sonando." else "Dejé de escuchar.")
+      return
+    }
     if (!test && settings.duckEnabled()) AlarmVolumeDucker.duck(this, settings.duckPercent())
 
     val rate = SAMPLE_RATE
@@ -185,6 +190,30 @@ class AlarmVoiceStopService : Service() {
         outcome.startsWith("error") -> "No se pudo escuchar ($outcome)."
         else -> "Dejé de escuchar."
       })
+    }
+  }
+
+  /**
+   * Lets the alarm ring at its own volume for [seconds] before ducking and opening the microphone. Returns why the
+   * wait ended early (stop requested, alarm turned off), or null once it ran out and listening should start.
+   */
+  private fun waitBeforeListening(id: Long, seconds: Int): String? {
+    if (seconds <= 0) return null
+    AlarmVoiceLog.add(this, "Espero $seconds s antes de escuchar")
+    val ui = AlarmVoiceCoordinator.state
+    val deadline = System.currentTimeMillis() + seconds * 1000L
+    var lastSecond = -1
+    while (true) {
+      val now = System.currentTimeMillis()
+      if (now >= deadline) return null
+      stopReason.get()?.let { return it }
+      if (!AlarmVoiceCoordinator.isCurrent(id)) return "alarma apagada a mano"
+      val remaining = ((deadline - now + 999) / 1000).toInt()
+      if (remaining != lastSecond) {
+        lastSecond = remaining
+        ui.value = AlarmVoiceUiState(status = "Empiezo a escuchar en…", remainingSeconds = remaining)
+      }
+      Thread.sleep(100)
     }
   }
 
