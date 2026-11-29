@@ -21,7 +21,7 @@ class ScreenPlanner(
   private val key: () -> String?,
   private val transport: Interceptor? = null,
   private val timeoutMillis: Long = 20_000L,
-  private val base64: (ByteArray) -> String = { java.util.Base64.getEncoder().encodeToString(it) },
+  private val base64: (ByteArray) -> String = { kotlin.io.encoding.Base64.Default.encode(it) },
 ) {
   class Failure(val kind: Kind) : Exception(kind.name)
   enum class Kind { MISSING_KEY, AUTH, QUOTA, TIMEOUT, NETWORK, SERVER }
