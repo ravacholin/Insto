@@ -56,6 +56,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -85,6 +86,7 @@ import com.example.data.VolumeKeyTrigger
 import com.example.data.WhatsAppFlavor
 import com.example.ui.AccessibilitySetup
 import com.example.ui.PingAssistUiState
+import com.example.ui.RecordingUiState
 import com.example.ui.components.PingOrb
 import com.example.whatsapp.PhoneNumberUtils
 
@@ -125,6 +127,8 @@ fun AssistantHomeScreen(
   onClearLogs: () -> Unit,
   onDismissBanner: () -> Unit,
   modifier: Modifier = Modifier,
+  /** The orb's live state ([com.example.ui.MainViewModel.recordingUi]); without it, [PingAssistUiState.recordingState]. */
+  recording: State<RecordingUiState>? = null,
 ) {
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
@@ -232,6 +236,7 @@ fun AssistantHomeScreen(
           onStopAndSend = onStopAndSend,
           onCancelRecording = onCancelRecording,
           onRequestAudioPermission = onRequestAudioPermission,
+          recording = recording,
         )
       }
     }
@@ -254,6 +259,7 @@ private fun HomeContent(
   onStopAndSend: () -> Unit,
   onCancelRecording: () -> Unit,
   onRequestAudioPermission: () -> Unit,
+  recording: State<RecordingUiState>? = null,
 ) {
   val prefs = uiState.preferences
   val route = uiState.effectiveRoute
@@ -324,9 +330,10 @@ private fun HomeContent(
           color = MaterialTheme.colorScheme.onSurfaceVariant,
           textAlign = TextAlign.Center,
         )
+        LiveRecording(recording, uiState.recordingState) { recordingState ->
         PingOrb(
           contactName = displayContact?.displayName,
-          recordingState = uiState.recordingState,
+          recordingState = recordingState,
           hasAudioPermission = hasAudioPermission,
           holdBehavior = prefs.orbHoldBehavior,
           onTapOpenChat = {
@@ -339,6 +346,7 @@ private fun HomeContent(
           orbSize = if (simple) 150.dp else 168.dp,
           compactMode = simple,
         )
+        }
       }
 
       run {
@@ -633,4 +641,10 @@ private fun PinnedContactCard(
       }
     }
   }
+}
+
+/** Reads the recording state in its own scope, so its 65 ms ticks recompose only the orb, not the home screen. */
+@Composable
+private fun LiveRecording(recording: State<RecordingUiState>?, fallback: RecordingUiState, content: @Composable (RecordingUiState) -> Unit) {
+  content(recording?.value ?: fallback)
 }

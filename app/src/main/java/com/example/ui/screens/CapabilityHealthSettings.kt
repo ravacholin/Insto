@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -16,7 +17,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -46,7 +46,7 @@ internal fun CapabilityHealthSettings() {
   val runtime = remember(context) { CapabilityHealthRuntime.start(context) }
   val engine = runtime.engine
   val scope = rememberCoroutineScope()
-  val snapshot by engine.snapshots.collectAsState()
+  val snapshot by engine.snapshots.collectAsStateWithLifecycle()
   var job by remember { mutableStateOf<Job?>(null) }
   var consent by remember { mutableStateOf<HealthCheck?>(null) }
   var note by remember { mutableStateOf<String?>(null) }

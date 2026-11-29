@@ -71,6 +71,7 @@ class MainActivity : ComponentActivity() {
     setContent {
       PingAssistTheme {
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+        val recording = viewModel.recordingUi.collectAsStateWithLifecycle()
         val lifecycleOwner = LocalLifecycleOwner.current
 
         var editorTarget by remember {
@@ -166,6 +167,7 @@ class MainActivity : ComponentActivity() {
 
         AssistantHomeScreen(
           uiState = uiState,
+          recording = recording,
           hasAudioPermission = hasAudioPermission,
           onEditContactClick = { editorTarget = ContactEditorTarget.PRIMARY },
           onEditDrivingContactClick = { editorTarget = ContactEditorTarget.DRIVING },
