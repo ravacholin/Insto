@@ -178,6 +178,10 @@ fun AssistOverlayScreen(
   simpleMode: Boolean = false,
   /** A few of the person's learned phrases, offered next to the built-in examples. */
   learnedPhrases: List<String> = emptyList(),
+  /** «Manos» (Insto mira, fase 4): «Señalar» shows when the switch is on; [handsUi] carries its last message and log. */
+  handsEnabled: Boolean = false,
+  handsUi: com.example.ui.HandsUi? = null,
+  onPoint: () -> Unit = {},
 ) {
   var showExamples by rememberSaveable { mutableStateOf(false) }
   var setupExpanded by rememberSaveable { mutableStateOf(false) }
@@ -308,6 +312,21 @@ fun AssistOverlayScreen(
                 }
               }
             }
+          }
+
+          if (handsEnabled && idleControls && !simpleMode) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+              OutlinedButton(onClick = onPoint, modifier = Modifier.testTag("overlay_hands_point")) {
+                Text(stringResource(R.string.overlay_hands_point))
+              }
+              Spacer(Modifier.width(8.dp))
+              Text(handsUi?.message ?: stringResource(R.string.overlay_hands_point_hint), color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+          }
+          handsUi?.log?.lastOrNull()?.let { done ->
+            Text(done, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
+              modifier = Modifier.testTag("overlay_hands_log"))
           }
 
           if (setupItems.isNotEmpty()) {

@@ -59,6 +59,11 @@ class AccessibilityUiTree(private val root: AccessibilityNodeInfo) : UiTree {
         enabled = node.isEnabled,
         showingHint = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && node.isShowingHintText,
         bounds = UiNode.Box(rect.left, rect.top, rect.right, rect.bottom),
+        scrollable = node.isScrollable,
+        checkable = node.isCheckable,
+        checked = node.isChecked,
+        password = node.isPassword,
+        hint = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) node.hintText?.toString()?.take(200) else null,
       )
     }
   }

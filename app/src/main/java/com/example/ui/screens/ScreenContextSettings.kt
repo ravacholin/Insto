@@ -29,6 +29,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.context.ScreenContextSettings
+import com.example.context.HandsMode
 import com.example.context.ScreenImageMode
 import com.example.ui.components.SettingsChoices
 import com.example.ui.components.SettingsDescription
@@ -54,6 +55,9 @@ internal fun ScreenContextSettingsSection() {
   var readAloud by remember { mutableStateOf(settings.readAloud()) }
   var imageConsent by remember { mutableStateOf(settings.imageConsent()) }
   var imageMode by remember { mutableStateOf(settings.imageMode()) }
+  var handsEnabled by remember { mutableStateOf(settings.handsEnabled()) }
+  var handsMode by remember { mutableStateOf(settings.handsMode()) }
+  var explainHands by remember { mutableStateOf(false) }
   var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
   var picking by remember { mutableStateOf(false) }
   LaunchedEffect(Unit) {
@@ -111,6 +115,38 @@ internal fun ScreenContextSettingsSection() {
     imageConsent = false
     settings.setImageConsent(false)
   }, modifier = Modifier.testTag("screen_revoke_image_consent")) { Text(stringResource(R.string.settings_screen_image_consent_revoke)) }
+  HorizontalDivider()
+  Text(stringResource(R.string.settings_screen_hands), style = MaterialTheme.typography.titleMedium)
+  SettingsSwitch(stringResource(R.string.settings_screen_hands_switch), handsEnabled, { on ->
+    if (on && !settings.handsExplained()) explainHands = true
+    else { handsEnabled = on; settings.setHandsEnabled(on) }
+  }, stringResource(R.string.settings_screen_hands_switch_description))
+  if (handsEnabled) {
+    Text(stringResource(R.string.settings_screen_hands_mode), style = MaterialTheme.typography.bodyLarge)
+    val handsLabels = mapOf(
+      HandsMode.CONFIRM_EACH to stringResource(R.string.settings_screen_hands_confirm_each),
+      HandsMode.CONTINUE_LOW_RISK to stringResource(R.string.settings_screen_hands_continue),
+    )
+    SettingsChoices(HandsMode.entries, handsMode, {
+      handsMode = it
+      settings.setHandsMode(it)
+    }, label = { handsLabels.getValue(it) }, itemModifier = { Modifier.testTag("screen_hands_mode_${it.name.lowercase()}") })
+    SettingsDescription(stringResource(R.string.settings_screen_hands_mode_description))
+  }
+  if (explainHands) AlertDialog(
+    onDismissRequest = { explainHands = false },
+    title = { Text(stringResource(R.string.settings_screen_hands_dialog_title)) },
+    text = { Text(stringResource(R.string.settings_screen_hands_dialog_text)) },
+    confirmButton = {
+      TextButton(onClick = {
+        explainHands = false
+        settings.setHandsExplained(true)
+        settings.setHandsEnabled(true)
+        handsEnabled = true
+      }, modifier = Modifier.testTag("screen_hands_accept")) { Text(stringResource(R.string.settings_screen_hands_dialog_accept)) }
+    },
+    dismissButton = { TextButton(onClick = { explainHands = false }) { Text(stringResource(R.string.overlay_cancel)) } },
+  )
   HorizontalDivider()
   Text(stringResource(R.string.settings_screen_excluded), style = MaterialTheme.typography.titleMedium)
   if (excluded.isEmpty()) SettingsDescription(stringResource(R.string.settings_screen_excluded_empty))

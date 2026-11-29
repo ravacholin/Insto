@@ -15,11 +15,20 @@ data class UiNode(
   val bounds: Box = Box(0, 0, 0, 0),
   /** An empty field that reports its placeholder («Mensaje») as text. */
   val showingHint: Boolean = false,
+  /** Insto mira, fase 4 («manos»): what the marks need. Defaults keep the selectors and their fixtures unchanged. */
+  val scrollable: Boolean = false,
+  val checkable: Boolean = false,
+  val checked: Boolean = false,
+  val password: Boolean = false,
+  val hint: String? = null,
 ) {
   data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int) {
     val width: Int get() = right - left
     val height: Int get() = bottom - top
     val centerY: Int get() = (top + bottom) / 2
+    val centerX: Int get() = (left + right) / 2
+    fun contains(other: Box) = other.left >= left && other.top >= top && other.right <= right && other.bottom <= bottom
+    fun containsPoint(x: Int, y: Int) = x in left until right && y in top until bottom
   }
 
   /** Text first, like the previous inline lookups; the description when there is no text. */

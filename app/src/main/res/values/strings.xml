@@ -257,4 +257,24 @@
     <string name="settings_screen_pick_search">Buscar app</string>
     <string name="settings_screen_system_hint">Con el gesto del asistente, Android también tiene que permitirlo: «Usar texto de la pantalla» (y «Usar captura de pantalla» para la imagen) en los ajustes del asistente predeterminado. La burbuja, el volumen y el mosaico usan la Accesibilidad de Insto; el widget abre el panel sin pantalla.</string>
     <string name="settings_screen_open_assistant">Abrir ajustes del asistente</string>
+    <!-- Insto mira, fase 4: manos -->
+    <string name="overlay_hands_point">Señalar</string>
+    <string name="overlay_hands_point_hint">Numera lo que se puede tocar en la app de abajo</string>
+    <string name="hands_will_type">Va a escribir exactamente:</string>
+    <string name="hands_confirm">Confirmar</string>
+    <string name="hands_stop">Parar</string>
+    <string name="hands_mic">Hablar</string>
+    <string name="hands_listening">Escuchando…</string>
+    <string name="hands_plan_step">Paso %1$d de 6</string>
+    <string name="hands_marks_count">%1$d elementos numerados</string>
+    <string name="settings_screen_hands">Manos</string>
+    <string name="settings_screen_hands_switch">Permitir que Insto toque y escriba en otras apps</string>
+    <string name="settings_screen_hands_switch_description">Solo cuando lo pedís desde el panel: «Señalar», «tocá el 3», «escribí \"hola\" en el 2», «bajá», «volvé». Cada paso se resalta y se confirma.</string>
+    <string name="settings_screen_hands_dialog_title">¿Dejar que Insto toque y escriba?</string>
+    <string name="settings_screen_hands_dialog_text">Con esto, Insto puede tocar botones, escribir en campos y desplazarse en la app que tenés abierta, usando la Accesibilidad. Solo lo hace cuando se lo pedís desde el panel, después de numerar los elementos, resaltar el elegido y pedirte que confirmes. Nunca lo dispara Instinct, el buzón, las rutinas ni las propuestas.\n\nNunca toca campos de contraseña, pantallas protegidas, las apps de «Apps que Insto no mira», Insto, el teléfono bloqueado, Ajustes, permisos, instalaciones ni compras de Google Play. Enviar, pagar, comprar, borrar o aceptar siempre piden tu confirmación.\n\nLo que escribe y lo que se ve en pantalla no se guarda: solo cuenta cuántas acciones hizo y cómo terminaron.</string>
+    <string name="settings_screen_hands_dialog_accept">Permitir</string>
+    <string name="settings_screen_hands_mode">Confirmación</string>
+    <string name="settings_screen_hands_confirm_each">Confirmar cada paso</string>
+    <string name="settings_screen_hands_continue">Seguir sin preguntar los pasos de bajo riesgo (hasta 6)</string>
+    <string name="settings_screen_hands_mode_description">Los pasos de riesgo alto (enviar, pagar, transferir, comprar, confirmar, borrar, aceptar, permitir, instalar, publicar, cerrar sesión) y escribir siempre piden confirmación. «Hacé que…» manda a Gemini una imagen de la pantalla con los números y necesita el consentimiento para imágenes.</string>
 </resources>

@@ -157,17 +157,23 @@ object ScreenContextFlattener {
     return ordered.filter { seen.add(it.text.lowercase()) }
   }
 
-  private fun rows(lines: List<Line>): List<Line> {
-    val byTop = lines.withIndex().sortedWith(compareBy({ it.value.top }, { it.index })).map { it.value }
-    val result = ArrayList<Line>(byTop.size)
-    var row = mutableListOf<Line>()
-    for (line in byTop) {
-      if (row.isNotEmpty() && line.top - row.first().top > ROW_TOLERANCE_PX) {
-        result += row.sortedBy { it.left }; row = mutableListOf()
+  private fun rows(lines: List<Line>): List<Line> = readingOrder(lines, { it.top }, { it.left })
+
+  /**
+   * Reading order shared with the marks of the fourth phase: top to bottom and, inside a row
+   * ([ROW_TOLERANCE_PX]), left to right. Stable for equal coordinates.
+   */
+  fun <T> readingOrder(items: List<T>, top: (T) -> Int, left: (T) -> Int): List<T> {
+    val byTop = items.withIndex().sortedWith(compareBy({ top(it.value) }, { it.index })).map { it.value }
+    val result = ArrayList<T>(byTop.size)
+    var row = mutableListOf<T>()
+    for (item in byTop) {
+      if (row.isNotEmpty() && top(item) - top(row.first()) > ROW_TOLERANCE_PX) {
+        result += row.sortedBy(left); row = mutableListOf()
       }
-      row += line
+      row += item
     }
-    result += row.sortedBy { it.left }
+    result += row.sortedBy(left)
     return result
   }
 

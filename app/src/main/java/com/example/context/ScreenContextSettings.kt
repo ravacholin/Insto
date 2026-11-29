@@ -45,6 +45,20 @@ class ScreenContextSettings(context: Context) {
       ?: ScreenImageMode.WHEN_NEEDED
   fun setImageMode(value: ScreenImageMode) { prefs.edit().putString(KEY_IMAGE_MODE, value.name).apply() }
 
+  /**
+   * «Permitir que Insto toque y escriba en otras apps» (fase 4): OFF by default and per phone (never restored from a
+   * backup). [handsExplained]: the explanation dialog was shown and accepted once.
+   */
+  fun handsEnabled(): Boolean = prefs.getBoolean(KEY_HANDS, false)
+  fun setHandsEnabled(value: Boolean) { prefs.edit().putBoolean(KEY_HANDS, value).apply() }
+  fun handsExplained(): Boolean = prefs.getBoolean(KEY_HANDS_EXPLAINED, false)
+  fun setHandsExplained(value: Boolean) { prefs.edit().putBoolean(KEY_HANDS_EXPLAINED, value).apply() }
+
+  /** «Confirmar cada paso» (default) or «Seguir sin preguntar los pasos de bajo riesgo». */
+  fun handsMode(): HandsMode =
+    prefs.getString(KEY_HANDS_MODE, null)?.let { stored -> HandsMode.entries.firstOrNull { it.name == stored } } ?: HandsMode.CONFIRM_EACH
+  fun setHandsMode(value: HandsMode) { prefs.edit().putString(KEY_HANDS_MODE, value.name).apply() }
+
   /** Whether a request that sends the image must show the image consent dialog first. */
   fun needsImageConsentDialog(): Boolean = !imageConsent() || askBeforeSending()
 
@@ -60,5 +74,11 @@ class ScreenContextSettings(context: Context) {
     private const val KEY_EXCLUDED = "excluded_packages"
     private const val KEY_IMAGE_CONSENT = "image_consent"
     private const val KEY_IMAGE_MODE = "image_mode"
+    private const val KEY_HANDS = "hands_enabled"
+    private const val KEY_HANDS_EXPLAINED = "hands_explained"
+    private const val KEY_HANDS_MODE = "hands_mode"
   }
 }
+
+/** How «manos» confirms: every step, or only steps that are not low risk (at most six in a row). */
+enum class HandsMode { CONFIRM_EACH, CONTINUE_LOW_RISK }

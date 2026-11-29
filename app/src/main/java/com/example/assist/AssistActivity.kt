@@ -45,6 +45,8 @@ class AssistActivity : ComponentActivity() {
   private val viewModel: MainViewModel by viewModels()
   private var warmup: Job? = null
   private var autoSendEnabled by mutableStateOf(false)
+  /** «Permitir que Insto toque y escriba en otras apps», read again on every resume. */
+  private var handsEnabled by mutableStateOf(false)
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -224,6 +226,18 @@ class AssistActivity : ComponentActivity() {
         val dismiss = { viewModel.dismissFloatingAssistant(); finish() }
         BackHandler(onBack = dismiss)
         val level = viewModel.floatingAmplitude.collectAsStateWithLifecycle()
+        val hands by viewModel.screenHands.collectAsStateWithLifecycle()
+        // With the marks on screen the panel is a compact bar: the app under it stays visible and its badges reachable.
+        LaunchedEffect(hands.active) { compactWindow(hands.active) }
+        val listenForHands = {
+          hasMic = hasMicrophonePermission()
+          if (hasMic) viewModel.startFloatingListening { finish() }
+          else { startAfterPermission = true; permission.launch(Manifest.permission.RECORD_AUDIO) }
+        }
+        if (hands.active) {
+          com.example.ui.screens.ScreenHandsBar(hands, state.mode, onMicrophone = listenForHands,
+            onStop = viewModel::stopScreenHands, onConfirm = viewModel::confirmScreenHands)
+        } else
         androidx.compose.runtime.CompositionLocalProvider(com.example.ui.screens.LocalFloatingLevel provides level) {
         AssistOverlayScreen(
           state = state,
@@ -307,6 +321,9 @@ class AssistActivity : ComponentActivity() {
           onDismissOverlay = dismiss,
           simpleMode = carMode,
           learnedPhrases = phraseSuggestions,
+          handsEnabled = handsEnabled,
+          handsUi = hands,
+          onPoint = viewModel::startScreenHands,
         )
         }
         // «Marcar zona»: full screen over the panel, on the capture of the whole screen.
@@ -334,6 +351,7 @@ class AssistActivity : ComponentActivity() {
     com.example.phone.AndroidShortcutEngine.of(this).visible(this)
     viewModel.resumeFloatingAssistant()
     autoSendEnabled = PingAutoSendAccessibilityService.isEnabled(this)
+    handsEnabled = com.example.context.ScreenContextSettings(this).handsEnabled()
     viewModel.prepareFloatingAssistant()
   }
 
@@ -392,6 +410,24 @@ class AssistActivity : ComponentActivity() {
     viewModel.pauseFloatingAssistant()
     viewModel.detachInstinctProposals()
     super.onStop()
+  }
+
+  /**
+   * The compact bar: the window shrinks to its content at the bottom, lets touches outside it reach the app below
+   * (FLAG_NOT_TOUCH_MODAL) and does not take focus (FLAG_NOT_FOCUSABLE), so «volvé» and typing go to that app.
+   */
+  private fun compactWindow(compact: Boolean) {
+    val flags = WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+    if (compact) {
+      window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.WRAP_CONTENT)
+      window.setGravity(android.view.Gravity.BOTTOM)
+      window.addFlags(flags)
+      window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    } else {
+      window.clearFlags(flags)
+      window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+      window.setLayout(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT)
+    }
   }
 
   private fun hasMicrophonePermission() = ContextCompat.checkSelfPermission(this,
