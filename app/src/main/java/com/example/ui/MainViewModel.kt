@@ -151,6 +151,12 @@ data class FloatingAssistantState(
   val autoSendHealth: com.example.assist.AutoSendHealth.Status? = null,
   /** Instinct's proposals waiting until the request in progress ends; none is shown over a draft or a confirmation. */
   val proposalsWaiting: Int = 0,
+  /** What was on screen under the panel (system assistant only). In memory; cleared when the panel closes. */
+  val screenContext: com.example.context.ScreenContext? = null,
+  /** The system sent no screen: «Usar texto de la pantalla» is off for the default assistant. */
+  val screenHint: Boolean = false,
+  /** The screen text a pending query would send, shown in its preview before it leaves the phone. */
+  val queryOutgoing: String? = null,
 )
 
 class MainViewModel @JvmOverloads constructor(
@@ -265,6 +271,13 @@ class MainViewModel @JvmOverloads constructor(
   }
   private data class QueryPreview(val text: String, val generation: Long)
   private var pendingQuery: QueryPreview? = null
+  /** The screen promoted to a quoted reference for exactly one request text («resumime esto»). */
+  private data class ScreenQuery(val text: String, val reference: SharedTextContext)
+  private var screenQuery: ScreenQuery? = null
+  /** The invocation whose screen this panel waits for; a delivery from another one is ignored. */
+  private var expectedScreenInvocation: String? = null
+  /** A screen that arrived during a request applies from the next one on. */
+  private var screenMinGeneration = 0L
   private var approvedQueryText: String? = null
   private var previewInvalidatedByEdit = false
   private val workflowStore = WorkflowStore(application)
@@ -466,8 +479,9 @@ class MainViewModel @JvmOverloads constructor(
   fun confirmFloatingAction(accept: Boolean, onDispatched: () -> Unit = {}) {
     pendingQuery?.let { query ->
       pendingQuery = null
-      floatingState.value = floatingState.value.copy(needsConfirmation = false, queryPreview = false)
+      floatingState.value = floatingState.value.copy(needsConfirmation = false, queryPreview = false, queryOutgoing = null)
       if (!accept || query.generation != floatingGeneration) {
+        screenQuery = null
         floatingState.value = floatingState.value.copy(status = "Consulta cancelada.")
         return
       }
@@ -824,6 +838,9 @@ class MainViewModel @JvmOverloads constructor(
     }
     retryLocalCommand = null; retryLocalText = null
     if (searchQuery == null) RequestSafetyPolicy.rejection(text)?.let { retainDecisionRequest(it); return true }
+    // «Resumime esto», «llamá a ese»: only with a screen and words that point at it. Valid for this request only.
+    screenQuery = null
+    if (searchQuery == null) resolveScreenDeixis(text, onDispatched)?.let { return it }
     val correction = Regex("^(?:mejor|cambia|cambiale|que dure|durante|a las?|de la|el segundo|la segunda|el primero|la primera)\\b").containsMatchIn(normalized)
     if (searchQuery == null && semanticDraft != null && (local !is PhoneRoute.Local || correction)) {
       workflow.invalidatePreview(); syncWorkflow()
@@ -1358,6 +1375,173 @@ class MainViewModel @JvmOverloads constructor(
     return generation == floatingGeneration
   }
 
+  private fun str(id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
+  private fun plural(id: Int, count: Int): String = getApplication<Application>().resources.getQuantityString(id, count, count)
+
+  /** The system assistant opened this panel and may send the screen for [invocationId]. Clears an older screen. */
+  fun expectScreenContext(invocationId: String) {
+    expectedScreenInvocation = invocationId
+    screenQuery = null
+    floatingState.value = floatingState.value.copy(screenContext = null, screenHint = false)
+  }
+
+  /**
+   * Shows the screen that was under the panel. Unlike [setFloatingContext] it changes nothing else: the microphone,
+   * the draft, a plan or a request being interpreted continue as they were. A screen that arrives while a request is
+   * interpreted applies only to the next one. Deliveries from another invocation or older than 15 s are ignored.
+   */
+  fun attachScreenContext(delivery: com.example.context.ScreenContextBridge.Delivery, now: Long = android.os.SystemClock.elapsedRealtime()) {
+    if (!com.example.context.ScreenContextBridge.accepts(delivery, expectedScreenInvocation, now)) return
+    expectedScreenInvocation = null
+    com.example.context.ScreenContextBridge.clear(delivery.invocationId)
+    when (val capture = delivery.capture) {
+      is com.example.context.ScreenContextBridge.Capture.Read -> {
+        val state = floatingState.value
+        val busy = decidingRequest || transcribingAudio || state.mode == FloatingMode.SENDING
+        screenMinGeneration = if (busy) floatingGeneration + 1 else 0L
+        floatingState.value = state.copy(screenContext = capture.context, screenHint = false)
+      }
+      com.example.context.ScreenContextBridge.Capture.Unavailable ->
+        floatingState.value = floatingState.value.copy(screenContext = null, screenHint = true)
+      com.example.context.ScreenContextBridge.Capture.Skipped -> Unit
+    }
+  }
+
+  /** «Quitar»: the screen is forgotten; a query preview that would send it is cancelled. */
+  fun removeScreenContext() {
+    if (screenQuery != null && pendingQuery?.text == screenQuery?.text) {
+      pendingQuery = null; approvedQueryText = null
+      floatingState.value = floatingState.value.copy(needsConfirmation = false, queryPreview = false)
+    }
+    screenQuery = null
+    floatingState.value = floatingState.value.copy(screenContext = null, screenHint = false, queryOutgoing = null)
+  }
+
+  fun dismissScreenHint() { floatingState.value = floatingState.value.copy(screenHint = false) }
+
+  /** A chip: the same local path as the spoken request, with its confirmations. */
+  fun useScreenEntity(entity: com.example.context.ScreenEntity, onDispatched: () -> Unit) {
+    val state = floatingState.value
+    if (state.screenContext?.entities?.contains(entity) != true || state.mode == FloatingMode.SENDING) return
+    if (entity.kind in COPY_KINDS) { copyScreenValue(entity); return }
+    if (activeWorkflow()?.confirmed == true || activeProposal != null) {
+      floatingState.value = state.copy(error = str(com.example.R.string.screen_busy)); return
+    }
+    enterFloatingTextMode() // A tap is a new request: it stops the microphone like focusing the text field.
+    learningPreview = null; patternExample = null
+    semanticDraft = null; conversation.clear(); clarification = null; clarificationRequest = null
+    confirmation = null; cameraCommand = null; contactsCommand = null; notificationsCommand = null
+    appChoiceCommand = null; contactChoiceCommand = null; calendarQuery = null; retryLocalCommand = null; retryLocalText = null
+    floatingState.value = floatingState.value.copy(needsConfirmation = false, appOptions = emptyList(), contactOptions = emptyList(),
+      needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false)
+    workflow.invalidatePreview(); syncWorkflow()
+    sessions.begin(com.example.session.SessionState.INTERPRETING)
+    applyScreenEntity(entity, onDispatched)
+  }
+
+  /** Null when the request does not use the screen; otherwise whether it was handled (always true). */
+  private fun resolveScreenDeixis(text: String, onDispatched: () -> Unit): Boolean? {
+    val state = floatingState.value
+    val screen = state.screenContext?.takeIf { floatingGeneration >= screenMinGeneration } ?: return null
+    // Text shared or selected explicitly wins over the screen; a pending choice or plan keeps its own replies.
+    if (state.sourceContext != null || activeWorkflow() != null || semanticDraft != null || clarification != null ||
+      confirmation != null || state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty()) return null
+    val intent = com.example.context.ScreenDeixis.resolve(text, screen) ?: return null
+    if (intent == com.example.context.ScreenDeixis.Intent.Query) {
+      previewScreenQuery(text, screen); return true
+    }
+    val matches = screen.entities.filter { it.kind in com.example.context.ScreenDeixis.kinds(intent) }
+    when (matches.size) {
+      0 -> retainDecisionRequest(str(when (intent) {
+        com.example.context.ScreenDeixis.Intent.Call -> com.example.R.string.screen_none_phone
+        com.example.context.ScreenDeixis.Intent.Schedule -> com.example.R.string.screen_none_date
+        com.example.context.ScreenDeixis.Intent.Open -> com.example.R.string.screen_none_url
+        else -> com.example.R.string.screen_none_copy
+      }))
+      1 -> applyScreenEntity(matches.single(), onDispatched)
+      else -> retainDecisionRequest(plural(when (intent) {
+        com.example.context.ScreenDeixis.Intent.Call -> com.example.R.plurals.screen_many_phone
+        com.example.context.ScreenDeixis.Intent.Schedule -> com.example.R.plurals.screen_many_date
+        com.example.context.ScreenDeixis.Intent.Open -> com.example.R.plurals.screen_many_url
+        else -> com.example.R.plurals.screen_many_copy
+      }, matches.size))
+    }
+    return true
+  }
+
+  /** The existing query preview, with the screen text shown before it leaves the phone. */
+  private fun previewScreenQuery(text: String, screen: com.example.context.ScreenContext) {
+    val reference = screen.asReference()
+    screenQuery = ScreenQuery(text, reference)
+    sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
+    pendingQuery = QueryPreview(text, floatingGeneration)
+    retainLocalAudio = true
+    floatingState.value = floatingState.value.copy(
+      mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
+      status = str(com.example.R.string.screen_query_preview, floatingState.value.contactName, screen.appLabel, reference.text.length),
+      needsConfirmation = true, queryPreview = true, queryOutgoing = reference.text, error = null)
+  }
+
+  private fun applyScreenEntity(entity: com.example.context.ScreenEntity, onDispatched: () -> Unit) {
+    when (entity.kind) {
+      com.example.context.ScreenEntity.Kind.PHONE -> runPhoneCommand(PhoneCommand.Dial(entity.value))
+      com.example.context.ScreenEntity.Kind.DATE -> scheduleScreenDate(entity)
+      com.example.context.ScreenEntity.Kind.URL -> openScreenUrl(entity, onDispatched)
+      else -> copyScreenValue(entity)
+    }
+  }
+
+  /** An event on that date, through the plan preview: nothing is written before the person confirms. */
+  private fun scheduleScreenDate(entity: com.example.context.ScreenEntity) {
+    val screen = floatingState.value.screenContext
+    val title = (screen?.title?.takeIf { it.isNotBlank() } ?: screen?.appLabel ?: "Evento").take(60)
+    val time = entity.time ?: run {
+      retainDecisionRequest(str(com.example.R.string.screen_date_needs_time))
+      if (pendingFloatingAudio == null) floatingState.value = floatingState.value.copy(text = "Agendá $title el ${entity.value} a las ")
+      return
+    }
+    val requestText = "agendá $title el ${entity.value} a las $time"
+    when (val route = CalendarRequestParser { java.util.Calendar.getInstance() }.create(title, entity.value, time, 3600, null)) {
+      is PhoneRoute.Local -> applyInterpretation(InterpretationResult.Direct(route.command), requestText)
+      is PhoneRoute.Clarify -> retainDecisionRequest(route.prompt)
+      is PhoneRoute.Unsupported -> retainDecisionRequest(route.message)
+      else -> retainDecisionRequest(str(com.example.R.string.screen_none_date))
+    }
+  }
+
+  private fun openScreenUrl(entity: com.example.context.ScreenEntity, onDispatched: () -> Unit) {
+    val uri = Uri.parse(entity.value)
+    if (uri.scheme?.lowercase() !in setOf("http", "https")) { retainDecisionRequest(str(com.example.R.string.screen_none_url)); return }
+    try {
+      getApplication<Application>().startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    } catch (_: RuntimeException) {
+      retainDecisionRequest(str(com.example.R.string.screen_link_unavailable)); return
+    }
+    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+    pendingFloatingAudio?.file?.delete()
+    pendingFloatingAudio = null
+    pendingTranscript = null
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = null)
+    onDispatched()
+  }
+
+  /** Writes to the clipboard; Insto never reads it. */
+  private fun copyScreenValue(entity: com.example.context.ScreenEntity) {
+    val app = getApplication<Application>()
+    val clipboard = app.getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager
+    val clip = android.content.ClipData.newPlainText(entity.kind.name, entity.value)
+    if (android.os.Build.VERSION.SDK_INT >= 33 && entity.kind != com.example.context.ScreenEntity.Kind.EMAIL) {
+      clip.description.extras = android.os.PersistableBundle().apply { putBoolean(android.content.ClipDescription.EXTRA_IS_SENSITIVE, true) }
+    }
+    val copied = clipboard?.let { runCatching { it.setPrimaryClip(clip) }.isSuccess } == true
+    if (!copied) { floatingState.value = floatingState.value.copy(error = str(com.example.R.string.screen_copy_failed)); return }
+    floatingState.value = floatingState.value.copy(error = null, status = str(when (entity.kind) {
+      com.example.context.ScreenEntity.Kind.CBU -> com.example.R.string.screen_copied_cbu
+      com.example.context.ScreenEntity.Kind.ALIAS -> com.example.R.string.screen_copied_alias
+      else -> com.example.R.string.screen_copied_email
+    }))
+  }
+
   fun setFloatingContext(context: SharedTextContext?, error: String? = null) {
     prepareFloatingAssistant()
     if (activeWorkflow()?.confirmed == true || floatingState.value.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) {
@@ -1597,7 +1781,9 @@ class MainViewModel @JvmOverloads constructor(
     confirmation = null
     cameraCommand = null
     contactsCommand = null
-    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null)
+    screenQuery = null; expectedScreenInvocation = null
+    com.example.context.ScreenContextBridge.clear()
+    floatingState.value = floatingState.value.copy(sourceContext = null, screenContext = null, screenHint = false, queryOutgoing = null, queryPreview = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null)
   }
 
   fun sendFloatingAudio(onDispatched: () -> Unit) {
@@ -1708,7 +1894,7 @@ class MainViewModel @JvmOverloads constructor(
         }
         return@launch
       }
-      if (floatingState.value.sourceContext != null) {
+      if (floatingState.value.sourceContext != null || screenQuery?.text == transcript) {
         dispatchFloatingTextQuery(transcript, onDispatched)
         return@launch
       }
@@ -1853,7 +2039,8 @@ class MainViewModel @JvmOverloads constructor(
         error = "Configurá el contacto de Instinct para enviar esta consulta.")
       return
     }
-    val payload = floatingState.value.sourceContext?.query(text) ?: text
+    val payload = floatingState.value.sourceContext?.query(text)
+      ?: screenQuery?.takeIf { it.text == text }?.reference?.query(text) ?: text
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a Instinct…")
     val result = WhatsAppDispatcher.sendWhatsAppText(getApplication(), contact.phoneNumber,
       payload, prefs.preferredFlavor, PingAutoSendAccessibilityService.isEnabled(getApplication()), contact.displayName, floatingReturnPackage)
@@ -1864,6 +2051,7 @@ class MainViewModel @JvmOverloads constructor(
       sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
       pendingFloatingAudio?.file?.delete()
       pendingFloatingAudio = null; pendingTranscript = null
+      screenQuery = null
       onDispatched()
     }
   }
@@ -2296,5 +2484,7 @@ class MainViewModel @JvmOverloads constructor(
   companion object {
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L
+    private val COPY_KINDS = setOf(com.example.context.ScreenEntity.Kind.CBU, com.example.context.ScreenEntity.Kind.ALIAS,
+      com.example.context.ScreenEntity.Kind.EMAIL)
   }
 }

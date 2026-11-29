@@ -28,6 +28,7 @@ import androidx.lifecycle.lifecycleScope
 import com.example.speech.GroqSettingsActivity
 import com.example.MainActivity
 import com.example.data.AssistantPreferencesCache
+import com.example.context.ScreenContextBridge
 import com.example.context.SharedTextIntents
 import com.example.context.ContextRoutingEngine
 import com.example.ui.MainViewModel
@@ -76,6 +77,11 @@ class AssistActivity : ComponentActivity() {
       com.example.phone.ProviderHttp.warm(com.example.phone.GeminiSettings(this@AssistActivity).isEnabled())
     }
     if (savedInstanceState == null) receiveSharedText(intent)
+    if (savedInstanceState == null) receiveScreenInvocation(intent)
+    // The screen read by the assistant session arrives here, after the panel is already listening.
+    lifecycleScope.launch {
+      ScreenContextBridge.deliveries.collect { delivery -> delivery?.let(viewModel::attachScreenContext) }
+    }
     // A native handoff can stop this window before Compose gets another frame.
     // Observe until destruction so completion still closes the stopped overlay.
     lifecycleScope.launch {
@@ -217,6 +223,13 @@ class AssistActivity : ComponentActivity() {
           },
           onRemoveAttachment = viewModel::removeFloatingAttachment,
           onRemoveContext = { viewModel.setFloatingContext(null) },
+          onRemoveScreen = viewModel::removeScreenContext,
+          onScreenEntity = { entity -> viewModel.useScreenEntity(entity) { finish() } },
+          onScreenSettings = {
+            viewModel.pauseFloatingAssistant()
+            viewModel.dismissScreenHint()
+            runCatching { startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)) }
+          },
           onSend = {
             if (state.attachment != null) viewModel.sendFloatingAttachment { finish() }
             else if (state.mode == FloatingMode.TYPING) viewModel.sendFloatingText { finish() }
@@ -277,6 +290,7 @@ class AssistActivity : ComponentActivity() {
     super.onNewIntent(intent)
     setIntent(intent)
     receiveSharedText(intent)
+    receiveScreenInvocation(intent)
     receiveProposalConfirmation(intent)
     // A repeated hotkey brings the existing panel forward without destroying its draft.
   }
@@ -298,6 +312,20 @@ class AssistActivity : ComponentActivity() {
     setIntent(Intent(this, AssistActivity::class.java))
     if (id > 0) viewModel.confirmInstinctProposalFromNotification(id, token)
     return true
+  }
+
+  /** Opened by the system assistant with a screen on its way: wait for that invocation only. */
+  private fun receiveScreenInvocation(incoming: Intent?) {
+    val id = incoming?.getStringExtra(EXTRA_SCREEN_INVOCATION) ?: return
+    viewModel.expectScreenContext(id)
+    // Consumed once: a recreated activity does not wait again for the same screen.
+    incoming.removeExtra(EXTRA_SCREEN_INVOCATION)
+  }
+
+  override fun onDestroy() {
+    // The screen lives only while the panel is open.
+    if (isFinishing) ScreenContextBridge.clear()
+    super.onDestroy()
   }
 
   private fun receiveSharedText(incoming: Intent?) {
@@ -322,5 +350,7 @@ class AssistActivity : ComponentActivity() {
     const val ACTION_OPEN_CHAT = "com.example.assist.ACTION_OPEN_CHAT"
     const val ACTION_RECORD_AUDIO = "com.example.assist.ACTION_RECORD_AUDIO"
     const val EXTRA_FROM_SYSTEM_ASSIST = "extra_from_system_assist"
+    /** Identifies one system-assistant invocation; its screen, if any, is tagged with it. */
+    const val EXTRA_SCREEN_INVOCATION = "extra_screen_invocation"
   }
 }

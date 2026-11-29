@@ -149,6 +149,10 @@ internal fun AssistantSettingsScreen(
   val learned by remember { com.example.data.LearnedPhraseStore(context).uiSettings }.collectAsStateWithLifecycle(initialValue = null)
   val proposalsEnabled = remember(expanded, providerRevision) { com.example.phone.InstinctProposalSettings(context).isEnabled() }
   val alarmVoiceEnabled = remember(expanded, providerRevision) { com.example.alarmvoice.AlarmVoiceSettings(context).isEnabled() }
+  val screenLookEnabled = remember(expanded, providerRevision) { com.example.context.ScreenContextSettings(context).enabled() }
+  val screenTitle = androidx.compose.ui.res.stringResource(com.example.R.string.settings_screen_title)
+  val screenStatus = androidx.compose.ui.res.stringResource(
+    if (screenLookEnabled) com.example.R.string.settings_screen_on else com.example.R.string.settings_screen_off)
 
   fun keyLabel(status: StoredKey.Status?) = when (status) {
     StoredKey.Status.PRESENT -> "con clave"
@@ -170,6 +174,10 @@ internal fun AssistantSettingsScreen(
         OutlinedButton(onClick = onSetDefaultAssistantClick, modifier = Modifier.testTag("set_default_assistant_button")) {
           Text(if (system.isDefaultAssistant) "Cambiar asistente" else "Elegir asistente")
         }
+      },
+      SettingsEntry("screen", screenTitle, screenStatus,
+        "pantalla mirar contexto resumir esto leer texto apps excluidas") {
+        ScreenContextSettingsSection()
       },
       SettingsEntry(SettingsKeys.ACCESSIBILITY, "Accesibilidad",
         if (system.isAutoSendEnabled) "Accesibilidad: activa" else "Accesibilidad: inactiva",

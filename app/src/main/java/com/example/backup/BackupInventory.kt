@@ -57,6 +57,9 @@ object BackupInventory {
     f("app-shortcuts.json", Class.CONFIG, BackupCategory.SHORTCUTS, "alias, favoritos y habilitación; catálogo y autorizaciones quedan en el teléfono"),
     f("omniremote-aliases.json", Class.DEVICE_BOUND, null, "alias asociados a los identificadores locales de Omniremote"),
     f("configured-routines.json", Class.CONFIG, BackupCategory.ROUTINES, "rutinas"),
+    // «Insto mira» (1.30.0): only the two settings are stored; what was on screen never is, anywhere.
+    Item("screen_context", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null,
+      "«Mirar la pantalla al abrir Insto» y «Apps que Insto no mira»: se eligen en cada teléfono"),
     // «Callar alarma con la voz» (1.25.0): nothing travels in a backup; it needs this phone's model and permissions.
     f("alarm-voice-enabled", Class.DEVICE_BOUND, null, "«Callar alarma con la voz»: se activa a mano en cada teléfono, con su modelo"),
     f("alarm-voice.properties", Class.DEVICE_BOUND, null, "palabras, ventana de escucha, volumen y modo diagnóstico de la función"),
