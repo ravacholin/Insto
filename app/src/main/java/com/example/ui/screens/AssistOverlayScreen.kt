@@ -3,9 +3,18 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -51,7 +60,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -70,12 +78,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -96,6 +107,11 @@ import com.example.phone.ContactOption
 import com.example.ui.AccessibilitySetup
 import com.example.ui.FloatingAssistantState
 import com.example.ui.FloatingMode
+import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.ScanLine
+import com.example.ui.theme.rememberReducedMotion
+import com.example.ui.theme.revealIn
+import com.example.ui.theme.shakeOn
 
 /** Built-in request examples; tapping one fills the text field. */
 private val requestExamples = listOf(
@@ -192,13 +208,27 @@ fun AssistOverlayScreen(
     if (state.needsGroqKey) add(SetupItem(stringResource(R.string.overlay_setup_groq), null, onConfigureGroq))
   }
 
+  // The panel rises from the bottom edge and settles: one curve, no bounce.
+  val entrance = remember { Animatable(0f) }
+  LaunchedEffect(Unit) { entrance.animateTo(1f, tween(InstoMotion.Long, easing = InstoMotion.Emphasized)) }
+  val riseDistance = with(LocalDensity.current) { 40.dp.toPx() }
+
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
     Box(Modifier.matchParentSize().clickable(
       interactionSource = remember { MutableInteractionSource() }, indication = null,
       onClick = dismissFromOutside))
     Surface(
       modifier = Modifier.imePadding().navigationBarsPadding().padding(12.dp)
-        .widthIn(max = 560.dp).fillMaxWidth(),
+        .widthIn(max = 560.dp).fillMaxWidth()
+        .graphicsLayer {
+          val p = entrance.value
+          alpha = (p * 1.6f).coerceAtMost(1f)
+          translationY = (1f - p) * riseDistance
+          val scale = 0.97f + 0.03f * p
+          scaleX = scale
+          scaleY = scale
+          transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+        },
       shape = MaterialTheme.shapes.extraLarge,
       color = colors.surface,
       contentColor = colors.onSurface,
@@ -212,7 +242,8 @@ fun AssistOverlayScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onOpenSettings, onDismissOverlay)
-        HorizontalDivider(color = colors.outlineVariant)
+        // The divider doubles as the activity line: while Insto works, a white segment sweeps across it.
+        ScanLine(active = busy, base = colors.outlineVariant, modifier = Modifier.testTag("overlay_scan_line"))
 
         // Everything transient sits here, above the fixed input row.
         Column(
@@ -285,7 +316,7 @@ fun AssistOverlayScreen(
           }
 
           if (state.needsConfirmation && idleControls) {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.revealIn(0), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(stringResource(if (state.queryPreview) R.string.overlay_send_query else R.string.overlay_confirm))
@@ -295,10 +326,12 @@ fun AssistOverlayScreen(
             }
           }
           state.appOptions.forEachIndexed { index, app ->
-            OptionRow("${index + 1}. ${app.label}", enabled = idleControls) { onChooseApp(app) }
+            OptionRow("${index + 1}. ${app.label}", enabled = idleControls, index = index) { onChooseApp(app) }
           }
           state.contactOptions.forEachIndexed { index, contact ->
-            OptionRow("${index + 1}. ${contact.name} · ${contact.number}", enabled = idleControls) { onChooseContact(contact) }
+            OptionRow("${index + 1}. ${contact.name} · ${contact.number}", enabled = idleControls, index = index) {
+              onChooseContact(contact)
+            }
           }
 
           state.autoSendHealth?.takeIf { it.state != com.example.assist.AutoSendHealth.State.READY }?.let { health ->
@@ -476,8 +509,9 @@ private fun ExamplesSection(expanded: Boolean, onToggle: () -> Unit, learnedPhra
     AnimatedVisibility(expanded) {
       Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("overlay_examples")) {
-          (learnedPhrases + requestExamples).distinct().forEach { example ->
-            SuggestionChip(onClick = { onPick(example) }, label = { Text(example) }, shape = MaterialTheme.shapes.small)
+          (learnedPhrases + requestExamples).distinct().forEachIndexed { index, example ->
+            SuggestionChip(onClick = { onPick(example) }, label = { Text(example) }, shape = MaterialTheme.shapes.small,
+              modifier = Modifier.revealIn(index.coerceAtMost(12), distance = 8.dp))
           }
         }
         Text(stringResource(R.string.overlay_examples_note), color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -488,11 +522,11 @@ private fun ExamplesSection(expanded: Boolean, onToggle: () -> Unit, learnedPhra
 }
 
 @Composable
-private fun OptionRow(label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun OptionRow(label: String, enabled: Boolean, index: Int = 0, onClick: () -> Unit) {
   Surface(
     onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.small,
     color = MaterialTheme.colorScheme.surfaceVariant,
-    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    modifier = Modifier.revealIn(index.coerceAtMost(8)).fillMaxWidth().heightIn(min = 48.dp),
   ) {
     Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
       Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -533,14 +567,20 @@ private fun StatusSpace(
 
   AnimatedContent(
     targetState = content,
-    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+    // Like a departures board: the new line comes up from below, the old one leaves upwards.
+    transitionSpec = {
+      (slideInVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) { it / 2 } +
+        fadeIn(tween(InstoMotion.Medium))) togetherWith
+        (slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it / 3 } +
+          fadeOut(tween(InstoMotion.Short))) using SizeTransform(clip = false)
+    },
     contentKey = { if (it is StatusContent.Error) "error:${it.message}" else "info:${(it as StatusContent.Info).line}" },
     label = "overlay_status",
   ) { shown ->
     when (shown) {
       is StatusContent.Error -> Surface(
         shape = MaterialTheme.shapes.medium, color = colors.errorContainer, contentColor = colors.onErrorContainer,
-        modifier = Modifier.fillMaxWidth().testTag("overlay_error"),
+        modifier = Modifier.fillMaxWidth().shakeOn(shown.message).testTag("overlay_error"),
       ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
           Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -583,6 +623,7 @@ private fun Waveform(state: FloatingAssistantState) {
   val level = LocalFloatingLevel.current
   val accent = if (state.mode == FloatingMode.RECORDING) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (state.mode == FloatingMode.RECORDING) RecordingMark(accent)
     Canvas(Modifier.weight(1f).height(26.dp)) {
       repeat(32) { i ->
         val shape = 0.25f + 0.75f * kotlin.math.abs(kotlin.math.sin(i * 1.7f))
@@ -597,6 +638,28 @@ private fun Waveform(state: FloatingAssistantState) {
       else "${(4 - state.elapsedMs / 1000).coerceAtLeast(0)} s",
       style = MaterialTheme.typography.labelSmall, color = accent)
   }
+}
+
+/** A square that blinks like a tape deck's REC light: hard on, hard off, no fade. */
+@Composable
+private fun RecordingMark(color: androidx.compose.ui.graphics.Color) {
+  val reduced = rememberReducedMotion()
+  val blink by rememberInfiniteTransition(label = "rec_mark").animateFloat(
+    initialValue = 1f,
+    targetValue = 1f,
+    animationSpec = infiniteRepeatable(
+      keyframes {
+        durationMillis = 1000
+        1f at 0
+        1f at 599
+        0.15f at 600
+        0.15f at 999
+      },
+      RepeatMode.Restart,
+    ),
+    label = "rec_mark_blink",
+  )
+  Box(Modifier.size(8.dp).drawBehind { drawRect(color.copy(alpha = if (reduced) 1f else blink)) })
 }
 
 @Composable
@@ -659,9 +722,23 @@ private fun PrimaryButton(
 ) {
   Button(onClick = onSend, enabled = canSend && !busy, shape = MaterialTheme.shapes.small,
     modifier = modifier.height(48.dp).testTag("overlay_send_button")) {
-    if (busy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-    else Icon(icon, null, modifier = Modifier.size(18.dp))
-    Spacer(Modifier.width(8.dp))
-    Text(label, style = MaterialTheme.typography.labelLarge)
+    // Label and icon roll over vertically when the button changes job (send, done, retry).
+    AnimatedContent(
+      targetState = Triple(label, icon, busy),
+      transitionSpec = {
+        (slideInVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) { it } + fadeIn()) togetherWith
+          (slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it } + fadeOut()) using
+          SizeTransform(clip = true)
+      },
+      contentKey = { (shownLabel, _, shownBusy) -> shownLabel to shownBusy },
+      label = "overlay_primary_button",
+    ) { (shownLabel, shownIcon, shownBusy) ->
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        if (shownBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        else Icon(shownIcon, null, modifier = Modifier.size(18.dp))
+        Spacer(Modifier.width(8.dp))
+        Text(shownLabel, style = MaterialTheme.typography.labelLarge)
+      }
+    }
   }
 }

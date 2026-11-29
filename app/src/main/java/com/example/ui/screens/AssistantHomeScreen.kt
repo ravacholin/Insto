@@ -4,10 +4,14 @@ import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -74,6 +78,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -88,6 +93,10 @@ import com.example.ui.AccessibilitySetup
 import com.example.ui.PingAssistUiState
 import com.example.ui.RecordingUiState
 import com.example.ui.components.PingOrb
+import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.outlineSheen
+import com.example.ui.theme.pressSink
+import com.example.ui.theme.revealIn
 import com.example.whatsapp.PhoneNumberUtils
 
 /** One thing still to turn on, in the order the readiness card offers them. */
@@ -137,6 +146,8 @@ fun AssistantHomeScreen(
   val snackbarHostState = remember { SnackbarHostState() }
   // null: home. Otherwise the settings screen, opened on that row ("" opens it with nothing expanded).
   var settingsEntry by rememberSaveable { mutableStateOf<String?>(null) }
+  // The home cascades in once per launch; coming back from Ajustes it is simply there.
+  var introPlayed by rememberSaveable { mutableStateOf(false) }
 
   LaunchedEffect(uiState.statusBanner) {
     val msg = uiState.statusBanner
@@ -201,7 +212,14 @@ fun AssistantHomeScreen(
   ) { innerPadding ->
     AnimatedContent(
       targetState = settingsEntry,
-      transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+      // Ajustes is one level deeper: it pushes in from the right and the home steps back a little.
+      transitionSpec = {
+        val forward = targetState != null
+        val enter = tween<androidx.compose.ui.unit.IntOffset>(InstoMotion.Medium + 60, easing = InstoMotion.Emphasized)
+        val exit = tween<androidx.compose.ui.unit.IntOffset>(InstoMotion.Medium, easing = InstoMotion.Exit)
+        (slideInHorizontally(enter) { if (forward) it / 5 else -it / 10 } + fadeIn(tween(InstoMotion.Medium))) togetherWith
+          (slideOutHorizontally(exit) { if (forward) -it / 10 else it / 5 } + fadeOut(tween(InstoMotion.Short)))
+      },
       contentKey = { it != null },
       label = "home_settings",
       modifier = Modifier.fillMaxSize().padding(innerPadding),
@@ -230,7 +248,10 @@ fun AssistantHomeScreen(
           healthIssues = healthIssues,
         )
       } else {
+        val intro = remember { !introPlayed }
+        LaunchedEffect(Unit) { introPlayed = true }
         HomeContent(
+          intro = intro,
           uiState = uiState,
           hasAudioPermission = hasAudioPermission,
           displayContact = displayContact,
@@ -254,6 +275,7 @@ fun AssistantHomeScreen(
 
 @Composable
 private fun HomeContent(
+  intro: Boolean,
   uiState: PingAssistUiState,
   hasAudioPermission: Boolean,
   displayContact: PinnedContact?,
@@ -276,6 +298,7 @@ private fun HomeContent(
   // In the car or with Bluetooth audio: a big microphone, fewer controls.
   val simple = route.isCarOrBluetoothActive
   val pending = steps.filterNot { it.done }
+  val reveal: (Int) -> Modifier = { index -> if (intro) Modifier.revealIn(index) else Modifier }
 
   Box(
     modifier =
@@ -297,10 +320,13 @@ private fun HomeContent(
         simple = simple,
         healthIssues = healthIssues,
         onOpenSettings = onOpenSettings,
+        intro = intro,
+        modifier = reveal(0),
       )
 
       run {
         PinnedContactCard(
+          modifier = reveal(1),
           contact = displayContact,
           hasWhatsApp = system.installedWhatsApp.hasAnyWhatsApp,
           isCarOrBluetoothActive = route.isCarOrBluetoothActive,
@@ -309,16 +335,19 @@ private fun HomeContent(
       }
 
       run {
-        ReadinessCard(steps)
+        ReadinessCard(steps, modifier = reveal(2))
       }
 
       if (simple) {
-        BigTalkButton(onTalkToInsto)
+        BigTalkButton(onTalkToInsto, modifier = reveal(3))
       } else {
+        val talkInteraction = remember { MutableInteractionSource() }
         Button(
           onClick = onTalkToInsto,
           shape = MaterialTheme.shapes.large,
-          modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp).testTag("talk_to_insto_button"),
+          interactionSource = talkInteraction,
+          modifier = reveal(3).pressSink(talkInteraction).fillMaxWidth().heightIn(min = 64.dp)
+            .testTag("talk_to_insto_button"),
         ) {
           Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(24.dp))
           Spacer(Modifier.width(10.dp))
@@ -331,7 +360,7 @@ private fun HomeContent(
       }
 
       // The orb is now the WhatsApp shortcut, and says so.
-      Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Column(reveal(4), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(
           text = stringResource(R.string.home_whatsapp_shortcut_title) +
             (displayContact?.displayName?.let { " · $it" } ?: ""),
@@ -359,25 +388,28 @@ private fun HomeContent(
       }
 
       run {
-        InstinctSummaryCard(instinct) { onOpenSettings(SettingsKeys.PROPOSALS) }
+        InstinctSummaryCard(instinct, modifier = reveal(5)) { onOpenSettings(SettingsKeys.PROPOSALS) }
       }
     }
   }
 }
 
 @Composable
-private fun HomeHeader(contextLabel: String?, simple: Boolean, healthIssues: Int, onOpenSettings: (String?) -> Unit) {
+private fun HomeHeader(
+  contextLabel: String?,
+  simple: Boolean,
+  healthIssues: Int,
+  onOpenSettings: (String?) -> Unit,
+  intro: Boolean = false,
+  modifier: Modifier = Modifier,
+) {
   Row(
-    modifier = Modifier.fillMaxWidth(),
+    modifier = modifier.fillMaxWidth(),
     horizontalArrangement = Arrangement.SpaceBetween,
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Column(Modifier.weight(1f).padding(end = 8.dp)) {
-      Text(
-        text = stringResource(R.string.app_name),
-        style = MaterialTheme.typography.headlineLarge,
-        color = MaterialTheme.colorScheme.onBackground,
-      )
+      TrackingTitle(stringResource(R.string.app_name), animate = intro)
       Row(verticalAlignment = Alignment.CenterVertically) {
         if (simple) {
           Icon(Icons.Filled.DirectionsCar, contentDescription = stringResource(R.string.home_car_mode_description),
@@ -424,13 +456,35 @@ private fun HomeHeader(contextLabel: String?, simple: Boolean, healthIssues: Int
   }
 }
 
+/**
+ * The wordmark arrives wide and loose and tightens into place, like type being set: the letter
+ * spacing closes from airy to the headline's own negative tracking.
+ */
 @Composable
-private fun BigTalkButton(onClick: () -> Unit) {
-  Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+private fun TrackingTitle(text: String, animate: Boolean) {
+  val style = MaterialTheme.typography.headlineLarge
+  val progress = remember { Animatable(if (animate) 0f else 1f) }
+  LaunchedEffect(Unit) {
+    if (animate) progress.animateTo(1f, tween(900, easing = InstoMotion.Emphasized))
+  }
+  val p = progress.value
+  Text(
+    text = text,
+    style = style.copy(letterSpacing = (style.letterSpacing.value + (1f - p) * 10f).sp),
+    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.25f + 0.75f * p),
+    maxLines = 1,
+  )
+}
+
+@Composable
+private fun BigTalkButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
+  val interaction = remember { MutableInteractionSource() }
+  Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
     FilledIconButton(
       onClick = onClick,
       shape = MaterialTheme.shapes.large,
-      modifier = Modifier.size(168.dp).testTag("talk_to_insto_button"),
+      interactionSource = interaction,
+      modifier = Modifier.pressSink(interaction, 0.95f).size(168.dp).testTag("talk_to_insto_button"),
     ) {
       Icon(Icons.Filled.Mic, contentDescription = stringResource(R.string.home_talk_to_insto), modifier = Modifier.size(72.dp))
     }
@@ -440,7 +494,7 @@ private fun BigTalkButton(onClick: () -> Unit) {
 
 /** One card instead of three status pills: «Todo listo» or «N cosas por activar», leading to the next step. */
 @Composable
-private fun ReadinessCard(steps: List<ReadinessStep>) {
+private fun ReadinessCard(steps: List<ReadinessStep>, modifier: Modifier = Modifier) {
   val pending = steps.filterNot { it.done }
   val ready = pending.isEmpty()
   var showAll by rememberSaveable { mutableStateOf(false) }
@@ -450,8 +504,11 @@ private fun ReadinessCard(steps: List<ReadinessStep>) {
     // Listo: un bloque más, en silencio. Pendiente: contorno blanco, para que se vea primero.
     color = colors.surface,
     contentColor = colors.onSurface,
-    border = BorderStroke(1.dp, if (ready) colors.outlineVariant else colors.primary),
-    modifier = Modifier.fillMaxWidth().testTag("readiness_card"),
+    border = BorderStroke(1.dp, if (ready) colors.outlineVariant else colors.primary.copy(alpha = 0.55f)),
+    // Something pending: a light runs along the outline every few seconds, asking to be looked at.
+    modifier = modifier.fillMaxWidth()
+      .outlineSheen(enabled = !ready, cornerRadius = 2.dp, base = colors.primary)
+      .testTag("readiness_card"),
   ) {
     Column(Modifier.animateContentSize()) {
       Row(
@@ -502,13 +559,15 @@ private fun ReadinessCard(steps: List<ReadinessStep>) {
 }
 
 @Composable
-private fun InstinctSummaryCard(summary: InstinctSummary?, onClick: () -> Unit) {
+private fun InstinctSummaryCard(summary: InstinctSummary?, modifier: Modifier = Modifier, onClick: () -> Unit) {
+  val interaction = remember { MutableInteractionSource() }
   Card(
     onClick = onClick,
+    interactionSource = interaction,
     shape = MaterialTheme.shapes.large,
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = Modifier.fillMaxWidth().testTag("instinct_summary"),
+    modifier = modifier.pressSink(interaction, 0.98f).fillMaxWidth().testTag("instinct_summary"),
   ) {
     AnimatedContent(targetState = summary, label = "instinct_summary") { shown ->
       Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -545,7 +604,9 @@ private fun PinnedContactCard(
   hasWhatsApp: Boolean,
   isCarOrBluetoothActive: Boolean,
   onEditClick: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
+  val interaction = remember { MutableInteractionSource() }
   Card(
     shape = MaterialTheme.shapes.large,
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -557,9 +618,9 @@ private fun PinnedContactCard(
           else MaterialTheme.colorScheme.outlineVariant,
       ),
     modifier =
-      Modifier.fillMaxWidth()
+      modifier.pressSink(interaction, 0.98f).fillMaxWidth()
         .clip(MaterialTheme.shapes.large)
-        .clickable { onEditClick() }
+        .clickable(interactionSource = interaction, indication = androidx.compose.material3.ripple()) { onEditClick() }
         .testTag("pinned_contact_card"),
   ) {
     Row(

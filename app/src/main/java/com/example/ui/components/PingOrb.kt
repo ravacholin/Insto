@@ -238,6 +238,22 @@ fun PingOrb(
             size = Size(ringRadius * 2f, ringRadius * 2f),
             style = Stroke(width = 4.dp.toPx(), cap = StrokeCap.Butt),
           )
+        } else if (isSending) {
+          // Sending: the sonar stops and a single segment orbits a hairline ring, a tape head in motion.
+          val ringRadius = baseRadius + 10.dp.toPx()
+          val topLeft = Offset(center.x - ringRadius, center.y - ringRadius)
+          val ringSize = Size(ringRadius * 2f, ringRadius * 2f)
+          drawCircle(color = outlineColor, radius = ringRadius, center = center, style = Stroke(width = 1.dp.toPx()))
+          val sweep = 40f + 80f * sin(sonarProgress * PI).toFloat()
+          drawArc(
+            color = primaryColor,
+            startAngle = -90f + 360f * sonarProgress - sweep / 2f,
+            sweepAngle = sweep,
+            useCenter = false,
+            topLeft = topLeft,
+            size = ringSize,
+            style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Butt),
+          )
         } else {
           for (ringIdx in 0..1) {
             val phase = (sonarProgress + ringIdx * 0.5f) % 1f
