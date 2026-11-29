@@ -7,6 +7,7 @@
 - **Menos sondeos del buzón:** abrir el panel ya no lee el buzón cuando el timbre está sano (registrado, confirmado por el script, sin fallas) y sonó en los últimos 15 minutos; las órdenes llegan por el timbre y el sondeo de respaldo sigue igual. Abrir Insto, las notificaciones de Instinct, el timbre y el respaldo sondean como antes, con el mismo espaciado de 20 s. Los sondeos evitados se cuentan en el Centro de salud.
 - **Un solo pool HTTP:** la bitácora y el buzón de Instinct y la descarga del modelo de «Callar alarma con la voz» derivan del cliente compartido (`ProviderHttp.sharedBase()`) en vez de crear su propio `OkHttpClient`: comparten conexiones e hilos. Cada uno conserva sus redirecciones, reintentos y plazos.
 - **CI más rápida y completa:** un job rápido de chequeos (biblioteca VAD, Apps Script de la bitácora y relé), las pruebas JVM de `scripts/test-phone-core.py` en paralelo, y una sola invocación de Gradle con `--continue` para pruebas, APK, lint y cobertura.
+- **Volver a Insto cuesta menos:** lo que Insto hace al abrir su pantalla (buzón, preguntas pendientes, calendario, reglas de contexto, catálogo y prerrequisitos de planes) pasa por un solo coordinador y no se repite si se vuelve antes de 5 s (rotar, un diálogo de permisos, volver de un ajuste). Los accesos directos siguen registrando la pantalla en cada vuelta.
 
 ## Diagnóstico y copias al día
 
