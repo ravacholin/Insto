@@ -152,6 +152,13 @@ internal object ProviderHttp {
    */
   private val dataClient: OkHttpClient by lazy { client.newBuilder().eventListener(EventListener.NONE).build() }
 
+  /**
+   * The base every other OkHttp client of the app derives from with `newBuilder()`: they share this connection
+   * pool and dispatcher (threads, keep-alive sockets) instead of each `OkHttpClient()` creating its own. The
+   * derived client sets explicitly any policy it needs that differs from the ones here (redirects, retries, limits).
+   */
+  fun sharedBase(): OkHttpClient = dataClient
+
   /** A test transport runs after the limits interceptor, so it observes the effective limits of the chain. */
   private fun OkHttpClient.with(transport: Interceptor?): OkHttpClient =
     if (transport == null) this else newBuilder().addInterceptor(transport).build()

@@ -5,6 +5,7 @@
 - **Latencia de voz** en el Centro de salud: por día, p50 y p95 de cada pedido de voz desde el fin del habla hasta el resultado, separados por etapa (transcripción, parser local, Decisions, extracción y respaldo de Groq). Se guardan solo duraciones, de los últimos 7 días, en un archivo local fuera de los backups.
 - **Contadores locales** en el Centro de salud, por día: eventos de accesibilidad recibidos, sondeos del buzón según el motivo (panel, al abrir Insto, notificación de Instinct, timbre y respaldo) e intercambios HTTP del buzón, con el promedio por sondeo (la bitácora de Apps Script hace 2 por la redirección 302). Solo cuentas, en memoria y a disco una vez por minuto.
 - **Menos sondeos del buzón:** abrir el panel ya no lee el buzón cuando el timbre está sano (registrado, confirmado por el script, sin fallas) y sonó en los últimos 15 minutos; las órdenes llegan por el timbre y el sondeo de respaldo sigue igual. Abrir Insto, las notificaciones de Instinct, el timbre y el respaldo sondean como antes, con el mismo espaciado de 20 s. Los sondeos evitados se cuentan en el Centro de salud.
+- **Un solo pool HTTP:** la bitácora y el buzón de Instinct y la descarga del modelo de «Callar alarma con la voz» derivan del cliente compartido (`ProviderHttp.sharedBase()`) en vez de crear su propio `OkHttpClient`: comparten conexiones e hilos. Cada uno conserva sus redirecciones, reintentos y plazos.
 
 ## Diagnóstico y copias al día
 

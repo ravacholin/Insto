@@ -202,7 +202,7 @@ class InstinctLogOutbox(private val file: File) {
  * {ok, accepted:[ids]} is read. 15 seconds for the whole exchange. Blocking: called from a job's own thread.
  */
 class InstinctLogClient(
-  base: OkHttpClient = OkHttpClient(),
+  base: OkHttpClient = ProviderHttp.sharedBase(),
 ) {
   enum class Failure(val label: String) {
     NETWORK("sin red"),
@@ -219,7 +219,8 @@ class InstinctLogClient(
     }
   }
 
-  private val http = base.newBuilder().followRedirects(false).followSslRedirects(false)
+  // Redirects are followed by hand (exchange); OkHttp's own connection retry stays as with a default client.
+  private val http = base.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(true)
     .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
     .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
 

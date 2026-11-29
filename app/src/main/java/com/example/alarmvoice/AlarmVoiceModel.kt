@@ -8,7 +8,6 @@ import java.util.concurrent.TimeUnit
 import java.util.zip.ZipInputStream
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.ensureActive
-import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
@@ -44,7 +43,11 @@ class AlarmVoiceModel(context: Context) {
     root.mkdirs()
     val zip = File(app.cacheDir, "$MODEL_NAME.zip.part")
     try {
-      val client = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+      // The shared pool; the download keeps a default client's policies: redirects, retries and no whole-call limit.
+      val client = com.example.phone.ProviderHttp.sharedBase().newBuilder()
+        .followRedirects(true).followSslRedirects(true).retryOnConnectionFailure(true)
+        .callTimeout(0, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS)
+        .connectTimeout(20, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
       val digest = MessageDigest.getInstance("SHA-256")
       client.newCall(Request.Builder().url(URL).build()).execute().use { response ->
         if (!response.isSuccessful) throw IOException("El servidor respondió ${response.code}.")
