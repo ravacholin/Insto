@@ -131,6 +131,8 @@ fun AssistOverlayScreen(
   onRemoveAttachment: () -> Unit = {},
   onRemoveContext: () -> Unit = {},
   onConfigureGroq: () -> Unit = {},
+  /** The header's gear: Insto's own settings screen, not only the voice and AI section. */
+  onOpenSettings: () -> Unit = onConfigureGroq,
   onConfigureContact: () -> Unit = {},
   onConfigureClockAccessibility: () -> Unit = {},
   onConfirm: (Boolean) -> Unit = {},
@@ -209,7 +211,7 @@ fun AssistOverlayScreen(
         Modifier.heightIn(max = 640.dp).animateContentSize(tween(220)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onConfigureGroq, onDismissOverlay)
+        OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onOpenSettings, onDismissOverlay)
         HorizontalDivider(color = colors.outlineVariant)
 
         // Everything transient sits here, above the fixed input row.

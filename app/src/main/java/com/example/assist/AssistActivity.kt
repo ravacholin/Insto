@@ -229,6 +229,12 @@ class AssistActivity : ComponentActivity() {
                 .putExtra(GroqSettingsActivity.EXTRA_PROVIDER, GroqSettingsActivity.PROVIDER_GROQ),
             )
           },
+          onOpenSettings = {
+            viewModel.pauseFloatingAssistant()
+            startActivity(Intent(this, MainActivity::class.java)
+              .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+              .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+          },
           onConfigureClockAccessibility = {
             viewModel.pauseFloatingAssistant()
             com.example.ui.AccessibilitySetup.open(this)

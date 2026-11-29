@@ -128,6 +128,9 @@ fun AssistantHomeScreen(
   onDismissBanner: () -> Unit,
   /** The orb's live state ([com.example.ui.MainViewModel.recordingUi]); without it, [PingAssistUiState.recordingState]. */
   recording: State<RecordingUiState>? = null,
+  /** True when something outside the app (the floating pill's gear) asked for the settings screen. */
+  openSettingsRequest: Boolean = false,
+  onSettingsRequestHandled: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
   val context = LocalContext.current
@@ -150,6 +153,12 @@ fun AssistantHomeScreen(
   val healthIssues = rememberHealthIssueCount()
   val instinct = rememberInstinctSummary()
   val openSettings: (String?) -> Unit = { settingsEntry = it ?: "" }
+  LaunchedEffect(openSettingsRequest) {
+    if (openSettingsRequest) {
+      settingsEntry = ""
+      onSettingsRequestHandled()
+    }
+  }
   val talkToInsto = {
     runCatching {
       context.startActivity(Intent(context, AssistActivity::class.java).apply {

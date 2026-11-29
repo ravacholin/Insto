@@ -67,6 +67,7 @@ class MainActivity : ComponentActivity() {
     )
 
     val openContactOnLaunch = intent?.getBooleanExtra(EXTRA_PROMPT_CONTACT_SETUP, false) == true
+    if (savedInstanceState == null) consumeOpenSettings(intent)
 
     setContent {
       PingAssistTheme {
@@ -200,6 +201,8 @@ class MainActivity : ComponentActivity() {
           },
           onClearLogs = { viewModel.clearLogs() },
           onDismissBanner = { viewModel.clearBanner() },
+          openSettingsRequest = openSettingsRequest,
+          onSettingsRequestHandled = { openSettingsRequest = false },
         )
 
         val currentEditor = editorTarget
@@ -230,7 +233,23 @@ class MainActivity : ComponentActivity() {
     }
   }
 
+  // Set by the floating pill's gear; the home screen opens its settings and clears it.
+  private var openSettingsRequest by mutableStateOf(false)
+
+  override fun onNewIntent(intent: Intent) {
+    super.onNewIntent(intent)
+    setIntent(intent)
+    consumeOpenSettings(intent)
+  }
+
+  private fun consumeOpenSettings(intent: Intent?) {
+    if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) != true) return
+    intent.removeExtra(EXTRA_OPEN_SETTINGS)
+    openSettingsRequest = true
+  }
+
   companion object {
     const val EXTRA_PROMPT_CONTACT_SETUP = "extra_prompt_contact_setup"
+    const val EXTRA_OPEN_SETTINGS = "extra_open_settings"
   }
 }
