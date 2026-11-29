@@ -20,7 +20,9 @@ Se evaluó el flujo actual: `AudioRecord → WebRTC VAD → AacAudioWriter → M
 4. Resúmenes y traducciones se envían al contacto de Instinct con la instrucción y referencia en campos separados. Los pedidos por voz que llevan contexto usan el envío de texto, para incluir la referencia completa. Sin contexto se conserva el envío del audio original.
 5. Con Gemini habilitado, las fechas se extraen usando el texto y se muestran en un plan para revisar/confirmar. Si faltan datos se conserva el borrador; sin Gemini, sigue disponible la aclaración local de los datos del evento.
 
-Solo se leen los extras de texto de `ACTION_PROCESS_TEXT` y `ACTION_SEND`. No se lee portapapeles ni pantalla, no se descarga el destino de una URL ni se extraen PDF/Word. Compartir solo un enlace aporta ese enlace; seleccioná el texto de la página si querés resumir su contenido. No requiere permisos nuevos.
+De lo compartido se leen solo los extras de texto de `ACTION_PROCESS_TEXT` y `ACTION_SEND`. No se lee el portapapeles, no se descarga el destino de una URL ni se extraen PDF/Word. Compartir solo un enlace aporta ese enlace; seleccioná el texto de la página si querés resumir su contenido. No requiere permisos nuevos.
+
+Desde 1.30.0, al abrir Insto como asistente del sistema el panel también puede leer el **texto** de la pantalla que había debajo (nunca imágenes ni Accesibilidad), si Android lo permite y el interruptor «Mirar la pantalla al abrir Insto» está activo. Ese contexto no reemplaza al compartido: se muestra en su propia tarjeta y solo se usa cuando el pedido lo señala. Ver [SCREEN-CONTEXT.md](SCREEN-CONTEXT.md).
 
 El límite es 10000 caracteres. Se rechaza el exceso sin truncar ni perder fechas al final. Gemini también aplica su límite existente de 16000 caracteres al JSON completo. El contexto queda en memoria durante el flotante, sobrevive rotaciones y reintentos, se reemplaza al recibir otro texto y se borra al cerrar. Un reemplazo o eliminación invalida decisiones y planes todavía sin confirmar. Una secuencia ya confirmada debe terminar o cancelarse antes de cambiar el contexto.
 

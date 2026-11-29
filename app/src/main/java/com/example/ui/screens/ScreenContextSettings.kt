@@ -1,0 +1,111 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.context.ScreenContextSettings
+import com.example.ui.components.SettingsDescription
+import com.example.ui.components.SettingsSwitch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+private data class InstalledApp(val packageName: String, val label: String)
+
+/** «Insto mira»: the switch and the apps Insto never reads. The screen itself is never stored. */
+@Composable
+internal fun ScreenContextSettingsSection() {
+  val context = LocalContext.current
+  val settings = remember { ScreenContextSettings(context) }
+  var enabled by remember { mutableStateOf(settings.enabled()) }
+  var excluded by remember { mutableStateOf(settings.excludedPackages()) }
+  var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
+  var picking by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    apps = withContext(Dispatchers.IO) {
+      runCatching {
+        val pm = context.packageManager
+        pm.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+          .map { InstalledApp(it.activityInfo.packageName, it.loadLabel(pm).toString()) }
+          .filter { it.packageName != context.packageName }
+          .distinctBy { it.packageName }.sortedBy { it.label.lowercase() }
+      }.getOrDefault(emptyList())
+    }
+  }
+  fun label(pkg: String) = apps.firstOrNull { it.packageName == pkg }?.label ?: pkg
+
+  SettingsSwitch(stringResource(R.string.settings_screen_switch), enabled, {
+    enabled = it
+    settings.setEnabled(it)
+  }, stringResource(R.string.settings_screen_switch_description))
+  SettingsDescription(stringResource(R.string.settings_screen_system_hint))
+  OutlinedButton(onClick = { runCatching { context.startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)) } },
+    modifier = Modifier.testTag("screen_open_assistant_settings")) {
+    Text(stringResource(R.string.settings_screen_open_assistant))
+  }
+  HorizontalDivider()
+  Text(stringResource(R.string.settings_screen_excluded), style = MaterialTheme.typography.titleMedium)
+  if (excluded.isEmpty()) SettingsDescription(stringResource(R.string.settings_screen_excluded_empty))
+  excluded.sortedBy { label(it).lowercase() }.forEach { pkg ->
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+      Text(label(pkg), Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+      TextButton(onClick = {
+        excluded = excluded - pkg
+        settings.setExcludedPackages(excluded)
+      }) { Text(stringResource(R.string.overlay_remove)) }
+    }
+  }
+  OutlinedButton(onClick = { picking = true }, modifier = Modifier.testTag("screen_excluded_add")) {
+    Text(stringResource(R.string.settings_screen_excluded_add))
+  }
+
+  if (picking) {
+    var query by remember { mutableStateOf("") }
+    AlertDialog(
+      onDismissRequest = { picking = false },
+      title = { Text(stringResource(R.string.settings_screen_pick_title)) },
+      text = {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+          OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+            label = { Text(stringResource(R.string.settings_screen_pick_search)) })
+          val shown = apps.filter { it.packageName !in excluded && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
+          LazyColumn(Modifier.heightIn(max = 360.dp)) {
+            items(shown, key = { it.packageName }) { app ->
+              TextButton(onClick = {
+                excluded = excluded + app.packageName
+                settings.setExcludedPackages(excluded)
+                picking = false
+              }, modifier = Modifier.fillMaxWidth()) { Text(app.label, Modifier.fillMaxWidth()) }
+            }
+          }
+        }
+      },
+      confirmButton = {},
+      dismissButton = { TextButton(onClick = { picking = false }) { Text(stringResource(R.string.overlay_cancel)) } },
+    )
+  }
+}

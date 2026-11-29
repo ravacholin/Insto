@@ -146,6 +146,12 @@ fun AssistOverlayScreen(
   onAttach: () -> Unit = {},
   onRemoveAttachment: () -> Unit = {},
   onRemoveContext: () -> Unit = {},
+  /** «Quitar» on the screen card. */
+  onRemoveScreen: () -> Unit = {},
+  /** A chip from the screen: call, schedule, open or copy, through the usual confirmations. */
+  onScreenEntity: (com.example.context.ScreenEntity) -> Unit = {},
+  /** «Usar texto de la pantalla» lives in the system's assistant settings. */
+  onScreenSettings: () -> Unit = {},
   onConfigureGroq: () -> Unit = {},
   /** The header's gear: Insto's own settings screen, not only the voice and AI section. */
   onOpenSettings: () -> Unit = onConfigureGroq,
@@ -273,6 +279,22 @@ fun AssistOverlayScreen(
             }
           }
 
+          state.screenContext?.let { screen ->
+            ScreenContextCard(screen, enabled = !busy, onRemove = onRemoveScreen, onEntity = onScreenEntity)
+          }
+          if (state.screenHint && state.screenContext == null) {
+            Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
+              modifier = Modifier.fillMaxWidth().testTag("overlay_screen_hint")) {
+              Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.overlay_screen_unavailable), color = colors.onSurfaceVariant,
+                  style = MaterialTheme.typography.bodySmall)
+                TextButton(onClick = onScreenSettings, modifier = Modifier.testTag("overlay_screen_settings")) {
+                  Text(stringResource(R.string.overlay_screen_open_settings))
+                }
+              }
+            }
+          }
+
           if (setupItems.isNotEmpty()) {
             SetupChip(setupItems, setupExpanded, enabled = !busy) { setupExpanded = !setupExpanded }
           }
@@ -315,6 +337,16 @@ fun AssistOverlayScreen(
               modifier = Modifier.testTag("overlay_voice_latency"))
           }
 
+          if (state.queryPreview && state.needsConfirmation) state.queryOutgoing?.let { outgoing ->
+            Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
+              modifier = Modifier.fillMaxWidth().testTag("overlay_query_outgoing")) {
+              Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(stringResource(R.string.overlay_screen_outgoing), style = MaterialTheme.typography.labelMedium)
+                Text(outgoing, maxLines = 8, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
+                  style = MaterialTheme.typography.bodySmall)
+              }
+            }
+          }
           if (state.needsConfirmation && idleControls) {
             Row(Modifier.revealIn(0), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
@@ -497,6 +529,62 @@ private fun SetupChip(items: List<SetupItem>, expanded: Boolean, enabled: Boolea
       }
     }
   }
+}
+
+/** «Mirando: <app> · <título o dominio>», three lines of what was read, «Quitar» and the chips. */
+@Composable
+private fun ScreenContextCard(
+  screen: com.example.context.ScreenContext,
+  enabled: Boolean,
+  onRemove: () -> Unit,
+  onEntity: (com.example.context.ScreenEntity) -> Unit,
+) {
+  val colors = MaterialTheme.colorScheme
+  Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
+    modifier = Modifier.fillMaxWidth().testTag("overlay_screen_context")) {
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        val detail = screen.subtitle
+        Text(
+          if (detail == null) stringResource(R.string.overlay_screen_looking, screen.appLabel)
+          else stringResource(R.string.overlay_screen_looking_detail, screen.appLabel, detail),
+          modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
+          maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        TextButton(onClick = onRemove, modifier = Modifier.testTag("overlay_remove_screen")) {
+          Text(stringResource(R.string.overlay_remove))
+        }
+      }
+      Text(screen.text, maxLines = 3, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall)
+      if (screen.truncated) Text(stringResource(R.string.overlay_screen_truncated), color = colors.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall)
+      if (screen.entities.isNotEmpty()) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          screen.entities.forEachIndexed { index, entity ->
+            AssistChip(
+              onClick = { onEntity(entity) }, enabled = enabled, shape = MaterialTheme.shapes.small,
+              label = { Text(screenChipLabel(entity), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+              modifier = Modifier.revealIn(index.coerceAtMost(8), distance = 8.dp).testTag("overlay_screen_chip"),
+            )
+          }
+        }
+      }
+      Text(stringResource(R.string.overlay_screen_hint), color = colors.onSurfaceVariant,
+        style = MaterialTheme.typography.labelSmall)
+    }
+  }
+}
+
+@Composable
+private fun screenChipLabel(entity: com.example.context.ScreenEntity): String = when (entity.kind) {
+  com.example.context.ScreenEntity.Kind.PHONE -> stringResource(R.string.overlay_chip_phone, entity.display)
+  com.example.context.ScreenEntity.Kind.DATE -> stringResource(R.string.overlay_chip_date, entity.display)
+  com.example.context.ScreenEntity.Kind.URL -> stringResource(R.string.overlay_chip_url,
+    com.example.context.ScreenContext.domain(entity.value) ?: entity.display)
+  com.example.context.ScreenEntity.Kind.EMAIL -> stringResource(R.string.overlay_chip_email, entity.display)
+  com.example.context.ScreenEntity.Kind.CBU -> stringResource(R.string.overlay_chip_cbu)
+  com.example.context.ScreenEntity.Kind.ALIAS -> stringResource(R.string.overlay_chip_alias, entity.display)
 }
 
 @Composable

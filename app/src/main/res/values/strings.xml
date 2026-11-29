@@ -135,4 +135,58 @@
     <string name="pill_action_open">Abrir asistente</string>
     <string name="pill_action_record">Grabar</string>
     <string name="pill_open_failed">No se pudo abrir el asistente.</string>
+    <!-- Insto mira: lo que había en pantalla al abrir el asistente del sistema. -->
+    <string name="overlay_screen_looking">Mirando: %1$s</string>
+    <string name="overlay_screen_looking_detail">Mirando: %1$s · %2$s</string>
+    <string name="overlay_screen_truncated">Es un texto largo: Insto lee los primeros 10000 caracteres.</string>
+    <string name="overlay_screen_hint">Pedí: resumime esto, traducilo, llamá a ese número o agendá esa fecha.</string>
+    <string name="overlay_screen_unavailable">Para que Insto lea la pantalla, activá «Usar texto de la pantalla» en los ajustes del asistente.</string>
+    <string name="overlay_screen_open_settings">Abrir ajustes</string>
+    <string name="overlay_screen_outgoing">Esto sale del teléfono:</string>
+    <string name="overlay_chip_phone">Llamar %1$s</string>
+    <string name="overlay_chip_date">Agendar %1$s</string>
+    <string name="overlay_chip_url">Abrir %1$s</string>
+    <string name="overlay_chip_email">Copiar %1$s</string>
+    <string name="overlay_chip_cbu">Copiar CBU</string>
+    <string name="overlay_chip_alias">Copiar alias %1$s</string>
+    <string name="screen_none_phone">No veo ningún teléfono en la pantalla.</string>
+    <string name="screen_none_date">No veo ninguna fecha en la pantalla.</string>
+    <string name="screen_none_url">No veo ningún enlace en la pantalla.</string>
+    <string name="screen_none_copy">No veo un CBU, alias ni mail en la pantalla.</string>
+    <plurals name="screen_many_phone">
+        <item quantity="one">Veo %1$d teléfono en la pantalla. Tocalo para llamar.</item>
+        <item quantity="other">Veo %1$d teléfonos en la pantalla. Tocá el que quieras.</item>
+    </plurals>
+    <plurals name="screen_many_date">
+        <item quantity="one">Veo %1$d fecha en la pantalla. Tocala para agendarla.</item>
+        <item quantity="other">Veo %1$d fechas en la pantalla. Tocá la que quieras.</item>
+    </plurals>
+    <plurals name="screen_many_url">
+        <item quantity="one">Veo %1$d enlace en la pantalla. Tocalo para abrirlo.</item>
+        <item quantity="other">Veo %1$d enlaces en la pantalla. Tocá el que quieras.</item>
+    </plurals>
+    <plurals name="screen_many_copy">
+        <item quantity="one">Veo %1$d dato para copiar. Tocalo para copiarlo.</item>
+        <item quantity="other">Veo %1$d datos para copiar. Tocá el que quieras.</item>
+    </plurals>
+    <string name="screen_query_preview">Se va a enviar a %1$s el texto de %2$s (%3$d caracteres). Revisalo y confirmá.</string>
+    <string name="screen_date_needs_time">Esa fecha no tiene hora. Completá la hora y enviá.</string>
+    <string name="screen_link_unavailable">No encontré una app para abrir el enlace.</string>
+    <string name="screen_copied_cbu">Copié el CBU.</string>
+    <string name="screen_copied_alias">Copié el alias.</string>
+    <string name="screen_copied_email">Copié el mail.</string>
+    <string name="screen_copy_failed">No pude copiar. Volvé a intentarlo.</string>
+    <string name="screen_busy">Terminá o cancelá el pedido actual antes de usar lo que hay en pantalla.</string>
+    <string name="settings_screen_title">Insto mira</string>
+    <string name="settings_screen_on">Mirar la pantalla: activo</string>
+    <string name="settings_screen_off">Mirar la pantalla: desactivado</string>
+    <string name="settings_screen_switch">Mirar la pantalla al abrir Insto</string>
+    <string name="settings_screen_switch_description">Cuando abrís Insto como asistente del sistema, lee el texto que había en pantalla para que puedas decir «resumime esto» o «llamá a ese número». Solo texto, nunca imágenes; queda en memoria y se borra al cerrar el panel. Sale del teléfono solo si lo confirmás.</string>
+    <string name="settings_screen_excluded">Apps que Insto no mira</string>
+    <string name="settings_screen_excluded_empty">Ninguna. Insto no lee nunca contraseñas ni pantallas que la app protege.</string>
+    <string name="settings_screen_excluded_add">Agregar app</string>
+    <string name="settings_screen_pick_title">Elegí una app</string>
+    <string name="settings_screen_pick_search">Buscar app</string>
+    <string name="settings_screen_system_hint">Android también tiene que permitirlo: «Usar texto de la pantalla» en los ajustes del asistente predeterminado. La pastilla, el mosaico y el widget abren el panel sin pantalla.</string>
+    <string name="settings_screen_open_assistant">Abrir ajustes del asistente</string>
 </resources>

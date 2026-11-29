@@ -1,0 +1,10 @@
+# Insto 1.30.0 · Insto mira
+
+- **Insto mira la pantalla:** al abrir Insto como asistente del sistema, el panel lee el texto que había debajo y lo muestra en una tarjeta («Mirando: <app> · <título o dominio>»), con vista previa, botón Quitar y chips para llamar, agendar, abrir o copiar. El micrófono sigue escuchando: la pantalla llega sin interrumpir la grabación, el borrador ni los planes.
+- **Voz que señala:** «resumime esto», «traducilo» o «qué dice» envían el texto de la pantalla a Instinct como referencia citada, después de mostrar exactamente qué sale del teléfono. «Llamá a ese» o «agendá esa fecha» usan el comando local si hay uno solo; si hay varios, Insto dice cuántos y pide tocar el chip. Un pedido que no señala la pantalla nunca la lleva.
+- **Privacidad:** solo texto, nunca imágenes ni Accesibilidad, sin permisos nuevos ni red para leer. No se leen contraseñas, vistas protegidas ni a Insto mismo. Queda en memoria, no se guarda ni entra en copias, y se borra al cerrar el panel. Insto escribe en el portapapeles al copiar un CBU, alias o mail, pero nunca lo lee.
+- **Ajustes:** Configuración → Activación → Insto mira: «Mirar la pantalla al abrir Insto» (activado) y «Apps que Insto no mira» (vacía). Si Android no envía la pantalla, el panel avisa cómo activar «Usar texto de la pantalla».
+- **Límite de esta fase:** la pastilla flotante, el mosaico y el widget abren el panel sin pantalla.
+- **Movimiento:** una sola curva para todo lo que entra. El inicio aparece en cascada y el nombre se cierra como tipografía que se compone; Ajustes entra desde la derecha. La tarjeta de puesta a punto, si falta algo, deja correr un brillo por su contorno. El panel flotante sube desde abajo, su divisor se vuelve una línea que barre mientras trabaja, el estado cambia como un cartel de partidas, los errores tiemblan y la grabación tiene su luz de REC. El orbe muestra un arco en órbita mientras envía. La píldora aparece y se va con escala, se hunde al tocarla, late mientras graba y se pega al borde con un leve rebote. Si las animaciones del sistema están apagadas, los efectos que se repiten no corren.
+
+[Cómo funciona Insto mira](../SCREEN-CONTEXT.md)
