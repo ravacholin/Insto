@@ -11,6 +11,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.request
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,19 +34,48 @@ ARTIFACTS = {
 }
 
 
+MIRRORS = ("https://repo.maven.apache.org/maven2/", "https://maven-central.storage-download.googleapis.com/maven2/")
+
+
+def from_gradle_cache(artifact):
+    """The same jar already downloaded by Gradle, if any: avoids the network entirely."""
+    parts = artifact.split("/")
+    group, module, version, file_name = ".".join(parts[:-3]), parts[-3], parts[-2], parts[-1]
+    root = Path(os.environ.get("GRADLE_USER_HOME", Path.home() / ".gradle")) / "caches/modules-2/files-2.1"
+    return next((path for path in (root / group / module / version).glob("*/" + file_name)), None)
+
+
 def download(item):
     name, artifact = item
     path = CACHE / (name + ".jar")
-    if not path.exists():
-        partial = path.with_suffix(".part")
-        urllib.request.urlretrieve("https://repo.maven.apache.org/maven2/" + artifact, partial)
-        partial.replace(path)
+    if path.exists():
+        return str(path)
+    cached = from_gradle_cache(artifact)
+    if cached is not None:
+        shutil.copyfile(cached, path)
+        return str(path)
+    partial = path.with_suffix(".part")
+    # Maven Central and proxies answer 429/5xx under load: retry with backoff instead of failing the whole run.
+    for attempt in range(6):
+        # Alternates with Google's mirror of Maven Central, which answers when Central rate-limits this network.
+        base = MIRRORS[attempt % len(MIRRORS)]
+        try:
+            urllib.request.urlretrieve(base + artifact, partial)
+            break
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 500, 502, 503, 504) or attempt == 5:
+                raise
+        except urllib.error.URLError:
+            if attempt == 5:
+                raise
+        time.sleep(2 ** attempt)
+    partial.replace(path)
     return str(path)
 
 
 def main():
     CACHE.mkdir(parents=True, exist_ok=True)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         jars = list(pool.map(download, ARTIFACTS.items()))
     classpath = os.pathsep.join(jars)
     source = ROOT / "app/src/main/java/com/example/phone"

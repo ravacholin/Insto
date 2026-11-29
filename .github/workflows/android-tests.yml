@@ -75,6 +75,14 @@ jobs:
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v5
+      # Robolectric downloads one Android image per SDK level (100-220 MB each) into ~/.m2 at test time, outside the
+      # Gradle cache: without this every run downloaded them again.
+      - name: Cache Robolectric Android images
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
+          restore-keys: robolectric-
       - name: Create ephemeral debug signing key
         run: >-
           keytool -genkeypair -noprompt -keystore debug.keystore
@@ -85,10 +93,13 @@ jobs:
         id: gradle
         # One Gradle invocation: configuration and the daemon are paid once. --continue runs every task whose
         # dependencies succeeded, so a lint finding does not hide a test failure or the APK, and vice versa.
-        # Coverage is on, so the JaCoCo report reuses this test run.
+        # Coverage instruments every class and slows the suite: only on main, where the JaCoCo report reuses this
+        # test run. Pull requests get the plain, faster run.
         run: >-
-          ./gradlew --continue --stacktrace -PinstoCoverage
-          testDebugUnitTest assembleDebug lintDebug :app:createDebugUnitTestCoverageReport
+          ./gradlew --continue --stacktrace
+          ${{ github.ref == 'refs/heads/main' && '-PinstoCoverage' || '' }}
+          testDebugUnitTest assembleDebug lintDebug
+          ${{ github.ref == 'refs/heads/main' && ':app:createDebugUnitTestCoverageReport' || '' }}
       - name: Upload verified debug APK
         if: ${{ !cancelled() && hashFiles('app/build/outputs/apk/debug/app-debug.apk') != '' }}
         uses: actions/upload-artifact@v5
@@ -127,7 +138,7 @@ jobs:
           path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
       - name: Upload JaCoCo coverage
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         uses: actions/upload-artifact@v5
         with:

@@ -3,6 +3,12 @@ plugins {
   alias(libs.plugins.kotlin.compose)
 }
 
+// Test classes that need Robolectric (an Android sandbox per JVM): the slow part of the suite.
+val robolectricTestClasses: List<String> =
+  fileTree("src/test/java") { include("**/*.kt") }
+    .filter { file -> file.readText().let { "RobolectricTestRunner" in it || "AndroidJUnit4" in it } }
+    .map { file -> file.relativeTo(file("src/test/java")).invariantSeparatorsPath.removeSuffix(".kt") }
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -65,8 +71,26 @@ android {
   testOptions {
     unitTests {
       isIncludeAndroidResources = true
-      // Robolectric suites are CPU-bound and each fork is its own JVM, so singletons stay isolated per fork.
-      all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1) }
+      all {
+        // Robolectric suites are CPU-bound and each fork is its own JVM, so singletons stay isolated per fork.
+        it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+        // Gradle's default of 512 MB makes Robolectric sandboxes thrash the GC (and occasionally run out of memory).
+        it.maxHeapSize = "2g"
+        // Failures show up in the console with their cause, not only in the HTML report.
+        it.testLogging {
+          events("failed")
+          exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+        // -PinstoTests=jvm runs only the plain JVM tests (seconds); -PinstoTests=robolectric only the Android ones.
+        when (val set = providers.gradleProperty("instoTests").orNull) {
+          null, "all" -> Unit
+          "jvm" -> robolectricTestClasses.forEach { name -> it.exclude("$name.class", "$name$*.class") }
+          "robolectric" -> it.include(robolectricTestClasses.flatMap { name -> listOf("$name.class", "$name$*.class") })
+          else -> throw GradleException("instoTests must be all, jvm or robolectric, not '$set'")
+        }
+        // scripts/test.sh changed: a changed file without a test of its own is not an error.
+        if (providers.gradleProperty("instoLenientFilter").isPresent) it.filter.isFailOnNoMatchingTests = false
+      }
     }
   }
   dependenciesInfo {

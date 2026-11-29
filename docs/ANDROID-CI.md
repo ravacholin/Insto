@@ -8,9 +8,10 @@ puede iniciar desde **Actions → Android tests → Run workflow**. Tiene tres j
   pruebas del relé.
 - **core**: las pruebas JVM sin Android de `scripts/test-phone-core.py`.
 - **test** (después de **checks**): una sola invocación de Gradle con
-  `--continue` que ejecuta `testDebugUnitTest`, `assembleDebug`, `lintDebug`
-  (bloquea con `app/lint-baseline.xml`) y el reporte JaCoCo, que se publica
-  como `android-unit-test-coverage`.
+  `--continue` que ejecuta `testDebugUnitTest`, `assembleDebug` y `lintDebug`
+  (bloquea con `app/lint-baseline.xml`). En `main` suma la cobertura y el
+  reporte JaCoCo, que es informativo y se publica como
+  `android-unit-test-coverage`.
 
 ## Exigir el check para fusionar a main
 
@@ -28,9 +29,12 @@ Con el Android SDK (`platforms;android-36.1`, `build-tools;36.0.0`) en `local.pr
 debug efímera que crea el workflow y Java 21:
 
 ```sh
-./gradlew testDebugUnitTest assembleDebug lintDebug
+scripts/test.sh all                  # toda la suite; `scripts/test.sh` solo corre lo relacionado con el cambio
+./gradlew assembleDebug lintDebug
 python3 scripts/test-phone-core.py   # pruebas JVM sin Android, incluidas red y sesiones puras
 ```
+
+Ver [`TESTING.md`](TESTING.md) para elegir qué pruebas correr y por qué fallaban en algunos entornos.
 
 La compilación release necesita la clave de distribución. Para verificarla sin ella, sin tocar la configuración,
 alcanza con una clave efímera indicada por las variables que ya lee el build (`KEYSTORE_PATH`, `STORE_PASSWORD`,
