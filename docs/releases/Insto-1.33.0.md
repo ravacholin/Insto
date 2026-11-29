@@ -11,4 +11,4 @@
 - **Privacidad:** lo que escribe, las etiquetas y la imagen viven solo en memoria. Se guarda únicamente cuántas acciones de cada tipo se hicieron y cómo terminaron, fuera de las copias de seguridad.
 - Necesita Android 11 o posterior y la Accesibilidad de Insto activa (si actualizaste, apagala y prendela una vez). El envío automático de WhatsApp y el cronómetro de Reloj no cambian.
 
-[Cómo funciona Insto mira](../SCREEN-CONTEXT.md)
+[Cambios de esta versión](https://github.com/ravacholin/Insto/pull/109)

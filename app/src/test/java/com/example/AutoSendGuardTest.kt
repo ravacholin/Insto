@@ -61,4 +61,12 @@ class AutoSendGuardTest {
     assertFalse(AutoSendGuard.payloadMatches(text, null, "previous message", emptyList()))
     assertTrue(AutoSendGuard.payloadMatches(text, null, text, emptyList()))
   }
+  @Test fun imageSendRequiresTheConfiguredNumberAndRejectsCompetingRecipients() {
+    val phone = "+447700900123"
+    assertTrue(AutoSendGuard.imageRecipientMatches(phone, listOf("+44 7700 900123")))
+    assertFalse(AutoSendGuard.imageRecipientMatches(phone, listOf("Instinct")))
+    assertFalse(AutoSendGuard.imageRecipientMatches(phone, listOf(phone, "+447700900456")))
+    assertFalse(AutoSendGuard.imageRecipientMatches(phone, emptyList()))
+  }
+
 }

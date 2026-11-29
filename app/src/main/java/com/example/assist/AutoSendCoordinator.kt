@@ -51,6 +51,8 @@ object AutoSendCoordinator {
     private set
   @Volatile var expectedAttachmentCaption: String? = null
     private set
+  @Volatile var expectsImageCaption: Boolean = false
+    private set
   @Volatile var expectedText: String? = null
     private set
 
@@ -62,7 +64,7 @@ object AutoSendCoordinator {
    * Outcome bookkeeping of one automatic send, kept after [disarm] because confirmation arrives later. Holds no
    * content: only the package, the kind and selector strategy ids. Exactly one outcome is recorded per request.
    */
-  class Report(val request: Long, val packageName: String, val kind: AutoSendMetrics.Kind) {
+  class Report(val request: Long, val packageName: String, val kind: AutoSendMetrics.Kind, val onConfirmed: (() -> Unit)? = null) {
     @Volatile var strategy: String? = null
     /** The last reason a check could not proceed, recorded if the request ends without a touch. */
     @Volatile var failure: AutoSendMetrics.Outcome? = null
@@ -88,6 +90,8 @@ object AutoSendCoordinator {
     expectedAudioFileName: String? = null,
     returnPackage: String? = null,
     expectedAttachmentCaption: String? = null,
+    expectsImageCaption: Boolean = false,
+    onConfirmed: (() -> Unit)? = null,
   ) {
     requestId++
     textLaunchCommittedRequestId = -1
@@ -103,6 +107,7 @@ object AutoSendCoordinator {
     this.recipientName = recipientName
     this.recipientPhone = recipientPhone
     this.expectedAttachmentCaption = expectedAttachmentCaption
+    this.expectsImageCaption = expectsImageCaption
     this.expectedText = expectedText
     this.expectedAudioFileName = expectedAudioFileName
     expectedPackage = targetPackage
@@ -116,7 +121,7 @@ object AutoSendCoordinator {
         expectedAudioFileName?.startsWith("instinct_") == true -> AutoSendMetrics.Kind.AUDIO
         else -> AutoSendMetrics.Kind.FILE
       }
-      Report(requestId, targetPackage, kind)
+      Report(requestId, targetPackage, kind, onConfirmed)
     } else null
   }
 
@@ -182,6 +187,7 @@ object AutoSendCoordinator {
     recipientName = null
     recipientPhone = null
     expectedAttachmentCaption = null
+    expectsImageCaption = false
     expectedText = null
     textLaunchCommittedRequestId = -1
     shareLaunchCommittedRequestId = -1

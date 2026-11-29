@@ -29,7 +29,7 @@ object ShortcutHelper {
       }
 
     val recordVoiceIntent =
-      Intent(context, AssistActivity::class.java).apply {
+      Intent(context, TileTrampolineActivity::class.java).apply {
         action = AssistActivity.ACTION_RECORD_AUDIO
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
       }

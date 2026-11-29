@@ -18,6 +18,7 @@ open class InstoApplication:Application() {
     .detectLeakedClosableObjects().detectLeakedSqlLiteObjects().penaltyLog().build())
   }
   runCatching { com.example.phone.CapabilityHealthRuntime.start(this) }
+  com.example.assist.ScreenshotFiles.cleanOnStart(this)
   preferencesCache // Starts loading now, before any screen, tile or widget asks for it.
   // A gap between processes may contain manual changes that no observer could see: a value that differs from the one
   // Insto applied is one, and is kept; an unchanged value is still Insto's to restore (1.20.0).

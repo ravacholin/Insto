@@ -5,51 +5,53 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
+import android.view.WindowManager
 
-/**
- * The quick settings tile opens this transparent, empty activity so the shade closes before anything looks at the
- * screen. Once it has focus (the shade is gone), the connected Accessibility service reads the app underneath and
- * takes the capture exactly as for the pill; Insto's own windows are never read. Without the service the panel opens
- * as before, without the screen. It draws nothing and leaves at once.
- */
+/** Closes Quick Settings before capture and keeps the previous window visible until the pill is ready. */
 class TileTrampolineActivity : Activity() {
   private val handler = Handler(Looper.getMainLooper())
   private var done = false
-  private val fallback = Runnable { proceed() }
+  private var visible = false
+  private var started = 0L
+  private val fallback = Runnable { proceed(false) }
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
-    handler.postDelayed(fallback, FOCUS_WAIT_MS)
+    window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE)
+    window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+    started = SystemClock.elapsedRealtime()
+    handler.postDelayed(fallback, ScreenCapture.WAIT_MS)
+  }
+
+  override fun onStart() {
+    super.onStart()
+    visible = true
+  }
+
+  override fun onStop() {
+    visible = false
+    super.onStop()
   }
 
   override fun onWindowFocusChanged(hasFocus: Boolean) {
     super.onWindowFocusChanged(hasFocus)
-    if (hasFocus) proceed()
+    if (hasFocus) proceed(true)
   }
 
-  private fun proceed() {
+  private fun proceed(focused: Boolean) {
     if (done) return
     done = true
     handler.removeCallbacks(fallback)
-    if (!PingAutoSendAccessibilityService.openFromTile()) {
-      runCatching {
-        startActivity(Intent(this, AssistActivity::class.java).apply {
-          action = Intent.ACTION_ASSIST
-          addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        })
-      }
-    }
-    finish()
-    @Suppress("DEPRECATION") overridePendingTransition(0, 0)
+    val action = intent.action.takeIf { it == AssistActivity.ACTION_RECORD_AUDIO } ?: Intent.ACTION_ASSIST
+    val remaining = (ScreenCapture.WAIT_MS - (SystemClock.elapsedRealtime() - started)).coerceAtLeast(0L)
+    PingAutoSendAccessibilityService.launchPanel(this, action, transparentWindow = true,
+      capture = focused, waitMs = remaining, shouldOpen = { visible && !isFinishing && !isDestroyed },
+      onOpened = { finish() })
   }
 
   override fun onDestroy() {
     handler.removeCallbacks(fallback)
     super.onDestroy()
-  }
-
-  companion object {
-    /** The shade usually closes well before this; past it, Insto goes on anyway. */
-    const val FOCUS_WAIT_MS = 600L
   }
 }

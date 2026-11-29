@@ -89,10 +89,9 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   @Volatile private var foregroundIsFullscreen = false
 
   private var audioDeviceCallback: AudioDeviceCallback? = null
-  /** Insto mira's choices; its file is warmed on the screen worker when the service connects. */
-  private var screenSettings: com.example.context.ScreenContextSettings? = null
-  /** «Manos» (Insto mira, fase 4): acts only when the panel asks, after the person confirmed. */
-  private var screenActuator: ScreenActuator? = null
+  @Volatile private var captureWindowVersion = 0L
+  @Volatile private var checkingScreenshot: String? = null
+  private var screenshotPermission: Boolean? = null
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -120,20 +119,24 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       }
     audioDeviceCallback = callback
     audioManager?.registerAudioDeviceCallback(callback, mainHandler)
-    screenSettings = com.example.context.ScreenContextSettings(this)
-    ScreenCaptureWorker.warm(applicationContext)
-    screenActuator = ScreenActuator(this, mainHandler)
+    screenshotPermission = canTakeScreenshot()
     connectedInstance = this
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-    // «Manos» only notes that the app it just acted on changed its window; it never reads the event's content.
-    if (event != null) screenActuator?.onWindowEvent(event.packageName?.toString(), event.eventType)
-    if (event?.eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED ||
-      event?.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
-      scheduleFullscreenCheck()
+    val type = event?.eventType ?: return
+    val windowChange = type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+    if (windowChange) scheduleFullscreenCheck()
+    if (checkingScreenshot != null && (windowChange || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ||
+        type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)) captureWindowVersion++
+
+    val pkg = event.packageName?.toString() ?: return
+    if (type == AccessibilityEvent.TYPE_VIEW_CLICKED && AutoSendCoordinator.isArmedFor(pkg) &&
+      AutoSendCoordinator.expectsImageCaption && AutoSendCoordinator.isFreshShareWindow(AutoSendCoordinator.requestId, event.windowId)) {
+      // The person has interacted with this preview. They can complete it manually.
+      AutoSendCoordinator.disarm()
+      return
     }
-    val pkg = event?.packageName?.toString() ?: return
 
     // Track last non-WhatsApp foreground app for Boomerang return
     if (
@@ -377,7 +380,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     volumeHoldRunnable = null
     HotkeyHoldTracker.reset()
     AutoSendCoordinator.disarm()
-    screenActuator?.clearOverlay()
   }
 
   override fun onDestroy() {
@@ -388,8 +390,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
     volumeHoldRunnable = null
     if (connectedInstance === this) connectedInstance = null
-    screenActuator?.release()
-    screenActuator = null
     val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     audioDeviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
     fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
@@ -405,7 +405,38 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   private fun handleAutoClickSend(root: AccessibilityNodeInfo, pkg: String) {
     val request = AutoSendCoordinator.requestId
+    if (AutoSendCoordinator.expectsImageCaption && !ScreenCapture.unlocked(this)) {
+      AutoSendCoordinator.finishUnsent(this, request)
+      AutoSendCoordinator.disarm()
+      return
+    }
     val tree = AccessibilityUiTree(root)
+    val imageCaption = AutoSendCoordinator.expectedAttachmentCaption?.takeIf { AutoSendCoordinator.expectsImageCaption }
+    if (imageCaption != null) {
+      if (!AutoSendCoordinator.isFreshShareWindow(request, root.windowId)) return
+      val phone = AutoSendCoordinator.recipientPhone ?: return
+      if (!AutoSendGuard.imageRecipientMatches(phone, WhatsAppSelectors.headers(tree, pkg))) {
+        fail(request, "Verificá el número de Instinct en WhatsApp.", AutoSendMetrics.Outcome.RECIPIENT_MISMATCH)
+        return
+      }
+      val send = WhatsAppSelectors.imagePreviewSend(tree, pkg, imageCaption)
+      if (send !is WhatsAppSelectors.Result.Found) {
+        fail(request, "Verificá que la imagen tenga tu texto en WhatsApp.", send.missing())
+        return
+      }
+      val buttons = root.findAccessibilityNodeInfosByViewId("$pkg:id/media_caption_send_btn")
+      try {
+        val button = buttons.singleOrNull { it.isVisibleToUser && it.isEnabled && it.isClickable } ?: return
+        if (!ScreenCapture.unlocked(this) || button.windowId != root.windowId) return
+        touchFinalShareSend(send.node.bounds.toRect(), pkg, request, root.windowId, send.strategy, send.strategy) {
+          button.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+        }
+      } finally {
+        @Suppress("DEPRECATION")
+        buttons.forEach { it.recycle() }
+      }
+      return
+    }
     if (trySharePositiveStep(root, tree, pkg, request)) return
     if (!matchesArmedRecipient(tree, pkg)) {
       fail(request, "El nombre o número del destinatario del audio no coincide con Instinct.", AutoSendMetrics.Outcome.RECIPIENT_MISMATCH)
@@ -439,7 +470,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     touchFinalShareSend(bounds, pkg, request, root.windowId, surface, sendNode.strategy)
   }
 
-  private fun touchFinalShareSend(bounds: Rect, pkg: String, request: Long, window: Int, surface: String, strategy: String) {
+  private fun touchFinalShareSend(bounds: Rect, pkg: String, request: Long, window: Int, surface: String, strategy: String,
+    click: (() -> Boolean)? = null) {
     if (AutoSendCoordinator.expectedAudioFileName != null) {
       val attempt = shareAttempt?.takeIf { it.requestId == request } ?: return
       if (attempt.hasConfirmed && !attempt.isPostConfirmationSurface(window, surface)) return
@@ -447,19 +479,28 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     }
     val fileName = AutoSendCoordinator.expectedAudioFileName
     val keepUntilSubmitted = fileName?.startsWith("instinct_") == true && fileName.endsWith(".m4a")
+    val imageCaption = AutoSendCoordinator.expectedAttachmentCaption?.takeIf { AutoSendCoordinator.expectsImageCaption }
     val phone = AutoSendCoordinator.recipientPhone
     val name = AutoSendCoordinator.recipientName
     val boomerang = if (!keepUntilSubmitted) AutoSendCoordinator.shouldBoomerangReturn() else false
     val returnPkg = if (!keepUntilSubmitted) AutoSendCoordinator.consumeReturnPackage() else null
     AutoSendCoordinator.reportFor(request)?.apply { this.strategy = strategy; touched = true }
     if (!keepUntilSubmitted) AutoSendCoordinator.disarm()
+    if (click != null && phone != null) {
+      if (runCatching(click).getOrDefault(false)) confirmShareSubmitted(pkg, request, phone, name, boomerang, returnPkg, imageCaption)
+      else {
+        finish(request, AutoSendMetrics.Outcome.UNCERTAIN)
+        showUnconfirmedTextHint()
+      }
+      return
+    }
     val path = Path().apply { moveTo(bounds.exactCenterX(), bounds.exactCenterY()) }
     val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 70)).build()
     val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
       override fun onCompleted(gestureDescription: GestureDescription?) {
         if (keepUntilSubmitted) {
           if (AutoSendCoordinator.requestId == request && AutoSendCoordinator.isArmedFor(pkg)) shareAttempt?.sendCompleted(request)
-        } else if (phone != null) confirmShareSubmitted(pkg, request, phone, name, boomerang, returnPkg)
+        } else if (phone != null) confirmShareSubmitted(pkg, request, phone, name, boomerang, returnPkg, imageCaption)
         else {
           EyesFreeFeedbackManager.playSentCue(this@PingAutoSendAccessibilityService, cachedPrefs.eyesFreeAudioCues)
           if (boomerang) scheduleBoomerangReturn(returnPkg)
@@ -569,11 +610,16 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       WhatsAppSelectors.voiceMic(tree, pkg) is WhatsAppSelectors.Result.Found
   }
 
-  private fun confirmShareSubmitted(pkg: String, request: Long, phone: String, name: String?, boomerang: Boolean, returnPkg: String?) {
+  private fun confirmShareSubmitted(pkg: String, request: Long, phone: String, name: String?, boomerang: Boolean,
+    returnPkg: String?, imageCaption: String?) {
     val deadline = SystemClock.elapsedRealtime() + 3_000
     val check = object : Runnable {
       override fun run() {
         if (AutoSendCoordinator.requestId != request) return
+        if (imageCaption != null && !ScreenCapture.unlocked(this@PingAutoSendAccessibilityService)) {
+          finish(request, AutoSendMetrics.Outcome.UNCERTAIN)
+          return
+        }
         var submitted = false
         withWhatsAppWindow(pkg) { root ->
           val tree = AccessibilityUiTree(root)
@@ -581,7 +627,9 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
             val composer = WhatsAppSelectors.composer(tree, pkg, "")
             submitted = (composer is WhatsAppSelectors.Result.Found &&
               (composer.node.text.isNullOrEmpty() || composer.node.showingHint)) &&
-              WhatsAppSelectors.sendButton(tree, pkg) == WhatsAppSelectors.Result.NotFound
+              WhatsAppSelectors.sendButton(tree, pkg) == WhatsAppSelectors.Result.NotFound &&
+              (imageCaption == null || WhatsAppSelectors.voiceMic(tree, pkg) is WhatsAppSelectors.Result.Found &&
+                WhatsAppSelectors.hasMediaCaption(tree, pkg, imageCaption))
           }
         }
         if (submitted) {
@@ -651,93 +699,73 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     )
   }
 
-  /**
-   * Every floating/volume voice activation enters the same capture → Groq → routing flow. Since Insto mira fase 3 the
-   * panel also sees the screen: the tree of the app underneath is read here, on the service's thread, and the capture
-   * is requested BEFORE the panel opens, so the image never shows it. The panel opens from the capture's callback or
-   * after [SCREENSHOT_WAIT_MS] at most; any failure opens it without image. Only reads: no gesture, click or text.
-   */
-  private fun openFloatingAssistant(record: Boolean = false): Boolean {
-    val started = SystemClock.elapsedRealtime()
-    val invocation = runCatching { prepareScreen() }.getOrNull()
-      ?: return launchFloatingAssistant(record, null, started)
-    val (id, tree) = invocation
-    if (tree == null) {
-      ScreenCaptureWorker.skipped(id)
-      return launchFloatingAssistant(record, id, started)
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && canTakeScreenshot() == true &&
-      screenSettings?.imageMode() != com.example.context.ScreenImageMode.NEVER) {
-      captureThenLaunch(record, id, tree, started)
-      return true
-    }
-    ScreenCaptureWorker.publishTree(applicationContext, id, tree)
-    return launchFloatingAssistant(record, id, started)
-  }
+  private fun openFloatingAssistant(record: Boolean = false): Boolean =
+    launchPanel(this, if (record) AssistActivity.ACTION_RECORD_AUDIO else Intent.ACTION_ASSIST)
 
   @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
-  private fun captureThenLaunch(record: Boolean, id: String, tree: ScreenTree, started: Long) {
-    // Everything below runs on the main thread (callbacks on mainExecutor), so the flag needs no lock.
-    var settled = false
-    fun withoutImage(reason: String) {
-      if (settled) return
-      settled = true
-      ScreenCaptureWorker.publishTree(applicationContext, id, tree)
-      launchFloatingAssistant(record, id, started, reason)
+  private fun captureBeforePanel(id: String, transparentWindow: Boolean, open: (android.graphics.Bitmap?) -> Unit) {
+    val windowVersion = captureWindowVersion
+    var candidate: android.graphics.Bitmap? = null
+    val timeout = Runnable {
+      if (checkingScreenshot == id) checkingScreenshot = null
+      candidate?.recycle()
+      candidate = null
+      open(null)
     }
-    val deadline = Runnable { withoutImage("sin imagen (plazo)") }
-    mainHandler.postDelayed(deadline, SCREENSHOT_WAIT_MS)
-    try {
-      takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-        override fun onSuccess(result: ScreenshotResult) {
-          mainHandler.removeCallbacks(deadline)
-          val buffer = result.hardwareBuffer
-          if (settled) {
-            // Too late: the panel may already be in the image. Dropped, and the buffer closed.
-            runCatching { buffer.close() }
-            return
+    ScreenCapture.handler.postDelayed(timeout, ScreenCapture.remainingMs(id))
+    fun unchanged() = ScreenCapture.waiting(id) && captureWindowVersion == windowVersion
+    fun complete(allowed: Boolean = false) {
+      ScreenCapture.handler.removeCallbacks(timeout)
+      if (checkingScreenshot == id) checkingScreenshot = null
+      val image = candidate
+      candidate = null
+      if (allowed && unchanged() && ScreenCapture.unlocked(this)) open(image)
+      else {
+        image?.recycle()
+        open(null)
+      }
+    }
+    fun verifyWindow(after: (Boolean) -> Unit) {
+      serviceScope.launch(Dispatchers.IO) {
+        val allowed = runCatching {
+          val settings = ScreenshotSettings(this@PingAutoSendAccessibilityService)
+          if (!settings.enabled() || !unchanged()) false
+          else {
+            val displays = windowsOnAllDisplays
+            try {
+              ScreenCapture.permits(displays[android.view.Display.DEFAULT_DISPLAY].orEmpty(), packageName,
+                settings.excludedPackages(), transparentWindow, ::unchanged)
+            } finally {
+              for (i in 0 until displays.size()) {
+                @Suppress("DEPRECATION")
+                displays.valueAt(i).forEach { it.recycle() }
+              }
+            }
           }
-          settled = true
-          launchFloatingAssistant(record, id, started, "con imagen")
-          ScreenCaptureWorker.publishAccessibility(applicationContext, id, tree, buffer, result.colorSpace)
-        }
-
-        override fun onFailure(errorCode: Int) {
-          // Interval too short, secure window, no access or internal error: the panel opens without image.
-          mainHandler.removeCallbacks(deadline)
-          withoutImage("sin imagen (error $errorCode)")
-        }
-      })
-    } catch (_: Exception) {
-      mainHandler.removeCallbacks(deadline)
-      withoutImage("sin imagen (excepción)")
+        }.getOrDefault(false)
+        kotlinx.coroutines.withContext(Dispatchers.Main.immediate) { after(allowed) }
+      }
     }
-  }
+    checkingScreenshot = id
+    verifyWindow { allowed ->
+      if (!allowed || !unchanged() || !ScreenCapture.unlocked(this)) return@verifyWindow complete()
+      try {
+        takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+          override fun onSuccess(result: ScreenshotResult) {
+            candidate = result.hardwareBuffer.use { buffer ->
+              if (!unchanged()) null
+              else runCatching { android.graphics.Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) }.getOrNull()
+            }
+            if (candidate == null || connectedInstance !== this@PingAutoSendAccessibilityService) complete()
+            else verifyWindow(::complete)
+          }
 
-  /** A new invocation and the tree of the app under the pill, or null when Insto must not look. */
-  private fun prepareScreen(): Pair<String, ScreenTree?>? {
-    val settings = screenSettings ?: return null
-    if (!settings.enabled()) return null
-    val id = java.util.UUID.randomUUID().toString()
-    val tree = runCatching { AccessibilityScreenReader.read(windows, rootInActiveWindow, packageName) }.getOrNull()
-    return id to tree
-  }
-
-  private fun launchFloatingAssistant(record: Boolean, invocation: String?, started: Long, detail: String? = null): Boolean = runCatching {
-    startActivity(Intent(this, AssistActivity::class.java).apply {
-      action = if (record) AssistActivity.ACTION_RECORD_AUDIO else Intent.ACTION_ASSIST
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-      invocation?.let { putExtra(AssistActivity.EXTRA_SCREEN_INVOCATION, it) }
-    })
-    if (com.example.BuildConfig.DEBUG && invocation != null) {
-      // Numbers only: how much the screen added before the panel opened.
-      android.util.Log.d("InstoVoiceLatency", "Pantalla por Accesibilidad: +${SystemClock.elapsedRealtime() - started} ms ${detail ?: "sin imagen"}")
+          override fun onFailure(errorCode: Int) = complete()
+        })
+      } catch (_: RuntimeException) {
+        complete()
+      }
     }
-    true
-  }.getOrElse {
-    EyesFreeFeedbackManager.playErrorCue(this, cachedPrefs.eyesFreeAudioCues)
-    android.widget.Toast.makeText(this, getString(R.string.pill_open_failed), android.widget.Toast.LENGTH_LONG).show()
-    false
   }
 
   /** Whether the bound service was granted «canTakeScreenshot»; null before Android 11. */
@@ -1165,34 +1193,61 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     private val AUDIO_CONTROL_IDS = listOf("audio", "waveform", "seekbar", "play_button", "play_btn")
     private val AUDIO_CONTROL_LABELS = setOf("reproducir", "play", "pausar", "pause", "reproducir audio", "play audio")
     private const val EVENT_DEBOUNCE_MS = 60L
-    /** The panel opens at most this long after the capture was requested, with or without image. */
-    private const val SCREENSHOT_WAIT_MS = 350L
     @Volatile private var connectedInstance: PingAutoSendAccessibilityService? = null
 
     fun isConnected(): Boolean = connectedInstance != null
 
-    /** Runs [block] on the service's thread with its «manos» actuator; false when the service is not connected. */
-    internal fun onHands(block: (ScreenActuator) -> Unit): Boolean {
-      val service = connectedInstance ?: return false
-      val actuator = service.screenActuator ?: return false
-      service.mainHandler.post { if (service.screenActuator === actuator) block(actuator) }
-      return true
-    }
+    /** Android may require reconnecting a service installed before capture support was added. */
+    fun needsReactivationForImages(): Boolean = connectedInstance?.screenshotPermission == false
 
-    /**
-     * True when the connected service lacks «canTakeScreenshot» on Android 11+: Android grants a new capability only
-     * after the service is turned off and on again. False when connected with it, or when it cannot be known.
-     */
-    fun needsReactivationForImages(): Boolean = connectedInstance?.canTakeScreenshot() == false
-
-    /**
-     * The tile (through its transparent trampoline): the same capture as the pill, from the connected instance. False
-     * when the service is not connected, so the caller opens the panel the old way.
-     */
-    fun openFromTile(): Boolean {
-      val service = connectedInstance ?: return false
-      service.mainHandler.post { service.openFloatingAssistant() }
-      return true
+    internal fun launchPanel(
+      context: Context,
+      action: String,
+      transparentWindow: Boolean = false,
+      capture: Boolean = true,
+      waitMs: Long = ScreenCapture.WAIT_MS,
+      shouldOpen: () -> Boolean = { true },
+      onOpened: () -> Unit = {},
+    ): Boolean {
+      val id = ScreenCapture.begin(waitMs)
+      var opened = false
+      fun open(bitmap: android.graphics.Bitmap?): Boolean {
+        if (opened) {
+          bitmap?.recycle()
+          return false
+        }
+        opened = true
+        if (!ScreenCapture.isCurrent(id) || !shouldOpen()) {
+          ScreenCapture.clear(id)
+          bitmap?.recycle()
+          onOpened()
+          return false
+        }
+        ScreenCapture.complete(id, bitmap)
+        return try {
+          context.startActivity(Intent(context, AssistActivity::class.java).apply {
+            this.action = action
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            putExtra(AssistActivity.EXTRA_SCREEN_INVOCATION, id)
+          })
+          true
+        } catch (_: RuntimeException) {
+          ScreenCapture.clear(id)
+          connectedInstance?.let { EyesFreeFeedbackManager.playErrorCue(context, it.cachedPrefs.eyesFreeAudioCues) }
+          android.widget.Toast.makeText(context, R.string.pill_open_failed, android.widget.Toast.LENGTH_LONG).show()
+          false
+        } finally {
+          onOpened()
+        }
+      }
+      val service = connectedInstance
+      if (capture && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && service?.screenshotPermission == true &&
+        service.checkingScreenshot == null && ScreenCapture.waiting(id) && !ScreenCapture.panelVisible &&
+        ScreenCapture.unlocked(context)) {
+        service.captureBeforePanel(id, transparentWindow) { open(it) }
+        return true
+      }
+      return open(null)
     }
 
     fun requestStopwatch(operation: com.example.phone.StopwatchOp, onResult: (com.example.phone.PhoneActionResult) -> Unit): () -> Unit {

@@ -67,16 +67,10 @@ def main():
     # SMN weather clients: pure JVM (OkHttp, org.json, coroutines), no Android types.
     sources += [str(path) for path in sorted((source / "weather").glob("*.kt"))]
     sources += [str(ROOT / "app/src/main/java/com/example/audio/VoiceSessionPolicy.kt")]
-    sources += [str(ROOT / "app/src/main/java/com/example/context" / name) for name in (
-        "SharedTextContext.kt", "ScreenContext.kt", "ScreenEntities.kt", "ScreenDeixis.kt", "ScreenContextBridge.kt",
-        "ScreenAnswer.kt", "ScreenAnswerClient.kt", "ScreenImage.kt",
-        # Insto mira, fase 5 («Instinct con ojos»): payload, neutralization, image policy, client and session.
-        "ScreenForward.kt", "ScreenForwarder.kt", "ScreenForwardSession.kt")]
+    sources += [str(ROOT / "app/src/main/java/com/example/context/SharedTextContext.kt")]
     sources += [str(ROOT / "app/src/main/java/com/example" / path) for path in (
         "assist/AutoSendGuard.kt", "assist/ShareConfirmationPolicy.kt", "assist/ShareSendAttempt.kt",
         "assist/WhatsAppSelectors.kt", "assist/AutoSendMetrics.kt", "assist/AutoSendHealth.kt",
-        # Insto mira, fase 4 («manos»): marks, grammar, planner schema and loop, without Android.
-        "assist/ScreenMarks.kt", "assist/ScreenVerbs.kt", "assist/ScreenPlan.kt", "assist/ScreenPlanner.kt",
         "data/AssistantModels.kt", "backup/BackupCrypto.kt", "backup/BackupFormat.kt",
         "backup/ConfigurationBackupManager.kt", "backup/BackupSections.kt", "backup/InstinctBackupSection.kt", "backup/BackupInventory.kt",
         "whatsapp/PhoneNumberUtils.kt", "speech/AudioTranscriber.kt",
@@ -86,9 +80,7 @@ def main():
         "alarmvoice/AlarmVoiceLogic.kt")]
     tests = [ROOT / "app/src/test/java/com/example/audio" / name for name in (
         "VoiceSessionPolicyTest.kt", "VoiceCaptureTraceTest.kt")]
-    tests += [ROOT / "app/src/test/java/com/example/context" / name for name in (
-        "SharedTextContextTest.kt", "ScreenContextFlattenerTest.kt", "ScreenEntitiesTest.kt", "ScreenDeixisTest.kt",
-        "ScreenAnswerPromptTest.kt", "ScreenImageTest.kt", "ScreenForwardTest.kt")]
+    tests += [ROOT / "app/src/test/java/com/example/context/SharedTextContextTest.kt"]
     # Session identity and state machine; the ledger test also uses Android-backed auto-send types (Gradle only).
     tests += [ROOT / "app/src/test/java/com/example/session/SessionLifecycleTest.kt"]
     tests += [ROOT / "app/src/test/java/com/example/alarmvoice/AlarmVoiceLogicTest.kt"]
@@ -96,7 +88,7 @@ def main():
         "AutoSendGuardTest.kt", "ShareConfirmationPolicyTest.kt",
         "speech/GroqTranscriberTest.kt", "speech/VocabularyHintsTest.kt")]
     tests += [ROOT / "app/src/test/java/com/example/assist" / name for name in (
-        "WhatsAppSelectorFixtures.kt", "WhatsAppSelectorsTest.kt", "AutoSendMetricsTest.kt", "ScreenHandsTest.kt")]
+        "WhatsAppSelectorFixtures.kt", "WhatsAppSelectorsTest.kt", "AutoSendMetricsTest.kt")]
     # Shared HTTP test double: replaces the network, keeps the transport policies.
     tests += [ROOT / "app/src/test/java/com/example/phone/FakeHttp.kt"]
     tests += sorted((ROOT / "app/src/test/java/com/example/backup").glob("*Test.kt"))

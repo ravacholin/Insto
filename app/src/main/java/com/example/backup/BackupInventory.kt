@@ -57,10 +57,9 @@ object BackupInventory {
     f("app-shortcuts.json", Class.CONFIG, BackupCategory.SHORTCUTS, "alias, favoritos y habilitación; catálogo y autorizaciones quedan en el teléfono"),
     f("omniremote-aliases.json", Class.DEVICE_BOUND, null, "alias asociados a los identificadores locales de Omniremote"),
     f("configured-routines.json", Class.CONFIG, BackupCategory.ROUTINES, "rutinas"),
-    // «Insto mira» (1.30.0, 1.31.0): only settings are stored; what was on screen, the requests and the answers never are.
-    // The Groq consent is per phone on purpose: a restored copy never sends a screen without asking again.
     Item("screen_context", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null,
-      "«Mirar la pantalla al abrir Insto», «Apps que Insto no mira», el consentimiento para Groq, «Preguntar antes de enviar la pantalla», «Leer respuestas en voz alta» y, desde 1.33.0, «Permitir que Insto toque y escriba en otras apps» y su modo y, desde 1.34.0, «Mandar a Instinct sin vista previa» y «Avisarle a Instinct por WhatsApp que dejé una pantalla»: se eligen en cada teléfono, y las manos nunca se restauran encendidas"),
+      "captura automática y exclusiones de captura del teléfono"),
+    f("screen-actions-metrics.json", Class.TRANSIENT, null, "archivo legado de Insto Mira que se limpia al iniciar"),
     // «Callar alarma con la voz» (1.25.0): nothing travels in a backup; it needs this phone's model and permissions.
     f("alarm-voice-enabled", Class.DEVICE_BOUND, null, "«Callar alarma con la voz»: se activa a mano en cada teléfono, con su modelo"),
     f("alarm-voice.properties", Class.DEVICE_BOUND, null, "palabras, ventana de escucha, volumen y modo diagnóstico de la función"),
@@ -118,7 +117,6 @@ object BackupInventory {
     f("temporary-phone-mode.json", Class.TRANSIENT, null, "modo temporal activo"),
     f("phone-workflow.json", Class.TRANSIENT, null, "secuencia en curso del panel"),
     f("autosend-metrics.json", Class.HISTORY, null, "métricas del envío automático"),
-    f("screen-actions-metrics.json", Class.HISTORY, null, "contadores de las manos de Insto mira: tipo de acción y resultado, sin etiquetas ni textos"),
     f("restore-in-progress.json", Class.TRANSIENT, null, "marca de restauración interrumpida"),
     Item("captures", Kind.DIRECTORY, Class.NOT_EXPORTABLE, null, "fotos, videos y audios capturados"),
   )

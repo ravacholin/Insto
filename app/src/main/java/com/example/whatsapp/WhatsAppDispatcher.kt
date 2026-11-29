@@ -49,11 +49,15 @@ object WhatsAppDispatcher {
     android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
       if (AutoSendCoordinator.requestId == request && AutoSendCoordinator.isArmedFor(pkg)) {
         val touched = AutoSendCoordinator.reportFor(request)?.touched == true
+        val image = AutoSendCoordinator.expectsImageCaption
         AutoSendCoordinator.finishUnsent(context, request)
         AutoSendCoordinator.disarm()
         // Before any touch the content is still in WhatsApp; after one, it may have been sent: never repeat it.
-        val advice = if (touched) " No se confirmó el envío: revisá el chat antes de volver a enviarlo."
-          else " No se envió nada: el contenido quedó listo en WhatsApp para que toques Enviar."
+        val advice = when {
+          touched -> " No se confirmó el envío: revisá el chat antes de volver a enviarlo."
+          image -> " Revisá el destinatario y el texto de la imagen para completar el envío en WhatsApp."
+          else -> " No se envió nada: el contenido quedó listo en WhatsApp para que toques Enviar."
+        }
         android.widget.Toast.makeText(context, AutoSendCoordinator.textWaitReason + advice,
           android.widget.Toast.LENGTH_LONG).show()
       }
@@ -364,10 +368,16 @@ object WhatsAppDispatcher {
     recipientName: String,
     returnPackage: String?,
     allowAutoSend: Boolean = true,
+    onConfirmed: (() -> Unit)? = null,
   ): DispatchResult {
     val jid = PhoneNumberUtils.toWhatsAppJid(phoneNumber)
       ?: return DispatchResult.Error("El número de contacto no es válido.")
-    val pkg = resolveTargetPackage(context, preferredFlavor)
+    val verifyImage = onConfirmed != null && mimeType.startsWith("image/") && text.isNotBlank()
+    val preferredPackage = preferredFlavor.packageName
+    val pkg = if (verifyImage && preferredPackage != null) {
+      preferredPackage.takeIf { isPackageInstalled(context.packageManager, it) }
+        ?: return DispatchResult.Error("Instalá la variante de WhatsApp configurada o cambiala en Ajustes. El borrador se conserva.")
+    } else resolveTargetPackage(context, preferredFlavor)
       ?: return DispatchResult.Error("Instalá WhatsApp para enviar. El borrador se conserva.")
     if (uri.scheme != "content") return DispatchResult.Error("Elegí un archivo válido.")
     val intent = Intent(Intent.ACTION_SEND).apply {
@@ -384,22 +394,24 @@ object WhatsAppDispatcher {
     if (autoSend) {
       AutoSendCoordinator.arm(pkg, boomerangReturn = true, recipientName = recipientName,
         recipientPhone = phoneNumber, expectedAudioFileName = name, returnPackage = returnPackage,
-        expectedAttachmentCaption = text.takeIf { it.isNotBlank() })
+        expectedAttachmentCaption = text.takeIf { it.isNotBlank() },
+        expectsImageCaption = verifyImage,
+        onConfirmed = onConfirmed)
     }
     val request = AutoSendCoordinator.requestId
-    return runCatching {
+    try {
       if (autoSend) PingAutoSendAccessibilityService.prepareShareSend(pkg, request)
       context.startActivity(intent)
-      if (autoSend) {
-        AutoSendCoordinator.markShareLaunchCommitted(request)
-        PingAutoSendAccessibilityService.requestShareSend(pkg, request)
-        scheduleManualSendHint(context, pkg)
-      }
-      DispatchResult.AudioDispatched(pkg, autoSend, false)
-    }.getOrElse {
+    } catch (_: RuntimeException) {
       if (autoSend) AutoSendCoordinator.disarm()
-      DispatchResult.Error("No se pudo compartir el archivo. El borrador se conserva.")
+      return DispatchResult.Error("No se pudo compartir el archivo. El borrador se conserva.")
     }
+    if (autoSend) {
+      AutoSendCoordinator.markShareLaunchCommitted(request)
+      PingAutoSendAccessibilityService.requestShareSend(pkg, request)
+      scheduleManualSendHint(context, pkg)
+    }
+    return DispatchResult.AudioDispatched(pkg, autoSend, false)
   }
 
   private fun isPackageInstalled(pm: PackageManager, packageName: String): Boolean {

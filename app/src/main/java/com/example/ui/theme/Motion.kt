@@ -181,13 +181,15 @@ fun ScanLine(active: Boolean, base: Color, modifier: Modifier = Modifier, highli
     animationSpec = tween(InstoMotion.Medium, easing = InstoMotion.Emphasized),
     label = "scan_presence",
   )
-  val transition = rememberInfiniteTransition(label = "scan_line")
-  val sweep by transition.animateFloat(
-    initialValue = 0f,
-    targetValue = 1f,
-    animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
-    label = "scan_sweep",
-  )
+  // While idle (or using reduced motion) there is no sweep to draw or frame to schedule.
+  val sweep = if (!reduced && (active || presence > 0f)) {
+    rememberInfiniteTransition(label = "scan_line").animateFloat(
+      initialValue = 0f,
+      targetValue = 1f,
+      animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
+      label = "scan_sweep",
+    )
+  } else null
   Canvas(modifier.fillMaxWidth().height(1.dp)) {
     drawRect(base)
     if (presence <= 0f) return@Canvas
@@ -196,8 +198,9 @@ fun ScanLine(active: Boolean, base: Color, modifier: Modifier = Modifier, highli
       return@Canvas
     }
     // El tramo crece al centro y se encoge en las puntas, como un cabezal que acelera y frena.
-    val eased = InstoMotion.Emphasized.transform(sweep)
-    val segment = size.width * (0.18f + 0.22f * kotlin.math.sin(sweep * kotlin.math.PI).toFloat())
+    val phase = sweep?.value ?: 0f
+    val eased = InstoMotion.Emphasized.transform(phase)
+    val segment = size.width * (0.18f + 0.22f * kotlin.math.sin(phase * kotlin.math.PI).toFloat())
     val head = -segment + (size.width + segment) * eased
     drawRect(
       brush = Brush.horizontalGradient(

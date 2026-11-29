@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Replay
+import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -60,6 +61,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -146,21 +148,7 @@ fun AssistOverlayScreen(
   onAttach: () -> Unit = {},
   onRemoveAttachment: () -> Unit = {},
   onRemoveContext: () -> Unit = {},
-  /** «Quitar» on the screen card. */
-  onRemoveScreen: () -> Unit = {},
-  onRemoveScreenImage: () -> Unit = {},
-  onMarkScreenZone: () -> Unit = {},
-  onDiscardScreenZone: () -> Unit = {},
-  onConfigureGeminiForScreen: () -> Unit = {},
-  /** A chip from the screen: call, schedule, open or copy, through the usual confirmations. */
-  onScreenEntity: (com.example.context.ScreenEntity) -> Unit = {},
-  /** «Usar texto de la pantalla» lives in the system's assistant settings. */
-  onScreenSettings: () -> Unit = {},
-  /** The answer card about the screen: copy, close, retry, stop reading. */
-  onCopyScreenAnswer: () -> Unit = {},
-  onCloseScreenAnswer: () -> Unit = {},
-  onRetryScreenAnswer: () -> Unit = {},
-  onStopScreenSpeech: () -> Unit = {},
+  onScreenshot: () -> Unit = {},
   onConfigureGroq: () -> Unit = {},
   /** The header's gear: Insto's own settings screen, not only the voice and AI section. */
   onOpenSettings: () -> Unit = onConfigureGroq,
@@ -178,17 +166,6 @@ fun AssistOverlayScreen(
   simpleMode: Boolean = false,
   /** A few of the person's learned phrases, offered next to the built-in examples. */
   learnedPhrases: List<String> = emptyList(),
-  /** «Manos» (Insto mira, fase 4): «Señalar» shows when the switch is on; [handsUi] carries its last message and log. */
-  handsEnabled: Boolean = false,
-  handsUi: com.example.ui.HandsUi? = null,
-  onPoint: () -> Unit = {},
-  /** «Mandar a Instinct» (Insto mira, fase 5): the button on both cards, the preview and its result. */
-  forwardUi: com.example.context.ForwardUi? = null,
-  onForwardScreen: () -> Unit = {},
-  onForwardIncludeImage: (Boolean) -> Unit = {},
-  onForwardSend: () -> Unit = {},
-  onForwardCancel: () -> Unit = {},
-  onForwardRetry: () -> Unit = {},
 ) {
   var showExamples by rememberSaveable { mutableStateOf(false) }
   var setupExpanded by rememberSaveable { mutableStateOf(false) }
@@ -222,7 +199,7 @@ fun AssistOverlayScreen(
   }
 
   val setupItems = buildList {
-    if (!state.geminiConfigured) add(SetupItem(stringResource(R.string.overlay_setup_gemini), null, onConfigureGroq))
+    if (!state.screenshotSelected && !state.geminiConfigured) add(SetupItem(stringResource(R.string.overlay_setup_gemini), null, onConfigureGroq))
     if (state.needsClockAccessibility) {
       add(SetupItem(stringResource(R.string.overlay_setup_clock), null, onConfigureClockAccessibility))
     }
@@ -299,50 +276,6 @@ fun AssistOverlayScreen(
             }
           }
 
-          val forwarding = forwardUi?.phase?.let { it != com.example.context.ForwardUi.Phase.IDLE } == true
-          state.screenContext?.let { screen ->
-            ScreenContextCard(screen, enabled = !busy && !state.screenZoneBusy, onRemove = onRemoveScreen, onEntity = onScreenEntity,
-              onRemoveImage = onRemoveScreenImage, onMarkZone = onMarkScreenZone, onDiscardZone = onDiscardScreenZone,
-              onForward = onForwardScreen.takeIf { !forwarding && !simpleMode })
-          }
-          state.screenAnswer?.let { answer ->
-            ScreenAnswerCard(answer, busy = busy, onCopy = onCopyScreenAnswer, onClose = onCloseScreenAnswer,
-              onRetry = onRetryScreenAnswer, onConfigureKey = if (answer.withImage) onConfigureGeminiForScreen else onConfigureGroq,
-              onStop = onStopScreenSpeech,
-              onForward = onForwardScreen.takeIf { !forwarding && state.screenContext != null && !answer.loading })
-          }
-          forwardUi?.let { forward ->
-            ScreenForwardCard(forward, onIncludeImage = onForwardIncludeImage, onSend = onForwardSend, onCancel = onForwardCancel,
-              onRetry = onForwardRetry, onOpenSettings = onOpenSettings)
-          }
-          if (state.screenHint && state.screenContext == null) {
-            Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
-              modifier = Modifier.fillMaxWidth().testTag("overlay_screen_hint")) {
-              Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.overlay_screen_unavailable), color = colors.onSurfaceVariant,
-                  style = MaterialTheme.typography.bodySmall)
-                TextButton(onClick = onScreenSettings, modifier = Modifier.testTag("overlay_screen_settings")) {
-                  Text(stringResource(R.string.overlay_screen_open_settings))
-                }
-              }
-            }
-          }
-
-          if (handsEnabled && idleControls && !simpleMode) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-              OutlinedButton(onClick = onPoint, modifier = Modifier.testTag("overlay_hands_point")) {
-                Text(stringResource(R.string.overlay_hands_point))
-              }
-              Spacer(Modifier.width(8.dp))
-              Text(handsUi?.message ?: stringResource(R.string.overlay_hands_point_hint), color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall, modifier = Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-          }
-          handsUi?.log?.lastOrNull()?.let { done ->
-            Text(done, color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
-              modifier = Modifier.testTag("overlay_hands_log"))
-          }
-
           if (setupItems.isNotEmpty()) {
             SetupChip(setupItems, setupExpanded, enabled = !busy) { setupExpanded = !setupExpanded }
           }
@@ -385,16 +318,6 @@ fun AssistOverlayScreen(
               modifier = Modifier.testTag("overlay_voice_latency"))
           }
 
-          if (state.queryPreview && state.needsConfirmation) state.queryOutgoing?.let { outgoing ->
-            Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
-              modifier = Modifier.fillMaxWidth().testTag("overlay_query_outgoing")) {
-              Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(stringResource(R.string.overlay_screen_outgoing), style = MaterialTheme.typography.labelMedium)
-                Text(outgoing, maxLines = 8, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
-                  style = MaterialTheme.typography.bodySmall)
-              }
-            }
-          }
           if (state.needsConfirmation && idleControls) {
             Row(Modifier.revealIn(0), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
@@ -414,7 +337,7 @@ fun AssistOverlayScreen(
             }
           }
 
-          state.autoSendHealth?.takeIf { it.state != com.example.assist.AutoSendHealth.State.READY }?.let { health ->
+          state.autoSendHealth?.takeIf { !state.screenshotSelected && it.state != com.example.assist.AutoSendHealth.State.READY }?.let { health ->
             Text("${health.state.title}. ${health.reason}", color = colors.onSurfaceVariant,
               style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_autosend_health"))
             OutlinedButton(onClick = onManualSend, enabled = idleControls,
@@ -423,7 +346,7 @@ fun AssistOverlayScreen(
             }
           }
 
-          if (idleControls) {
+          if (idleControls && !state.screenshotSelected) {
             ExamplesSection(
               expanded = showExamples,
               onToggle = { showExamples = !showExamples },
@@ -454,10 +377,17 @@ fun AssistOverlayScreen(
             value = state.text, onValueChange = onTextChange,
             modifier = Modifier.fillMaxWidth().testTag("overlay_text_input")
               .onFocusChanged { if (it.isFocused) onTextFocus() },
-            placeholder = { Text(stringResource(R.string.overlay_placeholder, state.contactName)) },
+            label = if (state.screenshotSelected) ({ Text(stringResource(R.string.screenshot_instruction)) }) else null,
+            supportingText = if (state.screenshotSelected) ({
+              Text(stringResource(R.string.screenshot_attached), style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.testTag("overlay_screenshot_attached"))
+            }) else null,
+            placeholder = if (state.screenshotSelected) null else ({
+              Text(stringResource(R.string.overlay_placeholder, state.contactName))
+            }),
             enabled = !busy || state.deciding, maxLines = 4, shape = MaterialTheme.shapes.medium,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { if (canSend && !busy) onSend() }),
+            keyboardOptions = KeyboardOptions(imeAction = if (state.screenshotSelected) ImeAction.Default else ImeAction.Send),
+            keyboardActions = KeyboardActions(onSend = { if (!state.screenshotSelected && canSend && !busy) onSend() }),
           )
         }
         state.attachment?.let { attachment ->
@@ -478,6 +408,7 @@ fun AssistOverlayScreen(
           canSend = canSend,
           simpleMode = simpleMode,
           onAttach = { focus.clearFocus(); keyboard?.hide(); onAttach() },
+          onScreenshot = onScreenshot,
           onMicrophone = { focus.clearFocus(); keyboard?.hide(); onMicrophone() },
           onSend = onSend,
         )
@@ -517,7 +448,7 @@ private fun OverlayHeader(
     // Labelled so it reads as «open Instinct's chat», not as a generic chat icon.
     FilledTonalButton(
       onClick = { keyboardHide(); onInstinct() },
-      enabled = !busy,
+      enabled = !busy && !state.screenshotSelected,
       shape = MaterialTheme.shapes.small,
       contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
       modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_instinct_button"),
@@ -577,136 +508,6 @@ private fun SetupChip(items: List<SetupItem>, expanded: Boolean, enabled: Boolea
       }
     }
   }
-}
-
-/** «Mirando: <app> · <título o dominio>», three lines of what was read, «Quitar» and the chips. */
-/** «Preguntarle a la pantalla»: the answer stays in the panel, scrollable, with Copiar and Cerrar. */
-@Composable
-private fun ScreenAnswerCard(
-  answer: com.example.ui.ScreenAnswerUi,
-  busy: Boolean,
-  onCopy: () -> Unit,
-  onClose: () -> Unit,
-  onRetry: () -> Unit,
-  onConfigureKey: () -> Unit,
-  onStop: () -> Unit,
-  onForward: (() -> Unit)? = null,
-) {
-  val colors = MaterialTheme.colorScheme
-  Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
-    modifier = Modifier.fillMaxWidth().testTag("overlay_screen_answer")) {
-    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Text(stringResource(R.string.screen_answer_title, answer.appLabel), style = MaterialTheme.typography.labelMedium)
-      if (answer.loading) {
-        ScanLine(active = true, base = colors.outlineVariant, modifier = Modifier.testTag("overlay_screen_answer_loading"))
-      }
-      answer.text?.let { text ->
-        // Its own scroll, bounded, inside the panel's: a long answer never pushes the input row away.
-        Text(text, style = MaterialTheme.typography.bodyMedium,
-          modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())
-            .testTag("overlay_screen_answer_text"))
-        if (answer.cut) Text(stringResource(R.string.screen_answer_cut), color = colors.onSurfaceVariant,
-          style = MaterialTheme.typography.labelSmall)
-      }
-      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (answer.speaking) OutlinedButton(onClick = onStop, modifier = Modifier.testTag("overlay_screen_answer_stop")) {
-          Text(stringResource(R.string.screen_answer_stop))
-        }
-        if (answer.text != null) TextButton(onClick = onCopy, modifier = Modifier.testTag("overlay_screen_answer_copy")) {
-          Text(stringResource(R.string.screen_answer_copy))
-        }
-        if (answer.needsKey) TextButton(onClick = onConfigureKey, enabled = !busy,
-          modifier = Modifier.testTag("overlay_screen_answer_key")) {
-          Text(stringResource(if (answer.withImage) R.string.screen_answer_configure_gemini else R.string.screen_answer_configure_key))
-        }
-        else if (answer.canRetry) TextButton(onClick = onRetry, enabled = !busy,
-          modifier = Modifier.testTag("overlay_screen_answer_retry")) { Text(stringResource(R.string.screen_answer_retry)) }
-        if (onForward != null) TextButton(onClick = onForward, enabled = !busy,
-          modifier = Modifier.testTag("overlay_screen_answer_forward")) { Text(stringResource(R.string.screen_forward_button)) }
-        if (!answer.loading) TextButton(onClick = onClose, modifier = Modifier.testTag("overlay_screen_answer_close")) {
-          Text(stringResource(R.string.screen_answer_close))
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun ScreenContextCard(
-  screen: com.example.context.ScreenContext,
-  enabled: Boolean,
-  onRemove: () -> Unit,
-  onEntity: (com.example.context.ScreenEntity) -> Unit,
-  onRemoveImage: () -> Unit = {},
-  onMarkZone: () -> Unit = {},
-  onDiscardZone: () -> Unit = {},
-  onForward: (() -> Unit)? = null,
-) {
-  val colors = MaterialTheme.colorScheme
-  Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
-    modifier = Modifier.fillMaxWidth().testTag("overlay_screen_context")) {
-    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        val detail = screen.subtitle
-        Text(
-          if (detail == null) stringResource(R.string.overlay_screen_looking, screen.appLabel)
-          else stringResource(R.string.overlay_screen_looking_detail, screen.appLabel, detail),
-          modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelMedium,
-          maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
-        TextButton(onClick = onRemove, modifier = Modifier.testTag("overlay_remove_screen")) {
-          Text(stringResource(R.string.overlay_remove))
-        }
-      }
-      screen.image?.let { image ->
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          ScreenThumbnail(image, Modifier.testTag("overlay_screen_thumbnail"))
-          FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (screen.zoned) TextButton(onClick = onDiscardZone, enabled = enabled,
-              modifier = Modifier.testTag("overlay_screen_zone_discard")) { Text(stringResource(R.string.overlay_screen_zone_discard)) }
-            else TextButton(onClick = onMarkZone, enabled = enabled,
-              modifier = Modifier.testTag("overlay_screen_mark_zone")) { Text(stringResource(R.string.overlay_screen_mark_zone)) }
-            TextButton(onClick = onRemoveImage, enabled = enabled,
-              modifier = Modifier.testTag("overlay_remove_screen_image")) { Text(stringResource(R.string.overlay_screen_remove_image)) }
-          }
-        }
-        if (screen.zoned) Text(stringResource(if (screen.text.isBlank()) R.string.overlay_screen_zone_image_only
-          else R.string.overlay_screen_zone_active), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-      }
-      if (screen.text.isNotBlank()) Text(screen.text, maxLines = 3, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
-        style = MaterialTheme.typography.bodySmall)
-      else if (!screen.zoned) Text(stringResource(R.string.overlay_screen_image_only), color = colors.onSurfaceVariant,
-        style = MaterialTheme.typography.bodySmall)
-      if (screen.truncated) Text(stringResource(R.string.overlay_screen_truncated), color = colors.onSurfaceVariant,
-        style = MaterialTheme.typography.labelSmall)
-      if (screen.entities.isNotEmpty()) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-          screen.entities.forEachIndexed { index, entity ->
-            AssistChip(
-              onClick = { onEntity(entity) }, enabled = enabled, shape = MaterialTheme.shapes.small,
-              label = { Text(screenChipLabel(entity), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-              modifier = Modifier.revealIn(index.coerceAtMost(8), distance = 8.dp).testTag("overlay_screen_chip"),
-            )
-          }
-        }
-      }
-      Text(stringResource(R.string.overlay_screen_hint), color = colors.onSurfaceVariant,
-        style = MaterialTheme.typography.labelSmall)
-      if (onForward != null) OutlinedButton(onClick = onForward, enabled = enabled,
-        modifier = Modifier.testTag("overlay_screen_forward_button")) { Text(stringResource(R.string.screen_forward_button)) }
-    }
-  }
-}
-
-@Composable
-private fun screenChipLabel(entity: com.example.context.ScreenEntity): String = when (entity.kind) {
-  com.example.context.ScreenEntity.Kind.PHONE -> stringResource(R.string.overlay_chip_phone, entity.display)
-  com.example.context.ScreenEntity.Kind.DATE -> stringResource(R.string.overlay_chip_date, entity.display)
-  com.example.context.ScreenEntity.Kind.URL -> stringResource(R.string.overlay_chip_url,
-    com.example.context.ScreenContext.domain(entity.value) ?: entity.display)
-  com.example.context.ScreenEntity.Kind.EMAIL -> stringResource(R.string.overlay_chip_email, entity.display)
-  com.example.context.ScreenEntity.Kind.CBU -> stringResource(R.string.overlay_chip_cbu)
-  com.example.context.ScreenEntity.Kind.ALIAS -> stringResource(R.string.overlay_chip_alias, entity.display)
 }
 
 @Composable
@@ -881,15 +682,16 @@ private fun InputRow(
   canSend: Boolean,
   simpleMode: Boolean,
   onAttach: () -> Unit,
+  onScreenshot: () -> Unit,
   onMicrophone: () -> Unit,
   onSend: () -> Unit,
 ) {
   val micEnabled = !busy && !recording && !listening && state.attachment == null
   // The microphone becomes «Enviar» once there is written text.
-  val showMic = state.text.isBlank()
-  val (label, icon) = primaryButton(state.mode, recording || listening)
+  val showMic = state.text.isBlank() || state.screenshotSelected
+  val (label, icon) = primaryButton(state.mode, recording || listening, state.screenshotSelected)
   // Car mode: the same controls, with a big microphone on top.
-  val bigMic = simpleMode && showMic
+  val bigMic = simpleMode && showMic && !state.screenshotSelected
   if (bigMic) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
       FilledIconButton(
@@ -900,8 +702,26 @@ private fun InputRow(
   }
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
-      Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach))
+    if (!state.screenshotSelected) {
+      IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
+        Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach))
+      }
+    }
+    IconToggleButton(
+      checked = state.screenshotSelected,
+      onCheckedChange = { onScreenshot() },
+      enabled = state.screenshotSelected || state.canSelectScreenshot,
+      modifier = Modifier.size(48.dp).testTag("overlay_screenshot"),
+    ) {
+      Icon(Icons.Filled.Screenshot, stringResource(when {
+        state.screenshotSelected -> R.string.screenshot_remove
+        state.screenshotAvailable -> R.string.screenshot_add
+        else -> R.string.screenshot_unavailable
+      }), tint = when {
+        state.screenshotSelected -> MaterialTheme.colorScheme.primary
+        state.screenshotAvailable -> MaterialTheme.colorScheme.onSurfaceVariant
+        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+      })
     }
     Spacer(Modifier.weight(1f))
     if (showMic && !bigMic) {
@@ -915,9 +735,10 @@ private fun InputRow(
 }
 
 @Composable
-private fun primaryButton(mode: FloatingMode, capturing: Boolean): Pair<String, ImageVector> = when {
+private fun primaryButton(mode: FloatingMode, capturing: Boolean, screenshotSelected: Boolean): Pair<String, ImageVector> = when {
   capturing -> stringResource(R.string.overlay_button_done) to Icons.Filled.Check
   mode == FloatingMode.AUDIO_READY -> stringResource(R.string.overlay_button_retry) to Icons.Filled.Replay
+  screenshotSelected -> stringResource(R.string.screenshot_send) to Icons.AutoMirrored.Filled.Send
   else -> stringResource(R.string.overlay_button_send) to Icons.AutoMirrored.Filled.Send
 }
 

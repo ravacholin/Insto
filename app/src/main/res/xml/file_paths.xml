@@ -3,5 +3,6 @@
     <cache-path
         name="voice_notes"
         path="voice_notes/" />
+    <cache-path name="instinct_screenshots" path="instinct_screenshots/" />
     <files-path name="captures" path="captures/" />
 </paths>

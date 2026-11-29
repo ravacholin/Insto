@@ -7,4 +7,4 @@
 - **Límite de esta fase:** la pastilla flotante, el mosaico y el widget abren el panel sin pantalla.
 - **Movimiento:** una sola curva para todo lo que entra. El inicio aparece en cascada y el nombre se cierra como tipografía que se compone; Ajustes entra desde la derecha. La tarjeta de puesta a punto, si falta algo, deja correr un brillo por su contorno. El panel flotante sube desde abajo, su divisor se vuelve una línea que barre mientras trabaja, el estado cambia como un cartel de partidas, los errores tiemblan y la grabación tiene su luz de REC. El orbe muestra un arco en órbita mientras envía. La píldora aparece y se va con escala, se hunde al tocarla, late mientras graba y se pega al borde con un leve rebote. Si las animaciones del sistema están apagadas, los efectos que se repiten no corren.
 
-[Cómo funciona Insto mira](../SCREEN-CONTEXT.md)
+[Cambios de esta versión](https://github.com/ravacholin/Insto/pull/106)

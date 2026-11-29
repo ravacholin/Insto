@@ -1,5 +1,6 @@
 package com.example
 
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import com.example.ui.FloatingAssistantState
@@ -131,4 +132,31 @@ class FloatingOverlayTest {
     composeRule.onNodeWithTag("overlay_microphone").assertDoesNotExist()
     composeRule.onNodeWithTag("overlay_send_button").assertIsEnabled().assert(hasText("Enviar"))
   }
+  @Test fun `screenshot control shows availability attachment and explicit send`() {
+    val state = mutableStateOf(FloatingAssistantState(mode = FloatingMode.TYPING))
+    var sends = 0
+    composeRule.setContent {
+      PingAssistTheme {
+        AssistOverlayScreen(state.value, true, true, {}, {}, {}, { sends++ }, {}, onScreenshot = {
+          state.value = if (state.value.screenshotSelected) state.value.copy(screenshotAvailable = false,
+            screenshotSelected = false, text = "") else state.value.copy(screenshotSelected = true)
+        })
+      }
+    }
+    val capture = composeRule.onNodeWithTag("overlay_screenshot")
+    capture.assertIsNotEnabled().assertIsOff()
+    composeRule.runOnIdle { state.value = state.value.copy(screenshotAvailable = true) }
+    capture.assertIsEnabled().performClick().assertIsOn()
+    composeRule.mainClock.advanceTimeBy(300)
+    composeRule.onNodeWithText("¿Qué querés hacer con esta imagen?").assertExists()
+    composeRule.onNodeWithTag("overlay_screenshot_attached", useUnmergedTree = true).assertExists()
+    val send = composeRule.onNodeWithTag("overlay_send_button")
+    send.assertIsNotEnabled().assert(hasText("Enviar a Instinct"))
+    composeRule.runOnIdle { state.value = state.value.copy(text = "Describí la imagen") }
+    send.assertIsEnabled().performClick()
+    composeRule.runOnIdle { assertEquals(1, sends) }
+    capture.performClick().assertIsNotEnabled()
+    composeRule.onNodeWithTag("overlay_screenshot_attached").assertDoesNotExist()
+  }
+
 }
