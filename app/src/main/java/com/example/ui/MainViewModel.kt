@@ -183,6 +183,8 @@ class MainViewModel @JvmOverloads constructor(
 ) : AndroidViewModel(application) {
 
   private val repository = AssistantPreferencesRepository(application)
+  /** The preference setters of the main screen; see [SettingsActions]. */
+  private val settings = SettingsActions(application, viewModelScope, repository) { message, error -> bannerState.value = message to error }
   /** Never read on the main thread through DataStore: the cached value, or a suspension during a cold start. */
   private val preferencesCache = com.example.data.AssistantPreferencesCache.of(application)
   private suspend fun currentPrefs(): AssistantPreferences = preferencesCache.awaitCurrent()
@@ -201,26 +203,28 @@ class MainViewModel @JvmOverloads constructor(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
   )
   private val recorder = VoiceRecorderManager(application)
+  private val voiceLatencyStore by lazy { com.example.audio.VoiceLatencyStore(getApplication()) }
   private val floatingState = MutableStateFlow(FloatingAssistantState())
   val floatingAssistant: StateFlow<FloatingAssistantState> = floatingState
   private val floatingLevel = MutableStateFlow(0f)
   /** The microphone level while listening, for the waveform only (read in its draw phase). */
   val floatingAmplitude: StateFlow<Float> = floatingLevel
-  private var floatingJob: Job? = null
-  /** Identity and state of floating requests: a result applies only while its request is current. */
-  private val sessions = com.example.session.SessionLifecycle()
-  private val floatingGeneration: Long get() = sessions.current
+  /** The panel's voice and text session: current request, capture and retained audio. See [FloatingSessionController]. */
+  private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher)
+  private var floatingJob: Job? by floatingSession::job
+  private val sessions get() = floatingSession.lifecycle
+  private val floatingGeneration: Long get() = floatingSession.generation
   /** Exactly-once outcome recording and the uncertain-result retry guard. */
   private val executions = com.example.session.ActionExecutionLedger()
   private var cancelClockAutomation: (() -> Unit)? = null
   private var floatingReturnPackage: String? = null
   private var floatingPrefs: AssistantPreferences? = null
   private var floatingContact: com.example.data.PinnedContact? = null
-  private var pendingFloatingAudio: RecordedAudio? = null
-  private var pendingTranscript: String? = null
-  private var transcribingAudio = false
-  private var decidingRequest = false
-  @Volatile private var floatingPaused = false
+  private var pendingFloatingAudio: RecordedAudio? by floatingSession::pendingAudio
+  private var pendingTranscript: String? by floatingSession::pendingTranscript
+  private var transcribingAudio: Boolean by floatingSession::transcribing
+  private var decidingRequest: Boolean by floatingSession::deciding
+  private var floatingPaused: Boolean by floatingSession::paused
 
   fun resumeFloatingAssistant() { floatingPaused = false }
   private val shortcutEngine = AndroidShortcutEngine.of(application)
@@ -259,21 +263,31 @@ class MainViewModel @JvmOverloads constructor(
   private var patternExample: Pair<InterpretationRequest, PhoneCommand>? = null
   private var learnedCommandConfirmation = false
   private var semanticDraft: DraftPlan? = null
-  /** Instinct's proposal shown as the pending confirmation; executes only through [InstinctProposalCenter.claim]. */
-  private var activeProposal: ProposalBook.Proposal? = null
-  /** The command of a confirmed proposal while it runs: it never feeds the operational context or learning. */
-  private var proposalCommand: PhoneCommand? = null
-  /** The claimed proposal whose result Instinct hears about ([InstinctProposalCenter.report]). */
-  private var runningProposal: ProposalBook.Proposal? = null
-  private val waitingProposals = ArrayDeque<ProposalBook.Proposal>()
-  private var proposalsAttached = false
-  private val proposalListener = object : InstinctProposalCenter.Listener {
-    override fun onProposal(proposal: ProposalBook.Proposal) = receiveInstinctProposal(proposal)
-    override fun onNotUnderstood() {
-      if (proposalBusy()) return // Discreet: a request in progress keeps its own status line.
-      floatingState.value = floatingState.value.copy(status = InstinctProposalCenter.NOT_UNDERSTOOD + ". No se ejecutó nada.")
+  /** Instinct's proposals in this session (queue, confirmation, claim); see [ProposalCoordinator]. */
+  private val proposals = ProposalCoordinator(application, object : ProposalCoordinator.Host {
+    override var state: FloatingAssistantState
+      get() = floatingState.value
+      set(value) { floatingState.value = value }
+    override var confirmation: PhoneCommand?
+      get() = this@MainViewModel.confirmation
+      set(value) { this@MainViewModel.confirmation = value }
+    override fun assistantBusy(): Boolean = floatingBusy()
+    override fun beginSession(state: com.example.session.SessionState) { sessions.begin(state) }
+    override fun transition(state: com.example.session.SessionState) { sessions.transition(floatingGeneration, state) }
+    override fun canExecute(): Boolean = sessions.canExecute(floatingGeneration)
+    override fun forgetLearning() { learningPreview = null; patternExample = null }
+    override fun prepareProposalRun() { routedRequestText = ""; retryLocalCommand = null; retryLocalText = null }
+    override fun previewWorkflow(commands: List<PhoneCommand>) = this@MainViewModel.previewWorkflow(commands)
+    override fun runPhoneCommand(command: PhoneCommand) = this@MainViewModel.runPhoneCommand(command)
+    override fun startConfirmedWorkflow(commands: List<PhoneCommand>) {
+      previewWorkflow(commands)
+      if (activeWorkflow()?.confirmed == false) {
+        try { workflow.confirm() } catch (_: Exception) { retainDecisionRequest("No se pudo guardar el plan. No se ejecutó ninguna acción."); return }
+        advanceWorkflow()
+      }
     }
-  }
+    override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
+  })
   private data class QueryPreview(val text: String, val generation: Long)
   private var pendingQuery: QueryPreview? = null
   private var screenshotInvocation: String? = null
@@ -343,7 +357,7 @@ class MainViewModel @JvmOverloads constructor(
     // Cancelling ends the operational session: the next order cannot lean on what came before.
     operationalContext.clear()
     val hadWorkflow = activeWorkflow() != null
-    dropActiveProposal(); endRunningProposal("la persona canceló el pedido; no se ejecutó."); proposalCommand = null
+    proposals.dropActiveProposal(); proposals.endRunningProposal("la persona canceló el pedido; no se ejecutó."); proposals.proposalCommand = null
     sessions.cancel(); floatingJob?.cancel()
     cancelClockAutomation?.invoke(); cancelClockAutomation = null
     workflow.cancel(); conversation.clear(); clarification=null; clarificationRequest=null; semanticDraft = null; pendingQuery = null; approvedQueryText = null
@@ -363,8 +377,8 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private fun finishWorkflow() {
-    runningProposal?.takeIf { InstinctProposalCenter.isRoutine(it.command) }?.let { proposal ->
-      runningProposal = null
+    proposals.runningProposal?.takeIf { InstinctProposalCenter.isRoutine(it.command) }?.let { proposal ->
+      proposals.runningProposal = null
       val steps = workflow.snapshot?.steps.orEmpty()
       val done = steps.count { it.status == StepStatus.COMPLETED || it.status == StepStatus.HANDED_OFF }
       val name = (proposal.command as PhoneCommand.Platform).argument.orEmpty()
@@ -425,9 +439,7 @@ class MainViewModel @JvmOverloads constructor(
         retainDecisionRequest("No pude consultar el calendario. Revisá el permiso y volvé a intentarlo.")
       } else {
         retainLocalAudio = false
-        pendingFloatingAudio?.file?.delete()
-        pendingFloatingAudio = null
-        pendingTranscript = null
+        floatingSession.discardPending()
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = agenda, error = null)
       }
     }
@@ -454,9 +466,7 @@ class MainViewModel @JvmOverloads constructor(
         retainDecisionRequest(reply?.text ?: "No pude consultar el SMN. Volvé a intentarlo.")
       } else {
         retainLocalAudio = false
-        pendingFloatingAudio?.file?.delete()
-        pendingFloatingAudio = null
-        pendingTranscript = null
+        floatingSession.discardPending()
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = reply.text, error = null)
       }
     }
@@ -495,12 +505,12 @@ class MainViewModel @JvmOverloads constructor(
       }
       return
     }
-    activeProposal?.let { proposal ->
-      activeProposal = null
+    proposals.activeProposal?.let { proposal ->
+      proposals.activeProposal = null
       if (confirmation == proposal.command) {
         confirmation = null
         floatingState.value = floatingState.value.copy(needsConfirmation = false)
-        if (accept) executeInstinctProposal(proposal.id)
+        if (accept) proposals.executeInstinctProposal(proposal.id)
         else {
           InstinctProposalCenter.discard(getApplication(), proposal.id)
           floatingState.value = floatingState.value.copy(status = "Propuesta de Instinct descartada. No se ejecutó nada.", error = null)
@@ -654,11 +664,11 @@ class MainViewModel @JvmOverloads constructor(
     }
     // A proposal from Instinct is not the user's turn: it never becomes a reference for the next order.
     // The steps of a routine Instinct asked for are not the user's turns either.
-    val instinctRoutine = runningProposal?.let { InstinctProposalCenter.isRoutine(it.command) } == true
-    if (command != proposalCommand && !instinctRoutine) operationalContext.record(command, result)
-    else if (!instinctRoutine) runningProposal?.let { proposal ->
+    val instinctRoutine = proposals.runningProposal?.let { InstinctProposalCenter.isRoutine(it.command) } == true
+    if (command != proposals.proposalCommand && !instinctRoutine) operationalContext.record(command, result)
+    else if (!instinctRoutine) proposals.runningProposal?.let { proposal ->
       InstinctProposalCenter.report(getApplication(), proposal, result)
-      if (com.example.phone.InstinctAck.kindOf(result).final) runningProposal = null
+      if (com.example.phone.InstinctAck.kindOf(result).final) proposals.runningProposal = null
     }
     confirmation = result.confirmation
     if (result.needsCamera) cameraCommand = command
@@ -697,9 +707,7 @@ class MainViewModel @JvmOverloads constructor(
       else if (result.outcome == PhoneActionOutcome.COMPLETED) advanceWorkflow()
     }
     if (!result.retainRequest && !inWorkflow) {
-      pendingFloatingAudio?.file?.delete()
-      pendingFloatingAudio = null
-      pendingTranscript = null
+      floatingSession.discardPending()
     }
   }
 
@@ -791,7 +799,7 @@ class MainViewModel @JvmOverloads constructor(
     if (confirmation != null && normalized in listOf("si", "si confirmo", "confirmo", "dale", "acepto", "no")) {
       confirmFloatingAction(normalized != "no"); return true
     }
-    val native = phoneParser.parse(text)
+    val native = com.example.phone.timedStage(com.example.phone.InterpretationStage.LOCAL) { phoneParser.parse(text) }
     val remoteOrder = if (native is PhoneRoute.Local) null else OmniremoteCommands.parse(text)
     val local = if (remoteOrder == null) native else {
       val generation = floatingGeneration
@@ -882,7 +890,7 @@ class MainViewModel @JvmOverloads constructor(
     }
     learningPreview = null
     patternExample = null
-    dropActiveProposal(); endRunningProposal("la persona hizo otro pedido; no se ejecutó."); proposalCommand = null
+    proposals.dropActiveProposal(); proposals.endRunningProposal("la persona hizo otro pedido; no se ejecutó."); proposals.proposalCommand = null
     // A new request has one classification gateway. Continuations above retain their selected intent.
     semanticDraft = null; conversation.clear(); clarification = null; clarificationRequest = null
     confirmation=null; cameraCommand=null; contactsCommand=null; notificationsCommand=null; appChoiceCommand=null; contactChoiceCommand=null; calendarQuery=null
@@ -950,9 +958,7 @@ class MainViewModel @JvmOverloads constructor(
       val reply = action(isCurrent)
       if (generation == floatingGeneration && !floatingPaused) when (reply) {
         is PhraseReply.Done -> {
-          pendingFloatingAudio?.file?.delete()
-          pendingFloatingAudio = null
-          pendingTranscript = null
+          floatingSession.discardPending()
           floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = reply.status, error = null)
         }
         is PhraseReply.Retain -> retainDecisionRequest(reply.message)
@@ -977,9 +983,7 @@ class MainViewModel @JvmOverloads constructor(
       retainDecisionRequest("No pude abrir las frases aprendidas. Están en IA → Frases aprendidas.")
       return
     }
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardPending()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = null)
     onDispatched()
   }
@@ -999,9 +1003,7 @@ class MainViewModel @JvmOverloads constructor(
       retainDecisionRequest("No se pudo abrir ChatGPT. El pedido se conserva.")
       return
     }
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardPending()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = null)
     onDispatched()
   }
@@ -1141,179 +1143,28 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** The floating assistant is visible: Instinct's proposals go to this session instead of a notification. */
-  fun attachInstinctProposals() {
-    if (proposalsAttached) return
-    proposalsAttached = true
-    InstinctProposalCenter.attach(proposalListener)
-    // The panel opened: a good moment to read the signed mailbox (off the main thread, at most every 20 seconds).
-    runCatching { com.example.phone.InstinctMailbox.pollSoon(getApplication()) }
-  }
+  fun attachInstinctProposals() = proposals.attachInstinctProposals()
 
   /** The panel is no longer visible: proposals it could not show go back to notifications while they are valid. */
-  fun detachInstinctProposals() {
-    if (!proposalsAttached) return
-    proposalsAttached = false
-    InstinctProposalCenter.detach(proposalListener)
-    handBackProposals()
-  }
-
-  private fun handBackProposals() {
-    val shown = activeProposal?.takeIf { confirmation == it.command }
-    if (shown != null) {
-      activeProposal = null; confirmation = null
-      floatingState.value = floatingState.value.copy(needsConfirmation = false, status = null)
-    }
-    (listOfNotNull(shown) + waitingProposals).forEach { InstinctProposalCenter.handBack(getApplication(), it) }
-    waitingProposals.clear()
-    floatingState.value = floatingState.value.copy(proposalsWaiting = 0)
-  }
+  fun detachInstinctProposals() = proposals.detachInstinctProposals()
 
   /**
-   * A routine Instinct may run, through the assistant's own routine flow: re-resolved now (enabled and unchanged),
-   * prepared as a workflow and started at once, since the proposal was already confirmed or allowed to run alone.
+   * The assistant's own work in progress (a request, draft, choice or confirmation); with a shown proposal, this is
+   * what keeps the next one waiting. Typed text that was not sent is a draft too.
    */
-  private fun runInstinctRoutine(proposal: ProposalBook.Proposal) {
-    val name = (proposal.command as PhoneCommand.Platform).argument.orEmpty()
-    val routine = com.example.phone.InstinctRoutineGrants(getApplication()).access().resolve(name)
-    if (routine == null) {
-      runningProposal = null
-      InstinctProposalCenter.report(getApplication(), proposal.id, com.example.phone.AckEntry(com.example.phone.AckKind.ERROR,
-        proposal.order, "la rutina ya no está habilitada o cambió; no se ejecutó nada."))
-      sessions.transition(floatingGeneration, com.example.session.SessionState.FAILED)
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null,
-        error = "Instinct pidió la rutina $name, pero ya no está habilitada o cambió. No se ejecutó nada.")
-      return
-    }
-    previewWorkflow(routine.commands)
-    if (activeWorkflow()?.confirmed == false) {
-      try { workflow.confirm() } catch (_: Exception) { retainDecisionRequest("No se pudo guardar el plan. No se ejecutó ninguna acción."); return }
-      advanceWorkflow()
-    }
-  }
-
-  /** A claimed proposal that ends without running: Instinct hears it once, if it was still waiting. */
-  private fun endRunningProposal(reason: String) {
-    val proposal = runningProposal ?: return
-    runningProposal = null
-    val entry = if (InstinctProposalCenter.isRoutine(proposal.command))
-      com.example.phone.AckEntry(com.example.phone.AckKind.ERROR, proposal.order, "la rutina se detuvo antes de terminar; los pasos hechos no se repiten.")
-      else com.example.phone.AckEntry(com.example.phone.AckKind.DISCARDED, proposal.order, reason)
-    InstinctProposalCenter.report(getApplication(), proposal.id, entry)
-  }
-
-  /** A shown proposal that the user replaced with another order is discarded: it never runs later. */
-  private fun dropActiveProposal() {
-    val proposal = activeProposal ?: return
-    activeProposal = null
-    InstinctProposalCenter.discard(getApplication(), proposal.id)
-  }
-
-  /**
-   * Busy means a request, draft, choice or confirmation is in progress; a proposal never replaces it. Typed text that
-   * was not sent is a draft too.
-   */
-  private fun proposalBusy(): Boolean {
+  private fun floatingBusy(): Boolean {
     val state = floatingState.value
-    return activeProposal != null || activeWorkflow() != null || semanticDraft != null || clarification != null ||
+    return activeWorkflow() != null || semanticDraft != null || clarification != null ||
       confirmation != null || pendingQuery != null || pendingFloatingAudio != null || decidingRequest || transcribingAudio ||
       cameraCommand != null || contactsCommand != null || notificationsCommand != null || calendarQuery != null ||
       state.text.isNotBlank() || state.attachment != null || state.screenshotSelected || state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty() ||
       state.mode != FloatingMode.IDLE && state.mode != FloatingMode.TYPING
   }
 
-  internal fun receiveInstinctProposal(proposal: ProposalBook.Proposal) {
-    if (proposalBusy()) {
-      if (waitingProposals.none { it.id == proposal.id }) waitingProposals.addLast(proposal)
-      InstinctProposalCenter.report(getApplication(), proposal.id, com.example.phone.AckEntry(com.example.phone.AckKind.WAITING,
-        proposal.order, "el asistente estaba ocupado con otro pedido; se ejecuta cuando se libere."))
-      floatingState.value = floatingState.value.copy(proposalsWaiting = waitingProposals.size)
-      return
-    }
-    presentProposal(proposal)
-  }
-
-  /** Shows the next waiting proposal once nothing is in progress. Expired or discarded ones are skipped. */
-  private fun presentWaitingProposal() {
-    while (waitingProposals.isNotEmpty() && !proposalBusy()) {
-      val next = waitingProposals.removeFirst()
-      floatingState.value = floatingState.value.copy(proposalsWaiting = waitingProposals.size)
-      if (InstinctProposalCenter.book.isPending(next.id)) { presentProposal(next); return }
-    }
-  }
-
-  private fun presentProposal(proposal: ProposalBook.Proposal) {
-    if (!InstinctProposalCenter.book.isPending(proposal.id)) return
-    learningPreview = null; patternExample = null
-    InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.OFFERED)
-    // Instinct acts on its own: with the panel free, the proposal runs now, like a local order.
-    val gate = InstinctProposalCenter.gate(getApplication(), proposal.command, foreground = true, proposal.source)
-    if (gate is com.example.phone.InstinctAutonomyGate.Gate.Run) {
-      sessions.begin(com.example.session.SessionState.IDLE)
-      floatingState.value = floatingState.value.copy(status = "Instinct pidió: ${proposal.summary}.", error = null)
-      executeInstinctProposal(proposal.id, auto = true)
-      return
-    }
-    if (gate is com.example.phone.InstinctAutonomyGate.Gate.Refuse) {
-      InstinctProposalCenter.refuse(getApplication(), proposal, gate.reason)
-      floatingState.value = floatingState.value.copy(status = null,
-        error = "Instinct pidió: ${proposal.summary}. No se ejecutó: elegiste que Instinct nunca haga esto.")
-      presentWaitingProposal()
-      return
-    }
-    val blocker = InstinctProposalCenter.sentence((gate as com.example.phone.InstinctAutonomyGate.Gate.Wait).reason)
-    sessions.begin(com.example.session.SessionState.AWAITING_CONFIRMATION)
-    activeProposal = proposal
-    confirmation = proposal.command
-    InstinctProposalCenter.report(getApplication(), proposal.id,
-      com.example.phone.AckEntry(com.example.phone.AckKind.WAITING, proposal.order, gate.reason))
-    floatingState.value = floatingState.value.copy(needsConfirmation = true, queryPreview = false, error = null,
-      proposalsWaiting = waitingProposals.size,
-      status = "Instinct propone: ${proposal.summary}. $blocker Confirmá o decí dale para hacerlo; si no, cancelala.")
-  }
+  internal fun receiveInstinctProposal(proposal: ProposalBook.Proposal) = proposals.receiveInstinctProposal(proposal)
 
   /** «Confirmar» in an Instinct proposal notification. Never replaces a request in progress. */
-  fun confirmInstinctProposalFromNotification(id: Long, token: String?) {
-    if (proposalBusy()) {
-      val proposal = InstinctProposalCenter.book.pending().firstOrNull { it.id == id && it.token == token }
-      if (proposal == null) { retainDecisionRequest(unavailableProposal(InstinctProposalCenter.claim(getApplication(), id, token, fromNotification = true))); return }
-      receiveInstinctProposal(proposal)
-      floatingState.value = floatingState.value.copy(status = "Terminá o cancelá el pedido en curso: la propuesta de Instinct queda en espera.")
-      return
-    }
-    executeInstinctProposal(id, token, fromNotification = true)
-  }
-
-  private fun executeInstinctProposal(id: Long, token: String? = null, fromNotification: Boolean = false, auto: Boolean = false) {
-    when (val claim = InstinctProposalCenter.claim(getApplication(), id, token, fromNotification, auto)) {
-      is ProposalBook.Claim.Granted -> {
-        val command = claim.proposal.command
-        if (!sessions.canExecute(floatingGeneration)) sessions.begin(com.example.session.SessionState.IDLE)
-        proposalCommand = command
-        runningProposal = claim.proposal
-        routedRequestText = ""
-        retryLocalCommand = null; retryLocalText = null
-        // An event keeps its current confirmation: the plan preview before writing to the calendar.
-        if (command is PhoneCommand.CalendarEvent) {
-          sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-          previewWorkflow(listOf(command))
-          InstinctProposalCenter.report(getApplication(), claim.proposal.id, com.example.phone.AckEntry(
-            com.example.phone.AckKind.WAITING, claim.proposal.order, "el evento espera que la persona lo revise antes de guardarlo."))
-        } else if (InstinctProposalCenter.isRoutine(command)) runInstinctRoutine(claim.proposal)
-        else runPhoneCommand(command)
-      }
-      else -> {
-        sessions.transition(floatingGeneration, com.example.session.SessionState.FAILED)
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, error = unavailableProposal(claim), status = null)
-      }
-    }
-  }
-
-  private fun unavailableProposal(claim: ProposalBook.Claim): String = when (claim) {
-    ProposalBook.Claim.Expired -> "La propuesta de Instinct venció. No se ejecutó nada."
-    ProposalBook.Claim.Used -> "Esa propuesta ya se ejecutó o se descartó. No se repite."
-    ProposalBook.Claim.Changed -> "Cambió la configuración desde que llegó la propuesta. No se ejecutó nada."
-    else -> "Esa propuesta ya no está disponible. No se ejecutó nada."
-  }
+  fun confirmInstinctProposalFromNotification(id: Long, token: String?) = proposals.confirmInstinctProposalFromNotification(id, token)
 
   private fun retainDecisionRequest(message: String) {
     retainLocalAudio = true
@@ -1403,9 +1254,7 @@ class MainViewModel @JvmOverloads constructor(
       sessions.cancel()
       stopFloatingCapture(discard = true)
       transcribingAudio = false
-      pendingFloatingAudio?.file?.delete()
-      pendingFloatingAudio = null
-      pendingTranscript = null
+      floatingSession.discardPending()
       floatingState.value = state.copy(mode = FloatingMode.TYPING, text = "", transcript = null, status = null,
         amplitude = 0f, error = null, needsGroqKey = false, screenshotAvailable = false, screenshotSelected = false)
     } else if (state.screenshotAvailable) {
@@ -1435,10 +1284,7 @@ class MainViewModel @JvmOverloads constructor(
     sessions.begin(com.example.session.SessionState.CAPTURING)
     pendingQuery = null; approvedQueryText = null
     floatingState.value = floatingState.value.copy(queryPreview = false)
-    stopFloatingCapture(discard = true)
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardCapture()
     // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
     // and used to delay the first captured frame by its reads.
     val result = floatingCapture.start()
@@ -1495,10 +1341,7 @@ class MainViewModel @JvmOverloads constructor(
     floatingJob?.cancel()
     decidingRequest = false
     transcribingAudio = false
-    stopFloatingCapture(discard = true)
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardCapture()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false)
   }
 
@@ -1618,22 +1461,9 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  private fun stopFloatingCapture(discard: Boolean) {
-    check(discard) { "Use asynchronous finalization when retaining audio" }
-    floatingJob?.cancel()
-    floatingJob = null
-    floatingCapture.cancel()
-  }
+  private fun stopFloatingCapture(discard: Boolean) = floatingSession.stopCapture(discard)
 
-  private suspend fun finishFloatingCapture(): RecordedAudio? {
-    var audio: RecordedAudio? = null
-    try {
-      return withContext(audioDispatcher) { floatingCapture.finish().also { audio = it } }
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-      audio?.file?.delete()
-      throw cancelled
-    }
-  }
+  private suspend fun finishFloatingCapture(): RecordedAudio? = floatingSession.finishCapture()
 
   fun pauseFloatingAssistant(error: String? = null) {
     floatingPaused = true
@@ -1671,9 +1501,9 @@ class MainViewModel @JvmOverloads constructor(
    */
   fun dismissFloatingAssistant(endOperationalContext: Boolean = true) {
     if (endOperationalContext) operationalContext.clear()
-    handBackProposals()
-    endRunningProposal("se cerró el asistente antes de confirmarla; no se ejecutó.")
-    proposalCommand = null
+    proposals.handBackProposals()
+    proposals.endRunningProposal("se cerró el asistente antes de confirmarla; no se ejecutó.")
+    proposals.proposalCommand = null
     learningPreview = null
     patternExample = null
     cancelClockAutomation?.invoke()
@@ -1681,10 +1511,7 @@ class MainViewModel @JvmOverloads constructor(
     sessions.cancel()
     transcribingAudio = false
     decidingRequest = false
-    stopFloatingCapture(discard = true)
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardCapture()
     notificationsCommand=null
     calendarQuery = null
     semanticDraft = null; pendingQuery = null; approvedQueryText = null
@@ -1807,9 +1634,11 @@ class MainViewModel @JvmOverloads constructor(
       pendingTranscript = transcript
       floatingState.value = floatingState.value.copy(transcript = transcript)
       val interpretationStarted = monotonicClock()
-      val handled = try { routeFloatingRequest(transcript, onDispatched) } finally {
+      val timings = com.example.phone.InterpretationTimings()
+      val handled = try { withContext(timings) { routeFloatingRequest(transcript, onDispatched) } } finally {
         if (generation == floatingGeneration && isActive && !floatingPaused) {
           updateVoiceLatency(floatingState.value.voiceLatency!!.copy(interpretationMs = monotonicClock() - interpretationStarted))
+          if (!reusedAudio && !reusedTranscript) recordVoiceLatency(floatingState.value.voiceLatency!!, timings)
         }
       }
       if (handled) {
@@ -1888,10 +1717,7 @@ class MainViewModel @JvmOverloads constructor(
       floatingState.value = state.copy(error = result.message)
       return
     }
-    stopFloatingCapture(discard = true)
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardCapture()
     floatingState.value = state.copy(mode = FloatingMode.SENDING, error = null)
     onDispatched()
   }
@@ -1955,6 +1781,16 @@ class MainViewModel @JvmOverloads constructor(
   }
 
 
+  /** Centro de salud: one complete voice request, from the end of speech to the result, by stage. Durations only. */
+  private fun recordVoiceLatency(latency: VoiceLatency, timings: com.example.phone.InterpretationTimings) {
+    val sample = buildMap {
+      put(com.example.audio.VoiceLatencyStage.TOTAL, latency.totalMs)
+      latency.transcriptionMs?.let { put(com.example.audio.VoiceLatencyStage.TRANSCRIPTION, it) }
+      timings.snapshot().forEach { (stage, millis) -> put(com.example.audio.VoiceLatencyStage.of(stage), millis) }
+    }
+    runCatching { voiceLatencyStore.record(sample) }
+  }
+
   private fun updateVoiceLatency(latency: VoiceLatency) {
     floatingState.value = floatingState.value.copy(voiceLatency = latency)
     if (com.example.BuildConfig.DEBUG) android.util.Log.d("InstoVoiceLatency", latency.summary())
@@ -2005,7 +1841,7 @@ class MainViewModel @JvmOverloads constructor(
 
   init {
     // A waiting proposal is shown as soon as the request in progress ends, whatever ended it.
-    viewModelScope.launch { floatingState.collect { if (waitingProposals.isNotEmpty()) presentWaitingProposal() } }
+    viewModelScope.launch { floatingState.collect { if (proposals.waitingProposals.isNotEmpty()) proposals.presentWaitingProposal() } }
     val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     val callback =
       object : AudioDeviceCallback() {
@@ -2068,73 +1904,20 @@ class MainViewModel @JvmOverloads constructor(
     bannerState.value = message to true
   }
 
-  fun markMicPermissionPrompted() {
-    viewModelScope.launch { repository.markMicPermissionPrompted() }
-  }
-
-  fun savePinnedContact(name: String, phone: String) {
-    viewModelScope.launch {
-      repository.savePinnedContact(name, phone)
-      val updated = repository.getCurrentPreferences().pinnedContact
-      ShortcutHelper.syncShortcuts(getApplication(), updated)
-      PingAssistWidgetProvider.requestUpdate(getApplication(), updated?.displayName)
-      bannerState.value = "Pinned ${updated?.displayName ?: phone} as your target contact." to false
-    }
-  }
-
-  fun saveDrivingContact(name: String, phone: String) {
-    viewModelScope.launch {
-      repository.saveDrivingContact(name, phone)
-      bannerState.value = "Driving contact updated." to false
-    }
-  }
-
-  fun clearDrivingContact() {
-    viewModelScope.launch {
-      repository.clearDrivingContact()
-      bannerState.value = "Using primary contact while driving." to false
-    }
-  }
-
-  fun setActivationMode(mode: AssistantActivationMode) {
-    viewModelScope.launch { repository.setActivationMode(mode) }
-  }
-
-  fun setOrbHoldBehavior(behavior: OrbHoldBehavior) {
-    viewModelScope.launch { repository.setOrbHoldBehavior(behavior) }
-  }
-
-  fun setPreferredFlavor(flavor: WhatsAppFlavor) {
-    viewModelScope.launch { repository.setPreferredFlavor(flavor) }
-  }
-
-  fun setVoiceRecordingMode(mode: VoiceRecordingMode) {
-    viewModelScope.launch { repository.setVoiceRecordingMode(mode) }
-  }
-
-  fun setVolumeKeyTrigger(trigger: VolumeKeyTrigger) {
-    viewModelScope.launch { repository.setVolumeKeyTrigger(trigger) }
-  }
-
-  fun setFloatingPillMode(mode: FloatingPillMode) {
-    viewModelScope.launch { repository.setFloatingPillMode(mode) }
-  }
-
-  fun setEyesFreeAudioCues(enabled: Boolean) {
-    viewModelScope.launch { repository.setEyesFreeAudioCues(enabled) }
-  }
-
-  fun setBoomerangReturn(enabled: Boolean) {
-    viewModelScope.launch { repository.setBoomerangReturn(enabled) }
-  }
-
-  fun setCarBtAutoVoice(enabled: Boolean) {
-    viewModelScope.launch { repository.setCarBtAutoVoice(enabled) }
-  }
-
-  fun setNightWindowEnabled(enabled: Boolean) {
-    viewModelScope.launch { repository.setNightWindowEnabled(enabled) }
-  }
+  fun markMicPermissionPrompted() = settings.markMicPermissionPrompted()
+  fun savePinnedContact(name: String, phone: String) = settings.savePinnedContact(name, phone)
+  fun saveDrivingContact(name: String, phone: String) = settings.saveDrivingContact(name, phone)
+  fun clearDrivingContact() = settings.clearDrivingContact()
+  fun setActivationMode(mode: AssistantActivationMode) = settings.setActivationMode(mode)
+  fun setOrbHoldBehavior(behavior: OrbHoldBehavior) = settings.setOrbHoldBehavior(behavior)
+  fun setPreferredFlavor(flavor: WhatsAppFlavor) = settings.setPreferredFlavor(flavor)
+  fun setVoiceRecordingMode(mode: VoiceRecordingMode) = settings.setVoiceRecordingMode(mode)
+  fun setVolumeKeyTrigger(trigger: VolumeKeyTrigger) = settings.setVolumeKeyTrigger(trigger)
+  fun setFloatingPillMode(mode: FloatingPillMode) = settings.setFloatingPillMode(mode)
+  fun setEyesFreeAudioCues(enabled: Boolean) = settings.setEyesFreeAudioCues(enabled)
+  fun setBoomerangReturn(enabled: Boolean) = settings.setBoomerangReturn(enabled)
+  fun setCarBtAutoVoice(enabled: Boolean) = settings.setCarBtAutoVoice(enabled)
+  fun setNightWindowEnabled(enabled: Boolean) = settings.setNightWindowEnabled(enabled)
 
   fun testEyesFreeCue() {
     EyesFreeFeedbackManager.playStartCue(
@@ -2144,9 +1927,7 @@ class MainViewModel @JvmOverloads constructor(
     bannerState.value = "Played start audio & haptic cue." to false
   }
 
-  fun clearLogs() {
-    viewModelScope.launch { repository.clearLogs() }
-  }
+  fun clearLogs() = settings.clearLogs()
 
   /**
    * @param freshPrefs pass freshly loaded preferences when calling right after launch, before

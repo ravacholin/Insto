@@ -17,9 +17,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  # Fast checks without the Android SDK: they fail in a minute instead of after the whole Gradle build.
+  checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
       - name: Verify vendored VAD library checksum
@@ -30,6 +31,39 @@ jobs:
             exit 1
           fi
           echo "$expected  app/libs/android-vad-webrtc-2.0.10.aar" | sha256sum --check --strict
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - name: Apps Script of the log (bitácora)
+        run: node scripts/test-bitacora-gs.js
+      - name: Relay unit tests
+        working-directory: relay/insto-webpush-relay
+        run: npm test
+
+  # Android-free JVM tests of commands, context, voice and the Instinct protocol, with pinned Kotlin and JUnit.
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/insto-kotlin
+          key: insto-kotlin-${{ hashFiles('scripts/test-phone-core.py') }}
+      - name: Phone core tests
+        run: python3 scripts/test-phone-core.py
+
+  test:
+    # The vendored library is verified before it is built into an APK.
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
         with:
           distribution: temurin
@@ -49,21 +83,25 @@ jobs:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
           restore-keys: robolectric-
-      - name: Relay unit tests
-        working-directory: relay/insto-webpush-relay
-        run: npm test
       - name: Create ephemeral debug signing key
         run: >-
           keytool -genkeypair -noprompt -keystore debug.keystore
           -storepass android -keypass android -alias androiddebugkey
           -dname 'CN=Android Debug,O=Android,C=US'
           -keyalg RSA -keysize 2048 -validity 10000
-      - name: Run Android unit tests and build debug APK
-        id: unit
-        # Coverage instruments every class and slows the suite: only on main, where the JaCoCo report below reuses
-        # this run instead of running the suite a second time. Pull requests get the plain, faster run.
-        run: ./gradlew --no-daemon --stacktrace ${{ github.ref == 'refs/heads/main' && '-PinstoCoverage' || '' }} testDebugUnitTest assembleDebug
+      - name: Unit tests, debug APK, lint and coverage
+        id: gradle
+        # One Gradle invocation: configuration and the daemon are paid once. --continue runs every task whose
+        # dependencies succeeded, so a lint finding does not hide a test failure or the APK, and vice versa.
+        # Coverage instruments every class and slows the suite: only on main, where the JaCoCo report reuses this
+        # test run. Pull requests get the plain, faster run.
+        run: >-
+          ./gradlew --continue --stacktrace
+          ${{ github.ref == 'refs/heads/main' && '-PinstoCoverage' || '' }}
+          testDebugUnitTest assembleDebug lintDebug
+          ${{ github.ref == 'refs/heads/main' && ':app:createDebugUnitTestCoverageReport' || '' }}
       - name: Upload verified debug APK
+        if: ${{ !cancelled() && hashFiles('app/build/outputs/apk/debug/app-debug.apk') != '' }}
         uses: actions/upload-artifact@v5
         with:
           name: insto-debug-apk
@@ -92,17 +130,6 @@ jobs:
             app/build/reports/tests/testDebugUnitTest/
             app/build/test-results/testDebugUnitTest/
           if-no-files-found: ignore
-      - name: Check for a committed lint baseline
-        id: baseline
-        if: ${{ !cancelled() }}
-        run: |
-          if git ls-files --error-unmatch app/lint-baseline.xml >/dev/null 2>&1; then
-            echo 'exists=true' >> "$GITHUB_OUTPUT"
-          fi
-      - name: Run Android lint
-        if: ${{ !cancelled() }}
-        continue-on-error: ${{ steps.baseline.outputs.exists != 'true' }}
-        run: ./gradlew --no-daemon lintDebug
       - name: Upload Android lint report
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v5
@@ -110,16 +137,11 @@ jobs:
           name: android-lint-report
           path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
-      - name: Generate JaCoCo unit test coverage
-        id: coverage
-        if: ${{ !cancelled() && steps.unit.outcome == 'success' && github.ref == 'refs/heads/main' }}
-        continue-on-error: true
-        run: ./gradlew --no-daemon -PinstoCoverage :app:createDebugUnitTestCoverageReport
       - name: Upload JaCoCo coverage
-        if: ${{ !cancelled() && steps.coverage.outcome == 'success' }}
+        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
         continue-on-error: true
         uses: actions/upload-artifact@v5
         with:
           name: android-unit-test-coverage
           path: app/build/reports/coverage/
-          if-no-files-found: error
+          if-no-files-found: ignore

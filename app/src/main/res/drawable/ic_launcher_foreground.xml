@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_ping_assist_foreground_1794534058163"
+        android:drawable="@drawable/ic_ping_assist_foreground"
         android:gravity="center" />
 </layer-list>

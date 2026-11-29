@@ -305,6 +305,17 @@ object InstinctDoorbellPolicy {
   /** The backup interval: 15 minutes while the doorbell is active and rang in the last 24 hours, the chosen one otherwise. */
   fun backupMinutes(chosen: Int, active: Boolean, lastRingAt: Long?, now: Long): Int =
     if (active && lastRingAt != null && now - lastRingAt in 0 until QUIET_MILLIS) maxOf(chosen, BACKUP_MINUTES) else chosen
+
+  /** A doorbell that rang this recently and has no failure is trusted to announce orders; opening the panel need not poll. */
+  const val HEALTHY_CONTACT_MILLIS = 15 * 60_000L
+
+  /**
+   * The doorbell is healthy: active with an endpoint the script confirmed, no failure and nothing pending to tell
+   * the script, and it rang less than [HEALTHY_CONTACT_MILLIS] ago.
+   */
+  fun healthyRecently(active: Boolean, state: DoorbellState, now: Long): Boolean =
+    active && state.failure == null && !state.informPending && state.informedAt != null &&
+      state.lastRingAt != null && now - state.lastRingAt in 0 until HEALTHY_CONTACT_MILLIS
 }
 
 /** What the Apps Script answers about the doorbell. An old script that does not know the actions confirms nothing. */

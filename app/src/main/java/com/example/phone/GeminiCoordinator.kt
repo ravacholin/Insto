@@ -6,6 +6,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -42,7 +43,19 @@ class GeminiCoordinator(
     request: InterpretationRequest,
     local: PhoneRoute,
     stage: (String) -> Unit = {},
-  ): InterpretationResult = SemanticCommandGuard.review(request, interpretUnchecked(request, local, stage))
+  ): InterpretationResult {
+    // Voice latency (Centro de salud): what is not spent waiting for a provider is local work.
+    val timings = currentCoroutineContext()[InterpretationTimings]
+    val began = System.nanoTime()
+    val providersBefore = timings?.providerMillis() ?: 0L
+    try {
+      return SemanticCommandGuard.review(request, interpretUnchecked(request, local, stage))
+    } finally {
+      timings?.let {
+        it.add(InterpretationStage.LOCAL, (System.nanoTime() - began) / 1_000_000L - (it.providerMillis() - providersBefore))
+      }
+    }
+  }
 
   private suspend fun interpretUnchecked(
     request: InterpretationRequest,
@@ -141,8 +154,11 @@ class GeminiCoordinator(
         }
       }
     }
+    // A general-knowledge question needs no classifier: it goes to Instinct as any query would (see OpenQuestionFilter).
+    if (isSingleNewTurn && local == PhoneRoute.Instinct && request.sourceContext == null && canDeferToInstinct &&
+      router.isEnabled() && OpenQuestionFilter.matches(request.text)) return InterpretationResult.Query()
     if (isSingleNewTurn && local == PhoneRoute.Instinct && resolveShortcutWithDecisions != null && ShortcutResolver.explicitTarget(request.text) != null) {
-      return when (val route = resolveShortcutWithDecisions.invoke(request.text)) {
+      return when (val route = timedStage(InterpretationStage.DECISIONS) { resolveShortcutWithDecisions.invoke(request.text) }) {
         is PhoneRoute.Local -> InterpretationResult.Direct(route.command)
         is PhoneRoute.Clarify -> InterpretationResult.Clarification(route.prompt, route.context)
         is PhoneRoute.Unsupported -> InterpretationResult.Rejected(route.message, route.reason)
@@ -170,7 +186,8 @@ class GeminiCoordinator(
     val start = System.nanoTime()
     var failure: GeminiFailureKind? = null
     try {
-      return withTimeout(12_000) {
+      // Each stage gets what is left of the global deadline, never a fixed limit that outlives it.
+      return withContext(InterpretationBudget(TOTAL_MILLIS)) { withTimeout(TOTAL_MILLIS) {
         if (request.draft != null || directSequence || isSingleNewTurn && (
             local is PhoneRoute.Unsupported && local.recoverable ||
               local is PhoneRoute.Clarify && request.sourceContext != null
@@ -218,7 +235,7 @@ class GeminiCoordinator(
               val confirmed = try {
                 verifier?.let {
                   GeminiDiagnostics.verification()
-                  withTimeoutOrNull(1500) { it.confirm(request, decision.choice) }
+                  withTimeoutOrNull(remaining(1_500)) { it.confirm(request, decision.choice) }
                 }
               } catch (error: CancellationException) {
                 throw error
@@ -273,7 +290,7 @@ class GeminiCoordinator(
         } finally {
           speculative?.cancel()
         }
-      }
+      } }
     } catch (error: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
       failure = GeminiFailureKind.TIMEOUT
@@ -288,10 +305,15 @@ class GeminiCoordinator(
     } finally { GeminiDiagnostics.finish((System.nanoTime() - start) / 1000000, failure) }
   }
 
+  private companion object {
+    /** The whole interpretation with providers, from the first request to the last answer. */
+    const val TOTAL_MILLIS = 12_000L
+  }
+
   private suspend fun classify(request: InterpretationRequest, attempt: DecisionsCircuitBreaker.Attempt): SemanticDecision {
     GeminiDiagnostics.decision()
     try {
-      val result = withTimeoutOrNull(4_000) { router.classify(request) }
+      val result = timedStage(InterpretationStage.DECISIONS) { withTimeoutOrNull(remaining(4_000)) { router.classify(request) } }
         ?: throw DecisionException("Decisions timeout", GeminiFailureKind.TIMEOUT)
       currentCoroutineContext().ensureActive()
       try {
@@ -317,7 +339,9 @@ class GeminiCoordinator(
   ): InterpretationResult {
     GeminiDiagnostics.extraction()
     val proposal = try {
-      extract(request, extractor, fallback = false, timeout = if (fallback == null) 8_000 else 4_000)
+      timedStage(InterpretationStage.EXTRACTION) {
+        extract(request, extractor, fallback = false, timeout = if (fallback == null) 8_000 else 4_000)
+      }
     } catch (error: DecisionException) {
       InterpretationResult.Failure(error.kind, error.message ?: error.kind.label)
     } catch (_: IllegalArgumentException) {
@@ -346,7 +370,9 @@ class GeminiCoordinator(
     stage("Gemini no completó la interpretación. Probando con Groq")
     GeminiDiagnostics.fallback()
     val result = try {
-      speculative?.await()?.getOrThrow() ?: extract(request, provider, fallback = true, timeout = 6_000)
+      timedStage(InterpretationStage.FALLBACK) {
+        speculative?.await()?.getOrThrow() ?: extract(request, provider, fallback = true, timeout = 6_000)
+      }
     } catch (error: DecisionException) {
       return unavailableRoute(request, local, error.kind,
         if (error.kind == GeminiFailureKind.TIMEOUT) "Groq tardó demasiado. Reintentá el pedido."
@@ -452,7 +478,7 @@ class GeminiCoordinator(
     request: InterpretationRequest, provider: StructuredCommandExtractor, fallback: Boolean, timeout: Long,
   ): InterpretationResult {
     val result = try {
-      withTimeoutOrNull(timeout) { provider.interpret(request) }
+      withTimeoutOrNull(remaining(timeout)) { provider.interpret(request) }
     } catch (_: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
       null
@@ -474,6 +500,20 @@ class GeminiCoordinator(
     }
   }
 }
+
+/** The deadline of one interpretation, carried in the coroutine context so every stage can read what is left. */
+private class InterpretationBudget(totalMillis: Long) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+  companion object Key : kotlin.coroutines.CoroutineContext.Key<InterpretationBudget>
+  private val deadline = System.nanoTime() + totalMillis * 1_000_000L
+  fun remainingMillis(): Long = ((deadline - System.nanoTime()) / 1_000_000L).coerceAtLeast(0)
+}
+
+/**
+ * The limit of a stage: its own ([stageMillis]: Decisions 4 s, extraction 4 or 8 s, Groq 6 s, verification 1,5 s)
+ * or what is left of the interpretation's deadline, whichever is less. Zero times out at once, as a timeout.
+ */
+private suspend fun remaining(stageMillis: Long): Long =
+  currentCoroutineContext()[InterpretationBudget]?.let { minOf(stageMillis, it.remainingMillis()) } ?: stageMillis
 
 /** Patterns used inside functions, compiled once instead of on every call. */
 private object GeminiCoordinatorPatterns {

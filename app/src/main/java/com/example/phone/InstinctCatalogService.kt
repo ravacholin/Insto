@@ -243,7 +243,7 @@ object InstinctCatalogText {
 class InstinctCatalogJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
     val version = InstinctCatalogPublisher.jobStarted()
-    Thread({
+    com.example.BackgroundScope.executor.execute {
       val retry = when (val outcome = runCatching { InstinctCatalogPublisher.publish(applicationContext) }.getOrNull()) {
         is InstinctCatalogPublisher.Outcome.Failed -> outcome.retry
         null -> true
@@ -251,7 +251,7 @@ class InstinctCatalogJobService : JobService() {
       }
       jobFinished(params, retry)
       InstinctCatalogPublisher.jobCompleted(applicationContext, version, retry)
-    }, "insto-catalogo").start()
+    }
     return true
   }
 

@@ -48,14 +48,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
-    com.example.phone.AndroidShortcutEngine.of(this).visible(this)
-    // Insto opened: the signed mailbox is read at once (off the main thread, at most every 20 seconds).
-    runCatching { com.example.phone.InstinctMailbox.pollSoon(this) }
-    com.example.phone.InstinctQuestionNotifications.recoverSoon(this)
-    com.example.phone.NotificationAccessService.connected?.calendarPermissionChanged()
-    com.example.phone.InstinctContextScheduler.signal(this)
-    com.example.phone.InstinctCatalogPublisher.changed(this)
-    com.example.phone.InstinctPlanEngine.prerequisitesChanged(this)
+    AppForegroundCoordinator.onAppOpened(this)
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {

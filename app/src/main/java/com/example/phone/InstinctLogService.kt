@@ -221,10 +221,10 @@ object InstinctLog {
 /** Drains the outbox on its own thread. Not exported: only the system's JobScheduler binds it. */
 class InstinctLogJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
-    Thread({
+    com.example.BackgroundScope.executor.execute {
       val retry = runCatching { InstinctLog.drain(applicationContext) }.getOrDefault(true)
       jobFinished(params, retry)
-    }, "insto-bitacora").start()
+    }
     return true
   }
 

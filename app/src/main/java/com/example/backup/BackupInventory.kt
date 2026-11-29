@@ -121,6 +121,8 @@ object BackupInventory {
     f("temporary-phone-mode.json", Class.TRANSIENT, null, "modo temporal activo"),
     f("phone-workflow.json", Class.TRANSIENT, null, "secuencia en curso del panel"),
     f("autosend-metrics.json", Class.HISTORY, null, "métricas del envío automático"),
+    f("local-counters.json", Class.HISTORY, null, "contadores locales por día: eventos de accesibilidad y sondeos del buzón"),
+    f("voice-latency.json", Class.HISTORY, null, "latencia de voz por día y etapa: solo duraciones"),
     Item("voice_notes", Kind.DIRECTORY, Class.TRANSIENT, null, "caché: notas de voz grabadas mientras se envían"),
     f("restore-in-progress.json", Class.TRANSIENT, null, "marca de restauración interrumpida"),
     Item("captures", Kind.DIRECTORY, Class.NOT_EXPORTABLE, null, "fotos, videos y audios capturados"),

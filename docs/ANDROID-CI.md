@@ -1,10 +1,17 @@
 # Comprobaciones de Android en GitHub
 
-El workflow **Android tests** ejecuta `testDebugUnitTest` y `assembleDebug` en
-cada PR y push a `main`. También se puede iniciar desde **Actions → Android
-tests → Run workflow**. `lintDebug` corre como paso separado y bloquea el check
-cuando existe `app/lint-baseline.xml`. El reporte JaCoCo es informativo, se genera solo en `main` y se
-publica como `android-unit-test-coverage` cuando se pudo generar.
+El workflow **Android tests** corre en cada PR y push a `main`, y también se
+puede iniciar desde **Actions → Android tests → Run workflow**. Tiene tres jobs:
+
+- **checks** (rápido, sin el SDK de Android): suma de control de la biblioteca
+  VAD, el Apps Script de la bitácora (`scripts/test-bitacora-gs.js`) y las
+  pruebas del relé.
+- **core**: las pruebas JVM sin Android de `scripts/test-phone-core.py`.
+- **test** (después de **checks**): una sola invocación de Gradle con
+  `--continue` que ejecuta `testDebugUnitTest`, `assembleDebug` y `lintDebug`
+  (bloquea con `app/lint-baseline.xml`). En `main` suma la cobertura y el
+  reporte JaCoCo, que es informativo y se publica como
+  `android-unit-test-coverage`.
 
 ## Exigir el check para fusionar a main
 

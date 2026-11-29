@@ -202,7 +202,7 @@ class InstinctLogOutbox(private val file: File) {
  * {ok, accepted:[ids]} is read. 15 seconds for the whole exchange. Blocking: called from a job's own thread.
  */
 class InstinctLogClient(
-  base: OkHttpClient = OkHttpClient(),
+  base: OkHttpClient = ProviderHttp.sharedBase(),
 ) {
   enum class Failure(val label: String) {
     NETWORK("sin red"),
@@ -219,7 +219,8 @@ class InstinctLogClient(
     }
   }
 
-  private val http = base.newBuilder().followRedirects(false).followSslRedirects(false)
+  // Redirects are followed by hand (exchange); OkHttp's own connection retry stays as with a default client.
+  private val http = base.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(true)
     .callTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).connectTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS)
     .readTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).writeTimeout(TIMEOUT_SECONDS, TimeUnit.SECONDS).build()
 
@@ -242,10 +243,10 @@ class InstinctLogClient(
   }
 
   /** A POST of [json] to the Apps Script, following its redirect. Only a valid script URL. */
-  fun post(url: String, json: String): Raw {
+  fun post(url: String, json: String, mailbox: Boolean = false): Raw {
     if (!InstinctLogConfig.validUrl(url)) return Raw.Failed(Failure.NOT_CONFIGURED)
     val first = Request.Builder().url(url.trim()).post(json.toRequestBody("application/json; charset=utf-8".toMediaType())).build()
-    return try { exchange(first) } catch (_: IOException) { Raw.Failed(Failure.NETWORK) }
+    return try { exchange(first, counted = mailbox) } catch (_: IOException) { Raw.Failed(Failure.NETWORK) }
   }
 
   /** A GET of the Apps Script with [query] parameters (encoded), following its redirect. */
@@ -253,13 +254,17 @@ class InstinctLogClient(
     if (!InstinctLogConfig.validUrl(url)) return Raw.Failed(Failure.NOT_CONFIGURED)
     val target = url.trim().toHttpUrlOrNull()?.newBuilder()?.apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }?.build()
       ?: return Raw.Failed(Failure.NOT_CONFIGURED)
-    return try { exchange(Request.Builder().url(target).get().build(), if (mailbox) 524_288 else MAX_RESPONSE_BYTES) } catch (_: IOException) { Raw.Failed(Failure.NETWORK) }
+    return try { exchange(Request.Builder().url(target).get().build(), if (mailbox) 524_288 else MAX_RESPONSE_BYTES, counted = mailbox) } catch (_: IOException) { Raw.Failed(Failure.NETWORK) }
   }
 
-  /** The request, then at most [MAX_HOPS] redirects, each one a GET to a Google host over HTTPS. */
-  private fun exchange(first: Request, limit: Int = MAX_RESPONSE_BYTES): Raw {
+  /**
+   * The request, then at most [MAX_HOPS] redirects, each one a GET to a Google host over HTTPS. [counted]: each
+   * HTTP exchange, redirects included, adds to the mailbox counter of the Centro de salud.
+   */
+  private fun exchange(first: Request, limit: Int = MAX_RESPONSE_BYTES, counted: Boolean = false): Raw {
     var request = first
     repeat(MAX_HOPS + 1) {
+      if (counted) LocalCounters.add(LocalCounters.Key.MAILBOX_HTTP)
       http.newCall(request).execute().use { response ->
         val code = response.code
         if (code !in REDIRECTS) return when {

@@ -8,6 +8,9 @@ open class InstoApplication:Application() {
  /** Loaded once per process and kept current; the main thread reads it without waiting for DataStore. */
  val preferencesCache: AssistantPreferencesCache by lazy { AssistantPreferencesCache.create(this) }
 
+ /** Bounded background work of the process: see [BackgroundScope]. */
+ val background: BackgroundScope get() = BackgroundScope
+
  override fun onCreate() {
   super.onCreate()
   // Debug builds only: disk or network work on the main thread, and leaked streams, show up in logcat («StrictMode»).
@@ -18,6 +21,8 @@ open class InstoApplication:Application() {
     .detectLeakedClosableObjects().detectLeakedSqlLiteObjects().penaltyLog().build())
   }
   runCatching { com.example.phone.CapabilityHealthRuntime.start(this) }
+  // Centro de salud: local counters (accessibility events, mailbox polls) reach disk once a minute.
+  runCatching { com.example.phone.LocalCountersStore.start(this) }
   com.example.assist.ScreenshotFiles.cleanOnStart(this)
   preferencesCache // Starts loading now, before any screen, tile or widget asks for it.
   // A gap between processes may contain manual changes that no observer could see: a value that differs from the one

@@ -225,12 +225,12 @@ object InstinctStatePublisher {
 /** The 30-minute heartbeat. Not exported: only the system's JobScheduler binds it. */
 class InstinctStateJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
-    Thread({
+    com.example.BackgroundScope.executor.execute {
       runCatching { InstinctStatePublisher.publish(applicationContext, InstinctState.Reason.HEARTBEAT) }
       runCatching { InstinctCatalogPublisher.changed(applicationContext) }
       // The outbox drains through its own job, armed by the enqueue.
       jobFinished(params, false)
-    }, "insto-estado-latido").start()
+    }
     return true
   }
 

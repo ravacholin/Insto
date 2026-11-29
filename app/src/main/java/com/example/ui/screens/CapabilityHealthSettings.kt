@@ -174,6 +174,9 @@ internal fun CapabilityHealthSettings() {
       Text("${formatHealthTime(entry.at)} · $label · $result")
     }
   }
+  HorizontalDivider()
+  VoiceLatencySection()
+  LocalCountersSection()
   TextButton(onClick = { export.launch("insto-salud.json") }) { Text("Exportar informe sanitizado") }
 
   consent?.let { spec ->

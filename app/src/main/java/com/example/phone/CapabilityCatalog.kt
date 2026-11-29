@@ -87,8 +87,8 @@ object CapabilityCatalog {
   )
   val choices: Map<String, String> = LinkedHashMap(LocalIntentRegistry.default.choices).apply {
     put("end_mode", getValue("temporary_mode_end"))
-    put("open_app", "Abrir una aplicación por su nombre, como app_open. Obligatorios: name.")
-    put("settings", "Abrir ajustes de conectividad en general, sin activar ni desactivar redes. Obligatorios: kind.")
+    put("open_app", "Abrir una app por su nombre, como app_open. Obligatorios: name.")
+    put("settings", "Abrir ajustes de conectividad, sin activar ni desactivar redes. Obligatorios: kind.")
     parameterChoices.forEach { (key, description) -> putIfAbsent(key, description) }
   }
 

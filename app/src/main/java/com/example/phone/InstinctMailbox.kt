@@ -347,7 +347,7 @@ class InstinctMailboxClient(private val http: InstinctLogClient = InstinctLogCli
   /** `POST {token, action:"tomadas", ids}`. False on any failure: nothing repeats anyway, the ids are already seen. */
   fun take(url: String, token: String, ids: List<String>): Boolean {
     if (ids.isEmpty()) return true
-    val raw = http.post(url, InstinctMailboxPoll.takenBody(token, ids)) as? InstinctLogClient.Raw.Body ?: return false
+    val raw = http.post(url, InstinctMailboxPoll.takenBody(token, ids), mailbox = true) as? InstinctLogClient.Raw.Body ?: return false
     return runCatching { JSONObject(raw.text ?: "").optBoolean("ok", false) }.getOrDefault(false)
   }
 }

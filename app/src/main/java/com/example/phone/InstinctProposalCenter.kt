@@ -224,7 +224,7 @@ object InstinctProposalIntake {
     }
     // Any WhatsApp notification of Instinct's contact, with or without «#insto»: a good moment to read the mailbox.
     if (outcome.stage == InstinctProposalFilter.Stage.ACCEPTED || outcome.stage == InstinctProposalFilter.Stage.NO_PROPOSAL ||
-      outcome.stage == InstinctProposalFilter.Stage.DUPLICATE) runCatching { InstinctMailbox.pollSoon(app) }
+      outcome.stage == InstinctProposalFilter.Stage.DUPLICATE) runCatching { InstinctMailbox.pollSoon(app, MailboxPollOrigin.NOTIFICATION) }
     if (outcome !is InstinctProposalFilter.Outcome.Accepted) {
       if (outcome.stage != InstinctProposalFilter.Stage.PACKAGE) log(counters())
       return
