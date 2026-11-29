@@ -1,5 +1,9 @@
 # Próxima versión de Insto
 
+## Rendimiento, costo y arquitectura
+
+- **Latencia de voz** en el Centro de salud: por día, p50 y p95 de cada pedido de voz desde el fin del habla hasta el resultado, separados por etapa (transcripción, parser local, Decisions, extracción y respaldo de Groq). Se guardan solo duraciones, de los últimos 7 días, en un archivo local fuera de los backups.
+
 ## Diagnóstico y copias al día
 
 - El **diagnóstico general** del Centro de salud suma WhatsApp y la captura para Instinct: WhatsApp instalado, contacto de Instinct, envío automático por Accesibilidad y captura de pantalla (ajuste, permiso de Accesibilidad y Android 11 o posterior). Se vuelven a comprobar al instalar o quitar apps y al cambiar la Accesibilidad.

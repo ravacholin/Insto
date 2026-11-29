@@ -201,6 +201,7 @@ class MainViewModel @JvmOverloads constructor(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
   )
   private val recorder = VoiceRecorderManager(application)
+  private val voiceLatencyStore by lazy { com.example.audio.VoiceLatencyStore(getApplication()) }
   private val floatingState = MutableStateFlow(FloatingAssistantState())
   val floatingAssistant: StateFlow<FloatingAssistantState> = floatingState
   private val floatingLevel = MutableStateFlow(0f)
@@ -791,7 +792,7 @@ class MainViewModel @JvmOverloads constructor(
     if (confirmation != null && normalized in listOf("si", "si confirmo", "confirmo", "dale", "acepto", "no")) {
       confirmFloatingAction(normalized != "no"); return true
     }
-    val native = phoneParser.parse(text)
+    val native = com.example.phone.timedStage(com.example.phone.InterpretationStage.LOCAL) { phoneParser.parse(text) }
     val remoteOrder = if (native is PhoneRoute.Local) null else OmniremoteCommands.parse(text)
     val local = if (remoteOrder == null) native else {
       val generation = floatingGeneration
@@ -1807,9 +1808,11 @@ class MainViewModel @JvmOverloads constructor(
       pendingTranscript = transcript
       floatingState.value = floatingState.value.copy(transcript = transcript)
       val interpretationStarted = monotonicClock()
-      val handled = try { routeFloatingRequest(transcript, onDispatched) } finally {
+      val timings = com.example.phone.InterpretationTimings()
+      val handled = try { withContext(timings) { routeFloatingRequest(transcript, onDispatched) } } finally {
         if (generation == floatingGeneration && isActive && !floatingPaused) {
           updateVoiceLatency(floatingState.value.voiceLatency!!.copy(interpretationMs = monotonicClock() - interpretationStarted))
+          if (!reusedAudio && !reusedTranscript) recordVoiceLatency(floatingState.value.voiceLatency!!, timings)
         }
       }
       if (handled) {
@@ -1954,6 +1957,16 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
+
+  /** Centro de salud: one complete voice request, from the end of speech to the result, by stage. Durations only. */
+  private fun recordVoiceLatency(latency: VoiceLatency, timings: com.example.phone.InterpretationTimings) {
+    val sample = buildMap {
+      put(com.example.audio.VoiceLatencyStage.TOTAL, latency.totalMs)
+      latency.transcriptionMs?.let { put(com.example.audio.VoiceLatencyStage.TRANSCRIPTION, it) }
+      timings.snapshot().forEach { (stage, millis) -> put(com.example.audio.VoiceLatencyStage.of(stage), millis) }
+    }
+    runCatching { voiceLatencyStore.record(sample) }
+  }
 
   private fun updateVoiceLatency(latency: VoiceLatency) {
     floatingState.value = floatingState.value.copy(voiceLatency = latency)

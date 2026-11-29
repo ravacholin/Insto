@@ -42,7 +42,19 @@ class GeminiCoordinator(
     request: InterpretationRequest,
     local: PhoneRoute,
     stage: (String) -> Unit = {},
-  ): InterpretationResult = SemanticCommandGuard.review(request, interpretUnchecked(request, local, stage))
+  ): InterpretationResult {
+    // Voice latency (Centro de salud): what is not spent waiting for a provider is local work.
+    val timings = currentCoroutineContext()[InterpretationTimings]
+    val began = System.nanoTime()
+    val providersBefore = timings?.providerMillis() ?: 0L
+    try {
+      return SemanticCommandGuard.review(request, interpretUnchecked(request, local, stage))
+    } finally {
+      timings?.let {
+        it.add(InterpretationStage.LOCAL, (System.nanoTime() - began) / 1_000_000L - (it.providerMillis() - providersBefore))
+      }
+    }
+  }
 
   private suspend fun interpretUnchecked(
     request: InterpretationRequest,
@@ -142,7 +154,7 @@ class GeminiCoordinator(
       }
     }
     if (isSingleNewTurn && local == PhoneRoute.Instinct && resolveShortcutWithDecisions != null && ShortcutResolver.explicitTarget(request.text) != null) {
-      return when (val route = resolveShortcutWithDecisions.invoke(request.text)) {
+      return when (val route = timedStage(InterpretationStage.DECISIONS) { resolveShortcutWithDecisions.invoke(request.text) }) {
         is PhoneRoute.Local -> InterpretationResult.Direct(route.command)
         is PhoneRoute.Clarify -> InterpretationResult.Clarification(route.prompt, route.context)
         is PhoneRoute.Unsupported -> InterpretationResult.Rejected(route.message, route.reason)
@@ -291,7 +303,7 @@ class GeminiCoordinator(
   private suspend fun classify(request: InterpretationRequest, attempt: DecisionsCircuitBreaker.Attempt): SemanticDecision {
     GeminiDiagnostics.decision()
     try {
-      val result = withTimeoutOrNull(4_000) { router.classify(request) }
+      val result = timedStage(InterpretationStage.DECISIONS) { withTimeoutOrNull(4_000) { router.classify(request) } }
         ?: throw DecisionException("Decisions timeout", GeminiFailureKind.TIMEOUT)
       currentCoroutineContext().ensureActive()
       try {
@@ -317,7 +329,9 @@ class GeminiCoordinator(
   ): InterpretationResult {
     GeminiDiagnostics.extraction()
     val proposal = try {
-      extract(request, extractor, fallback = false, timeout = if (fallback == null) 8_000 else 4_000)
+      timedStage(InterpretationStage.EXTRACTION) {
+        extract(request, extractor, fallback = false, timeout = if (fallback == null) 8_000 else 4_000)
+      }
     } catch (error: DecisionException) {
       InterpretationResult.Failure(error.kind, error.message ?: error.kind.label)
     } catch (_: IllegalArgumentException) {
@@ -346,7 +360,9 @@ class GeminiCoordinator(
     stage("Gemini no completó la interpretación. Probando con Groq")
     GeminiDiagnostics.fallback()
     val result = try {
-      speculative?.await()?.getOrThrow() ?: extract(request, provider, fallback = true, timeout = 6_000)
+      timedStage(InterpretationStage.FALLBACK) {
+        speculative?.await()?.getOrThrow() ?: extract(request, provider, fallback = true, timeout = 6_000)
+      }
     } catch (error: DecisionException) {
       return unavailableRoute(request, local, error.kind,
         if (error.kind == GeminiFailureKind.TIMEOUT) "Groq tardó demasiado. Reintentá el pedido."
