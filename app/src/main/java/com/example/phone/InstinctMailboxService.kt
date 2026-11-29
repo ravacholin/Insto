@@ -114,6 +114,7 @@ object InstinctMailbox {
   internal var client: () -> InstinctMailboxClient = { InstinctMailboxClient(InstinctLog.client()) }
   internal var schedule: (Context, Long?) -> Unit = ::scheduleJob
   internal var background: (Runnable) -> Unit = { executor.execute(it) }
+  internal var doorbellHealthy: (Context) -> Boolean = InstinctDoorbell::healthyRecently
   private val executor by lazy { Executors.newSingleThreadExecutor { Thread(it, "insto-buzon") } }
   private val lock = Any()
   /** Elapsed-realtime millis of the last immediate poll; tests reset it. */
@@ -144,10 +145,17 @@ object InstinctMailbox {
   internal fun scheduled(context: Context): Boolean =
     context.getSystemService(JobScheduler::class.java)?.getPendingJob(JOB_ID) != null
 
-  /** At once, off the main thread, unless one ran in the last 20 seconds. */
+  /**
+   * At once, off the main thread, unless one ran in the last 20 seconds. Opening the panel does not poll while the
+   * doorbell is healthy and rang in the last 15 minutes: the doorbell announces orders and the backup job still runs.
+   */
   fun pollSoon(context: Context, origin: MailboxPollOrigin = MailboxPollOrigin.APP_OPENED) {
     val app = context.applicationContext
     if (InstinctMailboxSettings(app).blocker() != null) return
+    if (origin == MailboxPollOrigin.PANEL && runCatching { doorbellHealthy(app) }.getOrDefault(false)) {
+      LocalCounters.add(LocalCounters.Key.POLL_SKIPPED_DOORBELL)
+      return
+    }
     val now = SystemClock.elapsedRealtime()
     if (lastPollAt != 0L && now - lastPollAt < MIN_SPACING_MILLIS) return
     lastPollAt = now

@@ -401,6 +401,12 @@ object InstinctDoorbell {
 
   private fun countPoll(context: Context) { settings(context).update { it.copy(ringPolls = it.ringPolls + 1) } }
 
+  /** See [InstinctDoorbellPolicy.healthyRecently]. */
+  fun healthyRecently(context: Context): Boolean {
+    val s = settings(context)
+    return InstinctDoorbellPolicy.healthyRecently(s.enabled() && s.endpoint() != null, s.state(), clock())
+  }
+
   /** The backup interval for the mailbox's job: 15 minutes while the doorbell rang in the last 24 hours. */
   fun backupMinutes(context: Context, chosen: Int): Int {
     val s = settings(context)

@@ -18,6 +18,7 @@ object LocalCounters {
     POLL_NOTIFICATION("poll.notification", "Sondeos del buzón por una notificación de Instinct"),
     POLL_DOORBELL("poll.doorbell", "Sondeos del buzón por el timbre"),
     POLL_BACKUP("poll.backup", "Sondeos del buzón de respaldo"),
+    POLL_SKIPPED_DOORBELL("poll.skipped_doorbell", "Sondeos del panel evitados por el timbre sano"),
     MAILBOX_HTTP("mailbox.http", "Intercambios HTTP del buzón"),
     ;
 
