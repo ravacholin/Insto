@@ -125,7 +125,9 @@ class AssistActivity : ComponentActivity() {
         }
         val groqSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
           if (result.resultCode == RESULT_OK && viewModel.floatingAssistant.value.needsGroqKey) {
-            viewModel.sendFloatingAudio { finish() }
+            // A request about the screen waiting for the key is retried once; otherwise the kept audio.
+            if (viewModel.hasPendingScreenAnswer()) viewModel.retryScreenAnswer()
+            else viewModel.sendFloatingAudio { finish() }
           }
         }
         val geminiSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -195,6 +197,23 @@ class AssistActivity : ComponentActivity() {
             },
           )
         }
+        if (state.needsScreenConsent) {
+          AlertDialog(
+            onDismissRequest = { viewModel.respondScreenConsent(false) },
+            title = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.screen_consent_title)) },
+            text = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.screen_consent_text)) },
+            confirmButton = {
+              TextButton(onClick = { viewModel.respondScreenConsent(true) }) {
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.screen_consent_accept))
+              }
+            },
+            dismissButton = {
+              TextButton(onClick = { viewModel.respondScreenConsent(false) }) {
+                Text(androidx.compose.ui.res.stringResource(com.example.R.string.overlay_cancel))
+              }
+            },
+          )
+        }
         val dismiss = { viewModel.dismissFloatingAssistant(); finish() }
         BackHandler(onBack = dismiss)
         val level = viewModel.floatingAmplitude.collectAsStateWithLifecycle()
@@ -230,6 +249,10 @@ class AssistActivity : ComponentActivity() {
             viewModel.dismissScreenHint()
             runCatching { startActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS)) }
           },
+          onCopyScreenAnswer = viewModel::copyScreenAnswer,
+          onCloseScreenAnswer = viewModel::closeScreenAnswer,
+          onRetryScreenAnswer = viewModel::retryScreenAnswer,
+          onStopScreenSpeech = viewModel::stopScreenSpeech,
           onSend = {
             if (state.attachment != null) viewModel.sendFloatingAttachment { finish() }
             else if (state.mode == FloatingMode.TYPING) viewModel.sendFloatingText { finish() }

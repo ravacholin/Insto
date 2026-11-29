@@ -36,13 +36,19 @@ import kotlinx.coroutines.withContext
 
 private data class InstalledApp(val packageName: String, val label: String)
 
-/** «Insto mira»: the switch and the apps Insto never reads. The screen itself is never stored. */
+/**
+ * «Insto mira»: the switch, the apps Insto never reads and, for answers about the screen, the Groq consent (revocable),
+ * «Preguntar antes de enviar la pantalla» and «Leer respuestas en voz alta». The screen itself is never stored.
+ */
 @Composable
 internal fun ScreenContextSettingsSection() {
   val context = LocalContext.current
   val settings = remember { ScreenContextSettings(context) }
   var enabled by remember { mutableStateOf(settings.enabled()) }
   var excluded by remember { mutableStateOf(settings.excludedPackages()) }
+  var consent by remember { mutableStateOf(settings.groqConsent()) }
+  var askBefore by remember { mutableStateOf(settings.askBeforeSending()) }
+  var readAloud by remember { mutableStateOf(settings.readAloud()) }
   var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
   var picking by remember { mutableStateOf(false) }
   LaunchedEffect(Unit) {
@@ -67,6 +73,21 @@ internal fun ScreenContextSettingsSection() {
     modifier = Modifier.testTag("screen_open_assistant_settings")) {
     Text(stringResource(R.string.settings_screen_open_assistant))
   }
+  HorizontalDivider()
+  Text(stringResource(R.string.settings_screen_answers), style = MaterialTheme.typography.titleMedium)
+  SettingsDescription(stringResource(if (consent) R.string.settings_screen_consent_on else R.string.settings_screen_consent_off))
+  if (consent) OutlinedButton(onClick = {
+    consent = false
+    settings.setGroqConsent(false)
+  }, modifier = Modifier.testTag("screen_revoke_consent")) { Text(stringResource(R.string.settings_screen_consent_revoke)) }
+  SettingsSwitch(stringResource(R.string.settings_screen_ask_before), askBefore, {
+    askBefore = it
+    settings.setAskBeforeSending(it)
+  }, stringResource(R.string.settings_screen_ask_before_description))
+  SettingsSwitch(stringResource(R.string.settings_screen_read_aloud), readAloud, {
+    readAloud = it
+    settings.setReadAloud(it)
+  }, stringResource(R.string.settings_screen_read_aloud_description))
   HorizontalDivider()
   Text(stringResource(R.string.settings_screen_excluded), style = MaterialTheme.typography.titleMedium)
   if (excluded.isEmpty()) SettingsDescription(stringResource(R.string.settings_screen_excluded_empty))

@@ -152,6 +152,11 @@ fun AssistOverlayScreen(
   onScreenEntity: (com.example.context.ScreenEntity) -> Unit = {},
   /** «Usar texto de la pantalla» lives in the system's assistant settings. */
   onScreenSettings: () -> Unit = {},
+  /** The answer card about the screen: copy, close, retry, stop reading. */
+  onCopyScreenAnswer: () -> Unit = {},
+  onCloseScreenAnswer: () -> Unit = {},
+  onRetryScreenAnswer: () -> Unit = {},
+  onStopScreenSpeech: () -> Unit = {},
   onConfigureGroq: () -> Unit = {},
   /** The header's gear: Insto's own settings screen, not only the voice and AI section. */
   onOpenSettings: () -> Unit = onConfigureGroq,
@@ -281,6 +286,10 @@ fun AssistOverlayScreen(
 
           state.screenContext?.let { screen ->
             ScreenContextCard(screen, enabled = !busy, onRemove = onRemoveScreen, onEntity = onScreenEntity)
+          }
+          state.screenAnswer?.let { answer ->
+            ScreenAnswerCard(answer, busy = busy, onCopy = onCopyScreenAnswer, onClose = onCloseScreenAnswer,
+              onRetry = onRetryScreenAnswer, onConfigureKey = onConfigureGroq, onStop = onStopScreenSpeech)
           }
           if (state.screenHint && state.screenContext == null) {
             Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
@@ -532,6 +541,52 @@ private fun SetupChip(items: List<SetupItem>, expanded: Boolean, enabled: Boolea
 }
 
 /** «Mirando: <app> · <título o dominio>», three lines of what was read, «Quitar» and the chips. */
+/** «Preguntarle a la pantalla»: the answer stays in the panel, scrollable, with Copiar and Cerrar. */
+@Composable
+private fun ScreenAnswerCard(
+  answer: com.example.ui.ScreenAnswerUi,
+  busy: Boolean,
+  onCopy: () -> Unit,
+  onClose: () -> Unit,
+  onRetry: () -> Unit,
+  onConfigureKey: () -> Unit,
+  onStop: () -> Unit,
+) {
+  val colors = MaterialTheme.colorScheme
+  Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
+    modifier = Modifier.fillMaxWidth().testTag("overlay_screen_answer")) {
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      Text(stringResource(R.string.screen_answer_title, answer.appLabel), style = MaterialTheme.typography.labelMedium)
+      if (answer.loading) {
+        ScanLine(active = true, base = colors.outlineVariant, modifier = Modifier.testTag("overlay_screen_answer_loading"))
+      }
+      answer.text?.let { text ->
+        // Its own scroll, bounded, inside the panel's: a long answer never pushes the input row away.
+        Text(text, style = MaterialTheme.typography.bodyMedium,
+          modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(rememberScrollState())
+            .testTag("overlay_screen_answer_text"))
+        if (answer.cut) Text(stringResource(R.string.screen_answer_cut), color = colors.onSurfaceVariant,
+          style = MaterialTheme.typography.labelSmall)
+      }
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (answer.speaking) OutlinedButton(onClick = onStop, modifier = Modifier.testTag("overlay_screen_answer_stop")) {
+          Text(stringResource(R.string.screen_answer_stop))
+        }
+        if (answer.text != null) TextButton(onClick = onCopy, modifier = Modifier.testTag("overlay_screen_answer_copy")) {
+          Text(stringResource(R.string.screen_answer_copy))
+        }
+        if (answer.needsKey) TextButton(onClick = onConfigureKey, enabled = !busy,
+          modifier = Modifier.testTag("overlay_screen_answer_key")) { Text(stringResource(R.string.screen_answer_configure_key)) }
+        else if (answer.canRetry) TextButton(onClick = onRetry, enabled = !busy,
+          modifier = Modifier.testTag("overlay_screen_answer_retry")) { Text(stringResource(R.string.screen_answer_retry)) }
+        if (!answer.loading) TextButton(onClick = onClose, modifier = Modifier.testTag("overlay_screen_answer_close")) {
+          Text(stringResource(R.string.screen_answer_close))
+        }
+      }
+    }
+  }
+}
+
 @Composable
 private fun ScreenContextCard(
   screen: com.example.context.ScreenContext,

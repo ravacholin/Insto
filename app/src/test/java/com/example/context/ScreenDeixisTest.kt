@@ -37,10 +37,42 @@ class ScreenDeixisTest {
     assertEquals(Intent.Call, ScreenDeixis.resolve("Llamá al número que dice acá", screen))
   }
 
+  @Test fun onlyNamingInstinctForwardsTheScreen() {
+    listOf("Mandale esto a Instinct", "Preguntale a Instinct qué dice esto", "pasale esto a instinct",
+      "Resumime esto y mandáselo a Instinct").forEach {
+      assertEquals(it, Intent.Forward, ScreenDeixis.resolve(it, screen))
+    }
+    listOf("Resumime esto", "Traducilo al inglés", "¿Qué dice acá?").forEach {
+      assertEquals(it, Intent.Query, ScreenDeixis.resolve(it, screen))
+    }
+    // Without a reference to the screen, naming Instinct is an ordinary request, not a screen one.
+    assertNull(ScreenDeixis.resolve("Preguntale a Instinct cómo sigue el proyecto", screen))
+  }
+
+  @Test fun withoutAScreenOnlyUnmistakableRequestsAskForIt() {
+    listOf("Resumime esto", "traducilo", "¿Qué dice acá?", "¿De qué trata esto?", "Explicame lo que aparece en pantalla").forEach {
+      assertTrue(it, ScreenDeixis.needsScreen(it))
+    }
+    listOf("Recordame esto mañana", "Mandale esto a Instinct", "Llamá a ese número", "Traducí hola al inglés",
+      "¿Qué dice el pronóstico?", "Poné un timer", "Esto es importante, anotalo").forEach {
+      assertFalse(it, ScreenDeixis.needsScreen(it))
+    }
+  }
+
+  @Test fun followUpsAreShortQuestions() {
+    listOf("¿Y cuánto sale?", "y el horario", "¿Quién lo firma?", "¿Hay descuento?", "Cuándo vence").forEach {
+      assertTrue(it, ScreenDeixis.isFollowUp(it))
+    }
+    listOf("Poné un timer de 5 minutos", "Prendé la linterna", "Preguntale a Instinct cuánto sale", "").forEach {
+      assertFalse(it, ScreenDeixis.isFollowUp(it))
+    }
+  }
+
   @Test fun actionKindsMatchEntities() {
     assertEquals(setOf(ScreenEntity.Kind.PHONE), ScreenDeixis.kinds(Intent.Call))
     assertEquals(setOf(ScreenEntity.Kind.DATE), ScreenDeixis.kinds(Intent.Schedule))
     assertTrue(ScreenDeixis.kinds(Intent.Query).isEmpty())
+    assertTrue(ScreenDeixis.kinds(Intent.Forward).isEmpty())
   }
 
   @Test fun bridgeAcceptsOnlyItsInvocationWithinFifteenSeconds() {
