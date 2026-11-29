@@ -209,21 +209,22 @@ class MainViewModel @JvmOverloads constructor(
   private val floatingLevel = MutableStateFlow(0f)
   /** The microphone level while listening, for the waveform only (read in its draw phase). */
   val floatingAmplitude: StateFlow<Float> = floatingLevel
-  private var floatingJob: Job? = null
-  /** Identity and state of floating requests: a result applies only while its request is current. */
-  private val sessions = com.example.session.SessionLifecycle()
-  private val floatingGeneration: Long get() = sessions.current
+  /** The panel's voice and text session: current request, capture and retained audio. See [FloatingSessionController]. */
+  private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher)
+  private var floatingJob: Job? by floatingSession::job
+  private val sessions get() = floatingSession.lifecycle
+  private val floatingGeneration: Long get() = floatingSession.generation
   /** Exactly-once outcome recording and the uncertain-result retry guard. */
   private val executions = com.example.session.ActionExecutionLedger()
   private var cancelClockAutomation: (() -> Unit)? = null
   private var floatingReturnPackage: String? = null
   private var floatingPrefs: AssistantPreferences? = null
   private var floatingContact: com.example.data.PinnedContact? = null
-  private var pendingFloatingAudio: RecordedAudio? = null
-  private var pendingTranscript: String? = null
-  private var transcribingAudio = false
-  private var decidingRequest = false
-  @Volatile private var floatingPaused = false
+  private var pendingFloatingAudio: RecordedAudio? by floatingSession::pendingAudio
+  private var pendingTranscript: String? by floatingSession::pendingTranscript
+  private var transcribingAudio: Boolean by floatingSession::transcribing
+  private var decidingRequest: Boolean by floatingSession::deciding
+  private var floatingPaused: Boolean by floatingSession::paused
 
   fun resumeFloatingAssistant() { floatingPaused = false }
   private val shortcutEngine = AndroidShortcutEngine.of(application)
@@ -438,9 +439,7 @@ class MainViewModel @JvmOverloads constructor(
         retainDecisionRequest("No pude consultar el calendario. Revisá el permiso y volvé a intentarlo.")
       } else {
         retainLocalAudio = false
-        pendingFloatingAudio?.file?.delete()
-        pendingFloatingAudio = null
-        pendingTranscript = null
+        floatingSession.discardPending()
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = agenda, error = null)
       }
     }
@@ -467,9 +466,7 @@ class MainViewModel @JvmOverloads constructor(
         retainDecisionRequest(reply?.text ?: "No pude consultar el SMN. Volvé a intentarlo.")
       } else {
         retainLocalAudio = false
-        pendingFloatingAudio?.file?.delete()
-        pendingFloatingAudio = null
-        pendingTranscript = null
+        floatingSession.discardPending()
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = reply.text, error = null)
       }
     }
@@ -710,9 +707,7 @@ class MainViewModel @JvmOverloads constructor(
       else if (result.outcome == PhoneActionOutcome.COMPLETED) advanceWorkflow()
     }
     if (!result.retainRequest && !inWorkflow) {
-      pendingFloatingAudio?.file?.delete()
-      pendingFloatingAudio = null
-      pendingTranscript = null
+      floatingSession.discardPending()
     }
   }
 
@@ -963,9 +958,7 @@ class MainViewModel @JvmOverloads constructor(
       val reply = action(isCurrent)
       if (generation == floatingGeneration && !floatingPaused) when (reply) {
         is PhraseReply.Done -> {
-          pendingFloatingAudio?.file?.delete()
-          pendingFloatingAudio = null
-          pendingTranscript = null
+          floatingSession.discardPending()
           floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = reply.status, error = null)
         }
         is PhraseReply.Retain -> retainDecisionRequest(reply.message)
@@ -990,9 +983,7 @@ class MainViewModel @JvmOverloads constructor(
       retainDecisionRequest("No pude abrir las frases aprendidas. Están en IA → Frases aprendidas.")
       return
     }
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardPending()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = null)
     onDispatched()
   }
@@ -1012,9 +1003,7 @@ class MainViewModel @JvmOverloads constructor(
       retainDecisionRequest("No se pudo abrir ChatGPT. El pedido se conserva.")
       return
     }
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardPending()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = null)
     onDispatched()
   }
@@ -1265,9 +1254,7 @@ class MainViewModel @JvmOverloads constructor(
       sessions.cancel()
       stopFloatingCapture(discard = true)
       transcribingAudio = false
-      pendingFloatingAudio?.file?.delete()
-      pendingFloatingAudio = null
-      pendingTranscript = null
+      floatingSession.discardPending()
       floatingState.value = state.copy(mode = FloatingMode.TYPING, text = "", transcript = null, status = null,
         amplitude = 0f, error = null, needsGroqKey = false, screenshotAvailable = false, screenshotSelected = false)
     } else if (state.screenshotAvailable) {
@@ -1297,10 +1284,7 @@ class MainViewModel @JvmOverloads constructor(
     sessions.begin(com.example.session.SessionState.CAPTURING)
     pendingQuery = null; approvedQueryText = null
     floatingState.value = floatingState.value.copy(queryPreview = false)
-    stopFloatingCapture(discard = true)
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardCapture()
     // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
     // and used to delay the first captured frame by its reads.
     val result = floatingCapture.start()
@@ -1357,10 +1341,7 @@ class MainViewModel @JvmOverloads constructor(
     floatingJob?.cancel()
     decidingRequest = false
     transcribingAudio = false
-    stopFloatingCapture(discard = true)
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardCapture()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false)
   }
 
@@ -1480,22 +1461,9 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  private fun stopFloatingCapture(discard: Boolean) {
-    check(discard) { "Use asynchronous finalization when retaining audio" }
-    floatingJob?.cancel()
-    floatingJob = null
-    floatingCapture.cancel()
-  }
+  private fun stopFloatingCapture(discard: Boolean) = floatingSession.stopCapture(discard)
 
-  private suspend fun finishFloatingCapture(): RecordedAudio? {
-    var audio: RecordedAudio? = null
-    try {
-      return withContext(audioDispatcher) { floatingCapture.finish().also { audio = it } }
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-      audio?.file?.delete()
-      throw cancelled
-    }
-  }
+  private suspend fun finishFloatingCapture(): RecordedAudio? = floatingSession.finishCapture()
 
   fun pauseFloatingAssistant(error: String? = null) {
     floatingPaused = true
@@ -1543,10 +1511,7 @@ class MainViewModel @JvmOverloads constructor(
     sessions.cancel()
     transcribingAudio = false
     decidingRequest = false
-    stopFloatingCapture(discard = true)
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardCapture()
     notificationsCommand=null
     calendarQuery = null
     semanticDraft = null; pendingQuery = null; approvedQueryText = null
@@ -1752,10 +1717,7 @@ class MainViewModel @JvmOverloads constructor(
       floatingState.value = state.copy(error = result.message)
       return
     }
-    stopFloatingCapture(discard = true)
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
+    floatingSession.discardCapture()
     floatingState.value = state.copy(mode = FloatingMode.SENDING, error = null)
     onDispatched()
   }

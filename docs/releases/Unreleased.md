@@ -12,6 +12,7 @@
 - **Plazos que no se pisan:** dentro de los 12 s de una interpretación, cada etapa recibe lo que queda (Decisions hasta 4 s, extracción hasta 4 u 8 s, Groq hasta 6 s, verificación hasta 1,5 s). Si Decisions y la extracción agotaron el tiempo, Groq ya no arranca un pedido que no podría terminar.
 - **Arquitectura (sin cambios de comportamiento):** las propuestas de Instinct dentro del panel (espera, confirmación, reclamo y ejecución) pasan de `MainViewModel` a `ProposalCoordinator`; el ViewModel conserva sus funciones públicas como delegaciones de una línea.
 - Los ajustes de la pantalla principal (contactos, modos, señales, horario nocturno) pasan a `SettingsActions`.
+- La sesión de voz y texto del panel (identidad del pedido sobre `SessionLifecycle`, captura del micrófono y audio retenido para reintentar) pasa a `FloatingSessionController`. La captura de pantalla y el flujo heredado de grabación no se movieron.
 
 ## Diagnóstico y copias al día
 
