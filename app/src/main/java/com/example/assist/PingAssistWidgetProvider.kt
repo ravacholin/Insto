@@ -10,8 +10,6 @@ import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
 import com.example.data.AssistantPreferencesCache
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 class PingAssistWidgetProvider : AppWidgetProvider() {
@@ -29,7 +27,7 @@ class PingAssistWidgetProvider : AppWidgetProvider() {
     }
     // Cold start: keep the broadcast alive while the first value loads, off the main thread.
     val pending = goAsync()
-    CoroutineScope(Dispatchers.Default).launch {
+    com.example.BackgroundScope.scope.launch {
       try {
         val name = cache.awaitCurrent().pinnedContact?.displayName
         appWidgetIds.forEach { id -> updateWidget(context, appWidgetManager, id, name) }

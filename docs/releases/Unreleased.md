@@ -13,6 +13,7 @@
 - **Arquitectura (sin cambios de comportamiento):** las propuestas de Instinct dentro del panel (espera, confirmación, reclamo y ejecución) pasan de `MainViewModel` a `ProposalCoordinator`; el ViewModel conserva sus funciones públicas como delegaciones de una línea.
 - Los ajustes de la pantalla principal (contactos, modos, señales, horario nocturno) pasan a `SettingsActions`.
 - La sesión de voz y texto del panel (identidad del pedido sobre `SessionLifecycle`, captura del micrófono y audio retenido para reintentar) pasa a `FloatingSessionController`. La captura de pantalla y el flujo heredado de grabación no se movieron.
+- **Trabajo de fondo acotado:** los trabajos de la bitácora, el catálogo, el latido de estado y el buzón ya no crean un hilo por ejecución: usan el `BackgroundScope` de la app (corrutinas con `SupervisorJob` y hasta 4 hilos, más un pool de hasta 4 hilos para los trabajos del sistema). Lo mismo los disparos del programador de Instinct y el widget. Nueva guía [`architecture/persistence.md`](../architecture/persistence.md): cuándo usar DataStore, SQLite o un archivo atómico en `noBackupFilesDir`, y dónde está cada store hoy.
 
 ## Diagnóstico y copias al día
 

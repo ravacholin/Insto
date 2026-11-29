@@ -10,9 +10,6 @@ import android.os.Build
 import java.io.File
 import java.util.Calendar
 import java.util.UUID
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 /**
@@ -43,7 +40,7 @@ object InstinctScheduler {
   /** Runs a firing started by the phone's state (headphones, unlock) off the caller; tests run it inline. */
   internal var launch: (suspend () -> Unit) -> Unit = { block ->
     // Off the main thread: a firing reads and writes the schedule file, the journal and the calendar.
-    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch { runCatching { block() } }
+    com.example.BackgroundScope.scope.launch { runCatching { block() } }
   }
 
   /** What makes [fire] run: its alarm, or the phone's state for a state trigger. */
@@ -414,7 +411,7 @@ class InstinctScheduleReceiver : BroadcastReceiver() {
         val id = intent.getStringExtra(InstinctScheduler.EXTRA_ID) ?: return
         val token = intent.getStringExtra(InstinctScheduler.EXTRA_TOKEN) ?: return
         val pending = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        com.example.BackgroundScope.scope.launch {
           try { runCatching { InstinctScheduler.fire(context, id, token) } } finally { pending.finish() }
         }
       }

@@ -289,11 +289,11 @@ object InstinctMailbox {
 /** One poll, then the next one is scheduled. Not exported: only the system's JobScheduler binds it. */
 class InstinctMailboxJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
-    Thread({
+    com.example.BackgroundScope.executor.execute {
       runCatching { InstinctMailbox.poll(applicationContext, MailboxPollOrigin.BACKUP) }
       jobFinished(params, false)
       InstinctMailbox.rearm(applicationContext)
-    }, "insto-buzon-job").start()
+    }
     return true
   }
 

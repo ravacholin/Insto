@@ -8,6 +8,9 @@ open class InstoApplication:Application() {
  /** Loaded once per process and kept current; the main thread reads it without waiting for DataStore. */
  val preferencesCache: AssistantPreferencesCache by lazy { AssistantPreferencesCache.create(this) }
 
+ /** Bounded background work of the process: see [BackgroundScope]. */
+ val background: BackgroundScope get() = BackgroundScope
+
  override fun onCreate() {
   super.onCreate()
   // Debug builds only: disk or network work on the main thread, and leaked streams, show up in logcat («StrictMode»).
