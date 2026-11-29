@@ -190,6 +190,11 @@ fun AssistantHomeScreen(
     // The same Accessibility flow as Ajustes and the floating panel.
     ReadinessStep(stringResource(R.string.home_ready_accessibility), system.isAutoSendEnabled, Icons.Filled.AccessibilityNew,
       "accessibility_settings_button") { AccessibilitySetup.open(context) },
+  ) + listOfNotNull(
+    // Only while Android has not yet granted the capture: turning the service off and on gives it.
+    ReadinessStep(stringResource(R.string.settings_accessibility_reactivate), false, Icons.Filled.AccessibilityNew,
+      "accessibility_reactivate_button") { AccessibilitySetup.open(context) }
+      .takeIf { system.isAutoSendEnabled && system.needsAccessibilityReactivation },
   )
 
   Scaffold(

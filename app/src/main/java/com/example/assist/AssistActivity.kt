@@ -130,6 +130,11 @@ class AssistActivity : ComponentActivity() {
             else viewModel.sendFloatingAudio { finish() }
           }
         }
+        val geminiScreenSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+          // A request with the image waiting for the Gemini key is retried once.
+          if (result.resultCode == RESULT_OK && viewModel.hasPendingScreenAnswer()) viewModel.retryScreenAnswer()
+        }
+        var markingZone by remember { mutableStateOf(false) }
         val geminiSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
           if (result.resultCode == RESULT_OK && hasMic &&
             viewModel.floatingAssistant.value.mode == FloatingMode.IDLE
@@ -200,8 +205,10 @@ class AssistActivity : ComponentActivity() {
         if (state.needsScreenConsent) {
           AlertDialog(
             onDismissRequest = { viewModel.respondScreenConsent(false) },
-            title = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.screen_consent_title)) },
-            text = { Text(androidx.compose.ui.res.stringResource(com.example.R.string.screen_consent_text)) },
+            title = { Text(androidx.compose.ui.res.stringResource(if (state.screenConsentForImage)
+              com.example.R.string.screen_image_consent_title else com.example.R.string.screen_consent_title)) },
+            text = { Text(androidx.compose.ui.res.stringResource(if (state.screenConsentForImage)
+              com.example.R.string.screen_image_consent_text else com.example.R.string.screen_consent_text)) },
             confirmButton = {
               TextButton(onClick = { viewModel.respondScreenConsent(true) }) {
                 Text(androidx.compose.ui.res.stringResource(com.example.R.string.screen_consent_accept))
@@ -243,6 +250,16 @@ class AssistActivity : ComponentActivity() {
           onRemoveAttachment = viewModel::removeFloatingAttachment,
           onRemoveContext = { viewModel.setFloatingContext(null) },
           onRemoveScreen = viewModel::removeScreenContext,
+          onRemoveScreenImage = viewModel::removeScreenImage,
+          onMarkScreenZone = { markingZone = true },
+          onDiscardScreenZone = viewModel::discardScreenZone,
+          onConfigureGeminiForScreen = {
+            viewModel.pauseFloatingAssistant()
+            geminiScreenSetup.launch(
+              Intent(this, GroqSettingsActivity::class.java)
+                .putExtra(GroqSettingsActivity.EXTRA_PROVIDER, GroqSettingsActivity.PROVIDER_GEMINI),
+            )
+          },
           onScreenEntity = { entity -> viewModel.useScreenEntity(entity) { finish() } },
           onScreenSettings = {
             viewModel.pauseFloatingAssistant()
@@ -291,6 +308,17 @@ class AssistActivity : ComponentActivity() {
           simpleMode = carMode,
           learnedPhrases = phraseSuggestions,
         )
+        }
+        // «Marcar zona»: full screen over the panel, on the capture of the whole screen.
+        val zoneImage = state.screenContext?.takeIf { !it.zoned }?.image
+        if (markingZone && zoneImage != null) {
+          com.example.ui.screens.ScreenZoneSelector(
+            image = zoneImage,
+            onConfirm = { zone -> markingZone = false; viewModel.applyScreenZone(zone) },
+            onCancel = { markingZone = false },
+          )
+        } else if (markingZone) {
+          LaunchedEffect(Unit) { markingZone = false }
         }
       }
     }

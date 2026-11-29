@@ -29,6 +29,8 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.context.ScreenContextSettings
+import com.example.context.ScreenImageMode
+import com.example.ui.components.SettingsChoices
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsSwitch
 import kotlinx.coroutines.Dispatchers
@@ -38,7 +40,8 @@ private data class InstalledApp(val packageName: String, val label: String)
 
 /**
  * «Insto mira»: the switch, the apps Insto never reads and, for answers about the screen, the Groq consent (revocable),
- * «Preguntar antes de enviar la pantalla» and «Leer respuestas en voz alta». The screen itself is never stored.
+ * «Preguntar antes de enviar la pantalla», «Leer respuestas en voz alta» and, for images, «Mandar imagen» and its own
+ * revocable consent. The screen itself is never stored.
  */
 @Composable
 internal fun ScreenContextSettingsSection() {
@@ -49,6 +52,8 @@ internal fun ScreenContextSettingsSection() {
   var consent by remember { mutableStateOf(settings.groqConsent()) }
   var askBefore by remember { mutableStateOf(settings.askBeforeSending()) }
   var readAloud by remember { mutableStateOf(settings.readAloud()) }
+  var imageConsent by remember { mutableStateOf(settings.imageConsent()) }
+  var imageMode by remember { mutableStateOf(settings.imageMode()) }
   var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
   var picking by remember { mutableStateOf(false) }
   LaunchedEffect(Unit) {
@@ -88,6 +93,24 @@ internal fun ScreenContextSettingsSection() {
     readAloud = it
     settings.setReadAloud(it)
   }, stringResource(R.string.settings_screen_read_aloud_description))
+  HorizontalDivider()
+  Text(stringResource(R.string.settings_screen_images), style = MaterialTheme.typography.titleMedium)
+  Text(stringResource(R.string.settings_screen_image_mode), style = MaterialTheme.typography.bodyLarge)
+  val modeLabels = mapOf(
+    ScreenImageMode.NEVER to stringResource(R.string.settings_screen_image_never),
+    ScreenImageMode.WHEN_NEEDED to stringResource(R.string.settings_screen_image_when_needed),
+    ScreenImageMode.ALWAYS to stringResource(R.string.settings_screen_image_always),
+  )
+  SettingsChoices(ScreenImageMode.entries, imageMode, {
+    imageMode = it
+    settings.setImageMode(it)
+  }, label = { modeLabels.getValue(it) }, itemModifier = { Modifier.testTag("screen_image_mode_${it.name.lowercase()}") })
+  SettingsDescription(stringResource(R.string.settings_screen_image_mode_description))
+  SettingsDescription(stringResource(if (imageConsent) R.string.settings_screen_image_consent_on else R.string.settings_screen_image_consent_off))
+  if (imageConsent) OutlinedButton(onClick = {
+    imageConsent = false
+    settings.setImageConsent(false)
+  }, modifier = Modifier.testTag("screen_revoke_image_consent")) { Text(stringResource(R.string.settings_screen_image_consent_revoke)) }
   HorizontalDivider()
   Text(stringResource(R.string.settings_screen_excluded), style = MaterialTheme.typography.titleMedium)
   if (excluded.isEmpty()) SettingsDescription(stringResource(R.string.settings_screen_excluded_empty))

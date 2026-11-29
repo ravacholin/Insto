@@ -92,6 +92,8 @@ sealed interface RecordingUiState {
 data class SystemIntegrationState(
   val isDefaultAssistant: Boolean = false,
   val isAutoSendEnabled: Boolean = false,
+  /** Accessibility is on but bound without «canTakeScreenshot»: Android grants it after turning the service off and on. */
+  val needsAccessibilityReactivation: Boolean = false,
   val installedWhatsApp: InstalledWhatsAppInfo = InstalledWhatsAppInfo(false, false),
 )
 
@@ -127,8 +129,10 @@ data class ScreenAnswerUi(
   val canRetry: Boolean = false,
   val needsKey: Boolean = false,
   val speaking: Boolean = false,
+  /** The answer used the image (Gemini); a missing key then means the Gemini key. */
+  val withImage: Boolean = false,
 ) {
-  override fun toString() = "ScreenAnswerUi(loading=$loading, chars=${text?.length ?: 0}, canRetry=$canRetry, needsKey=$needsKey)"
+  override fun toString() = "ScreenAnswerUi(loading=$loading, chars=${text?.length ?: 0}, canRetry=$canRetry, needsKey=$needsKey, image=$withImage)"
 }
 
 data class FloatingAssistantState(
@@ -177,6 +181,10 @@ data class FloatingAssistantState(
   val screenAnswer: ScreenAnswerUi? = null,
   /** First time (or «Preguntar antes de enviar la pantalla»): the screen text waits for consent to go to Groq. */
   val needsScreenConsent: Boolean = false,
+  /** The consent asked is the separate one for images (fase 3): the capture would go to Gemini. */
+  val screenConsentForImage: Boolean = false,
+  /** Cropping the capture to a marked zone, off the main thread. */
+  val screenZoneBusy: Boolean = false,
 )
 
 class MainViewModel @JvmOverloads constructor(
@@ -197,7 +205,9 @@ class MainViewModel @JvmOverloads constructor(
   private val weather: com.example.phone.weather.WeatherQueries = com.example.phone.weather.SmnWeatherService.shared,
   /** «Resumime esto», «traducilo»: answered in the panel by Groq with the transcription key. */
   private val screenAnswers: com.example.context.ScreenAnswerClient =
-    com.example.context.ScreenAnswerClient({ GroqKeyStore(application).readValue() }),
+    com.example.context.ScreenAnswerClient({ GroqKeyStore(application).readValue() },
+      visionKey = { GeminiSettings(application).readKey() },
+      base64 = { android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP) }),
 ) : AndroidViewModel(application) {
 
   private val repository = AssistantPreferencesRepository(application)
@@ -302,10 +312,14 @@ class MainViewModel @JvmOverloads constructor(
   /** A screen that arrived during a request applies from the next one on. */
   private var screenMinGeneration = 0L
   /** A request about the screen waiting for consent, a key or a manual retry. In memory only. */
-  private data class ScreenAsk(val text: String, val screen: com.example.context.ScreenContext, val spoken: Boolean) {
-    override fun toString() = "ScreenAsk(chars=${text.length}, spoken=$spoken)"
+  private data class ScreenAsk(val text: String, val screen: com.example.context.ScreenContext, val spoken: Boolean,
+    val withImage: Boolean = false) {
+    override fun toString() = "ScreenAsk(chars=${text.length}, spoken=$spoken, image=$withImage)"
   }
   private var pendingScreenAsk: ScreenAsk? = null
+  /** The whole screen while a marked zone stands in for it; the zone lasts one request. In memory only. */
+  private var screenZoneBase: com.example.context.ScreenContext? = null
+  private var screenZoneJob: Job? = null
   /** Up to three previous turns about the same screen, for follow-ups. Cleared with the screen or the panel. */
   private val screenConversation = com.example.context.ScreenConversation()
   private val screenSettings = com.example.context.ScreenContextSettings(application)
@@ -1415,6 +1429,7 @@ class MainViewModel @JvmOverloads constructor(
   fun expectScreenContext(invocationId: String) {
     expectedScreenInvocation = invocationId
     screenQuery = null
+    clearScreenZone()
     floatingState.value = floatingState.value.copy(screenContext = null, screenHint = false)
   }
 
@@ -1433,6 +1448,7 @@ class MainViewModel @JvmOverloads constructor(
         val busy = decidingRequest || transcribingAudio || state.mode == FloatingMode.SENDING
         screenMinGeneration = if (busy) floatingGeneration + 1 else 0L
         if (state.screenContext != capture.context) forgetScreenAnswers()
+        clearScreenZone()
         floatingState.value = floatingState.value.copy(screenContext = capture.context, screenHint = false)
       }
       com.example.context.ScreenContextBridge.Capture.Unavailable ->
@@ -1449,7 +1465,78 @@ class MainViewModel @JvmOverloads constructor(
     }
     screenQuery = null
     forgetScreenAnswers()
+    clearScreenZone()
     floatingState.value = floatingState.value.copy(screenContext = null, screenHint = false, queryOutgoing = null)
+  }
+
+  /**
+   * «Quitar imagen»: the capture is forgotten, the text stays. A screen that had only the image goes whole. The
+   * answers about it go too, since they may have used the image.
+   */
+  fun removeScreenImage() {
+    val screen = floatingState.value.screenContext ?: return
+    if (screen.image == null || floatingState.value.mode == FloatingMode.SENDING) return
+    val base = screenZoneBase ?: screen
+    if (base.text.isBlank()) { removeScreenContext(); return }
+    forgetScreenAnswers()
+    clearScreenZone()
+    floatingState.value = floatingState.value.copy(screenContext = base.copy(image = null))
+  }
+
+  /**
+   * «Marcar zona» → Confirmar: the capture is cropped off the main thread and, when the tree and the capture share
+   * coordinates, the text and the chips keep only the lines inside it. Valid for the next request; discardable.
+   */
+  fun applyScreenZone(zone: com.example.context.ScreenZone) {
+    val base = screenZoneBase ?: floatingState.value.screenContext ?: return
+    val image = base.image ?: return
+    if (floatingState.value.mode == FloatingMode.SENDING) return
+    val normalized = com.example.context.ScreenImageMath.normalize(zone, image.width, image.height) ?: run {
+      floatingState.value = floatingState.value.copy(error = str(com.example.R.string.zone_too_small)); return
+    }
+    screenZoneJob?.cancel()
+    floatingState.value = floatingState.value.copy(screenZoneBusy = true, error = null)
+    screenZoneJob = viewModelScope.launch {
+      val cropped = withContext(Dispatchers.Default) {
+        runCatching { com.example.assist.ScreenBitmaps.crop(image, normalized) }.getOrNull()
+          ?.let { com.example.context.ScreenZones.apply(base, normalized, it) }
+      }
+      screenZoneJob = null
+      // The screen changed or was removed meanwhile: the zone belongs to nothing.
+      if ((screenZoneBase ?: floatingState.value.screenContext) !== base) {
+        floatingState.value = floatingState.value.copy(screenZoneBusy = false); return@launch
+      }
+      if (cropped == null) {
+        floatingState.value = floatingState.value.copy(screenZoneBusy = false, error = str(com.example.R.string.zone_failed))
+        return@launch
+      }
+      forgetScreenAnswers()
+      screenZoneBase = base
+      floatingState.value = floatingState.value.copy(screenContext = cropped, screenZoneBusy = false)
+    }
+  }
+
+  /** «Descartar zona»: back to the whole screen. */
+  fun discardScreenZone() {
+    val base = screenZoneBase ?: return
+    if (floatingState.value.mode == FloatingMode.SENDING) return
+    forgetScreenAnswers()
+    clearScreenZone()
+    floatingState.value = floatingState.value.copy(screenContext = base)
+  }
+
+  /** The zone served its one request: the whole screen comes back, without forgetting the answer just shown. */
+  private fun endScreenZone() {
+    val base = screenZoneBase ?: return
+    screenZoneBase = null
+    if (floatingState.value.screenContext?.zoned == true) floatingState.value = floatingState.value.copy(screenContext = base)
+  }
+
+  private fun clearScreenZone() {
+    screenZoneJob?.cancel()
+    screenZoneJob = null
+    screenZoneBase = null
+    if (floatingState.value.screenZoneBusy) floatingState.value = floatingState.value.copy(screenZoneBusy = false)
   }
 
   fun dismissScreenHint() { floatingState.value = floatingState.value.copy(screenHint = false) }
@@ -1526,14 +1613,19 @@ class MainViewModel @JvmOverloads constructor(
    * pantalla») the request waits for consent; nothing leaves the phone before it.
    */
   private suspend fun askScreen(text: String, screen: com.example.context.ScreenContext) {
-    val ask = ScreenAsk(text, screen, spoken = pendingFloatingAudio != null)
+    // The image goes only when the setting and the request call for it (fase 3); otherwise the text alone, to Groq.
+    val withImage = screen.image != null &&
+      com.example.context.ScreenImagePolicy.shouldSend(screenSettings.imageMode(), text, screen.text)
+    val ask = ScreenAsk(text, screen, spoken = pendingFloatingAudio != null, withImage = withImage)
     pendingScreenAsk = ask
-    if (screenSettings.needsConsentDialog()) {
+    if (if (withImage) screenSettings.needsImageConsentDialog() else screenSettings.needsConsentDialog()) {
       sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
       retainLocalAudio = true
       floatingState.value = floatingState.value.copy(
         mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
-        needsScreenConsent = true, status = str(com.example.R.string.screen_consent_waiting), error = null)
+        needsScreenConsent = true, screenConsentForImage = withImage,
+        status = str(if (withImage) com.example.R.string.screen_image_consent_waiting else com.example.R.string.screen_consent_waiting),
+        error = null)
       return
     }
     runScreenAnswer(ask)
@@ -1542,15 +1634,16 @@ class MainViewModel @JvmOverloads constructor(
   /** The consent dialog: accepting is stored (revocable in Insto mira) and the waiting request goes out. */
   fun respondScreenConsent(accept: Boolean) {
     if (!floatingState.value.needsScreenConsent) return
-    floatingState.value = floatingState.value.copy(needsScreenConsent = false)
+    floatingState.value = floatingState.value.copy(needsScreenConsent = false, screenConsentForImage = false)
     val ask = pendingScreenAsk ?: return
     if (!accept || floatingState.value.screenContext != ask.screen) {
       pendingScreenAsk = null
       sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
-      floatingState.value = floatingState.value.copy(status = str(com.example.R.string.screen_consent_declined), error = null)
+      floatingState.value = floatingState.value.copy(status = str(if (ask.withImage) com.example.R.string.screen_image_consent_declined
+        else com.example.R.string.screen_consent_declined), error = null)
       return
     }
-    screenSettings.setGroqConsent(true)
+    if (ask.withImage) screenSettings.setImageConsent(true) else screenSettings.setGroqConsent(true)
     launchScreenAnswer(ask)
   }
 
@@ -1581,12 +1674,17 @@ class MainViewModel @JvmOverloads constructor(
     stopScreenSpeech()
     decidingRequest = true
     retainLocalAudio = true
+    val loading = when {
+      !ask.withImage -> str(com.example.R.string.screen_answer_loading, ask.screen.appLabel)
+      ask.screen.text.isBlank() -> str(com.example.R.string.screen_answer_loading_image_only, ask.screen.appLabel)
+      else -> str(com.example.R.string.screen_answer_loading_image, ask.screen.appLabel)
+    }
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null,
-      status = str(com.example.R.string.screen_answer_loading, ask.screen.appLabel), needsGroqKey = false,
-      screenAnswer = ScreenAnswerUi(ask.screen.appLabel, loading = true))
+      status = loading, needsGroqKey = false,
+      screenAnswer = ScreenAnswerUi(ask.screen.appLabel, loading = true, withImage = ask.withImage))
     val history = screenConversation.turns(ask.screen)
     val outcome: Result<com.example.context.ScreenAnswerPrompt.Answer> = try {
-      Result.success(screenAnswers.answer(ask.screen, history, ask.text))
+      Result.success(screenAnswers.answer(ask.screen, history, ask.text, withImage = ask.withImage))
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
       if (generation == floatingGeneration) decidingRequest = false
       // Paused or edited: the request is kept for a retry; closed: the state is already reset.
@@ -1610,12 +1708,14 @@ class MainViewModel @JvmOverloads constructor(
       val needsKey = kind == com.example.context.ScreenAnswerClient.Kind.MISSING_KEY ||
         kind == com.example.context.ScreenAnswerClient.Kind.AUTH
       sessions.transition(generation, com.example.session.SessionState.IDLE)
-      retainDecisionRequest(str(screenFailureMessage(kind)))
-      floatingState.value = floatingState.value.copy(needsGroqKey = needsKey,
-        screenAnswer = ScreenAnswerUi(ask.screen.appLabel, canRetry = true, needsKey = needsKey))
+      retainDecisionRequest(str(screenFailureMessage(kind, ask.withImage)))
+      floatingState.value = floatingState.value.copy(needsGroqKey = needsKey && !ask.withImage,
+        screenAnswer = ScreenAnswerUi(ask.screen.appLabel, canRetry = true, needsKey = needsKey, withImage = ask.withImage))
       return
     }
     pendingScreenAsk = null
+    // A marked zone served this request; follow-ups go back to the whole screen.
+    endScreenZone()
     screenConversation.add(ask.screen, com.example.context.ScreenAnswerPrompt.Turn(ask.text, answer.text))
     sessions.transition(generation, com.example.session.SessionState.COMPLETED)
     retainLocalAudio = false
@@ -1624,7 +1724,8 @@ class MainViewModel @JvmOverloads constructor(
     pendingTranscript = null
     val speak = ask.spoken && screenSettings.readAloud()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = null, error = null,
-      needsGroqKey = false, screenAnswer = ScreenAnswerUi(ask.screen.appLabel, text = answer.text, cut = answer.cut, speaking = speak))
+      needsGroqKey = false, screenAnswer = ScreenAnswerUi(ask.screen.appLabel, text = answer.text, cut = answer.cut, speaking = speak,
+        withImage = ask.withImage))
     if (speak) {
       val reading = ++screenSpeech
       healthSpeech.speak(answer.text, maxChars = com.example.context.ScreenAnswerPrompt.MAX_ANSWER_CHARS) {
@@ -1635,7 +1736,17 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  private fun screenFailureMessage(kind: com.example.context.ScreenAnswerClient.Kind): Int = when (kind) {
+  private fun screenFailureMessage(kind: com.example.context.ScreenAnswerClient.Kind, withImage: Boolean): Int = if (withImage) when (kind) {
+    com.example.context.ScreenAnswerClient.Kind.MISSING_KEY -> com.example.R.string.screen_answer_no_gemini_key
+    com.example.context.ScreenAnswerClient.Kind.AUTH -> com.example.R.string.screen_answer_image_auth
+    com.example.context.ScreenAnswerClient.Kind.QUOTA -> com.example.R.string.screen_answer_image_quota
+    com.example.context.ScreenAnswerClient.Kind.TIMEOUT -> com.example.R.string.screen_answer_image_timeout
+    com.example.context.ScreenAnswerClient.Kind.NETWORK -> com.example.R.string.screen_answer_image_network
+    com.example.context.ScreenAnswerClient.Kind.SERVER -> com.example.R.string.screen_answer_image_server
+    com.example.context.ScreenAnswerClient.Kind.INVALID -> com.example.R.string.screen_answer_image_invalid
+    com.example.context.ScreenAnswerClient.Kind.IMAGE_TOO_LARGE -> com.example.R.string.screen_answer_image_too_large
+  } else when (kind) {
+    com.example.context.ScreenAnswerClient.Kind.IMAGE_TOO_LARGE -> com.example.R.string.screen_answer_invalid
     com.example.context.ScreenAnswerClient.Kind.MISSING_KEY -> com.example.R.string.screen_answer_no_key
     com.example.context.ScreenAnswerClient.Kind.AUTH -> com.example.R.string.screen_answer_auth
     com.example.context.ScreenAnswerClient.Kind.QUOTA -> com.example.R.string.screen_answer_quota
@@ -1686,7 +1797,7 @@ class MainViewModel @JvmOverloads constructor(
     pendingScreenAsk = null
     screenConversation.clear()
     stopScreenSpeech()
-    floatingState.value = floatingState.value.copy(screenAnswer = null, needsScreenConsent = false)
+    floatingState.value = floatingState.value.copy(screenAnswer = null, needsScreenConsent = false, screenConsentForImage = false)
   }
 
   /** The existing query preview, with the screen text shown before it leaves the phone. */
@@ -1703,6 +1814,8 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private fun applyScreenEntity(entity: com.example.context.ScreenEntity, onDispatched: () -> Unit) {
+    // A marked zone served this request.
+    endScreenZone()
     when (entity.kind) {
       com.example.context.ScreenEntity.Kind.PHONE -> runPhoneCommand(PhoneCommand.Dial(entity.value))
       com.example.context.ScreenEntity.Kind.DATE -> scheduleScreenDate(entity)
@@ -2004,6 +2117,7 @@ class MainViewModel @JvmOverloads constructor(
     contactsCommand = null
     screenQuery = null; expectedScreenInvocation = null
     forgetScreenAnswers()
+    clearScreenZone()
     com.example.context.ScreenContextBridge.clear()
     floatingState.value = floatingState.value.copy(sourceContext = null, screenContext = null, screenHint = false, queryOutgoing = null, queryPreview = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null)
   }
@@ -2685,6 +2799,7 @@ class MainViewModel @JvmOverloads constructor(
     return SystemIntegrationState(
       isDefaultAssistant = AssistantRoleHelper.isDefaultAssistant(context),
       isAutoSendEnabled = PingAutoSendAccessibilityService.isEnabled(context),
+      needsAccessibilityReactivation = PingAutoSendAccessibilityService.needsReactivationForImages(),
       installedWhatsApp = WhatsAppDispatcher.detectInstalledFlavors(context),
     )
   }

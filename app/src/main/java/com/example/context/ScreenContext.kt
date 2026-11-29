@@ -1,8 +1,9 @@
 package com.example.context
 
 /**
- * What was on screen under Insto when the system assistant opened it: text only, read once, kept in memory.
- * Never persisted, logged or backed up (see docs/SCREEN-CONTEXT.md).
+ * What was on screen under Insto when it opened: the text, its lines with their bounds and, since the third phase, a
+ * reduced capture of the image. Read once, kept in memory. Never persisted, logged or backed up
+ * (see docs/SCREEN-CONTEXT.md).
  */
 data class ScreenContext(
   val appLabel: String,
@@ -14,14 +15,25 @@ data class ScreenContext(
   val truncated: Boolean,
   /** [android.os.SystemClock.elapsedRealtime] at capture, to discard stale contexts. */
   val capturedAt: Long,
+  /** Who read it: the system assistant (gesture) or Insto's Accessibility service (pill, tile). */
+  val source: Source = Source.ASSIST,
+  /** The lines of [text] with their absolute bounds, for a marked zone. In memory only. */
+  val lines: List<ScreenContextFlattener.Line> = emptyList(),
+  /** The capture, reduced and compressed; null when there is none or it was discarded or removed. */
+  val image: ScreenImage? = null,
+  /** True when [text], [entities] and [image] are restricted to a zone the person marked. */
+  val zoned: Boolean = false,
 ) {
+  enum class Source { ASSIST, ACCESSIBILITY }
+
   /** «Mirando: <app> · <título o dominio>». */
   val subtitle: String? get() = title?.takeIf { it.isNotBlank() && it != appLabel } ?: domain(webUri)
 
   /** Promoted to a quoted reference only for one deictic request (resumime esto, traducilo). */
   fun asReference(): SharedTextContext = SharedTextContext(text, SharedTextContext.Source.SCREEN)
 
-  override fun toString(): String = "ScreenContext(package=$packageName, chars=${text.length}, truncated=$truncated)"
+  override fun toString(): String =
+    "ScreenContext(package=$packageName, source=$source, chars=${text.length}, truncated=$truncated, image=${image != null}, zoned=$zoned)"
 
   companion object {
     const val MAX_CHARS = SharedTextContext.MAX_CHARS
@@ -57,8 +69,16 @@ object ScreenContextFlattener {
   /** Upper bound on visited nodes: a huge or recursive tree never stalls the capture. */
   const val MAX_NODES = 20_000
 
-  data class Line(val text: String, val left: Int, val top: Int)
+  /** One line read from the screen, with its absolute bounds ([width] and [height] 0 when unknown). */
+  data class Line(val text: String, val left: Int, val top: Int, val width: Int = 0, val height: Int = 0) {
+    val right: Int get() = left + width
+    val bottom: Int get() = top + height
+    override fun toString() = "Line(chars=${text.length}, $left,$top ${width}x$height)"
+  }
 
+  /**
+   * [allowEmpty]: a capture with an image is kept even when the screen has no readable text (a photo, a map).
+   */
   fun flatten(
     windows: List<ScreenWindow>,
     packageName: String,
@@ -67,11 +87,14 @@ object ScreenContextFlattener {
     ownPackage: String,
     excludedPackages: Set<String>,
     capturedAt: Long,
+    source: ScreenContext.Source = ScreenContext.Source.ASSIST,
+    image: ScreenImage? = null,
+    allowEmpty: Boolean = false,
   ): ScreenContext? {
     if (packageName.isBlank() || packageName == ownPackage || packageName in excludedPackages) return null
     val lines = lines(windows)
     val (text, truncated) = cap(lines.joinToString("\n") { it.text })
-    if (text.isBlank()) return null
+    if (text.isBlank() && !(allowEmpty && image != null)) return null
     return ScreenContext(
       appLabel = appLabel.ifBlank { packageName },
       packageName = packageName,
@@ -81,8 +104,40 @@ object ScreenContextFlattener {
       entities = ScreenEntities.extract(text),
       truncated = truncated,
       capturedAt = capturedAt,
+      source = source,
+      lines = keptLines(lines, text.length),
+      image = image,
     )
   }
+
+  /** The lines that fit in the capped text, so a zone never brings back what the cap cut. */
+  fun keptLines(lines: List<Line>, chars: Int): List<Line> {
+    var used = 0
+    return lines.takeWhile { line ->
+      val fits = used + line.text.length <= chars
+      used += line.text.length + 1
+      fits
+    }
+  }
+
+  /**
+   * True when the tree shows something the image must never carry: a visible password field or a node the app
+   * blocked from the assistant. The text skips those nodes; an image cannot, so it is discarded whole.
+   */
+  fun sensitive(windows: List<ScreenWindow>): Boolean {
+    var visited = 0
+    fun visit(node: ScreenNode): Boolean {
+      if (visited++ >= MAX_NODES) return false
+      if (node.assistBlocked) return true
+      if (!node.visible) return false
+      if (node.password && (node.width > 0 || node.height > 0)) return true
+      return node.children.any(::visit)
+    }
+    return windows.any { visit(it.root) }
+  }
+
+  /** The largest right and bottom edge of the visible text, to check the tree against the capture. */
+  fun extent(lines: List<Line>): Pair<Int, Int> = (lines.maxOfOrNull { it.right } ?: 0) to (lines.maxOfOrNull { it.bottom } ?: 0)
 
   /** Visible text nodes in reading order (top to bottom, left to right), without repeats. */
   fun lines(windows: List<ScreenWindow>): List<Line> {
@@ -93,7 +148,7 @@ object ScreenContextFlattener {
       // A hidden, blocked or password subtree is skipped whole: its children are never read.
       if (!node.visible || node.assistBlocked || node.password) return
       if (node.width <= 0 && node.height <= 0 && node.children.isEmpty()) return
-      clean(node.text)?.let { found += Line(it, node.left, node.top) }
+      clean(node.text)?.let { found += Line(it, node.left, node.top, node.width.coerceAtLeast(0), node.height.coerceAtLeast(0)) }
       node.children.forEach(::visit)
     }
     windows.forEach { visit(it.root) }

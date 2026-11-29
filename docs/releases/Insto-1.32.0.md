@@ -1,0 +1,12 @@
+# Insto 1.32.0 · Insto mira con ojos
+
+- **Insto ve la imagen de la pantalla:** con el gesto del asistente, Insto ahora recibe también una captura de imagen, además del texto. Sirve para «qué es esto», «qué ves», «describime esto», una foto, un gráfico o un mapa, y para pantallas casi sin texto.
+- **La burbuja, el volumen y el mosaico también ven la pantalla:** usan la Accesibilidad de Insto para leer el texto de la app que tenés abierta y tomar la captura **antes** de abrir el panel, así la imagen no lo incluye. Si la captura falla (por ejemplo, en una pantalla protegida), el panel se abre igual, sin imagen. El widget sigue igual, porque lo que tiene debajo es el inicio.
+- **Reactivar Accesibilidad:** Android da el permiso de captura nuevo recién cuando apagás y volvés a prender «Insto · accesibilidad». Mientras falte, el inicio y Configuración muestran «Para ver imágenes de la pantalla, reactivá Accesibilidad».
+- **Mandar imagen: nunca, cuando haga falta (por defecto) o siempre.** «Cuando haga falta» manda la imagen solo si el pedido nombra algo visual o si la pantalla casi no tiene texto. Si no, va solo el texto, que es más rápido y más privado. Con «Nunca», Insto ni siquiera toma la captura.
+- **Las preguntas con imagen las responde Gemini** (`gemini-3.5-flash-lite`), con la clave de Gemini que ya usás para Decisions. Hoy Groq no tiene un modelo de visión estable. Las preguntas de solo texto siguen yendo a Groq. Mientras responde, el panel dice «Consultando a Gemini con texto e imagen de <app>…».
+- **Marcar zona:** en la tarjeta «Mirando» hay una miniatura de la captura con los botones **Marcar zona** y **Quitar imagen**. Arrastrás un rectángulo y confirmás: Insto recorta la imagen y, si puede ubicar el texto en la captura, también limita el texto y los chips a esa zona. La zona vale para el próximo pedido y se puede descartar.
+- **Privacidad:** la imagen vive solo en memoria, reducida y comprimida. Nunca va a disco, copias de seguridad, registros ni métricas, y se borra al cerrar el panel, al quitarla o al terminar el proceso. Se descarta si la app está en «Apps que Insto no mira», si se ve un campo de contraseña o si la app bloqueó parte de la pantalla para el asistente. Para mandar imágenes se pide un consentimiento aparte (la imagen incluye todo lo que se ve), que se puede revocar.
+- La Accesibilidad solo lee: no hace gestos, toques ni escritura nuevos. El envío automático de WhatsApp y el cronómetro de Reloj no cambian.
+
+[Cómo funciona Insto mira](../SCREEN-CONTEXT.md)

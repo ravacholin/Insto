@@ -24,7 +24,8 @@ object ScreenDeixis {
   }
 
   private const val NOUNS = "numero|telefono|celular|fecha|dia|evento|turno|link|enlace|pagina|url|web|sitio|direccion|" +
-    "mail|correo|email|alias|cbu|cvu|texto|nota|mensaje|articulo|chat|pantalla|contacto|horario|reunion|cita|dato|datos"
+    "mail|correo|email|alias|cbu|cvu|texto|nota|mensaje|articulo|chat|pantalla|contacto|horario|reunion|cita|dato|datos|" +
+    "foto|imagen|grafico|mapa|dibujo|captura"
 
   /** Pointing words that refer to the screen on their own. */
   private val standalone = Regex("\\b(?:esto|aca|aqui|en (?:la )?pantalla|lo que (?:dice|veo|estoy viendo|estoy leyendo|aparece|sale))\\b")
@@ -33,7 +34,10 @@ object ScreenDeixis {
   /** «Resumime», «traducilo», «qué dice», «de qué trata»: on their own or before a target, never «traducí hola». */
   private val queryVerbs = Regex("\\b(?:(?:resumi(?:me|lo|la)?|resumir|resume|traduci(?:me|lo|la)?|traducir|traduce)" +
     "(?=\\s*$| (?:al|a|en|esto|eso|todo|un poco|rapido|brevemente)\\b)|que dice(?=\\s*$| (?:aca|ahi|esto|eso|la pantalla|el texto)\\b)|" +
-    "de que (?:se )?trata(?=\\s*$| (?:esto|eso)\\b))")
+    "de que (?:se )?trata(?=\\s*$| (?:esto|eso)\\b)|" +
+    // Visual requests (fase 3): «qué ves», «describí lo que hay», «describime esto».
+    "que ves(?=\\s*$| (?:aca|ahi|en (?:la )?pantalla)\\b)|" +
+    "(?:describi(?:me|lo|la)?|describir|describe)(?=\\s*$| (?:esto|eso|todo|lo que|la pantalla|la imagen|la foto)\\b))")
   private val call = Regex("\\b(?:llama(?:lo|la)?|llamar|llamame|marca(?:lo|la)?|marcar|disca(?:lo|la)?|discar)\\b")
   private val schedule = Regex("\\b(?:agenda(?:lo|la)?|agendar|agendame|anota(?:lo|la)? en (?:el |mi )?(?:calendario|agenda)|guarda(?:lo|la)? en (?:el |mi )?(?:calendario|agenda))\\b")
   private val open = Regex("\\b(?:abri(?:lo|la|me)?|abrir|entra a|anda a)\\b")

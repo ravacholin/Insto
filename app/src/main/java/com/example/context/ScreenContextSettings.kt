@@ -5,7 +5,8 @@ import android.content.Context
 /**
  * «Mirar la pantalla al abrir Insto» (on by default), «Apps que Insto no mira» (empty by default) and, since the
  * second phase, the consent to send the screen text to Groq, «Preguntar antes de enviar la pantalla» (off) and
- * «Leer respuestas en voz alta» (on, only for spoken requests). Only these choices are stored; what was on screen,
+ * «Leer respuestas en voz alta» (on, only for spoken requests) and, since the third phase, the separate consent for
+ * images and «Mandar imagen» (when needed). Only these choices are stored; what was on screen,
  * the requests and the answers never are.
  */
 class ScreenContextSettings(context: Context) {
@@ -31,6 +32,22 @@ class ScreenContextSettings(context: Context) {
   fun readAloud(): Boolean = prefs.getBoolean(KEY_READ_ALOUD, true)
   fun setReadAloud(value: Boolean) { prefs.edit().putBoolean(KEY_READ_ALOUD, value).apply() }
 
+  /**
+   * The person accepted, once, that an image of the screen (everything visible) goes to Gemini to answer. Separate
+   * from [groqConsent]: the image carries more than the text. Revocable in Insto mira.
+   */
+  fun imageConsent(): Boolean = prefs.getBoolean(KEY_IMAGE_CONSENT, false)
+  fun setImageConsent(value: Boolean) { prefs.edit().putBoolean(KEY_IMAGE_CONSENT, value).apply() }
+
+  /** «Mandar imagen: nunca / cuando haga falta / siempre». With «nunca» Insto does not even take the capture. */
+  fun imageMode(): ScreenImageMode =
+    prefs.getString(KEY_IMAGE_MODE, null)?.let { stored -> ScreenImageMode.entries.firstOrNull { it.name == stored } }
+      ?: ScreenImageMode.WHEN_NEEDED
+  fun setImageMode(value: ScreenImageMode) { prefs.edit().putString(KEY_IMAGE_MODE, value.name).apply() }
+
+  /** Whether a request that sends the image must show the image consent dialog first. */
+  fun needsImageConsentDialog(): Boolean = !imageConsent() || askBeforeSending()
+
   /** Whether a request about the screen must show the consent dialog before going to Groq. */
   fun needsConsentDialog(): Boolean = !groqConsent() || askBeforeSending()
 
@@ -41,5 +58,7 @@ class ScreenContextSettings(context: Context) {
     private const val KEY_READ_ALOUD = "read_answers_aloud"
     private const val KEY_ENABLED = "look_on_open"
     private const val KEY_EXCLUDED = "excluded_packages"
+    private const val KEY_IMAGE_CONSENT = "image_consent"
+    private const val KEY_IMAGE_MODE = "image_mode"
   }
 }

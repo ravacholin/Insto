@@ -79,7 +79,11 @@ class PingQuickSettingsTileService : TileService() {
 
   override fun onClick() {
     super.onClick()
-    val launchIntent =
+    // With Insto's Accessibility service connected, a transparent trampoline lets the shade close first and the
+    // service reads the screen underneath (Insto mira, fase 3). Otherwise the panel opens directly, as before.
+    val launchIntent = if (PingAutoSendAccessibilityService.isConnected())
+      Intent(this, TileTrampolineActivity::class.java).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+    else
       Intent(this, AssistActivity::class.java).apply {
         action = Intent.ACTION_ASSIST
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
