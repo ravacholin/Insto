@@ -1577,7 +1577,7 @@ class MainViewModel @JvmOverloads constructor(
           floatingPrefs
         }
         val contact = prefs?.pinnedContact
-        if (contact == null || prefs == null) {
+        if (contact == null) {
           failed("Configurá el contacto de Instinct para enviar el adjunto.")
           return@launch
         }

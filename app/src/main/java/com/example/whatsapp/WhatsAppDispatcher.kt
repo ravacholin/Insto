@@ -372,7 +372,12 @@ object WhatsAppDispatcher {
   ): DispatchResult {
     val jid = PhoneNumberUtils.toWhatsAppJid(phoneNumber)
       ?: return DispatchResult.Error("El número de contacto no es válido.")
-    val pkg = resolveTargetPackage(context, preferredFlavor)
+    val verifyImage = onConfirmed != null && mimeType.startsWith("image/") && text.isNotBlank()
+    val preferredPackage = preferredFlavor.packageName
+    val pkg = if (verifyImage && preferredPackage != null) {
+      preferredPackage.takeIf { isPackageInstalled(context.packageManager, it) }
+        ?: return DispatchResult.Error("Instalá la variante de WhatsApp configurada o cambiala en Ajustes. El borrador se conserva.")
+    } else resolveTargetPackage(context, preferredFlavor)
       ?: return DispatchResult.Error("Instalá WhatsApp para enviar. El borrador se conserva.")
     if (uri.scheme != "content") return DispatchResult.Error("Elegí un archivo válido.")
     val intent = Intent(Intent.ACTION_SEND).apply {
@@ -390,7 +395,7 @@ object WhatsAppDispatcher {
       AutoSendCoordinator.arm(pkg, boomerangReturn = true, recipientName = recipientName,
         recipientPhone = phoneNumber, expectedAudioFileName = name, returnPackage = returnPackage,
         expectedAttachmentCaption = text.takeIf { it.isNotBlank() },
-        expectsImageCaption = onConfirmed != null && mimeType.startsWith("image/") && text.isNotBlank(),
+        expectsImageCaption = verifyImage,
         onConfirmed = onConfirmed)
     }
     val request = AutoSendCoordinator.requestId

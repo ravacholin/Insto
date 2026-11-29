@@ -156,7 +156,8 @@ internal class HealthSpeech(private val context: Context, private val scope: Cor
       val tts = TextToSpeech(context) { initialized.trySend(it) }
       var code = HealthCode.UNSUPPORTED
       try {
-        val success = withTimeoutOrNull(12_000L) {
+        val speech = message.take(350)
+        val success = withTimeoutOrNull(12_000L + speech.length * 70L) {
           if (initialized.receive() != TextToSpeech.SUCCESS) return@withTimeoutOrNull false
           val voice = tts.voices?.firstOrNull { it.locale.language == "es" && !it.isNetworkConnectionRequired &&
             TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features } ?: return@withTimeoutOrNull false
@@ -169,7 +170,7 @@ internal class HealthSpeech(private val context: Context, private val scope: Cor
             override fun onError(utteranceId: String?) { if (utteranceId == id) finished.trySend(false) }
           })
           code = HealthCode.NO_RESULT
-          if (tts.speak(message.take(350), TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS)
+          if (tts.speak(speech, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS)
             return@withTimeoutOrNull false
           finished.receive()
         }

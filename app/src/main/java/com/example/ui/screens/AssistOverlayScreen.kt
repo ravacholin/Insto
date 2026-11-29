@@ -378,6 +378,10 @@ fun AssistOverlayScreen(
             modifier = Modifier.fillMaxWidth().testTag("overlay_text_input")
               .onFocusChanged { if (it.isFocused) onTextFocus() },
             label = if (state.screenshotSelected) ({ Text(stringResource(R.string.screenshot_instruction)) }) else null,
+            supportingText = if (state.screenshotSelected) ({
+              Text(stringResource(R.string.screenshot_attached), style = MaterialTheme.typography.labelSmall,
+                modifier = Modifier.testTag("overlay_screenshot_attached"))
+            }) else null,
             placeholder = if (state.screenshotSelected) null else ({
               Text(stringResource(R.string.overlay_placeholder, state.contactName))
             }),
@@ -394,11 +398,6 @@ fun AssistOverlayScreen(
               Icon(Icons.Filled.Close, stringResource(R.string.overlay_remove_attachment))
             }
           }
-        }
-
-        if (state.screenshotSelected) {
-          Text(stringResource(R.string.screenshot_attached), color = colors.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_screenshot_attached"))
         }
 
         InputRow(

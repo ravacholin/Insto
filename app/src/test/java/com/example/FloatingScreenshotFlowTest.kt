@@ -17,6 +17,7 @@ import com.example.audio.FloatingVoiceCapture
 import com.example.audio.RecordedAudio
 import com.example.audio.VoiceSessionPolicy
 import com.example.data.AssistantPreferencesRepository
+import com.example.data.WhatsAppFlavor
 import com.example.speech.AudioTranscriber
 import com.example.testsupport.awaitCachedPreferences
 import com.example.testsupport.installGoogleClock
@@ -135,21 +136,26 @@ class FloatingScreenshotFlowTest {
     val vm = MainViewModel(app, audioDispatcher = dispatcher, hybridRouter = localActionDecisions())
     try {
       saveContact()
+      withContext(Dispatchers.IO) { AssistantPreferencesRepository(app).setPreferredFlavor(WhatsAppFlavor.WHATSAPP_BUSINESS) }
+      awaitCachedPreferences(app) { it.preferredFlavor == WhatsAppFlavor.WHATSAPP_BUSINESS }
+      installWhatsApp()
       val bitmap = attach(vm)
       vm.toggleScreenshot()
       vm.updateFloatingText("Describí la imagen.")
-      vm.sendFloatingAttachment { fail("WhatsApp is not installed") }
+      vm.sendFloatingAttachment { fail("The configured WhatsApp flavor is not installed") }
       advanceUntilIdle()
       assertTrue(vm.floatingAssistant.value.screenshotSelected)
       assertNotNull(vm.floatingAssistant.value.error)
       assertFalse(bitmap.isRecycled)
       assertNull(shadowOf(app).nextStartedActivity)
-      installWhatsApp()
+      installWhatsApp("com.whatsapp.w4b")
       var handoffs = 0
       vm.sendFloatingAttachment { handoffs++ }
       advanceUntilIdle()
       assertEquals(1, handoffs)
-      assertEquals(Intent.ACTION_SEND, shadowOf(app).nextStartedActivity?.action)
+      val send = shadowOf(app).nextStartedActivity
+      assertEquals(Intent.ACTION_SEND, send?.action)
+      assertEquals("com.whatsapp.w4b", send?.`package`)
 
       val next = attach(vm)
       vm.toggleScreenshot()
@@ -175,10 +181,10 @@ class FloatingScreenshotFlowTest {
     awaitCachedPreferences(app) { it.pinnedContact?.phoneNumber == "+447700900123" }
   }
 
-  private fun installWhatsApp() {
+  private fun installWhatsApp(pkg: String = "com.whatsapp") {
     shadowOf(app.packageManager).installPackage(PackageInfo().apply {
-      packageName = "com.whatsapp"
-      applicationInfo = ApplicationInfo().apply { packageName = "com.whatsapp" }
+      packageName = pkg
+      applicationInfo = ApplicationInfo().apply { packageName = pkg }
     })
   }
 }

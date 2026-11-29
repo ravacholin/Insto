@@ -84,7 +84,8 @@ class AssistActivity : ComponentActivity() {
     }
     if (savedInstanceState == null) receiveSharedText(intent)
     if (savedInstanceState == null) receiveScreenshotInvocation(intent)
-    ContextCompat.registerReceiver(this, screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF), ContextCompat.RECEIVER_NOT_EXPORTED)
+    // SCREEN_OFF is a protected system broadcast. Android also allows this registration before API 33.
+    registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
     screenOffRegistered = true
     lifecycleScope.launch {
       ScreenCapture.available.collect { viewModel.refreshScreenshot() }

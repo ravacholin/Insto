@@ -1,6 +1,6 @@
 # Una captura con tu pedido a Instinct
 
-Abrí la pill y tocá el icono de captura. Escribí qué querés hacer con la imagen o dictalo con el micrófono. Podés revisar y editar la transcripción. Al tocar **Enviar a Instinct**, WhatsApp abre un solo adjunto con ese texto. Si tu versión de WhatsApp no permite verificar automáticamente el número del destinatario y el texto de la vista previa, podés completar el envío desde WhatsApp.
+Abrí la pill y tocá el icono de captura. Escribí qué querés hacer con la imagen o dictalo con el micrófono. Podés revisar y editar la transcripción. Al tocar **Enviar a Instinct**, La variante de WhatsApp configurada abre un solo adjunto con ese texto. Si tu versión de WhatsApp no permite verificar automáticamente el número del destinatario y el texto de la vista previa, podés completar el envío desde WhatsApp.
 
 Con Android 11 o posterior y la Accesibilidad de Insto activa, Insto pide una captura de la pantalla antes de mostrar la pill. Espera hasta 350 ms desde la invocación, incluida la comprobación de privacidad. Cada invocación admite una captura del display principal. Android aplica sus protecciones de captura. Insto descarta pantallas con campos sensibles visibles que Android informa a Accesibilidad y las que muestran una app excluida y conserva el icono deshabilitado si la captura no está disponible.
 
