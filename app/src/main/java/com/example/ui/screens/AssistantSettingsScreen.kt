@@ -180,12 +180,21 @@ internal fun AssistantSettingsScreen(
         ScreenContextSettingsSection()
       },
       SettingsEntry(SettingsKeys.ACCESSIBILITY, "Accesibilidad",
-        if (system.isAutoSendEnabled) "Accesibilidad: activa" else "Accesibilidad: inactiva",
+        when {
+          system.isAutoSendEnabled && system.needsAccessibilityReactivation -> "Accesibilidad: reactivala para ver imágenes"
+          system.isAutoSendEnabled -> "Accesibilidad: activa"
+          else -> "Accesibilidad: inactiva"
+        },
         "servicio envío automático whatsapp cronómetro") {
         SettingsDescription(
           if (system.isAutoSendEnabled) "Activo. Controla los atajos de volumen, el botón flotante y el envío automático."
           else "Activá «Insto · accesibilidad» en Android para usar los atajos de volumen, el botón flotante y el envío automático.",
         )
+        if (system.isAutoSendEnabled && system.needsAccessibilityReactivation) {
+          Text(androidx.compose.ui.res.stringResource(com.example.R.string.settings_accessibility_reactivate),
+            style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("accessibility_reactivate_hint"))
+          SettingsDescription(androidx.compose.ui.res.stringResource(com.example.R.string.settings_accessibility_reactivate_detail))
+        }
         OutlinedButton(onClick = { AccessibilitySetup.open(context) }, modifier = Modifier.testTag("open_accessibility_settings")) {
           Text("Abrir Accesibilidad")
         }

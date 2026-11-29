@@ -12,19 +12,15 @@ import com.example.context.ScreenNode
 import com.example.context.ScreenWindow
 
 /**
- * Reduces the system's [AssistStructure] to [ScreenNode]s and lets the pure flattener do the rest. Reads text only:
- * no screenshot, no accessibility. Runs off the main thread: the structure may still fetch data from the other app.
+ * Reduces the system's [AssistStructure] to [ScreenNode]s and lets the pure flattener do the rest. Runs off the main
+ * thread: the structure may still fetch data from the other app. The capture, if any, is handled by
+ * [ScreenCaptureAssembler].
  */
 internal object AssistStructureReader {
-  fun read(
-    context: Context,
-    structure: AssistStructure,
-    content: AssistContent?,
-    excludedPackages: Set<String>,
-    capturedAt: Long,
-  ): ScreenContext? {
+  /** The tree of the app under the panel, before any filtering. */
+  fun read(context: Context, structure: AssistStructure, content: AssistContent?): ScreenTree? {
     val packageName = structure.activityComponent?.packageName ?: return null
-    if (packageName == context.packageName || packageName in excludedPackages) return null
+    if (packageName == context.packageName) return null
     var budget = ScreenContextFlattener.MAX_NODES
     val windows = (0 until structure.windowNodeCount).mapNotNull { index ->
       val window = structure.getWindowNodeAt(index)
@@ -47,11 +43,7 @@ internal object AssistStructureReader {
       }
       ScreenWindow(window.title?.toString(), convert(root, window.left, window.top))
     }
-    val label = runCatching {
-      context.packageManager.getApplicationLabel(context.packageManager.getApplicationInfo(packageName, 0)).toString()
-    }.getOrDefault(packageName)
-    return ScreenContextFlattener.flatten(windows, packageName, label, webUri(structure, content), context.packageName,
-      excludedPackages, capturedAt)
+    return ScreenTree(packageName, windows, webUri(structure, content), ScreenContext.Source.ASSIST)
   }
 
   private fun webUri(structure: AssistStructure, content: AssistContent?): String? {

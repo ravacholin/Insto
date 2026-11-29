@@ -13,32 +13,55 @@ import okhttp3.Interceptor
  * transcription. One POST through [ProviderHttp]: no redirects, no automatic retry, a 64 KiB answer at most and a
  * whole-call deadline of [timeoutMillis]. Nothing of the screen, the request or the answer is logged; failures
  * carry only their [Failure.Kind].
+ *
+ * Since Insto mira fase 3 a request that carries the capture goes instead to Gemini generateContent
+ * ([ScreenAnswerPrompt.VISION_MODEL]) with the Gemini key: Groq has no stable vision model. Same transport and limits.
  */
 class ScreenAnswerClient(
   private val key: () -> String?,
   /** Test seam replacing the network; production uses the shared transport. */
   private val transport: Interceptor? = null,
   private val timeoutMillis: Long = TIMEOUT_MILLIS,
+  /** Gemini key for requests with an image (fase 3); null when none is saved. */
+  private val visionKey: () -> String? = { null },
+  /** JPEG → base64 without line breaks. Android's encoder in production (java.util.Base64 needs API 26). */
+  private val base64: (ByteArray) -> String = { java.util.Base64.getEncoder().encodeToString(it) },
 ) {
   class Failure(val kind: Kind) : Exception(kind.name)
 
-  enum class Kind { MISSING_KEY, AUTH, QUOTA, TIMEOUT, NETWORK, SERVER, INVALID }
+  enum class Kind { MISSING_KEY, AUTH, QUOTA, TIMEOUT, NETWORK, SERVER, INVALID, IMAGE_TOO_LARGE }
+
+  /** Who answers: Groq for text only, Gemini when the image goes along. */
+  enum class Provider(val label: String) { GROQ("Groq"), GEMINI("Gemini") }
 
   /**
    * The answer for [instruction] about [screen], with up to three previous [history] turns about it. Runs on
    * [Dispatchers.IO] (the key read and the deadline included); cancelling the caller cancels the call.
    */
-  suspend fun answer(screen: ScreenContext, history: List<ScreenAnswerPrompt.Turn>, instruction: String): ScreenAnswerPrompt.Answer =
+  suspend fun answer(
+    screen: ScreenContext,
+    history: List<ScreenAnswerPrompt.Turn>,
+    instruction: String,
+    withImage: Boolean = false,
+  ): ScreenAnswerPrompt.Answer =
     withContext(Dispatchers.IO) {
-      val token = key()?.trim()?.takeIf { it.isNotEmpty() } ?: throw Failure(Kind.MISSING_KEY)
-      val body = ScreenAnswerPrompt.requestBody(screen, history, instruction).toByteArray(Charsets.UTF_8)
+      val image = screen.image?.takeIf { withImage }
+      val provider = if (image != null) Provider.GEMINI else Provider.GROQ
+      val token = (if (image != null) visionKey() else key())?.trim()?.takeIf { it.isNotEmpty() } ?: throw Failure(Kind.MISSING_KEY)
+      if (image != null && image.jpeg.size > ScreenImageMath.MAX_JPEG_BYTES) throw Failure(Kind.IMAGE_TOO_LARGE)
+      // Encoding and the JSON are built here, on IO, never on the main thread.
+      val body = (if (image != null) ScreenAnswerPrompt.visionRequestBody(screen, history, instruction, base64(image.jpeg))
+        else ScreenAnswerPrompt.requestBody(screen, history, instruction)).toByteArray(Charsets.UTF_8)
+      val url = if (provider == Provider.GEMINI) ScreenAnswerPrompt.visionUrl() else URL
+      val headers = if (provider == Provider.GEMINI) mapOf("x-goog-api-key" to token) else mapOf("Authorization" to "Bearer $token")
       val answer = try {
         withTimeoutOrNull(timeoutMillis) {
-          ProviderHttp.post(URL, mapOf("Authorization" to "Bearer $token"), "application/json", body.size.toLong(),
+          ProviderHttp.post(url, headers, "application/json", body.size.toLong(),
             ProviderHttp.Limits.json(timeoutMillis), transport, write = { it.write(body) }) { code, input ->
             ProviderHttp.classifyStatus(code)?.let { throw Failure(kindOf(it)) }
             val bytes = input().use { it.readBounded(MAX_RESPONSE_BYTES) { ProviderHttp.ResponseTooLarge() } }
-            ScreenAnswerPrompt.parse(bytes.toString(Charsets.UTF_8))
+            val text = bytes.toString(Charsets.UTF_8)
+            if (provider == Provider.GEMINI) ScreenAnswerPrompt.parseVision(text) else ScreenAnswerPrompt.parse(text)
           }
         }
       } catch (error: Failure) {

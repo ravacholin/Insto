@@ -6,6 +6,7 @@ import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -40,13 +41,15 @@ class PingVoiceInteractionSessionService : VoiceInteractionSessionService() {
 class PingVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
   private val handler = Handler(Looper.getMainLooper())
   private var invocationId: String? = null
-  private var awaiting = false
-  private val timeout = Runnable {
-    if (!awaiting) return@Runnable
-    awaiting = false
-    invocationId?.let { ScreenCaptureWorker.unavailable(context.applicationContext, it) }
-    finish()
-  }
+  /** Waiting for the structure and, with SHOW_WITH_SCREENSHOT, for the capture: both, at most [ASSIST_WAIT_MS]. */
+  private var awaitingStructure = false
+  private var awaitingShot = false
+  private var structure: AssistStructure? = null
+  private var content: AssistContent? = null
+  private var structureArrived = false
+  /** The capture being reduced on the screen worker; only its JPEG survives, never the Bitmap. */
+  private var shot: java.util.concurrent.Future<ReducedCapture?>? = null
+  private val timeout = Runnable { complete() }
 
   override fun onCreate() {
     super.onCreate()
@@ -75,7 +78,8 @@ class PingVoiceInteractionSession(context: Context) : VoiceInteractionSession(co
       return
     }
     invocationId = id
-    awaiting = true
+    awaitingStructure = true
+    awaitingShot = showFlags and SHOW_WITH_SCREENSHOT != 0
     handler.postDelayed(timeout, ASSIST_WAIT_MS)
   }
 
@@ -90,53 +94,144 @@ class PingVoiceInteractionSession(context: Context) : VoiceInteractionSession(co
     receive(structure, content)
   }
 
+  /** A null Bitmap is not an error: «Usar captura de pantalla» is off, or the window is secure. */
+  override fun onHandleScreenshot(screenshot: Bitmap?) {
+    if (!awaitingShot) {
+      // Late or unwanted: freed on the worker, never kept.
+      screenshot?.let { ScreenCaptureWorker.discard(it) }
+      return
+    }
+    awaitingShot = false
+    shot = screenshot?.let { ScreenCaptureWorker.reduce(context.applicationContext, it) }
+    if (!awaitingStructure) complete()
+  }
+
   private fun receive(structure: AssistStructure?, content: AssistContent?) {
-    if (!awaiting) return
-    awaiting = false
+    if (!awaitingStructure) return
+    awaitingStructure = false
+    structureArrived = true
+    this.structure = structure
+    this.content = content
+    if (!awaitingShot) complete()
+  }
+
+  /** Both arrived, or the wait ended: publishes whatever there is and ends the session. */
+  private fun complete() {
     handler.removeCallbacks(timeout)
     val id = invocationId ?: return finish()
+    invocationId = null
+    awaitingStructure = false
+    awaitingShot = false
     val app = context.applicationContext
+    val structure = this.structure
+    val content = this.content
+    val shot = this.shot
+    this.structure = null
+    this.content = null
+    this.shot = null
     if (structure == null) {
+      // Without the structure Insto cannot tell the app, exclusions or passwords apart: the capture is dropped too.
+      shot?.let { ScreenCaptureWorker.drop(it) }
       ScreenCaptureWorker.unavailable(app, id)
       finish()
       return
     }
-    ScreenCaptureWorker.read(app, id, structure, content) { handler.post { finish() } }
+    ScreenCaptureWorker.read(app, id, structure, content, shot) { handler.post { finish() } }
   }
 
   override fun onDestroy() {
     handler.removeCallbacks(timeout)
-    awaiting = false
+    awaitingStructure = false
+    awaitingShot = false
+    structure = null
+    content = null
+    shot?.let { ScreenCaptureWorker.drop(it) }
+    shot = null
     super.onDestroy()
   }
 
   companion object {
-    /** How long the session waits for the screen after opening the panel. */
+    /** How long the session waits for the screen (structure and capture) after opening the panel. */
     const val ASSIST_WAIT_MS = 1_500L
   }
 }
 
-/** Off the main thread: settings, flattening and the app label. Publishes to [ScreenContextBridge] only. */
+/**
+ * Off the main thread: settings, flattening, the app label, reducing and compressing the capture. One thread, so a
+ * capture handed over before the structure is always reduced before it is read. Publishes to [ScreenContextBridge].
+ */
 internal object ScreenCaptureWorker {
   private val executor = java.util.concurrent.Executors.newSingleThreadExecutor { runnable ->
     Thread(runnable, "insto-screen").apply { isDaemon = true }
   }
 
-  fun read(context: Context, invocationId: String, structure: AssistStructure, content: AssistContent?, done: () -> Unit) {
+  /** Copies and reduces [bitmap] at once and recycles it: only the reduced JPEG remains. */
+  fun reduce(context: Context, bitmap: Bitmap): java.util.concurrent.Future<ReducedCapture?> = executor.submit<ReducedCapture?> {
+    try {
+      if (ScreenContextSettings(context).imageMode() == com.example.context.ScreenImageMode.NEVER) null
+      else runCatching { ScreenBitmaps.reduce(bitmap) }.getOrNull()
+    } finally {
+      bitmap.recycle()
+    }
+  }
+
+  /** The Accessibility capture: wraps, reduces and closes the [buffer] whatever happens. */
+  @RequiresApi(Build.VERSION_CODES.R)
+  fun publishAccessibility(context: Context, invocationId: String, tree: ScreenTree?, buffer: android.hardware.HardwareBuffer?,
+    colorSpace: android.graphics.ColorSpace?) {
+    executor.execute {
+      val shot = try {
+        buffer?.let { hardware ->
+          Bitmap.wrapHardwareBuffer(hardware, colorSpace)?.let { wrapped ->
+            try { ScreenBitmaps.reduce(wrapped) } finally { wrapped.recycle() }
+          }
+        }
+      } catch (_: Exception) {
+        null
+      } finally {
+        runCatching { buffer?.close() }
+      }
+      publish(context, invocationId, tree, shot)
+    }
+  }
+
+  fun discard(bitmap: Bitmap) { executor.execute { bitmap.recycle() } }
+
+  /** A reduced capture that will not be used: its bytes are simply let go. */
+  fun drop(future: java.util.concurrent.Future<ReducedCapture?>) { future.cancel(false) }
+
+  fun read(context: Context, invocationId: String, structure: AssistStructure, content: AssistContent?,
+    shot: java.util.concurrent.Future<ReducedCapture?>?, done: () -> Unit) {
     executor.execute {
       try {
-        val settings = ScreenContextSettings(context)
-        val capture = if (!settings.enabled()) ScreenContextBridge.Capture.Skipped else {
-          val now = SystemClock.elapsedRealtime()
-          runCatching { AssistStructureReader.read(context, structure, content, settings.excludedPackages(), now) }
-            .getOrNull()?.let { ScreenContextBridge.Capture.Read(it) } ?: ScreenContextBridge.Capture.Skipped
-        }
-        ScreenContextBridge.publish(invocationId, capture, SystemClock.elapsedRealtime())
+        val tree = runCatching { AssistStructureReader.read(context, structure, content) }.getOrNull()
+        // Already done: the reduction was queued on this same thread before this task.
+        val reduced = shot?.let { runCatching { it.get() }.getOrNull() }
+        publish(context, invocationId, tree, reduced)
       } finally {
         done()
       }
     }
   }
+
+  private fun publish(context: Context, invocationId: String, tree: ScreenTree?, shot: ReducedCapture?) {
+    val capture = runCatching { ScreenCaptureAssembler.capture(context, tree, shot) }
+      .getOrDefault(ScreenContextBridge.Capture.Skipped)
+    ScreenContextBridge.publish(invocationId, capture, SystemClock.elapsedRealtime())
+  }
+
+  /** For the pill and the tile, when there was nothing to read. */
+  fun skipped(invocationId: String) {
+    executor.execute { ScreenContextBridge.publish(invocationId, ScreenContextBridge.Capture.Skipped, SystemClock.elapsedRealtime()) }
+  }
+
+  /** Accessibility tree without a capture. */
+  fun publishTree(context: Context, invocationId: String, tree: ScreenTree?) {
+    executor.execute { publish(context, invocationId, tree, null) }
+  }
+
+  /** Warms the settings file off the main thread, so the service never reads it from disk there. */
+  fun warm(context: Context) { executor.execute { ScreenContextSettings(context).enabled() } }
 
   /** No structure arrived. The hint is shown only when Insto was meant to look. */
   fun unavailable(context: Context, invocationId: String) {

@@ -148,6 +148,10 @@ fun AssistOverlayScreen(
   onRemoveContext: () -> Unit = {},
   /** «Quitar» on the screen card. */
   onRemoveScreen: () -> Unit = {},
+  onRemoveScreenImage: () -> Unit = {},
+  onMarkScreenZone: () -> Unit = {},
+  onDiscardScreenZone: () -> Unit = {},
+  onConfigureGeminiForScreen: () -> Unit = {},
   /** A chip from the screen: call, schedule, open or copy, through the usual confirmations. */
   onScreenEntity: (com.example.context.ScreenEntity) -> Unit = {},
   /** «Usar texto de la pantalla» lives in the system's assistant settings. */
@@ -285,11 +289,13 @@ fun AssistOverlayScreen(
           }
 
           state.screenContext?.let { screen ->
-            ScreenContextCard(screen, enabled = !busy, onRemove = onRemoveScreen, onEntity = onScreenEntity)
+            ScreenContextCard(screen, enabled = !busy && !state.screenZoneBusy, onRemove = onRemoveScreen, onEntity = onScreenEntity,
+              onRemoveImage = onRemoveScreenImage, onMarkZone = onMarkScreenZone, onDiscardZone = onDiscardScreenZone)
           }
           state.screenAnswer?.let { answer ->
             ScreenAnswerCard(answer, busy = busy, onCopy = onCopyScreenAnswer, onClose = onCloseScreenAnswer,
-              onRetry = onRetryScreenAnswer, onConfigureKey = onConfigureGroq, onStop = onStopScreenSpeech)
+              onRetry = onRetryScreenAnswer, onConfigureKey = if (answer.withImage) onConfigureGeminiForScreen else onConfigureGroq,
+              onStop = onStopScreenSpeech)
           }
           if (state.screenHint && state.screenContext == null) {
             Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
@@ -576,7 +582,9 @@ private fun ScreenAnswerCard(
           Text(stringResource(R.string.screen_answer_copy))
         }
         if (answer.needsKey) TextButton(onClick = onConfigureKey, enabled = !busy,
-          modifier = Modifier.testTag("overlay_screen_answer_key")) { Text(stringResource(R.string.screen_answer_configure_key)) }
+          modifier = Modifier.testTag("overlay_screen_answer_key")) {
+          Text(stringResource(if (answer.withImage) R.string.screen_answer_configure_gemini else R.string.screen_answer_configure_key))
+        }
         else if (answer.canRetry) TextButton(onClick = onRetry, enabled = !busy,
           modifier = Modifier.testTag("overlay_screen_answer_retry")) { Text(stringResource(R.string.screen_answer_retry)) }
         if (!answer.loading) TextButton(onClick = onClose, modifier = Modifier.testTag("overlay_screen_answer_close")) {
@@ -593,6 +601,9 @@ private fun ScreenContextCard(
   enabled: Boolean,
   onRemove: () -> Unit,
   onEntity: (com.example.context.ScreenEntity) -> Unit,
+  onRemoveImage: () -> Unit = {},
+  onMarkZone: () -> Unit = {},
+  onDiscardZone: () -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
   Surface(shape = MaterialTheme.shapes.medium, color = colors.surfaceVariant,
@@ -610,7 +621,24 @@ private fun ScreenContextCard(
           Text(stringResource(R.string.overlay_remove))
         }
       }
-      Text(screen.text, maxLines = 3, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
+      screen.image?.let { image ->
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          ScreenThumbnail(image, Modifier.testTag("overlay_screen_thumbnail"))
+          FlowRow(Modifier.weight(1f), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            if (screen.zoned) TextButton(onClick = onDiscardZone, enabled = enabled,
+              modifier = Modifier.testTag("overlay_screen_zone_discard")) { Text(stringResource(R.string.overlay_screen_zone_discard)) }
+            else TextButton(onClick = onMarkZone, enabled = enabled,
+              modifier = Modifier.testTag("overlay_screen_mark_zone")) { Text(stringResource(R.string.overlay_screen_mark_zone)) }
+            TextButton(onClick = onRemoveImage, enabled = enabled,
+              modifier = Modifier.testTag("overlay_remove_screen_image")) { Text(stringResource(R.string.overlay_screen_remove_image)) }
+          }
+        }
+        if (screen.zoned) Text(stringResource(if (screen.text.isBlank()) R.string.overlay_screen_zone_image_only
+          else R.string.overlay_screen_zone_active), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+      }
+      if (screen.text.isNotBlank()) Text(screen.text, maxLines = 3, overflow = TextOverflow.Ellipsis, color = colors.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall)
+      else if (!screen.zoned) Text(stringResource(R.string.overlay_screen_image_only), color = colors.onSurfaceVariant,
         style = MaterialTheme.typography.bodySmall)
       if (screen.truncated) Text(stringResource(R.string.overlay_screen_truncated), color = colors.onSurfaceVariant,
         style = MaterialTheme.typography.labelSmall)

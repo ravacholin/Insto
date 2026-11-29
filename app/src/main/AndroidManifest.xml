@@ -217,6 +217,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Quick settings tile: lets the shade close before Insto looks at the screen. Draws nothing. -->
+        <activity
+            android:name=".assist.TileTrampolineActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <activity
             android:name=".assist.ShareToInstinctActivity"
             android:excludeFromRecents="true"

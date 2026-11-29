@@ -14,6 +14,7 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -88,6 +89,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   @Volatile private var foregroundIsFullscreen = false
 
   private var audioDeviceCallback: AudioDeviceCallback? = null
+  /** Insto mira's choices; its file is warmed on the screen worker when the service connects. */
+  private var screenSettings: com.example.context.ScreenContextSettings? = null
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -115,6 +118,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       }
     audioDeviceCallback = callback
     audioManager?.registerAudioDeviceCallback(callback, mainHandler)
+    screenSettings = com.example.context.ScreenContextSettings(this)
+    ScreenCaptureWorker.warm(applicationContext)
     connectedInstance = this
   }
 
@@ -638,17 +643,100 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     )
   }
 
-  /** Every floating/volume voice activation enters the same capture → Groq → routing flow. */
-  private fun openFloatingAssistant(record: Boolean = false): Boolean = runCatching {
+  /**
+   * Every floating/volume voice activation enters the same capture → Groq → routing flow. Since Insto mira fase 3 the
+   * panel also sees the screen: the tree of the app underneath is read here, on the service's thread, and the capture
+   * is requested BEFORE the panel opens, so the image never shows it. The panel opens from the capture's callback or
+   * after [SCREENSHOT_WAIT_MS] at most; any failure opens it without image. Only reads: no gesture, click or text.
+   */
+  private fun openFloatingAssistant(record: Boolean = false): Boolean {
+    val started = SystemClock.elapsedRealtime()
+    val invocation = runCatching { prepareScreen() }.getOrNull()
+      ?: return launchFloatingAssistant(record, null, started)
+    val (id, tree) = invocation
+    if (tree == null) {
+      ScreenCaptureWorker.skipped(id)
+      return launchFloatingAssistant(record, id, started)
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && canTakeScreenshot() == true &&
+      screenSettings?.imageMode() != com.example.context.ScreenImageMode.NEVER) {
+      captureThenLaunch(record, id, tree, started)
+      return true
+    }
+    ScreenCaptureWorker.publishTree(applicationContext, id, tree)
+    return launchFloatingAssistant(record, id, started)
+  }
+
+  @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+  private fun captureThenLaunch(record: Boolean, id: String, tree: ScreenTree, started: Long) {
+    // Everything below runs on the main thread (callbacks on mainExecutor), so the flag needs no lock.
+    var settled = false
+    fun withoutImage(reason: String) {
+      if (settled) return
+      settled = true
+      ScreenCaptureWorker.publishTree(applicationContext, id, tree)
+      launchFloatingAssistant(record, id, started, reason)
+    }
+    val deadline = Runnable { withoutImage("sin imagen (plazo)") }
+    mainHandler.postDelayed(deadline, SCREENSHOT_WAIT_MS)
+    try {
+      takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+        override fun onSuccess(result: ScreenshotResult) {
+          mainHandler.removeCallbacks(deadline)
+          val buffer = result.hardwareBuffer
+          if (settled) {
+            // Too late: the panel may already be in the image. Dropped, and the buffer closed.
+            runCatching { buffer.close() }
+            return
+          }
+          settled = true
+          launchFloatingAssistant(record, id, started, "con imagen")
+          ScreenCaptureWorker.publishAccessibility(applicationContext, id, tree, buffer, result.colorSpace)
+        }
+
+        override fun onFailure(errorCode: Int) {
+          // Interval too short, secure window, no access or internal error: the panel opens without image.
+          mainHandler.removeCallbacks(deadline)
+          withoutImage("sin imagen (error $errorCode)")
+        }
+      })
+    } catch (_: Exception) {
+      mainHandler.removeCallbacks(deadline)
+      withoutImage("sin imagen (excepción)")
+    }
+  }
+
+  /** A new invocation and the tree of the app under the pill, or null when Insto must not look. */
+  private fun prepareScreen(): Pair<String, ScreenTree?>? {
+    val settings = screenSettings ?: return null
+    if (!settings.enabled()) return null
+    val id = java.util.UUID.randomUUID().toString()
+    val tree = runCatching { AccessibilityScreenReader.read(windows, rootInActiveWindow, packageName) }.getOrNull()
+    return id to tree
+  }
+
+  private fun launchFloatingAssistant(record: Boolean, invocation: String?, started: Long, detail: String? = null): Boolean = runCatching {
     startActivity(Intent(this, AssistActivity::class.java).apply {
       action = if (record) AssistActivity.ACTION_RECORD_AUDIO else Intent.ACTION_ASSIST
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+      invocation?.let { putExtra(AssistActivity.EXTRA_SCREEN_INVOCATION, it) }
     })
+    if (com.example.BuildConfig.DEBUG && invocation != null) {
+      // Numbers only: how much the screen added before the panel opened.
+      android.util.Log.d("InstoVoiceLatency", "Pantalla por Accesibilidad: +${SystemClock.elapsedRealtime() - started} ms ${detail ?: "sin imagen"}")
+    }
     true
   }.getOrElse {
     EyesFreeFeedbackManager.playErrorCue(this, cachedPrefs.eyesFreeAudioCues)
     android.widget.Toast.makeText(this, getString(R.string.pill_open_failed), android.widget.Toast.LENGTH_LONG).show()
     false
+  }
+
+  /** Whether the bound service was granted «canTakeScreenshot»; null before Android 11. */
+  private fun canTakeScreenshot(): Boolean? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+    val info = serviceInfo ?: return null
+    return info.capabilities and android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT != 0
   }
 
   private fun scheduleBoomerangReturn(returnPkg: String?) {
@@ -1069,9 +1157,27 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     private val AUDIO_CONTROL_IDS = listOf("audio", "waveform", "seekbar", "play_button", "play_btn")
     private val AUDIO_CONTROL_LABELS = setOf("reproducir", "play", "pausar", "pause", "reproducir audio", "play audio")
     private const val EVENT_DEBOUNCE_MS = 60L
+    /** The panel opens at most this long after the capture was requested, with or without image. */
+    private const val SCREENSHOT_WAIT_MS = 350L
     @Volatile private var connectedInstance: PingAutoSendAccessibilityService? = null
 
     fun isConnected(): Boolean = connectedInstance != null
+
+    /**
+     * True when the connected service lacks «canTakeScreenshot» on Android 11+: Android grants a new capability only
+     * after the service is turned off and on again. False when connected with it, or when it cannot be known.
+     */
+    fun needsReactivationForImages(): Boolean = connectedInstance?.canTakeScreenshot() == false
+
+    /**
+     * The tile (through its transparent trampoline): the same capture as the pill, from the connected instance. False
+     * when the service is not connected, so the caller opens the panel the old way.
+     */
+    fun openFromTile(): Boolean {
+      val service = connectedInstance ?: return false
+      service.mainHandler.post { service.openFloatingAssistant() }
+      return true
+    }
 
     fun requestStopwatch(operation: com.example.phone.StopwatchOp, onResult: (com.example.phone.PhoneActionResult) -> Unit): () -> Unit {
       val service = connectedInstance
