@@ -11,6 +11,7 @@
 - **Pedido a Decisions más corto:** las instrucciones de clasificación y de seguridad dicen lo mismo con 331 bytes menos (de 1448 a 1117) y algunas descripciones del catálogo se acortaron, sin quitar ninguna categoría. Las preguntas de cultura general («¿Cuál es la capital de Uruguay?») van a Instinct sin consultar a Decisions: solo con signo de pregunta, encabezadas por qué, cómo, quién, cuál, por qué o para qué, y sin palabras del teléfono ni primera persona, para que «¿qué tengo mañana?» o «¿qué temperatura hace?» sigan su camino.
 - **Plazos que no se pisan:** dentro de los 12 s de una interpretación, cada etapa recibe lo que queda (Decisions hasta 4 s, extracción hasta 4 u 8 s, Groq hasta 6 s, verificación hasta 1,5 s). Si Decisions y la extracción agotaron el tiempo, Groq ya no arranca un pedido que no podría terminar.
 - **Arquitectura (sin cambios de comportamiento):** las propuestas de Instinct dentro del panel (espera, confirmación, reclamo y ejecución) pasan de `MainViewModel` a `ProposalCoordinator`; el ViewModel conserva sus funciones públicas como delegaciones de una línea.
+- Los ajustes de la pantalla principal (contactos, modos, señales, horario nocturno) pasan a `SettingsActions`.
 
 ## Diagnóstico y copias al día
 

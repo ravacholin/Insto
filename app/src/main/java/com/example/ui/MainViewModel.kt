@@ -183,6 +183,8 @@ class MainViewModel @JvmOverloads constructor(
 ) : AndroidViewModel(application) {
 
   private val repository = AssistantPreferencesRepository(application)
+  /** The preference setters of the main screen; see [SettingsActions]. */
+  private val settings = SettingsActions(application, viewModelScope, repository) { message, error -> bannerState.value = message to error }
   /** Never read on the main thread through DataStore: the cached value, or a suspension during a cold start. */
   private val preferencesCache = com.example.data.AssistantPreferencesCache.of(application)
   private suspend fun currentPrefs(): AssistantPreferences = preferencesCache.awaitCurrent()
@@ -1940,73 +1942,20 @@ class MainViewModel @JvmOverloads constructor(
     bannerState.value = message to true
   }
 
-  fun markMicPermissionPrompted() {
-    viewModelScope.launch { repository.markMicPermissionPrompted() }
-  }
-
-  fun savePinnedContact(name: String, phone: String) {
-    viewModelScope.launch {
-      repository.savePinnedContact(name, phone)
-      val updated = repository.getCurrentPreferences().pinnedContact
-      ShortcutHelper.syncShortcuts(getApplication(), updated)
-      PingAssistWidgetProvider.requestUpdate(getApplication(), updated?.displayName)
-      bannerState.value = "Pinned ${updated?.displayName ?: phone} as your target contact." to false
-    }
-  }
-
-  fun saveDrivingContact(name: String, phone: String) {
-    viewModelScope.launch {
-      repository.saveDrivingContact(name, phone)
-      bannerState.value = "Driving contact updated." to false
-    }
-  }
-
-  fun clearDrivingContact() {
-    viewModelScope.launch {
-      repository.clearDrivingContact()
-      bannerState.value = "Using primary contact while driving." to false
-    }
-  }
-
-  fun setActivationMode(mode: AssistantActivationMode) {
-    viewModelScope.launch { repository.setActivationMode(mode) }
-  }
-
-  fun setOrbHoldBehavior(behavior: OrbHoldBehavior) {
-    viewModelScope.launch { repository.setOrbHoldBehavior(behavior) }
-  }
-
-  fun setPreferredFlavor(flavor: WhatsAppFlavor) {
-    viewModelScope.launch { repository.setPreferredFlavor(flavor) }
-  }
-
-  fun setVoiceRecordingMode(mode: VoiceRecordingMode) {
-    viewModelScope.launch { repository.setVoiceRecordingMode(mode) }
-  }
-
-  fun setVolumeKeyTrigger(trigger: VolumeKeyTrigger) {
-    viewModelScope.launch { repository.setVolumeKeyTrigger(trigger) }
-  }
-
-  fun setFloatingPillMode(mode: FloatingPillMode) {
-    viewModelScope.launch { repository.setFloatingPillMode(mode) }
-  }
-
-  fun setEyesFreeAudioCues(enabled: Boolean) {
-    viewModelScope.launch { repository.setEyesFreeAudioCues(enabled) }
-  }
-
-  fun setBoomerangReturn(enabled: Boolean) {
-    viewModelScope.launch { repository.setBoomerangReturn(enabled) }
-  }
-
-  fun setCarBtAutoVoice(enabled: Boolean) {
-    viewModelScope.launch { repository.setCarBtAutoVoice(enabled) }
-  }
-
-  fun setNightWindowEnabled(enabled: Boolean) {
-    viewModelScope.launch { repository.setNightWindowEnabled(enabled) }
-  }
+  fun markMicPermissionPrompted() = settings.markMicPermissionPrompted()
+  fun savePinnedContact(name: String, phone: String) = settings.savePinnedContact(name, phone)
+  fun saveDrivingContact(name: String, phone: String) = settings.saveDrivingContact(name, phone)
+  fun clearDrivingContact() = settings.clearDrivingContact()
+  fun setActivationMode(mode: AssistantActivationMode) = settings.setActivationMode(mode)
+  fun setOrbHoldBehavior(behavior: OrbHoldBehavior) = settings.setOrbHoldBehavior(behavior)
+  fun setPreferredFlavor(flavor: WhatsAppFlavor) = settings.setPreferredFlavor(flavor)
+  fun setVoiceRecordingMode(mode: VoiceRecordingMode) = settings.setVoiceRecordingMode(mode)
+  fun setVolumeKeyTrigger(trigger: VolumeKeyTrigger) = settings.setVolumeKeyTrigger(trigger)
+  fun setFloatingPillMode(mode: FloatingPillMode) = settings.setFloatingPillMode(mode)
+  fun setEyesFreeAudioCues(enabled: Boolean) = settings.setEyesFreeAudioCues(enabled)
+  fun setBoomerangReturn(enabled: Boolean) = settings.setBoomerangReturn(enabled)
+  fun setCarBtAutoVoice(enabled: Boolean) = settings.setCarBtAutoVoice(enabled)
+  fun setNightWindowEnabled(enabled: Boolean) = settings.setNightWindowEnabled(enabled)
 
   fun testEyesFreeCue() {
     EyesFreeFeedbackManager.playStartCue(
@@ -2016,9 +1965,7 @@ class MainViewModel @JvmOverloads constructor(
     bannerState.value = "Played start audio & haptic cue." to false
   }
 
-  fun clearLogs() {
-    viewModelScope.launch { repository.clearLogs() }
-  }
+  fun clearLogs() = settings.clearLogs()
 
   /**
    * @param freshPrefs pass freshly loaded preferences when calling right after launch, before
