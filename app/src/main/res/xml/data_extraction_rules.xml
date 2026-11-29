@@ -1,11 +1,23 @@
-<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?><!--
+   Android 12+ backup and device transfer. Keep in sync with backup_rules.xml; BackupInventoryTest checks both.
+   vosk: the downloaded model (tens of MB) is fetched again on each phone. captures: photos, videos and audio are
+   never exported. screen_context, insto_floating_pill: settings chosen for this phone and its screen.
+-->
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="file" path="datastore/learned_phrases.preferences_pb"/>
         <exclude domain="file" path="datastore/learned_phrases.preferences_pb.tmp"/>
+        <exclude domain="file" path="vosk"/>
+        <exclude domain="file" path="captures"/>
+        <exclude domain="sharedpref" path="screen_context.xml"/>
+        <exclude domain="sharedpref" path="insto_floating_pill.xml"/>
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="datastore/learned_phrases.preferences_pb"/>
         <exclude domain="file" path="datastore/learned_phrases.preferences_pb.tmp"/>
+        <exclude domain="file" path="vosk"/>
+        <exclude domain="file" path="captures"/>
+        <exclude domain="sharedpref" path="screen_context.xml"/>
+        <exclude domain="sharedpref" path="insto_floating_pill.xml"/>
     </device-transfer>
 </data-extraction-rules>
