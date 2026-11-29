@@ -134,7 +134,7 @@ object SemanticCommandGuard {
   private fun clarifyPeriod(text: String, now: Calendar): Verdict {
     val local = PhoneCommandParser { now.clone() as Calendar }.parse(text)
     if (local is PhoneRoute.Clarify) {
-      val dated = local.context == "alarm" && Regex("\\b(?:hoy|manana)\\b")
+      val dated = local.context == "alarm" && SemanticCommandGuardPatterns.r1
         .containsMatchIn(PhoneCommandParser.normalize(text).replace("de la manana", ""))
       return Verdict.NeedsClarification(local.prompt, if (dated) "intent:alarm" else local.context)
     }
@@ -173,7 +173,7 @@ object SemanticCommandGuard {
 
   internal fun times(syntax: String): List<Time> = clockPhrase.findAll(syntax).mapNotNull { match ->
     // «hasta las 23 y un temporizador…», «a las 8 y apagá…»: the conjunction starts another clause, not minutes.
-    val full = match.groupValues[1].trim().replace(Regex(" y (?:un|una|uno)\\b.*$"), "")
+    val full = match.groupValues[1].trim().replace(SemanticCommandGuardPatterns.r2, "")
     listOf(full, full.substringBefore(" y ")).distinct().firstNotNullOfOrNull { phrase ->
       val clock = ClockTime.parse(phrase)
       if (clock == ClockTime.Invalid) null
@@ -183,7 +183,7 @@ object SemanticCommandGuard {
 
   internal fun days(syntax: String): List<Day> {
     // «de la mañana» is a period, not a day.
-    val masked = syntax.replace(Regex("\\b(?:de|por|a) la manana\\b"), " ")
+    val masked = syntax.replace(SemanticCommandGuardPatterns.r3, " ")
     return dayPhrase.findAll(masked).map { match ->
       Day(match.value, when (match.value) { "pasado manana" -> 2; "manana" -> 1; else -> 0 })
     }.toList()
@@ -197,7 +197,7 @@ object SemanticCommandGuard {
   internal fun repetition(syntax: String): Set<Int>? {
     if (everyDay.containsMatchIn(syntax)) return (1..7).toSet()
     val match = everyWeekday.find(syntax) ?: return null
-    return match.groupValues[1].split(Regex(", | y ")).mapNotNull { weekdays[it] ?: weekdays[it.removeSuffix("s")] }.toSet()
+    return match.groupValues[1].split(SemanticCommandGuardPatterns.r4).mapNotNull { weekdays[it] ?: weekdays[it.removeSuffix("s")] }.toSet()
   }
 
   // ---- What the commands represent ------------------------------------------------------------------------
@@ -292,18 +292,18 @@ object SemanticCommandGuard {
 
   /** The direction the user said must survive: «apagá» is never Torch(true), «bajá» is never Volume(UP). */
   private fun direction(step: String, commands: List<PhoneCommand>): String? {
-    val off = Regex("\\b(?:apag|desactiv)[a-z]*\\b").containsMatchIn(step)
-    val on = Regex("\\b(?:prend|encend|enciend|activ)[a-z]*\\b").containsMatchIn(step)
+    val off = SemanticCommandGuardPatterns.r5.containsMatchIn(step)
+    val on = SemanticCommandGuardPatterns.r6.containsMatchIn(step)
     // «Dejá de iluminar» stops the light even without «apagá».
-    val stop = Regex("\\bdeja(?:me)? de\\b").containsMatchIn(step)
+    val stop = SemanticCommandGuardPatterns.r7.containsMatchIn(step)
     for (command in commands) when (command) {
       is PhoneCommand.Torch -> if (stop && !on && command.enabled && torchTarget.containsMatchIn(step))
         return "La interpretación invirtió la acción sobre la linterna. No se ejecutó."
       else if ("linterna" in step && (off && !on && command.enabled || on && !off && !command.enabled))
         return "La interpretación invirtió la acción sobre la linterna. No se ejecutó."
-      is PhoneCommand.Volume -> if (Regex("\\b(?:volumen|sonido)\\b").containsMatchIn(step)) {
-        val down = Regex("\\b(?:baj|reduc)[a-z]*\\b").containsMatchIn(step)
-        val up = Regex("\\b(?:sub|aument)[a-z]*\\b").containsMatchIn(step)
+      is PhoneCommand.Volume -> if (SemanticCommandGuardPatterns.r8.containsMatchIn(step)) {
+        val down = SemanticCommandGuardPatterns.r9.containsMatchIn(step)
+        val up = SemanticCommandGuardPatterns.r10.containsMatchIn(step)
         if (command.operation == VolumeOp.UP && down && !up || command.operation == VolumeOp.DOWN && up && !down)
           return "La interpretación invirtió el cambio de volumen. No se ejecutó."
       }
@@ -356,4 +356,18 @@ object SemanticCommandGuard {
     val common = a.zip(b).takeWhile { (x, y) -> x == y }.size
     return common >= 5 || common >= minOf(a.length, b.length) && minOf(a.length, b.length) >= 4
   }
+}
+
+/** Patterns used inside functions, compiled once instead of on every call. */
+private object SemanticCommandGuardPatterns {
+  val r1 = Regex("\\b(?:hoy|manana)\\b")
+  val r2 = Regex(" y (?:un|una|uno)\\b.*$")
+  val r3 = Regex("\\b(?:de|por|a) la manana\\b")
+  val r4 = Regex(", | y ")
+  val r5 = Regex("\\b(?:apag|desactiv)[a-z]*\\b")
+  val r6 = Regex("\\b(?:prend|encend|enciend|activ)[a-z]*\\b")
+  val r7 = Regex("\\bdeja(?:me)? de\\b")
+  val r8 = Regex("\\b(?:volumen|sonido)\\b")
+  val r9 = Regex("\\b(?:baj|reduc)[a-z]*\\b")
+  val r10 = Regex("\\b(?:sub|aument)[a-z]*\\b")
 }

@@ -120,15 +120,19 @@ class LearnedPhraseStore internal constructor(
   @Volatile private var patternCache = PatternCache(null, emptyList())
 
   /** Canonical forms and templates of the stored phrases, built once per stored value like [PatternCache]. */
-  private class PhraseCache(val raw: String?, val index: LearnedPhraseIndex)
-  @Volatile private var phraseCache = PhraseCache(null, LearnedPhraseIndex(emptyList()))
+  private class PhraseCache(val raw: String?, val entries: List<Entry>, val index: LearnedPhraseIndex)
+  @Volatile private var phraseCache = PhraseCache(null, emptyList(), LearnedPhraseIndex(emptyList()))
 
-  private fun phraseIndex(prefs: Preferences): LearnedPhraseIndex {
+  /** The decoded entries and their index, decoded once per stored value instead of on every request. */
+  private fun phraseCache(prefs: Preferences): PhraseCache {
     val raw = prefs[data]
     val cached = phraseCache
-    if (cached.raw === raw || cached.raw == raw) return cached.index
-    return PhraseCache(raw, indexOf(entries(prefs))).also { phraseCache = it }.index
+    if (cached.raw === raw || cached.raw == raw) return cached
+    val decoded = entries(prefs)
+    return PhraseCache(raw, decoded, indexOf(decoded)).also { phraseCache = it }
   }
+
+  private fun phraseIndex(prefs: Preferences): LearnedPhraseIndex = phraseCache(prefs).index
 
   init {
     // Decode and validate stored structures once, on the storage dispatcher, before the first request needs them.
@@ -144,7 +148,7 @@ class LearnedPhraseStore internal constructor(
     val phrase = key(request) ?: return null
     val prefs = try { store.data.first() } catch (_: IOException) { return null }
     if (prefs[enabled] == false) return null
-    val entry = entries(prefs).firstOrNull { it.phrase == phrase }
+    val entry = phraseCache(prefs).entries.firstOrNull { it.phrase == phrase }
       ?: return lookupSimilar(prefs, phrase, request)
     val command = entry.command
     if (!allows(entry)) return null
@@ -475,7 +479,7 @@ class LearnedPhraseStore internal constructor(
     private const val DISPLAY_LIMIT = 200
 
     internal fun displayOf(text: String?): String? =
-      text?.trim()?.replace(Regex("\\s+"), " ")?.takeIf { it.isNotEmpty() && it.length <= DISPLAY_LIMIT }
+      text?.trim()?.replace(LearnedPhraseStorePatterns.r1, " ")?.takeIf { it.isNotEmpty() && it.length <= DISPLAY_LIMIT }
 
     private fun Entry.toIndexItem() = LearnedPhraseIndex.Item(phrase, command, source == Source.MANUAL, generalize)
 
@@ -725,4 +729,9 @@ class LearnedPhraseStore internal constructor(
       else -> false
     }
   }
+}
+
+/** Patterns used inside functions, compiled once instead of on every call. */
+private object LearnedPhraseStorePatterns {
+  val r1 = Regex("\\s+")
 }

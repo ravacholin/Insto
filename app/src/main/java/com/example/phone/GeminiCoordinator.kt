@@ -106,7 +106,7 @@ class GeminiCoordinator(
           // Missing fields may be present in the explicit reference. Otherwise retain the local fast path.
           if (local.context.startsWith(ShortcutResolver.CONTEXT) || request.sourceContext == null || !router.isEnabled()) {
             // A date-bearing alarm needs the registry continuation's source-date guard.
-            val datedAlarm = local.context == "alarm" && Regex("\\b(?:hoy|manana)\\b")
+            val datedAlarm = local.context == "alarm" && GeminiCoordinatorPatterns.r1
               .containsMatchIn(PhoneCommandParser.normalize(request.text).replace("de la manana", ""))
             return InterpretationResult.Clarification(local.prompt, if (datedAlarm) "intent:alarm" else local.context)
           }
@@ -473,4 +473,9 @@ class GeminiCoordinator(
       else -> result
     }
   }
+}
+
+/** Patterns used inside functions, compiled once instead of on every call. */
+private object GeminiCoordinatorPatterns {
+  val r1 = Regex("\\b(?:hoy|manana)\\b")
 }

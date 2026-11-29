@@ -48,7 +48,7 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
   init {
     require(definitions.size == byId.size) { "IDs de intents duplicados" }
     definitions.forEach {
-      require(Regex("[a-z][a-z0-9_]*").matches(it.id) && it.id !in fallbackIds)
+      require(LocalIntentRegistryPatterns.r1.matches(it.id) && it.id !in fallbackIds)
       require(it.description.isNotBlank() && it.examples.size >= 2 && it.examples.all(String::isNotBlank))
       require(it.mechanism.isNotBlank() && it.expectedResult.isNotBlank())
       require(it.parameters.map { p -> p.name }.distinct().size == it.parameters.size)
@@ -95,9 +95,9 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
     val parsed = if (d.parseParameters != null) d.parseParameters.invoke(request.withCommandHead())
       else PhoneCommandParser().parse(text)
     if (d.fixed != null && (RequestSafetyPolicy.fixedActionHasExtraParameters(syntax) ||
-        Regex("\\b(?:despues|luego|manana|hoy)\\b").containsMatchIn(syntax) ||
+        LocalIntentRegistryPatterns.r2.containsMatchIn(syntax) ||
         (parsed !is PhoneRoute.Local && (text.trimStart().firstOrNull() in listOf('¿', '"', '“', '«') || RequestSafetyPolicy.isQuestion(syntax) ||
-          RequestSafetyPolicy.isExplicitQuery(syntax) || Regex("^(?:no |nunca |explica|conta|como |que es )").containsMatchIn(syntax))))) {
+          RequestSafetyPolicy.isExplicitQuery(syntax) || LocalIntentRegistryPatterns.r3.containsMatchIn(syntax))))) {
       return PhoneRoute.Unsupported("El pedido incluye datos que esta acción no representa. No se ejecutó.", reason = RejectionReason.NOT_UNDERSTOOD)
     }
     return when {
@@ -117,11 +117,11 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
     val d = byId[id] ?: return null
     val normalized = PhoneCommandParser.normalize(text)
     if (normalized in listOf("cancelar", "cancela", "no", "dejalo", "olvidalo")) return PhoneRoute.Cancel
-    if(text.trimStart().startsWith("¿") || Regex("^(?:por que|para que|cuant[oa]s?|cual(?:es)?|donde|quien(?:es)?|hola$|gracias$)\\b").containsMatchIn(normalized)) return null
-    if(Regex("^(?:necesito|quiero|quisiera|me gustaria|podes|puedes|podrias|sabes|decime|dime|tengo|haceme|hace|haz|dame)\\b").containsMatchIn(normalized)) return null
-    if(id=="brightness_set" && PhoneCommandParser.number(normalized.removeSuffix("por ciento").removeSuffix("%").trim())==null && !Regex("^[0-9]").containsMatchIn(normalized)) return null
+    if(text.trimStart().startsWith("¿") || LocalIntentRegistryPatterns.r4.containsMatchIn(normalized)) return null
+    if(LocalIntentRegistryPatterns.r5.containsMatchIn(normalized)) return null
+    if(id=="brightness_set" && PhoneCommandParser.number(normalized.removeSuffix("por ciento").removeSuffix("%").trim())==null && !LocalIntentRegistryPatterns.r6.containsMatchIn(normalized)) return null
     // Do not inherit an intent for a new verb, query, negation or condition.
-    if (Regex("^(?:no |nunca |si |cuando |instinct\\b|explica|conta|ayuda|que |como |(?:abri|abre|prende|encende|apaga|busca|llama|manda|envia|redacta|prepara|comparti|pone|crea|agenda|subi|baja|activa|desactiva|ajusta|fija|cancela|descarta)\\b)").containsMatchIn(normalized)) return null
+    if (LocalIntentRegistryPatterns.r7.containsMatchIn(normalized)) return null
     val parser=PhoneCommandParser()
     if(id=="alarm" && source!=null) {
       val current=java.util.Calendar.getInstance()
@@ -133,11 +133,11 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
         is PhoneRoute.Unsupported -> return reply
         else -> Unit
       }
-      if(Regex("^(?:hoy|manana)\\b").containsMatchIn(normalized)) {
+      if(LocalIntentRegistryPatterns.r8.containsMatchIn(normalized)) {
         val combined=parser.parse("alarma $text")
         if(combined is PhoneRoute.Local && d.accepts(combined.command)) return combined
       }
-      val sourceWithDate=Regex("\\b(?:hoy|manana)\\b").containsMatchIn(PhoneCommandParser.normalize(source.first).replace("de la manana",""))
+      val sourceWithDate=LocalIntentRegistryPatterns.r9.containsMatchIn(PhoneCommandParser.normalize(source.first).replace("de la manana",""))
       if(sourceWithDate) return PhoneRoute.Clarify("Conservé que pediste una fecha. Indicá día y hora completos, por ejemplo mañana a las siete de la mañana.","intent:$id")
     }
     if (id in CalendarSelection.types && source != null) {
@@ -337,4 +337,17 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
       base.filterNot {it.id in replaced}+native
     }
   }
+}
+
+/** Patterns used inside functions, compiled once instead of on every call. */
+private object LocalIntentRegistryPatterns {
+  val r1 = Regex("[a-z][a-z0-9_]*")
+  val r2 = Regex("\\b(?:despues|luego|manana|hoy)\\b")
+  val r3 = Regex("^(?:no |nunca |explica|conta|como |que es )")
+  val r4 = Regex("^(?:por que|para que|cuant[oa]s?|cual(?:es)?|donde|quien(?:es)?|hola$|gracias$)\\b")
+  val r5 = Regex("^(?:necesito|quiero|quisiera|me gustaria|podes|puedes|podrias|sabes|decime|dime|tengo|haceme|hace|haz|dame)\\b")
+  val r6 = Regex("^[0-9]")
+  val r7 = Regex("^(?:no |nunca |si |cuando |instinct\\b|explica|conta|ayuda|que |como |(?:abri|abre|prende|encende|apaga|busca|llama|manda|envia|redacta|prepara|comparti|pone|crea|agenda|subi|baja|activa|desactiva|ajusta|fija|cancela|descarta)\\b)")
+  val r8 = Regex("^(?:hoy|manana)\\b")
+  val r9 = Regex("\\b(?:hoy|manana)\\b")
 }
