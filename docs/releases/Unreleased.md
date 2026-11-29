@@ -6,6 +6,7 @@
 - **Contadores locales** en el Centro de salud, por día: eventos de accesibilidad recibidos, sondeos del buzón según el motivo (panel, al abrir Insto, notificación de Instinct, timbre y respaldo) e intercambios HTTP del buzón, con el promedio por sondeo (la bitácora de Apps Script hace 2 por la redirección 302). Solo cuentas, en memoria y a disco una vez por minuto.
 - **Menos sondeos del buzón:** abrir el panel ya no lee el buzón cuando el timbre está sano (registrado, confirmado por el script, sin fallas) y sonó en los últimos 15 minutos; las órdenes llegan por el timbre y el sondeo de respaldo sigue igual. Abrir Insto, las notificaciones de Instinct, el timbre y el respaldo sondean como antes, con el mismo espaciado de 20 s. Los sondeos evitados se cuentan en el Centro de salud.
 - **Un solo pool HTTP:** la bitácora y el buzón de Instinct y la descarga del modelo de «Callar alarma con la voz» derivan del cliente compartido (`ProviderHttp.sharedBase()`) en vez de crear su propio `OkHttpClient`: comparten conexiones e hilos. Cada uno conserva sus redirecciones, reintentos y plazos.
+- **CI más rápida y completa:** un job rápido de chequeos (biblioteca VAD, Apps Script de la bitácora y relé), las pruebas JVM de `scripts/test-phone-core.py` en paralelo, y una sola invocación de Gradle con `--continue` para pruebas, APK, lint y cobertura.
 
 ## Diagnóstico y copias al día
 
