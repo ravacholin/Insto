@@ -171,7 +171,7 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
     "floating_pill_mode" to choices(FloatingPillMode.entries.toTypedArray()),
     "eyes_free_cues" to Type.Flag, "boomerang_return" to Type.Flag, "car_bt_auto_voice" to Type.Flag,
     "night_window_enabled" to Type.Flag, "night_start_hour" to Type.Hour, "night_end_hour" to Type.Hour,
-    "groq_vocabulary" to Type.Flag, "groq_pinned_contact_hints" to Type.Flag,
+    "groq_vocabulary" to Type.Flag, "groq_pinned_contact_hints" to Type.Flag, "early_transcription" to Type.Flag,
   )
   val names: Set<String> get() = schema.keys
 

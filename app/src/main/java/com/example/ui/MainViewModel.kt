@@ -227,6 +227,12 @@ class MainViewModel @JvmOverloads constructor(
   private var floatingPaused: Boolean by floatingSession::paused
 
   fun resumeFloatingAssistant() { floatingPaused = false }
+
+  /** The local diagnostic recognizer tried when the remote transcription fails. A seam for tests. */
+  internal var localTranscriptionFallback: suspend (java.io.File) -> String? =
+    { com.example.speech.HealthSpeechRecognition.recognize(getApplication(), it) }
+  /** Tests: the code each remote transcription reports to the Centro de salud (ai.transcription). */
+  internal var transcriptionHealthObserver: ((HealthCode) -> Unit)? = null
   private val shortcutEngine = AndroidShortcutEngine.of(application)
   private val phoneParser = shortcutEngine.parser()
   private val shortcutDecisions = GeminiDecisionsClient({ GeminiSettings(application).readKey() })
@@ -1179,7 +1185,9 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun prepareFloatingAssistant() {
-    runCatching {TemporaryModeManager(getApplication()).reconcile()}
+    // Reads a file under a lock and may reschedule an alarm: never on the main thread. Nothing in the panel waits on it.
+    val app = getApplication<Application>()
+    com.example.BackgroundScope.scope.launch { runCatching { TemporaryModeManager(app).reconcile() } }
     floatingReturnPackage = com.example.assist.AutoSendCoordinator.lastKnownForegroundPackage
     val cached = preferencesCache.current
     if (cached != null) applyFloatingPrefs(cached)
@@ -1193,23 +1201,31 @@ class MainViewModel @JvmOverloads constructor(
     }
     workflowLoadError?.let {floatingState.value = floatingState.value.copy(error = it)}
     val gemini = com.example.phone.GeminiSettings(getApplication())
-    // One Keystore decryption, not two: this runs on the main thread every time the panel opens.
-    val configured = gemini.readKey() != null
+    // From the process cache computed at start (no Keystore decryption on the main thread); before that, one read.
+    val configured = gemini.hasUsableKey()
     floatingState.value = floatingState.value.copy(geminiConfigured = configured, geminiEnabled = configured && gemini.enabledFlag())
   }
 
   private var floatingPrefsLoad: Job? = null
+  private var autoSendHealthLoad: Job? = null
 
   private fun applyFloatingPrefs(prefs: AssistantPreferences) {
     vocabularyHints.refresh(viewModelScope, prefs)
     floatingPrefs = prefs
-    floatingContact = prefs.pinnedContact
+    val contact = prefs.pinnedContact
+    floatingContact = contact
     // Loading routing preferences during a send must not erase the active text/recording state.
-    floatingState.value = floatingState.value.copy(contactName = floatingContact?.displayName ?: "Instinct",
-      autoSendHealth = floatingContact?.let {
-        runCatching { com.example.assist.AutoSendHealthReader.read(getApplication(), prefs.preferredFlavor) }.getOrNull()
-      })
+    floatingState.value = floatingState.value.copy(contactName = contact?.displayName ?: "Instinct", autoSendHealth = null)
+    // The auto-send health reads PackageManager and a metrics file: off the main thread, and it only fills its field.
+    autoSendHealthLoad?.cancel()
+    autoSendHealthLoad = if (contact == null) null else viewModelScope.launch {
+      val health = withContext(audioDispatcher) { readAutoSendHealth(prefs) }
+      if (floatingPrefs === prefs) floatingState.value = floatingState.value.copy(autoSendHealth = health)
+    }
   }
+
+  private fun readAutoSendHealth(prefs: AssistantPreferences): com.example.assist.AutoSendHealth.Status? =
+    runCatching { com.example.assist.AutoSendHealthReader.read(getApplication(), prefs.preferredFlavor) }.getOrNull()
 
   /**
    * [prepareFloatingAssistant] for code that reads [floatingPrefs] right after it. With the cache loaded this never
@@ -1281,10 +1297,15 @@ class MainViewModel @JvmOverloads constructor(
 
   fun startFloatingListening(onDispatched: () -> Unit) {
     if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
-    sessions.begin(com.example.session.SessionState.CAPTURING)
+    val captureGeneration = sessions.begin(com.example.session.SessionState.CAPTURING)
     pendingQuery = null; approvedQueryText = null
     floatingState.value = floatingState.value.copy(queryPreview = false)
     floatingSession.discardCapture()
+    // «Transcripción anticipada»: off with a screenshot (its transcript becomes the text) and while the setting is
+    // unknown (cold start), so it never costs a request the user turned off.
+    val early = !floatingState.value.screenshotSelected &&
+      (preferencesCache.current ?: floatingPrefs)?.earlyTranscriptionEnabled == true
+    floatingCapture.setSpeculationListener(if (early) speculationListener(captureGeneration) else null)
     // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
     // and used to delay the first captured frame by its reads.
     val result = floatingCapture.start()
@@ -1326,6 +1347,24 @@ class MainViewModel @JvmOverloads constructor(
         }
         delay(40)
       }
+    }
+  }
+
+  /**
+   * Speculative copies of the capture of [generation] (from the capture's threads): each starts a transcription
+   * with [audioTranscriber], tied to that capture; any other state deletes the copy.
+   */
+  private fun speculationListener(generation: Long) = object : com.example.audio.SpeculationListener {
+    override fun onSpeculation(file: java.io.File, lastSpeechMs: Long) {
+      viewModelScope.launch {
+        val mode = floatingState.value.mode
+        if (generation != floatingGeneration || floatingPaused ||
+          mode != FloatingMode.LISTENING && mode != FloatingMode.RECORDING) { file.delete(); return@launch }
+        floatingSession.speculate(viewModelScope, generation, file, lastSpeechMs) { audioTranscriber.transcribe(it) }
+      }
+    }
+    override fun onSpeculationInvalidated(lastSpeechMs: Long) {
+      viewModelScope.launch { floatingSession.invalidateSpeculation(lastSpeechMs) }
     }
   }
 
@@ -1467,6 +1506,7 @@ class MainViewModel @JvmOverloads constructor(
 
   fun pauseFloatingAssistant(error: String? = null) {
     floatingPaused = true
+    floatingSession.discardSpeculation()
     if (transcribingAudio || decidingRequest) {
       // The request is kept for a retry; its late answer must not apply.
       sessions.cancel()
@@ -1532,6 +1572,10 @@ class MainViewModel @JvmOverloads constructor(
     if (!attachingScreenshot) clearScreenshot()
     floatingJob?.cancel()
     floatingJob = null
+    // A speculation of this capture may replace the final upload; a retry of retained audio, or a voice request for
+    // a screenshot, never uses one.
+    val speculation = if (pendingFloatingAudio == null && !attachingScreenshot) floatingSession.takeSpeculation(floatingGeneration)
+      else { floatingSession.discardSpeculation(); null }
     val generation = sessions.begin(com.example.session.SessionState.TRANSCRIBING)
     val sendStarted = monotonicClock()
     val previousLatency = floatingState.value.voiceLatency
@@ -1545,8 +1589,10 @@ class MainViewModel @JvmOverloads constructor(
       val executionRef = health?.localRef(generation)
       val finalizationStarted = monotonicClock()
       val audio = pendingFloatingAudio ?: finishFloatingCapture()
-      if (generation != floatingGeneration) { audio?.file?.delete(); return@launch }
+      val finalLastSpeechMs = floatingCapture.snapshot.lastSpeechMs
+      if (generation != floatingGeneration) { audio?.file?.delete(); speculation?.let(floatingSession::dropSpeculation); return@launch }
       if (audio == null) {
+        speculation?.let(floatingSession::dropSpeculation)
         health?.report("microphone", HealthCode.MICROPHONE,
           stage = HealthStage.CAPTURE, executionRef = executionRef)
         sessions.transition(generation, com.example.session.SessionState.FAILED)
@@ -1559,29 +1605,39 @@ class MainViewModel @JvmOverloads constructor(
         HealthCode.VERIFIED, monotonicClock() - finalizationStarted, HealthStage.CAPTURE)
       if (!reusedAudio) updateVoiceLatency(latency.copy(finalizationMs = monotonicClock() - finalizationStarted))
       if (floatingPaused) {
+        speculation?.let(floatingSession::dropSpeculation)
         sessions.transition(generation, com.example.session.SessionState.IDLE)
         floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, status = "Audio guardado.")
         return@launch
       }
       transcribingAudio = true
       val reusedTranscript = pendingTranscript != null
+      // From the cut on: with a speculation this is only what is still left to wait, so the gain shows in latency.
       val transcriptionStarted = monotonicClock()
       var offlineDiagnostic = false
       val transcript = try {
-        pendingTranscript ?: try {
+        pendingTranscript ?: speculation?.let { floatingSession.awaitSpeculation(it, finalLastSpeechMs) } ?: try {
           audioTranscriber.transcribe(audio.file).also {
             require(it.isNotBlank()) { "La grabación no produjo una transcripción." }
           }
         } catch (failure: Exception) {
           if (failure is kotlinx.coroutines.CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) throw failure
+          // Low confidence (Part B, TranscriptionConfidence): Groq answered well, so the health records success and
+          // no local fallback runs; the audio is kept below and never sent on its own.
+          if (failure is TranscriptionException && failure.doubtful) {
+            transcriptionHealthObserver?.invoke(HealthCode.VERIFIED)
+            health?.report("ai.transcription", HealthCode.VERIFIED, monotonicClock() - transcriptionStarted,
+              HealthStage.TRANSCRIPTION, executionRef = executionRef)
+            com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.TRANSCRIPTION_DOUBTFUL)
+            throw failure
+          }
           val code = when (failure) {
             is TranscriptionException -> failure.healthCode
             is kotlinx.coroutines.TimeoutCancellationException -> HealthCode.TIMEOUT
             else -> HealthCode.INTERPRETATION
           }
-          val local = withContext(audioDispatcher) {
-            com.example.speech.HealthSpeechRecognition.recognize(getApplication(), audio.file)
-          }
+          val local = withContext(audioDispatcher) { localTranscriptionFallback(audio.file) }
+          transcriptionHealthObserver?.invoke(code)
           health?.report("ai.transcription", code, monotonicClock() - transcriptionStarted,
             if (local == null) HealthStage.TRANSCRIPTION else null, executionRef = executionRef)
           if (local == null) throw failure
@@ -1602,7 +1658,10 @@ class MainViewModel @JvmOverloads constructor(
         val transcriptionError = failure as? TranscriptionException
         floatingState.value = floatingState.value.copy(needsGroqKey = transcriptionError?.needsKey == true)
         val state = floatingState.value
-        if (!attachingScreenshot && state.sourceContext == null && activeWorkflow() == null && workflowLoadError == null &&
+        if (transcriptionError?.doubtful == true) {
+          // Noise or an invented text must not become a turn of the agent: the audio waits for a retry or a discard.
+          retainDecisionRequest(doubtfulTranscriptionMessage(state))
+        } else if (!attachingScreenshot && state.sourceContext == null && activeWorkflow() == null && workflowLoadError == null &&
           semanticDraft == null && clarification == null && confirmation == null && pendingQuery == null &&
           retryLocalCommand == null && state.appOptions.isEmpty() && state.contactOptions.isEmpty() &&
           !state.needsCamera && !state.needsContacts && !state.needsNotifications && !state.needsCalendarRead) {
@@ -1614,6 +1673,7 @@ class MainViewModel @JvmOverloads constructor(
       }
       if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
       transcribingAudio = false
+      if (!reusedTranscript && !offlineDiagnostic) transcriptionHealthObserver?.invoke(HealthCode.VERIFIED)
       if (!reusedTranscript) CapabilityHealthRuntime.current()?.report(
         if (offlineDiagnostic) "voice.vosk_diagnostics" else "ai.transcription",
         HealthCode.VERIFIED, monotonicClock() - transcriptionStarted, HealthStage.TRANSCRIPTION)
@@ -1656,6 +1716,18 @@ class MainViewModel @JvmOverloads constructor(
       }
       dispatchFloatingAudio(audio, onDispatched)
     }
+  }
+
+  /**
+   * The panel offers «Abrir el chat y enviar a mano» only while the auto-send health is not ready (and not after an
+   * uncertain send, when it only opens the chat): the message names it only when that button is on screen.
+   */
+  private fun doubtfulTranscriptionMessage(state: FloatingAssistantState): String {
+    val health = state.autoSendHealth
+    val manualSend = health != null && !state.screenshotSelected &&
+      health.state != com.example.assist.AutoSendHealth.State.READY && !health.lastUncertain
+    return if (manualSend) "No te entendí bien. Probá de nuevo o enviá el audio a mano."
+    else TranscriptionException.DOUBTFUL_MESSAGE
   }
 
   private suspend fun dispatchFloatingAudio(audio: RecordedAudio, onDispatched: () -> Unit) {
@@ -1745,7 +1817,8 @@ class MainViewModel @JvmOverloads constructor(
       return
     }
     val audio = pendingFloatingAudio
-    val reviewOnly = state.autoSendHealth?.lastUncertain == true
+    // A tap that beats the background read of the health still honours an uncertain last send (same as before).
+    val reviewOnly = (state.autoSendHealth ?: readAutoSendHealth(prefs))?.lastUncertain == true
     val result = when {
       reviewOnly || state.text.isBlank() && audio == null ->
         WhatsAppDispatcher.openWhatsAppChat(app, contact.phoneNumber, prefs.preferredFlavor)

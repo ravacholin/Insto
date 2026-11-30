@@ -150,4 +150,51 @@ class VoiceCaptureTraceTest {
       assertTrue(kind, kind in kinds)
     assertEquals(setOf("clean", "soft", "soft_noisy", "noisy"), sessions.filter { it.expectSend }.map { it.condition }.toSet())
   }
+
+  /**
+   * «Transcripción anticipada» replayed on the same traces: a speculation starts after 450 ms of silence and is used
+   * when the cut comes with no speech after it; otherwise it is discarded (one extra request). Simulated: VAD
+   * decisions only; the upload time and Groq's answers are not part of this test.
+   */
+  @Test fun speculationsOnTheTraces() {
+    var used = 0; var discarded = 0; var sends = 0; var noiseSpeculations = 0
+    val headStart = mutableListOf<Long>()
+    val byKind = sortedMapOf<String, IntArray>()
+    for (session in sessions) {
+      val policy = VoiceSessionPolicy()
+      val started = mutableListOf<Long>()
+      var cut: Long? = null
+      for ((index, c) in session.mode2.withIndex()) {
+        val time = index * VoiceSessionPolicy.FRAME_MS
+        val state = policy.update(time, c == '1')
+        if (policy.shouldSpeculate(time)) started += time
+        if (state == VoiceSessionPolicy.State.SEND) { cut = time; break }
+        if (state == VoiceSessionPolicy.State.IDLE) break
+      }
+      val counts = byKind.getOrPut(session.kind) { IntArray(3) }
+      if (cut != null) {
+        sends++
+        val reused = policy.speculationCurrent
+        if (reused) { used++; counts[0]++; headStart += cut - started.last() }
+        val wasted = started.size - (if (reused) 1 else 0)
+        discarded += wasted; counts[1] += wasted
+      } else { discarded += started.size; counts[1] += started.size }
+      counts[2] += started.size
+      if (!session.expectSend) noiseSpeculations += started.size
+      // Never more than one speculation per pause: each started for a different lastSpeechMs, in order.
+      assertEquals(started, started.distinct())
+    }
+    println("SPECULATION_METRICS sessions=%d sends=%d used=%d discarded=%d extra_requests_per_send=%.2f noise_or_silence_speculations=%d head_start_p50_ms=%d p95_ms=%d by_kind=%s".format(
+      java.util.Locale.ROOT, sessions.size, sends, used, discarded, if (sends == 0) 0.0 else discarded.toDouble() / sends,
+      noiseSpeculations, headStart.p(.5), headStart.p(.95),
+      byKind.entries.joinToString(",") { (kind, c) -> "$kind=${c[0]}/${c[1]}/${c[2]}" }))
+    // By construction every cut of an utterance shorter than 12 s finds a current speculation: the cut needs more
+    // silence (≥ 1100 ms) than the speculation (450 ms) and any speech in between starts a new one.
+    assertTrue(used > 0)
+    assertTrue(used <= sends)
+    // The speculation starts at least the shortest trailing silence minus 450 ms (and one frame) before the cut.
+    assertTrue(headStart.all { it >= VoiceSessionPolicy.SHORT_TRAILING_MS - VoiceSessionPolicy.SPECULATE_AFTER_MS - VoiceSessionPolicy.FRAME_MS })
+    // Silence never speculates; brief noise that never records never does either.
+    assertEquals(0, byKind["silence"]?.get(2) ?: 0)
+  }
 }

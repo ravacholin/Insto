@@ -55,7 +55,7 @@ class GroqTranscriberTest {
       assertEquals(listOf("model", "language", "response_format", "temperature", "file"), fields.keys.toList())
       assertEquals("whisper-large-v3-turbo", fields.getValue("model").second.toString(Charsets.UTF_8))
       assertEquals("es", fields.getValue("language").second.toString(Charsets.UTF_8))
-      assertEquals("json", fields.getValue("response_format").second.toString(Charsets.UTF_8))
+      assertEquals("verbose_json", fields.getValue("response_format").second.toString(Charsets.UTF_8))
       assertEquals("0", fields.getValue("temperature").second.toString(Charsets.UTF_8))
       val (headers, content) = fields.getValue("file")
       assertTrue(headers.contains("filename=\"recording.m4a\""))
@@ -133,5 +133,72 @@ class GroqTranscriberTest {
       try { GroqTranscriber({ null }, FakeHttp { error("Must not connect") }).transcribe(file); fail("Must fail") }
       catch (e: TranscriptionException) { assertTrue(e.needsKey) }
     } finally { file.delete() }
+  }
+
+  // verbose_json confidence (TranscriptionConfidence): rejected only when every segment is doubtful.
+  private fun segment(noSpeech: Double, logprob: Double, compression: Double, start: Double = 0.0, end: Double = 2.0) =
+    """{"id":0,"seek":0,"start":$start,"end":$end,"text":" hola","tokens":[50364,2425],"temperature":0,""" +
+      """"avg_logprob":$logprob,"compression_ratio":$compression,"no_speech_prob":$noSpeech}"""
+  private fun verbose(text: String, segments: String?) = FakeHttp.json(200,
+    """{"task":"transcribe","language":"spanish","duration":2.4,"text":"$text"""" +
+      (segments?.let { ""","segments":[$it]""" } ?: "") + "}")
+  private val sound = segment(0.01, -0.2, 1.3)
+  private val silence = segment(0.92, -1.4, 1.1)
+  private val loop = segment(0.05, -0.3, 3.1)
+
+  private fun outcome(http: FakeHttp): Result<String> = runBlocking {
+    val file = File.createTempFile("test-audio", ".m4a").apply { writeText("audio") }
+    try { runCatching { GroqTranscriber({ "personal-key" }, http).transcribe(file) } } finally { file.delete() }
+  }
+
+  private fun assertDoubtful(result: Result<String>) {
+    val error = result.exceptionOrNull() as? TranscriptionException ?: return fail("Must be rejected: $result")
+    assertTrue(error.doubtful)
+    assertFalse(error.needsKey)
+    assertEquals("No te entendí bien. Probá de nuevo o descartá el audio.", error.message)
+    assertEquals("The provider answered: not a provider failure", com.example.phone.HealthCode.VERIFIED, error.healthCode)
+  }
+
+  @Test fun aSoundSegmentIsAccepted() =
+    assertEquals("Poné una alarma", outcome(verbose("Poné una alarma", sound)).getOrThrow())
+
+  @Test fun onlyDoubtfulSilenceIsRejected() {
+    assertDoubtful(outcome(verbose("Gracias por ver el video", silence)))
+    assertDoubtful(outcome(verbose("Subtítulos realizados por la comunidad", "$silence,${segment(0.75, -1.2, 0.9, 2.0, 4.0)}")))
+  }
+
+  @Test fun aHighCompressionRatioEverywhereIsRejected() =
+    assertDoubtful(outcome(verbose("sí sí sí sí sí sí sí sí", "$loop,${segment(0.2, -0.4, 2.9, 2.0, 4.0)}")))
+
+  @Test fun oneSoundSegmentAcceptsAMixture() =
+    assertEquals("Llamá a Ana", outcome(verbose("Llamá a Ana", "$silence,$sound,$loop")).getOrThrow())
+
+  @Test fun noSegmentsMeansAcceptedAsBefore() {
+    assertEquals("Abrí Café", outcome(verbose("Abrí Café", null)).getOrThrow())
+    assertEquals("Abrí Café", outcome(verbose("Abrí Café", "")).getOrThrow())
+    assertEquals("Abrí Café", outcome(ok("Abrí Café")).getOrThrow())
+  }
+
+  @Test fun segmentsWithoutTheFieldsAreAccepted() {
+    assertEquals("Abrí Café", outcome(verbose("Abrí Café", """{"id":0,"text":" Abrí Café"}""")).getOrThrow())
+    // Only one of the two silence fields is not enough; non-numbers count as missing.
+    assertEquals("Abrí Café", outcome(verbose("Abrí Café", """{"no_speech_prob":0.99}""")).getOrThrow())
+    assertEquals("Abrí Café", outcome(verbose("Abrí Café", """{"avg_logprob":-3.0,"compression_ratio":"alto"}""")).getOrThrow())
+    assertEquals("Abrí Café", outcome(verbose("Abrí Café", """null,7,"x"""")).getOrThrow())
+  }
+
+  @Test fun thresholdsAreStrict() {
+    // At exactly the thresholds a segment is not doubtful (Whisper uses strict comparisons too).
+    assertEquals("Hola", outcome(verbose("Hola", segment(0.6, -1.5, 1.0))).getOrThrow())
+    assertEquals("Hola", outcome(verbose("Hola", segment(0.9, -1.0, 1.0))).getOrThrow())
+    assertEquals("Hola", outcome(verbose("Hola", segment(0.0, 0.0, 2.4))).getOrThrow())
+  }
+
+  @Test fun aLongVerboseResponseFitsTheResponseBound() {
+    // 120 segments (an hour of 30 s windows, far beyond a panel recording) with tokens stay below 256 KB.
+    val many = (0 until 120).joinToString(",") { segment(0.01, -0.2, 1.3, it * 30.0, it * 30.0 + 30) }
+    val body = """{"text":"${"palabra ".repeat(800)}","segments":[$many]}"""
+    assertTrue(body.toByteArray().size < 256 * 1024)
+    assertTrue(outcome(FakeHttp.json(200, body)).isSuccess)
   }
 }

@@ -92,6 +92,93 @@ una vacilación de 600 ms se corta, en ninguna de las cuatro condiciones.
 - Pitidos, ráfagas y dos golpes seguidos duran lo mismo que una palabra corta («sí», «pausá») y siguen generando
   una grabación que llega a Whisper.
 
+## Transcripciones dudosas
+
+Whisper puede devolver texto inventado cuando el audio es silencio, ruido o música («Gracias por ver el video»,
+una palabra repetida). Ese texto no está vacío, así que antes podía terminar como turno de Instinct: si el
+interpretador local no lo manejaba, el panel mandaba el audio original al agente.
+
+**Qué se pide.** `GroqTranscriber` pide `response_format=verbose_json` (mismo `whisper-large-v3-turbo`,
+`language=es`, `temperature=0` y el prompt de vocabulario). La documentación de Groq
+(console.groq.com/docs/speech-to-text) muestra que cada elemento de `segments` trae `id`, `seek`, `start`, `end`,
+`text`, `tokens`, `temperature`, `avg_logprob`, `compression_ratio` y `no_speech_prob`. Groq no publica umbrales
+numéricos: solo dice que valores de `avg_logprob` muy negativos o de `no_speech_prob` cercanos a 1 indican
+problemas.
+
+**Criterio** (`speech/TranscriptionConfidence.kt`, las tres constantes están solo ahí y se ajustan cambiando un
+número). Son los umbrales estándar de Whisper (`no_speech_threshold`, `logprob_threshold` y
+`compression_ratio_threshold`):
+
+| Segmento | Condición |
+| --- | --- |
+| silencio dudoso | `no_speech_prob > 0.6` **y** `avg_logprob < -1.0` |
+| repetición dudosa | `compression_ratio > 2.4` |
+
+La transcripción se rechaza solo si **todos** los segmentos son dudosos por alguno de los dos criterios; un segmento
+sano alcanza para aceptarla. Si la respuesta no trae `segments`, o a un segmento le falta un campo (o no es un
+número), se acepta como antes: nunca se rechaza por falta de información. No hay listas de frases ni heurísticas
+sobre el texto. Con el límite de grabación de 5 minutos la respuesta tiene a lo sumo unos diez segmentos (uno por
+ventana de 30 s) y pesa pocos KB: el tope de lectura de 256 KB no cambió y alcanza de sobra.
+
+**Qué pasa con un rechazo.** `TranscriptionException` con `doubtful = true` y código de salud `VERIFIED`: el
+proveedor respondió bien, así que no degrada `ai.transcription` (el Centro de salud registra un éxito). No se
+prueba el reconocedor local de diagnóstico y no se manda el audio a Instinct: el panel conserva el audio
+(`AUDIO_READY`, «Reintentar» y descartar) y muestra «No te entendí bien. Probá de nuevo o descartá el audio.». El
+botón «Abrir el chat y enviar a mano» ya existe, pero el panel lo muestra solo cuando el envío automático no está
+listo; en ese caso el mensaje dice «…o enviá el audio a mano.». No se agregó interfaz nueva. Cada rechazo suma al
+contador local «Transcripciones rechazadas por baja confianza».
+
+**Qué está verificado y qué no.** Por prueba (`GroqTranscriberTest` con el interceptor de transporte y
+`DoubtfulTranscriptionFlowTest`): un segmento sano acepta; todos en silencio dudoso o con `compression_ratio` alto
+rechazan; una mezcla acepta; sin `segments` o sin los campos acepta; el rechazo no despacha el audio, no usa el
+respaldo local, cuenta como éxito del proveedor y conserva el audio; una transcripción sana y una falla común
+siguen el camino de siempre. **No se midió en un teléfono** con qué frecuencia Whisper marca como dudosa una voz
+real muy baja o lejana (falsos rechazos): si aparecen, el contador del Centro de salud lo va a mostrar y el ajuste
+es una de las tres constantes.
+
+## Transcripción anticipada
+
+La grabación se cierra y se sube recién después del silencio final (1100, 1600 o 2400 ms según la duración), así
+que la transcripción espera detrás de ese silencio. Con «Transcripción anticipada» (Ajustes › Groq, activada por
+defecto), la subida empieza durante la pausa.
+
+**Criterio** (`VoiceSessionPolicy.shouldSpeculate`, sin cambiar las demás constantes): mientras se graba, cuando
+pasan `SPECULATE_AFTER_MS` = 450 ms de silencio desde la última voz, en un enunciado de menos de 12 s
+(`LONG_SPAN_MS`), y todavía no hubo una especulación para esa misma última voz. Una sola por pausa; si la voz
+retoma, la anterior queda invalidada y la próxima pausa puede iniciar otra.
+
+**Cómo funciona.** `FloatingVoiceCapture` guarda en memoria el PCM del enunciado (pre-roll, candidato y cuadros
+escritos; hasta 12 s = 192.000 muestras). Al dispararse, copia ese PCM y lo codifica en un segundo `AacAudioWriter`
+sobre un archivo temporal (`instinct_spec_*.m4a`), en otro hilo; el MP4 en curso no se toca y el archivo final,
+el que se manda a Instinct, es el mismo de siempre. El panel transcribe la copia con el mismo `AudioTranscriber`
+(mismo prompt y mismos chequeos, incluido el rechazo por baja confianza). Al terminar la captura (corte automático
+o LISTO), si la especulación es de la misma última voz que la grabación final, se espera y se usa su texto en lugar
+de subir el archivo final; si falló, fue rechazada por dudosa o es de otra voz, se sube el final como siempre, sin
+mostrar nada. Retomar la voz, pausar, cerrar el panel o empezar otra captura cancela el pedido y borra el temporal.
+Con una captura de pantalla seleccionada no se especula (su texto pasa a ser el mensaje).
+
+**Medición.** En el Centro de salud, contadores de especulaciones usadas, descartadas (voz retomada, otra voz,
+pausa o cierre) y fallidas (error o rechazo por dudosa); ninguna cuenta como falla de `ai.transcription` ni como
+rechazo por baja confianza. En la latencia de voz, «Transcripción» mide lo que realmente se esperó después del
+corte: con una especulación es solo lo que le faltaba. «Silencio» (`endpointMs`) no cambia.
+
+**Costo.** Un pedido extra a Groq solo cuando hay una pausa de 450 ms o más y después se sigue hablando (o el
+enunciado termina distinto). Si se habla de corrido y se corta, el pedido especulativo reemplaza al final: no hay
+costo extra.
+
+**Qué es medido y qué simulado.** Simulado sobre las 186 trazas de VAD de `VoiceCaptureTraceTest`
+(`SPECULATION_METRICS`): 158 sesiones terminan en corte y en las 158 la especulación vigente se habría usado (es así
+por construcción: el corte necesita más silencio que la especulación); hubo 50 especulaciones descartadas, 0,32
+pedidos extra por envío, casi todas en dictados largos y en vacilaciones de 600–900 ms. La especulación arranca
+entre 640 ms (mediana) y 1140 ms (p95) antes del corte. Las pruebas de `FloatingVoiceCaptureTest` y
+`EarlyTranscriptionFlowTest` verifican el ciclo de vida (temporales borrados al cancelar, en la segunda sesión y
+con error), la reutilización y la caída al camino normal. **No se midió en un teléfono** cuánto baja la latencia
+real (depende de lo que tarde Groq frente a esa ventaja), ni el costo real de pedidos extra con habla natural.
+
+**Límites.** El VAD puede marcar como silencio una sílaba muy baja dicha después de la pausa; si no hay otro cuadro
+con voz, la copia no la incluye y el texto especulativo la pierde. Un enunciado de 12 s o más, o con más de 12 s de
+audio guardado, no especula. Si se toca LISTO mientras la copia todavía se está codificando, se sube el final.
+
 ## Negaciones y rectificaciones
 
 `RequestSafetyPolicy.rejection` no cambia: cualquier pedido que empieza con «no», «nunca», «ni», «jamás» o

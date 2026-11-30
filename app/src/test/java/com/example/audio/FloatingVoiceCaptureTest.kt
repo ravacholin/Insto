@@ -28,6 +28,8 @@ class FloatingVoiceCaptureTest {
     private val errorAt: Int? = null,
     private val after: Boolean? = null,
     private val silencedAt: Int? = null,
+    /** Frame i is served only once gates[i] holds: lets a speculation be delivered first. */
+    private val gates: Map<Int, () -> Boolean> = emptyMap(),
   ) : CaptureInput {
     @Volatile var stopped = false
     @Volatile var released = false
@@ -36,6 +38,10 @@ class FloatingVoiceCaptureTest {
     override val silenced: Boolean get() = silencedAt != null && index > silencedAt
     override fun read(buffer: ShortArray, offset: Int, size: Int): Int {
       if (stopped) return -3
+      gates[index]?.let { open ->
+        val deadline = System.currentTimeMillis() + 5_000
+        while (!open() && !stopped) { check(System.currentTimeMillis() < deadline) { "gate never opened" }; Thread.sleep(1) }
+      }
       if (index == errorAt) return -3
       val speech = script.getOrNull(index) ?: after ?: run {
         synchronized(lock) { while (!stopped) lock.wait(20) }
@@ -52,6 +58,9 @@ class FloatingVoiceCaptureTest {
     override fun release() { released = true }
   }
 
+  /** Encoder of every file; [failCopies] makes the speculative copies fail. */
+  private var failCopies = false
+
   private fun capture(vararg next: ScriptedInput) = FloatingVoiceCapture(
     directory = { dir },
     openInput = { next[inputs.size].also { inputs += it } },
@@ -59,7 +68,7 @@ class FloatingVoiceCaptureTest {
       override fun isSpeech(frame: ShortArray) = frame[0] == 1.toShort()
       override fun close() { detectorsClosed++ }
     } },
-    newWriter = { file -> object : FrameWriter {
+    newWriter = { file -> check(!(failCopies && file.name.startsWith("instinct_spec_"))) { "encoder" }; object : FrameWriter {
       private val out = DataOutputStream(FileOutputStream(file))
       override fun write(frame: ShortArray) = out.writeShort(frame[1].toInt())
       override fun close() = out.close()
@@ -188,5 +197,119 @@ class FloatingVoiceCaptureTest {
     assertTrue(capture.start().isFailure)
     awaitTrue("released") { input.released }
     assertEquals(1, detectorsClosed)
+  }
+
+  // «Transcripción anticipada»: copies of the utterance during a pause.
+  private class Events : SpeculationListener {
+    val delivered = java.util.concurrent.CopyOnWriteArrayList<Pair<File, Long>>()
+    val invalidated = java.util.concurrent.CopyOnWriteArrayList<Long>()
+    override fun onSpeculation(file: File, lastSpeechMs: Long) { delivered += file to lastSpeechMs }
+    override fun onSpeculationInvalidated(lastSpeechMs: Long) { invalidated += lastSpeechMs }
+  }
+
+  private fun specFiles() = dir.list()!!.filter { it.startsWith("instinct_spec_") }
+
+  @Test fun aPauseHandsOverACopyOfTheUtteranceAndTheRecordingIsUnchanged() {
+    val events = Events()
+    // Same script as aShortOrderEndsByItself: 1 s of silence, 0.8 s of speech, then silence until the cut.
+    val capture = capture(ScriptedInput(script(50 to false, 40 to true, 200 to false), gates = mapOf(140 to { events.delivered.isNotEmpty() })))
+    capture.setSpeculationListener(events)
+    assertTrue(capture.start().isSuccess)
+    awaitState(capture, VoiceSessionPolicy.State.SEND)
+    val audio = checkNotNull(capture.finish()) { "audio expected" }
+    // The recording is exactly the one without speculation.
+    val written = frames(audio.file)
+    assertEquals(50 - 25, written.first())
+    assertEquals((written.first()..written.last()).toList(), written)
+    assertEquals(89 + (VoiceSessionPolicy.SHORT_TRAILING_MS / VoiceSessionPolicy.FRAME_MS).toInt(), written.last())
+    // One copy: the pre-roll and the utterance up to 450 ms of silence, for the same lastSpeechMs as the recording.
+    val (copy, lastSpeechMs) = events.delivered.single()
+    assertEquals(capture.snapshot.lastSpeechMs, lastSpeechMs)
+    val copied = frames(copy)
+    assertEquals((25..copied.last()).toList(), copied)
+    assertTrue(copied.last() in 89 + 22..89 + 24)
+    assertTrue("The reusable copy survives the cut: its listener owns it", copy.exists())
+    assertTrue(events.invalidated.isEmpty())
+    copy.delete(); audio.file.delete()
+  }
+
+  @Test fun speechAfterTheCopyDeletesItAndTheNextPauseMakesAnother() {
+    val events = Events()
+    // Speech, a 700 ms pause (the copy is made), speech again, then silence until the cut.
+    val capture = capture(ScriptedInput(script(10 to false, 20 to true, 35 to false, 20 to true, 200 to false),
+      gates = mapOf(65 to { events.delivered.isNotEmpty() }, 130 to { events.delivered.size == 2 })))
+    capture.setSpeculationListener(events)
+    assertTrue(capture.start().isSuccess)
+    awaitState(capture, VoiceSessionPolicy.State.SEND)
+    val audio = checkNotNull(capture.finish()) { "audio expected" }
+    val (first, firstSpeech) = events.delivered[0]
+    val (second, secondSpeech) = events.delivered[1]
+    assertEquals(listOf(firstSpeech), events.invalidated.toList())
+    assertFalse("Deleted when the voice resumed", first.exists())
+    assertEquals(capture.snapshot.lastSpeechMs, secondSpeech)
+    assertTrue(second.exists())
+    assertTrue(frames(second).last() > 84)
+    second.delete(); audio.file.delete()
+    assertEquals(emptyList<String>(), dir.list()!!.toList())
+  }
+
+  @Test fun cancellingDeletesEveryCopy() {
+    val events = Events()
+    val capture = capture(ScriptedInput(script(10 to false, 20 to true, 40 to false)))
+    capture.setSpeculationListener(events)
+    assertTrue(capture.start().isSuccess)
+    awaitTrue("copy delivered") { events.delivered.isNotEmpty() }
+    capture.cancel()
+    awaitTrue("everything deleted") { inputs.single().released && dir.list()!!.isEmpty() }
+  }
+
+  @Test fun aSecondSessionDeletesTheCopiesOfTheFirst() {
+    val events = Events()
+    val first = ScriptedInput(script(10 to false, 20 to true, 40 to false))
+    val second = ScriptedInput(script(10 to false), after = false)
+    val capture = capture(first, second)
+    capture.setSpeculationListener(events)
+    assertTrue(capture.start().isSuccess)
+    awaitTrue("copy delivered") { events.delivered.isNotEmpty() }
+    assertTrue(capture.start().isSuccess)
+    awaitTrue("copy of the first session deleted") { first.released && specFiles().isEmpty() }
+    capture.cancel()
+  }
+
+  @Test fun aMicrophoneErrorDeletesTheCopiesAndKeepsTheRecording() {
+    val events = Events()
+    val capture = capture(ScriptedInput(script(10 to false, 20 to true, 40 to false), errorAt = 70,
+      gates = mapOf(60 to { events.delivered.isNotEmpty() })))
+    capture.setSpeculationListener(events)
+    assertTrue(capture.start().isSuccess)
+    awaitTrue("error reported") { capture.snapshot.error != null }
+    val audio = checkNotNull(capture.finish()) { "audio expected" }
+    assertEquals(1, events.delivered.size)
+    assertTrue(specFiles().isEmpty())
+    assertEquals((0..69).toList(), frames(audio.file))
+    audio.file.delete()
+  }
+
+  @Test fun aFailedCopyIsSilentAndLeavesNoFile() {
+    failCopies = true
+    val events = Events()
+    val capture = capture(ScriptedInput(script(50 to false, 40 to true, 200 to false)))
+    capture.setSpeculationListener(events)
+    assertTrue(capture.start().isSuccess)
+    awaitState(capture, VoiceSessionPolicy.State.SEND)
+    val audio = checkNotNull(capture.finish()) { "audio expected" }
+    assertNull(capture.snapshot.error)
+    assertTrue(events.delivered.isEmpty())
+    awaitTrue("no copy left") { specFiles().isEmpty() }
+    audio.file.delete()
+  }
+
+  @Test fun withoutAListenerNoCopyIsMade() {
+    val capture = capture(ScriptedInput(script(50 to false, 40 to true, 200 to false)))
+    assertTrue(capture.start().isSuccess)
+    awaitState(capture, VoiceSessionPolicy.State.SEND)
+    val audio = checkNotNull(capture.finish()) { "audio expected" }
+    assertEquals(listOf(audio.file.name), dir.list()!!.toList())
+    audio.file.delete()
   }
 }

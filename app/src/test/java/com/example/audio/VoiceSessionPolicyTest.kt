@@ -140,4 +140,79 @@ class VoiceSessionPolicyTest {
     policy.feed(1020, 1300, false)
     assertNull("discarded after ${VoiceSessionPolicy.ONSET_GAP_MS} ms without voice", policy.candidateStartMs)
   }
+
+  // «Transcripción anticipada»: shouldSpeculate with simulated time.
+  /** Feeds frames and returns the times at which shouldSpeculate answered true. */
+  private fun VoiceSessionPolicy.speculations(from: Long, to: Long, speech: (Long) -> Boolean): List<Long> {
+    val fired = mutableListOf<Long>()
+    var time = from
+    while (time <= to) {
+      val state = update(time, speech(time))
+      if (shouldSpeculate(time)) fired += time
+      if (state == State.SEND || state == State.IDLE) break
+      time += FRAME_MS
+    }
+    return fired
+  }
+
+  @Test fun `a pause speculates once at four hundred fifty milliseconds and the cut keeps it current`() {
+    val policy = VoiceSessionPolicy()
+    val fired = policy.speculations(100, 5000) { it <= 1000 }
+    // The first 20 ms frame at or after 450 ms of silence (frames fall on 100 + 20 n).
+    assertEquals(listOf(1460L), fired)
+    assertTrue(fired.single() - 1000 >= VoiceSessionPolicy.SPECULATE_AFTER_MS)
+    assertEquals(State.IDLE, policy.update(5020, false))
+    assertEquals(1000L, policy.speculatedSpeechMs)
+    assertTrue("No speech after the speculation: it covers the whole utterance", policy.speculationCurrent)
+  }
+
+  @Test fun `no speculation before four hundred fifty milliseconds of silence`() {
+    val policy = VoiceSessionPolicy()
+    policy.feed(100, 1000, true)
+    assertFalse(policy.shouldSpeculate(1000 + VoiceSessionPolicy.SPECULATE_AFTER_MS - FRAME_MS))
+    assertFalse("Not before recording", VoiceSessionPolicy().shouldSpeculate(10_000))
+  }
+
+  @Test fun `speech that resumes makes the speculation stale and the next pause speculates again`() {
+    val policy = VoiceSessionPolicy()
+    // Speech until 1000, a 700 ms pause, speech again 1700-2500, then silence until the cut.
+    val fired = policy.speculations(100, 8000) { it <= 1000 || it in 1700..2500 }
+    assertEquals(listOf(1460L, 2960L), fired)
+    assertTrue(policy.speculationCurrent)
+    val stale = VoiceSessionPolicy()
+    stale.speculations(100, 1700) { it <= 1000 || it == 1700L }
+    assertEquals(1000L, stale.speculatedSpeechMs)
+    assertFalse("The voice resumed after it", stale.speculationCurrent)
+  }
+
+  @Test fun `one speculation per pause however often it is asked`() {
+    val policy = VoiceSessionPolicy()
+    policy.feed(100, 1000, true)
+    policy.update(1460, false)
+    assertTrue(policy.shouldSpeculate(1460))
+    assertFalse(policy.shouldSpeculate(1460))
+    assertFalse(policy.shouldSpeculate(1900))
+  }
+
+  @Test fun `utterances of twelve seconds or more do not speculate`() {
+    val policy = VoiceSessionPolicy()
+    val fired = policy.speculations(100, 20_000) { it <= 12_100 }
+    assertTrue(fired.isEmpty())
+    assertFalse(policy.speculationCurrent)
+  }
+
+  @Test fun `speculation does not move the cut`() {
+    val plain = VoiceSessionPolicy()
+    val asked = VoiceSessionPolicy()
+    val speech = { t: Long -> t <= 1000 || t in 1700..2500 }
+    val cutPlain = plain.sendTime(100, 9000, speech)
+    var cutAsked: Long? = null
+    var time = 100L
+    while (time <= 9000 && cutAsked == null) {
+      if (asked.update(time, speech(time)) == State.SEND) cutAsked = time
+      asked.shouldSpeculate(time)
+      time += FRAME_MS
+    }
+    assertEquals(cutPlain, cutAsked)
+  }
 }
