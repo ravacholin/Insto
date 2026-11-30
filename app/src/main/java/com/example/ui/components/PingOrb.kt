@@ -17,6 +17,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,6 +61,9 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -470,11 +474,18 @@ fun PingOrb(
 
     Spacer(modifier = Modifier.height(if (compactMode) 6.dp else 10.dp))
 
+    // The same phase as the panel (display only): its glyph next to the hint, and TalkBack hears the change once.
+    val phase = orbPhase(recordingState)
+    Box(Modifier.size(1.dp).clearAndSetSemantics {
+      if (phase != null) { liveRegion = LiveRegionMode.Polite; contentDescription = phase.label }
+    })
     Surface(
       shape = MaterialTheme.shapes.small,
       color = MaterialTheme.colorScheme.background,
       border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
     ) {
+      Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = if (phase != null) 12.dp else 0.dp)) {
+      phase?.let { PhaseGlyph(it, size = 14.dp) }
       Text(
         text =
           when {
@@ -495,9 +506,19 @@ fun PingOrb(
         textAlign = TextAlign.Center,
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
       )
+      }
     }
   }
 }
+
+/** The orb's recording state as a panel phase; null while idle or deciding between a tap and a hold. */
+internal fun orbPhase(state: RecordingUiState): com.example.ui.AssistPhase? = com.example.ui.AssistPhases.of(when (state) {
+  is RecordingUiState.ListeningWindow -> com.example.ui.PhaseSignals(listening = true)
+  is RecordingUiState.Recording -> com.example.ui.PhaseSignals(recording = true)
+  // The audio is on its way to WhatsApp: there is nothing to transcribe here.
+  RecordingUiState.Sending -> com.example.ui.PhaseSignals(sending = true, typedText = true)
+  RecordingUiState.Idle, RecordingUiState.HoldPending -> com.example.ui.PhaseSignals()
+})
 
 private fun formatElapsed(ms: Long): String {
   val totalSeconds = (ms / 1000L).toInt()

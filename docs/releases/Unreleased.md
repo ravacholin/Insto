@@ -1,5 +1,26 @@
 # Próxima versión de Insto
 
+## Latido del timbre
+
+- **Insto se da cuenta cuando el timbre deja de llegar** (ntfy dormido por el ahorro de batería), sin cambiar el Apps Script: si un sondeo que no vino del timbre (respaldo, abrir Insto, notificación) encuentra una orden de más de 3 minutos y ningún timbre llegó después de publicarla, cuenta un «timbre perdido». Órdenes a menos de 5 s entre sí cuentan como un solo timbre.
+- Con **2 perdidos seguidos**, o sin ningún timbre en **3 días** mientras llegaron órdenes sin timbre, el timbre queda **mudo**: tarjeta en la pantalla principal y fila en el Centro de salud con «Sin restricciones de batería» (la página de batería de ntfy, o la lista de optimización) y «Reconectar timbre» (registro de nuevo y aviso al script). Además, una notificación local silenciosa, como mucho una cada 24 h, que se retira sola cuando vuelve a sonar. Nunca por WhatsApp.
+- Cualquier timbre que llegue (también «Probar timbre») pone el contador en cero. Con el timbre mudo, abrir el panel vuelve a sondear el buzón.
+- El estado sigue en `instinct-doorbell-state.json`, fuera de los backups; los archivos anteriores se leen como «nada perdido». El detalle del timbre muestra los perdidos seguidos y en total. [Diseño](../architecture/instinct-push-reliability.md#13-latido-del-timbre).
+- `scripts/test-phone-core.py` vuelve a compilar: suma `ProviderCircuit` y los archivos de la transcripción de respaldo, y deja para Gradle las dos pruebas que usan clases de Android.
+
+## Estados legibles del panel
+
+- **Una sola fase a la vista:** el panel flotante dice qué está haciendo con una de ocho fases (escuchando, grabando, transcribiendo, pensando, ejecutando, esperando tu confirmación, listo, error), con lo que informa cada paso debajo. Es solo cómo se muestra: el pipeline no cambia. El orbe de la pantalla principal usa las mismas fases para escuchar, grabar y enviar.
+- **Cada fase tiene su marca** en blanco y negro (aro que respira, líneas que se completan, punto que gira, segmento que recorre, círculo que espera, tilde, cruz); el rojo Signal queda solo para grabar y para el error. Con las animaciones del sistema desactivadas, la marca queda quieta y la fase se lee en texto. Todo el movimiento es de dibujo: no cambia la accesibilidad ni la pantalla que se captura.
+- **Háptica:** un toque corto al empezar a escuchar, doble al terminar bien y largo en un error, una sola vez por cambio y con el ajuste de vibración táctil del sistema. Reemplaza los toques al grabar, al enviar y en cada error.
+- **TalkBack** anuncia cada cambio de fase una vez, de forma cortés (el error ya no interrumpe); el resultado o el error se leen junto con la fase.
+
+## Una sola tarjeta de resultado, con Deshacer
+
+- **Cada acción del panel termina en la misma tarjeta**, de altura fija: el estado, una línea de qué pasó, el motivo si falló y un botón («Cerrar», o «Reintentar» si se puede). El título sale de lo que se comprobó: «Hecho» (verificado), «Se lo pasé a la app» (entregado a otra app: nunca figura como hecho), «No pude confirmarlo» y «No se pudo». Para eso el panel lee el estado antes y después con el mismo verificador que las órdenes de Instinct.
+- **Deshacer durante 6 s**, solo si el cambio se verificó y es reversible: volumen, timbre y silencio, No molestar, linterna, modos temporales y eventos de calendario creados por Insto. Nunca para mensajes, llamadas ni apps abiertas (no aparece el botón). Cada deshacer queda en el diario de ejecuciones antes de tocar nada, se vuelve a comprobar con el mismo verificador y no se informa a Instinct; si un cierre inesperado lo interrumpe, queda como «incierta» y no se repite.
+- El panel se cierra solo después de mostrar la tarjeta (unos 6 s con Deshacer, 2,5 s sin). Si la acción abrió otra app, la misma frase va en un aviso breve y el panel se cierra enseguida, como antes. [Diario](../architecture/instinct-execution-journal.md#16-deshacer-desde-la-tarjeta-de-resultado-del-panel).
+
 ## Voz: transcripciones dudosas y transcripción anticipada
 
 - **Transcripciones dudosas:** Groq ahora responde con `verbose_json` y Insto revisa la confianza de cada segmento con los umbrales estándar de Whisper (`no_speech_prob > 0.6` con `avg_logprob < -1.0`, o `compression_ratio > 2.4`). Si **todos** los segmentos son dudosos (típico de silencio, ruido o música), el texto no se usa: el audio no se manda a Instinct, no se prueba el reconocedor local y el panel conserva el audio con «No te entendí bien. Probá de nuevo o descartá el audio.». Sin segmentos o sin esos campos, se acepta como antes. No cuenta como falla de la transcripción en el Centro de salud; se cuenta en «Transcripciones rechazadas por baja confianza». [Criterio y límites](../VOICE-CAPTURE.md#transcripciones-dudosas).

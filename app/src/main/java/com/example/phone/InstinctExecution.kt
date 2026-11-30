@@ -72,7 +72,9 @@ enum class ExecutionTransport(val code: String) {
   PUSH("timbre"), PUSH_REFERENCE("timbre por referencia"), POLL("buzón"), WHATSAPP("whatsapp"), SCHEDULE("programada"), TRIGGER("disparador"),
   RECURRENCE("recurrente"), DECISION("decisión"), CONTEXT("regla local"), RESTORE("restauración"), LEGACY("1.19.0"),
   /** One action or question of a plan of several steps (1.23.0). */
-  PLAN("plan");
+  PLAN("plan"),
+  /** «Deshacer» from the panel's result card: local, never reported to Instinct and never resumed after a crash. */
+  UNDO("deshacer");
 
   companion object { fun of(name: String?): ExecutionTransport? = entries.firstOrNull { it.name == name } }
 }

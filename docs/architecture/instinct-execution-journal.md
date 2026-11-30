@@ -420,3 +420,21 @@ SQLite v6 agrega `dispatch_baseline` y `first_dispatch_at`. Las filas de version
 Para un paso interrumpido en `DISPATCHING` o `VERIFYING`, o que quedó `UNCERTAIN`, el ejecutor consulta Android o el proveedor autorizado. Si el estado ya se cumple, guarda `VERIFIED` con atribución `SATISFIED` y continúa. El reloj de Insto usa el identificador durable del paso. Calendario puede comprobar un cambio o cancelación por el ID del evento. En un alta interrumpida sin ID no se puede identificar con certeza qué evento creó la orden.
 
 El único reintento automático es para el volumen absoluto del parlante integrado en Android 13 o superior. Requiere la misma salida, nivel y escala que quedaron registrados antes del primer despacho, la meta aún incumplida, el plan vigente y la autorización actual. SQLite reclama y registra el segundo despacho en una transacción con el mismo ID y un contador de intentos. Si queda incertidumbre, Insto suspende el plan y pide revisar. Los cambios relativos y las entregas externas sin lectura del efecto quedan sujetos a intervención.
+
+## 16. «Deshacer» desde la tarjeta de resultado del panel
+
+El panel flotante muestra una sola tarjeta de resultado (`ResultCard`, redacción en `ResultCardText` según
+`OutcomeVerdict`): «Hecho», «Se lo pasé a la app» (una entrega a otra app nunca se muestra verificada, regla de 1.20.0),
+«No pude confirmarlo» y «No se pudo» con el motivo. Para eso el panel ahora lee el estado antes de ejecutar y lo
+juzga con el mismo `AndroidActionOutcomeVerifier` que las órdenes de Instinct; no cambia qué se ejecuta.
+
+«Deshacer» aparece durante 6 s solo si el cambio fue **verificado** y es reversible de verdad
+(`ResultUndoPolicy.kind`): volumen, silencio y vibración, No molestar, linterna, modos temporales (los mismos
+`Reversal` de `InstinctUndoActions`) y eventos de calendario que Insto creó (`executionData` con `"undo":"create"`).
+Nunca para mensajes, llamadas ni apps abiertas; sin botón deshabilitado.
+
+Cada deshacer es una fila del diario con transporte `UNDO` («deshacer»), local como `DECISION` y `CONTEXT`: se admite
+y pasa a `DISPATCHING` **antes** de tocar el teléfono (si no se puede escribir, no se deshace), se vuelve a leer con el
+mismo verificador (`ResultUndoPolicy.judgeUndo`; el calendario usa su propia comprobación) y termina en `VERIFIED`,
+`FAILED` o `UNCERTAIN`. No se informa a Instinct. Una fila `UNDO` que otro proceso dejó sin terminar se cierra como
+`UNCERTAIN` en la recuperación y nunca se repite. La tarjeta de Instinct en la pantalla principal no muestra estas filas.

@@ -182,12 +182,12 @@ object InstinctMailbox {
     var result: Result
     do {
       gate.begin()
-      result = try { pollOnce(context) } catch (error: Throwable) { gate.end(); throw error }
+      result = try { pollOnce(context, origin) } catch (error: Throwable) { gate.end(); throw error }
     } while (gate.end() && result is Result.Done)
     result
   }
 
-  private fun pollOnce(context: Context): Result {
+  private fun pollOnce(context: Context, origin: MailboxPollOrigin? = null): Result {
     val app = context.applicationContext
     val settings = InstinctMailboxSettings(app)
     val log = InstinctLogSettings(app)
@@ -211,6 +211,8 @@ object InstinctMailbox {
     // back; if that fails nothing repeats (they are seen) and the next poll marks them.
     outcome.valid.forEach { order -> runCatching { InstinctProposalIntake.onMailbox(app, order) } }
     if (outcome.taken.isNotEmpty()) runCatching { client().take(url, token, outcome.taken) }
+    // «Latido del timbre»: orders this poll found that no ring announced. Only counts, never their content.
+    runCatching { InstinctDoorbell.onPolledOrders(app, origin, outcome.valid) }
     return status(app, Result.Done(outcome.valid.size, outcome.badSignatures, outcome.expired))
   }
 

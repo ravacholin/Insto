@@ -312,9 +312,12 @@ object InstinctDoorbell {
   internal fun accept(context: Context, kind: InstinctPushMessage.Kind, encrypted: Boolean, malformed: Boolean = false,
     receivedAt: Long = InstinctMailbox.clock()) {
     val app = context.applicationContext
-    settings(app).update {
-      it.copy(rings = it.rings + 1, lastRingAt = clock(), badPayloads = it.badPayloads + if (malformed) 1 else 0)
+    val before = settings(app).state()
+    val after = settings(app).update {
+      InstinctDoorbellPolicy.afterRing(it).copy(rings = it.rings + 1, lastRingAt = clock(), badPayloads = it.badPayloads + if (malformed) 1 else 0)
     }
+    // «Latido del timbre»: it rang, so it is no longer mute; the notice goes by itself.
+    if (before.missedRings > 0 && after.missedRings == 0) mutedNotice(app, show = false)
     if (InstinctMailboxSettings(app).blocker() != null) return
     // The backup poll slows down to 15 minutes while rings arrive.
     InstinctMailbox.rearm(app)
@@ -400,6 +403,55 @@ object InstinctDoorbell {
   }
 
   private fun countPoll(context: Context) { settings(context).update { it.copy(ringPolls = it.ringPolls + 1) } }
+
+  /** Shows or withdraws the «timbre mudo» notification; tests record it. */
+  internal var mutedNotice: (Context, Boolean) -> Unit = { context, show ->
+    if (show) DoorbellMutedNotice.show(context) else DoorbellMutedNotice.cancel(context)
+  }
+
+  private fun expecting(s: InstinctDoorbellSettings, state: DoorbellState = s.state()): Boolean =
+    InstinctDoorbellPolicy.expecting(s.enabled(), s.endpoint() != null, state)
+
+  /**
+   * «Latido del timbre» (passive, the Apps Script does not change): a poll that did not come from the doorbell found
+   * [orders]. Those no ring announced in time count as missed rings; with the doorbell «mudo» a silent local
+   * notification says so (at most one every 24 hours). Never through WhatsApp, never any content of the orders.
+   */
+  internal fun onPolledOrders(context: Context, origin: MailboxPollOrigin?, orders: List<MailboxOrder>) {
+    if (origin == null || origin == MailboxPollOrigin.DOORBELL || orders.isEmpty()) return
+    val app = context.applicationContext
+    val s = settings(app)
+    val times = orders.mapNotNull { InstinctMailboxSignature.instant(it.at) }
+    val now = clock()
+    var notify = false
+    s.update { state ->
+      val next = InstinctDoorbellPolicy.afterPoll(state, expecting(s, state), times, now)
+      val muted = InstinctDoorbellPolicy.muted(expecting(s, next), next, now)
+      notify = next !== state && InstinctDoorbellPolicy.shouldNotifyMuted(muted, next, now)
+      if (notify) next.copy(mutedNoticeAt = now) else next
+    }
+    if (notify) {
+      mutedNotice(app, true)
+      CapabilityHealthRuntime.current()?.report("instinct.push", HealthCode.PROVIDER_DOWN, evidence = HealthEvidence.TRANSPORT)
+    }
+  }
+
+  /** «Timbre mudo» now (see [InstinctDoorbellPolicy.muted]). */
+  fun muted(context: Context): Boolean {
+    val s = settings(context)
+    val state = s.state()
+    return InstinctDoorbellPolicy.muted(expecting(s, state), state, clock())
+  }
+
+  /**
+   * «Reconectar timbre»: registers again with the distributor (the library keeps the token; the endpoint goes to the
+   * script again). It stays «mudo» until a ring arrives: only a ring proves ntfy is awake.
+   */
+  fun reconnect(context: Context) {
+    val app = context.applicationContext
+    register(app)
+    inform(app)
+  }
 
   /** See [InstinctDoorbellPolicy.healthyRecently]. */
   fun healthyRecently(context: Context): Boolean {
