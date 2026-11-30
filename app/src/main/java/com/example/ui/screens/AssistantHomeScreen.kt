@@ -343,6 +343,9 @@ private fun HomeContent(
         ReadinessCard(steps, modifier = reveal(2))
       }
 
+      // «Latido del timbre»: only while the doorbell is mute.
+      DoorbellMutedCard(modifier = reveal(2))
+
       if (simple) {
         BigTalkButton(onTalkToInsto, modifier = reveal(3))
       } else {

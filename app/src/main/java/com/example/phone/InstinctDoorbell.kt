@@ -118,6 +118,17 @@ data class DoorbellState(
   /** Ids of direct orders the sheet must still hear as taken (`POST tomadas`); never anything else of the order. */
   val pendingTaken: List<String> = emptyList(),
   val referencedOrders: Int = 0,
+  /**
+   * «Latido del timbre»: orders a poll that did not come from the doorbell found and no ring announced in time
+   * ([InstinctDoorbellPolicy.missedRings]), counted since the last ring that arrived. A ring resets it.
+   */
+  val missedRings: Int = 0,
+  /** The same, never reset: for the diagnosis. */
+  val missedTotal: Int = 0,
+  /** Wall-clock millis of the last missed ring; null when none. */
+  val lastMissedAt: Long? = null,
+  /** Wall-clock millis of the last «timbre mudo» notification: at most one every 24 hours. */
+  val mutedNoticeAt: Long? = null,
 ) {
   fun encode(): String = JSONObject().put("confirmed", confirmed).put("informPending", informPending).put("rings", rings).put("ringPolls", ringPolls)
     .put("withOrderConfirmed", withOrderConfirmed).put("directOrders", directOrders).put("badPayloads", badPayloads)
@@ -125,10 +136,12 @@ data class DoorbellState(
     .put("encryptionConfirmed", encryptionConfirmed).put("relayConfirmed", relayConfirmed).put("perOrderRing", perOrderRing)
     .put("temporaryEndpoint", temporaryEndpoint).put("encryptedPushes", encryptedPushes).put("plainPushes", plainPushes)
     .put("decryptFailures", decryptFailures).put("referencedOrders", referencedOrders)
+    .put("missedRings", missedRings).put("missedTotal", missedTotal)
     .apply {
       token?.let { put("token", it) }; distributor?.let { put("distributor", it) }; informedAt?.let { put("informedAt", it) }
       failure?.let { put("failure", it) }; lastRingAt?.let { put("lastRingAt", it) }; lastDirectAt?.let { put("lastDirectAt", it) }
       lastError?.let { put("lastError", it) }; keysFingerprint?.let { put("keysFingerprint", it) }
+      lastMissedAt?.let { put("lastMissedAt", it) }; mutedNoticeAt?.let { put("mutedNoticeAt", it) }
       if (pendingTaken.isNotEmpty()) put("pendingTaken", JSONArray(pendingTaken))
     }.toString()
 
@@ -147,7 +160,10 @@ data class DoorbellState(
         o.optBoolean("encryptionConfirmed"), o.optBoolean("relayConfirmed"), o.optBoolean("perOrderRing"), o.optBoolean("temporaryEndpoint"),
         o.optString("keysFingerprint").takeIf { it.isNotEmpty() }, o.optInt("encryptedPushes"), o.optInt("plainPushes"), o.optInt("decryptFailures"),
         o.optJSONArray("pendingTaken")?.let { a -> (0 until minOf(a.length(), MAX_PENDING_TAKEN)).map { a.optString(it) }.filter { it.isNotEmpty() } }.orEmpty(),
-        o.optInt("referencedOrders"))
+        o.optInt("referencedOrders"),
+        // «Latido del timbre»: a file written before it has none of these keys and reads as «nothing missed».
+        missedRings = o.optInt("missedRings").coerceAtLeast(0), missedTotal = o.optInt("missedTotal").coerceAtLeast(0),
+        lastMissedAt = o.optLong("lastMissedAt", 0L).takeIf { it > 0 }, mutedNoticeAt = o.optLong("mutedNoticeAt", 0L).takeIf { it > 0 })
     }.getOrDefault(DoorbellState())
   }
 }
@@ -315,7 +331,71 @@ object InstinctDoorbellPolicy {
    */
   fun healthyRecently(active: Boolean, state: DoorbellState, now: Long): Boolean =
     active && state.failure == null && !state.informPending && state.informedAt != null &&
-      state.lastRingAt != null && now - state.lastRingAt in 0 until HEALTHY_CONTACT_MILLIS
+      state.lastRingAt != null && now - state.lastRingAt in 0 until HEALTHY_CONTACT_MILLIS && !muted(true, state, now)
+
+  // «Latido del timbre»: passive detection of a doorbell that stopped arriving (ntfy killed by the battery saver).
+
+  /** An order younger than this is not judged: its ring may still be on the way. */
+  const val MISSED_GRACE_MILLIS = 3 * 60_000L
+  /** Instinct's clock may run ahead of the phone's this much (the signature's own tolerance). */
+  const val CLOCK_SKEW_MILLIS = 2 * 60_000L
+  /** Missed rings in a row that make the doorbell «mudo». */
+  const val MUTED_AFTER_MISSED = 2
+  /** A confirmed doorbell without any ring this long while orders kept arriving by polling is «mudo» too. */
+  const val SILENT_DAYS = 3
+  const val SILENT_MILLIS = SILENT_DAYS * 24 * 60 * 60_000L
+  /** The «timbre mudo» notification: at most one in this window. */
+  const val MUTED_NOTICE_SPACING_MILLIS = 24 * 60 * 60_000L
+
+  /**
+   * The doorbell is expected to announce orders: on, with an endpoint the script confirmed and nothing pending to
+   * tell it. Without that no ring is missing: the doorbell is simply not set up (the diagnosis already says so).
+   */
+  fun expecting(enabled: Boolean, hasEndpoint: Boolean, state: DoorbellState): Boolean =
+    enabled && hasEndpoint && state.informedAt != null && !state.informPending
+
+  /**
+   * How many rings were missed, given the signed times ([orderTimes], wall-clock millis) of the valid orders a poll
+   * that did not come from the doorbell found. An order is judged only once it is [MISSED_GRACE_MILLIS] old; it was
+   * announced when a ring arrived after it was published ([CLOCK_SKEW_MILLIS] of tolerance). Orders published within
+   * [InstinctMailboxGate.MIN_SPACING_MILLIS] of each other share one ring (an older script rings once for them).
+   */
+  fun missedRings(orderTimes: List<Long>, lastRingAt: Long?, now: Long): Int {
+    var count = 0
+    var previous: Long? = null
+    orderTimes.filter { now - it >= MISSED_GRACE_MILLIS && (lastRingAt == null || lastRingAt < it - CLOCK_SKEW_MILLIS) }.sorted().forEach {
+      if (previous == null || it - previous!! > InstinctMailboxGate.MIN_SPACING_MILLIS) count++
+      previous = it
+    }
+    return count
+  }
+
+  /** The state after such a poll: the missed rings added, or unchanged when none or when no ring is expected. */
+  fun afterPoll(state: DoorbellState, expecting: Boolean, orderTimes: List<Long>, now: Long): DoorbellState {
+    if (!expecting) return state
+    val missed = missedRings(orderTimes, state.lastRingAt, now)
+    if (missed == 0) return state
+    return state.copy(missedRings = state.missedRings + missed, missedTotal = state.missedTotal + missed, lastMissedAt = now)
+  }
+
+  /** A ring arrived: the doorbell is alive again. */
+  fun afterRing(state: DoorbellState): DoorbellState = if (state.missedRings == 0) state else state.copy(missedRings = 0)
+
+  /**
+   * «Timbre mudo»: [MUTED_AFTER_MISSED] or more missed rings in a row, or no ring for [SILENT_DAYS] days (counted from
+   * the last ring or, if it never rang, from the script's confirmation) while an order arrived without one meanwhile.
+   */
+  fun muted(expecting: Boolean, state: DoorbellState, now: Long): Boolean {
+    if (!expecting) return false
+    if (state.missedRings >= MUTED_AFTER_MISSED) return true
+    val since = state.lastRingAt ?: state.informedAt ?: return false
+    val missedAt = state.lastMissedAt ?: return false
+    return state.missedRings > 0 && missedAt > since && now - since >= SILENT_MILLIS
+  }
+
+  /** Whether to show the local «timbre mudo» notification now: muted, and none in the last 24 hours. */
+  fun shouldNotifyMuted(muted: Boolean, state: DoorbellState, now: Long): Boolean =
+    muted && (state.mutedNoticeAt == null || now - state.mutedNoticeAt !in 0 until MUTED_NOTICE_SPACING_MILLIS)
 }
 
 /** What the Apps Script answers about the doorbell. An old script that does not know the actions confirms nothing. */
@@ -426,6 +506,13 @@ object InstinctDoorbellScript {
 
 /** The doorbell's lines for the person and for Instinct. Never the endpoint (only its mask in Settings). */
 object InstinctDoorbellText {
+  /** «Latido del timbre»: the card, the health row and the notification. Short, without any content. */
+  const val MUTED_TITLE = "El timbre está mudo"
+  const val MUTED_BODY = "Llegaron órdenes sin timbre: ntfy puede estar dormido por el ahorro de batería. Insto las toma igual, más tarde."
+  const val MUTED_BATTERY = "Sin restricciones de batería"
+  const val MUTED_RECONNECT = "Reconectar timbre"
+  const val MUTED_RECONNECTING = "Reconectando. Se quita solo cuando vuelva a sonar."
+
   const val NO_DISTRIBUTOR = "Instalá ntfy para usar el timbre"
   const val CATALOG_LINE = "Después de publicar una orden en el buzón, Insto la toma en segundos; no hace falta avisar por WhatsApp."
   /** With «Incluir la orden en el timbre» on (1.18.0). */
@@ -462,6 +549,8 @@ object InstinctDoorbellText {
       " · sin cifrar ${state.plainPushes} · inciertas ${state.uncertain}")
     add("Cola de recepción: $inbox pendiente" + (if (inbox == 1) "" else "s") + " · rechazados por cola llena ${state.queueRejected}" +
       " · «tomadas» por avisar ${state.pendingTaken.size} · fallos de disco ${state.storageFailures}")
+    add("Timbres perdidos: ${state.missedRings} seguidos · ${state.missedTotal} en total" +
+      (state.lastMissedAt?.let { " · último " + clock(it) } ?: ""))
     add("Último error: " + (state.lastError ?: "ninguno"))
     onlyPolling(state, endpoint, backupMinutes)?.let(::add)
   }

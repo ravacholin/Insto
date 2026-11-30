@@ -85,7 +85,7 @@ def main():
              "EverydayCommandParser", "ExtendedCommandParser", "CalendarRequestParser", "CalendarSelection", "CalendarSelectionParser",
              "ClockTime", "CommandDuration", "HybridPhoneRouter", "GeminiDecisionsClient", "GroqIntentVerifier", "StructuredCommandClient",
              "ConversationSession", "WorkflowRunner", "TemporaryModePolicy", "MediaSessionPolicy",
-             "GeminiSetupPolicy", "StopwatchUiPolicy", "NativeIntentSpec", "ContactSelection", "ProviderHttp", "GeminiTransport", "CapabilityCatalog", "InstinctCapabilities", "InstinctPlan", "InstinctStructuredPlan",
+             "GeminiSetupPolicy", "StopwatchUiPolicy", "NativeIntentSpec", "ContactSelection", "ProviderHttp", "ProviderCircuit", "GeminiTransport", "CapabilityCatalog", "InstinctCapabilities", "InstinctPlan", "InstinctStructuredPlan",
              "DecisionsPolicy", "DecisionsCircuitBreaker", "Interpretation", "CommandDraft", "RequestSafetyPolicy", "GeminiCoordinator", "GeminiDiagnostics", "InterpretationTimings", "LocalCounters", "OpenQuestionFilter",
              "LocalIntentRegistry", "LocalIntentPhrases", "ExtendedLocalIntents", "NativeActionParameters",
              "DocumentNamePolicy", "ConfiguredRoutineStore", "PhrasePatterns", "OperationalContext",
@@ -106,6 +106,7 @@ def main():
         "backup/ConfigurationBackupManager.kt", "backup/BackupSections.kt", "backup/InstinctBackupSection.kt", "backup/BackupInventory.kt",
         "whatsapp/PhoneNumberUtils.kt", "speech/AudioTranscriber.kt",
         "speech/GroqTranscriber.kt", "speech/TranscriptionConfidence.kt", "speech/VocabularyHints.kt",
+        "speech/LocalTranscriber.kt", "speech/FallbackAudioTranscriber.kt", "speech/TranscriptionCircuitBreaker.kt",
         "session/SessionLifecycle.kt", "session/ActionExecutionLedger.kt",
         # «Callar alarma con la voz» (1.25.0): detection, «Detener» choice and keyword matching, without Android.
         "alarmvoice/AlarmVoiceLogic.kt")]
@@ -122,13 +123,15 @@ def main():
         "WhatsAppSelectorFixtures.kt", "WhatsAppSelectorsTest.kt", "AutoSendMetricsTest.kt")]
     # Shared HTTP test double: replaces the network, keeps the transport policies.
     tests += [ROOT / "app/src/test/java/com/example/phone/FakeHttp.kt"]
-    tests += sorted((ROOT / "app/src/test/java/com/example/backup").glob("*Test.kt"))
+    # BackupInventoryTest reads AssistantPreferencesRepository (DataStore): it runs with Gradle.
+    tests += [path for path in sorted((ROOT / "app/src/test/java/com/example/backup").glob("*Test.kt"))
+              if "AssistantPreferencesRepository" not in path.read_text()]
     tests += sorted((ROOT / "app/src/test/java/com/example/phone/weather").glob("*.kt"))
     for path in sorted((ROOT / "app/src/test/java/com/example/phone").glob("*Test.kt")):
         text = path.read_text()
         # Tests that use Android-backed stores (DataStore) run with Gradle.
         if any(token in text for token in ("import android.", "import androidx.", "org.robolectric", "com.example.testsupport",
-                                           "import com.example.data.")):
+                                           "import com.example.data.", "AndroidHealthChecks")):
             continue
         tests.append(path)
     with tempfile.TemporaryDirectory(prefix="insto-core-") as directory:

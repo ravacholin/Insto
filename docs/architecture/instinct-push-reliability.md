@@ -298,3 +298,35 @@ Si está activado «Incluir la orden en el timbre» y el relé cifrado está con
 Insto persiste el aviso y consulta `GET ?token=…&action=orden&id=…`. El script busca el ID exacto en la columna del buzón y lee solo la fila solicitada si existe. Responde con el formato `ordenes` habitual, con cero o una fila. Insto verifica la huella, el HMAC original y la vigencia antes de reclamar el ID junto con sus líneas. Push directo, referencia y sondeo comparten el registro. La confirmación `tomadas` escribe las celdas pendientes en un solo lote. Se conserva el timbre simple para clientes anteriores o cuando falla el relé, y el sondeo periódico como respaldo.
 
 La latencia de recepción a primer despacho queda registrada por orden. La ruta figura como «timbre», «timbre por referencia» o «buzón» en el diario. Para el sondeo la muestra empieza con la respuesta en el teléfono. La espera del sistema entre el envío y que la señal llegue al teléfono requiere una medición externa.
+
+## 13. Latido del timbre
+
+ntfy puede morir por el ahorro de batería de Motorola (sección 4) y hasta ahora solo lo cubría el sondeo de respaldo, sin
+avisar. La detección es **pasiva** y no cambia el Apps Script ni el protocolo:
+
+- **Cuándo se espera un timbre:** interruptor encendido, endpoint del distribuidor y endpoint confirmado por el script
+  (`informedAt`) sin nada pendiente de avisar (`InstinctDoorbellPolicy.expecting`). Sin eso no falta ningún timbre: el
+  timbre no está armado y el detalle ya lo dice.
+- **Timbre perdido:** cuando un sondeo que **no** vino del timbre (respaldo, abrir Insto, panel, notificación de
+  Instinct) encuentra órdenes válidas, cada una con más de 3 minutos desde su `at` firmado y sin ningún timbre recibido
+  después de publicarla (con 2 minutos de tolerancia por el reloj de Instinct) cuenta como perdida. Las publicadas a
+  menos de 5 s entre sí comparten un timbre (un script anterior a 1.19.0 toca uno solo). Una orden más joven no se
+  juzga. `InstinctDoorbellPolicy.missedRings`, en `InstinctMailbox.pollOnce` después de despachar.
+- **Contadores** en `DoorbellState`: `missedRings` (seguidos; cualquier timbre que llega lo pone en cero),
+  `missedTotal`, `lastMissedAt` y `mutedNoticeAt`. `decode` lee los archivos viejos sin esas claves como «nada
+  perdido» y descarta valores negativos. El archivo sigue en `noBackupFilesDir`, fuera de los backups.
+- **Mudo** (`InstinctDoorbellPolicy.muted`): 2 o más perdidos seguidos, o ningún timbre en 3 días (desde el último
+  timbre o, si nunca sonó, desde la confirmación del script) con al menos una orden perdida en ese lapso.
+- **Aviso:** tarjeta en la pantalla principal y fila en el Centro de salud (`DoorbellMutedCard`) con «Sin restricciones
+  de batería» (Info de la app del distribuidor, donde está Batería → Sin restricciones, como en «Callar alarma con la
+  voz»; si no se puede abrir, la lista de optimización de `InstinctReadiness`) y «Reconectar timbre»
+  (`InstinctDoorbell.register` + `inform`). Una notificación local silenciosa (canal «Insto · timbre mudo», importancia
+  baja) como mucho una cada 24 h, solo cuando aparece un perdido nuevo, y que se retira sola al llegar un timbre.
+  También se informa `instinct.push` como proveedor caído al Centro de salud. Nunca por WhatsApp.
+- **Panel:** con el timbre mudo, `healthyRecently` es falso y abrir el panel vuelve a sondear el buzón.
+
+Límites: no ve el timbre perdido de una orden que tomó un timbre posterior (otra orden), ni la que el panel tomó antes
+de los 3 minutos. Ningún perdido se cuenta si Instinct no publica nada: un timbre muerto sin órdenes no se detecta, y
+tampoco hace falta. Las ventanas (3 min, 2 perdidos, 3 días) no se calibraron en un teléfono.
+
+Prueba pura: `DoorbellHeartbeatTest` (regla de perdido y mudo, ritmo de la notificación, compatibilidad del `decode`).

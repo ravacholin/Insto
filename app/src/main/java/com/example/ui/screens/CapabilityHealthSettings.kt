@@ -102,6 +102,8 @@ internal fun CapabilityHealthSettings() {
   }
   if (job != null) TextButton(onClick = { job?.cancel() }) { Text("Cancelar comprobación") }
   note?.let { Text(it) }
+  // «Latido del timbre»: its own row while the doorbell is mute, with the same two fixes as the home.
+  DoorbellMutedCard()
 
   HorizontalDivider()
   TextButton(onClick = { filter = if (filter == HealthState.UNKNOWN) null else HealthState.UNKNOWN }) {

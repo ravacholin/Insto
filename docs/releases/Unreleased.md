@@ -1,5 +1,13 @@
 # Próxima versión de Insto
 
+## Latido del timbre
+
+- **Insto se da cuenta cuando el timbre deja de llegar** (ntfy dormido por el ahorro de batería), sin cambiar el Apps Script: si un sondeo que no vino del timbre (respaldo, abrir Insto, notificación) encuentra una orden de más de 3 minutos y ningún timbre llegó después de publicarla, cuenta un «timbre perdido». Órdenes a menos de 5 s entre sí cuentan como un solo timbre.
+- Con **2 perdidos seguidos**, o sin ningún timbre en **3 días** mientras llegaron órdenes sin timbre, el timbre queda **mudo**: tarjeta en la pantalla principal y fila en el Centro de salud con «Sin restricciones de batería» (la página de batería de ntfy, o la lista de optimización) y «Reconectar timbre» (registro de nuevo y aviso al script). Además, una notificación local silenciosa, como mucho una cada 24 h, que se retira sola cuando vuelve a sonar. Nunca por WhatsApp.
+- Cualquier timbre que llegue (también «Probar timbre») pone el contador en cero. Con el timbre mudo, abrir el panel vuelve a sondear el buzón.
+- El estado sigue en `instinct-doorbell-state.json`, fuera de los backups; los archivos anteriores se leen como «nada perdido». El detalle del timbre muestra los perdidos seguidos y en total. [Diseño](../architecture/instinct-push-reliability.md#13-latido-del-timbre).
+- `scripts/test-phone-core.py` vuelve a compilar: suma `ProviderCircuit` y los archivos de la transcripción de respaldo, y deja para Gradle las dos pruebas que usan clases de Android.
+
 ## Voz: transcripciones dudosas y transcripción anticipada
 
 - **Transcripciones dudosas:** Groq ahora responde con `verbose_json` y Insto revisa la confianza de cada segmento con los umbrales estándar de Whisper (`no_speech_prob > 0.6` con `avg_logprob < -1.0`, o `compression_ratio > 2.4`). Si **todos** los segmentos son dudosos (típico de silencio, ruido o música), el texto no se usa: el audio no se manda a Instinct, no se prueba el reconocedor local y el panel conserva el audio con «No te entendí bien. Probá de nuevo o descartá el audio.». Sin segmentos o sin esos campos, se acepta como antes. No cuenta como falla de la transcripción en el Centro de salud; se cuenta en «Transcripciones rechazadas por baja confianza». [Criterio y límites](../VOICE-CAPTURE.md#transcripciones-dudosas).
