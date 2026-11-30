@@ -18,7 +18,12 @@ enum class VoiceLatencyStage(val key: String, val label: String) {
   LOCAL("local", "Parser local"),
   DECISIONS("decisions", "Decisions"),
   EXTRACTION("extraction", "Extracción"),
-  FALLBACK("fallback", "Respaldo (Groq)");
+  FALLBACK("fallback", "Respaldo (Groq)"),
+  /** Transcription by the local recognizer (Vosk) when Groq failed or was skipped; not the interpretation fallback. */
+  LOCAL_TRANSCRIPTION("local_transcription", "Transcripción local"),
+  /** The failed Groq attempt before a local transcription. */
+  REMOTE_ATTEMPT("remote_attempt", "Intento fallido de Groq"),
+  MODEL_LOAD("model_load", "Carga del modelo local");
 
   companion object {
     fun of(stage: InterpretationStage): VoiceLatencyStage = when (stage) {

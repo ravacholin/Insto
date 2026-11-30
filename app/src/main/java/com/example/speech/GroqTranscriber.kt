@@ -24,9 +24,10 @@ class GroqTranscriber(
 ) : AudioTranscriber {
   override suspend fun transcribe(file: File): String {
     val token = key()?.trim()?.takeIf { it.isNotEmpty() }
-      ?: throw TranscriptionException("Configurá tu clave de Groq para interpretar el audio.", true, HealthCode.CREDENTIAL_MISSING)
+      ?: throw TranscriptionException("Configurá tu clave de Groq para interpretar el audio.", true, HealthCode.CREDENTIAL_MISSING,
+        ProviderHttp.FailureKind.AUTH)
     if (!file.isFile || file.length() == 0L || file.length() > MAX_AUDIO_BYTES) {
-      throw TranscriptionException("El audio está vacío o supera el límite de 24 MB. La grabación se conserva.")
+      throw TranscriptionException.audioRejected("El audio está vacío o supera el límite de 24 MB. La grabación se conserva.")
     }
     val body = MultipartBody.Builder().setType(MultipartBody.FORM)
       .addFormDataPart("model", "whisper-large-v3-turbo")
@@ -39,19 +40,20 @@ class GroqTranscriber(
       .let(::OneShotBody)
     return withTimeout(ProviderHttp.Limits.UPLOAD.callMillis - ProviderHttp.Limits.GRACE_MILLIS) {
       try {
-        ProviderHttp.post(TRANSCRIPTIONS_URL, mapOf("Authorization" to "Bearer $token"), body,
-          ProviderHttp.Limits.UPLOAD, transport) { code, input ->
+        ProviderHttp.postReadingHeaders(TRANSCRIPTIONS_URL, mapOf("Authorization" to "Bearer $token"), body,
+          ProviderHttp.Limits.UPLOAD, transport) { code, header, input ->
           ProviderHttp.classifyStatus(code)?.let { kind ->
             val body = if (code == 429) try {
               input().use { it.readBounded(16_384) { ProviderHttp.ResponseTooLarge() }.toString(Charsets.UTF_8) }
             } catch (_: ProviderHttp.ResponseTooLarge) { null } else null
             throw TranscriptionException(statusMessage(kind), kind == ProviderHttp.FailureKind.AUTH,
-              providerHealth(code, body) ?: HealthCode.RESPONSE)
+              providerHealth(code, body) ?: HealthCode.RESPONSE, kind, ProviderHttp.retryAfterMillis(code, header("Retry-After")))
           }
           val bytes = input().use { it.readBounded(MAX_RESPONSE_BYTES) { ProviderHttp.ResponseTooLarge() } }
           val response = JSONObject(bytes.toString(Charsets.UTF_8))
           val text = response.optString("text").trim()
-          if (text.isBlank()) throw TranscriptionException("No se reconoció un pedido. El audio se conserva.")
+          if (text.isBlank()) throw TranscriptionException("No se reconoció un pedido. El audio se conserva.", false,
+            HealthCode.INTERPRETATION, ProviderHttp.FailureKind.INVALID_RESPONSE)
           // verbose_json: every segment doubtful (silence with an unlikely text, or a repetition) means Whisper
           // probably invented it. Missing segments or fields accept the text, as with plain json.
           if (TranscriptionConfidence.rejects(TranscriptionConfidence.segments(response))) throw TranscriptionException.doubtful()
@@ -62,12 +64,13 @@ class GroqTranscriber(
       } catch (error: TranscriptionException) {
         throw error
       } catch (error: Exception) {
-        val code = when (ProviderHttp.classify(error)) {
+        val kind = ProviderHttp.classify(error)
+        val code = when (kind) {
           ProviderHttp.FailureKind.TIMEOUT -> HealthCode.TIMEOUT
           ProviderHttp.FailureKind.NETWORK -> HealthCode.NETWORK
           else -> HealthCode.RESPONSE
         }
-        throw TranscriptionException("No se pudo transcribir. Revisá la conexión y reintentá; el audio se conserva.", false, code)
+        throw TranscriptionException("No se pudo transcribir. Revisá la conexión y reintentá; el audio se conserva.", false, code, kind)
       }
     }
   }

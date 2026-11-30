@@ -34,6 +34,11 @@ class GeminiCoordinator(
   private val extractionHealth: DecisionsCircuitBreaker = DecisionsCircuitBreaker(),
   private val parseWithShortcuts: (suspend (String) -> PhoneRoute)? = null,
   private val resolveShortcutWithDecisions: (suspend (String) -> PhoneRoute?)? = null,
+  /**
+   * False while the request must not reach any remote service (a local transcription without Internet): Decisions,
+   * extraction, Groq's chat and the shortcut resolver are skipped instead of left to fail. Local paths are unchanged.
+   */
+  private val online: () -> Boolean = { true },
 ) {
   /**
    * Every interpretation, whatever produced it, passes the final [SemanticCommandGuard] here, once, before the
@@ -153,6 +158,18 @@ class GeminiCoordinator(
           }
         }
       }
+    }
+    // Without Internet only what the phone resolves by itself remains; a query still goes on, so the caller can say
+    // that it needs Internet instead of sending it.
+    if (!online()) return when (local) {
+      is PhoneRoute.Local -> if (isSingleNewTurn) InterpretationResult.Direct(local.command)
+        else InterpretationResult.Rejected(OFFLINE_MESSAGE, RejectionReason.UNAVAILABLE)
+      PhoneRoute.Instinct -> if (request.draft != null) InterpretationResult.Incomplete(request.draft, OFFLINE_MESSAGE)
+        else InterpretationResult.Query()
+      is PhoneRoute.Clarify -> InterpretationResult.Clarification(local.prompt, local.context)
+      is PhoneRoute.Unsupported -> InterpretationResult.Rejected(if (local.recoverable) OFFLINE_MESSAGE else local.message,
+        if (local.recoverable) RejectionReason.UNAVAILABLE else local.reason)
+      PhoneRoute.Cancel -> InterpretationResult.Rejected("Pedido cancelado.", RejectionReason.UNSAFE_OR_HYPOTHETICAL)
     }
     // A general-knowledge question needs no classifier: it goes to Instinct as any query would (see OpenQuestionFilter).
     if (isSingleNewTurn && local == PhoneRoute.Instinct && request.sourceContext == null && canDeferToInstinct &&
@@ -305,12 +322,14 @@ class GeminiCoordinator(
     } finally { GeminiDiagnostics.finish((System.nanoTime() - start) / 1000000, failure) }
   }
 
-  private companion object {
+  companion object {
+    /** A request the phone cannot resolve by itself, while a local transcription has no Internet. */
+    const val OFFLINE_MESSAGE = "Para eso hace falta Internet. El audio se conserva para reintentar."
     /** The whole interpretation with providers, from the first request to the last answer. */
-    const val TOTAL_MILLIS = 12_000L
+    private const val TOTAL_MILLIS = 12_000L
   }
 
-  private suspend fun classify(request: InterpretationRequest, attempt: DecisionsCircuitBreaker.Attempt): SemanticDecision {
+  private suspend fun classify(request: InterpretationRequest, attempt: CircuitAttempt): SemanticDecision {
     GeminiDiagnostics.decision()
     try {
       val result = timedStage(InterpretationStage.DECISIONS) { withTimeoutOrNull(remaining(4_000)) { router.classify(request) } }

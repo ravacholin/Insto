@@ -51,6 +51,8 @@ object BackupInventory {
     k("groq_vocabulary", Class.CONFIG, BackupCategory.ASSISTANT, "vocabulario de Groq"),
     k("groq_pinned_contact_hints", Class.CONFIG, BackupCategory.ASSISTANT, "vocabulario de Groq"),
     k("early_transcription", Class.CONFIG, BackupCategory.ASSISTANT, "transcripción anticipada"),
+    k("local_transcription_fallback", Class.CONFIG, BackupCategory.ASSISTANT,
+      "«Usar reconocimiento local si Groq falla»; el modelo de Vosk (vosk) no viaja"),
     k("mic_prompted_once", Class.TRANSIENT, null, "si ya se pidió el micrófono en este teléfono"),
     k("recent_logs_json", Class.HISTORY, null, "actividad reciente"),
     Item("learned_phrases", Kind.DATASTORE, Class.CONFIG, BackupCategory.PHRASES, "frases y estructuras aprendidas, con su interruptor"),

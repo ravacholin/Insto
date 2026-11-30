@@ -193,7 +193,7 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
     HealthSnapshot(
       (0 until records.length()).mapNotNull { index -> runCatching {
         val row = records.getJSONObject(index)
-        val id = row.getString("id").takeIf { it in ids || DEVICE.matches(it) } ?: return@runCatching null
+        val id = legacy(row.getString("id")).takeIf { it in ids || DEVICE.matches(it) } ?: return@runCatching null
         val samples = row.getJSONArray("samples")
         id to HealthDiagnostic(id, HealthObservation(HealthCode.valueOf(row.getString("code")),
           HealthEvidence.valueOf(row.getString("evidence")), row.booleanOrNull("configured"), row.booleanOrNull("authorized")),
@@ -204,12 +204,15 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
       }.getOrNull() }.toMap(),
       (0 until incidents.length()).toList().takeLast(64).mapNotNull { index -> runCatching {
         val row = incidents.getJSONObject(index)
-        val id = row.getString("id").takeIf { it in ids || DEVICE.matches(it) } ?: return@runCatching null
+        val id = legacy(row.getString("id")).takeIf { it in ids || DEVICE.matches(it) } ?: return@runCatching null
         HealthIncident(id, HealthCode.valueOf(row.getString("code")), row.getLong("at"),
           row.optString("stage").takeIf(String::isNotEmpty)?.let(HealthStage::valueOf), row.booleanOrNull("recovery"),
           row.optString("execution").takeIf(REFERENCE::matches), row.optLong("occurrences", 1))
       }.getOrNull() }.filter(HealthIncident::reportable))
   }.getOrDefault(HealthSnapshot())
+
+  /** Ids renamed since they were stored: the old evidence keeps counting under the new id. */
+  private fun legacy(id: String): String = RENAMED[id] ?: id
 
   fun save(snapshot: HealthSnapshot) {
     val records = JSONArray(snapshot.diagnostics.values.map { row ->
@@ -229,6 +232,7 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
 
   private companion object {
     val DEVICE = Regex("omniremote\\.device\\.[0-9a-f]{20}(?:\\.read)?")
+    val RENAMED = mapOf("voice.vosk_diagnostics" to "voice.local_transcription")
     val REFERENCE = Regex("[0-9a-f]{20}")
   }
 

@@ -6,6 +6,28 @@
 - **Transcripción anticipada** (Ajustes › Groq, activada por defecto): tras 450 ms de pausa, Insto transcribe una copia de lo dicho mientras espera el final del silencio; si no seguiste hablando, usa ese texto en lugar de subir la grabación final. Si retomás la voz, la copia se descarta (un pedido más a Groq). El audio que va a Instinct es siempre la grabación completa. Un error de la copia no se muestra: se sube la grabación final como siempre. El Centro de salud cuenta las anticipadas usadas, descartadas y fallidas, y la latencia de «Transcripción» mide lo que se esperó después del corte. [Detalles](../VOICE-CAPTURE.md#transcripción-anticipada).
 - **Menos trabajo al abrir el panel** (sin cambios visibles): si la clave de Gemini es usable y si Decisions está activado se calculan una vez al iniciar Insto, fuera del hilo principal, y se guardan en memoria (nunca la clave descifrada); cualquier cambio de la clave, del interruptor o de «seguir en local» los vuelve a calcular. La salud del envío automático por Accesibilidad se lee en segundo plano y el modo temporal se concilia en segundo plano. Antes, cada apertura descifraba la clave con el Keystore en el hilo principal y leía PackageManager y archivos ahí mismo.
 
+## Voz: transcripción de respaldo con Vosk
+
+- **Si Groq o Internet fallan, Insto transcribe el mismo audio en el teléfono** con el modelo de Vosk de «Callar
+  alarma con la voz» y sigue con el pipeline normal. Con Groq disponible no cambia nada y Vosk ni se carga. Ajuste
+  en Voz e IA → Transcripción → «Usar reconocimiento local si Groq falla» (activado por defecto; sin el modelo no
+  hace nada), con estado del modelo, descarga manual (~38 MB), borrado y «Probar reconocimiento local».
+- Sin Internet, Groq no se llama y se resuelve solo lo local: lo que necesita Internet lo dice, conserva el audio y
+  no se manda por WhatsApp. Con Internet y Groq Whisper caído, Decisions, la extracción y el envío a Instinct siguen
+  como hoy.
+- Con Vosk listo, Groq tiene un presupuesto acotado (8 s + 0,5 s por segundo de audio) en vez de ~59 s. Un circuito
+  propio del endpoint de transcripción saltea Groq tras fallas repetidas, una cuota (`Retry-After`) o una clave
+  rechazada, y el próximo pedido real lo prueba.
+- Con texto local, los comandos sensibles o con parámetros dudosos muestran lo reconocido y piden confirmación; los
+  simples y claros se ejecutan.
+- Un solo modelo en memoria para la alarma, el respaldo y el Centro de salud, con conteo de usos: nadie lo cierra
+  mientras otro lo usa. «Borrar el modelo» se deshabilita mientras alguna función lo necesite.
+- Centro de salud: `voice.vosk_diagnostics` pasa a `voice.local_transcription` (sin perder la evidencia vieja),
+  nuevas etapas de latencia y contadores de proveedor, motivo y resultado. El reconocimiento local con gramática
+  cerrada para diagnóstico se reemplazó por esta transcripción de vocabulario abierto.
+- Presupuesto, ventana del modelo y umbrales de confianza no se midieron en un teléfono.
+  [Diseño, tabla de fallas y protocolo de pruebas](../TRANSCRIPCION-RESPALDO.md).
+
 ## Rendimiento, costo y arquitectura
 
 - **Latencia de voz** en el Centro de salud: por día, p50 y p95 de cada pedido de voz desde el fin del habla hasta el resultado, separados por etapa (transcripción, parser local, Decisions, extracción y respaldo de Groq). Se guardan solo duraciones, de los últimos 7 días, en un archivo local fuera de los backups.

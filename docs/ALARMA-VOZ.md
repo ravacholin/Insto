@@ -73,7 +73,7 @@ El registro dice qué estrategia abrió la pantalla.
 | --- | --- | --- |
 | Acceso a notificaciones («Insto · notificaciones») | ver que suena el Reloj | botón en Ajustes |
 | Micrófono (`RECORD_AUDIO`) | escuchar | diálogo del sistema |
-| Modelo descargado (~40 MB, 57 MB descomprimido) | reconocer sin conexión | botón «Descargar modelo» |
+| Modelo descargado (~38 MB, 57 MB descomprimido; compartido con la transcripción de respaldo) | reconocer sin conexión | botón «Descargar modelo» |
 | Asistente predeterminado **o** pantalla completa (`USE_FULL_SCREEN_INTENT`) | abrir la pantalla sola | botones en Ajustes |
 | Notificaciones de Insto (`POST_NOTIFICATIONS`) | estrategias 2 y 3 | diálogo del sistema |
 | Batería «Sin restricciones» | Motorola mata servicios con facilidad | Info de la app → Batería |
@@ -86,7 +86,14 @@ inicia **solo** desde la activity visible (`onResume`), con `FOREGROUND_SERVICE_
 `vosk-model-small-es-0.42` desde `https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip`. No va en el
 APK. Se descarga al activar la función, con progreso visible, a `cacheDir`; se verifica el tamaño
 (39 817 833 bytes) y el SHA-256 (`09b23988…c6511f`, en `AlarmVoiceModel`) antes de descomprimirlo en
-`filesDir/vosk/`. Sin modelo la función no se puede activar. «Borrar el modelo» la desactiva.
+`filesDir/vosk/`. Sin modelo la función no se puede activar.
+
+El modelo es **compartido** con la [transcripción de respaldo](TRANSCRIPCION-RESPALDO.md): una sola instalación y
+una sola instancia en memoria (`LocalSpeechModel`). La alarma lo precarga al detectar el Reloj y toma un *lease*
+mientras escucha; el modelo se cierra solo cuando nadie lo usa, así que una transcripción en curso no lo pierde
+cuando la alarma termina, ni la alarma cuando termina una transcripción. «Borrar el modelo» ya no desactiva la
+función: está deshabilitado mientras alguna función habilitada lo necesita («Callar alarma con la voz»,
+«Transcripción de respaldo») y dice cuál. La descarga y su diálogo son los mismos en las dos pantallas.
 
 El modelo chico no tiene «pará» en su vocabulario, pero sí «para»: por eso la gramática lleva cada palabra tal
 cual y sin tilde (Vosk ignora la forma que no conoce) y la comparación es sin tildes. «basta», «listo» y «ok» están.

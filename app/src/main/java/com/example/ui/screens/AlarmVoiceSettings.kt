@@ -16,10 +16,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -30,13 +28,13 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.alarmvoice.AlarmVoiceCoordinator
 import com.example.alarmvoice.AlarmVoiceDiagnostics
 import com.example.alarmvoice.AlarmVoiceLog
@@ -50,10 +48,7 @@ import com.example.ui.components.SettingsSwitch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 internal const val ALARM_VOICE_EXPLANATION =
@@ -70,15 +65,14 @@ fun AlarmVoiceSettingsSection() {
   val context = LocalContext.current
   val settings = remember { AlarmVoiceSettings(context) }
   val model = remember { AlarmVoiceModel(context) }
-  val scope = rememberCoroutineScope()
   var revision by remember { mutableIntStateOf(0) }
   LifecycleResumeEffect(Unit) { revision++; onPauseOrDispose { } }
   val enabled = remember(revision) { settings.isEnabled() }
   val installed = remember(revision) { model.isInstalled() }
-  var progress by remember { mutableStateOf<Float?>(null) }
-  var downloadError by remember { mutableStateOf<String?>(null) }
-  var download by remember { mutableStateOf<Job?>(null) }
+  val download = rememberLocalSpeechModelDownload()
   var askDownload by remember { mutableStateOf(false) }
+  val prefs by remember { com.example.data.AssistantPreferencesRepository(context) }.preferencesFlow
+    .collectAsStateWithLifecycle(initialValue = null)
   val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { revision++ }
   val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { revision++ }
   val assistantRole = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { revision++ }
@@ -91,22 +85,9 @@ fun AlarmVoiceSettingsSection() {
       notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
   }
 
-  fun startDownload(enableAfter: Boolean) {
-    downloadError = null
-    progress = 0f
-    download = scope.launch {
-      try {
-        withContext(Dispatchers.IO) { model.download { p -> progress = p } }
-        progress = null
-        revision++
-        if (enableAfter) turnOn()
-      } catch (e: CancellationException) {
-        progress = null; throw e
-      } catch (e: Throwable) {
-        progress = null
-        downloadError = e.message ?: "No se pudo descargar el modelo (${e.javaClass.simpleName})."
-      }
-    }
+  fun startDownload(enableAfter: Boolean) = download.start {
+    revision++
+    if (enableAfter) turnOn()
   }
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("alarm_voice_settings")) {
@@ -114,17 +95,13 @@ fun AlarmVoiceSettingsSection() {
     SettingsSwitch("Callar alarma con la voz", enabled, { value ->
       if (value) { if (installed) turnOn() else askDownload = true } else { settings.setEnabled(false); revision++ }
     }, if (installed) "Apagada por defecto. Con el switch apagado Insto no mira las notificaciones del Reloj."
-    else "Necesita descargar el modelo de voz en español (unos 40 MB) antes de activarse.")
+    else "Necesita descargar el modelo de voz en español (unos ${LocalSpeechModelInfo.SIZE_MB} MB) antes de activarse.")
 
-    progress?.let { p ->
-      Text("Descargando el modelo: ${(p * 100).toInt()} %", style = MaterialTheme.typography.bodyMedium)
-      LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-      TextButton(onClick = { download?.cancel(); progress = null }) { Text("Cancelar descarga") }
-    }
-    downloadError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
+    LocalSpeechModelDownloadProgress(download)
 
     HorizontalDivider()
-    Requirements(revision, installed, progress != null, onDownload = { startDownload(enableAfter = false) },
+    Requirements(revision, installed, download.running, prefs?.localTranscriptionFallbackEnabled == true,
+      onDownload = { startDownload(enableAfter = false) },
       onMic = { mic.launch(Manifest.permission.RECORD_AUDIO) },
       onNotifications = { if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
       onAssistant = { runCatching { assistantRole.launch(AssistantRoleHelper.buildSetDefaultAssistantIntent(context)) } },
@@ -165,7 +142,7 @@ fun AlarmVoiceSettingsSection() {
       }
     }
 
-    OutlinedButton(enabled = installed && progress == null, onClick = {
+    OutlinedButton(enabled = installed && !download.running, onClick = {
       if (!hasMic(context)) mic.launch(Manifest.permission.RECORD_AUDIO)
       else context.startActivity(AlarmVoiceCoordinator.activityIntent(context, -1L, AlarmVoiceCoordinator.STRATEGY_TEST, test = true))
     }, modifier = Modifier.testTag("alarm_voice_test")) { Text("Probar el reconocimiento") }
@@ -174,22 +151,8 @@ fun AlarmVoiceSettingsSection() {
     Diagnostics(settings, revision) { revision++ }
   }
 
-  if (askDownload) {
-    AlertDialog(
-      onDismissRequest = { askDownload = false },
-      title = { Text("Descargar el modelo de voz") },
-      text = {
-        Text("Para reconocer tus palabras sin conexión Insto necesita el modelo chico de español de Vosk " +
-          "(unos 40 MB), desde alphacephei.com. Se verifica su integridad y queda solo en este teléfono. " +
-          "Conviene usar Wi-Fi.")
-      },
-      dismissButton = { TextButton(onClick = { askDownload = false }) { Text("Cancelar") } },
-      confirmButton = {
-        TextButton(onClick = { askDownload = false; startDownload(enableAfter = true) },
-          modifier = Modifier.testTag("alarm_voice_download")) { Text("Descargar y activar") }
-      },
-    )
-  }
+  if (askDownload) LocalSpeechModelDownloadDialog("Descargar y activar",
+    onConfirm = { askDownload = false; startDownload(enableAfter = true) }, onDismiss = { askDownload = false })
 }
 
 private fun diagnosticTime(at: Long): String = SimpleDateFormat("d MMM, HH:mm:ss", Locale.getDefault()).format(Date(at))
@@ -218,6 +181,7 @@ private fun Requirements(
   revision: Int,
   installed: Boolean,
   downloading: Boolean,
+  fallbackEnabled: Boolean,
   onDownload: () -> Unit,
   onMic: () -> Unit,
   onNotifications: () -> Unit,
@@ -242,7 +206,7 @@ private fun Requirements(
   Requirement(mic, "Micrófono", "Para escuchar tu palabra mientras suena la alarma.") {
     OutlinedButton(onClick = onMic) { Text("Permitir micrófono") }
   }
-  Requirement(installed, "Modelo de voz descargado", "Unos 40 MB; el reconocimiento funciona sin conexión.") {
+  Requirement(installed, "Modelo de voz descargado", "Unos ${LocalSpeechModelInfo.SIZE_MB} MB; el reconocimiento funciona sin conexión.") {
     OutlinedButton(enabled = !downloading, onClick = onDownload) { Text("Descargar modelo") }
   }
   if (installed) {
@@ -270,9 +234,9 @@ private fun Requirements(
     OutlinedButton(onClick = { open(appDetails) }) { Text("Abrir info de la app") }
     TextButton(onClick = { open(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) }) { Text("Lista de optimización de batería") }
   }
-  if (installed) TextButton(onClick = {
-    AlarmVoiceSettings(context).setEnabled(false); model.delete(); onChanged()
-  }) { Text("Borrar el modelo (desactiva la función)", color = MaterialTheme.colorScheme.error) }
+  if (installed) LocalSpeechModelDeleteButton(model, remember(revision, fallbackEnabled) {
+    LocalSpeechModelInfo.users(context, fallbackEnabled)
+  }, onDeleted = onChanged)
   TextButton(onClick = onChanged) { Text("Revisar de nuevo") }
 }
 

@@ -132,7 +132,7 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
     add("voice.recognizer", "Reconocimiento de Android") {
       status(if (SpeechRecognizer.isRecognitionAvailable(app)) HealthCode.PREFLIGHT else HealthCode.UNSUPPORTED)
     }
-    add("voice.vosk_diagnostics", "Reconocimiento local para diagnóstico") { configured(modelInstalled()) }
+    add(LOCAL_TRANSCRIPTION, "Transcripción local de respaldo") { configured(modelInstalled()) }
     add("voice.tts", "Síntesis de voz") {
       val services = app.packageManager.queryIntentServices(Intent("android.intent.action.TTS_SERVICE"), 0)
       status(if (services.isEmpty()) HealthCode.UNSUPPORTED else HealthCode.PREFLIGHT)
@@ -151,8 +151,9 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
     add(HealthCheck("vosk.test", "Probar carga de Vosk", timeoutMillis = 12_000L, effect = HealthEffect.RESOURCE, verifies = "vosk.load") {
       if (!model.hasRequiredFiles()) status(HealthCode.MODEL_FILES)
       else runInterruptible {
-        status(try { org.vosk.Model(model.directory.absolutePath).let { it.close(); HealthCode.VERIFIED } }
-        catch (_: Exception) { HealthCode.MODEL_LOAD }, evidence = HealthEvidence.ACTIVE_TEST)
+        // The shared instance: a test never loads a second copy beside the alarm's or the transcription's.
+        status(com.example.speech.LocalSpeechModel.obtain(app)?.let { it.close(); HealthCode.VERIFIED } ?: HealthCode.MODEL_LOAD,
+          evidence = HealthEvidence.ACTIVE_TEST)
       }
     })
     LocalIntentRegistry.default.definitions.filter { it.unavailable != null }.forEach {
@@ -174,6 +175,11 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
   }
 
   private fun modelInstalled() = AlarmVoiceModel(app).hasRequiredFiles()
+
+  companion object {
+    /** Replaces «voice.vosk_diagnostics» (until 1.35): its stored evidence is read under this id. */
+    const val LOCAL_TRANSCRIPTION = "voice.local_transcription"
+  }
 
   private fun granted(name: String) = app.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED
 }

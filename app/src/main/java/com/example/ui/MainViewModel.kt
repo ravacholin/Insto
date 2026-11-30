@@ -164,6 +164,9 @@ data class FloatingAssistantState(
       appOptions.isEmpty() && contactOptions.isEmpty()
 }
 
+/** The pill's status while the local recognizer transcribes (Groq failed or there is no Internet). */
+private const val LOCAL_RECOGNITION_STATUS = "Reconocimiento local…"
+
 class MainViewModel @JvmOverloads constructor(
   application: Application,
   private val floatingCapture: FloatingAudioCapture = FloatingVoiceCapture(application),
@@ -180,6 +183,8 @@ class MainViewModel @JvmOverloads constructor(
   private val operationalContext: com.example.phone.OperationalContext = com.example.phone.OperationalContext.shared,
   /** SMN temperature and rain queries; process-wide in-memory cache and cooldown. */
   private val weather: com.example.phone.weather.WeatherQueries = com.example.phone.weather.SmnWeatherService.shared,
+  /** Process-wide: the panel's ViewModel is recreated on every opening, Groq's transcription health is not. */
+  transcriptionBreaker: com.example.speech.TranscriptionCircuitBreaker = com.example.speech.TranscriptionCircuitBreaker.shared,
 ) : AndroidViewModel(application) {
 
   private val repository = AssistantPreferencesRepository(application)
@@ -199,9 +204,43 @@ class MainViewModel @JvmOverloads constructor(
   private fun liveContact(prefs: AssistantPreferences) =
     ContextRoutingEngine.resolveRoute(getApplication(), prefs).contact ?: prefs.pinnedContact
   private val vocabularyHints = VocabularyHintProvider(application, learnedPhrases)
-  private val audioTranscriber = audioTranscriber ?: GroqTranscriber(
+  private val remoteTranscriber = audioTranscriber ?: GroqTranscriber(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
   )
+  /** The local recognizer used when Groq fails («Transcripción de respaldo»). A seam for tests. */
+  internal var localTranscriber: com.example.speech.LocalTranscriber = com.example.speech.VoskLocalTranscriber(application)
+  /** Validated Internet now. A seam for tests. */
+  internal var networkAvailable: () -> Boolean = { application.internetValidated() }
+  /**
+   * Groq Whisper, with the local model only when Groq or the network fails. With the switch off or without the model
+   * it is exactly [remoteTranscriber]. See docs/TRANSCRIPCION-RESPALDO.md.
+   */
+  private val audioTranscriber = com.example.speech.FallbackAudioTranscriber(
+    remote = remoteTranscriber,
+    local = object : com.example.speech.LocalTranscriber {
+      override fun isReady() = localTranscriber.isReady()
+      // Decoding and recognition are CPU work: off the main thread.
+      override suspend fun transcribe(file: java.io.File) = withContext(audioDispatcher) { localTranscriber.transcribe(file) }
+    },
+    enabled = { livePreferences().localTranscriptionFallbackEnabled },
+    online = { networkAvailable() },
+    keyFingerprint = { GroqKeyStore(application).readValue()?.trim().orEmpty().hashCode() },
+    breaker = transcriptionBreaker,
+    clock = monotonicClock,
+    onLocal = {
+      // Discreet: the pill's status says which recognizer is listening.
+      if (transcribingAudio) floatingState.value = floatingState.value.copy(status = LOCAL_RECOGNITION_STATUS)
+    },
+    onCircuitOpened = { com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.TRANSCRIPTION_CIRCUIT_OPENED) },
+  )
+  /** The last transcription made on the phone, to recognize its text when a retry reuses it. */
+  private var lastLocalTranscription: com.example.speech.Transcription? = null
+  /** The request in progress came from the local recognizer: confidence rules and metrics apply. */
+  private var localRequest: com.example.speech.Transcription? = null
+  /** The request in progress came from the local recognizer without Internet: nothing remote is tried. */
+  private var offlinePipeline = false
+  /** A command waiting for the confirmation that [com.example.speech.LocalTranscriptionPolicy] asked for. */
+  private var localCheckCommand: PhoneCommand? = null
   private val recorder = VoiceRecorderManager(application)
   private val voiceLatencyStore by lazy { com.example.audio.VoiceLatencyStore(getApplication()) }
   private val floatingState = MutableStateFlow(FloatingAssistantState())
@@ -228,9 +267,6 @@ class MainViewModel @JvmOverloads constructor(
 
   fun resumeFloatingAssistant() { floatingPaused = false }
 
-  /** The local diagnostic recognizer tried when the remote transcription fails. A seam for tests. */
-  internal var localTranscriptionFallback: suspend (java.io.File) -> String? =
-    { com.example.speech.HealthSpeechRecognition.recognize(getApplication(), it) }
   /** Tests: the code each remote transcription reports to the Centro de salud (ai.transcription). */
   internal var transcriptionHealthObserver: ((HealthCode) -> Unit)? = null
   private val shortcutEngine = AndroidShortcutEngine.of(application)
@@ -243,7 +279,8 @@ class MainViewModel @JvmOverloads constructor(
   private val geminiCoordinator = GeminiCoordinator(hybridRouter, structuredExtractor,
     verifier = groqInterpreter, fallback = groqFallback ?: groqInterpreter, lookupLearnedPhrase = learnedPhrases::lookup,
     lookupLearnedPattern = learnedPhrases::lookupPattern, operationalContext = operationalContext,
-    parseWithShortcuts = phoneParser::parse, resolveShortcutWithDecisions = ::resolveShortcutWithDecisions)
+    parseWithShortcuts = phoneParser::parse, resolveShortcutWithDecisions = ::resolveShortcutWithDecisions,
+    online = { !offlinePipeline })
 
   private suspend fun resolveShortcutWithDecisions(text: String): PhoneRoute? {
     val target = ShortcutResolver.explicitTarget(text) ?: return null
@@ -457,6 +494,7 @@ class MainViewModel @JvmOverloads constructor(
    * The answer is text on the floating surface only: no browser, WhatsApp, Instinct or speech.
    */
   private fun queryFloatingWeather(command: PhoneCommand.Platform) {
+    if (offlinePipeline) { needsInternet(); return }
     val generation = floatingGeneration
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Consultando el SMN…", error = null)
     viewModelScope.launch {
@@ -540,8 +578,11 @@ class MainViewModel @JvmOverloads constructor(
     val command = confirmation ?: return
     learnedCommandConfirmation = false
     confirmation = null
+    // The confirmation of a local transcription checks the text only: the command's own confirmations still follow.
+    val localCheck = localCheckCommand == command
+    localCheckCommand = null
     floatingState.value = floatingState.value.copy(needsConfirmation = false)
-    if (accept) runPhoneCommand(command, confirmed = true, learning = learning)
+    if (accept) runPhoneCommand(command, confirmed = !localCheck, learning = learning)
     else if (activeWorkflow() != null) cancelFloatingWorkflow()
     else floatingState.value = floatingState.value.copy(status = "Pedido cancelado.")
   }
@@ -661,6 +702,9 @@ class MainViewModel @JvmOverloads constructor(
       syncWorkflow(); return
     }
     if (learning != null && result.stopwatchAutomation == null) learnedPhrases.saveConfirmed(learning, command, result)
+    if (localRequest != null && result.confirmation == null &&
+      (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF))
+      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_EXECUTED)
     patternExample?.let { (request, proposed) ->
       // A pending confirmation keeps the example until the same command is executed.
       if (proposed == command && result.confirmation == null) {
@@ -995,6 +1039,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private fun openChatGptSearch(query: String, onDispatched: () -> Unit) {
+    if (offlinePipeline) { needsInternet(); return }
     val url = Uri.parse("https://chatgpt.com/").buildUpon()
       .appendQueryParameter("q", query)
       .appendQueryParameter("hints", "search")
@@ -1087,6 +1132,9 @@ class MainViewModel @JvmOverloads constructor(
           queryFloatingCalendar(result.command)
         } else if (result.command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(result.command)) {
           queryFloatingWeather(result.command)
+        } else if (localRequest?.let { com.example.speech.LocalTranscriptionPolicy.decide(result.command, it.confidence) } ==
+          com.example.speech.LocalTranscriptionPolicy.Decision.CONFIRM) {
+          confirmLocalTranscription(result.command)
         } else runPhoneCommand(result.command)
       }
       is InterpretationResult.Clarification -> {
@@ -1137,6 +1185,25 @@ class MainViewModel @JvmOverloads constructor(
       }
     }
     return true
+  }
+
+  /**
+   * A command whose text came from the local recognizer, sensitive or with uncertain parameters: the recognized
+   * text is shown and nothing runs until it is confirmed. The audio stays to retry or edit; after the confirmation
+   * the command's own confirmations (a message, a temporary mode) still apply.
+   */
+  private fun confirmLocalTranscription(command: PhoneCommand) {
+    com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_CONFIRMATION)
+    localCheckCommand = command
+    confirmation = command
+    retainLocalAudio = true
+    sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
+    val heard = localRequest?.text?.let { " Entendí «$it»." } ?: ""
+    floatingState.value = floatingState.value.copy(
+      mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
+      needsConfirmation = true, error = null,
+      status = "Reconocimiento local, sin Groq.$heard ${PhoneCommandCodec.summary(command)}. " +
+        "Confirmá si es correcto, o editá o reintentá el pedido.")
   }
 
   private fun confirmRepeat(command: PhoneCommand) {
@@ -1360,7 +1427,7 @@ class MainViewModel @JvmOverloads constructor(
         val mode = floatingState.value.mode
         if (generation != floatingGeneration || floatingPaused ||
           mode != FloatingMode.LISTENING && mode != FloatingMode.RECORDING) { file.delete(); return@launch }
-        floatingSession.speculate(viewModelScope, generation, file, lastSpeechMs) { audioTranscriber.transcribe(it) }
+        floatingSession.speculate(viewModelScope, generation, file, lastSpeechMs) { audioTranscriber.transcribeSpeculation(it) }
       }
     }
     override fun onSpeculationInvalidated(lastSpeechMs: Long) {
@@ -1540,7 +1607,12 @@ class MainViewModel @JvmOverloads constructor(
    * handoff (the ViewModel is cleared), and then the brief context remains for the next order until it expires.
    */
   fun dismissFloatingAssistant(endOperationalContext: Boolean = true) {
-    if (endOperationalContext) operationalContext.clear()
+    if (endOperationalContext) {
+      operationalContext.clear()
+      // The person closed the assistant: the local model's short keep-alive ends now (a ringing alarm keeps its own).
+      com.example.speech.LocalSpeechModel.trim()
+    }
+    localRequest = null; offlinePipeline = false; localCheckCommand = null
     proposals.handBackProposals()
     proposals.endRunningProposal("se cerró el asistente antes de confirmarla; no se ejecutó.")
     proposals.proposalCommand = null
@@ -1614,12 +1686,21 @@ class MainViewModel @JvmOverloads constructor(
       val reusedTranscript = pendingTranscript != null
       // From the cut on: with a speculation this is only what is still left to wait, so the gain shows in latency.
       val transcriptionStarted = monotonicClock()
-      var offlineDiagnostic = false
+      offlinePipeline = false
+      localRequest = null
+      val fallbackActive = audioTranscriber.active()
+      var result: com.example.speech.Transcription? = null
       val transcript = try {
         pendingTranscript ?: speculation?.let { floatingSession.awaitSpeculation(it, finalLastSpeechMs) } ?: try {
-          audioTranscriber.transcribe(audio.file).also {
-            require(it.isNotBlank()) { "La grabación no produjo una transcripción." }
-          }
+          audioTranscriber.transcribeDetailed(audio.file).also {
+            require(it.text.isNotBlank()) { "La grabación no produjo una transcripción." }
+            result = it
+            // Groq failed and the local recognizer took over: the failure still counts for the Centro de salud.
+            it.remoteFailure?.let { failure ->
+              transcriptionHealthObserver?.invoke(failure.healthCode)
+              health?.report("ai.transcription", failure.healthCode, it.remoteMillis, null, executionRef = executionRef)
+            }
+          }.text
         } catch (failure: Exception) {
           if (failure is kotlinx.coroutines.CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) throw failure
           // Low confidence (Part B, TranscriptionConfidence): Groq answered well, so the health records success and
@@ -1636,15 +1717,14 @@ class MainViewModel @JvmOverloads constructor(
             is kotlinx.coroutines.TimeoutCancellationException -> HealthCode.TIMEOUT
             else -> HealthCode.INTERPRETATION
           }
-          val local = withContext(audioDispatcher) { localTranscriptionFallback(audio.file) }
-          transcriptionHealthObserver?.invoke(code)
-          health?.report("ai.transcription", code, monotonicClock() - transcriptionStarted,
-            if (local == null) HealthStage.TRANSCRIPTION else null, executionRef = executionRef)
-          if (local == null) throw failure
-          offlineDiagnostic = true
-          local
-        }.also {
-          require(it.isNotBlank()) { "La grabación no produjo una transcripción." }
+          // Groq skipped (no network, open circuit): there is no provider failure to report.
+          if ((failure as? TranscriptionException)?.remoteSkipped != true) {
+            transcriptionHealthObserver?.invoke(code)
+            health?.report("ai.transcription", code, monotonicClock() - transcriptionStarted,
+              HealthStage.TRANSCRIPTION, executionRef = executionRef)
+          }
+          (failure as? TranscriptionException)?.localFailure?.let { local -> reportLocalFailure(local, executionRef) }
+          throw failure
         }
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
         if (generation == floatingGeneration) transcribingAudio = false
@@ -1661,6 +1741,9 @@ class MainViewModel @JvmOverloads constructor(
         if (transcriptionError?.doubtful == true) {
           // Noise or an invented text must not become a turn of the agent: the audio waits for a retry or a discard.
           retainDecisionRequest(doubtfulTranscriptionMessage(state))
+        } else if (fallbackActive && !networkAvailable()) {
+          // Without Internet WhatsApp could only queue the audio: it stays here, with what went wrong on the phone.
+          retainDecisionRequest(transcriptionError?.localFailure?.message ?: TranscriptionException.OFFLINE_MESSAGE)
         } else if (!attachingScreenshot && state.sourceContext == null && activeWorkflow() == null && workflowLoadError == null &&
           semanticDraft == null && clarification == null && confirmation == null && pendingQuery == null &&
           retryLocalCommand == null && state.appOptions.isEmpty() && state.contactOptions.isEmpty() &&
@@ -1673,10 +1756,22 @@ class MainViewModel @JvmOverloads constructor(
       }
       if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
       transcribingAudio = false
-      if (!reusedTranscript && !offlineDiagnostic) transcriptionHealthObserver?.invoke(HealthCode.VERIFIED)
+      // A retry of a local transcript is still a local request (same text, same confidence).
+      val local = result?.takeIf { it.source == com.example.speech.TranscriptionSource.LOCAL }
+        ?: lastLocalTranscription?.takeIf { reusedTranscript && it.text == transcript }
+      if (local != null) {
+        lastLocalTranscription = local
+        localRequest = local
+        offlinePipeline = !networkAvailable()
+      }
+      if (!reusedTranscript && local == null) transcriptionHealthObserver?.invoke(HealthCode.VERIFIED)
       if (!reusedTranscript) CapabilityHealthRuntime.current()?.report(
-        if (offlineDiagnostic) "voice.vosk_diagnostics" else "ai.transcription",
-        HealthCode.VERIFIED, monotonicClock() - transcriptionStarted, HealthStage.TRANSCRIPTION)
+        if (local != null) AndroidHealthChecks.LOCAL_TRANSCRIPTION else "ai.transcription",
+        HealthCode.VERIFIED, local?.localMillis ?: (monotonicClock() - transcriptionStarted), HealthStage.TRANSCRIPTION)
+      if (!reusedTranscript && local != null) {
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.TRANSCRIPTION_LOCAL)
+        local.fallbackReason?.let { com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.fallback(it)) }
+      }
       if (!reusedTranscript) updateVoiceLatency(floatingState.value.voiceLatency!!.copy(transcriptionMs = monotonicClock() - transcriptionStarted))
       if (attachingScreenshot) {
         audio.file.delete()
@@ -1698,9 +1793,10 @@ class MainViewModel @JvmOverloads constructor(
       val handled = try { withContext(timings) { routeFloatingRequest(transcript, onDispatched) } } finally {
         if (generation == floatingGeneration && isActive && !floatingPaused) {
           updateVoiceLatency(floatingState.value.voiceLatency!!.copy(interpretationMs = monotonicClock() - interpretationStarted))
-          if (!reusedAudio && !reusedTranscript) recordVoiceLatency(floatingState.value.voiceLatency!!, timings)
+          if (!reusedAudio && !reusedTranscript) recordVoiceLatency(floatingState.value.voiceLatency!!, timings, local)
         }
       }
+      if (handled && local != null) com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_RESOLVED)
       if (handled) {
         if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
         if (!retainLocalAudio) {
@@ -1719,6 +1815,31 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /**
+   * A local transcription without Internet that the phone cannot resolve: nothing is sent (WhatsApp would only queue
+   * it) and the audio stays for a retry once there is a connection.
+   */
+  private fun needsInternet() {
+    com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_NEEDS_INTERNET)
+    sessions.transition(floatingGeneration, com.example.session.SessionState.IDLE)
+    retainDecisionRequest(GeminiCoordinator.OFFLINE_MESSAGE)
+  }
+
+  /** What the local recognizer could not do, for the Centro de salud and the counters. No audio, no text. */
+  private fun reportLocalFailure(failure: com.example.speech.LocalTranscriptionException, executionRef: String?) {
+    val code = when (failure.kind) {
+      com.example.speech.LocalTranscriptionException.Kind.NOT_INSTALLED -> HealthCode.MODEL_FILES
+      com.example.speech.LocalTranscriptionException.Kind.MODEL_LOAD -> HealthCode.MODEL_LOAD
+      com.example.speech.LocalTranscriptionException.Kind.TIMEOUT -> HealthCode.TIMEOUT
+      else -> HealthCode.NO_RESULT
+    }
+    com.example.phone.LocalCounters.add(if (failure.kind == com.example.speech.LocalTranscriptionException.Kind.TOO_LONG)
+      com.example.phone.LocalCounters.Key.LOCAL_TOO_LONG
+      else com.example.phone.LocalCounters.Key.LOCAL_FAILED)
+    CapabilityHealthRuntime.current()?.report(AndroidHealthChecks.LOCAL_TRANSCRIPTION, code, stage = HealthStage.TRANSCRIPTION,
+      executionRef = executionRef)
+  }
+
+  /**
    * The panel offers «Abrir el chat y enviar a mano» only while the auto-send health is not ready (and not after an
    * uncertain send, when it only opens the chat): the message names it only when that button is on screen.
    */
@@ -1731,6 +1852,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private suspend fun dispatchFloatingAudio(audio: RecordedAudio, onDispatched: () -> Unit) {
+    if (offlinePipeline) { needsInternet(); return }
     if (!prepareFloatingAssistantWithPrefs()) return
     val contact = floatingContact
     val prefs = floatingPrefs
@@ -1846,6 +1968,8 @@ class MainViewModel @JvmOverloads constructor(
     val text = floatingState.value.text
     val generation = sessions.begin(com.example.session.SessionState.INTERPRETING)
     floatingPaused = false
+    // Typed text is the person's own: no local-transcription rules, the usual remote interpretation.
+    localRequest = null; offlinePipeline = false
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
       if (routeFloatingRequest(text, onDispatched)) return@launch
       if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
@@ -1855,10 +1979,18 @@ class MainViewModel @JvmOverloads constructor(
 
 
   /** Centro de salud: one complete voice request, from the end of speech to the result, by stage. Durations only. */
-  private fun recordVoiceLatency(latency: VoiceLatency, timings: com.example.phone.InterpretationTimings) {
+  private fun recordVoiceLatency(
+    latency: VoiceLatency, timings: com.example.phone.InterpretationTimings, local: com.example.speech.Transcription? = null,
+  ) {
     val sample = buildMap {
       put(com.example.audio.VoiceLatencyStage.TOTAL, latency.totalMs)
-      latency.transcriptionMs?.let { put(com.example.audio.VoiceLatencyStage.TRANSCRIPTION, it) }
+      // «Transcripción» stays Groq's: a local one has its own stage, plus the failed attempt and the model load.
+      if (local == null) latency.transcriptionMs?.let { put(com.example.audio.VoiceLatencyStage.TRANSCRIPTION, it) }
+      else {
+        local.localMillis?.let { put(com.example.audio.VoiceLatencyStage.LOCAL_TRANSCRIPTION, it) }
+        local.remoteMillis?.let { put(com.example.audio.VoiceLatencyStage.REMOTE_ATTEMPT, it) }
+        local.modelLoadMillis?.let { put(com.example.audio.VoiceLatencyStage.MODEL_LOAD, it) }
+      }
       timings.snapshot().forEach { (stage, millis) -> put(com.example.audio.VoiceLatencyStage.of(stage), millis) }
     }
     runCatching { voiceLatencyStore.record(sample) }
@@ -1870,6 +2002,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit) {
+    if (offlinePipeline) { needsInternet(); return }
     if (!prepareFloatingAssistantWithPrefs()) return
     val failureMode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING
     val contact = floatingContact

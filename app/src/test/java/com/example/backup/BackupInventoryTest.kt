@@ -101,4 +101,15 @@ class BackupInventoryTest {
     for (name in listOf("instinct-doorbell-endpoint", "instinct-doorbell-sealed", "instinct-doorbell-state.json", "instinct-executions.db"))
       assertNull(name, BackupInventory.named(name)!!.category)
   }
+
+  /** «Usar reconocimiento local si Groq falla» travels with the assistant settings; the model never does. */
+  @Test fun `the transcription fallback switch is exported and the model stays on the phone`() {
+    val switch = BackupInventory.named("local_transcription_fallback")!!
+    assertEquals(BackupInventory.Class.CONFIG, switch.cls)
+    assertEquals(BackupCategory.ASSISTANT, switch.category)
+    assertTrue("local_transcription_fallback" in com.example.data.AssistantPreferencesRepository.BACKUP_KEYS)
+    val model = BackupInventory.named("vosk")!!
+    assertEquals(BackupInventory.Class.DEVICE_BOUND, model.cls)
+    assertNull(model.category)
+  }
 }
