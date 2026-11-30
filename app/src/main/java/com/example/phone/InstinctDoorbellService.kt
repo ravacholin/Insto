@@ -317,7 +317,7 @@ object InstinctDoorbell {
       InstinctDoorbellPolicy.afterRing(it).copy(rings = it.rings + 1, lastRingAt = clock(), badPayloads = it.badPayloads + if (malformed) 1 else 0)
     }
     // «Latido del timbre»: it rang, so it is no longer mute; the notice goes by itself.
-    if (before.missedRings > 0 && after.missedRings == 0) mutedNotice(app, show = false)
+    if (before.missedRings > 0 && after.missedRings == 0) mutedNotice(app, false)
     if (InstinctMailboxSettings(app).blocker() != null) return
     // The backup poll slows down to 15 minutes while rings arrive.
     InstinctMailbox.rearm(app)

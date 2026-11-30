@@ -63,8 +63,9 @@ def download(item):
             urllib.request.urlretrieve(base + artifact, partial)
             break
         except urllib.error.HTTPError as error:
-            if error.code not in (429, 500, 502, 503, 504) or attempt == 5:
-                raise
+            # A 404 from one mirror (a CDN edge that has not synced yet) is retried on the other one.
+            if error.code not in (404, 429, 500, 502, 503, 504) or attempt == 5:
+                raise urllib.error.HTTPError(error.url, error.code, f"{error.msg} ({base + artifact})", error.hdrs, error.fp)
         except urllib.error.URLError:
             if attempt == 5:
                 raise
