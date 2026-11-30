@@ -114,4 +114,6 @@ data class AssistantPreferences(
   val recentLogs: List<PingActionLog> = emptyList(),
   val groqVocabularyEnabled: Boolean = true,
   val groqPinnedContactHintsEnabled: Boolean = false,
+  /** «Transcripción anticipada»: upload the utterance during a pause, before the end of the trailing silence. */
+  val earlyTranscriptionEnabled: Boolean = true,
 )

@@ -85,13 +85,13 @@ class PhrasesSection(private val store: LearnedPhraseStore) : BackupSection {
 /** Keys through the existing secure stores. The Gemini key is saved without turning Decisions on by itself. */
 class StoreCredentialAccess(context: Context) : CredentialAccess {
   private val groq = GroqKeyStore(context, "groq")
-  private val geminiKeys = GroqKeyStore(context, "gemini")
   private val gemini = GeminiSettings(context)
   override fun groqKey() = groq.readValue()
   override fun saveGroqKey(value: String) = groq.save(value)
   override fun clearGroqKey() = groq.clear()
   override fun geminiKey() = gemini.readKey()
-  override fun saveGeminiKey(value: String) = geminiKeys.save(value)
+  // Through GeminiSettings so its process cache (a usable key, the switch) is invalidated.
+  override fun saveGeminiKey(value: String) = gemini.restoreKey(value)
   override fun clearGeminiKey() = gemini.clear()
   override fun geminiEnabled() = gemini.enabledFlag()
   override fun setGeminiEnabled(value: Boolean) = gemini.setEnabled(value)

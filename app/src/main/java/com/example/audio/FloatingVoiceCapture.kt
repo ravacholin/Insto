@@ -65,9 +65,19 @@ class FloatingVoiceCapture internal constructor(
     val amplitude: Float = 0f,
     val error: String? = null,
     val speechEndAtMs: Long? = null,
+    /** [VoiceSessionPolicy.lastSpeechMs] once speech is recorded: identifies a speculation of this utterance. */
+    val lastSpeechMs: Long? = null,
   )
-  private class Session(val input: CaptureInput) {
+  /** A speculative copy of the utterance until [lastSpeechMs]; [delivered] once its listener has it. */
+  private class Speculation(val lastSpeechMs: Long, val file: File) { var delivered = false }
+  private class Session(val input: CaptureInput, val listener: SpeculationListener?) {
     var output: File? = null
+    var directory: File? = null
+    /** Guarded by the session: speculations, the current one and whether the session ended. */
+    val speculations = mutableListOf<Speculation>()
+    var currentSpeculation: Long? = null
+    var ended = false
+    @Volatile var cancelled = false
     var worker: Thread? = null
     @Volatile var running = false
     @Volatile var hasSpeech = false
@@ -78,16 +88,20 @@ class FloatingVoiceCapture internal constructor(
   }
   @Volatile private var active: Session? = null
   @Volatile private var lastSnapshot = Snapshot()
+  @Volatile private var speculationListener: SpeculationListener? = null
+
+  override fun setSpeculationListener(listener: SpeculationListener?) { speculationListener = listener }
   override val snapshot: Snapshot get() = active?.snapshot ?: lastSnapshot
 
   override fun start(): Result<Unit> = runCatching {
     cancel()
     lastSnapshot = Snapshot()
-    val session = Session(openInput())
+    val session = Session(openInput(), speculationListener)
     active = session
     val detector = newDetector()
     try {
       val dir = directory().apply { mkdirs() }
+      session.directory = dir
       session.output = File.createTempFile("instinct_", ".m4a", dir)
       session.running = true
       session.worker = thread(name = "InstinctVoiceCapture") { capture(session, detector) }
@@ -116,10 +130,21 @@ class FloatingVoiceCapture internal constructor(
     val started = clock()
     var writer: FrameWriter? = null
     var failure: Throwable? = null
+    // «Transcripción anticipada»: the PCM of the utterance (pre-roll, candidate and written frames), only with a
+    // listener. Utterances that speculate are shorter than 12 s; past this bound no copy is made.
+    val utterance = if (session.listener != null) ShortArray(MAX_SPECULATION_SAMPLES) else null
+    var utteranceSize = 0
+    var utteranceOverflow = false
+    fun keep(frame: ShortArray) {
+      if (utterance == null || utteranceOverflow) return
+      if (utteranceSize + frame.size > utterance.size) { utteranceOverflow = true; return }
+      System.arraycopy(frame, 0, utterance, utteranceSize, frame.size)
+      utteranceSize += frame.size
+    }
     fun open() = newWriter(checkNotNull(session.output)).also { opened ->
       writer = opened
       session.hasSpeech = true
-      while (pending.isNotEmpty()) opened.write(pending.removeFirst())
+      while (pending.isNotEmpty()) pending.removeFirst().also { opened.write(it); keep(it) }
     }
     try {
       var offset = 0
@@ -138,7 +163,7 @@ class FloatingVoiceCapture internal constructor(
         val elapsed = clock() - started
         val state = policy.update(elapsed, speech)
         val current = writer
-        if (current != null) current.write(frame)
+        if (current != null) { current.write(frame); keep(frame) }
         else {
           pending.addLast(frame.copyOf())
           val candidateFrames = policy.candidateStartMs?.let { ((elapsed - it) / VoiceSessionPolicy.FRAME_MS).toInt() + 1 } ?: 0
@@ -146,8 +171,16 @@ class FloatingVoiceCapture internal constructor(
           while (pending.size > keep) pending.removeFirst()
           if (state == VoiceSessionPolicy.State.RECORDING || state == VoiceSessionPolicy.State.SEND) open()
         }
+        if (utterance != null && writer != null && state == VoiceSessionPolicy.State.RECORDING) {
+          // The voice resumed after a copy: that copy no longer covers the utterance.
+          val previous = synchronized(session) { session.currentSpeculation }
+          if (previous != null && previous != policy.lastSpeechMs) invalidateSpeculation(session, previous)
+          if (!utteranceOverflow && policy.shouldSpeculate(elapsed))
+            speculate(session, policy.lastSpeechMs, utterance.copyOf(utteranceSize))
+        }
         session.snapshot = Snapshot(state, elapsed, frame.maxOf { abs(it.toInt()) } / 32768f,
-          speechEndAtMs = if (session.hasSpeech) started + policy.lastSpeechMs else null)
+          speechEndAtMs = if (session.hasSpeech) started + policy.lastSpeechMs else null,
+          lastSpeechMs = if (session.hasSpeech) policy.lastSpeechMs else null)
         if (state == VoiceSessionPolicy.State.IDLE || state == VoiceSessionPolicy.State.SEND) break
         check(elapsed < VoiceSessionPolicy.MAX_RECORDING_MS) { "Límite de 5 minutos alcanzado. Podés enviar el audio guardado." }
       }
@@ -167,6 +200,8 @@ class FloatingVoiceCapture internal constructor(
       if (failure == null) failure = error
     }
     failure?.let { session.snapshot = session.snapshot.copy(error = it.localizedMessage ?: "Error de micrófono o codificación") }
+    // Only a delivered copy of exactly the recorded utterance survives the session: its listener may reuse it.
+    endSpeculations(session, keep = if (failure == null && !session.cancelled && session.finalized) policy.lastSpeechMs else null)
     session.running = false
     runCatching { session.input.stop() }
     detector.close()
@@ -187,11 +222,63 @@ class FloatingVoiceCapture internal constructor(
 
   override fun cancel() {
     val session = detach() ?: return
+    session.cancelled = true
     stopInput(session) // Stop the microphone immediately; discard the file off Main.
     thread(name = "InstinctVoiceDiscard") {
       awaitRelease(session)
       session.output?.delete()
     }
+  }
+
+  /** Copies the utterance into a second AAC file off the capture thread; the recording in progress is not touched. */
+  private fun speculate(session: Session, lastSpeechMs: Long, pcm: ShortArray) {
+    synchronized(session) { if (session.ended) return; session.currentSpeculation = lastSpeechMs }
+    thread(name = "InstinctVoiceSpeculation", isDaemon = true) {
+      val dir = session.directory ?: return@thread
+      val file = runCatching { File.createTempFile(SPECULATION_PREFIX, ".m4a", dir) }.getOrNull() ?: return@thread
+      val speculation = Speculation(lastSpeechMs, file)
+      synchronized(session) {
+        if (session.ended || session.currentSpeculation != lastSpeechMs) { file.delete(); return@thread }
+        session.speculations += speculation
+      }
+      val encoded = runCatching {
+        val copy = newWriter(file)
+        try {
+          var offset = 0
+          while (offset < pcm.size) {
+            val end = minOf(offset + FRAME_SAMPLES, pcm.size)
+            copy.write(pcm.copyOfRange(offset, end))
+            offset = end
+          }
+        } finally { copy.close() }
+      }.isSuccess
+      synchronized(session) {
+        if (!encoded || session.ended || session.currentSpeculation != lastSpeechMs || speculation !in session.speculations) {
+          session.speculations.remove(speculation)
+          file.delete()
+          return@thread
+        }
+        speculation.delivered = true
+        // Under the lock: an invalidation of this copy can only reach the listener after it.
+        runCatching { session.listener?.onSpeculation(file, lastSpeechMs) }
+      }
+    }
+  }
+
+  private fun invalidateSpeculation(session: Session, lastSpeechMs: Long) = synchronized(session) {
+    if (session.currentSpeculation == lastSpeechMs) session.currentSpeculation = null
+    val stale = session.speculations.filter { it.lastSpeechMs == lastSpeechMs }
+    session.speculations.removeAll(stale)
+    stale.forEach { it.file.delete() }
+    if (stale.any { it.delivered }) runCatching { session.listener?.onSpeculationInvalidated(lastSpeechMs) }
+  }
+
+  /** The session ended: every copy is deleted, except a delivered one of exactly [keep], which its listener owns. */
+  private fun endSpeculations(session: Session, keep: Long?) = synchronized(session) {
+    session.ended = true
+    session.currentSpeculation = null
+    session.speculations.forEach { if (!(it.delivered && it.lastSpeechMs == keep)) it.file.delete() }
+    session.speculations.clear()
   }
 
   private fun detach(): Session? = synchronized(this) { active.also { active = null } }
@@ -213,6 +300,10 @@ class FloatingVoiceCapture internal constructor(
     const val MAX_PENDING_FRAMES = 250
     /** How often the capture asks Android whether it silenced the microphone: every 200 ms instead of every 20 ms. */
     const val SILENCE_CHECK_FRAMES = 10
+    /** 12 s of 16 kHz mono PCM: the longest utterance that speculates ([VoiceSessionPolicy.LONG_SPAN_MS]). */
+    const val MAX_SPECULATION_SAMPLES = 192_000
+    /** Speculative copies share the folder and the 24 h sweep of the recordings ("instinct_" prefix). */
+    const val SPECULATION_PREFIX = "instinct_spec_"
     /**
      * One second of 16 kHz mono PCM. When speech is confirmed the AAC encoder starts and the pre-roll is written at
      * once; a 200 ms buffer could overrun meanwhile and lose the first words.

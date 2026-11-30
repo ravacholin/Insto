@@ -39,6 +39,7 @@ class AssistantPreferencesRepository(private val context: Context) {
     val NIGHT_END_HOUR = intPreferencesKey("night_end_hour")
     val GROQ_VOCABULARY = booleanPreferencesKey("groq_vocabulary")
     val GROQ_PINNED_CONTACT_HINTS = booleanPreferencesKey("groq_pinned_contact_hints")
+    val EARLY_TRANSCRIPTION = booleanPreferencesKey("early_transcription")
     val RECENT_LOGS = stringPreferencesKey("recent_logs_json")
   }
 
@@ -127,6 +128,10 @@ class AssistantPreferencesRepository(private val context: Context) {
     context.assistantDataStore.edit { it[Keys.GROQ_VOCABULARY] = enabled }
   }
 
+  suspend fun setEarlyTranscriptionEnabled(enabled: Boolean) {
+    context.assistantDataStore.edit { it[Keys.EARLY_TRANSCRIPTION] = enabled }
+  }
+
   suspend fun setGroqPinnedContactHintsEnabled(enabled: Boolean) {
     context.assistantDataStore.edit { it[Keys.GROQ_PINNED_CONTACT_HINTS] = enabled }
   }
@@ -194,6 +199,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       "car_bt_auto_voice" to BackupType.BOOLEAN, "night_window_enabled" to BackupType.BOOLEAN,
       "night_start_hour" to BackupType.INT, "night_end_hour" to BackupType.INT,
       "groq_vocabulary" to BackupType.BOOLEAN, "groq_pinned_contact_hints" to BackupType.BOOLEAN,
+      "early_transcription" to BackupType.BOOLEAN,
     )
   }
 
@@ -276,6 +282,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       recentLogs = decodeLogs(prefs[Keys.RECENT_LOGS]),
       groqVocabularyEnabled = prefs[Keys.GROQ_VOCABULARY] ?: true,
       groqPinnedContactHintsEnabled = prefs[Keys.GROQ_PINNED_CONTACT_HINTS] ?: false,
+      earlyTranscriptionEnabled = prefs[Keys.EARLY_TRANSCRIPTION] ?: true,
     )
   }
 

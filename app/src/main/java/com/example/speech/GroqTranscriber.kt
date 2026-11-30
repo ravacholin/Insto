@@ -31,7 +31,7 @@ class GroqTranscriber(
     val body = MultipartBody.Builder().setType(MultipartBody.FORM)
       .addFormDataPart("model", "whisper-large-v3-turbo")
       .addFormDataPart("language", "es")
-      .addFormDataPart("response_format", "json")
+      .addFormDataPart("response_format", "verbose_json")
       .addFormDataPart("temperature", "0")
       .apply { prompt()?.takeIf { it.isNotBlank() }?.let { addFormDataPart("prompt", it) } }
       .addFormDataPart("file", "recording.m4a", AudioFileBody(file))
@@ -48,9 +48,13 @@ class GroqTranscriber(
             throw TranscriptionException(statusMessage(kind), kind == ProviderHttp.FailureKind.AUTH,
               providerHealth(code, body) ?: HealthCode.RESPONSE)
           }
-          val bytes = input().use { it.readBounded(256 * 1024) { ProviderHttp.ResponseTooLarge() } }
-          val text = JSONObject(bytes.toString(Charsets.UTF_8)).optString("text").trim()
+          val bytes = input().use { it.readBounded(MAX_RESPONSE_BYTES) { ProviderHttp.ResponseTooLarge() } }
+          val response = JSONObject(bytes.toString(Charsets.UTF_8))
+          val text = response.optString("text").trim()
           if (text.isBlank()) throw TranscriptionException("No se reconoció un pedido. El audio se conserva.")
+          // verbose_json: every segment doubtful (silence with an unlikely text, or a repetition) means Whisper
+          // probably invented it. Missing segments or fields accept the text, as with plain json.
+          if (TranscriptionConfidence.rejects(TranscriptionConfidence.segments(response))) throw TranscriptionException.doubtful()
           text
         }
       } catch (error: CancellationException) {
@@ -92,6 +96,11 @@ class GroqTranscriber(
   private companion object {
     const val TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
     const val MAX_AUDIO_BYTES = 24L * 1024 * 1024
+    /**
+     * verbose_json adds ~0.5 KB of metadata per segment (one per ≤30 s window): a panel recording (at most a few
+     * tens of seconds) answers in a few KB, far below this unchanged bound.
+     */
+    const val MAX_RESPONSE_BYTES = 256 * 1024
 
     fun statusMessage(kind: ProviderHttp.FailureKind): String = when (kind) {
       ProviderHttp.FailureKind.AUTH -> "Groq rechazó la clave. Revisala en la configuración."

@@ -90,6 +90,29 @@ class VoiceSessionPolicy {
 
   fun cancel() { state = State.IDLE }
 
+  /** The [lastSpeechMs] the last speculation was started for, or null: one speculation per pause. */
+  var speculatedSpeechMs: Long? = null
+    private set
+
+  /**
+   * «Transcripción anticipada»: whether to transcribe the utterance now, during a pause, instead of after the whole
+   * trailing silence. True once per pause, when recording, after [SPECULATE_AFTER_MS] of silence, for an utterance
+   * shorter than [LONG_SPAN_MS]; a true answer records the pause, so asking again for it answers false. When the
+   * voice resumes, [lastSpeechMs] moves on: the earlier speculation is stale ([speculationCurrent] is false) and the
+   * next pause may start another one. Does not change when the recording ends.
+   */
+  fun shouldSpeculate(elapsedMs: Long): Boolean {
+    if (state != State.RECORDING) return false
+    if (elapsedMs - lastSpeechMs < SPECULATE_AFTER_MS) return false
+    if (lastSpeechMs - (firstSpeechMs ?: lastSpeechMs) >= LONG_SPAN_MS) return false
+    if (speculatedSpeechMs == lastSpeechMs) return false
+    speculatedSpeechMs = lastSpeechMs
+    return true
+  }
+
+  /** Whether the last speculation still covers the whole utterance: no speech since it started. */
+  val speculationCurrent: Boolean get() = speculatedSpeechMs != null && speculatedSpeechMs == lastSpeechMs
+
   companion object {
     /** WebRTC VAD frame: 320 samples at 16 kHz. */
     const val FRAME_MS = 20L
@@ -109,6 +132,11 @@ class VoiceSessionPolicy {
     const val HESITATION_MS = 600L
     const val PAUSE_MARGIN_MS = 400L
     const val MAX_ADAPTIVE_MS = 2_000L
+    /**
+     * Silence after which a speculative transcription starts. Below [SHORT_TRAILING_MS], so it runs during the wait
+     * for the end of the utterance; above the 300–400 ms gaps between words, so it rarely starts mid-sentence.
+     */
+    const val SPECULATE_AFTER_MS = 450L
     /** Hard limit of one recording. */
     const val MAX_RECORDING_MS = 300_000L
   }

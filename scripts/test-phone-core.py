@@ -105,7 +105,7 @@ def main():
         "data/AssistantModels.kt", "backup/BackupCrypto.kt", "backup/BackupFormat.kt",
         "backup/ConfigurationBackupManager.kt", "backup/BackupSections.kt", "backup/InstinctBackupSection.kt", "backup/BackupInventory.kt",
         "whatsapp/PhoneNumberUtils.kt", "speech/AudioTranscriber.kt",
-        "speech/GroqTranscriber.kt", "speech/VocabularyHints.kt",
+        "speech/GroqTranscriber.kt", "speech/TranscriptionConfidence.kt", "speech/VocabularyHints.kt",
         "session/SessionLifecycle.kt", "session/ActionExecutionLedger.kt",
         # «Callar alarma con la voz» (1.25.0): detection, «Detener» choice and keyword matching, without Android.
         "alarmvoice/AlarmVoiceLogic.kt")]

@@ -266,6 +266,21 @@ class GroqSettingsActivity : ComponentActivity() {
                         },
                       )
                     }
+                    SettingsSection("Transcripción anticipada") {
+                      SettingsSwitch(
+                        "Transcribir durante la pausa",
+                        checked = assistantPrefs?.earlyTranscriptionEnabled == true,
+                        enabled = assistantPrefs != null,
+                        description = "Cuando hacés una pausa, Insto manda a Groq lo que dijiste sin esperar el final del " +
+                          "silencio. Si seguís hablando, se descarta y se manda el audio completo: cuesta un pedido más.",
+                        onCheckedChange = { enabled ->
+                          scope.launch {
+                            try { preferences.setEarlyTranscriptionEnabled(enabled) }
+                            catch (_: IOException) { message = "No se pudo guardar el ajuste de transcripción anticipada." }
+                          }
+                        },
+                      )
+                    }
                   }
                   SECTION_PHRASES -> LearnedPhrasesContent(learned, onMessage = { message = it })
                   else -> Unit

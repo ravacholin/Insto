@@ -20,6 +20,10 @@ object LocalCounters {
     POLL_BACKUP("poll.backup", "Sondeos del buzón de respaldo"),
     POLL_SKIPPED_DOORBELL("poll.skipped_doorbell", "Sondeos del panel evitados por el timbre sano"),
     MAILBOX_HTTP("mailbox.http", "Intercambios HTTP del buzón"),
+    TRANSCRIPTION_DOUBTFUL("transcription.doubtful", "Transcripciones rechazadas por baja confianza"),
+    SPECULATION_USED("speculation.used", "Transcripciones anticipadas usadas"),
+    SPECULATION_DISCARDED("speculation.discarded", "Transcripciones anticipadas descartadas"),
+    SPECULATION_FAILED("speculation.failed", "Transcripciones anticipadas fallidas"),
     ;
 
     companion object {

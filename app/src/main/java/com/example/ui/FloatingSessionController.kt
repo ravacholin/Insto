@@ -3,8 +3,15 @@ package com.example.ui
 import com.example.audio.FloatingAudioCapture
 import com.example.audio.RecordedAudio
 import com.example.session.SessionLifecycle
+import com.example.phone.LocalCounters
+import java.io.File
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -30,9 +37,89 @@ internal class FloatingSessionController(
   var transcribing = false
   var deciding = false
 
+  /**
+   * «Transcripción anticipada»: a transcription of a copy of the utterance made during a pause, for the capture of
+   * [generation]. Its result replaces the final upload only when the recording ends with the same [lastSpeechMs].
+   */
+  class Speculation(val generation: Long, val lastSpeechMs: Long, val file: File, val result: Deferred<String>) {
+    /** Used, failed or discarded: counted once. */
+    internal var resolved = false
+  }
+
+  var speculation: Speculation? = null
+    private set
+  /** Taken by the send in progress and not yet resolved: a pause or close still cancels it. */
+  private var taken: Speculation? = null
+
+  /**
+   * Starts transcribing [file] in [scope] with the same [transcribe] as the final upload (same prompt, same checks,
+   * including the low-confidence rejection). The request owns [file] and deletes it when it ends.
+   */
+  fun speculate(scope: CoroutineScope, generation: Long, file: File, lastSpeechMs: Long, transcribe: suspend (File) -> String) {
+    speculation?.let { previous -> speculation = null; dropSpeculation(previous) }
+    val result = scope.async { try { transcribe(file) } finally { file.delete() } }
+    speculation = Speculation(generation, lastSpeechMs, file, result)
+  }
+
+  /** The voice resumed after the copy for [lastSpeechMs]: that request is cancelled. */
+  fun invalidateSpeculation(lastSpeechMs: Long) {
+    if (speculation?.lastSpeechMs == lastSpeechMs) discardSpeculation()
+  }
+
+  /** Pause, close, a new capture or text: the speculation in progress, if any, is cancelled and counted as discarded. */
+  fun discardSpeculation() {
+    taken?.let(::dropSpeculation)
+    val current = speculation ?: return
+    speculation = null
+    dropSpeculation(current)
+  }
+
+  /** The speculation of the capture of [generation], taken out to be awaited; one of another capture is discarded. */
+  fun takeSpeculation(generation: Long): Speculation? {
+    val current = speculation ?: return null
+    if (current.generation != generation) { discardSpeculation(); return null }
+    speculation = null
+    taken = current
+    return current
+  }
+
+  /**
+   * The transcript of [taken] when the final recording ended at the same [finalLastSpeechMs], else null so the
+   * caller uploads the final file as usual. A failure or a low-confidence rejection of the speculation is silent: it
+   * is counted here only, never shown nor reported to the Centro de salud.
+   */
+  suspend fun awaitSpeculation(taken: Speculation, finalLastSpeechMs: Long?): String? {
+    if (finalLastSpeechMs != taken.lastSpeechMs) { dropSpeculation(taken); return null }
+    val transcript = try {
+      taken.result.await()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+      // The caller was cancelled (pause, close): the request goes too. Otherwise the request itself was (timeout).
+      if (!currentCoroutineContext().isActive) { dropSpeculation(taken); throw cancelled }
+      null
+    } catch (_: Exception) {
+      null
+    }?.takeIf { it.isNotBlank() }
+    if (this.taken === taken) this.taken = null
+    if (taken.resolved) return transcript
+    taken.resolved = true
+    LocalCounters.add(if (transcript != null) LocalCounters.Key.SPECULATION_USED else LocalCounters.Key.SPECULATION_FAILED)
+    return transcript
+  }
+
+  /** A taken speculation that will not be used: cancelled, its copy deleted, counted as discarded. */
+  fun dropSpeculation(taken: Speculation) {
+    if (this.taken === taken) this.taken = null
+    taken.result.cancel()
+    taken.file.delete()
+    if (taken.resolved) return
+    taken.resolved = true
+    LocalCounters.add(LocalCounters.Key.SPECULATION_DISCARDED)
+  }
+
   /** Stops the capture loop and the microphone, discarding what was being recorded. */
   fun stopCapture(discard: Boolean) {
     check(discard) { "Use asynchronous finalization when retaining audio" }
+    discardSpeculation()
     job?.cancel()
     job = null
     capture.cancel()

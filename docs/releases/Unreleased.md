@@ -1,5 +1,11 @@
 # Próxima versión de Insto
 
+## Voz: transcripciones dudosas y transcripción anticipada
+
+- **Transcripciones dudosas:** Groq ahora responde con `verbose_json` y Insto revisa la confianza de cada segmento con los umbrales estándar de Whisper (`no_speech_prob > 0.6` con `avg_logprob < -1.0`, o `compression_ratio > 2.4`). Si **todos** los segmentos son dudosos (típico de silencio, ruido o música), el texto no se usa: el audio no se manda a Instinct, no se prueba el reconocedor local y el panel conserva el audio con «No te entendí bien. Probá de nuevo o descartá el audio.». Sin segmentos o sin esos campos, se acepta como antes. No cuenta como falla de la transcripción en el Centro de salud; se cuenta en «Transcripciones rechazadas por baja confianza». [Criterio y límites](../VOICE-CAPTURE.md#transcripciones-dudosas).
+- **Transcripción anticipada** (Ajustes › Groq, activada por defecto): tras 450 ms de pausa, Insto transcribe una copia de lo dicho mientras espera el final del silencio; si no seguiste hablando, usa ese texto en lugar de subir la grabación final. Si retomás la voz, la copia se descarta (un pedido más a Groq). El audio que va a Instinct es siempre la grabación completa. Un error de la copia no se muestra: se sube la grabación final como siempre. El Centro de salud cuenta las anticipadas usadas, descartadas y fallidas, y la latencia de «Transcripción» mide lo que se esperó después del corte. [Detalles](../VOICE-CAPTURE.md#transcripción-anticipada).
+- **Menos trabajo al abrir el panel** (sin cambios visibles): si la clave de Gemini es usable y si Decisions está activado se calculan una vez al iniciar Insto, fuera del hilo principal, y se guardan en memoria (nunca la clave descifrada); cualquier cambio de la clave, del interruptor o de «seguir en local» los vuelve a calcular. La salud del envío automático por Accesibilidad se lee en segundo plano y el modo temporal se concilia en segundo plano. Antes, cada apertura descifraba la clave con el Keystore en el hilo principal y leía PackageManager y archivos ahí mismo.
+
 ## Rendimiento, costo y arquitectura
 
 - **Latencia de voz** en el Centro de salud: por día, p50 y p95 de cada pedido de voz desde el fin del habla hasta el resultado, separados por etapa (transcripción, parser local, Decisions, extracción y respaldo de Groq). Se guardan solo duraciones, de los últimos 7 días, en un archivo local fuera de los backups.
@@ -19,6 +25,7 @@
 ## Diagnóstico y copias al día
 
 - El **diagnóstico general** del Centro de salud suma WhatsApp y la captura para Instinct: WhatsApp instalado, contacto de Instinct, envío automático por Accesibilidad y captura de pantalla (ajuste, permiso de Accesibilidad y Android 11 o posterior). Se vuelven a comprobar al instalar o quitar apps y al cambiar la Accesibilidad.
+- El inventario de backup clasifica «Transcripción anticipada» (`early_transcription`) como ajuste del asistente: viaja en la copia de configuración.
 - El inventario de backup clasifica la posición de la pill flotante y las cachés de notas de voz y de capturas. La prueba del inventario ahora también detecta preferencias nombradas con constantes y carpetas en `filesDir` y `cacheDir`.
 - El backup propio de Android deja de copiar lo que el inventario ata a este teléfono: el modelo Vosk (que superaba el límite de 25 MB de la copia en la nube y podía hacerla fallar entera), las capturas de fotos, videos y audios, los ajustes de captura de pantalla y la posición de la pill. Una prueba exige que las reglas sigan al inventario.
 
