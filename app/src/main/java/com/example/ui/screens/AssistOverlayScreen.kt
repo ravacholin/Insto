@@ -45,7 +45,6 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Mic
@@ -86,11 +85,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -109,6 +106,16 @@ import com.example.phone.ContactOption
 import com.example.ui.AccessibilitySetup
 import com.example.ui.FloatingAssistantState
 import com.example.ui.FloatingMode
+import com.example.ui.AssistPhase
+import com.example.ui.AssistPhases
+import com.example.ui.PhaseHaptic
+import com.example.ui.PhaseSignals
+import com.example.ui.components.PhaseGlyph
+import android.view.HapticFeedbackConstants
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.ScanLine
 import com.example.ui.theme.rememberReducedMotion
@@ -171,7 +178,6 @@ fun AssistOverlayScreen(
   var setupExpanded by rememberSaveable { mutableStateOf(false) }
   var confirmDiscard by remember { mutableStateOf(false) }
   val context = LocalContext.current
-  val haptic = LocalHapticFeedback.current
   val colors = MaterialTheme.colorScheme
   val busy = state.mode == FloatingMode.SENDING
   val recording = state.mode == FloatingMode.RECORDING
@@ -186,16 +192,23 @@ fun AssistOverlayScreen(
     state.attachment != null
   val dismissFromOutside = { if (hasDraft) confirmDiscard = true else onDismissOverlay() }
 
-  // Same touch feedback as the home orb: start of a recording, a send, an error.
-  LaunchedEffect(state.mode) {
-    when (state.mode) {
-      FloatingMode.RECORDING -> haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-      FloatingMode.SENDING -> haptic.performHapticFeedback(HapticFeedbackType.Confirm)
-      else -> Unit
+  // One readable phase for the whole panel (display only), and one touch per phase change: a tick when listening
+  // starts, a double one when it ends well, a long one on an error. The view's haptics honour the system setting.
+  val phase = assistPhase(state)
+  val view = LocalView.current
+  var hapticPhase by remember { mutableStateOf<AssistPhase?>(null) }
+  LaunchedEffect(phase) {
+    when (AssistPhases.haptic(hapticPhase, phase)) {
+      PhaseHaptic.TICK -> view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+      PhaseHaptic.DOUBLE -> {
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+        kotlinx.coroutines.delay(90)
+        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+      }
+      PhaseHaptic.LONG -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+      null -> Unit
     }
-  }
-  LaunchedEffect(state.error) {
-    if (state.error != null) haptic.performHapticFeedback(HapticFeedbackType.Reject)
+    hapticPhase = phase
   }
 
   val setupItems = buildList {
@@ -361,6 +374,7 @@ fun AssistOverlayScreen(
 
         StatusSpace(
           state = state,
+          phase = phase,
           hasAudioPermission = hasAudioPermission,
           simpleMode = simpleMode,
           onRetry = when {
@@ -547,13 +561,35 @@ private fun OptionRow(label: String, enabled: Boolean, index: Int = 0, onClick: 
 
 private sealed interface StatusContent {
   data class Error(val message: String) : StatusContent
-  data class Info(val line: String, val detail: String?, val wave: Boolean) : StatusContent
+  data class Info(val line: String, val detail: String?, val wave: Boolean, val phase: AssistPhase? = null) : StatusContent
 }
 
-/** The single status area above the field. Errors look different from states and are announced assertively. */
+/** The panel's state as plain facts for [AssistPhases.of]: nothing in the pipeline changes. */
+internal fun assistPhase(state: FloatingAssistantState): AssistPhase? {
+  val busy = state.mode == FloatingMode.SENDING
+  val capture = state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING
+  return AssistPhases.of(PhaseSignals(
+    listening = state.mode == FloatingMode.LISTENING,
+    recording = state.mode == FloatingMode.RECORDING,
+    sending = busy,
+    deciding = state.deciding,
+    transcriptKnown = state.transcript != null,
+    typedText = state.text.isNotBlank(),
+    awaitingChoice = !busy && !capture && (state.needsConfirmation || state.appOptions.isNotEmpty() ||
+      state.contactOptions.isNotEmpty() || state.workflowCanContinue),
+    completed = !busy && !capture && state.phoneActionCompletion != null,
+    error = state.error != null,
+  ))
+}
+
+/**
+ * The single status area above the field: the phase (glyph and name) with what the pipeline says below. Errors look
+ * different from states. TalkBack hears each phase change once, politely.
+ */
 @Composable
 private fun StatusSpace(
   state: FloatingAssistantState,
+  phase: AssistPhase?,
   hasAudioPermission: Boolean,
   simpleMode: Boolean,
   onRetry: (() -> Unit)?,
@@ -573,8 +609,10 @@ private fun StatusSpace(
       else -> stringResource(R.string.overlay_mode_idle_no_mic)
     }
   }
+  // With a phase, its name is the line and what the pipeline says (the status) goes below it.
   val content: StatusContent = state.error?.let { StatusContent.Error(it) }
-    ?: StatusContent.Info(modeLine, state.status.takeIf { !busy }, state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING)
+    ?: StatusContent.Info(phase?.label ?: modeLine, if (phase != null) state.status else state.status.takeIf { !busy },
+      state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING, phase)
 
   AnimatedContent(
     targetState = content,
@@ -594,10 +632,16 @@ private fun StatusSpace(
         modifier = Modifier.fillMaxWidth().shakeOn(shown.message).testTag("overlay_error"),
       ) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-          Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Icon(Icons.Filled.ErrorOutline, null, modifier = Modifier.size(20.dp))
+          // TalkBack hears the change to «Error» once, politely, with its message.
+          Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.clearAndSetSemantics {
+              liveRegion = LiveRegionMode.Polite
+              contentDescription = AssistPhases.announcement(AssistPhase.ERROR, shown.message)
+              text = androidx.compose.ui.text.AnnotatedString(shown.message)
+            }) {
+            PhaseGlyph(AssistPhase.ERROR, Modifier.padding(top = 1.dp), size = 20.dp)
             Text(shown.message, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-              modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Assertive })
+              modifier = Modifier.weight(1f))
           }
           if (onRetry != null || onConfigureContact != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -614,11 +658,18 @@ private fun StatusSpace(
         }
       }
       is StatusContent.Info -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.bodySmall,
-          modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+        // Announced once per phase (the content key is the line): the detail below is read on focus, not repeated.
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+          modifier = Modifier.clearAndSetSemantics {
+            liveRegion = LiveRegionMode.Polite
+            contentDescription = shown.phase?.let { AssistPhases.announcement(it, shown.detail) } ?: shown.line
+            text = androidx.compose.ui.text.AnnotatedString(shown.line)
+          }.testTag("overlay_phase")) {
+          shown.phase?.let { PhaseGlyph(it) }
+          Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.bodySmall)
+        }
         shown.detail?.let {
-          Text(it, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+          Text(it, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
         if (shown.wave) Waveform(state)
       }

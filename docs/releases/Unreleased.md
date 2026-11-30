@@ -8,6 +8,13 @@
 - El estado sigue en `instinct-doorbell-state.json`, fuera de los backups; los archivos anteriores se leen como «nada perdido». El detalle del timbre muestra los perdidos seguidos y en total. [Diseño](../architecture/instinct-push-reliability.md#13-latido-del-timbre).
 - `scripts/test-phone-core.py` vuelve a compilar: suma `ProviderCircuit` y los archivos de la transcripción de respaldo, y deja para Gradle las dos pruebas que usan clases de Android.
 
+## Estados legibles del panel
+
+- **Una sola fase a la vista:** el panel flotante dice qué está haciendo con una de ocho fases (escuchando, grabando, transcribiendo, pensando, ejecutando, esperando tu confirmación, listo, error), con lo que informa cada paso debajo. Es solo cómo se muestra: el pipeline no cambia. El orbe de la pantalla principal usa las mismas fases para escuchar, grabar y enviar.
+- **Cada fase tiene su marca** en blanco y negro (aro que respira, líneas que se completan, punto que gira, segmento que recorre, círculo que espera, tilde, cruz); el rojo Signal queda solo para grabar y para el error. Con las animaciones del sistema desactivadas, la marca queda quieta y la fase se lee en texto. Todo el movimiento es de dibujo: no cambia la accesibilidad ni la pantalla que se captura.
+- **Háptica:** un toque corto al empezar a escuchar, doble al terminar bien y largo en un error, una sola vez por cambio y con el ajuste de vibración táctil del sistema. Reemplaza los toques al grabar, al enviar y en cada error.
+- **TalkBack** anuncia cada cambio de fase una vez, de forma cortés (el error ya no interrumpe); el resultado o el error se leen junto con la fase.
+
 ## Voz: transcripciones dudosas y transcripción anticipada
 
 - **Transcripciones dudosas:** Groq ahora responde con `verbose_json` y Insto revisa la confianza de cada segmento con los umbrales estándar de Whisper (`no_speech_prob > 0.6` con `avg_logprob < -1.0`, o `compression_ratio > 2.4`). Si **todos** los segmentos son dudosos (típico de silencio, ruido o música), el texto no se usa: el audio no se manda a Instinct, no se prueba el reconocedor local y el panel conserva el audio con «No te entendí bien. Probá de nuevo o descartá el audio.». Sin segmentos o sin esos campos, se acepta como antes. No cuenta como falla de la transcripción en el Centro de salud; se cuenta en «Transcripciones rechazadas por baja confianza». [Criterio y límites](../VOICE-CAPTURE.md#transcripciones-dudosas).
