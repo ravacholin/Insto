@@ -157,6 +157,8 @@ data class FloatingAssistantState(
   val proposalsWaiting: Int = 0,
   val screenshotAvailable: Boolean = false,
   val screenshotSelected: Boolean = false,
+  /** The panel's single result card for the last action (title by verdict, «Deshacer» while it can). */
+  val resultCard: com.example.phone.ActionResultCard? = null,
 ) {
   val canSelectScreenshot: Boolean
     get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
@@ -315,7 +317,7 @@ class MainViewModel @JvmOverloads constructor(
       get() = this@MainViewModel.confirmation
       set(value) { this@MainViewModel.confirmation = value }
     override fun assistantBusy(): Boolean = floatingBusy()
-    override fun beginSession(state: com.example.session.SessionState) { sessions.begin(state) }
+    override fun beginSession(state: com.example.session.SessionState) { sessions.begin(state); clearResultCard() }
     override fun transition(state: com.example.session.SessionState) { sessions.transition(floatingGeneration, state) }
     override fun canExecute(): Boolean = sessions.canExecute(floatingGeneration)
     override fun forgetLearning() { learningPreview = null; patternExample = null }
@@ -671,6 +673,8 @@ class MainViewModel @JvmOverloads constructor(
       }
       return
     }
+    // Read before running, for the result card: what the verifier compares and what «Deshacer» puts back.
+    outcomeProbe = command to probeOutcome(command)
     val result = phoneExecutor.execute(command, confirmed, healthSession = session)
     // An automation result arrives later; anything else is final now.
     if (result.stopwatchAutomation == null) executions.complete(ticket, result)
@@ -686,6 +690,59 @@ class MainViewModel @JvmOverloads constructor(
           applyPhoneActionResult(command, confirmed, completed, learning)
         }
       }
+    }
+  }
+
+  /** What was read just before the panel ran a command; consumed by the next result of that same command. */
+  private var outcomeProbe: Pair<PhoneCommand, OutcomeProbe>? = null
+  private class OutcomeProbe(val before: com.example.phone.DeviceReading?, val capture: com.example.phone.InstinctUndoActions.Capture?)
+  /** The «Deshacer» the card offers now: one, for [com.example.phone.ResultUndoPolicy.WINDOW_MILLIS]. */
+  private var pendingUndo: PendingUndo? = null
+  private class PendingUndo(val command: PhoneCommand, val reversal: com.example.phone.PanelReversal)
+  private val outcomeVerifier by lazy { com.example.phone.AndroidActionOutcomeVerifier(getApplication()) }
+
+  private fun probeOutcome(command: PhoneCommand): OutcomeProbe = OutcomeProbe(
+    runCatching { outcomeVerifier.read(command) }.getOrNull(),
+    if (com.example.phone.ResultUndoPolicy.kind(command) != null) com.example.phone.InstinctUndoActions.capture(getApplication(), command) else null)
+
+  /**
+   * The result card of a finished action, worded by what the verifier observed (a handoff is never «Hecho»), with
+   * «Deshacer» only for a reversible change that was verified. Null while the action still waits for the person.
+   */
+  private fun resultCardFor(command: PhoneCommand, result: com.example.phone.PhoneActionResult): com.example.phone.ActionResultCard? {
+    val probe = outcomeProbe?.takeIf { it.first == command }?.second
+    outcomeProbe = null
+    pendingUndo = null
+    if (result.outcome == PhoneActionOutcome.NEEDS_INPUT || result.confirmation != null || result.stopwatchAutomation != null ||
+      result.needsCamera || result.needsContacts || result.needsNotifications || result.appOptions.isNotEmpty() ||
+      result.contactOptions.isNotEmpty()) return null
+    val observation = runCatching { outcomeVerifier.verify(command, probe?.before, result) }
+      .getOrElse { com.example.phone.Observation(com.example.phone.OutcomeVerdict.INDETERMINATE) }
+    val kind = com.example.phone.ResultUndoPolicy.kind(command, result.executionData)
+    val reversal: com.example.phone.PanelReversal? = if (!com.example.phone.ResultUndoPolicy.offered(kind, observation.verdict)) null
+      else if (kind == com.example.phone.UndoKind.CALENDAR_EVENT) result.executionData?.let { com.example.phone.PanelReversal.Calendar(it) }
+      else probe?.capture?.let { com.example.phone.InstinctUndoActions.complete(getApplication(), it) }?.let { com.example.phone.PanelReversal.State(it) }
+    val until = reversal?.let { System.currentTimeMillis() + com.example.phone.ResultUndoPolicy.WINDOW_MILLIS }
+    if (reversal != null) pendingUndo = PendingUndo(command, reversal)
+    return com.example.phone.ResultCardText.of(observation.verdict, command, result.message, observation.detail, until)
+  }
+
+  /** A new request: the last result card (and its «Deshacer») goes. */
+  private fun clearResultCard() {
+    pendingUndo = null
+    if (floatingState.value.resultCard != null) floatingState.value = floatingState.value.copy(resultCard = null)
+  }
+
+  /** «Deshacer» on the result card: once, within its window, through the journal and the same verifier. */
+  fun undoFloatingResult() {
+    val undo = pendingUndo ?: return
+    pendingUndo = null
+    val card = floatingState.value.resultCard ?: return
+    floatingState.value = floatingState.value.copy(resultCard = card.copy(undoUntil = null))
+    if (!com.example.phone.ResultUndoPolicy.open(card, System.currentTimeMillis())) return
+    viewModelScope.launch {
+      val done = withContext(Dispatchers.IO) { com.example.phone.PanelUndo.run(getApplication(), undo.command, undo.reversal) }
+      floatingState.value = floatingState.value.copy(resultCard = done)
     }
   }
 
@@ -741,7 +798,8 @@ class MainViewModel @JvmOverloads constructor(
       needsContacts = result.needsContacts, needsNotifications = result.needsNotifications, contactOptions = result.contactOptions,
       phoneActionCompletion = result.message.takeIf {
         !inWorkflow && (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF)
-      })
+      },
+      resultCard = if (inWorkflow) null else resultCardFor(command, result))
     sessions.transition(floatingGeneration, when {
       result.stopwatchAutomation != null -> com.example.session.SessionState.EXECUTING
       inWorkflow && workflow.snapshot?.finished != true -> com.example.session.SessionState.AWAITING_CONFIRMATION
@@ -1365,6 +1423,7 @@ class MainViewModel @JvmOverloads constructor(
   fun startFloatingListening(onDispatched: () -> Unit) {
     if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
     val captureGeneration = sessions.begin(com.example.session.SessionState.CAPTURING)
+    clearResultCard()
     pendingQuery = null; approvedQueryText = null
     floatingState.value = floatingState.value.copy(queryPreview = false)
     floatingSession.discardCapture()
@@ -1384,7 +1443,8 @@ class MainViewModel @JvmOverloads constructor(
         error = "Micrófono no disponible. Podés escribir o volver a intentarlo.")
       return
     }
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.LISTENING, text = "", elapsedMs = 0, error = null, needsGroqKey = false, transcript = null, voiceLatency = null, needsWhatsAppAccessibility = false)
+    pendingUndo = null
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.LISTENING, text = "", elapsedMs = 0, error = null, needsGroqKey = false, transcript = null, voiceLatency = null, needsWhatsAppAccessibility = false, resultCard = null)
     floatingJob = viewModelScope.launch {
       while (isActive) {
         val sample = floatingCapture.snapshot
@@ -1444,11 +1504,13 @@ class MainViewModel @JvmOverloads constructor(
       floatingState.value = floatingState.value.copy(queryPreview = false, needsConfirmation = false)
     }
     sessions.begin(com.example.session.SessionState.CAPTURING)
+    clearResultCard()
     floatingJob?.cancel()
     decidingRequest = false
     transcribingAudio = false
     floatingSession.discardCapture()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false)
+    pendingUndo = null
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null)
   }
 
   fun updateFloatingText(text: String) {
@@ -1590,6 +1652,7 @@ class MainViewModel @JvmOverloads constructor(
     floatingJob?.cancel()
     floatingJob = null
     val generation = sessions.begin(com.example.session.SessionState.CAPTURING)
+    clearResultCard()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, amplitude = 0f)
     viewModelScope.launch {
       val audio = finishFloatingCapture()
@@ -1635,7 +1698,8 @@ class MainViewModel @JvmOverloads constructor(
     cameraCommand = null
     contactsCommand = null
     clearScreenshot()
-    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null)
+    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
+    pendingUndo = null
   }
 
   fun sendFloatingAudio(onDispatched: () -> Unit) {
@@ -1649,6 +1713,7 @@ class MainViewModel @JvmOverloads constructor(
     val speculation = if (pendingFloatingAudio == null && !attachingScreenshot) floatingSession.takeSpeculation(floatingGeneration)
       else { floatingSession.discardSpeculation(); null }
     val generation = sessions.begin(com.example.session.SessionState.TRANSCRIBING)
+    clearResultCard()
     val sendStarted = monotonicClock()
     val previousLatency = floatingState.value.voiceLatency
     val endpoint = floatingCapture.snapshot.speechEndAtMs?.let { (sendStarted - it).coerceAtLeast(0) }
@@ -1967,6 +2032,7 @@ class MainViewModel @JvmOverloads constructor(
     stopFloatingCapture(discard = true)
     val text = floatingState.value.text
     val generation = sessions.begin(com.example.session.SessionState.INTERPRETING)
+    clearResultCard()
     floatingPaused = false
     // Typed text is the person's own: no local-transcription rules, the usual remote interpretation.
     localRequest = null; offlinePipeline = false

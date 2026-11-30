@@ -1,0 +1,120 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.phone.ActionResultCard
+import com.example.phone.OutcomeVerdict
+import com.example.phone.ResultCardText
+import com.example.phone.ResultUndoPolicy
+import com.example.ui.AssistPhase
+import com.example.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.delay
+
+/**
+ * The one result card for every action of the panel, always the same height: the verdict's title, one line of what
+ * happened, the reason when it failed, a main button and, only when it can, «Deshacer» for about six seconds. A thin
+ * line under «Deshacer» shrinks with the time left (drawn, never recomposed; absent with reduced motion). Signal red
+ * only for a failure. TalkBack hears the title, the line and the reason once; the buttons are read on their own.
+ */
+@Composable
+fun ResultCard(
+  card: ActionResultCard,
+  primaryLabel: String,
+  onPrimary: () -> Unit,
+  onUndo: () -> Unit,
+  modifier: Modifier = Modifier,
+) {
+  val colors = MaterialTheme.colorScheme
+  val failed = card.verdict == OutcomeVerdict.NOT_ACHIEVED
+  val reduced = rememberReducedMotion()
+  var undoOpen by remember(card) { mutableStateOf(ResultUndoPolicy.open(card, System.currentTimeMillis())) }
+  val left = remember(card) { Animatable(1f) }
+  LaunchedEffect(card) {
+    val until = card.undoUntil ?: return@LaunchedEffect
+    val remaining = (until - System.currentTimeMillis()).coerceAtLeast(0L)
+    if (!reduced) left.animateTo(0f, tween(remaining.toInt(), easing = LinearEasing)) else delay(remaining)
+    undoOpen = false
+  }
+  Surface(
+    shape = MaterialTheme.shapes.medium,
+    color = colors.surface,
+    contentColor = colors.onSurface,
+    border = BorderStroke(1.dp, if (failed) colors.error else colors.outline),
+    modifier = modifier.fillMaxWidth().height(CARD_HEIGHT).testTag("overlay_result"),
+  ) {
+    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
+          liveRegion = LiveRegionMode.Polite
+          contentDescription = listOfNotNull(card.title, card.line, card.reason).joinToString(". ")
+        }) {
+        glyphOf(card.verdict)?.let { PhaseGlyph(it) }
+        Column(Modifier.weight(1f)) {
+          Text(card.title, style = MaterialTheme.typography.titleSmall, color = if (failed) colors.error else colors.onSurface,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(card.line, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          // The reason's slot is always there, empty or not: the card never changes height.
+          Text(card.reason.orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+      }
+      Spacer(Modifier.weight(1f))
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = onPrimary, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 40.dp)
+          .testTag("overlay_result_primary")) { Text(primaryLabel) }
+        // No disabled «Deshacer»: when it cannot be undone, there is no button at all.
+        if (undoOpen && !card.isUndo) Box {
+          TextButton(onClick = { undoOpen = false; onUndo() }, modifier = Modifier.testTag("overlay_result_undo")) {
+            Text(ResultCardText.UNDO)
+          }
+          if (!reduced) Box(Modifier.align(Alignment.BottomCenter).width(56.dp).height(2.dp).drawBehind {
+            drawRect(colors.onSurface, size = Size(size.width * left.value, size.height))
+          })
+        }
+      }
+    }
+  }
+}
+
+private val CARD_HEIGHT = 128.dp
+
+private fun glyphOf(verdict: OutcomeVerdict): AssistPhase? = when (verdict) {
+  OutcomeVerdict.VERIFIED -> AssistPhase.DONE
+  OutcomeVerdict.NOT_ACHIEVED -> AssistPhase.ERROR
+  // Handed over or unconfirmed: no check, no cross.
+  OutcomeVerdict.NOT_OBSERVABLE, OutcomeVerdict.INDETERMINATE -> null
+}

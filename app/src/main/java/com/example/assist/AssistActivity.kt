@@ -46,6 +46,25 @@ import kotlinx.coroutines.flow.collect
 class AssistActivity : ComponentActivity() {
   private val viewModel: MainViewModel by viewModels()
   private var warmup: Job? = null
+  private var resultClose: Job? = null
+
+  /**
+   * Closes the panel once its result card has been seen: after the «Deshacer» window, or [RESULT_LINGER_MILLIS]
+   * without one; an undo's own card gets the same moment. A new request clears the card and keeps the panel open.
+   */
+  private fun closeAfterResult(first: com.example.phone.ActionResultCard) {
+    resultClose?.cancel()
+    resultClose = lifecycleScope.launch {
+      var shown = first
+      while (true) {
+        val linger = shown.undoUntil?.let { (it - System.currentTimeMillis()).coerceAtLeast(0L) + 400L } ?: RESULT_LINGER_MILLIS
+        kotlinx.coroutines.delay(linger)
+        val now = viewModel.floatingAssistant.value.resultCard ?: return@launch
+        if (now == shown) { finish(); return@launch }
+        shown = now
+      }
+    }
+  }
   private var autoSendEnabled by mutableStateOf(false)
   private var screenOffRegistered = false
   private val screenOff = object : BroadcastReceiver() {
@@ -95,8 +114,15 @@ class AssistActivity : ComponentActivity() {
     lifecycleScope.launch {
       viewModel.floatingAssistant.collect {
         viewModel.consumePhoneActionCompletion()?.let { message ->
-          Toast.makeText(this@AssistActivity, message, Toast.LENGTH_SHORT).show()
-          finish()
+          val card = viewModel.floatingAssistant.value.resultCard
+          // The result card, in the panel: it closes by itself (about 6 s with «Deshacer», a moment without). Handed to
+          // another app, or with the panel already behind it, the same words go in a toast and the panel closes now.
+          if (card != null && card.verdict != com.example.phone.OutcomeVerdict.NOT_OBSERVABLE &&
+            lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) closeAfterResult(card)
+          else {
+            Toast.makeText(this@AssistActivity, card?.let { "${it.title}. ${it.line}" } ?: message, Toast.LENGTH_SHORT).show()
+            finish()
+          }
         }
       }
     }
@@ -270,6 +296,7 @@ class AssistActivity : ComponentActivity() {
             onDismissOverlay = dismiss,
             simpleMode = carMode,
             learnedPhrases = phraseSuggestions,
+            onUndo = viewModel::undoFloatingResult,
           )
         }
       }
@@ -353,5 +380,7 @@ class AssistActivity : ComponentActivity() {
     const val ACTION_OPEN_CHAT = "com.example.assist.ACTION_OPEN_CHAT"
     const val ACTION_RECORD_AUDIO = "com.example.assist.ACTION_RECORD_AUDIO"
     const val EXTRA_SCREEN_INVOCATION = "extra_screen_invocation"
+    /** How long a result card without «Deshacer» stays before the panel closes. */
+    const val RESULT_LINGER_MILLIS = 2_500L
   }
 }

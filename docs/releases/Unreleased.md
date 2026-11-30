@@ -15,6 +15,12 @@
 - **Háptica:** un toque corto al empezar a escuchar, doble al terminar bien y largo en un error, una sola vez por cambio y con el ajuste de vibración táctil del sistema. Reemplaza los toques al grabar, al enviar y en cada error.
 - **TalkBack** anuncia cada cambio de fase una vez, de forma cortés (el error ya no interrumpe); el resultado o el error se leen junto con la fase.
 
+## Una sola tarjeta de resultado, con Deshacer
+
+- **Cada acción del panel termina en la misma tarjeta**, de altura fija: el estado, una línea de qué pasó, el motivo si falló y un botón («Cerrar», o «Reintentar» si se puede). El título sale de lo que se comprobó: «Hecho» (verificado), «Se lo pasé a la app» (entregado a otra app: nunca figura como hecho), «No pude confirmarlo» y «No se pudo». Para eso el panel lee el estado antes y después con el mismo verificador que las órdenes de Instinct.
+- **Deshacer durante 6 s**, solo si el cambio se verificó y es reversible: volumen, timbre y silencio, No molestar, linterna, modos temporales y eventos de calendario creados por Insto. Nunca para mensajes, llamadas ni apps abiertas (no aparece el botón). Cada deshacer queda en el diario de ejecuciones antes de tocar nada, se vuelve a comprobar con el mismo verificador y no se informa a Instinct; si un cierre inesperado lo interrumpe, queda como «incierta» y no se repite.
+- El panel se cierra solo después de mostrar la tarjeta (unos 6 s con Deshacer, 2,5 s sin). Si la acción abrió otra app, la misma frase va en un aviso breve y el panel se cierra enseguida, como antes. [Diario](../architecture/instinct-execution-journal.md#16-deshacer-desde-la-tarjeta-de-resultado-del-panel).
+
 ## Voz: transcripciones dudosas y transcripción anticipada
 
 - **Transcripciones dudosas:** Groq ahora responde con `verbose_json` y Insto revisa la confianza de cada segmento con los umbrales estándar de Whisper (`no_speech_prob > 0.6` con `avg_logprob < -1.0`, o `compression_ratio > 2.4`). Si **todos** los segmentos son dudosos (típico de silencio, ruido o música), el texto no se usa: el audio no se manda a Instinct, no se prueba el reconocedor local y el panel conserva el audio con «No te entendí bien. Probá de nuevo o descartá el audio.». Sin segmentos o sin esos campos, se acepta como antes. No cuenta como falla de la transcripción en el Centro de salud; se cuenta en «Transcripciones rechazadas por baja confianza». [Criterio y límites](../VOICE-CAPTURE.md#transcripciones-dudosas).

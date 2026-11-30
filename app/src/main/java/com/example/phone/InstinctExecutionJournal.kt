@@ -696,7 +696,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
 
   companion object {
     const val FILE = "instinct-executions.db"
-    private val LOCAL = setOf(ExecutionTransport.DECISION, ExecutionTransport.CONTEXT)
+    private val LOCAL = setOf(ExecutionTransport.DECISION, ExecutionTransport.CONTEXT, ExecutionTransport.UNDO)
     private const val VERSION = 6
     private const val MAX_TEXT = 600
     private const val META_SEEN = "legacy_seen_imported"

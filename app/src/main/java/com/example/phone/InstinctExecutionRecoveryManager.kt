@@ -40,6 +40,13 @@ object InstinctExecutionRecoveryManager {
     val resume = ArrayList<Pair<ExecutionRecord, Boolean>>()
     val scheduledSeries by lazy { runCatching { InstinctScheduler.pending(app).map { it.series }.toSet() }.getOrNull() }
     for (row in rows) {
+      // A panel «Deshacer» another process left unfinished may or may not have reverted: «incierta», never again.
+      if (row.transport == ExecutionTransport.UNDO) {
+        if (row.owner != InstinctExecutionJournal.owner && journal.adopt(row) && runCatching {
+            journal.transition(row.executionId, ExecutionState.UNCERTAIN, reason = "el deshacer se interrumpió; revisá cómo quedó")
+          }.getOrDefault(false)) touched++
+        continue
+      }
       // A plan's action is the plan engine's: its own row decides (1.23.0). Its questions are refreshed below.
       if (row.transport == ExecutionTransport.PLAN && row.state !in InstinctQuestion.PENDING) continue
       if (localOnly && !InstinctQuestion.isRelated(row.line) &&

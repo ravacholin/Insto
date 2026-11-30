@@ -111,6 +111,7 @@ import com.example.ui.AssistPhases
 import com.example.ui.PhaseHaptic
 import com.example.ui.PhaseSignals
 import com.example.ui.components.PhaseGlyph
+import com.example.ui.components.ResultCard
 import android.view.HapticFeedbackConstants
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
@@ -173,6 +174,8 @@ fun AssistOverlayScreen(
   simpleMode: Boolean = false,
   /** A few of the person's learned phrases, offered next to the built-in examples. */
   learnedPhrases: List<String> = emptyList(),
+  /** «Deshacer» on the result card. */
+  onUndo: () -> Unit = {},
 ) {
   var showExamples by rememberSaveable { mutableStateOf(false) }
   var setupExpanded by rememberSaveable { mutableStateOf(false) }
@@ -383,6 +386,8 @@ fun AssistOverlayScreen(
             else -> null
           },
           onConfigureContact = onConfigureContact.takeIf { state.error?.contains("contacto") == true },
+          onUndo = onUndo,
+          onClose = onDismissOverlay,
         )
 
         // Always there: the car mode only makes the microphone bigger, it never takes the keyboard away.
@@ -561,6 +566,7 @@ private fun OptionRow(label: String, enabled: Boolean, index: Int = 0, onClick: 
 
 private sealed interface StatusContent {
   data class Error(val message: String) : StatusContent
+  data class Result(val card: com.example.phone.ActionResultCard) : StatusContent
   data class Info(val line: String, val detail: String?, val wave: Boolean, val phase: AssistPhase? = null) : StatusContent
 }
 
@@ -577,10 +583,20 @@ internal fun assistPhase(state: FloatingAssistantState): AssistPhase? {
     typedText = state.text.isNotBlank(),
     awaitingChoice = !busy && !capture && (state.needsConfirmation || state.appOptions.isNotEmpty() ||
       state.contactOptions.isNotEmpty() || state.workflowCanContinue),
-    completed = !busy && !capture && state.phoneActionCompletion != null,
-    error = state.error != null,
+    // Done only when it happened or was handed over; «No pude confirmarlo» is not «Listo».
+    completed = !busy && !capture && state.resultCard?.verdict.let {
+      it == com.example.phone.OutcomeVerdict.VERIFIED || it == com.example.phone.OutcomeVerdict.NOT_OBSERVABLE
+    },
+    // A failed action shows «No se pudo» on its card: the phase is the error.
+    error = state.error != null && state.resultCard?.takeIf { showsResult(state) }?.verdict.let {
+      it == null || it == com.example.phone.OutcomeVerdict.NOT_ACHIEVED
+    },
   ))
 }
+
+/** The result card is on screen: nothing new is being captured or worked on. */
+internal fun showsResult(state: FloatingAssistantState): Boolean = state.resultCard != null &&
+  state.mode != FloatingMode.SENDING && state.mode != FloatingMode.LISTENING && state.mode != FloatingMode.RECORDING
 
 /**
  * The single status area above the field: the phase (glyph and name) with what the pipeline says below. Errors look
@@ -594,6 +610,8 @@ private fun StatusSpace(
   simpleMode: Boolean,
   onRetry: (() -> Unit)?,
   onConfigureContact: (() -> Unit)?,
+  onUndo: () -> Unit = {},
+  onClose: () -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
   val busy = state.mode == FloatingMode.SENDING
@@ -610,7 +628,10 @@ private fun StatusSpace(
     }
   }
   // With a phase, its name is the line and what the pipeline says (the status) goes below it.
-  val content: StatusContent = state.error?.let { StatusContent.Error(it) }
+  // A finished action shows its result card instead (also for a failure: «No se pudo» and why).
+  // A missing contact keeps the error with its «Configurar contacto» chip.
+  val content: StatusContent = state.resultCard?.takeIf { showsResult(state) && onConfigureContact == null }?.let { StatusContent.Result(it) }
+    ?: state.error?.let { StatusContent.Error(it) }
     ?: StatusContent.Info(phase?.label ?: modeLine, if (phase != null) state.status else state.status.takeIf { !busy },
       state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING, phase)
 
@@ -623,10 +644,23 @@ private fun StatusSpace(
         (slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it / 3 } +
           fadeOut(tween(InstoMotion.Short))) using SizeTransform(clip = false)
     },
-    contentKey = { if (it is StatusContent.Error) "error:${it.message}" else "info:${(it as StatusContent.Info).line}" },
+    contentKey = {
+      when (it) {
+        is StatusContent.Error -> "error:${it.message}"
+        is StatusContent.Info -> "info:${it.line}"
+        is StatusContent.Result -> "result:${it.card.isUndo}:${it.card.title}:${it.card.line}"
+      }
+    },
     label = "overlay_status",
   ) { shown ->
     when (shown) {
+      is StatusContent.Result -> ResultCard(
+        card = shown.card,
+        primaryLabel = if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null)
+          com.example.phone.ResultCardText.RETRY else com.example.phone.ResultCardText.CLOSE,
+        onPrimary = { if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null) onRetry() else onClose() },
+        onUndo = onUndo,
+      )
       is StatusContent.Error -> Surface(
         shape = MaterialTheme.shapes.medium, color = colors.errorContainer, contentColor = colors.onErrorContainer,
         modifier = Modifier.fillMaxWidth().shakeOn(shown.message).testTag("overlay_error"),
