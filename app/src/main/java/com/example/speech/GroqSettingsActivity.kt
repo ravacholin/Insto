@@ -281,6 +281,7 @@ class GroqSettingsActivity : ComponentActivity() {
                         },
                       )
                     }
+                    LocalTranscriptionSettingsSection(assistantPrefs, preferences, onMessage = { message = it })
                   }
                   SECTION_PHRASES -> LearnedPhrasesContent(learned, onMessage = { message = it })
                   else -> Unit

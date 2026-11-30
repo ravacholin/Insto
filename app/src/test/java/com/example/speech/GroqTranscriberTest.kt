@@ -201,4 +201,30 @@ class GroqTranscriberTest {
     assertTrue(body.toByteArray().size < 256 * 1024)
     assertTrue(outcome(FakeHttp.json(200, body)).isSuccess)
   }
+
+  /** Transcription fallback: the kind of each failure travels with it, so nothing parses messages. */
+  @Test fun failuresCarryTheirKindAndTheQuotaWait() = runBlocking {
+    val file = File.createTempFile("test-audio", ".m4a").apply { writeText("audio") }
+    try {
+      val quota = FakeHttp { FakeHttp.Reply(429, "{}", mapOf("Retry-After" to "30")) }
+      val error = runCatching { GroqTranscriber({ "k" }, quota).transcribe(file) }.exceptionOrNull() as TranscriptionException
+      assertEquals(ProviderHttp.FailureKind.QUOTA, error.failureKind)
+      assertEquals(30_000L, error.retryAfterMillis)
+      assertEquals("Groq alcanzó su cuota o límite de pedidos. Esperá antes de reintentar.", error.message)
+      val auth = runCatching { GroqTranscriber({ "k" }, FakeHttp.json(401, "{}")).transcribe(file) }.exceptionOrNull() as TranscriptionException
+      assertEquals(ProviderHttp.FailureKind.AUTH, auth.failureKind)
+      assertNull(auth.retryAfterMillis)
+      val missing = runCatching { GroqTranscriber({ null }).transcribe(file) }.exceptionOrNull() as TranscriptionException
+      assertEquals(ProviderHttp.FailureKind.AUTH, missing.failureKind)
+      val blank = runCatching { GroqTranscriber({ "k" }, ok("  ")).transcribe(file) }.exceptionOrNull() as TranscriptionException
+      assertEquals(ProviderHttp.FailureKind.INVALID_RESPONSE, blank.failureKind)
+      assertEquals("No se reconoció un pedido. El audio se conserva.", blank.message)
+      val empty = File.createTempFile("empty-audio", ".m4a")
+      try {
+        val rejected = runCatching { GroqTranscriber({ "k" }).transcribe(empty) }.exceptionOrNull() as TranscriptionException
+        assertTrue(rejected.audioRejected)
+        assertFalse(TranscriptionFallbackPolicy.eligible(rejected))
+      } finally { empty.delete() }
+    } finally { file.delete() }
+  }
 }

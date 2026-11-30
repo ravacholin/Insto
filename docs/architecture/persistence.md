@@ -66,5 +66,9 @@ Reglas comunes:
 
 ### Directorios
 
-- `filesDir/vosk` — modelo de «Callar alarma con la voz».
+- `filesDir/vosk` — modelo de Vosk compartido por «Callar alarma con la voz» y la transcripción de respaldo; excluido
+  de todos los backups.
+
+El interruptor «Usar reconocimiento local si Groq falla» es la clave `local_transcription_fallback` del DataStore
+del asistente (default `true`) y viaja en la copia de configuración. Ver [`TRANSCRIPCION-RESPALDO.md`](../TRANSCRIPCION-RESPALDO.md).
 - `cacheDir/voice_notes`, `cacheDir/instinct_screenshots` y `captures` — cachés y capturas; ver el inventario.

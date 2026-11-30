@@ -24,11 +24,40 @@ object LocalCounters {
     SPECULATION_USED("speculation.used", "Transcripciones anticipadas usadas"),
     SPECULATION_DISCARDED("speculation.discarded", "Transcripciones anticipadas descartadas"),
     SPECULATION_FAILED("speculation.failed", "Transcripciones anticipadas fallidas"),
+    // Transcription fallback (docs/TRANSCRIPCION-RESPALDO.md): which provider, why, and what came after. Counts only.
+    TRANSCRIPTION_LOCAL("transcription.local", "Transcripciones con reconocimiento local"),
+    FALLBACK_OFFLINE("fallback.offline", "Respaldo local: sin Internet"),
+    FALLBACK_CIRCUIT("fallback.circuit", "Respaldo local: circuito de Groq abierto"),
+    FALLBACK_TIMEOUT("fallback.timeout", "Respaldo local: Groq tardó demasiado"),
+    FALLBACK_NETWORK("fallback.network", "Respaldo local: error de red con Groq"),
+    FALLBACK_QUOTA("fallback.quota", "Respaldo local: cuota de Groq"),
+    FALLBACK_AUTH("fallback.auth", "Respaldo local: clave de Groq"),
+    FALLBACK_SERVER("fallback.server", "Respaldo local: error del servidor de Groq"),
+    FALLBACK_UNAVAILABLE("fallback.unavailable", "Respaldo local: servicio de Groq no disponible"),
+    FALLBACK_RESPONSE("fallback.response", "Respaldo local: respuesta inválida o vacía de Groq"),
+    LOCAL_FAILED("local.failed", "Reconocimientos locales sin texto"),
+    LOCAL_TOO_LONG("local.too_long", "Audios demasiado largos para el reconocimiento local"),
+    LOCAL_RESOLVED("local.resolved", "Pedidos con texto local interpretados en el teléfono"),
+    LOCAL_NEEDS_INTERNET("local.needs_internet", "Pedidos con texto local que necesitaban Internet"),
+    LOCAL_CONFIRMATION("local.confirmation", "Pedidos con texto local que pidieron confirmación"),
+    LOCAL_EXECUTED("local.executed", "Acciones ejecutadas con texto local"),
+    TRANSCRIPTION_CIRCUIT_OPENED("transcription.circuit_opened", "Aperturas del circuito de transcripción"),
     ;
 
     companion object {
       fun of(id: String): Key? = entries.firstOrNull { it.id == id }
       val polls = listOf(POLL_PANEL, POLL_APP_OPENED, POLL_NOTIFICATION, POLL_DOORBELL, POLL_BACKUP)
+      fun fallback(reason: com.example.speech.FallbackReason): Key = when (reason) {
+        com.example.speech.FallbackReason.OFFLINE -> FALLBACK_OFFLINE
+        com.example.speech.FallbackReason.CIRCUIT_OPEN -> FALLBACK_CIRCUIT
+        com.example.speech.FallbackReason.TIMEOUT -> FALLBACK_TIMEOUT
+        com.example.speech.FallbackReason.NETWORK -> FALLBACK_NETWORK
+        com.example.speech.FallbackReason.QUOTA -> FALLBACK_QUOTA
+        com.example.speech.FallbackReason.AUTH -> FALLBACK_AUTH
+        com.example.speech.FallbackReason.SERVER -> FALLBACK_SERVER
+        com.example.speech.FallbackReason.UNAVAILABLE -> FALLBACK_UNAVAILABLE
+        com.example.speech.FallbackReason.INVALID_RESPONSE -> FALLBACK_RESPONSE
+      }
     }
   }
 

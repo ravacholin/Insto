@@ -16,7 +16,7 @@ class DecisionsCircuitBreakerTest {
     val workers = Executors.newFixedThreadPool(8)
     try {
       val start = CountDownLatch(1)
-      val attempts = List(8) { workers.submit<DecisionsCircuitBreaker.Attempt?> {
+      val attempts = List(8) { workers.submit<CircuitAttempt?> {
         start.await()
         breaker.acquire()
       } }

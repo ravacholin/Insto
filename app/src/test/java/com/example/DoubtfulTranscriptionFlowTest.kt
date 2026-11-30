@@ -70,7 +70,15 @@ class DoubtfulTranscriptionFlowTest {
       hybridRouter = localActionDecisions(), learnedPhrases = emptyLearnedPhrasesForTest())
     var fallbacks = 0
     val health = mutableListOf<HealthCode>()
-    vm.localTranscriptionFallback = { fallbacks++; local }
+    vm.networkAvailable = { true }
+    vm.localTranscriber = object : com.example.speech.LocalTranscriber {
+      override fun isReady() = true
+      override suspend fun transcribe(file: File): com.example.speech.LocalTranscription {
+        fallbacks++
+        return com.example.speech.LocalTranscription(local ?: throw com.example.speech.LocalTranscriptionException.noSpeech(),
+          com.example.speech.WordConfidence.of(listOf(0.95)))
+      }
+    }
     vm.transcriptionHealthObserver = { health += it }
     var dispatched = false
     vm.startFloatingListening { dispatched = true }
@@ -96,6 +104,7 @@ class DoubtfulTranscriptionFlowTest {
     } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); Dispatchers.resetMain() }
   }
 
+  /** With Internet, Groq failing and the local recognizer finding nothing, the audio goes to Instinct as before. */
   @Test fun anOrdinaryFailureStillTriesTheFallbackAndSendsTheAudioAsBefore() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
     val run = send(AudioTranscriber { throw TranscriptionException("No se pudo transcribir.") })

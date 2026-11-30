@@ -66,7 +66,6 @@ class EarlyTranscriptionFlowTest {
     val vm = MainViewModel(app, capture, StandardTestDispatcher(scope.testScheduler), transcriber,
       hybridRouter = localActionDecisions(), monotonicClock = { scope.testScheduler.currentTime },
       learnedPhrases = emptyLearnedPhrasesForTest()).also {
-      it.localTranscriptionFallback = { null }
       it.transcriptionHealthObserver = { code -> health += code }
     }
     fun recording(lastSpeechMs: Long) {

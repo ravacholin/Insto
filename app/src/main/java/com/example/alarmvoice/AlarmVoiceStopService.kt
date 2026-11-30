@@ -99,12 +99,21 @@ class AlarmVoiceStopService : Service() {
     }
     ui.value = AlarmVoiceUiState(status = "Preparando el reconocimiento…")
     val health = com.example.phone.CapabilityHealthRuntime.current()
-    val model = AlarmVoiceEngine.obtain(this)
-    health?.report("vosk.load", if (model == null) com.example.phone.HealthCode.MODEL_LOAD else com.example.phone.HealthCode.VERIFIED)
-    if (model == null) {
+    val lease = AlarmVoiceEngine.obtain(this)
+    health?.report("vosk.load", if (lease == null) com.example.phone.HealthCode.MODEL_LOAD else com.example.phone.HealthCode.VERIFIED)
+    if (lease == null) {
       AlarmVoiceLog.add(this, "No se pudo cargar el modelo de voz")
       AlarmVoiceCoordinator.finishUi("No se pudo cargar el modelo de voz."); return
     }
+    // The lease keeps the model open under the recognizer, whatever else releases it meanwhile.
+    try { listen(id, test, settings, keywords, windowMs, lease.model) } finally { lease.close() }
+  }
+
+  @SuppressLint("MissingPermission") // Checked by listen(id, test) right before.
+  private fun listen(id: Long, test: Boolean, settings: AlarmVoiceSettings, keywords: List<String>, windowMs: Long,
+    model: org.vosk.Model) {
+    val ui = AlarmVoiceCoordinator.state
+    val health = com.example.phone.CapabilityHealthRuntime.current()
     if (!test) waitBeforeListening(id, settings.delaySeconds())?.let { reason ->
       AlarmVoiceLog.add(this, "Fin de la espera previa: $reason")
       AlarmVoiceCoordinator.finishUi(if (reason == "alarma apagada a mano") "La alarma ya no está sonando." else "Dejé de escuchar.")

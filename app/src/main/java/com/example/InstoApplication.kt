@@ -37,4 +37,12 @@ open class InstoApplication:Application() {
   // «Callar alarma con la voz» (1.25.0): an alarm volume left lowered by a process that died is restored.
   runCatching {com.example.alarmvoice.AlarmVolumeDucker.restoreLeftover(this)}
  }
+ /**
+  * Memory pressure: the shared Vosk model (~40 MB native) is closed if nothing is using it. A lease in use (a ringing
+  * alarm, a transcription) keeps it; the next use loads it again. Hiding the UI alone does not count.
+  */
+ override fun onTrimMemory(level: Int) {
+  super.onTrimMemory(level)
+  if (level != TRIM_MEMORY_UI_HIDDEN) com.example.speech.LocalSpeechModel.trim()
+ }
 }

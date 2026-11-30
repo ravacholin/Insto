@@ -239,15 +239,48 @@ internal object ProviderHttp {
     limits: Limits,
     transport: Interceptor? = null,
     read: (Int, () -> InputStream) -> T,
+  ): T = postReadingHeaders(url, headers, body, limits, transport) { code, _, input -> read(code, input) }
+
+  /** Same as [post]; [read] also receives the response headers by name (case-insensitive), first value only. */
+  suspend fun <T> postReadingHeaders(
+    url: String,
+    headers: Map<String, String>,
+    body: RequestBody,
+    limits: Limits,
+    transport: Interceptor? = null,
+    read: (Int, (String) -> String?, () -> InputStream) -> T,
   ): T {
     val request = Request.Builder().url(url).post(body)
       .tag(Limits::class.java, limits)
       .apply { headers.forEach { (name, value) -> header(name, value) } }
       .build()
     return execute(client.with(transport), request, limits) { response ->
-      read(response.code) { response.body?.byteStream() ?: java.io.ByteArrayInputStream(byteArrayOf()) }
+      read(response.code, { name -> response.header(name) }) {
+        response.body?.byteStream() ?: java.io.ByteArrayInputStream(byteArrayOf())
+      }
     }
   }
+
+  /**
+   * The wait a `Retry-After` header asks for, in milliseconds, read only on 429 and 503 (elsewhere it is not a quota
+   * or overload signal). Accepts delta-seconds and an HTTP date; null when absent, invalid or already past. Capped
+   * at [MAX_RETRY_AFTER_MILLIS] so a broken header can never park a circuit for hours.
+   */
+  fun retryAfterMillis(code: Int, value: String?, nowMillis: Long = System.currentTimeMillis()): Long? {
+    if (code != 429 && code != 503) return null
+    val text = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+    val millis = text.toLongOrNull()?.takeIf { it >= 0 }?.let { minOf(it, MAX_RETRY_AFTER_MILLIS / 1000) * 1000 }
+      ?: runCatching {
+        // minSdk 24: no java.time. The IMF-fixdate of RFC 9110, always in GMT.
+        java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
+          .apply { timeZone = java.util.TimeZone.getTimeZone("GMT"); isLenient = false }
+          .parse(text)!!.time - nowMillis
+      }.getOrNull()
+      ?: return null
+    return millis.takeIf { it > 0 }?.coerceAtMost(MAX_RETRY_AFTER_MILLIS)
+  }
+
+  const val MAX_RETRY_AFTER_MILLIS = 15 * 60_000L
 
   /**
    * Runs the call on OkHttp's dispatcher and suspends until it ends. Cancellation cancels the call at once and
