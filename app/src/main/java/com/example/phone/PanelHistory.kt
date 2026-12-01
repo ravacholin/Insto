@@ -35,24 +35,60 @@ object PanelHistoryPolicy {
   sealed interface Replay {
     /** Runs as it is: a relative value (a 12-minute timer is a new 12-minute timer) or a state to set. */
     data class Run(val command: PhoneCommand) : Replay
-    /** Absolute dates and times: shown for review and run only after «Confirmar», so nothing duplicates silently. */
-    data class Review(val command: PhoneCommand) : Replay
-    /** Its date already passed: never reused silently with another one. */
+    /**
+     * Absolute dates and times, or an alarm that may already exist: shown for review and run only after «Confirmar»,
+     * so nothing duplicates silently. [note] says what to check.
+     */
+    data class Review(val command: PhoneCommand, val note: String = REVIEW_DATE) : Replay
+    /** Its moment already passed: never moved silently to another day. It can still be edited and run. */
     data class Stale(val reason: String) : Replay
   }
 
-  /** [today] is the device's date, «yyyy-MM-dd». */
-  fun replay(command: PhoneCommand, now: Long, today: String): Replay = when (command) {
-    is PhoneCommand.Alarm -> if (command.date != null && command.date < today)
-      Replay.Stale("La fecha de esa alarma ya pasó. Pedí la alarma de nuevo con la fecha que quieras.") else Replay.Review(command)
+  const val REVIEW_DATE = "Revisá la fecha y la hora antes de confirmar"
+
+  /**
+   * How [command] comes back at [now], in the device's [zone] (read at each call: a change of time zone or of the
+   * system clock is seen the next time). Dates are compared with their time, never by the day alone: an alarm for
+   * today at 07:30 is stale at 08:00. Durations are relative (a timer, a mode «for 30 minutes»): they run as they
+   * were. Called again when a review is confirmed, so a moment that passed while it was on screen is refused.
+   */
+  fun replay(command: PhoneCommand, now: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Replay = when (command) {
+    is PhoneCommand.Alarm -> when {
+      // A repeating alarm has no date to expire; confirming avoids a second copy of one that is still set.
+      command.days.isNotEmpty() -> Replay.Review(command, "Es una alarma que se repite: revisá que no esté ya puesta")
+      // Without a date the Clock sets the next time it is that hour: never stale, reviewed for the same reason.
+      command.date == null -> Replay.Review(command, "Se pone para la próxima vez que sean esas horas. Revisá antes de confirmar")
+      else -> when (val at = alarmMillis(command, zone)) {
+        null -> Replay.Stale("No pude leer la fecha de esa alarma. Editala antes de repetirla.")
+        else -> if (at <= now) Replay.Stale("La fecha y hora de esa alarma ya pasaron. Editala para elegir otra.")
+          else Replay.Review(command)
+      }
+    }
     is PhoneCommand.CalendarEvent -> if (command.beginMillis <= now)
-      Replay.Stale("Ese evento ya pasó. Creá uno nuevo con la fecha que quieras.") else Replay.Review(command)
+      Replay.Stale("Ese evento ya empezó o pasó. Editalo para elegir otra fecha.") else Replay.Review(command)
     is PhoneCommand.TemporaryMode -> when (val deadline = command.deadlineMillis) {
       null -> Replay.Run(command)
-      else -> if (deadline <= now) Replay.Stale("Ese modo temporal terminaba a una hora que ya pasó. Pedilo de nuevo.")
-        else Replay.Review(command)
+      else -> if (deadline <= now) Replay.Stale("Ese modo temporal terminaba a una hora que ya pasó. Editalo para elegir otra.")
+        else Replay.Review(command, "Termina a una hora fija. Revisá la hora antes de confirmar")
     }
     else -> Replay.Run(command)
+  }
+
+  fun stale(command: PhoneCommand, now: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Boolean =
+    replay(command, now, zone) is Replay.Stale
+
+  /** The moment of a dated alarm in [zone]; null when its date does not read as «yyyy-MM-dd». */
+  fun alarmMillis(alarm: PhoneCommand.Alarm, zone: java.util.TimeZone): Long? {
+    val date = alarm.date ?: return null
+    val match = Regex("""(\d{4})-(\d{2})-(\d{2})""").matchEntire(date) ?: return null
+    val (y, m, d) = match.destructured
+    return runCatching {
+      java.util.Calendar.getInstance(zone).apply {
+        isLenient = false
+        clear()
+        set(y.toInt(), m.toInt() - 1, d.toInt(), alarm.hour, alarm.minute, 0)
+      }.timeInMillis
+    }.getOrNull()
   }
 
   /**

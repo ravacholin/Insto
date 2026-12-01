@@ -299,7 +299,19 @@ class MainViewModel @JvmOverloads constructor(
     io = audioDispatcher)
   /** Recent actions and quick actions ([RecentActionsController]); running one goes through [runStructured]. */
   private val recentActions = RecentActionsController(application, viewModelScope, audioDispatcher,
-    show = { floatingState.value = floatingState.value.copy(recent = it) })
+    show = { floatingState.value = floatingState.value.copy(recent = it?.copy(blocked = structuredBlock())) })
+
+  init {
+    // The history's buttons follow the same rule [runStructured] applies ([structuredBlock]): never enabled while the
+    // view model would refuse the tap, never disabled while it would run it. Cheap: only while the history is open.
+    viewModelScope.launch {
+      floatingState.collect { state ->
+        val recent = state.recent ?: return@collect
+        val blocked = structuredBlock()
+        if (recent.blocked != blocked) floatingState.value = state.copy(recent = recent.copy(blocked = blocked))
+      }
+    }
+  }
 
   private var cancelClockAutomation: (() -> Unit)? = null
   private var floatingReturnPackage: String? = null
@@ -596,17 +608,48 @@ class MainViewModel @JvmOverloads constructor(
    */
   internal fun runStructured(command: PhoneCommand): Boolean {
     if (!beginStructured()) return false
+    runBegun(command)
+    return true
+  }
+
+  private fun runBegun(command: PhoneCommand) {
     when {
       command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_QUERY -> queryFloatingCalendar(command)
       command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command) -> queryFloatingWeather(command)
       else -> runPhoneCommand(command)
     }
-    return true
+  }
+
+  /** A repeat or a quick action read from disk and not started yet: a second tap meanwhile runs nothing. */
+  private var structuredStarting = false
+
+  /**
+   * Why a structured command (a repeat, a quick action, a card's action) cannot start now, or null when it can. The
+   * one rule shared by [runStructured] and the history's buttons ([RecentActions.blocked]), so a button is never
+   * enabled for a tap the view model refuses. Nothing pending is ever dropped to make room.
+   */
+  internal fun structuredBlock(): String? =
+    if (structuredStarting) "Ya estoy ejecutando una acción del historial." else structuredBusy()
+
+  private fun structuredBusy(): String? {
+    val state = floatingState.value
+    return when {
+      state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING ->
+        "Estoy escuchando. Terminá o descartá la grabación primero."
+      state.mode == FloatingMode.SENDING || transcribingAudio || decidingRequest -> "Hay un pedido en curso. Esperá a que termine."
+      proposals.activeProposal != null -> "Hay una propuesta de Instinct esperando tu respuesta."
+      activeWorkflow() != null || confirmation != null || pendingQuery != null || semanticDraft != null || clarification != null ||
+        state.needsConfirmation -> "Hay un pedido esperando tu confirmación. Respondelo o cancelalo primero."
+      pendingFloatingAudio != null || state.mode == FloatingMode.AUDIO_READY -> "Hay un audio guardado. Envialo o descartalo primero."
+      state.text.isNotBlank() || state.attachment != null || state.screenshotSelected -> "Hay un borrador en el panel. Envialo o borralo primero."
+      floatingBusy() -> "Hay un pedido en curso. Terminalo o cancelalo primero."
+      else -> null
+    }
   }
 
   /** A new request for a structured command: nothing pending is lost (false while the panel is busy). */
   private fun beginStructured(): Boolean {
-    if (floatingBusy() || proposals.activeProposal != null) return false
+    if (structuredBusy() != null) return false
     cancelEarlyInterpretation()
     sessions.begin(com.example.session.SessionState.INTERPRETING)
     clearResultCard()
@@ -623,16 +666,37 @@ class MainViewModel @JvmOverloads constructor(
    * A recorded command with an absolute date or time: shown as a plan to confirm, the same review as any plan, so a
    * repeat never duplicates an event or an alarm silently.
    */
-  private fun reviewStructured(command: PhoneCommand): Boolean {
+  private fun reviewStructured(command: PhoneCommand, note: String = "Revisá la fecha y la hora antes de confirmar"): Boolean {
     if (!beginStructured()) return false
     sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-    previewWorkflow(listOf(command))
-    floatingState.value = floatingState.value.copy(status = "Revisá la fecha y la hora antes de confirmar.")
+    // The command's own confirmation, not a one-step plan: confirmed, it runs as the panel's action (with its card and
+    // its row in the history), after its date and time are validated again ([confirmFloatingAction]).
+    confirmation = command
+    reviewedReplay = command
+    floatingState.value = floatingState.value.copy(needsConfirmation = true, mode = FloatingMode.IDLE,
+      status = "$note: ${runCatching { shortcutEngine.summary(command) }.getOrDefault(PanelHistoryPolicy.name(command))}.")
     return true
   }
 
-  /** Recent actions and quick actions, from the panel's discreet button or the home screen. */
+  /** A repeat waiting for «Confirmar»: validated again when confirmed (time passes while it is on screen). */
+  private var reviewedReplay: PhoneCommand? = null
+
+  /** Recent actions and quick actions, from the panel's discreet button. */
   fun openRecentActions() = recentActions.open()
+
+  /**
+   * From the home screen («Acciones recientes»): the history, silently. A listening that has not heard anything yet
+   * stops (it was opened by a previous launch, not asked for now); a recording, a saved audio or a draft is kept and
+   * the history says why it cannot run anything meanwhile. Never starts the microphone nor any interpretation.
+   */
+  fun openRecentActionsFromHome() {
+    if (floatingState.value.mode == FloatingMode.LISTENING) {
+      sessions.cancel()
+      stopFloatingCapture(discard = true)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, amplitude = 0f)
+    }
+    recentActions.open()
+  }
   fun closeRecentActions() = recentActions.close()
   fun pinRecentAction(id: String) = recentActions.pin(id)
   fun unpinQuickAction(name: String) = recentActions.unpin(name)
@@ -643,32 +707,46 @@ class MainViewModel @JvmOverloads constructor(
    * without audio, transcription, Decisions, extraction or a semantic check. Dates and times are reviewed first;
    * expired ones are refused ([com.example.phone.PanelHistoryPolicy.replay]).
    */
-  fun repeatRecentAction(id: String) {
-    viewModelScope.launch {
-      val command = recentActions.command(id) ?: run { recentActions.open("Esa acción ya no está en el historial."); return@launch }
-      replay(command)
-    }
-  }
+  fun repeatRecentAction(id: String) = fromHistory({ recentActions.command(id) }, "Esa acción ya no está en el historial.") { replay(it) }
 
   /** A quick action: one command runs like a repeat; several are the routine's plan, confirmed as always. */
-  fun runQuickAction(name: String) {
+  fun runQuickAction(name: String) = fromHistory({ recentActions.quick(name) }, "Ese acceso rápido ya no existe.") { commands ->
+    val single = commands.singleOrNull()
+    if (single != null) replay(single)
+    else if (!runStructured(PhoneCommand.Platform(PlatformAction.ROUTINE_RUN, name))) recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
+  }
+
+  /**
+   * A tap in the history: refused at once (with the reason) when the panel cannot run it, and taken once even when
+   * tapped twice quickly: the read from disk suspends, so the guard is set before it and checked again after it,
+   * with the same request and the history still open.
+   */
+  private fun <T : Any> fromHistory(load: suspend () -> T?, missing: String, run: (T) -> Unit) {
+    structuredBlock()?.let { reason -> recentActions.note(reason); return }
+    val token = recentActions.token() ?: return
+    structuredStarting = true
+    val generation = floatingGeneration
     viewModelScope.launch {
-      val commands = recentActions.quick(name) ?: run { recentActions.open("Ese acceso rápido ya no existe."); return@launch }
-      val single = commands.singleOrNull()
-      if (single != null) replay(single)
-      else if (!runStructured(PhoneCommand.Platform(PlatformAction.ROUTINE_RUN, name)))
-        recentActions.open(BUSY_FOR_REPEAT)
+      try {
+        val loaded = load()
+        if (generation != floatingGeneration || !recentActions.isCurrent(token)) return@launch
+        structuredStarting = false
+        if (loaded == null) recentActions.note(missing) else run(loaded)
+      } finally {
+        structuredStarting = false
+        floatingState.value.recent?.let { floatingState.value = floatingState.value.copy(recent = it.copy(blocked = structuredBlock())) }
+      }
     }
   }
 
   private fun replay(command: PhoneCommand) {
     val now = System.currentTimeMillis()
-    val started = when (val replay = com.example.phone.PanelHistoryPolicy.replay(command, now, RecentActionsText.today(now))) {
-      is com.example.phone.PanelHistoryPolicy.Replay.Run -> runStructured(replay.command)
-      is com.example.phone.PanelHistoryPolicy.Replay.Review -> reviewStructured(replay.command)
-      is com.example.phone.PanelHistoryPolicy.Replay.Stale -> { recentActions.open(replay.reason); return }
+    val started = when (val replay = PanelHistoryPolicy.replay(command, now)) {
+      is PanelHistoryPolicy.Replay.Run -> runStructured(replay.command)
+      is PanelHistoryPolicy.Replay.Review -> reviewStructured(replay.command, replay.note)
+      is PanelHistoryPolicy.Replay.Stale -> { recentActions.note(replay.reason); return }
     }
-    if (!started) recentActions.open(BUSY_FOR_REPEAT)
+    if (!started) recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
   }
 
   /** A finished SMN or agenda answer goes to the history too: read-only, repeatable as it was asked. */
@@ -764,6 +842,16 @@ class MainViewModel @JvmOverloads constructor(
     val command = confirmation ?: return
     learnedCommandConfirmation = false
     confirmation = null
+    if (accept && command == reviewedReplay) {
+      reviewedReplay = null
+      // Validated again now, not only when the history loaded: its date and time may have passed meanwhile.
+      val replay = PanelHistoryPolicy.replay(command, System.currentTimeMillis())
+      if (replay is PanelHistoryPolicy.Replay.Stale) {
+        floatingState.value = floatingState.value.copy(needsConfirmation = false, status = null, error = replay.reason)
+        sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
+        return
+      }
+    } else if (command == reviewedReplay) reviewedReplay = null
     // The confirmation of a local transcription checks the text only: the command's own confirmations still follow.
     val localCheck = localCheckCommand == command
     localCheckCommand = null
@@ -1617,6 +1705,8 @@ class MainViewModel @JvmOverloads constructor(
       return
     }
     actionResults.forget()
+    // Listening was asked for: the history closes (it is opened again from its button).
+    recentActions.close()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.LISTENING, text = "", elapsedMs = 0, error = null, needsGroqKey = false, transcript = null, voiceLatency = null, needsWhatsAppAccessibility = false, resultCard = null)
     floatingJob = viewModelScope.launch {
       while (isActive) {

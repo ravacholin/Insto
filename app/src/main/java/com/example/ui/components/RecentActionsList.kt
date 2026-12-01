@@ -37,7 +37,8 @@ class RecentActionsCallbacks(
  * was observed and «Repetir» / «Fijar». Same quiet card as the answers; scrolls inside itself.
  */
 @Composable
-fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, enabled: Boolean, modifier: Modifier = Modifier) {
+fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, modifier: Modifier = Modifier) {
+  val enabled = recent.blocked == null
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
   Surface(shape = MaterialTheme.shapes.medium, color = colors.surface, contentColor = colors.onSurface,
@@ -48,6 +49,7 @@ fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, 
         TextButton(onClick = callbacks.onClose, modifier = Modifier.testTag("overlay_recent_close")) { Text("Cerrar") }
       }
       recent.message?.let { Text(it, style = type.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.testTag("overlay_recent_message")) }
+      recent.blocked?.let { Text(it, style = type.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.testTag("overlay_recent_blocked")) }
       Column(Modifier.heightIn(max = 280.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (recent.quick.isNotEmpty()) {
           Text("Accesos rápidos", style = type.labelSmall, color = colors.onSurfaceVariant)
