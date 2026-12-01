@@ -146,6 +146,11 @@ data class FloatingAssistantState(
   val phoneActionCompletion: String? = null,
   val deciding: Boolean = false,
   val queryPreview: Boolean = false,
+  /**
+   * A voice request the phone did not take as one of its actions: its transcript, while the panel asks whether to
+   * send that text to Instinct, send the original audio instead, or edit the text first. Null otherwise.
+   */
+  val instinctChoice: String? = null,
   val workflowLines: List<String> = emptyList(),
   val workflowCanContinue: Boolean = false,
   val workflowCanRetry: Boolean = false,
@@ -407,7 +412,7 @@ class MainViewModel @JvmOverloads constructor(
     cancelClockAutomation?.invoke(); cancelClockAutomation = null
     workflow.cancel(); conversation.clear(); clarification=null; clarificationRequest=null; semanticDraft = null; pendingQuery = null; approvedQueryText = null
     confirmation = null; cameraCommand = null; contactsCommand = null; notificationsCommand = null; calendarQuery = null
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false,
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, instinctChoice = null,
       appOptions = emptyList(), contactOptions = emptyList(), needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false,
       status = if (hadWorkflow) "Se detuvieron los pasos pendientes. Los ya realizados no se revierten." else "Pedido cancelado.", error = null)
     syncWorkflow()
@@ -1518,7 +1523,7 @@ class MainViewModel @JvmOverloads constructor(
     transcribingAudio = false
     floatingSession.discardCapture()
     pendingUndo = null
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null, instinctChoice = null)
   }
 
   fun updateFloatingText(text: String) {
@@ -1707,7 +1712,7 @@ class MainViewModel @JvmOverloads constructor(
     cameraCommand = null
     contactsCommand = null
     clearScreenshot()
-    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
+    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     pendingUndo = null
   }
 
@@ -1728,7 +1733,7 @@ class MainViewModel @JvmOverloads constructor(
     val endpoint = floatingCapture.snapshot.speechEndAtMs?.let { (sendStarted - it).coerceAtLeast(0) }
     val latency = if (pendingFloatingAudio != null) previousLatency ?: VoiceLatency() else VoiceLatency(endpointMs = endpoint)
     floatingPaused = false
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = if (attachingScreenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false, voiceLatency = latency)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = if (attachingScreenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false, voiceLatency = latency, instinctChoice = null)
     floatingJob = viewModelScope.launch {
       val reusedAudio = pendingFloatingAudio != null
       val health = CapabilityHealthRuntime.current()
@@ -1884,7 +1889,54 @@ class MainViewModel @JvmOverloads constructor(
         dispatchFloatingTextQuery(transcript, onDispatched)
         return@launch
       }
-      dispatchFloatingAudio(audio, onDispatched)
+      // Not one of the phone's actions: ask whether the transcript is right before anything reaches Instinct.
+      offerInstinctChoice(transcript)
+    }
+  }
+
+  private fun offerInstinctChoice(transcript: String) {
+    if (offlinePipeline) { needsInternet(); return }
+    sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, instinctChoice = transcript,
+      transcript = transcript, error = null, needsConfirmation = false, queryPreview = false,
+      status = "No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?")
+  }
+
+  enum class InstinctChoice { TEXT, AUDIO, EDIT }
+
+  /** The answer to [offerInstinctChoice]: send the transcript, send the original audio, or edit the text first. */
+  fun chooseInstinctSend(choice: InstinctChoice, onDispatched: () -> Unit) {
+    val state = floatingState.value
+    val text = state.instinctChoice ?: return
+    if (state.mode == FloatingMode.SENDING) return
+    floatingState.value = state.copy(instinctChoice = null, status = null)
+    when (choice) {
+      InstinctChoice.EDIT -> {
+        pendingFloatingAudio?.file?.delete()
+        pendingFloatingAudio = null; pendingTranscript = null
+        sessions.begin(com.example.session.SessionState.CAPTURING)
+        // Sent unchanged, the text goes straight to Instinct; edited, it is interpreted again.
+        approvedQueryText = text
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
+          status = "Corregí el texto y envialo.")
+      }
+      InstinctChoice.TEXT -> floatingJob = viewModelScope.launch {
+        dispatchFloatingTextQuery(text, onDispatched)
+        // A failed send keeps the choice on screen with its error, to retry with the text or the audio.
+        if (floatingState.value.error != null) floatingState.value = floatingState.value.copy(instinctChoice = text)
+      }
+      InstinctChoice.AUDIO -> {
+        val audio = pendingFloatingAudio ?: run {
+          floatingState.value = floatingState.value.copy(instinctChoice = text, error = "El audio ya no está disponible. Enviá el texto.")
+          return
+        }
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
+        floatingJob = viewModelScope.launch {
+          pendingTranscript = null
+          dispatchFloatingAudio(audio, onDispatched)
+          if (floatingState.value.error != null) floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, instinctChoice = text)
+        }
+      }
     }
   }
 
@@ -1974,18 +2026,21 @@ class MainViewModel @JvmOverloads constructor(
       floatingState.value = state.copy(error = "Configurá el contacto de Instinct para abrir WhatsApp.")
       return
     }
+    // After a voice request the text is its transcript: the button sends it instead of only opening the chat.
+    val text = floatingInstinctText(state)
     val result = when {
-      state.text.isBlank() -> WhatsAppDispatcher.openWhatsAppChat(app, contact.phoneNumber, prefs.preferredFlavor)
+      text.isBlank() -> WhatsAppDispatcher.openWhatsAppChat(app, contact.phoneNumber, prefs.preferredFlavor)
       PingAutoSendAccessibilityService.isEnabled(app) && PingAutoSendAccessibilityService.isConnected() ->
-        WhatsAppDispatcher.sendWhatsAppText(app, contact.phoneNumber, state.text, prefs.preferredFlavor,
+        WhatsAppDispatcher.sendWhatsAppText(app, contact.phoneNumber, text, prefs.preferredFlavor,
           isAutoSendServiceEnabled = true, recipientName = contact.displayName)
-      else -> WhatsAppDispatcher.openWhatsAppTextDraft(app, contact.phoneNumber, state.text, prefs.preferredFlavor)
+      else -> WhatsAppDispatcher.openWhatsAppTextDraft(app, contact.phoneNumber, text, prefs.preferredFlavor)
     }
     if (result is DispatchResult.Error) {
       floatingState.value = state.copy(error = result.message)
       return
     }
     floatingSession.discardCapture()
+    if (text.isNotBlank()) dropSentFloatingRequest()
     floatingState.value = state.copy(mode = FloatingMode.SENDING, error = null)
     onDispatched()
   }
@@ -2013,14 +2068,15 @@ class MainViewModel @JvmOverloads constructor(
       return
     }
     val audio = pendingFloatingAudio
+    val text = floatingInstinctText(state)
     // A tap that beats the background read of the health still honours an uncertain last send (same as before).
     val reviewOnly = (state.autoSendHealth ?: readAutoSendHealth(prefs))?.lastUncertain == true
     val result = when {
-      reviewOnly || state.text.isBlank() && audio == null ->
+      reviewOnly || text.isBlank() && audio == null ->
         WhatsAppDispatcher.openWhatsAppChat(app, contact.phoneNumber, prefs.preferredFlavor)
-      state.text.isBlank() && audio != null -> WhatsAppDispatcher.sendWhatsAppAudio(app, contact.phoneNumber, audio.file,
+      text.isBlank() && audio != null -> WhatsAppDispatcher.sendWhatsAppAudio(app, contact.phoneNumber, audio.file,
         prefs.preferredFlavor, isAutoSendServiceEnabled = false, mimeType = audio.mimeType)
-      else -> WhatsAppDispatcher.openWhatsAppTextDraft(app, contact.phoneNumber, state.text, prefs.preferredFlavor)
+      else -> WhatsAppDispatcher.openWhatsAppTextDraft(app, contact.phoneNumber, text, prefs.preferredFlavor)
     }
     if (result is DispatchResult.Error) {
       floatingState.value = state.copy(error = result.message)
@@ -2029,9 +2085,21 @@ class MainViewModel @JvmOverloads constructor(
     if (reviewOnly) { onDispatched(); return } // The prepared request stays here; the user decides after checking.
     stopFloatingCapture(discard = true)
     if (result is DispatchResult.AudioDispatched) pendingFloatingAudio = null // WhatsApp owns the shared file now.
+    else if (text.isNotBlank()) dropSentFloatingRequest()
     pendingTranscript = null
     floatingState.value = state.copy(mode = FloatingMode.SENDING, error = null)
     onDispatched()
+  }
+
+  /** What the Instinct buttons send: the typed text or, after a voice request, its transcript. */
+  private fun floatingInstinctText(state: FloatingAssistantState): String =
+    state.text.ifBlank { state.transcript ?: pendingTranscript.orEmpty() }
+
+  /** The transcript was sent as text: its retained audio is no longer needed. */
+  private fun dropSentFloatingRequest() {
+    pendingFloatingAudio?.file?.delete()
+    pendingFloatingAudio = null
+    pendingTranscript = null
   }
 
   fun sendFloatingText(onDispatched: () -> Unit) {
