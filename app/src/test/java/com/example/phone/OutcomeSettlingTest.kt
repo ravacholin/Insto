@@ -67,8 +67,38 @@ class OutcomeSettlingTest {
     val waiting = async { OutcomeSettling.settle(unknown, 1_000, watch) { reads++; unknown } }
     advanceUntilIdle()
     assertEquals(unknown, waiting.await())
-    assertEquals(1, reads)
+    assertEquals("the reading after listening and one last one at the limit", 2, reads)
     assertEquals(1, watch.closed)
+  }
+
+  @Test fun `a callback that never comes but a right final state is seen at the limit`() = runTest {
+    var reads = 0
+    var torch: Boolean? = null
+    val waiting = async { OutcomeSettling.settle(unknown, 1_000, FakeWatch()) { reads++; if (torch == true) done else unknown } }
+    runCurrent()
+    torch = true // Android changed it but its signal was lost.
+    advanceTimeBy(1_001)
+    runCurrent()
+    assertEquals(done, waiting.await())
+    assertEquals(2, reads)
+  }
+
+  @Test fun `without a change signal the state is read at a bounded pace`() = runTest {
+    var reads = 0
+    val waiting = async { OutcomeSettling.settle(unknown, 1_000, { null }) { reads++; if (reads >= 3) done else unknown } }
+    runCurrent()
+    assertEquals(1, reads)
+    advanceTimeBy(OutcomeSettling.POLL_MILLIS + 1)
+    assertEquals(2, reads)
+    advanceTimeBy(OutcomeSettling.POLL_MILLIS)
+    assertEquals(done, waiting.await())
+    assertEquals(3, reads)
+    // Never conclusive: read every POLL_MILLIS until the limit, then once more; nothing runs again.
+    var never = 0
+    val bounded = async { OutcomeSettling.settle(unknown, 1_000, { null }) { never++; unknown } }
+    advanceUntilIdle()
+    assertEquals(unknown, bounded.await())
+    assertTrue(never in 4..7)
   }
 
   @Test fun `cancelling the wait stops listening`() = runTest {
@@ -98,8 +128,15 @@ class OutcomeSettlingTest {
     // Nothing to wait for: returns the first reading at once.
     assertEquals(done, OutcomeSettling.settleBlocking(done, 2_000, { error("not listened") }) { error("not read") })
     assertEquals(unknown, OutcomeSettling.settleBlocking(unknown, 0, { error("not listened") }) { error("not read") })
-    // Nothing reports it: no wait.
-    assertEquals(unknown, OutcomeSettling.settleBlocking(unknown, 2_000, { null }) { error("not read") })
+    // Nothing reports it: read at a bounded pace instead, and done as soon as it is right.
+    var polled = 0
+    assertEquals(done, OutcomeSettling.settleBlocking(unknown, 2_000, { null }) { polled++; if (polled >= 2) done else unknown })
+    // The limit passes without a signal: one last reading decides.
+    var last = 0
+    val clock = longArrayOf(0)
+    assertEquals(done, OutcomeSettling.settleBlocking(unknown, 1, { onChange -> AutoCloseable { } }, nanoTime = { clock[0] += 2_000_000; clock[0] }) {
+      last++; if (last >= 2) done else unknown
+    })
   }
 
   @Test fun `the torch is undone to the state read before, never to the inverse of the order`() {
