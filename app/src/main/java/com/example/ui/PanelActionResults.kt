@@ -9,6 +9,7 @@ import com.example.phone.Observation
 import com.example.phone.OutcomeSettling
 import com.example.phone.OutcomeVerdict
 import com.example.phone.PanelReversal
+import com.example.phone.PanelHistory
 import com.example.phone.PanelUndo
 import com.example.phone.PhoneActionOutcome
 import com.example.phone.PhoneActionResult
@@ -63,7 +64,7 @@ internal class PanelActionResults(
    * The card of a finished action, worded by what was observed (a handoff is never «Hecho»), or «Comprobando…» while
    * Android has not reported it yet. Null while the action still waits for the person.
    */
-  fun cardFor(command: PhoneCommand, result: PhoneActionResult): ActionResultCard? {
+  fun cardFor(command: PhoneCommand, result: PhoneActionResult, record: Boolean = true): ActionResultCard? {
     val probe = probe?.takeIf { it.command == command }
     this.probe = null
     forget()
@@ -74,7 +75,7 @@ internal class PanelActionResults(
     followUps(id, command)
     val first = runCatching { verifier.verify(command, probe?.before, result) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }
     if (OutcomeSettling.conclusive(first) || OutcomeSettling.timeoutMillis(command, result) <= 0)
-      return finalCard(id, command, result, probe, first)
+      return finalCard(id, command, result, probe, first, record)
     val request = generation()
     checking = scope.launch {
       val settled = try {
@@ -86,12 +87,15 @@ internal class PanelActionResults(
       }
       val shown = card()
       if (!PanelResultGuard.applies(request, generation(), id, shown)) return@launch
-      show(finalCard(id, command, result, probe, settled).copy(actions = shown!!.actions))
+      show(finalCard(id, command, result, probe, settled, record).copy(actions = shown!!.actions))
     }
     return ResultCardText.checking(command, result.message, id)
   }
 
-  private fun finalCard(id: Long, command: PhoneCommand, result: PhoneActionResult, probe: Probe?, observation: Observation): ActionResultCard {
+  private fun finalCard(id: Long, command: PhoneCommand, result: PhoneActionResult, probe: Probe?, observation: Observation,
+    record: Boolean): ActionResultCard {
+    // The history keeps the structured command with what was observed, once the check ended ([PanelHistory]).
+    if (record) scope.launch(io) { PanelHistory.record(app, command, observation) }
     val kind = ResultUndoPolicy.kind(command, result.executionData)
     val reversal: PanelReversal? = if (!ResultUndoPolicy.offered(kind, observation.verdict)) null
       else if (kind == UndoKind.CALENDAR_EVENT) result.executionData?.let { PanelReversal.Calendar(it) }

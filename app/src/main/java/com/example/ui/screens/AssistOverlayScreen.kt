@@ -175,6 +175,8 @@ fun AssistOverlayScreen(
   /** The answer when a voice request was not a phone action: send its text, its audio, or edit the text. */
   onInstinctChoice: (com.example.ui.MainViewModel.InstinctChoice) -> Unit = {},
   onInstinctLocalAction: () -> Unit = {},
+  onOpenRecent: () -> Unit = {},
+  recentCallbacks: com.example.ui.components.RecentActionsCallbacks = com.example.ui.components.RecentActionsCallbacks(),
   /** Car or Bluetooth audio: big microphone, fewer controls. */
   simpleMode: Boolean = false,
   /** A few of the person's learned phrases, offered next to the built-in examples. */
@@ -408,6 +410,16 @@ fun AssistOverlayScreen(
             }
           }
 
+          state.recent?.let { recent ->
+            com.example.ui.components.RecentActionsList(recent, recentCallbacks, enabled = idleControls)
+          }
+          // Discreet: the history and the quick actions, only with nothing else going on.
+          if (idleControls && state.recent == null && !state.screenshotSelected && state.instinctChoice == null &&
+            !state.needsConfirmation && !state.workflowActive && state.text.isBlank()) {
+            TextButton(onClick = onOpenRecent, modifier = Modifier.testTag("overlay_recent_open")) {
+              Text(stringResource(R.string.overlay_recent_open), style = MaterialTheme.typography.labelLarge)
+            }
+          }
           if (idleControls && !state.screenshotSelected) {
             ExamplesSection(
               expanded = showExamples,

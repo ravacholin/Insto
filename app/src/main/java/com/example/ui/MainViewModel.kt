@@ -191,6 +191,8 @@ data class FloatingAssistantState(
    * [com.example.phone.InfoAnswer.spoken]: any newer status hides it without clearing it everywhere.
    */
   val answer: com.example.phone.InfoAnswer? = null,
+  /** The compact list of recent and quick actions, while it is open ([MainViewModel.openRecentActions]). */
+  val recent: RecentActions? = null,
 ) {
   val canSelectScreenshot: Boolean
     get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
@@ -293,6 +295,9 @@ class MainViewModel @JvmOverloads constructor(
   private val actionResults = PanelActionResults(application, viewModelScope, generation = { floatingGeneration },
     card = { floatingState.value.resultCard }, show = { floatingState.value = floatingState.value.copy(resultCard = it) },
     io = audioDispatcher)
+  /** Recent actions and quick actions ([RecentActionsController]); running one goes through [runStructured]. */
+  private val recentActions = RecentActionsController(application, viewModelScope, audioDispatcher,
+    show = { floatingState.value = floatingState.value.copy(recent = it) })
 
   private var cancelClockAutomation: (() -> Unit)? = null
   private var floatingReturnPackage: String? = null
@@ -528,6 +533,7 @@ class MainViewModel @JvmOverloads constructor(
         floatingSession.discardPending()
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = agenda.spoken,
           answer = agenda, error = null)
+        recordAnswered(command)
       }
     }
   }
@@ -559,6 +565,7 @@ class MainViewModel @JvmOverloads constructor(
           .copy(actions = com.example.phone.InfoActions.weather(command))
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = answer.spoken,
           answer = answer, error = null)
+        recordAnswered(command)
       }
     }
   }
@@ -586,6 +593,17 @@ class MainViewModel @JvmOverloads constructor(
    * queries with their permission and connection checks). Returns false, running nothing, while the panel is busy.
    */
   internal fun runStructured(command: PhoneCommand): Boolean {
+    if (!beginStructured()) return false
+    when {
+      command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_QUERY -> queryFloatingCalendar(command)
+      command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command) -> queryFloatingWeather(command)
+      else -> runPhoneCommand(command)
+    }
+    return true
+  }
+
+  /** A new request for a structured command: nothing pending is lost (false while the panel is busy). */
+  private fun beginStructured(): Boolean {
     if (floatingBusy() || proposals.activeProposal != null) return false
     cancelEarlyInterpretation()
     sessions.begin(com.example.session.SessionState.INTERPRETING)
@@ -594,13 +612,70 @@ class MainViewModel @JvmOverloads constructor(
     localRequest = null; offlinePipeline = false
     routedRequestText = ""
     floatingState.value = floatingState.value.copy(answer = null, error = null, status = null, instinctChoice = null,
-      instinctChecking = false, instinctEarly = false, instinctLocalAction = null, needsConfirmation = false, transcript = null)
-    when {
-      command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_QUERY -> queryFloatingCalendar(command)
-      command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command) -> queryFloatingWeather(command)
-      else -> runPhoneCommand(command)
-    }
+      instinctChecking = false, instinctEarly = false, instinctLocalAction = null, needsConfirmation = false, transcript = null,
+      recent = null)
     return true
+  }
+
+  /**
+   * A recorded command with an absolute date or time: shown as a plan to confirm, the same review as any plan, so a
+   * repeat never duplicates an event or an alarm silently.
+   */
+  private fun reviewStructured(command: PhoneCommand): Boolean {
+    if (!beginStructured()) return false
+    sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
+    previewWorkflow(listOf(command))
+    floatingState.value = floatingState.value.copy(status = "Revisá la fecha y la hora antes de confirmar.")
+    return true
+  }
+
+  /** Recent actions and quick actions, from the panel's discreet button or the home screen. */
+  fun openRecentActions() = recentActions.open()
+  fun closeRecentActions() = recentActions.close()
+  fun pinRecentAction(id: String) = recentActions.pin(id)
+  fun unpinQuickAction(name: String) = recentActions.unpin(name)
+  fun clearRecentActions() = recentActions.clear()
+
+  /**
+   * Repeats history entry [id] from its structured command (never from the text shown): straight to local execution,
+   * without audio, transcription, Decisions, extraction or a semantic check. Dates and times are reviewed first;
+   * expired ones are refused ([com.example.phone.PanelHistoryPolicy.replay]).
+   */
+  fun repeatRecentAction(id: String) {
+    viewModelScope.launch {
+      val command = recentActions.command(id) ?: run { recentActions.open("Esa acción ya no está en el historial."); return@launch }
+      replay(command)
+    }
+  }
+
+  /** A quick action: one command runs like a repeat; several are the routine's plan, confirmed as always. */
+  fun runQuickAction(name: String) {
+    viewModelScope.launch {
+      val commands = recentActions.quick(name) ?: run { recentActions.open("Ese acceso rápido ya no existe."); return@launch }
+      val single = commands.singleOrNull()
+      if (single != null) replay(single)
+      else if (!runStructured(PhoneCommand.Platform(PlatformAction.ROUTINE_RUN, name)))
+        recentActions.open(BUSY_FOR_REPEAT)
+    }
+  }
+
+  private fun replay(command: PhoneCommand) {
+    val now = System.currentTimeMillis()
+    val started = when (val replay = com.example.phone.PanelHistoryPolicy.replay(command, now, RecentActionsText.today(now))) {
+      is com.example.phone.PanelHistoryPolicy.Replay.Run -> runStructured(replay.command)
+      is com.example.phone.PanelHistoryPolicy.Replay.Review -> reviewStructured(replay.command)
+      is com.example.phone.PanelHistoryPolicy.Replay.Stale -> { recentActions.open(replay.reason); return }
+    }
+    if (!started) recentActions.open(BUSY_FOR_REPEAT)
+  }
+
+  /** A finished SMN or agenda answer goes to the history too: read-only, repeatable as it was asked. */
+  private fun recordAnswered(command: PhoneCommand) {
+    if (command == proposals.proposalCommand) return
+    viewModelScope.launch(audioDispatcher) {
+      com.example.phone.PanelHistory.record(getApplication(), command,
+        com.example.phone.Observation(com.example.phone.OutcomeVerdict.VERIFIED, detail = "consulta respondida"))
+    }
   }
 
   /** One event by its real id, handed to the calendar app: «Se lo pasé a la app», never «Hecho». */
@@ -870,7 +945,9 @@ class MainViewModel @JvmOverloads constructor(
       phoneActionCompletion = result.message.takeIf {
         !inWorkflow && (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF)
       },
-      resultCard = if (inWorkflow) null else actionResults.cardFor(command, result))
+      resultCard = if (inWorkflow) null else actionResults.cardFor(command, result,
+        // Instinct's proposals are in the journal already: the panel's history keeps the person's own actions.
+        record = command != proposals.proposalCommand))
     sessions.transition(floatingGeneration, when {
       result.stopwatchAutomation != null -> com.example.session.SessionState.EXECUTING
       inWorkflow && workflow.snapshot?.finished != true -> com.example.session.SessionState.AWAITING_CONFIRMATION
@@ -2733,6 +2810,7 @@ class MainViewModel @JvmOverloads constructor(
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L
     /** The Instinct choice once the phone, and Gemini if it was asked, found no action of their own. */
+    private const val BUSY_FOR_REPEAT = "Terminá o cancelá el pedido en curso antes de repetir una acción."
     private const val INSTINCT_CHOICE_STATUS = "No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?"
     private const val INSTINCT_UNRECOGNIZED_TEXT_STATUS = "No lo reconocí como orden del teléfono. ¿Lo envío a Instinct o lo editás?"
     private const val INSTINCT_UNRECOGNIZED_AUDIO_STATUS =

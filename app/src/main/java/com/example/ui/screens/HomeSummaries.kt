@@ -29,7 +29,7 @@ internal fun loadInstinctSummary(context: Context): InstinctSummary {
   val enabled = runCatching { InstinctProposalSettings(context).isEnabled() }.getOrDefault(false)
   val pending = runCatching { InstinctProposalCenter.book.pending().size }.getOrDefault(0)
   val last = runCatching {
-    // A panel «Deshacer» is in the journal too, but it is not something Instinct did.
+    // A panel «Deshacer» is in the journal too, but it is not something Instinct did (the panel's history is not listed).
     com.example.phone.InstinctExecutions.journal(context).recent(5)
       .firstOrNull { it.transport != com.example.phone.ExecutionTransport.UNDO }?.let { record ->
       val what = record.line.removePrefix(InstinctProposalProtocol.PREFIX).trim()

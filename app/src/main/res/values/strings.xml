@@ -121,6 +121,8 @@
     <string name="overlay_instinct_reason">Motivo: %1$s</string>
     <string name="overlay_instinct_edit">Editar</string>
     <string name="overlay_instinct_checking">Revisando si es una orden del teléfono…</string>
+    <string name="overlay_recent_open">Acciones recientes</string>
+    <string name="home_recent_actions">Acciones recientes y accesos rápidos</string>
     <string name="overlay_instinct_not_phone">No es una orden del teléfono.</string>
     <string name="overlay_instinct_local">Hacerlo en el teléfono: %1$s</string>
     <string name="overlay_confirm">Confirmar</string>

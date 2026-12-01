@@ -74,7 +74,12 @@ enum class ExecutionTransport(val code: String) {
   /** One action or question of a plan of several steps (1.23.0). */
   PLAN("plan"),
   /** «Deshacer» from the panel's result card: local, never reported to Instinct and never resumed after a crash. */
-  UNDO("deshacer");
+  UNDO("deshacer"),
+  /**
+   * An action the person ran from the panel, written once it ended (already terminal: nothing to recover) with its
+   * structured command, for the panel's history ([PanelHistory]). Local, never reported to Instinct.
+   */
+  PANEL("panel");
 
   companion object { fun of(name: String?): ExecutionTransport? = entries.firstOrNull { it.name == name } }
 }
