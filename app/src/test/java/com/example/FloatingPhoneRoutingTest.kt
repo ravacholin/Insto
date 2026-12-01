@@ -140,6 +140,10 @@ class FloatingPhoneRoutingTest {
       vm.startFloatingListening { dispatched++ }
       capture.snapshot = FloatingVoiceCapture.Snapshot(VoiceSessionPolicy.State.RECORDING, 1000)
       runCurrent(); vm.sendFloatingAudio { dispatched++ }; advanceUntilIdle()
+      // Not a phone action: the panel asks first, then the user picks the original audio.
+      assertEquals(0, dispatched)
+      assertEquals("ayudame a estudiar", vm.floatingAssistant.value.instinctChoice)
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.AUDIO) { dispatched++ }; advanceUntilIdle()
       assertEquals(1, dispatched)
       val intent = shadowOf(app).nextStartedActivity
       assertEquals(Intent.ACTION_SEND, intent.action)

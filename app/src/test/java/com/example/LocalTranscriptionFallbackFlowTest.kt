@@ -164,7 +164,10 @@ class LocalTranscriptionFallbackFlowTest {
       assertEquals(1, groqCalls)
       assertEquals("Decisions is still asked", 1, classified)
       assertEquals("Groq's failure still counts", listOf(HealthCode.NETWORK), run.health)
-      // With Internet the request goes on to Instinct as today (here it stops for the missing contact), never as offline.
+      // With Internet the request goes on to Instinct as today, never as offline: the panel asks first, and sending the
+      // audio stops here for the missing contact.
+      assertEquals("ponete en modo concentración", run.vm.floatingAssistant.value.instinctChoice)
+      run.vm.chooseInstinctSend(MainViewModel.InstinctChoice.AUDIO) { run.dispatched = true }; advanceUntilIdle()
       assertEquals("Configurá el contacto de Instinct antes de enviar el audio.", run.vm.floatingAssistant.value.error)
       assertNull(LocalCounters.peek()[LocalCounters.Key.LOCAL_NEEDS_INTERNET])
     } finally { run.close(); resetMainForTest() }

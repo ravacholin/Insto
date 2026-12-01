@@ -204,6 +204,11 @@ class FloatingHybridRoutingTest {
       runCurrent()
       vm.sendFloatingAudio { dispatched++ }
       advanceUntilIdle()
+      // Not a phone action: the panel asks first, then the user picks the original audio.
+      assertEquals(0, dispatched)
+      assertEquals("ayudame a estudiar", vm.floatingAssistant.value.instinctChoice)
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.AUDIO) { dispatched++ }
+      advanceUntilIdle()
       assertEquals(1, decisions)
       assertEquals(1, dispatched)
       val intent = shadowOf(app).nextStartedActivity

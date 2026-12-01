@@ -187,6 +187,12 @@ class FloatingAvailabilityRegressionTest {
       HybridPhoneRouter({ true }, classifier), groqFallback = fallback, learnedPhrases = emptyLearnedPhrasesForTest())
     try {
       vm.startFloatingListening { sent++ }; runCurrent(); vm.sendFloatingAudio { sent++ }; advanceUntilIdle()
+      if (transcript.isNotBlank()) {
+        // A request that is not a phone action first asks: send the transcript or the original audio. Nothing is sent yet.
+        assertEquals(0, sent)
+        assertEquals(transcript, vm.floatingAssistant.value.instinctChoice)
+        vm.chooseInstinctSend(MainViewModel.InstinctChoice.AUDIO) { sent++ }; advanceUntilIdle()
+      }
       assertEquals(1, sent)
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
       assertFalse(vm.floatingAssistant.value.queryPreview)
