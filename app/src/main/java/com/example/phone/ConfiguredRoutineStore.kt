@@ -9,26 +9,92 @@ import org.json.JSONObject
 data class ConfiguredRoutine(val name: String, val commands: List<PhoneCommand>, val id: String = UUID.randomUUID().toString())
 
 /** Explicitly imported templates only; never learns a routine from a casual request. */
-class ConfiguredRoutineStore(private val file:File) {
-  fun read(): List<ConfiguredRoutine> = synchronized(LOCK) {
-    if (!file.exists()) return@synchronized emptyList()
-    val text = file.readText()
-    require(text.length <= MAX_ENCODED_LENGTH)
-    val array = JSONArray(text)
-    val routines = decode(array)
-    if ((0 until array.length()).any { !array.getJSONObject(it).has("id") }) save(routines)
-    routines
+class ConfiguredRoutineStore(private val legacy: File) {
+  data class Snapshot(val routines: List<ConfiguredRoutine>, val quick: List<QuickMark>)
+
+  private val file = File(legacy.absoluteFile.parentFile, "${legacy.nameWithoutExtension}-state.json")
+  private val previous = File(file.path + ".previous")
+  private val legacyQuick = File(file.parentFile, QuickActionMarks.FILE_NAME)
+
+  fun read(): List<ConfiguredRoutine> = readState().routines
+
+  fun readState(): Snapshot = synchronized(LOCK) {
+    if (file.exists()) {
+      val text = file.readText()
+      return@synchronized try { decodeState(text) } catch (error: Exception) {
+        if (error is UnsupportedVersion) throw error
+        val backup = previous.takeIf(File::isFile)?.readText() ?: throw error
+        val recovered = decodeState(backup)
+        check(DurableFiles.setAside(file, error) != null) { "No se pudo apartar la configuración dañada" }
+        writeAtomically(file, backup)
+        recovered
+      }
+    }
+    if (previous.exists()) {
+      // A recoverable interrupted first write, or a missing primary after migration.
+      val backup = previous.readText()
+      val recovered = decodeState(backup)
+      writeAtomically(file, backup)
+      return@synchronized recovered
+    }
+    val routines = if (legacy.exists()) decode(legacy.readText()) else emptyList()
+    val marks = if (legacyQuick.exists()) runCatching { QuickActionMarks.decode(legacyQuick.readText()) }.getOrDefault(emptyList())
+      else QuickActionMarks.migrate(routines)
+    val migrated = Snapshot(routines, QuickActionMarks.resolve(marks, routines))
+    if (legacy.exists() || legacyQuick.exists()) writeState(migrated)
+    migrated
   }
-  fun save(routines:List<ConfiguredRoutine>) = synchronized(LOCK) {
-    val data=encode(routines)
-    decode(data) // Validate every command before replacing the existing configuration.
-    file.parentFile?.mkdirs()
-    val temporary=File.createTempFile("insto-routines-",".tmp",file.absoluteFile.parentFile)
+
+  fun save(routines: List<ConfiguredRoutine>) = synchronized(LOCK) {
+    replace(Snapshot(routines, readState().quick))
+    Unit
+  }
+
+  /** Replaces routines and quick marks in one write. Optionally rejects a change based on an older snapshot. */
+  fun replace(next: Snapshot, expected: Snapshot? = null): Snapshot = synchronized(LOCK) {
+    val current = readState()
+    check(expected == null || current == expected) { "La configuración de rutinas cambió. Volvé a intentar." }
+    val resolved = next.copy(quick = QuickActionMarks.resolve(next.quick, next.routines))
+    if (resolved != current) writeState(resolved)
+    resolved
+  }
+
+  private fun writeState(snapshot: Snapshot) {
+    val data = encodeState(snapshot)
+    decodeState(data)
+    // Keep one known-good snapshot. The primary and this copy each replace atomically on the same filesystem.
+    val hadPrimary = file.exists()
+    if (hadPrimary) writeAtomically(previous, file.readText().also { decodeState(it) })
+    writeAtomically(file, data)
+    // The first committed snapshot is recoverable even before the user makes a second change.
+    if (!hadPrimary) runCatching { writeAtomically(previous, data) }
+  }
+
+  private fun encodeState(snapshot: Snapshot): String = JSONObject().put("version", 1)
+    .put("routines", JSONArray(encode(snapshot.routines)))
+    .put("quick", JSONObject(QuickActionMarks.encode(QuickActionMarks.resolve(snapshot.quick, snapshot.routines))).getJSONArray("items"))
+    .toString()
+
+  private fun decodeState(text: String): Snapshot {
+    require(text.length <= MAX_ENCODED_LENGTH + 65536)
+    val json = JSONObject(text)
+    if (json.optInt("version") != 1) throw UnsupportedVersion()
+    val routines = decode(json.getJSONArray("routines").toString())
+    val marks = QuickActionMarks.decode(JSONObject().put("items", json.getJSONArray("quick")).toString())
+    return Snapshot(routines, QuickActionMarks.resolve(marks, routines))
+  }
+
+  private class UnsupportedVersion : IllegalStateException("Versión de rutinas no admitida")
+
+  private fun writeAtomically(target: File, data: String) {
+    target.parentFile?.mkdirs()
+    val temporary = File.createTempFile("insto-routines-", ".tmp", target.absoluteFile.parentFile)
     try {
-      FileOutputStream(temporary).use {it.write(data.toByteArray(Charsets.UTF_8));it.fd.sync()}
-      check(temporary.renameTo(file)) {"No se pudieron guardar las rutinas"}
-    } finally {temporary.delete()}
+      FileOutputStream(temporary).use { stream -> stream.write(data.toByteArray(Charsets.UTF_8)); stream.fd.sync() }
+      check(temporary.renameTo(target)) { "No se pudieron guardar las rutinas" }
+    } finally { temporary.delete() }
   }
+
   companion object {
     /**
      * One lock for every instance in the process (each caller builds its own store on the same file): a pin, an

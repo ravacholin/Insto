@@ -290,80 +290,68 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
  * version reading this one, keeps working). Without it, the quick actions are found again as on an update
  * ([QuickActionMarks.migrate]), and nothing is deleted.
  */
-class RoutinesSection(private val store: ConfiguredRoutineStore, private val marks: QuickActionMarks? = null) : BackupSection {
+class RoutinesSection(private val store: ConfiguredRoutineStore) : BackupSection {
   override val category = BackupCategory.ROUTINES
 
   override suspend fun export(): JSONObject? {
-    val routines = store.read()
+    val (routines, quick) = store.readState()
     if (routines.isEmpty()) return null
-    val json = JSONObject().put("routines", JSONArray(ConfiguredRoutineStore.encode(routines, includeIds = false)))
-    marks?.let { m ->
-      runCatching { m.marksFor(routines) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { quick ->
-        json.put("quick", JSONArray(quick.map { JSONObject().put("name", it.name).put("created", it.created) }))
-      }
-    }
-    return json
+    // Keep the legacy routines and quick arrays readable by older versions.
+    val ids = JSONObject().apply { routines.forEach { put(it.name, it.id) } }
+    return JSONObject().put("routines", JSONArray(ConfiguredRoutineStore.encode(routines, includeIds = false)))
+      .put("routineIds", ids).put("quick", JSONObject(QuickActionMarks.encode(quick)).getJSONArray("items"))
   }
 
   override suspend fun describeCurrent(): String? = runCatching { store.read() }.getOrDefault(emptyList())
     .takeIf { it.isNotEmpty() }?.let { "${it.size} rutinas" }
 
   private fun parse(json: JSONObject): List<ConfiguredRoutine> {
-    val array = json.optJSONArray("routines") ?: JSONArray()
+    val array = json.optJSONArray("routines")?.let { JSONArray(it.toString()) } ?: JSONArray()
+    val ids = json.optJSONObject("routineIds")
+    if (ids != null) for (index in 0 until array.length()) {
+      val routine = array.optJSONObject(index) ?: continue
+      ids.optString(routine.optString("name")).takeIf(String::isNotBlank)?.let { routine.put("id", it) }
+    }
     return try { ConfiguredRoutineStore.decode(array.toString()) }
       catch (error: IllegalArgumentException) { throw IllegalArgumentException(error.message?.takeIf { it.length < 120 } ?: "Hay rutinas no válidas.") }
       catch (error: org.json.JSONException) { throw IllegalArgumentException("Hay rutinas dañadas.") }
   }
 
-  /** The backup's quick actions, or null when it has none (an older backup). Unreadable entries are skipped. */
-  private fun parseQuick(json: JSONObject): List<QuickMark>? {
-    val array = json.optJSONArray("quick") ?: return null
-    return runCatching { QuickActionMarks.decode(JSONObject().put("items", array).toString()) }.getOrNull()
+  private fun parseQuick(json: JSONObject, routines: List<ConfiguredRoutine>): List<QuickMark> {
+    val array = json.optJSONArray("quick") ?: return QuickActionMarks.migrate(routines)
+    val marks = runCatching { QuickActionMarks.decode(JSONObject().put("items", array).toString()) }.getOrDefault(emptyList())
+    return QuickActionMarks.resolve(marks, routines)
   }
 
   override fun validate(json: JSONObject) = CategorySummary("${parse(json).size} rutinas")
 
   override suspend fun prepare(json: JSONObject, mode: RestoreMode, options: RestoreOptions): PreparedChange {
     val incoming = parse(json)
-    val incomingQuick = parseQuick(json)
-    val current = store.read()
-    val currentQuick = marks?.let { runCatching { it.read() }.getOrNull() }
-    val final: List<ConfiguredRoutine>
-    val finalQuick: List<QuickMark>?
+    val incomingQuick = parseQuick(json, incoming)
+    val current = store.readState()
     val changes = mutableListOf<String>()
     val warnings = mutableListOf<String>()
     val attention = mutableListOf<String>()
-    if (mode == RestoreMode.MERGE) {
-      val names = current.map { PhoneCommandParser.normalize(it.name) }.toSet()
-      val added = incoming.filter { PhoneCommandParser.normalize(it.name) !in names }
+    val final = if (mode == RestoreMode.MERGE) {
+      val names = current.routines.map { PhoneCommandParser.normalize(it.name) }.toSet()
+      val ids = current.routines.map { it.id }.toSet()
+      val added = incoming.filter { PhoneCommandParser.normalize(it.name) !in names && it.id !in ids }
       val kept = incoming.size - added.size
-      final = current + added
-      require(final.size <= 50) { "Al fusionar habría más de 50 rutinas. Elegí reemplazar o borrá alguna." }
+      require(current.routines.size + added.size <= 50) { "Al fusionar habría más de 50 rutinas. Elegí reemplazar o borrá alguna." }
       if (added.isNotEmpty()) changes += "Se agregan ${added.size} rutinas."
-      if (kept > 0) attention += "$kept rutinas del respaldo tienen el mismo nombre que una tuya; se conservaron las tuyas."
-      val addedNames = added.map { it.name }.toSet()
-      // Yours stay as they are; an added routine is a quick action if the backup says so.
-      finalQuick = currentQuick?.let { mine -> mine + incomingQuick.orEmpty().filter { it.name in addedNames && mine.none { m -> m.name == it.name } } }
+      if (kept > 0) attention += "$kept rutinas del respaldo coinciden con una tuya; se conservaron las tuyas."
+      val addedIds = added.map { it.id }.toSet()
+      ConfiguredRoutineStore.Snapshot(current.routines + added, current.quick + incomingQuick.filter { it.routineId in addedIds })
     } else {
-      final = incoming
       changes += "Se restauran ${incoming.size} rutinas."
-      if (current.isNotEmpty()) warnings += "Se reemplazan tus ${current.size} rutinas actuales."
-      // Without the backup's list, the next read finds the quick actions again ([QuickActionMarks.migrate]).
-      finalQuick = incomingQuick ?: QuickActionMarks.migrate(incoming)
+      if (current.routines.isNotEmpty()) warnings += "Se reemplazan tus ${current.routines.size} rutinas actuales."
+      ConfiguredRoutineStore.Snapshot(incoming, incomingQuick)
     }
-    ConfiguredRoutineStore.decode(ConfiguredRoutineStore.encode(final)) // The final list must be valid as a whole.
+    ConfiguredRoutineStore.decode(ConfiguredRoutineStore.encode(final.routines))
+    var committed: ConfiguredRoutineStore.Snapshot? = null
     return change(changes, warnings, attention,
-      snapshot = {
-        val before = store.read()
-        val quickBefore = marks?.read()
-        Restorable { store.save(before); if (quickBefore != null) marks?.save(quickBefore) }
-      },
-      commit = {
-        synchronized(ConfiguredRoutineStore.LOCK) {
-          if (final != current) store.save(final)
-          if (finalQuick != null && finalQuick != currentQuick) marks?.save(finalQuick)
-        }
-      })
+      snapshot = { Restorable { committed?.let { store.replace(current, expected = it) } } },
+      commit = { committed = store.replace(final, expected = current) })
   }
 }
 

@@ -202,23 +202,15 @@ object PanelHistory {
     true
   }.getOrDefault(false)
 
-  // Quick actions: routines marked as such ([QuickActionMarks]); the routines' file is the one «ejecutá la rutina …»
-  // reads, its backup is the routines' backup. A plain routine is never listed nor removed from here.
-
   fun routines(context: Context): ConfiguredRoutineStore =
     ConfiguredRoutineStore(File(context.applicationContext.noBackupFilesDir, "configured-routines.json"))
 
-  fun marks(context: Context): QuickActionMarks =
-    QuickActionMarks(File(context.applicationContext.noBackupFilesDir, QuickActionMarks.FILE_NAME))
+  fun quickActions(context: Context): List<ConfiguredRoutine> = quickActions(routines(context))
 
-  /** The pinned routines, in pinning order. */
-  fun quickActions(context: Context): List<ConfiguredRoutine> = quickActions(routines(context), marks(context))
-
-  internal fun quickActions(store: ConfiguredRoutineStore, marks: QuickActionMarks): List<ConfiguredRoutine> = runCatching {
-    synchronized(ConfiguredRoutineStore.LOCK) {
-      val routines = store.read()
-      marks.marksFor(routines).mapNotNull { mark -> routines.firstOrNull { it.id == mark.routineId } }
-    }
+  internal fun quickActions(store: ConfiguredRoutineStore): List<ConfiguredRoutine> = runCatching {
+    val snapshot = store.readState()
+    val byId = snapshot.routines.associateBy { it.id }
+    snapshot.quick.mapNotNull { byId[it.routineId] }
   }.getOrDefault(emptyList())
 
   sealed interface Pin {
@@ -228,19 +220,19 @@ object PanelHistory {
 
   /**
    * Pins [command]. A routine that already is exactly this one step is marked, not duplicated; otherwise a one-step
-   * routine is created and marked as made by the pin. The read, the check and both writes hold the routines' lock,
+   * routine is created and marked as made by the pin. The read, the check and write hold the routines' lock,
    * so an import or a restore in between cannot be overwritten.
    */
-  fun pin(context: Context, command: PhoneCommand): Pin = pin(routines(context), marks(context), command)
+  fun pin(context: Context, command: PhoneCommand): Pin = pin(routines(context), command)
 
-  internal fun pin(store: ConfiguredRoutineStore, marks: QuickActionMarks, command: PhoneCommand): Pin = synchronized(ConfiguredRoutineStore.LOCK) {
+  internal fun pin(store: ConfiguredRoutineStore, command: PhoneCommand): Pin = synchronized(ConfiguredRoutineStore.LOCK) {
     if (!PanelHistoryPolicy.pinnable(command)) return Pin.Refused("Esta acción no se puede fijar: tiene una fecha o no se repite como acceso rápido.")
-    val current = runCatching { store.read() }.getOrElse { return Pin.Refused("No se pudieron leer los accesos rápidos.") }
-    val marked = marks.marksFor(current)
+    val snapshot = runCatching { store.readState() }.getOrElse { return Pin.Refused("No se pudieron leer los accesos rápidos.") }
+    val (current, marked) = snapshot
     val existing = current.firstOrNull { it.commands == listOf(command) }
     if (existing != null) {
       if (marked.any { it.routineId == existing.id }) return Pin.Refused("Ya está fijada.")
-      runCatching { marks.save(marked + QuickActionMarks.mark(existing, created = false)) }
+      runCatching { store.replace(snapshot.copy(quick = marked + QuickActionMarks.mark(existing, created = false))) }
         .getOrElse { return Pin.Refused("No se pudo guardar el acceso rápido.") }
       return Pin.Pinned(existing.name)
     }
@@ -250,11 +242,8 @@ object PanelHistory {
     val name = (sequenceOf(base) + (2..MAX_ROUTINES).asSequence().map { "${base.take(90)} ($it)" })
       .first { PhoneCommandParser.normalize(it) !in taken }
     val routine = ConfiguredRoutine(name, listOf(command))
-    runCatching { store.save(current + routine) }
+    runCatching { store.replace(ConfiguredRoutineStore.Snapshot(current + routine, marked + QuickActionMarks.mark(routine, created = true))) }
       .getOrElse { return Pin.Refused("No se pudo guardar el acceso rápido.") }
-    // A routine without its mark is only a routine: it stays usable by voice if the mark cannot be written.
-    runCatching { marks.save(marked + QuickActionMarks.mark(routine, created = true)) }
-      .getOrElse { return Pin.Refused("Se guardó como rutina, pero no se pudo marcar como acceso rápido.") }
     Pin.Pinned(name)
   }
 
@@ -262,15 +251,14 @@ object PanelHistory {
    * Unpins [id]: its mark goes. The routine goes too only when the pin created it and it still is one step; a
    * routine that existed before, a migrated one or one changed since (several steps) stays as a routine.
    */
-  fun unpin(context: Context, id: String): Boolean = unpin(routines(context), marks(context), id)
+  fun unpin(context: Context, id: String): Boolean = unpin(routines(context), id)
 
-  internal fun unpin(store: ConfiguredRoutineStore, marks: QuickActionMarks, id: String): Boolean = synchronized(ConfiguredRoutineStore.LOCK) {
+  internal fun unpin(store: ConfiguredRoutineStore, id: String): Boolean = synchronized(ConfiguredRoutineStore.LOCK) {
     runCatching {
-      val current = store.read()
-      val marked = marks.marksFor(current)
-      val mark = marked.firstOrNull { it.routineId == id } ?: return false
-      marks.save(marked - mark)
-      if (mark.created) store.save(current.filterNot { it.id == mark.routineId })
+      val (routines, marks) = store.readState()
+      val mark = marks.firstOrNull { it.routineId == id } ?: return false
+      val kept = if (mark.created) routines.filterNot { it.id == id } else routines
+      store.replace(ConfiguredRoutineStore.Snapshot(kept, marks - mark))
       true
     }.getOrDefault(false)
   }

@@ -19,8 +19,6 @@ import com.example.phone.ResultCardText
 import com.example.phone.ResultUndoPolicy
 import com.example.phone.UndoKind
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -41,9 +39,8 @@ import kotlinx.coroutines.withContext
  *
  * The history does not depend on the card ([PanelHistory]): each eligible execution gets its identity when it ran
  * ([PanelHistory.Ticket]) and its row is written at once in [history], a scope no screen owns, as «incierta» while
- * the check runs. The check then settles that same row, even if the card went away: a new request or the panel
- * closing cancels the visual check, which takes one last reading of the real state for the record (never running the
- * action again). Undo also runs in [history], so its journal row ends even if the panel closes meanwhile.
+ * the check runs. Verification settles that same row in [history] even if the panel closes or a new request starts.
+ * The panel observes the result only while that card is current. Undo uses the same process scope.
  */
 internal class PanelActionResults(
   private val app: Application,
@@ -97,42 +94,31 @@ internal class PanelActionResults(
     val id = ++nextId
     followUps(id, command)
     val ticket = if (record) PanelHistory.ticket(command) else null
-    val first = runCatching { verifier.verify(command, probe?.before, result) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }
+    val first = runCatching { verifier.reread(command, probe?.before, result) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }
     if (OutcomeSettling.conclusive(first) || OutcomeSettling.timeoutMillis(command, result) <= 0) {
       ticket?.let { history.launch { PanelHistory.record(app, it, first) } }
       return finalCard(id, command, result, probe, first)
     }
-    // Recorded now as unconfirmed; the check below settles the same row whatever happens to the card.
-    val settled = CompletableDeferred<Observation>()
-    ticket?.let {
-      history.launch {
-        PanelHistory.record(app, it, Observation(OutcomeVerdict.INDETERMINATE, detail = first.detail))
-        val last = settled.await()
-        PanelHistory.settle(app, it, last)
+    val settled = history.async {
+      ticket?.let { PanelHistory.record(app, it, Observation(OutcomeVerdict.INDETERMINATE, detail = first.detail)) }
+      val observation = try {
+        withContext(io) { verifier.settle(command, probe?.before, result, first) }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        first
       }
+      ticket?.let { PanelHistory.settle(app, it, observation) }
+      observation
     }
     val request = generation()
     checking = scope.launch {
-      var observation = first
-      try {
-        observation = withContext(io) { verifier.settle(command, probe?.before, result, first) }
-      } catch (cancelled: CancellationException) {
-        // A new request or the panel closing: the card is not updated, but the record gets one last reading.
-        observation = withContext(NonCancellable + io) {
-          runCatching { verifier.reread(command, probe?.before, result) }.getOrDefault(first)
-        }
-        throw cancelled
-      } catch (_: Exception) {
-        observation = first
-      } finally {
-        settled.complete(observation)
-      }
+      val observation = settled.await()
       val shown = card()
-      if (!PanelResultGuard.applies(request, generation(), id, shown)) return@launch
-      show(finalCard(id, command, result, probe, observation).copy(actions = shown!!.actions))
+      if (PanelResultGuard.applies(request, generation(), id, shown)) {
+        show(finalCard(id, command, result, probe, observation).copy(actions = shown!!.actions))
+      }
     }
-    // A check that never ran (its scope was already gone) still lets the record end, with what was seen first.
-    checking?.invokeOnCompletion { settled.complete(first) }
     return ResultCardText.checking(command, result.message, id)
   }
 
@@ -167,7 +153,7 @@ internal class PanelActionResults(
     }
   }
 
-  /** A new request: the pending check and «Deshacer» go with the card. */
+  /** A new request releases the visual observer and the pending undo. */
   fun forget() {
     checking?.cancel()
     checking = null

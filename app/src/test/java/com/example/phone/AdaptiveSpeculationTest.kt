@@ -81,6 +81,44 @@ class AdaptiveSpeculationTest {
     assertEquals(snapshot.filterValues { it.samples.isNotEmpty() }, SpeculationPolicy.decode(storage.text!!).filterValues { it.samples.isNotEmpty() })
   }
 
+  @Test fun `failed writes retry finitely and a background flush writes the latest samples`() {
+    val scheduled = java.util.concurrent.ScheduledThreadPoolExecutor(1).apply { removeOnCancelPolicy = true }
+    val failed = CountDownLatch(4)
+    val saved = CountDownLatch(1)
+    val writes = java.util.concurrent.atomic.AtomicInteger()
+    var persisted: String? = null
+    var writer: Thread? = null
+    val storage = object : AdaptiveSpeculation.Storage {
+      override fun read(): String? = null
+      override fun setAside() = Unit
+      override fun write(text: String) {
+        if (writes.incrementAndGet() <= 4) {
+          failed.countDown()
+          throw java.io.IOException("disco no disponible")
+        }
+        persisted = text
+        writer = Thread.currentThread()
+        saved.countDown()
+      }
+    }
+    try {
+      val policy = AdaptiveSpeculation(storage, { 0 }, scheduled, writeDelayMillis = 0)
+      policy.preload()
+      policy.report(SpeculativeOp.PARALLEL_EXTRACTION, sample)
+      assertTrue(failed.await(5, TimeUnit.SECONDS))
+      scheduled.submit {}.get(5, TimeUnit.SECONDS)
+      assertTrue(scheduled.queue.isEmpty())
+      policy.report(SpeculativeOp.PARALLEL_EXTRACTION, sample.copy(at = 2))
+      policy.flush()
+      assertTrue(saved.await(5, TimeUnit.SECONDS))
+      assertTrue(writer != Thread.currentThread())
+      assertEquals(5, writes.get())
+      assertEquals(listOf(1L, 2L), SpeculationPolicy.decode(checkNotNull(persisted)).getValue(SpeculativeOp.PARALLEL_EXTRACTION).samples.map { it.at })
+    } finally {
+      scheduled.shutdownNow()
+    }
+  }
+
   @Test fun `a damaged file is set aside and the policy starts as today`() {
     val storage = FakeStorage("{\"early_transcription\": {\"active\": fal")
     val policy = AdaptiveSpeculation(storage, { 0 }, executor)
