@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.app.Application
 import com.example.testsupport.awaitCachedPreferences
 import android.content.Intent
@@ -31,7 +33,7 @@ class FloatingContextTest {
   private val reference = SharedTextContext("El documento dice: bajá el volumen", SharedTextContext.Source.SHARED)
 
   @Test fun newReferenceReplacesAPreviouslySelectedAttachment() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     // Use the manifest-backed provider: a raw registered provider has no attached Android context.
     org.robolectric.Robolectric.buildContentProvider(androidx.core.content.FileProvider::class.java).create()
@@ -47,11 +49,11 @@ class FloatingContextTest {
       vm.setFloatingContext(reference)
       assertNull(vm.floatingAssistant.value.attachment)
       assertEquals(reference, vm.floatingAssistant.value.sourceContext)
-    } finally { vm.dismissFloatingAssistant(); file.delete(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); file.delete(); resetMainForTest() }
   }
 
   @Test fun receivingContextAloneDoesNotInterpretOrExecuteAnything() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     var decisions = 0
     val app = ApplicationProvider.getApplicationContext<Application>()
     val vm = MainViewModel(app, hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
@@ -65,11 +67,11 @@ class FloatingContextTest {
       assertNull(shadowOf(app).nextStartedActivity)
       vm.dismissFloatingAssistant()
       assertNull(vm.floatingAssistant.value.sourceContext)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun removingContextCancelsLateDecisionAndInvalidatesItsPreview() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val answer = CompletableDeferred<Unit>()
     val app = ApplicationProvider.getApplicationContext<Application>()
     val vm = MainViewModel(app, hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
@@ -85,11 +87,11 @@ class FloatingContextTest {
       assertFalse(vm.floatingAssistant.value.deciding)
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
       assertNull(shadowOf(app).nextStartedActivity)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun replacingContextInvalidatesAnUnconfirmedCalendar() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val event = PhoneCommand.CalendarEvent("Cita", System.currentTimeMillis() + 86400000, System.currentTimeMillis() + 90000000)
     val vm = MainViewModel(app, hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
@@ -103,11 +105,11 @@ class FloatingContextTest {
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
       vm.confirmFloatingAction(true)
       assertNull(shadowOf(app).nextStartedActivity)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun spokenContextualQuerySendsInstructionAndReferenceAsTextOnce() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val file = File.createTempFile("context-voice", ".m4a", app.cacheDir).apply { writeText("original audio") }
     val disconnect = ConnectedAccessibility.start(app)
@@ -143,6 +145,6 @@ class FloatingContextTest {
       assertFalse(file.exists())
       vm.sendFloatingAudio { sent++ }; runCurrent()
       assertEquals(1, sent)
-    } finally { vm.dismissFloatingAssistant(); disconnect(); file.delete(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); disconnect(); file.delete(); resetMainForTest() }
   }
 }

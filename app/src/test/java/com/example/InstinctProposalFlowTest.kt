@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.Manifest
 import android.app.Application
 import android.app.Notification
@@ -46,8 +48,12 @@ class InstinctProposalFlowTest {
   private val phone = "+54 9 11 2233-4455"
   private val logs = mutableListOf<String>()
 
+  /** Restored in @After; the background work runs inline so each test sees its result without depending on run order. */
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
   @Before fun setUp() {
-    Dispatchers.setMain(StandardTestDispatcher(scheduler))
+    setMainForTest(StandardTestDispatcher(scheduler))
+    InstinctStatePublisher.background = { it.run() }
     ShadowLog.clear()
     InstinctProposalCenter.clock = { fakeNow }
     InstinctProposalCenter.budget.reset()
@@ -62,12 +68,13 @@ class InstinctProposalFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctAutonomySettings(app).setAll(InstinctAutonomy.SOLO)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctProposalCenter.book.discardAll()
     InstinctProposalCenter.accessibilityConnected = { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime
-    Dispatchers.resetMain()
+    resetMainForTest()
   }
 
   private fun contact(number: String, name: String = "Instinct") {

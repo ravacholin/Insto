@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.Manifest
 import android.app.Application
 import android.os.Looper
@@ -35,7 +37,7 @@ class NativePhoneActionLifecycleTest {
   @Before @After fun resetApplicationFactory() { resetApplicationViewModelFactory() }
 
   @Test fun clockHandoffFinishesEvenWhenTheOverlayStopsBeforeItsNextFrame() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
     installGoogleClock(app, listOf("com.android.deskclock.action.START_STOPWATCH"))
@@ -62,7 +64,7 @@ class NativePhoneActionLifecycleTest {
       assertNull("Stopping the overlay must not dispatch again", shadowOf(app).nextStartedActivity)
     } finally {
       controller.destroy()
-      Dispatchers.resetMain()
+      resetMainForTest()
     }
   }
 }

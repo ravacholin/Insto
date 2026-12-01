@@ -45,6 +45,9 @@ class InstinctTriggerFlowTest {
   private val notifications get() = app.getSystemService(NotificationManager::class.java)
   private val max get() = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
 
+  /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
   @Before fun setUp() {
     InstinctProposalCenter.clock = { fakeNow }
     InstinctScheduler.wallClock = { wall }
@@ -73,6 +76,7 @@ class InstinctTriggerFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctAutonomySettings(app).set(InstinctCategory.VOLUMEN, InstinctAutonomy.SOLO)
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)

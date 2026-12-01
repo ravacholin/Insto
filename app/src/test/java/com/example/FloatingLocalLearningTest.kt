@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.app.Application
 import android.content.ComponentName
 import android.content.Intent
@@ -62,7 +64,7 @@ class FloatingLocalLearningTest {
   }
 
   @Test fun tresConfirmacionesEnsenanLaEstructuraYLaCuartaNoUsaProveedores() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val store = LearnedPhraseStore(PhraseTestDataStore(), { false }, updates = this)
     val vm = viewModel(store) { text ->
       listOf(PhoneCommand.Volume(VolumeOp.SET, Regex("[0-9]+").find(text)!!.value.toInt()))
@@ -95,12 +97,12 @@ class FloatingLocalLearningTest {
       assertNull(vm.consumePhoneActionCompletion())
     } finally {
       vm.dismissFloatingAssistant()
-      Dispatchers.resetMain()
+      resetMainForTest()
     }
   }
 
   @Test fun unaConfirmacionAlcanzaParaUsarLaFraseConOtroValorSinProveedores() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val store = LearnedPhraseStore(PhraseTestDataStore(), { false }, updates = this)
     val vm = viewModel(store) { text ->
       listOf(PhoneCommand.Volume(VolumeOp.SET, Regex("[0-9]+").find(text)!!.value.toInt()))
@@ -126,12 +128,12 @@ class FloatingLocalLearningTest {
       assertNull(vm.consumePhoneActionCompletion())
     } finally {
       vm.dismissFloatingAssistant()
-      Dispatchers.resetMain()
+      resetMainForTest()
     }
   }
 
   @Test fun abrirSpotifyYLuegoPonerUnArtistaEnOtroPanelSinGemini() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     installSpotify()
     val store = LearnedPhraseStore(PhraseTestDataStore(), { false }, updates = this)
     val first = viewModel(store)
@@ -159,14 +161,14 @@ class FloatingLocalLearningTest {
       assertEquals(0, decisions + groq)
     } finally {
       second.dismissFloatingAssistant()
-      Dispatchers.resetMain()
+      resetMainForTest()
     }
     // The user closed the assistant: nothing remains for the next session.
     assertNull(context.snapshot())
   }
 
   @Test fun cancelarCaducarOFallarLaAperturaNoDejanReferente() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val store = LearnedPhraseStore(PhraseTestDataStore(), { false }, updates = this)
     val vm = viewModel(store)
     try {
@@ -187,7 +189,7 @@ class FloatingLocalLearningTest {
       assertTrue(decisions + groq > 0)
     } finally {
       vm.dismissFloatingAssistant()
-      Dispatchers.resetMain()
+      resetMainForTest()
     }
   }
 }

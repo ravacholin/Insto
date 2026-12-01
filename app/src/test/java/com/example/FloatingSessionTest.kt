@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.*
@@ -27,7 +29,7 @@ class FloatingSessionTest {
   }
 
   @Test fun `typing cancels active microphone and pending silence job`() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     try {
       val capture = Capture()
       val vm = MainViewModel(ApplicationProvider.getApplicationContext<Application>(), capture, StandardTestDispatcher(testScheduler))
@@ -44,11 +46,11 @@ class FloatingSessionTest {
       assertEquals("Hola Instinct", vm.floatingAssistant.value.text)
       assertFalse(dispatched)
       vm.dismissFloatingAssistant()
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
 
   @Test fun `initial silence stops mic and leaves panel idle without dispatch`() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     try {
       val capture = Capture()
       val vm = MainViewModel(ApplicationProvider.getApplicationContext<Application>(), capture, StandardTestDispatcher(testScheduler))
@@ -62,10 +64,10 @@ class FloatingSessionTest {
       assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       assertFalse(dispatched)
       vm.dismissFloatingAssistant()
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
   @Test fun `encoder failure on finish returns to idle instead of leaving dead recording controls`() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     try {
       val capture = Capture()
       val vm = MainViewModel(ApplicationProvider.getApplicationContext<Application>(), capture, StandardTestDispatcher(testScheduler))
@@ -77,7 +79,7 @@ class FloatingSessionTest {
       assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       assertNotNull(vm.floatingAssistant.value.error)
       vm.dismissFloatingAssistant()
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
 
 }

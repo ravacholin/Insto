@@ -46,6 +46,9 @@ class InstinctDeferredFlowTest {
   private var rain: PercentRange? = null
   private val torchCalls = mutableListOf<Boolean>()
 
+  /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
   @Before fun setUp() {
     // Background work (headless proposals, re-arming after boot) runs inline, as in the other flow tests.
     InstinctStatePublisher.background = { it.run() }
@@ -76,6 +79,7 @@ class InstinctDeferredFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctProposalCenter.book.discardAll()

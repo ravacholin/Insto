@@ -36,7 +36,14 @@ class InstinctReplyFlowTest {
   private var fakeNow = 1_000_000L
   private val sent = mutableListOf<String>()
 
+  /** Restored in @After; the background work runs inline so each test sees its result without depending on run order. */
+
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
+
   @Before fun setUp() {
+
+    InstinctStatePublisher.background = { it.run() }
     InstinctProposalCenter.clock = { fakeNow }
     InstinctProposalCenter.budget.reset()
     InstinctProposalCenter.acks.clear()
@@ -54,6 +61,8 @@ class InstinctReplyFlowTest {
   }
 
   @After fun tearDown() {
+
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctProposalCenter.book.discardAll()

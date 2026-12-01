@@ -47,6 +47,9 @@ class InstinctPlanFlowTest {
   private val chat = mutableListOf<String>()
   private var events = listOf<CalendarInstance>()
 
+  /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
   @Before fun setUp() {
     InstinctExecutionJournal.resetAll()
     InstinctExecutions.reset()
@@ -114,6 +117,7 @@ class InstinctPlanFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctProposalCenter.outcomeVerifier = { AndroidActionOutcomeVerifier(it) }
     InstinctExecutionJournal.owner = live
     InstinctCategory.entries.forEach { InstinctAutonomySettings(app).set(it, InstinctAutonomy.SOLO) }

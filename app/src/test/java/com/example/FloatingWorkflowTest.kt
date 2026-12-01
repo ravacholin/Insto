@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.data.emptyLearnedPhrasesForTest
 
 import android.app.Application
@@ -20,7 +22,7 @@ import org.robolectric.annotation.Config
 class FloatingWorkflowTest {
  private fun router(choice:String)=HybridPhoneRouter({true},DecisionClassifier {SemanticDecision(choice,.99,.99,.99,.99)})
  @Test fun newFreeSequenceDoesNotCreateOrExecuteLocalWorkflow() = runTest {
-  Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+  setMainForTest(StandardTestDispatcher(testScheduler))
   val app=ApplicationProvider.getApplicationContext<Application>()
   val vm=MainViewModel(app,learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter=router("instinct"))
   try {
@@ -29,10 +31,10 @@ class FloatingWorkflowTest {
    assertFalse(vm.floatingAssistant.value.needsConfirmation)
    assertFalse(vm.floatingAssistant.value.workflowActive)
    assertNull(vm.consumePhoneActionCompletion())
-  } finally {vm.dismissFloatingAssistant();Dispatchers.resetMain()}
+  } finally {vm.dismissFloatingAssistant();resetMainForTest()}
  }
  @Test fun localCalendarPermissionDenialDoesNotCallAiOrSendTheRequest() = runTest {
-  Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+  setMainForTest(StandardTestDispatcher(testScheduler))
   val app = ApplicationProvider.getApplicationContext<Application>()
   org.robolectric.Shadows.shadowOf(app).denyPermissions(android.Manifest.permission.READ_CALENDAR)
   val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
@@ -48,11 +50,11 @@ class FloatingWorkflowTest {
    assertTrue(vm.floatingAssistant.value.error.orEmpty().contains("permiso de lectura"))
   } finally {
    vm.dismissFloatingAssistant()
-   Dispatchers.resetMain()
+   resetMainForTest()
   }
  }
  @Test fun localCalendarCanBeCompletedWithoutRepeatingTitleOrWaitingForGoogle() = runTest {
-  Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+  setMainForTest(StandardTestDispatcher(testScheduler))
   val app=ApplicationProvider.getApplicationContext<Application>()
   var calls=0
   val vm=MainViewModel(app,learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter=HybridPhoneRouter({true},DecisionClassifier {calls++;SemanticDecision("calendar",.99,.99,.99,.99)}))
@@ -63,10 +65,10 @@ class FloatingWorkflowTest {
    assertEquals(0,calls)
    assertTrue(vm.floatingAssistant.value.needsConfirmation)
    assertTrue(vm.floatingAssistant.value.workflowLines.single().contains("reunión"))
-  } finally {vm.dismissFloatingAssistant();Dispatchers.resetMain()}
+  } finally {vm.dismissFloatingAssistant();resetMainForTest()}
  }
  @Test fun editingCancelsDecisionBeforeItCanPrepareAPlan() = runTest {
-  Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+  setMainForTest(StandardTestDispatcher(testScheduler))
   val app=ApplicationProvider.getApplicationContext<Application>()
   val gate=CompletableDeferred<Unit>()
   val vm=MainViewModel(app,learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter=HybridPhoneRouter({true},DecisionClassifier {
@@ -79,10 +81,10 @@ class FloatingWorkflowTest {
    assertFalse(vm.floatingAssistant.value.workflowActive)
    assertNull(vm.consumePhoneActionCompletion())
    assertEquals("otro pedido",vm.floatingAssistant.value.text)
-  }finally {vm.dismissFloatingAssistant();Dispatchers.resetMain()}
+  }finally {vm.dismissFloatingAssistant();resetMainForTest()}
  }
  @Test fun invalidCorrectionInvalidatesEarlierCalendarPreview() = runTest {
-  Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+  setMainForTest(StandardTestDispatcher(testScheduler))
   val app=ApplicationProvider.getApplicationContext<Application>()
   val vm=MainViewModel(app,learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter=router("calendar"))
   try {
@@ -93,6 +95,6 @@ class FloatingWorkflowTest {
    assertFalse(vm.floatingAssistant.value.workflowActive)
    vm.confirmFloatingAction(true)
    assertNull(vm.consumePhoneActionCompletion())
-  }finally {vm.dismissFloatingAssistant();Dispatchers.resetMain()}
+  }finally {vm.dismissFloatingAssistant();resetMainForTest()}
  }
 }

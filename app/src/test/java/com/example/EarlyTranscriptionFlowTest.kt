@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.FloatingAudioCapture
@@ -80,7 +82,7 @@ class EarlyTranscriptionFlowTest {
   private fun counts() = LocalCounters.peek()
 
   @Test fun aMatchingSpeculationReplacesTheFinalUploadAndOnlyTheRemainingWaitIsMeasured() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val uploads = mutableListOf<String>()
     val setup = Setup(this, AudioTranscriber { file -> uploads += file.readText(); delay(800); "iniciá el cronómetro" })
     try {
@@ -99,11 +101,11 @@ class EarlyTranscriptionFlowTest {
       assertEquals(listOf(HealthCode.VERIFIED), setup.health)
       assertEquals(1L, counts()[LocalCounters.Key.SPECULATION_USED])
       assertNull(counts()[LocalCounters.Key.SPECULATION_DISCARDED])
-    } finally { setup.close(); Dispatchers.resetMain() }
+    } finally { setup.close(); resetMainForTest() }
   }
 
   @Test fun speechAfterTheCopyCancelsItAndTheFinalAudioIsUploaded() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val uploads = mutableListOf<String>()
     var cancelled = false
     val setup = Setup(this, AudioTranscriber { file ->
@@ -123,11 +125,11 @@ class EarlyTranscriptionFlowTest {
       assertEquals(stopwatch, shadowOf(app).nextStartedActivity.action)
       assertEquals(1L, counts()[LocalCounters.Key.SPECULATION_DISCARDED])
       assertNull(counts()[LocalCounters.Key.SPECULATION_USED])
-    } finally { setup.close(); Dispatchers.resetMain() }
+    } finally { setup.close(); resetMainForTest() }
   }
 
   @Test fun aCopyOfAnotherUtteranceIsNotUsed() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val uploads = mutableListOf<String>()
     val setup = Setup(this, AudioTranscriber { file -> uploads += file.readText(); "iniciá el cronómetro" })
     try {
@@ -138,11 +140,11 @@ class EarlyTranscriptionFlowTest {
       setup.vm.sendFloatingAudio {}; advanceUntilIdle()
       assertEquals("final", uploads.last())
       assertEquals(1L, counts()[LocalCounters.Key.SPECULATION_DISCARDED])
-    } finally { setup.close(); Dispatchers.resetMain() }
+    } finally { setup.close(); resetMainForTest() }
   }
 
   @Test fun aFailedOrDoubtfulSpeculationFallsBackSilently() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     for (failure in listOf(TranscriptionException.doubtful(), TranscriptionException("No se pudo transcribir.", false, HealthCode.NETWORK))) {
       LocalCounters.drain()
       val uploads = mutableListOf<String>()
@@ -165,11 +167,11 @@ class EarlyTranscriptionFlowTest {
         assertNull("A doubtful speculation is not a rejection", counts()[LocalCounters.Key.TRANSCRIPTION_DOUBTFUL])
       } finally { setup.close() }
     }
-    Dispatchers.resetMain()
+    resetMainForTest()
   }
 
   @Test fun pausingCancelsTheSpeculation() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     var cancelled = false
     val setup = Setup(this, AudioTranscriber { try { awaitCancellation() } finally { cancelled = true } })
     try {
@@ -184,11 +186,11 @@ class EarlyTranscriptionFlowTest {
       val late = File.createTempFile("instinct_spec_", ".m4a", app.cacheDir).apply { writeText("late") }
       setup.capture.listener!!.onSpeculation(late, 1000); runCurrent()
       assertFalse(late.exists())
-    } finally { setup.close(); Dispatchers.resetMain() }
+    } finally { setup.close(); resetMainForTest() }
   }
 
   @Test fun turnedOffNoCopyIsRequested() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     withContext(Dispatchers.IO) { AssistantPreferencesRepository(app).setEarlyTranscriptionEnabled(false) }
     awaitCachedPreferences(app) { !it.earlyTranscriptionEnabled }
     val setup = Setup(this, AudioTranscriber { "iniciá el cronómetro" })
@@ -196,6 +198,6 @@ class EarlyTranscriptionFlowTest {
       setup.vm.startFloatingListening {}
       assertTrue(setup.capture.listenerSet)
       assertNull(setup.capture.listener)
-    } finally { setup.close(); Dispatchers.resetMain() }
+    } finally { setup.close(); resetMainForTest() }
   }
 }

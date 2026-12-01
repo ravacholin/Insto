@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.data.emptyLearnedPhrasesForTest
 import com.example.testsupport.awaitCachedPreferences
 
@@ -44,7 +46,7 @@ class FloatingAvailabilityRegressionTest {
   @Before fun attachProvider() { Robolectric.buildContentProvider(FileProvider::class.java).create() }
 
   @Test fun abrirSpotifyLaunchesTheInstalledAppWithoutWaitingForGemini() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val info = ActivityInfo().apply {
       packageName = "com.spotify.music"; name = "com.spotify.music.Main"; exported = true; enabled = true
       nonLocalizedLabel = "Spotify"
@@ -63,11 +65,11 @@ class FloatingAvailabilityRegressionTest {
       assertNotNull(vm.consumePhoneActionCompletion())
       assertNull(vm.floatingAssistant.value.error)
       assertEquals(0, currentTime)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun prenderLinternaReachesAndroidPermissionInsteadOfConfidenceRejection() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     shadowOf(app).denyPermissions(Manifest.permission.CAMERA)
     val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
       SemanticDecision("torch_on", .62, .62, .87, .87)
@@ -77,11 +79,11 @@ class FloatingAvailabilityRegressionTest {
       assertTrue(vm.floatingAssistant.value.needsCamera)
       assertFalse(vm.floatingAssistant.value.status.orEmpty().contains("Gemini"))
       assertEquals("prender linterna", vm.floatingAssistant.value.text)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun aDottedClockTimeReachesTheSilenceConfirmationFromTextAndVoice() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationPolicyAccessGranted(true)
     val deadline = Date(System.currentTimeMillis() + 1_200_000)
     val clock = SimpleDateFormat("h.mm a", Locale.US).format(deadline)
@@ -118,7 +120,7 @@ class FloatingAvailabilityRegressionTest {
           assertNull(TemporaryModeManager(app).read())
         } finally { vm.dismissFloatingAssistant() }
       }
-    } finally { file.delete(); Dispatchers.resetMain() }
+    } finally { file.delete(); resetMainForTest() }
   }
 
   private suspend fun configureInstinct() {
@@ -130,7 +132,7 @@ class FloatingAvailabilityRegressionTest {
   }
 
   @Test fun googleQuotaFailureStillDispatchesTheOriginalTextToInstinctExactlyOnce() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     configureInstinct()
     val disconnect = ConnectedAccessibility.start(app)
     var sent = 0
@@ -146,7 +148,7 @@ class FloatingAvailabilityRegressionTest {
       vm.sendFloatingText { sent++ }; runCurrent()
       assertEquals(1, sent)
       assertNull(shadowOf(app).nextStartedActivity)
-    } finally { vm.dismissFloatingAssistant(); disconnect(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); disconnect(); resetMainForTest() }
   }
 
   @Test fun googleTimeoutStillSharesTheOriginalAudioToInstinctExactlyOnce() = assertAudioQueryDispatchesOnce(
@@ -169,7 +171,7 @@ class FloatingAvailabilityRegressionTest {
   private fun assertAudioQueryDispatchesOnce(transcript: String, classifier: DecisionClassifier,
     fallback: StructuredCommandExtractor? = null,
     transcriber: AudioTranscriber = AudioTranscriber { transcript }) = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     configureInstinct()
     val disconnect = ConnectedAccessibility.start(app)
     val file = File.createTempFile("instinct_", ".m4a", File(app.cacheDir, "voice_notes").apply { mkdirs() })
@@ -196,6 +198,6 @@ class FloatingAvailabilityRegressionTest {
       vm.sendFloatingAudio { sent++ }; runCurrent()
       assertEquals(1, sent)
       assertNull(shadowOf(app).nextStartedActivity)
-    } finally { vm.dismissFloatingAssistant(); disconnect(); file.delete(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); disconnect(); file.delete(); resetMainForTest() }
   }
 }

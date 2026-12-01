@@ -39,6 +39,9 @@ class InstinctStateFlowTest {
   private val url = "https://script.google.com/macros/s/AKfycbx-ejemplo_123456/exec"
   private val token = "token-largo-de-prueba"
 
+  /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
   @Before fun setUp() {
     InstinctProposalCenter.clock = { fakeNow }
     InstinctScheduler.wallClock = { wall }
@@ -64,6 +67,7 @@ class InstinctStateFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctProposalSettings(app).setChannel(InstinctAckChannel.WHATSAPP)
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)

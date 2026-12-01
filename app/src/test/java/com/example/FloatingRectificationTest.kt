@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.app.Application
 import android.media.AudioManager
 import androidx.test.core.app.ApplicationProvider
@@ -25,7 +27,7 @@ class FloatingRectificationTest {
   private val volume get() = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
 
   private fun TestScope.viewModel(proposal: List<PhoneCommand> = listOf(PhoneCommand.Torch(true))): MainViewModel {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     return MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(),
       hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier { error("Recognized locally or by extraction") }),
       structuredExtractor = StructuredCommandExtractor { proposal })
@@ -49,7 +51,7 @@ class FloatingRectificationTest {
       say(vm, "Bajá el volumen al 20")
       assertEquals(volume, rectified)
       assertTrue(rectified < audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC))
-    } finally { vm.dismissFloatingAssistant(); disconnect(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); disconnect(); resetMainForTest() }
   }
 
   @Test fun unaProhibicionNoEjecutaNadaAunqueSeRepitaElNo() = runTest {
@@ -63,7 +65,7 @@ class FloatingRectificationTest {
         assertNotNull(text, vm.floatingAssistant.value.error)
         assertFalse(text, vm.floatingAssistant.value.needsConfirmation)
       }
-    } finally { vm.dismissFloatingAssistant(); disconnect(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); disconnect(); resetMainForTest() }
   }
 
   @Test fun noLoHagasCancelaLaConfirmacionPendiente() = runTest {
@@ -80,7 +82,7 @@ class FloatingRectificationTest {
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
       assertNotNull(vm.floatingAssistant.value.error)
       assertNull(vm.consumePhoneActionCompletion())
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun noEnviesEseMensajeCancelaLoPendienteSinEnviar() = runTest {
@@ -92,7 +94,7 @@ class FloatingRectificationTest {
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
       assertTrue(vm.floatingAssistant.value.workflowLines.isEmpty() || !vm.floatingAssistant.value.workflowActive)
       assertNull(vm.consumePhoneActionCompletion())
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun noMejorPoneloAlTreintaUsaSoloElPedidoPendienteComoReferencia() = runTest {
@@ -115,6 +117,6 @@ class FloatingRectificationTest {
       say(vm, "Poné el volumen al 30 %")
       assertNotEquals(2, rectified)
       assertEquals(volume, rectified)
-    } finally { vm.dismissFloatingAssistant(); disconnect(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); disconnect(); resetMainForTest() }
   }
 }

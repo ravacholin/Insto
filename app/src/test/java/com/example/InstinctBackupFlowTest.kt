@@ -35,6 +35,9 @@ class InstinctBackupFlowTest {
   private val dir get() = app.noBackupFilesDir
   private val audio get() = app.getSystemService(AudioManager::class.java)
 
+  /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
   @Before fun setUp() {
     InstinctScheduler.wallClock = { wall }
     InstinctMailbox.clock = { wall }
@@ -56,6 +59,7 @@ class InstinctBackupFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctProposalSettings(app).setEnabled(false)
     InstinctScheduler.wallClock = System::currentTimeMillis
     InstinctMailbox.clock = { InstinctScheduler.wallClock() }
