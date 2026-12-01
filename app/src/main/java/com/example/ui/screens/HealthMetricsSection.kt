@@ -34,16 +34,18 @@ internal fun VoiceLatencySection() {
   LaunchedEffect(Unit) { days = withContext(Dispatchers.IO) { VoiceLatencyStore(context).read() } }
   val loaded = days ?: return
   if (loaded.isEmpty()) {
-    Text("Todavía no hay pedidos de voz medidos.")
+    Text("Todavía no hay mediciones del asistente.")
     return
   }
-  Text("Del fin del habla al resultado. p50: la mitad de los pedidos tardó menos; p95: casi todos.",
+  Text("Mediana (p50) por etapa. El p95 aparece a partir de 20 muestras.",
     style = MaterialTheme.typography.bodySmall)
   loaded.take(3).forEach { day ->
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(day.day, style = MaterialTheme.typography.titleSmall)
       VoiceLatencyDays.summary(day).forEach { row ->
-        Text("${row.stage.label}: p50 ${row.p50} ms · p95 ${row.p95} ms (${row.count})")
+        val unit = if (row.stage == com.example.audio.VoiceLatencyStage.EXTERNAL_CALLS) "" else " ms"
+        val p95 = if (row.count >= 20) " · p95 ${row.p95}$unit" else ""
+        Text("${row.stage.label}: p50 ${row.p50}$unit$p95 (${row.count})")
       }
     }
   }

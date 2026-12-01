@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.os.SystemClock
+import com.example.audio.VoiceLatencyStage
 import android.app.Application
 import com.example.phone.ActionResources
 import com.example.phone.ActionResultCard
@@ -53,6 +54,7 @@ internal class PanelActionResults(
   /** Writes to the history and undo: outlives the panel (the process's [com.example.BackgroundScope] by default). */
   private val history: CoroutineScope = com.example.BackgroundScope.scope,
   private val verifier: AndroidActionOutcomeVerifier = AndroidActionOutcomeVerifier(app),
+  private val recordLatency: (VoiceLatencyStage, Long) -> Unit = { _, _ -> },
 ) {
   private class Probe(val command: PhoneCommand, val before: DeviceReading?, val capture: InstinctUndoActions.Capture?)
   private class PendingUndo(val command: PhoneCommand, val reversal: PanelReversal, val cardId: Long)
@@ -99,9 +101,11 @@ internal class PanelActionResults(
     val id = ++nextId
     followUps(id, command)
     val ticket = if (record) PanelHistory.ticket(command) else null
+    val verificationStarted = SystemClock.elapsedRealtime()
     val first = runCatching { verifier.reread(command, probe?.before, result) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }
     if (OutcomeSettling.conclusive(first) || OutcomeSettling.timeoutMillis(command, result) <= 0) {
       reservation?.close()
+      recordLatency(VoiceLatencyStage.VERIFY, SystemClock.elapsedRealtime() - verificationStarted)
       ticket?.let { history.launch { PanelHistory.record(app, it, first) } }
       return finalCard(id, command, result, probe, first)
     }
@@ -116,6 +120,7 @@ internal class PanelActionResults(
       } finally {
         reservation?.close()
       }
+      recordLatency(VoiceLatencyStage.VERIFY, SystemClock.elapsedRealtime() - verificationStarted)
       ticket?.let { PanelHistory.settle(app, it, observation) }
       observation
     }

@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import com.example.phone.CommandEditor
 import com.example.phone.ConfiguredRoutine
+import com.example.phone.ConfiguredRoutineStore
 import com.example.phone.OutcomeVerdict
 import com.example.phone.PhoneCommandCodec
 import com.example.phone.PlatformAction
@@ -15,6 +16,7 @@ import java.util.Locale
 import java.util.TimeZone
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -35,6 +37,7 @@ data class RecentActions(
    * model from the same rule its execution checks ([MainViewModel.structuredBlock]); never decided by the screen.
    */
   val blocked: String? = null,
+  val readFailed: Boolean = false,
 ) {
   val empty: Boolean get() = days.isEmpty()
 
@@ -230,6 +233,9 @@ internal class RecentActionsController(
   private var loading: Job? = null
   /** The last list shown, so a message or a refresh keeps it while the next load runs. */
   private var shown: RecentActions? = null
+  private data class Revision(val history: Long = PanelHistory.revision, val routines: Long = ConfiguredRoutineStore.revision)
+  private data class Snapshot(val recent: RecentActions, val revision: Revision)
+  private var lastValid: Snapshot? = null
 
   /** The open history's generation, or null while closed: a tap carries it across its suspensions. */
   fun token(): Long? = generation.takeIf { open }
@@ -238,7 +244,11 @@ internal class RecentActionsController(
   fun isCurrent(token: Long): Boolean = open && token == generation
 
   fun open(message: String? = null) {
-    if (!open) { open = true; generation++ }
+    if (!open) {
+      open = true
+      generation++
+      lastValid?.takeIf { it.revision == Revision() }?.let { publish(it.recent.copy(message = message)) }
+    }
     reload(message)
   }
 
@@ -262,8 +272,28 @@ internal class RecentActionsController(
     val token = generation
     loading?.cancel()
     loading = scope.launch {
-      val loaded = withContext(io) { load() }
-      if (isCurrent(token)) publish(loaded.copy(message = message))
+      try {
+        val loaded = withContext(io) {
+          var revision = Revision()
+          var recent = load()
+          if (revision != Revision()) {
+            revision = Revision()
+            recent = load()
+          }
+          Snapshot(recent, revision)
+        }
+        if (isCurrent(token)) {
+          lastValid = loaded
+          publish(loaded.recent.copy(message = message))
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        if (isCurrent(token)) {
+          val available = shown ?: lastValid?.recent ?: RecentActions(emptyList(), emptyList())
+          publish(available.copy(message = "No se pudieron actualizar las acciones recientes.", readFailed = true))
+        }
+      }
     }
   }
 
@@ -279,8 +309,16 @@ internal class RecentActionsController(
   suspend fun command(id: String): PhoneCommand? = withContext(io) { PanelHistory.entry(app, id)?.command }
 
   /** The quick action [id]: its commands as stored in the routines. */
-  suspend fun quick(id: String): List<PhoneCommand>? =
-    withContext(io) { PanelHistory.quickActions(app).firstOrNull { it.id == id }?.commands }
+  suspend fun quick(id: String): List<PhoneCommand>? {
+    val expected = lastValid?.revision?.routines ?: return null
+    return withContext(io) {
+      runCatching {
+        if (expected != ConfiguredRoutineStore.revision) return@withContext null
+        PanelHistory.quickActions(app).firstOrNull { it.id == id }?.commands
+          ?.takeIf { expected == ConfiguredRoutineStore.revision }
+      }.getOrNull()
+    }
+  }
 
   /**
    * A change to the history or the quick actions: written off the main thread, then the open history is reloaded

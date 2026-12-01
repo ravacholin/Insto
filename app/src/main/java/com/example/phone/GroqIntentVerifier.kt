@@ -15,6 +15,7 @@ class GroqIntentVerifier(
   /** Test seam replacing the network; production uses the shared transport. */
   private val transport: Interceptor? = null,
 ) : IntentVerifier, StructuredCommandExtractor {
+  private val model = "openai/gpt-oss-20b"
   private val registry = LocalIntentRegistry.default
   private val registryOnlyIntents by lazy {
     registry.definitions.filter {
@@ -78,7 +79,7 @@ class GroqIntentVerifier(
     maxTokens: Int, json: Boolean = false,
   ): String = GeminiDiagnostics.measure("ai.groq") {
     val body = JSONObject()
-      .put("model", "openai/gpt-oss-20b")
+      .put("model", model)
       .put("temperature", 0)
       .put("reasoning_effort", "low")
       .put("max_completion_tokens", maxTokens)
@@ -86,7 +87,7 @@ class GroqIntentVerifier(
       .put("messages", JSONArray()
         .put(JSONObject().put("role", "system").put("content", instruction))
         .put(JSONObject().put("role", "user").put("content", input)))
-    val response = GeminiTransport.post(key, body.toString(), "https://api.groq.com/openai/v1/chat/completions", transport, timeoutMillis, GeminiTransport.Provider.GROQ)
+    val response = GeminiTransport.post(key, body.toString(), "https://api.groq.com/openai/v1/chat/completions", transport, timeoutMillis, GeminiTransport.Provider.GROQ, model = model)
     val choices = JSONObject(response).getJSONArray("choices")
     require(choices.length() == 1)
     val answer = choices.getJSONObject(0)

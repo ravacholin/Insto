@@ -608,6 +608,41 @@ class GeminiCoordinatorTest {
     assertEquals("1 s of Groq and 1,5 s of Gemini take 1,5 s, not 2,5 s", 1_500L, currentTime - began)
   }
 
+  @Test fun anEarlyTimeoutDoesNotReplaceTheDemandTimeExtraction() = runTest {
+    val request = InterpretationRequest("avisame en diez minutos")
+    val expected = listOf(PhoneCommand.Timer(600))
+    for (speculate in listOf(true, false)) {
+      val gate = object : SpeculationGate {
+        override fun allow(op: SpeculativeOp) = speculate
+        override fun report(op: SpeculativeOp, sample: SpeculationSample) = Unit
+      }
+      var calls = 0
+      val coordinator = GeminiCoordinator(verifying("timer"), StructuredCommandExtractor {
+        calls++
+        if (speculate && calls == 1) throw DecisionException("plazo anticipado", GeminiFailureKind.TIMEOUT)
+        expected
+      }, IntentVerifier { _, _ -> delay(100); true }, speculationGate = gate)
+      val interpreted = coordinator.interpret(request, PhoneRoute.Instinct) as InterpretationResult.Plan
+      assertEquals(expected, interpreted.commands)
+      assertEquals(if (speculate) 2 else 1, calls)
+    }
+  }
+
+  @Test fun modelQuotaIsSharedAcrossInstancesAndIsolatedByModelCredentialAndProvider() {
+    var now = 1L
+    val gates = GeminiTransport.ModelQuotas { now }
+    val provider = GeminiTransport.Provider.GEMINI
+    val affected = gates.circuit(provider, "one", "credential")
+    affected.complete(checkNotNull(affected.acquire()), ProviderCircuit.Outcome.Open(100))
+    assertNull(gates.circuit(provider, "one", "credential").acquire())
+    assertTrue(gates.circuit(provider, "two", "credential").acquire() != null)
+    assertTrue(gates.circuit(provider, "one", "another").acquire() != null)
+    assertTrue(gates.circuit(GeminiTransport.Provider.GROQ, "one", "credential").acquire() != null)
+    now += 100
+    assertTrue(checkNotNull(affected.acquire()).probe)
+    assertNull(affected.acquire())
+  }
+
   @Test fun conGroqQueRechazaElErrorEsElDeHoyYLaExtraccionNoSeUsa() = runTest {
     LocalCounters.drain()
     try {

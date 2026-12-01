@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import com.example.speech.GroqSettingsActivity
@@ -86,6 +87,7 @@ class AssistActivity : ComponentActivity() {
   }
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    val opened = SystemClock.elapsedRealtime()
     super.onCreate(savedInstanceState)
     // La app es siempre oscura: íconos claros en las barras aunque el sistema esté en modo claro.
     enableEdgeToEdge(
@@ -143,6 +145,9 @@ class AssistActivity : ComponentActivity() {
           }
         }
       }
+    }
+    window.decorView.doOnPreDraw {
+      viewModel.recordAssistantLatency(com.example.audio.VoiceLatencyStage.OPEN, SystemClock.elapsedRealtime() - opened)
     }
     setContent {
       PingAssistTheme {

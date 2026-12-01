@@ -32,6 +32,7 @@ import com.example.audio.FloatingAudioCapture
 import com.example.audio.FloatingVoiceCapture
 import com.example.audio.RecordedAudio
 import com.example.audio.VoiceLatency
+import com.example.audio.VoiceLatencyStage
 import com.example.audio.VoiceSessionPolicy
 import com.example.audio.VoiceRecorderManager
 import com.example.context.SharedTextContext
@@ -297,9 +298,7 @@ class MainViewModel @JvmOverloads constructor(
   /** The result card, its check off the main thread and its «Deshacer» ([PanelActionResults]). */
   private val actionResults = PanelActionResults(application, viewModelScope, generation = { floatingGeneration },
     card = { floatingState.value.resultCard }, show = { floatingState.value = floatingState.value.copy(resultCard = it) },
-    io = audioDispatcher,
-    // The history and undo outlive the panel: closing it never loses an execution's row nor stops an undo halfway.
-    history = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + audioDispatcher))
+    io = audioDispatcher, recordLatency = ::recordAssistantLatency)
   /** Recent actions and quick actions ([RecentActionsController]); running one goes through [runStructured]. */
   private val recentActions = RecentActionsController(application, viewModelScope, audioDispatcher,
     show = { floatingState.value = floatingState.value.copy(recent = it?.copy(blocked = structuredBlock())) })
@@ -944,13 +943,22 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean = false, learning: InterpretationRequest? = null) {
-    if(command is PhoneCommand.Platform && command.action==PlatformAction.ROUTINE_RUN) {
-      try {
-        val routines=ConfiguredRoutineStore(java.io.File(getApplication<Application>().noBackupFilesDir,"configured-routines.json")).read()
-        val routine=routines.singleOrNull {PhoneCommandParser.normalize(it.name)==PhoneCommandParser.normalize(command.argument!!)}
-        if(routine==null) retainDecisionRequest("No encontré esa rutina configurada. Podés consultar tus rutinas o importar plantillas revisadas.")
-        else previewWorkflow(routine.commands)
-      } catch(_:Exception) {retainDecisionRequest("No se pudo leer la configuración de rutinas. No se ejecutó ningún paso.")}
+    if (command is PhoneCommand.Platform && command.action == PlatformAction.ROUTINE_RUN) {
+      val generation = floatingGeneration
+      val app = getApplication<Application>()
+      val name = PhoneCommandParser.normalize(command.argument.orEmpty())
+      viewModelScope.launch {
+        val loaded = withContext(Dispatchers.IO) {
+          runCatching { PanelHistory.routines(app).read().singleOrNull { PhoneCommandParser.normalize(it.name) == name } }
+        }
+        if (generation != floatingGeneration || floatingPaused) return@launch
+        val routine = loaded.getOrElse {
+          retainDecisionRequest("No se pudo leer la configuración de rutinas. No se ejecutó ningún paso.")
+          return@launch
+        }
+        if (routine != null) previewWorkflow(routine.commands)
+        else retainDecisionRequest("No encontré esa rutina configurada. Podés consultar tus rutinas o importar plantillas revisadas.")
+      }
       return
     }
     val session = floatingGeneration
@@ -1001,7 +1009,10 @@ class MainViewModel @JvmOverloads constructor(
     }
     val result = try {
       actionResults.probe(command)
-      phoneExecutor.execute(command, confirmed, healthSession = session, reservation = reservation)
+      val started = monotonicClock()
+      phoneExecutor.execute(command, confirmed, healthSession = session, reservation = reservation).also {
+        recordAssistantLatency(VoiceLatencyStage.DISPATCH, monotonicClock() - started)
+      }
     } catch (error: Throwable) {
       reservation.close()
       throw error
@@ -1044,7 +1055,9 @@ class MainViewModel @JvmOverloads constructor(
           PanelHistory.finishDispatch(app, journalTicket, null)
           return@async null
         }
+        val started = monotonicClock()
         val result = phoneExecutor.execute(command, confirmed, executionId = journalTicket.id, healthSession = session, reservation = reserved)
+        recordAssistantLatency(VoiceLatencyStage.DISPATCH, monotonicClock() - started)
         PanelHistory.finishDispatch(app, journalTicket, result)
         result
       }
@@ -1782,6 +1795,7 @@ class MainViewModel @JvmOverloads constructor(
   fun startFloatingListening(onDispatched: () -> Unit) {
     if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
     cancelEarlyInterpretation()
+    val requested = monotonicClock()
     val captureGeneration = sessions.begin(com.example.session.SessionState.CAPTURING)
     clearResultCard()
     pendingQuery = null; approvedQueryText = null
@@ -1797,6 +1811,7 @@ class MainViewModel @JvmOverloads constructor(
     // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
     // and used to delay the first captured frame by its reads.
     val result = floatingCapture.start()
+    if (result.isSuccess) recordAssistantLatency(VoiceLatencyStage.MIC_READY, monotonicClock() - requested)
     if (!floatingState.value.screenshotSelected) prepareFloatingAssistant()
     if (result.isFailure) {
       CapabilityHealthRuntime.current()?.report("microphone", HealthCode.MICROPHONE,
@@ -2574,19 +2589,31 @@ class MainViewModel @JvmOverloads constructor(
     // Typed text is the person's own: no local-transcription rules, the usual remote interpretation.
     localRequest = null; offlinePipeline = false
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-      if (routeFloatingRequest(text, onDispatched)) return@launch
+      val timings = InterpretationTimings()
+      val began = monotonicClock()
+      val handled = withContext(timings) { routeFloatingRequest(text, onDispatched) }
+      voiceLatencyStore.record(mapOf(VoiceLatencyStage.INTERPRETATION to monotonicClock() - began,
+        VoiceLatencyStage.EXTERNAL_CALLS to timings.callCount().toLong()))
+      if (handled) return@launch
       if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
       dispatchFloatingTextQuery(text, onDispatched)
     }
   }
 
 
+  internal fun recordAssistantLatency(stage: VoiceLatencyStage, millis: Long) {
+    voiceLatencyStore.record(mapOf(stage to millis))
+  }
+
   /** Centro de salud: one complete voice request, from the end of speech to the result, by stage. Durations only. */
   private fun recordVoiceLatency(
     latency: VoiceLatency, timings: com.example.phone.InterpretationTimings, local: com.example.speech.Transcription? = null,
   ) {
     val sample = buildMap {
-      put(com.example.audio.VoiceLatencyStage.TOTAL, latency.totalMs)
+      put(VoiceLatencyStage.TOTAL, latency.totalMs)
+      latency.interpretationMs?.let { put(VoiceLatencyStage.INTERPRETATION, it) }
+      val whisper = if (local?.remoteMillis != null || local == null && latency.transcriptionMs != null) 1L else 0L
+      put(VoiceLatencyStage.EXTERNAL_CALLS, timings.callCount() + whisper)
       // «Transcripción» stays Groq's: a local one has its own stage, plus the failed attempt and the model load.
       if (local == null) latency.transcriptionMs?.let { put(com.example.audio.VoiceLatencyStage.TRANSCRIPTION, it) }
       else {

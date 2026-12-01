@@ -138,6 +138,8 @@ object PanelHistory {
 
   private val lock = Any()
   @Volatile private var epoch = 0L
+  @Volatile var revision = 0L
+    private set
 
   /** A ticket for [command], or null for commands the history does not keep. */
   fun ticket(command: PhoneCommand, at: Long = System.currentTimeMillis()): Ticket? =
@@ -153,7 +155,7 @@ object PanelHistory {
       if (ticket.epoch != epoch) return false
       val encoded = PhoneCommandCodec.encode(ticket.command)
       PhoneCommandCodec.decode(encoded)
-      InstinctExecutions.journal(context.applicationContext).beginPanel(ticket, encoded.toString())
+      InstinctExecutions.journal(context.applicationContext).beginPanel(ticket, encoded.toString()).also { if (it) revision++ }
     }
   }.getOrDefault(false)
 
@@ -177,7 +179,7 @@ object PanelHistory {
         PhoneCommandCodec.encode(ticket.command).toString(), ActionOutcomeRules.state(observation),
         result = ResultCardText.title(observation.verdict),
         attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED },
-        messageId = ticket.messageId, at = ticket.at) != null
+        messageId = ticket.messageId, at = ticket.at)?.let { revision++ } != null
     }
   }.getOrDefault(false)
 
@@ -187,6 +189,7 @@ object PanelHistory {
       if (ticket.epoch != epoch) return false
       InstinctExecutions.journal(context.applicationContext).settlePanel(ticket.id, ActionOutcomeRules.state(observation),
         ResultCardText.title(observation.verdict), observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED })
+        .also { if (it) revision++ }
     }
   }.getOrDefault(false)
 
@@ -195,9 +198,8 @@ object PanelHistory {
     ticket(command)?.let { record(context, it, observation) } ?: false
 
   /** The latest actions, newest first; a row whose command no longer decodes is skipped, never guessed. */
-  fun recent(context: Context, limit: Int = PanelHistoryPolicy.LIMIT): List<Entry> = runCatching {
+  fun recent(context: Context, limit: Int = PanelHistoryPolicy.LIMIT): List<Entry> =
     InstinctExecutions.journal(context.applicationContext).recentOf(ExecutionTransport.PANEL, limit).mapNotNull(::entryOf)
-  }.getOrDefault(emptyList())
 
   private fun entryOf(row: ExecutionRecord): Entry? {
     if (row.transport != ExecutionTransport.PANEL) return null
@@ -214,13 +216,16 @@ object PanelHistory {
     synchronized(lock) {
       epoch++
       InstinctExecutions.journal(context.applicationContext).deleteTransport(ExecutionTransport.PANEL)
+      revision++
     }
     true
   }.getOrDefault(false)
 
   /** Deletes some entries (one, or a group of repeats). */
   fun delete(context: Context, ids: Collection<String>): Boolean = runCatching {
-    synchronized(lock) { InstinctExecutions.journal(context.applicationContext).deletePanel(ids) }
+    synchronized(lock) {
+      if (InstinctExecutions.journal(context.applicationContext).deletePanel(ids) > 0) revision++
+    }
     true
   }.getOrDefault(false)
 
@@ -229,11 +234,11 @@ object PanelHistory {
 
   fun quickActions(context: Context): List<ConfiguredRoutine> = quickActions(routines(context))
 
-  internal fun quickActions(store: ConfiguredRoutineStore): List<ConfiguredRoutine> = runCatching {
+  internal fun quickActions(store: ConfiguredRoutineStore): List<ConfiguredRoutine> {
     val snapshot = store.readState()
     val byId = snapshot.routines.associateBy { it.id }
-    snapshot.quick.mapNotNull { byId[it.routineId] }
-  }.getOrDefault(emptyList())
+    return snapshot.quick.mapNotNull { byId[it.routineId] }
+  }
 
   sealed interface Pin {
     data class Pinned(val name: String) : Pin

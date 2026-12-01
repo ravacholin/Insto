@@ -124,7 +124,7 @@ fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, 
           }
         }
         if (recent.quick.isNotEmpty() || recent.suggestions.isNotEmpty()) HorizontalDivider(color = colors.outlineVariant)
-        if (recent.empty) Text("Todavía no hay acciones del panel.", style = type.bodyMedium, color = colors.onSurfaceVariant)
+        if (recent.empty && !recent.readFailed) Text("Todavía no hay acciones del panel.", style = type.bodyMedium, color = colors.onSurfaceVariant)
         recent.days.forEach { day ->
           Text(day.label, style = type.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
           day.groups.forEach { group -> GroupRow(group, enabled, callbacks, onEdit = { editing = group }) }

@@ -27,6 +27,7 @@ class ConfiguredRoutineStore(private val legacy: File) {
         val recovered = decodeState(backup)
         check(DurableFiles.setAside(file, error) != null) { "No se pudo apartar la configuración dañada" }
         writeAtomically(file, backup)
+        revision++
         recovered
       }
     }
@@ -35,6 +36,7 @@ class ConfiguredRoutineStore(private val legacy: File) {
       val backup = previous.readText()
       val recovered = decodeState(backup)
       writeAtomically(file, backup)
+      revision++
       return@synchronized recovered
     }
     val routines = if (legacy.exists()) decode(legacy.readText()) else emptyList()
@@ -66,6 +68,7 @@ class ConfiguredRoutineStore(private val legacy: File) {
     val hadPrimary = file.exists()
     if (hadPrimary) writeAtomically(previous, file.readText().also { decodeState(it) })
     writeAtomically(file, data)
+    revision++
     // The first committed snapshot is recoverable even before the user makes a second change.
     if (!hadPrimary) runCatching { writeAtomically(previous, data) }
   }
@@ -101,6 +104,8 @@ class ConfiguredRoutineStore(private val legacy: File) {
      * import and a restore never interleave their read and write, so none overwrites another's change.
      */
     val LOCK = Any()
+    @Volatile var revision = 0L
+      private set
     private const val MAX_ENCODED_LENGTH = 65536 + 50 * 50
 
     fun decode(text:String):List<ConfiguredRoutine> {

@@ -34,10 +34,13 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
         audioRoute = if (command.operation == VolumeOp.SET) volumeRoute(it) else null)
     }
     is PhoneCommand.Torch -> DeviceReading(torch = TorchState.read(context))
-    is PhoneCommand.Platform -> DeviceReading(
-      ringerMode = context.getSystemService(AudioManager::class.java)?.ringerMode,
-      interruptionFilter = context.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter,
-    )
+    is PhoneCommand.Platform -> when (command.action) {
+      PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON ->
+        DeviceReading(ringerMode = context.getSystemService(AudioManager::class.java)?.ringerMode)
+      PlatformAction.DND_ON, PlatformAction.DND_OFF ->
+        DeviceReading(interruptionFilter = context.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter)
+      else -> null
+    }
     is PhoneCommand.TemporaryMode, PhoneCommand.EndMode -> {
       val manager = TemporaryModeManager(context)
       val lease = manager.read()
@@ -50,10 +53,12 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
           ModeKind.DND -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
         }
       }
+      val kind = (command as? PhoneCommand.TemporaryMode)?.kind
+      val current = kind?.let(manager::current)
       DeviceReading(temporaryActive = lease != null, temporaryLease = lease, temporaryTarget = target,
-        temporaryCurrent = (command as? PhoneCommand.TemporaryMode)?.let { manager.current(it.kind) },
-        temporaryHeld = lease != null && lease.owned && !TemporaryModePolicy.expired(lease, System.currentTimeMillis()) &&
-          manager.current(lease.kind) == lease.applied)
+        temporaryCurrent = current,
+        temporaryHeld = lease != null && lease.kind == kind && lease.owned &&
+          !TemporaryModePolicy.expired(lease, System.currentTimeMillis()) && current == lease.applied)
     }
     is PhoneCommand.Media -> DeviceReading(playing = playing(command.packageName))
     else -> null

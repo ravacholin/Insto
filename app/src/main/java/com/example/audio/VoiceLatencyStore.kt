@@ -14,6 +14,12 @@ import org.json.JSONObject
 /** The stages the Centro de salud shows. [TOTAL] goes from the end of speech to the result. */
 enum class VoiceLatencyStage(val key: String, val label: String) {
   TOTAL("total", "De punta a punta"),
+  OPEN("open", "Apertura del asistente"),
+  MIC_READY("mic_ready", "Micrófono disponible"),
+  INTERPRETATION("interpretation", "Interpretación"),
+  DISPATCH("dispatch", "Despacho"),
+  VERIFY("verify", "Verificación"),
+  EXTERNAL_CALLS("external_calls", "Llamadas externas"),
   TRANSCRIPTION("transcription", "Transcripción"),
   LOCAL("local", "Parser local"),
   DECISIONS("decisions", "Decisions"),
@@ -99,20 +105,30 @@ class VoiceLatencyStore(context: Context) {
     runCatching { VoiceLatencyDays.decode(file.readFully().toString(Charsets.UTF_8)) }.getOrDefault(emptyList())
   }
 
+  private val pending = ArrayDeque<Pair<Map<VoiceLatencyStage, Long>, Long>>()
+
   fun record(sample: Map<VoiceLatencyStage, Long>, now: Long = System.currentTimeMillis()) {
     if (sample.isEmpty()) return
-    writer.execute {
-      runCatching {
-        synchronized(lock) {
-          val updated = VoiceLatencyDays.record(read(), dayOf(now), sample)
-          val stream = file.startWrite()
-          try {
-            stream.write(VoiceLatencyDays.encode(updated).toByteArray(Charsets.UTF_8))
-            file.finishWrite(stream)
-          } catch (error: Exception) {
-            file.failWrite(stream)
-            throw error
-          }
+    synchronized(pending) {
+      val needsWrite = pending.isEmpty()
+      if (pending.size == 128) pending.removeFirst()
+      pending.addLast(sample.toMap() to now)
+      if (needsWrite) writer.schedule(::flush, 250, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+  }
+
+  private fun flush() {
+    val batch = synchronized(pending) { pending.toList().also { pending.clear() } }
+    runCatching {
+      synchronized(lock) {
+        val updated = batch.fold(read()) { days, (sample, now) -> VoiceLatencyDays.record(days, dayOf(now), sample) }
+        val stream = file.startWrite()
+        try {
+          stream.write(VoiceLatencyDays.encode(updated).toByteArray(Charsets.UTF_8))
+          file.finishWrite(stream)
+        } catch (error: Exception) {
+          file.failWrite(stream)
+          throw error
         }
       }
     }
@@ -121,7 +137,7 @@ class VoiceLatencyStore(context: Context) {
   companion object {
     const val FILE_NAME = "voice-latency.json"
     private val lock = Any()
-    private val writer = Executors.newSingleThreadExecutor { Thread(it, "insto-voice-latency").apply { isDaemon = true } }
+    private val writer = Executors.newSingleThreadScheduledExecutor { Thread(it, "insto-voice-latency").apply { isDaemon = true } }
 
     fun dayOf(millis: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(millis))
   }
