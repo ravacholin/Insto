@@ -130,6 +130,8 @@ internal class PanelActionResults(
       if (!PanelResultGuard.applies(request, generation(), id, shown)) return@launch
       show(finalCard(id, command, result, probe, observation).copy(actions = shown!!.actions))
     }
+    // A check that never ran (its scope was already gone) still lets the record end, with what was seen first.
+    checking?.invokeOnCompletion { settled.complete(first) }
     return ResultCardText.checking(command, result.message, id)
   }
 

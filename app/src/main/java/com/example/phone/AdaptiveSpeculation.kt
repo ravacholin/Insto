@@ -134,8 +134,10 @@ class AdaptiveSpeculation internal constructor(
   }
 
   /** [Storage] on [AtomicFile]. */
-  internal class FileStorage(private val path: File) : Storage {
-    private val file = AtomicFile(path)
+  internal class FileStorage(locate: () -> File) : Storage {
+    /** Resolved on the policy's thread, at the first read: creating the policy touches no storage. */
+    private val path by lazy(locate)
+    private val file by lazy { AtomicFile(path) }
     override fun read(): String? = if (!path.exists()) null else file.readFully().toString(Charsets.UTF_8)
     override fun write(text: String) {
       val stream = file.startWrite()
@@ -161,9 +163,11 @@ class AdaptiveSpeculation internal constructor(
 
     /** The process's policy for this file, read in the background from the first call. Never touches the disk itself. */
     fun of(context: Context): AdaptiveSpeculation {
-      val path = File(context.applicationContext.noBackupFilesDir, FILE_NAME)
+      val app = context.applicationContext
       return synchronized(instances) {
-        instances.getOrPut(path.absolutePath) { AdaptiveSpeculation(FileStorage(path)).also { it.preload() } }
+        instances.getOrPut(app.packageName) {
+          AdaptiveSpeculation(FileStorage { File(app.noBackupFilesDir, FILE_NAME) }).also { it.preload() }
+        }
       }
     }
   }
