@@ -266,6 +266,9 @@ class InstinctExecutionFlowTest {
       db.execSQL("DROP TABLE context_rules")
       db.version = 2
     }
+    // A background worker from the push above may have reopened the journal (at version 6) while the schema was being
+    // rolled back; close it again so the next access opens the file afresh and runs the migration.
+    InstinctExecutionJournal.resetAll()
     assertTrue(journal.contextRules().isEmpty())
     assertEquals(saved, journal.get(saved.executionId))
   }
