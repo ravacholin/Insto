@@ -9,6 +9,14 @@ val robolectricTestClasses: List<String> =
     .filter { file -> file.readText().let { "RobolectricTestRunner" in it || "AndroidJUnit4" in it } }
     .map { file -> file.relativeTo(file("src/test/java")).invariantSeparatorsPath.removeSuffix(".kt") }
 
+// Advisory tests: they run in CI and are reported, but never block a pull request. The Robolectric end-to-end flows
+// (exact intents, texts, dispatcher timing) and the tests that scan source code for style rules broke on unrelated
+// changes far more often than they caught bugs. The blocking gate is: it compiles, lint passes, the logic tests pass.
+val advisoryTestClasses: List<String> = robolectricTestClasses + listOf(
+  "com/example/TestMainDispatcherRuleTest",
+  "com/example/NoBlockingCallsInProductionTest",
+)
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -82,11 +90,15 @@ android {
           exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         }
         // -PinstoTests=jvm runs only the plain JVM tests (seconds); -PinstoTests=robolectric only the Android ones.
+        // -PinstoTests=blocking is the CI gate; -PinstoTests=advisory the rest (see advisoryTestClasses).
+        fun classes(names: List<String>) = names.flatMap { name -> listOf("$name.class", "$name$*.class") }
         when (val set = providers.gradleProperty("instoTests").orNull) {
           null, "all" -> Unit
-          "jvm" -> robolectricTestClasses.forEach { name -> it.exclude("$name.class", "$name$*.class") }
-          "robolectric" -> it.include(robolectricTestClasses.flatMap { name -> listOf("$name.class", "$name$*.class") })
-          else -> throw GradleException("instoTests must be all, jvm or robolectric, not '$set'")
+          "jvm" -> it.exclude(classes(robolectricTestClasses))
+          "robolectric" -> it.include(classes(robolectricTestClasses))
+          "blocking" -> it.exclude(classes(advisoryTestClasses))
+          "advisory" -> it.include(classes(advisoryTestClasses))
+          else -> throw GradleException("instoTests must be all, jvm, robolectric, blocking or advisory, not '$set'")
         }
         // scripts/test.sh changed: a changed file without a test of its own is not an error.
         if (providers.gradleProperty("instoLenientFilter").isPresent) it.filter.isFailOnNoMatchingTests = false

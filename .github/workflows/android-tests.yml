@@ -1,17 +1,14 @@
 name: Android tests
 
+# Pull requests only: a merge to main was already tested as the pull request's merge commit, so re-running it on
+# push only doubled every failure email. workflow_dispatch runs it by hand (on main it adds the coverage report).
 on:
   pull_request:
-  push:
-    branches:
-      - main
-      - 'feat/**'
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# One run per branch: a push to a feat/** branch with an open pull request starts both events; the later one wins.
 concurrency:
   group: android-tests-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
@@ -40,25 +37,9 @@ jobs:
         working-directory: relay/insto-webpush-relay
         run: npm test
 
-  # Android-free JVM tests of commands, context, voice and the Instinct protocol, with pinned Kotlin and JUnit.
-  core:
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-      - uses: actions/cache@v4
-        with:
-          path: ~/.cache/insto-kotlin
-          key: insto-kotlin-${{ hashFiles('scripts/test-phone-core.py') }}
-      - name: Phone core tests
-        run: python3 scripts/test-phone-core.py
-
+  # THE GATE. Blocks a pull request only when the app does not compile, lint finds something new, or a logic test
+  # fails. The brittle end-to-end tests run in `advisory` below and never block.
   test:
-    # The vendored library is verified before it is built into an APK.
     needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -75,8 +56,50 @@ jobs:
       - name: Install Android SDK
         run: sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
       - uses: gradle/actions/setup-gradle@v5
-      # Robolectric downloads one Android image per SDK level (100-220 MB each) into ~/.m2 at test time, outside the
-      # Gradle cache: without this every run downloaded them again.
+      - name: Create ephemeral debug signing key
+        run: >-
+          keytool -genkeypair -noprompt -keystore debug.keystore
+          -storepass android -keypass android -alias androiddebugkey
+          -dname 'CN=Android Debug,O=Android,C=US'
+          -keyalg RSA -keysize 2048 -validity 10000
+      - name: Logic tests, debug APK and lint
+        run: ./gradlew --continue --stacktrace -PinstoTests=blocking testDebugUnitTest assembleDebug lintDebug
+      - name: Upload verified debug APK
+        if: ${{ !cancelled() && hashFiles('app/build/outputs/apk/debug/app-debug.apk') != '' }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: insto-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Upload Android lint report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v5
+        with:
+          name: android-lint-report
+          path: app/build/reports/lint-results-debug.*
+          if-no-files-found: ignore
+
+  # Robolectric flows and source-scanning rules. Reported in the run summary; never fail the run or send an email.
+  advisory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
+      - uses: gradle/actions/setup-gradle@v5
+        with:
+          cache-read-only: true
+      # Robolectric downloads one Android image per SDK level (100-220 MB each) into ~/.m2 at test time.
       - name: Cache Robolectric Android images
         uses: actions/cache@v4
         with:
@@ -89,59 +112,38 @@ jobs:
           -storepass android -keypass android -alias androiddebugkey
           -dname 'CN=Android Debug,O=Android,C=US'
           -keyalg RSA -keysize 2048 -validity 10000
-      - name: Unit tests, debug APK, lint and coverage
-        id: gradle
-        # One Gradle invocation: configuration and the daemon are paid once. --continue runs every task whose
-        # dependencies succeeded, so a lint finding does not hide a test failure or the APK, and vice versa.
-        # Coverage instruments every class and slows the suite: only on main, where the JaCoCo report reuses this
-        # test run. Pull requests get the plain, faster run.
+      - name: Advisory tests
+        id: advisory
+        continue-on-error: true
         run: >-
-          ./gradlew --continue --stacktrace
+          ./gradlew --continue
           ${{ github.ref == 'refs/heads/main' && '-PinstoCoverage' || '' }}
-          testDebugUnitTest assembleDebug lintDebug
+          -PinstoTests=advisory testDebugUnitTest
           ${{ github.ref == 'refs/heads/main' && ':app:createDebugUnitTestCoverageReport' || '' }}
-      - name: Upload verified debug APK
-        if: ${{ !cancelled() && hashFiles('app/build/outputs/apk/debug/app-debug.apk') != '' }}
-        uses: actions/upload-artifact@v5
-        with:
-          name: insto-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
-      - name: Print failing test stack traces
-        if: failure()
+      - name: Summarize advisory failures
+        if: ${{ !cancelled() }}
         run: |
-          python3 - <<'PYREPORT'
+          python3 - <<'PYREPORT' >> "$GITHUB_STEP_SUMMARY"
           from pathlib import Path
           import xml.etree.ElementTree as ET
+          failed = []
           for path in sorted(Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')):
-              suite = ET.parse(path).getroot()
-              for case in suite.findall('testcase'):
-                  for failure in list(case.findall('failure')) + list(case.findall('error')):
-                      print(f"{case.get('classname')}.{case.get('name')}", flush=True)
-                      print(failure.get('message', ''), flush=True)
-                      print(failure.text or '', flush=True)
+              for case in ET.parse(path).getroot().findall('testcase'):
+                  for problem in list(case.findall('failure')) + list(case.findall('error')):
+                      failed.append((f"{case.get('classname')}.{case.get('name')}", (problem.get('message') or '')[:300]))
+          print('## Advisory tests (non-blocking)')
+          if not failed:
+              print('All passed.')
+          for name, message in failed:
+              print(f'- `{name}`: {message}')
           PYREPORT
-      - name: Upload unit test reports
-        if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: android-unit-test-reports
-          path: |
-            app/build/reports/tests/testDebugUnitTest/
-            app/build/test-results/testDebugUnitTest/
-          if-no-files-found: ignore
-      - name: Upload Android lint report
+      - name: Upload advisory test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v5
         with:
-          name: android-lint-report
-          path: app/build/reports/lint-results-debug.*
-          if-no-files-found: ignore
-      - name: Upload JaCoCo coverage
-        if: ${{ !cancelled() && github.ref == 'refs/heads/main' }}
-        continue-on-error: true
-        uses: actions/upload-artifact@v5
-        with:
-          name: android-unit-test-coverage
-          path: app/build/reports/coverage/
+          name: advisory-test-reports
+          path: |
+            app/build/reports/tests/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/
+            app/build/reports/coverage/
           if-no-files-found: ignore

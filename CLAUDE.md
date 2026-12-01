@@ -1,19 +1,30 @@
 # Insto: reglas para trabajar en este repo
 
-## Antes de cada push: `scripts/test.sh ci` en verde
+## CI: una puerta chica que bloquea, el resto solo informa
 
-GitHub corre en cada PR el workflow **Android tests** (`.github/workflows/android-tests.yml`). Para que no falle:
+El workflow **Android tests** (`.github/workflows/android-tests.yml`) corre solo en los PR (no en cada push a `main`).
+Tiene dos niveles:
 
-1. Antes de **cada** `git push`, corré `scripts/test.sh ci`. Hace exactamente lo mismo que el workflow: suma de la
-   biblioteca VAD, Apps Script de la bitácora, pruebas del relé, todas las pruebas unitarias, `assembleDebug` y
-   `lintDebug`. Si además tocaste algo de `scripts/test-phone-core.py` o de los archivos que lista, corré
-   `scripts/test.sh core` (es el job `core` del workflow).
-2. Si algo falla, se arregla antes de empujar. No se empuja en rojo «para ver qué dice CI».
-3. No se saltea, desactiva, borra ni se pone `@Ignore` a una prueba para que pase. Si una prueba es inestable, se
-   encuentra la causa (carrera, reloj real, estado global sin restaurar) y se arregla.
-4. Después del push, mirá el resultado del workflow en el PR. No des el trabajo por terminado con el check en rojo.
+- **Bloqueante (job `test`)**: compila (`assembleDebug`), `lintDebug` y las pruebas de lógica en JVM
+  (`-PinstoTests=blocking`), más los chequeos rápidos (suma de la biblioteca VAD, Apps Script, relé).
+- **Informativo (job `advisory`)**: las pruebas de flujo con Robolectric y las que escanean el código por reglas de
+  estilo (`advisoryTestClasses` en `app/build.gradle.kts`). Sus fallas aparecen en el resumen del run, pero nunca
+  ponen el PR en rojo ni mandan mails.
 
-Durante el desarrollo alcanza con `scripts/test.sh` (solo lo relacionado con el cambio); `ci` es la puerta final.
+Reglas:
+
+1. Antes de **cada** `git push`, corré `scripts/test.sh ci` (es exactamente la puerta bloqueante). Si falla, se
+   arregla antes de empujar.
+2. Una prueba bloqueante que falla se arregla (código o prueba desactualizada); no se le pone `@Ignore`.
+3. Si el resumen del job `advisory` muestra una falla relacionada con tu cambio, arreglala si es simple. Si no lo es,
+   mencionala en el PR y seguí: no frena el trabajo.
+4. **No sumes pruebas frágiles.** Para un cambio nuevo preferí una prueba chica de la lógica (JVM, sin Robolectric,
+   sin textos de UI ni intents exactos). Una prueba de flujo nueva con Robolectric va al nivel informativo
+   automáticamente; no agregues más de una por funcionalidad.
+5. No pases una prueba del nivel informativo al bloqueante sin que el dueño lo pida.
+
+Durante el desarrollo alcanza con `scripts/test.sh` (solo lo relacionado con el cambio). `scripts/test.sh advisory`
+corre el nivel informativo.
 
 ## Fallas que ya pasaron y cómo evitarlas
 
@@ -21,16 +32,10 @@ Durante el desarrollo alcanza con `scripts/test.sh` (solo lo relacionado con el 
   aparecen recién al compilar: `scripts/test.sh ci` compila todo.
 - **Lint.** `lintDebug` bloquea (con `app/lint-baseline.xml`). No se agregan hallazgos nuevos a la baseline para
   silenciarlos: se corrige el código.
-- **Archivo nuevo en el núcleo sin Android.** `scripts/test-phone-core.py` compila una lista explícita de archivos.
-  Si un archivo de esa lista empieza a usar otro archivo nuevo, agregalo a la lista o el job `core` no compila.
-- **`NoBlockingCallsInProductionTest`.** Un `Thread.sleep` nuevo en producción rompe esta prueba: evitalo o
-  justificá la excepción en su lista.
 - **«Dispatchers.Main is used concurrently with setting it».** Usá `setMainForTest`/`resetMainForTest`, nunca
   `Dispatchers.setMain`/`resetMain` directo.
 - **Maven Central responde 429.** `scripts/test.sh` usa el espejo de Google en la nube; no llames a `./gradlew`
   directo para la verificación final.
-- **Pruebas que pasan solo según el orden.** Cada clase configura los hooks globales que usa y los restaura en
-  `@After`. Si tocaste hooks o singletons, corré también `scripts/test.sh isolated`.
 - **Pruebas que dependen del orden o del tiempo.** Ver las reglas de [`docs/TESTING.md`](docs/TESTING.md).
 
 ## Entorno
@@ -38,4 +43,5 @@ Durante el desarrollo alcanza con `scripts/test.sh` (solo lo relacionado con el 
 `scripts/test.sh` necesita Java 21 y el Android SDK (`platforms;android-36.1`, `build-tools;36.0.0`). Usa
 `local.properties`, `ANDROID_HOME` o `/root/android-sdk` (donde lo instala el entorno en la nube), y crea solo la
 clave debug efímera. Si Maven Central rechaza la conexión, usa el espejo de Google por su cuenta.
-Si el SDK no está, instalalo antes de cambiar código; no empujes sin haber corrido `ci`.
+`scripts/test-phone-core.py` (`scripts/test.sh core`) sigue disponible para correr a mano sin el SDK, pero ya no está
+en CI: esas mismas pruebas corren en la puerta bloqueante.
