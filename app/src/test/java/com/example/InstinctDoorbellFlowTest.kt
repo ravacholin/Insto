@@ -68,6 +68,9 @@ class InstinctDoorbellFlowTest {
   private val box get() = InstinctMailboxSettings(app)
   private val bell get() = InstinctDoorbell.settings(app)
 
+  /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
   @Before fun setUp() {
     InstinctProposalCenter.clock = { 1_000_000L }
     InstinctScheduler.wallClock = { wall }
@@ -165,6 +168,7 @@ class InstinctDoorbellFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctPushIntake.budgetMillis = InstinctPushPolicy.FAST_PATH_BUDGET_MILLIS
     InstinctDoorbell.endToEndWaitMillis = InstinctDoorbellPolicy.TEST_WAIT_MILLIS
     InstinctDoorbell.setWithOrder(app, false)

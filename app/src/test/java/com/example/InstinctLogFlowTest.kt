@@ -38,7 +38,14 @@ class InstinctLogFlowTest {
   private val url = "https://script.google.com/macros/s/AKfycbxTestDeployment123/exec"
   private val token = "token-de-prueba-4321"
 
+  /** Restored in @After; the background work runs inline so each test sees its result without depending on run order. */
+
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
+
   @Before fun setUp() {
+
+    InstinctStatePublisher.background = { it.run() }
     InstinctProposalCenter.clock = { fakeNow }
     InstinctProposalCenter.budget.reset()
     InstinctProposalCenter.acks.clear()
@@ -59,6 +66,8 @@ class InstinctLogFlowTest {
   }
 
   @After fun tearDown() {
+
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctProposalSettings(app).setChannel(InstinctAckChannel.WHATSAPP)
     InstinctAutonomySettings(app).setAll(InstinctAutonomy.SOLO)
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)

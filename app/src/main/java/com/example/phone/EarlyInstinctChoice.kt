@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
  *
  * - A button touched first cancels the interpretation ([chosen]).
  * - An interpretation that ends first yields an [Outcome]: [Outcome.Keep] for a query, a clarification, a rejection
- *   or a failure (the card stays, as when [GeminiCoordinator.fallsBackToInstinct] sends it there today), and
+ *   or a failure (the card stays: for these general requests that is where a failure ends today), and
  *   [Outcome.Replace] for a phone action, always as a [InterpretationResult.Plan] to confirm: the person was already
  *   looking at the card, so nothing runs without a new confirmation.
  * - Closing the panel, editing or a new request cancel it ([cancel]); an answer for another generation is ignored.

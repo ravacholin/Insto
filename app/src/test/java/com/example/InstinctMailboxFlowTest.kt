@@ -49,6 +49,9 @@ class InstinctMailboxFlowTest {
   private val notifications get() = app.getSystemService(NotificationManager::class.java)
   private val box get() = InstinctMailboxSettings(app)
 
+  /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
   @Before fun setUp() {
     InstinctProposalCenter.clock = { fakeNow }
     InstinctScheduler.wallClock = { wall }
@@ -93,6 +96,7 @@ class InstinctMailboxFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctStatePublisher.background = savedPublisherBackground
     box.setEnabled(false)
     box.setAccept(InstinctMailboxAccept.WHATSAPP_Y_BUZON)
     box.setWhatsappCap(InstinctAutonomy.SOLO)

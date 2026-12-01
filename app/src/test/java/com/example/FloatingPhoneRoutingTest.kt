@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.testsupport.localActionDecisions
 import com.example.testsupport.awaitCachedPreferences
 
@@ -40,7 +42,7 @@ class FloatingPhoneRoutingTest {
     Robolectric.buildContentProvider(FileProvider::class.java).create()
   }
   @Test fun nativeTextHandsOffOnceAndCompletionIsConsumedOnce() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     try {
       val vm = MainViewModel(app, hybridRouter = localActionDecisions())
@@ -56,11 +58,11 @@ class FloatingPhoneRoutingTest {
       vm.sendFloatingText { fail("Consumed request cannot dispatch twice") }
       assertNull(shadowOf(app).nextStartedActivity)
       vm.dismissFloatingAssistant()
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
 
   @Test fun unsupportedNativePausePreservesDraftAndRequestsAccessibility() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     try {
       val vm = MainViewModel(app, hybridRouter = localActionDecisions())
@@ -74,11 +76,11 @@ class FloatingPhoneRoutingTest {
       assertTrue(vm.floatingAssistant.value.needsClockAccessibility)
       assertTrue(vm.floatingAssistant.value.appOptions.isEmpty())
       vm.dismissFloatingAssistant()
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
 
   @Test fun nativeResetStaysOpenUntilConfirmedAndCancelDoesNotLaunchClock() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     installGoogleClock(app, listOf("com.android.deskclock.action.RESET_STOPWATCH"))
     try {
@@ -100,11 +102,11 @@ class FloatingPhoneRoutingTest {
       vm.confirmFloatingAction(true)
       assertNull(shadowOf(app).nextStartedActivity)
       vm.dismissFloatingAssistant()
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
 
   @Test fun volumeChangesTheNativeMusicStreamAndCompletesWithoutAnotherScreen() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     try {
       val audio = app.getSystemService(android.media.AudioManager::class.java)
@@ -116,11 +118,11 @@ class FloatingPhoneRoutingTest {
       assertNotNull(vm.consumePhoneActionCompletion())
       assertNull(shadowOf(app).nextStartedActivity)
       vm.dismissFloatingAssistant()
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
 
   @Test fun generalVoiceSendsOriginalAudioRatherThanTranscript() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val dir = File(app.cacheDir, "voice_notes").apply { mkdirs() }
     val audio = File.createTempFile("route-audio", ".m4a", dir).apply { writeText("original-audio-bytes") }
@@ -138,6 +140,10 @@ class FloatingPhoneRoutingTest {
       vm.startFloatingListening { dispatched++ }
       capture.snapshot = FloatingVoiceCapture.Snapshot(VoiceSessionPolicy.State.RECORDING, 1000)
       runCurrent(); vm.sendFloatingAudio { dispatched++ }; advanceUntilIdle()
+      // Not a phone action: the panel asks first, then the user picks the original audio.
+      assertEquals(0, dispatched)
+      assertEquals("ayudame a estudiar", vm.floatingAssistant.value.instinctChoice)
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.AUDIO) { dispatched++ }; advanceUntilIdle()
       assertEquals(1, dispatched)
       val intent = shadowOf(app).nextStartedActivity
       assertEquals(Intent.ACTION_SEND, intent.action)
@@ -148,7 +154,7 @@ class FloatingPhoneRoutingTest {
       runCurrent()
       assertEquals(1, dispatched)
       vm.dismissFloatingAssistant()
-    } finally { disconnect(); audio.delete(); Dispatchers.resetMain() }
+    } finally { disconnect(); audio.delete(); resetMainForTest() }
   }
 
   private class Capture(val file: File) : FloatingAudioCapture {
@@ -158,7 +164,7 @@ class FloatingPhoneRoutingTest {
     override fun cancel() {}
   }
   @Test fun voiceLocalRequestWorksWithoutPinnedContact() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val audio = File.createTempFile("route-audio", ".m4a").apply { writeText("original") }
     try {
       val capture = Capture(audio)
@@ -171,10 +177,10 @@ class FloatingPhoneRoutingTest {
       assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       assertEquals("com.android.deskclock.action.START_STOPWATCH", shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity.action)
       vm.dismissFloatingAssistant()
-    } finally { audio.delete(); Dispatchers.resetMain() }
+    } finally { audio.delete(); resetMainForTest() }
   }
   @Test fun reportedVoicePhraseReachesTorchPermissionInsteadOfOnlyShowingTranscript() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     shadowOf(app).denyPermissions(android.Manifest.permission.CAMERA)
     val audio = File.createTempFile("route-audio", ".m4a").apply { writeText("original") }
@@ -193,10 +199,10 @@ class FloatingPhoneRoutingTest {
       assertNotNull(vm.floatingAssistant.value.error)
       assertEquals("original", audio.readText())
       vm.dismissFloatingAssistant()
-    } finally { audio.delete(); Dispatchers.resetMain() }
+    } finally { audio.delete(); resetMainForTest() }
   }
   @Test fun rejectedLocalTextKeepsDraft() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     try {
       val vm = MainViewModel(ApplicationProvider.getApplicationContext<Application>(), hybridRouter = localActionDecisions())
       vm.updateFloatingText("timer de diez minutos")
@@ -205,10 +211,10 @@ class FloatingPhoneRoutingTest {
       assertEquals(FloatingMode.TYPING, vm.floatingAssistant.value.mode)
       assertNotNull(vm.floatingAssistant.value.error)
       vm.dismissFloatingAssistant()
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
   @Test fun rejectedLocalAudioKeepsOriginalForRetry() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val audio = File.createTempFile("route-audio", ".m4a").apply { writeText("original") }
     try {
       val capture = Capture(audio)
@@ -222,10 +228,10 @@ class FloatingPhoneRoutingTest {
       assertEquals(FloatingMode.AUDIO_READY, vm.floatingAssistant.value.mode)
       assertEquals("original", audio.readText())
       vm.dismissFloatingAssistant()
-    } finally { audio.delete(); Dispatchers.resetMain() }
+    } finally { audio.delete(); resetMainForTest() }
   }
   @Test fun pauseRejectsLateUncooperativeTranscriptionAndRetryReusesAudio() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val audio = File.createTempFile("route-audio", ".m4a").apply { writeText("original") }
     try {
       val capture = Capture(audio)
@@ -247,10 +253,10 @@ class FloatingPhoneRoutingTest {
       assertEquals(2, calls)
       assertEquals("com.android.deskclock.action.START_STOPWATCH", shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity.action)
       vm.dismissFloatingAssistant()
-    } finally { audio.delete(); Dispatchers.resetMain() }
+    } finally { audio.delete(); resetMainForTest() }
   }
   @Test fun missingKeyRetainsAudioForRetry() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val audio = File.createTempFile("route-audio", ".m4a").apply { writeText("original") }
     try {
       val capture = Capture(audio)
@@ -262,10 +268,10 @@ class FloatingPhoneRoutingTest {
       assertTrue(vm.floatingAssistant.value.needsGroqKey)
       assertEquals("original", audio.readText())
       vm.dismissFloatingAssistant()
-    } finally { audio.delete(); Dispatchers.resetMain() }
+    } finally { audio.delete(); resetMainForTest() }
   }
   @Test fun closingDuringTranscriptionCannotExecuteLateResult() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val audio = File.createTempFile("route-audio", ".m4a").apply { writeText("original") }
     try {
       val capture = Capture(audio)
@@ -276,6 +282,6 @@ class FloatingPhoneRoutingTest {
       runCurrent(); vm.sendFloatingAudio {}; runCurrent(); vm.dismissFloatingAssistant()
       answer.complete("iniciá el cronómetro"); advanceUntilIdle()
       assertNull(shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity)
-    } finally { audio.delete(); Dispatchers.resetMain() }
+    } finally { audio.delete(); resetMainForTest() }
   }
 }

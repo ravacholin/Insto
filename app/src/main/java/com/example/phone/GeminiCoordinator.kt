@@ -290,7 +290,7 @@ class GeminiCoordinator(
             decision.choice in CapabilityCatalog.parameterChoices || decision.choice in setOf("app_open", "spotify") -> {
               resolveStructured(request, local, steps, stage, decision.choice, speculative, prefetched)
             }
-            else -> if (fallsBackToInstinct(request, local) && !verifiedByGroq) InterpretationResult.Query()
+            else -> if (canDeferToInstinct && !verifiedByGroq) InterpretationResult.Query()
               else InterpretationResult.Rejected("Ese pedido no está disponible o tiene restricciones no admitidas. No se ejecutó ni se envió.", RejectionReason.UNAVAILABLE)
           }
         } finally {
@@ -344,14 +344,19 @@ class GeminiCoordinator(
   }
 
   /**
-   * Whether the Instinct choice may be shown before any provider answers: a new, single request the phone did not
-   * recognize ([fallsBackToInstinct]) that no safety refusal, learned phrase or structure, or operational context
-   * resolves on the phone. Those stay on the usual path, so they keep running, asking or refusing as before.
+   * Whether the Instinct choice may be shown before any provider answers: a new, single general request the phone
+   * did not recognize ([canDeferToInstinct]: the requests that go to Instinct today when no provider turns them into
+   * a phone action) that no safety refusal, learned phrase or structure, or operational context resolves on the
+   * phone. Those stay on the usual path, so they keep running, asking or refusing as before.
    * Reads only local stores; never calls a provider.
    */
   suspend fun offersInstinctEarly(request: InterpretationRequest, local: PhoneRoute): Boolean {
-    if (!fallsBackToInstinct(request, local) || request.sourceContext != null) return false
+    if (!canDeferToInstinct(request, local) || request.sourceContext != null) return false
     if (RequestSafetyPolicy.refusal(request.text) != null) return false
+    // Already answered without a provider (see interpretUnchecked): the card shows at once on the usual path.
+    if (!router.isEnabled() || PhoneCommandParser.isExplicitGeneralRequest(request.text) ||
+      RequestSafetyPolicy.isExplicitQuery(request.text) || OpenQuestionFilter.matches(request.text) ||
+      !router.needsDecision(request.text, local)) return false
     val steps = ConversationSession.splitSteps(request.text)
       .let { if (operationalContext != null) OperationalContext.withoutDiscourseLead(it) else it }
     return learnedOrContextual(request, local, isSingleNewTurn = steps.size == 1) == null
@@ -468,7 +473,7 @@ class GeminiCoordinator(
     if (result is InterpretationResult.Failure) return unavailableRoute(request, local, result.kind, result.message)
     if (result is InterpretationResult.Query && choice == null && request.draft == null &&
       local == PhoneRoute.Instinct && steps.size == 1 && !RequestSafetyPolicy.isIndirectPhoneRequest(request.text) &&
-      !fallsBackToInstinct(request, local)) return InterpretationResult.Query(needsConfirmation = true)
+      !canDeferToInstinct(request, local)) return InterpretationResult.Query(needsConfirmation = true)
     return validateProposal(request, local, steps, result, choice)
   }
 
@@ -477,7 +482,7 @@ class GeminiCoordinator(
     request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
     result: InterpretationResult, choice: String?,
   ): InterpretationResult {
-    if (result is InterpretationResult.Query) return if (fallsBackToInstinct(request, local))
+    if (result is InterpretationResult.Query) return if (canDeferToInstinct(request, local))
       InterpretationResult.Query()
     else InterpretationResult.Rejected("El intérprete no identificó una acción válida del teléfono. Revisá la acción y los datos.")
     val commands = (result as? InterpretationResult.Plan)?.commands
@@ -504,7 +509,7 @@ class GeminiCoordinator(
     val matches = commands?.getOrNull(index)?.let { CapabilityCatalog.accepts(choice, it) }
       ?: drafts?.getOrNull(index)?.let { CapabilityCatalog.acceptsDraft(choice, it) } ?: false
     return if (matches) result
-    else if (fallsBackToInstinct(request, local)) InterpretationResult.Query()
+    else if (canDeferToInstinct(request, local)) InterpretationResult.Query()
     else InterpretationResult.Rejected("La clasificación y los datos no coinciden. Revisá el pedido.")
   }
 
@@ -555,19 +560,8 @@ class GeminiCoordinator(
       !RequestSafetyPolicy.hasJoinedActions(PhoneCommandParser.normalize(request.text)) &&
       ConversationSession.splitSteps(request.text).size == 1
 
-  /**
-   * A new single request that the phone did not recognize as one of its actions: when no provider turns it into a
-   * phone action, it goes to Instinct as a query instead of stopping with an error. Drafts, sequences, joined actions
-   * and indirect phone requests («avisame en…») keep asking for the concrete action.
-   */
-  fun fallsBackToInstinct(request: InterpretationRequest, local: PhoneRoute): Boolean =
-    canDeferToInstinct(request, local) || request.draft == null && local == PhoneRoute.Instinct &&
-      !RequestSafetyPolicy.isIndirectPhoneRequest(request.text) &&
-      !RequestSafetyPolicy.hasJoinedActions(PhoneCommandParser.normalize(request.text)) &&
-      ConversationSession.splitSteps(request.text).size == 1
-
   private fun unavailableRoute(request: InterpretationRequest, local: PhoneRoute, kind: GeminiFailureKind, message: String): InterpretationResult =
-    if (fallsBackToInstinct(request, local)) InterpretationResult.Query()
+    if (canDeferToInstinct(request, local)) InterpretationResult.Query()
     else if (request.draft != null) InterpretationResult.Incomplete(request.draft, message)
     else InterpretationResult.Failure(kind, message)
 

@@ -2614,11 +2614,19 @@ class MainViewModel @JvmOverloads constructor(
     super.onCleared()
   }
 
+  init { live.add(this) }
+
   companion object {
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L
     /** The Instinct choice once the phone, and Gemini if it was asked, found no action of their own. */
     private const val INSTINCT_CHOICE_STATUS = "No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?"
 
+    /**
+     * The view models still alive, weakly held. Tests stop their coroutines before restoring Dispatchers.Main
+     * (testsupport/TestMain.kt): one resuming from Dispatchers.IO while Main is swapped fails the test at random.
+     */
+    internal val live: MutableSet<MainViewModel> =
+      java.util.Collections.synchronizedSet(java.util.Collections.newSetFromMap(java.util.WeakHashMap()))
   }
 }

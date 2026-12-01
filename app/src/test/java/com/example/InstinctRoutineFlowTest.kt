@@ -42,7 +42,14 @@ class InstinctRoutineFlowTest {
     PhoneCommand.Volume(VolumeOp.SET, 60)))
   private val reloj = ConfiguredRoutine("Reloj", listOf(PhoneCommand.Volume(VolumeOp.SET, 10), PhoneCommand.Timer(60)))
 
+  /** Restored in @After; the background work runs inline so each test sees its result without depending on run order. */
+
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
+
   @Before fun setUp() {
+
+    InstinctStatePublisher.background = { it.run() }
     InstinctProposalCenter.clock = { fakeNow }
     InstinctProposalCenter.budget.reset()
     InstinctProposalCenter.acks.clear()
@@ -62,6 +69,8 @@ class InstinctRoutineFlowTest {
   }
 
   @After fun tearDown() {
+
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctProposalCenter.book.discardAll()

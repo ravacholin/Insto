@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.LearnedPhraseStore
@@ -26,7 +28,7 @@ class FloatingLearnedPhrasesTest {
   private val command = PhoneCommand.Volume(VolumeOp.DOWN)
 
   @Test fun aprendeDespuesDeConfirmarYRepiteSinModelo() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val store = LearnedPhraseStore(PhraseTestDataStore(), { false }, updates = this)
     var classifications = 0
@@ -60,12 +62,12 @@ class FloatingLearnedPhrasesTest {
       assertNull(store.lookup(InterpretationRequest(phrase)))
     } finally {
       vm.dismissFloatingAssistant()
-      Dispatchers.resetMain()
+      resetMainForTest()
     }
   }
 
   @Test fun unaPropuestaObsoletaNoSeEjecutaNiSeAprende() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val store = LearnedPhraseStore(PhraseTestDataStore(), { false }, updates = this)
     val vm = MainViewModel(app,
@@ -89,12 +91,12 @@ class FloatingLearnedPhrasesTest {
       assertNull(store.lookup(InterpretationRequest(phrase)))
     } finally {
       vm.dismissFloatingAssistant()
-      Dispatchers.resetMain()
+      resetMainForTest()
     }
   }
 
   @Test fun ensenaYCorrigeUnaFrasePorVozSinModelo() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val store = LearnedPhraseStore(PhraseTestDataStore(), { false }, updates = this)
     val vm = MainViewModel(app,
@@ -120,7 +122,7 @@ class FloatingLearnedPhrasesTest {
       assertNull(store.lookup(InterpretationRequest("subí el volumen")))
     } finally {
       vm.dismissFloatingAssistant()
-      Dispatchers.resetMain()
+      resetMainForTest()
     }
   }
 }

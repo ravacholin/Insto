@@ -73,8 +73,9 @@ class EarlyInstinctChoiceFlowTest {
       try { delay(5_000) } catch (e: CancellationException) { cancelled = true; throw e }
       SemanticDecision(choice, .99, .99, .99, .99)
     })
-    val vm = MainViewModel(app, capture, StandardTestDispatcher(testScheduler), AudioTranscriber { "iluminá acá" },
-      hybridRouter = router, learnedPhrases = emptyLearnedPhrasesForTest())
+    val vm = MainViewModel(app, capture, StandardTestDispatcher(testScheduler), AudioTranscriber { "¿Cómo abro Spotify?" },
+      hybridRouter = router, learnedPhrases = emptyLearnedPhrasesForTest(),
+      structuredExtractor = com.example.phone.StructuredCommandExtractor { listOf(com.example.phone.PhoneCommand.OpenApp("Spotify", null)) })
     vm.networkAvailable = { true }
     var dispatched = false
     vm.startFloatingListening { dispatched = true }
@@ -87,10 +88,10 @@ class EarlyInstinctChoiceFlowTest {
 
   @Test fun theChoiceShowsBeforeGeminiAndATouchCancelsItAndSends() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-    val run = record("torch_on")
+    val run = record("app_open")
     try {
       val shown = run.vm.floatingAssistant.value
-      assertEquals("iluminá acá", shown.instinctChoice)
+      assertEquals("¿Cómo abro Spotify?", shown.instinctChoice)
       assertTrue("The card says Gemini is still checking", shown.instinctChecking)
       assertEquals(FloatingMode.AUDIO_READY, shown.mode)
       run.vm.chooseInstinctSend(MainViewModel.InstinctChoice.TEXT) { }
@@ -99,7 +100,7 @@ class EarlyInstinctChoiceFlowTest {
       assertEquals(android.content.Intent.ACTION_SEND, shadowOf(app).nextStartedActivity.action)
       val state = run.vm.floatingAssistant.value
       assertFalse(state.instinctChecking)
-      assertFalse("Gemini's late Direct never turns into a confirmation", state.needsConfirmation)
+      assertFalse("Gemini's late plan never turns into a confirmation", state.needsConfirmation)
       assertTrue(state.workflowLines.isEmpty())
       assertEquals(1L, LocalCounters.peek()[LocalCounters.Key.EARLY_INSTINCT_SHOWN])
       assertEquals(1L, LocalCounters.peek()[LocalCounters.Key.EARLY_INSTINCT_SENT])
@@ -112,7 +113,7 @@ class EarlyInstinctChoiceFlowTest {
     try {
       advanceUntilIdle()
       val state = run.vm.floatingAssistant.value
-      assertEquals("iluminá acá", state.instinctChoice)
+      assertEquals("¿Cómo abro Spotify?", state.instinctChoice)
       assertFalse(state.instinctChecking)
       assertEquals("No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?", state.status)
       assertFalse(run.dispatched())
@@ -122,13 +123,13 @@ class EarlyInstinctChoiceFlowTest {
 
   @Test fun aPhoneActionFromGeminiReplacesTheCardWithAConfirmationAndRunsNothing() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-    val run = record("torch_on")
+    val run = record("app_open")
     try {
       advanceUntilIdle()
       val state = run.vm.floatingAssistant.value
       assertNull(state.instinctChoice)
       assertFalse(state.instinctChecking)
-      assertTrue("A Direct becomes a plan to confirm", state.workflowLines.isNotEmpty())
+      assertTrue("The phone action is a plan to confirm", state.workflowLines.isNotEmpty())
       assertTrue(state.workflowActive)
       assertTrue("It waits for «Confirmar»", state.needsConfirmation)
       assertFalse(run.dispatched())
@@ -139,7 +140,7 @@ class EarlyInstinctChoiceFlowTest {
 
   @Test fun closingThePanelCancelsGemini() = runTest {
     Dispatchers.setMain(StandardTestDispatcher(testScheduler))
-    val run = record("torch_on")
+    val run = record("app_open")
     try {
       run.vm.dismissFloatingAssistant()
       advanceUntilIdle()
