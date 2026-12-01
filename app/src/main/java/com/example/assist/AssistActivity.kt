@@ -318,9 +318,10 @@ class AssistActivity : ComponentActivity() {
             onOpenRecent = viewModel::openRecentActions,
             recentCallbacks = remember {
               com.example.ui.components.RecentActionsCallbacks(onClose = viewModel::closeRecentActions,
-                onRepeat = viewModel::repeatRecentAction, onPin = viewModel::pinRecentAction,
+                onRepeat = viewModel::repeatRecentAction, onCheck = viewModel::checkRecentAction,
+                onEdit = viewModel::editRecentAction, onPin = viewModel::pinRecentAction,
                 onRunQuick = viewModel::runQuickAction, onUnpinQuick = viewModel::unpinQuickAction,
-                onClear = viewModel::clearRecentActions)
+                onDelete = viewModel::deleteRecentActions, onClear = viewModel::clearRecentActions)
             },
             onDismissOverlay = dismiss,
             simpleMode = carMode,

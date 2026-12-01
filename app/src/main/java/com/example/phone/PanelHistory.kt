@@ -10,8 +10,11 @@ import java.io.File
  * messages, calls, contacts, files, notifications or shared text, no audio, screenshots or conversation.
  */
 object PanelHistoryPolicy {
-  /** How many actions the history shows; the journal's own retention (7 days, bounded rows) prunes the rest. */
-  const val LIMIT = 20
+  /**
+   * How many runs the history reads (grouped, they show as fewer lines; the suggestions count them); the journal's
+   * own retention (7 days, bounded rows) prunes the rest.
+   */
+  const val LIMIT = 60
 
   fun recordable(command: PhoneCommand): Boolean = when (command) {
     is PhoneCommand.Volume, is PhoneCommand.Torch, is PhoneCommand.Media, is PhoneCommand.TemporaryMode, PhoneCommand.EndMode,

@@ -711,6 +711,43 @@ class MainViewModel @JvmOverloads constructor(
    */
   fun repeatRecentAction(id: String) = fromHistory({ recentActions.command(id) }, "Esa acción ya no está en el historial.") { replay(it) }
 
+  /**
+   * «Revisar» an entry whose result is unknown: reads the phone's state now (never runs the command to find out). If
+   * the phone already is as it asked, says so and runs nothing; otherwise, or when its state cannot be read (an alarm,
+   * an app), it is offered with «Confirmar», never repeated by itself.
+   */
+  fun checkRecentAction(id: String) = fromHistory({
+    recentActions.command(id)?.let { command ->
+      command to withContext(audioDispatcher) {
+        val verifier = com.example.phone.AndroidActionOutcomeVerifier(getApplication())
+        runCatching { verifier.read(command) }.getOrNull()?.let { now ->
+          com.example.phone.ActionOutcomeRules.judge(command, null, now, com.example.phone.PhoneActionResult("", outcome = PhoneActionOutcome.COMPLETED))
+        }
+      }
+    }
+  }, "Esa acción ya no está en el historial.") { (command, now) ->
+    if (now?.verdict == com.example.phone.OutcomeVerdict.VERIFIED) recentActions.note("Ahora el teléfono ya está así (${now.detail}). No hace falta repetirla.")
+    else if (PanelHistoryPolicy.stale(command, System.currentTimeMillis())) recentActions.note("Su fecha ya pasó. Editala para elegir otra.")
+    else if (!reviewStructured(command, "No pude confirmar si se hizo. Revisá el teléfono antes de repetirla"))
+      recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
+  }
+
+  /**
+   * «Editar y ejecutar»: the stored command with [values] applied locally ([com.example.phone.CommandEditor]), never
+   * turned into words nor sent to a model. A new execution with its own row; the entry it came from is not changed.
+   * Its date and time are checked like any repeat (a past one is refused, a fixed one is confirmed).
+   */
+  fun editRecentAction(id: String, values: Map<String, String>) =
+    fromHistory({ recentActions.command(id) }, "Esa acción ya no está en el historial.") { command ->
+      when (val edit = com.example.phone.CommandEditor.apply(command, values)) {
+        is com.example.phone.CommandEditor.Edit.Invalid -> recentActions.note(edit.reason)
+        is com.example.phone.CommandEditor.Edit.Ok -> replay(edit.command)
+      }
+    }
+
+  /** Deletes the runs [ids] of one entry or one group of repeats from the history. */
+  fun deleteRecentActions(ids: List<String>) = recentActions.delete(ids)
+
   /** A quick action: one command runs like a repeat; several are the routine's plan, confirmed as always. */
   fun runQuickAction(name: String) = fromHistory({ recentActions.quick(name) }, "Ese acceso rápido ya no existe.") { commands ->
     val single = commands.singleOrNull()
