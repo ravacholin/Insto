@@ -1,7 +1,6 @@
 package com.example.phone
 
 import java.io.File
-import java.io.FileOutputStream
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -26,7 +25,7 @@ class ConfiguredRoutineStore(private val legacy: File) {
         val backup = previous.takeIf(File::isFile)?.readText() ?: throw error
         val recovered = decodeState(backup)
         check(DurableFiles.setAside(file, error) != null) { "No se pudo apartar la configuración dañada" }
-        writeAtomically(file, backup)
+        writeAtomically(file, backup, "insto-routines-")
         revision++
         recovered
       }
@@ -35,13 +34,15 @@ class ConfiguredRoutineStore(private val legacy: File) {
       // A recoverable interrupted first write, or a missing primary after migration.
       val backup = previous.readText()
       val recovered = decodeState(backup)
-      writeAtomically(file, backup)
+      writeAtomically(file, backup, "insto-routines-")
       revision++
       return@synchronized recovered
     }
     val routines = if (legacy.exists()) decode(legacy.readText()) else emptyList()
-    val marks = if (legacyQuick.exists()) runCatching { QuickActionMarks.decode(legacyQuick.readText()) }.getOrDefault(emptyList())
-      else QuickActionMarks.migrate(routines)
+    val marks = if (legacyQuick.exists()) {
+      val text = legacyQuick.readText()
+      runCatching { QuickActionMarks.decode(text) }.getOrDefault(emptyList())
+    } else QuickActionMarks.migrate(routines)
     val migrated = Snapshot(routines, QuickActionMarks.resolve(marks, routines))
     if (legacy.exists() || legacyQuick.exists()) writeState(migrated)
     migrated
@@ -64,13 +65,10 @@ class ConfiguredRoutineStore(private val legacy: File) {
   private fun writeState(snapshot: Snapshot) {
     val data = encodeState(snapshot)
     decodeState(data)
-    // Keep one known-good snapshot. The primary and this copy each replace atomically on the same filesystem.
-    val hadPrimary = file.exists()
-    if (hadPrimary) writeAtomically(previous, file.readText().also { decodeState(it) })
-    writeAtomically(file, data)
+    // Commit the primary first. A failed or interrupted mirror never makes an uncommitted change visible.
+    writeAtomically(file, data, "insto-routines-")
     revision++
-    // The first committed snapshot is recoverable even before the user makes a second change.
-    if (!hadPrimary) runCatching { writeAtomically(previous, data) }
+    runCatching { writeAtomically(previous, data, "insto-routines-") }
   }
 
   private fun encodeState(snapshot: Snapshot): String = JSONObject().put("version", 1)
@@ -81,22 +79,14 @@ class ConfiguredRoutineStore(private val legacy: File) {
   private fun decodeState(text: String): Snapshot {
     require(text.length <= MAX_ENCODED_LENGTH + 65536)
     val json = JSONObject(text)
-    if (json.optInt("version") != 1) throw UnsupportedVersion()
+    require(json.has("version"))
+    if (json.getInt("version") != 1) throw UnsupportedVersion()
     val routines = decode(json.getJSONArray("routines").toString())
     val marks = QuickActionMarks.decode(JSONObject().put("items", json.getJSONArray("quick")).toString())
     return Snapshot(routines, QuickActionMarks.resolve(marks, routines))
   }
 
   private class UnsupportedVersion : IllegalStateException("Versión de rutinas no admitida")
-
-  private fun writeAtomically(target: File, data: String) {
-    target.parentFile?.mkdirs()
-    val temporary = File.createTempFile("insto-routines-", ".tmp", target.absoluteFile.parentFile)
-    try {
-      FileOutputStream(temporary).use { stream -> stream.write(data.toByteArray(Charsets.UTF_8)); stream.fd.sync() }
-      check(temporary.renameTo(target)) { "No se pudieron guardar las rutinas" }
-    } finally { temporary.delete() }
-  }
 
   companion object {
     /**

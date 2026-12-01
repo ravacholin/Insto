@@ -54,6 +54,7 @@ internal class PanelActionResults(
   /** Writes to the history and undo: outlives the panel (the process's [com.example.BackgroundScope] by default). */
   private val history: CoroutineScope = com.example.BackgroundScope.scope,
   private val verifier: AndroidActionOutcomeVerifier = AndroidActionOutcomeVerifier(app),
+  private val awaitVerification: suspend (PhoneCommand, DeviceReading?, PhoneActionResult, Observation) -> Observation = verifier::settle,
   private val recordLatency: (VoiceLatencyStage, Long) -> Unit = { _, _ -> },
 ) {
   private class Probe(val command: PhoneCommand, val before: DeviceReading?, val capture: InstinctUndoActions.Capture?)
@@ -88,7 +89,8 @@ internal class PanelActionResults(
    * Android has not reported it yet. Null while the action still waits for the person.
    */
   fun cardFor(command: PhoneCommand, result: PhoneActionResult, record: Boolean = true,
-    reservation: ActionResources.Reservation? = null): ActionResultCard? {
+    reservation: ActionResources.Reservation? = null,
+    afterVerification: ((Observation) -> Unit)? = null): ActionResultCard? {
     val probe = probe?.takeIf { it.command == command }
     this.probe = null
     forget()
@@ -106,13 +108,16 @@ internal class PanelActionResults(
     if (OutcomeSettling.conclusive(first) || OutcomeSettling.timeoutMillis(command, result) <= 0) {
       reservation?.close()
       recordLatency(VoiceLatencyStage.VERIFY, SystemClock.elapsedRealtime() - verificationStarted)
-      ticket?.let { history.launch { PanelHistory.record(app, it, first) } }
+      if (ticket != null || afterVerification != null) history.launch {
+        ticket?.let { PanelHistory.record(app, it, first) }
+        afterVerification?.invoke(first)
+      }
       return finalCard(id, command, result, probe, first)
     }
     val settled = history.async {
       val observation = try {
         ticket?.let { PanelHistory.record(app, it, Observation(OutcomeVerdict.INDETERMINATE, detail = first.detail)) }
-        withContext(io) { verifier.settle(command, probe?.before, result, first) }
+        withContext(io) { awaitVerification(command, probe?.before, result, first) }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -122,6 +127,7 @@ internal class PanelActionResults(
       }
       recordLatency(VoiceLatencyStage.VERIFY, SystemClock.elapsedRealtime() - verificationStarted)
       ticket?.let { PanelHistory.settle(app, it, observation) }
+      afterVerification?.invoke(observation)
       observation
     }
     settled.invokeOnCompletion { reservation?.close() }

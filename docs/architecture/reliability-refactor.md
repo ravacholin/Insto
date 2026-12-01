@@ -327,3 +327,42 @@ el pedido de lluvia fuera de alcance (antes comparaba con el motivo por defecto)
   un control.
 - Una clave invalidada de verdad por Android Keystore (por ejemplo al quitar el bloqueo de pantalla) y su recarga.
 
+
+## Despacho y verificación del asistente
+
+`ActionExecutionLedger` rechaza una segunda admisión simultánea para la misma sesión y acepta una sola respuesta por
+ticket. `PhoneActionExecutor` sigue siendo el punto de despacho. Las reservas de `ActionResources` se comparten entre
+el panel, Instinct, rutinas y Deshacer. Las operaciones del panel y de Instinct que observan un estado Android pueden
+mantener la reserva hasta que termine la lectura. Timbre y No molestar comparten una reserva porque el sistema puede
+vincular ambos estados. Una consulta o un recurso independiente puede avanzar.
+
+El panel anota alarmas, temporizadores y eventos en el diario antes de entregarlos a Android. Una fila que quedó
+despachando en un proceso anterior pasa a incierta. El Reloj y el Calendario reciben algunos comandos como intents y
+no ofrecen un identificador confiable para comprobar si los guardaron. El registro sobrevive al cierre del panel y
+permite revisar una interrupción. La comprobación en segundo plano depende de que el proceso siga en ejecución.
+
+Los comandos ya despachados conservan su comprobación al cerrar el panel. La vista observa el resultado en su propio
+alcance y verifica la generación y la identidad de la tarjeta. Deshacer usa el valor que produjo la verificación,
+comprueba que Android todavía lo indique y espera una lectura de la restauración. Android no ofrece una operación
+atómica para comparar y restaurar un ajuste frente a un cambio manual que ocurra exactamente al mismo tiempo.
+
+## Rutinas y accesos rápidos
+
+El archivo `configured-routines-state.json` reúne rutinas y marcas en una instantánea versionada. Los dos archivos
+anteriores se conservan. La primera lectura migra la configuración y persiste los identificadores. Un fallo de
+migración conserva la entrada anterior y se informa al lector. Las escrituras reemplazan el archivo principal dentro
+del mismo directorio y actualizan una copia de recuperación. Si se interrumpe la actualización de la copia, el
+principal conserva el último cambio. Si ambos archivos resultan ilegibles, el lector informa el fallo.
+
+Las marcas legadas nunca autorizan borrar una rutina. Una marca nueva guarda el UUID y una huella de los pasos que
+creó al fijar. La importación de plantillas genera UUID nuevos. Los backups tienen campos opcionales para conservar
+identidades y restaurar una instantánea completa. El formato básico de sus rutinas sigue siendo legible por versiones
+anteriores.
+
+## Operaciones anticipadas y métricas
+
+Los extractores usan el plazo global del pedido. Un vencimiento anticipado puede volver a ejecutar la extracción
+necesaria con el tiempo disponible. La cuota agota temporalmente solo el proveedor, el modelo y la credencial
+correspondientes. La fase de recuperación admite una sola prueba. La interpretación temprana de la oferta a Instinct
+sigue disponible en todos los pedidos candidatos. El Centro de salud registra duraciones y cantidades, sin guardar
+texto, contenido de audio, capturas ni claves.

@@ -54,13 +54,20 @@ class GeminiCoordinator(
     suspend fun await(): InterpretationResult? {
       awaited = true
       track.needed()
-      val result = deferred.await()
+      val finishedEarly = deferred.isCompleted
+      val result = try {
+        deferred.await()
+      } catch (cancelled: CancellationException) {
+        track.discarded()
+        throw cancelled
+      }
       val value = result.getOrNull()
       val failure = (value as? InterpretationResult.Failure)?.kind ?: (result.exceptionOrNull() as? DecisionException)?.kind
       when {
-        failure == GeminiFailureKind.TIMEOUT -> {
+        failure == GeminiFailureKind.TIMEOUT ||
+          finishedEarly && failure in setOf(GeminiFailureKind.NETWORK, GeminiFailureKind.SERVER) -> {
           track.failed(quota = false)
-          // An early deadline cannot consume the demand-time attempt. The enclosing request still owns the total budget.
+          // An early timeout or completed transient failure cannot consume the demand-time attempt. The enclosing request still owns the total budget.
           return null
         }
         failure != null || value == null -> track.failed(quota = failure == GeminiFailureKind.QUOTA)

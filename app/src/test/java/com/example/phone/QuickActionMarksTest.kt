@@ -87,10 +87,11 @@ class QuickActionMarksTest {
     assertEquals(initial, ConfiguredRoutineStore(legacy).readState())
     assertTrue(legacy.isFile)
     assertTrue(legacyMarks.isFile)
-    PanelHistory.pin(store, torch)
+    assertTrue(PanelHistory.pin(store, torch) is PanelHistory.Pin.Pinned)
+    val committed = store.readState()
     File(dir, "configured-routines-state.json").writeText("{")
-    assertEquals(initial, store.readState())
-    assertEquals(initial, store.readState())
+    assertEquals(committed, store.readState())
+    assertEquals(committed, store.readState())
   }
 
   @Test fun `a damaged marks file loses only the marks`() {

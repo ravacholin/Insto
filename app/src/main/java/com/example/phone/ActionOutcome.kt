@@ -66,7 +66,8 @@ object ActionOutcomeRules {
 
   fun judge(command: PhoneCommand, before: DeviceReading?, after: DeviceReading?, result: PhoneActionResult): Observation {
     when (result.outcome) {
-      PhoneActionOutcome.REJECTED -> return Observation(OutcomeVerdict.NOT_ACHIEVED, detail = result.message)
+      PhoneActionOutcome.REJECTED -> return Observation(
+        if (result.effectUnverified) OutcomeVerdict.INDETERMINATE else OutcomeVerdict.NOT_ACHIEVED, detail = result.message)
       PhoneActionOutcome.UNCERTAIN -> return Observation(OutcomeVerdict.INDETERMINATE, detail = result.message)
       PhoneActionOutcome.NEEDS_INPUT -> return Observation(OutcomeVerdict.NOT_ACHIEVED, detail = result.message)
       // Another app accepted it: whether the alarm, the search or the app really did it is not known here. A media

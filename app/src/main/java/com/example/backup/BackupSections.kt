@@ -306,7 +306,7 @@ class RoutinesSection(private val store: ConfiguredRoutineStore) : BackupSection
     .takeIf { it.isNotEmpty() }?.let { "${it.size} rutinas" }
 
   private fun parse(json: JSONObject): List<ConfiguredRoutine> {
-    val array = json.optJSONArray("routines")?.let { JSONArray(it.toString()) } ?: JSONArray()
+    val array = JSONArray(requireNotNull(json.optJSONArray("routines")) { "Falta la lista de rutinas." }.toString())
     val ids = json.optJSONObject("routineIds")
     if (ids != null) for (index in 0 until array.length()) {
       val routine = array.optJSONObject(index) ?: continue

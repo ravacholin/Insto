@@ -37,8 +37,7 @@ jobs:
         working-directory: relay/insto-webpush-relay
         run: npm test
 
-  # THE GATE. Blocks a pull request only when the app does not compile, lint finds something new, or a logic test
-  # fails. The brittle end-to-end tests run in `advisory` below and never block.
+  # Blocking tests, build and lint. The advisory suite runs after the gate can save its build cache.
   test:
     needs: checks
     runs-on: ubuntu-latest
@@ -53,19 +52,45 @@ jobs:
         with:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
+      - name: Cache Android SDK packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-36.1
+            ${{ env.ANDROID_HOME }}/build-tools/36.0.0
+          key: android-sdk-${{ runner.os }}-36.1-36.0.0-v1
       - name: Install Android SDK
-        run: sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36.1/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt2" ]]; then
+            sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
+          fi
       - uses: gradle/actions/setup-gradle@v5
+      - name: Cache Robolectric Android images
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}-blocking
+          restore-keys: robolectric-${{ runner.os }}-
       - name: Create ephemeral debug signing key
         run: >-
           keytool -genkeypair -noprompt -keystore debug.keystore
           -storepass android -keypass android -alias androiddebugkey
           -dname 'CN=Android Debug,O=Android,C=US'
           -keyalg RSA -keysize 2048 -validity 10000
-      - name: Logic tests, debug APK and lint
-        run: ./gradlew --continue --stacktrace -PinstoTests=blocking testDebugUnitTest assembleDebug lintDebug
+      - name: Blocking tests, debug APK and lint
+        id: blocking
+        run: |
+          set -o pipefail
+          ./gradlew --continue --stacktrace -PinstoTests=blocking testDebugUnitTest assembleDebug lintDebug 2>&1 | tee "$RUNNER_TEMP/insto-blocking.log"
+      - name: Summarize blocking tests and build
+        if: ${{ !cancelled() }}
+        env:
+          GRADLE_OUTCOME: ${{ steps.blocking.outcome || 'skipped' }}
+        run: |
+          python3 scripts/summarize-android-tests.py --require-results 'Blocking Android checks' "$GRADLE_OUTCOME" \
+            "$RUNNER_TEMP/insto-blocking.log" app/build/test-results/testDebugUnitTest >> "$GITHUB_STEP_SUMMARY"
       - name: Upload verified debug APK
-        if: ${{ !cancelled() && hashFiles('app/build/outputs/apk/debug/app-debug.apk') != '' }}
+        if: ${{ success() && steps.blocking.outcome == 'success' }}
         uses: actions/upload-artifact@v5
         with:
           name: insto-debug-apk
@@ -81,6 +106,8 @@ jobs:
 
   # Robolectric flows and source-scanning rules. Reported in the run summary; never fail the run or send an email.
   advisory:
+    needs: test
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true
@@ -94,8 +121,18 @@ jobs:
         with:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
+      - name: Cache Android SDK packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ env.ANDROID_HOME }}/platforms/android-36.1
+            ${{ env.ANDROID_HOME }}/build-tools/36.0.0
+          key: android-sdk-${{ runner.os }}-36.1-36.0.0-v1
       - name: Install Android SDK
-        run: sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
+        run: |
+          if [[ ! -f "$ANDROID_HOME/platforms/android-36.1/android.jar" || ! -x "$ANDROID_HOME/build-tools/36.0.0/aapt2" ]]; then
+            sdkmanager 'platforms;android-36.1' 'build-tools;36.0.0'
+          fi
       - uses: gradle/actions/setup-gradle@v5
         with:
           cache-read-only: true
@@ -104,8 +141,8 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}
-          restore-keys: robolectric-
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}-advisory
+          restore-keys: robolectric-${{ runner.os }}-
       - name: Create ephemeral debug signing key
         run: >-
           keytool -genkeypair -noprompt -keystore debug.keystore
@@ -115,28 +152,18 @@ jobs:
       - name: Advisory tests
         id: advisory
         continue-on-error: true
-        run: >-
-          ./gradlew --continue
-          ${{ github.ref == 'refs/heads/main' && '-PinstoCoverage' || '' }}
-          -PinstoTests=advisory testDebugUnitTest
-          ${{ github.ref == 'refs/heads/main' && ':app:createDebugUnitTestCoverageReport' || '' }}
-      - name: Summarize advisory failures
-        if: ${{ !cancelled() }}
         run: |
-          python3 - <<'PYREPORT' >> "$GITHUB_STEP_SUMMARY"
-          from pathlib import Path
-          import xml.etree.ElementTree as ET
-          failed = []
-          for path in sorted(Path('app/build/test-results/testDebugUnitTest').glob('TEST-*.xml')):
-              for case in ET.parse(path).getroot().findall('testcase'):
-                  for problem in list(case.findall('failure')) + list(case.findall('error')):
-                      failed.append((f"{case.get('classname')}.{case.get('name')}", (problem.get('message') or '')[:300]))
-          print('## Advisory tests (non-blocking)')
-          if not failed:
-              print('All passed.')
-          for name, message in failed:
-              print(f'- `{name}`: {message}')
-          PYREPORT
+          set -o pipefail
+          ./gradlew --continue ${{ github.ref == 'refs/heads/main' && '-PinstoCoverage' || '' }} \
+            -PinstoTests=advisory testDebugUnitTest ${{ github.ref == 'refs/heads/main' && ':app:createDebugUnitTestCoverageReport' || '' }} \
+            2>&1 | tee "$RUNNER_TEMP/insto-advisory.log"
+      - name: Summarize advisory results
+        if: ${{ !cancelled() }}
+        env:
+          GRADLE_OUTCOME: ${{ steps.advisory.outcome || 'skipped' }}
+        run: |
+          python3 scripts/summarize-android-tests.py 'Advisory tests (non-blocking)' "$GRADLE_OUTCOME" \
+            "$RUNNER_TEMP/insto-advisory.log" app/build/test-results/testDebugUnitTest >> "$GITHUB_STEP_SUMMARY"
       - name: Upload advisory test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v5

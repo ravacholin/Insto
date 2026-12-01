@@ -1,4 +1,14 @@
-# Próxima versión de Insto
+# Próxima versión de Insto · 1.37.0-dev
+
+## Robustez del asistente
+
+- Deshacer espera la confirmación de Android y usa un reloj monotónico. Toma el valor aplicado de la lectura que verificó el comando y comprueba que siga vigente antes de restaurarlo.
+- El editor conserva los parámetros sin cambios, incluida la precisión de eventos y duraciones. Los modos con vencimiento absoluto ofrecen fecha y hora de restauración.
+- Rutinas y accesos rápidos se guardan juntos con identidad persistente. Se conservan los archivos legados para la migración. Las marcas ambiguas permiten desfijar sin borrar la rutina.
+- La comprobación de efectos despachados continúa si se cierra el panel. Las alarmas, temporizadores y eventos del panel se anotan antes de enviarlos a Android. Si el proceso se interrumpe y no hay confirmación, el historial los muestra como inciertos.
+- Las operaciones sobre un mismo ajuste se coordinan dentro del proceso. El Centro de salud suma latencia de apertura, micrófono, interpretación, despacho y verificación, y recuentos de llamadas IA por pedido medido.
+- Si una extracción anticipada agota su plazo, la extracción requerida puede usar el presupuesto restante del pedido. Las pausas por cuota se comparten por proveedor, modelo y credencial. Groq Whisper sigue siendo el transcriptor principal y el reconocimiento local queda como respaldo configurable.
+- CI verifica compilación, lint y una selección de recorridos críticos. El APK se publica después de completar el conjunto bloqueante.
 
 ## Panel: verificación asíncrona, Deshacer fiel y destino estable
 
@@ -24,8 +34,8 @@
 - **Repeticiones agrupadas:** comandos idénticos en su estructura y parámetros (no solo en la descripción) se muestran una vez, con cuántas veces y la última hora; cada ejecución sigue en el diario y se puede listar o eliminar.
 - **Sugerencias:** una acción fijable usada 3 o más veces en la semana se ofrece para fijar (frecuencia ponderada por recencia, calculada en el teléfono). Nunca se fija sola.
 - **Repetir** usa el comando estructurado guardado, sin audio, transcripción, Decisions, extracción ni verificación semántica, y con las validaciones, permisos y confirmaciones de siempre. Un temporizador de 12 min es uno nuevo de 12 min. Alarmas, eventos y modos con hora fija se muestran para revisar con «Confirmar» (también las alarmas que se repiten o no tienen fecha: pueden estar ya puestas) y, al confirmar, **se vuelve a validar la fecha**. Se compara **fecha y hora** en la zona del dispositivo: una alarma de hoy a las 07:30 está vencida a las 08:00. Lo vencido no se mueve a otro día.
-- **El historial no depende de la tarjeta:** cada ejecución tiene su identidad desde que corre y su fila se escribe enseguida, aunque el panel se cierre o empiece otro pedido durante la comprobación (queda «No pude confirmarlo» y la comprobación la actualiza; si la comprobación se corta, hace una última lectura del estado real). Nada se repite al cerrar. «Borrar historial» no deja que una escritura pendiente vuelva a traer lo borrado.
-- **Accesos rápidos:** son rutinas marcadas como tales (`quick-actions.json`, junto a las rutinas; viajan en el mismo backup como lista opcional). Fijar una acción que ya es una rutina de ese paso la marca, sin duplicarla. **Desfijar ya no borra rutinas:** solo borra la que creó el propio fijado, si sigue siendo de un paso. Al actualizar, se marcan como accesos rápidos solo las rutinas de un paso con el nombre exacto que ponía el fijado, sin borrar ni reescribir nada; las demás siguen siendo rutinas.
+- **El historial no depende de la tarjeta:** cada ejecución tiene su identidad desde que corre y su fila se escribe enseguida, aunque el panel se cierre o empiece otro pedido durante la comprobación (queda «No pude confirmarlo» hasta que la comprobación independiente la actualiza). Nada se repite al cerrar. «Borrar historial» no deja que una escritura pendiente vuelva a traer lo borrado.
+- **Accesos rápidos:** fijar una acción que ya existe como rutina conserva esa rutina. Desfijar puede quitar la rutina que creó el propio fijado si conserva su identidad y sus comandos. Los accesos viajan con las rutinas en el backup.
 - **Privacidad:** se guarda en el diario de ejecuciones (filas «panel», sin segunda base), solo para comandos que vale la pena repetir: nada de mensajes, llamadas, contactos, archivos, notificaciones ni texto compartido; nunca audio, capturas ni conversaciones. Retención del diario (7 días) y «Borrar historial». «ver ejecuciones» de Instinct no las lista.
 - No se guardan los pasos de un plan ni las propuestas de Instinct (ya están en el diario).
 

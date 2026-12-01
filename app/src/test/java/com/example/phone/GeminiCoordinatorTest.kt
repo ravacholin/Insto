@@ -643,6 +643,21 @@ class GeminiCoordinatorTest {
     assertNull(affected.acquire())
   }
 
+  @Test fun aLateCancelledProbeCannotCompleteANewerHalfOpenProbe() {
+    var now = 0L
+    val gate = ProviderCircuit(1, 10, clock = { now })
+    gate.complete(checkNotNull(gate.acquire()), ProviderCircuit.Outcome.Open(10))
+    now = 10
+    val cancelled = checkNotNull(gate.acquire())
+    gate.abandon(cancelled)
+    val inFlight = checkNotNull(gate.acquire())
+    assertTrue(inFlight.probe)
+    assertTrue(!gate.complete(cancelled, ProviderCircuit.Outcome.Open(100)))
+    assertNull(gate.acquire())
+    gate.complete(inFlight, ProviderCircuit.Outcome.Success)
+    assertTrue(checkNotNull(gate.acquire()).probe == false)
+  }
+
   @Test fun conGroqQueRechazaElErrorEsElDeHoyYLaExtraccionNoSeUsa() = runTest {
     LocalCounters.drain()
     try {

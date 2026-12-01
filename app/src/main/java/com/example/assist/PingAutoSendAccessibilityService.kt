@@ -1262,11 +1262,14 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
         return {}
       }
       service.clockAutomation?.interrupt()
-      val automation = com.example.phone.ClockStopwatchAutomation(service, operation, onResult)
+      val automation = com.example.phone.ClockStopwatchAutomation(service, operation) { result ->
+        service.clockAutomation = null
+        onResult(result)
+      }
       service.clockAutomation = automation
       // Post so the caller has stored its cancellation handle before a result can arrive.
       service.mainHandler.post { automation.start() }
-      return { automation.cancel() }
+      return { automation.cancelBeforeEffect() }
     }
 
     fun requestTextSend(pkg: String, request: Long) {

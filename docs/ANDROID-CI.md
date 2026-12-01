@@ -8,11 +8,16 @@ tests → Run workflow**. Tiene tres jobs:
   VAD, el Apps Script de la bitácora (`scripts/test-bitacora-gs.js`) y las
   pruebas del relé.
 - **test** (bloqueante, después de **checks**): `-PinstoTests=blocking
-  testDebugUnitTest assembleDebug lintDebug`. Compila, lint y pruebas de lógica.
-- **advisory** (informativo, `continue-on-error`): las pruebas de flujo con
-  Robolectric y las que escanean código (`advisoryTestClasses`). Las fallas
+  testDebugUnitTest assembleDebug lintDebug`. Compila, ejecuta lint y comprueba la lógica y los recorridos Android seleccionados.
+- **advisory** (informativo, `continue-on-error`, después de **test**): el resto de los recorridos de
+  Robolectric y las pruebas que escanean código (`advisoryTestClasses`). Las fallas
   aparecen en el resumen del run; nunca ponen el PR en rojo. Al correrlo a mano
   sobre `main` suma la cobertura JaCoCo.
+
+El artefacto `insto-debug-apk` se publica si el job bloqueante completó todas sus verificaciones.
+El resumen de cada suite distingue un problema de entorno, compilación, lint o una prueba que produjo un fallo.
+Ambos jobs reutilizan paquetes del SDK, el caché de Gradle y las imágenes de Robolectric. Cada suite tiene su propia
+clave de imágenes para que el conjunto informativo pueda agregar los SDK que usa.
 
 ## Exigir el check para fusionar a main
 

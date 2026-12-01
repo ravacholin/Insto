@@ -154,8 +154,13 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
       }
       (next.keys - watched.keys).forEach { token ->
         val controller = next.getValue(token)
-        watched[token] = controller
-        controller.registerCallback(callback, handler)
+        try {
+          controller.registerCallback(callback, handler)
+          watched[token] = controller
+        } catch (error: Exception) {
+          runCatching { controller.unregisterCallback(callback) }
+          throw error
+        }
       }
     }
     val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { sessions ->
@@ -230,8 +235,13 @@ object TorchState {
   /** Calls [onChange] on every report from the camera until the handle is closed. */
   fun listen(context: Context, onChange: () -> Unit): AutoCloseable {
     listeners += onChange
-    if (!registered) register(context.applicationContext)
-    return AutoCloseable { listeners -= onChange }
+    try {
+      if (!registered) register(context.applicationContext)
+      return AutoCloseable { listeners -= onChange }
+    } catch (error: Exception) {
+      listeners -= onChange
+      throw error
+    }
   }
 
   private fun report(state: Boolean?) {

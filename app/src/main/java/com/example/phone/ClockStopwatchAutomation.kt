@@ -18,6 +18,7 @@ internal class ClockStopwatchAutomation(
   private val policy = StopwatchUiPolicy(operation)
   private var active = true
   private var observedClock = false
+  private var effectAttempted = false
   private var deadline = 0L
   private val poll = object : Runnable {
     override fun run() {
@@ -54,6 +55,12 @@ internal class ClockStopwatchAutomation(
 
   fun cancel() { active = false; handler.removeCallbacks(poll) }
 
+  fun cancelBeforeEffect() {
+    if (!active || effectAttempted) return
+    cancel()
+    onResult(PhoneActionResult("Se canceló el cronómetro antes de modificarlo.", outcome = PhoneActionOutcome.NEEDS_INPUT))
+  }
+
   fun interrupt() { if (active) fail() }
 
   private fun fail() {
@@ -62,7 +69,7 @@ internal class ClockStopwatchAutomation(
     val message = "No pude comprobar el cambio del cronómetro. Revisá Reloj de Google; el pedido quedó guardado en Insto."
     Toast.makeText(service, message, Toast.LENGTH_LONG).show()
     // It may have clicked a control before losing sight of the stopwatch: the state is unknown, not refused.
-    onResult(PhoneActionResult(message, outcome = PhoneActionOutcome.REJECTED, effectUnverified = true))
+    onResult(PhoneActionResult(message, outcome = PhoneActionOutcome.REJECTED, effectUnverified = effectAttempted))
   }
 
   private fun inspect(root: AccessibilityNodeInfo) {
@@ -97,7 +104,10 @@ internal class ClockStopwatchAutomation(
       }
       when (val step = policy.next(controls)) {
         is StopwatchUiStep.Select -> click(targets[step.index])
-        is StopwatchUiStep.Click -> click(targets[step.index])
+        is StopwatchUiStep.Click -> {
+          effectAttempted = true
+          click(targets[step.index])
+        }
         StopwatchUiStep.Done -> {
           cancel()
           onResult(PhoneActionResult(when (operation) {
@@ -105,7 +115,7 @@ internal class ClockStopwatchAutomation(
             StopwatchOp.PAUSE -> "Cronómetro pausado en Reloj de Google."
             StopwatchOp.RESET -> "Cronómetro en cero en Reloj de Google."
             StopwatchOp.STATUS -> "Cronómetro abierto en Reloj de Google."
-          }, outcome = PhoneActionOutcome.COMPLETED))
+          }, outcome = PhoneActionOutcome.COMPLETED, verifiedLocally = true))
         }
         StopwatchUiStep.Wait -> Unit
       }

@@ -595,13 +595,13 @@ object InstinctProposalCenter {
    * The result of [proposal] run by the panel or the notification: checked against the phone when it can be (without
    * a reading from before: «the requested state holds», never «this order produced it»), then reported (1.20.0).
    */
-  fun report(context: Context, proposal: ProposalBook.Proposal, result: PhoneActionResult) {
+  fun report(context: Context, proposal: ProposalBook.Proposal, result: PhoneActionResult, observed: Observation? = null) {
     val execution = proposal.executionId
     if (execution == null || InstinctAck.needsUser(result) ||
       (result.outcome != PhoneActionOutcome.COMPLETED && result.outcome != PhoneActionOutcome.HANDOFF)) {
       report(context, proposal.id, InstinctAck.entry(proposal.order, result)); return
     }
-    val observation = runCatching { outcomeVerifier(context).verify(proposal.command, null, result) }
+    val observation = observed ?: runCatching { outcomeVerifier(context).verify(proposal.command, null, result) }
       .getOrDefault(Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = ActionOutcomeRules.HANDED_OFF))
     val entry = ActionOutcomeRules.ack(proposal.order, result, observation)
     InstinctExecutions.move(context, execution, ActionOutcomeRules.state(observation), result = entry.message,
