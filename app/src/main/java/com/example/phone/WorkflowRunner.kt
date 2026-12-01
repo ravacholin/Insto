@@ -10,7 +10,8 @@ data class WorkflowSnapshot(val id: String = UUID.randomUUID().toString(), val s
 
 /** The pre-dispatch write is synchronous. Persistence failure prevents the side effect. */
 class WorkflowRunner(initial: WorkflowSnapshot? = null, private val save: (WorkflowSnapshot?) -> Unit = {}) {
-  var snapshot: WorkflowSnapshot? = initial?.let { old -> old.copy(steps = old.steps.map {
+  // A finished plan left on disk has nothing to resume; showing it again days later only misleads.
+  var snapshot: WorkflowSnapshot? = initial?.takeUnless { it.finished }?.let { old -> old.copy(steps = old.steps.map {
     if (it.status == StepStatus.EXECUTING) it.copy(status = StepStatus.UNCERTAIN, message = "La ejecución se interrumpió. Revisá la app antes de continuar.") else it
   }) }; private set
   init { if (initial != null) save(snapshot) }

@@ -731,6 +731,14 @@ class MainViewModel @JvmOverloads constructor(
   private fun clearResultCard() {
     pendingUndo = null
     if (floatingState.value.resultCard != null) floatingState.value = floatingState.value.copy(resultCard = null)
+    dropFinishedWorkflow()
+  }
+
+  /** A finished (or cancelled) plan only describes the request that produced it: it never outlives it. */
+  private fun dropFinishedWorkflow() {
+    if (workflow.snapshot?.finished != true) return
+    runCatching { workflow.clear() }
+    syncWorkflow()
   }
 
   /** «Deshacer» on the result card: once, within its window, through the journal and the same verifier. */
@@ -1693,6 +1701,7 @@ class MainViewModel @JvmOverloads constructor(
     conversation.clear()
     // Explicit close cancels future steps; effects already handed off are never replayed.
     if (activeWorkflow() != null) workflow.cancel()
+    dropFinishedWorkflow()
     clarification = null
     confirmation = null
     cameraCommand = null

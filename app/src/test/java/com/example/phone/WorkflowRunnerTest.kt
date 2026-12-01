@@ -36,6 +36,16 @@ class WorkflowRunnerTest {
     recovered.retry()
     assertNull(recovered.next())
   }
+  @Test fun finishedPlanOnDiskIsNotRestored() {
+    var saved: WorkflowSnapshot? = null
+    val r = WorkflowRunner(save = { saved = it })
+    r.prepare(listOf(PhoneCommand.Media(MediaOp.NEXT))); r.confirm(); r.next()
+    r.accept(PhoneActionResult("ok", outcome = PhoneActionOutcome.COMPLETED))
+    assertEquals(true, saved!!.finished)
+    val recovered = WorkflowRunner(saved, save = { saved = it })
+    assertNull(recovered.snapshot)
+    assertNull(saved)
+  }
   @Test fun uncertainResultCannotBeRetriedAsARejectedStep() {
     val r=WorkflowRunner();r.prepare(listOf(PhoneCommand.Media(MediaOp.NEXT)));r.confirm();r.next()
     r.accept(PhoneActionResult("sin confirmación",outcome=PhoneActionOutcome.UNCERTAIN))
