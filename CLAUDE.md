@@ -1,24 +1,23 @@
 # Insto: reglas para trabajar en este repo
 
-## Antes de cada push: `scripts/test.sh ci` en verde
+## Pruebas: lo justo localmente, la puerta completa es el CI de GitHub
 
-GitHub corre en cada PR el workflow **Android tests** (`.github/workflows/android-tests.yml`). Para que no falle:
+GitHub corre en cada PR el workflow **Android tests** (`.github/workflows/android-tests.yml`): todas las pruebas,
+`assembleDebug`, `lintDebug` y el job `core`. Esa es la verificación completa; no se repite localmente.
 
-1. Antes de **cada** `git push`, corré `scripts/test.sh ci`. Hace exactamente lo mismo que el workflow: suma de la
-   biblioteca VAD, Apps Script de la bitácora, pruebas del relé, todas las pruebas unitarias, `assembleDebug` y
-   `lintDebug`. Si además tocaste algo de `scripts/test-phone-core.py` o de los archivos que lista, corré
-   `scripts/test.sh core` (es el job `core` del workflow).
-2. Si algo falla, se arregla antes de empujar. No se empuja en rojo «para ver qué dice CI».
-3. No se saltea, desactiva, borra ni se pone `@Ignore` a una prueba para que pase. Si una prueba es inestable, se
+1. Localmente corré **solo** las pruebas del cambio: `scripts/test.sh changed` (el valor por defecto) o las clases
+   puntuales (`scripts/test.sh MiClaseTest`). Alcanza con que compile y pasen esas.
+2. **No** corras `scripts/test.sh ci`, `all`, `isolated` ni `robolectric` salvo que el usuario lo pida: tardan mucho
+   y gastan tokens. No hagas trazas ni depuraciones largas de pruebas ajenas al cambio sin preguntar.
+3. Después del push, mirá el resultado del workflow en el PR. Si falla, se arregla lo que falló (solo esas clases
+   localmente) y se vuelve a empujar.
+4. No se saltea, desactiva, borra ni se pone `@Ignore` a una prueba para que pase. Si una prueba es inestable, se
    encuentra la causa (carrera, reloj real, estado global sin restaurar) y se arregla.
-4. Después del push, mirá el resultado del workflow en el PR. No des el trabajo por terminado con el check en rojo.
-
-Durante el desarrollo alcanza con `scripts/test.sh` (solo lo relacionado con el cambio); `ci` es la puerta final.
 
 ## Fallas que ya pasaron y cómo evitarlas
 
 - **Compila en tu cabeza pero no en CI.** Errores de Kotlin (p. ej. argumentos con nombre en un tipo función)
-  aparecen recién al compilar: `scripts/test.sh ci` compila todo.
+  aparecen recién al compilar: correr las pruebas del cambio ya compila todo el módulo.
 - **Lint.** `lintDebug` bloquea (con `app/lint-baseline.xml`). No se agregan hallazgos nuevos a la baseline para
   silenciarlos: se corrige el código.
 - **Archivo nuevo en el núcleo sin Android.** `scripts/test-phone-core.py` compila una lista explícita de archivos.
@@ -28,9 +27,9 @@ Durante el desarrollo alcanza con `scripts/test.sh` (solo lo relacionado con el 
 - **«Dispatchers.Main is used concurrently with setting it».** Usá `setMainForTest`/`resetMainForTest`, nunca
   `Dispatchers.setMain`/`resetMain` directo.
 - **Maven Central responde 429.** `scripts/test.sh` usa el espejo de Google en la nube; no llames a `./gradlew`
-  directo para la verificación final.
+  directo.
 - **Pruebas que pasan solo según el orden.** Cada clase configura los hooks globales que usa y los restaura en
-  `@After`. Si tocaste hooks o singletons, corré también `scripts/test.sh isolated`.
+  `@After`.
 - **Pruebas que dependen del orden o del tiempo.** Ver las reglas de [`docs/TESTING.md`](docs/TESTING.md).
 
 ## Entorno
@@ -38,4 +37,4 @@ Durante el desarrollo alcanza con `scripts/test.sh` (solo lo relacionado con el 
 `scripts/test.sh` necesita Java 21 y el Android SDK (`platforms;android-36.1`, `build-tools;36.0.0`). Usa
 `local.properties`, `ANDROID_HOME` o `/root/android-sdk` (donde lo instala el entorno en la nube), y crea solo la
 clave debug efímera. Si Maven Central rechaza la conexión, usa el espejo de Google por su cuenta.
-Si el SDK no está, instalalo antes de cambiar código; no empujes sin haber corrido `ci`.
+Si el SDK no está, instalalo antes de correr pruebas.
