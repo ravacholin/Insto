@@ -156,6 +156,13 @@ data class FloatingAssistantState(
    * phone action. The buttons work meanwhile; the card only says so in a discreet line.
    */
   val instinctChecking: Boolean = false,
+  /**
+   * Why the request was not taken as a phone action, when an interpretation said so (shown in grey under the
+   * [instinctChoice], never as an error). Null when the choice came without a provider's answer.
+   */
+  val instinctReason: String? = null,
+  /** The [instinctChoice] has the original audio: the panel offers to send it instead of the transcript. */
+  val instinctHasAudio: Boolean = false,
   val workflowLines: List<String> = emptyList(),
   val workflowCanContinue: Boolean = false,
   val workflowCanRetry: Boolean = false,
@@ -1272,16 +1279,22 @@ class MainViewModel @JvmOverloads constructor(
           health.report("ai.router", HealthCode.INTERPRETATION, stage = HealthStage.VALIDATION,
             executionRef = health.localRef(floatingGeneration))
         }
-        sessions.transition(floatingGeneration, com.example.session.SessionState.FAILED)
-        retainDecisionRequest(result.message)
+        if (offersInstinctAfter(result.reason, result.message, text)) offerInstinctChoice(text, reason = result.message)
+        else {
+          sessions.transition(floatingGeneration, com.example.session.SessionState.FAILED)
+          retainDecisionRequest(result.message)
+        }
       }
       is InterpretationResult.Failure -> {
         CapabilityHealthRuntime.current()?.let { health ->
           health.report("ai.router", HealthCode.INTERPRETATION, stage = HealthStage.INTERPRETATION,
             executionRef = health.localRef(floatingGeneration))
         }
-        sessions.transition(floatingGeneration, com.example.session.SessionState.FAILED)
-        retainDecisionRequest(result.message)
+        if (offersInstinctAfter(null, result.message, text)) offerInstinctChoice(text, reason = result.message)
+        else {
+          sessions.transition(floatingGeneration, com.example.session.SessionState.FAILED)
+          retainDecisionRequest(result.message)
+        }
       }
     }
     return true
@@ -1931,12 +1944,39 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  private fun offerInstinctChoice(transcript: String, checking: Boolean = false) {
+  /**
+   * Asks whether [transcript] goes to Instinct (the text, or the original audio when there is one) or is edited
+   * first. With [reason], an interpretation already said it is not a phone action: the reason shows in grey.
+   */
+  private fun offerInstinctChoice(transcript: String, checking: Boolean = false, reason: String? = null) {
     if (offlinePipeline) { needsInternet(); return }
     sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, instinctChoice = transcript,
-      transcript = transcript, error = null, needsConfirmation = false, queryPreview = false, instinctChecking = checking,
-      status = if (checking) "¿Envío a Instinct este texto o el audio original?" else INSTINCT_CHOICE_STATUS)
+    val hasAudio = pendingFloatingAudio != null
+    // The audio stays for «Enviar audio» even when the interpretation handled the request.
+    retainLocalAudio = true
+    floatingState.value = floatingState.value.copy(mode = if (hasAudio) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
+      instinctChoice = transcript, transcript = if (hasAudio) transcript else null, error = null,
+      needsConfirmation = false, queryPreview = false, instinctChecking = checking,
+      instinctReason = reason, instinctHasAudio = hasAudio,
+      status = when {
+        reason != null -> if (hasAudio) INSTINCT_UNRECOGNIZED_AUDIO_STATUS else INSTINCT_UNRECOGNIZED_TEXT_STATUS
+        checking -> "¿Envío a Instinct este texto o el audio original?"
+        else -> INSTINCT_CHOICE_STATUS
+      })
+  }
+
+  /**
+   * A new request that an interpretation rejected or could not interpret: instead of only an error, the panel asks
+   * whether to send it to Instinct or edit it. Refusals (a negation, a hypothesis), a pending request and a missing
+   * connection keep their message: Instinct is not the answer to those.
+   */
+  private fun offersInstinctAfter(reason: RejectionReason?, message: String, text: String): Boolean {
+    if (reason == RejectionReason.UNSAFE_OR_HYPOTHETICAL || reason == RejectionReason.BLOCKING_CONDITION) return false
+    if (offlinePipeline || message == GeminiCoordinator.OFFLINE_MESSAGE || text.isBlank()) return false
+    val state = floatingState.value
+    return activeWorkflow() == null && semanticDraft == null && clarification == null && confirmation == null &&
+      workflowLoadError == null && state.appOptions.isEmpty() && state.contactOptions.isEmpty() &&
+      RequestSafetyPolicy.refusal(text) == null && !RequestSafetyPolicy.cancelsPending(text)
   }
 
   /**
@@ -2007,7 +2047,7 @@ class MainViewModel @JvmOverloads constructor(
       }
       InstinctChoice.AUDIO -> {
         val audio = pendingFloatingAudio ?: run {
-          floatingState.value = floatingState.value.copy(instinctChoice = text, error = "El audio ya no está disponible. Enviá el texto.")
+          floatingState.value = floatingState.value.copy(instinctChoice = text, instinctHasAudio = false, error = "El audio ya no está disponible. Enviá el texto.")
           return
         }
         floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
@@ -2629,6 +2669,9 @@ class MainViewModel @JvmOverloads constructor(
     const val HOLD_GRACE_MS = 350L
     /** The Instinct choice once the phone, and Gemini if it was asked, found no action of their own. */
     private const val INSTINCT_CHOICE_STATUS = "No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?"
+    private const val INSTINCT_UNRECOGNIZED_TEXT_STATUS = "No lo reconocí como orden del teléfono. ¿Lo envío a Instinct o lo editás?"
+    private const val INSTINCT_UNRECOGNIZED_AUDIO_STATUS =
+      "No lo reconocí como orden del teléfono. ¿Envío a Instinct la transcripción o el audio, o la editás?"
 
     /**
      * The view models still alive, weakly held. Tests stop their coroutines before restoring Dispatchers.Main
