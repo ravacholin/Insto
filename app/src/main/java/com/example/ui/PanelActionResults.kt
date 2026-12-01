@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.os.SystemClock
 import android.app.Application
+import com.example.phone.ActionResources
 import com.example.phone.ActionResultCard
 import com.example.phone.AndroidActionOutcomeVerifier
 import com.example.phone.DeviceReading
@@ -84,33 +85,41 @@ internal class PanelActionResults(
    * The card of a finished action, worded by what was observed (a handoff is never «Hecho»), or «Comprobando…» while
    * Android has not reported it yet. Null while the action still waits for the person.
    */
-  fun cardFor(command: PhoneCommand, result: PhoneActionResult, record: Boolean = true): ActionResultCard? {
+  fun cardFor(command: PhoneCommand, result: PhoneActionResult, record: Boolean = true,
+    reservation: ActionResources.Reservation? = null): ActionResultCard? {
     val probe = probe?.takeIf { it.command == command }
     this.probe = null
     forget()
     if (result.outcome == PhoneActionOutcome.NEEDS_INPUT || result.confirmation != null || result.stopwatchAutomation != null ||
       result.needsCamera || result.needsContacts || result.needsNotifications || result.appOptions.isNotEmpty() ||
-      result.contactOptions.isNotEmpty()) return null
+      result.contactOptions.isNotEmpty()) {
+      reservation?.close()
+      return null
+    }
     val id = ++nextId
     followUps(id, command)
     val ticket = if (record) PanelHistory.ticket(command) else null
     val first = runCatching { verifier.reread(command, probe?.before, result) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }
     if (OutcomeSettling.conclusive(first) || OutcomeSettling.timeoutMillis(command, result) <= 0) {
+      reservation?.close()
       ticket?.let { history.launch { PanelHistory.record(app, it, first) } }
       return finalCard(id, command, result, probe, first)
     }
     val settled = history.async {
-      ticket?.let { PanelHistory.record(app, it, Observation(OutcomeVerdict.INDETERMINATE, detail = first.detail)) }
       val observation = try {
+        ticket?.let { PanelHistory.record(app, it, Observation(OutcomeVerdict.INDETERMINATE, detail = first.detail)) }
         withContext(io) { verifier.settle(command, probe?.before, result, first) }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
         first
+      } finally {
+        reservation?.close()
       }
       ticket?.let { PanelHistory.settle(app, it, observation) }
       observation
     }
+    settled.invokeOnCompletion { reservation?.close() }
     val request = generation()
     checking = scope.launch {
       val observation = settled.await()

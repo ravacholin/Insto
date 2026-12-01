@@ -35,6 +35,17 @@ class ActionExecutionLedgerTest {
     assertEquals(DispatchState.CONFIRMED, ledger.lastState(ticket.command))
   }
 
+  @Test fun activeDispatchRejectsASecondStartAndLateCompletionDoesNotUnlockANewerSession() {
+    val ledger = ActionExecutionLedger()
+    val previous = checkNotNull(ledger.admit(1, message))
+    assertNull(ledger.admit(1, message))
+    val next = checkNotNull(ledger.admit(2, message))
+    assertTrue(ledger.complete(previous, PhoneActionOutcome.COMPLETED))
+    assertNull(ledger.admit(2, message))
+    assertTrue(ledger.complete(next, PhoneActionOutcome.NEEDS_INPUT))
+    assertTrue(ledger.admit(2, message) != null)
+  }
+
   @Test fun anUncertainResultNeedsANewExplicitConfirmationBeforeRepeating() {
     val ledger = ActionExecutionLedger()
     assertFalse(ledger.needsReconfirmation(message))

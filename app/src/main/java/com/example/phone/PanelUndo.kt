@@ -20,7 +20,12 @@ internal sealed interface PanelReversal {
  */
 internal object PanelUndo {
   suspend fun run(context: Context, command: PhoneCommand, reversal: PanelReversal): ActionResultCard {
-    val app = context.applicationContext
+    val reservation = ActionResources.acquire(command)
+      ?: return ResultCardText.undone(OutcomeVerdict.NOT_ACHIEVED, command, ActionResources.busy().message)
+    return reservation.use { runAdmitted(context.applicationContext, command, reversal) }
+  }
+
+  private suspend fun runAdmitted(app: Context, command: PhoneCommand, reversal: PanelReversal): ActionResultCard {
     val journal = runCatching { InstinctExecutions.journal(app) }.getOrNull()
     val admitted = journal?.let { j ->
       runCatching {

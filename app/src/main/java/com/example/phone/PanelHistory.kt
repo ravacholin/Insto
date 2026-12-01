@@ -144,6 +144,28 @@ object PanelHistory {
     if (!PanelHistoryPolicy.recordable(command)) null
     else Ticket("panel-" + java.util.UUID.randomUUID(), epoch, command, at)
 
+  fun needsWriteAhead(command: PhoneCommand): Boolean =
+    command is PhoneCommand.Alarm || command is PhoneCommand.Timer || command is PhoneCommand.CalendarEvent
+
+  /** Persist admission and dispatch identity before handing off a command that could create a duplicate. */
+  fun begin(context: Context, ticket: Ticket): Boolean = runCatching {
+    synchronized(lock) {
+      if (ticket.epoch != epoch) return false
+      val encoded = PhoneCommandCodec.encode(ticket.command)
+      PhoneCommandCodec.decode(encoded)
+      InstinctExecutions.journal(context.applicationContext).beginPanel(ticket, encoded.toString())
+    }
+  }.getOrDefault(false)
+
+  fun finishDispatch(context: Context, ticket: Ticket, result: PhoneActionResult?) {
+    if (result == null || result.outcome == PhoneActionOutcome.NEEDS_INPUT) {
+      delete(context, listOf(ticket.id))
+      return
+    }
+    val observation = ActionOutcomeRules.judge(ticket.command, null, null, result)
+    settle(context, ticket, observation)
+  }
+
   /**
    * Writes [ticket]'s row with what was observed so far: still unconfirmed, it is «incierta» (never «Hecho» by
    * default), and [settle] completes it. Once per execution; nothing after a later «Borrar historial». Never throws.

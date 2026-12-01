@@ -2,12 +2,15 @@ package com.example
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import com.example.phone.ExecutionState
 import com.example.phone.ExecutionTransport
 import com.example.phone.InstinctExecutionJournal
 import com.example.phone.InstinctExecutions
 import com.example.phone.Observation
 import com.example.phone.OutcomeVerdict
 import com.example.phone.PanelHistory
+import com.example.phone.PhoneActionOutcome
+import com.example.phone.PhoneActionResult
 import com.example.phone.PhoneCommand
 import com.example.phone.PlatformAction
 import org.junit.After
@@ -51,6 +54,18 @@ class PanelHistoryFlowTest {
     assertTrue("terminal from the start: nothing for the recovery", journal.unfinished().isEmpty())
     assertTrue(PanelHistory.clear(app))
     assertTrue(PanelHistory.recent(app).isEmpty())
+  }
+
+  @Test fun aPersistentHandoffIsAdmittedOnceWithItsCommandBeforeTheResult() {
+    val command = PhoneCommand.Alarm(7, 30)
+    val ticket = checkNotNull(PanelHistory.ticket(command))
+    assertTrue(PanelHistory.begin(app, ticket))
+    assertFalse(PanelHistory.begin(app, ticket))
+    val journal = InstinctExecutions.journal(app)
+    assertEquals(ExecutionState.DISPATCHING, journal.get(ticket.id)?.state)
+    assertEquals(command, PanelHistory.entry(app, ticket.id)?.command)
+    PanelHistory.finishDispatch(app, ticket, PhoneActionResult("Entregada", outcome = PhoneActionOutcome.HANDOFF))
+    assertEquals(ExecutionState.HANDED_OFF, journal.get(ticket.id)?.state)
   }
 
   @Test fun aQuickActionIsAOneStepRoutineThatCanBeRemoved() {

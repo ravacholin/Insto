@@ -16,7 +16,7 @@ internal object InstinctUndoActions {
 
   /** A seam for tests: Robolectric has no torch. Returns true when the torch took the requested state. */
   internal var torch: (Context, Boolean) -> Boolean = { context, on ->
-    PhoneActionExecutor(context).execute(PhoneCommand.Torch(on)).outcome == PhoneActionOutcome.COMPLETED
+    PhoneActionExecutor(context).torch(on).outcome == PhoneActionOutcome.COMPLETED
   }
 
   /** A seam for tests: the torch as the camera last reported it ([TorchState]); null while unknown. */
@@ -99,6 +99,11 @@ internal object InstinctUndoActions {
     ResultUndoPolicy.judgeUndo(reversal, dispatched, if (dispatched) runCatching { verifier.read(reversal.command) }.getOrNull() else null)
 
   fun revert(context: Context, reversal: Reversal): Boolean {
+    val reservation = ActionResources.acquire(reversal.command) ?: return false
+    return reservation.use { verifyRestoration(context, reversal) }
+  }
+
+  private fun verifyRestoration(context: Context, reversal: Reversal): Boolean {
     val verifier = AndroidActionOutcomeVerifier(context)
     val dispatched = dispatch(context, reversal)
     val first = observe(verifier, reversal, dispatched)
