@@ -9,8 +9,8 @@ data class ConfiguredRoutine(val name:String,val commands:List<PhoneCommand>)
 
 /** Explicitly imported templates only; never learns a routine from a casual request. */
 class ConfiguredRoutineStore(private val file:File) {
-  @Synchronized fun read():List<ConfiguredRoutine> = if(!file.exists()) emptyList() else decode(file.readText())
-  @Synchronized fun save(routines:List<ConfiguredRoutine>) {
+  fun read():List<ConfiguredRoutine> = synchronized(LOCK) { if(!file.exists()) emptyList() else decode(file.readText()) }
+  fun save(routines:List<ConfiguredRoutine>) = synchronized(LOCK) {
     val data=encode(routines)
     decode(data) // Validate every command before replacing the existing configuration.
     file.parentFile?.mkdirs()
@@ -21,6 +21,12 @@ class ConfiguredRoutineStore(private val file:File) {
     } finally {temporary.delete()}
   }
   companion object {
+    /**
+     * One lock for every instance in the process (each caller builds its own store on the same file): a pin, an
+     * import and a restore never interleave their read and write, so none overwrites another's change.
+     */
+    val LOCK = Any()
+
     fun decode(text:String):List<ConfiguredRoutine> {
       require(text.length<=65536)
       val array=JSONArray(text);require(array.length()<=50)
