@@ -296,7 +296,9 @@ class MainViewModel @JvmOverloads constructor(
   /** The result card, its check off the main thread and its «Deshacer» ([PanelActionResults]). */
   private val actionResults = PanelActionResults(application, viewModelScope, generation = { floatingGeneration },
     card = { floatingState.value.resultCard }, show = { floatingState.value = floatingState.value.copy(resultCard = it) },
-    io = audioDispatcher)
+    io = audioDispatcher,
+    // The history and undo outlive the panel: closing it never loses an execution's row nor stops an undo halfway.
+    history = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + audioDispatcher))
   /** Recent actions and quick actions ([RecentActionsController]); running one goes through [runStructured]. */
   private val recentActions = RecentActionsController(application, viewModelScope, audioDispatcher,
     show = { floatingState.value = floatingState.value.copy(recent = it?.copy(blocked = structuredBlock())) })
@@ -752,10 +754,7 @@ class MainViewModel @JvmOverloads constructor(
   /** A finished SMN or agenda answer goes to the history too: read-only, repeatable as it was asked. */
   private fun recordAnswered(command: PhoneCommand) {
     if (command == proposals.proposalCommand) return
-    viewModelScope.launch(audioDispatcher) {
-      com.example.phone.PanelHistory.record(getApplication(), command,
-        com.example.phone.Observation(com.example.phone.OutcomeVerdict.VERIFIED, detail = "consulta respondida"))
-    }
+    actionResults.recordAnswered(command, com.example.phone.Observation(com.example.phone.OutcomeVerdict.VERIFIED, detail = "consulta respondida"))
   }
 
   /** One event by its real id, handed to the calendar app: «Se lo pasé a la app», never «Hecho». */

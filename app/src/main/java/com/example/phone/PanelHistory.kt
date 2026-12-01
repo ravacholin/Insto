@@ -124,28 +124,80 @@ object PanelHistoryPolicy {
 object PanelHistory {
   data class Entry(val id: String, val command: PhoneCommand, val summary: String, val at: Long, val verdict: OutcomeVerdict)
 
-  /** Records a finished panel action; nothing for commands the history does not keep. Never throws. */
-  fun record(context: Context, command: PhoneCommand, observation: Observation): Boolean = runCatching {
-    if (!PanelHistoryPolicy.recordable(command)) return false
-    InstinctExecutions.journal(context.applicationContext).recordEnded(ExecutionTransport.PANEL, PanelHistoryPolicy.name(command),
-      PhoneCommandCodec.encode(command).toString(), ActionOutcomeRules.state(observation),
-      result = ResultCardText.title(observation.verdict),
-      attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED }) != null
+  /**
+   * One execution's identity in the history, taken when it ran: its row is written once with it, and a later check
+   * updates that same row ([settle]), never a newer one. [epoch] is the history's at that moment: after a «Borrar
+   * historial», a write still pending for an earlier execution is dropped instead of bringing it back.
+   */
+  class Ticket internal constructor(val messageId: String, internal val epoch: Long, val command: PhoneCommand, val at: Long) {
+    val id: String get() = ExecutionIds.of(messageId, 0)
+  }
+
+  private val lock = Any()
+  @Volatile private var epoch = 0L
+
+  /** A ticket for [command], or null for commands the history does not keep. */
+  fun ticket(command: PhoneCommand, at: Long = System.currentTimeMillis()): Ticket? =
+    if (!PanelHistoryPolicy.recordable(command)) null
+    else Ticket("panel-" + java.util.UUID.randomUUID(), epoch, command, at)
+
+  /**
+   * Writes [ticket]'s row with what was observed so far: still unconfirmed, it is «incierta» (never «Hecho» by
+   * default), and [settle] completes it. Once per execution; nothing after a later «Borrar historial». Never throws.
+   */
+  fun record(context: Context, ticket: Ticket, observation: Observation): Boolean = runCatching {
+    synchronized(lock) {
+      if (ticket.epoch != epoch) return false
+      InstinctExecutions.journal(context.applicationContext).recordEnded(ExecutionTransport.PANEL, PanelHistoryPolicy.name(ticket.command),
+        PhoneCommandCodec.encode(ticket.command).toString(), ActionOutcomeRules.state(observation),
+        result = ResultCardText.title(observation.verdict),
+        attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED },
+        messageId = ticket.messageId, at = ticket.at) != null
+    }
   }.getOrDefault(false)
+
+  /** What a later check of [ticket]'s execution observed: its own row only, if it still exists. Never throws. */
+  fun settle(context: Context, ticket: Ticket, observation: Observation): Boolean = runCatching {
+    synchronized(lock) {
+      if (ticket.epoch != epoch) return false
+      InstinctExecutions.journal(context.applicationContext).settlePanel(ticket.id, ActionOutcomeRules.state(observation),
+        ResultCardText.title(observation.verdict), observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED })
+    }
+  }.getOrDefault(false)
+
+  /** Records a finished panel action in one write; nothing for commands the history does not keep. Never throws. */
+  fun record(context: Context, command: PhoneCommand, observation: Observation): Boolean =
+    ticket(command)?.let { record(context, it, observation) } ?: false
 
   /** The latest actions, newest first; a row whose command no longer decodes is skipped, never guessed. */
   fun recent(context: Context, limit: Int = PanelHistoryPolicy.LIMIT): List<Entry> = runCatching {
-    InstinctExecutions.journal(context.applicationContext).recentOf(ExecutionTransport.PANEL, limit).mapNotNull { row ->
-      val command = row.command?.let { runCatching { PhoneCommandCodec.decode(org.json.JSONObject(it)) }.getOrNull() } ?: return@mapNotNull null
-      Entry(row.executionId, command, row.line, row.updatedAt, PanelHistoryPolicy.verdict(row.state))
-    }
+    InstinctExecutions.journal(context.applicationContext).recentOf(ExecutionTransport.PANEL, limit).mapNotNull(::entryOf)
   }.getOrDefault(emptyList())
 
-  fun entry(context: Context, id: String): Entry? = recent(context, PanelHistoryPolicy.LIMIT * 5).firstOrNull { it.id == id }
+  private fun entryOf(row: ExecutionRecord): Entry? {
+    if (row.transport != ExecutionTransport.PANEL) return null
+    val command = row.command?.let { runCatching { PhoneCommandCodec.decode(org.json.JSONObject(it)) }.getOrNull() } ?: return null
+    return Entry(row.executionId, command, row.line, row.receivedAt, PanelHistoryPolicy.verdict(row.state))
+  }
 
-  /** Deletes the whole history (the quick actions stay). */
-  fun clear(context: Context): Boolean =
-    runCatching { InstinctExecutions.journal(context.applicationContext).deleteTransport(ExecutionTransport.PANEL); true }.getOrDefault(false)
+  /** One entry by its id, read from the journal (only the panel's rows). */
+  fun entry(context: Context, id: String): Entry? =
+    runCatching { InstinctExecutions.journal(context.applicationContext).get(id)?.let(::entryOf) }.getOrNull()
+
+  /** Deletes the whole history (the quick actions stay); writes still pending for earlier executions are dropped. */
+  fun clear(context: Context): Boolean = runCatching {
+    synchronized(lock) {
+      epoch++
+      InstinctExecutions.journal(context.applicationContext).deleteTransport(ExecutionTransport.PANEL)
+    }
+    true
+  }.getOrDefault(false)
+
+  /** Deletes some entries (one, or a group of repeats). */
+  fun delete(context: Context, ids: Collection<String>): Boolean = runCatching {
+    synchronized(lock) { InstinctExecutions.journal(context.applicationContext).deletePanel(ids) }
+    true
+  }.getOrDefault(false)
 
   // Quick actions: the configured routines, the same file the panel's «ejecutá la rutina …» reads.
 
