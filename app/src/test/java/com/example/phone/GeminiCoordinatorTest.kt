@@ -438,14 +438,15 @@ class GeminiCoordinatorTest {
     assertEquals(InterpretationResult.Plan(listOf(PhoneCommand.Media(MediaOp.STOP, MediaApp.SPOTIFY.packageName))), result)
   }
 
-  @Test fun groqDisagreementOrTimeoutRetainsTheRequest() = runTest {
+  @Test fun groqDisagreementOrTimeoutSendsAnUnrecognizedRequestToInstinct() = runTest {
     val router = HybridPhoneRouter({ true }, DecisionClassifier {
       SemanticDecision("vibrate_on", .93, .93, .98, .98)
     })
     for (verifier in listOf(IntentVerifier { _, _ -> false }, IntentVerifier { _, _ -> awaitCancellation() })) {
       val result = GeminiCoordinator(router, StructuredCommandExtractor { error("No extraction") }, verifier)
         .interpret(InterpretationRequest("dejalo solo con vibraciones"), PhoneRoute.Instinct)
-      assertTrue(result is InterpretationResult.Failure)
+      // Nothing runs on the phone: the request the phone did not recognize goes to Instinct instead of an error.
+      assertEquals(InterpretationResult.Query(), result)
     }
   }
 
@@ -462,8 +463,23 @@ class GeminiCoordinatorTest {
       SemanticDecision("workflow", .845, .845, .99, .99),
     )) {
       val router = HybridPhoneRouter({ true }, DecisionClassifier { reading })
-      assertTrue(GeminiCoordinator(router, extractor, verifier)
-        .interpret(InterpretationRequest("dejalo solo con vibraciones"), PhoneRoute.Instinct) is InterpretationResult.Failure)
+      assertEquals(InterpretationResult.Query(), GeminiCoordinator(router, extractor, verifier)
+        .interpret(InterpretationRequest("dejalo solo con vibraciones"), PhoneRoute.Instinct))
+    }
+  }
+
+  @Test fun anOrderGeminiCannotValidateGoesToInstinctInsteadOfAnError() = runTest {
+    val extractor = StructuredCommandExtractor { error("No extraction") }
+    val uncertain = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("unsupported", .5, .5, .5, .5) })
+    val failing = HybridPhoneRouter({ true }, DecisionClassifier { throw DecisionException("offline", GeminiFailureKind.SERVER) })
+    for (router in listOf(uncertain, failing)) {
+      val c = GeminiCoordinator(router, extractor,
+        fallback = StructuredCommandExtractor { throw DecisionException("offline", GeminiFailureKind.NETWORK) })
+      assertEquals(InterpretationResult.Query(), c.interpret(InterpretationRequest("¿Hubo cambios en Fidelo?"), PhoneRoute.Instinct))
+      // Indirect phone requests and sequences still ask for the concrete action; nothing is sent.
+      assertTrue(c.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct) !is InterpretationResult.Query)
+      assertTrue(c.interpret(InterpretationRequest("revisá Fidelo y después mandale un mensaje a Juan"), PhoneRoute.Instinct)
+        !is InterpretationResult.Query)
     }
   }
 
