@@ -479,3 +479,14 @@ Pruebas: `WhatsAppSelectorsTest` cubre 6 árboles sintéticos (3 de WhatsApp y 3
 - **Confirmar desde la notificación** abre `AssistActivity` con `ACTION_CONFIRM_INSTINCT_PROPOSAL`, el id y un token aleatorio, sin micrófono.
 
 Pruebas: `InstinctProposalsTest` (protocolo, validación, filtros, freno y registro, también en `scripts/test-phone-core.py`) e `InstinctProposalFlowTest` (Robolectric: interruptor apagado sin lecturas, ejecución automática con aviso, dedupe, Accesibilidad para abrir apps, bloqueo, freno, subinterruptor, espera con un borrador, idempotencia, vencimiento, cambio de contacto, token y logs sin texto).
+
+## Panel: verificación, elección estable, tarjetas con acciones e historial (próxima versión)
+
+- La tarjeta de resultado se emite apenas termina la acción; si Android informa el cambio después, dice
+  «Comprobando…» y se completa con el aviso del sistema (`OutcomeSettling`, `PanelActionResults`). Solo se reemplaza
+  la tarjeta de esa acción y en ese mismo pedido.
+- La elección de Instinct mostrada antes de Gemini reserva un espacio fijo bajo sus botones para la respuesta de
+  Gemini; una acción del teléfono se ofrece ahí y solo corre si se toca (`EarlyInstinctChoice.takeOffer`).
+- Las tarjetas de clima y agenda, y la de resultado de Omniremote, traen pocas acciones tipadas (`InfoActions`) que
+  entran por `runStructured`: sin IA, con validaciones, permisos y confirmaciones.
+- «Acciones recientes» repite comandos estructurados del diario (`PanelHistory`) y fija accesos rápidos como rutinas.
