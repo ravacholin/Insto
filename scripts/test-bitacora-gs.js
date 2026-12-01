@@ -150,6 +150,18 @@ test('un POST sin action sigue anotando eventos como en 1.15.0', () => {
   assert.strictEqual(s.fetches.length, 0);
 });
 
+test('confirma acuses repetidos por evento_id y conserva el UUID de la orden', () => {
+  const s = load();
+  const message = '88360a43-ddf0-4302-b576-b3717641c64e';
+  const progress = { id: 'progress', message, kind: 'espera' };
+  const result = { id: 'result', message, kind: 'ok' };
+  s.post({ token: T, events: [progress, result] });
+  assert.deepStrictEqual(s.post({ token: T, events: [result] }), { ok: true, accepted: ['result'] });
+  const events = s.get({ token: T, since: '2020-01-01T00:00:00Z' }).events;
+  assert.deepStrictEqual(events.map(e => e.evento_id).sort(), ['progress', 'result']);
+  assert.ok(events.every(e => e.mensaje_id === message));
+});
+
 test('un token incorrecto se rechaza también en las acciones nuevas', () => {
   const s = load();
   assert.deepStrictEqual(s.post({ token: 'malo', action: 'timbre', endpoint: ENDPOINT }), { ok: false, error: 'token' });

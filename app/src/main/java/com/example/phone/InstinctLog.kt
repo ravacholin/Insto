@@ -78,6 +78,19 @@ object InstinctLogEvents {
   /** The short id of an Instinct message from the dedupe's hash; empty when unknown. Never derived from anything else. */
   fun messageId(hash: String): String = hash.take(MESSAGE_ID_CHARS).takeIf { it.matches(Regex("[0-9a-f]{$MESSAGE_ID_CHARS}")) }.orEmpty()
 
+  private val ORDER_ID = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", RegexOption.IGNORE_CASE)
+
+  fun orderId(value: String): String? = value.takeIf(ORDER_ID::matches)?.lowercase(Locale.ROOT)
+
+  fun correlation(value: String): String = orderId(value) ?: messageId(value)
+
+  /** Independent of attempts, process, time zone and the ordinal of other events in the outbox. */
+  fun executionAck(record: ExecutionRecord, entry: AckEntry, at: Long): InstinctLogEvent? {
+    val phase = if (entry.kind.final) "final" else "progress"
+    val id = UUID.nameUUIDFromBytes("insto-ack:${record.executionId}:$phase".toByteArray(Charsets.UTF_8)).toString()
+    return of(entry, orderId(record.messageId) ?: record.logMessage, at, TimeZone.getTimeZone("UTC"), id)
+  }
+
   /**
    * The event for [entry]: the same order and result text, cuts and flattening as the chat reply. Null when any field
    * would read as an order for Insto: such an event is never written.
@@ -85,7 +98,7 @@ object InstinctLogEvents {
   fun of(entry: AckEntry, message: String, atMillis: Long, zone: TimeZone = TimeZone.getDefault(),
     id: String = UUID.randomUUID().toString()): InstinctLogEvent? =
     InstinctLogEvent(id, iso(atMillis, zone), entry.kind.code, InstinctAck.order(entry), InstinctAck.detail(entry),
-      messageId(message), InstinctProtocolCatalog.TITLE).takeIf(::safe)
+      correlation(message), InstinctProtocolCatalog.TITLE).takeIf(::safe)
 
   /** The event «Probar bitácora» writes. */
   fun test(atMillis: Long, zone: TimeZone = TimeZone.getDefault(), id: String = UUID.randomUUID().toString()): InstinctLogEvent =

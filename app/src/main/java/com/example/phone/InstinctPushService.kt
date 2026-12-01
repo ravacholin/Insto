@@ -203,9 +203,15 @@ object InstinctPushDispatcher {
       }
       if (records.isEmpty()) {
         // 1.19.0 claimed it and recorded nothing: maybe it ran, maybe not. Never again; kept as uncertain.
-        runCatching { journal.recordLegacyUncertain(order.id, InstinctProposalProtocol.orders(order.lines.joinToString("\n")),
-          InstinctMailboxSignature.messageId(order.id), UNCERTAIN_DETAIL) }
-        reportUncertain(app, order)
+        val lines = InstinctProposalProtocol.orders(order.lines.joinToString("\n"))
+        val stored = runCatching { journal.recordLegacyUncertain(order.id, lines, UNCERTAIN_DETAIL,
+          InstinctExecutions.ackPolicy(app)) }.isSuccess
+        if (!stored) {
+          bell.update { it.copy(storageFailures = it.storageFailures + 1, lastError = "no se pudo guardar el diario de ejecución") }
+          InstinctExecutionRecoveryManager.later(app)
+          return
+        }
+        InstinctLog.ackCompleted(app)
         bell.update { it.copy(uncertain = it.uncertain + 1, lastError = "Insto se cerró con una orden recibida a medias") }
       } else InstinctExecutionRecoveryManager.recover(app)
       inbox.remove(entry.seq); return
@@ -272,13 +278,6 @@ object InstinctPushDispatcher {
       }
       try { InstinctMailbox.background(poll) } catch (_: RejectedExecutionException) { synchronized(inFlight) { inFlight -= entry.seq }; done() }
     }
-  }
-
-  /** «incierta» for each line of [order], to the log only, as every mailbox acknowledgement. */
-  private fun reportUncertain(app: Context, order: MailboxOrder) {
-    if (InstinctProposalSettings(app).replyMode() == InstinctReplyMode.NEVER) return
-    val lines = InstinctProposalProtocol.orders(order.lines.joinToString("\n"))
-    InstinctLog.enqueue(app, lines.map { AckEntry(AckKind.UNCERTAIN, it, UNCERTAIN_DETAIL) }, InstinctMailboxSignature.messageId(order.id))
   }
 
   /** Tests only. */

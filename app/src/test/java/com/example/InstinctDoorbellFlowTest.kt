@@ -680,6 +680,7 @@ class InstinctDoorbellFlowTest {
     val token = register()
     InstinctDoorbell.setWithOrder(app, true)
     repeat(10) {
+      InstinctProposalCenter.budget.reset()
       audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
       InstinctMailbox.gate.reset()
       val order = order("#insto poner el volumen al 40 por ciento")
@@ -689,8 +690,9 @@ class InstinctDoorbellFlowTest {
       val push = Thread { start.await(); ringWith(token, payload(order)) }
       poll.start(); push.start(); start.countDown(); poll.join(10_000); push.join(10_000)
       org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
-      assertEquals("round $it", 1, acks("poner el volumen al 40 por ciento").size)
-      InstinctLog.outbox(app).remove(InstinctLog.outbox(app).batch(500).map { e -> e.id }.toSet())
+      val receipts = InstinctLog.outbox(app).batch(500).filter { event -> event.message == order.id }
+      assertEquals("round $it", listOf("ok"), receipts.map { event -> event.kind })
+      assertEquals("round $it", 1, InstinctExecutions.journal(app).forMessage(order.id).single().attempts)
     }
   }
 

@@ -30,15 +30,27 @@ object InstinctExecutions {
     return journal(context).beginDispatch(executionId, command?.let { runCatching { PhoneCommandCodec.encode(it).toString() }.getOrNull() })
   }
 
+  internal fun ackPolicy(context: Context): ExecutionAckPolicy = InstinctProposalSettings(context).let {
+    ExecutionAckPolicy(it.replyMode(), it.channel().usesLog)
+  }
+
   /** Moves [executionId] to [state]; never throws. */
   fun move(context: Context, executionId: String?, state: ExecutionState, result: String? = null, reason: String? = null,
     attribution: ExecutionAttribution? = null, proposalId: Long? = null, occurrence: String? = null, reported: AckKind? = null,
-    from: Set<ExecutionState>? = null, executionData: String? = null): Boolean {
+    from: Set<ExecutionState>? = null, executionData: String? = null, ack: AckEntry? = null): Boolean {
     if (executionId == null) return false
     val moved = runCatching {
       journal(context).transition(executionId, state, result, reason, from = from, attribution = attribution,
-        proposalId = proposalId, occurrence = occurrence, reported = reported, executionData = executionData)
+        proposalId = proposalId, occurrence = occurrence, reported = reported ?: ack?.kind?.takeIf { it.final },
+        executionData = executionData, ack = ack, ackPolicy = ack?.let { ackPolicy(context) })
+    }.onFailure {
+      if (ack != null) {
+        CapabilityHealthRuntime.current()?.report("instinct.publication", HealthCode.PUBLICATION_STORAGE,
+          stage = HealthStage.RESPONSE, evidence = HealthEvidence.JOURNAL)
+        InstinctExecutionRecoveryManager.later(context)
+      }
     }.getOrDefault(false)
+    if (ack != null && moved) runCatching { InstinctLog.ackCompleted(context) }
     if (moved && state.terminal) runCatching {
       closeParent(context, executionId, state)
       val record = journal(context).get(executionId)
@@ -89,15 +101,16 @@ object InstinctExecutions {
   }
 
   /** Every acknowledgement of [key] passes here: the row follows it, unless the row already said something final. */
-  fun settle(context: Context, key: Long, entry: AckEntry) {
-    val id = byKey[key] ?: return
-    val state = stateOf(entry) ?: return
+  fun settle(context: Context, key: Long, entry: AckEntry, executionId: String? = byKey[key],
+    state: ExecutionState? = stateOf(entry), reason: String? = null, attribution: ExecutionAttribution? = null): Boolean {
+    val id = executionId ?: return false
+    state ?: return false
     val text = InstinctAck.flat(entry.message)
-    val moved = move(context, id, state, result = text.takeIf { state != ExecutionState.FAILED && state != ExecutionState.CANCELLED },
-      reason = text.takeIf { state == ExecutionState.FAILED || state == ExecutionState.CANCELLED || state == ExecutionState.EXPIRED ||
-        state == ExecutionState.UNCERTAIN || state == ExecutionState.WAITING }, reported = entry.kind.takeIf { it.final })
-    if (!moved && entry.kind.final) runCatching { journal(context).markReported(id, entry.kind) }
-    if (state.terminal) byKey.remove(key)
+    move(context, id, state, result = text.takeIf { state != ExecutionState.FAILED && state != ExecutionState.CANCELLED },
+      reason = reason ?: text.takeIf { state == ExecutionState.FAILED || state == ExecutionState.CANCELLED || state == ExecutionState.EXPIRED ||
+        state == ExecutionState.UNCERTAIN || state == ExecutionState.WAITING }, attribution = attribution, ack = entry)
+    if (state.terminal) byKey.remove(key, id)
+    return true
   }
 
   /** Tests only. */

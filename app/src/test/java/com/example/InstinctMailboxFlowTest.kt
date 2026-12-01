@@ -149,7 +149,7 @@ class InstinctMailboxFlowTest {
     val ack = events().single()
     assertEquals("ok", ack.kind)
     assertEquals("poner el volumen al 40 por ciento", ack.order)
-    assertEquals(InstinctMailboxSignature.messageId(good.id), ack.message)
+    assertEquals(good.id.lowercase(), ack.message)
     // Every id read is taken, the forged one too; and the valid one was seen on disk.
     assertEquals(setOf(good.id, forged.id), taken.toSet())
     assertTrue(InstinctMailbox.seen(app).contains(good.id))

@@ -62,6 +62,7 @@ internal enum class HealthCode(
   MODEL(HealthState.PROVIDER_UNREACHABLE, "El endpoint o modelo solicitado no está disponible.", "Revisá el modelo configurado."),
   PROVIDER_DOWN(HealthState.PROVIDER_UNREACHABLE, "El proveedor no respondió correctamente.", transient = true),
   TIMEOUT(HealthState.DEGRADED, "Se agotó el tiempo de espera.", confirmed = false, transient = true),
+  PUBLICATION_STORAGE(HealthState.DEGRADED, "No se pudo guardar el estado de publicación de la bitácora.", transient = true),
   RESPONSE(HealthState.NOT_OPERATIONAL, "La respuesta no cumple el contrato.", "Revisá la compatibilidad del proveedor."),
   INTERPRETATION(HealthState.NOT_OPERATIONAL, "Insto no pudo resolver la interpretación.", confirmed = false),
   VERSION(HealthState.VERSION_MISMATCH, "El proveedor informa una versión del contrato incompatible.", "Actualizá las aplicaciones."),

@@ -84,13 +84,39 @@ object InstinctLog {
       context.getSystemService(JobScheduler::class.java)?.getPendingJob(JOB_ID) == null) questionCompleted(context)
   }
 
-  /** Writes [entries] about message [message] to the outbox and arms the job. Never throws. */
-  /** The message id of the last acknowledgements queued: only for «Probar de punta a punta» (1.19.0). Never content. */
-  @Volatile internal var lastMessage: String? = null
+  internal fun ackCompleted(context: Context) {
+    val app = context.applicationContext
+    val journal = InstinctExecutions.existingJournal(app) ?: return
+    runCatching {
+      val pending = journal.pendingAcks()
+      if (pending.isEmpty()) return
+      fill(outbox(app), journal)
+      if (InstinctLogSettings(app).configured()) schedule(app)
+    }.onFailure { publication(HealthCode.PUBLICATION_STORAGE) }
+  }
 
+  internal fun recoverAcks(context: Context) {
+    val journal = InstinctExecutions.existingJournal(context) ?: return
+    if (journal.backfillAcks(InstinctExecutions.ackPolicy(context)) ||
+      journal.pendingAcks().isNotEmpty() && context.getSystemService(JobScheduler::class.java)?.getPendingJob(JOB_ID) == null)
+      ackCompleted(context)
+  }
+
+  /** Stage durable events in free slots. Even if normal traffic evicts them, the journal supplies them again. */
+  private fun fill(box: InstinctLogOutbox, journal: InstinctExecutionJournal) = synchronized(box) {
+    val queued = box.read().events
+    val available = InstinctLogOutbox.CAPACITY - queued.size
+    if (available > 0) {
+      val ids = queued.mapTo(HashSet()) { it.id }
+      val acks = journal.pendingAcks(InstinctLogOutbox.CAPACITY)
+      val answers = journal.pendingQuestionReplies(InstinctLogOutbox.CAPACITY).mapNotNull(InstinctLogEvents::questionResponse)
+      box.add((acks.asSequence() + answers.asSequence()).filterNot { it.id in ids }.take(available).toList())
+    }
+  }
+
+  /** Writes [entries] about message [message] to the outbox and arms the job. Never throws. */
   fun enqueue(context: Context, entries: List<AckEntry>, message: String) {
     if (entries.isEmpty()) return
-    lastMessage = message
     val app = context.applicationContext
     runCatching {
       val now = clock()
@@ -113,24 +139,21 @@ object InstinctLog {
    * be retried with backoff (no network, an invalid answer, an HTTP error); a rejected token or a missing
    * configuration waits for the user instead.
    */
-  fun drain(context: Context): Boolean = synchronized(drainLock) { drainLocked(context.applicationContext) }
+  fun drain(context: Context): Boolean = synchronized(drainLock) {
+    try {
+      drainLocked(context.applicationContext)
+    } catch (_: Exception) {
+      publication(HealthCode.PUBLICATION_STORAGE)
+      true
+    }
+  }
 
   private fun drainLocked(app: Context): Boolean {
     val box = outbox(app)
     val settings = InstinctLogSettings(app)
     val journal = InstinctExecutions.existingJournal(app)
     while (true) {
-      // The existing outbox can evict old events. Keep each answer in its execution until Sheets confirms it.
-      synchronized(box) {
-        val queued = box.read().events
-        val available = InstinctLogOutbox.CAPACITY - queued.size
-        if (available > 0 && journal != null) {
-          val ids = queued.mapTo(HashSet()) { it.id }
-          val responses = runCatching { journal.pendingQuestionReplies(InstinctLogOutbox.CAPACITY) }.getOrDefault(emptyList())
-            .mapNotNull(InstinctLogEvents::questionResponse).filterNot { it.id in ids }
-          box.add(responses.take(available))
-        }
-      }
+      if (journal != null) fill(box, journal)
       val batch = box.batch()
       if (batch.isEmpty()) return false
       val url = settings.url()
@@ -140,18 +163,39 @@ object InstinctLog {
       when (result) {
         is InstinctLogClient.Result.Accepted -> {
           // An answer that confirms nothing would loop forever: it is invalid.
-          if (result.ids.isEmpty()) { status(app, InstinctLogClient.Result.Failed(InstinctLogClient.Failure.INVALID)); return true }
+          if (result.ids.isEmpty()) {
+            status(app, InstinctLogClient.Result.Failed(InstinctLogClient.Failure.INVALID))
+            publication(HealthCode.RESPONSE)
+            return true
+          }
           val responses = batch.filter { it.kind == InstinctLogEvents.RESPONSE_KIND && it.id in result.ids }.mapTo(HashSet()) { it.id }
           if (responses.isNotEmpty()) journal?.markQuestionReplies(responses)
+          val acks = batch.filter { it.kind in ACK_KINDS && it.id in result.ids }
+          if (acks.isNotEmpty()) journal?.confirmAcks(acks)
           box.remove(result.ids)
           status(app, result)
+          publication(HealthCode.VERIFIED)
         }
         is InstinctLogClient.Result.Failed -> {
           status(app, result)
+          publication(when (result.failure) {
+            InstinctLogClient.Failure.NETWORK -> HealthCode.NETWORK
+            InstinctLogClient.Failure.INVALID -> HealthCode.RESPONSE
+            InstinctLogClient.Failure.TOKEN, InstinctLogClient.Failure.LOGIN -> HealthCode.CREDENTIAL_REJECTED
+            InstinctLogClient.Failure.NOT_CONFIGURED -> HealthCode.CONFIG
+            InstinctLogClient.Failure.HTTP -> if (result.code == 429) HealthCode.RATE_LIMIT else HealthCode.PROVIDER_DOWN
+          })
           return result.failure != InstinctLogClient.Failure.TOKEN && result.failure != InstinctLogClient.Failure.NOT_CONFIGURED
         }
       }
     }
+  }
+
+  private val ACK_KINDS = AckKind.entries.mapTo(HashSet()) { it.code }
+
+  private fun publication(code: HealthCode) {
+    CapabilityHealthRuntime.current()?.report("instinct.publication", code,
+      stage = HealthStage.RESPONSE, evidence = HealthEvidence.TRANSPORT)
   }
 
   /** «Probar bitácora»: one event of kind «prueba», sent now, outside the outbox. Blocking: call it off the main thread. */
@@ -204,7 +248,7 @@ object InstinctLog {
 
   /** After a boot: the job again, only if something is pending. */
   fun rearm(context: Context) {
-    if (outbox(context).size() > 0 || runCatching { InstinctExecutions.existingJournal(context)?.pendingQuestionReplies()?.isNotEmpty() == true }.getOrDefault(false))
+    if (outbox(context).size() > 0 || runCatching { InstinctExecutions.existingJournal(context)?.let { it.pendingAcks().isNotEmpty() || it.pendingQuestionReplies().isNotEmpty() } == true }.getOrDefault(false))
       schedule(context.applicationContext)
   }
 

@@ -268,27 +268,27 @@ Cada acuse es un evento JSON:
  "detail": "Volumen multimedia ajustado.", "message": "3fa94c0b12de", "protocol": "Protocolo Insto v6"}
 ```
 
-- `id`: UUID aleatorio generado al crear el evento. El script descarta los ids repetidos y los confirma igual: un reintento nunca duplica una fila.
+- `id`: UUID del evento. Los acuses del diario usan uno estable por línea y etapa (primer aviso y resultado final). La bitácora confirma los reintentos del mismo evento sin agregar otra fila.
 - `at`: el instante, ISO-8601 con zona.
 - `kind`: el prefijo del acuse sin `#insto-`: `ok`, `espera`, `error`, `incierto`, `programada`, `descartada`, `vencida`, `deshecho` (y `prueba`, solo desde el botón).
 - `order`: la orden original recortada a 80 caracteres, como en el chat.
 - `detail`: el mismo texto de resultado del acuse en el chat (`InstinctAck`), con los mismos recortes y el mismo aplanado de saltos de línea y caracteres de control.
-- `message`: los primeros 12 dígitos hexadecimales del SHA-256 que ya usa el dedupe (clave de la notificación más texto). Identifica el mensaje de Instinct que originó la orden; **nunca es el texto**.
+- `message`: el UUID de la orden del buzón firmado o, para WhatsApp, los primeros 12 dígitos hexadecimales del SHA-256 que usa el dedupe. En la planilla aparece como `mensaje_id`.
 - `protocol`: «Protocolo Insto v6» (v5 en 1.17.0, v4 en 1.16.0, v3 hasta 1.15.0).
 
 **Guardia anti-bucle:** ningún campo puede empezar con «#insto » ni tener una línea que el lector de órdenes tome por una orden. Un evento que no pase la guardia no se crea y la bandeja tampoco lo acepta. Las respuestas a consultas (`ver catálogo`, `ver programadas`, `cancelar programadas`) también son eventos (`kind=ok`).
 
 ### Envío
 
-- **Bandeja de salida persistente:** `instinct-outbox.json` en `noBackupFilesDir`, con escritura atómica como `ConfiguredRoutineStore`. Como máximo **200 eventos**; si se llena, se descarta el más viejo y el diagnóstico lo dice («se descartaron N por bandeja llena»).
-- **Un POST por lote** de hasta 50 eventos, con OkHttp, cuerpo `{token, events}`. Apps Script responde con un **302** a `script.googleusercontent.com`: Insto lo sigue con un **GET** (solo a los hosts de Google y por HTTPS, como máximo 2 saltos) y lee el JSON final `{ok, accepted:[ids]}`. **Solo los ids aceptados** salen de la bandeja.
+- **Bandeja de salida persistente:** `instinct-outbox.json` en `noBackupFilesDir`, con escritura atómica como `ConfiguredRoutineStore`. Como máximo **200 eventos**; si se llena, se descarta el más viejo y el diagnóstico lo dice («se descartaron N por bandeja llena»). Los acuses de ejecución desplazados vuelven a la bandeja desde el diario al liberarse un lugar.
+- **Un POST por lote** de hasta 50 eventos, con OkHttp, cuerpo `{token, events}`. Apps Script responde con un **302** a `script.googleusercontent.com`: Insto lo sigue con un **GET** (solo a los hosts de Google y por HTTPS, como máximo 2 saltos) y lee el JSON final `{ok, accepted:[ids]}`. **Solo los ids aceptados** salen de la bandeja. Para los acuses de ejecución se guarda primero la confirmación en el diario.
 - **Reintentos** con `JobScheduler` del sistema (sin dependencias nuevas): restricción de red y *backoff* exponencial desde 30 segundos. Un token rechazado o una configuración faltante no se reintenta solo: espera a que la corrijas (guardarla vuelve a programar el envío). En `BOOT_COMPLETED` se reprograma si quedan pendientes.
 - **Timeout:** 15 segundos para todo el intercambio.
 - **Un fallo nunca bloquea** la ejecución de una orden: el evento solo se agrega a la bandeja. Tampoco dispara un envío por WhatsApp como reemplazo.
 
 ### Seguimientos sin límite de tiempo
 
-Con la acción «Responder», los seguimientos solo salen durante 10 minutos. Con la bitácora ese límite no existe: confirmada, descartada, vencida, el disparo de una diferida y Deshacer se registran siempre que el modo los incluya, aunque haya pasado más tiempo. Las líneas de cada mensaje se recuerdan en memoria hasta 25 horas (una diferida se dispara como mucho 24 horas después); la acción «Responder», en cambio, se olvida a los 10 minutos como siempre. Una diferida guarda el identificador corto de su mensaje, así que su resultado se registra aunque el proceso se haya reiniciado. Una orden en espera se registra como `vencida` al cumplir sus 10 minutos.
+Con la acción «Responder», los seguimientos solo salen durante 10 minutos. Con la bitácora ese límite no existe: confirmada, descartada, vencida, el disparo de una diferida y Deshacer se registran siempre que el modo los incluya, aunque haya pasado más tiempo. Las líneas de cada mensaje se recuerdan en memoria hasta 25 horas (una diferida se dispara como mucho 24 horas después); la acción «Responder», en cambio, se olvida a los 10 minutos como siempre. Una diferida guarda el UUID del buzón o el identificador corto de WhatsApp, así que su resultado se registra aunque el proceso se haya reiniciado. Una orden en espera se registra como `vencida` al cumplir sus 10 minutos.
 
 ### Para Instinct
 

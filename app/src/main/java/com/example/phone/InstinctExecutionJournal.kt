@@ -50,6 +50,12 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
           if ("execution_data" !in executionColumns) opened.execSQL("ALTER TABLE executions ADD COLUMN execution_data TEXT")
           if ("dispatch_baseline" !in executionColumns) opened.execSQL("ALTER TABLE executions ADD COLUMN dispatch_baseline TEXT")
           if ("first_dispatch_at" !in executionColumns) opened.execSQL("ALTER TABLE executions ADD COLUMN first_dispatch_at INTEGER")
+          if ("ack_progress" !in executionColumns) opened.execSQL("ALTER TABLE executions ADD COLUMN ack_progress TEXT")
+          if ("ack_final" !in executionColumns) opened.execSQL("ALTER TABLE executions ADD COLUMN ack_final TEXT")
+          if ("ack_confirmed" !in executionColumns)
+            opened.execSQL("ALTER TABLE executions ADD COLUMN ack_confirmed INTEGER NOT NULL DEFAULT 0")
+          opened.execSQL("CREATE INDEX IF NOT EXISTS executions_pending_ack ON executions (received_at, message_id, idx) WHERE $PENDING_ACK")
+
           opened.execSQL("""CREATE TABLE IF NOT EXISTS instinct_clock (
             id TEXT PRIMARY KEY, at INTEGER NOT NULL, elapsed_at INTEGER, boot INTEGER NOT NULL, label TEXT NOT NULL,
             state TEXT NOT NULL, updated_at INTEGER NOT NULL)""")
@@ -184,14 +190,19 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
   }
 
   /** One order a doorbell entry of 1.19.0 claimed and nobody recorded: kept as uncertain, never run. */
-  fun recordLegacyUncertain(messageId: String, lines: List<String>, logMessage: String, reason: String): List<ExecutionRecord> = transaction { db ->
+  internal fun recordLegacyUncertain(messageId: String, lines: List<String>, reason: String, policy: ExecutionAckPolicy) = transaction { db ->
     val id = messageId.lowercase()
     claimIn(db, id, ExecutionTransport.LEGACY)
     val now = clock()
     lines.mapIndexed { index, line ->
       ExecutionRecord(ExecutionIds.of(id, index), id, index, ExecutionTransport.LEGACY, line, now, now, ExecutionState.UNCERTAIN,
-        reason = reason, logMessage = logMessage, owner = owner, reported = AckKind.UNCERTAIN.name)
-    }.onEach { db.insertWithOnConflict("executions", null, values(it), SQLiteDatabase.CONFLICT_IGNORE) }
+        reason = reason, logMessage = id, owner = owner, reported = AckKind.UNCERTAIN.name)
+    }.forEach { row ->
+      val entry = AckEntry(AckKind.UNCERTAIN, row.line, reason)
+      val event = policy.event(row, entry, now, followedProgress = false)
+      val values = values(row).apply { event?.let { put("ack_final", it.json().toString()) } }
+      db.insertWithOnConflict("executions", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+    }
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -335,6 +346,66 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
   fun markQuestionReplies(ids: Set<String>) = transaction { db ->
     for (id in ids) db.update("executions", ContentValues().apply { put("reported", InstinctLogEvents.RESPONSE_KIND) },
       "execution_id = ? AND (question_at IS NOT NULL OR transport IN ('DECISION','CONTEXT'))", arrayOf(id))
+  }
+
+  /** Preserve the order of the first results in one message, using the journal even when the ledger is gone. */
+  fun pendingAcks(limit: Int = 1): List<InstinctLogEvent> = database().rawQuery(
+    """SELECT ack_progress, ack_final, ack_confirmed FROM executions AS row WHERE ($PENDING_ACK)
+      AND NOT EXISTS (
+        SELECT 1 FROM executions AS earlier
+        WHERE earlier.message_id = row.message_id AND earlier.idx < row.idx
+          AND earlier.ack_progress IS NULL AND earlier.ack_final IS NULL
+          AND earlier.state IN ('RECEIVED','VALIDATED','READY','DISPATCHING','VERIFYING')
+      ) ORDER BY received_at, message_id, idx LIMIT ?""",
+    arrayOf(limit.toString()),
+  ).use { cursor ->
+    buildList {
+      while (cursor.moveToNext()) {
+        val confirmed = cursor.getInt(2)
+        if (confirmed and 1 == 0 && !cursor.isNull(0)) add(InstinctLogEvent.from(JSONObject(cursor.getString(0))))
+        if (confirmed and 2 == 0 && !cursor.isNull(1)) add(InstinctLogEvent.from(JSONObject(cursor.getString(1))))
+      }
+    }
+  }
+
+  internal fun hasAckForMessage(messageId: String): Boolean = database().rawQuery(
+    "SELECT 1 FROM executions WHERE message_id = ? AND ack_final IS NOT NULL LIMIT 1", arrayOf(messageId),
+  ).use { it.moveToFirst() }
+
+  /** Persist the remote confirmation before removing the event from the outbox. */
+  fun confirmAcks(events: List<InstinctLogEvent>) = transaction { db ->
+    for (event in events) {
+      val progress = event.kind == AckKind.WAITING.code || event.kind == AckKind.SCHEDULED.code
+      val column = if (progress) "ack_progress" else "ack_final"
+      val bit = if (progress) 1 else 2
+      db.execSQL("UPDATE executions SET ack_confirmed = ack_confirmed | $bit WHERE ($PENDING_ACK) AND $column = ?",
+        arrayOf(event.json().toString()))
+    }
+  }
+
+  /** Whether this execution already sent or queued a first update, even if the process no longer has its ledger. */
+  private fun hasProgress(db: SQLiteDatabase, id: String): Boolean = db.rawQuery(
+    "SELECT 1 FROM executions WHERE execution_id = ? AND ack_progress IS NOT NULL", arrayOf(id),
+  ).use { it.moveToFirst() }
+
+  internal fun backfillAcks(policy: ExecutionAckPolicy): Boolean = transaction { db ->
+    // Pre-v7 builds could leave a dispatched, terminal row with no acknowledgement at all.
+    // The old reported flag is ambiguous, so rows already marked by that build are left alone.
+    val rows = db.rawQuery(
+      "SELECT * FROM executions WHERE attempts > 0 AND reported IS NULL AND ack_final IS NULL " +
+        "AND state IN ('VERIFIED','HANDED_OFF','FAILED','UNCERTAIN') AND transport IN ('PUSH','PUSH_REFERENCE','POLL','WHATSAPP','SCHEDULE','TRIGGER','RECURRENCE')",
+      null,
+    ).use(::records)
+    var changed = false
+    for (row in rows) {
+      val kind = ExecutionRecoveryPolicy.ack(row.state) ?: continue
+      val detail = row.result ?: row.reason ?: continue
+      val event = policy.event(row, AckEntry(kind, row.line, detail), row.updatedAt,
+        followedProgress = hasProgress(db, row.executionId)) ?: continue
+      changed = db.update("executions", ContentValues().apply { put("ack_final", event.json().toString()) },
+        "execution_id = ?", arrayOf(row.executionId)) == 1 || changed
+    }
+    changed
   }
 
   internal fun contextRules(): List<ContextRule> = contextRules(database())
@@ -548,7 +619,8 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
    */
   fun transition(executionId: String, to: ExecutionState, result: String? = null, reason: String? = null,
     command: String? = null, from: Set<ExecutionState>? = null, attribution: ExecutionAttribution? = null,
-    proposalId: Long? = null, occurrence: String? = null, reported: AckKind? = null, executionData: String? = null): Boolean = transaction { db ->
+    proposalId: Long? = null, occurrence: String? = null, reported: AckKind? = null, executionData: String? = null,
+    ack: AckEntry? = null, ackPolicy: ExecutionAckPolicy? = null): Boolean = transaction { db ->
     val current = getIn(db, executionId) ?: return@transaction false
     if (from != null && current.state !in from) return@transaction false
     if (!ExecutionTransitions.allowed(current.state, to)) return@transaction false
@@ -558,8 +630,14 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
       return@transaction false
     if (to == ExecutionState.DISPATCHING && current.transport == ExecutionTransport.CONTEXT &&
       !contextEnabled(db, current, clock())) return@transaction false
+    val now = clock()
+    val progress = ack != null && hasProgress(db, executionId)
+    val event = ack?.takeUnless { !it.kind.final && progress }?.let {
+      ackPolicy?.event(current, it, now, followedProgress = progress || current.transport in DEFERRED)
+    }
     db.update("executions", ContentValues().apply {
-      put("state", to.name); put("updated_at", clock()); put("owner", owner)
+      put("state", to.name); put("updated_at", now); put("owner", owner)
+      if (event != null) put(if (ack?.kind?.final == true) "ack_final" else "ack_progress", event.json().toString())
       result?.let { put("result", it.take(MAX_TEXT)) }
       executionData?.let { put("execution_data", it) }
       reason?.let { put("reason", it.take(MAX_TEXT)) }
@@ -625,11 +703,6 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
       row.messageId == PlanIds.step(plan.id, plan.block, plan.sub, plan.fallback)
   }
 
-  /** Marks the acknowledgement sent for [executionId]. */
-  fun markReported(executionId: String, kind: AckKind) {
-    runCatching { database().update("executions", ContentValues().apply { put("reported", kind.name) }, "execution_id = ? AND transport NOT IN ('DECISION','CONTEXT')", arrayOf(executionId)) }
-  }
-
   /** Takes over a row another process left, so two recoveries never act on it. True for the one that wins. */
   fun adopt(record: ExecutionRecord): Boolean = runCatching {
     database().update("executions", ContentValues().apply { put("owner", owner); put("updated_at", clock()) },
@@ -642,7 +715,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
       transaction { db ->
         val terminal = ExecutionState.TERMINAL.joinToString(",") { "'${it.name}'" }
         val contextWindow = clock() - ContextRuleSpec.WINDOW
-        val prunable = "state IN ($terminal) AND (transport != 'CONTEXT' OR received_at <= $contextWindow) AND ((question_at IS NULL AND transport != 'DECISION') OR (reported IS NOT NULL AND (question_at IS NULL OR question_at <= ${clock() - InstinctQuestion.HOUR})))"
+        val prunable = "NOT ($PENDING_ACK) AND state IN ($terminal) AND (transport != 'CONTEXT' OR received_at <= $contextWindow) AND ((question_at IS NULL AND transport != 'DECISION') OR (reported IS NOT NULL AND (question_at IS NULL OR question_at <= ${clock() - InstinctQuestion.HOUR})))"
         db.delete("executions", "$prunable AND updated_at < ?", arrayOf((clock() - ExecutionJournalPolicy.RETENTION_MILLIS).toString()))
         db.delete("instinct_clock", "state NOT IN (?, ?) AND updated_at < ?",
           (InstinctClockState.ACTIVE.map { it.name } + (clock() - ExecutionJournalPolicy.RETENTION_MILLIS).toString()).toTypedArray())
@@ -749,7 +822,10 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
   companion object {
     const val FILE = "instinct-executions.db"
     private val LOCAL = setOf(ExecutionTransport.DECISION, ExecutionTransport.CONTEXT, ExecutionTransport.UNDO, ExecutionTransport.PANEL)
-    private const val VERSION = 6
+    private const val VERSION = 7
+    private const val PENDING_ACK =
+      "(ack_progress IS NOT NULL AND (ack_confirmed & 1) = 0) OR (ack_final IS NOT NULL AND (ack_confirmed & 2) = 0)"
+    private val DEFERRED = setOf(ExecutionTransport.SCHEDULE, ExecutionTransport.TRIGGER, ExecutionTransport.RECURRENCE)
     private const val MAX_TEXT = 600
     private const val META_SEEN = "legacy_seen_imported"
     private const val META_LEGACY_CORRUPT = "legacy_seen_unreadable"
@@ -782,7 +858,7 @@ class JournalClaims(private val journal: InstinctExecutionJournal, private val r
   /** Claims each order and records its lines in the same transaction, one order per transaction. */
   override fun claimOrders(orders: List<MailboxOrder>, transport: ExecutionTransport): Set<String> = orders.mapNotNullTo(LinkedHashSet()) { order ->
     val lines = InstinctProposalProtocol.orders(order.lines.joinToString("\n"))
-    when (journal.admit(order.id, transport, lines, InstinctMailboxSignature.messageId(order.id),
+    when (journal.admit(order.id, transport, lines, order.id.lowercase(),
       deadline = InstinctMailboxSignature.instant(order.at)?.plus(InstinctMailboxSignature.MAX_AGE_MILLIS), receivedAt = receivedAt)) {
       is InstinctExecutionJournal.Admission.Admitted -> order.id.lowercase()
       InstinctExecutionJournal.Admission.Repeated -> null
