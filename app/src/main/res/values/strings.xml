@@ -117,6 +117,7 @@
     <string name="overlay_instinct_send_text">Enviar texto</string>
     <string name="overlay_instinct_send_audio">Enviar audio</string>
     <string name="overlay_instinct_edit">Editar</string>
+    <string name="overlay_instinct_checking">Revisando si es una orden del teléfono…</string>
     <string name="overlay_confirm">Confirmar</string>
     <string name="overlay_cancel">Cancelar</string>
     <string name="overlay_manual_review">Abrir el chat para revisar</string>

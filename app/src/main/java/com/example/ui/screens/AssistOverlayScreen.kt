@@ -336,6 +336,11 @@ fun AssistOverlayScreen(
               modifier = Modifier.testTag("overlay_voice_latency"))
           }
 
+          if (state.instinctChoice != null && idleControls && state.instinctChecking) {
+            // Gemini still interprets in the background; the buttons below already work.
+            Text(stringResource(R.string.overlay_instinct_checking), color = colors.onSurfaceVariant,
+              style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_checking"))
+          }
           if (state.instinctChoice != null && idleControls) {
             Row(Modifier.revealIn(0).testTag("overlay_instinct_choice"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.TEXT) },

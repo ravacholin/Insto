@@ -42,6 +42,12 @@ object LocalCounters {
     LOCAL_CONFIRMATION("local.confirmation", "Pedidos con texto local que pidieron confirmación"),
     LOCAL_EXECUTED("local.executed", "Acciones ejecutadas con texto local"),
     TRANSCRIPTION_CIRCUIT_OPENED("transcription.circuit_opened", "Aperturas del circuito de transcripción"),
+    // The Instinct choice shown before Gemini answers (docs/releases/Unreleased.md, «Menos espera»).
+    EARLY_INSTINCT_SHOWN("early_instinct.shown", "Elecciones de Instinct mostradas antes de Gemini"),
+    EARLY_INSTINCT_SENT("early_instinct.sent", "Enviadas a Instinct antes de que terminara Gemini (Gemini cancelado)"),
+    EARLY_INSTINCT_REPLACED("early_instinct.replaced", "Elecciones de Instinct reemplazadas por una acción del teléfono"),
+    // An extraction started alongside Groq's confirmation and thrown away because Groq did not confirm.
+    EXTRACTION_DISCARDED_UNVERIFIED("extraction.discarded_unverified", "Extracciones descartadas porque Groq no confirmó"),
     ;
 
     companion object {
