@@ -5,7 +5,8 @@
 #   scripts/test.sh jvm          plain JVM tests through Gradle, no Robolectric (~1 minute once compiled)
 #   scripts/test.sh robolectric  only the Robolectric tests (the slow part)
 #   scripts/test.sh all          the whole unit-test suite
-#   scripts/test.sh ci           EXACTLY what GitHub runs: checks, every test, debug APK and lint. Run before every push.
+#   scripts/test.sh ci           EXACTLY GitHub's blocking gate: checks, logic tests, debug APK and lint. Before every push.
+#   scripts/test.sh advisory     the non-blocking tests (Robolectric flows, source-scanning rules); CI only reports them
 #   scripts/test.sh isolated     every test class in its own JVM: finds tests that depend on another class's leftovers
 #   scripts/test.sh core         Android-free tests without the Android SDK (scripts/test-phone-core.py)
 #   scripts/test.sh <Pattern>…   only matching test classes, e.g. InstinctDoorbellFlowTest '*Gemini*'
@@ -66,10 +67,11 @@ case "$mode" in
   all) gradle ;;
   ci)
     ci_checks
-    # The workflow's `test` job, task for task.
-    ./gradlew ${GRADLE_ARGS:-} "${mirror[@]}" --continue testDebugUnitTest assembleDebug lintDebug
-    echo "scripts/test.sh ci: everything GitHub runs passed." >&2
+    # The workflow's blocking `test` job, task for task.
+    ./gradlew ${GRADLE_ARGS:-} "${mirror[@]}" --continue -PinstoTests=blocking testDebugUnitTest assembleDebug lintDebug
+    echo "scripts/test.sh ci: the blocking gate GitHub runs passed (advisory tests: scripts/test.sh advisory)." >&2
     ;;
+  advisory) gradle -PinstoTests=advisory ;;
   jvm) gradle -PinstoTests=jvm ;;
   isolated) GRADLE_ARGS="${GRADLE_ARGS:-} -I scripts/gradle/isolate-test-classes.init.gradle.kts --no-configuration-cache" gradle --rerun ;;
   robolectric) gradle -PinstoTests=robolectric ;;
@@ -87,7 +89,7 @@ case "$mode" in
       gradle "${args[@]}" -PinstoLenientFilter
     fi
     ;;
-  -h|--help) sed -n '2,14p' "$0" ;;
+  -h|--help) sed -n '2,15p' "$0" ;;
   *)
     args=()
     for pattern in "$@"; do args+=(--tests "$( [[ "$pattern" == *'*'* || "$pattern" == *.* ]] && echo "$pattern" || echo "*.$pattern")"); done

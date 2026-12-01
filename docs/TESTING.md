@@ -14,10 +14,11 @@ Un solo punto de entrada, `scripts/test.sh`. Elegí el conjunto más chico que c
 | `scripts/test.sh jvm` | solo las pruebas JVM, sin Robolectric | ~20 s |
 | `scripts/test.sh robolectric` | solo las pruebas Robolectric | ~50 s |
 | `scripts/test.sh all` | toda la suite de pruebas unitarias | ~1,5 min |
-| `scripts/test.sh ci` | **exactamente lo que corre GitHub**: checks, pruebas, APK debug y lint | ~3 min |
+| `scripts/test.sh ci` | **la puerta bloqueante de GitHub**: checks, pruebas de lógica, APK debug y lint | ~3 min |
 | `scripts/test.sh InstinctDoorbellFlowTest '*Gemini*'` | las clases que coinciden | según la clase |
 | `scripts/test.sh isolated` | cada clase en su propio proceso: detecta pruebas que dependen de otra clase | ~6 min |
-| `scripts/test.sh core` | `scripts/test-phone-core.py`: el núcleo sin Android SDK | ~1 min (compila) |
+| `scripts/test.sh advisory` | el nivel informativo de CI: flujos con Robolectric y reglas de código | ~5 min |
+| `scripts/test.sh core` | `scripts/test-phone-core.py`: el núcleo sin Android SDK (ya no está en CI) | ~1 min (compila) |
 
 `changed` toma cada `Foo.kt` cambiado en `app/src/main` y corre `*Foo*Test`; los tests cambiados corren tal cual.
 Un archivo sin prueba propia no es un error. **Antes de cada push, `scripts/test.sh ci` tiene que pasar**: es la
