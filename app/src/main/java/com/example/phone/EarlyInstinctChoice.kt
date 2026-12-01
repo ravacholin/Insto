@@ -25,7 +25,11 @@ import kotlinx.coroutines.launch
  * job are set), so even an interpretation that answers at once is matched to its own card.
  * Callers use it from one thread (the main one), so a touch and a delivery never interleave.
  */
-class EarlyInstinctChoice(private val scope: CoroutineScope) {
+class EarlyInstinctChoice(
+  private val scope: CoroutineScope,
+  /** Measures each background interpretation for the adaptive policy ([SpeculativeOp.EARLY_INTERPRETATION]). */
+  private val gate: SpeculationGate = SpeculationGate.Always,
+) {
   sealed interface Outcome {
     /** Nothing for the phone: the card stays and only the «checking» line goes away. */
     data object Keep : Outcome
@@ -38,6 +42,7 @@ class EarlyInstinctChoice(private val scope: CoroutineScope) {
   /** The current card's operation; a finished or cancelled one never matches again. */
   private var operation = 0L
   private var offer: Pair<Long, InterpretationResult.Plan>? = null
+  private var track: SpeculationTrack? = null
 
   /** True while the interpretation behind the shown card has not answered. */
   val checking: Boolean get() = job?.isActive == true
@@ -56,8 +61,10 @@ class EarlyInstinctChoice(private val scope: CoroutineScope) {
     LocalCounters.add(LocalCounters.Key.EARLY_INSTINCT_SHOWN)
     val op = ++operation
     this.generation = generation
+    val measured = SpeculationTrack(SpeculativeOp.EARLY_INTERPRETATION, gate).also { track = it }
     // Lazy: the operation and the job are known before the body can run, even on an immediate dispatcher.
     val launched = scope.launch(start = CoroutineStart.LAZY) {
+      measured.call()
       val result = try {
         interpret()
       } catch (cancelled: CancellationException) {
@@ -65,10 +72,21 @@ class EarlyInstinctChoice(private val scope: CoroutineScope) {
       } catch (_: Exception) {
         null
       }
+      measured.finished()
       // Cancelled, replaced by another card or another request: a late answer changes nothing.
-      if (op != operation || this@EarlyInstinctChoice.generation != generation || !isCurrent(generation)) return@launch
+      if (op != operation || this@EarlyInstinctChoice.generation != generation || !isCurrent(generation)) {
+        measured.discarded()
+        return@launch
+      }
       job = null
+      track = null
       val outcome = result?.let(::outcome) ?: Outcome.Keep
+      when {
+        outcome is Outcome.Offer -> measured.used()
+        result == null -> measured.failed(quota = false)
+        result is InterpretationResult.Failure -> measured.failed(quota = result.kind == GeminiFailureKind.QUOTA)
+        else -> measured.unused()
+      }
       if (outcome is Outcome.Offer) {
         offer = op to outcome.plan
         LocalCounters.add(LocalCounters.Key.EARLY_INSTINCT_REPLACED)
@@ -105,6 +123,9 @@ class EarlyInstinctChoice(private val scope: CoroutineScope) {
 
   /** Closing the panel, editing or a new request. */
   fun cancel() {
+    // An interpretation still running is thrown away: Gemini may have counted the call already.
+    if (job?.isActive == true) track?.discarded()
+    track = null
     job?.cancel()
     job = null
     generation = null

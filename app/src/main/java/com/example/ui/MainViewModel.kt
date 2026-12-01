@@ -285,7 +285,9 @@ class MainViewModel @JvmOverloads constructor(
   /** The microphone level while listening, for the waveform only (read in its draw phase). */
   val floatingAmplitude: StateFlow<Float> = floatingLevel
   /** The panel's voice and text session: current request, capture and retained audio. See [FloatingSessionController]. */
-  private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher)
+  /** Whether to speculate (early transcription, interpretation and extractions), from local evidence of their use. */
+  private val speculationGate: com.example.phone.SpeculationGate = com.example.phone.AdaptiveSpeculation.of(application)
+  private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher, speculationGate)
   private var floatingJob: Job? by floatingSession::job
   private val sessions get() = floatingSession.lifecycle
   private val floatingGeneration: Long get() = floatingSession.generation
@@ -324,9 +326,9 @@ class MainViewModel @JvmOverloads constructor(
     verifier = groqInterpreter, fallback = groqFallback ?: groqInterpreter, lookupLearnedPhrase = learnedPhrases::lookup,
     lookupLearnedPattern = learnedPhrases::lookupPattern, operationalContext = operationalContext,
     parseWithShortcuts = phoneParser::parse, resolveShortcutWithDecisions = ::resolveShortcutWithDecisions,
-    online = { !offlinePipeline })
+    online = { !offlinePipeline }, speculationGate = speculationGate)
   /** The Instinct choice shown before Gemini answers, with Gemini still interpreting in the background. */
-  private val earlyInstinct by lazy { com.example.phone.EarlyInstinctChoice(viewModelScope) }
+  private val earlyInstinct by lazy { com.example.phone.EarlyInstinctChoice(viewModelScope, speculationGate) }
   /** A voice request routed to the early Instinct choice: its text and local route, until the card is shown. */
   private var earlyInterpretation: Pair<String, PhoneRoute>? = null
 
@@ -1598,8 +1600,10 @@ class MainViewModel @JvmOverloads constructor(
     floatingSession.discardCapture()
     // «Transcripción anticipada»: off with a screenshot (its transcript becomes the text) and while the setting is
     // unknown (cold start), so it never costs a request the user turned off.
+    // The adaptive policy decides per capture whether the pauses are transcribed ahead ([SpeculativeOp.EARLY_TRANSCRIPTION]).
     val early = !floatingState.value.screenshotSelected &&
-      (preferencesCache.current ?: floatingPrefs)?.earlyTranscriptionEnabled == true
+      (preferencesCache.current ?: floatingPrefs)?.earlyTranscriptionEnabled == true &&
+      speculationGate.allow(com.example.phone.SpeculativeOp.EARLY_TRANSCRIPTION)
     floatingCapture.setSpeculationListener(if (early) speculationListener(captureGeneration) else null)
     // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
     // and used to delay the first captured frame by its reads.
@@ -2052,8 +2056,11 @@ class MainViewModel @JvmOverloads constructor(
       // Routed early, Gemini has not answered yet: the choice shows now and Gemini goes on in the background.
       val early = earlyInterpretation?.takeIf { it.first == transcript }
       earlyInterpretation = null
-      offerInstinctChoice(transcript, checking = early != null)
-      if (early != null && floatingState.value.instinctChoice == transcript) startEarlyInterpretation(early.first, early.second)
+      // The adaptive policy may leave Gemini out of this card when, here, it almost never finds a phone action:
+      // the card shows the same way, without saying it is not one.
+      val interpret = early != null && speculationGate.allow(com.example.phone.SpeculativeOp.EARLY_INTERPRETATION)
+      offerInstinctChoice(transcript, checking = interpret, unchecked = early != null && !interpret)
+      if (interpret && early != null && floatingState.value.instinctChoice == transcript) startEarlyInterpretation(early.first, early.second)
     }
   }
 
@@ -2061,7 +2068,7 @@ class MainViewModel @JvmOverloads constructor(
    * Asks whether [transcript] goes to Instinct (the text, or the original audio when there is one) or is edited
    * first. With [reason], an interpretation already said it is not a phone action: the reason shows in grey.
    */
-  private fun offerInstinctChoice(transcript: String, checking: Boolean = false, reason: String? = null) {
+  private fun offerInstinctChoice(transcript: String, checking: Boolean = false, reason: String? = null, unchecked: Boolean = false) {
     if (offlinePipeline) { needsInternet(); return }
     sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
     val hasAudio = pendingFloatingAudio != null
@@ -2073,7 +2080,7 @@ class MainViewModel @JvmOverloads constructor(
       instinctLocalAction = null, instinctReason = reason, instinctHasAudio = hasAudio,
       status = when {
         reason != null -> if (hasAudio) INSTINCT_UNRECOGNIZED_AUDIO_STATUS else INSTINCT_UNRECOGNIZED_TEXT_STATUS
-        checking -> "¿Envío a Instinct este texto o el audio original?"
+        checking || unchecked -> "¿Envío a Instinct este texto o el audio original?"
         else -> INSTINCT_CHOICE_STATUS
       })
   }
