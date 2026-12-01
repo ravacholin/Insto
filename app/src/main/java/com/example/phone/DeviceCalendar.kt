@@ -160,7 +160,9 @@ internal class DeviceCalendar(private val resolver: ContentResolver, private val
   /** The agenda for the panel: one row per event (when, title, calendar); [InfoAnswer.spoken] is the plain list. */
   fun agendaAnswer(selection: CalendarSelection): InfoAnswer {
     val matches = find(selection, if (selection.next && selection.title != null) 1 else 21)
+    val actions = InfoActions.agenda(selection, now)
     if (matches.isEmpty()) return InfoAnswer.text("Tu agenda", "No encontré eventos para ese pedido.", source = "Calendario")
+      .copy(actions = actions)
     val shown = matches.take(20)
     val more = matches.size > 20
     val spoken = shown.joinToString("\n") { label(it) } + if (more) "\nHay más resultados. Indicá un intervalo más corto." else ""
@@ -171,8 +173,9 @@ internal class DeviceCalendar(private val resolver: ContentResolver, private val
     }
     return InfoAnswer(InfoAnswer.Kind.AGENDA, "Tu agenda", caption = caption, rows = shown.map { event ->
       InfoAnswer.Row(lead = whenLabel(event), text = event.title.ifBlank { "Sin título" },
-        note = event.calendar + if (event.recurring) " · recurrente" else "")
-    }, source = "Calendario", spoken = spoken)
+        note = event.calendar + if (event.recurring) " · recurrente" else "",
+        action = InfoActions.event(event.id, event.begin, event.end))
+    }, source = "Calendario", spoken = spoken, actions = actions)
   }
 
   /** «03/12 10:00 a 11:00», «03/12 · todo el día»: the date and hours of [label], without the year. */

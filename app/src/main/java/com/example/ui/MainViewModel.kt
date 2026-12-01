@@ -555,11 +555,74 @@ class MainViewModel @JvmOverloads constructor(
       } else {
         retainLocalAudio = false
         floatingSession.discardPending()
-        val answer = reply.display ?: com.example.phone.InfoAnswer.text("Clima", reply.text, source = "SMN")
+        val answer = (reply.display ?: com.example.phone.InfoAnswer.text("Clima", reply.text, source = "SMN"))
+          .copy(actions = com.example.phone.InfoActions.weather(command))
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = answer.spoken,
           answer = answer, error = null)
       }
     }
+  }
+
+  /**
+   * An action of the answer or result card on screen ([com.example.phone.InfoActions]). Only one that card offers, so
+   * nothing stale or ambiguous runs; deterministic, without any AI call.
+   */
+  fun runInfoAction(action: com.example.phone.InfoAction) {
+    val state = floatingState.value
+    val answer = com.example.ui.screens.shownAnswer(state)
+    val offered = answer?.let { shown -> action in shown.actions || shown.rows.any { it.action == action } } == true ||
+      state.resultCard?.takeIf { com.example.ui.screens.showsResult(state) }?.actions?.contains(action) == true
+    if (!offered || state.mode == FloatingMode.SENDING) return
+    when (action) {
+      is com.example.phone.InfoAction.OpenEvent -> openCalendarEvent(action)
+      is com.example.phone.InfoAction.Run -> runStructured(action.command)
+    }
+  }
+
+  /**
+   * A structured command chosen on a card (or from the history): a new request that goes straight to local execution,
+   * never back through audio, transcription, Decisions, extraction or a semantic check. The command's own validation,
+   * permissions, confirmations and current-state checks still apply ([runPhoneCommand], and the calendar and SMN
+   * queries with their permission and connection checks). Returns false, running nothing, while the panel is busy.
+   */
+  internal fun runStructured(command: PhoneCommand): Boolean {
+    if (floatingBusy() || proposals.activeProposal != null) return false
+    cancelEarlyInterpretation()
+    sessions.begin(com.example.session.SessionState.INTERPRETING)
+    clearResultCard()
+    floatingPaused = false
+    localRequest = null; offlinePipeline = false
+    routedRequestText = ""
+    floatingState.value = floatingState.value.copy(answer = null, error = null, status = null, instinctChoice = null,
+      instinctChecking = false, instinctEarly = false, instinctLocalAction = null, needsConfirmation = false, transcript = null)
+    when {
+      command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_QUERY -> queryFloatingCalendar(command)
+      command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command) -> queryFloatingWeather(command)
+      else -> runPhoneCommand(command)
+    }
+    return true
+  }
+
+  /** One event by its real id, handed to the calendar app: «Se lo pasé a la app», never «Hecho». */
+  private fun openCalendarEvent(action: com.example.phone.InfoAction.OpenEvent) {
+    val app = getApplication<Application>()
+    if (app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) {
+      retainDecisionRequest("Desbloqueá el teléfono para abrir el evento.")
+      return
+    }
+    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW,
+      android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, action.eventId))
+      .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, action.beginMillis)
+      .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, action.endMillis)
+      .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+    if (runCatching { app.startActivity(intent) }.isFailure) {
+      floatingState.value = floatingState.value.copy(error = "No encontré una app de calendario para abrir el evento.", status = null)
+      return
+    }
+    val line = "Evento abierto en el calendario."
+    floatingState.value = floatingState.value.copy(answer = null, status = line, error = null, phoneActionCompletion = line,
+      resultCard = com.example.phone.ResultCardText.of(com.example.phone.OutcomeVerdict.NOT_OBSERVABLE,
+        PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA), line, com.example.phone.ActionOutcomeRules.HANDED_OFF))
   }
 
   private var appChoiceCommand: PhoneCommand? = null

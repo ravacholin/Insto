@@ -181,6 +181,7 @@ fun AssistOverlayScreen(
   learnedPhrases: List<String> = emptyList(),
   /** «Deshacer» on the result card. */
   onUndo: () -> Unit = {},
+  onInfoAction: (com.example.phone.InfoAction) -> Unit = {},
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) {
   var showExamples by rememberSaveable { mutableStateOf(false) }
   var setupExpanded by rememberSaveable { mutableStateOf(false) }
@@ -432,6 +433,7 @@ fun AssistOverlayScreen(
           },
           onConfigureContact = onConfigureContact.takeIf { state.error?.contains("contacto") == true },
           onUndo = onUndo,
+          onInfoAction = onInfoAction,
           onClose = onDismissOverlay,
         )
 
@@ -661,6 +663,7 @@ private fun StatusSpace(
   onRetry: (() -> Unit)?,
   onConfigureContact: (() -> Unit)?,
   onUndo: () -> Unit = {},
+  onInfoAction: (com.example.phone.InfoAction) -> Unit = {},
   onClose: () -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
@@ -712,8 +715,9 @@ private fun StatusSpace(
           com.example.phone.ResultCardText.RETRY else com.example.phone.ResultCardText.CLOSE,
         onPrimary = { if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null) onRetry() else onClose() },
         onUndo = onUndo,
+        onAction = onInfoAction,
       )
-      is StatusContent.Answer -> AnswerCard(answer = shown.answer, onClose = onClose)
+      is StatusContent.Answer -> AnswerCard(answer = shown.answer, onClose = onClose, onAction = onInfoAction)
       is StatusContent.Error -> Surface(
         shape = MaterialTheme.shapes.medium, color = colors.errorContainer, contentColor = colors.onErrorContainer,
         modifier = Modifier.fillMaxWidth().shakeOn(shown.message).testTag("overlay_error"),

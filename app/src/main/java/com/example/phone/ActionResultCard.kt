@@ -25,6 +25,8 @@ data class ActionResultCard(
   val verifying: Boolean = false,
   /** Which action the card belongs to: a late check or undo updates only the card with its own id. */
   val id: Long = 0,
+  /** Follow-ups on what the action touched (an Omniremote device): typed, few ([InfoActions]). */
+  val actions: List<InfoAction> = emptyList(),
 )
 
 /** What a «Deshacer» puts back. Only what is really reversible; never a message, a call or an app opened. */

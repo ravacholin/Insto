@@ -306,6 +306,7 @@ class AssistActivity : ComponentActivity() {
             simpleMode = carMode,
             learnedPhrases = phraseSuggestions,
             onUndo = viewModel::undoFloatingResult,
+            onInfoAction = viewModel::runInfoAction,
           )
         }
       }

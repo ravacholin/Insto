@@ -71,6 +71,7 @@ internal class PanelActionResults(
       result.needsCamera || result.needsContacts || result.needsNotifications || result.appOptions.isNotEmpty() ||
       result.contactOptions.isNotEmpty()) return null
     val id = ++nextId
+    followUps(id, command)
     val first = runCatching { verifier.verify(command, probe?.before, result) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }
     if (OutcomeSettling.conclusive(first) || OutcomeSettling.timeoutMillis(command, result) <= 0)
       return finalCard(id, command, result, probe, first)
@@ -83,8 +84,9 @@ internal class PanelActionResults(
       } catch (_: Exception) {
         first
       }
-      if (!PanelResultGuard.applies(request, generation(), id, card())) return@launch
-      show(finalCard(id, command, result, probe, settled))
+      val shown = card()
+      if (!PanelResultGuard.applies(request, generation(), id, shown)) return@launch
+      show(finalCard(id, command, result, probe, settled).copy(actions = shown!!.actions))
     }
     return ResultCardText.checking(command, result.message, id)
   }
@@ -99,6 +101,27 @@ internal class PanelActionResults(
     return ResultCardText.of(observation.verdict, command, result.message, observation.detail, until).copy(id = id)
   }
 
+  /**
+   * After an Omniremote order: actions on the same device, from the controls Omniremote declared for it (its cached
+   * metadata, read off the main thread; no new call to the device). Added to the card only while it is still this one.
+   */
+  private fun followUps(id: Long, command: PhoneCommand) {
+    if (!com.example.phone.InstinctCapabilities.isOmniremote(command)) return
+    val request = generation()
+    scope.launch {
+      val actions = withContext(io) {
+        val device = runCatching { org.json.JSONObject((command as PhoneCommand.Platform).content.orEmpty()).optString("device") }.getOrNull()
+        val controls = runCatching {
+          com.example.phone.InstinctDeviceCapabilities.omniremoteProvider.recentDevices(app)?.firstOrNull { it.id == device }?.controls
+        }.getOrNull()
+        val installed = runCatching { app.packageManager.getPackageInfo(com.example.phone.OmniremoteBinding.PACKAGE, 0) }.isSuccess
+        com.example.phone.InfoActions.omniremote(command, controls, com.example.phone.OmniremoteBinding.PACKAGE.takeIf { installed })
+      }
+      val shown = card()
+      if (actions.isNotEmpty() && PanelResultGuard.applies(request, generation(), id, shown)) show(shown!!.copy(actions = actions))
+    }
+  }
+
   /** A new request: the pending check and «Deshacer» go with the card. */
   fun forget() {
     checking?.cancel()
@@ -111,7 +134,7 @@ internal class PanelActionResults(
     val undo = pendingUndo ?: return
     pendingUndo = null
     val shown = card()?.takeIf { it.id == undo.cardId } ?: return
-    show(shown.copy(undoUntil = null))
+    show(shown.copy(undoUntil = null, actions = emptyList()))
     if (!ResultUndoPolicy.open(shown, System.currentTimeMillis())) return
     val request = generation()
     scope.launch {
