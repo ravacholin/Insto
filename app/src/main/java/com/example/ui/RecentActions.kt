@@ -38,7 +38,7 @@ data class RecentActions(
 ) {
   val empty: Boolean get() = days.isEmpty()
 
-  data class Quick(val name: String, val icon: ActionIcon, val steps: Int)
+  data class Quick(val name: String, val icon: ActionIcon, val steps: Int, val id: String)
 
   /** A frequent action not pinned yet, offered to pin (never pinned without a tap). [id] is its latest run. */
   data class Suggestion(val id: String, val title: String, val icon: ActionIcon)
@@ -59,7 +59,7 @@ data class RecentActions(
     val primary: Primary,
     val canPin: Boolean,
     /** The quick action that runs exactly this command, if any: «Desfijar» in the menu. */
-    val pinnedAs: String?,
+    val pinnedRoutineId: String?,
     val fields: List<com.example.phone.CommandEditor.Field>,
     /** Its date already passed: it is edited, never repeated as it was. */
     val stale: Boolean,
@@ -164,7 +164,7 @@ internal object RecentActionsModel {
   }
 
   fun build(entries: List<PanelHistory.Entry>, quick: List<ConfiguredRoutine>, now: Long, zone: TimeZone = TimeZone.getDefault()): RecentActions {
-    val pinned = quick.mapNotNull { routine -> routine.commands.singleOrNull()?.let { canonical(it) to routine.name } }.toMap()
+    val pinned = quick.mapNotNull { routine -> routine.commands.singleOrNull()?.let { canonical(it) to routine.id } }.toMap()
     val groups = entries.sortedByDescending { it.at }.groupBy { canonical(it.command) }.map { (key, runs) ->
       val latest = runs.first()
       val status = RecentActions.Status.of(latest.verdict)
@@ -180,13 +180,13 @@ internal object RecentActionsModel {
           else -> RecentActions.Primary.REPEAT
         },
         canPin = PanelHistoryPolicy.pinnable(latest.command) && key !in pinned,
-        pinnedAs = pinned[key],
+        pinnedRoutineId = pinned[key],
         fields = CommandEditor.fields(latest.command, zone),
         stale = stale)
     }
     val days = groups.groupBy { (at, _) -> RecentActionsText.day(at, now, zone) }
       .map { (label, list) -> RecentActions.Day(label, list.map { it.second }) }
-    return RecentActions(quick.map { RecentActions.Quick(it.name, it.commands.singleOrNull()?.let(ActionIcon::of) ?: ActionIcon.ROUTINE, it.commands.size) },
+    return RecentActions(quick.map { RecentActions.Quick(it.name, it.commands.singleOrNull()?.let(ActionIcon::of) ?: ActionIcon.ROUTINE, it.commands.size, it.id) },
       days, suggestions(entries, pinned.keys, now))
   }
 
@@ -278,9 +278,9 @@ internal class RecentActionsController(
   /** The command of history entry [id], read again from the journal: never rebuilt from the text shown. */
   suspend fun command(id: String): PhoneCommand? = withContext(io) { PanelHistory.entry(app, id)?.command }
 
-  /** The quick action [name]: its commands as stored in the routines. */
-  suspend fun quick(name: String): List<PhoneCommand>? =
-    withContext(io) { PanelHistory.quickActions(app).firstOrNull { it.name == name }?.commands }
+  /** The quick action [id]: its commands as stored in the routines. */
+  suspend fun quick(id: String): List<PhoneCommand>? =
+    withContext(io) { PanelHistory.quickActions(app).firstOrNull { it.id == id }?.commands }
 
   /**
    * A change to the history or the quick actions: written off the main thread, then the open history is reloaded
@@ -305,8 +305,8 @@ internal class RecentActionsController(
     }
   }
 
-  fun unpin(name: String) = change {
-    if (withContext(io) { PanelHistory.unpin(app, name) }) "Acceso rápido quitado." else "No se pudo quitar el acceso rápido."
+  fun unpin(id: String) = change {
+    if (withContext(io) { PanelHistory.unpin(app, id) }) "Acceso rápido quitado." else "No se pudo quitar el acceso rápido."
   }
 
   /** Deletes the runs [ids] (one entry or a whole group of repeats); the quick actions stay. */

@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
@@ -62,11 +63,11 @@ fun ResultCard(
   val colors = MaterialTheme.colorScheme
   val failed = card.verdict == OutcomeVerdict.NOT_ACHIEVED
   val reduced = rememberReducedMotion()
-  var undoOpen by remember(card) { mutableStateOf(ResultUndoPolicy.open(card, System.currentTimeMillis())) }
+  var undoOpen by remember(card) { mutableStateOf(ResultUndoPolicy.open(card, SystemClock.elapsedRealtime())) }
   val left = remember(card) { Animatable(1f) }
   LaunchedEffect(card) {
     val until = card.undoUntil ?: return@LaunchedEffect
-    val remaining = (until - System.currentTimeMillis()).coerceAtLeast(0L)
+    val remaining = (until - SystemClock.elapsedRealtime()).coerceAtLeast(0L)
     if (!reduced) left.animateTo(0f, tween(remaining.toInt(), easing = LinearEasing)) else delay(remaining)
     undoOpen = false
   }

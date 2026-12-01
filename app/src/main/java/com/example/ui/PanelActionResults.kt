@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.os.SystemClock
 import android.app.Application
 import com.example.phone.ActionResultCard
 import com.example.phone.AndroidActionOutcomeVerifier
@@ -139,8 +140,8 @@ internal class PanelActionResults(
     val kind = ResultUndoPolicy.kind(command, result.executionData)
     val reversal: PanelReversal? = if (!ResultUndoPolicy.offered(kind, observation.verdict)) null
       else if (kind == UndoKind.CALENDAR_EVENT) result.executionData?.let { PanelReversal.Calendar(it) }
-      else probe?.capture?.let { InstinctUndoActions.complete(app, it) }?.let { PanelReversal.State(it) }
-    val until = reversal?.let { System.currentTimeMillis() + ResultUndoPolicy.WINDOW_MILLIS }
+      else probe?.capture?.let { InstinctUndoActions.complete(it, result, observation) }?.let { PanelReversal.State(it) }
+    val until = reversal?.let { SystemClock.elapsedRealtime() + ResultUndoPolicy.WINDOW_MILLIS }
     if (reversal != null) pendingUndo = PendingUndo(command, reversal, id)
     return ResultCardText.of(observation.verdict, command, result.message, observation.detail, until).copy(id = id)
   }
@@ -183,7 +184,7 @@ internal class PanelActionResults(
     pendingUndo = null
     val shown = card()?.takeIf { it.id == undo.cardId } ?: return
     show(shown.copy(undoUntil = null, actions = emptyList()))
-    if (!ResultUndoPolicy.open(shown, System.currentTimeMillis())) return
+    if (!ResultUndoPolicy.open(shown, SystemClock.elapsedRealtime())) return
     val request = generation()
     val running = history.async { PanelUndo.run(app, undo.command, undo.reversal) }
     scope.launch {

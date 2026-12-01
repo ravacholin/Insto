@@ -120,30 +120,28 @@ internal class PlatformActionExecutor(private val context: Context) {
       PlatformAction.VIBRATE_ON -> AudioManager.RINGER_MODE_VIBRATE
       else -> null
     }
-    val observed = try {
+    try {
       if (ringerMode != null) {
         if (action == PlatformAction.VIBRATE_ON && context.getSystemService(Vibrator::class.java)?.hasVibrator() != true) {
           return PhoneActionResult("Este dispositivo no tiene un vibrador disponible.", outcome = PhoneActionOutcome.REJECTED)
         }
         val audio = context.getSystemService(AudioManager::class.java)
         audio.ringerMode = ringerMode
-        audio.ringerMode == ringerMode
       } else {
         val target = if (action == PlatformAction.DND_ON) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_ALL
         manager.setInterruptionFilter(target)
-        manager.currentInterruptionFilter == target
       }
     } catch (error: SecurityException) {
       if (!manager.isNotificationPolicyAccessGranted) return needsPolicyAccess()
       throw error
     }
-    return if(observed) PhoneActionResult(when(action) {
+    return PhoneActionResult(when(action) {
       PlatformAction.SILENT_ON -> "Llamadas y notificaciones en silencio."
       PlatformAction.SILENT_OFF -> "Modo de sonido normal activado."
       PlatformAction.VIBRATE_ON -> "Modo vibración activado."
       PlatformAction.DND_ON -> "No molestar activado."
       else -> "No molestar desactivado."
-    }) else PhoneActionResult("Android recibió el cambio, pero no pude confirmar el estado. Revisá los ajustes antes de reintentar.",outcome=PhoneActionOutcome.UNCERTAIN)
+    })
   }
 
   private fun contactPhones(query: String): PhoneActionResult {

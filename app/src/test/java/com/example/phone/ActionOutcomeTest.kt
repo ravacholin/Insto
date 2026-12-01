@@ -79,8 +79,20 @@ class ActionOutcomeTest {
 
   @Test fun `a temporary mode is verified while Insto holds it, and ending it when none is left`() {
     val mode = PhoneCommand.TemporaryMode(ModeKind.SILENT, 3600)
-    assertEquals(OutcomeVerdict.VERIFIED, ActionOutcomeRules.judge(mode, null, DeviceReading(temporaryHeld = true, temporaryActive = true), done).verdict)
-    assertEquals(OutcomeVerdict.NOT_ACHIEVED, ActionOutcomeRules.judge(mode, null, DeviceReading(temporaryHeld = false, temporaryActive = true), done).verdict)
+    val lease = ModeLease("requested", ModeKind.SILENT, 2, 0, 60_000, true)
+    val reading = DeviceReading(temporaryHeld = true, temporaryActive = true, temporaryLease = lease, temporaryTarget = 0)
+    assertEquals(OutcomeVerdict.VERIFIED, ActionOutcomeRules.judge(mode, null, reading, done.copy(modeLease = lease)).verdict)
+    assertEquals(OutcomeVerdict.INDETERMINATE, ActionOutcomeRules.judge(mode, null, reading, done).verdict)
+    val mismatches = listOf(
+      reading.copy(temporaryHeld = false),
+      reading.copy(temporaryLease = lease.copy(id = "other")),
+      reading.copy(temporaryLease = lease.copy(kind = ModeKind.DND)),
+      reading.copy(temporaryLease = lease.copy(applied = 1)),
+      reading.copy(temporaryLease = lease.copy(expiresAt = 90_000)),
+    )
+    for (mismatch in mismatches) {
+      assertEquals(OutcomeVerdict.NOT_ACHIEVED, ActionOutcomeRules.judge(mode, null, mismatch, done.copy(modeLease = lease)).verdict)
+    }
     assertEquals(OutcomeVerdict.VERIFIED, ActionOutcomeRules.judge(PhoneCommand.EndMode, DeviceReading(temporaryActive = true),
       DeviceReading(temporaryActive = false), done).verdict)
   }

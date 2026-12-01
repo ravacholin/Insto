@@ -14,7 +14,7 @@ data class ActionResultCard(
   val line: String,
   /** Why it failed; only with [OutcomeVerdict.NOT_ACHIEVED]. */
   val reason: String? = null,
-  /** Wall-clock millis until which «Deshacer» is offered; null when it is not. */
+  /** Elapsed realtime millis until which «Deshacer» is offered; null when it is not. */
   val undoUntil: Long? = null,
   /** The card answers an undo: no second «Deshacer». */
   val isUndo: Boolean = false,
@@ -63,16 +63,20 @@ object ResultUndoPolicy {
 
   /**
    * Whether an undo of [reversal] put the state back, read again with the same verifier as the action ([after]).
-   * [reverted] false: the person changed it after the order, or Android refused it.
+   * [dispatched] false: the person changed it after the order, or Android refused it.
    */
-  fun judgeUndo(reversal: Reversal, reverted: Boolean, after: DeviceReading?): Observation {
-    if (!reverted) return Observation(OutcomeVerdict.NOT_ACHIEVED, detail = ResultCardText.UNDO_REFUSED)
+  fun judgeUndo(reversal: Reversal, dispatched: Boolean, after: DeviceReading?): Observation {
+    if (!dispatched) return Observation(OutcomeVerdict.NOT_ACHIEVED, detail = ResultCardText.UNDO_REFUSED)
     val back: Boolean? = when (reversal) {
       is Reversal.Volume -> after?.volume?.let { it == reversal.previous }
       is Reversal.Ringer -> after?.ringerMode?.let { it == reversal.previous }
       is Reversal.Interruptions -> after?.interruptionFilter?.let { it == reversal.previous }
       is Reversal.Torch -> after?.torch?.let { it == reversal.restore }
-      is Reversal.Temporary -> after?.temporaryActive?.let { !it }
+      is Reversal.Temporary -> when {
+        after?.temporaryActive == true -> false
+        after?.temporaryActive == false -> after.temporaryCurrent?.let { it == reversal.previous }
+        else -> null
+      }
     }
     return when (back) {
       true -> Observation(OutcomeVerdict.VERIFIED, ExecutionAttribution.CAUSED, "volvió a como estaba")

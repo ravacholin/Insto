@@ -39,18 +39,24 @@ object CommandEditor {
       InstinctCapabilities.isOmniremote(command) -> omniremoteFields(command)
       else -> emptyList()
     }
-    is PhoneCommand.TemporaryMode -> listOfNotNull(
-      Field("minutes", "Duración (min)", ((command.seconds + 59) / 60).toString(), Kind.NUMBER, 1, 1440),
-      if (command.kind == ModeKind.MEDIA_VOLUME) Field("percent", "Volumen (%)", command.percent.toString(), Kind.NUMBER, 0, 100) else null)
-    is PhoneCommand.CalendarEvent -> {
-      val begin = Calendar.getInstance(zone).apply { timeInMillis = command.beginMillis }
-      listOf(
-        Field("title", "Título", command.title, Kind.TEXT),
-        Field("date", "Fecha", "%04d-%02d-%02d".format(begin.get(Calendar.YEAR), begin.get(Calendar.MONTH) + 1, begin.get(Calendar.DAY_OF_MONTH)), Kind.DATE),
-        Field("time", "Hora", "%02d:%02d".format(begin.get(Calendar.HOUR_OF_DAY), begin.get(Calendar.MINUTE)), Kind.TIME),
-        Field("minutes", "Duración (min)", ((command.endMillis - command.beginMillis) / 60_000).toString(), Kind.NUMBER, 1, 31L * 24 * 60))
+    is PhoneCommand.TemporaryMode -> {
+      val timing = command.deadlineMillis?.let { dateTimeFields(it, zone, "Fecha de restauración", "Hora de restauración") }
+        ?: listOf(Field("minutes", "Duración (min)", ((command.seconds.toLong() + 59) / 60).toString(), Kind.NUMBER, 1, 1440))
+      timing + if (command.kind == ModeKind.MEDIA_VOLUME)
+        listOf(Field("percent", "Volumen (%)", command.percent.toString(), Kind.NUMBER, 0, 100)) else emptyList()
     }
+    is PhoneCommand.CalendarEvent -> listOf(Field("title", "Título", command.title, Kind.TEXT)) +
+      dateTimeFields(command.beginMillis, zone, "Fecha", "Hora") +
+      Field("minutes", "Duración (min)", ((command.endMillis - command.beginMillis) / 60_000).toString(), Kind.NUMBER, 1, 31L * 24 * 60)
     else -> emptyList()
+  }
+
+  private fun dateTimeFields(millis: Long, zone: TimeZone, dateLabel: String, timeLabel: String): List<Field> {
+    val cal = Calendar.getInstance(zone).apply { timeInMillis = millis }
+    return listOf(
+      Field("date", dateLabel, "%04d-%02d-%02d".format(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH)), Kind.DATE),
+      Field("time", timeLabel, "%02d:%02d".format(cal.get(Calendar.HOUR_OF_DAY), cal.get(Calendar.MINUTE)), Kind.TIME),
+    )
   }
 
   /** Omniremote: the capability's own parameters besides the device (a number within its bounds, or on/off). */
@@ -73,8 +79,15 @@ object CommandEditor {
   }
 
   /** The command with [values] (by [Field.key]); anything missing keeps its current value. */
-  fun apply(command: PhoneCommand, values: Map<String, String>, zone: TimeZone = TimeZone.getDefault()): Edit = try {
-    fun text(key: String, current: String) = values[key]?.trim() ?: current
+  fun apply(command: PhoneCommand, values: Map<String, String>, zone: TimeZone = TimeZone.getDefault()): Edit {
+    val changes = fields(command, zone).mapNotNull { field ->
+      values[field.key]?.takeUnless { it == field.value }?.let { field.key to it }
+    }.toMap()
+    if (changes.isEmpty()) return Edit.Ok(command)
+    return applyChanges(command, changes, zone)
+  }
+
+  private fun applyChanges(command: PhoneCommand, values: Map<String, String>, zone: TimeZone): Edit = try {
     fun number(key: String, current: Long, range: LongRange, label: String): Long {
       val raw = values[key]?.trim() ?: return current
       val value = raw.toLongOrNull() ?: throw Rejected("$label: escribí un número.")
@@ -88,9 +101,9 @@ object CommandEditor {
         command.copy(seconds = seconds.toInt())
       }
       is PhoneCommand.Alarm -> {
-        val (hour, minute) = time(text("time", "%02d:%02d".format(command.hour, command.minute)))
-        val date = if (command.days.isNotEmpty()) null else text("date", command.date.orEmpty()).ifBlank { null }?.also { date(it) }
-        command.copy(hour = hour, minute = minute, date = date, label = text("label", command.label).take(100))
+        val (hour, minute) = values["time"]?.let(::time) ?: (command.hour to command.minute)
+        val date = if ("date" in values) values.getValue("date").trim().ifBlank { null }?.also { date(it) } else command.date
+        command.copy(hour = hour, minute = minute, date = date, label = values["label"]?.trim()?.take(100) ?: command.label)
       }
       is PhoneCommand.Volume -> if (command.operation != VolumeOp.SET) command
         else command.copy(percent = number("percent", command.percent.toLong(), 0..100L, "Volumen").toInt())
@@ -114,26 +127,45 @@ object CommandEditor {
       is PhoneCommand.TemporaryMode -> {
         val minutes = number("minutes", (command.seconds + 59) / 60L, 1..1440L, "Duración")
         val percent = if (command.kind == ModeKind.MEDIA_VOLUME) number("percent", command.percent.toLong(), 0..100L, "Volumen").toInt() else command.percent
-        // A duration chosen now is relative: the end that was fixed before no longer applies.
-        command.copy(seconds = (minutes * 60).toInt(), percent = percent, approximate = false, deadlineMillis = null)
+        if ("minutes" in values) command.copy(seconds = (minutes * 60).toInt(), percent = percent)
+        else command.copy(percent = percent, deadlineMillis = command.deadlineMillis?.let { changeDateTime(it, values, zone) })
       }
       is PhoneCommand.CalendarEvent -> {
-        val title = text("title", command.title).take(200).ifBlank { throw Rejected("El evento necesita un título.") }
-        val begin = Calendar.getInstance(zone).apply { timeInMillis = command.beginMillis }
-        val (y, m, d) = date(text("date", "%04d-%02d-%02d".format(begin.get(Calendar.YEAR), begin.get(Calendar.MONTH) + 1, begin.get(Calendar.DAY_OF_MONTH))))
-        val (hour, minute) = time(text("time", "%02d:%02d".format(begin.get(Calendar.HOUR_OF_DAY), begin.get(Calendar.MINUTE))))
-        val minutes = number("minutes", (command.endMillis - command.beginMillis) / 60_000, 1..31L * 24 * 60, "Duración")
-        val start = Calendar.getInstance(zone).apply { isLenient = false; clear(); set(y, m - 1, d, hour, minute, 0) }.timeInMillis
-        command.copy(title = title, beginMillis = start, endMillis = start + minutes * 60_000)
+        val title = values["title"]?.trim()?.take(200)?.ifBlank { throw Rejected("El evento necesita un título.") } ?: command.title
+        val start = changeDateTime(command.beginMillis, values, zone)
+        val originalDuration = command.endMillis - command.beginMillis
+        val duration = if ("minutes" in values)
+          number("minutes", 0, 1..31L * 24 * 60, "Duración") * 60_000 else originalDuration
+        command.copy(title = title, beginMillis = start, endMillis = Math.addExact(start, duration))
       }
       else -> command
     }
     // The same validation as a stored command: bounds, fields, nothing the codec would refuse.
-    Edit.Ok(PhoneCommandCodec.decode(PhoneCommandCodec.encode(edited)))
+    PhoneCommandCodec.decode(PhoneCommandCodec.encode(edited))
+    Edit.Ok(edited)
   } catch (rejected: Rejected) {
     Edit.Invalid(rejected.message.orEmpty())
   } catch (_: Exception) {
     Edit.Invalid("Hay un valor que no es válido. Revisalo.")
+  }
+
+  private fun changeDateTime(original: Long, values: Map<String, String>, zone: TimeZone): Long {
+    if ("date" !in values && "time" !in values) return original
+    return Calendar.getInstance(zone).apply {
+      timeInMillis = original
+      isLenient = false
+      values["date"]?.let { raw ->
+        val (y, m, d) = date(raw.trim())
+        set(Calendar.YEAR, y)
+        set(Calendar.MONTH, m - 1)
+        set(Calendar.DAY_OF_MONTH, d)
+      }
+      values["time"]?.let { raw ->
+        val (hour, minute) = time(raw)
+        set(Calendar.HOUR_OF_DAY, hour)
+        set(Calendar.MINUTE, minute)
+      }
+    }.timeInMillis
   }
 
   private class Rejected(message: String) : Exception(message)

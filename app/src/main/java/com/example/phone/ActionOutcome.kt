@@ -33,6 +33,9 @@ data class DeviceReading(
   val playing: Boolean? = null,
   /** A temporary mode Insto owns holds its applied value now. */
   val temporaryHeld: Boolean? = null,
+  val temporaryLease: ModeLease? = null,
+  val temporaryTarget: Int? = null,
+  val temporaryCurrent: Int? = null,
   /** A temporary mode exists. */
   val temporaryActive: Boolean? = null,
   val audioRoute: String? = null,
@@ -46,7 +49,7 @@ data class DeviceReading(
   }
 }
 
-data class Observation(val verdict: OutcomeVerdict, val attribution: ExecutionAttribution? = null, val detail: String = "")
+data class Observation(val verdict: OutcomeVerdict, val attribution: ExecutionAttribution? = null, val detail: String = "", internal val reading: DeviceReading? = null)
 
 /** Reads the phone (Android) and judges with [ActionOutcomeRules]. */
 interface ActionOutcomeVerifier {
@@ -72,7 +75,7 @@ object ActionOutcomeRules {
         .takeIf { it.verdict == OutcomeVerdict.VERIFIED } ?: Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = HANDED_OFF)
         else Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = HANDED_OFF)
       PhoneActionOutcome.COMPLETED -> {
-        if (result.verifiedLocally) return Observation(OutcomeVerdict.VERIFIED, detail = "resultado local comprobado")
+        if (result.verifiedLocally && command !is PhoneCommand.TemporaryMode) return Observation(OutcomeVerdict.VERIFIED, detail = "resultado local comprobado")
       }
     }
     return when (command) {
@@ -80,10 +83,18 @@ object ActionOutcomeRules {
       is PhoneCommand.Torch -> state(after?.torch, before?.torch, command.enabled, before != null,
         if (command.enabled) "la linterna quedó encendida" else "la linterna quedó apagada")
       is PhoneCommand.Platform -> platform(command, before, after)
-      is PhoneCommand.TemporaryMode -> when (after?.temporaryHeld) {
-        true -> Observation(OutcomeVerdict.VERIFIED, ExecutionAttribution.CAUSED, "el modo temporal quedó aplicado")
-        false -> Observation(OutcomeVerdict.NOT_ACHIEVED, detail = "el modo temporal no quedó aplicado")
-        null -> Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = HANDED_OFF)
+      is PhoneCommand.TemporaryMode -> {
+        val expected = result.modeLease
+        val active = after?.temporaryLease
+        when {
+          expected == null || after?.temporaryHeld == null -> Observation(OutcomeVerdict.INDETERMINATE, detail = "no pude identificar el modo temporal aplicado")
+          after.temporaryHeld && active != null && active.id == expected.id &&
+            active.kind == command.kind && active.applied == after.temporaryTarget &&
+            active.expiresAt == expected.expiresAt &&
+            (command.deadlineMillis == null || active.expiresAt == command.deadlineMillis) ->
+            Observation(OutcomeVerdict.VERIFIED, ExecutionAttribution.CAUSED, "el modo temporal quedó aplicado")
+          else -> Observation(OutcomeVerdict.NOT_ACHIEVED, detail = "el modo temporal pedido no quedó aplicado")
+        }
       }
       PhoneCommand.EndMode -> when (after?.temporaryActive) {
         false -> Observation(OutcomeVerdict.VERIFIED, if (before?.temporaryActive == false) ExecutionAttribution.ALREADY else ExecutionAttribution.CAUSED,

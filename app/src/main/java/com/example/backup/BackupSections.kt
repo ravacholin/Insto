@@ -296,7 +296,7 @@ class RoutinesSection(private val store: ConfiguredRoutineStore, private val mar
   override suspend fun export(): JSONObject? {
     val routines = store.read()
     if (routines.isEmpty()) return null
-    val json = JSONObject().put("routines", JSONArray(ConfiguredRoutineStore.encode(routines)))
+    val json = JSONObject().put("routines", JSONArray(ConfiguredRoutineStore.encode(routines, includeIds = false)))
     marks?.let { m ->
       runCatching { m.marksFor(routines) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { quick ->
         json.put("quick", JSONArray(quick.map { JSONObject().put("name", it.name).put("created", it.created) }))

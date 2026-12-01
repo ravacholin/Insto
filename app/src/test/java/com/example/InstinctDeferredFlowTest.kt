@@ -320,7 +320,7 @@ class InstinctDeferredFlowTest {
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, 3, 0)
     manager.execute(PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 3600, 50, approximate = true), confirmed = true)
     val lease = manager.read()!!
-    val entry = InstinctProposalCenter.undos.offer(1, "orden", listOf(Reversal.Temporary(PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 3600, 50), lease.id)))!!
+    val entry = InstinctProposalCenter.undos.offer(1, "orden", listOf(Reversal.Temporary(PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 3600, 50), lease.id, lease.original)))!!
     InstinctProposalCenter.undo(app, entry.id, entry.token)
     assertNull(manager.read())
     assertEquals(3, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
@@ -328,7 +328,7 @@ class InstinctDeferredFlowTest {
     manager.execute(PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 3600, 50, approximate = true), confirmed = true)
     val second = manager.read()!!
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, 1, 0) // changed by hand
-    val again = InstinctProposalCenter.undos.offer(2, "orden", listOf(Reversal.Temporary(PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 3600, 50), second.id)))!!
+    val again = InstinctProposalCenter.undos.offer(2, "orden", listOf(Reversal.Temporary(PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 3600, 50), second.id, second.original)))!!
     assertTrue(InstinctProposalCenter.undo(app, again.id, again.token).startsWith("No toqué"))
     assertNotNull("its lease is left as it was", manager.read())
     assertEquals(1, audio.getStreamVolume(AudioManager.STREAM_MUSIC))

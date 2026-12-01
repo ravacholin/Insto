@@ -1018,7 +1018,7 @@ object InstinctProposalCenter {
         }
         InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.EXECUTED)
         InstinctTrust.record(context, proposal.command, successTrust)
-        val undo = capture?.let { InstinctUndoActions.complete(context, it) }
+        val undo = capture?.let { InstinctUndoActions.complete(it, result, observation) }
           ?.let { undos.offer(proposal.id, proposal.order, listOf(it), category = InstinctTrust.category(proposal.command)) }
         notifyResult(context, proposal, "Instinct hizo: ${proposal.summary}", result.message, undo)
         report(context, proposal.id, entry)
@@ -1094,7 +1094,7 @@ object InstinctProposalCenter {
           OutcomeVerdict.VERIFIED -> verified++
           else -> Unit
         }
-        val reversal = capture?.let { InstinctUndoActions.complete(context, it) }
+        val reversal = capture?.let { if (observation != null) InstinctUndoActions.complete(it, result, observation) else null }
         if (reversal != null) reversals += reversal else irreversible += step
         result
       }
@@ -1382,7 +1382,14 @@ class InstinctProposalReceiver : BroadcastReceiver() {
     }
     if (intent.action == InstinctProposalCenter.ACTION_UNDO) {
       val id = intent.getLongExtra(InstinctProposalCenter.EXTRA_UNDO_ID, -1L)
-      if (id > 0) InstinctProposalCenter.undo(context, id, intent.getStringExtra(InstinctProposalCenter.EXTRA_UNDO_TOKEN))
+      if (id > 0) {
+        val token = intent.getStringExtra(InstinctProposalCenter.EXTRA_UNDO_TOKEN)
+        val pending = goAsync()
+        InstinctStatePublisher.background {
+          try { InstinctProposalCenter.undo(context.applicationContext, id, token) }
+          finally { pending?.finish() }
+        }
+      }
       return
     }
     if (intent.action != InstinctProposalCenter.ACTION_DISCARD) return

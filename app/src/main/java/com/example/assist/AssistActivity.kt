@@ -1,5 +1,6 @@
 package com.example.assist
 
+import android.os.SystemClock
 import android.Manifest
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -61,7 +62,7 @@ class AssistActivity : ComponentActivity() {
       while (true) {
         val linger = when {
           shown.verifying -> com.example.phone.OutcomeSettling.MEDIA_MILLIS + 500L
-          else -> shown.undoUntil?.let { (it - System.currentTimeMillis()).coerceAtLeast(0L) + 400L } ?: RESULT_LINGER_MILLIS
+          else -> shown.undoUntil?.let { (it - SystemClock.elapsedRealtime()).coerceAtLeast(0L) + 400L } ?: RESULT_LINGER_MILLIS
         }
         val changed = kotlinx.coroutines.withTimeoutOrNull(linger) {
           viewModel.floatingAssistant.first { it.resultCard != shown }

@@ -701,7 +701,7 @@ class MainViewModel @JvmOverloads constructor(
   }
   fun closeRecentActions() = recentActions.close()
   fun pinRecentAction(id: String) = recentActions.pin(id)
-  fun unpinQuickAction(name: String) = recentActions.unpin(name)
+  fun unpinQuickAction(id: String) = recentActions.unpin(id)
   fun clearRecentActions() = recentActions.clear()
 
   /**
@@ -749,10 +749,11 @@ class MainViewModel @JvmOverloads constructor(
   fun deleteRecentActions(ids: List<String>) = recentActions.delete(ids)
 
   /** A quick action: one command runs like a repeat; several are the routine's plan, confirmed as always. */
-  fun runQuickAction(name: String) = fromHistory({ recentActions.quick(name) }, "Ese acceso rápido ya no existe.") { commands ->
+  fun runQuickAction(id: String) = fromHistory({ recentActions.quick(id) }, "Ese acceso rápido ya no existe.") { commands ->
     val single = commands.singleOrNull()
     if (single != null) replay(single)
-    else if (!runStructured(PhoneCommand.Platform(PlatformAction.ROUTINE_RUN, name))) recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
+    else if (beginStructured()) previewWorkflow(commands)
+    else recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
   }
 
   /**

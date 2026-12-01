@@ -60,7 +60,7 @@ class PanelHistoryFlowTest {
     assertTrue("pinned once", PanelHistory.pin(app, torch) is PanelHistory.Pin.Refused)
     assertTrue(PanelHistory.pin(app, PhoneCommand.Platform(PlatformAction.WEATHER_RAIN)) is PanelHistory.Pin.Refused)
     assertEquals(listOf(listOf(torch)), PanelHistory.quickActions(app).map { it.commands })
-    assertTrue(PanelHistory.unpin(app, pinned.name))
+    assertTrue(PanelHistory.unpin(app, PanelHistory.quickActions(app).single().id))
     assertTrue(PanelHistory.quickActions(app).isEmpty())
   }
 }

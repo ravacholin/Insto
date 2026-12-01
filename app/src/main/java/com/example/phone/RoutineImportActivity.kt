@@ -14,7 +14,7 @@ class RoutineImportActivity : LocalActionActivity() {
     }
     try {
       val text = contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readTextLimited(65536) }
-      val routines = ConfiguredRoutineStore.decode(text)
+      val routines = ConfiguredRoutineStore.decode(text).map { ConfiguredRoutine(it.name, it.commands) }
       val preview = routines.joinToString("\n\n") { routine ->
         routine.name + "\n" + routine.commands.joinToString("\n", transform = PhoneCommandCodec::summary)
       }

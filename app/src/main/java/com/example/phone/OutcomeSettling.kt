@@ -24,6 +24,7 @@ object OutcomeSettling {
     val ran = result.outcome == PhoneActionOutcome.COMPLETED
     return when (command) {
       is PhoneCommand.Torch -> if (ran) TORCH_MILLIS else 0
+      is PhoneCommand.TemporaryMode -> if (ran && command.kind != ModeKind.MEDIA_VOLUME) PLATFORM_MILLIS else 0
       // A media app may take the order through an intent (a handoff) and still report it through its session.
       is PhoneCommand.Media -> if ((ran || result.outcome == PhoneActionOutcome.HANDOFF) &&
         command.operation in setOf(MediaOp.PLAY, MediaOp.PAUSE, MediaOp.STOP)) MEDIA_MILLIS else 0
@@ -31,6 +32,13 @@ object OutcomeSettling {
           PlatformAction.VIBRATE_ON, PlatformAction.DND_ON, PlatformAction.DND_OFF)) PLATFORM_MILLIS else 0
       else -> 0
     }
+  }
+
+  fun undoTimeoutMillis(reversal: Reversal, dispatched: Boolean): Long = if (!dispatched) 0 else when (reversal) {
+    is Reversal.Ringer, is Reversal.Interruptions -> PLATFORM_MILLIS
+    is Reversal.Torch -> TORCH_MILLIS
+    is Reversal.Temporary -> if ((reversal.command as? PhoneCommand.TemporaryMode)?.kind == ModeKind.MEDIA_VOLUME) 0 else PLATFORM_MILLIS
+    else -> 0
   }
 
   /** Only an observed success ends the wait early: anything else may still be Android's old report. */

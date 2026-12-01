@@ -24,10 +24,10 @@ class QuickActionMarksTest {
     // A routine that already is that one step is marked, not duplicated.
     assertEquals(PanelHistory.Pin.Pinned("Linterna"), PanelHistory.pin(store, marks, torch))
     assertEquals(listOf(oneStep), PanelHistory.quickActions(store, marks))
-    assertTrue(PanelHistory.unpin(store, marks, "Linterna"))
+    assertTrue(PanelHistory.unpin(store, marks, oneStep.id))
     assertEquals("the routine stays", listOf(study, oneStep), store.read())
     assertTrue(PanelHistory.quickActions(store, marks).isEmpty())
-    assertFalse("a plain routine is not a quick action, so it cannot be unpinned", PanelHistory.unpin(store, marks, "Estudio"))
+    assertFalse("a plain routine is not a quick action, so it cannot be unpinned", PanelHistory.unpin(store, marks, study.id))
     assertEquals(listOf(study, oneStep), store.read())
   }
 
@@ -37,15 +37,35 @@ class QuickActionMarksTest {
     assertEquals("Encender linterna", pinned.name)
     assertTrue(PanelHistory.pin(store, marks, torch) is PanelHistory.Pin.Refused)
     assertEquals(listOf(listOf(torch)), PanelHistory.quickActions(store, marks).map { it.commands })
-    assertTrue(PanelHistory.unpin(store, marks, pinned.name))
+    assertTrue(PanelHistory.unpin(store, marks, PanelHistory.quickActions(store, marks).single().id))
     assertEquals(listOf(study), store.read())
   }
 
   @Test fun `a pinned routine changed to several steps is kept on unpin`() {
     val pinned = PanelHistory.pin(store, marks, torch) as PanelHistory.Pin.Pinned
-    store.save(listOf(ConfiguredRoutine(pinned.name, listOf(torch, PhoneCommand.Volume(VolumeOp.SET, 10)))))
-    assertTrue(PanelHistory.unpin(store, marks, pinned.name))
+    val routine = store.read().single()
+    assertEquals(pinned.name, routine.name)
+    store.save(listOf(routine.copy(commands = listOf(torch, PhoneCommand.Volume(VolumeOp.SET, 10)))))
+    assertTrue(PanelHistory.unpin(store, marks, routine.id))
     assertEquals(1, store.read().size)
+  }
+
+  @Test fun `unpin after replacing a routine with another one-step routine keeps the replacement`() {
+    val pinned = PanelHistory.pin(store, marks, torch) as PanelHistory.Pin.Pinned
+    val oldId = store.read().single().id
+    val replacement = ConfiguredRoutine(pinned.name, listOf(PhoneCommand.Torch(false)))
+    store.save(listOf(replacement))
+    assertFalse(PanelHistory.unpin(store, marks, oldId))
+    assertEquals(listOf(replacement), store.read())
+    assertTrue(PanelHistory.quickActions(store, marks).isEmpty())
+  }
+
+  @Test fun `legacy ownership claims never authorize deleting a routine`() {
+    val routine = ConfiguredRoutine("Encender linterna", listOf(torch))
+    store.save(listOf(routine))
+    File(dir, QuickActionMarks.FILE_NAME).writeText("""{"version":1,"items":[{"name":"Encender linterna","created":true}]}""")
+    assertTrue(PanelHistory.unpin(store, marks, routine.id))
+    assertEquals(listOf(routine), store.read())
   }
 
   @Test fun `the migration marks only routines that look exactly like a pin and deletes nothing`() {
@@ -54,9 +74,9 @@ class QuickActionMarksTest {
     val named = ConfiguredRoutine("Mi linterna", listOf(torch))
     store.save(listOf(study, pinnedBefore, second, named))
     assertEquals(listOf(pinnedBefore, second), PanelHistory.quickActions(store, marks))
-    assertEquals(listOf(QuickMark("Encender linterna", false), QuickMark("Encender linterna (2)", false)), marks.read())
+    assertEquals(listOf(QuickActionMarks.mark(pinnedBefore, false), QuickActionMarks.mark(second, false)), marks.read())
     // Migrated marks are of unknown origin: unpinning keeps the routine.
-    assertTrue(PanelHistory.unpin(store, marks, "Encender linterna"))
+    assertTrue(PanelHistory.unpin(store, marks, pinnedBefore.id))
     assertEquals(4, store.read().size)
   }
 
