@@ -6,7 +6,9 @@ import android.media.AudioManager
 
 /**
  * Reads the state a reversible command is about to change and puts it back on «Deshacer». A state the user changed
- * after the order is never overwritten: undo leaves it and says so ([UndoPolicy.decide]).
+ * after the order is never overwritten: undo leaves it and says so ([UndoPolicy.decide]). The state put back is always
+ * the one observed before the order, never the inverse of the order: without that reading there is no «Deshacer», and
+ * none either when the phone already was as asked (nothing changed).
  */
 internal object InstinctUndoActions {
   /** The state before a command runs. Null for commands without a reversible state. */
@@ -17,6 +19,9 @@ internal object InstinctUndoActions {
     PhoneActionExecutor(context).execute(PhoneCommand.Torch(on)).outcome == PhoneActionOutcome.COMPLETED
   }
 
+  /** A seam for tests: the torch as the camera last reported it ([TorchState]); null while unknown. */
+  internal var torchReading: (Context) -> Boolean? = { TorchState.await(it, 300) }
+
   private fun audio(context: Context) = context.getSystemService(AudioManager::class.java)
   private fun notifications(context: Context) = context.getSystemService(NotificationManager::class.java)
 
@@ -25,22 +30,27 @@ internal object InstinctUndoActions {
       is PhoneCommand.Volume -> audio(context).getStreamVolume(AudioManager.STREAM_MUSIC)
       is PhoneCommand.Platform -> if (command.action == PlatformAction.DND_ON || command.action == PlatformAction.DND_OFF)
         notifications(context).currentInterruptionFilter else audio(context).ringerMode
-      else -> null // The torch cannot be read; a temporary mode keeps its own lease.
+      // As the camera last reported it: unknown (never reported yet) leaves the capture without a state.
+      is PhoneCommand.Torch -> torchReading(context)?.let { if (it) 1 else 0 }
+      else -> null // A temporary mode keeps its own lease.
     })
   }.getOrNull()
 
-  /** After a successful run: the reversal, or null when the state cannot be read back. */
+  /**
+   * After a successful run: the reversal, or null when the state before is unknown, cannot be read back, or did not
+   * change (the phone already was as asked: there is nothing to put back).
+   */
   fun complete(context: Context, capture: Capture): Reversal? = runCatching {
     when (val command = capture.command) {
       is PhoneCommand.Volume -> Reversal.Volume(command, capture.before!!, audio(context).getStreamVolume(AudioManager.STREAM_MUSIC))
-      is PhoneCommand.Torch -> Reversal.Torch(command, restore = !command.enabled)
+      is PhoneCommand.Torch -> UndoPolicy.torch(command, capture.before?.let { it == 1 }, torchReading(context))
       is PhoneCommand.TemporaryMode -> TemporaryModeManager(context).read()?.let { Reversal.Temporary(command, it.id) }
       is PhoneCommand.Platform -> if (command.action == PlatformAction.DND_ON || command.action == PlatformAction.DND_OFF)
         Reversal.Interruptions(command, capture.before!!, notifications(context).currentInterruptionFilter)
         else Reversal.Ringer(command, capture.before!!, audio(context).ringerMode)
       else -> null
     }
-  }.getOrNull()
+  }.getOrNull()?.takeIf(UndoPolicy::changed)
 
   /** Undoes one reversal. True: reverted. False: the user changed it after the order, or Android refused. */
   fun revert(context: Context, reversal: Reversal): Boolean = runCatching {
@@ -57,7 +67,8 @@ internal object InstinctUndoActions {
         is UndoPolicy.Decision.Restore -> { notifications(context).setInterruptionFilter(d.value); notifications(context).currentInterruptionFilter == d.value }
         UndoPolicy.Decision.ManualChange -> false
       }
-      is Reversal.Torch -> torch(context, reversal.restore)
+      // Only while the torch still is as the order left it: switched by hand afterwards, or unknown, it is left alone.
+      is Reversal.Torch -> if (torchReading(context) == reversal.applied) torch(context, reversal.restore) else false
       is Reversal.Temporary -> {
         // Its own lease, still owned and unchanged: end it, restoring the previous state. Otherwise leave it.
         val manager = TemporaryModeManager(context)

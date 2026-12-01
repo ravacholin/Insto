@@ -82,9 +82,11 @@ fun ResultCard(
           liveRegion = LiveRegionMode.Polite
           contentDescription = listOfNotNull(card.title, card.line, card.reason).joinToString(". ")
         }) {
-        glyphOf(card.verdict)?.let { PhaseGlyph(it) }
+        (if (card.verifying) AssistPhase.EXECUTING else glyphOf(card.verdict))?.let { PhaseGlyph(it) }
         Column(Modifier.weight(1f)) {
-          Text(card.title, style = MaterialTheme.typography.titleSmall, color = if (failed) colors.error else colors.onSurface,
+          // «Comprobando…» is discreet: the secondary color until Android reports the new state.
+          Text(card.title, style = MaterialTheme.typography.titleSmall,
+            color = if (failed) colors.error else if (card.verifying) colors.onSurfaceVariant else colors.onSurface,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
           Text(card.line, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
           // The reason's slot is always there, empty or not: the card never changes height.

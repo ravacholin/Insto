@@ -48,6 +48,7 @@ class InstinctDeferredFlowTest {
 
   /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
   private val savedPublisherBackground = InstinctStatePublisher.background
+  private val savedTorchReading = InstinctUndoActions.torchReading
 
   @Before fun setUp() {
     // Background work (headless proposals, re-arming after boot) runs inline, as in the other flow tests.
@@ -80,6 +81,7 @@ class InstinctDeferredFlowTest {
 
   @After fun tearDown() {
     InstinctStatePublisher.background = savedPublisherBackground
+    InstinctUndoActions.torchReading = savedTorchReading
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctProposalCenter.book.discardAll()
@@ -286,8 +288,10 @@ class InstinctDeferredFlowTest {
     assertEquals("Ya pasaron más de 10 minutos: no se puede deshacer.", InstinctProposalCenter.undo(app, id, token))
   }
 
-  @Test fun `Deshacer of the torch sets the inverse state`() {
+  @Test fun `Deshacer of the torch restores the state read before the order`() {
     shadowOf(app).grantPermissions(Manifest.permission.CAMERA)
+    // Robolectric has no torch: the camera reports it on, as the order left it.
+    InstinctUndoActions.torchReading = { true }
     InstinctProposalCenter.undos.offer(1, "prender la linterna", listOf(Reversal.Torch(PhoneCommand.Torch(true), restore = false)))!!.let {
       InstinctProposalCenter.undo(app, it.id, it.token)
     }

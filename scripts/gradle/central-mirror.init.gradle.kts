@@ -6,6 +6,8 @@ fun RepositoryHandler.mirrorFirst() {
   remove(repo)
   addFirst(repo)
 }
+// Settings plugins (foojay) resolve before settingsEvaluated: the mirror goes in before settings.gradle.kts runs too.
+beforeSettings { pluginManagement.repositories.mirrorFirst() }
 settingsEvaluated {
   pluginManagement.repositories.mirrorFirst()
   dependencyResolutionManagement.repositories.mirrorFirst()

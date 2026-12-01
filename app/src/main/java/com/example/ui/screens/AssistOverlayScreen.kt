@@ -686,7 +686,7 @@ private fun StatusSpace(
       when (it) {
         is StatusContent.Error -> "error:${it.message}"
         is StatusContent.Info -> "info:${it.line}"
-        is StatusContent.Result -> "result:${it.card.isUndo}:${it.card.title}:${it.card.line}"
+        is StatusContent.Result -> "result:${it.card.id}:${it.card.isUndo}"
         is StatusContent.Answer -> "answer:${it.answer.spoken}"
       }
     },

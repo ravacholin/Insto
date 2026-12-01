@@ -34,7 +34,6 @@ class NoBlockingCallsInProductionTest {
   private val sleepAllowlist = setOf(
     "java/com/example/alarmvoice/AlarmVoiceStopService.kt",
     "java/com/example/alarmvoice/AlarmVoiceCoordinator.kt",
-    "java/com/example/phone/AndroidActionOutcomeVerifier.kt",
     "java/com/example/phone/InstinctProposalCenter.kt",
     "java/com/example/phone/OmniremoteLocalProvider.kt",
     "java/com/example/phone/InstinctDoorbellService.kt",

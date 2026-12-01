@@ -279,6 +279,11 @@ class MainViewModel @JvmOverloads constructor(
   private val floatingGeneration: Long get() = floatingSession.generation
   /** Exactly-once outcome recording and the uncertain-result retry guard. */
   private val executions = com.example.session.ActionExecutionLedger()
+  /** The result card, its check off the main thread and its «Deshacer» ([PanelActionResults]). */
+  private val actionResults = PanelActionResults(application, viewModelScope, generation = { floatingGeneration },
+    card = { floatingState.value.resultCard }, show = { floatingState.value = floatingState.value.copy(resultCard = it) },
+    io = audioDispatcher)
+
   private var cancelClockAutomation: (() -> Unit)? = null
   private var floatingReturnPackage: String? = null
   private var floatingPrefs: AssistantPreferences? = null
@@ -703,7 +708,7 @@ class MainViewModel @JvmOverloads constructor(
       return
     }
     // Read before running, for the result card: what the verifier compares and what «Deshacer» puts back.
-    outcomeProbe = command to probeOutcome(command)
+    actionResults.probe(command)
     val result = phoneExecutor.execute(command, confirmed, healthSession = session)
     // An automation result arrives later; anything else is final now.
     if (result.stopwatchAutomation == null) executions.complete(ticket, result)
@@ -722,43 +727,9 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  /** What was read just before the panel ran a command; consumed by the next result of that same command. */
-  private var outcomeProbe: Pair<PhoneCommand, OutcomeProbe>? = null
-  private class OutcomeProbe(val before: com.example.phone.DeviceReading?, val capture: com.example.phone.InstinctUndoActions.Capture?)
-  /** The «Deshacer» the card offers now: one, for [com.example.phone.ResultUndoPolicy.WINDOW_MILLIS]. */
-  private var pendingUndo: PendingUndo? = null
-  private class PendingUndo(val command: PhoneCommand, val reversal: com.example.phone.PanelReversal)
-  private val outcomeVerifier by lazy { com.example.phone.AndroidActionOutcomeVerifier(getApplication()) }
-
-  private fun probeOutcome(command: PhoneCommand): OutcomeProbe = OutcomeProbe(
-    runCatching { outcomeVerifier.read(command) }.getOrNull(),
-    if (com.example.phone.ResultUndoPolicy.kind(command) != null) com.example.phone.InstinctUndoActions.capture(getApplication(), command) else null)
-
-  /**
-   * The result card of a finished action, worded by what the verifier observed (a handoff is never «Hecho»), with
-   * «Deshacer» only for a reversible change that was verified. Null while the action still waits for the person.
-   */
-  private fun resultCardFor(command: PhoneCommand, result: com.example.phone.PhoneActionResult): com.example.phone.ActionResultCard? {
-    val probe = outcomeProbe?.takeIf { it.first == command }?.second
-    outcomeProbe = null
-    pendingUndo = null
-    if (result.outcome == PhoneActionOutcome.NEEDS_INPUT || result.confirmation != null || result.stopwatchAutomation != null ||
-      result.needsCamera || result.needsContacts || result.needsNotifications || result.appOptions.isNotEmpty() ||
-      result.contactOptions.isNotEmpty()) return null
-    val observation = runCatching { outcomeVerifier.verify(command, probe?.before, result) }
-      .getOrElse { com.example.phone.Observation(com.example.phone.OutcomeVerdict.INDETERMINATE) }
-    val kind = com.example.phone.ResultUndoPolicy.kind(command, result.executionData)
-    val reversal: com.example.phone.PanelReversal? = if (!com.example.phone.ResultUndoPolicy.offered(kind, observation.verdict)) null
-      else if (kind == com.example.phone.UndoKind.CALENDAR_EVENT) result.executionData?.let { com.example.phone.PanelReversal.Calendar(it) }
-      else probe?.capture?.let { com.example.phone.InstinctUndoActions.complete(getApplication(), it) }?.let { com.example.phone.PanelReversal.State(it) }
-    val until = reversal?.let { System.currentTimeMillis() + com.example.phone.ResultUndoPolicy.WINDOW_MILLIS }
-    if (reversal != null) pendingUndo = PendingUndo(command, reversal)
-    return com.example.phone.ResultCardText.of(observation.verdict, command, result.message, observation.detail, until)
-  }
-
   /** A new request: the last result card (and its «Deshacer») goes. */
   private fun clearResultCard() {
-    pendingUndo = null
+    actionResults.forget()
     if (floatingState.value.resultCard != null) floatingState.value = floatingState.value.copy(resultCard = null)
     dropFinishedWorkflow()
   }
@@ -771,17 +742,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** «Deshacer» on the result card: once, within its window, through the journal and the same verifier. */
-  fun undoFloatingResult() {
-    val undo = pendingUndo ?: return
-    pendingUndo = null
-    val card = floatingState.value.resultCard ?: return
-    floatingState.value = floatingState.value.copy(resultCard = card.copy(undoUntil = null))
-    if (!com.example.phone.ResultUndoPolicy.open(card, System.currentTimeMillis())) return
-    viewModelScope.launch {
-      val done = withContext(Dispatchers.IO) { com.example.phone.PanelUndo.run(getApplication(), undo.command, undo.reversal) }
-      floatingState.value = floatingState.value.copy(resultCard = done)
-    }
-  }
+  fun undoFloatingResult() = actionResults.undo()
 
   private fun applyPhoneActionResult(
     command: PhoneCommand,
@@ -836,7 +797,7 @@ class MainViewModel @JvmOverloads constructor(
       phoneActionCompletion = result.message.takeIf {
         !inWorkflow && (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF)
       },
-      resultCard = if (inWorkflow) null else resultCardFor(command, result))
+      resultCard = if (inWorkflow) null else actionResults.cardFor(command, result))
     sessions.transition(floatingGeneration, when {
       result.stopwatchAutomation != null -> com.example.session.SessionState.EXECUTING
       inWorkflow && workflow.snapshot?.finished != true -> com.example.session.SessionState.AWAITING_CONFIRMATION
@@ -1368,6 +1329,8 @@ class MainViewModel @JvmOverloads constructor(
     // Reads a file under a lock and may reschedule an alarm: never on the main thread. Nothing in the panel waits on it.
     val app = getApplication<Application>()
     com.example.BackgroundScope.scope.launch { runCatching { TemporaryModeManager(app).reconcile() } }
+    // The torch reports its state a moment after its callback is registered: known before any order.
+    com.example.BackgroundScope.scope.launch { runCatching { com.example.phone.TorchState.prime(app) } }
     floatingReturnPackage = com.example.assist.AutoSendCoordinator.lastKnownForegroundPackage
     val cached = preferencesCache.current
     if (cached != null) applyFloatingPrefs(cached)
@@ -1499,7 +1462,7 @@ class MainViewModel @JvmOverloads constructor(
         error = "Micrófono no disponible. Podés escribir o volver a intentarlo.")
       return
     }
-    pendingUndo = null
+    actionResults.forget()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.LISTENING, text = "", elapsedMs = 0, error = null, needsGroqKey = false, transcript = null, voiceLatency = null, needsWhatsAppAccessibility = false, resultCard = null)
     floatingJob = viewModelScope.launch {
       while (isActive) {
@@ -1566,7 +1529,7 @@ class MainViewModel @JvmOverloads constructor(
     decidingRequest = false
     transcribingAudio = false
     floatingSession.discardCapture()
-    pendingUndo = null
+    actionResults.forget()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null, instinctChoice = null, instinctChecking = false)
   }
 
@@ -1758,7 +1721,7 @@ class MainViewModel @JvmOverloads constructor(
     contactsCommand = null
     clearScreenshot()
     floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
-    pendingUndo = null
+    actionResults.forget()
   }
 
   fun sendFloatingAudio(onDispatched: () -> Unit) {

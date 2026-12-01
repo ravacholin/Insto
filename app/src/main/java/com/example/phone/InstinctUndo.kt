@@ -16,8 +16,11 @@ sealed interface Reversal {
   data class Ringer(override val command: PhoneCommand, val previous: Int, val applied: Int) : Reversal
   /** The interruption filter before and after Do not disturb. */
   data class Interruptions(override val command: PhoneCommand, val previous: Int, val applied: Int) : Reversal
-  /** The torch state cannot be read back: undoing sets the inverse of what the order set. */
-  data class Torch(override val command: PhoneCommand, val restore: Boolean) : Reversal
+  /**
+   * The torch: [restore] is the state the camera reported before the order (never assumed from the order) and
+   * [applied] the state the order left; undoing restores it only while the torch still is [applied].
+   */
+  data class Torch(override val command: PhoneCommand, val restore: Boolean, val applied: Boolean = !restore) : Reversal
   /** The lease [leaseId] that [TemporaryModeManager] created; undoing ends it only while it is owned and unchanged. */
   data class Temporary(override val command: PhoneCommand, val leaseId: String) : Reversal
 }
@@ -36,6 +39,22 @@ object UndoPolicy {
     data class Restore(val value: Int) : Decision
     /** The user changed it after the order: undo does nothing and says so. */
     data object ManualChange : Decision
+  }
+
+  /**
+   * The torch's reversal: only from a state observed before ([before]) and after ([after]) the order. Unknown either
+   * way, or not what was asked, gives none.
+   */
+  fun torch(command: PhoneCommand.Torch, before: Boolean?, after: Boolean?): Reversal.Torch? =
+    if (before == null || after != command.enabled) null else Reversal.Torch(command, restore = before, applied = after)
+
+  /** Whether undoing [reversal] would change anything: the phone already as asked has nothing to put back. */
+  fun changed(reversal: Reversal): Boolean = when (reversal) {
+    is Reversal.Volume -> reversal.previous != reversal.applied
+    is Reversal.Ringer -> reversal.previous != reversal.applied
+    is Reversal.Interruptions -> reversal.previous != reversal.applied
+    is Reversal.Torch -> reversal.restore != reversal.applied
+    is Reversal.Temporary -> true
   }
 
   /** For a readable state: restore [previous] only while the state is still what the order left. */
