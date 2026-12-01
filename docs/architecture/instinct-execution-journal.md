@@ -441,11 +441,17 @@ mismo verificador (`ResultUndoPolicy.judgeUndo`; el calendario usa su propia com
 
 ## 17. Historial del panel (transporte `PANEL`)
 
-Las acciones que la persona ejecuta desde el panel se escriben **una vez terminadas**, en una sola escritura y ya en
-estado terminal (`recordEnded`), con su comando estructurado (`PhoneCommandCodec`), un resumen y el estado observado.
-Por eso no hay nada que recuperar tras un cierre inesperado y la recuperación las saltea. No se informan a Instinct y
+Cada acción que la persona ejecuta desde el panel recibe su identidad al correr (`PanelHistory.Ticket`: un
+`message_id` «panel-…» y su `execution_id`) y se escribe enseguida, ya en estado terminal (`recordEnded`), con su
+comando estructurado (`PhoneCommandCodec`), un resumen y lo observado; si su comprobación sigue en curso, como
+`UNCERTAIN`. La comprobación termina actualizando **esa misma fila** (`settlePanel`: solo `UPDATE`, nunca la crea), en
+un alcance que no depende del panel, aunque la tarjeta ya no esté. Por eso no hay nada que recuperar tras un cierre
+inesperado y la recuperación las saltea. «Borrar historial» sube una época en memoria: una escritura pendiente de una
+ejecución anterior se descarta en lugar de traer de vuelta lo borrado. El historial se ordena por `received_at`. No se informan a Instinct y
 `recent()` (lo que lista «ver ejecuciones») no las incluye. Solo se guardan comandos que vale la pena repetir
 (`PanelHistoryPolicy.recordable`): nunca mensajes, llamadas, contactos, archivos, notificaciones ni texto compartido.
 Rigen la retención y el tope de filas del diario; «Borrar historial» borra solo las filas `PANEL`. Repetir vuelve a
 decodificar el comando de la fila y lo ejecuta por la vía local de siempre; las fechas y horas absolutas se revisan
-con «Confirmar» y las vencidas no se reutilizan. Los accesos rápidos son rutinas configuradas de un paso.
+con «Confirmar» (comparando fecha y hora en la zona del dispositivo, y otra vez al confirmar) y las vencidas no se
+reutilizan: se editan. Los accesos rápidos son rutinas configuradas marcadas en `quick-actions.json`; desfijar solo
+borra la rutina que creó el propio fijado.

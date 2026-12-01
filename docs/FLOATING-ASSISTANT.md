@@ -489,4 +489,9 @@ Pruebas: `InstinctProposalsTest` (protocolo, validación, filtros, freno y regis
   Gemini; una acción del teléfono se ofrece ahí y solo corre si se toca (`EarlyInstinctChoice.takeOffer`).
 - Las tarjetas de clima y agenda, y la de resultado de Omniremote, traen pocas acciones tipadas (`InfoActions`) que
   entran por `runStructured`: sin IA, con validaciones, permisos y confirmaciones.
-- «Acciones recientes» repite comandos estructurados del diario (`PanelHistory`) y fija accesos rápidos como rutinas.
+- «Acciones recientes» repite comandos estructurados del diario (`PanelHistory`) y fija accesos rápidos como rutinas
+  marcadas (`QuickActionMarks`). Desde la pantalla principal (`EXTRA_RECENT_ACTIONS`) el panel abre en silencio: sin
+  micrófono, permiso de audio, diálogo de Gemini ni calentamiento de red (`AssistActivity.historyOnly`, guardado al
+  recrear). La disponibilidad de sus botones sale de `MainViewModel.structuredBlock`, la misma regla de
+  `runStructured`. Agrupa por forma canónica del comando (`RecentActionsModel`) y edita parámetros con
+  `CommandEditor`, sin IA.
