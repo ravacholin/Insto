@@ -17,6 +17,8 @@ import com.example.phone.SemanticDecision
 import com.example.speech.AudioTranscriber
 import com.example.testsupport.ConnectedAccessibility
 import com.example.testsupport.awaitCachedPreferences
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.ui.FloatingMode
 import com.example.ui.MainViewModel
 import java.io.File
@@ -32,7 +34,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /**
- * The Instinct choice appears without waiting for Gemini (Decisions takes 5 s here): a touch cancels Gemini and
+ * The Instinct choice appears without waiting for Gemini (Decisions takes 3 s here, within its 4 s limit): a touch cancels Gemini and
  * sends as before; a query leaves the card; a phone action replaces it with a plan to confirm, never runs.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -63,14 +65,14 @@ class EarlyInstinctChoiceFlowTest {
 
   private class Run(val vm: MainViewModel, val audio: File, val dispatched: () -> Boolean, val decisionsCancelled: () -> Boolean)
 
-  /** Records «iluminá acá» (not a local order) with Decisions answering [choice] after 5 s. */
+  /** Records «¿Cómo abro Spotify?» (a question, not a local order) with Decisions answering [choice] after 3 s. */
   private fun TestScope.record(choice: String): Run {
     val dir = File(app.cacheDir, "voice_notes").apply { mkdirs() }
     val audio = File.createTempFile("early-instinct", ".m4a", dir).apply { writeText("original") }
     val capture = Capture(audio)
     var cancelled = false
     val router = HybridPhoneRouter({ true }, DecisionClassifier {
-      try { delay(5_000) } catch (e: CancellationException) { cancelled = true; throw e }
+      try { delay(3_000) } catch (e: CancellationException) { cancelled = true; throw e }
       SemanticDecision(choice, .99, .99, .99, .99)
     })
     val vm = MainViewModel(app, capture, StandardTestDispatcher(testScheduler), AudioTranscriber { "¿Cómo abro Spotify?" },
@@ -87,7 +89,7 @@ class EarlyInstinctChoiceFlowTest {
   }
 
   @Test fun theChoiceShowsBeforeGeminiAndATouchCancelsItAndSends() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val run = record("app_open")
     try {
       val shown = run.vm.floatingAssistant.value
@@ -97,18 +99,22 @@ class EarlyInstinctChoiceFlowTest {
       run.vm.chooseInstinctSend(MainViewModel.InstinctChoice.TEXT) { }
       advanceUntilIdle()
       assertTrue(run.decisionsCancelled())
-      assertEquals(android.content.Intent.ACTION_SEND, shadowOf(app).nextStartedActivity.action)
+      // The transcript goes as a text message to Instinct's chat.
+      val sent = shadowOf(app).nextStartedActivity
+      assertEquals(android.content.Intent.ACTION_VIEW, sent.action)
+      assertEquals("whatsapp", sent.data?.scheme)
+      assertEquals("¿Cómo abro Spotify?", sent.data?.getQueryParameter("text"))
       val state = run.vm.floatingAssistant.value
       assertFalse(state.instinctChecking)
       assertFalse("Gemini's late plan never turns into a confirmation", state.needsConfirmation)
       assertTrue(state.workflowLines.isEmpty())
       assertEquals(1L, LocalCounters.peek()[LocalCounters.Key.EARLY_INSTINCT_SHOWN])
       assertEquals(1L, LocalCounters.peek()[LocalCounters.Key.EARLY_INSTINCT_SENT])
-    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); Dispatchers.resetMain() }
+    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
 
   @Test fun aQueryFromGeminiLeavesTheCardAsItIs() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val run = record("instinct")
     try {
       advanceUntilIdle()
@@ -118,11 +124,11 @@ class EarlyInstinctChoiceFlowTest {
       assertEquals("No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?", state.status)
       assertFalse(run.dispatched())
       assertEquals("The audio stays for «Enviar audio»", "original", run.audio.readText())
-    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); Dispatchers.resetMain() }
+    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
 
   @Test fun aPhoneActionFromGeminiReplacesTheCardWithAConfirmationAndRunsNothing() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val run = record("app_open")
     try {
       advanceUntilIdle()
@@ -135,17 +141,17 @@ class EarlyInstinctChoiceFlowTest {
       assertFalse(run.dispatched())
       assertNull("Nothing was sent or started", shadowOf(app).nextStartedActivity)
       assertEquals(1L, LocalCounters.peek()[LocalCounters.Key.EARLY_INSTINCT_REPLACED])
-    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); Dispatchers.resetMain() }
+    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
 
   @Test fun closingThePanelCancelsGemini() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val run = record("app_open")
     try {
       run.vm.dismissFloatingAssistant()
       advanceUntilIdle()
       assertTrue(run.decisionsCancelled())
       assertNull(LocalCounters.peek()[LocalCounters.Key.EARLY_INSTINCT_REPLACED])
-    } finally { run.audio.delete(); Dispatchers.resetMain() }
+    } finally { run.audio.delete(); resetMainForTest() }
   }
 }

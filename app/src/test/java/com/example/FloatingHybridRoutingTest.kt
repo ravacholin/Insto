@@ -258,7 +258,10 @@ class FloatingHybridRoutingTest {
       runCurrent()
       assertEquals(FloatingMode.TYPING, vm.floatingAssistant.value.mode)
       assertEquals("iluminá acá", vm.floatingAssistant.value.text)
-      assertEquals("Configurá tu clave de Groq. El pedido se conserva.", vm.floatingAssistant.value.error)
+      // Not an error on its own: the reason, and the choice to send the text to Instinct or edit it.
+      assertNull(vm.floatingAssistant.value.error)
+      assertEquals("Configurá tu clave de Groq. El pedido se conserva.", vm.floatingAssistant.value.instinctReason)
+      assertEquals("iluminá acá", vm.floatingAssistant.value.instinctChoice)
       vm.sendFloatingText { fail("No dispatch") }
       runCurrent()
       assertEquals(FloatingMode.SENDING, vm.floatingAssistant.value.mode)
@@ -324,7 +327,12 @@ class FloatingHybridRoutingTest {
       assertEquals(2, groqCalls)
       assertEquals("pedido desconocido", vm.floatingAssistant.value.transcript)
       assertEquals("original audio", file.readText())
-      assertNotNull(vm.floatingAssistant.value.error)
+      // The transcript, the reason and the choice: transcript, original audio or edit.
+      val state = vm.floatingAssistant.value
+      assertNull(state.error)
+      assertNotNull(state.instinctReason)
+      assertEquals("pedido desconocido", state.instinctChoice)
+      assertTrue(state.instinctHasAudio)
     } finally { vm.dismissFloatingAssistant(); file.delete(); resetMainForTest() }
   }
 }
