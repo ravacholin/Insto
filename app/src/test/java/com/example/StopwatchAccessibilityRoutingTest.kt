@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.testsupport.localActionDecisions
 
 import android.app.Application
@@ -28,7 +30,7 @@ import org.robolectric.annotation.LooperMode
 @LooperMode(LooperMode.Mode.PAUSED)
 class StopwatchAccessibilityRoutingTest {
   @Test fun unsupportedIntentActuallyOpensClockAndWaitsForObservedCompletion() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     installGoogleClock(app)
     val disconnect = ConnectedAccessibility.start(app)
@@ -48,11 +50,11 @@ class StopwatchAccessibilityRoutingTest {
       assertEquals(FloatingMode.TYPING, vm.floatingAssistant.value.mode)
       assertNotNull(vm.floatingAssistant.value.error)
       assertNull(vm.consumePhoneActionCompletion())
-    } finally { vm.dismissFloatingAssistant(); disconnect(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); disconnect(); resetMainForTest() }
   }
 
   @Test fun retryAfterAnUnverifiedStopwatchChangeAsksForANewConfirmation() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     installGoogleClock(app)
     val disconnect = ConnectedAccessibility.start(app)
@@ -75,11 +77,11 @@ class StopwatchAccessibilityRoutingTest {
       assertNull(shadowOf(app).nextStartedActivity)
       assertTrue(vm.floatingAssistant.value.needsConfirmation)
       assertTrue(vm.floatingAssistant.value.status!!.startsWith("El intento anterior pudo haberse realizado"))
-    } finally { vm.dismissFloatingAssistant(); disconnect(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); disconnect(); resetMainForTest() }
   }
 
   @Test fun closingBeforeTheClockLaunchCancelsTheQueuedOperation() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     installGoogleClock(app)
     val disconnect = ConnectedAccessibility.start(app)
@@ -92,6 +94,6 @@ class StopwatchAccessibilityRoutingTest {
       shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(9))
       assertNull(shadowOf(app).nextStartedActivity)
       assertNull(vm.consumePhoneActionCompletion())
-    } finally { disconnect(); Dispatchers.resetMain() }
+    } finally { disconnect(); resetMainForTest() }
   }
 }

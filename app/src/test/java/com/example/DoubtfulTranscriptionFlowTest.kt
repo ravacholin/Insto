@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -88,7 +90,7 @@ class DoubtfulTranscriptionFlowTest {
   }
 
   @Test fun aDoubtfulTranscriptionKeepsTheAudioAndSendsNothing() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val run = send(AudioTranscriber { throw TranscriptionException.doubtful() }, local = "algo que Vosk creyó oír")
     try {
       assertFalse("Noise never becomes a turn of the agent", run.dispatched)
@@ -101,12 +103,12 @@ class DoubtfulTranscriptionFlowTest {
       assertFalse(state.needsGroqKey)
       assertEquals("original", run.audio.readText())
       assertEquals(1L, LocalCounters.peek()[LocalCounters.Key.TRANSCRIPTION_DOUBTFUL])
-    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); Dispatchers.resetMain() }
+    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
 
   /** With Internet, Groq failing and the local recognizer finding nothing, the audio goes to Instinct as before. */
   @Test fun anOrdinaryFailureStillTriesTheFallbackAndSendsTheAudioAsBefore() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val run = send(AudioTranscriber { throw TranscriptionException("No se pudo transcribir.") })
     try {
       assertEquals(1, run.fallbacks)
@@ -114,11 +116,11 @@ class DoubtfulTranscriptionFlowTest {
       assertTrue("Unchanged: the original audio goes to Instinct", run.dispatched)
       assertEquals(android.content.Intent.ACTION_SEND, shadowOf(app).nextStartedActivity.action)
       assertNull(LocalCounters.peek()[LocalCounters.Key.TRANSCRIPTION_DOUBTFUL])
-    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); Dispatchers.resetMain() }
+    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
 
   @Test fun aSoundTranscriptionTakesTheSamePathAsBefore() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val run = send(AudioTranscriber { "iniciá el cronómetro" })
     try {
       assertEquals(0, run.fallbacks)
@@ -126,6 +128,6 @@ class DoubtfulTranscriptionFlowTest {
       assertEquals("com.android.deskclock.action.START_STOPWATCH", shadowOf(app).nextStartedActivity.action)
       assertNull(run.vm.floatingAssistant.value.error)
       assertNull(LocalCounters.peek()[LocalCounters.Key.TRANSCRIPTION_DOUBTFUL])
-    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); Dispatchers.resetMain() }
+    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
 }

@@ -29,9 +29,8 @@ Con el Android SDK (`platforms;android-36.1`, `build-tools;36.0.0`) en `local.pr
 debug efímera que crea el workflow y Java 21:
 
 ```sh
-scripts/test.sh all                  # toda la suite; `scripts/test.sh` solo corre lo relacionado con el cambio
-./gradlew assembleDebug lintDebug
-python3 scripts/test-phone-core.py   # pruebas JVM sin Android, incluidas red y sesiones puras
+scripts/test.sh ci     # lo mismo que el workflow: checks, pruebas, assembleDebug y lintDebug
+scripts/test.sh core   # el job core: pruebas JVM sin Android (scripts/test-phone-core.py)
 ```
 
 Ver [`TESTING.md`](TESTING.md) para elegir qué pruebas correr y por qué fallaban en algunos entornos.

@@ -46,6 +46,9 @@ class InstinctExecutionFlowTest {
   private val journal get() = InstinctExecutions.journal(app)
   private val live = InstinctExecutionJournal.owner
 
+  /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
   @Before fun setUp() {
     InstinctExecutionJournal.resetAll()
     InstinctExecutions.reset()
@@ -103,6 +106,7 @@ class InstinctExecutionFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctStatePublisher.background = savedPublisherBackground
     InstinctExecutionJournal.owner = live
     box.setEnabled(false)
     InstinctProposalSettings(app).setChannel(InstinctAckChannel.WHATSAPP)

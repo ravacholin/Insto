@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.data.emptyLearnedPhrasesForTest
 
 import android.app.Application
@@ -42,7 +44,7 @@ class FloatingWeatherTest {
     weather = weather)
 
   @Test fun temperaturaSeConsultaYSeMuestraEnLaSuperficie() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val weather = FakeWeather()
     val vm = viewModel(weather)
     try {
@@ -58,11 +60,11 @@ class FloatingWeatherTest {
       assertNull(state.error)
       assertEquals("", state.text)
       assertNull("No browser, WhatsApp or other app", shadowOf(app).nextStartedActivity)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun unFalloConservaElPedidoParaReintentar() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val weather = FakeWeather()
     val vm = viewModel(weather)
     try {
@@ -74,11 +76,11 @@ class FloatingWeatherTest {
       assertEquals("El SMN no permitió la consulta automática del pronóstico en este momento.", state.error)
       assertEquals("Decime si va a llover", state.text)
       assertNull(shadowOf(app).nextStartedActivity)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun unaRespuestaTardiaSeDescartaSiCambioLaGeneracion() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val weather = FakeWeather()
     val vm = viewModel(weather)
     try {
@@ -87,17 +89,17 @@ class FloatingWeatherTest {
       weather.reply.complete(SmnWeatherReply("Según el SMN, en Buenos Aires hay 28,3 grados (medición de las 12:00).", true))
       runCurrent()
       assertNotEquals("Según el SMN, en Buenos Aires hay 28,3 grados (medición de las 12:00).", vm.floatingAssistant.value.status)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun otroDiaSeExplicaSinConsultar() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val weather = FakeWeather()
     val vm = viewModel(weather)
     try {
       vm.updateFloatingText("¿va a llover el sábado?"); vm.sendFloatingText { fail("Must not be sent to Instinct") }; runCurrent()
       assertTrue(weather.requests.isEmpty())
       assertEquals(WeatherIntentParser.RAIN_SCOPE, vm.floatingAssistant.value.error)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 }

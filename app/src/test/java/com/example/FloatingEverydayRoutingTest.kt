@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.testsupport.localActionDecisions
 
 import android.Manifest
@@ -39,7 +41,7 @@ class FloatingEverydayRoutingTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
 
   @Test fun shortSilenceVoiceCommandChangesRingerModeWithoutGemini() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationPolicyAccessGranted(true)
     val audioManager = app.getSystemService(AudioManager::class.java)
     audioManager.ringerMode = AudioManager.RINGER_MODE_NORMAL
@@ -59,12 +61,12 @@ class FloatingEverydayRoutingTest {
     } finally {
       vm.dismissFloatingAssistant()
       audio.delete()
-      Dispatchers.resetMain()
+      resetMainForTest()
     }
   }
 
   @Test fun searchVoiceOpensOneNewChatAndReleasesTheRecording() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     installNativeHandler(app, Intent.ACTION_VIEW, "https")
     val audio = File.createTempFile("search", ".m4a").apply { writeText("original") }
     val capture = Capture(audio)
@@ -93,12 +95,12 @@ class FloatingEverydayRoutingTest {
     } finally {
       vm.dismissFloatingAssistant()
       audio.delete()
-      Dispatchers.resetMain()
+      resetMainForTest()
     }
   }
 
   @Test fun navigationVoiceHandsOffWithoutWhatsAppAndReleasesOnlyAfterSuccess() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     installNativeHandler(app, Intent.ACTION_VIEW, "https")
     val audio = File.createTempFile("everyday", ".m4a").apply { writeText("original") }
     try {
@@ -114,10 +116,10 @@ class FloatingEverydayRoutingTest {
       assertFalse(audio.exists())
       assertNull(shadowOf(app).nextStartedActivity)
       vm.dismissFloatingAssistant()
-    } finally { audio.delete(); Dispatchers.resetMain() }
+    } finally { audio.delete(); resetMainForTest() }
   }
   @Test fun missingCameraAppRetainsTheTextRatherThanSendingItAsAQuery() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     try {
       val vm = MainViewModel(app, hybridRouter = localActionDecisions())
       vm.updateFloatingText("abrí la cámara para grabar")
@@ -127,10 +129,10 @@ class FloatingEverydayRoutingTest {
       assertNotNull(vm.floatingAssistant.value.error)
       assertNull(vm.consumePhoneActionCompletion())
       vm.dismissFloatingAssistant()
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
   @Test fun deniedContactsPermissionPreservesTheNameAndCloseInvalidatesItsCallback() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     shadowOf(app).denyPermissions(Manifest.permission.READ_CONTACTS)
     try {
       val vm = MainViewModel(app, hybridRouter = localActionDecisions())
@@ -147,10 +149,10 @@ class FloatingEverydayRoutingTest {
       vm.onFloatingContactsPermission(true)
       assertNull(shadowOf(app).nextStartedActivity)
       assertNull(vm.consumePhoneActionCompletion())
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
   @Test fun duplicateContactsNeedAnExplicitNumberChoiceAndCannotAcceptAnInjectedOption() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
     installNativeHandler(app, Intent.ACTION_DIAL, "tel")
     ShadowContentResolver.registerProviderInternal("com.android.contacts", ContactsFixture())
@@ -171,10 +173,10 @@ class FloatingEverydayRoutingTest {
       vm.chooseFloatingContact(ContactOption("Ana", "654321"))
       assertNull(shadowOf(app).nextStartedActivity)
       vm.dismissFloatingAssistant()
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
   @Test fun cancelingAContactSelectionStaysLocalAndDoesNotDispatch() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     shadowOf(app).grantPermissions(Manifest.permission.READ_CONTACTS)
     ShadowContentResolver.registerProviderInternal("com.android.contacts", ContactsFixture())
     val vm=MainViewModel(app,hybridRouter=localActionDecisions())
@@ -186,7 +188,7 @@ class FloatingEverydayRoutingTest {
       assertEquals("Pedido cancelado.",vm.floatingAssistant.value.status)
       assertNull(vm.floatingAssistant.value.error)
       assertNull(shadowOf(app).nextStartedActivity)
-    } finally {vm.dismissFloatingAssistant();Dispatchers.resetMain()}
+    } finally {vm.dismissFloatingAssistant();resetMainForTest()}
   }
   private class Capture(val file: File) : FloatingAudioCapture {
     override var snapshot = FloatingVoiceCapture.Snapshot()

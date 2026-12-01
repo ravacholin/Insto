@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.emptyLearnedPhrasesForTest
@@ -31,8 +33,8 @@ class FloatingSessionIsolationTest {
   private val app get() = ApplicationProvider.getApplicationContext<Application>()
   private val scheduler = TestCoroutineScheduler()
 
-  @Before fun main() { Dispatchers.setMain(StandardTestDispatcher(scheduler)) }
-  @After fun reset() { Dispatchers.resetMain() }
+  @Before fun main() { setMainForTest(StandardTestDispatcher(scheduler)) }
+  @After fun reset() { resetMainForTest() }
 
   /** Decisions answers «timer» after [decisionMillis]; extraction reads the minutes from the text. */
   private fun vm(decisionMillis: (String) -> Long = { 3_000 }, groq: StructuredCommandExtractor? = null,

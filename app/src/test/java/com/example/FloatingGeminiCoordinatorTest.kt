@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.data.emptyLearnedPhrasesForTest
 
 import android.app.Application
@@ -21,7 +23,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28])
 class FloatingGeminiCoordinatorTest {
   @Test fun editingAnUnconfirmedPlanImmediatelyPreventsItsExecution() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("timer", .99, .99, .99, .99) }),
       structuredExtractor = StructuredCommandExtractor { listOf(PhoneCommand.Timer(600)) })
@@ -33,10 +35,10 @@ class FloatingGeminiCoordinatorTest {
       vm.confirmFloatingAction(true)
       assertNull(vm.consumePhoneActionCompletion())
       assertNull(org.robolectric.Shadows.shadowOf(app).nextStartedActivity)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
   @Test fun missingDurationPreservesLabelAndAsksOnlyOnceBeforePreview() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     var decisions = 0
     val router = HybridPhoneRouter({ true }, DecisionClassifier { decisions++; SemanticDecision("timer", .99, .99, .99, .99) })
@@ -57,11 +59,11 @@ class FloatingGeminiCoordinatorTest {
       assertTrue(vm.floatingAssistant.value.needsConfirmation)
       assertTrue(vm.floatingAssistant.value.workflowLines.single().contains("Fideos"))
       assertNull(vm.consumePhoneActionCompletion())
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun fallbackQueryDoesNotAskForConfirmationAndRetainsTextWhenContactIsMissing() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val router = HybridPhoneRouter({ true }, DecisionClassifier { throw DecisionException("unavailable", GeminiFailureKind.UNAVAILABLE) })
     val extractor = object : StructuredCommandExtractor {
@@ -81,6 +83,6 @@ class FloatingGeminiCoordinatorTest {
       vm.confirmFloatingAction(true)
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
       assertEquals("otro pedido", vm.floatingAssistant.value.text)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 }

@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.app.Application
 import android.app.KeyguardManager
 import android.content.Intent
@@ -62,7 +64,7 @@ class FloatingScreenshotFlowTest {
   @After fun clearCapture() = ScreenCapture.clear()
 
   @Test fun normalCommandDiscardsTheImageWithoutStagingOrSharingIt() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val vm = MainViewModel(app, hybridRouter = localActionDecisions())
     try {
       val bitmap = attach(vm)
@@ -72,12 +74,12 @@ class FloatingScreenshotFlowTest {
       assertEquals("com.android.deskclock.action.START_STOPWATCH", shadowOf(app).nextStartedActivity?.action)
       assertTrue(bitmap.isRecycled)
       assertFalse(ScreenshotFiles.directory(app).exists())
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun voiceBecomesAnEditableCaptionAndOneTapSharesOnlyOneImage() = runTest {
     val dispatcher = StandardTestDispatcher(testScheduler)
-    Dispatchers.setMain(dispatcher)
+    setMainForTest(dispatcher)
     val audio = File.createTempFile("screenshot-voice", ".m4a")
     var transcriptions = 0
     var handoffs = 0
@@ -127,12 +129,12 @@ class FloatingScreenshotFlowTest {
       }
       assertTrue(bitmap.isRecycled)
       assertNull(shadowOf(app).nextStartedActivity)
-    } finally { vm.dismissFloatingAssistant(); audio.delete(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); audio.delete(); resetMainForTest() }
   }
 
   @Test fun failedHandoffAllowsOneExplicitRetryAndCancelDiscardsTheCapture() = runTest {
     val dispatcher = StandardTestDispatcher(testScheduler)
-    Dispatchers.setMain(dispatcher)
+    setMainForTest(dispatcher)
     val vm = MainViewModel(app, audioDispatcher = dispatcher, hybridRouter = localActionDecisions())
     try {
       saveContact()
@@ -164,7 +166,7 @@ class FloatingScreenshotFlowTest {
       assertTrue(next.isRecycled)
       assertFalse(vm.floatingAssistant.value.screenshotSelected)
       assertEquals("", vm.floatingAssistant.value.text)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   private fun attach(vm: MainViewModel): Bitmap {

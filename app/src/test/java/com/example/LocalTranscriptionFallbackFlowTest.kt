@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -112,7 +114,7 @@ class LocalTranscriptionFallbackFlowTest {
     HealthCode.NETWORK, ProviderHttp.FailureKind.NETWORK) }
 
   @Test fun withoutInternetALocalCommandRunsWithoutGroqOrWhatsApp() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val run = Run(this, groqUnreachable, Local("iniciá el cronómetro", sure), online = false)
     try {
       run.send(this)
@@ -125,11 +127,11 @@ class LocalTranscriptionFallbackFlowTest {
       assertEquals(1L, counts[LocalCounters.Key.TRANSCRIPTION_LOCAL])
       assertEquals(1L, counts[LocalCounters.Key.FALLBACK_OFFLINE])
       assertEquals(1L, counts[LocalCounters.Key.LOCAL_RESOLVED])
-    } finally { run.close(); Dispatchers.resetMain() }
+    } finally { run.close(); resetMainForTest() }
   }
 
   @Test fun withoutInternetARequestThePhoneCannotResolveKeepsTheAudioAndSendsNothing() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val run = Run(this, groqUnreachable, Local("contame un chiste sobre gatos", sure), online = false)
     try {
       run.send(this)
@@ -140,7 +142,7 @@ class LocalTranscriptionFallbackFlowTest {
       assertEquals(GeminiCoordinator.OFFLINE_MESSAGE, state.error)
       assertEquals("original", run.audio.readText())
       assertEquals(1L, LocalCounters.peek()[LocalCounters.Key.LOCAL_NEEDS_INTERNET])
-    } finally { run.close(); Dispatchers.resetMain() }
+    } finally { run.close(); resetMainForTest() }
   }
 
   @Test fun withInternetAndGroqWhisperDownTheRemoteInterpretationStillWorks() = runTest {
@@ -148,7 +150,7 @@ class LocalTranscriptionFallbackFlowTest {
     // second real WhatsApp share in this class (FileProvider caches the first test's storage root).
     runBlocking { AssistantPreferencesRepository(app).clearPinnedContact() }
     awaitCachedPreferences(app) { it.pinnedContact == null }
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     var classified = 0
     val router = HybridPhoneRouter({ true }, DecisionClassifier { text ->
       classified++
@@ -162,14 +164,17 @@ class LocalTranscriptionFallbackFlowTest {
       assertEquals(1, groqCalls)
       assertEquals("Decisions is still asked", 1, classified)
       assertEquals("Groq's failure still counts", listOf(HealthCode.NETWORK), run.health)
-      // With Internet the request goes on to Instinct as today (here it stops for the missing contact), never as offline.
+      // With Internet the request goes on to Instinct as today, never as offline: the panel asks first, and sending the
+      // audio stops here for the missing contact.
+      assertEquals("ponete en modo concentración", run.vm.floatingAssistant.value.instinctChoice)
+      run.vm.chooseInstinctSend(MainViewModel.InstinctChoice.AUDIO) { run.dispatched = true }; advanceUntilIdle()
       assertEquals("Configurá el contacto de Instinct antes de enviar el audio.", run.vm.floatingAssistant.value.error)
       assertNull(LocalCounters.peek()[LocalCounters.Key.LOCAL_NEEDS_INTERNET])
-    } finally { run.close(); Dispatchers.resetMain() }
+    } finally { run.close(); resetMainForTest() }
   }
 
   @Test fun anUncertainParameterShowsTheTextAsksAndRunsOnce() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val audioManager = app.getSystemService(AudioManager::class.java)
     audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 1, 0)
     val run = Run(this, groqUnreachable, Local("poné el volumen al 80", WordConfidence.of(listOf(0.95, 0.9, 0.93, 0.3))), online = false)
@@ -187,13 +192,13 @@ class LocalTranscriptionFallbackFlowTest {
       assertEquals(changed, audioManager.getStreamVolume(AudioManager.STREAM_MUSIC))
       assertEquals(1L, LocalCounters.peek()[LocalCounters.Key.LOCAL_CONFIRMATION])
       assertEquals("Executed exactly once", 1L, LocalCounters.peek()[LocalCounters.Key.LOCAL_EXECUTED])
-    } finally { run.close(); Dispatchers.resetMain() }
+    } finally { run.close(); resetMainForTest() }
   }
 
   @Test fun withTheSwitchOffEverythingIsAsBefore() = runTest {
     runBlocking { AssistantPreferencesRepository(app).setLocalTranscriptionFallbackEnabled(false) }
     awaitCachedPreferences(app) { !it.localTranscriptionFallbackEnabled }
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val run = Run(this, groqUnreachable, Local("iniciá el cronómetro", sure), online = false)
     try {
       run.send(this)
@@ -202,6 +207,6 @@ class LocalTranscriptionFallbackFlowTest {
       assertEquals(listOf(HealthCode.NETWORK), run.health)
       assertTrue("As before, the audio goes to Instinct", run.dispatched)
       assertEquals(android.content.Intent.ACTION_SEND, shadowOf(app).nextStartedActivity.action)
-    } finally { run.close(); Dispatchers.resetMain() }
+    } finally { run.close(); resetMainForTest() }
   }
 }

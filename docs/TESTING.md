@@ -13,12 +13,15 @@ Un solo punto de entrada, `scripts/test.sh`. Elegí el conjunto más chico que c
 | `scripts/test.sh` (= `changed`) | las pruebas de los archivos cambiados respecto de `origin/main` | segundos |
 | `scripts/test.sh jvm` | solo las pruebas JVM, sin Robolectric | ~20 s |
 | `scripts/test.sh robolectric` | solo las pruebas Robolectric | ~50 s |
-| `scripts/test.sh all` | toda la suite, como en CI | ~1,5 min |
+| `scripts/test.sh all` | toda la suite de pruebas unitarias | ~1,5 min |
+| `scripts/test.sh ci` | **exactamente lo que corre GitHub**: checks, pruebas, APK debug y lint | ~3 min |
 | `scripts/test.sh InstinctDoorbellFlowTest '*Gemini*'` | las clases que coinciden | según la clase |
+| `scripts/test.sh isolated` | cada clase en su propio proceso: detecta pruebas que dependen de otra clase | ~6 min |
 | `scripts/test.sh core` | `scripts/test-phone-core.py`: el núcleo sin Android SDK | ~1 min (compila) |
 
 `changed` toma cada `Foo.kt` cambiado en `app/src/main` y corre `*Foo*Test`; los tests cambiados corren tal cual.
-Un archivo sin prueba propia no es un error. Antes de abrir un PR conviene `scripts/test.sh all`; CI lo corre igual.
+Un archivo sin prueba propia no es un error. **Antes de cada push, `scripts/test.sh ci` tiene que pasar**: es la
+misma invocación que el workflow, así que si pasa acá, pasa en GitHub (ver [`../CLAUDE.md`](../CLAUDE.md)).
 
 Por debajo son propiedades de Gradle, que también se pueden usar directo:
 `./gradlew testDebugUnitTest -PinstoTests=jvm|robolectric|all`. Una clase es «Robolectric» si su archivo menciona
@@ -51,6 +54,13 @@ Por debajo son propiedades de Gradle, que también se pueden usar directo:
 - Sin `Thread.sleep` ni aserciones de tiempo de pared: usá `runTest` (tiempo virtual), latches o un reloj inyectable.
   Si el código espera un plazo, acortalo en la prueba (los objetos lo exponen como `internal var`) y restauralo en
   `@After`.
-- Todo singleton que una prueba modifica se restaura en `@After`.
+- Todo singleton que una prueba modifica se restaura en `@After`, y cada clase **pone ella misma** los hooks que
+  necesita (p. ej. `InstinctStatePublisher.background = { it.run() }`). Varias clases pasaban solo porque otra había
+  dejado ese hook sincrónico; según cómo Gradle repartía las clases, CI fallaba al azar. `scripts/test.sh isolated`
+  lo detecta.
+- Nunca `Dispatchers.setMain`/`resetMain` directo: usá `setMainForTest`/`resetMainForTest`
+  (`testsupport/TestMain.kt`). `MainViewModel` hace trabajo en `Dispatchers.IO` que vuelve a `Main`; si vuelve justo
+  mientras se restaura `Main`, la prueba falla al azar con «Dispatchers.Main is used concurrently with setting it».
+  `resetMainForTest` cancela y espera esas corrutinas antes de restaurar.
 - Las métricas y benchmarks que imprimen números (`*_METRICS`, `*_PERF`) deben seguir siendo baratos; si una crece,
   reducí las repeticiones.

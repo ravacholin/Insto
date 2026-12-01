@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.data.emptyLearnedPhrasesForTest
 
 import android.app.Application
@@ -22,7 +24,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [28])
 class VoiceLatencyTest {
   @Test fun tracksSilenceFinalizationTranscriptionAndInterpretationSeparately() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val file = File.createTempFile("voice-timing", ".m4a", app.cacheDir).apply { writeText("audio") }
     var codecTime = 0L
@@ -44,6 +46,6 @@ class VoiceLatencyTest {
       assertEquals(200L, latency.transcriptionMs)
       assertEquals(300L, latency.interpretationMs)
       assertEquals(1450L, latency.totalMs)
-    } finally { vm.dismissFloatingAssistant(); file.delete(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); file.delete(); resetMainForTest() }
   }
 }

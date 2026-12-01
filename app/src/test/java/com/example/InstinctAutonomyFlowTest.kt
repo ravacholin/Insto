@@ -43,6 +43,9 @@ class InstinctAutonomyFlowTest {
   private val notifications get() = app.getSystemService(NotificationManager::class.java)
   private val autonomy get() = InstinctAutonomySettings(app)
 
+  /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
+  private val savedPublisherBackground = InstinctStatePublisher.background
+
   @Before fun setUp() {
     // Background work (headless proposals, re-arming after boot) runs inline, as in the other flow tests.
     InstinctStatePublisher.background = { it.run() }
@@ -68,6 +71,7 @@ class InstinctAutonomyFlowTest {
   }
 
   @After fun tearDown() {
+    InstinctStatePublisher.background = savedPublisherBackground
     autonomy.setAll(InstinctAutonomy.SOLO)
     autonomy.setQuiet(null)
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)

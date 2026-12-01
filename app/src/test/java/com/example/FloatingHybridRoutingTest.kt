@@ -1,5 +1,7 @@
 package com.example
 
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.data.emptyLearnedPhrasesForTest
 import com.example.testsupport.awaitCachedPreferences
 
@@ -36,7 +38,7 @@ class FloatingHybridRoutingTest {
   }
 
   @Test fun explicitSearchAudioLaunchesAndroidInsteadOfSendingTheOriginalToInstinct() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     com.example.testsupport.installNativeHandler(app, Intent.ACTION_VIEW, "https")
     try {
@@ -70,11 +72,11 @@ class FloatingHybridRoutingTest {
           assertNull(shadowOf(app).nextStartedActivity)
         } finally { vm.dismissFloatingAssistant(); file.delete() }
       }
-    } finally { Dispatchers.resetMain() }
+    } finally { resetMainForTest() }
   }
 
   @Test fun semanticLocalActionWorksWithoutWhatsAppAndCompletesOnce() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     var calls = 0
     val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
@@ -90,11 +92,11 @@ class FloatingHybridRoutingTest {
       assertEquals("", vm.floatingAssistant.value.text)
       vm.sendFloatingText { fail("Already completed") }
       assertEquals(1, calls)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun recognizedParaphraseReachesReviewWithoutDecisionsOrInstinct() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     var extractions = 0
     val vm = MainViewModel(app,
@@ -108,11 +110,11 @@ class FloatingHybridRoutingTest {
       assertTrue(vm.floatingAssistant.value.needsConfirmation)
       assertTrue(vm.floatingAssistant.value.workflowLines.single().contains("linterna", ignoreCase = true))
       assertNull(vm.consumePhoneActionCompletion())
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun recognizedPhoneCommandExecutesWithoutWaitingForModelConfidence() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val disconnect = ConnectedAccessibility.start(app)
     val audio = app.getSystemService(android.media.AudioManager::class.java)
@@ -139,11 +141,11 @@ class FloatingHybridRoutingTest {
       assertEquals("",vm.floatingAssistant.value.text)
       assertNull(vm.floatingAssistant.value.error)
       assertNull(shadowOf(app).nextStartedActivity)
-    } finally {vm.dismissFloatingAssistant();disconnect();Dispatchers.resetMain()}
+    } finally {vm.dismissFloatingAssistant();disconnect();resetMainForTest()}
   }
 
   @Test fun recognizedExecutionFailureNeverFallsBackToInstinct() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     var calls=0
     val vm = MainViewModel(app,learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter=HybridPhoneRouter({true},DecisionClassifier {
@@ -155,11 +157,11 @@ class FloatingHybridRoutingTest {
       assertNotNull(vm.floatingAssistant.value.error)
       assertEquals("abrí la cámara",vm.floatingAssistant.value.text)
       assertNull(vm.consumePhoneActionCompletion())
-    } finally {vm.dismissFloatingAssistant();Dispatchers.resetMain()}
+    } finally {vm.dismissFloatingAssistant();resetMainForTest()}
   }
 
   @Test fun editingFailedNativeRequestStillValidatesTheNewAppNameLocally() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app=ApplicationProvider.getApplicationContext<Application>()
     var calls=0
     val vm=MainViewModel(app,learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter=HybridPhoneRouter({true},DecisionClassifier {calls++;SemanticDecision("app_open",.99,.99,.99,.99)}))
@@ -171,11 +173,11 @@ class FloatingHybridRoutingTest {
       assertNotNull(vm.floatingAssistant.value.error)
       assertEquals("abrí AplicacionInexistente!", vm.floatingAssistant.value.text)
       assertNull(shadowOf(app).nextStartedActivity)
-    } finally {vm.dismissFloatingAssistant();Dispatchers.resetMain()}
+    } finally {vm.dismissFloatingAssistant();resetMainForTest()}
   }
 
   @Test fun semanticQuerySharesTheOriginalAudioExactlyOnce() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val directory = File(app.cacheDir, "voice_notes").apply { mkdirs() }
     val file = File.createTempFile("hybrid-query", ".m4a", directory).apply { writeText("original bytes") }
@@ -202,6 +204,11 @@ class FloatingHybridRoutingTest {
       runCurrent()
       vm.sendFloatingAudio { dispatched++ }
       advanceUntilIdle()
+      // Not a phone action: the panel asks first, then the user picks the original audio.
+      assertEquals(0, dispatched)
+      assertEquals("ayudame a estudiar", vm.floatingAssistant.value.instinctChoice)
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.AUDIO) { dispatched++ }
+      advanceUntilIdle()
       assertEquals(1, decisions)
       assertEquals(1, dispatched)
       val intent = shadowOf(app).nextStartedActivity
@@ -211,11 +218,11 @@ class FloatingHybridRoutingTest {
       vm.sendFloatingAudio { dispatched++ }
       runCurrent()
       assertEquals(1, dispatched)
-    } finally { vm.dismissFloatingAssistant(); disconnect(); file.delete(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); disconnect(); file.delete(); resetMainForTest() }
   }
 
   @Test fun clarificationRepliesStayLocalEvenWithHybridEnabled() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     var calls = 0
     val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
@@ -229,11 +236,11 @@ class FloatingHybridRoutingTest {
       vm.sendFloatingText { fail("No WhatsApp") }
       assertFalse(vm.floatingAssistant.value.status.orEmpty().contains("Gemini"))
       assertEquals(0, calls)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun textFailureRetainsDraftAndPauseCancelsWithoutDispatch() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     withContext(Dispatchers.IO) { AssistantPreferencesRepository(app).clearPinnedContact() }
     awaitCachedPreferences(app) { it.pinnedContact == null }
@@ -260,11 +267,11 @@ class FloatingHybridRoutingTest {
       assertTrue(cancelled)
       assertEquals(FloatingMode.TYPING, vm.floatingAssistant.value.mode)
       assertEquals("iluminá acá", vm.floatingAssistant.value.text)
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun cancelledLateDecisionCannotOverwriteNewSession() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val answer = CompletableDeferred<Unit>()
     val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
@@ -283,11 +290,11 @@ class FloatingHybridRoutingTest {
       assertEquals(FloatingMode.TYPING, vm.floatingAssistant.value.mode)
       assertFalse(vm.floatingAssistant.value.deciding)
       assertNull(vm.consumePhoneActionCompletion())
-    } finally { vm.dismissFloatingAssistant(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun audioRetryReusesOriginalRecordingAndTranscript() = runTest {
-    Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+    setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val file = File.createTempFile("hybrid-original", ".m4a", app.cacheDir).apply { writeText("original audio") }
     var transcripts = 0
@@ -318,6 +325,6 @@ class FloatingHybridRoutingTest {
       assertEquals("pedido desconocido", vm.floatingAssistant.value.transcript)
       assertEquals("original audio", file.readText())
       assertNotNull(vm.floatingAssistant.value.error)
-    } finally { vm.dismissFloatingAssistant(); file.delete(); Dispatchers.resetMain() }
+    } finally { vm.dismissFloatingAssistant(); file.delete(); resetMainForTest() }
   }
 }
