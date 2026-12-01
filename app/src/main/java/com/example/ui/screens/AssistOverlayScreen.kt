@@ -174,12 +174,16 @@ fun AssistOverlayScreen(
   onManualSend: () -> Unit = {},
   /** The answer when a voice request was not a phone action: send its text, its audio, or edit the text. */
   onInstinctChoice: (com.example.ui.MainViewModel.InstinctChoice) -> Unit = {},
+  onInstinctLocalAction: () -> Unit = {},
+  onOpenRecent: () -> Unit = {},
+  recentCallbacks: com.example.ui.components.RecentActionsCallbacks = com.example.ui.components.RecentActionsCallbacks(),
   /** Car or Bluetooth audio: big microphone, fewer controls. */
   simpleMode: Boolean = false,
   /** A few of the person's learned phrases, offered next to the built-in examples. */
   learnedPhrases: List<String> = emptyList(),
   /** «Deshacer» on the result card. */
   onUndo: () -> Unit = {},
+  onInfoAction: (com.example.phone.InfoAction) -> Unit = {},
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) {
   var showExamples by rememberSaveable { mutableStateOf(false) }
   var setupExpanded by rememberSaveable { mutableStateOf(false) }
@@ -338,11 +342,6 @@ fun AssistOverlayScreen(
               modifier = Modifier.testTag("overlay_voice_latency"))
           }
 
-          if (state.instinctChoice != null && idleControls && state.instinctChecking) {
-            // Gemini still interprets in the background; the buttons below already work.
-            Text(stringResource(R.string.overlay_instinct_checking), color = colors.onSurfaceVariant,
-              style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_checking"))
-          }
           if (state.instinctChoice != null && idleControls) state.instinctReason?.let { reason ->
             // Why it is not a phone action: information, not an error.
             Text(stringResource(R.string.overlay_instinct_reason, reason), color = colors.onSurfaceVariant,
@@ -364,6 +363,23 @@ fun AssistOverlayScreen(
               }
               TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.EDIT) },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_instinct_edit)) }
+            }
+            // Shown before Gemini answered: a slot of fixed height BELOW the buttons keeps Gemini's answer, so the
+            // buttons never move while the person is choosing. Checking, «not a phone action», or the phone action
+            // found, offered as one more choice (it never runs by itself).
+            if (state.instinctEarly) Box(Modifier.fillMaxWidth().height(48.dp).testTag("overlay_instinct_slot"),
+              contentAlignment = Alignment.CenterStart) {
+              val action = state.instinctLocalAction
+              when {
+                action != null -> OutlinedButton(onClick = onInstinctLocalAction, shape = MaterialTheme.shapes.small,
+                  modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("overlay_instinct_local")) {
+                  Text(stringResource(R.string.overlay_instinct_local, action), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                state.instinctChecking -> Text(stringResource(R.string.overlay_instinct_checking), color = colors.onSurfaceVariant,
+                  style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_checking"))
+                else -> Text(stringResource(R.string.overlay_instinct_not_phone), color = colors.onSurfaceVariant,
+                  style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_not_phone"))
+              }
             }
           }
           if (state.needsConfirmation && idleControls) {
@@ -394,6 +410,16 @@ fun AssistOverlayScreen(
             }
           }
 
+          state.recent?.let { recent ->
+            com.example.ui.components.RecentActionsList(recent, recentCallbacks, enabled = idleControls)
+          }
+          // Discreet: the history and the quick actions, only with nothing else going on.
+          if (idleControls && state.recent == null && !state.screenshotSelected && state.instinctChoice == null &&
+            !state.needsConfirmation && !state.workflowActive && state.text.isBlank()) {
+            TextButton(onClick = onOpenRecent, modifier = Modifier.testTag("overlay_recent_open")) {
+              Text(stringResource(R.string.overlay_recent_open), style = MaterialTheme.typography.labelLarge)
+            }
+          }
           if (idleControls && !state.screenshotSelected) {
             ExamplesSection(
               expanded = showExamples,
@@ -419,6 +445,7 @@ fun AssistOverlayScreen(
           },
           onConfigureContact = onConfigureContact.takeIf { state.error?.contains("contacto") == true },
           onUndo = onUndo,
+          onInfoAction = onInfoAction,
           onClose = onDismissOverlay,
         )
 
@@ -648,6 +675,7 @@ private fun StatusSpace(
   onRetry: (() -> Unit)?,
   onConfigureContact: (() -> Unit)?,
   onUndo: () -> Unit = {},
+  onInfoAction: (com.example.phone.InfoAction) -> Unit = {},
   onClose: () -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
@@ -686,7 +714,7 @@ private fun StatusSpace(
       when (it) {
         is StatusContent.Error -> "error:${it.message}"
         is StatusContent.Info -> "info:${it.line}"
-        is StatusContent.Result -> "result:${it.card.isUndo}:${it.card.title}:${it.card.line}"
+        is StatusContent.Result -> "result:${it.card.id}:${it.card.isUndo}"
         is StatusContent.Answer -> "answer:${it.answer.spoken}"
       }
     },
@@ -699,8 +727,9 @@ private fun StatusSpace(
           com.example.phone.ResultCardText.RETRY else com.example.phone.ResultCardText.CLOSE,
         onPrimary = { if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null) onRetry() else onClose() },
         onUndo = onUndo,
+        onAction = onInfoAction,
       )
-      is StatusContent.Answer -> AnswerCard(answer = shown.answer, onClose = onClose)
+      is StatusContent.Answer -> AnswerCard(answer = shown.answer, onClose = onClose, onAction = onInfoAction)
       is StatusContent.Error -> Surface(
         shape = MaterialTheme.shapes.medium, color = colors.errorContainer, contentColor = colors.onErrorContainer,
         modifier = Modifier.fillMaxWidth().shakeOn(shown.message).testTag("overlay_error"),

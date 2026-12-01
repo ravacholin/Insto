@@ -49,6 +49,28 @@ internal fun VoiceLatencySection() {
   }
 }
 
+/**
+ * Centro de salud: what the adaptive policy does with each operation started ahead of need (early transcription,
+ * interpretation and extractions), and the evidence behind it. Read only.
+ */
+@Composable
+internal fun SpeculationSection() {
+  val context = LocalContext.current
+  var open by remember { mutableStateOf(false) }
+  var lines by remember { mutableStateOf<List<String>?>(null) }
+  TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar operaciones anticipadas" else "Operaciones anticipadas") }
+  if (!open) return
+  LaunchedEffect(Unit) {
+    lines = withContext(Dispatchers.IO) {
+      com.example.phone.AdaptiveSpeculation.of(context).snapshot().map { (op, state) -> com.example.phone.SpeculationPolicy.describe(op, state) }
+    }
+  }
+  Text("Insto adelanta algunas operaciones para responder antes. Con evidencia de que se aprovechan poco, o de " +
+    "cuota agotada, las reduce solo; sigue probando de vez en cuando y las retoma cuando vuelven a servir. " +
+    "Últimas ${com.example.phone.SpeculationPolicy.WINDOW} de cada una.", style = MaterialTheme.typography.bodySmall)
+  lines?.forEach { Text(it, style = MaterialTheme.typography.bodyMedium) }
+}
+
 /** Centro de salud: local counters per day (accessibility events, mailbox polls by origin, HTTP exchanges). */
 @Composable
 internal fun LocalCountersSection() {

@@ -214,8 +214,35 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
       .use { if (it.moveToFirst()) record(it) else null }
   }
 
+  /** The latest executions; the panel's own history ([ExecutionTransport.PANEL]) is not Instinct's and is left out. */
   fun recent(limit: Int = ExecutionJournalPolicy.LIST): List<ExecutionRecord> =
-    database().rawQuery("SELECT * FROM executions ORDER BY updated_at DESC, received_at DESC LIMIT ?", arrayOf(limit.toString())).use(::records)
+    database().rawQuery("SELECT * FROM executions WHERE transport != ? ORDER BY updated_at DESC, received_at DESC LIMIT ?",
+      arrayOf(ExecutionTransport.PANEL.name, limit.toString())).use(::records)
+
+  /**
+   * A local action that already ended, in one write: its row is terminal from the start, so a crash never leaves it
+   * for the recovery. [command] is the structured command ([PhoneCommandCodec]); [line] its short summary.
+   */
+  internal fun recordEnded(transport: ExecutionTransport, line: String, command: String, state: ExecutionState,
+    result: String?, attribution: ExecutionAttribution? = null): ExecutionRecord? = transaction { db ->
+    require(state.terminal)
+    val now = clock()
+    val id = transport.name.lowercase() + "-" + java.util.UUID.randomUUID()
+    val record = ExecutionRecord(ExecutionIds.of(id, 0), id, 0, transport, line, now, now, state, command = command,
+      result = result?.take(MAX_TEXT), owner = owner, attribution = attribution)
+    if (db.insertWithOnConflict("executions", null, values(record), SQLiteDatabase.CONFLICT_IGNORE) == -1L) null else record
+  }
+
+  /** The rows of one [transport], newest first. */
+  internal fun recentOf(transport: ExecutionTransport, limit: Int): List<ExecutionRecord> =
+    database().rawQuery("SELECT * FROM executions WHERE transport = ? ORDER BY updated_at DESC LIMIT ?",
+      arrayOf(transport.name, limit.toString())).use(::records)
+
+  /** Deletes every row of [transport] (only the panel's history uses it). Returns how many went. */
+  internal fun deleteTransport(transport: ExecutionTransport): Int = transaction { db ->
+    require(transport == ExecutionTransport.PANEL)
+    db.delete("executions", "transport = ?", arrayOf(transport.name))
+  }
 
   /** Rows not terminal: the recovery's input. */
   fun unfinished(states: Collection<ExecutionState> = ExecutionState.entries.filterNot { it.terminal }): List<ExecutionRecord> {
@@ -696,7 +723,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
 
   companion object {
     const val FILE = "instinct-executions.db"
-    private val LOCAL = setOf(ExecutionTransport.DECISION, ExecutionTransport.CONTEXT, ExecutionTransport.UNDO)
+    private val LOCAL = setOf(ExecutionTransport.DECISION, ExecutionTransport.CONTEXT, ExecutionTransport.UNDO, ExecutionTransport.PANEL)
     private const val VERSION = 6
     private const val MAX_TEXT = 600
     private const val META_SEEN = "legacy_seen_imported"

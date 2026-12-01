@@ -179,6 +179,13 @@ real (depende de lo que tarde Groq frente a esa ventaja), ni el costo real de pe
 con voz, la copia no la incluye y el texto especulativo la pierde. Un enunciado de 12 s o más, o con más de 12 s de
 audio guardado, no especula. Si se toca LISTO mientras la copia todavía se está codificando, se sube el final.
 
+### Política adaptativa
+
+La transcripción anticipada se decide por captura con `SpeculationPolicy` (ver `docs/releases/Unreleased.md`,
+«Operaciones anticipadas adaptativas»): se mide cada copia (usada, descartada antes o después de subirla, fallida,
+cuota) y, con evidencia suficiente de que casi no se aprovecha y ahorra poco, se reduce a una prueba de cada cinco.
+El ajuste del usuario sigue mandando: apagado, no se transcribe nada por adelantado.
+
 ## Negaciones y rectificaciones
 
 `RequestSafetyPolicy.rejection` no cambia: cualquier pedido que empieza con «no», «nunca», «ni», «jamás» o

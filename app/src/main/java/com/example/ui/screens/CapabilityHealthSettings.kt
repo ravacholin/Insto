@@ -179,6 +179,7 @@ internal fun CapabilityHealthSettings() {
   HorizontalDivider()
   VoiceLatencySection()
   LocalCountersSection()
+  SpeculationSection()
   TextButton(onClick = { export.launch("insto-salud.json") }) { Text("Exportar informe sanitizado") }
 
   consent?.let { spec ->

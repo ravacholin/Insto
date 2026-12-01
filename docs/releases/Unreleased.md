@@ -1,12 +1,41 @@
 # Próxima versión de Insto
 
+## Panel: verificación asíncrona, Deshacer fiel y destino estable
+
+- **La comprobación ya no bloquea el panel.** La acción se despacha primero; si Android informa el cambio después (linterna, música, timbre, No molestar), la tarjeta dice discretamente «Comprobando…» y se completa cuando llega el aviso del sistema (callback de la linterna y de la sesión multimedia, broadcasts de timbre y No molestar), con un tope por tipo de acción (1,5 s; 2,5 s la música). Nada se vuelve a ejecutar porque la comprobación tarde. Se mantienen «Hecho», «Se lo pasé a la app», «No se pudo» y «No pude confirmarlo». El mismo mecanismo sirve a las órdenes de Instinct y al deshacer: se eliminó la espera con `Thread.sleep` del verificador.
+- **Una comprobación o un Deshacer tardíos no tocan un pedido nuevo:** solo reemplazan su propia tarjeta (identificador por acción) y solo si el pedido sigue siendo el mismo.
+- **Deshacer restaura el estado observado, no uno supuesto.** La linterna se deshace al estado que informó la cámara antes de la orden; si no se conocía, no hay Deshacer; si ya estaba como se pidió (o el volumen, el timbre o No molestar no cambiaron), tampoco; si se cambió a mano después, no se toca.
+- **La elección de Instinct no se mueve bajo el dedo.** Mostrada antes de que Gemini termine, reserva un espacio fijo debajo de los botones: «Revisando…», «No es una orden del teléfono.» o la acción del teléfono que Gemini encontró, ofrecida como una opción más («Hacerlo en el teléfono: …»). Nunca se ejecuta sola; tocarla equivale a «Confirmar» (con las confirmaciones, permisos y comprobaciones de cada comando). Elegir Instinct la descarta. Un solo resultado aceptado por pedido; se corrigió el orden de arranque de la interpretación (número de operación y arranque perezoso). Negaciones, hipótesis, cancelaciones, rechazos de seguridad y pedidos pendientes siguen su tratamiento propio.
+
+## Tarjetas de respuesta con acciones
+
+- **Clima:** «Actualizar» (la misma consulta; el servicio del SMN reutiliza lo vigente, no duplica descargas) y la otra lectura: «¿Llueve?» desde la temperatura y «Temperatura» desde la lluvia.
+- **Agenda de un día:** «Día anterior», «Día siguiente» y «Agregar evento» con la fecha puesta (el calendario lo abre para revisar; nunca en un horario pasado). Tocar un evento lo abre por su identificador real. Otras consultas: «Abrir calendario».
+- **Omniremote:** tras una orden, en la tarjeta de resultado, lo opuesto a lo pedido y «Silenciar» solo si el dispositivo declara esos controles (metadatos en caché; no se llama al equipo ni se inventa su estado), y «Controles» en la app.
+- Todas son comandos tipados, sin IA, y pasan por las validaciones, permisos y confirmaciones de siempre. Abrir otra app nunca figura como verificado.
+
+## Acciones recientes y accesos rápidos
+
+- **«Acciones recientes»**, discreto en el panel y en la pantalla principal: qué se hizo, cuándo, qué se observó, «Repetir» y «Fijar».
+- **Repetir** usa el comando estructurado guardado, sin audio, transcripción, Decisions, extracción ni verificación semántica, y con las validaciones, permisos y confirmaciones de siempre. Un temporizador de 12 min es uno nuevo de 12 min; alarmas, eventos y modos con hora fija se muestran para revisar con «Confirmar»; los vencidos no se reutilizan.
+- **Accesos rápidos:** fijar crea una rutina configurada de un paso (mismo archivo y mismo backup que las rutinas; también responde a «ejecutá la rutina …»). Se ejecutan y se quitan desde la misma lista.
+- **Privacidad:** se guarda en el diario de ejecuciones (filas «panel», sin segunda base), solo para comandos que vale la pena repetir: nada de mensajes, llamadas, contactos, archivos, notificaciones ni texto compartido; nunca audio, capturas ni conversaciones. Retención del diario (7 días) y «Borrar historial». «ver ejecuciones» de Instinct no las lista.
+- No se guardan los pasos de un plan ni las propuestas de Instinct (ya están en el diario).
+
+## Operaciones anticipadas adaptativas
+
+- Insto mide la transcripción anticipada, la interpretación mientras ofrece Instinct, la extracción junto con la verificación de Groq y la extracción anticipada del respaldo: iniciadas, aprovechadas, descartadas, llamadas externas, cancelaciones antes y después de llamar, espera, tiempo ahorrado, errores y cuota. Cancelar no se cuenta como gratis.
+- Con al menos 12 muestras de las últimas 30, reduce las que casi no se aprovechan y ahorran poco (las que ahorran ≥ 150 ms esperados por pedido se mantienen), o de inmediato tras dos rechazos por cuota. Reducida, prueba una de cada cinco veces (ninguna durante 30 min tras una cuota) y vuelve cuando su aprovechamiento supera el umbral superior. Umbrales distintos para apagar y encender, y 6 muestras de permanencia, para no oscilar. Sin evidencia suficiente, todo sigue como hoy.
+- Sin especulación, la misma operación corre cuando hace falta: no cambian Groq Whisper como transcriptor principal, Vosk como respaldo local (nunca en paralelo), Decisions ni la verificación de Groq. Con la interpretación anticipada reducida, la tarjeta de Instinct sale igual pero sin afirmar que no es una orden del teléfono.
+- Centro de salud → «Operaciones anticipadas»: estado y evidencia de cada una. Archivo `speculation-policy.json`, fuera de los backups. **No se midió todavía en un teléfono cuánto se ahorra.**
+
 ## Menos espera antes de Instinct
 
 - **La elección de Instinct aparece sin esperar a Gemini.** Para un pedido de voz general (una pregunta como «¿Cómo abro Spotify?», una consulta explícita o un saludo) que el teléfono no reconoce y que hoy consulta a Decisions, la tarjeta «Enviar texto / Enviar audio / Editar» sale apenas termina la transcripción. Son los pedidos que hoy terminan en Instinct cuando ningún proveedor encuentra una acción del teléfono. Las órdenes del teléfono que no son pedidos generales («Che, bajá el volumen») siguen esperando a Gemini, como hoy. Tampoco cambian las frases aprendidas, los rechazos de seguridad, el texto de referencia, ni las preguntas que ya van a Instinct sin consultar a Decisions. Gemini sigue interpretando en segundo plano y la tarjeta lo dice en una línea discreta («Revisando si es una orden del teléfono…»); los botones funcionan desde el primer momento.
   - Tocar cualquiera de los tres antes de que Gemini termine lo cancela y sigue como hasta ahora. Nada se manda a Instinct sin tocar un botón.
-  - Si Gemini termina primero: una consulta, una aclaración, un rechazo o una falla dejan la tarjeta como está (se borra la línea de revisión); una acción del teléfono reemplaza la tarjeta por su flujo normal, **siempre como plan a confirmar**: lo que antes se habría ejecutado directo ahora pide «Confirmar», porque ya estabas mirando la tarjeta.
+  - Si Gemini termina primero: una consulta, una aclaración, un rechazo o una falla dejan la tarjeta como está (se borra la línea de revisión); una acción del teléfono se ofrece en el espacio reservado debajo de los botones, sin reemplazar la tarjeta, y solo corre si la tocás (ver «Panel: verificación asíncrona, Deshacer fiel y destino estable»).
   - Cerrar el panel, Editar, volver a grabar o escribir un pedido nuevo cancelan la interpretación; una respuesta tardía de otro pedido se ignora.
-  - Centro de salud: elecciones mostradas antes de Gemini, enviadas antes de que terminara (Gemini cancelado) y reemplazadas por una acción del teléfono.
+  - Centro de salud: elecciones mostradas antes de Gemini, enviadas antes de que terminara (Gemini cancelado), con una acción del teléfono ofrecida y acciones del teléfono elegidas desde la tarjeta.
 - **Verificación de Groq y extracción en paralelo.** Cuando Decisions pide verificar una elección que necesita extracción (las de parámetros, abrir una app o Spotify), la extracción de Gemini arranca junto con la confirmación de Groq, dentro del mismo plazo de 12 s, en vez de después. Si Groq no confirma, la extracción se cancela y no se usa nada de ella: mismo mensaje que antes. Si confirma, el resultado es el mismo y sale como plan a confirmar. Las acciones fijas, «instinct» y «unsupported» no cambian. Nuevo contador: extracciones descartadas porque Groq no confirmó (lo que se gasta de más).
 - Las etapas de Decisions y extracción de los pedidos que muestran la tarjeta antes ya no entran en la latencia de voz del Centro de salud: ahí cuenta lo que tardó en aparecer la tarjeta. No se midió en un teléfono cuánto se gana en ninguno de los dos cambios.
 

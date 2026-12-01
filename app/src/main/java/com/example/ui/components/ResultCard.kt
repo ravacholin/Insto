@@ -57,6 +57,7 @@ fun ResultCard(
   onPrimary: () -> Unit,
   onUndo: () -> Unit,
   modifier: Modifier = Modifier,
+  onAction: (com.example.phone.InfoAction) -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
   val failed = card.verdict == OutcomeVerdict.NOT_ACHIEVED
@@ -82,9 +83,11 @@ fun ResultCard(
           liveRegion = LiveRegionMode.Polite
           contentDescription = listOfNotNull(card.title, card.line, card.reason).joinToString(". ")
         }) {
-        glyphOf(card.verdict)?.let { PhaseGlyph(it) }
+        (if (card.verifying) AssistPhase.EXECUTING else glyphOf(card.verdict))?.let { PhaseGlyph(it) }
         Column(Modifier.weight(1f)) {
-          Text(card.title, style = MaterialTheme.typography.titleSmall, color = if (failed) colors.error else colors.onSurface,
+          // «Comprobando…» is discreet: the secondary color until Android reports the new state.
+          Text(card.title, style = MaterialTheme.typography.titleSmall,
+            color = if (failed) colors.error else if (card.verifying) colors.onSurfaceVariant else colors.onSurface,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
           Text(card.line, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
           // The reason's slot is always there, empty or not: the card never changes height.
@@ -97,6 +100,12 @@ fun ResultCard(
         OutlinedButton(onClick = onPrimary, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 40.dp)
           .testTag("overlay_result_primary")) { Text(primaryLabel) }
         // No disabled «Deshacer»: when it cannot be undone, there is no button at all.
+        // Follow-ups on the device just used (Omniremote): never together with «Deshacer», at most two.
+        if (!(undoOpen && !card.isUndo)) card.actions.take(2).forEach { action ->
+          TextButton(onClick = { onAction(action) }, modifier = Modifier.testTag("overlay_result_action")) {
+            Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
         if (undoOpen && !card.isUndo) Box {
           TextButton(onClick = { undoOpen = false; onUndo() }, modifier = Modifier.testTag("overlay_result_undo")) {
             Text(ResultCardText.UNDO)

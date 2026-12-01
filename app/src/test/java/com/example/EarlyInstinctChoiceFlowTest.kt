@@ -35,7 +35,7 @@ import org.robolectric.annotation.Config
 
 /**
  * The Instinct choice appears without waiting for Gemini (Decisions takes 3 s here, within its 4 s limit): a touch cancels Gemini and
- * sends as before; a query leaves the card; a phone action replaces it with a plan to confirm, never runs.
+ * sends as before; a query leaves the card; a phone action is offered beside the buttons, never runs by itself.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -121,23 +121,26 @@ class EarlyInstinctChoiceFlowTest {
       val state = run.vm.floatingAssistant.value
       assertEquals("¿Cómo abro Spotify?", state.instinctChoice)
       assertFalse(state.instinctChecking)
-      assertEquals("No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?", state.status)
+      // The status does not change under the buttons: the reserved slot says it is not a phone action.
+      assertEquals("¿Envío a Instinct este texto o el audio original?", state.status)
+      assertTrue(state.instinctEarly)
+      assertNull(state.instinctLocalAction)
       assertFalse(run.dispatched())
       assertEquals("The audio stays for «Enviar audio»", "original", run.audio.readText())
     } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
 
-  @Test fun aPhoneActionFromGeminiReplacesTheCardWithAConfirmationAndRunsNothing() = runTest {
+  @Test fun aPhoneActionFromGeminiIsOfferedBesideTheButtonsAndRunsNothing() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val run = record("app_open")
     try {
       advanceUntilIdle()
       val state = run.vm.floatingAssistant.value
-      assertNull(state.instinctChoice)
+      assertEquals("The Instinct buttons stay", "¿Cómo abro Spotify?", state.instinctChoice)
       assertFalse(state.instinctChecking)
-      assertTrue("The phone action is a plan to confirm", state.workflowLines.isNotEmpty())
-      assertTrue(state.workflowActive)
-      assertTrue("It waits for «Confirmar»", state.needsConfirmation)
+      assertTrue("Offered in the reserved slot", state.instinctLocalAction != null && state.instinctEarly)
+      assertFalse("No new confirmation replaces the card", state.needsConfirmation)
+      assertTrue(state.workflowLines.isEmpty())
       assertFalse(run.dispatched())
       assertNull("Nothing was sent or started", shadowOf(app).nextStartedActivity)
       assertEquals(1L, LocalCounters.peek()[LocalCounters.Key.EARLY_INSTINCT_REPLACED])

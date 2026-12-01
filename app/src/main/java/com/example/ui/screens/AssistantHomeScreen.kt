@@ -73,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -398,6 +399,17 @@ private fun HomeContent(
       run {
         InstinctSummaryCard(instinct, modifier = reveal(5)) { onOpenSettings(SettingsKeys.PROPOSALS) }
       }
+      // The panel's history and quick actions open in the panel itself, where they run.
+      val context = LocalContext.current
+      TextButton(onClick = {
+        runCatching {
+          context.startActivity(Intent(context, AssistActivity::class.java).apply {
+            action = Intent.ACTION_ASSIST
+            putExtra(AssistActivity.EXTRA_RECENT_ACTIONS, true)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+          })
+        }
+      }, modifier = reveal(6).testTag("home_recent_actions")) { Text(stringResource(R.string.home_recent_actions)) }
     }
   }
 }

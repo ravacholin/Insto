@@ -18,6 +18,15 @@ data class ActionResultCard(
   val undoUntil: Long? = null,
   /** The card answers an undo: no second «Deshacer». */
   val isUndo: Boolean = false,
+  /**
+   * Android has not reported the new state yet: the card says so discreetly and is replaced, for this same [id] only,
+   * once the check is conclusive or its time is up. Never a reason to run the action again.
+   */
+  val verifying: Boolean = false,
+  /** Which action the card belongs to: a late check or undo updates only the card with its own id. */
+  val id: Long = 0,
+  /** Follow-ups on what the action touched (an Omniremote device): typed, few ([InfoActions]). */
+  val actions: List<InfoAction> = emptyList(),
 )
 
 /** What a «Deshacer» puts back. Only what is really reversible; never a message, a call or an app opened. */
@@ -114,6 +123,14 @@ object ResultCardText {
         reason = detail.trim().takeIf { it.isNotEmpty() && it != summary } ?: clean.takeIf { it.isNotEmpty() } ?: "sin motivo conocido")
       else -> ActionResultCard(verdict, title(verdict), clean.ifBlank { summary }, undoUntil = undoUntil)
     }
+  }
+
+  const val CHECKING = "Comprobando…"
+
+  /** While Android has not reported the new state: what was said, and a discreet «Comprobando…». */
+  fun checking(command: PhoneCommand, message: String, id: Long): ActionResultCard {
+    val summary = runCatching { PhoneCommandCodec.summary(command) }.getOrDefault("")
+    return ActionResultCard(OutcomeVerdict.INDETERMINATE, CHECKING, message.trim().ifBlank { summary }, verifying = true, id = id)
   }
 
   /** The card after «Deshacer»: never offers another. */

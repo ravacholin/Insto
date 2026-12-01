@@ -1,6 +1,7 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +27,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.phone.InfoAction
 import com.example.phone.InfoAnswer
 import com.example.phone.ResultCardText
 
@@ -32,9 +35,11 @@ import com.example.phone.ResultCardText
  * An answer with data on the panel: what was asked in small capitals, the datum big (a temperature, a percentage),
  * where or when it applies, the detail rows and, at the foot, where it comes from. Without a number the rows carry
  * the answer at reading size. Long lists (the agenda) scroll inside the card. TalkBack hears the full sentence once.
+ * A few actions on the data ([InfoAnswer.actions]) sit in one quiet row above the foot; an event row with its own
+ * action opens that event when touched.
  */
 @Composable
-fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Modifier) {
+fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Modifier, onAction: (InfoAction) -> Unit = {}) {
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
   Surface(
@@ -67,7 +72,21 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
             verticalArrangement = Arrangement.spacedBy(10.dp),
             modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
           ) {
-            answer.rows.forEach { AnswerRow(it) }
+            answer.rows.forEach { row ->
+              val action = row.action
+              if (action == null) AnswerRow(row)
+              else Column(Modifier.fillMaxWidth().clickable(onClickLabel = action.label) { onAction(action) }
+                .testTag("overlay_answer_row_action")) { AnswerRow(row) }
+            }
+          }
+        }
+      }
+      // Kept apart from the sentence TalkBack reads: each action is its own button.
+      if (answer.actions.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth().testTag("overlay_answer_actions")) {
+        answer.actions.take(com.example.phone.InfoActions.MAX).forEach { action ->
+          TextButton(onClick = { onAction(action) }, modifier = Modifier.heightIn(min = 40.dp)) {
+            Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
         }
       }

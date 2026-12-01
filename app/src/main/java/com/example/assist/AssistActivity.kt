@@ -42,6 +42,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 
 class AssistActivity : ComponentActivity() {
   private val viewModel: MainViewModel by viewModels()
@@ -50,16 +51,22 @@ class AssistActivity : ComponentActivity() {
 
   /**
    * Closes the panel once its result card has been seen: after the «Deshacer» window, or [RESULT_LINGER_MILLIS]
-   * without one; an undo's own card gets the same moment. A new request clears the card and keeps the panel open.
+   * without one; an undo's own card gets the same moment. A card still «Comprobando…» waits for its check (bounded by
+   * the verifier's own limit). A new request clears the card and keeps the panel open.
    */
   private fun closeAfterResult(first: com.example.phone.ActionResultCard) {
     resultClose?.cancel()
     resultClose = lifecycleScope.launch {
       var shown = first
       while (true) {
-        val linger = shown.undoUntil?.let { (it - System.currentTimeMillis()).coerceAtLeast(0L) + 400L } ?: RESULT_LINGER_MILLIS
-        kotlinx.coroutines.delay(linger)
-        val now = viewModel.floatingAssistant.value.resultCard ?: return@launch
+        val linger = when {
+          shown.verifying -> com.example.phone.OutcomeSettling.MEDIA_MILLIS + 500L
+          else -> shown.undoUntil?.let { (it - System.currentTimeMillis()).coerceAtLeast(0L) + 400L } ?: RESULT_LINGER_MILLIS
+        }
+        val changed = kotlinx.coroutines.withTimeoutOrNull(linger) {
+          viewModel.floatingAssistant.first { it.resultCard != shown }
+        }
+        val now = (changed ?: viewModel.floatingAssistant.value).resultCard ?: return@launch
         if (now == shown) { finish(); return@launch }
         shown = now
       }
@@ -103,6 +110,8 @@ class AssistActivity : ComponentActivity() {
     }
     if (savedInstanceState == null) receiveSharedText(intent)
     if (savedInstanceState == null) receiveScreenshotInvocation(intent)
+    // From the home screen: the panel opens with its recent actions shown.
+    if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_RECENT_ACTIONS, false) == true) viewModel.openRecentActions()
     // SCREEN_OFF is a protected system broadcast. Android also allows this registration before API 33.
     registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
     screenOffRegistered = true
@@ -294,10 +303,19 @@ class AssistActivity : ComponentActivity() {
             onInstinct = { viewModel.openFloatingInstinct { finish() } },
             onManualSend = { viewModel.openFloatingInstinctManually { finish() } },
             onInstinctChoice = { choice -> viewModel.chooseInstinctSend(choice) { finish() } },
+            onInstinctLocalAction = viewModel::runInstinctLocalAction,
+            onOpenRecent = viewModel::openRecentActions,
+            recentCallbacks = remember {
+              com.example.ui.components.RecentActionsCallbacks(onClose = viewModel::closeRecentActions,
+                onRepeat = viewModel::repeatRecentAction, onPin = viewModel::pinRecentAction,
+                onRunQuick = viewModel::runQuickAction, onUnpinQuick = viewModel::unpinQuickAction,
+                onClear = viewModel::clearRecentActions)
+            },
             onDismissOverlay = dismiss,
             simpleMode = carMode,
             learnedPhrases = phraseSuggestions,
             onUndo = viewModel::undoFloatingResult,
+            onInfoAction = viewModel::runInfoAction,
           )
         }
       }
@@ -381,6 +399,7 @@ class AssistActivity : ComponentActivity() {
     const val ACTION_OPEN_CHAT = "com.example.assist.ACTION_OPEN_CHAT"
     const val ACTION_RECORD_AUDIO = "com.example.assist.ACTION_RECORD_AUDIO"
     const val EXTRA_SCREEN_INVOCATION = "extra_screen_invocation"
+    const val EXTRA_RECENT_ACTIONS = "extra_recent_actions"
     /** How long a result card without «Deshacer» stays before the panel closes. */
     const val RESULT_LINGER_MILLIS = 2_500L
   }

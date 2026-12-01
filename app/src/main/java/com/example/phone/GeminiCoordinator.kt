@@ -3,6 +3,7 @@ package com.example.phone
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -39,7 +40,41 @@ class GeminiCoordinator(
    * extraction, Groq's chat and the shortcut resolver are skipped instead of left to fail. Local paths are unchanged.
    */
   private val online: () -> Boolean = { true },
+  /**
+   * Whether to start the extractions that run ahead of need (alongside Groq's confirmation, the fallback's alongside
+   * Decisions), from local evidence of their use ([SpeculationPolicy]). Never changes what is checked or accepted:
+   * without speculation the same extraction runs when it is needed, as it did before.
+   */
+  private val speculationGate: SpeculationGate = SpeculationGate.Always,
 ) {
+  /** An extraction started ahead of need, measured: used when awaited, discarded when cancelled first. */
+  private class Speculative(val deferred: Deferred<Result<InterpretationResult>>, val track: SpeculationTrack) {
+    @Volatile private var awaited = false
+
+    suspend fun await(): Result<InterpretationResult> {
+      awaited = true
+      track.needed()
+      val result = deferred.await()
+      val value = result.getOrNull()
+      when {
+        value is InterpretationResult.Failure -> track.failed(quota = value.kind == GeminiFailureKind.QUOTA)
+        value != null -> track.used()
+        else -> track.failed(quota = (result.exceptionOrNull() as? DecisionException)?.kind == GeminiFailureKind.QUOTA)
+      }
+      return result
+    }
+
+    fun cancel() {
+      if (!awaited) if (deferred.isCompleted) track.unused() else track.discarded()
+      deferred.cancel()
+    }
+  }
+
+  private fun CoroutineScope.speculate(op: SpeculativeOp, block: suspend () -> Result<InterpretationResult>): Speculative {
+    val track = SpeculationTrack(op, speculationGate)
+    return Speculative(async { try { track.call(); block() } finally { track.finished() } }, track)
+  }
+
   /**
    * Every interpretation, whatever produced it, passes the final [SemanticCommandGuard] here, once, before the
    * caller can preview or execute it. Confirmed plans run exactly the commands that passed this check.
@@ -192,17 +227,17 @@ class GeminiCoordinator(
           FallbackSpeculation.ALWAYS -> true
           FallbackSpeculation.WHEN_DEGRADED -> attempt.probe || breaker.degraded() || extractionHealth.openRecently()
           FallbackSpeculation.NEVER -> false
-        }
-        val speculative: Deferred<Result<InterpretationResult>>? = if (speculate) async {
+        } && speculationGate.allow(SpeculativeOp.FALLBACK_EXTRACTION)
+        val speculative: Speculative? = if (speculate) speculate(SpeculativeOp.FALLBACK_EXTRACTION) {
           try {
-            Result.success(extract(request, fallback, fallback = true, timeout = 6_000))
+            Result.success(extract(request, checkNotNull(fallback), fallback = true, timeout = 6_000))
           } catch (error: CancellationException) {
             throw error
           } catch (error: Exception) {
             Result.failure(error)
           }
         } else null
-        var prefetched: Deferred<Result<InterpretationResult>>? = null
+        var prefetched: Speculative? = null
         try {
           val decision = try {
             attempt?.let { classify(request, it) }
@@ -228,9 +263,10 @@ class GeminiCoordinator(
             DecisionAction.VERIFY -> {
               // The extraction the choice needs starts with Groq's confirmation, in the same budget, instead of after
               // it. Nothing of it is used, or runs, unless Groq confirms; the finally below cancels it on every exit.
-              if (verifier != null && extractsAfterVerification(request, local, steps, decision.choice)) {
+              if (verifier != null && extractsAfterVerification(request, local, steps, decision.choice) &&
+                speculationGate.allow(SpeculativeOp.PARALLEL_EXTRACTION)) {
                 GeminiDiagnostics.extraction()
-                prefetched = async { primaryExtraction(request) }
+                prefetched = speculate(SpeculativeOp.PARALLEL_EXTRACTION) { primaryExtraction(request) }
               }
               val confirmed = try {
                 verifier?.let {
@@ -394,9 +430,9 @@ class GeminiCoordinator(
   private suspend fun resolveStructured(
     request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
     stage: (String) -> Unit, choice: String? = null,
-    speculative: Deferred<Result<InterpretationResult>>? = null,
+    speculative: Speculative? = null,
     /** The same extraction, already started alongside Groq's confirmation: only what is still left is waited. */
-    prefetched: Deferred<Result<InterpretationResult>>? = null,
+    prefetched: Speculative? = null,
   ): InterpretationResult {
     if (prefetched == null) GeminiDiagnostics.extraction()
     val proposal = try {
@@ -453,7 +489,7 @@ class GeminiCoordinator(
   private suspend fun interpretWithFallback(
     request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
     stage: (String) -> Unit, failure: GeminiFailureKind?,
-    speculative: Deferred<Result<InterpretationResult>>? = null, choice: String? = null,
+    speculative: Speculative? = null, choice: String? = null,
   ): InterpretationResult {
     val provider = fallback ?: return unavailableRoute(request, local,
       failure ?: GeminiFailureKind.UNAVAILABLE,

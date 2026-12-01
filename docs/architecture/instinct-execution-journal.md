@@ -438,3 +438,14 @@ y pasa a `DISPATCHING` **antes** de tocar el teléfono (si no se puede escribir,
 mismo verificador (`ResultUndoPolicy.judgeUndo`; el calendario usa su propia comprobación) y termina en `VERIFIED`,
 `FAILED` o `UNCERTAIN`. No se informa a Instinct. Una fila `UNDO` que otro proceso dejó sin terminar se cierra como
 `UNCERTAIN` en la recuperación y nunca se repite. La tarjeta de Instinct en la pantalla principal no muestra estas filas.
+
+## 17. Historial del panel (transporte `PANEL`)
+
+Las acciones que la persona ejecuta desde el panel se escriben **una vez terminadas**, en una sola escritura y ya en
+estado terminal (`recordEnded`), con su comando estructurado (`PhoneCommandCodec`), un resumen y el estado observado.
+Por eso no hay nada que recuperar tras un cierre inesperado y la recuperación las saltea. No se informan a Instinct y
+`recent()` (lo que lista «ver ejecuciones») no las incluye. Solo se guardan comandos que vale la pena repetir
+(`PanelHistoryPolicy.recordable`): nunca mensajes, llamadas, contactos, archivos, notificaciones ni texto compartido.
+Rigen la retención y el tope de filas del diario; «Borrar historial» borra solo las filas `PANEL`. Repetir vuelve a
+decodificar el comando de la fila y lo ejecuta por la vía local de siempre; las fechas y horas absolutas se revisan
+con «Confirmar» y las vencidas no se reutilizan. Los accesos rápidos son rutinas configuradas de un paso.

@@ -33,8 +33,11 @@ internal object PanelUndo {
     val observation = when (reversal) {
       is PanelReversal.State -> {
         val reverted = InstinctUndoActions.revert(app, reversal.reversal)
-        val after = runCatching { AndroidActionOutcomeVerifier(app).read(command) }.getOrNull()
-        ResultUndoPolicy.judgeUndo(reversal.reversal, reverted, after)
+        val verifier = AndroidActionOutcomeVerifier(app)
+        fun judge() = ResultUndoPolicy.judgeUndo(reversal.reversal, reverted, runCatching { verifier.read(command) }.getOrNull())
+        // The torch, the ringer and Do not disturb report the undo asynchronously too: the same bounded wait.
+        val wait = if (reverted) OutcomeSettling.timeoutMillis(command, PhoneActionResult("", outcome = PhoneActionOutcome.COMPLETED)) else 0
+        OutcomeSettling.settleBlocking(judge(), wait, verifier.watch(command), reverify = ::judge)
       }
       is PanelReversal.Calendar -> {
         val result = runCatching { InstinctCalendarActions(app.contentResolver).undo(JSONObject(reversal.data)) }

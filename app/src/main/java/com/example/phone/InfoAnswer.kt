@@ -4,6 +4,10 @@ package com.example.phone
  * An answer with data for the floating panel (weather, agenda, health): what it shows first and big ([headline]),
  * what it shows as detail ([rows]) and where the data comes from ([source]). [spoken] is the full sentence, the same
  * text the panel had before: TalkBack reads it and the panel's status keeps it. Pure: nothing here touches Android.
+ *
+ * [actions] (and a row's [Row.action]) operate on the data shown, deterministically: each one is a structured command
+ * built from that data (a day, a real event id, the query itself), run like any local order, never text for an AI
+ * to interpret again. Few of them, only the pertinent ones ([InfoActions]).
  */
 data class InfoAnswer(
   val kind: Kind,
@@ -17,11 +21,12 @@ data class InfoAnswer(
   /** «SMN · medición de las 12:00»; null when it says nothing new. */
   val source: String? = null,
   val spoken: String,
+  val actions: List<InfoAction> = emptyList(),
 ) {
   enum class Kind { TEMPERATURE, RAIN, AGENDA, TEXT }
 
   /** A detail line: an optional [lead] (a name or an hour), the [text] and an optional [note] below it. */
-  data class Row(val lead: String?, val text: String, val note: String? = null)
+  data class Row(val lead: String?, val text: String, val note: String? = null, val action: InfoAction? = null)
 
   companion object {
     /** Non-breaking space: «24,3 °C» and «40 %» never break apart. */
@@ -37,4 +42,15 @@ data class InfoAnswer(
     fun percent(value: Int) = "$value$NBSP%"
     fun percentRange(min: Int, max: Int) = if (min == max) percent(min) else "$min–$max$NBSP%"
   }
+}
+
+/** An action on the data of an [InfoAnswer] or a result card. Typed, so nothing is ever re-read from text. */
+sealed interface InfoAction {
+  val label: String
+
+  /** A structured command, run as a new local request: its checks, permissions and confirmations apply. */
+  data class Run(override val label: String, val command: PhoneCommand) : InfoAction
+
+  /** One calendar event by its real id (never looked up again by title): handed to the calendar app. */
+  data class OpenEvent(override val label: String, val eventId: Long, val beginMillis: Long, val endMillis: Long) : InfoAction
 }
