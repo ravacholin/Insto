@@ -1,34 +1,122 @@
 package com.example.ui
 
 import android.app.Application
+import com.example.phone.CommandEditor
+import com.example.phone.ConfiguredRoutine
 import com.example.phone.OutcomeVerdict
+import com.example.phone.PhoneCommandCodec
+import com.example.phone.PlatformAction
 import com.example.phone.PanelHistory
 import com.example.phone.PanelHistoryPolicy
 import com.example.phone.PhoneCommand
-import com.example.phone.ResultCardText
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
+import org.json.JSONArray
+import org.json.JSONObject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** The panel's compact list of recent actions and quick actions, as shown. Null in the panel's state while closed. */
-data class RecentActions(val quick: List<Quick>, val entries: List<Item>, val message: String? = null) {
-  data class Quick(val name: String)
-  data class Item(
+/**
+ * The panel's recent and quick actions, as shown. Null in the panel's state while closed. Built by
+ * [RecentActionsModel] from the journal's rows; every button names an id the view model reads again from disk.
+ */
+data class RecentActions(
+  val quick: List<Quick>,
+  val days: List<Day>,
+  val suggestions: List<Suggestion> = emptyList(),
+  val message: String? = null,
+  /**
+   * Why nothing can run now (a request in progress, a draft, a confirmation), or null when a tap runs. Set by the view
+   * model from the same rule its execution checks ([MainViewModel.structuredBlock]); never decided by the screen.
+   */
+  val blocked: String? = null,
+) {
+  val empty: Boolean get() = days.isEmpty()
+
+  data class Quick(val name: String, val icon: ActionIcon, val steps: Int)
+
+  /** A frequent action not pinned yet, offered to pin (never pinned without a tap). [id] is its latest run. */
+  data class Suggestion(val id: String, val title: String, val icon: ActionIcon)
+
+  data class Day(val label: String, val groups: List<Group>)
+
+  /**
+   * Structurally identical commands ([RecentActionsModel.canonical]) shown once, with how many times and when last;
+   * each run stays a row of its own ([runs]) and can be listed. [id] is the latest run's.
+   */
+  data class Group(
     val id: String,
     val title: String,
-    /** «14:05», or «28/11 14:05» on another day. */
+    val icon: ActionIcon,
     val time: String,
-    /** What was observed: «Hecho», «Se lo pasé a la app», «No se pudo», «No pude confirmarlo». */
-    val result: String,
-    val failed: Boolean,
+    val status: Status,
+    val runs: List<Run>,
+    val primary: Primary,
     val canPin: Boolean,
-    /** Its date already passed: it cannot be repeated as it was. */
+    /** The quick action that runs exactly this command, if any: «Desfijar» in the menu. */
+    val pinnedAs: String?,
+    val fields: List<com.example.phone.CommandEditor.Field>,
+    /** Its date already passed: it is edited, never repeated as it was. */
     val stale: Boolean,
-  )
+  ) {
+    val count: Int get() = runs.size
+    val ids: List<String> get() = runs.map { it.id }
+  }
+
+  data class Run(val id: String, val time: String, val status: Status)
+
+  /** What was observed, each with its own mark and words (never by colour alone). */
+  enum class Status(val label: String) {
+    DONE("Hecho"), HANDED_OFF("Se lo pasé a la app"), FAILED("No se pudo"), UNKNOWN("No pude confirmarlo");
+
+    companion object {
+      fun of(verdict: OutcomeVerdict): Status = when (verdict) {
+        OutcomeVerdict.VERIFIED -> DONE
+        OutcomeVerdict.NOT_OBSERVABLE -> HANDED_OFF
+        OutcomeVerdict.NOT_ACHIEVED -> FAILED
+        OutcomeVerdict.INDETERMINATE -> UNKNOWN
+      }
+    }
+  }
+
+  /**
+   * The group's main button. [REPEAT] runs it again; [RETRY] tries a failed one again; [CHECK] reads the phone's state
+   * for one whose result is unknown and never runs it by itself; [EDIT] for one whose date passed.
+   */
+  enum class Primary(val label: String) { REPEAT("Repetir"), RETRY("Reintentar"), CHECK("Revisar"), EDIT("Editar") }
+}
+
+/** The kind of action, for its icon. */
+enum class ActionIcon { TIMER, ALARM, VOLUME, BRIGHTNESS, TORCH, MEDIA, MODE, EVENT, WEATHER, CALENDAR, APP, MAP, REMOTE, ROUTINE, OTHER;
+  companion object {
+    fun of(command: PhoneCommand): ActionIcon = when (command) {
+      is PhoneCommand.Timer, is PhoneCommand.Stopwatch -> TIMER
+      is PhoneCommand.Alarm, is PhoneCommand.ClockList -> ALARM
+      is PhoneCommand.Volume -> VOLUME
+      is PhoneCommand.Torch -> TORCH
+      is PhoneCommand.Media, is PhoneCommand.MusicSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.YouTubeSearch -> MEDIA
+      is PhoneCommand.TemporaryMode, PhoneCommand.EndMode -> MODE
+      is PhoneCommand.CalendarEvent -> EVENT
+      is PhoneCommand.OpenApp, is PhoneCommand.Camera, is PhoneCommand.Settings -> APP
+      is PhoneCommand.Navigate, is PhoneCommand.MapSearch -> MAP
+      is PhoneCommand.Platform -> when {
+        command.action == PlatformAction.BRIGHTNESS || command.action == PlatformAction.DISPLAY_SETTINGS -> BRIGHTNESS
+        command.action == PlatformAction.WEATHER_TEMPERATURE || command.action == PlatformAction.WEATHER_RAIN -> WEATHER
+        command.action == PlatformAction.CALENDAR_AGENDA || command.action == PlatformAction.CALENDAR_QUERY -> CALENDAR
+        command.action in setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON,
+          PlatformAction.DND_ON, PlatformAction.DND_OFF) -> MODE
+        com.example.phone.InstinctCapabilities.isOmniremote(command) -> REMOTE
+        command.action == PlatformAction.ROUTINE_RUN -> ROUTINE
+        else -> OTHER
+      }
+      else -> OTHER
+    }
+  }
 }
 
 internal object RecentActionsText {
@@ -38,7 +126,88 @@ internal object RecentActionsText {
     return SimpleDateFormat(pattern, Locale.ROOT).format(Date(at))
   }
 
-  fun today(now: Long): String = SimpleDateFormat("yyyy-MM-dd", Locale.ROOT).format(Date(now))
+  fun clock(at: Long, zone: TimeZone): String = SimpleDateFormat("HH:mm", Locale.ROOT).apply { timeZone = zone }.format(Date(at))
+
+  /** «Hoy», «Ayer», or «lunes 30/11», in the device's zone. */
+  fun day(at: Long, now: Long, zone: TimeZone): String {
+    fun dayIndex(millis: Long): Long = (millis + zone.getOffset(millis)) / 86_400_000L
+    return when (dayIndex(now) - dayIndex(at)) {
+      0L -> "Hoy"
+      1L -> "Ayer"
+      else -> SimpleDateFormat("EEEE d/MM", Locale.forLanguageTag("es-AR")).apply { timeZone = zone }.format(Date(at))
+    }
+  }
+}
+
+/** The pure part of the list: grouping, days, statuses, the main button and the suggestions. Local and cheap. */
+internal object RecentActionsModel {
+  /** Suggestions: at least this many runs in [SUGGEST_DAYS] days, recency-weighted. */
+  const val SUGGEST_MIN_RUNS = 3
+  /** The journal keeps a week ([com.example.phone.ExecutionJournalPolicy]): the window cannot be longer. */
+  const val SUGGEST_DAYS = 7
+  const val SUGGEST_MAX = 2
+  private const val HALF_LIFE_DAYS = 5.0
+
+  /**
+   * The command and its parameters in one canonical text: keys sorted at every level, so two commands are the same
+   * group only when their structure and values are the same (not when their descriptions read alike).
+   */
+  fun canonical(command: PhoneCommand): String = canonical(PhoneCommandCodec.encode(command))
+
+  private fun canonical(value: Any?): String = when (value) {
+    is JSONObject -> value.keys().asSequence().sorted().joinToString(",", "{", "}") { "\"$it\":" + canonical(value.opt(it)) }
+    is JSONArray -> (0 until value.length()).joinToString(",", "[", "]") { canonical(value.opt(it)) }
+    // Embedded JSON (an Omniremote capability's parameters) is compared structurally too.
+    is String -> runCatching { if (value.startsWith("{")) canonical(JSONObject(value)) else null }.getOrNull() ?: JSONObject.quote(value)
+    null, JSONObject.NULL -> "null"
+    else -> value.toString()
+  }
+
+  fun build(entries: List<PanelHistory.Entry>, quick: List<ConfiguredRoutine>, now: Long, zone: TimeZone = TimeZone.getDefault()): RecentActions {
+    val pinned = quick.mapNotNull { routine -> routine.commands.singleOrNull()?.let { canonical(it) to routine.name } }.toMap()
+    val groups = entries.sortedByDescending { it.at }.groupBy { canonical(it.command) }.map { (key, runs) ->
+      val latest = runs.first()
+      val status = RecentActions.Status.of(latest.verdict)
+      val stale = PanelHistoryPolicy.stale(latest.command, now, zone)
+      latest.at to RecentActions.Group(
+        id = latest.id, title = latest.summary, icon = ActionIcon.of(latest.command), time = RecentActionsText.clock(latest.at, zone),
+        status = status,
+        runs = runs.map { RecentActions.Run(it.id, RecentActionsText.time(it.at, now), RecentActions.Status.of(it.verdict)) },
+        primary = when {
+          stale -> RecentActions.Primary.EDIT
+          status == RecentActions.Status.FAILED -> RecentActions.Primary.RETRY
+          status == RecentActions.Status.UNKNOWN -> RecentActions.Primary.CHECK
+          else -> RecentActions.Primary.REPEAT
+        },
+        canPin = PanelHistoryPolicy.pinnable(latest.command) && key !in pinned,
+        pinnedAs = pinned[key],
+        fields = CommandEditor.fields(latest.command, zone),
+        stale = stale)
+    }
+    val days = groups.groupBy { (at, _) -> RecentActionsText.day(at, now, zone) }
+      .map { (label, list) -> RecentActions.Day(label, list.map { it.second }) }
+    return RecentActions(quick.map { RecentActions.Quick(it.name, it.commands.singleOrNull()?.let(ActionIcon::of) ?: ActionIcon.ROUTINE, it.commands.size) },
+      days, suggestions(entries, pinned.keys, now))
+  }
+
+  /**
+   * Frequent actions worth a quick action: pinnable, not pinned, run at least [SUGGEST_MIN_RUNS] times in the last
+   * [SUGGEST_DAYS] days, ranked by runs weighted by recency (a run loses half its weight every [HALF_LIFE_DAYS] days).
+   * Only offered: pinning takes a tap.
+   */
+  fun suggestions(entries: List<PanelHistory.Entry>, pinned: Set<String>, now: Long): List<RecentActions.Suggestion> {
+    val since = now - SUGGEST_DAYS * 86_400_000L
+    return entries.filter { it.at in since..now && PanelHistoryPolicy.pinnable(it.command) }
+      .groupBy { canonical(it.command) }
+      .filter { (key, runs) -> key !in pinned && runs.size >= SUGGEST_MIN_RUNS }
+      .map { (_, runs) ->
+        val score = runs.sumOf { Math.pow(0.5, (now - it.at) / 86_400_000.0 / HALF_LIFE_DAYS) }
+        val latest = runs.maxBy { it.at }
+        Triple(score, latest.at, RecentActions.Suggestion(latest.id, latest.summary, ActionIcon.of(latest.command)))
+      }
+      .sortedWith(compareByDescending<Triple<Double, Long, RecentActions.Suggestion>> { it.first }.thenByDescending { it.second })
+      .take(SUGGEST_MAX).map { it.third }
+  }
 }
 
 /**
@@ -52,25 +221,59 @@ internal class RecentActionsController(
   private val show: (RecentActions?) -> Unit,
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
+  /**
+   * Each opening of the history is one generation; closing starts another. A load, a pin or a deletion that ends
+   * after its generation changed is dropped: a late result never reopens a closed history nor replaces a newer one.
+   */
+  private var generation = 0L
+  private var open = false
+  private var loading: Job? = null
+  /** The last list shown, so a message or a refresh keeps it while the next load runs. */
+  private var shown: RecentActions? = null
+
+  /** The open history's generation, or null while closed: a tap carries it across its suspensions. */
+  fun token(): Long? = generation.takeIf { open }
+
+  /** Whether [token] is still the history on screen (nothing closed or reopened it meanwhile). */
+  fun isCurrent(token: Long): Boolean = open && token == generation
+
   fun open(message: String? = null) {
-    scope.launch { show(withContext(io) { load() }.copy(message = message)) }
+    if (!open) { open = true; generation++ }
+    reload(message)
   }
 
-  fun close() = show(null)
+  /** A short message on the open history, without reloading it; nothing when it is closed. */
+  fun note(message: String) {
+    if (!open) return
+    shown?.let { publish(it.copy(message = message)) } ?: reload(message)
+  }
 
-  private fun load(): RecentActions {
-    val now = clock()
-    val today = RecentActionsText.today(now)
-    val quick = PanelHistory.quickActions(app).map { RecentActions.Quick(it.name) }
-    val pinned = PanelHistory.quickActions(app).mapNotNull { it.commands.singleOrNull() }.toSet()
-    val entries = PanelHistory.recent(app).map { entry ->
-      RecentActions.Item(entry.id, entry.summary, RecentActionsText.time(entry.at, now), ResultCardText.title(entry.verdict),
-        failed = entry.verdict == OutcomeVerdict.NOT_ACHIEVED,
-        canPin = PanelHistoryPolicy.pinnable(entry.command) && entry.command !in pinned,
-        stale = PanelHistoryPolicy.replay(entry.command, now, today) is PanelHistoryPolicy.Replay.Stale)
+  fun close() {
+    loading?.cancel()
+    loading = null
+    open = false
+    generation++
+    shown = null
+    show(null)
+  }
+
+  /** Loads again for the open history; the previous load, if any, is cancelled and its result ignored. */
+  private fun reload(message: String? = null) {
+    val token = generation
+    loading?.cancel()
+    loading = scope.launch {
+      val loaded = withContext(io) { load() }
+      if (isCurrent(token)) publish(loaded.copy(message = message))
     }
-    return RecentActions(quick, entries)
   }
+
+  private fun publish(recent: RecentActions) {
+    shown = recent
+    show(recent)
+  }
+
+  private fun load(): RecentActions =
+    RecentActionsModel.build(PanelHistory.recent(app, PanelHistoryPolicy.LIMIT), PanelHistory.quickActions(app), clock())
 
   /** The command of history entry [id], read again from the journal: never rebuilt from the text shown. */
   suspend fun command(id: String): PhoneCommand? = withContext(io) { PanelHistory.entry(app, id)?.command }
@@ -79,24 +282,39 @@ internal class RecentActionsController(
   suspend fun quick(name: String): List<PhoneCommand>? =
     withContext(io) { PanelHistory.quickActions(app).firstOrNull { it.name == name }?.commands }
 
-  fun pin(id: String) = scope.launch {
-    val message = withContext(io) {
+  /**
+   * A change to the history or the quick actions: written off the main thread, then the open history is reloaded
+   * with [done]'s message, only if it is still the same opening. Closed meanwhile, the change is kept and nothing
+   * is shown.
+   */
+  private fun change(done: suspend () -> String) {
+    val token = token() ?: return
+    scope.launch {
+      val message = done()
+      if (isCurrent(token)) reload(message)
+    }
+  }
+
+  fun pin(id: String) = change {
+    withContext(io) {
       val command = PanelHistory.entry(app, id)?.command ?: return@withContext "Esa acción ya no está en el historial."
       when (val pin = PanelHistory.pin(app, command)) {
         is PanelHistory.Pin.Pinned -> "Fijada como «${pin.name}»."
         is PanelHistory.Pin.Refused -> pin.reason
       }
     }
-    open(message)
   }
 
-  fun unpin(name: String) = scope.launch {
-    val removed = withContext(io) { PanelHistory.unpin(app, name) }
-    open(if (removed) "Acceso rápido quitado." else "No se pudo quitar el acceso rápido.")
+  fun unpin(name: String) = change {
+    if (withContext(io) { PanelHistory.unpin(app, name) }) "Acceso rápido quitado." else "No se pudo quitar el acceso rápido."
   }
 
-  fun clear() = scope.launch {
-    val cleared = withContext(io) { PanelHistory.clear(app) }
-    open(if (cleared) "Historial borrado. Los accesos rápidos siguen." else "No se pudo borrar el historial.")
+  /** Deletes the runs [ids] (one entry or a whole group of repeats); the quick actions stay. */
+  fun delete(ids: List<String>) = change {
+    if (withContext(io) { PanelHistory.delete(app, ids) }) "Eliminado del historial." else "No se pudo eliminar."
+  }
+
+  fun clear() = change {
+    if (withContext(io) { PanelHistory.clear(app) }) "Historial borrado. Los accesos rápidos siguen." else "No se pudo borrar el historial."
   }
 }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * The Instinct choice («Enviar texto / Enviar audio / Editar») shown as soon as the transcript is ready, while
@@ -42,6 +43,7 @@ class EarlyInstinctChoice(
   /** The current card's operation; a finished or cancelled one never matches again. */
   private var operation = 0L
   private var offer: Pair<Long, InterpretationResult.Plan>? = null
+  /** The measure of the current card's interpretation until it ends: answered, offered and taken or left, cancelled. */
   private var track: SpeculationTrack? = null
 
   /** True while the interpretation behind the shown card has not answered. */
@@ -50,6 +52,10 @@ class EarlyInstinctChoice(
   /**
    * Starts [interpret] for the card of [generation]. [deliver] runs once, only if the interpretation ends first and
    * [isCurrent] still holds for that generation.
+   *
+   * Metrics, one terminal result each: a failure, «nothing for the phone» (unused), an offer taken (used) or left
+   * (unused, offered), or a cancellation (before or after a provider was reached: the interpretation runs with its
+   * own [InterpretationTimings], which records whether Decisions, the extraction or the fallback started).
    */
   fun start(
     generation: Long,
@@ -61,37 +67,47 @@ class EarlyInstinctChoice(
     LocalCounters.add(LocalCounters.Key.EARLY_INSTINCT_SHOWN)
     val op = ++operation
     this.generation = generation
-    val measured = SpeculationTrack(SpeculativeOp.EARLY_INTERPRETATION, gate).also { track = it }
+    val measure = SpeculationTrack(SpeculativeOp.EARLY_INTERPRETATION, gate).also { track = it }
+    val timings = InterpretationTimings()
     // Lazy: the operation and the job are known before the body can run, even on an immediate dispatcher.
     val launched = scope.launch(start = CoroutineStart.LAZY) {
-      measured.call()
       val result = try {
-        interpret()
+        withContext(timings) { interpret() }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
         null
       }
-      measured.finished()
+      if (timings.providerStarted()) measure.call()
+      measure.finished()
       // Cancelled, replaced by another card or another request: a late answer changes nothing.
       if (op != operation || this@EarlyInstinctChoice.generation != generation || !isCurrent(generation)) {
-        measured.discarded()
+        measure.discarded()
         return@launch
       }
       job = null
-      track = null
       val outcome = result?.let(::outcome) ?: Outcome.Keep
       when {
-        outcome is Outcome.Offer -> measured.used()
-        result == null -> measured.failed(quota = false)
-        result is InterpretationResult.Failure -> measured.failed(quota = result.kind == GeminiFailureKind.QUOTA)
-        else -> measured.unused()
+        // Offered only: counted when the person takes it ([takeOffer]) or leaves it ([cancel]).
+        outcome is Outcome.Offer -> measure.offered()
+        result == null -> measure.failed(quota = false)
+        result is InterpretationResult.Failure -> measure.failed(quota = result.kind == GeminiFailureKind.QUOTA)
+        else -> measure.unused()
       }
+      if (measure.ended) track = null
       if (outcome is Outcome.Offer) {
         offer = op to outcome.plan
         LocalCounters.add(LocalCounters.Key.EARLY_INSTINCT_REPLACED)
       }
       deliver(outcome)
+    }
+    // Cancelled before or while running (also before its body ever ran): exactly one «discarded», after the
+    // interpretation's own cleanup, so whether a provider was reached is known.
+    launched.invokeOnCompletion { cause ->
+      if (cause != null && !measure.ended) {
+        if (timings.providerStarted()) measure.call()
+        measure.discarded()
+      }
     }
     job = launched
     launched.start()
@@ -111,11 +127,14 @@ class EarlyInstinctChoice(
 
   /**
    * The person touched the offered phone action: its plan, once, only for the card of [generation]. Everything else
-   * for the card ends here, so neither a button nor a late answer can be accepted after it.
+   * for the card ends here, so neither a button nor a late answer can be accepted after it. Only this counts the
+   * interpretation as used.
    */
   fun takeOffer(generation: Long): InterpretationResult.Plan? {
     val (op, plan) = offer ?: return null
     if (op != operation || this.generation != generation) return null
+    track?.used()
+    track = null
     cancel()
     LocalCounters.add(LocalCounters.Key.EARLY_INSTINCT_LOCAL_RUN)
     return plan
@@ -123,8 +142,8 @@ class EarlyInstinctChoice(
 
   /** Closing the panel, editing or a new request. */
   fun cancel() {
-    // An interpretation still running is thrown away: Gemini may have counted the call already.
-    if (job?.isActive == true) track?.discarded()
+    // An offer shown and left: offered, not chosen. A running interpretation reports itself on completion.
+    if (job?.isActive != true) track?.unused()
     track = null
     job?.cancel()
     job = null

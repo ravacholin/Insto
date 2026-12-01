@@ -221,27 +221,45 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
 
   /**
    * A local action that already ended, in one write: its row is terminal from the start, so a crash never leaves it
-   * for the recovery. [command] is the structured command ([PhoneCommandCodec]); [line] its short summary.
+   * for the recovery. [command] is the structured command ([PhoneCommandCodec]); [line] its short summary. With
+   * [messageId], the row's identity is the caller's (one execution, one row: a second write of it is ignored).
    */
   internal fun recordEnded(transport: ExecutionTransport, line: String, command: String, state: ExecutionState,
-    result: String?, attribution: ExecutionAttribution? = null): ExecutionRecord? = transaction { db ->
+    result: String?, attribution: ExecutionAttribution? = null, messageId: String? = null, at: Long? = null): ExecutionRecord? = transaction { db ->
     require(state.terminal)
     val now = clock()
-    val id = transport.name.lowercase() + "-" + java.util.UUID.randomUUID()
-    val record = ExecutionRecord(ExecutionIds.of(id, 0), id, 0, transport, line, now, now, state, command = command,
+    val id = messageId ?: (transport.name.lowercase() + "-" + java.util.UUID.randomUUID())
+    val record = ExecutionRecord(ExecutionIds.of(id, 0), id, 0, transport, line, at?.coerceAtMost(now) ?: now, now, state, command = command,
       result = result?.take(MAX_TEXT), owner = owner, attribution = attribution)
     if (db.insertWithOnConflict("executions", null, values(record), SQLiteDatabase.CONFLICT_IGNORE) == -1L) null else record
   }
 
-  /** The rows of one [transport], newest first. */
+  /**
+   * What a later check of the panel's execution [executionId] observed. Only updates its own row: a row deleted by
+   * «Borrar historial» is never written again. Only the panel's rows ([ExecutionTransport.PANEL]).
+   */
+  internal fun settlePanel(executionId: String, state: ExecutionState, result: String?, attribution: ExecutionAttribution?): Boolean =
+    transaction { db ->
+      require(state.terminal)
+      db.update("executions", ContentValues().apply {
+        put("state", state.name); put("result", result?.take(MAX_TEXT)); put("attribution", attribution?.name); put("updated_at", clock())
+      }, "execution_id = ? AND transport = ?", arrayOf(executionId, ExecutionTransport.PANEL.name)) == 1
+    }
+
+  /** The rows of one [transport], newest execution first (by when it ran, not when its check ended). */
   internal fun recentOf(transport: ExecutionTransport, limit: Int): List<ExecutionRecord> =
-    database().rawQuery("SELECT * FROM executions WHERE transport = ? ORDER BY updated_at DESC LIMIT ?",
+    database().rawQuery("SELECT * FROM executions WHERE transport = ? ORDER BY received_at DESC, updated_at DESC LIMIT ?",
       arrayOf(transport.name, limit.toString())).use(::records)
 
   /** Deletes every row of [transport] (only the panel's history uses it). Returns how many went. */
   internal fun deleteTransport(transport: ExecutionTransport): Int = transaction { db ->
     require(transport == ExecutionTransport.PANEL)
     db.delete("executions", "transport = ?", arrayOf(transport.name))
+  }
+
+  /** Deletes the panel's rows [ids] (one entry or a group of repeats); never another transport's. */
+  internal fun deletePanel(ids: Collection<String>): Int = transaction { db ->
+    ids.distinct().sumOf { db.delete("executions", "execution_id = ? AND transport = ?", arrayOf(it, ExecutionTransport.PANEL.name)) }
   }
 
   /** Rows not terminal: the recovery's input. */

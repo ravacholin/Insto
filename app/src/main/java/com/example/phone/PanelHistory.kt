@@ -10,8 +10,11 @@ import java.io.File
  * messages, calls, contacts, files, notifications or shared text, no audio, screenshots or conversation.
  */
 object PanelHistoryPolicy {
-  /** How many actions the history shows; the journal's own retention (7 days, bounded rows) prunes the rest. */
-  const val LIMIT = 20
+  /**
+   * How many runs the history reads (grouped, they show as fewer lines; the suggestions count them); the journal's
+   * own retention (7 days, bounded rows) prunes the rest.
+   */
+  const val LIMIT = 60
 
   fun recordable(command: PhoneCommand): Boolean = when (command) {
     is PhoneCommand.Volume, is PhoneCommand.Torch, is PhoneCommand.Media, is PhoneCommand.TemporaryMode, PhoneCommand.EndMode,
@@ -35,24 +38,60 @@ object PanelHistoryPolicy {
   sealed interface Replay {
     /** Runs as it is: a relative value (a 12-minute timer is a new 12-minute timer) or a state to set. */
     data class Run(val command: PhoneCommand) : Replay
-    /** Absolute dates and times: shown for review and run only after «Confirmar», so nothing duplicates silently. */
-    data class Review(val command: PhoneCommand) : Replay
-    /** Its date already passed: never reused silently with another one. */
+    /**
+     * Absolute dates and times, or an alarm that may already exist: shown for review and run only after «Confirmar»,
+     * so nothing duplicates silently. [note] says what to check.
+     */
+    data class Review(val command: PhoneCommand, val note: String = REVIEW_DATE) : Replay
+    /** Its moment already passed: never moved silently to another day. It can still be edited and run. */
     data class Stale(val reason: String) : Replay
   }
 
-  /** [today] is the device's date, «yyyy-MM-dd». */
-  fun replay(command: PhoneCommand, now: Long, today: String): Replay = when (command) {
-    is PhoneCommand.Alarm -> if (command.date != null && command.date < today)
-      Replay.Stale("La fecha de esa alarma ya pasó. Pedí la alarma de nuevo con la fecha que quieras.") else Replay.Review(command)
+  const val REVIEW_DATE = "Revisá la fecha y la hora antes de confirmar"
+
+  /**
+   * How [command] comes back at [now], in the device's [zone] (read at each call: a change of time zone or of the
+   * system clock is seen the next time). Dates are compared with their time, never by the day alone: an alarm for
+   * today at 07:30 is stale at 08:00. Durations are relative (a timer, a mode «for 30 minutes»): they run as they
+   * were. Called again when a review is confirmed, so a moment that passed while it was on screen is refused.
+   */
+  fun replay(command: PhoneCommand, now: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Replay = when (command) {
+    is PhoneCommand.Alarm -> when {
+      // A repeating alarm has no date to expire; confirming avoids a second copy of one that is still set.
+      command.days.isNotEmpty() -> Replay.Review(command, "Es una alarma que se repite: revisá que no esté ya puesta")
+      // Without a date the Clock sets the next time it is that hour: never stale, reviewed for the same reason.
+      command.date == null -> Replay.Review(command, "Se pone para la próxima vez que sean esas horas. Revisá antes de confirmar")
+      else -> when (val at = alarmMillis(command, zone)) {
+        null -> Replay.Stale("No pude leer la fecha de esa alarma. Editala antes de repetirla.")
+        else -> if (at <= now) Replay.Stale("La fecha y hora de esa alarma ya pasaron. Editala para elegir otra.")
+          else Replay.Review(command)
+      }
+    }
     is PhoneCommand.CalendarEvent -> if (command.beginMillis <= now)
-      Replay.Stale("Ese evento ya pasó. Creá uno nuevo con la fecha que quieras.") else Replay.Review(command)
+      Replay.Stale("Ese evento ya empezó o pasó. Editalo para elegir otra fecha.") else Replay.Review(command)
     is PhoneCommand.TemporaryMode -> when (val deadline = command.deadlineMillis) {
       null -> Replay.Run(command)
-      else -> if (deadline <= now) Replay.Stale("Ese modo temporal terminaba a una hora que ya pasó. Pedilo de nuevo.")
-        else Replay.Review(command)
+      else -> if (deadline <= now) Replay.Stale("Ese modo temporal terminaba a una hora que ya pasó. Editalo para elegir otra.")
+        else Replay.Review(command, "Termina a una hora fija. Revisá la hora antes de confirmar")
     }
     else -> Replay.Run(command)
+  }
+
+  fun stale(command: PhoneCommand, now: Long, zone: java.util.TimeZone = java.util.TimeZone.getDefault()): Boolean =
+    replay(command, now, zone) is Replay.Stale
+
+  /** The moment of a dated alarm in [zone]; null when its date does not read as «yyyy-MM-dd». */
+  fun alarmMillis(alarm: PhoneCommand.Alarm, zone: java.util.TimeZone): Long? {
+    val date = alarm.date ?: return null
+    val match = Regex("""(\d{4})-(\d{2})-(\d{2})""").matchEntire(date) ?: return null
+    val (y, m, d) = match.destructured
+    return runCatching {
+      java.util.Calendar.getInstance(zone).apply {
+        isLenient = false
+        clear()
+        set(y.toInt(), m.toInt() - 1, d.toInt(), alarm.hour, alarm.minute, 0)
+      }.timeInMillis
+    }.getOrNull()
   }
 
   /**
@@ -88,66 +127,156 @@ object PanelHistoryPolicy {
 object PanelHistory {
   data class Entry(val id: String, val command: PhoneCommand, val summary: String, val at: Long, val verdict: OutcomeVerdict)
 
-  /** Records a finished panel action; nothing for commands the history does not keep. Never throws. */
-  fun record(context: Context, command: PhoneCommand, observation: Observation): Boolean = runCatching {
-    if (!PanelHistoryPolicy.recordable(command)) return false
-    InstinctExecutions.journal(context.applicationContext).recordEnded(ExecutionTransport.PANEL, PanelHistoryPolicy.name(command),
-      PhoneCommandCodec.encode(command).toString(), ActionOutcomeRules.state(observation),
-      result = ResultCardText.title(observation.verdict),
-      attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED }) != null
+  /**
+   * One execution's identity in the history, taken when it ran: its row is written once with it, and a later check
+   * updates that same row ([settle]), never a newer one. [epoch] is the history's at that moment: after a «Borrar
+   * historial», a write still pending for an earlier execution is dropped instead of bringing it back.
+   */
+  class Ticket internal constructor(val messageId: String, internal val epoch: Long, val command: PhoneCommand, val at: Long) {
+    val id: String get() = ExecutionIds.of(messageId, 0)
+  }
+
+  private val lock = Any()
+  @Volatile private var epoch = 0L
+
+  /** A ticket for [command], or null for commands the history does not keep. */
+  fun ticket(command: PhoneCommand, at: Long = System.currentTimeMillis()): Ticket? =
+    if (!PanelHistoryPolicy.recordable(command)) null
+    else Ticket("panel-" + java.util.UUID.randomUUID(), epoch, command, at)
+
+  /**
+   * Writes [ticket]'s row with what was observed so far: still unconfirmed, it is «incierta» (never «Hecho» by
+   * default), and [settle] completes it. Once per execution; nothing after a later «Borrar historial». Never throws.
+   */
+  fun record(context: Context, ticket: Ticket, observation: Observation): Boolean = runCatching {
+    synchronized(lock) {
+      if (ticket.epoch != epoch) return false
+      InstinctExecutions.journal(context.applicationContext).recordEnded(ExecutionTransport.PANEL, PanelHistoryPolicy.name(ticket.command),
+        PhoneCommandCodec.encode(ticket.command).toString(), ActionOutcomeRules.state(observation),
+        result = ResultCardText.title(observation.verdict),
+        attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED },
+        messageId = ticket.messageId, at = ticket.at) != null
+    }
   }.getOrDefault(false)
+
+  /** What a later check of [ticket]'s execution observed: its own row only, if it still exists. Never throws. */
+  fun settle(context: Context, ticket: Ticket, observation: Observation): Boolean = runCatching {
+    synchronized(lock) {
+      if (ticket.epoch != epoch) return false
+      InstinctExecutions.journal(context.applicationContext).settlePanel(ticket.id, ActionOutcomeRules.state(observation),
+        ResultCardText.title(observation.verdict), observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED })
+    }
+  }.getOrDefault(false)
+
+  /** Records a finished panel action in one write; nothing for commands the history does not keep. Never throws. */
+  fun record(context: Context, command: PhoneCommand, observation: Observation): Boolean =
+    ticket(command)?.let { record(context, it, observation) } ?: false
 
   /** The latest actions, newest first; a row whose command no longer decodes is skipped, never guessed. */
   fun recent(context: Context, limit: Int = PanelHistoryPolicy.LIMIT): List<Entry> = runCatching {
-    InstinctExecutions.journal(context.applicationContext).recentOf(ExecutionTransport.PANEL, limit).mapNotNull { row ->
-      val command = row.command?.let { runCatching { PhoneCommandCodec.decode(org.json.JSONObject(it)) }.getOrNull() } ?: return@mapNotNull null
-      Entry(row.executionId, command, row.line, row.updatedAt, PanelHistoryPolicy.verdict(row.state))
-    }
+    InstinctExecutions.journal(context.applicationContext).recentOf(ExecutionTransport.PANEL, limit).mapNotNull(::entryOf)
   }.getOrDefault(emptyList())
 
-  fun entry(context: Context, id: String): Entry? = recent(context, PanelHistoryPolicy.LIMIT * 5).firstOrNull { it.id == id }
+  private fun entryOf(row: ExecutionRecord): Entry? {
+    if (row.transport != ExecutionTransport.PANEL) return null
+    val command = row.command?.let { runCatching { PhoneCommandCodec.decode(org.json.JSONObject(it)) }.getOrNull() } ?: return null
+    return Entry(row.executionId, command, row.line, row.receivedAt, PanelHistoryPolicy.verdict(row.state))
+  }
 
-  /** Deletes the whole history (the quick actions stay). */
-  fun clear(context: Context): Boolean =
-    runCatching { InstinctExecutions.journal(context.applicationContext).deleteTransport(ExecutionTransport.PANEL); true }.getOrDefault(false)
+  /** One entry by its id, read from the journal (only the panel's rows). */
+  fun entry(context: Context, id: String): Entry? =
+    runCatching { InstinctExecutions.journal(context.applicationContext).get(id)?.let(::entryOf) }.getOrNull()
 
-  // Quick actions: the configured routines, the same file the panel's «ejecutá la rutina …» reads.
+  /** Deletes the whole history (the quick actions stay); writes still pending for earlier executions are dropped. */
+  fun clear(context: Context): Boolean = runCatching {
+    synchronized(lock) {
+      epoch++
+      InstinctExecutions.journal(context.applicationContext).deleteTransport(ExecutionTransport.PANEL)
+    }
+    true
+  }.getOrDefault(false)
+
+  /** Deletes some entries (one, or a group of repeats). */
+  fun delete(context: Context, ids: Collection<String>): Boolean = runCatching {
+    synchronized(lock) { InstinctExecutions.journal(context.applicationContext).deletePanel(ids) }
+    true
+  }.getOrDefault(false)
+
+  // Quick actions: routines marked as such ([QuickActionMarks]); the routines' file is the one «ejecutá la rutina …»
+  // reads, its backup is the routines' backup. A plain routine is never listed nor removed from here.
 
   fun routines(context: Context): ConfiguredRoutineStore =
     ConfiguredRoutineStore(File(context.applicationContext.noBackupFilesDir, "configured-routines.json"))
 
-  fun quickActions(context: Context): List<ConfiguredRoutine> = runCatching { routines(context).read() }.getOrDefault(emptyList())
+  fun marks(context: Context): QuickActionMarks =
+    QuickActionMarks(File(context.applicationContext.noBackupFilesDir, QuickActionMarks.FILE_NAME))
+
+  /** The pinned routines, in pinning order. */
+  fun quickActions(context: Context): List<ConfiguredRoutine> = quickActions(routines(context), marks(context))
+
+  internal fun quickActions(store: ConfiguredRoutineStore, marks: QuickActionMarks): List<ConfiguredRoutine> = runCatching {
+    synchronized(ConfiguredRoutineStore.LOCK) {
+      val routines = store.read()
+      marks.marksFor(routines).mapNotNull { mark -> routines.firstOrNull { it.name == mark.name } }
+    }
+  }.getOrDefault(emptyList())
 
   sealed interface Pin {
     data class Pinned(val name: String) : Pin
     data class Refused(val reason: String) : Pin
   }
 
-  fun pin(context: Context, command: PhoneCommand): Pin = synchronized(this) {
+  /**
+   * Pins [command]. A routine that already is exactly this one step is marked, not duplicated; otherwise a one-step
+   * routine is created and marked as made by the pin. The read, the check and both writes hold the routines' lock,
+   * so an import or a restore in between cannot be overwritten.
+   */
+  fun pin(context: Context, command: PhoneCommand): Pin = pin(routines(context), marks(context), command)
+
+  internal fun pin(store: ConfiguredRoutineStore, marks: QuickActionMarks, command: PhoneCommand): Pin = synchronized(ConfiguredRoutineStore.LOCK) {
     if (!PanelHistoryPolicy.pinnable(command)) return Pin.Refused("Esta acción no se puede fijar: tiene una fecha o no se repite como acceso rápido.")
-    val store = routines(context)
     val current = runCatching { store.read() }.getOrElse { return Pin.Refused("No se pudieron leer los accesos rápidos.") }
-    if (current.any { it.commands == listOf(command) }) return Pin.Refused("Ya está fijada.")
+    val marked = marks.marksFor(current)
+    val existing = current.firstOrNull { it.commands == listOf(command) }
+    if (existing != null) {
+      if (marked.any { it.name == existing.name }) return Pin.Refused("Ya está fijada.")
+      runCatching { marks.save(stored(marks, marked) + QuickMark(existing.name, created = false)) }
+        .getOrElse { return Pin.Refused("No se pudo guardar el acceso rápido.") }
+      return Pin.Pinned(existing.name)
+    }
     if (current.size >= MAX_ROUTINES) return Pin.Refused("Ya hay $MAX_ROUTINES accesos y rutinas. Quitá alguno primero.")
     val base = PanelHistoryPolicy.name(command)
     val taken = current.map { PhoneCommandParser.normalize(it.name) }.toSet()
-    val name = (sequenceOf(base) + (2..MAX_ROUTINES).asSequence().map { "$base ($it)".takeLast(100) })
+    val name = (sequenceOf(base) + (2..MAX_ROUTINES).asSequence().map { "${base.take(90)} ($it)" })
       .first { PhoneCommandParser.normalize(it) !in taken }
     runCatching { store.save(current + ConfiguredRoutine(name, listOf(command))) }
       .getOrElse { return Pin.Refused("No se pudo guardar el acceso rápido.") }
+    // A routine without its mark is only a routine: it stays usable by voice if the mark cannot be written.
+    runCatching { marks.save(stored(marks, marked).filterNot { it.name == name } + QuickMark(name, created = true)) }
+      .getOrElse { return Pin.Refused("Se guardó como rutina, pero no se pudo marcar como acceso rápido.") }
     Pin.Pinned(name)
   }
 
-  fun unpin(context: Context, name: String): Boolean = synchronized(this) {
-    val store = routines(context)
+  /**
+   * Unpins [name]: its mark goes. The routine goes too only when the pin created it and it still is one step; a
+   * routine that existed before, a migrated one or one changed since (several steps) stays as a routine.
+   */
+  fun unpin(context: Context, name: String): Boolean = unpin(routines(context), marks(context), name)
+
+  internal fun unpin(store: ConfiguredRoutineStore, marks: QuickActionMarks, name: String): Boolean = synchronized(ConfiguredRoutineStore.LOCK) {
     runCatching {
       val current = store.read()
-      val kept = current.filterNot { it.name == name }
-      if (kept.size == current.size) return false
-      store.save(kept)
+      val marked = marks.marksFor(current)
+      val mark = marked.firstOrNull { it.name == name } ?: return false
+      marks.save(stored(marks, marked).filterNot { it.name == name })
+      val routine = current.firstOrNull { it.name == name }
+      if (mark.created && routine != null && routine.commands.size == 1) store.save(current - routine)
       true
     }.getOrDefault(false)
   }
+
+  /** Every stored mark, also those of routines missing now (a restore may bring them back). */
+  private fun stored(marks: QuickActionMarks, current: List<QuickMark>): List<QuickMark> = marks.read() ?: current
 
   private const val MAX_ROUTINES = 50
 }

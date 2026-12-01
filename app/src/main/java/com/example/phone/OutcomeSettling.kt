@@ -3,6 +3,7 @@ package com.example.phone
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -44,32 +45,43 @@ object OutcomeSettling {
   }
 
   /**
+   * Without a change signal (the callback or the receiver could not be registered) the state is read at this pace
+   * until the limit: bounded, and only in that case.
+   */
+  const val POLL_MILLIS = 250L
+
+  /**
    * Suspends until [reverify] is [conclusive] or [timeoutMillis] pass, reading again only when [watch] signals a change
    * (and once right after it starts listening, so a change between the first reading and the listener is not lost).
-   * Cancelling the caller stops listening at once.
+   * When the limit is reached, one last reading of the real state decides (a signal may have been missed or merged)
+   * before the result is left unconfirmed. If [watch] cannot listen, the state is read every [POLL_MILLIS] instead.
+   * Cancelling the caller stops listening at once. Nothing here runs the action again.
    */
   suspend fun settle(first: Observation, timeoutMillis: Long, watch: Watch, reverify: () -> Observation): Observation {
     if (conclusive(first) || timeoutMillis <= 0) return first
     val changes = Channel<Unit>(Channel.CONFLATED)
-    val handle = runCatching { watch.start { changes.trySend(Unit) } }.getOrNull() ?: return first
+    val handle = runCatching { watch.start { changes.trySend(Unit) } }.getOrNull()
     try {
       var observation = reverify()
-      withTimeoutOrNull(timeoutMillis) {
+      val settled = withTimeoutOrNull(timeoutMillis) {
         while (!conclusive(observation)) {
-          changes.receive()
+          if (handle != null) changes.receive() else delay(POLL_MILLIS)
           observation = reverify()
         }
+        true
       }
+      if (settled == null) observation = reverify()
       return observation
     } finally {
-      runCatching { handle.close() }
+      runCatching { handle?.close() }
       changes.close()
     }
   }
 
   /**
-   * The same wait for callers already on a worker thread (Instinct's orders, an undo): it blocks on the change signal,
-   * never sleeps. Never called on the main thread.
+   * The same wait for callers already on a worker thread whose interface is blocking (Instinct's orders through
+   * [ActionOutcomeVerifier.verify]): it blocks on the change signal, never sleeps, with the same final reading and
+   * the same pace without a signal. Never called on the main thread; the panel and «Deshacer» use [settle].
    */
   fun settleBlocking(
     first: Observation,
@@ -80,19 +92,23 @@ object OutcomeSettling {
   ): Observation {
     if (conclusive(first) || timeoutMillis <= 0) return first
     val changes = Semaphore(0)
-    val handle = runCatching { watch.start { changes.release() } }.getOrNull() ?: return first
+    val handle = runCatching { watch.start { changes.release() } }.getOrNull()
     try {
       var observation = reverify()
       val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
       while (!conclusive(observation)) {
         val left = deadline - nanoTime()
-        if (left <= 0 || !changes.tryAcquire(left, TimeUnit.NANOSECONDS)) break
+        if (left <= 0) break
+        val wait = if (handle != null) left else minOf(left, TimeUnit.MILLISECONDS.toNanos(POLL_MILLIS))
+        if (!changes.tryAcquire(wait, TimeUnit.NANOSECONDS) && handle != null) break
         changes.drainPermits()
         observation = reverify()
       }
+      // The limit: one last reading of the real state before leaving it unconfirmed.
+      if (!conclusive(observation)) observation = reverify()
       return observation
     } finally {
-      runCatching { handle.close() }
+      runCatching { handle?.close() }
     }
   }
 }

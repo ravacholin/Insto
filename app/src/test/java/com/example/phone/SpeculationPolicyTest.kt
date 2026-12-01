@@ -7,6 +7,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -99,21 +101,97 @@ class SpeculationPolicyTest {
     assertEquals(200L, reported.last().waitedMillis)
   }
 
-  @Test fun `an interpretation thrown away by a touch is measured as a discarded call`() = runTest {
+  private class Recorder : SpeculationGate {
     val reported = mutableListOf<SpeculationSample>()
-    val gate = object : SpeculationGate {
-      override fun allow(op: SpeculativeOp) = true
-      override fun report(op: SpeculativeOp, sample: SpeculationSample) { reported += sample }
-    }
+    override fun allow(op: SpeculativeOp) = true
+    override fun report(op: SpeculativeOp, sample: SpeculationSample) { synchronized(reported) { reported += sample } }
+  }
+
+  /** An interpretation that reaches Decisions (a provider stage), as [GeminiCoordinator.interpret] does. */
+  private suspend fun viaDecisions(millis: Long, result: InterpretationResult): InterpretationResult =
+    timedStage(InterpretationStage.DECISIONS) { delay(millis); result }
+
+  @Test fun `an interpretation thrown away by a touch is measured as a discarded call`() = runTest {
+    val gate = Recorder()
     val race = EarlyInstinctChoice(this, gate)
-    race.start(1, { delay(3_000); InterpretationResult.Query() }, { true }, {})
+    race.start(1, { viaDecisions(3_000, InterpretationResult.Query()) }, { true }, {})
     runCurrent()
     race.chosen(sent = true)
     advanceUntilIdle()
-    assertEquals(listOf(SpeculationSample.Cancel.AFTER_CALL), reported.map { it.cancelled })
-    race.start(2, { delay(100); InterpretationResult.Direct(PhoneCommand.Torch(true)) }, { true }, {})
+    assertEquals(listOf(SpeculationSample.Cancel.AFTER_CALL), gate.reported.map { it.cancelled })
+    // Cancelled before any provider was reached (still local): no call counted.
+    race.start(2, { delay(3_000); InterpretationResult.Query() }, { true }, {})
+    runCurrent()
+    race.cancel()
     advanceUntilIdle()
-    assertTrue("an offered phone action is the interpretation used", reported.last().used)
+    assertEquals(SpeculationSample.Cancel.BEFORE_CALL, gate.reported.last().cancelled)
+    assertFalse(gate.reported.last().call)
     LocalCounters.drain()
+  }
+
+  @Test fun `an offered phone action counts as used only when chosen`() = runTest {
+    val gate = Recorder()
+    val race = EarlyInstinctChoice(this, gate)
+    race.start(1, { viaDecisions(100, InterpretationResult.Direct(PhoneCommand.Torch(true))) }, { true }, {})
+    advanceUntilIdle()
+    assertTrue("found and offered: nothing reported yet", gate.reported.isEmpty())
+    assertNotNull(race.takeOffer(1))
+    assertEquals(1, gate.reported.size)
+    assertTrue(gate.reported.single().used)
+    assertTrue(gate.reported.single().offered)
+    // Offered and left for Instinct: offered, not used, not a cancellation of a call.
+    race.start(2, { viaDecisions(100, InterpretationResult.Direct(PhoneCommand.Torch(false))) }, { true }, {})
+    advanceUntilIdle()
+    race.chosen(sent = true)
+    advanceUntilIdle()
+    assertEquals(2, gate.reported.size)
+    with(gate.reported.last()) { assertFalse(used); assertTrue(offered); assertEquals(SpeculationSample.Cancel.NONE, cancelled) }
+    val summary = SpeculationPolicy.summary(SpeculationState(samples = gate.reported))
+    assertEquals(1, summary.used)
+    assertEquals(2, summary.offered)
+    assertEquals(1, summary.unused)
+    LocalCounters.drain()
+  }
+
+  @Test fun `every early interpretation ends with exactly one result, also a quota refusal or one never started`() = runTest {
+    val gate = Recorder()
+    val race = EarlyInstinctChoice(this, gate)
+    race.start(1, { viaDecisions(10, InterpretationResult.Failure(GeminiFailureKind.QUOTA, "cuota")) }, { true }, {})
+    advanceUntilIdle()
+    assertTrue(gate.reported.single().quota)
+    // Cancelled before its body could run (another card at once): one «discarded», before the call.
+    race.start(2, { viaDecisions(10, InterpretationResult.Query()) }, { true }, {})
+    race.start(3, { error("boom") }, { true }, {})
+    advanceUntilIdle()
+    assertEquals(3, gate.reported.size)
+    assertEquals(SpeculationSample.Cancel.BEFORE_CALL, gate.reported[1].cancelled)
+    assertTrue("an exception is a failure, reported once", gate.reported[2].error)
+    race.cancel()
+    advanceUntilIdle()
+    assertEquals(3, gate.reported.size)
+    LocalCounters.drain()
+  }
+
+  @Test fun `the early interpretation is measured but never reduced, whatever the evidence or an old file says`() {
+    val op = SpeculativeOp.EARLY_INTERPRETATION
+    assertFalse(op.adaptive)
+    // Thirty interpretations that found nothing, plus quota refusals: an adaptive op would be reduced.
+    var state = SpeculationState()
+    repeat(30) { state = SpeculationPolicy.record(op, state, SpeculationSample(used = false, call = true, at = 1_000L + it)) }
+    state = SpeculationPolicy.record(op, state, SpeculationSample(used = false, call = true, error = true, quota = true, at = 2_000))
+    state = SpeculationPolicy.record(op, state, SpeculationSample(used = false, call = true, error = true, quota = true, at = 2_001))
+    assertTrue(state.active)
+    assertTrue(SpeculationPolicy.decide(op, state.copy(active = false), 2_002))
+    assertTrue(SpeculationPolicy.describe(op, state).contains("siempre activa"))
+    // The others keep their policy: reducing them only changes when the same work is done.
+    assertTrue(SpeculativeOp.entries.filter { it != op }.all { it.adaptive })
+  }
+
+  @Test fun `old files without the offered mark still read`() {
+    val legacy = """{"version":1,"early_interpretation":{"active":true,"sinceChange":1,"opportunities":0,"samples":[{"u":true,"c":true,"x":"NONE","w":0,"s":300,"e":false,"q":false,"t":5}]}}"""
+    val state = SpeculationPolicy.decode(legacy).getValue(SpeculativeOp.EARLY_INTERPRETATION)
+    assertFalse(state.samples.single().offered)
+    assertNull(SpeculationPolicy.decodeOrNull("{\"early_interpretation\": {\"active\": 3}}"))
+    assertNull(SpeculationPolicy.decodeOrNull("no es json"))
   }
 }

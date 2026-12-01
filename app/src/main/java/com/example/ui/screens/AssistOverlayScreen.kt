@@ -411,7 +411,8 @@ fun AssistOverlayScreen(
           }
 
           state.recent?.let { recent ->
-            com.example.ui.components.RecentActionsList(recent, recentCallbacks, enabled = idleControls)
+            // Enabled by the view model's own rule ([RecentActions.blocked]), the one its execution checks.
+            com.example.ui.components.RecentActionsList(recent, recentCallbacks)
           }
           // Discreet: the history and the quick actions, only with nothing else going on.
           if (idleControls && state.recent == null && !state.screenshotSelected && state.instinctChoice == null &&

@@ -37,6 +37,24 @@ internal object InstinctUndoActions {
   }.getOrNull()
 
   /**
+   * The same capture from a reading the verifier already took ([AndroidActionOutcomeVerifier.read]) when it holds the
+   * same value: the music stream's volume, the ringer mode, the interruption filter, the torch as last reported, or a
+   * temporary mode (whose lease is read on completion). Null when the reading lacks it: the caller then reads with
+   * [capture]. One reading then serves the state before, the comparison, the check and the undo.
+   */
+  fun captureFrom(command: PhoneCommand, reading: DeviceReading?): Capture? {
+    if (!UndoPolicy.reversible(command) || reading == null) return null
+    return when (command) {
+      is PhoneCommand.Volume -> reading.volume?.let { Capture(command, it) }
+      is PhoneCommand.Platform -> (if (command.action == PlatformAction.DND_ON || command.action == PlatformAction.DND_OFF)
+        reading.interruptionFilter else reading.ringerMode)?.let { Capture(command, it) }
+      is PhoneCommand.Torch -> reading.torch?.let { Capture(command, if (it) 1 else 0) }
+      is PhoneCommand.TemporaryMode -> Capture(command, null)
+      else -> null
+    }
+  }
+
+  /**
    * After a successful run: the reversal, or null when the state before is unknown, cannot be read back, or did not
    * change (the phone already was as asked: there is nothing to put back).
    */

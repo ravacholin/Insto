@@ -184,7 +184,8 @@ audio guardado, no especula. Si se toca LISTO mientras la copia todavía se est�
 La transcripción anticipada se decide por captura con `SpeculationPolicy` (ver `docs/releases/Unreleased.md`,
 «Operaciones anticipadas adaptativas»): se mide cada copia (usada, descartada antes o después de subirla, fallida,
 cuota) y, con evidencia suficiente de que casi no se aprovecha y ahorra poco, se reduce a una prueba de cada cinco.
-El ajuste del usuario sigue mandando: apagado, no se transcribe nada por adelantado.
+El ajuste del usuario sigue mandando: apagado, no se transcribe nada por adelantado. La evidencia se lee en segundo
+plano y se escribe agrupada: decidir al abrir el micrófono nunca toca el disco.
 
 ## Negaciones y rectificaciones
 

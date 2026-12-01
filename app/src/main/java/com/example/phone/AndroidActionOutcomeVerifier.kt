@@ -86,6 +86,10 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
       ActionOutcomeRules.judge(command, before, runCatching { read(command) }.getOrNull(), result)
     }
 
+  /** One more reading of the real state, judged; never runs anything. For a check that cannot wait any longer. */
+  fun reread(command: PhoneCommand, before: DeviceReading?, result: PhoneActionResult): Observation =
+    ActionOutcomeRules.judge(command, before, runCatching { read(command) }.getOrNull(), result)
+
   /** Android's change signal for what [command] is judged on: callbacks and broadcasts, never polling. */
   fun watch(command: PhoneCommand): OutcomeSettling.Watch = OutcomeSettling.Watch { onChange ->
     when (command) {

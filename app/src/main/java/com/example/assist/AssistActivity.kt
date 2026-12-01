@@ -73,6 +73,12 @@ class AssistActivity : ComponentActivity() {
     }
   }
   private var autoSendEnabled by mutableStateOf(false)
+  /**
+   * Opened to show the history (the home screen's «Acciones recientes»): a silent panel. No microphone, no audio
+   * permission request, no Gemini setup prompt and no network warm-up; the person can still tap the microphone. Kept
+   * across recreation ([STATE_HISTORY_ONLY]) so a rotation never turns it into a listening panel.
+   */
+  private var historyOnly = false
   private var screenOffRegistered = false
   private val screenOff = object : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) = viewModel.clearScreenshot()
@@ -100,18 +106,20 @@ class AssistActivity : ComponentActivity() {
       }
       return
     }
+    historyOnly = savedInstanceState?.getBoolean(STATE_HISTORY_ONLY)
+      ?: (intent?.getBooleanExtra(EXTRA_RECENT_ACTIONS, false) == true)
     viewModel.prepareFloatingAssistant()
     val launchedForProposal = savedInstanceState == null && receiveProposalConfirmation(intent)
     if (com.example.BuildConfig.DEBUG) {
       com.example.phone.ProviderHttp.connectionLogger = { android.util.Log.d("InstoVoiceLatency", it) }
     }
-    if (savedInstanceState == null) warmup = lifecycleScope.launch(Dispatchers.IO) {
+    if (savedInstanceState == null && !historyOnly) warmup = lifecycleScope.launch(Dispatchers.IO) {
       com.example.phone.ProviderHttp.warm(com.example.phone.GeminiSettings(this@AssistActivity).isEnabled())
     }
     if (savedInstanceState == null) receiveSharedText(intent)
     if (savedInstanceState == null) receiveScreenshotInvocation(intent)
-    // From the home screen: the panel opens with its recent actions shown.
-    if (savedInstanceState == null && intent?.getBooleanExtra(EXTRA_RECENT_ACTIONS, false) == true) viewModel.openRecentActions()
+    // From the home screen: the panel opens with its recent actions shown, silently.
+    if (savedInstanceState == null && historyOnly) viewModel.openRecentActionsFromHome()
     // SCREEN_OFF is a protected system broadcast. Android also allows this registration before API 33.
     registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
     screenOffRegistered = true
@@ -148,8 +156,10 @@ class AssistActivity : ComponentActivity() {
           val prefs = AssistantPreferencesCache.of(this@AssistActivity).awaitCurrent()
           carMode = ContextRoutingEngine.resolveRoute(this@AssistActivity, prefs).isCarOrBluetoothActive
         }
-        // While driving, listening starts at once instead of waiting on the Gemini setup prompt.
-        var showGeminiSetup by remember { mutableStateOf(!carMode && gemini.shouldPromptSetup()) }
+        // While driving, listening starts at once instead of waiting on the Gemini setup prompt. Never over the history.
+        var showGeminiSetup by androidx.compose.runtime.saveable.rememberSaveable {
+          mutableStateOf(!historyOnly && !carMode && gemini.shouldPromptSetup())
+        }
         val learnedPhrases by remember {
           com.example.data.LearnedPhraseStore(this@AssistActivity).uiSettings
         }.collectAsStateWithLifecycle(initialValue = null)
@@ -207,8 +217,9 @@ class AssistActivity : ComponentActivity() {
           if (uri != null) viewModel.selectFloatingAttachment(uri)
         }
         LaunchedEffect(Unit) {
-          // Confirming an Instinct proposal opens the panel to run it, never the microphone.
-          if (savedInstanceState == null && hasMic && !showGeminiSetup && !state.workflowActive && !launchedForProposal)
+          // Confirming an Instinct proposal opens the panel to run it, never the microphone; nor does the history.
+          if (savedInstanceState == null && hasMic && !showGeminiSetup && !state.workflowActive && !launchedForProposal &&
+            !historyOnly)
             viewModel.startFloatingListening { finish() }
         }
         if (showGeminiSetup) {
@@ -307,9 +318,10 @@ class AssistActivity : ComponentActivity() {
             onOpenRecent = viewModel::openRecentActions,
             recentCallbacks = remember {
               com.example.ui.components.RecentActionsCallbacks(onClose = viewModel::closeRecentActions,
-                onRepeat = viewModel::repeatRecentAction, onPin = viewModel::pinRecentAction,
+                onRepeat = viewModel::repeatRecentAction, onCheck = viewModel::checkRecentAction,
+                onEdit = viewModel::editRecentAction, onPin = viewModel::pinRecentAction,
                 onRunQuick = viewModel::runQuickAction, onUnpinQuick = viewModel::unpinQuickAction,
-                onClear = viewModel::clearRecentActions)
+                onDelete = viewModel::deleteRecentActions, onClear = viewModel::clearRecentActions)
             },
             onDismissOverlay = dismiss,
             simpleMode = carMode,
@@ -342,7 +354,17 @@ class AssistActivity : ComponentActivity() {
     receiveSharedText(intent)
     receiveScreenshotInvocation(intent)
     receiveProposalConfirmation(intent)
-    // A repeated hotkey brings the existing panel forward without destroying its draft.
+    // A repeated hotkey brings the existing panel forward without destroying its draft. From the home screen's
+    // «Acciones recientes»: the history, silently (an empty listening stops; a recording or a draft is kept).
+    if (intent.getBooleanExtra(EXTRA_RECENT_ACTIONS, false)) {
+      intent.removeExtra(EXTRA_RECENT_ACTIONS)
+      viewModel.openRecentActionsFromHome()
+    }
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putBoolean(STATE_HISTORY_ONLY, historyOnly)
   }
 
   override fun onStart() {
@@ -400,6 +422,7 @@ class AssistActivity : ComponentActivity() {
     const val ACTION_RECORD_AUDIO = "com.example.assist.ACTION_RECORD_AUDIO"
     const val EXTRA_SCREEN_INVOCATION = "extra_screen_invocation"
     const val EXTRA_RECENT_ACTIONS = "extra_recent_actions"
+    private const val STATE_HISTORY_ONLY = "insto_history_only"
     /** How long a result card without «Deshacer» stays before the panel closes. */
     const val RESULT_LINGER_MILLIS = 2_500L
   }

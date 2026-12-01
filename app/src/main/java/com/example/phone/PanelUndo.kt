@@ -15,10 +15,11 @@ internal sealed interface PanelReversal {
  * «Deshacer» from the panel's result card. The same discipline as an order of Instinct: written in the execution
  * journal before touching the phone, read back with the same verifier as the action ([AndroidActionOutcomeVerifier]
  * or the calendar's own check) and ended in the journal with what was observed. A row left unfinished by a crash is
- * settled as «incierta» and never repeated ([InstinctExecutionRecoveryManager]). Blocking: off the main thread.
+ * settled as «incierta» and never repeated ([InstinctExecutionRecoveryManager]). Off the main thread; the wait for
+ * Android's report suspends ([OutcomeSettling.settle]), as the panel's own check does.
  */
 internal object PanelUndo {
-  fun run(context: Context, command: PhoneCommand, reversal: PanelReversal): ActionResultCard {
+  suspend fun run(context: Context, command: PhoneCommand, reversal: PanelReversal): ActionResultCard {
     val app = context.applicationContext
     val journal = runCatching { InstinctExecutions.journal(app) }.getOrNull()
     val admitted = journal?.let { j ->
@@ -37,7 +38,7 @@ internal object PanelUndo {
         fun judge() = ResultUndoPolicy.judgeUndo(reversal.reversal, reverted, runCatching { verifier.read(command) }.getOrNull())
         // The torch, the ringer and Do not disturb report the undo asynchronously too: the same bounded wait.
         val wait = if (reverted) OutcomeSettling.timeoutMillis(command, PhoneActionResult("", outcome = PhoneActionOutcome.COMPLETED)) else 0
-        OutcomeSettling.settleBlocking(judge(), wait, verifier.watch(command), reverify = ::judge)
+        OutcomeSettling.settle(judge(), wait, verifier.watch(command), reverify = ::judge)
       }
       is PanelReversal.Calendar -> {
         val result = runCatching { InstinctCalendarActions(app.contentResolver).undo(JSONObject(reversal.data)) }
