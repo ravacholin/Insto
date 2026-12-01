@@ -343,13 +343,22 @@ fun AssistOverlayScreen(
             Text(stringResource(R.string.overlay_instinct_checking), color = colors.onSurfaceVariant,
               style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_checking"))
           }
+          if (state.instinctChoice != null && idleControls) state.instinctReason?.let { reason ->
+            // Why it is not a phone action: information, not an error.
+            Text(stringResource(R.string.overlay_instinct_reason, reason), color = colors.onSurfaceVariant,
+              style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_reason"))
+          }
           if (state.instinctChoice != null && idleControls) {
             Row(Modifier.revealIn(0).testTag("overlay_instinct_choice"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.TEXT) },
                 shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.overlay_instinct_send_text))
+                Text(stringResource(when {
+                  !state.instinctHasAudio -> R.string.overlay_instinct_send
+                  state.instinctReason != null -> R.string.overlay_instinct_send_transcript
+                  else -> R.string.overlay_instinct_send_text
+                }))
               }
-              OutlinedButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.AUDIO) },
+              if (state.instinctHasAudio) OutlinedButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.AUDIO) },
                 shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(stringResource(R.string.overlay_instinct_send_audio))
               }

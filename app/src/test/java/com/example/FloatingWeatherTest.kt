@@ -101,7 +101,12 @@ class FloatingWeatherTest {
     try {
       vm.updateFloatingText("¿va a llover el sábado?"); vm.sendFloatingText { fail("Must not be sent to Instinct") }; runCurrent()
       assertTrue(weather.requests.isEmpty())
-      assertEquals(WeatherIntentParser.RAIN_SCOPE, vm.floatingAssistant.value.error)
+      // The limit is explained as the reason, not as an error, and the panel offers to ask Instinct instead.
+      val state = vm.floatingAssistant.value
+      assertNull(state.error)
+      assertEquals(WeatherIntentParser.RAIN_SCOPE, state.instinctReason)
+      assertEquals("¿va a llover el sábado?", state.instinctChoice)
+      assertFalse(state.instinctHasAudio)
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 }

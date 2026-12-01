@@ -116,6 +116,9 @@
     <string name="overlay_send_query">Enviar consulta a Instinct</string>
     <string name="overlay_instinct_send_text">Enviar texto</string>
     <string name="overlay_instinct_send_audio">Enviar audio</string>
+    <string name="overlay_instinct_send">Enviar a Instinct</string>
+    <string name="overlay_instinct_send_transcript">Enviar transcripción</string>
+    <string name="overlay_instinct_reason">Motivo: %1$s</string>
     <string name="overlay_instinct_edit">Editar</string>
     <string name="overlay_instinct_checking">Revisando si es una orden del teléfono…</string>
     <string name="overlay_confirm">Confirmar</string>
