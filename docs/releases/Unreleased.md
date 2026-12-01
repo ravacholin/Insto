@@ -1,4 +1,7 @@
-# Próxima versión de Insto · 1.37.0-dev
+# Próxima versión de Insto · 1.38.0-dev
+
+- Los acuses de ejecución del buzón quedan pendientes en el diario hasta que la bitácora confirma el evento. Se correlacionan por el UUID de la orden.
+- El router registra el resultado de la interpretación y el Centro de salud distingue los rechazos semánticos, las fallas técnicas y la publicación en la bitácora.
 
 ## Robustez del asistente
 

@@ -1,5 +1,7 @@
 package com.example.phone
 
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.CancellationException
@@ -46,15 +48,23 @@ class GeminiCoordinator(
    * without speculation the same extraction runs when it is needed, as it did before.
    */
   private val speculationGate: SpeculationGate = SpeculationGate.Always,
+  private val onTerminal: (InterpretationResult, Long) -> Unit = { _, _ -> },
 ) {
   /** An extraction started ahead of need, measured: used when awaited, discarded when cancelled first. */
-  private class Speculative(val deferred: Deferred<Result<InterpretationResult>>, val track: SpeculationTrack) {
+  private class Speculative(
+    val deferred: Deferred<Result<InterpretationResult>>,
+    private val track: SpeculationTrack,
+    private val demand: CompletableDeferred<Unit>,
+    private val started: AtomicBoolean,
+  ) {
     @Volatile private var awaited = false
 
     suspend fun await(): InterpretationResult? {
       awaited = true
       track.needed()
+      val startedBeforeDemand = started.get()
       val finishedEarly = deferred.isCompleted
+      demand.complete(Unit)
       val result = try {
         deferred.await()
       } catch (cancelled: CancellationException) {
@@ -64,8 +74,8 @@ class GeminiCoordinator(
       val value = result.getOrNull()
       val failure = (value as? InterpretationResult.Failure)?.kind ?: (result.exceptionOrNull() as? DecisionException)?.kind
       when {
-        failure == GeminiFailureKind.TIMEOUT ||
-          finishedEarly && failure in setOf(GeminiFailureKind.NETWORK, GeminiFailureKind.SERVER) -> {
+        startedBeforeDemand && (failure == GeminiFailureKind.TIMEOUT ||
+          finishedEarly && failure in setOf(GeminiFailureKind.NETWORK, GeminiFailureKind.SERVER)) -> {
           track.failed(quota = false)
           // An early timeout or completed transient failure cannot consume the demand-time attempt. The enclosing request still owns the total budget.
           return null
@@ -76,15 +86,31 @@ class GeminiCoordinator(
       return result.getOrThrow()
     }
 
+    fun cancelBeforeStart(): Boolean {
+      if (!started.compareAndSet(false, true)) return false
+      cancel()
+      return true
+    }
+
     fun cancel() {
       if (!awaited) if (deferred.isCompleted) track.unused() else track.discarded()
       deferred.cancel()
     }
   }
 
-  private fun CoroutineScope.speculate(op: SpeculativeOp, block: suspend () -> Result<InterpretationResult>): Speculative {
+  private fun CoroutineScope.speculate(op: SpeculativeOp, graceMillis: Long = 0,
+    block: suspend () -> Result<InterpretationResult>): Speculative {
     val track = SpeculationTrack(op, speculationGate)
-    return Speculative(async(track) { try { block() } finally { track.finished() } }, track)
+    val demand = CompletableDeferred<Unit>()
+    val started = AtomicBoolean(false)
+    val operation = async(track) {
+      try {
+        if (graceMillis > 0) withTimeoutOrNull(graceMillis) { demand.await() }
+        if (!started.compareAndSet(false, true)) throw CancellationException()
+        block()
+      } finally { track.finished() }
+    }
+    return Speculative(operation, track, demand, started)
   }
 
   /**
@@ -101,7 +127,10 @@ class GeminiCoordinator(
     val began = System.nanoTime()
     val providersBefore = timings?.providerMillis() ?: 0L
     try {
-      return SemanticCommandGuard.review(request, interpretUnchecked(request, local, stage))
+      val result = SemanticCommandGuard.review(request, interpretUnchecked(request, local, stage))
+      currentCoroutineContext().ensureActive()
+      onTerminal(result, (System.nanoTime() - began) / 1_000_000L)
+      return result
     } finally {
       timings?.let {
         it.add(InterpretationStage.LOCAL, (System.nanoTime() - began) / 1_000_000L - (it.providerMillis() - providersBefore))
@@ -223,8 +252,6 @@ class GeminiCoordinator(
       return InterpretationResult.Rejected(local.message, local.reason)
     if (request.modelInput().length > 16000) return unavailableRoute(request, local,
       GeminiFailureKind.INVALID_REQUEST, "El pedido o su contexto es demasiado largo. Se conserva para editarlo.")
-    val start = System.nanoTime()
-    var failure: GeminiFailureKind? = null
     try {
       // Each stage gets what is left of the global deadline, never a fixed limit that outlives it.
       return withContext(InterpretationBudget(TOTAL_MILLIS)) { withTimeout(TOTAL_MILLIS) {
@@ -235,12 +262,15 @@ class GeminiCoordinator(
           return@withTimeout resolveStructured(request, local, steps, stage)
         }
         val attempt = breaker.acquire()
-        val speculate = attempt != null && fallback != null && fallback !== verifier && when (speculation) {
+        val sharedGroq = fallback != null && fallback === verifier
+        val speculate = attempt != null && fallback != null && when (speculation) {
           FallbackSpeculation.ALWAYS -> true
           FallbackSpeculation.WHEN_DEGRADED -> attempt.probe || breaker.degraded() || extractionHealth.openRecently()
           FallbackSpeculation.NEVER -> false
         } && speculationGate.allow(SpeculativeOp.FALLBACK_EXTRACTION)
-        val speculative: Speculative? = if (speculate) speculate(SpeculativeOp.FALLBACK_EXTRACTION) {
+        // Give a quick Decisions result first use of the shared Groq endpoint. A demanded fallback skips the grace period.
+        var speculative: Speculative? = if (speculate) speculate(SpeculativeOp.FALLBACK_EXTRACTION,
+          graceMillis = if (sharedGroq) 750 else 0) {
           try {
             Result.success(extract(request, checkNotNull(fallback), fallback = true, timeout = 6_000))
           } catch (error: CancellationException) {
@@ -252,14 +282,12 @@ class GeminiCoordinator(
         var prefetched: Speculative? = null
         try {
           val decision = try {
-            attempt?.let { classify(request, it) }
+            if (attempt == null) throw DecisionException("Decisions está temporalmente suspendido.",
+              GeminiFailureKind.UNAVAILABLE, HealthCode.CIRCUIT_OPEN)
+            classify(request, attempt)
           } catch (error: DecisionException) {
-            failure = error.kind
             if (error.kind == GeminiFailureKind.INVALID_REQUEST) throw error
-            null
-          }
-          if (decision == null) {
-            return@withTimeout interpretWithFallback(request, local, steps, stage, failure, speculative)
+            return@withTimeout interpretWithFallback(request, local, steps, stage, error.asFailure(), speculative)
           }
           val simpleTurn = isSingleNewTurn && request.sourceContext == null &&
             !RequestSafetyPolicy.fixedActionHasExtraParameters(request.text)
@@ -267,10 +295,10 @@ class GeminiCoordinator(
           when (router.policy.action(decision, simpleTurn, request.text)) {
             DecisionAction.RETAIN -> {
               if (router.policy.hasAffirmativeSafety(decision) && fallback != null && !canDeferToInstinct) {
-                return@withTimeout interpretWithFallback(request, local, steps, stage, GeminiFailureKind.INVALID_RESPONSE, speculative)
+                return@withTimeout interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative)
               }
-              return@withTimeout unavailableRoute(request, local, GeminiFailureKind.INVALID_RESPONSE,
-                "Gemini no pudo validar la intención o sus condiciones. Revisá el pedido e indicá la acción y sus datos.")
+              if (canDeferToInstinct) return@withTimeout InterpretationResult.Query()
+              return@withTimeout InterpretationResult.Rejected(invalidDecision().message)
             }
             DecisionAction.VERIFY -> {
               // The extraction the choice needs starts with Groq's confirmation, in the same budget, instead of after
@@ -280,24 +308,32 @@ class GeminiCoordinator(
                 GeminiDiagnostics.extraction()
                 prefetched = speculate(SpeculativeOp.PARALLEL_EXTRACTION) { primaryExtraction(request) }
               }
-              val confirmed = try {
-                verifier?.let {
-                  GeminiDiagnostics.verification()
-                  withTimeoutOrNull(remaining(1_500)) { it.confirm(request, decision.choice) }
-                }
-              } catch (error: CancellationException) {
-                throw error
-              } catch (_: Exception) {
-                false
-              }
-              if (confirmed != true) {
+              if (sharedGroq && speculative?.cancelBeforeStart() == true) speculative = null
+              val verification = verify(request, decision.choice)
+              if (verification != VerificationResult.Confirmed) {
                 prefetched?.let {
                   it.cancel()
+                  prefetched = null
                   LocalCounters.add(LocalCounters.Key.EXTRACTION_DISCARDED_UNVERIFIED)
                 }
-                return@withTimeout unavailableRoute(
-                request, local, GeminiFailureKind.INVALID_RESPONSE,
-                "Groq no confirmó la interpretación. Revisá la acción y sus datos o comprobá la clave de Groq en IA.")
+                when (verification) {
+                  VerificationResult.Denied -> return@withTimeout InterpretationResult.Rejected(
+                    "Groq no confirmó que el pedido coincida con la acción propuesta. Revisá la acción y sus datos.")
+                  is VerificationResult.Failed -> {
+                    val cause = verification.failure
+                    // Groq verification and extraction share credentials and the model's rate limit in production.
+                    if (fallback != null && !(sharedGroq && cause.kind in setOf(GeminiFailureKind.AUTH, GeminiFailureKind.QUOTA))) {
+                      val backup = interpretWithFallback(request, local, steps, stage, cause, speculative, decision.choice)
+                      when (backup) {
+                        is InterpretationResult.Plan, is InterpretationResult.Rejected -> return@withTimeout backup
+                        is InterpretationResult.Incomplete -> if (backup.failure == null) return@withTimeout backup
+                        else -> Unit
+                      }
+                    }
+                    return@withTimeout unavailableRoute(request, local, cause)
+                  }
+                  VerificationResult.Confirmed -> Unit
+                }
               }
               verifiedByGroq = true
             }
@@ -324,7 +360,7 @@ class GeminiCoordinator(
           when {
             decision.choice == "unsupported" && canDeferToInstinct -> InterpretationResult.Query()
             decision.choice == "unsupported" && fallback != null ->
-              interpretWithFallback(request, local, steps, stage, GeminiFailureKind.INVALID_RESPONSE, speculative)
+              interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative)
             decision.choice == "instinct" -> if (request.draft != null || local != PhoneRoute.Instinct || indirectPhoneRequest)
               InterpretationResult.Rejected("Hay un pedido del teléfono pendiente. Completalo o cancelalo; no se envió a Instinct.", RejectionReason.BLOCKING_CONDITION)
               else InterpretationResult.Query()
@@ -346,18 +382,39 @@ class GeminiCoordinator(
           prefetched?.cancel()
         }
       } }
-    } catch (error: TimeoutCancellationException) {
+    } catch (_: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
-      failure = GeminiFailureKind.TIMEOUT
-      return unavailableRoute(request, local, failure, "La interpretación tardó demasiado. Reintentá el pedido.")
-    } catch (error: CancellationException) { throw error
+      return unavailableRoute(request, local, GeminiFailureKind.TIMEOUT, "La interpretación tardó demasiado. Reintentá el pedido.")
+    } catch (error: CancellationException) {
+      throw error
     } catch (error: DecisionException) {
-      failure = error.kind
-      return unavailableRoute(request, local, error.kind, error.message ?: error.kind.label)
+      return unavailableRoute(request, local, error.asFailure())
     } catch (_: Exception) {
-      failure = GeminiFailureKind.INVALID_RESPONSE
-      return unavailableRoute(request, local, failure, "La respuesta del intérprete fue inválida. Revisá el pedido y reintentá.")
-    } finally { GeminiDiagnostics.finish((System.nanoTime() - start) / 1000000, failure) }
+      return unavailableRoute(request, local, GeminiFailureKind.INVALID_RESPONSE,
+        "La respuesta del intérprete fue inválida. Revisá el pedido y reintentá.")
+    }
+  }
+
+  private fun invalidDecision() = InterpretationResult.Failure(GeminiFailureKind.INVALID_RESPONSE,
+    "Gemini no pudo validar la intención o sus condiciones. Revisá el pedido e indicá la acción y sus datos.")
+
+  private suspend fun verify(request: InterpretationRequest, choice: String): VerificationResult {
+    val provider = verifier ?: return VerificationResult.Failed(InterpretationResult.Failure(GeminiFailureKind.AUTH,
+      "Configurá tu clave de Groq. El pedido se conserva.", HealthCode.CREDENTIAL_MISSING.name))
+    GeminiDiagnostics.verification()
+    fun timeout() = VerificationResult.Failed(GeminiTransport.failure("Groq", ProviderHttp.FailureKind.TIMEOUT).asFailure())
+    return try {
+      withTimeoutOrNull(remaining(1_500)) { provider.confirm(request, choice) } ?: timeout()
+    } catch (_: TimeoutCancellationException) {
+      currentCoroutineContext().ensureActive()
+      timeout()
+    } catch (error: CancellationException) {
+      throw error
+    } catch (error: DecisionException) {
+      VerificationResult.Failed(error.asFailure())
+    } catch (_: Exception) {
+      VerificationResult.Failed(InterpretationResult.Failure(GeminiFailureKind.INVALID_RESPONSE, "Groq devolvió una verificación inválida."))
+    }
   }
 
   /** Learned phrases and structures, then the operational context: local readings, before any provider. */
@@ -420,8 +477,12 @@ class GeminiCoordinator(
   private suspend fun classify(request: InterpretationRequest, attempt: CircuitAttempt): SemanticDecision {
     GeminiDiagnostics.decision()
     try {
-      val result = timedStage(InterpretationStage.DECISIONS) { withTimeoutOrNull(remaining(4_000)) { router.classify(request) } }
-        ?: throw DecisionException("Decisions timeout", GeminiFailureKind.TIMEOUT)
+      val result = try {
+        timedStage(InterpretationStage.DECISIONS) { withTimeoutOrNull(remaining(4_000)) { router.classify(request) } }
+      } catch (_: TimeoutCancellationException) {
+        currentCoroutineContext().ensureActive()
+        null
+      } ?: throw DecisionException("Decisions tardó demasiado. El pedido se conserva.", GeminiFailureKind.TIMEOUT)
       currentCoroutineContext().ensureActive()
       try {
         router.policy.validate(result)
@@ -431,7 +492,7 @@ class GeminiCoordinator(
       breaker.complete(attempt, null)
       return result
     } catch (error: DecisionException) {
-      breaker.complete(attempt, error.kind)
+      breaker.complete(attempt, error.kind, error.retryAfterMillis)
       throw error
     } finally {
       breaker.abandon(attempt)
@@ -454,7 +515,7 @@ class GeminiCoordinator(
         }
       }
     } catch (error: DecisionException) {
-      InterpretationResult.Failure(error.kind, error.message ?: error.kind.label)
+      error.asFailure()
     } catch (_: IllegalArgumentException) {
       InterpretationResult.Failure(GeminiFailureKind.INVALID_RESPONSE, "Gemini devolvió datos inválidos.")
     }
@@ -462,11 +523,11 @@ class GeminiCoordinator(
     val result = validateProposal(request, local, steps, proposal, choice)
     if (result is InterpretationResult.Failure) {
       if (fallback != null && result.kind != GeminiFailureKind.INVALID_REQUEST)
-        return interpretWithFallback(request, local, steps, stage, result.kind, speculative, choice)
-      return unavailableRoute(request, local, result.kind, result.message)
+        return interpretWithFallback(request, local, steps, stage, result, speculative, choice)
+      return unavailableRoute(request, local, result)
     }
     if (result is InterpretationResult.Rejected && proposal !is InterpretationResult.Rejected && fallback != null)
-      return interpretWithFallback(request, local, steps, stage, GeminiFailureKind.INVALID_RESPONSE, speculative, choice)
+      return interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative, choice)
     return result
   }
 
@@ -502,25 +563,25 @@ class GeminiCoordinator(
 
   private suspend fun interpretWithFallback(
     request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
-    stage: (String) -> Unit, failure: GeminiFailureKind?,
+    stage: (String) -> Unit, failure: InterpretationResult.Failure,
     speculative: Speculative? = null, choice: String? = null,
   ): InterpretationResult {
-    val provider = fallback ?: return unavailableRoute(request, local,
-      failure ?: GeminiFailureKind.UNAVAILABLE,
-      "Gemini no pudo completar la interpretación. Reintentá o revisá el acceso en IA.")
+    val provider = fallback ?: return unavailableRoute(request, local, failure)
     stage("Gemini no completó la interpretación. Probando con Groq")
     GeminiDiagnostics.fallback()
     val result = try {
       timedStage(InterpretationStage.FALLBACK) {
         speculative?.await() ?: extract(request, provider, fallback = true, timeout = 6_000)
       }
+    } catch (error: CancellationException) {
+      throw error
     } catch (error: DecisionException) {
-      return unavailableRoute(request, local, error.kind,
-        if (error.kind == GeminiFailureKind.TIMEOUT) "Groq tardó demasiado. Reintentá el pedido."
-        else error.message ?: error.kind.label)
+      error.asFailure()
+    } catch (_: Exception) {
+      InterpretationResult.Failure(GeminiFailureKind.INVALID_RESPONSE, "Groq devolvió datos inválidos.")
     }
-    GeminiDiagnostics.observe("ai.fallback", if (result is InterpretationResult.Failure) result.kind.healthCode() else HealthCode.VERIFIED)
-    if (result is InterpretationResult.Failure) return unavailableRoute(request, local, result.kind, result.message)
+    GeminiDiagnostics.observe("ai.fallback", (result as? InterpretationResult.Failure)?.healthCode() ?: HealthCode.VERIFIED)
+    if (result is InterpretationResult.Failure) return unavailableRoute(request, local, result)
     if (result is InterpretationResult.Query && choice == null && request.draft == null &&
       local == PhoneRoute.Instinct && steps.size == 1 && !RequestSafetyPolicy.isIndirectPhoneRequest(request.text) &&
       !canDeferToInstinct(request, local)) return InterpretationResult.Query(needsConfirmation = true)
@@ -610,10 +671,13 @@ class GeminiCoordinator(
       !RequestSafetyPolicy.hasJoinedActions(PhoneCommandParser.normalize(request.text)) &&
       ConversationSession.splitSteps(request.text).size == 1
 
-  private fun unavailableRoute(request: InterpretationRequest, local: PhoneRoute, kind: GeminiFailureKind, message: String): InterpretationResult =
-    if (canDeferToInstinct(request, local)) InterpretationResult.Query()
-    else if (request.draft != null) InterpretationResult.Incomplete(request.draft, message)
-    else InterpretationResult.Failure(kind, message)
+  private fun unavailableRoute(request: InterpretationRequest, local: PhoneRoute, kind: GeminiFailureKind, message: String) =
+    unavailableRoute(request, local, InterpretationResult.Failure(kind, message))
+
+  private fun unavailableRoute(request: InterpretationRequest, local: PhoneRoute, failure: InterpretationResult.Failure): InterpretationResult =
+    if (canDeferToInstinct(request, local)) InterpretationResult.Query(failure = failure)
+    else if (request.draft != null) InterpretationResult.Incomplete(request.draft, failure.message, failure = failure)
+    else failure
 
   private suspend fun extract(
     request: InterpretationRequest, provider: StructuredCommandExtractor, fallback: Boolean, timeout: Long,

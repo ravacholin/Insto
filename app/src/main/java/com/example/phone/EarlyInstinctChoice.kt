@@ -87,11 +87,12 @@ class EarlyInstinctChoice(
       }
       job = null
       val outcome = result?.let(::outcome) ?: Outcome.Keep
+      val failure = result?.failureCause()
       when {
         // Offered only: counted when the person takes it ([takeOffer]) or leaves it ([cancel]).
         outcome is Outcome.Offer -> measure.offered()
         result == null -> measure.failed(quota = false)
-        result is InterpretationResult.Failure -> measure.failed(quota = result.kind == GeminiFailureKind.QUOTA)
+        failure != null -> measure.failed(quota = failure.kind == GeminiFailureKind.QUOTA)
         else -> measure.unused()
       }
       if (measure.ended) track = null

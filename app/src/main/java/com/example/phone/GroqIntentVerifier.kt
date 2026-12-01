@@ -1,13 +1,23 @@
 package com.example.phone
 
+import java.text.Normalizer
+import java.util.Locale
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import org.json.JSONArray
 import okhttp3.Interceptor
 import org.json.JSONObject
 
+sealed interface VerificationResult {
+  data object Confirmed : VerificationResult
+  data object Denied : VerificationResult
+  data class Failed(val failure: InterpretationResult.Failure) : VerificationResult
+}
+
 fun interface IntentVerifier {
-  /** Null means no credential is configured. */
-  suspend fun confirm(request: InterpretationRequest, choice: String): Boolean?
+  suspend fun confirm(request: InterpretationRequest, choice: String): VerificationResult
 }
 
 class GroqIntentVerifier(
@@ -24,8 +34,7 @@ class GroqIntentVerifier(
   }
   private val proposalSchema by lazy { StructuredCommandClient.proposalSchema().toString() }
 
-  override suspend fun confirm(request: InterpretationRequest, choice: String): Boolean? {
-    val token = key()?.takeIf { it.isNotBlank() } ?: return null
+  override suspend fun confirm(request: InterpretationRequest, choice: String): VerificationResult {
     val criterion = CapabilityCatalog.verificationCriterion(choice)
     val instruction = """
       Verificá si el turno solicita claramente la categoría propuesta y conserva todos sus detalles.
@@ -34,7 +43,26 @@ class GroqIntentVerifier(
       Respondé únicamente SI o NO. No generes acciones ni parámetros.
       Categoría: $criterion
     """.trimIndent()
-    return complete({ token }, instruction, request.modelInput(), 1500, 256) == "SI"
+    return try {
+      GeminiDiagnostics.measure("ai.groq") {
+        val answer = complete(key, instruction, request.modelInput(), 1500, 256)
+        val normalized = Normalizer.normalize(answer, Normalizer.Form.NFC).uppercase(Locale.ROOT)
+        when (if (normalized.lastOrNull() in listOf('.', '!')) normalized.dropLast(1) else normalized) {
+          "SI", "SÍ" -> VerificationResult.Confirmed
+          "NO" -> VerificationResult.Denied
+          else -> throw DecisionException("Groq devolvió una verificación inválida.", GeminiFailureKind.INVALID_RESPONSE)
+        }
+      }
+    } catch (_: TimeoutCancellationException) {
+      currentCoroutineContext().ensureActive()
+      VerificationResult.Failed(GeminiTransport.failure("Groq", ProviderHttp.FailureKind.TIMEOUT).asFailure())
+    } catch (error: CancellationException) {
+      throw error
+    } catch (error: DecisionException) {
+      VerificationResult.Failed(error.asFailure())
+    } catch (_: Exception) {
+      VerificationResult.Failed(InterpretationResult.Failure(GeminiFailureKind.INVALID_RESPONSE, "Groq devolvió una verificación inválida."))
+    }
   }
 
   override suspend fun extract(text: String): List<PhoneCommand> =
@@ -51,33 +79,35 @@ class GroqIntentVerifier(
       si todos sus parámetros se pueden leer del turno o si corresponde pedir un dato. Usá solo estos ID:
       ${JSONObject(registryOnlyIntents)}
     """.trimIndent()
-    return try {
-      val proposal = JSONObject(complete(key, instructions, input, 6000, 2560, json = true))
-      if (proposal.opt("kind") == "intent") {
-        require(request.draft == null && ConversationSession.splitSteps(request.text).size == 1)
-        require(proposal.keys().asSequence().toSet() == setOf("kind", "choice"))
-        val choice = proposal.getString("choice")
-        require(choice in registryOnlyIntents)
-        when (val route = registry.resolve(choice, request.text)) {
-          is PhoneRoute.Local -> InterpretationResult.Plan(listOf(route.command), fallback = true)
-          is PhoneRoute.Clarify -> InterpretationResult.Clarification(route.prompt, route.context)
-          is PhoneRoute.Unsupported -> InterpretationResult.Rejected(route.message, route.reason)
-          else -> error("Invalid local interpretation")
-        }
-      } else StructuredCommandClient.parseProposal(proposal, request.now)
-    } catch (error: CancellationException) {
-      throw error
-    } catch (error: DecisionException) {
-      throw error
-    } catch (_: Exception) {
-      throw DecisionException("Groq devolvió una interpretación inválida. Revisá el pedido y reintentá.", GeminiFailureKind.INVALID_RESPONSE)
+    return GeminiDiagnostics.measure("ai.groq") {
+      try {
+        val proposal = JSONObject(complete(key, instructions, input, 6000, 2560, json = true))
+        if (proposal.opt("kind") == "intent") {
+          require(request.draft == null && ConversationSession.splitSteps(request.text).size == 1)
+          require(proposal.keys().asSequence().toSet() == setOf("kind", "choice"))
+          val choice = proposal.getString("choice")
+          require(choice in registryOnlyIntents)
+          when (val route = registry.resolve(choice, request.text)) {
+            is PhoneRoute.Local -> InterpretationResult.Plan(listOf(route.command), fallback = true)
+            is PhoneRoute.Clarify -> InterpretationResult.Clarification(route.prompt, route.context)
+            is PhoneRoute.Unsupported -> InterpretationResult.Rejected(route.message, route.reason)
+            else -> error("Invalid local interpretation")
+          }
+        } else StructuredCommandClient.parseProposal(proposal, request.now)
+      } catch (error: CancellationException) {
+        throw error
+      } catch (error: DecisionException) {
+        throw error
+      } catch (_: Exception) {
+        throw DecisionException("Groq devolvió una interpretación inválida. Revisá el pedido y reintentá.", GeminiFailureKind.INVALID_RESPONSE)
+      }
     }
   }
 
   private suspend fun complete(
     key: () -> String?, instruction: String, input: String, timeoutMillis: Long,
     maxTokens: Int, json: Boolean = false,
-  ): String = GeminiDiagnostics.measure("ai.groq") {
+  ): String {
     val body = JSONObject()
       .put("model", model)
       .put("temperature", 0)
@@ -92,6 +122,6 @@ class GroqIntentVerifier(
     require(choices.length() == 1)
     val answer = choices.getJSONObject(0)
     require(answer.getString("finish_reason") == "stop")
-    answer.getJSONObject("message").getString("content").trim()
+    return answer.getJSONObject("message").getString("content").trim()
   }
 }
