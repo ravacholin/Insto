@@ -234,6 +234,13 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     if (db.insertWithOnConflict("executions", null, values(record), SQLiteDatabase.CONFLICT_IGNORE) == -1L) null else record
   }
 
+  internal fun beginPanel(ticket: PanelHistory.Ticket, command: String): Boolean = transaction { db ->
+    val now = clock()
+    val record = ExecutionRecord(ticket.id, ticket.messageId, 0, ExecutionTransport.PANEL, PanelHistoryPolicy.name(ticket.command),
+      ticket.at.coerceAtMost(now), now, ExecutionState.DISPATCHING, command = command, owner = owner, attempts = 1, firstDispatchAt = now)
+    db.insertWithOnConflict("executions", null, values(record), SQLiteDatabase.CONFLICT_IGNORE) != -1L
+  }
+
   /**
    * What a later check of the panel's execution [executionId] observed. Only updates its own row: a row deleted by
    * «Borrar historial» is never written again. Only the panel's rows ([ExecutionTransport.PANEL]).

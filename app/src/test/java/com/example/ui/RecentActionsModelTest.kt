@@ -67,12 +67,13 @@ class RecentActionsModelTest {
     val runs = (1..4).map { entry("t$it", timer, it * hour) } + (1..2).map { entry("v$it", PhoneCommand.Volume(VolumeOp.SET, 40), it * hour) }
     val built = RecentActionsModel.build(runs, emptyList(), now, zone)
     assertEquals(listOf("t1"), built.suggestions.map { it.id })
-    val pinned = RecentActionsModel.build(runs, listOf(ConfiguredRoutine("Temporizador 12", listOf(timer))), now, zone)
+    val routine = ConfiguredRoutine("Temporizador 12", listOf(timer))
+    val pinned = RecentActionsModel.build(runs, listOf(routine), now, zone)
     assertTrue(pinned.suggestions.isEmpty())
     val group = pinned.days.flatMap { it.groups }.first { it.id == "t1" }
-    assertEquals("Temporizador 12", group.pinnedAs)
+    assertEquals(routine.id, group.pinnedRoutineId)
     assertEquals(false, group.canPin)
-    assertNull(pinned.days.flatMap { it.groups }.first { it.id == "v1" }.pinnedAs)
+    assertNull(pinned.days.flatMap { it.groups }.first { it.id == "v1" }.pinnedRoutineId)
   }
 
   @Test fun `old runs weigh less than recent ones`() {

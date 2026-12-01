@@ -47,8 +47,12 @@ object InstinctExecutionRecoveryManager {
           }.getOrDefault(false)) touched++
         continue
       }
-      // The panel's history is written once its action ended: nothing of it is ever resumed.
-      if (row.transport == ExecutionTransport.PANEL) continue
+      if (row.transport == ExecutionTransport.PANEL) {
+        if (row.owner != InstinctExecutionJournal.owner && journal.adopt(row) && runCatching {
+            journal.transition(row.executionId, ExecutionState.UNCERTAIN, reason = ExecutionRecoveryPolicy.INTERRUPTED)
+          }.getOrDefault(false)) touched++
+        continue
+      }
       // A plan's action is the plan engine's: its own row decides (1.23.0). Its questions are refreshed below.
       if (row.transport == ExecutionTransport.PLAN && row.state !in InstinctQuestion.PENDING) continue
       if (localOnly && !InstinctQuestion.isRelated(row.line) &&

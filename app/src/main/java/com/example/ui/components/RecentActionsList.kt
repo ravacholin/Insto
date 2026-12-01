@@ -124,7 +124,7 @@ fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, 
           }
         }
         if (recent.quick.isNotEmpty() || recent.suggestions.isNotEmpty()) HorizontalDivider(color = colors.outlineVariant)
-        if (recent.empty) Text("Todavía no hay acciones del panel.", style = type.bodyMedium, color = colors.onSurfaceVariant)
+        if (recent.empty && !recent.readFailed) Text("Todavía no hay acciones del panel.", style = type.bodyMedium, color = colors.onSurfaceVariant)
         recent.days.forEach { day ->
           Text(day.label, style = type.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
           day.groups.forEach { group -> GroupRow(group, enabled, callbacks, onEdit = { editing = group }) }
@@ -153,7 +153,7 @@ private fun QuickGrid(quick: List<RecentActions.Quick>, enabled: Boolean, callba
           Surface(shape = MaterialTheme.shapes.small, color = colors.surfaceVariant, contentColor = colors.onSurface,
             modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("overlay_quick_run")
               .combinedClickable(enabled = enabled, onClickLabel = "Ejecutar", onLongClickLabel = "Opciones",
-                onLongClick = { menu = true }, onClick = { callbacks.onRunQuick(item.name) })) {
+                onLongClick = { menu = true }, onClick = { callbacks.onRunQuick(item.id) })) {
             Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
               Icon(icon(item.icon), contentDescription = null, modifier = Modifier.size(18.dp),
                 tint = if (enabled) colors.onSurface else colors.onSurfaceVariant)
@@ -162,7 +162,7 @@ private fun QuickGrid(quick: List<RecentActions.Quick>, enabled: Boolean, callba
             }
           }
           DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Desfijar") }, onClick = { menu = false; callbacks.onUnpinQuick(item.name) },
+            DropdownMenuItem(text = { Text("Desfijar") }, onClick = { menu = false; callbacks.onUnpinQuick(item.id) },
               modifier = Modifier.testTag("overlay_quick_remove"))
           }
         }
@@ -216,8 +216,8 @@ private fun GroupRow(group: RecentActions.Group, enabled: Boolean, callbacks: Re
             onClick = { menu = false; if (group.primary == RecentActions.Primary.CHECK) callbacks.onCheck(group.id) else callbacks.onRepeat(group.id) })
           if (group.canPin) DropdownMenuItem(text = { Text("Fijar como acceso rápido") },
             onClick = { menu = false; callbacks.onPin(group.id) }, modifier = Modifier.testTag("overlay_recent_pin"))
-          group.pinnedAs?.let { name ->
-            DropdownMenuItem(text = { Text("Desfijar") }, onClick = { menu = false; callbacks.onUnpinQuick(name) })
+          group.pinnedRoutineId?.let { id ->
+            DropdownMenuItem(text = { Text("Desfijar") }, onClick = { menu = false; callbacks.onUnpinQuick(id) })
           }
           if (group.count > 1) DropdownMenuItem(text = { Text(if (expanded) "Ocultar ejecuciones" else "Ver las ${group.count} ejecuciones") },
             onClick = { menu = false; expanded = !expanded })
@@ -293,7 +293,7 @@ private fun EditDialog(group: RecentActions.Group, enabled: Boolean, onDismiss: 
       }
     },
     confirmButton = {
-      TextButton(onClick = { onRun(values.toMap()) }, enabled = enabled, modifier = Modifier.testTag("overlay_edit_run")) { Text("Ejecutar") }
+      TextButton(onClick = { onRun(group.fields.mapNotNull { field -> values[field.key]?.takeUnless { it == field.value }?.let { field.key to it } }.toMap()) }, enabled = enabled, modifier = Modifier.testTag("overlay_edit_run")) { Text("Ejecutar") }
     },
     dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
   )

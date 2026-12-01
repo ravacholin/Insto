@@ -138,11 +138,35 @@ object PanelHistory {
 
   private val lock = Any()
   @Volatile private var epoch = 0L
+  @Volatile var revision = 0L
+    private set
 
   /** A ticket for [command], or null for commands the history does not keep. */
   fun ticket(command: PhoneCommand, at: Long = System.currentTimeMillis()): Ticket? =
     if (!PanelHistoryPolicy.recordable(command)) null
     else Ticket("panel-" + java.util.UUID.randomUUID(), epoch, command, at)
+
+  fun needsWriteAhead(command: PhoneCommand): Boolean =
+    command is PhoneCommand.Alarm || command is PhoneCommand.Timer || command is PhoneCommand.CalendarEvent
+
+  /** Persist admission and dispatch identity before handing off a command that could create a duplicate. */
+  fun begin(context: Context, ticket: Ticket): Boolean = runCatching {
+    synchronized(lock) {
+      if (ticket.epoch != epoch) return false
+      val encoded = PhoneCommandCodec.encode(ticket.command)
+      PhoneCommandCodec.decode(encoded)
+      InstinctExecutions.journal(context.applicationContext).beginPanel(ticket, encoded.toString()).also { if (it) revision++ }
+    }
+  }.getOrDefault(false)
+
+  fun finishDispatch(context: Context, ticket: Ticket, result: PhoneActionResult?) {
+    if (result == null || result.outcome == PhoneActionOutcome.NEEDS_INPUT) {
+      delete(context, listOf(ticket.id))
+      return
+    }
+    val observation = ActionOutcomeRules.judge(ticket.command, null, null, result)
+    settle(context, ticket, observation)
+  }
 
   /**
    * Writes [ticket]'s row with what was observed so far: still unconfirmed, it is «incierta» (never «Hecho» by
@@ -155,7 +179,7 @@ object PanelHistory {
         PhoneCommandCodec.encode(ticket.command).toString(), ActionOutcomeRules.state(observation),
         result = ResultCardText.title(observation.verdict),
         attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED },
-        messageId = ticket.messageId, at = ticket.at) != null
+        messageId = ticket.messageId, at = ticket.at)?.let { revision++ } != null
     }
   }.getOrDefault(false)
 
@@ -165,6 +189,7 @@ object PanelHistory {
       if (ticket.epoch != epoch) return false
       InstinctExecutions.journal(context.applicationContext).settlePanel(ticket.id, ActionOutcomeRules.state(observation),
         ResultCardText.title(observation.verdict), observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED })
+        .also { if (it) revision++ }
     }
   }.getOrDefault(false)
 
@@ -173,9 +198,8 @@ object PanelHistory {
     ticket(command)?.let { record(context, it, observation) } ?: false
 
   /** The latest actions, newest first; a row whose command no longer decodes is skipped, never guessed. */
-  fun recent(context: Context, limit: Int = PanelHistoryPolicy.LIMIT): List<Entry> = runCatching {
+  fun recent(context: Context, limit: Int = PanelHistoryPolicy.LIMIT): List<Entry> =
     InstinctExecutions.journal(context.applicationContext).recentOf(ExecutionTransport.PANEL, limit).mapNotNull(::entryOf)
-  }.getOrDefault(emptyList())
 
   private fun entryOf(row: ExecutionRecord): Entry? {
     if (row.transport != ExecutionTransport.PANEL) return null
@@ -192,34 +216,29 @@ object PanelHistory {
     synchronized(lock) {
       epoch++
       InstinctExecutions.journal(context.applicationContext).deleteTransport(ExecutionTransport.PANEL)
+      revision++
     }
     true
   }.getOrDefault(false)
 
   /** Deletes some entries (one, or a group of repeats). */
   fun delete(context: Context, ids: Collection<String>): Boolean = runCatching {
-    synchronized(lock) { InstinctExecutions.journal(context.applicationContext).deletePanel(ids) }
+    synchronized(lock) {
+      if (InstinctExecutions.journal(context.applicationContext).deletePanel(ids) > 0) revision++
+    }
     true
   }.getOrDefault(false)
-
-  // Quick actions: routines marked as such ([QuickActionMarks]); the routines' file is the one «ejecutá la rutina …»
-  // reads, its backup is the routines' backup. A plain routine is never listed nor removed from here.
 
   fun routines(context: Context): ConfiguredRoutineStore =
     ConfiguredRoutineStore(File(context.applicationContext.noBackupFilesDir, "configured-routines.json"))
 
-  fun marks(context: Context): QuickActionMarks =
-    QuickActionMarks(File(context.applicationContext.noBackupFilesDir, QuickActionMarks.FILE_NAME))
+  fun quickActions(context: Context): List<ConfiguredRoutine> = quickActions(routines(context))
 
-  /** The pinned routines, in pinning order. */
-  fun quickActions(context: Context): List<ConfiguredRoutine> = quickActions(routines(context), marks(context))
-
-  internal fun quickActions(store: ConfiguredRoutineStore, marks: QuickActionMarks): List<ConfiguredRoutine> = runCatching {
-    synchronized(ConfiguredRoutineStore.LOCK) {
-      val routines = store.read()
-      marks.marksFor(routines).mapNotNull { mark -> routines.firstOrNull { it.name == mark.name } }
-    }
-  }.getOrDefault(emptyList())
+  internal fun quickActions(store: ConfiguredRoutineStore): List<ConfiguredRoutine> {
+    val snapshot = store.readState()
+    val byId = snapshot.routines.associateBy { it.id }
+    return snapshot.quick.mapNotNull { byId[it.routineId] }
+  }
 
   sealed interface Pin {
     data class Pinned(val name: String) : Pin
@@ -228,19 +247,19 @@ object PanelHistory {
 
   /**
    * Pins [command]. A routine that already is exactly this one step is marked, not duplicated; otherwise a one-step
-   * routine is created and marked as made by the pin. The read, the check and both writes hold the routines' lock,
+   * routine is created and marked as made by the pin. The read, the check and write hold the routines' lock,
    * so an import or a restore in between cannot be overwritten.
    */
-  fun pin(context: Context, command: PhoneCommand): Pin = pin(routines(context), marks(context), command)
+  fun pin(context: Context, command: PhoneCommand): Pin = pin(routines(context), command)
 
-  internal fun pin(store: ConfiguredRoutineStore, marks: QuickActionMarks, command: PhoneCommand): Pin = synchronized(ConfiguredRoutineStore.LOCK) {
+  internal fun pin(store: ConfiguredRoutineStore, command: PhoneCommand): Pin = synchronized(ConfiguredRoutineStore.LOCK) {
     if (!PanelHistoryPolicy.pinnable(command)) return Pin.Refused("Esta acción no se puede fijar: tiene una fecha o no se repite como acceso rápido.")
-    val current = runCatching { store.read() }.getOrElse { return Pin.Refused("No se pudieron leer los accesos rápidos.") }
-    val marked = marks.marksFor(current)
+    val snapshot = runCatching { store.readState() }.getOrElse { return Pin.Refused("No se pudieron leer los accesos rápidos.") }
+    val (current, marked) = snapshot
     val existing = current.firstOrNull { it.commands == listOf(command) }
     if (existing != null) {
-      if (marked.any { it.name == existing.name }) return Pin.Refused("Ya está fijada.")
-      runCatching { marks.save(stored(marks, marked) + QuickMark(existing.name, created = false)) }
+      if (marked.any { it.routineId == existing.id }) return Pin.Refused("Ya está fijada.")
+      runCatching { store.replace(snapshot.copy(quick = marked + QuickActionMarks.mark(existing, created = false))) }
         .getOrElse { return Pin.Refused("No se pudo guardar el acceso rápido.") }
       return Pin.Pinned(existing.name)
     }
@@ -249,34 +268,27 @@ object PanelHistory {
     val taken = current.map { PhoneCommandParser.normalize(it.name) }.toSet()
     val name = (sequenceOf(base) + (2..MAX_ROUTINES).asSequence().map { "${base.take(90)} ($it)" })
       .first { PhoneCommandParser.normalize(it) !in taken }
-    runCatching { store.save(current + ConfiguredRoutine(name, listOf(command))) }
+    val routine = ConfiguredRoutine(name, listOf(command))
+    runCatching { store.replace(ConfiguredRoutineStore.Snapshot(current + routine, marked + QuickActionMarks.mark(routine, created = true))) }
       .getOrElse { return Pin.Refused("No se pudo guardar el acceso rápido.") }
-    // A routine without its mark is only a routine: it stays usable by voice if the mark cannot be written.
-    runCatching { marks.save(stored(marks, marked).filterNot { it.name == name } + QuickMark(name, created = true)) }
-      .getOrElse { return Pin.Refused("Se guardó como rutina, pero no se pudo marcar como acceso rápido.") }
     Pin.Pinned(name)
   }
 
   /**
-   * Unpins [name]: its mark goes. The routine goes too only when the pin created it and it still is one step; a
+   * Unpins [id]: its mark goes. The routine goes too only when the pin created it and it still is one step; a
    * routine that existed before, a migrated one or one changed since (several steps) stays as a routine.
    */
-  fun unpin(context: Context, name: String): Boolean = unpin(routines(context), marks(context), name)
+  fun unpin(context: Context, id: String): Boolean = unpin(routines(context), id)
 
-  internal fun unpin(store: ConfiguredRoutineStore, marks: QuickActionMarks, name: String): Boolean = synchronized(ConfiguredRoutineStore.LOCK) {
+  internal fun unpin(store: ConfiguredRoutineStore, id: String): Boolean = synchronized(ConfiguredRoutineStore.LOCK) {
     runCatching {
-      val current = store.read()
-      val marked = marks.marksFor(current)
-      val mark = marked.firstOrNull { it.name == name } ?: return false
-      marks.save(stored(marks, marked).filterNot { it.name == name })
-      val routine = current.firstOrNull { it.name == name }
-      if (mark.created && routine != null && routine.commands.size == 1) store.save(current - routine)
+      val (routines, marks) = store.readState()
+      val mark = marks.firstOrNull { it.routineId == id } ?: return false
+      val kept = if (mark.created) routines.filterNot { it.id == id } else routines
+      store.replace(ConfiguredRoutineStore.Snapshot(kept, marks - mark))
       true
     }.getOrDefault(false)
   }
-
-  /** Every stored mark, also those of routines missing now (a restore may bring them back). */
-  private fun stored(marks: QuickActionMarks, current: List<QuickMark>): List<QuickMark> = marks.read() ?: current
 
   private const val MAX_ROUTINES = 50
 }

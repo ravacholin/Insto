@@ -9,10 +9,12 @@ val robolectricTestClasses: List<String> =
     .filter { file -> file.readText().let { "RobolectricTestRunner" in it || "AndroidJUnit4" in it } }
     .map { file -> file.relativeTo(file("src/test/java")).invariantSeparatorsPath.removeSuffix(".kt") }
 
-// Advisory tests: they run in CI and are reported, but never block a pull request. The Robolectric end-to-end flows
-// (exact intents, texts, dispatcher timing) and the tests that scan source code for style rules broke on unrelated
-// changes far more often than they caught bugs. The blocking gate is: it compiles, lint passes, the logic tests pass.
-val advisoryTestClasses: List<String> = robolectricTestClasses + listOf(
+// A small allowlist of Android flows with explicit fixtures. The rest of Robolectric remains advisory.
+val criticalAndroidTestClasses = setOf(
+  "com/example/LocalTranscriptionFallbackFlowTest",
+  "com/example/PanelHistoryFlowTest",
+)
+val advisoryTestClasses: List<String> = (robolectricTestClasses - criticalAndroidTestClasses) + listOf(
   "com/example/TestMainDispatcherRuleTest",
   "com/example/NoBlockingCallsInProductionTest",
 )
@@ -25,8 +27,8 @@ android {
     applicationId = "com.aistudio.pingassist.qvrtkm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 49
-    versionName = "1.36.0-dev"
+    versionCode = 50
+    versionName = "1.37.0-dev"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

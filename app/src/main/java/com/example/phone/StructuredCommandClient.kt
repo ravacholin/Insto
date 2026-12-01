@@ -57,7 +57,7 @@ class StructuredCommandClient(
     modelRejected: ((String) -> Boolean)? = null,
   ): String {
     val url = "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent"
-    return GeminiTransport.post(key, payload, url, transport, remainingMillis, modelRejected = modelRejected)
+    return GeminiTransport.post(key, payload, url, transport, remainingMillis, modelRejected = modelRejected, model = model)
   }
 
   companion object {

@@ -51,17 +51,29 @@ class GeminiCoordinator(
   private class Speculative(val deferred: Deferred<Result<InterpretationResult>>, val track: SpeculationTrack) {
     @Volatile private var awaited = false
 
-    suspend fun await(): Result<InterpretationResult> {
+    suspend fun await(): InterpretationResult? {
       awaited = true
       track.needed()
-      val result = deferred.await()
-      val value = result.getOrNull()
-      when {
-        value is InterpretationResult.Failure -> track.failed(quota = value.kind == GeminiFailureKind.QUOTA)
-        value != null -> track.used()
-        else -> track.failed(quota = (result.exceptionOrNull() as? DecisionException)?.kind == GeminiFailureKind.QUOTA)
+      val finishedEarly = deferred.isCompleted
+      val result = try {
+        deferred.await()
+      } catch (cancelled: CancellationException) {
+        track.discarded()
+        throw cancelled
       }
-      return result
+      val value = result.getOrNull()
+      val failure = (value as? InterpretationResult.Failure)?.kind ?: (result.exceptionOrNull() as? DecisionException)?.kind
+      when {
+        failure == GeminiFailureKind.TIMEOUT ||
+          finishedEarly && failure in setOf(GeminiFailureKind.NETWORK, GeminiFailureKind.SERVER) -> {
+          track.failed(quota = false)
+          // An early timeout or completed transient failure cannot consume the demand-time attempt. The enclosing request still owns the total budget.
+          return null
+        }
+        failure != null || value == null -> track.failed(quota = failure == GeminiFailureKind.QUOTA)
+        else -> track.used()
+      }
+      return result.getOrThrow()
     }
 
     fun cancel() {
@@ -72,7 +84,7 @@ class GeminiCoordinator(
 
   private fun CoroutineScope.speculate(op: SpeculativeOp, block: suspend () -> Result<InterpretationResult>): Speculative {
     val track = SpeculationTrack(op, speculationGate)
-    return Speculative(async { try { track.call(); block() } finally { track.finished() } }, track)
+    return Speculative(async(track) { try { block() } finally { track.finished() } }, track)
   }
 
   /**
@@ -223,7 +235,7 @@ class GeminiCoordinator(
           return@withTimeout resolveStructured(request, local, steps, stage)
         }
         val attempt = breaker.acquire()
-        val speculate = attempt != null && fallback != null && when (speculation) {
+        val speculate = attempt != null && fallback != null && fallback !== verifier && when (speculation) {
           FallbackSpeculation.ALWAYS -> true
           FallbackSpeculation.WHEN_DEGRADED -> attempt.probe || breaker.degraded() || extractionHealth.openRecently()
           FallbackSpeculation.NEVER -> false
@@ -264,7 +276,7 @@ class GeminiCoordinator(
               // The extraction the choice needs starts with Groq's confirmation, in the same budget, instead of after
               // it. Nothing of it is used, or runs, unless Groq confirms; the finally below cancels it on every exit.
               if (verifier != null && extractsAfterVerification(request, local, steps, decision.choice) &&
-                speculationGate.allow(SpeculativeOp.PARALLEL_EXTRACTION)) {
+                !extractionHealth.openRecently() && speculationGate.allow(SpeculativeOp.PARALLEL_EXTRACTION)) {
                 GeminiDiagnostics.extraction()
                 prefetched = speculate(SpeculativeOp.PARALLEL_EXTRACTION) { primaryExtraction(request) }
               }
@@ -434,10 +446,12 @@ class GeminiCoordinator(
     /** The same extraction, already started alongside Groq's confirmation: only what is still left is waited. */
     prefetched: Speculative? = null,
   ): InterpretationResult {
-    if (prefetched == null) GeminiDiagnostics.extraction()
     val proposal = try {
       timedStage(InterpretationStage.EXTRACTION) {
-        prefetched?.await()?.getOrThrow() ?: extract(request, extractor, fallback = false, timeout = primaryExtractionMillis())
+        prefetched?.await() ?: run {
+          GeminiDiagnostics.extraction()
+          extract(request, extractor, fallback = false, timeout = primaryExtractionMillis())
+        }
       }
     } catch (error: DecisionException) {
       InterpretationResult.Failure(error.kind, error.message ?: error.kind.label)
@@ -498,7 +512,7 @@ class GeminiCoordinator(
     GeminiDiagnostics.fallback()
     val result = try {
       timedStage(InterpretationStage.FALLBACK) {
-        speculative?.await()?.getOrThrow() ?: extract(request, provider, fallback = true, timeout = 6_000)
+        speculative?.await() ?: extract(request, provider, fallback = true, timeout = 6_000)
       }
     } catch (error: DecisionException) {
       return unavailableRoute(request, local, error.kind,

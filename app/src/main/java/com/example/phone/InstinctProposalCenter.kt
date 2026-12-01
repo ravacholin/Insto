@@ -595,13 +595,13 @@ object InstinctProposalCenter {
    * The result of [proposal] run by the panel or the notification: checked against the phone when it can be (without
    * a reading from before: «the requested state holds», never «this order produced it»), then reported (1.20.0).
    */
-  fun report(context: Context, proposal: ProposalBook.Proposal, result: PhoneActionResult) {
+  fun report(context: Context, proposal: ProposalBook.Proposal, result: PhoneActionResult, observed: Observation? = null) {
     val execution = proposal.executionId
     if (execution == null || InstinctAck.needsUser(result) ||
       (result.outcome != PhoneActionOutcome.COMPLETED && result.outcome != PhoneActionOutcome.HANDOFF)) {
       report(context, proposal.id, InstinctAck.entry(proposal.order, result)); return
     }
-    val observation = runCatching { outcomeVerifier(context).verify(proposal.command, null, result) }
+    val observation = observed ?: runCatching { outcomeVerifier(context).verify(proposal.command, null, result) }
       .getOrDefault(Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = ActionOutcomeRules.HANDED_OFF))
     val entry = ActionOutcomeRules.ack(proposal.order, result, observation)
     InstinctExecutions.move(context, execution, ActionOutcomeRules.state(observation), result = entry.message,
@@ -966,12 +966,25 @@ object InstinctProposalCenter {
       report(context, proposal.id, AckEntry(AckKind.ERROR, proposal.order, NOT_RECORDED)); return
     }
     if (isRoutine(proposal.command)) { runRoutineInBackground(context, proposal); return }
-    val capture = InstinctUndoActions.capture(context, proposal.command)
-    // Read before running, so the check after it can tell «changed by this order» from «it already was so» (1.20.0).
+    val reservation = ActionResources.acquire(proposal.command)
+    if (reservation == null) {
+      val busy = ActionResources.busy()
+      InstinctExecutions.move(context, execution, ExecutionState.FAILED, reason = busy.message)
+      notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}", busy.message)
+      report(context, proposal, busy)
+      return
+    }
+    reservation.use { executeReserved(context, proposal, reservation, canReoffer, successTrust) }
+  }
+
+  private fun executeReserved(context: Context, proposal: ProposalBook.Proposal, reservation: ActionResources.Reservation,
+    canReoffer: Boolean, successTrust: TrustEvent) {
+    val execution = proposal.executionId
     val verifier = outcomeVerifier(context)
     val before = runCatching { verifier.read(proposal.command) }.getOrNull()
-    // 1.20.0: an order the gate let run is authorized; the action does not ask its own «¿Confirmás?» again.
-    val result = PhoneActionExecutor(context).execute(proposal.command, confirmed = InstinctConfirmations.preAuthorized(proposal.command))
+    val capture = InstinctUndoActions.captureFrom(proposal.command, before) ?: InstinctUndoActions.capture(context, proposal.command)
+    val result = PhoneActionExecutor(context).execute(proposal.command, confirmed = InstinctConfirmations.preAuthorized(proposal.command),
+      executionId = execution, reservation = reservation)
     when {
       // Maybe it happened: never offered again, so it is never repeated.
       result.outcome == PhoneActionOutcome.UNCERTAIN -> {
@@ -1018,7 +1031,7 @@ object InstinctProposalCenter {
         }
         InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.EXECUTED)
         InstinctTrust.record(context, proposal.command, successTrust)
-        val undo = capture?.let { InstinctUndoActions.complete(context, it) }
+        val undo = capture?.let { InstinctUndoActions.complete(it, result, observation) }
           ?.let { undos.offer(proposal.id, proposal.order, listOf(it), category = InstinctTrust.category(proposal.command)) }
         notifyResult(context, proposal, "Instinct hizo: ${proposal.summary}", result.message, undo)
         report(context, proposal.id, entry)
@@ -1081,22 +1094,25 @@ object InstinctProposalCenter {
     val irreversible = ArrayList<PhoneCommand>()
     val verifier = outcomeVerifier(context)
     var verified = 0
-    val run = InstinctRoutineRun(runner, { blocker(context, it, foreground = false) }) { step ->
-      val capture = InstinctUndoActions.capture(context, step)
-      val before = runCatching { verifier.read(step) }.getOrNull()
-      executor.execute(step, confirmed = InstinctConfirmations.preAuthorized(step)).let { result ->
-        if (InstinctAck.kindOf(result) != AckKind.OK) return@let result
-        // Each step is checked like a single order: not reached stops the routine, unconfirmed stops it as uncertain.
-        val observation = runCatching { verifier.verify(step, before, result) }.getOrNull()
-        when (observation?.verdict) {
-          OutcomeVerdict.NOT_ACHIEVED -> return@let result.copy(message = "no se logró: ${observation.detail}", outcome = PhoneActionOutcome.REJECTED)
-          OutcomeVerdict.INDETERMINATE -> return@let result.copy(message = "no se pudo confirmar: ${observation.detail}", outcome = PhoneActionOutcome.UNCERTAIN)
-          OutcomeVerdict.VERIFIED -> verified++
-          else -> Unit
+    val run = InstinctRoutineRun(runner, { blocker(context, it, foreground = false) }) execute@{ step ->
+      val reservation = ActionResources.acquire(step) ?: return@execute ActionResources.busy()
+      reservation.use {
+        val before = runCatching { verifier.read(step) }.getOrNull()
+        val capture = InstinctUndoActions.captureFrom(step, before) ?: InstinctUndoActions.capture(context, step)
+        executor.execute(step, confirmed = InstinctConfirmations.preAuthorized(step), reservation = reservation).let { result ->
+          if (InstinctAck.kindOf(result) != AckKind.OK) return@let result
+          // Each step is checked like a single order: not reached stops the routine, unconfirmed stops it as uncertain.
+          val observation = runCatching { verifier.verify(step, before, result) }.getOrNull()
+          when (observation?.verdict) {
+            OutcomeVerdict.NOT_ACHIEVED -> return@let result.copy(message = "no se logró: ${observation.detail}", outcome = PhoneActionOutcome.REJECTED)
+            OutcomeVerdict.INDETERMINATE -> return@let result.copy(message = "no se pudo confirmar: ${observation.detail}", outcome = PhoneActionOutcome.UNCERTAIN)
+            OutcomeVerdict.VERIFIED -> verified++
+            else -> Unit
+          }
+          val reversal = capture?.let { if (observation != null) InstinctUndoActions.complete(it, result, observation) else null }
+          if (reversal != null) reversals += reversal else irreversible += step
+          result
         }
-        val reversal = capture?.let { InstinctUndoActions.complete(context, it) }
-        if (reversal != null) reversals += reversal else irreversible += step
-        result
       }
     }.run(routine)
     InstinctExecutions.move(context, proposal.executionId, when {
@@ -1382,7 +1398,14 @@ class InstinctProposalReceiver : BroadcastReceiver() {
     }
     if (intent.action == InstinctProposalCenter.ACTION_UNDO) {
       val id = intent.getLongExtra(InstinctProposalCenter.EXTRA_UNDO_ID, -1L)
-      if (id > 0) InstinctProposalCenter.undo(context, id, intent.getStringExtra(InstinctProposalCenter.EXTRA_UNDO_TOKEN))
+      if (id > 0) {
+        val token = intent.getStringExtra(InstinctProposalCenter.EXTRA_UNDO_TOKEN)
+        val pending = goAsync()
+        InstinctStatePublisher.background {
+          try { InstinctProposalCenter.undo(context.applicationContext, id, token) }
+          finally { pending?.finish() }
+        }
+      }
       return
     }
     if (intent.action != InstinctProposalCenter.ACTION_DISCARD) return

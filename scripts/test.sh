@@ -69,6 +69,7 @@ case "$mode" in
     ci_checks
     # The workflow's blocking `test` job, task for task.
     ./gradlew ${GRADLE_ARGS:-} "${mirror[@]}" --continue -PinstoTests=blocking testDebugUnitTest assembleDebug lintDebug
+    python3 scripts/summarize-android-tests.py --require-results 'Blocking Android checks' success /dev/null app/build/test-results/testDebugUnitTest
     echo "scripts/test.sh ci: the blocking gate GitHub runs passed (advisory tests: scripts/test.sh advisory)." >&2
     ;;
   advisory) gradle -PinstoTests=advisory ;;

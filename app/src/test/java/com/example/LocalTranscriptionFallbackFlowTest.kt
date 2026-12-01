@@ -3,9 +3,11 @@ package com.example
 import com.example.testsupport.resetMainForTest
 import com.example.testsupport.setMainForTest
 import android.app.Application
+import android.content.pm.PackageManager
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.media.AudioManager
+import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.FloatingAudioCapture
 import com.example.audio.FloatingVoiceCapture
@@ -69,8 +71,18 @@ class LocalTranscriptionFallbackFlowTest {
   private var disconnect: () -> Unit = {}
 
   @Before fun prepare() {
+    com.example.assist.AutoSendCoordinator.disarm()
     com.example.testsupport.installGoogleClock(app, listOf(stopwatch))
-    runBlocking { AssistantPreferencesRepository(app).savePinnedContact("Instinct", "+447700900123") }
+    val authority = "${app.packageName}.fileprovider"
+    val provider = checkNotNull(app.packageManager.resolveContentProvider(authority, PackageManager.GET_META_DATA))
+    // The sandbox keeps AndroidX statics across methods, while Robolectric changes the app's cache directory.
+    // Attaching the provider for this Application clears just this authority's stale path strategy.
+    FileProvider().attachInfo(app, provider)
+    runBlocking {
+      val preferences = AssistantPreferencesRepository(app)
+      preferences.savePinnedContact("Instinct", "+447700900123")
+      preferences.setLocalTranscriptionFallbackEnabled(true)
+    }
     awaitCachedPreferences(app) { it.pinnedContact?.phoneNumber == "+447700900123" && it.localTranscriptionFallbackEnabled }
     shadowOf(app.packageManager).installPackage(PackageInfo().apply {
       packageName = "com.whatsapp"; applicationInfo = ApplicationInfo().apply { packageName = "com.whatsapp" }
@@ -205,7 +217,7 @@ class LocalTranscriptionFallbackFlowTest {
       assertEquals(1, groqCalls)
       assertEquals(0, run.local.calls)
       assertEquals(listOf(HealthCode.NETWORK), run.health)
-      assertTrue("As before, the audio goes to Instinct", run.dispatched)
+      assertTrue("As before, the audio goes to Instinct: ${run.vm.floatingAssistant.value.error}", run.dispatched)
       assertEquals(android.content.Intent.ACTION_SEND, shadowOf(app).nextStartedActivity.action)
     } finally { run.close(); resetMainForTest() }
   }

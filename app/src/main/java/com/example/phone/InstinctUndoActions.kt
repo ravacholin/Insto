@@ -16,7 +16,7 @@ internal object InstinctUndoActions {
 
   /** A seam for tests: Robolectric has no torch. Returns true when the torch took the requested state. */
   internal var torch: (Context, Boolean) -> Boolean = { context, on ->
-    PhoneActionExecutor(context).execute(PhoneCommand.Torch(on)).outcome == PhoneActionOutcome.COMPLETED
+    PhoneActionExecutor(context).torch(on).outcome == PhoneActionOutcome.COMPLETED
   }
 
   /** A seam for tests: the torch as the camera last reported it ([TorchState]); null while unknown. */
@@ -58,42 +58,59 @@ internal object InstinctUndoActions {
    * After a successful run: the reversal, or null when the state before is unknown, cannot be read back, or did not
    * change (the phone already was as asked: there is nothing to put back).
    */
-  fun complete(context: Context, capture: Capture): Reversal? = runCatching {
-    when (val command = capture.command) {
-      is PhoneCommand.Volume -> Reversal.Volume(command, capture.before!!, audio(context).getStreamVolume(AudioManager.STREAM_MUSIC))
-      is PhoneCommand.Torch -> UndoPolicy.torch(command, capture.before?.let { it == 1 }, torchReading(context))
-      is PhoneCommand.TemporaryMode -> TemporaryModeManager(context).read()?.let { Reversal.Temporary(command, it.id) }
-      is PhoneCommand.Platform -> if (command.action == PlatformAction.DND_ON || command.action == PlatformAction.DND_OFF)
-        Reversal.Interruptions(command, capture.before!!, notifications(context).currentInterruptionFilter)
-        else Reversal.Ringer(command, capture.before!!, audio(context).ringerMode)
+  fun complete(capture: Capture, result: PhoneActionResult, observation: Observation): Reversal? {
+    if (observation.verdict != OutcomeVerdict.VERIFIED) return null
+    val reading = observation.reading ?: return null
+    val previous = capture.before
+    val reversal = when (val command = capture.command) {
+      is PhoneCommand.Volume -> if (previous != null && reading.volume != null) Reversal.Volume(command, previous, reading.volume) else null
+      is PhoneCommand.Torch -> UndoPolicy.torch(command, previous?.let { it == 1 }, reading.torch)
+      is PhoneCommand.TemporaryMode -> result.modeLease?.let { Reversal.Temporary(command, it.id, it.original) }
+      is PhoneCommand.Platform -> if (command.action == PlatformAction.DND_ON || command.action == PlatformAction.DND_OFF) {
+        if (previous != null && reading.interruptionFilter != null) Reversal.Interruptions(command, previous, reading.interruptionFilter) else null
+      } else if (previous != null && reading.ringerMode != null) Reversal.Ringer(command, previous, reading.ringerMode) else null
       else -> null
     }
-  }.getOrNull()?.takeIf(UndoPolicy::changed)
+    return reversal?.takeIf(UndoPolicy::changed)
+  }
 
-  /** Undoes one reversal. True: reverted. False: the user changed it after the order, or Android refused. */
-  fun revert(context: Context, reversal: Reversal): Boolean = runCatching {
+  /** Issues the restoration once, after checking that the setting is still the one we left. */
+  fun dispatch(context: Context, reversal: Reversal): Boolean = runCatching {
     when (reversal) {
       is Reversal.Volume -> when (val d = UndoPolicy.decide(reversal.previous, reversal.applied, audio(context).getStreamVolume(AudioManager.STREAM_MUSIC))) {
         is UndoPolicy.Decision.Restore -> { audio(context).setStreamVolume(AudioManager.STREAM_MUSIC, d.value, 0); true }
         UndoPolicy.Decision.ManualChange -> false
       }
       is Reversal.Ringer -> when (val d = UndoPolicy.decide(reversal.previous, reversal.applied, audio(context).ringerMode)) {
-        is UndoPolicy.Decision.Restore -> { audio(context).ringerMode = d.value; audio(context).ringerMode == d.value }
+        is UndoPolicy.Decision.Restore -> { audio(context).ringerMode = d.value; true }
         UndoPolicy.Decision.ManualChange -> false
       }
       is Reversal.Interruptions -> when (val d = UndoPolicy.decide(reversal.previous, reversal.applied, notifications(context).currentInterruptionFilter)) {
-        is UndoPolicy.Decision.Restore -> { notifications(context).setInterruptionFilter(d.value); notifications(context).currentInterruptionFilter == d.value }
+        is UndoPolicy.Decision.Restore -> { notifications(context).setInterruptionFilter(d.value); true }
         UndoPolicy.Decision.ManualChange -> false
       }
       // Only while the torch still is as the order left it: switched by hand afterwards, or unknown, it is left alone.
       is Reversal.Torch -> if (torchReading(context) == reversal.applied) torch(context, reversal.restore) else false
-      is Reversal.Temporary -> {
-        // Its own lease, still owned and unchanged: end it, restoring the previous state. Otherwise leave it.
-        val manager = TemporaryModeManager(context)
-        val lease = manager.read()
-        if (lease == null || lease.id != reversal.leaseId || !TemporaryModePolicy.canRestore(lease, manager.current(lease.kind))) false
-        else { manager.end(); true }
-      }
+      is Reversal.Temporary -> TemporaryModeManager(context).undo(reversal.leaseId)
     }
   }.getOrDefault(false)
+
+  fun observe(verifier: AndroidActionOutcomeVerifier, reversal: Reversal, dispatched: Boolean): Observation =
+    ResultUndoPolicy.judgeUndo(reversal, dispatched, if (dispatched) runCatching { verifier.read(reversal.command) }.getOrNull() else null)
+
+  fun revert(context: Context, reversal: Reversal): Boolean {
+    val reservation = ActionResources.acquire(reversal.command) ?: return false
+    return reservation.use { verifyRestoration(context, reversal) }
+  }
+
+  private fun verifyRestoration(context: Context, reversal: Reversal): Boolean {
+    val verifier = AndroidActionOutcomeVerifier(context)
+    val dispatched = dispatch(context, reversal)
+    val first = observe(verifier, reversal, dispatched)
+    val wait = if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) 0L else
+      OutcomeSettling.undoTimeoutMillis(reversal, dispatched)
+    return OutcomeSettling.conclusive(OutcomeSettling.settleBlocking(first, wait, verifier.watch(reversal.command)) {
+      observe(verifier, reversal, dispatched)
+    })
+  }
 }

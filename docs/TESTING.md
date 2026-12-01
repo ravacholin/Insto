@@ -28,6 +28,11 @@ Por debajo son propiedades de Gradle, que también se pueden usar directo:
 `./gradlew testDebugUnitTest -PinstoTests=jvm|robolectric|all`. Una clase es «Robolectric» si su archivo menciona
 `RobolectricTestRunner` o `AndroidJUnit4`; la lista se calcula sola en `app/build.gradle.kts`.
 
+El conjunto bloqueante agrega dos clases Android a las pruebas de lógica: `LocalTranscriptionFallbackFlowTest`
+y `PanelHistoryFlowTest`. Cubren el respaldo activado y desactivado, el comando local confirmado una sola vez,
+la anotación antes del despacho, la recuperación y el cierre antes de la comprobación. El resto de Robolectric sigue
+siendo informativo.
+
 ## Qué fallaba y cómo se resolvió
 
 - **Descargas bloqueadas.** Robolectric baja en el momento de la prueba un jar de Android por nivel de SDK

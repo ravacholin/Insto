@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.AtomicFile
 import java.io.File
@@ -20,12 +21,15 @@ class TemporaryModeManager(private val context: Context) {
  private val notifications=context.getSystemService(NotificationManager::class.java)
  private val alarms=context.getSystemService(AlarmManager::class.java)
  private fun pending()=PendingIntent.getBroadcast(context,42,Intent(context,TemporaryModeReceiver::class.java).setAction(EXPIRE),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
- @Synchronized fun read(): ModeLease? {
-  if(!file.baseFile.exists())return null
-  val o=JSONObject(file.openRead().bufferedReader().use {it.readText()})
-  return ModeLease(o.getString("id"),ModeKind.valueOf(o.getString("kind")),o.getInt("original"),o.getInt("applied"),o.getLong("expiresAt"),o.getBoolean("owned"),o.optBoolean("exact",false))
+ fun read(): ModeLease? = synchronized(LOCK) {
+  val text = try { file.openRead().bufferedReader().use { it.readText() } } catch (_: java.io.FileNotFoundException) {
+   if (!file.baseFile.exists()) return@synchronized null
+   throw java.io.IOException("No se pudo leer el modo temporal")
+  }
+  val o=JSONObject(text)
+  ModeLease(o.getString("id"),ModeKind.valueOf(o.getString("kind")),o.getInt("original"),o.getInt("applied"),o.getLong("expiresAt"),o.getBoolean("owned"),o.optBoolean("exact",false))
  }
- @Synchronized private fun write(lease:ModeLease?) {
+ private fun write(lease:ModeLease?) {
   if(lease==null){file.delete();return}
   val o=JSONObject().put("id",lease.id).put("kind",lease.kind.name).put("original",lease.original).put("applied",lease.applied).put("expiresAt",lease.expiresAt).put("owned",lease.owned).put("exact",lease.exact)
   val stream=file.startWrite()
@@ -34,7 +38,7 @@ class TemporaryModeManager(private val context: Context) {
  fun current(kind:ModeKind):Int=when(kind){ModeKind.MEDIA_VOLUME->audio.getStreamVolume(AudioManager.STREAM_MUSIC);ModeKind.SILENT->audio.ringerMode;ModeKind.DND->notifications.currentInterruptionFilter}
  private fun apply(kind:ModeKind,value:Int){when(kind){ModeKind.MEDIA_VOLUME->audio.setStreamVolume(AudioManager.STREAM_MUSIC,value,0);ModeKind.SILENT->audio.ringerMode=value;ModeKind.DND->notifications.setInterruptionFilter(value)}}
  private var observed=true
- fun execute(command:PhoneCommand.TemporaryMode,confirmed:Boolean):PhoneActionResult {
+ fun execute(command:PhoneCommand.TemporaryMode,confirmed:Boolean):PhoneActionResult = synchronized(LOCK) {
   val now = System.currentTimeMillis()
   val expiresAt = command.deadlineMillis ?: (now + command.seconds.toLong() * 1000)
   if (expiresAt - now !in 1..86_400_000) return PhoneActionResult(
@@ -64,24 +68,43 @@ class TemporaryModeManager(private val context: Context) {
    // by its alarm; only the visible «Terminar» and the watch for manual changes are missing until Insto opens.
    observed=runCatching {if(Build.VERSION.SDK_INT>=26)context.startForegroundService(service) else context.startService(service)}.isSuccess
    schedule(lease,exact && !command.approximate)
+   pendingObservationUntil = SystemClock.elapsedRealtime() + OutcomeSettling.PLATFORM_MILLIS
    apply(lease.kind,lease.applied)
-   if(current(lease.kind)!=lease.applied) {write(null);alarms.cancel(pending());context.stopService(service);return PhoneActionResult("El sistema no confirmó el ajuste. Revisá el teléfono.",outcome=PhoneActionOutcome.REJECTED)}
+   if (current(lease.kind) == lease.applied) pendingObservationUntil = 0L
   } catch(t:Exception) {
+   pendingObservationUntil = 0L
    if(current(lease.kind)==lease.applied) runCatching {apply(lease.kind,lease.original)}
    write(null);alarms.cancel(pending());context.stopService(Intent(context,TemporaryModeService::class.java));throw t
   }
-  return PhoneActionResult("Modo temporal aplicado. La restauración será ${if(command.approximate) "aproximada" else "programada"}." +
+  PhoneActionResult("Modo temporal aplicado. La restauración será ${if(command.approximate) "aproximada" else "programada"}." +
    (if(observed) "" else " Android no permitió mostrar su aviso desde segundo plano; igual se restaura a su hora.") +
-   " Podés decir: terminá el modo y restaurá ahora.")
+   " Podés decir: terminá el modo y restaurá ahora.", modeLease = lease)
  }
  private fun schedule(lease:ModeLease,exact:Boolean){if(exact)alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,lease.expiresAt,pending()) else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,lease.expiresAt,pending())}
- fun observeManualChange(){synchronized(LOCK){val lease=read()?:return;if(lease.owned && current(lease.kind)!=lease.applied)write(lease.copy(owned=false))}}
+ fun observeManualChange() = synchronized(LOCK) {
+  val lease = read() ?: return@synchronized
+  if (!lease.owned) return@synchronized
+  if (current(lease.kind) == lease.applied) pendingObservationUntil = 0L
+  else if (SystemClock.elapsedRealtime() >= pendingObservationUntil) write(lease.copy(owned = false))
+ }
+ internal fun undo(id: String): Boolean = synchronized(LOCK) {
+  val lease = read()?.takeIf { it.id == id } ?: return@synchronized false
+  if (!TemporaryModePolicy.canRestore(lease, current(lease.kind))) return@synchronized false
+  finish(lease, restore = true)
+  true
+ }
  fun end(force:Boolean=false):PhoneActionResult=synchronized(LOCK){
   val lease=read()?:return@synchronized PhoneActionResult("No hay un modo temporal activo.")
   val restore=force || TemporaryModePolicy.canRestore(lease,current(lease.kind))
-  if(restore)apply(lease.kind,lease.original)
-  write(null);alarms.cancel(pending());context.stopService(Intent(context,TemporaryModeService::class.java))
+  finish(lease, restore)
   PhoneActionResult(if(restore)"Modo terminado y estado anterior restaurado." else "Modo terminado. Conservé el cambio manual del teléfono.")
+ }
+ private fun finish(lease: ModeLease, restore: Boolean) {
+  pendingObservationUntil = 0L
+  if (restore) apply(lease.kind, lease.original)
+  write(null)
+  alarms.cancel(pending())
+  context.stopService(Intent(context, TemporaryModeService::class.java))
  }
  fun reconcile(boot:Boolean=false){synchronized(LOCK){
   val lease=read()?:return
@@ -102,5 +125,5 @@ class TemporaryModeManager(private val context: Context) {
   * value that differs from the applied one when it expires is a manual change and is never overwritten.
   */
  fun markUnobserved(){synchronized(LOCK){observeManualChange()}}
- companion object {private val LOCK=Any();const val EXPIRE="com.example.phone.EXPIRE_TEMPORARY_MODE"}
+ companion object {private val LOCK=Any(); private var pendingObservationUntil = 0L;const val EXPIRE="com.example.phone.EXPIRE_TEMPORARY_MODE"}
 }

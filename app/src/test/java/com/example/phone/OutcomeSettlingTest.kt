@@ -42,6 +42,29 @@ class OutcomeSettlingTest {
     assertEquals(0L, OutcomeSettling.timeoutMillis(PhoneCommand.Media(MediaOp.NEXT), ran))
   }
 
+  @Test fun `dispatched ringer and DND undos wait for a reading, rejected ones do not watch`() = runTest {
+    val reversals = listOf(
+      Reversal.Ringer(PhoneCommand.Platform(PlatformAction.VIBRATE_ON), previous = 2, applied = 1),
+      Reversal.Interruptions(PhoneCommand.Platform(PlatformAction.DND_ON), previous = 2, applied = 1),
+    )
+    for (reversal in reversals) {
+      val watch = FakeWatch()
+      var reading = DeviceReading(ringerMode = 1, interruptionFilter = 1)
+      fun judge(dispatched: Boolean) = ResultUndoPolicy.judgeUndo(reversal, dispatched, reading)
+      assertEquals(0L, OutcomeSettling.undoTimeoutMillis(reversal, dispatched = false))
+      val waiting = async {
+        OutcomeSettling.settle(judge(true), OutcomeSettling.undoTimeoutMillis(reversal, dispatched = true), watch) { judge(true) }
+      }
+      runCurrent()
+      assertFalse(waiting.isCompleted)
+      reading = DeviceReading(ringerMode = 2, interruptionFilter = 2)
+      watch.fire()
+      assertEquals(OutcomeVerdict.VERIFIED, waiting.await().verdict)
+      assertEquals(1, watch.closed)
+      assertEquals(OutcomeVerdict.NOT_ACHIEVED, judge(false).verdict)
+    }
+  }
+
   @Test fun `a late report settles the check without reading in a loop`() = runTest {
     val watch = FakeWatch()
     var reads = 0

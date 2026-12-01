@@ -15,6 +15,11 @@ enum class InterpretationStage { LOCAL, DECISIONS, EXTRACTION, FALLBACK }
 class InterpretationTimings : AbstractCoroutineContextElement(Key) {
   companion object Key : CoroutineContext.Key<InterpretationTimings>
 
+  private val externalCalls = java.util.concurrent.atomic.AtomicInteger()
+
+  fun calledProvider() { externalCalls.incrementAndGet() }
+  fun callCount(): Int = externalCalls.get()
+
   private val millis = java.util.concurrent.ConcurrentHashMap<InterpretationStage, Long>()
   /** Stages that started, ended or not: a provider stage that started means its external call may have started. */
   private val entered = java.util.concurrent.ConcurrentHashMap.newKeySet<InterpretationStage>()

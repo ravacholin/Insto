@@ -175,6 +175,25 @@ class RecentActionsFlowTest {
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
+  @Test fun deletingAnAlarmWhileItsRepeatAwaitsConfirmationPreventsDispatch() = runTest {
+    val vm = panel()
+    try {
+      PanelHistory.record(app, PhoneCommand.Alarm(7, 30), Observation(OutcomeVerdict.NOT_OBSERVABLE))
+      vm.openRecentActions()
+      advanceUntilIdle()
+      val id = vm.groups().single().id
+      vm.repeatRecentAction(id)
+      advanceUntilIdle()
+      assertTrue(vm.floatingAssistant.value.needsConfirmation)
+      assertTrue(PanelHistory.delete(app, listOf(id)))
+      vm.confirmFloatingAction(true)
+      advanceUntilIdle()
+      assertNull(shadowOf(app).nextStartedActivity)
+      assertFalse(vm.floatingAssistant.value.needsConfirmation)
+      assertEquals("La acción original ya no está disponible. Volvé a elegirla.", vm.floatingAssistant.value.error)
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
+  }
+
   @Test fun closingWhileLoadingNeverReopensIt() = runTest {
     val vm = panel()
     try {
@@ -201,7 +220,7 @@ class RecentActionsFlowTest {
     val journal = InstinctExecutions.journal(app)
     val row = journal.recentOf(ExecutionTransport.PANEL, 5).single()
     assertEquals("recorded at once, unconfirmed", ExecutionState.UNCERTAIN, row.state)
-    // A new request (or the panel closing) cancels the visual check: one last reading settles the same row.
+    // A new request stops observing the check while the process settles the same row.
     generation = 2
     results.forget()
     advanceUntilIdle()

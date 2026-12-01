@@ -41,13 +41,20 @@ enum class DispatchState {
  * interrupted step of a workflow is already marked uncertain by WorkflowRunner.
  */
 class ActionExecutionLedger {
-  class Ticket internal constructor(val session: Long, val command: PhoneCommand, internal val serial: Long)
+  class Ticket internal constructor(val session: Long, val command: PhoneCommand, internal val sequence: Long) {
+    internal var completed = false
+  }
 
-  private var serial = 0L
-  private val completed = mutableSetOf<Long>()
-  private val last = LinkedHashMap<PhoneCommand, DispatchState>()
+  private var active: Ticket? = null
+  private var sequence = 0L
+  private val last = LinkedHashMap<PhoneCommand, Pair<Long, DispatchState>>()
 
-  fun open(session: Long, command: PhoneCommand): Ticket = Ticket(session, command, ++serial)
+  fun open(session: Long, command: PhoneCommand): Ticket = Ticket(session, command, ++sequence)
+
+  fun admit(session: Long, command: PhoneCommand): Ticket? {
+    if (active?.session == session) return null
+    return open(session, command).also { active = it }
+  }
 
   /** Records the outcome of [ticket]. False if it was already recorded: the duplicate must be ignored. */
   fun complete(ticket: Ticket, outcome: PhoneActionOutcome): Boolean = complete(ticket, DispatchState.of(outcome))
@@ -56,18 +63,22 @@ class ActionExecutionLedger {
   fun complete(ticket: Ticket, result: PhoneActionResult): Boolean = complete(ticket, DispatchState.of(result))
 
   private fun complete(ticket: Ticket, state: DispatchState): Boolean {
-    if (!completed.add(ticket.serial)) return false
+    if (ticket.completed) return false
+    ticket.completed = true
+    if (active === ticket) active = null
+    val previous = last[ticket.command]
+    if (previous != null && previous.first > ticket.sequence) return true
     last.remove(ticket.command)
-    last[ticket.command] = state
+    last[ticket.command] = ticket.sequence to state
     // Bounded: only recent commands matter for a retry.
     while (last.size > MAX_REMEMBERED) last.remove(last.keys.first())
     return true
   }
 
-  fun lastState(command: PhoneCommand): DispatchState? = last[command]
+  fun lastState(command: PhoneCommand): DispatchState? = last[command]?.second
 
   /** An automatic or implicit retry of [command] would risk repeating an effect that may already have happened. */
-  fun needsReconfirmation(command: PhoneCommand): Boolean = last[command] == DispatchState.DISPATCHED_UNCERTAIN
+  fun needsReconfirmation(command: PhoneCommand): Boolean = lastState(command) == DispatchState.DISPATCHED_UNCERTAIN
 
   private companion object { const val MAX_REMEMBERED = 32 }
 }

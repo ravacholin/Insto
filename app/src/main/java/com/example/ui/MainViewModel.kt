@@ -32,6 +32,7 @@ import com.example.audio.FloatingAudioCapture
 import com.example.audio.FloatingVoiceCapture
 import com.example.audio.RecordedAudio
 import com.example.audio.VoiceLatency
+import com.example.audio.VoiceLatencyStage
 import com.example.audio.VoiceSessionPolicy
 import com.example.audio.VoiceRecorderManager
 import com.example.context.SharedTextContext
@@ -56,6 +57,7 @@ import com.example.whatsapp.InstalledWhatsAppInfo
 import com.example.whatsapp.WhatsAppDispatcher
 import java.util.UUID
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -293,12 +295,14 @@ class MainViewModel @JvmOverloads constructor(
   private val floatingGeneration: Long get() = floatingSession.generation
   /** Exactly-once outcome recording and the uncertain-result retry guard. */
   private val executions = com.example.session.ActionExecutionLedger()
+  private val executionScope = com.example.BackgroundScope.scope.let { process ->
+    if (audioDispatcher === Dispatchers.IO) process
+    else kotlinx.coroutines.CoroutineScope(process.coroutineContext + audioDispatcher)
+  }
   /** The result card, its check off the main thread and its «Deshacer» ([PanelActionResults]). */
   private val actionResults = PanelActionResults(application, viewModelScope, generation = { floatingGeneration },
     card = { floatingState.value.resultCard }, show = { floatingState.value = floatingState.value.copy(resultCard = it) },
-    io = audioDispatcher,
-    // The history and undo outlive the panel: closing it never loses an execution's row nor stops an undo halfway.
-    history = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + audioDispatcher))
+    io = audioDispatcher, history = executionScope, recordLatency = ::recordAssistantLatency)
   /** Recent actions and quick actions ([RecentActionsController]); running one goes through [runStructured]. */
   private val recentActions = RecentActionsController(application, viewModelScope, audioDispatcher,
     show = { floatingState.value = floatingState.value.copy(recent = it?.copy(blocked = structuredBlock())) })
@@ -682,6 +686,8 @@ class MainViewModel @JvmOverloads constructor(
 
   /** A repeat waiting for «Confirmar»: validated again when confirmed (time passes while it is on screen). */
   private var reviewedReplay: PhoneCommand? = null
+  private var confirmationSource: Pair<Long, suspend () -> Boolean>? = null
+  private var checkingConfirmation: Long? = null
 
   /** Recent actions and quick actions, from the panel's discreet button. */
   fun openRecentActions() = recentActions.open()
@@ -701,7 +707,7 @@ class MainViewModel @JvmOverloads constructor(
   }
   fun closeRecentActions() = recentActions.close()
   fun pinRecentAction(id: String) = recentActions.pin(id)
-  fun unpinQuickAction(name: String) = recentActions.unpin(name)
+  fun unpinQuickAction(id: String) = recentActions.unpin(id)
   fun clearRecentActions() = recentActions.clear()
 
   /**
@@ -709,7 +715,9 @@ class MainViewModel @JvmOverloads constructor(
    * without audio, transcription, Decisions, extraction or a semantic check. Dates and times are reviewed first;
    * expired ones are refused ([com.example.phone.PanelHistoryPolicy.replay]).
    */
-  fun repeatRecentAction(id: String) = fromHistory({ recentActions.command(id) }, "Esa acción ya no está en el historial.") { replay(it) }
+  fun repeatRecentAction(id: String) = fromHistory({ recentActions.command(id) }, "Esa acción ya no está en el historial.") { command ->
+    replay(command) { recentActions.command(id) == command }
+  }
 
   /**
    * «Revisar» an entry whose result is unknown: reads the phone's state now (never runs the command to find out). If
@@ -728,8 +736,10 @@ class MainViewModel @JvmOverloads constructor(
   }, "Esa acción ya no está en el historial.") { (command, now) ->
     if (now?.verdict == com.example.phone.OutcomeVerdict.VERIFIED) recentActions.note("Ahora el teléfono ya está así (${now.detail}). No hace falta repetirla.")
     else if (PanelHistoryPolicy.stale(command, System.currentTimeMillis())) recentActions.note("Su fecha ya pasó. Editala para elegir otra.")
-    else if (!reviewStructured(command, "No pude confirmar si se hizo. Revisá el teléfono antes de repetirla"))
-      recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
+    else if (reviewStructured(command, "No pude confirmar si se hizo. Revisá el teléfono antes de repetirla")) {
+      val stillCurrent: suspend () -> Boolean = { recentActions.command(id) == command }
+      confirmationSource = floatingGeneration to stillCurrent
+    } else recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
   }
 
   /**
@@ -741,7 +751,7 @@ class MainViewModel @JvmOverloads constructor(
     fromHistory({ recentActions.command(id) }, "Esa acción ya no está en el historial.") { command ->
       when (val edit = com.example.phone.CommandEditor.apply(command, values)) {
         is com.example.phone.CommandEditor.Edit.Invalid -> recentActions.note(edit.reason)
-        is com.example.phone.CommandEditor.Edit.Ok -> replay(edit.command)
+        is com.example.phone.CommandEditor.Edit.Ok -> replay(edit.command) { recentActions.command(id) == command }
       }
     }
 
@@ -749,10 +759,14 @@ class MainViewModel @JvmOverloads constructor(
   fun deleteRecentActions(ids: List<String>) = recentActions.delete(ids)
 
   /** A quick action: one command runs like a repeat; several are the routine's plan, confirmed as always. */
-  fun runQuickAction(name: String) = fromHistory({ recentActions.quick(name) }, "Ese acceso rápido ya no existe.") { commands ->
+  fun runQuickAction(id: String) = fromHistory({ recentActions.quick(id) }, "Ese acceso rápido ya no existe.") { commands ->
+    val stillCurrent: suspend () -> Boolean = { recentActions.quick(id) == commands }
     val single = commands.singleOrNull()
-    if (single != null) replay(single)
-    else if (!runStructured(PhoneCommand.Platform(PlatformAction.ROUTINE_RUN, name))) recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
+    if (single != null) replay(single, stillCurrent)
+    else if (beginStructured()) {
+      previewWorkflow(commands)
+      confirmationSource = floatingGeneration to stillCurrent
+    } else recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
   }
 
   /**
@@ -778,14 +792,15 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  private fun replay(command: PhoneCommand) {
+  private fun replay(command: PhoneCommand, stillCurrent: suspend () -> Boolean) {
     val now = System.currentTimeMillis()
     val started = when (val replay = PanelHistoryPolicy.replay(command, now)) {
       is PanelHistoryPolicy.Replay.Run -> runStructured(replay.command)
       is PanelHistoryPolicy.Replay.Review -> reviewStructured(replay.command, replay.note)
       is PanelHistoryPolicy.Replay.Stale -> { recentActions.note(replay.reason); return }
     }
-    if (!started) recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
+    if (started) confirmationSource = floatingGeneration to stillCurrent
+    else recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
   }
 
   /** A finished SMN or agenda answer goes to the history too: read-only, repeatable as it was asked. */
@@ -831,6 +846,33 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun confirmFloatingAction(accept: Boolean, onDispatched: () -> Unit = {}) {
+    val current = floatingGeneration
+    if (checkingConfirmation == current) return
+    val source = confirmationSource?.takeIf { it.first == current }?.second
+    confirmationSource = null
+    if (!accept || source == null) {
+      applyFloatingConfirmation(accept, onDispatched)
+      return
+    }
+    checkingConfirmation = current
+    viewModelScope.launch {
+      val valid = try { source() } finally {
+        if (checkingConfirmation == current) checkingConfirmation = null
+      }
+      if (current != floatingGeneration || floatingPaused) return@launch
+      if (valid) applyFloatingConfirmation(true, onDispatched)
+      else {
+        if (activeWorkflow()?.confirmed == false) cancelFloatingWorkflow()
+        confirmation = null
+        reviewedReplay = null
+        floatingState.value = floatingState.value.copy(needsConfirmation = false)
+        if (current == floatingGeneration) sessions.transition(current, com.example.session.SessionState.CANCELLED)
+        retainDecisionRequest("La acción original ya no está disponible. Volvé a elegirla.")
+      }
+    }
+  }
+
+  private fun applyFloatingConfirmation(accept: Boolean, onDispatched: () -> Unit) {
     clearScreenshot()
     pendingQuery?.let { query ->
       pendingQuery = null
@@ -942,18 +984,33 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean = false, learning: InterpretationRequest? = null) {
-    if(command is PhoneCommand.Platform && command.action==PlatformAction.ROUTINE_RUN) {
-      try {
-        val routines=ConfiguredRoutineStore(java.io.File(getApplication<Application>().noBackupFilesDir,"configured-routines.json")).read()
-        val routine=routines.singleOrNull {PhoneCommandParser.normalize(it.name)==PhoneCommandParser.normalize(command.argument!!)}
-        if(routine==null) retainDecisionRequest("No encontré esa rutina configurada. Podés consultar tus rutinas o importar plantillas revisadas.")
-        else previewWorkflow(routine.commands)
-      } catch(_:Exception) {retainDecisionRequest("No se pudo leer la configuración de rutinas. No se ejecutó ningún paso.")}
+    if (command is PhoneCommand.Platform && command.action == PlatformAction.ROUTINE_RUN) {
+      val generation = floatingGeneration
+      val app = getApplication<Application>()
+      val name = PhoneCommandParser.normalize(command.argument.orEmpty())
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
+      viewModelScope.launch {
+        val loaded = withContext(Dispatchers.IO) {
+          runCatching { PanelHistory.routines(app).read().singleOrNull { PhoneCommandParser.normalize(it.name) == name } }
+        }
+        if (generation != floatingGeneration || floatingPaused) return@launch
+        val routine = loaded.getOrElse {
+          retainDecisionRequest("No se pudo leer la configuración de rutinas. No se ejecutó ningún paso.")
+          return@launch
+        }
+        if (routine != null) previewWorkflow(routine.commands)
+        else retainDecisionRequest("No encontré esa rutina configurada. Podés consultar tus rutinas o importar plantillas revisadas.")
+      }
       return
     }
     val session = floatingGeneration
     // A cancelled or finished request never executes, whatever answer or callback arrives for it.
-    if (!sessions.canExecute(session) || !sessions.transition(session, com.example.session.SessionState.EXECUTING)) return
+    if (!sessions.canExecute(session)) return
+    val ticket = executions.admit(session, command) ?: return
+    if (!sessions.transition(session, com.example.session.SessionState.EXECUTING)) {
+      executions.complete(ticket, PhoneActionOutcome.NEEDS_INPUT)
+      return
+    }
     clarificationRequest = null
     clarification = null
     confirmation = null
@@ -961,42 +1018,133 @@ class MainViewModel @JvmOverloads constructor(
     contactsCommand = null
     notificationsCommand = null
     if (activeWorkflow() != null) try {workflow.beginReplacement(command)} catch (_: Exception) {
+      executions.complete(ticket, PhoneActionOutcome.NEEDS_INPUT)
       retainDecisionRequest("No se pudo guardar el paso. No se ejecutó la acción."); return
     }
-    val ticket = executions.open(session, command)
+    val writeAhead = activeWorkflow() == null && proposals.proposalCommand == null && PanelHistory.needsWriteAhead(command)
     val omniremote = InstinctCapabilities.isOmniremote(command)
-    if (omniremote || command is PhoneCommand.Platform && command.action == PlatformAction.EXECUTE_APP_SHORTCUT) {
+    if (writeAhead || omniremote || command is PhoneCommand.Platform && command.action == PlatformAction.EXECUTE_APP_SHORTCUT) {
       if (omniremote) retainLocalAudio = true
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
-      viewModelScope.launch {
-        val job = coroutineContext[Job]
-        val result = withContext(Dispatchers.IO) {
-          phoneExecutor.execute(command, confirmed, executionId = if (omniremote) UUID.randomUUID().toString() else null,
-            foreground = omniremote, healthSession = session, canLaunch = {
-            job?.isActive != false && session == floatingGeneration && !floatingPaused
-          })
-        }
-        if (executions.complete(ticket, result) && session == floatingGeneration)
-          applyPhoneActionResult(command, confirmed, result, learning)
-      }
+      dispatchBackgroundAction(ticket, confirmed, learning, writeAhead, omniremote)
       return
     }
-    // Read before running, for the result card: what the verifier compares and what «Deshacer» puts back.
-    actionResults.probe(command)
-    val result = phoneExecutor.execute(command, confirmed, healthSession = session)
-    // An automation result arrives later; anything else is final now.
-    if (result.stopwatchAutomation == null) executions.complete(ticket, result)
+    val reservation = ActionResources.acquire(command)
+    if (reservation == null) {
+      val busy = ActionResources.busy()
+      executions.complete(ticket, busy)
+      applyPhoneActionResult(command, confirmed, busy, learning)
+      return
+    }
+    val result = try {
+      actionResults.probe(command)
+      val started = monotonicClock()
+      phoneExecutor.execute(command, confirmed, healthSession = session, reservation = reservation).also {
+        recordAssistantLatency(VoiceLatencyStage.DISPATCH, monotonicClock() - started)
+      }
+    } catch (error: Throwable) {
+      reservation.close()
+      throw error
+    }
+    if (activeWorkflow() != null && OutcomeSettling.timeoutMillis(command, result) > 0) {
+      settleWorkflowStep(ticket, result, reservation, confirmed, learning)
+      return
+    }
+    val automation = result.stopwatchAutomation
+    if (automation == null) executions.complete(ticket, result)
     if (learning != null && result.confirmation == command) learningPreview = learning
-    applyPhoneActionResult(command, confirmed, result, learning)
-    result.stopwatchAutomation?.let { operation ->
-      val generation = floatingGeneration
+    try {
+      applyPhoneActionResult(command, confirmed, result, learning, reservation.takeIf { automation == null })
+    } catch (error: Throwable) {
+      reservation.close()
+      throw error
+    }
+    if (automation != null) {
+      val historyTicket = if (activeWorkflow() == null && proposals.proposalCommand == null) PanelHistory.ticket(command) else null
+      val app = getApplication<Application>()
       floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
-      cancelClockAutomation = com.example.assist.PingAutoSendAccessibilityService.requestStopwatch(operation) { completed ->
-        // A callback delivered twice records and applies its outcome once.
-        if (executions.complete(ticket, completed) && generation == floatingGeneration) {
-          cancelClockAutomation = null
-          applyPhoneActionResult(command, confirmed, completed, learning)
+      cancelClockAutomation = PingAutoSendAccessibilityService.requestStopwatch(automation) { completed ->
+        reservation.close()
+        if (historyTicket != null && completed.outcome != PhoneActionOutcome.NEEDS_INPUT) {
+          executionScope.launch {
+            PanelHistory.record(app, historyTicket, ActionOutcomeRules.judge(command, null, null, completed))
+          }
         }
+        if (executions.complete(ticket, completed) && session == floatingGeneration) {
+          cancelClockAutomation = null
+          applyPhoneActionResult(command, confirmed, completed, learning, recordedBeforeDispatch = historyTicket != null)
+        }
+      }
+    }
+  }
+
+  private fun settleWorkflowStep(ticket: com.example.session.ActionExecutionLedger.Ticket, result: PhoneActionResult,
+    reservation: ActionResources.Reservation, confirmed: Boolean, learning: InterpretationRequest?) {
+    val command = ticket.command
+    val verifier = AndroidActionOutcomeVerifier(getApplication())
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
+    val running = executionScope.async {
+      reservation.use {
+        val began = monotonicClock()
+        val observation = verifier.settle(command, null, result, verifier.reread(command, null, result))
+        recordAssistantLatency(VoiceLatencyStage.VERIFY, monotonicClock() - began)
+        when (observation.verdict) {
+          OutcomeVerdict.VERIFIED -> result.copy(outcome = PhoneActionOutcome.COMPLETED, verifiedLocally = true)
+          OutcomeVerdict.NOT_ACHIEVED -> result.copy(message = observation.detail, outcome = PhoneActionOutcome.REJECTED)
+          OutcomeVerdict.INDETERMINATE -> result.copy(message = observation.detail, outcome = PhoneActionOutcome.UNCERTAIN)
+          OutcomeVerdict.NOT_OBSERVABLE -> result
+        }
+      }
+    }
+    running.invokeOnCompletion { reservation.close() }
+    viewModelScope.launch {
+      val checked = running.await()
+      if (executions.complete(ticket, checked) && ticket.session == floatingGeneration)
+        applyPhoneActionResult(command, confirmed, checked, learning)
+    }
+  }
+
+  private fun dispatchBackgroundAction(ticket: com.example.session.ActionExecutionLedger.Ticket, confirmed: Boolean,
+    learning: InterpretationRequest?, writeAhead: Boolean, omniremote: Boolean) {
+    val app = getApplication<Application>()
+    val command = ticket.command
+    val journalTicket = if (activeWorkflow() == null && proposals.proposalCommand == null) PanelHistory.ticket(command) else null
+    val session = ticket.session
+    fun current() = session == floatingGeneration && !floatingPaused
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
+    val running = executionScope.async {
+      if (!current()) return@async null
+      val reserved = ActionResources.acquire(command) ?: return@async ActionResources.busy()
+      reserved.use {
+        if (writeAhead && (journalTicket == null || !PanelHistory.begin(app, journalTicket))) {
+          return@async PhoneActionResult("No se pudo guardar la ejecución. La acción sigue pendiente.", outcome = PhoneActionOutcome.REJECTED)
+        }
+        if (!current()) {
+          if (writeAhead && journalTicket != null) PanelHistory.finishDispatch(app, journalTicket, null)
+          return@async null
+        }
+        val started = monotonicClock()
+        val id = journalTicket?.id ?: if (omniremote) UUID.randomUUID().toString() else null
+        val result = phoneExecutor.execute(command, confirmed, executionId = id, foreground = omniremote,
+          healthSession = session, reservation = reserved, canLaunch = ::current)
+        recordAssistantLatency(VoiceLatencyStage.DISPATCH, monotonicClock() - started)
+        if (journalTicket != null) {
+          if (writeAhead) PanelHistory.finishDispatch(app, journalTicket, result)
+          else if (result.outcome != PhoneActionOutcome.NEEDS_INPUT)
+            PanelHistory.record(app, journalTicket, ActionOutcomeRules.judge(command, null, null, result))
+        }
+        result
+      }
+    }
+    viewModelScope.launch {
+      val result = running.await()
+      if (result == null) {
+        executions.complete(ticket, PhoneActionOutcome.NEEDS_INPUT)
+        if (session == floatingGeneration) retainDecisionRequest("La acción quedó pendiente. Podés reintentar.")
+        return@launch
+      }
+      if (executions.complete(ticket, result) && session == floatingGeneration) {
+        if (learning != null && result.confirmation == command) learningPreview = learning
+        applyPhoneActionResult(command, confirmed, result, learning, recordedBeforeDispatch = journalTicket != null)
       }
     }
   }
@@ -1023,8 +1171,11 @@ class MainViewModel @JvmOverloads constructor(
     confirmed: Boolean,
     result: com.example.phone.PhoneActionResult,
     learning: InterpretationRequest? = null,
+    reservation: ActionResources.Reservation? = null,
+    recordedBeforeDispatch: Boolean = false,
   ) {
     val inWorkflow = activeWorkflow() != null
+    if (inWorkflow) reservation?.close()
     if (inWorkflow) try {workflow.accept(result)} catch (_: Exception) {
       workflow.markUncertainInMemory()
       retainDecisionRequest("No se pudo guardar el resultado. Revisá la app antes de continuar; no se repetirá el paso.")
@@ -1044,10 +1195,15 @@ class MainViewModel @JvmOverloads constructor(
     // A proposal from Instinct is not the user's turn: it never becomes a reference for the next order.
     // The steps of a routine Instinct asked for are not the user's turns either.
     val instinctRoutine = proposals.runningProposal?.let { InstinctProposalCenter.isRoutine(it.command) } == true
-    if (command != proposals.proposalCommand && !instinctRoutine) operationalContext.record(command, result)
+    val observedProposal = proposals.runningProposal?.takeIf {
+      !inWorkflow && !instinctRoutine && command == proposals.proposalCommand &&
+        OutcomeSettling.timeoutMillis(command, result) > 0
+    }
+    if (observedProposal != null) proposals.runningProposal = null
+    else if (command != proposals.proposalCommand && !instinctRoutine) operationalContext.record(command, result)
     else if (!instinctRoutine) proposals.runningProposal?.let { proposal ->
       InstinctProposalCenter.report(getApplication(), proposal, result)
-      if (com.example.phone.InstinctAck.kindOf(result).final) proposals.runningProposal = null
+      if (InstinctAck.kindOf(result).final) proposals.runningProposal = null
     }
     confirmation = result.confirmation
     if (result.needsCamera) cameraCommand = command
@@ -1073,7 +1229,12 @@ class MainViewModel @JvmOverloads constructor(
       },
       resultCard = if (inWorkflow) null else actionResults.cardFor(command, result,
         // Instinct's proposals are in the journal already: the panel's history keeps the person's own actions.
-        record = command != proposals.proposalCommand))
+        record = !recordedBeforeDispatch && command != proposals.proposalCommand, reservation = reservation,
+        afterVerification = observedProposal?.let { proposal ->
+          val app = getApplication<Application>()
+          val report: (Observation) -> Unit = { observation -> InstinctProposalCenter.report(app, proposal, result, observation) }
+          report
+        }))
     sessions.transition(floatingGeneration, when {
       result.stopwatchAutomation != null -> com.example.session.SessionState.EXECUTING
       inWorkflow && workflow.snapshot?.finished != true -> com.example.session.SessionState.AWAITING_CONFIRMATION
@@ -1717,6 +1878,7 @@ class MainViewModel @JvmOverloads constructor(
   fun startFloatingListening(onDispatched: () -> Unit) {
     if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
     cancelEarlyInterpretation()
+    val requested = monotonicClock()
     val captureGeneration = sessions.begin(com.example.session.SessionState.CAPTURING)
     clearResultCard()
     pendingQuery = null; approvedQueryText = null
@@ -1732,6 +1894,7 @@ class MainViewModel @JvmOverloads constructor(
     // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
     // and used to delay the first captured frame by its reads.
     val result = floatingCapture.start()
+    if (result.isSuccess) recordAssistantLatency(VoiceLatencyStage.MIC_READY, monotonicClock() - requested)
     if (!floatingState.value.screenshotSelected) prepareFloatingAssistant()
     if (result.isFailure) {
       CapabilityHealthRuntime.current()?.report("microphone", HealthCode.MICROPHONE,
@@ -1982,9 +2145,9 @@ class MainViewModel @JvmOverloads constructor(
     proposals.proposalCommand = null
     learningPreview = null
     patternExample = null
+    sessions.cancel()
     cancelClockAutomation?.invoke()
     cancelClockAutomation = null
-    sessions.cancel()
     transcribingAudio = false
     decidingRequest = false
     floatingSession.discardCapture()
@@ -2509,19 +2672,31 @@ class MainViewModel @JvmOverloads constructor(
     // Typed text is the person's own: no local-transcription rules, the usual remote interpretation.
     localRequest = null; offlinePipeline = false
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-      if (routeFloatingRequest(text, onDispatched)) return@launch
+      val timings = InterpretationTimings()
+      val began = monotonicClock()
+      val handled = withContext(timings) { routeFloatingRequest(text, onDispatched) }
+      voiceLatencyStore.record(mapOf(VoiceLatencyStage.INTERPRETATION to monotonicClock() - began,
+        VoiceLatencyStage.EXTERNAL_CALLS to timings.callCount().toLong()))
+      if (handled) return@launch
       if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
       dispatchFloatingTextQuery(text, onDispatched)
     }
   }
 
 
+  internal fun recordAssistantLatency(stage: VoiceLatencyStage, millis: Long) {
+    voiceLatencyStore.record(mapOf(stage to millis))
+  }
+
   /** Centro de salud: one complete voice request, from the end of speech to the result, by stage. Durations only. */
   private fun recordVoiceLatency(
     latency: VoiceLatency, timings: com.example.phone.InterpretationTimings, local: com.example.speech.Transcription? = null,
   ) {
     val sample = buildMap {
-      put(com.example.audio.VoiceLatencyStage.TOTAL, latency.totalMs)
+      put(VoiceLatencyStage.TOTAL, latency.totalMs)
+      latency.interpretationMs?.let { put(VoiceLatencyStage.INTERPRETATION, it) }
+      val whisper = if (local?.remoteMillis != null || local == null && latency.transcriptionMs != null) 1L else 0L
+      put(VoiceLatencyStage.EXTERNAL_CALLS, timings.callCount() + whisper)
       // «Transcripción» stays Groq's: a local one has its own stage, plus the failed attempt and the model load.
       if (local == null) latency.transcriptionMs?.let { put(com.example.audio.VoiceLatencyStage.TRANSCRIPTION, it) }
       else {

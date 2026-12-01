@@ -21,7 +21,18 @@ class PhoneActionExecutor(
   /** The media app of the brief operational context, to choose among several sessions instead of asking. */
   private val preferredMediaPackage: () -> String? = { null },
 ) {
-  fun execute(command: PhoneCommand, confirmed: Boolean = false, executionId: String? = null, foreground: Boolean = false, healthSession: Long? = null, canLaunch: () -> Boolean = { true }): PhoneActionResult {
+  fun execute(command: PhoneCommand, confirmed: Boolean = false, executionId: String? = null, foreground: Boolean = false, healthSession: Long? = null, reservation: ActionResources.Reservation? = null, canLaunch: () -> Boolean = { true }): PhoneActionResult {
+    val admitted = reservation ?: ActionResources.acquire(command) ?: return ActionResources.busy()
+    try {
+      if (!admitted.start(command) || !canLaunch()) return ActionResources.busy()
+      return executeAdmitted(command, confirmed, executionId, foreground, healthSession, canLaunch)
+    } finally {
+      if (reservation == null) admitted.close()
+    }
+  }
+
+  private fun executeAdmitted(command: PhoneCommand, confirmed: Boolean, executionId: String?, foreground: Boolean,
+    healthSession: Long?, canLaunch: () -> Boolean): PhoneActionResult {
     val started = android.os.SystemClock.elapsedRealtime()
     val result = executeAction(command, confirmed, executionId, foreground, canLaunch)
     CapabilityHealthRuntime.current()?.let { health ->
@@ -84,13 +95,7 @@ class PhoneActionExecutor(
             PhoneActionResult("Volumen multimedia ajustado.")
           }
         }
-        is PhoneCommand.Torch -> {
-          if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return PhoneActionResult("Permití el acceso a la cámara para usar la linterna.", needsCamera = true, outcome = PhoneActionOutcome.NEEDS_INPUT)
-          val manager = context.getSystemService(CameraManager::class.java)
-          val id = manager.cameraIdList.firstOrNull { manager.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
-          if (id == null) PhoneActionResult("Este teléfono no tiene una linterna disponible.", outcome = PhoneActionOutcome.REJECTED)
-          else { manager.setTorchMode(id, command.enabled); PhoneActionResult(if (command.enabled) "Linterna encendida." else "Linterna apagada.") }
-        }
+        is PhoneCommand.Torch -> torch(command.enabled)
         is PhoneCommand.Settings -> {
           val action = when (command.kind) {
             "wifi" -> Settings.ACTION_WIFI_SETTINGS
@@ -104,6 +109,14 @@ class PhoneActionExecutor(
       }
     } catch (_: SecurityException) { PhoneActionResult("Android no permitió esa acción. Revisá los permisos o abrí los ajustes.", outcome = PhoneActionOutcome.REJECTED) }
       catch (_: Exception) { PhoneActionResult("No se pudo completar el pedido en este teléfono. Podés volver a intentarlo.", outcome = PhoneActionOutcome.REJECTED) }
+  }
+
+  internal fun torch(enabled: Boolean): PhoneActionResult {
+    if (context.checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return PhoneActionResult("Permití el acceso a la cámara para usar la linterna.", needsCamera = true, outcome = PhoneActionOutcome.NEEDS_INPUT)
+    val manager = context.getSystemService(CameraManager::class.java)
+    val id = manager.cameraIdList.firstOrNull { manager.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true }
+    return if (id == null) PhoneActionResult("Este teléfono no tiene una linterna disponible.", outcome = PhoneActionOutcome.REJECTED)
+    else { manager.setTorchMode(id, enabled); PhoneActionResult(if (enabled) "Linterna encendida." else "Linterna apagada.") }
   }
 
   internal fun matchingApps(name: String): List<AppOption> {

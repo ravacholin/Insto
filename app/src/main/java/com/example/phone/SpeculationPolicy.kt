@@ -225,7 +225,9 @@ class SpeculationTrack(
   private val gate: SpeculationGate,
   private val clock: () -> Long = { System.nanoTime() / 1_000_000L },
   private val wall: () -> Long = System::currentTimeMillis,
-) {
+) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+  companion object Key : kotlin.coroutines.CoroutineContext.Key<SpeculationTrack>
+
   private val startedAt = clock()
   @Volatile private var callAt: Long? = null
   @Volatile private var finishedAt: Long? = null

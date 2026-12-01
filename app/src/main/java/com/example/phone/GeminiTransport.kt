@@ -1,8 +1,12 @@
 package com.example.phone
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody
+import okio.BufferedSink
 
 internal object GeminiTransport {
   enum class Provider(val label: String) { GEMINI("Gemini"), GROQ("Groq") }
@@ -11,6 +15,22 @@ internal object GeminiTransport {
   private class OversizedErrorBody : Exception()
 
   private const val MAX_RESPONSE_BYTES = 65536
+
+  // The endpoint identifies the operation when Google does not expose a model (Decisions); Groq uses one quota for
+  // all chat operations on the same model. Credential digests are process-local and never appear in metrics.
+  internal class ModelQuotas(private val clock: () -> Long = { System.nanoTime() / 1_000_000 }) {
+    private data class Key(val provider: Provider, val modelOrOperation: String, val credential: String)
+    private val recent = LinkedHashMap<Key, ProviderCircuit>(16, 0.75f, true)
+
+    @Synchronized fun circuit(provider: Provider, modelOrOperation: String, token: String): ProviderCircuit {
+      val key = Key(provider, modelOrOperation, sha256(token))
+      val circuit = recent.getOrPut(key) { ProviderCircuit(2, 30_000, clock) }
+      while (recent.size > 16) recent.remove(recent.keys.first())
+      return circuit
+    }
+  }
+
+  private val quotas = ModelQuotas()
 
   /**
    * One JSON POST to an interpretation provider, sent at most once. [transport] replaces the network in tests.
@@ -24,6 +44,7 @@ internal object GeminiTransport {
     timeoutMillis: Long,
     provider: Provider = Provider.GEMINI,
     modelRejected: ((String) -> Boolean)? = null,
+    model: String? = null,
   ): String {
     val service = provider.label
     val token = key()?.trim()?.takeIf { it.isNotBlank() }
@@ -32,45 +53,66 @@ internal object GeminiTransport {
       Provider.GEMINI -> mapOf("x-goog-api-key" to token)
       Provider.GROQ -> mapOf("Authorization" to "Bearer $token")
     }
-    val bytes = body.toByteArray(Charsets.UTF_8)
-    return withTimeout(timeoutMillis) {
-      try {
-        ProviderHttp.post(url, headers, "application/json; charset=utf-8", bytes.size.toLong(),
-          ProviderHttp.Limits.json(timeoutMillis), transport, { it.write(bytes) }) { status, input ->
-          if (modelRejected != null) {
-            if (status == 404) throw ModelUnavailable()
-            if (status == 400) {
-              val errorBody = try {
-                input().use { it.readBounded(MAX_RESPONSE_BYTES) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
-              } catch (_: OversizedErrorBody) {
-                ""
+    val circuit = if (transport == null) quotas.circuit(provider, model ?: url, token) else null
+    val attempt = circuit?.acquire()
+    if (circuit != null && attempt == null) throw failure(service, ProviderHttp.FailureKind.QUOTA)
+    val requestBytes = body.toByteArray(Charsets.UTF_8)
+    val requestBody = object : RequestBody() {
+      override fun contentType() = "application/json; charset=utf-8".toMediaType()
+      override fun contentLength() = requestBytes.size.toLong()
+      override fun isOneShot() = true
+      override fun writeTo(sink: BufferedSink) { sink.write(requestBytes) }
+    }
+    return try {
+      withTimeout(timeoutMillis) {
+        try {
+          val context = currentCoroutineContext()
+          context[SpeculationTrack]?.call()
+          context[InterpretationTimings]?.calledProvider()
+          ProviderHttp.postReadingHeaders(url, headers, requestBody,
+            ProviderHttp.Limits.json(timeoutMillis), transport) { status, header, input ->
+            if (circuit != null && attempt != null) {
+              val retry = ProviderHttp.retryAfterMillis(status, header("Retry-After"))
+              val outcome = if (status == 429) ProviderCircuit.Outcome.Open(retry ?: 60_000L)
+                else ProviderCircuit.Outcome.Success
+              circuit.complete(attempt, outcome)
+            }
+            if (modelRejected != null) {
+              if (status == 404) throw ModelUnavailable()
+              if (status == 400) {
+                val errorBody = try {
+                  input().use { it.readBounded(MAX_RESPONSE_BYTES) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
+                } catch (_: OversizedErrorBody) {
+                  ""
+                }
+                if (modelRejected(errorBody)) throw ModelUnavailable()
               }
-              if (modelRejected(errorBody)) throw ModelUnavailable()
+            }
+            ProviderHttp.classifyStatus(status)?.let { kind ->
+              val detail = if (status == 429) try {
+                input().use { it.readBounded(16_384) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
+              } catch (_: OversizedErrorBody) { null } else null
+              val error = failure(service, kind)
+              throw DecisionException(error.message ?: service, error.kind,
+                providerHealth(status, detail) ?: error.operationalCode)
+            }
+            input().use {
+              it.readBounded(MAX_RESPONSE_BYTES) { failure(service, ProviderHttp.FailureKind.TOO_LARGE) }.toString(Charsets.UTF_8)
             }
           }
-          ProviderHttp.classifyStatus(status)?.let { kind ->
-            val detail = if (status == 429) try {
-              input().use { it.readBounded(16_384) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
-            } catch (_: OversizedErrorBody) { null } else null
-            val error = failure(service, kind)
-            throw DecisionException(error.message ?: service, error.kind,
-              providerHealth(status, detail) ?: error.operationalCode)
-          }
-          input().use {
-            it.readBounded(MAX_RESPONSE_BYTES) { failure(service, ProviderHttp.FailureKind.TOO_LARGE) }.toString(Charsets.UTF_8)
-          }
+        } catch (error: CancellationException) {
+          throw error
+        } catch (error: ModelUnavailable) {
+          throw error
+        } catch (error: DecisionException) {
+          throw error
+        } catch (error: Exception) {
+          val kind = ProviderHttp.classify(error)
+          throw failure(service, if (kind == ProviderHttp.FailureKind.TIMEOUT) kind else ProviderHttp.FailureKind.NETWORK)
         }
-      } catch (error: CancellationException) {
-        throw error
-      } catch (error: ModelUnavailable) {
-        throw error
-      } catch (error: DecisionException) {
-        throw error
-      } catch (error: Exception) {
-        // Only transport errors reach here; anything else is a local failure to connect.
-        val kind = ProviderHttp.classify(error)
-        throw failure(service, if (kind == ProviderHttp.FailureKind.TIMEOUT) kind else ProviderHttp.FailureKind.NETWORK)
       }
+    } finally {
+      if (attempt != null) circuit?.abandon(attempt)
     }
   }
 

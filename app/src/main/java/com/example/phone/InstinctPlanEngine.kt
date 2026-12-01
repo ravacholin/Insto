@@ -48,9 +48,10 @@ object InstinctPlanEngine {
   /** A seam for tests; arms nothing when replaced. */
   internal var alarms: (Context, Long?) -> Unit = ::arm
   /** Runs one validated action, already authorized (1.20.0): its own «¿Confirmás?» is not asked again. */
-  internal var execute: (Context, PhoneCommand) -> PhoneActionResult = { context, command ->
+  private val defaultExecute: (Context, PhoneCommand) -> PhoneActionResult = { context, command ->
     PhoneActionExecutor(context).execute(command, confirmed = InstinctConfirmations.preAuthorized(command))
   }
+  internal var execute: (Context, PhoneCommand) -> PhoneActionResult = defaultExecute
   /** The phone now, for a «si …» step. */
   internal var snapshot: (Context, Set<ContextSignal>) -> ContextSnapshot = { context, signals ->
     InstinctContextScheduler.snapshotNow(context.applicationContext, signals)
@@ -436,60 +437,70 @@ object InstinctPlanEngine {
     if (plan.state == PlanState.BLOCKED && journal.updatePlan(plan.id, setOf(PlanState.BLOCKED)) {
       it.copy(state = PlanState.RUNNING, reason = null)
     } == null) return false
-    val verifier = InstinctProposalCenter.outcomeVerifier(app)
-    val before = runCatching { verifier.read(command) }.getOrNull()
-    val baseline = PlanStepPolicy.baseline(command, before)
-    if (retry && !PlanStepPolicy.canRetry(row, baseline))
-      return uncertain(app, plan, line, row.reason ?: ExecutionRecoveryPolicy.INTERRUPTED)
-    val encoded = PhoneCommandCodec.encode(command).toString()
-    // Persist the evidence, attempt number and dispatch marker together before touching Android.
-    if (!journal.beginPlanDispatch(row, encoded, baseline, retry)) return false
-    if (retry && PlanStepPolicy.baseline(command, runCatching { verifier.read(command) }.getOrNull()) != baseline)
-      return journal.transition(row.executionId, ExecutionState.UNCERTAIN, reason = "El estado cambió antes de reintentar el volumen.")
-    val result = runCatching {
-      if (activity != null) PhoneActionExecutor(activity).execute(command, confirmed = true, executionId = row.executionId, foreground = true)
-      else if (command is PhoneCommand.Platform && command.action == PlatformAction.INSTINCT_CAPABILITY)
-        PhoneActionExecutor(app).execute(command, executionId = row.executionId)
-      else execute(app, command)
-    }.getOrElse {
-      PhoneActionResult("La acción se interrumpió.", outcome = PhoneActionOutcome.UNCERTAIN)
-    }
-    when {
-      result.outcome == PhoneActionOutcome.UNCERTAIN ||
-        retry && result.outcome in setOf(PhoneActionOutcome.NEEDS_INPUT, PhoneActionOutcome.REJECTED) -> {
-        return journal.transition(row.executionId, ExecutionState.UNCERTAIN, reason = result.message, from = setOf(ExecutionState.DISPATCHING))
+    val reservation = ActionResources.acquire(command) ?: return block(app, plan, line, ActionResources.busy().message)
+    try {
+      val verifier = InstinctProposalCenter.outcomeVerifier(app)
+      val before = runCatching { verifier.read(command) }.getOrNull()
+      val baseline = PlanStepPolicy.baseline(command, before)
+      if (retry && !PlanStepPolicy.canRetry(row, baseline))
+        return uncertain(app, plan, line, row.reason ?: ExecutionRecoveryPolicy.INTERRUPTED)
+      val encoded = PhoneCommandCodec.encode(command).toString()
+      // Persist the evidence, attempt number and dispatch marker together before touching Android.
+      if (!journal.beginPlanDispatch(row, encoded, baseline, retry)) return false
+      if (retry && PlanStepPolicy.baseline(command, runCatching { verifier.read(command) }.getOrNull()) != baseline)
+        return journal.transition(row.executionId, ExecutionState.UNCERTAIN, reason = "El estado cambió antes de reintentar el volumen.")
+      val result = runCatching {
+        if (activity != null) PhoneActionExecutor(activity).execute(command, confirmed = true, executionId = row.executionId, foreground = true, reservation = reservation)
+        else if (command is PhoneCommand.Platform && command.action == PlatformAction.INSTINCT_CAPABILITY)
+          PhoneActionExecutor(app).execute(command, executionId = row.executionId, reservation = reservation)
+        else {
+          val configured = execute
+          if (configured === defaultExecute) PhoneActionExecutor(app).execute(command,
+            confirmed = InstinctConfirmations.preAuthorized(command), reservation = reservation)
+          else configured(app, command)
+        }
+      }.getOrElse {
+        PhoneActionResult("La acción se interrumpió.", outcome = PhoneActionOutcome.UNCERTAIN)
       }
-      structured && (result.outcome == PhoneActionOutcome.NEEDS_INPUT ||
-        result.outcome == PhoneActionOutcome.REJECTED && result.message == PhoneActionExecutor.LOCKED) -> {
-        InstinctReadiness.noteMissing(app, result)
-        if (!journal.pausePlanExecution(row.executionId)) return uncertain(app, plan, line, result.message)
-        return block(app, plan, line, result.message)
+      when {
+        result.outcome == PhoneActionOutcome.UNCERTAIN ||
+          retry && result.outcome in setOf(PhoneActionOutcome.NEEDS_INPUT, PhoneActionOutcome.REJECTED) -> {
+          return journal.transition(row.executionId, ExecutionState.UNCERTAIN, reason = result.message, from = setOf(ExecutionState.DISPATCHING))
+        }
+        structured && (result.outcome == PhoneActionOutcome.NEEDS_INPUT ||
+          result.outcome == PhoneActionOutcome.REJECTED && result.message == PhoneActionExecutor.LOCKED) -> {
+          InstinctReadiness.noteMissing(app, result)
+          if (!journal.pausePlanExecution(row.executionId)) return uncertain(app, plan, line, result.message)
+          return block(app, plan, line, result.message)
+        }
+        result.outcome == PhoneActionOutcome.REJECTED || InstinctAck.needsUser(result) -> {
+          // A missing permission is noted for Settings; nothing is asked in the background, nothing is retried.
+          InstinctReadiness.noteMissing(app, result)
+          InstinctExecutions.move(app, row.executionId, ExecutionState.FAILED, reason = result.message)
+          return failed(app, plan, action, line, result.message)
+        }
       }
-      result.outcome == PhoneActionOutcome.REJECTED || InstinctAck.needsUser(result) -> {
-        // A missing permission is noted for Settings; nothing is asked in the background, nothing is retried.
-        InstinctReadiness.noteMissing(app, result)
-        InstinctExecutions.move(app, row.executionId, ExecutionState.FAILED, reason = result.message)
-        return failed(app, plan, action, line, result.message)
+      if (!InstinctExecutions.move(app, row.executionId, ExecutionState.VERIFYING)) return false
+      var observation = runCatching { verifier.verify(command, before, result) }
+        .getOrDefault(Observation(OutcomeVerdict.INDETERMINATE, detail = "No se pudo leer el resultado."))
+      if (structured && !needsActivity && observation.verdict == OutcomeVerdict.NOT_OBSERVABLE)
+        observation = Observation(OutcomeVerdict.INDETERMINATE, detail = "Insto no pudo comprobar el resultado local.")
+      val entry = ActionOutcomeRules.ack(line, result, observation)
+      val state = ActionOutcomeRules.state(observation)
+      if (!InstinctExecutions.move(app, row.executionId, state, result = entry.message,
+        reason = observation.detail.takeIf { state == ExecutionState.FAILED || state == ExecutionState.UNCERTAIN },
+        attribution = observation.attribution.takeIf { state == ExecutionState.VERIFIED },
+        executionData = result.executionData.takeIf { state == ExecutionState.VERIFIED })) return false
+      return when (state) {
+        ExecutionState.VERIFIED, ExecutionState.HANDED_OFF -> {
+          InstinctTrust.record(app, command, if (plan.approval == PlanApproval.PERSON) TrustEvent.CONFIRMADA else TrustEvent.EJECUTADA)
+          done(app, plan, line, journal.get(row.executionId) ?: row)
+        }
+        ExecutionState.UNCERTAIN -> true
+        else -> failed(app, plan, action, line, entry.message)
       }
-    }
-    if (!InstinctExecutions.move(app, row.executionId, ExecutionState.VERIFYING)) return false
-    var observation = runCatching { verifier.verify(command, before, result) }
-      .getOrDefault(Observation(OutcomeVerdict.INDETERMINATE, detail = "No se pudo leer el resultado."))
-    if (structured && !needsActivity && observation.verdict == OutcomeVerdict.NOT_OBSERVABLE)
-      observation = Observation(OutcomeVerdict.INDETERMINATE, detail = "Insto no pudo comprobar el resultado local.")
-    val entry = ActionOutcomeRules.ack(line, result, observation)
-    val state = ActionOutcomeRules.state(observation)
-    if (!InstinctExecutions.move(app, row.executionId, state, result = entry.message,
-      reason = observation.detail.takeIf { state == ExecutionState.FAILED || state == ExecutionState.UNCERTAIN },
-      attribution = observation.attribution.takeIf { state == ExecutionState.VERIFIED },
-      executionData = result.executionData.takeIf { state == ExecutionState.VERIFIED })) return false
-    return when (state) {
-      ExecutionState.VERIFIED, ExecutionState.HANDED_OFF -> {
-        InstinctTrust.record(app, command, if (plan.approval == PlanApproval.PERSON) TrustEvent.CONFIRMADA else TrustEvent.EJECUTADA)
-        done(app, plan, line, journal.get(row.executionId) ?: row)
-      }
-      ExecutionState.UNCERTAIN -> true
-      else -> failed(app, plan, action, line, entry.message)
+    } finally {
+      reservation.close()
     }
   }
 

@@ -12,6 +12,7 @@ import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.media.session.MediaController
+import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.os.Build
@@ -33,14 +34,31 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
         audioRoute = if (command.operation == VolumeOp.SET) volumeRoute(it) else null)
     }
     is PhoneCommand.Torch -> DeviceReading(torch = TorchState.read(context))
-    is PhoneCommand.Platform -> DeviceReading(
-      ringerMode = context.getSystemService(AudioManager::class.java)?.ringerMode,
-      interruptionFilter = context.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter,
-    )
+    is PhoneCommand.Platform -> when (command.action) {
+      PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON ->
+        DeviceReading(ringerMode = context.getSystemService(AudioManager::class.java)?.ringerMode)
+      PlatformAction.DND_ON, PlatformAction.DND_OFF ->
+        DeviceReading(interruptionFilter = context.getSystemService(NotificationManager::class.java)?.currentInterruptionFilter)
+      else -> null
+    }
     is PhoneCommand.TemporaryMode, PhoneCommand.EndMode -> {
       val manager = TemporaryModeManager(context)
-      val lease = runCatching { manager.read() }.getOrNull()
-      DeviceReading(temporaryActive = lease != null, temporaryHeld = lease?.let { manager.current(it.kind) == it.applied } ?: false)
+      val lease = manager.read()
+      val target = (command as? PhoneCommand.TemporaryMode)?.let {
+        when (it.kind) {
+          ModeKind.MEDIA_VOLUME -> context.getSystemService(AudioManager::class.java)?.let { audio ->
+            ActionOutcomeRules.volumeIndex(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC), it.percent)
+          }
+          ModeKind.SILENT -> AudioManager.RINGER_MODE_SILENT
+          ModeKind.DND -> NotificationManager.INTERRUPTION_FILTER_PRIORITY
+        }
+      }
+      val kind = (command as? PhoneCommand.TemporaryMode)?.kind
+      val current = kind?.let(manager::current)
+      DeviceReading(temporaryActive = lease != null, temporaryLease = lease, temporaryTarget = target,
+        temporaryCurrent = current,
+        temporaryHeld = lease != null && lease.kind == kind && lease.owned &&
+          !TemporaryModePolicy.expired(lease, System.currentTimeMillis()) && current == lease.applied)
     }
     is PhoneCommand.Media -> DeviceReading(playing = playing(command.packageName))
     else -> null
@@ -73,22 +91,25 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
    * it reads once (the panel waits with [settle] instead, off the main thread).
    */
   override fun verify(command: PhoneCommand, before: DeviceReading?, result: PhoneActionResult): Observation {
-    val first = super.verify(command, before, result)
+    val first = reread(command, before, result)
     if (Looper.myLooper() == Looper.getMainLooper()) return first
     return OutcomeSettling.settleBlocking(first, OutcomeSettling.timeoutMillis(command, result), watch(command)) {
-      super.verify(command, before, result)
+      reread(command, before, result)
     }
   }
 
   /** The panel's wait: suspends (off the main thread) until [first] settles; cancelling stops listening. */
   suspend fun settle(command: PhoneCommand, before: DeviceReading?, result: PhoneActionResult, first: Observation): Observation =
     OutcomeSettling.settle(first, OutcomeSettling.timeoutMillis(command, result), watch(command)) {
-      ActionOutcomeRules.judge(command, before, runCatching { read(command) }.getOrNull(), result)
+      reread(command, before, result)
     }
 
   /** One more reading of the real state, judged; never runs anything. For a check that cannot wait any longer. */
-  fun reread(command: PhoneCommand, before: DeviceReading?, result: PhoneActionResult): Observation =
-    ActionOutcomeRules.judge(command, before, runCatching { read(command) }.getOrNull(), result)
+  fun reread(command: PhoneCommand, before: DeviceReading?, result: PhoneActionResult): Observation {
+    val after = runCatching { read(command) }.getOrNull()
+    val observation = ActionOutcomeRules.judge(command, before, after, result)
+    return if (observation.verdict == OutcomeVerdict.VERIFIED) observation.copy(reading = after) else observation
+  }
 
   /** Android's change signal for what [command] is judged on: callbacks and broadcasts, never polling. */
   fun watch(command: PhoneCommand): OutcomeSettling.Watch = OutcomeSettling.Watch { onChange ->
@@ -96,6 +117,7 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
       is PhoneCommand.Torch -> TorchState.listen(context, onChange)
       is PhoneCommand.Media -> watchMedia(command.packageName, onChange)
       is PhoneCommand.Platform -> watchBroadcasts(onChange)
+      is PhoneCommand.TemporaryMode -> if (command.kind == ModeKind.MEDIA_VOLUME) null else watchBroadcasts(onChange)
       else -> null
     }
   }
@@ -121,18 +143,53 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
     val callback = object : MediaController.Callback() {
       override fun onPlaybackStateChanged(state: PlaybackState?) = onChange()
     }
-    var watched: List<MediaController> = emptyList()
+    val lock = Any()
+    val watched = mutableMapOf<MediaSession.Token, MediaController>()
+    var closed = false
     fun follow(sessions: List<MediaController>?) {
-      watched.forEach { runCatching { it.unregisterCallback(callback) } }
-      watched = sessions.orEmpty().filter { packageName == null || it.packageName == packageName }
-      watched.forEach { it.registerCallback(callback, handler) }
+      val next = sessions.orEmpty().filter { packageName == null || it.packageName == packageName }.associateBy { it.sessionToken }
+      (watched.keys - next.keys).forEach { token ->
+        watched.getValue(token).unregisterCallback(callback)
+        watched.remove(token)
+      }
+      (next.keys - watched.keys).forEach { token ->
+        val controller = next.getValue(token)
+        try {
+          controller.registerCallback(callback, handler)
+          watched[token] = controller
+        } catch (error: Exception) {
+          runCatching { controller.unregisterCallback(callback) }
+          throw error
+        }
+      }
     }
-    val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { follow(it); onChange() }
-    follow(manager.getActiveSessions(component))
-    manager.addOnActiveSessionsChangedListener(sessionsChanged, component, handler)
-    AutoCloseable {
-      runCatching { manager.removeOnActiveSessionsChangedListener(sessionsChanged) }
-      handler.post { watched.forEach { runCatching { it.unregisterCallback(callback) } } }
+    val sessionsChanged = MediaSessionManager.OnActiveSessionsChangedListener { sessions ->
+      synchronized(lock) {
+        if (!closed) {
+          runCatching { follow(sessions) }
+          onChange()
+        }
+      }
+    }
+    val close = AutoCloseable {
+      synchronized(lock) {
+        if (!closed) {
+          closed = true
+          runCatching { manager.removeOnActiveSessionsChangedListener(sessionsChanged) }
+          watched.values.forEach { runCatching { it.unregisterCallback(callback) } }
+          watched.clear()
+        }
+      }
+    }
+    try {
+      synchronized(lock) {
+        manager.addOnActiveSessionsChangedListener(sessionsChanged, component, handler)
+        follow(manager.getActiveSessions(component))
+      }
+      close
+    } catch (error: Exception) {
+      close.close()
+      throw error
     }
   }.getOrNull()
 
@@ -178,8 +235,13 @@ object TorchState {
   /** Calls [onChange] on every report from the camera until the handle is closed. */
   fun listen(context: Context, onChange: () -> Unit): AutoCloseable {
     listeners += onChange
-    if (!registered) register(context.applicationContext)
-    return AutoCloseable { listeners -= onChange }
+    try {
+      if (!registered) register(context.applicationContext)
+      return AutoCloseable { listeners -= onChange }
+    } catch (error: Exception) {
+      listeners -= onChange
+      throw error
+    }
   }
 
   private fun report(state: Boolean?) {

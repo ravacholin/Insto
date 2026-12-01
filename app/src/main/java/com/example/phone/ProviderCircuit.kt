@@ -70,7 +70,10 @@ internal class ProviderCircuit(
   @Synchronized fun openRecently(): Boolean = retryAt?.let { clock() < it } == true
 
   @Synchronized fun abandon(attempt: CircuitAttempt) {
-    if (attempt.epoch == epoch && attempt.probe) probing = false
+    if (attempt.epoch == epoch && attempt.probe && probing) {
+      probing = false
+      epoch++
+    }
   }
 
   /** Closes the circuit whatever its state (for example, a new key after an authentication failure). */

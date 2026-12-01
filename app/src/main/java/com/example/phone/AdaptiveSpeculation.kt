@@ -5,6 +5,7 @@ import android.util.AtomicFile
 import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
@@ -30,6 +31,7 @@ class AdaptiveSpeculation internal constructor(
   private val writeDelayMillis: Long = WRITE_DELAY_MILLIS,
 ) : SpeculationGate {
   private val lock = Any()
+  private val storageLock = Any()
   /** Null until the file was read. */
   private var states: Map<SpeculativeOp, SpeculationState>? = null
   /** Reported before the file was read: applied on top of it. */
@@ -37,7 +39,9 @@ class AdaptiveSpeculation internal constructor(
   /** The in-memory version, the one last written, and whether a write is already scheduled. */
   private var version = 0L
   private var written = 0L
-  private var scheduled = false
+  private var scheduled: ScheduledFuture<*>? = null
+  private var failures = 0
+  private var lastFailureNanos = 0L
 
   /** Starts reading the file in the background; called once by [of]. */
   internal fun preload() { executor.execute { load() } }
@@ -45,7 +49,7 @@ class AdaptiveSpeculation internal constructor(
   /** Whether the evidence on disk was read (tests; the Centro de salud says «cargando» otherwise). */
   val loaded: Boolean get() = synchronized(lock) { states != null }
 
-  private fun load() {
+  private fun load(): Unit = synchronized(storageLock) {
     if (synchronized(lock) { states != null }) return
     val read = read()
     val pending = synchronized(lock) {
@@ -57,15 +61,15 @@ class AdaptiveSpeculation internal constructor(
       states = current
       if (folded) { version++; true } else false
     }
-    if (pending) scheduleWrite()
+    if (pending) synchronized(lock) { schedule() }
   }
 
   /** The file's evidence, or nothing (today's behaviour) when it is absent or unreadable. */
   private fun read(): Map<SpeculativeOp, SpeculationState> {
-    val text = runCatching { file.read() }.getOrElse { file.setAside(); return emptyMap() } ?: return emptyMap()
+    val text = runCatching { file.read() }.getOrElse { runCatching { file.setAside() }; return emptyMap() } ?: return emptyMap()
     SpeculationPolicy.decodeOrNull(text)?.let { return it }
     // Damaged: kept aside for diagnosis, never read again; the policy starts over.
-    file.setAside()
+    runCatching { file.setAside() }
     return emptyMap()
   }
 
@@ -81,7 +85,11 @@ class AdaptiveSpeculation internal constructor(
   override fun report(op: SpeculativeOp, sample: SpeculationSample) {
     synchronized(lock) {
       val current = states
-      if (current == null) { early += op to sample; return }
+      if (current == null) {
+        if (early.size >= MAX_EARLY_SAMPLES) early.removeAt(0)
+        early += op to sample
+        return
+      }
       states = current + (op to SpeculationPolicy.record(op, current[op] ?: SpeculationState(), sample))
       version++
       schedule()
@@ -96,33 +104,46 @@ class AdaptiveSpeculation internal constructor(
 
   /** Under [lock]: one write is scheduled at a time; it takes whatever state is newest when it runs. */
   private fun schedule() {
-    if (scheduled) return
-    scheduled = true
-    executor.schedule({ write() }, writeDelayMillis, TimeUnit.MILLISECONDS)
+    if (scheduled != null) return
+    if (failures >= MAX_ATTEMPTS) {
+      if (System.nanoTime() - lastFailureNanos < TimeUnit.MILLISECONDS.toNanos(RETRY_COOLDOWN_MILLIS)) return
+      failures = 0
+    }
+    val retryDelay = if (failures == 0) 0L else RETRY_MILLIS shl (failures - 1)
+    scheduled = executor.schedule({ write() }, maxOf(writeDelayMillis, retryDelay), TimeUnit.MILLISECONDS)
   }
 
-  private fun scheduleWrite() = synchronized(lock) { schedule() }
-
-  /** Writes the newest state if it is newer than the one on disk. */
-  internal fun write() {
+  /** Snapshot selection and disk write are serialized together, including a flush. */
+  internal fun write(): Unit = synchronized(storageLock) {
     val (snapshot, at) = synchronized(lock) {
-      scheduled = false
+      scheduled?.cancel(false)
+      scheduled = null
       val current = states ?: return
-      if (version <= written) return
+      if (version <= written || failures >= MAX_ATTEMPTS) return
       current to version
     }
-    val ok = synchronized(file) { runCatching { file.write(SpeculationPolicy.encode(snapshot)) }.isSuccess }
+    val ok = runCatching { file.write(SpeculationPolicy.encode(snapshot)) }.isSuccess
     synchronized(lock) {
-      if (ok && at > written) written = at
-      // A newer state arrived while writing (or this write failed): another write follows.
+      if (ok) {
+        written = at
+        failures = 0
+      } else {
+        failures++
+        lastFailureNanos = System.nanoTime()
+      }
       if (version > written) schedule()
     }
   }
 
-  /** Writes now what is pending (tests, and the moment the process is told to trim its memory). */
+  /** Requests a new bounded attempt on the background executor, even after persistent failure. */
   fun flush() {
-    load()
-    write()
+    executor.execute {
+      synchronized(storageLock) {
+        load()
+        synchronized(lock) { failures = 0 }
+        write()
+      }
+    }
   }
 
   /** Where the evidence lives: one text, replaced atomically. */
@@ -140,7 +161,12 @@ class AdaptiveSpeculation internal constructor(
     /** Resolved on the policy's thread, at the first read: creating the policy touches no storage. */
     private val path by lazy(locate)
     private val file by lazy { AtomicFile(path) }
-    override fun read(): String? = if (!path.exists()) null else file.readFully().toString(Charsets.UTF_8)
+    override fun read(): String? = try {
+      file.readFully().toString(Charsets.UTF_8)
+    } catch (error: java.io.FileNotFoundException) {
+      if (path.exists()) throw error
+      null
+    }
     override fun write(text: String) {
       val stream = file.startWrite()
       try {
@@ -155,6 +181,10 @@ class AdaptiveSpeculation internal constructor(
   }
 
   companion object {
+    private const val MAX_ATTEMPTS = 4
+    private const val MAX_EARLY_SAMPLES = 120
+    private const val RETRY_MILLIS = 250L
+    private const val RETRY_COOLDOWN_MILLIS = 60_000L
     const val FILE_NAME = "speculation-policy.json"
     /** Samples within this time are one write. */
     const val WRITE_DELAY_MILLIS = 2_000L

@@ -204,10 +204,12 @@ class FloatingPhoneRoutingTest {
   @Test fun rejectedLocalTextKeepsDraft() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     try {
-      val vm = MainViewModel(ApplicationProvider.getApplicationContext<Application>(), hybridRouter = localActionDecisions())
+      val vm = MainViewModel(ApplicationProvider.getApplicationContext<Application>(),
+        audioDispatcher = StandardTestDispatcher(testScheduler), hybridRouter = localActionDecisions())
       vm.updateFloatingText("timer de diez minutos")
       vm.sendFloatingText { fail("No clock installed") }
       assertEquals("timer de diez minutos", vm.floatingAssistant.value.text)
+      advanceUntilIdle()
       assertEquals(FloatingMode.TYPING, vm.floatingAssistant.value.mode)
       assertNotNull(vm.floatingAssistant.value.error)
       vm.dismissFloatingAssistant()

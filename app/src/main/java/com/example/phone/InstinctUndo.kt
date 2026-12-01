@@ -22,7 +22,7 @@ sealed interface Reversal {
    */
   data class Torch(override val command: PhoneCommand, val restore: Boolean, val applied: Boolean = !restore) : Reversal
   /** The lease [leaseId] that [TemporaryModeManager] created; undoing ends it only while it is owned and unchanged. */
-  data class Temporary(override val command: PhoneCommand, val leaseId: String) : Reversal
+  data class Temporary(override val command: PhoneCommand, val leaseId: String, val previous: Int) : Reversal
 }
 
 object UndoPolicy {

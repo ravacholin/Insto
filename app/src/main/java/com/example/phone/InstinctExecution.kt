@@ -76,8 +76,8 @@ enum class ExecutionTransport(val code: String) {
   /** «Deshacer» from the panel's result card: local, never reported to Instinct and never resumed after a crash. */
   UNDO("deshacer"),
   /**
-   * An action the person ran from the panel, written once it ended (already terminal: nothing to recover) with its
-   * structured command, for the panel's history ([PanelHistory]). Local, never reported to Instinct.
+   * An action from the panel's history. Persistent handoffs are recorded before dispatch so an interruption can be
+   * surfaced as uncertain. Local, never reported to Instinct.
    */
   PANEL("panel");
 
