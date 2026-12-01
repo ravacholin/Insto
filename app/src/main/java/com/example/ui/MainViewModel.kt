@@ -171,11 +171,6 @@ data class FloatingAssistantState(
    * reserved slot. It runs only if touched; the Instinct buttons stay where they were.
    */
   val instinctLocalAction: String? = null,
-  /**
-   * The [instinctChoice] was shown without interpreting it (the adaptive policy reduced the early interpretation):
-   * the reserved slot offers to interpret it on request. Never claims it is not a phone action.
-   */
-  val instinctCanCheck: Boolean = false,
   /** The [instinctChoice] has the original audio: the panel offers to send it instead of the transcript. */
   val instinctHasAudio: Boolean = false,
   val workflowLines: List<String> = emptyList(),
@@ -2187,13 +2182,10 @@ class MainViewModel @JvmOverloads constructor(
       // Routed early, Gemini has not answered yet: the choice shows now and Gemini goes on in the background.
       val early = earlyInterpretation?.takeIf { it.first == transcript }
       earlyInterpretation = null
-      // The adaptive policy may leave Gemini out of this card when, here, it almost never finds a phone action. That
-      // only changes WHEN it is interpreted: the card says nothing about it being a phone action or not, and offers
-      // to interpret it now, on request, without recording again ([checkInstinctAsPhoneAction]).
-      val interpret = early != null && speculationGate.allow(com.example.phone.SpeculativeOp.EARLY_INTERPRETATION)
-      offerInstinctChoice(transcript, checking = interpret, unchecked = early != null && !interpret)
-      uncheckedRequest = early?.takeIf { !interpret }
-      if (interpret && early != null && floatingState.value.instinctChoice == transcript) startEarlyInterpretation(early.first, early.second)
+      // Always interpreted: no performance policy decides whether a request can be a phone action
+      // ([com.example.phone.SpeculativeOp.EARLY_INTERPRETATION] is measured, never reduced).
+      offerInstinctChoice(transcript, checking = early != null)
+      if (early != null && floatingState.value.instinctChoice == transcript) startEarlyInterpretation(early.first, early.second)
     }
   }
 
@@ -2201,7 +2193,7 @@ class MainViewModel @JvmOverloads constructor(
    * Asks whether [transcript] goes to Instinct (the text, or the original audio when there is one) or is edited
    * first. With [reason], an interpretation already said it is not a phone action: the reason shows in grey.
    */
-  private fun offerInstinctChoice(transcript: String, checking: Boolean = false, reason: String? = null, unchecked: Boolean = false) {
+  private fun offerInstinctChoice(transcript: String, checking: Boolean = false, reason: String? = null) {
     if (offlinePipeline) { needsInternet(); return }
     sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
     val hasAudio = pendingFloatingAudio != null
@@ -2209,11 +2201,11 @@ class MainViewModel @JvmOverloads constructor(
     retainLocalAudio = true
     floatingState.value = floatingState.value.copy(mode = if (hasAudio) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
       instinctChoice = transcript, transcript = if (hasAudio) transcript else null, error = null,
-      needsConfirmation = false, queryPreview = false, instinctChecking = checking, instinctEarly = checking || unchecked,
-      instinctLocalAction = null, instinctReason = reason, instinctHasAudio = hasAudio, instinctCanCheck = unchecked,
+      needsConfirmation = false, queryPreview = false, instinctChecking = checking, instinctEarly = checking,
+      instinctLocalAction = null, instinctReason = reason, instinctHasAudio = hasAudio,
       status = when {
         reason != null -> if (hasAudio) INSTINCT_UNRECOGNIZED_AUDIO_STATUS else INSTINCT_UNRECOGNIZED_TEXT_STATUS
-        checking || unchecked -> "¿Envío a Instinct este texto o el audio original?"
+        checking -> "¿Envío a Instinct este texto o el audio original?"
         else -> INSTINCT_CHOICE_STATUS
       })
   }
@@ -2237,28 +2229,10 @@ class MainViewModel @JvmOverloads constructor(
    * comes before a button: a phone action is offered in the slot the card reserved below its buttons (never run by
    * itself, never moving the buttons); anything else leaves the card as it is. See [com.example.phone.EarlyInstinctChoice].
    */
-  /** A request whose card was shown without interpreting it (the policy reduced it): interpretable on request. */
-  private var uncheckedRequest: Pair<String, PhoneRoute>? = null
-
-  /**
-   * «¿Es una orden del teléfono?» on an Instinct choice shown without interpretation: interprets the same transcript
-   * now (no new recording), in the slot below the buttons, exactly as the early interpretation would have. Asked by
-   * the person, so it is not a speculation and is not measured as one. Nothing runs nor goes to Instinct by itself.
-   */
-  fun checkInstinctAsPhoneAction() {
-    val state = floatingState.value
-    val text = state.instinctChoice ?: return
-    val unchecked = uncheckedRequest?.takeIf { it.first == text } ?: return
-    if (state.mode == FloatingMode.SENDING) return
-    uncheckedRequest = null
-    floatingState.value = state.copy(instinctCanCheck = false, instinctChecking = true, instinctEarly = true)
-    startEarlyInterpretation(unchecked.first, unchecked.second, measured = false)
-  }
-
-  private fun startEarlyInterpretation(text: String, local: PhoneRoute, measured: Boolean = true) {
+  private fun startEarlyInterpretation(text: String, local: PhoneRoute) {
     val request = InterpretationRequest(text)
     earlyOffer = null
-    earlyInstinct.start(floatingGeneration, measured = measured,
+    earlyInstinct.start(floatingGeneration,
       interpret = { geminiCoordinator.interpret(request, local) },
       isCurrent = { generation ->
         generation == floatingGeneration && !floatingPaused && floatingState.value.instinctChoice == text &&
@@ -2311,7 +2285,6 @@ class MainViewModel @JvmOverloads constructor(
   /** Closing the panel, editing or a new request: Gemini's answer for the shown card is no longer wanted. */
   private fun cancelEarlyInterpretation() {
     earlyInterpretation = null
-    uncheckedRequest = null
     earlyOffer = null
     earlyInstinct.cancel()
     if (floatingState.value.instinctChecking || floatingState.value.instinctLocalAction != null)

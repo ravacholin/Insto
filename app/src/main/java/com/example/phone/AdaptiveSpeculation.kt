@@ -70,6 +70,8 @@ class AdaptiveSpeculation internal constructor(
   }
 
   override fun allow(op: SpeculativeOp): Boolean = synchronized(lock) {
+    // Never reduced, whatever an older file recorded ([SpeculativeOp.adaptive]).
+    if (!op.adaptive) return true
     val current = states ?: return true
     val (allowed, next) = SpeculationPolicy.allow(current[op] ?: SpeculationState(), clock())
     if (next != current[op]) { states = current + (op to next); version++; schedule() }

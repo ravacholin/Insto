@@ -120,7 +120,6 @@
     <string name="overlay_instinct_send_transcript">Enviar transcripción</string>
     <string name="overlay_instinct_reason">Motivo: %1$s</string>
     <string name="overlay_instinct_edit">Editar</string>
-    <string name="overlay_instinct_check">¿Es una orden del teléfono? Revisarlo</string>
     <string name="overlay_instinct_checking">Revisando si es una orden del teléfono…</string>
     <string name="overlay_recent_open">Acciones recientes</string>
     <string name="home_recent_actions">Acciones recientes y accesos rápidos</string>

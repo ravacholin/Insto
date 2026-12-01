@@ -90,4 +90,16 @@ class AdaptiveSpeculationTest {
     assertTrue(policy.snapshot().values.all { it.active && it.samples.isEmpty() })
     assertTrue(policy.allow(SpeculativeOp.EARLY_TRANSCRIPTION))
   }
+
+  @Test fun `an old file that reduced the early interpretation no longer reduces it`() {
+    val reduced = SpeculationPolicy.encode(mapOf(SpeculativeOp.EARLY_INTERPRETATION to SpeculationState(active = false, opportunities = 3),
+      SpeculativeOp.EARLY_TRANSCRIPTION to SpeculationState(active = false, opportunities = 3)))
+    val policy = AdaptiveSpeculation(FakeStorage(reduced), { 0 }, executor)
+    policy.preload()
+    executor.submit {}.get(5, TimeUnit.SECONDS)
+    // Every chance: the interpretation always runs (what Insto recognizes never depends on the policy).
+    assertTrue((1..10).all { policy.allow(SpeculativeOp.EARLY_INTERPRETATION) })
+    // An adaptive one keeps its policy: one probe in five while reduced.
+    assertEquals(2, (1..10).count { policy.allow(SpeculativeOp.EARLY_TRANSCRIPTION) })
+  }
 }

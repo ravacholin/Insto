@@ -51,8 +51,7 @@ class EarlyInstinctChoice(
 
   /**
    * Starts [interpret] for the card of [generation]. [deliver] runs once, only if the interpretation ends first and
-   * [isCurrent] still holds for that generation. [measured] is false when the person asked for it (the policy had
-   * reduced it): that is not a speculation and is not counted as one.
+   * [isCurrent] still holds for that generation.
    *
    * Metrics, one terminal result each: a failure, «nothing for the phone» (unused), an offer taken (used) or left
    * (unused, offered), or a cancellation (before or after a provider was reached: the interpretation runs with its
@@ -63,13 +62,12 @@ class EarlyInstinctChoice(
     interpret: suspend () -> InterpretationResult,
     isCurrent: (Long) -> Boolean,
     deliver: (Outcome) -> Unit,
-    measured: Boolean = true,
   ) {
     cancel()
-    if (measured) LocalCounters.add(LocalCounters.Key.EARLY_INSTINCT_SHOWN)
+    LocalCounters.add(LocalCounters.Key.EARLY_INSTINCT_SHOWN)
     val op = ++operation
     this.generation = generation
-    val measure = SpeculationTrack(SpeculativeOp.EARLY_INTERPRETATION, if (measured) gate else SpeculationGate.Always).also { track = it }
+    val measure = SpeculationTrack(SpeculativeOp.EARLY_INTERPRETATION, gate).also { track = it }
     val timings = InterpretationTimings()
     // Lazy: the operation and the job are known before the body can run, even on an immediate dispatcher.
     val launched = scope.launch(start = CoroutineStart.LAZY) {

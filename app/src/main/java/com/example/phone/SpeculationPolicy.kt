@@ -8,15 +8,26 @@ import org.json.JSONObject
  * The operations Insto starts ahead of time to answer sooner, which can end thrown away after spending a call. Each
  * has its own thresholds of «used»: below [offBelow] it is reduced, from [onAbove] it comes back (hysteresis).
  */
-enum class SpeculativeOp(val id: String, val label: String, val offBelow: Double, val onAbove: Double) {
+enum class SpeculativeOp(
+  val id: String,
+  val label: String,
+  val offBelow: Double,
+  val onAbove: Double,
+  /**
+   * Whether the policy may reduce it. Only operations whose reduction changes WHEN something is done and never WHAT
+   * Insto recognizes: without them the same transcription or extraction runs when it is needed, with the same result.
+   */
+  val adaptive: Boolean = true,
+) {
   /** Groq transcribes a copy during a pause; used when the recording ends at that same pause. */
   EARLY_TRANSCRIPTION("early_transcription", "Transcripción anticipada en pausas", 0.25, 0.40),
   /**
    * Gemini interprets while the Instinct choice is on screen; used only when the person takes the phone action it
-   * found (found and offered but not chosen is not «used»). Reducing it changes WHEN a request is interpreted, never
-   * whether it can be: the card then offers to interpret it on request ([EarlyInstinctChoice]).
+   * found (found and offered but not chosen is not «used»). Measured, never reduced: it is not a speculation but the
+   * interpretation itself, and skipping it would make the same sentence a phone action one time and only «send to
+   * Instinct» another. A performance policy never changes what Insto recognizes.
    */
-  EARLY_INTERPRETATION("early_interpretation", "Interpretación mientras se ofrece Instinct", 0.05, 0.12),
+  EARLY_INTERPRETATION("early_interpretation", "Interpretación mientras se ofrece Instinct", 0.05, 0.12, adaptive = false),
   /** Gemini's extraction alongside Groq's confirmation; used when Groq confirms. */
   PARALLEL_EXTRACTION("parallel_extraction", "Extracción junto con la verificación de Groq", 0.40, 0.55),
   /** The fallback provider's extraction alongside Decisions; used when the fallback is needed. */
@@ -95,6 +106,7 @@ object SpeculationPolicy {
 
   /** The decision for [state] at [now], with the hysteresis of [SpeculativeOp.offBelow] / [SpeculativeOp.onAbove]. */
   fun decide(op: SpeculativeOp, state: SpeculationState, now: Long): Boolean {
+    if (!op.adaptive) return true
     val quotas = state.samples.count { it.quota }
     val recentQuota = state.lastQuotaAt?.let { now - it < QUOTA_PAUSE_MILLIS } == true
     if (state.active && quotas >= QUOTA_LIMIT && recentQuota) return false
@@ -137,6 +149,7 @@ object SpeculationPolicy {
   fun describe(op: SpeculativeOp, state: SpeculationState): String {
     val sum = summary(state)
     val mode = when {
+      !op.adaptive -> "siempre activa (solo se mide: reducirla cambiaría lo que Insto reconoce)"
       state.active && sum.started < MIN_SAMPLES -> "activa (sin evidencia suficiente todavía)"
       state.active -> "activa"
       else -> "reducida: se prueba 1 de cada $PROBE_EVERY"

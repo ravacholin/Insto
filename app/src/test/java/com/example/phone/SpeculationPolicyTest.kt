@@ -172,13 +172,19 @@ class SpeculationPolicyTest {
     LocalCounters.drain()
   }
 
-  @Test fun `an interpretation asked for by the person is not a speculation`() = runTest {
-    val gate = Recorder()
-    val race = EarlyInstinctChoice(this, gate)
-    race.start(1, { viaDecisions(10, InterpretationResult.Query()) }, { true }, {}, measured = false)
-    advanceUntilIdle()
-    assertTrue(gate.reported.isEmpty())
-    LocalCounters.drain()
+  @Test fun `the early interpretation is measured but never reduced, whatever the evidence or an old file says`() {
+    val op = SpeculativeOp.EARLY_INTERPRETATION
+    assertFalse(op.adaptive)
+    // Thirty interpretations that found nothing, plus quota refusals: an adaptive op would be reduced.
+    var state = SpeculationState()
+    repeat(30) { state = SpeculationPolicy.record(op, state, SpeculationSample(used = false, call = true, at = 1_000L + it)) }
+    state = SpeculationPolicy.record(op, state, SpeculationSample(used = false, call = true, error = true, quota = true, at = 2_000))
+    state = SpeculationPolicy.record(op, state, SpeculationSample(used = false, call = true, error = true, quota = true, at = 2_001))
+    assertTrue(state.active)
+    assertTrue(SpeculationPolicy.decide(op, state.copy(active = false), 2_002))
+    assertTrue(SpeculationPolicy.describe(op, state).contains("siempre activa"))
+    // The others keep their policy: reducing them only changes when the same work is done.
+    assertTrue(SpeculativeOp.entries.filter { it != op }.all { it.adaptive })
   }
 
   @Test fun `old files without the offered mark still read`() {
