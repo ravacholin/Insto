@@ -301,6 +301,7 @@ class AssistActivity : ComponentActivity() {
             onInstinct = { viewModel.openFloatingInstinct { finish() } },
             onManualSend = { viewModel.openFloatingInstinctManually { finish() } },
             onInstinctChoice = { choice -> viewModel.chooseInstinctSend(choice) { finish() } },
+            onInstinctLocalAction = viewModel::runInstinctLocalAction,
             onDismissOverlay = dismiss,
             simpleMode = carMode,
             learnedPhrases = phraseSuggestions,

@@ -174,6 +174,7 @@ fun AssistOverlayScreen(
   onManualSend: () -> Unit = {},
   /** The answer when a voice request was not a phone action: send its text, its audio, or edit the text. */
   onInstinctChoice: (com.example.ui.MainViewModel.InstinctChoice) -> Unit = {},
+  onInstinctLocalAction: () -> Unit = {},
   /** Car or Bluetooth audio: big microphone, fewer controls. */
   simpleMode: Boolean = false,
   /** A few of the person's learned phrases, offered next to the built-in examples. */
@@ -338,11 +339,6 @@ fun AssistOverlayScreen(
               modifier = Modifier.testTag("overlay_voice_latency"))
           }
 
-          if (state.instinctChoice != null && idleControls && state.instinctChecking) {
-            // Gemini still interprets in the background; the buttons below already work.
-            Text(stringResource(R.string.overlay_instinct_checking), color = colors.onSurfaceVariant,
-              style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_checking"))
-          }
           if (state.instinctChoice != null && idleControls) state.instinctReason?.let { reason ->
             // Why it is not a phone action: information, not an error.
             Text(stringResource(R.string.overlay_instinct_reason, reason), color = colors.onSurfaceVariant,
@@ -364,6 +360,23 @@ fun AssistOverlayScreen(
               }
               TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.EDIT) },
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_instinct_edit)) }
+            }
+            // Shown before Gemini answered: a slot of fixed height BELOW the buttons keeps Gemini's answer, so the
+            // buttons never move while the person is choosing. Checking, «not a phone action», or the phone action
+            // found, offered as one more choice (it never runs by itself).
+            if (state.instinctEarly) Box(Modifier.fillMaxWidth().height(48.dp).testTag("overlay_instinct_slot"),
+              contentAlignment = Alignment.CenterStart) {
+              val action = state.instinctLocalAction
+              when {
+                action != null -> OutlinedButton(onClick = onInstinctLocalAction, shape = MaterialTheme.shapes.small,
+                  modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("overlay_instinct_local")) {
+                  Text(stringResource(R.string.overlay_instinct_local, action), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                state.instinctChecking -> Text(stringResource(R.string.overlay_instinct_checking), color = colors.onSurfaceVariant,
+                  style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_checking"))
+                else -> Text(stringResource(R.string.overlay_instinct_not_phone), color = colors.onSurfaceVariant,
+                  style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_not_phone"))
+              }
             }
           }
           if (state.needsConfirmation && idleControls) {

@@ -69,17 +69,59 @@ class EarlyInstinctChoiceTest {
     assertEquals(listOf(EarlyInstinctChoice.Outcome.Keep), delivered)
   }
 
-  @Test fun geminiDevuelveDirectYPasaAConfirmarSinEjecutar() = runTest {
+  @Test fun geminiDevuelveDirectYSeOfreceSinEjecutar() = runTest {
     val race = EarlyInstinctChoice(this)
     val delivered = mutableListOf<EarlyInstinctChoice.Outcome>()
     val torch = PhoneCommand.Torch(true)
     race.start(1, { delay(2_000); InterpretationResult.Direct(torch) }, { true }, { delivered += it })
     advanceUntilIdle()
-    // A Direct never reaches the caller as such: it becomes a plan, which only previews and waits for «Confirmar».
-    assertEquals(listOf(EarlyInstinctChoice.Outcome.Replace(InterpretationResult.Plan(listOf(torch)))), delivered)
+    // A Direct never reaches the caller as such: it becomes a plan, offered beside the buttons until it is touched.
+    assertEquals(listOf(EarlyInstinctChoice.Outcome.Offer(InterpretationResult.Plan(listOf(torch)))), delivered)
     assertEquals(1L, counts()[LocalCounters.Key.EARLY_INSTINCT_REPLACED])
     val plan = InterpretationResult.Plan(listOf(PhoneCommand.Timer(600)), fallback = true)
-    assertEquals(EarlyInstinctChoice.Outcome.Replace(plan), EarlyInstinctChoice.outcome(plan))
+    assertEquals(EarlyInstinctChoice.Outcome.Offer(plan), EarlyInstinctChoice.outcome(plan))
+    assertNull("Not for another card", race.takeOffer(2))
+    assertEquals(InterpretationResult.Plan(listOf(torch)), race.takeOffer(1))
+    assertNull("Accepted once", race.takeOffer(1))
+    assertFalse("No button counts after it", race.chosen(sent = true))
+    assertEquals(1L, counts()[LocalCounters.Key.EARLY_INSTINCT_LOCAL_RUN])
+    assertNull(counts()[LocalCounters.Key.EARLY_INSTINCT_SENT])
+  }
+
+  @Test fun unaInterpretacionInstantaneaSeEntregaUnaVezASuPropiaTarjeta() = runTest {
+    // An immediate dispatcher runs the body inside start(): the operation is already set, so it is not lost.
+    val race = EarlyInstinctChoice(CoroutineScope(UnconfinedTestDispatcher(testScheduler)))
+    val delivered = mutableListOf<EarlyInstinctChoice.Outcome>()
+    race.start(1, { InterpretationResult.Direct(PhoneCommand.Torch(true)) }, { true }, { delivered += it })
+    assertEquals(1, delivered.size)
+    assertFalse("Nothing left running", race.checking)
+    assertTrue(race.takeOffer(1) != null)
+    // A second instant card replaces the first: the first one's offer is gone.
+    race.start(2, { InterpretationResult.Query() }, { true }, { delivered += it })
+    assertEquals(EarlyInstinctChoice.Outcome.Keep, delivered.last())
+    assertNull(race.takeOffer(2))
+  }
+
+  @Test fun unaRespuestaTardiaDespuesDeElegirNoSeAcepta() = runTest {
+    val race = EarlyInstinctChoice(this)
+    val delivered = mutableListOf<EarlyInstinctChoice.Outcome>()
+    race.start(1, { delay(3_000); InterpretationResult.Direct(PhoneCommand.Torch(true)) }, { true }, { delivered += it })
+    advanceTimeBy(2_999)
+    // The touch and the answer land in the same instant: the touch, handled first on the main thread, wins.
+    assertTrue(race.chosen(sent = true))
+    advanceUntilIdle()
+    assertTrue(delivered.isEmpty())
+    assertNull(race.takeOffer(1))
+    assertNull(counts()[LocalCounters.Key.EARLY_INSTINCT_REPLACED])
+  }
+
+  @Test fun unaOfertaYaMostradaSeDescartaAlEnviarAInstinct() = runTest {
+    val race = EarlyInstinctChoice(this)
+    race.start(1, { delay(500); InterpretationResult.Direct(PhoneCommand.Torch(true)) }, { true }, {})
+    advanceUntilIdle()
+    assertFalse("Already answered", race.chosen(sent = true))
+    assertNull("Instinct was chosen: the phone action can no longer run", race.takeOffer(1))
+    assertNull(counts()[LocalCounters.Key.EARLY_INSTINCT_LOCAL_RUN])
   }
 
   @Test fun unaRespuestaDeOtraGeneracionSeIgnora() = runTest {
@@ -121,5 +163,6 @@ class EarlyInstinctChoiceTest {
     advanceUntilIdle()
     assertTrue(cancelled)
     assertNull(counts()[LocalCounters.Key.EARLY_INSTINCT_SENT])
+    assertNull("Nothing to run after closing", race.takeOffer(1))
   }
 }

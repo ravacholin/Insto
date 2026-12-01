@@ -161,6 +161,16 @@ data class FloatingAssistantState(
    * [instinctChoice], never as an error). Null when the choice came without a provider's answer.
    */
   val instinctReason: String? = null,
+  /**
+   * The [instinctChoice] was shown before Gemini answered: the card keeps a slot below its buttons for Gemini's
+   * answer, so nothing moves while the person is choosing.
+   */
+  val instinctEarly: Boolean = false,
+  /**
+   * Gemini found a phone action for the [instinctChoice] after the card was shown: its summary, offered in the
+   * reserved slot. It runs only if touched; the Instinct buttons stay where they were.
+   */
+  val instinctLocalAction: String? = null,
   /** The [instinctChoice] has the original audio: the panel offers to send it instead of the transcript. */
   val instinctHasAudio: Boolean = false,
   val workflowLines: List<String> = emptyList(),
@@ -1919,8 +1929,8 @@ class MainViewModel @JvmOverloads constructor(
     retainLocalAudio = true
     floatingState.value = floatingState.value.copy(mode = if (hasAudio) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
       instinctChoice = transcript, transcript = if (hasAudio) transcript else null, error = null,
-      needsConfirmation = false, queryPreview = false, instinctChecking = checking,
-      instinctReason = reason, instinctHasAudio = hasAudio,
+      needsConfirmation = false, queryPreview = false, instinctChecking = checking, instinctEarly = checking,
+      instinctLocalAction = null, instinctReason = reason, instinctHasAudio = hasAudio,
       status = when {
         reason != null -> if (hasAudio) INSTINCT_UNRECOGNIZED_AUDIO_STATUS else INSTINCT_UNRECOGNIZED_TEXT_STATUS
         checking -> "¿Envío a Instinct este texto o el audio original?"
@@ -1944,11 +1954,12 @@ class MainViewModel @JvmOverloads constructor(
 
   /**
    * Gemini's interpretation of a request whose Instinct choice is already on screen. Its answer only matters if it
-   * comes before a button: a phone action replaces the card as a plan to confirm (never run directly, the person
-   * was looking at the card); anything else leaves the card as it is. See [com.example.phone.EarlyInstinctChoice].
+   * comes before a button: a phone action is offered in the slot the card reserved below its buttons (never run by
+   * itself, never moving the buttons); anything else leaves the card as it is. See [com.example.phone.EarlyInstinctChoice].
    */
   private fun startEarlyInterpretation(text: String, local: PhoneRoute) {
     val request = InterpretationRequest(text)
+    earlyOffer = null
     earlyInstinct.start(floatingGeneration,
       interpret = { geminiCoordinator.interpret(request, local) },
       isCurrent = { generation ->
@@ -1958,28 +1969,54 @@ class MainViewModel @JvmOverloads constructor(
       deliver = { outcome ->
         floatingState.value = floatingState.value.copy(instinctChecking = false)
         when (outcome) {
-          com.example.phone.EarlyInstinctChoice.Outcome.Keep ->
-            if (floatingState.value.error == null) floatingState.value = floatingState.value.copy(status = INSTINCT_CHOICE_STATUS)
-          is com.example.phone.EarlyInstinctChoice.Outcome.Replace -> {
-            floatingState.value = floatingState.value.copy(instinctChoice = null, instinctChecking = false)
-            retainLocalAudio = false
-            applyGeminiResult(request, local, text, outcome.plan)
-            // As after any interpretation that handled the request: the audio goes unless the result keeps it.
-            if (!retainLocalAudio) {
-              pendingFloatingAudio?.file?.delete()
-              pendingFloatingAudio = null
-              pendingTranscript = null
-            }
+          // The slot below the buttons now says it is not a phone action; the status stays, so nothing moves.
+          com.example.phone.EarlyInstinctChoice.Outcome.Keep -> Unit
+          is com.example.phone.EarlyInstinctChoice.Outcome.Offer -> {
+            earlyOffer = EarlyOffer(request, local, text)
+            floatingState.value = floatingState.value.copy(instinctLocalAction =
+              outcome.plan.commands.joinToString(" · ") { shortcutEngine.summary(it) })
           }
         }
       })
   }
 
+  /** What [runInstinctLocalAction] needs to apply the offered plan like any interpretation of [text]. */
+  private class EarlyOffer(val request: InterpretationRequest, val local: PhoneRoute, val text: String)
+  private var earlyOffer: EarlyOffer? = null
+
+  /**
+   * The person touched the phone action offered on the Instinct choice. The touch is the plan's confirmation, the same
+   * path as «Confirmar»: each command still asks its own confirmations, permissions and checks. Accepted once; after it,
+   * no Instinct button or late answer for this card counts.
+   */
+  fun runInstinctLocalAction() {
+    val state = floatingState.value
+    val text = state.instinctChoice ?: return
+    if (state.mode == FloatingMode.SENDING) return
+    val offer = earlyOffer?.takeIf { it.text == text } ?: return
+    val plan = earlyInstinct.takeOffer(floatingGeneration) ?: return
+    earlyOffer = null
+    earlyInterpretation = null
+    floatingState.value = state.copy(instinctChoice = null, instinctChecking = false, instinctEarly = false,
+      instinctLocalAction = null, status = null)
+    retainLocalAudio = false
+    applyGeminiResult(offer.request, offer.local, text, plan)
+    if (activeWorkflow()?.confirmed == false && floatingState.value.needsConfirmation) confirmFloatingAction(true)
+    // As after any interpretation that handled the request: the audio goes unless the result keeps it.
+    if (!retainLocalAudio) {
+      pendingFloatingAudio?.file?.delete()
+      pendingFloatingAudio = null
+      pendingTranscript = null
+    }
+  }
+
   /** Closing the panel, editing or a new request: Gemini's answer for the shown card is no longer wanted. */
   private fun cancelEarlyInterpretation() {
     earlyInterpretation = null
+    earlyOffer = null
     earlyInstinct.cancel()
-    if (floatingState.value.instinctChecking) floatingState.value = floatingState.value.copy(instinctChecking = false)
+    if (floatingState.value.instinctChecking || floatingState.value.instinctLocalAction != null)
+      floatingState.value = floatingState.value.copy(instinctChecking = false, instinctLocalAction = null)
   }
 
   enum class InstinctChoice { TEXT, AUDIO, EDIT }
@@ -1992,7 +2029,9 @@ class MainViewModel @JvmOverloads constructor(
     // A touch before Gemini answers: its interpretation is cancelled and the choice goes on as before.
     earlyInstinct.chosen(sent = choice != InstinctChoice.EDIT)
     earlyInterpretation = null
-    floatingState.value = state.copy(instinctChoice = null, instinctChecking = false, status = null)
+    earlyOffer = null
+    floatingState.value = state.copy(instinctChoice = null, instinctChecking = false, instinctEarly = false,
+      instinctLocalAction = null, status = null)
     when (choice) {
       InstinctChoice.EDIT -> {
         pendingFloatingAudio?.file?.delete()
