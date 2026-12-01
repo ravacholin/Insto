@@ -155,11 +155,35 @@ internal class DeviceCalendar(private val resolver: ContentResolver, private val
       arrayOf(Calendars.CALENDAR_ACCESS_LEVEL), null, null, null)
       ?.use { if (it.moveToFirst()) it.getInt(0) else null }
 
-  fun agenda(selection: CalendarSelection): String {
+  fun agenda(selection: CalendarSelection): String = agendaAnswer(selection).spoken
+
+  /** The agenda for the panel: one row per event (when, title, calendar); [InfoAnswer.spoken] is the plain list. */
+  fun agendaAnswer(selection: CalendarSelection): InfoAnswer {
     val matches = find(selection, if (selection.next && selection.title != null) 1 else 21)
-    if (matches.isEmpty()) return "No encontré eventos para ese pedido."
-    return matches.take(20).joinToString("\n") { label(it) } +
-      if (matches.size > 20) "\nHay más resultados. Indicá un intervalo más corto." else ""
+    if (matches.isEmpty()) return InfoAnswer.text("Tu agenda", "No encontré eventos para ese pedido.", source = "Calendario")
+    val shown = matches.take(20)
+    val more = matches.size > 20
+    val spoken = shown.joinToString("\n") { label(it) } + if (more) "\nHay más resultados. Indicá un intervalo más corto." else ""
+    val caption = when {
+      more -> "Más de 20 eventos: indicá un intervalo más corto"
+      shown.size == 1 -> "1 evento"
+      else -> "${shown.size} eventos"
+    }
+    return InfoAnswer(InfoAnswer.Kind.AGENDA, "Tu agenda", caption = caption, rows = shown.map { event ->
+      InfoAnswer.Row(lead = whenLabel(event), text = event.title.ifBlank { "Sin título" },
+        note = event.calendar + if (event.recurring) " · recurrente" else "")
+    }, source = "Calendario", spoken = spoken)
+  }
+
+  /** «03/12 10:00 a 11:00», «03/12 · todo el día»: the date and hours of [label], without the year. */
+  private fun whenLabel(event: Occurrence): String {
+    if (event.allDay) return format(event.begin, "dd/MM", TimeZone.getTimeZone("UTC")) + " · todo el día"
+    val start = format(event.begin, "dd/MM HH:mm")
+    return when {
+      event.end == event.begin -> start
+      format(event.begin, "yyyy-MM-dd") == format(event.end, "yyyy-MM-dd") -> "$start a ${format(event.end, "HH:mm")}"
+      else -> "$start a ${format(event.end, "dd/MM HH:mm")}"
+    }
   }
 
   fun label(event: Occurrence, begin: Long = event.begin, end: Long = event.end): String {

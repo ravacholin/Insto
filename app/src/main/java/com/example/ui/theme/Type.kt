@@ -62,3 +62,19 @@ val AppTypography =
     labelSmall = TextStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Normal,
       fontSize = 11.sp, lineHeight = 14.sp, letterSpacing = 1.2.sp),
   )
+
+/**
+ * The floating panel is read at arm's length, often in the car or over another app: no text there goes below 13 sp.
+ * Every small and medium style grows by about two points and the monospaced labels lose part of their tracking,
+ * which made them wide without making them legible. Titles and display sizes stay as they are.
+ */
+fun overlayTypography(base: Typography): Typography = base.copy(
+  titleMedium = base.titleMedium.copy(fontSize = 18.sp, lineHeight = 24.sp),
+  titleSmall = base.titleSmall.copy(fontSize = 16.sp, lineHeight = 22.sp),
+  bodyLarge = base.bodyLarge.copy(fontSize = 17.sp, lineHeight = 25.sp),
+  bodyMedium = base.bodyMedium.copy(fontSize = 16.sp, lineHeight = 23.sp),
+  bodySmall = base.bodySmall.copy(fontSize = 15.sp, lineHeight = 21.sp),
+  labelLarge = base.labelLarge.copy(fontSize = 16.sp, lineHeight = 22.sp),
+  labelMedium = base.labelMedium.copy(fontSize = 14.sp, lineHeight = 19.sp, letterSpacing = 0.3.sp),
+  labelSmall = base.labelSmall.copy(fontSize = 13.sp, lineHeight = 17.sp, letterSpacing = 0.4.sp),
+)

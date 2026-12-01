@@ -17,7 +17,12 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** Answer for the floating surface. [answered] is false when the SMN could not be consulted. */
-data class SmnWeatherReply(val text: String, val answered: Boolean)
+data class SmnWeatherReply(
+  val text: String,
+  val answered: Boolean,
+  /** The same answer laid out for the panel (big number, detail, source); null for messages without data. */
+  val display: com.example.phone.InfoAnswer? = null,
+)
 
 /**
  * Boundary used by the view model; tests replace it. The structured readings of [WeatherReadings] (numbers, not the
@@ -72,7 +77,7 @@ class SmnWeatherService(
         ?: SmnWeatherReply(SmnWeatherText.futureObservation(row.stationName), answered = false)
       now - row.observedAtMillis > MAX_OBSERVATION_AGE_MILLIS -> backupTemperature(feelsLikeOnly)
         ?: SmnWeatherReply(SmnWeatherText.staleObservation(row.stationName), answered = true)
-      else -> SmnWeatherReply(SmnWeatherText.temperature(row, feelsLikeOnly), answered = true)
+      else -> SmnWeatherText.temperatureAnswer(row, feelsLikeOnly).let { SmnWeatherReply(it.spoken, answered = true, display = it) }
     }
   }
 
@@ -86,7 +91,7 @@ class SmnWeatherService(
     val location = forecast.locationName ?: "la localidad $locationId del SMN"
     if (now - forecast.updatedAtMillis > MAX_FORECAST_AGE_MILLIS)
       return backupRain() ?: SmnWeatherReply(SmnWeatherText.staleForecast(location), answered = false)
-    return SmnWeatherReply(SmnWeatherText.rain(location, window(forecast.periods, now), now), answered = true)
+    return SmnWeatherText.rainAnswer(location, window(forecast.periods, now), now).let { SmnWeatherReply(it.spoken, answered = true, display = it) }
   }
 
   /**
@@ -138,12 +143,12 @@ class SmnWeatherService(
 
   private suspend fun backupTemperature(feelsLikeOnly: Boolean): SmnWeatherReply? = backup()
     ?.takeIf { clock() - it.observedAtMillis <= MAX_OBSERVATION_AGE_MILLIS }
-    ?.let { SmnWeatherReply(SmnWeatherText.fallbackTemperature(it, feelsLikeOnly), answered = true) }
+    ?.let { SmnWeatherText.fallbackTemperatureAnswer(it, feelsLikeOnly).let { answer -> SmnWeatherReply(answer.spoken, answered = true, display = answer) } }
 
   private suspend fun backupRain(): SmnWeatherReply? = backup()?.let { weather ->
     val now = clock()
     val upcoming = weather.copy(rain = weather.rain.filter { it.first + 3_600_000L > now && it.first < now + RAIN_WINDOW_MILLIS })
-    SmnWeatherReply(SmnWeatherText.fallbackRain(upcoming), answered = true)
+    SmnWeatherText.fallbackRainAnswer(upcoming).let { SmnWeatherReply(it.spoken, answered = true, display = it) }
   }
 
   /** Published blocks overlapping [now, now + 6 h), in order, at most two. Finished blocks are dropped. */
