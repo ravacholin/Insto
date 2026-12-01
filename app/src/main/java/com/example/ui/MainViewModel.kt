@@ -146,6 +146,11 @@ data class FloatingAssistantState(
   val phoneActionCompletion: String? = null,
   val deciding: Boolean = false,
   val queryPreview: Boolean = false,
+  /**
+   * A voice request the phone did not take as one of its actions: its transcript, while the panel asks whether to
+   * send that text to Instinct, send the original audio instead, or edit the text first. Null otherwise.
+   */
+  val instinctChoice: String? = null,
   val workflowLines: List<String> = emptyList(),
   val workflowCanContinue: Boolean = false,
   val workflowCanRetry: Boolean = false,
@@ -407,7 +412,7 @@ class MainViewModel @JvmOverloads constructor(
     cancelClockAutomation?.invoke(); cancelClockAutomation = null
     workflow.cancel(); conversation.clear(); clarification=null; clarificationRequest=null; semanticDraft = null; pendingQuery = null; approvedQueryText = null
     confirmation = null; cameraCommand = null; contactsCommand = null; notificationsCommand = null; calendarQuery = null
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false,
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, instinctChoice = null,
       appOptions = emptyList(), contactOptions = emptyList(), needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false,
       status = if (hadWorkflow) "Se detuvieron los pasos pendientes. Los ya realizados no se revierten." else "Pedido cancelado.", error = null)
     syncWorkflow()
@@ -1518,7 +1523,7 @@ class MainViewModel @JvmOverloads constructor(
     transcribingAudio = false
     floatingSession.discardCapture()
     pendingUndo = null
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null, instinctChoice = null)
   }
 
   fun updateFloatingText(text: String) {
@@ -1707,7 +1712,7 @@ class MainViewModel @JvmOverloads constructor(
     cameraCommand = null
     contactsCommand = null
     clearScreenshot()
-    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
+    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     pendingUndo = null
   }
 
@@ -1728,7 +1733,7 @@ class MainViewModel @JvmOverloads constructor(
     val endpoint = floatingCapture.snapshot.speechEndAtMs?.let { (sendStarted - it).coerceAtLeast(0) }
     val latency = if (pendingFloatingAudio != null) previousLatency ?: VoiceLatency() else VoiceLatency(endpointMs = endpoint)
     floatingPaused = false
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = if (attachingScreenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false, voiceLatency = latency)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = if (attachingScreenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false, voiceLatency = latency, instinctChoice = null)
     floatingJob = viewModelScope.launch {
       val reusedAudio = pendingFloatingAudio != null
       val health = CapabilityHealthRuntime.current()
@@ -1880,8 +1885,58 @@ class MainViewModel @JvmOverloads constructor(
         }
         return@launch
       }
-      // What the phone did not take as one of its actions goes to Instinct as the transcript, not the audio.
-      dispatchFloatingTextQuery(transcript, onDispatched)
+      if (floatingState.value.sourceContext != null) {
+        dispatchFloatingTextQuery(transcript, onDispatched)
+        return@launch
+      }
+      // Not one of the phone's actions: ask whether the transcript is right before anything reaches Instinct.
+      offerInstinctChoice(transcript)
+    }
+  }
+
+  private fun offerInstinctChoice(transcript: String) {
+    if (offlinePipeline) { needsInternet(); return }
+    sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, instinctChoice = transcript,
+      transcript = transcript, error = null, needsConfirmation = false, queryPreview = false,
+      status = "No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?")
+  }
+
+  enum class InstinctChoice { TEXT, AUDIO, EDIT }
+
+  /** The answer to [offerInstinctChoice]: send the transcript, send the original audio, or edit the text first. */
+  fun chooseInstinctSend(choice: InstinctChoice, onDispatched: () -> Unit) {
+    val state = floatingState.value
+    val text = state.instinctChoice ?: return
+    if (state.mode == FloatingMode.SENDING) return
+    floatingState.value = state.copy(instinctChoice = null, status = null)
+    when (choice) {
+      InstinctChoice.EDIT -> {
+        pendingFloatingAudio?.file?.delete()
+        pendingFloatingAudio = null; pendingTranscript = null
+        sessions.begin(com.example.session.SessionState.CAPTURING)
+        // Sent unchanged, the text goes straight to Instinct; edited, it is interpreted again.
+        approvedQueryText = text
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
+          status = "Corregí el texto y envialo.")
+      }
+      InstinctChoice.TEXT -> floatingJob = viewModelScope.launch {
+        dispatchFloatingTextQuery(text, onDispatched)
+        // A failed send keeps the choice on screen with its error, to retry with the text or the audio.
+        if (floatingState.value.error != null) floatingState.value = floatingState.value.copy(instinctChoice = text)
+      }
+      InstinctChoice.AUDIO -> {
+        val audio = pendingFloatingAudio ?: run {
+          floatingState.value = floatingState.value.copy(instinctChoice = text, error = "El audio ya no está disponible. Enviá el texto.")
+          return
+        }
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
+        floatingJob = viewModelScope.launch {
+          pendingTranscript = null
+          dispatchFloatingAudio(audio, onDispatched)
+          if (floatingState.value.error != null) floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, instinctChoice = text)
+        }
+      }
     }
   }
 

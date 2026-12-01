@@ -170,6 +170,8 @@ fun AssistOverlayScreen(
   onCancelWorkflow: () -> Unit = {},
   onInstinct: () -> Unit = {},
   onManualSend: () -> Unit = {},
+  /** The answer when a voice request was not a phone action: send its text, its audio, or edit the text. */
+  onInstinctChoice: (com.example.ui.MainViewModel.InstinctChoice) -> Unit = {},
   /** Car or Bluetooth audio: big microphone, fewer controls. */
   simpleMode: Boolean = false,
   /** A few of the person's learned phrases, offered next to the built-in examples. */
@@ -334,6 +336,20 @@ fun AssistOverlayScreen(
               modifier = Modifier.testTag("overlay_voice_latency"))
           }
 
+          if (state.instinctChoice != null && idleControls) {
+            Row(Modifier.revealIn(0).testTag("overlay_instinct_choice"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Button(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.TEXT) },
+                shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.overlay_instinct_send_text))
+              }
+              OutlinedButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.AUDIO) },
+                shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+                Text(stringResource(R.string.overlay_instinct_send_audio))
+              }
+              TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.EDIT) },
+                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_instinct_edit)) }
+            }
+          }
           if (state.needsConfirmation && idleControls) {
             Row(Modifier.revealIn(0), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
