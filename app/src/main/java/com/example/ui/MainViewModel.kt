@@ -169,6 +169,11 @@ data class FloatingAssistantState(
   val screenshotSelected: Boolean = false,
   /** The panel's single result card for the last action (title by verdict, «Deshacer» while it can). */
   val resultCard: com.example.phone.ActionResultCard? = null,
+  /**
+   * An answer with data (weather, agenda, health) laid out for the panel. Shown only while [status] still is its
+   * [com.example.phone.InfoAnswer.spoken]: any newer status hides it without clearing it everywhere.
+   */
+  val answer: com.example.phone.InfoAnswer? = null,
 ) {
   val canSelectScreenshot: Boolean
     get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
@@ -486,7 +491,7 @@ class MainViewModel @JvmOverloads constructor(
       val agenda = try {
         withContext(kotlinx.coroutines.Dispatchers.IO) {
           val selection = com.example.phone.CalendarSelection.decode(command)
-          com.example.phone.DeviceCalendar(app.contentResolver).agenda(selection)
+          com.example.phone.DeviceCalendar(app.contentResolver).agendaAnswer(selection)
         }
       } catch (error: kotlinx.coroutines.CancellationException) {
         throw error
@@ -499,7 +504,8 @@ class MainViewModel @JvmOverloads constructor(
       } else {
         retainLocalAudio = false
         floatingSession.discardPending()
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = agenda, error = null)
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = agenda.spoken,
+          answer = agenda, error = null)
       }
     }
   }
@@ -527,7 +533,9 @@ class MainViewModel @JvmOverloads constructor(
       } else {
         retainLocalAudio = false
         floatingSession.discardPending()
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = reply.text, error = null)
+        val answer = reply.display ?: com.example.phone.InfoAnswer.text("Clima", reply.text, source = "SMN")
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = answer.spoken,
+          answer = answer, error = null)
       }
     }
   }
@@ -863,7 +871,7 @@ class MainViewModel @JvmOverloads constructor(
       if (generation == floatingGeneration && !floatingPaused) {
         sessions.transition(generation, com.example.session.SessionState.COMPLETED)
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null,
-          status = reply, error = null)
+          status = reply, answer = com.example.phone.InfoAnswer.text("Centro de salud", reply), error = null)
         healthSpeech.speak(reply)
       }
       return true

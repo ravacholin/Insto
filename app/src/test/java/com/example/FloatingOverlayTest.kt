@@ -159,4 +159,34 @@ class FloatingOverlayTest {
     composeRule.onNodeWithTag("overlay_screenshot_attached").assertDoesNotExist()
   }
 
+  @Test fun `a weather answer shows its number big and closes the panel`() {
+    val answer = com.example.phone.weather.SmnWeatherText.temperatureAnswer(com.example.phone.weather.SmnCurrentObservation(
+      "Buenos Aires", 0L, java.math.BigDecimal("28.3"), com.example.phone.weather.FeelsLike.Value(java.math.BigDecimal("28.4"))), false)
+    var closed = false
+    composeRule.setContent {
+      PingAssistTheme {
+        AssistOverlayScreen(FloatingAssistantState(status = answer.spoken, answer = answer), true, true,
+          {}, {}, {}, {}, { closed = true })
+      }
+    }
+    // TalkBack hears the whole sentence once; the pieces are drawn but not read one by one.
+    composeRule.onNodeWithContentDescription(answer.spoken).assertExists()
+    composeRule.onNodeWithTag("overlay_answer_headline", useUnmergedTree = true).assertTextEquals("28,3\u00A0°C")
+    composeRule.onNodeWithText("Sensación térmica", useUnmergedTree = true).assertExists()
+    composeRule.onNodeWithTag("overlay_answer", useUnmergedTree = true).assertExists()
+    composeRule.onNodeWithTag("overlay_answer_close").performScrollTo().performClick()
+    composeRule.runOnIdle { assertTrue(closed) }
+  }
+
+  @Test fun `a newer status hides an earlier answer`() {
+    val answer = com.example.phone.InfoAnswer.text("Clima", "Según el SMN, hay 5 grados.")
+    composeRule.setContent {
+      PingAssistTheme {
+        AssistOverlayScreen(FloatingAssistantState(status = "Consulta cancelada.", answer = answer), true, true,
+          {}, {}, {}, {}, {})
+      }
+    }
+    composeRule.onNodeWithTag("overlay_answer", useUnmergedTree = true).assertDoesNotExist()
+  }
+
 }

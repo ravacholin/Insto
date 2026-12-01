@@ -1,0 +1,107 @@
+package com.example.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.example.phone.InfoAnswer
+import com.example.phone.ResultCardText
+
+/**
+ * An answer with data on the panel: what was asked in small capitals, the datum big (a temperature, a percentage),
+ * where or when it applies, the detail rows and, at the foot, where it comes from. Without a number the rows carry
+ * the answer at reading size. Long lists (the agenda) scroll inside the card. TalkBack hears the full sentence once.
+ */
+@Composable
+fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Modifier) {
+  val colors = MaterialTheme.colorScheme
+  val type = MaterialTheme.typography
+  Surface(
+    shape = MaterialTheme.shapes.medium,
+    color = colors.surface,
+    contentColor = colors.onSurface,
+    border = BorderStroke(1.dp, colors.outline),
+    modifier = modifier.fillMaxWidth().testTag("overlay_answer"),
+  ) {
+    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      Column(
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
+          liveRegion = LiveRegionMode.Polite
+          contentDescription = answer.spoken
+        },
+      ) {
+        Text(answer.label.uppercase(), style = type.labelMedium, color = colors.onSurfaceVariant,
+          modifier = Modifier.testTag("overlay_answer_label"))
+        answer.headline?.let {
+          Text(it, style = type.displayMedium, color = colors.onSurface, maxLines = 1,
+            modifier = Modifier.testTag("overlay_answer_headline"))
+        }
+        answer.caption?.let {
+          Text(it, style = type.titleMedium, color = colors.onSurface)
+        }
+        if (answer.rows.isNotEmpty()) {
+          if (answer.headline != null || answer.caption != null) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.outlineVariant)
+          Column(
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+          ) {
+            answer.rows.forEach { AnswerRow(it) }
+          }
+        }
+      }
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(answer.source.orEmpty(), style = type.labelSmall, color = colors.onSurfaceVariant,
+          maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        OutlinedButton(onClick = onClose, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 40.dp)
+          .testTag("overlay_answer_close")) { Text(ResultCardText.CLOSE) }
+      }
+    }
+  }
+}
+
+@Composable
+private fun AnswerRow(row: InfoAnswer.Row) {
+  val colors = MaterialTheme.colorScheme
+  val type = MaterialTheme.typography
+  val lead = row.lead
+  if (lead == null) {
+    Text(row.text, style = type.bodyLarge, color = colors.onSurface)
+    return
+  }
+  if (row.note == null) {
+    // A name and its value on one line: «Sensación térmica    26,1 °C».
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      Text(lead, style = type.bodyLarge, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
+      Text(row.text, style = type.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+    }
+    return
+  }
+  // An event: the hour above, the title big, the calendar below.
+  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Text(lead, style = type.labelMedium, color = colors.primary)
+    Text(row.text, style = type.titleMedium, color = colors.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    Text(row.note, style = type.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+  }
+}

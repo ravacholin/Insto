@@ -57,6 +57,8 @@ class FloatingWeatherTest {
       val state = vm.floatingAssistant.value
       assertEquals(FloatingMode.IDLE, state.mode)
       assertEquals("Según el SMN, la sensación térmica en Buenos Aires es de 28,4 grados (medición de las 12:00).", state.status)
+      // A reply without a layout still reaches the panel's answer card, at reading size.
+      assertEquals(state.status, state.answer?.spoken)
       assertNull(state.error)
       assertEquals("", state.text)
       assertNull("No browser, WhatsApp or other app", shadowOf(app).nextStartedActivity)

@@ -1,5 +1,6 @@
 package com.example.phone.weather
 
+import com.example.phone.InfoAnswer
 import java.math.BigDecimal
 import java.util.Calendar
 import java.util.Locale
@@ -112,4 +113,80 @@ object SmnWeatherText {
     0 -> "la ${partOfDay(period.period)}"
     else -> fullName(period, today)
   }
+  // What the panel shows: the same published values as the sentences above, laid out as data. [InfoAnswer.spoken] is
+  // always the sentence, word for word.
+
+  fun temperatureAnswer(observation: SmnCurrentObservation, feelsLikeOnly: Boolean): InfoAnswer {
+    val spoken = temperature(observation, feelsLikeOnly)
+    val caption = "en ${observation.stationName}"
+    val source = "SMN · medición de las ${clock(observation.observedAtMillis)}"
+    val temperature = InfoAnswer.celsius(number(observation.temperatureCelsius))
+    val feels = observation.feelsLike
+    if (feelsLikeOnly) return when (feels) {
+      is FeelsLike.Value -> InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", InfoAnswer.celsius(number(feels.celsius)),
+        caption, listOf(InfoAnswer.Row("Temperatura", temperature)), source, spoken)
+      else -> InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", null, caption,
+        listOf(InfoAnswer.Row(null, spoken)), source, spoken)
+    }
+    val feelsText = when (feels) {
+      is FeelsLike.Value -> InfoAnswer.celsius(number(feels.celsius))
+      FeelsLike.NotCalculated -> "no se calcula"
+      FeelsLike.Missing -> "sin dato del SMN"
+    }
+    return InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Temperatura", temperature, caption,
+      listOf(InfoAnswer.Row("Sensación térmica", feelsText)), source, spoken)
+  }
+
+  fun fallbackTemperatureAnswer(weather: FallbackWeather, feelsLikeOnly: Boolean): InfoAnswer {
+    val spoken = fallbackTemperature(weather, feelsLikeOnly)
+    val source = "Open-Meteo (el SMN no está respondiendo) · dato de las ${clock(weather.observedAtMillis)}"
+    val temperature = InfoAnswer.celsius(number(weather.temperatureCelsius))
+    val feels = weather.feelsLikeCelsius?.let { InfoAnswer.celsius(number(it)) }
+    return if (feelsLikeOnly && feels != null)
+      InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", feels, "en Buenos Aires",
+        listOf(InfoAnswer.Row("Temperatura", temperature)), source, spoken)
+    else InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Temperatura", temperature, "en Buenos Aires",
+      listOfNotNull(feels?.let { InfoAnswer.Row("Sensación térmica", it) }), source, spoken)
+  }
+
+  fun rainAnswer(location: String, periods: List<SmnRainPeriod>, now: Long): InfoAnswer {
+    val spoken = rain(location, periods, now)
+    val source = "SMN · pronóstico para $location"
+    if (periods.isEmpty() || periods.all { it.probability == RainProbability.Missing })
+      return InfoAnswer(InfoAnswer.Kind.RAIN, "Probabilidad de lluvia", rows = listOf(InfoAnswer.Row(null, spoken)),
+        source = source, spoken = spoken)
+    val today = SmnDate.of(now)
+    val first = periods.first()
+    val big = headline(first.probability)
+    // Without a number for the first block, every block goes to the rows: the caption never stands alone.
+    val listed = if (big == null) periods else periods.drop(1)
+    val rows = listed.map { InfoAnswer.Row(periodName(it, today), shown(it.probability)) }
+    return InfoAnswer(InfoAnswer.Kind.RAIN, "Probabilidad de lluvia", big, big?.let { periodName(first, today) },
+      rows, source, spoken)
+  }
+
+  fun fallbackRainAnswer(weather: FallbackWeather): InfoAnswer {
+    val spoken = fallbackRain(weather)
+    val source = "Open-Meteo (el SMN no está respondiendo) · Buenos Aires"
+    val hours = weather.rain
+    if (hours.isEmpty()) return InfoAnswer(InfoAnswer.Kind.RAIN, "Probabilidad de lluvia",
+      rows = listOf(InfoAnswer.Row(null, spoken)), source = source, spoken = spoken)
+    val values = hours.map { it.second }
+    val min = values.min()
+    val max = values.max()
+    val caption = "entre las ${clock(hours.first().first)} y las ${clock(hours.last().first)}"
+    val rows = if (max == 0 || min == max) emptyList()
+      else listOf(InfoAnswer.Row("La más alta", "${InfoAnswer.percent(max)} a las ${clock(hours.first { it.second == max }.first)}"))
+    return InfoAnswer(InfoAnswer.Kind.RAIN, "Probabilidad de lluvia", InfoAnswer.percentRange(min, max), caption, rows, source, spoken)
+  }
+
+  private fun headline(probability: RainProbability): String? = when (probability) {
+    is RainProbability.Range -> InfoAnswer.percentRange(probability.min, probability.max)
+    is RainProbability.Exact -> InfoAnswer.percent(probability.value)
+    RainProbability.Missing -> null
+  }
+  private fun shown(probability: RainProbability) = headline(probability) ?: "sin dato del SMN"
+  /** «esta tarde, de 12 a 18 h», «mañana a la mañana, de 6 a 12 h». */
+  private fun periodName(period: SmnRainPeriod, today: SmnDate) =
+    "${fullName(period, today)}, de ${period.period.startHour} a ${period.period.endHour} h"
 }

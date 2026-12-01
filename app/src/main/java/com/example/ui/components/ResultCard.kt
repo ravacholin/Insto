@@ -86,7 +86,7 @@ fun ResultCard(
         Column(Modifier.weight(1f)) {
           Text(card.title, style = MaterialTheme.typography.titleSmall, color = if (failed) colors.error else colors.onSurface,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-          Text(card.line, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(card.line, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
           // The reason's slot is always there, empty or not: the card never changes height.
           Text(card.reason.orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -110,7 +110,7 @@ fun ResultCard(
   }
 }
 
-private val CARD_HEIGHT = 128.dp
+private val CARD_HEIGHT = 148.dp
 
 private fun glyphOf(verdict: OutcomeVerdict): AssistPhase? = when (verdict) {
   OutcomeVerdict.VERIFIED -> AssistPhase.DONE

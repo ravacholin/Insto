@@ -94,7 +94,7 @@ def main():
              "InstinctReplies", "InstinctRoutines", "InstinctProtocolCatalog",
              "InstinctSchedule", "InstinctUndo", "InstinctLog", "InstinctAutonomy", "InstinctState", "InstinctMailbox",
              "InstinctDoorbell", "InstinctTriggers", "InstinctContextRule", "InstinctPushInbox", "InstinctExecution", "InstinctQuestion", "ActionOutcome", "ActionResultCard",
-             "DurableFiles", "CapabilityHealth", "CapabilityHealthProtocol", "CapabilityHealthCommands", "HealthObservations", "HealthCatalogUpdates"]
+             "DurableFiles", "InfoAnswer", "CapabilityHealth", "CapabilityHealthProtocol", "CapabilityHealthCommands", "HealthObservations", "HealthCatalogUpdates"]
     sources = [str(source / (name + ".kt")) for name in names if (source / (name + ".kt")).exists()]
     # SMN weather clients: pure JVM (OkHttp, org.json, coroutines), no Android types.
     sources += [str(path) for path in sorted((source / "weather").glob("*.kt"))]

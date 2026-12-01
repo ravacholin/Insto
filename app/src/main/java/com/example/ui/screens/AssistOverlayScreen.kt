@@ -112,11 +112,13 @@ import com.example.ui.PhaseHaptic
 import com.example.ui.PhaseSignals
 import com.example.ui.components.PhaseGlyph
 import com.example.ui.components.ResultCard
+import com.example.ui.components.AnswerCard
 import android.view.HapticFeedbackConstants
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
+import com.example.ui.theme.overlayTypography
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.ScanLine
 import com.example.ui.theme.rememberReducedMotion
@@ -178,7 +180,7 @@ fun AssistOverlayScreen(
   learnedPhrases: List<String> = emptyList(),
   /** «Deshacer» on the result card. */
   onUndo: () -> Unit = {},
-) {
+) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) {
   var showExamples by rememberSaveable { mutableStateOf(false) }
   var setupExpanded by rememberSaveable { mutableStateOf(false) }
   var confirmDiscard by remember { mutableStateOf(false) }
@@ -305,7 +307,7 @@ fun AssistOverlayScreen(
             modifier = Modifier.testTag("overlay_proposals_waiting"))
 
           if (state.workflowLines.isNotEmpty()) {
-            Text(state.workflowLines.joinToString("\n"), style = MaterialTheme.typography.bodySmall)
+            Text(state.workflowLines.joinToString("\n"), style = MaterialTheme.typography.bodyMedium)
           }
           if (state.workflowActive && idleControls) {
             Column {
@@ -329,7 +331,7 @@ fun AssistOverlayScreen(
 
           state.transcript?.let {
             Text(stringResource(R.string.overlay_heard, it), color = colors.onSurfaceVariant,
-              style = MaterialTheme.typography.bodySmall, maxLines = 3)
+              style = MaterialTheme.typography.bodyMedium, maxLines = 3)
           }
           if (com.example.BuildConfig.DEBUG) state.voiceLatency?.takeIf { it.finalizationMs != null }?.let {
             Text(it.summary(), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
@@ -588,6 +590,7 @@ private fun OptionRow(label: String, enabled: Boolean, index: Int = 0, onClick: 
 private sealed interface StatusContent {
   data class Error(val message: String) : StatusContent
   data class Result(val card: com.example.phone.ActionResultCard) : StatusContent
+  data class Answer(val answer: com.example.phone.InfoAnswer) : StatusContent
   data class Info(val line: String, val detail: String?, val wave: Boolean, val phase: AssistPhase? = null) : StatusContent
 }
 
@@ -614,6 +617,10 @@ internal fun assistPhase(state: FloatingAssistantState): AssistPhase? {
     },
   ))
 }
+
+/** The answer with data is on screen: idle, and the status still is that answer (nothing newer replaced it). */
+internal fun shownAnswer(state: FloatingAssistantState): com.example.phone.InfoAnswer? =
+  state.answer?.takeIf { state.mode == FloatingMode.IDLE && state.error == null && state.status == it.spoken }
 
 /** The result card is on screen: nothing new is being captured or worked on. */
 internal fun showsResult(state: FloatingAssistantState): Boolean = state.resultCard != null &&
@@ -653,6 +660,7 @@ private fun StatusSpace(
   // A missing contact keeps the error with its «Configurar contacto» chip.
   val content: StatusContent = state.resultCard?.takeIf { showsResult(state) && onConfigureContact == null }?.let { StatusContent.Result(it) }
     ?: state.error?.let { StatusContent.Error(it) }
+    ?: shownAnswer(state)?.let { StatusContent.Answer(it) }
     ?: StatusContent.Info(phase?.label ?: modeLine, if (phase != null) state.status else state.status.takeIf { !busy },
       state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING, phase)
 
@@ -670,6 +678,7 @@ private fun StatusSpace(
         is StatusContent.Error -> "error:${it.message}"
         is StatusContent.Info -> "info:${it.line}"
         is StatusContent.Result -> "result:${it.card.isUndo}:${it.card.title}:${it.card.line}"
+        is StatusContent.Answer -> "answer:${it.answer.spoken}"
       }
     },
     label = "overlay_status",
@@ -682,6 +691,7 @@ private fun StatusSpace(
         onPrimary = { if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null) onRetry() else onClose() },
         onUndo = onUndo,
       )
+      is StatusContent.Answer -> AnswerCard(answer = shown.answer, onClose = onClose)
       is StatusContent.Error -> Surface(
         shape = MaterialTheme.shapes.medium, color = colors.errorContainer, contentColor = colors.onErrorContainer,
         modifier = Modifier.fillMaxWidth().shakeOn(shown.message).testTag("overlay_error"),
@@ -721,10 +731,10 @@ private fun StatusSpace(
             text = androidx.compose.ui.text.AnnotatedString(shown.line)
           }.testTag("overlay_phase")) {
           shown.phase?.let { PhaseGlyph(it) }
-          Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.bodySmall)
+          Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
         }
         shown.detail?.let {
-          Text(it, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+          Text(it, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
         }
         if (shown.wave) Waveform(state)
       }
