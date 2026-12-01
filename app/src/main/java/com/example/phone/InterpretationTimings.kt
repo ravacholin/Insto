@@ -16,6 +16,13 @@ class InterpretationTimings : AbstractCoroutineContextElement(Key) {
   companion object Key : CoroutineContext.Key<InterpretationTimings>
 
   private val millis = java.util.concurrent.ConcurrentHashMap<InterpretationStage, Long>()
+  /** Stages that started, ended or not: a provider stage that started means its external call may have started. */
+  private val entered = java.util.concurrent.ConcurrentHashMap.newKeySet<InterpretationStage>()
+
+  fun enter(stage: InterpretationStage) { entered += stage }
+
+  /** Whether any provider (Decisions, extraction, fallback) was reached, even if it was cancelled meanwhile. */
+  fun providerStarted(): Boolean = entered.any { it != InterpretationStage.LOCAL }
 
   fun add(stage: InterpretationStage, durationMillis: Long) {
     millis.merge(stage, durationMillis.coerceAtLeast(0), Long::plus)
@@ -30,6 +37,7 @@ class InterpretationTimings : AbstractCoroutineContextElement(Key) {
 /** Runs [block] and adds its duration to [stage] when the caller asked for timings. */
 internal suspend inline fun <T> timedStage(stage: InterpretationStage, block: () -> T): T {
   val timings = currentCoroutineContext()[InterpretationTimings] ?: return block()
+  timings.enter(stage)
   val started = System.nanoTime()
   try {
     return block()

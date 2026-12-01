@@ -175,6 +175,8 @@ fun AssistOverlayScreen(
   /** The answer when a voice request was not a phone action: send its text, its audio, or edit the text. */
   onInstinctChoice: (com.example.ui.MainViewModel.InstinctChoice) -> Unit = {},
   onInstinctLocalAction: () -> Unit = {},
+  /** Interpret an Instinct choice shown without interpretation, on request ([MainViewModel.checkInstinctAsPhoneAction]). */
+  onInstinctCheck: () -> Unit = {},
   onOpenRecent: () -> Unit = {},
   recentCallbacks: com.example.ui.components.RecentActionsCallbacks = com.example.ui.components.RecentActionsCallbacks(),
   /** Car or Bluetooth audio: big microphone, fewer controls. */
@@ -374,6 +376,11 @@ fun AssistOverlayScreen(
                 action != null -> OutlinedButton(onClick = onInstinctLocalAction, shape = MaterialTheme.shapes.small,
                   modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("overlay_instinct_local")) {
                   Text(stringResource(R.string.overlay_instinct_local, action), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                // Not interpreted (the adaptive policy reduced it): nothing is claimed; it can be interpreted now.
+                state.instinctCanCheck -> TextButton(onClick = onInstinctCheck,
+                  modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_instinct_check")) {
+                  Text(stringResource(R.string.overlay_instinct_check), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 state.instinctChecking -> Text(stringResource(R.string.overlay_instinct_checking), color = colors.onSurfaceVariant,
                   style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_checking"))

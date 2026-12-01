@@ -315,6 +315,7 @@ class AssistActivity : ComponentActivity() {
             onManualSend = { viewModel.openFloatingInstinctManually { finish() } },
             onInstinctChoice = { choice -> viewModel.chooseInstinctSend(choice) { finish() } },
             onInstinctLocalAction = viewModel::runInstinctLocalAction,
+            onInstinctCheck = viewModel::checkInstinctAsPhoneAction,
             onOpenRecent = viewModel::openRecentActions,
             recentCallbacks = remember {
               com.example.ui.components.RecentActionsCallbacks(onClose = viewModel::closeRecentActions,

@@ -11,7 +11,11 @@ import org.json.JSONObject
 enum class SpeculativeOp(val id: String, val label: String, val offBelow: Double, val onAbove: Double) {
   /** Groq transcribes a copy during a pause; used when the recording ends at that same pause. */
   EARLY_TRANSCRIPTION("early_transcription", "Transcripción anticipada en pausas", 0.25, 0.40),
-  /** Gemini interprets while the Instinct choice is on screen; used when it finds a phone action to offer. */
+  /**
+   * Gemini interprets while the Instinct choice is on screen; used only when the person takes the phone action it
+   * found (found and offered but not chosen is not «used»). Reducing it changes WHEN a request is interpreted, never
+   * whether it can be: the card then offers to interpret it on request ([EarlyInstinctChoice]).
+   */
   EARLY_INTERPRETATION("early_interpretation", "Interpretación mientras se ofrece Instinct", 0.05, 0.12),
   /** Gemini's extraction alongside Groq's confirmation; used when Groq confirms. */
   PARALLEL_EXTRACTION("parallel_extraction", "Extracción junto con la verificación de Groq", 0.40, 0.55),
@@ -23,7 +27,10 @@ enum class SpeculativeOp(val id: String, val label: String, val offBelow: Double
 
 /** One speculative operation, once it ended. Durations in milliseconds; counts only, never content. */
 data class SpeculationSample(
-  /** Its result was what the request used. */
+  /**
+   * Its result was what the request used: awaited by the request, or (an early interpretation) the phone action it
+   * found was chosen. A result only shown and then left is not used ([offered]).
+   */
   val used: Boolean,
   /** An external call was started (a request to Groq or Gemini): it may have used quota even if cancelled. */
   val call: Boolean,
@@ -35,6 +42,8 @@ data class SpeculationSample(
   val error: Boolean = false,
   val quota: Boolean = false,
   val at: Long = 0,
+  /** It found something to offer (a phone action next to the Instinct buttons), whether or not it was chosen. */
+  val offered: Boolean = false,
 ) {
   enum class Cancel { NONE, BEFORE_CALL, AFTER_CALL }
 }
@@ -109,6 +118,10 @@ object SpeculationPolicy {
   data class Summary(
     val started: Int, val used: Int, val discarded: Int, val calls: Int, val cancelledBeforeCall: Int,
     val cancelledAfterCall: Int, val errors: Int, val quota: Int, val medianWaitMillis: Long?, val medianSavedMillis: Long?,
+    /** Found something and offered it; [used] of them were chosen. */
+    val offered: Int = 0,
+    /** Ended without being used, not cancelled and without an error: thrown away (Groq did not confirm, an offer left). */
+    val unused: Int = 0,
   )
 
   fun summary(state: SpeculationState): Summary {
@@ -117,7 +130,8 @@ object SpeculationPolicy {
     return Summary(s.size, s.count { it.used }, s.count { it.cancelled != SpeculationSample.Cancel.NONE }, s.count { it.call },
       s.count { it.cancelled == SpeculationSample.Cancel.BEFORE_CALL }, s.count { it.cancelled == SpeculationSample.Cancel.AFTER_CALL },
       s.count { it.error }, s.count { it.quota }, median(s.filter { it.used }.map { it.waitedMillis }),
-      median(s.filter { it.used }.map { it.savedMillis }))
+      median(s.filter { it.used }.map { it.savedMillis }), s.count { it.offered },
+      s.count { !it.used && !it.error && it.cancelled == SpeculationSample.Cancel.NONE })
   }
 
   fun describe(op: SpeculativeOp, state: SpeculationState): String {
@@ -129,6 +143,8 @@ object SpeculationPolicy {
     }
     val evidence = if (sum.started == 0) "sin datos" else buildString {
       append("${sum.used} de ${sum.started} aprovechadas")
+      if (sum.offered > 0) append(" (${sum.offered} ofrecidas)")
+      if (sum.unused > 0) append(" · ${sum.unused} sin usar")
       append(" · ${sum.calls} llamadas")
       if (sum.cancelledBeforeCall + sum.cancelledAfterCall > 0)
         append(" · canceladas ${sum.cancelledBeforeCall} antes y ${sum.cancelledAfterCall} después de llamar")
@@ -147,13 +163,16 @@ object SpeculationPolicy {
         .put("opportunities", state.opportunities).apply { state.lastQuotaAt?.let { put("lastQuotaAt", it) } }
         .put("samples", JSONArray(state.samples.map { s ->
           JSONObject().put("u", s.used).put("c", s.call).put("x", s.cancelled.name).put("w", s.waitedMillis)
-            .put("s", s.savedMillis).put("e", s.error).put("q", s.quota).put("t", s.at)
+            .put("s", s.savedMillis).put("e", s.error).put("q", s.quota).put("t", s.at).put("o", s.offered)
         })))
     }
   }.toString()
 
   /** Anything unreadable starts over as today's behaviour: never a reason to stop speculating. */
-  fun decode(text: String): Map<SpeculativeOp, SpeculationState> = runCatching {
+  fun decode(text: String): Map<SpeculativeOp, SpeculationState> = decodeOrNull(text) ?: emptyMap()
+
+  /** The evidence in [text], or null when it is not a readable file of this policy (damaged, cut, another format). */
+  fun decodeOrNull(text: String): Map<SpeculativeOp, SpeculationState>? = runCatching {
     val root = JSONObject(text)
     SpeculativeOp.entries.mapNotNull { op ->
       val o = root.optJSONObject(op.id) ?: return@mapNotNull null
@@ -161,12 +180,12 @@ object SpeculationPolicy {
       val samples = (0 until array.length()).map { i ->
         val s = array.getJSONObject(i)
         SpeculationSample(s.getBoolean("u"), s.getBoolean("c"), SpeculationSample.Cancel.valueOf(s.getString("x")),
-          s.getLong("w"), s.getLong("s"), s.getBoolean("e"), s.getBoolean("q"), s.getLong("t"))
+          s.getLong("w"), s.getLong("s"), s.getBoolean("e"), s.getBoolean("q"), s.getLong("t"), s.optBoolean("o", false))
       }.takeLast(WINDOW)
       op to SpeculationState(o.getBoolean("active"), samples, o.getInt("sinceChange"), o.getLong("opportunities"),
         if (o.has("lastQuotaAt")) o.getLong("lastQuotaAt") else null)
     }.toMap()
-  }.getOrDefault(emptyMap())
+  }.getOrNull()
 }
 
 /** Where a speculative operation asks whether to run and reports how it ended. */
@@ -182,9 +201,11 @@ interface SpeculationGate {
 }
 
 /**
- * One speculative operation from start to end, reported once. [call] marks the moment the external request starts
- * (cancelling before it costs nothing; after it, the provider may have counted it). [needed] marks when the request
- * wanted the result, so [used] can tell the time saved from the time still waited. Times are monotonic.
+ * One speculative operation from start to end, reported exactly once (the first report wins; later ones are
+ * ignored). [call] marks the moment the external request starts (cancelling before it costs nothing; after it, the
+ * provider may have counted it). [needed] marks when the request wanted the result, so [used] can tell the time saved
+ * from the time still waited. [offered] marks a result shown to the person: if it is then left, [unused] counts it as
+ * offered and not chosen, never as used. Times are monotonic.
  */
 class SpeculationTrack(
   private val op: SpeculativeOp,
@@ -196,25 +217,30 @@ class SpeculationTrack(
   @Volatile private var callAt: Long? = null
   @Volatile private var finishedAt: Long? = null
   @Volatile private var neededAt: Long? = null
+  @Volatile private var shown = false
   private val reported = AtomicBoolean(false)
+
+  /** Whether a terminal result was reported already. */
+  val ended: Boolean get() = reported.get()
 
   fun call() { if (callAt == null) callAt = clock() }
   fun finished() { if (finishedAt == null) finishedAt = clock() }
   fun needed() { if (neededAt == null) neededAt = clock() }
+  fun offered() { shown = true }
 
   fun used() {
     val now = clock()
     val need = neededAt ?: (finishedAt ?: now)
     val done = finishedAt ?: now
     report(SpeculationSample(used = true, call = callAt != null, waitedMillis = (done - need).coerceAtLeast(0),
-      savedMillis = (minOf(need, done) - startedAt).coerceAtLeast(0)))
+      savedMillis = (minOf(need, done) - startedAt).coerceAtLeast(0), offered = shown))
   }
 
-  /** Ended without its result being used (Groq did not confirm, Gemini found nothing to offer). */
-  fun unused() = report(SpeculationSample(used = false, call = callAt != null))
+  /** Ended without its result being used (Groq did not confirm, Gemini found nothing, an offer was left). */
+  fun unused() = report(SpeculationSample(used = false, call = callAt != null, offered = shown))
 
   /** Cancelled: before or after its external call started. */
-  fun discarded() = report(SpeculationSample(used = false, call = callAt != null,
+  fun discarded() = report(SpeculationSample(used = false, call = callAt != null, offered = shown,
     cancelled = if (callAt != null) SpeculationSample.Cancel.AFTER_CALL else SpeculationSample.Cancel.BEFORE_CALL))
 
   fun failed(quota: Boolean) = report(SpeculationSample(used = false, call = callAt != null, error = true, quota = quota))
