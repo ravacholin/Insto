@@ -151,6 +151,11 @@ data class FloatingAssistantState(
    * send that text to Instinct, send the original audio instead, or edit the text first. Null otherwise.
    */
   val instinctChoice: String? = null,
+  /**
+   * The [instinctChoice] was shown before Gemini answered and Gemini is still checking whether the request is a
+   * phone action. The buttons work meanwhile; the card only says so in a discreet line.
+   */
+  val instinctChecking: Boolean = false,
   val workflowLines: List<String> = emptyList(),
   val workflowCanContinue: Boolean = false,
   val workflowCanRetry: Boolean = false,
@@ -288,6 +293,10 @@ class MainViewModel @JvmOverloads constructor(
     lookupLearnedPattern = learnedPhrases::lookupPattern, operationalContext = operationalContext,
     parseWithShortcuts = phoneParser::parse, resolveShortcutWithDecisions = ::resolveShortcutWithDecisions,
     online = { !offlinePipeline })
+  /** The Instinct choice shown before Gemini answers, with Gemini still interpreting in the background. */
+  private val earlyInstinct by lazy { com.example.phone.EarlyInstinctChoice(viewModelScope) }
+  /** A voice request routed to the early Instinct choice: its text and local route, until the card is shown. */
+  private var earlyInterpretation: Pair<String, PhoneRoute>? = null
 
   private suspend fun resolveShortcutWithDecisions(text: String): PhoneRoute? {
     val target = ShortcutResolver.explicitTarget(text) ?: return null
@@ -408,11 +417,11 @@ class MainViewModel @JvmOverloads constructor(
     operationalContext.clear()
     val hadWorkflow = activeWorkflow() != null
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona canceló el pedido; no se ejecutó."); proposals.proposalCommand = null
-    sessions.cancel(); floatingJob?.cancel()
+    sessions.cancel(); floatingJob?.cancel(); cancelEarlyInterpretation()
     cancelClockAutomation?.invoke(); cancelClockAutomation = null
     workflow.cancel(); conversation.clear(); clarification=null; clarificationRequest=null; semanticDraft = null; pendingQuery = null; approvedQueryText = null
     confirmation = null; cameraCommand = null; contactsCommand = null; notificationsCommand = null; calendarQuery = null
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, instinctChoice = null,
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, instinctChoice = null, instinctChecking = false,
       appOptions = emptyList(), contactOptions = emptyList(), needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false,
       status = if (hadWorkflow) "Se detuvieron los pasos pendientes. Los ya realizados no se revierten." else "Pedido cancelado.", error = null)
     syncWorkflow()
@@ -833,8 +842,9 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** Returns false only when this is a general query for Instinct. */
-  private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit): Boolean {
+  private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit, voice: Boolean = false): Boolean {
     retainLocalAudio = false
+    earlyInterpretation = null
     val normalized = PhoneCommandParser.normalize(text)
     val diagnostic = CapabilityHealthCommand.of(
       (LocalIntentRegistry.default.matchPhrase(PhoneCommandParser.canonicalRequest(normalized)) as? PhoneRoute.Local)?.command)
@@ -898,6 +908,7 @@ class MainViewModel @JvmOverloads constructor(
           retainDecisionRequest("¿Qué querés cambiar? Decí la orden completa, por ejemplo «poné el volumen al 30»."); return true
         }
       if (pendingAction) cancelFloatingWorkflow()
+      // Not the transcript itself: the usual path, with Gemini before any Instinct choice.
       return routeFloatingRequest(order, onDispatched)
     }
     val active = activeWorkflow()
@@ -1023,6 +1034,13 @@ class MainViewModel @JvmOverloads constructor(
       return true
     }
     routedRequestText = text
+    // A new voice request the phone did not recognize: the Instinct choice shows now and Gemini goes on in the
+    // background (startEarlyInterpretation). Learned phrases, refusals and context readings keep the usual path.
+    if (voice && local == PhoneRoute.Instinct && !offlinePipeline && hybridRouter.isEnabled() &&
+      floatingState.value.sourceContext == null && geminiCoordinator.offersInstinctEarly(InterpretationRequest(text), local)) {
+      earlyInterpretation = text to local
+      return false
+    }
     return interpretWithGemini(text,local,null)
   }
 
@@ -1149,26 +1167,7 @@ class MainViewModel @JvmOverloads constructor(
         if (generation == floatingGeneration && !floatingPaused) floatingState.value = floatingState.value.copy(status = stage)
       }
       if (generation != floatingGeneration || !kotlinx.coroutines.currentCoroutineContext().isActive || floatingPaused) true
-      else {
-        val proposed = when (result) {
-          is InterpretationResult.Plan -> result.commands.singleOrNull()
-          is InterpretationResult.Direct -> result.command.takeIf { !result.learned && !result.contextual && local !is PhoneRoute.Local }
-          else -> null
-        }
-        val canLearn = proposed != null && LearnedPhraseStore.allows(proposed) &&
-          LearnedPhraseStore.key(request) != null
-        if (result is InterpretationResult.Direct && result.learned) {
-          result.pattern?.let(learnedPhrases::savePatternUse) ?: learnedPhrases.saveUse(request, result.command)
-        }
-        patternExample = (result as? InterpretationResult.Direct)?.takeIf {
-          !it.learned && !it.contextual && local !is PhoneRoute.Local && com.example.phone.PhrasePatterns.actionFor(it.command) != null
-        }?.let { request to it.command }
-        val handled = applyInterpretation(result, text)
-        learnedCommandConfirmation = result is InterpretationResult.Direct && result.learned && confirmation != null
-        learningPreview = request.takeIf { canLearn && (confirmation != null ||
-          result is InterpretationResult.Plan && activeWorkflow()?.confirmed == false && !previewInvalidatedByEdit) }
-        handled
-      }
+      else applyGeminiResult(request, local, text, result)
     } catch (cancelled: kotlinx.coroutines.CancellationException) {
       if (generation == floatingGeneration) retainDecisionRequest("Interpretación cancelada. El pedido se conserva.")
       true
@@ -1178,6 +1177,28 @@ class MainViewModel @JvmOverloads constructor(
         floatingState.value = floatingState.value.copy(deciding = false)
       }
     }
+  }
+
+  /** What follows an interpretation of the current request: learning, then [applyInterpretation]. */
+  private fun applyGeminiResult(request: InterpretationRequest, local: PhoneRoute, text: String, result: InterpretationResult): Boolean {
+    val proposed = when (result) {
+      is InterpretationResult.Plan -> result.commands.singleOrNull()
+      is InterpretationResult.Direct -> result.command.takeIf { !result.learned && !result.contextual && local !is PhoneRoute.Local }
+      else -> null
+    }
+    val canLearn = proposed != null && LearnedPhraseStore.allows(proposed) &&
+      LearnedPhraseStore.key(request) != null
+    if (result is InterpretationResult.Direct && result.learned) {
+      result.pattern?.let(learnedPhrases::savePatternUse) ?: learnedPhrases.saveUse(request, result.command)
+    }
+    patternExample = (result as? InterpretationResult.Direct)?.takeIf {
+      !it.learned && !it.contextual && local !is PhoneRoute.Local && com.example.phone.PhrasePatterns.actionFor(it.command) != null
+    }?.let { request to it.command }
+    val handled = applyInterpretation(result, text)
+    learnedCommandConfirmation = result is InterpretationResult.Direct && result.learned && confirmation != null
+    learningPreview = request.takeIf { canLearn && (confirmation != null ||
+      result is InterpretationResult.Plan && activeWorkflow()?.confirmed == false && !previewInvalidatedByEdit) }
+    return handled
   }
 
   private fun applyInterpretation(result: InterpretationResult, text: String): Boolean {
@@ -1435,6 +1456,7 @@ class MainViewModel @JvmOverloads constructor(
 
   fun startFloatingListening(onDispatched: () -> Unit) {
     if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
+    cancelEarlyInterpretation()
     val captureGeneration = sessions.begin(com.example.session.SessionState.CAPTURING)
     clearResultCard()
     pendingQuery = null; approvedQueryText = null
@@ -1519,11 +1541,12 @@ class MainViewModel @JvmOverloads constructor(
     sessions.begin(com.example.session.SessionState.CAPTURING)
     clearResultCard()
     floatingJob?.cancel()
+    cancelEarlyInterpretation()
     decidingRequest = false
     transcribingAudio = false
     floatingSession.discardCapture()
     pendingUndo = null
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null, instinctChoice = null)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null, instinctChoice = null, instinctChecking = false)
   }
 
   fun updateFloatingText(text: String) {
@@ -1689,6 +1712,7 @@ class MainViewModel @JvmOverloads constructor(
       com.example.speech.LocalSpeechModel.trim()
     }
     localRequest = null; offlinePipeline = false; localCheckCommand = null
+    cancelEarlyInterpretation()
     proposals.handBackProposals()
     proposals.endRunningProposal("se cerró el asistente antes de confirmarla; no se ejecutó.")
     proposals.proposalCommand = null
@@ -1712,12 +1736,13 @@ class MainViewModel @JvmOverloads constructor(
     cameraCommand = null
     contactsCommand = null
     clearScreenshot()
-    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
+    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     pendingUndo = null
   }
 
   fun sendFloatingAudio(onDispatched: () -> Unit) {
     if (floatingState.value.mode !in listOf(FloatingMode.RECORDING, FloatingMode.AUDIO_READY)) return
+    cancelEarlyInterpretation()
     val attachingScreenshot = floatingState.value.screenshotSelected
     if (!attachingScreenshot) clearScreenshot()
     floatingJob?.cancel()
@@ -1733,7 +1758,7 @@ class MainViewModel @JvmOverloads constructor(
     val endpoint = floatingCapture.snapshot.speechEndAtMs?.let { (sendStarted - it).coerceAtLeast(0) }
     val latency = if (pendingFloatingAudio != null) previousLatency ?: VoiceLatency() else VoiceLatency(endpointMs = endpoint)
     floatingPaused = false
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = if (attachingScreenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false, voiceLatency = latency, instinctChoice = null)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = if (attachingScreenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false, voiceLatency = latency, instinctChoice = null, instinctChecking = false)
     floatingJob = viewModelScope.launch {
       val reusedAudio = pendingFloatingAudio != null
       val health = CapabilityHealthRuntime.current()
@@ -1869,7 +1894,7 @@ class MainViewModel @JvmOverloads constructor(
       floatingState.value = floatingState.value.copy(transcript = transcript)
       val interpretationStarted = monotonicClock()
       val timings = com.example.phone.InterpretationTimings()
-      val handled = try { withContext(timings) { routeFloatingRequest(transcript, onDispatched) } } finally {
+      val handled = try { withContext(timings) { routeFloatingRequest(transcript, onDispatched, voice = true) } } finally {
         if (generation == floatingGeneration && isActive && !floatingPaused) {
           updateVoiceLatency(floatingState.value.voiceLatency!!.copy(interpretationMs = monotonicClock() - interpretationStarted))
           if (!reusedAudio && !reusedTranscript) recordVoiceLatency(floatingState.value.voiceLatency!!, timings, local)
@@ -1890,16 +1915,60 @@ class MainViewModel @JvmOverloads constructor(
         return@launch
       }
       // Not one of the phone's actions: ask whether the transcript is right before anything reaches Instinct.
-      offerInstinctChoice(transcript)
+      // Routed early, Gemini has not answered yet: the choice shows now and Gemini goes on in the background.
+      val early = earlyInterpretation?.takeIf { it.first == transcript }
+      earlyInterpretation = null
+      offerInstinctChoice(transcript, checking = early != null)
+      if (early != null && floatingState.value.instinctChoice == transcript) startEarlyInterpretation(early.first, early.second)
     }
   }
 
-  private fun offerInstinctChoice(transcript: String) {
+  private fun offerInstinctChoice(transcript: String, checking: Boolean = false) {
     if (offlinePipeline) { needsInternet(); return }
     sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
     floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, instinctChoice = transcript,
-      transcript = transcript, error = null, needsConfirmation = false, queryPreview = false,
-      status = "No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?")
+      transcript = transcript, error = null, needsConfirmation = false, queryPreview = false, instinctChecking = checking,
+      status = if (checking) "¿Envío a Instinct este texto o el audio original?" else INSTINCT_CHOICE_STATUS)
+  }
+
+  /**
+   * Gemini's interpretation of a request whose Instinct choice is already on screen. Its answer only matters if it
+   * comes before a button: a phone action replaces the card as a plan to confirm (never run directly, the person
+   * was looking at the card); anything else leaves the card as it is. See [com.example.phone.EarlyInstinctChoice].
+   */
+  private fun startEarlyInterpretation(text: String, local: PhoneRoute) {
+    val request = InterpretationRequest(text)
+    earlyInstinct.start(floatingGeneration,
+      interpret = { geminiCoordinator.interpret(request, local) },
+      isCurrent = { generation ->
+        generation == floatingGeneration && !floatingPaused && floatingState.value.instinctChoice == text &&
+          floatingState.value.mode != FloatingMode.SENDING
+      },
+      deliver = { outcome ->
+        floatingState.value = floatingState.value.copy(instinctChecking = false)
+        when (outcome) {
+          com.example.phone.EarlyInstinctChoice.Outcome.Keep ->
+            if (floatingState.value.error == null) floatingState.value = floatingState.value.copy(status = INSTINCT_CHOICE_STATUS)
+          is com.example.phone.EarlyInstinctChoice.Outcome.Replace -> {
+            floatingState.value = floatingState.value.copy(instinctChoice = null, instinctChecking = false)
+            retainLocalAudio = false
+            applyGeminiResult(request, local, text, outcome.plan)
+            // As after any interpretation that handled the request: the audio goes unless the result keeps it.
+            if (!retainLocalAudio) {
+              pendingFloatingAudio?.file?.delete()
+              pendingFloatingAudio = null
+              pendingTranscript = null
+            }
+          }
+        }
+      })
+  }
+
+  /** Closing the panel, editing or a new request: Gemini's answer for the shown card is no longer wanted. */
+  private fun cancelEarlyInterpretation() {
+    earlyInterpretation = null
+    earlyInstinct.cancel()
+    if (floatingState.value.instinctChecking) floatingState.value = floatingState.value.copy(instinctChecking = false)
   }
 
   enum class InstinctChoice { TEXT, AUDIO, EDIT }
@@ -1909,7 +1978,10 @@ class MainViewModel @JvmOverloads constructor(
     val state = floatingState.value
     val text = state.instinctChoice ?: return
     if (state.mode == FloatingMode.SENDING) return
-    floatingState.value = state.copy(instinctChoice = null, status = null)
+    // A touch before Gemini answers: its interpretation is cancelled and the choice goes on as before.
+    earlyInstinct.chosen(sent = choice != InstinctChoice.EDIT)
+    earlyInterpretation = null
+    floatingState.value = state.copy(instinctChoice = null, instinctChecking = false, status = null)
     when (choice) {
       InstinctChoice.EDIT -> {
         pendingFloatingAudio?.file?.delete()
@@ -2107,6 +2179,7 @@ class MainViewModel @JvmOverloads constructor(
       floatingState.value.screenshotSelected) return
     clearScreenshot()
     stopFloatingCapture(discard = true)
+    cancelEarlyInterpretation()
     val text = floatingState.value.text
     val generation = sessions.begin(com.example.session.SessionState.INTERPRETING)
     clearResultCard()
@@ -2546,6 +2619,8 @@ class MainViewModel @JvmOverloads constructor(
   companion object {
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L
+    /** The Instinct choice once the phone, and Gemini if it was asked, found no action of their own. */
+    private const val INSTINCT_CHOICE_STATUS = "No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?"
 
     /**
      * The view models still alive, weakly held. Tests stop their coroutines before restoring Dispatchers.Main

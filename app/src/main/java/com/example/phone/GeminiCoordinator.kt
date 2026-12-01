@@ -134,31 +134,7 @@ class GeminiCoordinator(
         else -> Unit
       }
     }
-    if (local != PhoneRoute.Cancel && local !is PhoneRoute.Local && local !is PhoneRoute.Clarify &&
-      !(local is PhoneRoute.Unsupported && !local.recoverable)) {
-      lookupLearnedPhrase(request)?.let {
-        currentCoroutineContext().ensureActive()
-        return InterpretationResult.Direct(it, learned = true)
-      }
-      if (isSingleNewTurn && request.sourceContext == null) {
-        lookupLearnedPattern(request)?.let { match ->
-          currentCoroutineContext().ensureActive()
-          return when (match) {
-            is PhrasePatterns.Match.Command -> InterpretationResult.Direct(match.command, learned = true, pattern = match.template)
-            // The structure is known but the value is not complete: the usual clarification, never a guess.
-            is PhrasePatterns.Match.Clarify -> InterpretationResult.Clarification(match.prompt, match.context, source = match.source)
-          }
-        }
-        operationalContext?.resolve(request.text) { request.now.clone() as java.util.Calendar }?.let { resolution ->
-          when (val route = resolution.route) {
-            // Local readings, never model proposals: marked so they teach neither phrases nor structures.
-            is PhoneRoute.Local -> return InterpretationResult.Direct(route.command, contextual = true)
-            is PhoneRoute.Clarify -> return InterpretationResult.Clarification(route.prompt, route.context, source = resolution.source)
-            else -> Unit
-          }
-        }
-      }
-    }
+    learnedOrContextual(request, local, isSingleNewTurn)?.let { return it }
     // Without Internet only what the phone resolves by itself remains; a query still goes on, so the caller can say
     // that it needs Internet instead of sending it.
     if (!online()) return when (local) {
@@ -226,6 +202,7 @@ class GeminiCoordinator(
             Result.failure(error)
           }
         } else null
+        var prefetched: Deferred<Result<InterpretationResult>>? = null
         try {
           val decision = try {
             attempt?.let { classify(request, it) }
@@ -249,6 +226,12 @@ class GeminiCoordinator(
                 "Gemini no pudo validar la intención o sus condiciones. Revisá el pedido e indicá la acción y sus datos.")
             }
             DecisionAction.VERIFY -> {
+              // The extraction the choice needs starts with Groq's confirmation, in the same budget, instead of after
+              // it. Nothing of it is used, or runs, unless Groq confirms; the finally below cancels it on every exit.
+              if (verifier != null && extractsAfterVerification(request, local, steps, decision.choice)) {
+                GeminiDiagnostics.extraction()
+                prefetched = async { primaryExtraction(request) }
+              }
               val confirmed = try {
                 verifier?.let {
                   GeminiDiagnostics.verification()
@@ -259,9 +242,15 @@ class GeminiCoordinator(
               } catch (_: Exception) {
                 false
               }
-              if (confirmed != true) return@withTimeout unavailableRoute(
+              if (confirmed != true) {
+                prefetched?.let {
+                  it.cancel()
+                  LocalCounters.add(LocalCounters.Key.EXTRACTION_DISCARDED_UNVERIFIED)
+                }
+                return@withTimeout unavailableRoute(
                 request, local, GeminiFailureKind.INVALID_RESPONSE,
                 "Groq no confirmó la interpretación. Revisá la acción y sus datos o comprobá la clave de Groq en IA.")
+              }
               verifiedByGroq = true
             }
             DecisionAction.ACCEPT -> Unit
@@ -299,13 +288,14 @@ class GeminiCoordinator(
               }
             }
             decision.choice in CapabilityCatalog.parameterChoices || decision.choice in setOf("app_open", "spotify") -> {
-              resolveStructured(request, local, steps, stage, decision.choice, speculative)
+              resolveStructured(request, local, steps, stage, decision.choice, speculative, prefetched)
             }
             else -> if (canDeferToInstinct && !verifiedByGroq) InterpretationResult.Query()
               else InterpretationResult.Rejected("Ese pedido no está disponible o tiene restricciones no admitidas. No se ejecutó ni se envió.", RejectionReason.UNAVAILABLE)
           }
         } finally {
           speculative?.cancel()
+          prefetched?.cancel()
         }
       } }
     } catch (error: TimeoutCancellationException) {
@@ -320,6 +310,56 @@ class GeminiCoordinator(
       failure = GeminiFailureKind.INVALID_RESPONSE
       return unavailableRoute(request, local, failure, "La respuesta del intérprete fue inválida. Revisá el pedido y reintentá.")
     } finally { GeminiDiagnostics.finish((System.nanoTime() - start) / 1000000, failure) }
+  }
+
+  /** Learned phrases and structures, then the operational context: local readings, before any provider. */
+  private suspend fun learnedOrContextual(
+    request: InterpretationRequest, local: PhoneRoute, isSingleNewTurn: Boolean,
+  ): InterpretationResult? {
+    if (local == PhoneRoute.Cancel || local is PhoneRoute.Local || local is PhoneRoute.Clarify ||
+      local is PhoneRoute.Unsupported && !local.recoverable) return null
+    lookupLearnedPhrase(request)?.let {
+      currentCoroutineContext().ensureActive()
+      return InterpretationResult.Direct(it, learned = true)
+    }
+    if (isSingleNewTurn && request.sourceContext == null) {
+      lookupLearnedPattern(request)?.let { match ->
+        currentCoroutineContext().ensureActive()
+        return when (match) {
+          is PhrasePatterns.Match.Command -> InterpretationResult.Direct(match.command, learned = true, pattern = match.template)
+          // The structure is known but the value is not complete: the usual clarification, never a guess.
+          is PhrasePatterns.Match.Clarify -> InterpretationResult.Clarification(match.prompt, match.context, source = match.source)
+        }
+      }
+      operationalContext?.resolve(request.text) { request.now.clone() as java.util.Calendar }?.let { resolution ->
+        when (val route = resolution.route) {
+          // Local readings, never model proposals: marked so they teach neither phrases nor structures.
+          is PhoneRoute.Local -> return InterpretationResult.Direct(route.command, contextual = true)
+          is PhoneRoute.Clarify -> return InterpretationResult.Clarification(route.prompt, route.context, source = resolution.source)
+          else -> Unit
+        }
+      }
+    }
+    return null
+  }
+
+  /**
+   * Whether the Instinct choice may be shown before any provider answers: a new, single general request the phone
+   * did not recognize ([canDeferToInstinct]: the requests that go to Instinct today when no provider turns them into
+   * a phone action) that no safety refusal, learned phrase or structure, or operational context resolves on the
+   * phone. Those stay on the usual path, so they keep running, asking or refusing as before.
+   * Reads only local stores; never calls a provider.
+   */
+  suspend fun offersInstinctEarly(request: InterpretationRequest, local: PhoneRoute): Boolean {
+    if (!canDeferToInstinct(request, local) || request.sourceContext != null) return false
+    if (RequestSafetyPolicy.refusal(request.text) != null) return false
+    // Already answered without a provider (see interpretUnchecked): the card shows at once on the usual path.
+    if (!router.isEnabled() || PhoneCommandParser.isExplicitGeneralRequest(request.text) ||
+      RequestSafetyPolicy.isExplicitQuery(request.text) || OpenQuestionFilter.matches(request.text) ||
+      !router.needsDecision(request.text, local)) return false
+    val steps = ConversationSession.splitSteps(request.text)
+      .let { if (operationalContext != null) OperationalContext.withoutDiscourseLead(it) else it }
+    return learnedOrContextual(request, local, isSingleNewTurn = steps.size == 1) == null
   }
 
   companion object {
@@ -355,11 +395,13 @@ class GeminiCoordinator(
     request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
     stage: (String) -> Unit, choice: String? = null,
     speculative: Deferred<Result<InterpretationResult>>? = null,
+    /** The same extraction, already started alongside Groq's confirmation: only what is still left is waited. */
+    prefetched: Deferred<Result<InterpretationResult>>? = null,
   ): InterpretationResult {
-    GeminiDiagnostics.extraction()
+    if (prefetched == null) GeminiDiagnostics.extraction()
     val proposal = try {
       timedStage(InterpretationStage.EXTRACTION) {
-        extract(request, extractor, fallback = false, timeout = if (fallback == null) 8_000 else 4_000)
+        prefetched?.await()?.getOrThrow() ?: extract(request, extractor, fallback = false, timeout = primaryExtractionMillis())
       }
     } catch (error: DecisionException) {
       InterpretationResult.Failure(error.kind, error.message ?: error.kind.label)
@@ -376,6 +418,36 @@ class GeminiCoordinator(
     if (result is InterpretationResult.Rejected && proposal !is InterpretationResult.Rejected && fallback != null)
       return interpretWithFallback(request, local, steps, stage, GeminiFailureKind.INVALID_RESPONSE, speculative, choice)
     return result
+  }
+
+  private fun primaryExtractionMillis(): Long = if (fallback == null) 8_000 else 4_000
+
+  /** [resolveStructured]'s extraction, with its errors kept as a result for whoever awaits it. */
+  private suspend fun primaryExtraction(request: InterpretationRequest): Result<InterpretationResult> = try {
+    Result.success(extract(request, extractor, fallback = false, timeout = primaryExtractionMillis()))
+  } catch (error: CancellationException) {
+    throw error
+  } catch (error: Exception) {
+    Result.failure(error)
+  }
+
+  /**
+   * Whether a verified [choice] reaches [resolveStructured], read from the same local checks that follow the
+   * verification. Only decides whether to start the extraction early: a wrong «yes» is cancelled, a wrong «no»
+   * extracts afterwards, as before.
+   */
+  private fun extractsAfterVerification(
+    request: InterpretationRequest, local: PhoneRoute, steps: List<String>, choice: String,
+  ): Boolean {
+    if (choice !in CapabilityCatalog.parameterChoices && choice !in setOf("app_open", "spotify")) return false
+    if (request.draft == null && steps.size > 1 && choice != "workflow") return false
+    if (request.draft == null && router.hasIntent(choice)) return when (router.resolve(choice, request.text)) {
+      is PhoneRoute.Local, is PhoneRoute.Unsupported -> false
+      is PhoneRoute.Clarify -> CapabilityCatalog.extractionType(choice) in CapabilityCatalog.specs &&
+        !(local is PhoneRoute.Clarify && request.sourceContext == null)
+      else -> true
+    }
+    return true
   }
 
   private suspend fun interpretWithFallback(

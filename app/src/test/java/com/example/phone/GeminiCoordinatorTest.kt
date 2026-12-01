@@ -580,4 +580,111 @@ class GeminiCoordinatorTest {
       assertTrue(text, result is InterpretationResult.Rejected)
     }
   }
+
+  // Groq's confirmation and the extraction in parallel (VERIFY with a choice that needs extraction).
+  private fun verifying(choice: String) = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision(choice, .89, .89, .99, .99) })
+
+  @Test fun conGroqQueConfirmaElResultadoEsElMismoYLasLlamadasSeSolapan() = runTest {
+    val text = "avisame en diez minutos"
+    val extractor = StructuredCommandExtractor { delay(1_500); listOf(PhoneCommand.Timer(600)) }
+    // The same extraction without a verification: what the sequential path used after Groq confirmed.
+    val sequential = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { decision("timer") }), extractor)
+      .interpret(InterpretationRequest(text), PhoneRoute.Instinct)
+    assertTrue(sequential.toString(), sequential is InterpretationResult.Plan)
+    val began = currentTime
+    var verifyStarted = -1L
+    var extractStarted = -1L
+    val parallel = GeminiCoordinator(verifying("timer"),
+      StructuredCommandExtractor { extractStarted = currentTime - began; extractor.extract(it) },
+      IntentVerifier { _, choice -> assertEquals("timer", choice); verifyStarted = currentTime - began; delay(1_000); true })
+      .interpret(InterpretationRequest(text), PhoneRoute.Instinct)
+    // DraftPlan compares by identity: the same commands, the same flags and the same draft steps.
+    sequential as InterpretationResult.Plan; parallel as InterpretationResult.Plan
+    assertEquals(sequential.commands, parallel.commands)
+    assertEquals(sequential.fallback, parallel.fallback)
+    assertEquals(sequential.draft?.steps?.map { it.json().toString() }, parallel.draft?.steps?.map { it.json().toString() })
+    assertEquals("Both calls start together", 0L, verifyStarted)
+    assertEquals(0L, extractStarted)
+    assertEquals("1 s of Groq and 1,5 s of Gemini take 1,5 s, not 2,5 s", 1_500L, currentTime - began)
+  }
+
+  @Test fun conGroqQueRechazaElErrorEsElDeHoyYLaExtraccionNoSeUsa() = runTest {
+    LocalCounters.drain()
+    try {
+      for (verifier in listOf(IntentVerifier { _, _ -> delay(1_000); false }, IntentVerifier { _, _ -> delay(1_000); error("Groq") })) {
+        var extractionCancelled = false
+        var extractionFinished = false
+        val began = currentTime
+        val result = GeminiCoordinator(verifying("timer"), StructuredCommandExtractor {
+          try { delay(1_500); extractionFinished = true; listOf(PhoneCommand.Timer(600)) }
+          catch (e: CancellationException) { extractionCancelled = true; throw e }
+        }, verifier).interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct)
+        assertEquals(InterpretationResult.Failure(GeminiFailureKind.INVALID_RESPONSE,
+          "Groq no confirmó la interpretación. Revisá la acción y sus datos o comprobá la clave de Groq en IA."), result)
+        assertTrue(extractionCancelled)
+        assertFalse(extractionFinished)
+        assertEquals("Nothing waits for the discarded extraction", 1_000L, currentTime - began)
+      }
+      assertEquals(2L, LocalCounters.peek()[LocalCounters.Key.EXTRACTION_DISCARDED_UNVERIFIED])
+      // An extraction that already answered is discarded the same way: the request does not become a phone action.
+      val ready = GeminiCoordinator(verifying("timer"), StructuredCommandExtractor { listOf(PhoneCommand.Timer(600)) },
+        IntentVerifier { _, _ -> delay(1_000); false }).interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct)
+      assertTrue(ready is InterpretationResult.Failure)
+      assertEquals(3L, LocalCounters.peek()[LocalCounters.Key.EXTRACTION_DISCARDED_UNVERIFIED])
+    } finally { LocalCounters.drain() }
+  }
+
+  @Test fun conCancelacionNingunaSigueViva() = runTest {
+    var verifyCancelled = false
+    var extractionCancelled = false
+    val c = GeminiCoordinator(verifying("timer"), StructuredCommandExtractor {
+      try { awaitCancellation() } catch (e: CancellationException) { extractionCancelled = true; throw e }
+    }, IntentVerifier { _, _ ->
+      try { awaitCancellation() } catch (e: CancellationException) { verifyCancelled = true; throw e }
+    })
+    val job = launch { c.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct) }
+    advanceTimeBy(500); runCurrent()
+    job.cancelAndJoin()
+    assertTrue(verifyCancelled)
+    assertTrue(extractionCancelled)
+    assertTrue(job.isCancelled)
+  }
+
+  @Test fun lasEleccionesFijasNoLanzanExtraccion() = runTest {
+    var extracted = false
+    val result = GeminiCoordinator(verifying("vibrate_on"), StructuredCommandExtractor { extracted = true; emptyList() },
+      IntentVerifier { _, _ -> delay(1_000); true })
+      .interpret(InterpretationRequest("dejalo solo con vibraciones"), PhoneRoute.Instinct)
+    assertEquals(InterpretationResult.Plan(listOf(PhoneCommand.Platform(PlatformAction.VIBRATE_ON))), result)
+    assertFalse(extracted)
+  }
+
+  // The Instinct choice before Gemini: which requests may show it at once.
+  @Test fun soloUnPedidoGeneralQueEsperaAGeminiMuestraLaEleccionAntes() = runTest {
+    val c = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { error("No provider") }),
+      StructuredCommandExtractor { error("No provider") })
+    // General requests that ask Decisions: today they go to Instinct when no provider finds a phone action.
+    for (text in listOf("¿Cómo abro Spotify?", "¿Por qué mi teléfono anda lento?"))
+      assertTrue(text, c.offersInstinctEarly(InterpretationRequest(text), PhoneRoute.Instinct))
+    // Already answered without a provider: the card shows at once on the usual path.
+    for (text in listOf("¿Cuál es la capital de Uruguay?", "¿Qué es la fotosíntesis?"))
+      assertFalse(text, c.offersInstinctEarly(InterpretationRequest(text), PhoneRoute.Instinct))
+    // Phone orders that are not general requests end in an error today when Gemini fails: never a card first.
+    for (text in listOf("revisá las novedades de Fidelo", "Che, bajá el volumen", "avisame en diez minutos"))
+      assertFalse(text, c.offersInstinctEarly(InterpretationRequest(text), PhoneRoute.Instinct))
+    // Drafts, local orders and an explicit source keep the usual path.
+    assertFalse(c.offersInstinctEarly(InterpretationRequest("¿Cómo abro Spotify?",
+      draft = DraftPlan.fromCommands(listOf(PhoneCommand.Timer(600)))), PhoneRoute.Instinct))
+    assertFalse(c.offersInstinctEarly(InterpretationRequest("prendé la linterna"), PhoneRoute.Local(PhoneCommand.Torch(true))))
+    assertFalse(c.offersInstinctEarly(InterpretationRequest("¿Cómo abro Spotify?",
+      sourceContext = com.example.context.SharedTextContext("Documento", com.example.context.SharedTextContext.Source.SHARED)),
+      PhoneRoute.Instinct))
+    // Gemini off: no interpretation to wait for.
+    assertFalse(GeminiCoordinator(HybridPhoneRouter({ false }, DecisionClassifier { error("off") }),
+      StructuredCommandExtractor { error("off") }).offersInstinctEarly(InterpretationRequest("¿Cómo abro Spotify?"), PhoneRoute.Instinct))
+    // A learned phrase runs as it does today: the card is not shown first.
+    val learned = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { error("No provider") }),
+      StructuredCommandExtractor { error("No provider") }, lookupLearnedPhrase = { PhoneCommand.Torch(true) })
+    assertFalse(learned.offersInstinctEarly(InterpretationRequest("¿Cómo abro Spotify?"), PhoneRoute.Instinct))
+  }
 }

@@ -1,5 +1,15 @@
 # Próxima versión de Insto
 
+## Menos espera antes de Instinct
+
+- **La elección de Instinct aparece sin esperar a Gemini.** Para un pedido de voz general (una pregunta como «¿Cómo abro Spotify?», una consulta explícita o un saludo) que el teléfono no reconoce y que hoy consulta a Decisions, la tarjeta «Enviar texto / Enviar audio / Editar» sale apenas termina la transcripción. Son los pedidos que hoy terminan en Instinct cuando ningún proveedor encuentra una acción del teléfono. Las órdenes del teléfono que no son pedidos generales («Che, bajá el volumen») siguen esperando a Gemini, como hoy. Tampoco cambian las frases aprendidas, los rechazos de seguridad, el texto de referencia, ni las preguntas que ya van a Instinct sin consultar a Decisions. Gemini sigue interpretando en segundo plano y la tarjeta lo dice en una línea discreta («Revisando si es una orden del teléfono…»); los botones funcionan desde el primer momento.
+  - Tocar cualquiera de los tres antes de que Gemini termine lo cancela y sigue como hasta ahora. Nada se manda a Instinct sin tocar un botón.
+  - Si Gemini termina primero: una consulta, una aclaración, un rechazo o una falla dejan la tarjeta como está (se borra la línea de revisión); una acción del teléfono reemplaza la tarjeta por su flujo normal, **siempre como plan a confirmar**: lo que antes se habría ejecutado directo ahora pide «Confirmar», porque ya estabas mirando la tarjeta.
+  - Cerrar el panel, Editar, volver a grabar o escribir un pedido nuevo cancelan la interpretación; una respuesta tardía de otro pedido se ignora.
+  - Centro de salud: elecciones mostradas antes de Gemini, enviadas antes de que terminara (Gemini cancelado) y reemplazadas por una acción del teléfono.
+- **Verificación de Groq y extracción en paralelo.** Cuando Decisions pide verificar una elección que necesita extracción (las de parámetros, abrir una app o Spotify), la extracción de Gemini arranca junto con la confirmación de Groq, dentro del mismo plazo de 12 s, en vez de después. Si Groq no confirma, la extracción se cancela y no se usa nada de ella: mismo mensaje que antes. Si confirma, el resultado es el mismo y sale como plan a confirmar. Las acciones fijas, «instinct» y «unsupported» no cambian. Nuevo contador: extracciones descartadas porque Groq no confirmó (lo que se gasta de más).
+- Las etapas de Decisions y extracción de los pedidos que muestran la tarjeta antes ya no entran en la latencia de voz del Centro de salud: ahí cuenta lo que tardó en aparecer la tarjeta. No se midió en un teléfono cuánto se gana en ninguno de los dos cambios.
+
 ## Latido del timbre
 
 - **Insto se da cuenta cuando el timbre deja de llegar** (ntfy dormido por el ahorro de batería), sin cambiar el Apps Script: si un sondeo que no vino del timbre (respaldo, abrir Insto, notificación) encuentra una orden de más de 3 minutos y ningún timbre llegó después de publicarla, cuenta un «timbre perdido». Órdenes a menos de 5 s entre sí cuentan como un solo timbre.
