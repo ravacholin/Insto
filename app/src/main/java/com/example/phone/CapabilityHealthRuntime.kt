@@ -36,7 +36,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     override fun onEvent(event: Int, path: String?) {
       val ids = when (path) {
         "gemini-enabled", "gemini-key.enc" -> setOf("ai.gemini", "ai.llm", "ai.breaker")
-        "groq-key.enc" -> setOf("ai.groq", "ai.transcription", "ai.fallback")
+        "groq-key.enc" -> setOf("ai.groq_verify", "ai.groq_extraction", "ai.transcription", "ai.fallback")
         "alarm-voice-enabled", "alarm-voice.properties" -> setOf("alarm.listening", "alarm.stop_voice", "vosk.files", "vosk.load", "vosk.installed")
         "instinct-proposals-enabled", "instinct-mailbox-enabled", "instinct-mailbox-key", "instinct-doorbell-enabled",
         "instinct-log-url", "instinct-log-token" ->
@@ -48,10 +48,16 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   }
 
   init {
-    GeminiDiagnostics.healthObserver = { id, code, duration ->
+    GeminiDiagnostics.healthObserver = { id, code, duration, ref ->
       val router = id == "ai.router"
-      report(id, code, duration, if (code == HealthCode.SEMANTIC_REJECTION) HealthStage.VALIDATION else HealthStage.INTERPRETATION,
-        if (router) HealthEvidence.EXECUTION else HealthEvidence.TRANSPORT)
+      val stage = when {
+        code == HealthCode.SEMANTIC_REJECTION -> HealthStage.VALIDATION
+        id == "ai.groq_verify" -> HealthStage.VERIFICATION
+        code == HealthCode.HTTP_RESPONSE -> HealthStage.RESPONSE
+        else -> HealthStage.INTERPRETATION
+      }
+      report(id, code, duration, stage,
+        if (router) HealthEvidence.EXECUTION else HealthEvidence.TRANSPORT, executionRef = ref?.takeIf { code.state.isProblem })
     }
     scope.launch {
       engine.load()
@@ -159,6 +165,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
         "process_java_heap_bytes" to vm.totalMemory() - vm.freeMemory(),
         "recovery_ms" to health.recoveryMillis.get(), "recovery_attempts" to health.recoveries.get(),
       ),
+      "ai" to mapOf("cancelled_interpretations" to GeminiDiagnostics.snapshot().cancelledInterpretations),
       "omniremote" to InstinctDeviceCapabilities.omniremoteProvider.metrics(),
     )
   }
@@ -286,7 +293,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     engine.load()
     val local = engine.snapshots.value.reportedIncidents.lastOrNull {
       it.stage != null && it.stage != HealthStage.RESPONSE && it.recovery == null &&
-        it.id in engine.checks && it.id !in setOf("instinct.execution", "ai.gemini", "ai.groq", "ai.llm", "ai.breaker", "ai.fallback")
+        it.id in engine.checks && it.id !in setOf("instinct.execution", "ai.gemini", "ai.groq", "ai.groq_verify", "ai.groq_extraction", "ai.llm", "ai.breaker", "ai.fallback")
     }
     val remote = runCatching { InstinctExecutions.existingJournal(app)?.recent(24)?.firstOrNull {
       it.state in setOf(ExecutionState.FAILED, ExecutionState.UNCERTAIN)
@@ -380,7 +387,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     private val publicOperations = setOf("ai.router", "ai.llm", "instinct.channel", "instinct.mailbox", "instinct.push", "instinct.sync")
     private val observedSettings = setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF,
       PlatformAction.VIBRATE_ON, PlatformAction.DND_ON, PlatformAction.DND_OFF)
-    private val networkChecks = setOf("ai.gemini", "ai.groq", "ai.llm", "ai.transcription", "ai.fallback", "instinct.channel")
+    private val networkChecks = setOf("ai.gemini", "ai.groq_verify", "ai.groq_extraction", "ai.llm", "ai.transcription", "ai.fallback", "instinct.channel")
     private val omniremotePublicationSignals = setOf("omniremote.authorization", "omniremote.catalog")
     private val omniremoteProviderErrors = setOf(HealthCode.PROVIDER_DOWN, HealthCode.PROVIDER_UNTRUSTED,
       HealthCode.RESPONSE, HealthCode.VERSION, HealthCode.PROVIDER_MISSING, HealthCode.TIMEOUT)

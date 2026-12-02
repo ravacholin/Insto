@@ -30,7 +30,7 @@ class CapabilityHealthEngineTest {
     val observed = mutableListOf<HealthCode>()
     val saved = GeminiDiagnostics.healthObserver
     try {
-      GeminiDiagnostics.healthObserver = { id, code, _ -> if (id == routerId) observed += code }
+      GeminiDiagnostics.healthObserver = { id, code, _, _ -> if (id == routerId) observed += code }
       var confirm: suspend () -> VerificationResult = { VerificationResult.Denied }
       val router = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("vibrate_on", .89, .89, .99, .99) })
       val coordinator = GeminiCoordinator(router, StructuredCommandExtractor { error("Sin extracción") },
@@ -41,10 +41,12 @@ class CapabilityHealthEngineTest {
       confirm = { throw DecisionException("cuota agotada", GeminiFailureKind.QUOTA, HealthCode.QUOTA) }
       coordinator.interpret(request, PhoneRoute.Instinct)
       confirm = { awaitCancellation() }
+      val cancellations = GeminiDiagnostics.snapshot().cancelledInterpretations
       val cancelled = async { coordinator.interpret(request, PhoneRoute.Instinct) }
       runCurrent()
       cancelled.cancel()
       cancelled.join()
+      assertEquals(cancellations + 1, GeminiDiagnostics.snapshot().cancelledInterpretations)
       assertEquals(listOf(HealthCode.VERIFIED, HealthCode.SEMANTIC_REJECTION, HealthCode.QUOTA), observed)
 
       for (code in observed) {
@@ -57,11 +59,40 @@ class CapabilityHealthEngineTest {
       assertEquals(1L, routerHealth.failures)
       assertEquals(1L, routerHealth.technicalFailures)
       assertEquals(1L, routerHealth.semanticRejections)
+      assertEquals(1L, routerHealth.resolvedInterpretations)
       val report = snapshot.sanitizedReport(1_000, setOf(routerId, publicationId))
       assertTrue(report.contains("\"technical_failures\": 1"))
       assertTrue(report.contains("\"semantic_rejections\": 1"))
       assertTrue(report.contains("\"publication_failures\": 1"))
       assertFalse(report.contains(request.text))
+    } finally {
+      GeminiDiagnostics.healthObserver = saved
+    }
+  }
+
+  @Test fun providerFallbackAndRouterShareOneIncidentWithoutMergingSeparateTurns() = runTest {
+    val ids = listOf("ai.gemini", "ai.groq_extraction", "ai.fallback", "ai.router")
+    val seen = mutableListOf<HealthIncident>()
+    val saved = GeminiDiagnostics.healthObserver
+    try {
+      GeminiDiagnostics.healthObserver = { id, code, _, ref ->
+        if (id in ids) seen += HealthIncident(id, code, testScheduler.currentTime, executionRef = ref)
+      }
+      val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier {
+        GeminiDiagnostics.measure("ai.gemini") { throw DecisionException("Gemini", GeminiFailureKind.NETWORK) }
+      }), StructuredCommandExtractor { error("No primary extraction") }, fallback = StructuredCommandExtractor {
+        GeminiDiagnostics.measure("ai.groq_extraction") { throw DecisionException("Groq", GeminiFailureKind.SERVER) }
+      }, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) })
+      repeat(2) { coordinator.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct) }
+      val groups = HealthSnapshot(incidents = seen).incidentGroups()
+      assertEquals(2, groups.size)
+      for (group in groups) {
+        assertEquals(ids, group.map { it.id })
+        assertNotNull(group.first().executionRef)
+      }
+      assertEquals(listOf(HealthCode.NETWORK, HealthCode.PROVIDER_DOWN, HealthCode.PROVIDER_DOWN, HealthCode.PROVIDER_DOWN),
+        groups.first().map { it.code })
+      assertTrue(HealthSnapshot(incidents = seen).sanitizedReport(0, ids.toSet()).contains("\"recent_correlated_ai_incidents\": 2"))
     } finally {
       GeminiDiagnostics.healthObserver = saved
     }

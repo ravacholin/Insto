@@ -12,7 +12,7 @@ internal data class PendingHealthObservation(
   val count: Long = 1,
   val samples: List<Long> = listOfNotNull(duration),
 ) {
-  val critical get() = code.state.isProblem || code == HealthCode.UNSUPPORTED || id == "omniremote.authorization"
+  val critical get() = id == "ai.router" || code.state.isProblem || code == HealthCode.UNSUPPORTED || id == "omniremote.authorization"
   fun equivalent(other: PendingHealthObservation) = code == other.code && evidence == other.evidence &&
     stage == other.stage && executionRef == other.executionRef
 }
@@ -28,7 +28,7 @@ internal class HealthObservations(private val capacity: Int = 128) {
   private data class Entry(val sequence: Long, val value: PendingHealthObservation)
   private val ordinary = LinkedHashMap<String, Entry>()
   private val critical = ArrayDeque<Entry>()
-  private enum class IncidentKind { AUTHORIZATION_LOST, AUTHORIZATION_RESTORED, UNCERTAIN, OPERATIONAL }
+  private enum class IncidentKind { AUTHORIZATION_LOST, AUTHORIZATION_RESTORED, UNCERTAIN, OPERATIONAL, ROUTER_SUCCESS, ROUTER_REJECTION }
   // Keep authorization and uncertain execution evidence when operational failures flood the queue.
   private val overflow = LinkedHashMap<Pair<String, IncidentKind>, Entry>()
   private val invalidations = LinkedHashMap<String, Long>()
@@ -125,6 +125,8 @@ internal class HealthObservations(private val capacity: Int = 128) {
   private fun latestOverflow(id: String) = IncidentKind.entries.maxOf { overflow[id to it]?.sequence ?: 0 }
 
   private fun kind(value: PendingHealthObservation) = when {
+    value.id == "ai.router" && value.code == HealthCode.VERIFIED -> IncidentKind.ROUTER_SUCCESS
+    value.id == "ai.router" && value.code == HealthCode.SEMANTIC_REJECTION -> IncidentKind.ROUTER_REJECTION
     value.id == "omniremote.authorization" && value.code == HealthCode.VERIFIED -> IncidentKind.AUTHORIZATION_RESTORED
     value.id == "omniremote.authorization" || value.code in authorizationCodes -> IncidentKind.AUTHORIZATION_LOST
     value.code == HealthCode.NO_RESULT || value.stage == HealthStage.VERIFICATION -> IncidentKind.UNCERTAIN

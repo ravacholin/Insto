@@ -190,7 +190,9 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
       val settings = GeminiSettings(app)
       if (settings.enabledFlag()) credentials(settings.keyStatus()) else configured(false)
     },
-    HealthCheck("ai.groq", "Groq para interpretación") { credentials(GroqKeyStore(app).read().status) },
+    HealthCheck("ai.groq", "Groq · historial combinado") { status(HealthCode.DECLARATION) },
+    HealthCheck("ai.groq_verify", "Groq · verificación") { credentials(GroqKeyStore(app).read().status) },
+    HealthCheck("ai.groq_extraction", "Groq · extracción") { credentials(GroqKeyStore(app).read().status) },
     HealthCheck("ai.transcription", "Transcripción remota") { credentials(GroqKeyStore(app).read().status) },
     HealthCheck("ai.llm", "Interpretación con LLM") {
       val settings = GeminiSettings(app)

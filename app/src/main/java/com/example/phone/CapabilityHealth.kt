@@ -57,7 +57,14 @@ internal enum class HealthCode(
   OFFLINE(HealthState.PROVIDER_UNREACHABLE, "Android no informa una conexión a Internet validada.", "Revisá la conexión.", transient = true),
   JOB_MISSING(HealthState.DEGRADED, "Android no tiene programado el trabajo de sincronización.", transient = true),
   NETWORK(HealthState.PROVIDER_UNREACHABLE, "Falló la comunicación con el proveedor.", "Revisá la conexión.", confirmed = false, transient = true),
-  CIRCUIT_OPEN(HealthState.DEGRADED, "El circuito suspendió temporalmente los pedidos al proveedor.", transient = true),
+  DNS(HealthState.PROVIDER_UNREACHABLE, "Falló la resolución DNS del proveedor.", "Revisá Internet y el DNS privado.", transient = true),
+  CONNECT(HealthState.PROVIDER_UNREACHABLE, "Falló la conexión con el proveedor.", "Revisá Internet y el proxy.", transient = true),
+  TLS(HealthState.PROVIDER_UNREACHABLE, "Falló la conexión TLS con el proveedor.", "Revisá la fecha del teléfono y la configuración de red.", transient = true),
+  HTTP_REQUEST_REJECTED(HealthState.NOT_OPERATIONAL, "El proveedor rechazó la solicitud HTTP.", "Revisá la compatibilidad del modelo y de la API."),
+  HTTP_RESPONSE(HealthState.PROVIDER_UNREACHABLE, "No se recibió una respuesta HTTP completa.", "Revisá la conexión y el estado del proveedor.", transient = true),
+  GENERATION(HealthState.DEGRADED, "El proveedor interrumpió la generación.", "Revisá el modelo y el límite de salida.", transient = true),
+  BUDGET_EXHAUSTED(HealthState.DEGRADED, "Se agotó el presupuesto total de interpretación.", transient = true),
+  CIRCUIT_OPEN(HealthState.DEGRADED, "El circuito suspendió temporalmente los pedidos al proveedor.", "Esperá a que termine la suspensión y volvé a probar.", transient = true),
   RATE_LIMIT(HealthState.DEGRADED, "El proveedor limitó las solicitudes.", "Esperá antes de volver a probar.", transient = true),
   QUOTA(HealthState.QUOTA_EXHAUSTED, "El proveedor informó que se agotó la cuota.", "Revisá el límite de uso."),
   MODEL(HealthState.PROVIDER_UNREACHABLE, "El endpoint o modelo solicitado no está disponible.", "Revisá el modelo configurado."),
@@ -127,6 +134,7 @@ internal data class HealthDiagnostic(
   val recoveries: Long = 0,
   val technicalFailures: Long = 0,
   val semanticRejections: Long = 0,
+  val resolvedInterpretations: Long = 0,
 ) {
   val state get() = observation.code.state
   fun at(now: Long) = if (now in checkedAt until expiresAt) this
@@ -155,6 +163,12 @@ internal data class HealthSnapshot(
   val incidents: List<HealthIncident> = emptyList(),
 ) {
   val reportedIncidents get() = incidents.filter(HealthIncident::reportable)
+
+  fun incidentGroups(history: List<HealthIncident> = reportedIncidents): List<List<HealthIncident>> =
+    history.withIndex().groupBy(
+      keySelector = { (index, incident) -> incident.executionRef?.takeIf { incident.id.startsWith("ai.") } ?: index },
+      valueTransform = { it.value },
+    ).values.sortedBy { it.last().at }
 }
 
 internal data class HealthIssue(val id: String, val capabilities: List<HealthDiagnostic>) {
@@ -205,7 +219,7 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
           row.getInt("streak"), row.longOrNull("latency"), row.getLong("successes"), row.getLong("failures"),
           row.getLong("timeouts"), (0 until samples.length()).toList().takeLast(32).map(samples::getLong),
           row.getInt("attempts"), row.getLong("retry"), row.getLong("recoveries"),
-          row.optLong("technical_failures"), row.optLong("semantic_rejections"))
+          row.optLong("technical_failures"), row.optLong("semantic_rejections"), row.optLong("resolved_interpretations"))
       }.getOrNull() }.toMap(),
       (0 until incidents.length()).toList().takeLast(64).mapNotNull { index -> runCatching {
         val row = incidents.getJSONObject(index)
@@ -227,7 +241,7 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
         .put("streak", row.consecutiveFailures).put("latency", row.latencyMillis).put("successes", row.successes)
         .put("failures", row.failures).put("timeouts", row.timeouts).put("samples", JSONArray(row.durations))
         .put("attempts", row.recoveryAttempts).put("retry", row.retryAt).put("recoveries", row.recoveries)
-        .put("technical_failures", row.technicalFailures).put("semantic_rejections", row.semanticRejections)
+        .put("technical_failures", row.technicalFailures).put("semantic_rejections", row.semanticRejections).put("resolved_interpretations", row.resolvedInterpretations)
     })
     val incidents = JSONArray(snapshot.incidents.map { row ->
       JSONObject().put("id", row.id).put("code", row.code.name).put("at", row.at)
@@ -466,9 +480,10 @@ internal class CapabilityHealthEngine(
       latencyMillis = elapsed,
       successes = old.successes + if (operation && success) count else 0,
       failures = old.failures + if (operation && failure) count else 0,
+      resolvedInterpretations = old.resolvedInterpretations + if (operation && spec.id == "ai.router" && success) count else 0,
       technicalFailures = old.technicalFailures + if (operation && technicalFailure) count else 0,
       semanticRejections = old.semanticRejections + if (operation && semanticRejection) count else 0,
-      timeouts = old.timeouts + if (code == HealthCode.TIMEOUT) count else 0,
+      timeouts = old.timeouts + if (code in setOf(HealthCode.TIMEOUT, HealthCode.BUDGET_EXHAUSTED)) count else 0,
       durations = if (operation && samples.isNotEmpty()) (old.durations + samples.map { it.coerceAtLeast(0) }).takeLast(32) else old.durations,
       recoveryAttempts = if (success) 0 else old.recoveryAttempts,
       retryAt = if (success) 0 else old.retryAt,

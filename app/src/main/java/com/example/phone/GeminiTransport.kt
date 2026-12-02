@@ -2,7 +2,8 @@ package com.example.phone
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.RequestBody
@@ -45,6 +46,7 @@ internal object GeminiTransport {
     provider: Provider = Provider.GEMINI,
     modelRejected: ((String) -> Boolean)? = null,
     model: String? = null,
+    circuits: ModelQuotas = quotas,
   ): String {
     val service = provider.label
     val token = key()?.trim()?.takeIf { it.isNotBlank() }
@@ -53,10 +55,11 @@ internal object GeminiTransport {
       Provider.GEMINI -> mapOf("x-goog-api-key" to token)
       Provider.GROQ -> mapOf("Authorization" to "Bearer $token")
     }
-    val circuit = if (transport == null) quotas.circuit(provider, model ?: url, token) else null
+    val circuit = if (transport == null || circuits !== quotas) circuits.circuit(provider, model ?: url, token) else null
     val attempt = circuit?.acquire()
     if (circuit != null && attempt == null) throw DecisionException(
-      "$service limitó las solicitudes. Esperá antes de reintentar.", GeminiFailureKind.QUOTA, HealthCode.CIRCUIT_OPEN)
+      "$service está temporalmente suspendido. Esperá antes de reintentar.", GeminiFailureKind.UNAVAILABLE, HealthCode.CIRCUIT_OPEN)
+    val exchange = ProviderHttp.Exchange()
     val requestBytes = body.toByteArray(Charsets.UTF_8)
     val requestBody = object : RequestBody() {
       override fun contentType() = "application/json; charset=utf-8".toMediaType()
@@ -64,55 +67,67 @@ internal object GeminiTransport {
       override fun isOneShot() = true
       override fun writeTo(sink: BufferedSink) { sink.write(requestBytes) }
     }
+    val limit = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, timeoutMillis) } ?: timeoutMillis
+    fun complete(outcome: ProviderCircuit.Outcome) {
+      if (attempt != null) circuit?.complete(attempt, outcome)
+    }
     return try {
-      withTimeout(timeoutMillis) {
-        try {
-          val context = currentCoroutineContext()
-          context[SpeculationTrack]?.call()
-          context[InterpretationTimings]?.calledProvider()
-          ProviderHttp.postReadingHeaders(url, headers, requestBody,
-            ProviderHttp.Limits.json(timeoutMillis), transport) { status, header, input ->
-            val retry = if (status == 429) ProviderHttp.retryAfterMillis(status, header("Retry-After")) else null
-            if (circuit != null && attempt != null) {
-              val outcome = if (status == 429) ProviderCircuit.Outcome.Open(retry ?: 60_000L)
-                else ProviderCircuit.Outcome.Success
-              circuit.complete(attempt, outcome)
-            }
-            if (modelRejected != null) {
-              if (status == 404) throw ModelUnavailable()
-              if (status == 400) {
-                val errorBody = try {
-                  input().use { it.readBounded(MAX_RESPONSE_BYTES) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
-                } catch (_: OversizedErrorBody) {
-                  ""
-                }
-                if (modelRejected(errorBody)) throw ModelUnavailable()
-              }
-            }
-            ProviderHttp.classifyStatus(status)?.let { kind ->
-              val detail = if (status == 429) try {
-                input().use { it.readBounded(16_384) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
-              } catch (_: OversizedErrorBody) { null }
-              catch (_: java.io.IOException) { null } else null
-              val error = failure(service, kind)
-              throw DecisionException(error.message ?: service, error.kind,
-                providerHealth(status, detail) ?: error.operationalCode, retry)
-            }
-            input().use {
-              it.readBounded(MAX_RESPONSE_BYTES) { failure(service, ProviderHttp.FailureKind.TOO_LARGE) }.toString(Charsets.UTF_8)
-            }
+      val result = withTimeoutOrNull(limit) {
+        val context = currentCoroutineContext()
+        context[SpeculationTrack]?.call()
+        context[InterpretationTimings]?.calledProvider()
+        ProviderHttp.postReadingHeaders(url, headers, requestBody,
+          ProviderHttp.Limits.json(limit), transport, exchange) { status, header, input ->
+          ProviderHttp.classifyStatus(status)?.let { kind ->
+            val retry = ProviderHttp.retryAfterMillis(status, header("Retry-After"))
+            val detail = if (status == 429 || status == 400 && (modelRejected != null || provider == Provider.GROQ)) try {
+              input().use { it.readBounded(16_384) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
+            } catch (_: OversizedErrorBody) { null }
+            catch (_: java.io.IOException) { null } else null
+            if (modelRejected != null && (status == 404 || status == 400 && detail != null && modelRejected(detail))) throw ModelUnavailable()
+            val groqModelError = provider == Provider.GROQ && status == 400 && detail != null &&
+              runCatching { org.json.JSONObject(detail).getJSONObject("error").optString("code") }.getOrNull() in
+                setOf("model_not_found", "model_decommissioned", "model_not_available")
+            val error = failure(service, if (groqModelError) ProviderHttp.FailureKind.UNAVAILABLE else kind)
+            throw DecisionException(error.message ?: service, error.kind,
+              when {
+                groqModelError -> HealthCode.MODEL
+                kind == ProviderHttp.FailureKind.INVALID_REQUEST -> HealthCode.HTTP_REQUEST_REJECTED
+                else -> providerHealth(status, detail) ?: error.operationalCode
+              }, retry)
           }
-        } catch (error: CancellationException) {
-          throw error
-        } catch (error: ModelUnavailable) {
-          throw error
-        } catch (error: DecisionException) {
-          throw error
-        } catch (error: Exception) {
-          val kind = ProviderHttp.classify(error)
-          throw failure(service, if (kind == ProviderHttp.FailureKind.TIMEOUT) kind else ProviderHttp.FailureKind.NETWORK)
+          input().use {
+            it.readBounded(MAX_RESPONSE_BYTES) { failure(service, ProviderHttp.FailureKind.TOO_LARGE) }.toString(Charsets.UTF_8)
+          }
         }
+      } ?: throw failure(service, ProviderHttp.FailureKind.TIMEOUT)
+      currentCoroutineContext().ensureActive()
+      complete(ProviderCircuit.Outcome.Success)
+      result
+    } catch (error: CancellationException) {
+      throw error
+    } catch (error: ModelUnavailable) {
+      complete(ProviderCircuit.Outcome.Neutral)
+      throw error
+    } catch (error: Exception) {
+      currentCoroutineContext().ensureActive()
+      val classified = error as? DecisionException ?: failure(service, ProviderHttp.classify(error)).let { failure ->
+        ProviderHttp.networkHealth(error, exchange)?.let { DecisionException(failure.message ?: service, failure.kind, it) } ?: failure
       }
+      val groq = provider == Provider.GROQ
+      val outcome = when (classified.kind) {
+        GeminiFailureKind.QUOTA -> ProviderCircuit.Outcome.Open(classified.retryAfterMillis ?: 60_000L)
+        GeminiFailureKind.AUTH -> if (groq) ProviderCircuit.Outcome.Open(5 * 60_000L) else ProviderCircuit.Outcome.Neutral
+        GeminiFailureKind.UNAVAILABLE -> if (groq) ProviderCircuit.Outcome.Open(60_000L) else ProviderCircuit.Outcome.Neutral
+        GeminiFailureKind.NETWORK, GeminiFailureKind.TIMEOUT, GeminiFailureKind.SERVER -> when {
+          !groq -> ProviderCircuit.Outcome.Neutral
+          classified.retryAfterMillis != null -> ProviderCircuit.Outcome.Open(checkNotNull(classified.retryAfterMillis))
+          else -> ProviderCircuit.Outcome.Failure
+        }
+        else -> ProviderCircuit.Outcome.Neutral
+      }
+      complete(outcome)
+      throw classified
     } finally {
       if (attempt != null) circuit?.abandon(attempt)
     }
@@ -125,7 +140,7 @@ internal object GeminiTransport {
     ProviderHttp.FailureKind.QUOTA -> DecisionException("$service alcanzó su cuota. Esperá antes de reintentar; el pedido se conserva.", GeminiFailureKind.QUOTA)
     ProviderHttp.FailureKind.UNAVAILABLE -> DecisionException("El servicio de $service no está disponible para esta cuenta. El pedido se conserva.", GeminiFailureKind.UNAVAILABLE)
     ProviderHttp.FailureKind.SERVER -> DecisionException("$service tiene un problema temporal. El pedido se conserva para reintentar.", GeminiFailureKind.SERVER)
-    ProviderHttp.FailureKind.INVALID_REQUEST -> DecisionException("$service rechazó la solicitud. El pedido se conserva.", GeminiFailureKind.INVALID_REQUEST)
+    ProviderHttp.FailureKind.INVALID_REQUEST -> DecisionException("$service rechazó el formato de la solicitud. El pedido se conserva.", GeminiFailureKind.INVALID_REQUEST, HealthCode.HTTP_REQUEST_REJECTED)
     ProviderHttp.FailureKind.TOO_LARGE -> DecisionException("La respuesta de $service es demasiado grande. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
     ProviderHttp.FailureKind.NETWORK -> DecisionException("No se pudo conectar con $service. El pedido se conserva.", GeminiFailureKind.NETWORK)
     ProviderHttp.FailureKind.INVALID_RESPONSE, ProviderHttp.FailureKind.CANCELLED ->
