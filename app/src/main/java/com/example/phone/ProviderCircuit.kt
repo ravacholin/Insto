@@ -56,7 +56,11 @@ internal class ProviderCircuit(
         if (attempt.probe) epoch++
         false
       }
-      Outcome.Neutral -> false
+      Outcome.Neutral -> {
+        // A later probe can start before this attempt reaches its finally block.
+        if (attempt.probe) epoch++
+        false
+      }
     }
   }
 

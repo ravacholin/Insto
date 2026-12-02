@@ -89,7 +89,7 @@ internal fun CapabilityHealthSettings() {
   LaunchedEffect(engine) { engine.load() }
   val now = System.currentTimeMillis()
   val checksById = engine.checks
-  val checks = checksById.values.sortedBy { it.label }
+  val checks = checksById.values.filterNot { it.id == "ai.groq" }.sortedBy { it.label }
   val rows = checks.associateWith { snapshot.diagnostics[it.id]?.at(now) ?: engine.result(it.id) }
   val overview = HealthOverview(rows.values)
   Text("Verificadas ${overview.verified} · Disponibles ${overview.available} · Avisos ${overview.issues.size} · " +
@@ -97,6 +97,12 @@ internal fun CapabilityHealthSettings() {
   Button(onClick = { runCheck { engine.checkAll(); "Comprobación general terminada." } }, enabled = job == null) {
     Text("Ejecutar diagnóstico general")
   }
+  OutlinedButton(onClick = { runCheck {
+    com.example.phone.AiHealthProbe.run(
+      com.example.phone.GeminiSettings(context)::readKey,
+      com.example.speech.GroqKeyStore(context)::readValue,
+    )
+  } }, enabled = job == null) { Text("Probar servicios de IA") }
   OutlinedButton(onClick = { runCheck { "Recuperaciones verificadas: ${runtime.recover()}." } }, enabled = job == null) {
     Text("Intentar recuperación segura")
   }
@@ -142,8 +148,8 @@ internal fun CapabilityHealthSettings() {
       if (!row.observation.code.confirmed && row.state.available == false) Text("Causa sin confirmar")
       row.observation.code.action?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
       when (spec.id) {
-        "ai.router" -> Text("Interpretaciones resueltas ${row.successes} · Rechazos semánticos ${row.semanticRejections} · " +
-          "Fallos técnicos ${row.technicalFailures}", style = MaterialTheme.typography.bodySmall)
+        "ai.router" -> Text("Interpretaciones resueltas desde esta actualización ${row.resolvedInterpretations} · " +
+          "Desde el PR #135: rechazos semánticos ${row.semanticRejections}, fallos técnicos ${row.technicalFailures}", style = MaterialTheme.typography.bodySmall)
         "instinct.publication" -> Text("Lotes confirmados ${row.successes} · Fallos de publicación ${row.failures}",
           style = MaterialTheme.typography.bodySmall)
       }
@@ -170,16 +176,19 @@ internal fun CapabilityHealthSettings() {
   HorizontalDivider()
   TextButton(onClick = { history = !history }) { Text(if (history) "Ocultar incidentes" else "Historial de incidentes") }
   if (history) {
-    val incidents = snapshot.reportedIncidents
+    val incidents = snapshot.incidentGroups()
     if (incidents.isEmpty()) Text("Todavía no hay incidentes registrados.")
-    incidents.takeLast(12).asReversed().forEach { entry ->
-      val label = engine.checks[entry.id]?.label ?: "Dispositivo"
-      val result = when (entry.recovery) {
-        true -> "Recuperación verificada."
-        false -> "Recuperación sin verificar."
-        null -> entry.code.detail
+    incidents.takeLast(12).asReversed().forEach { entries ->
+      val details = entries.joinToString("\n") { entry ->
+        val label = engine.checks[entry.id]?.label ?: "Dispositivo"
+        val result = when (entry.recovery) {
+          true -> "Recuperación verificada."
+          false -> "Recuperación sin verificar."
+          null -> entry.code.detail
+        }
+        "$label · $result"
       }
-      Text("${formatHealthTime(entry.at)} · $label · $result")
+      Text("${formatHealthTime(entries.last().at)} · $details")
     }
   }
   HorizontalDivider()

@@ -94,22 +94,50 @@ internal object ProviderHttp {
     else -> FailureKind.INVALID_RESPONSE
   }
 
+  /** Sanitized phase when the socket or its peer failed before a complete HTTP response. */
+  fun networkHealth(error: Throwable, exchange: Exchange): HealthCode? = when (error) {
+    is java.net.UnknownHostException -> HealthCode.DNS
+    is javax.net.ssl.SSLException -> HealthCode.TLS
+    is java.net.ConnectException, is java.net.NoRouteToHostException -> HealthCode.CONNECT
+    is java.net.ProtocolException -> HealthCode.HTTP_RESPONSE
+    is IOException -> exchange.failurePhase.takeUnless { error is InterruptedIOException }
+    else -> null
+  }
+
+  /** Used only by interpretation. Contains no addresses, headers or payload. */
+  class Exchange {
+    @Volatile var failurePhase: HealthCode? = null
+  }
+
   private class Timings : EventListener() {
-    private var dns = 0L
-    private var tls = 0L
-    private var total = 0L
-    override fun dnsStart(call: Call, domainName: String) { dns = System.nanoTime() }
-    override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<java.net.InetAddress>) {
-      total += System.nanoTime() - dns
+    private var setupStarted: Long? = null
+    private fun phase(call: Call, code: HealthCode) {
+      call.request().tag(Exchange::class.java)?.failurePhase = code
     }
-    override fun secureConnectStart(call: Call) { tls = System.nanoTime() }
-    override fun secureConnectEnd(call: Call, handshake: okhttp3.Handshake?) {
-      total += System.nanoTime() - tls
+
+    override fun dnsStart(call: Call, domainName: String) {
+      beginSetup()
+      phase(call, HealthCode.DNS)
+    }
+
+    override fun connectStart(call: Call, inetSocketAddress: java.net.InetSocketAddress, proxy: java.net.Proxy) {
+      beginSetup()
+      phase(call, HealthCode.CONNECT)
+    }
+
+    override fun secureConnectStart(call: Call) = phase(call, HealthCode.TLS)
+    override fun requestHeadersEnd(call: Call, request: Request) = phase(call, HealthCode.NETWORK)
+    override fun requestBodyEnd(call: Call, byteCount: Long) = phase(call, HealthCode.HTTP_RESPONSE)
+    override fun responseHeadersStart(call: Call) = phase(call, HealthCode.HTTP_RESPONSE)
+
+    private fun beginSetup() {
+      if (setupStarted == null) setupStarted = System.nanoTime()
     }
     override fun connectionAcquired(call: Call, connection: Connection) {
       // Solo los proveedores de interpretación alimentan sus métricas; otro host no se etiqueta como Gemini.
+      if (call.request().method != "POST" || call.request().url.encodedPath.endsWith("/audio/transcriptions")) return
       val provider = providerFor(call.request().url.host) ?: return
-      val millis = total / 1_000_000
+      val millis = setupStarted?.let { (System.nanoTime() - it) / 1_000_000 } ?: return
       GeminiDiagnostics.connection(provider, millis)
       connectionLogger?.invoke("${provider.label}_connection_ms=$millis")
     }
@@ -248,10 +276,12 @@ internal object ProviderHttp {
     body: RequestBody,
     limits: Limits,
     transport: Interceptor? = null,
+    exchange: Exchange? = null,
     read: (Int, (String) -> String?, () -> InputStream) -> T,
   ): T {
     val request = Request.Builder().url(url).post(body)
       .tag(Limits::class.java, limits)
+      .tag(Exchange::class.java, exchange)
       .apply { headers.forEach { (name, value) -> header(name, value) } }
       .build()
     return execute(client.with(transport), request, limits) { response ->

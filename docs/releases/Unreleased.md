@@ -3,6 +3,19 @@
 - Los acuses de ejecución del buzón quedan pendientes en el diario hasta que la bitácora confirma el evento. Se correlacionan por el UUID de la orden.
 - El router registra el resultado de la interpretación y el Centro de salud distingue los rechazos semánticos, las fallas técnicas y la publicación en la bitácora.
 
+## Resiliencia de la interpretación remota
+
+- Groq mantiene `openai/gpt-oss-20b` con razonamiento bajo. El verificador pide un único booleano con JSON Schema estricto y un máximo de 192 tokens de finalización. Se excluye el razonamiento de la respuesta con `include_reasoning: false`. Groq documenta que GPT-OSS no admite `reasoning_format: hidden`. La extracción conserva JSON Object Mode y su presupuesto de 2.560 tokens. El contrato incluye campos todavía ausentes en borradores y categorías del registro local. Migrarlos a un esquema estricto requeriría adaptar el contrato y medir los resultados con el corpus real. [Razonamiento en Groq](https://console.groq.com/docs/reasoning) · [Structured Outputs](https://console.groq.com/docs/structured-outputs)
+- La verificación y la extracción de Groq comparten el circuito por modelo y credencial. Dos fallos transitorios suspenden los pedidos por 30 s. Una cuota usa `Retry-After` o 60 s. Un modelo no disponible pausa 60 s y un rechazo de credenciales pausa 5 min. Cambiar la clave abre una nueva entrada del circuito. Al vencer la pausa se admite una sola solicitud de prueba. Una cancelación libera la prueba y una falla en esa prueba vuelve a suspender los pedidos.
+- Si Decisions aprueba la seguridad pero Groq falla al verificar, el router recurre a la extracción estructurada de Gemini. Usa la propuesta anticipada si ya existe y exige que coincida con la categoría y conserve pasos y parámetros. Los planes pasan por el guard semántico y la confirmación. Una negativa de Groq descarta la propuesta. Si Decisions o la extracción primaria fallan, Groq sigue disponible como respaldo.
+- El Groq compartido empieza a extraer cuando se necesita. También se eliminó el reenvío de una extracción anticipada que ya falló durante el mismo turno. Se mantienen los topes de 1,5 s para verificar, 4 s para Decisions, 6 s para el fallback y 12 s para el recorrido remoto. El transporte reserva 50 ms dentro del plazo de etapa para clasificar su propio timeout y cancelar la llamada. La conexión HTTP se limita al presupuesto del transporte y a un máximo de 5 s.
+- Salud distingue errores de DNS, conexión, TLS, HTTP, generación, credenciales, cuota, modelo y contrato. Las cancelaciones no cuentan como fallas de proveedor. El historial agrupa las observaciones técnicas con una referencia aleatoria por interpretación. El informe conserva los totales históricos, distingue los contadores clasificados del PR #135 y registra verificación y extracción de Groq en filas nuevas. Los totales con distintos períodos no se usan para calcular tasas.
+- **Centro de salud → Probar servicios de IA** comprueba Decisions, extracción estructurada de Gemini, verificación de Groq y el recorrido de fallback. Envía una frase fija, comprueba que la interpretación sea un temporizador de diez minutos y muestra la latencia y el siguiente paso ante un error. La prueba del fallback simula la falla de Decisions y hace la extracción real de Groq. Las pruebas se hacen a demanda y solo interpretan la frase.
+
+La verificación local completó `assembleDebug` y `lintDebug` y aprobó 1.126 pruebas JVM bloqueantes, 39 de Apps Script y 10 del relé. Se omitió la evaluación opcional con proveedores reales. La suite informativa ejecutó 545 pruebas y reprodujo exactamente las 19 fallas registradas por el PR #135. [Ejecución de referencia](https://github.com/ravacholin/Insto/actions/runs/46773268652/job/143096390877)
+
+En un teléfono físico queda comprobar una corrida con las claves reales y medir latencia, calidad y truncamientos del verificador, así como los percentiles por tipo de conexión. También conviene verificar la vista previa, cancelar antes de confirmar y contrastar el historial y el JSON exportado al probar una red interrumpida.
+
 ## Robustez del asistente
 
 - Deshacer espera la confirmación de Android y usa un reloj monotónico. Toma el valor aplicado de la lectura que verificó el comando y comprueba que siga vigente antes de restaurarlo.
@@ -10,7 +23,7 @@
 - Rutinas y accesos rápidos se guardan juntos con identidad persistente. Se conservan los archivos legados para la migración. Las marcas ambiguas permiten desfijar sin borrar la rutina.
 - La comprobación de efectos despachados continúa si se cierra el panel. Las alarmas, temporizadores y eventos del panel se anotan antes de enviarlos a Android. Si el proceso se interrumpe y no hay confirmación, el historial los muestra como inciertos.
 - Las operaciones sobre un mismo ajuste se coordinan dentro del proceso. El Centro de salud suma latencia de apertura, micrófono, interpretación, despacho y verificación, y recuentos de llamadas IA por pedido medido.
-- Si una extracción anticipada agota su plazo, la extracción requerida puede usar el presupuesto restante del pedido. Las pausas por cuota se comparten por proveedor, modelo y credencial. Groq Whisper sigue siendo el transcriptor principal y el reconocimiento local queda como respaldo configurable.
+- Groq Whisper sigue siendo el transcriptor principal y el reconocimiento local queda como respaldo configurable.
 - CI verifica compilación, lint y una selección de recorridos críticos. El APK se publica después de completar el conjunto bloqueante.
 
 ## Panel: verificación asíncrona, Deshacer fiel y destino estable

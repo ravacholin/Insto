@@ -25,7 +25,7 @@ internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, per
   val records = diagnostics.values.filter { it.id in allowed && !it.id.startsWith("omniremote.device.") }
     .sortedBy { it.id }
   val history = reportedIncidents.filter { it.id in allowed && !it.id.startsWith("omniremote.device.") }
-  val overview = HealthOverview(records.map { it.at(now) })
+  val overview = HealthOverview(records.filterNot { it.id == "ai.groq" }.map { it.at(now) })
   return JSONObject().put("version", 1).put("generated_at", now)
     .put("summary", JSONObject()
       .put("issues", JSONArray(overview.issues.map { issue ->
@@ -40,16 +40,22 @@ internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, per
         .put("p50_ms", row.percentile(50)).put("p95_ms", row.percentile(95)).put("timeouts", row.timeouts)
         .put("recoveries", row.recoveries).apply {
           if (row.id == "ai.router") {
+            put("successes_and_failures_scope", "all_recorded_versions")
+            put("resolved_interpretations", row.resolvedInterpretations)
+            put("resolved_interpretations_since", "groq_resilience")
+            put("classified_failures_since", "pr_135")
             put("technical_failures", row.technicalFailures)
             put("semantic_rejections", row.semanticRejections)
           }
+          if (row.id == "ai.groq") put("counter_scope", "verification_and_extraction_until_groq_resilience")
           if (row.id == "instinct.publication") put("publication_failures", row.failures)
         }
     }))
+    .put("recent_correlated_ai_incidents", incidentGroups(history.filter { it.id.startsWith("ai.") && it.executionRef != null }).size)
     .put("performance", JSONObject(performance).takeIf { performance.isNotEmpty() })
     .put("incidents", JSONArray(history.map { row ->
       JSONObject().put("id", row.id).put("code", row.code.name).put("at", row.at)
-        .put("stage", row.stage?.name).put("recovered", row.recovery).put("occurrences", row.occurrences)
+        .put("stage", row.stage?.name).put("interpretation_ref", row.executionRef?.takeIf { row.id.startsWith("ai.") }).put("recovered", row.recovery).put("occurrences", row.occurrences)
     })).toString(2)
 }
 

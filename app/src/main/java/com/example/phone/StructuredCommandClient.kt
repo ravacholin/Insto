@@ -2,7 +2,7 @@ package com.example.phone
 
 import java.util.Calendar
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.currentCoroutineContext
 import okhttp3.Interceptor
 import org.json.JSONArray
 import org.json.JSONObject
@@ -28,26 +28,29 @@ class StructuredCommandClient(
     val input = request.modelInput()
     if (input.isBlank() || input.length > 16000) throw DecisionException("El pedido o su contexto es demasiado largo. Se conserva para editarlo.", GeminiFailureKind.INVALID_REQUEST)
     val payload = buildRequest(input, request.now).toString()
-    return GeminiDiagnostics.measure("ai.llm") { withTimeout(timeoutMillis) {
+    val budget = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, timeoutMillis) } ?: timeoutMillis
+    return GeminiDiagnostics.measure("ai.llm") {
       val started = System.nanoTime()
       var model = PRIMARY_MODEL
       val body = try {
-        post(payload, PRIMARY_MODEL, timeoutMillis,
+        post(payload, PRIMARY_MODEL, budget,
           modelRejected = ::isModelError)
       } catch (_: GeminiTransport.ModelUnavailable) {
         model = FALLBACK_MODEL
-        val remaining = timeoutMillis - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+        val remaining = budget - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
         if (remaining <= 0) {
           throw DecisionException("Gemini tardó demasiado. El pedido se conserva.", GeminiFailureKind.TIMEOUT)
         }
         post(payload, FALLBACK_MODEL, remaining)
       }
-      val result = try { parseInterpretation(body, request.now) } catch (_: Exception) {
+      val result = try { parseInterpretation(body, request.now) } catch (error: DecisionException) {
+        throw error
+      } catch (_: Exception) {
         throw DecisionException("Respuesta inválida de la extracción de Gemini. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
       }
       GeminiDiagnostics.extractionModel(model)
       result
-    } }
+    }
   }
 
   private suspend fun post(
@@ -79,7 +82,9 @@ class StructuredCommandClient(
       val candidates = JSONObject(body).getJSONArray("candidates")
       require(candidates.length() == 1)
       val candidate = candidates.getJSONObject(0)
-      require(candidate.getString("finishReason") == "STOP")
+      if (candidate.getString("finishReason") != "STOP") {
+        throw DecisionException("Gemini interrumpió la generación.", GeminiFailureKind.INVALID_RESPONSE, HealthCode.GENERATION)
+      }
       val parts = candidate.getJSONObject("content").getJSONArray("parts")
       require(parts.length() == 1)
       return JSONObject(parts.getJSONObject(0).getString("text"))

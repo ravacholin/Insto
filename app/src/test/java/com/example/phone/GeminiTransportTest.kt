@@ -70,7 +70,7 @@ class GeminiTransportTest {
       else exchange.awaitCancel()
     }
     val error = runCatching { StructuredCommandClient({ "key" }, http, 1000).extract("pedido") }.exceptionOrNull()
-    assertTrue(error is TimeoutCancellationException)
+    assertEquals(GeminiFailureKind.TIMEOUT, (error as DecisionException).kind)
     assertEquals(2, http.exchanges.size)
     val fallback = http.exchanges[1]
     assertTrue(fallback.isCanceled)
@@ -89,9 +89,10 @@ class GeminiTransportTest {
     assertFalse(http.last.bodyText().contains("private-key"))
   }
   @Test fun groqUsesBearerAuthAndAcceptsOnlyAnExplicitConfirmation() = runBlocking {
-    for ((answer, expected) in listOf("SI" to VerificationResult.Confirmed, " sí. " to VerificationResult.Confirmed,
-      "No." to VerificationResult.Denied, "SI, ejecutalo" to null)) {
-      val http = FakeHttp.json(200, """{"choices":[{"finish_reason":"stop","message":{"content":"$answer"}}]}""")
+    for ((answer, expected) in listOf("""{"confirmed":true}""" to VerificationResult.Confirmed,
+      """{"confirmed":false}""" to VerificationResult.Denied, """{"confirmed":"true"}""" to null, "SI" to null)) {
+      val http = FakeHttp.json(200, JSONObject().put("choices", org.json.JSONArray().put(JSONObject()
+        .put("finish_reason", "stop").put("message", JSONObject().put("content", answer)))).toString())
       val verifier = GroqIntentVerifier({ "private-key" }, http)
       val result = verifier.confirm(InterpretationRequest("cortá Spotify"), "media_stop_spotify")
       if (expected != null) assertEquals(expected, result)
@@ -102,7 +103,12 @@ class GeminiTransportTest {
       val request = JSONObject(http.last.bodyText())
       assertEquals("openai/gpt-oss-20b", request.getString("model"))
       assertEquals("low", request.getString("reasoning_effort"))
-      assertEquals(256, request.getInt("max_completion_tokens"))
+      assertEquals(192, request.getInt("max_completion_tokens"))
+      assertFalse(request.getBoolean("include_reasoning"))
+      assertFalse(request.has("reasoning_format"))
+      val format = request.getJSONObject("response_format")
+      assertEquals("json_schema", format.getString("type"))
+      assertTrue(format.getJSONObject("json_schema").getBoolean("strict"))
       assertEquals("cortá Spotify", request.getJSONArray("messages").getJSONObject(1).getString("content"))
     }
     val missing = GroqIntentVerifier({ null }, FakeHttp { error("No network without credentials") })
@@ -116,12 +122,107 @@ class GeminiTransportTest {
       FakeHttp.json(429, """{"error":{"code":"insufficient_quota"}}""") to HealthCode.QUOTA,
       FakeHttp.json(429, "{}") to HealthCode.RATE_LIMIT,
       FakeHttp { throw java.io.IOException("offline") } to HealthCode.NETWORK,
+      FakeHttp { throw java.net.ConnectException() } to HealthCode.CONNECT,
+      FakeHttp { throw javax.net.ssl.SSLException("test") } to HealthCode.TLS,
+      FakeHttp { throw java.net.ProtocolException() } to HealthCode.HTTP_RESPONSE,
+      FakeHttp.json(200, """{"choices":[{"finish_reason":"length","message":{"content":""}}]}""") to HealthCode.GENERATION,
     )
     for ((http, expected) in cases) {
       val verified = GroqIntentVerifier({ "groq-key" }, http).confirm(request, "vibrate_on")
       assertEquals(expected, (verified as VerificationResult.Failed).failure.healthCode())
       assertEquals(1, http.exchanges.size)
     }
+  }
+
+  @Test fun groqCircuitHandlesConnectionTimeoutAndOneRecoveryProbe() = runBlocking {
+    var now = 0L
+    val circuits = GeminiTransport.ModelQuotas { now }
+    suspend fun post(http: FakeHttp, timeout: Long = 1_000): String =
+      GeminiTransport.post({ "key" }, "{}", "https://api.groq.com/openai/v1/chat/completions",
+        http, timeout, GeminiTransport.Provider.GROQ, model = "model", circuits = circuits)
+
+    val dns = FakeHttp { throw java.net.UnknownHostException("test") }
+    assertEquals(HealthCode.DNS, (runCatching { post(dns) }.exceptionOrNull() as DecisionException).operationalCode)
+    val stalled = FakeHttp { it.awaitCancel() }
+    assertEquals(HealthCode.TIMEOUT, (runCatching { post(stalled, 150) }.exceptionOrNull() as DecisionException).operationalCode)
+    val ok = FakeHttp.json(200, "{}")
+    assertEquals(HealthCode.CIRCUIT_OPEN, (runCatching { post(ok) }.exceptionOrNull() as DecisionException).operationalCode)
+    assertTrue(ok.exchanges.isEmpty())
+
+    now = 30_000
+    val probeHttp = FakeHttp { it.awaitCancel() }
+    val probe = async { post(probeHttp, 5_000) }
+    withTimeout(2_000) { while (probeHttp.exchanges.isEmpty()) delay(5) }
+    assertEquals(HealthCode.CIRCUIT_OPEN, (runCatching { post(ok) }.exceptionOrNull() as DecisionException).operationalCode)
+    probe.cancelAndJoin()
+    assertEquals("{}", post(ok))
+    assertEquals("{}", post(ok))
+  }
+
+  @Test fun anOldNeutralProbeCannotReleaseTheNextProbe() {
+    var now = 0L
+    val circuit = ProviderCircuit(1, 100, clock = { now })
+    circuit.complete(checkNotNull(circuit.acquire()), ProviderCircuit.Outcome.Failure)
+    now = 100
+    val first = checkNotNull(circuit.acquire())
+    circuit.complete(first, ProviderCircuit.Outcome.Neutral)
+    val second = checkNotNull(circuit.acquire())
+    assertTrue(second.probe)
+    circuit.abandon(first)
+    assertNull(circuit.acquire())
+    circuit.complete(second, ProviderCircuit.Outcome.Success)
+    assertFalse(checkNotNull(circuit.acquire()).probe)
+  }
+
+  @Test fun groqCircuitDistinguishesQuotaAuthModelAndServer() = runBlocking {
+    var now = 0L
+    val circuits = GeminiTransport.ModelQuotas { now }
+    suspend fun post(http: FakeHttp, key: String = "key"): String =
+      GeminiTransport.post({ key }, "{}", "https://api.groq.com/openai/v1/chat/completions",
+        http, 1_000, GeminiTransport.Provider.GROQ, model = "model", circuits = circuits)
+    suspend fun error(http: FakeHttp) = (runCatching { post(http) }.exceptionOrNull() as DecisionException).operationalCode
+
+    val quota = FakeHttp { FakeHttp.Reply(429, "{}", headers = mapOf("Retry-After" to "2")) }
+    val ok = FakeHttp.json(200, "{}")
+    assertEquals(HealthCode.RATE_LIMIT, error(quota))
+    now = 1_999
+    assertEquals(HealthCode.CIRCUIT_OPEN, error(ok))
+    now = 2_000
+    assertEquals(HealthCode.MODEL, error(FakeHttp.json(400, """{"error":{"code":"model_decommissioned"}}""")))
+    now += 60_000
+    assertEquals(HealthCode.PROVIDER_DOWN, error(FakeHttp.json(500, "{}")))
+    assertEquals(HealthCode.CIRCUIT_OPEN, error(ok))
+    now += 30_000
+    assertEquals(HealthCode.CREDENTIAL_REJECTED, error(FakeHttp.json(401, "{}")))
+    assertEquals(HealthCode.CIRCUIT_OPEN, error(ok))
+    assertEquals("{}", post(ok, "replacement"))
+    assertEquals(1, ok.exchanges.size)
+  }
+
+  @Test fun manualAiProbeInterpretsTheFixedRequestWithFourCalls() = runBlocking {
+    val proposal = """{"kind":"plan","steps":[{"id":"s1","command":{"type":"timer","seconds":600}}]}"""
+    val probabilities = JSONObject()
+    val choices = GeminiDecisionsClient.choices.keys
+    choices.forEach { probabilities.put(it, if (it == "timer") .99 else .01 / (choices.size - 1)) }
+    val decision = JSONObject().put("answers", JSONObject()
+      .put("action", JSONObject().put("type", "choice").put("choice", "timer")
+        .put("probabilities", probabilities).put("confidence", .99))
+      .put("unconditional", JSONObject().put("type", "noul").put("noul", .99).put("confidence", .99)))
+    val gemini = FakeHttp { exchange ->
+      FakeHttp.Reply(200, if (exchange.path.endsWith("/decisions")) decision.toString() else response(proposal))
+    }
+    val groq = FakeHttp { exchange ->
+      val type = JSONObject(exchange.bodyText()).getJSONObject("response_format").getString("type")
+      val content = if (type == "json_schema") """{"confirmed":true}""" else proposal
+      FakeHttp.Reply(200, JSONObject().put("choices", org.json.JSONArray().put(JSONObject()
+        .put("finish_reason", "stop").put("message", JSONObject().put("content", content)))).toString())
+    }
+    val report = AiHealthProbe.run({ "gemini-private" }, { "groq-private" }, gemini, groq)
+    assertEquals(2, gemini.exchanges.size)
+    assertEquals(2, groq.exchanges.size)
+    assertEquals(1, gemini.exchanges.count { it.path.endsWith("/decisions") })
+    assertEquals(4, report.lines().count { HealthCode.VERIFIED.detail in it && " ms " in it })
+    assertFalse(report.contains("-private"))
   }
 
   @Test fun independentGroqInterpretsTypedJsonWithTheExistingDraftValidation() = runBlocking {
@@ -154,7 +255,7 @@ class GeminiTransportTest {
   }
 
   @Test fun decisionsHttpErrorsAndBadJsonCallOnlyGroqForTheBackup() = runBlocking {
-    for (status in listOf(429, 500, 502, 503, 504, 404, 200)) {
+    for (status in listOf(400, 429, 500, 502, 503, 504, 404, 200)) {
       val google = FakeHttp.json(status, "invalid-provider-response")
       val router = HybridPhoneRouter({ true }, GeminiDecisionsClient({ "gemini-key" }, google))
       var groqCalls = 0
