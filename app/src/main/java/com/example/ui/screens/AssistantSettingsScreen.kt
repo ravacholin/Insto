@@ -23,7 +23,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,15 +38,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.example.data.FloatingPillMode
-import com.example.data.OrbHoldBehavior
-import com.example.data.VolumeKeyTrigger
-import com.example.data.WhatsAppFlavor
+import com.example.data.AssistantRoutingSettings
+import com.example.phone.AssistantRouting
 import com.example.speech.StoredKey
 import com.example.ui.AccessibilitySetup
 import com.example.ui.PingAssistUiState
 import com.example.ui.components.SettingsCategory
-import com.example.ui.components.SettingsChoices
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsGroupHeader
 import com.example.ui.components.SettingsSwitch
@@ -78,22 +74,6 @@ private class SettingsEntry(
 
 private class SettingsGroup(val title: String, val entries: List<SettingsEntry>)
 
-internal fun pillModeLabel(mode: FloatingPillMode): String = when (mode) {
-  FloatingPillMode.OFF -> "Oculto"
-  FloatingPillMode.CAR_OR_BLUETOOTH_ONLY -> "Solo en el auto o con Bluetooth"
-  FloatingPillMode.ALWAYS_ON -> "Siempre visible"
-  FloatingPillMode.ALWAYS_EXCEPT_FULLSCREEN -> "Ocultar en pantalla completa y video"
-}
-
-private fun volumeLabel(trigger: VolumeKeyTrigger): String = when (trigger) {
-  VolumeKeyTrigger.DISABLED -> "Desactivado"
-  VolumeKeyTrigger.VOLUME_DOWN_HOLD -> "Bajar volumen"
-  VolumeKeyTrigger.VOLUME_UP_HOLD -> "Subir volumen"
-}
-
-private fun holdLabel(behavior: OrbHoldBehavior): String =
-  if (behavior == OrbHoldBehavior.PROGRESSIVE_CHAT_THEN_AUDIO) "Grabar después de 2,5 s" else "Grabar después de 0,3 s"
-
 private fun normalized(text: String): String =
   Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
 
@@ -108,10 +88,6 @@ internal fun AssistantSettingsScreen(
   onOpenProviderSettings: () -> Unit,
   onOpenLearnedPhrases: () -> Unit,
   onConfigurationImported: () -> Unit,
-  onSelectOrbHoldBehavior: (OrbHoldBehavior) -> Unit,
-  onSelectWhatsAppFlavor: (WhatsAppFlavor) -> Unit,
-  onSelectVolumeKeyTrigger: (VolumeKeyTrigger) -> Unit,
-  onSelectFloatingPillMode: (FloatingPillMode) -> Unit,
   onToggleEyesFreeCues: (Boolean) -> Unit,
   onTestAudioCue: () -> Unit,
   onToggleBoomerangReturn: (Boolean) -> Unit,
@@ -201,39 +177,6 @@ internal fun AssistantSettingsScreen(
         HorizontalDivider()
         AutoSendDiagnostics(prefs.preferredFlavor)
       },
-      SettingsEntry("volume", "Botón de volumen", "Volumen: ${volumeLabel(prefs.volumeKeyTrigger).lowercase()}",
-        "mantener presionado tecla atajo") {
-        Text("Mantener presionado un botón de volumen", style = MaterialTheme.typography.titleMedium)
-        SettingsChoices(VolumeKeyTrigger.entries, prefs.volumeKeyTrigger, onSelectVolumeKeyTrigger, label = ::volumeLabel)
-      },
-      SettingsEntry("pill", "Botón flotante", "Botón flotante: ${pillModeLabel(prefs.floatingPillMode).lowercase()}",
-        "burbuja pastilla flotante pantalla completa video") {
-        SettingsDescription("Arrastralo a cualquier borde; se queda donde lo dejás. Se atenúa cuando no lo usás.")
-        SettingsChoices(FloatingPillMode.entries, prefs.floatingPillMode, onSelectFloatingPillMode, label = ::pillModeLabel,
-          itemModifier = { Modifier.testTag("pill_mode_${it.name.lowercase()}") })
-      },
-      SettingsEntry("whatsapp", "WhatsApp y botón principal",
-        "${if (prefs.preferredFlavor == WhatsAppFlavor.AUTO) "WhatsApp automático" else prefs.preferredFlavor.label} · " +
-          holdLabel(prefs.orbHoldBehavior).lowercase(),
-        "notas de voz audio orbe chat business") {
-        if (!system.installedWhatsApp.hasAnyWhatsApp) {
-          Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.tertiaryContainer) {
-            Text("WhatsApp no está instalado. Insto usará un enlace para abrir el chat.", Modifier.padding(12.dp))
-          }
-        }
-        Text("Aplicación para abrir chats", style = MaterialTheme.typography.titleMedium)
-        SettingsChoices(WhatsAppFlavor.entries, prefs.preferredFlavor, onSelectWhatsAppFlavor, label = {
-          if (it == WhatsAppFlavor.AUTO) "Detectar automáticamente" else it.label
-        })
-        HorizontalDivider()
-        Text("Atajo a WhatsApp de la pantalla principal", style = MaterialTheme.typography.titleMedium)
-        SettingsDescription("Tocá para abrir el chat. Mantené presionado para grabar y soltá para enviar.")
-        SettingsChoices(
-          OrbHoldBehavior.entries, prefs.orbHoldBehavior, onSelectOrbHoldBehavior,
-          label = ::holdLabel,
-          itemModifier = { Modifier.testTag("orb_hold_${it.name.lowercase()}") },
-        )
-      },
     )),
     SettingsGroup("Voz e IA", listOf(
       SettingsEntry("providers", "Reconocimiento e interpretación",
@@ -244,6 +187,9 @@ internal fun AssistantSettingsScreen(
         "groq gemini clave api transcripción proveedores") {
         SettingsDescription("Configurá Groq para transcribir audio y Gemini para interpretar pedidos.")
         OutlinedButton(onClick = onOpenProviderSettings) { Text("Abrir ajustes de voz e IA") }
+      },
+      SettingsEntry("weather", "SMN y clima", "Alias de consultas del clima", "temperatura sensación térmica lluvia pronóstico") {
+        RoutingAliasesSection(weather = true)
       },
       SettingsEntry("phrases", "Frases aprendidas",
         learned?.let { if (!it.enabled) "Desactivadas" else "${it.entries.size} frases" } ?: "…",
@@ -261,6 +207,9 @@ internal fun AssistantSettingsScreen(
       },
     )),
     SettingsGroup("Instinct", listOf(
+      SettingsEntry("direct_instinct", "Envío directo a Instinct", "Palabras de activación", "fidelo audio texto palabras clave") {
+        RoutingAliasesSection(weather = false)
+      },
       SettingsEntry(SettingsKeys.PROPOSALS, "Propuestas de Instinct",
         if (proposalsEnabled) "Órdenes de Instinct: activadas" else "Órdenes de Instinct: desactivadas",
         "órdenes insto autonomía bitácora respuestas") {
@@ -397,4 +346,39 @@ internal fun AssistantSettingsScreen(
       },
     )
   }
+}
+
+@Composable
+private fun RoutingAliasesSection(weather: Boolean) {
+  val context = LocalContext.current
+  val settings = remember(context) { AssistantRoutingSettings(context) }
+  val fields = if (weather) AssistantRouting.WeatherQuery.entries.map { it.name to it.label }
+    else listOf(AssistantRouting.INSTINCT to "Palabras o frases")
+  var saved by remember { mutableStateOf(settings.read(fields.map { it.first })) }
+  var draft by rememberSaveable { mutableStateOf(ArrayList(saved)) }
+  val aliases = draft.flatMap { AssistantRouting.aliases(it).distinct() }
+  val duplicate = weather && aliases.distinct().size != aliases.size
+
+  SettingsDescription(if (weather) {
+    "Escribí un alias por línea. Cada alias se usa como pedido completo, por voz o por escrito."
+  } else {
+    "Escribí una palabra o frase por línea. Si aparece en un pedido, se envía a Instinct el texto o el audio original. Dejá el campo vacío para desactivar el envío directo."
+  })
+  fields.forEachIndexed { index, (_, label) ->
+    OutlinedTextField(
+      value = draft[index],
+      onValueChange = { value -> draft = ArrayList(draft).apply { set(index, value) } },
+      label = { Text(label) },
+      modifier = Modifier.fillMaxWidth(),
+      minLines = 2,
+    )
+  }
+  if (duplicate) SettingsDescription("Cada alias tiene que corresponder a una sola consulta.")
+  OutlinedButton(
+    enabled = draft != saved && !duplicate,
+    onClick = {
+      settings.write(fields.map { it.first }.zip(draft))
+      saved = draft.toList()
+    },
+  ) { Text("Guardar") }
 }
