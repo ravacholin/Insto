@@ -344,7 +344,7 @@ class MainViewModel @JvmOverloads constructor(
     verifier = groqInterpreter, fallback = groqFallback ?: groqInterpreter, lookupLearnedPhrase = learnedPhrases::lookup,
     lookupLearnedPattern = learnedPhrases::lookupPattern, operationalContext = operationalContext,
     parseWithShortcuts = phoneParser::parse, resolveShortcutWithDecisions = ::resolveShortcutWithDecisions,
-    online = { !offlinePipeline }, speculationGate = speculationGate)
+    online = { !offlinePipeline }, speculationGate = speculationGate, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) })
   /** The Instinct choice shown before Gemini answers, with Gemini still interpreting in the background. */
   private val earlyInstinct by lazy { com.example.phone.EarlyInstinctChoice(viewModelScope, speculationGate) }
   /** A voice request routed to the early Instinct choice: its text and local route, until the card is shown. */
@@ -1390,7 +1390,11 @@ class MainViewModel @JvmOverloads constructor(
       return true
     }
     retryLocalCommand = null; retryLocalText = null
-    if (searchQuery == null) RequestSafetyPolicy.rejection(text)?.let { retainDecisionRequest(it); return true }
+    if (searchQuery == null) RequestSafetyPolicy.refusal(text)?.let {
+      GeminiDiagnostics.routerResult(it.asResult())
+      retainDecisionRequest(it.message)
+      return true
+    }
     val correction = Regex("^(?:mejor|cambia|cambiale|que dure|durante|a las?|de la|el segundo|la segunda|el primero|la primera)\\b").containsMatchIn(normalized)
     if (searchQuery == null && semanticDraft != null && (local !is PhoneRoute.Local || correction)) {
       workflow.invalidatePreview(); syncWorkflow()
@@ -1607,14 +1611,15 @@ class MainViewModel @JvmOverloads constructor(
     patternExample = (result as? InterpretationResult.Direct)?.takeIf {
       !it.learned && !it.contextual && local !is PhoneRoute.Local && com.example.phone.PhrasePatterns.actionFor(it.command) != null
     }?.let { request to it.command }
-    val handled = applyInterpretation(result, text)
+    val handled = applyInterpretation(result, text, alreadyRecorded = true)
     learnedCommandConfirmation = result is InterpretationResult.Direct && result.learned && confirmation != null
     learningPreview = request.takeIf { canLearn && (confirmation != null ||
       result is InterpretationResult.Plan && activeWorkflow()?.confirmed == false && !previewInvalidatedByEdit) }
     return handled
   }
 
-  private fun applyInterpretation(result: InterpretationResult, text: String): Boolean {
+  private fun applyInterpretation(result: InterpretationResult, text: String, alreadyRecorded: Boolean = false): Boolean {
+    if (!alreadyRecorded) GeminiDiagnostics.routerResult(result)
     when (result) {
       is InterpretationResult.Query -> {
         if (!result.needsConfirmation) return false
@@ -1673,10 +1678,6 @@ class MainViewModel @JvmOverloads constructor(
           status = result.prompt)
       }
       is InterpretationResult.Rejected -> {
-        CapabilityHealthRuntime.current()?.let { health ->
-          health.report("ai.router", HealthCode.INTERPRETATION, stage = HealthStage.VALIDATION,
-            executionRef = health.localRef(floatingGeneration))
-        }
         if (offersInstinctAfter(result.reason, result.message, text)) offerInstinctChoice(text, reason = result.message)
         else {
           sessions.transition(floatingGeneration, com.example.session.SessionState.FAILED)
@@ -1684,10 +1685,6 @@ class MainViewModel @JvmOverloads constructor(
         }
       }
       is InterpretationResult.Failure -> {
-        CapabilityHealthRuntime.current()?.let { health ->
-          health.report("ai.router", HealthCode.INTERPRETATION, stage = HealthStage.INTERPRETATION,
-            executionRef = health.localRef(floatingGeneration))
-        }
         if (offersInstinctAfter(null, result.message, text)) offerInstinctChoice(text, reason = result.message)
         else {
           sessions.transition(floatingGeneration, com.example.session.SessionState.FAILED)

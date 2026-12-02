@@ -133,7 +133,7 @@ object InstinctPlanEngine {
       return Admission(AckEntry(AckKind.ERROR, check.order, InstinctProposalCenter.NOT_RECORDED))
     val id = PlanIds.of(execution)
     val now = now()
-    val plan = PlanRecord(id, execution, spec.line, source, InstinctLogEvents.messageId(message), fingerprint, PlanState.PENDING,
+    val plan = PlanRecord(id, execution, spec.line, source, InstinctLogEvents.correlation(message), fingerprint, PlanState.PENDING,
       createdAt = now, updatedAt = now, deadline = spec.expiresAt, owner = InstinctExecutionJournal.owner)
     val accepted = "Plan ${plan.shortId} aceptado: ${spec.summary}. El progreso y el resultado van a la bitácora."
     return when (runCatching { journal(app).insertPlan(plan, acceptance = accepted) }.getOrNull()) {

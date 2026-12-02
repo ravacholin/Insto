@@ -270,7 +270,7 @@ object InstinctProposalIntake {
   fun onMailbox(context: Context, order: MailboxOrder, transport: ExecutionTransport = ExecutionTransport.POLL) {
     val app = context.applicationContext
     val journal = InstinctExecutions.journal(app)
-    val message = InstinctMailboxSignature.messageId(order.id)
+    val message = order.id.lowercase()
     val records = try {
       journal.forMessage(order.id).ifEmpty {
         // A caller that did not claim through the journal: the rows are made now, without a claim.
@@ -326,7 +326,9 @@ object InstinctProposalIntake {
         // A cold start: DataStore has not answered. Nothing is lost: recovery resumes them.
         diagnose(Diagnosis.PREFS)
         InstinctExecutionRecoveryManager.later(app)
-      } else records.forEach { InstinctExecutions.move(app, it.executionId, ExecutionState.FAILED, reason = NO_CONTACT) }
+      } else records.forEach {
+        InstinctExecutions.settle(app, 0, AckEntry(AckKind.ERROR, it.line, NO_CONTACT), executionId = it.executionId)
+      }
       return
     }
     val parser = PhoneCommandParser()
@@ -433,11 +435,10 @@ object InstinctProposalCenter {
       val index = replyIndex++
       val execution = record?.executionId
       // An answer given now, without a proposal: the row ends with it (1.20.0).
-      fun answered(entry: AckEntry) {
-        InstinctExecutions.move(app, execution, if (entry.kind == AckKind.OK) ExecutionState.VERIFIED else ExecutionState.FAILED,
-          result = entry.message.takeIf { entry.kind == AckKind.OK }, reason = entry.message.takeIf { entry.kind != AckKind.OK },
-          reported = entry.kind)
-        reply(app, acks.resolve(ticket, index, entry))
+      fun answered(entry: AckEntry, state: ExecutionState =
+        if (entry.kind == AckKind.OK) ExecutionState.VERIFIED else ExecutionState.FAILED) {
+        InstinctExecutions.settle(app, 0, entry, executionId = execution, state = state)
+        reply(app, acks.resolve(ticket, index, entry, durable = execution != null))
       }
       when (check) {
         is ProposalCheck.Question -> Unit // Handled above, outside the acknowledgement ledger.
@@ -475,14 +476,11 @@ object InstinctProposalCenter {
         is ProposalCheck.Notice -> answered(notice(app, check, source))
         // «Nunca» refuses at once, whatever the hour; Confirmar and the quiet hours are decided when it runs.
         is ProposalCheck.Valid -> if (refusedByPolicy(app, check.command)) {
-          InstinctExecutions.move(app, execution, ExecutionState.CANCELLED, reason = InstinctAutonomyPolicy.REFUSED, reported = AckKind.ERROR)
-          reply(app, acks.resolve(ticket, index, AckEntry(AckKind.ERROR, check.order, InstinctAutonomyPolicy.REFUSED)))
+          answered(AckEntry(AckKind.ERROR, check.order, InstinctAutonomyPolicy.REFUSED), ExecutionState.CANCELLED)
         } else if (check.deferred != null) schedule(app, check, fingerprint, ticket, index, message, source, execution) else {
           val proposal = book.offer(check.order, check.command, fingerprint, source, execution)
           if (proposal == null) {
-            InstinctExecutions.move(app, execution, ExecutionState.FAILED, reason = "ya estaba esperando confirmación; no se duplica.")
-            reply(app, acks.resolve(ticket, index,
-              AckEntry(AckKind.ERROR, check.order, "ya había una orden igual esperando confirmación; no se duplica.")))
+            answered(AckEntry(AckKind.ERROR, check.order, "ya había una orden igual esperando confirmación; no se duplica."))
           } else {
             InstinctExecutions.link(proposal.id, execution)
             InstinctExecutions.move(app, execution, ExecutionState.READY, proposalId = proposal.id)
@@ -576,14 +574,23 @@ object InstinctProposalCenter {
     else InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.REPLY_FAILED, "WhatsApp no aceptó la respuesta.")
   }
 
-  /** The outcome of [proposal] for Instinct. Only the first outcome of each line and one follow-up are ever sent. */
+  /** Persists the execution and its acknowledgement first. The ledger only owns chat and unjournaled replies. */
   fun report(context: Context, proposalId: Long, entry: AckEntry) {
+    report(context, proposalId, entry, InstinctExecutions.executionOf(proposalId))
+  }
+
+  private fun report(context: Context, proposalId: Long, entry: AckEntry, execution: String?,
+    state: ExecutionState? = InstinctExecutions.stateOf(entry), reason: String? = null, attribution: ExecutionAttribution? = null) {
+    val durable = InstinctExecutions.settle(context, proposalId, entry, execution, state, reason, attribution)
+    sendReply(context, proposalId, entry, durable)
+  }
+
+  private fun sendReply(context: Context, proposalId: Long, entry: AckEntry, durable: Boolean) {
     bind(context)
-    // The journal follows every acknowledgement, unless it already holds something final (1.20.0).
-    InstinctExecutions.settle(context.applicationContext, proposalId, entry)
-    // An order of Instinct ran (or may have): a fresh state follows in the log, so Instinct sees the effect.
-    if (entry.kind == AckKind.OK || entry.kind == AckKind.UNCERTAIN) InstinctStatePublisher.afterOrder(context)
-    reply(context, acks.report(proposalId, entry))
+    if (entry.kind == AckKind.OK || entry.kind == AckKind.UNCERTAIN) {
+      runCatching { InstinctStatePublisher.afterOrder(context) }
+    }
+    reply(context, acks.report(proposalId, entry, durable))
     // In the log a waiting order is closed when it lapses, whatever the chat's handle: check it then.
     if (entry.kind == AckKind.WAITING && acks.logs(proposalId) && replyMode() != InstinctReplyMode.NEVER) {
       val app = context.applicationContext
@@ -599,15 +606,14 @@ object InstinctProposalCenter {
     val execution = proposal.executionId
     if (execution == null || InstinctAck.needsUser(result) ||
       (result.outcome != PhoneActionOutcome.COMPLETED && result.outcome != PhoneActionOutcome.HANDOFF)) {
-      report(context, proposal.id, InstinctAck.entry(proposal.order, result)); return
+      report(context, proposal.id, InstinctAck.entry(proposal.order, result), execution); return
     }
     val observation = observed ?: runCatching { outcomeVerifier(context).verify(proposal.command, null, result) }
       .getOrDefault(Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = ActionOutcomeRules.HANDED_OFF))
     val entry = ActionOutcomeRules.ack(proposal.order, result, observation)
-    InstinctExecutions.move(context, execution, ActionOutcomeRules.state(observation), result = entry.message,
+    report(context, proposal.id, entry, execution, ActionOutcomeRules.state(observation),
       reason = observation.detail.takeIf { observation.verdict != OutcomeVerdict.VERIFIED && observation.verdict != OutcomeVerdict.NOT_OBSERVABLE },
       attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED })
-    report(context, proposal.id, entry)
   }
 
   /** Waiting orders whose reply handle is about to lapse expire now and tell Instinct. */
@@ -746,19 +752,21 @@ object InstinctProposalCenter {
     message: String, source: ProposalSource, execution: String? = null) {
     when (val outcome = InstinctScheduler.schedule(context, check, fingerprint, message, source)) {
       is InstinctScheduler.Outcome.Refused -> {
-        InstinctExecutions.move(context, execution, ExecutionState.FAILED, reason = outcome.why, reported = AckKind.ERROR)
-        reply(context, acks.resolve(ticket, index, AckEntry(AckKind.ERROR, check.order, outcome.why)))
+        val entry = AckEntry(AckKind.ERROR, check.order, outcome.why)
+        InstinctExecutions.settle(context, 0, entry, executionId = execution)
+        reply(context, acks.resolve(ticket, index, entry, durable = execution != null))
       }
       is InstinctScheduler.Outcome.Scheduled -> {
         // The row waits as «programada» under its series; each firing is an execution of its own.
-        InstinctExecutions.move(context, execution, ExecutionState.SCHEDULED, result = outcome.order.label, occurrence = outcome.order.series)
+        val entry = AckEntry(AckKind.SCHEDULED, check.order, outcome.order.label)
+        InstinctExecutions.move(context, execution, ExecutionState.SCHEDULED, result = entry.message, occurrence = outcome.order.series, ack = entry)
         notifyScheduled(context, outcome.order, "Instinct programó: ${PhoneCommandCodec.summary(check.command)}",
           "Se ejecuta ${outcome.order.label}. Podés cancelarla en Ajustes → Propuestas de Instinct.")
         if (ticket == null) return
         val key = InstinctScheduler.ackKey(outcome.order.id)
         InstinctExecutions.link(key, execution)
         acks.link(ticket, index, key)
-        report(context, key, AckEntry(AckKind.SCHEDULED, check.order, outcome.order.label))
+        reply(context, acks.report(key, entry, durable = execution != null))
       }
     }
   }
@@ -875,10 +883,8 @@ object InstinctProposalCenter {
 
   /** The panel is closed: runs the proposal now, or leaves it for Confirmar when it cannot or should not. */
   internal fun runInBackground(context: Context, proposal: ProposalBook.Proposal) {
-    val execution = proposal.executionId
     when (val gate = gate(context, proposal.command, foreground = false, proposal.source)) {
       is InstinctAutonomyGate.Gate.Refuse -> {
-        InstinctExecutions.move(context, execution, ExecutionState.CANCELLED, reason = gate.reason)
         refuse(context, proposal, gate.reason); return
       }
       is InstinctAutonomyGate.Gate.Wait -> {
@@ -969,9 +975,8 @@ object InstinctProposalCenter {
     val reservation = ActionResources.acquire(proposal.command)
     if (reservation == null) {
       val busy = ActionResources.busy()
-      InstinctExecutions.move(context, execution, ExecutionState.FAILED, reason = busy.message)
-      notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}", busy.message)
       report(context, proposal, busy)
+      notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}", busy.message)
       return
     }
     reservation.use { executeReserved(context, proposal, reservation, canReoffer, successTrust) }
@@ -988,20 +993,20 @@ object InstinctProposalCenter {
     when {
       // Maybe it happened: never offered again, so it is never repeated.
       result.outcome == PhoneActionOutcome.UNCERTAIN -> {
+        report(context, proposal, result)
         InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.FAILED, result.message)
         notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}", "${result.message} Revisalo; no se repite.")
-        report(context, proposal, result)
       }
       result.outcome == PhoneActionOutcome.REJECTED -> {
+        report(context, proposal, result)
         InstinctReadiness.noteMissing(context, result)
         InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.FAILED, result.message)
         notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}", "No se pudo: ${result.message}")
-        report(context, proposal, result)
       }
       !canReoffer && InstinctAck.needsUser(result) -> {
+        report(context, proposal.id, AckEntry(AckKind.ERROR, proposal.order, result.message), execution)
         InstinctReadiness.noteMissing(context, result)
         notifyResult(context, proposal, "Insto no pudo ejecutar la acción", result.message)
-        report(context, proposal.id, AckEntry(AckKind.ERROR, proposal.order, result.message))
       }
       InstinctAck.needsUser(result) -> {
         // It did not happen: it goes back for a touch, which can open the panel, ask a permission or choose. A missing
@@ -1020,21 +1025,22 @@ object InstinctProposalCenter {
         val observation = runCatching { verifier.verify(proposal.command, before, result) }
           .getOrDefault(Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = ActionOutcomeRules.HANDED_OFF))
         val entry = ActionOutcomeRules.ack(proposal.order, result, observation)
-        InstinctExecutions.move(context, execution, ActionOutcomeRules.state(observation), result = entry.message,
+        val durable = InstinctExecutions.settle(context, proposal.id, entry, execution, ActionOutcomeRules.state(observation),
           reason = observation.detail.takeIf { observation.verdict == OutcomeVerdict.NOT_ACHIEVED || observation.verdict == OutcomeVerdict.INDETERMINATE },
           attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED })
         if (observation.verdict == OutcomeVerdict.NOT_ACHIEVED) {
+          sendReply(context, proposal.id, entry, durable)
           // Android said yes, the phone says no: reported as not done, never as done.
           InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.FAILED, entry.message)
           notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}", entry.message)
-          report(context, proposal.id, entry); return
+          return
         }
         InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.EXECUTED)
         InstinctTrust.record(context, proposal.command, successTrust)
         val undo = capture?.let { InstinctUndoActions.complete(it, result, observation) }
           ?.let { undos.offer(proposal.id, proposal.order, listOf(it), category = InstinctTrust.category(proposal.command)) }
         notifyResult(context, proposal, "Instinct hizo: ${proposal.summary}", result.message, undo)
-        report(context, proposal.id, entry)
+        sendReply(context, proposal.id, entry, durable)
       }
     }
   }
@@ -1115,18 +1121,19 @@ object InstinctProposalCenter {
         }
       }
     }.run(routine)
-    InstinctExecutions.move(context, proposal.executionId, when {
+    val entry = AckEntry(run.kind, proposal.order, run.summary)
+    val durable = InstinctExecutions.settle(context, proposal.id, entry, proposal.executionId, when {
       run.finished && verified == routine.commands.size -> ExecutionState.VERIFIED
       run.finished -> ExecutionState.HANDED_OFF
       run.uncertain -> ExecutionState.UNCERTAIN
       else -> ExecutionState.FAILED
-    }, result = run.summary, reason = run.reason, attribution = ExecutionAttribution.CAUSED.takeIf { run.finished && verified == routine.commands.size })
+    }, reason = run.reason, attribution = ExecutionAttribution.CAUSED.takeIf { run.finished && verified == routine.commands.size })
     val undo = undos.offer(proposal.id, proposal.order, reversals, irreversible, category = InstinctCategory.RUTINAS)
     if (run.finished) InstinctTrust.record(context, InstinctCategory.RUTINAS, TrustEvent.EJECUTADA)
     InstinctProposalIntake.diagnose(if (run.finished) InstinctProposalIntake.Diagnosis.EXECUTED else InstinctProposalIntake.Diagnosis.FAILED,
       run.summary.takeUnless { run.finished })
     notifyResult(context, proposal, if (run.finished) "Instinct hizo: rutina ${routine.name}" else "Instinct pidió: rutina ${routine.name}", run.summary, undo)
-    report(context, proposal.id, AckEntry(run.kind, proposal.order, run.summary))
+    sendReply(context, proposal.id, entry, durable)
   }
 
   const val ROUTINE_WORKFLOW_FILE = "instinct-routine-workflow.json"
@@ -1145,11 +1152,11 @@ object InstinctProposalCenter {
   /** «Nunca»: the proposal is dropped without running, the person sees why and Instinct hears «#insto-error». */
   internal fun refuse(context: Context, proposal: ProposalBook.Proposal, reason: String) {
     book.discard(proposal.id)
+    report(context, proposal.id, AckEntry(AckKind.ERROR, proposal.order, reason), proposal.executionId, ExecutionState.CANCELLED)
     cancelNotification(context, proposal.id)
     InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.REFUSED)
     notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}",
       "No se ejecutó: elegiste que Instinct nunca haga esto. Podés cambiarlo en Ajustes → Propuestas de Instinct → Autonomía.")
-    report(context, proposal.id, AckEntry(AckKind.ERROR, proposal.order, reason))
   }
 
   private fun askConfirmation(context: Context, proposal: ProposalBook.Proposal, reason: String) {
@@ -1190,8 +1197,8 @@ object InstinctProposalCenter {
   fun discard(context: Context, id: Long) {
     val proposal = book.pending().firstOrNull { it.id == id }
     if (book.discard(id) && proposal != null) {
+      report(context, id, AckEntry(AckKind.DISCARDED, proposal.order, "la persona la descartó; no se ejecutó."), proposal.executionId)
       InstinctTrust.record(context, proposal.command, TrustEvent.DESCARTADA)
-      report(context, id, AckEntry(AckKind.DISCARDED, proposal.order, "la persona la descartó; no se ejecutó."))
     }
     cancelNotification(context, id)
   }

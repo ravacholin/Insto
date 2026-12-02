@@ -84,6 +84,23 @@ enum class ExecutionTransport(val code: String) {
   companion object { fun of(name: String?): ExecutionTransport? = entries.firstOrNull { it.name == name } }
 }
 
+/** The settings at the time the execution records an acknowledgement. */
+data class ExecutionAckPolicy(val mode: InstinctReplyMode, val usesLog: Boolean) {
+  fun event(row: ExecutionRecord, entry: AckEntry, at: Long, followedProgress: Boolean): InstinctLogEvent? {
+    if (row.transport !in TRANSPORTS) return null
+    if (!usesLog && row.transport !in SIGNED && InstinctLogEvents.orderId(row.logMessage) == null) return null
+    val followUp = entry.kind.final && followedProgress
+    if (!InstinctAck.sends(entry.copy(informative = entry.informative || followUp), mode)) return null
+    return InstinctLogEvents.executionAck(row, entry, at)
+  }
+
+  companion object {
+    private val SIGNED = setOf(ExecutionTransport.PUSH, ExecutionTransport.PUSH_REFERENCE, ExecutionTransport.POLL, ExecutionTransport.LEGACY)
+    private val TRANSPORTS = SIGNED + setOf(ExecutionTransport.WHATSAPP, ExecutionTransport.SCHEDULE,
+      ExecutionTransport.TRIGGER, ExecutionTransport.RECURRENCE)
+  }
+}
+
 /**
  * What an action does to the phone. [IDEMPOTENT_SET] sets a state that can be read back; [NON_IDEMPOTENT] changes
  * something each time it runs (a relative volume step, a routine); [EXTERNAL_HANDOFF] hands over to another app.
@@ -146,6 +163,7 @@ data class ExecutionRecord(
   /** After this (wall-clock millis) a row that has not run expires instead of running. */
   val deadline: Long? = null,
   /** The acknowledgement kind already sent for it, so recovery never sends a contradicting one. */
+  /** Kind recorded by legacy reporting or the question path. Durable execution delivery is tracked separately. */
   val reported: String? = null,
   /** Whether a verified state was produced by this execution or was already there. */
   val attribution: ExecutionAttribution? = null,

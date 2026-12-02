@@ -514,6 +514,103 @@ class InstinctExecutionFlowTest {
     assertTrue(ok.detail, ok.detail.contains("Verificado: quedó en ${max() * 40 / 100} de ${max()}"))
   }
 
+  @Test fun `a terminal receipt survives an evicted outbox and a lost server response`() {
+    val incoming = order("#insto poner el volumen al 40 por ciento",
+      id = "88360a43-ddf0-4302-b576-b3717641c64e")
+    push(incoming)
+    val receipt = events().single { it.kind == "ok" }
+    assertEquals(incoming.id, receipt.message)
+    assertEquals(ExecutionState.VERIFIED, journal.forMessage(incoming.id).single().state)
+    val outbox = InstinctLog.outbox(app)
+    outbox.add((1..InstinctLogOutbox.CAPACITY).map { InstinctLogEvents.test(wall, id = "test-$it") })
+    assertFalse(outbox.batch(InstinctLogOutbox.CAPACITY).any { it.id == receipt.id })
+
+    InstinctExecutionJournal.resetAll()
+    InstinctExecutions.reset()
+    InstinctProposalCenter.acks.clear()
+    audio.setStreamVolume(AudioManager.STREAM_MUSIC, 1, 0)
+    val sent = mutableListOf<String>()
+    val savedClient = InstinctLog.client
+    try {
+      InstinctLog.client = { InstinctLogClient(OkHttpClient.Builder().addInterceptor(FakeHttp { request ->
+        val batch = JSONObject(request.bodyText()).getJSONArray("events")
+        val ids = (0 until batch.length()).map { batch.getJSONObject(it).getString("id") }
+        if (receipt.id in ids) {
+          sent += receipt.id
+          if (sent.size == 1) throw java.io.IOException("response lost")
+        }
+        FakeHttp.Reply(200, JSONObject().put("ok", true).put("accepted", JSONArray(ids)).toString())
+      }).build()) }
+      InstinctExecutionRecoveryManager.recover(app)
+      assertTrue(InstinctLog.drain(app))
+      assertFalse(InstinctLog.drain(app))
+      assertFalse(InstinctLog.drain(app))
+      assertEquals(listOf(receipt.id, receipt.id), sent)
+      assertEquals(1, volume())
+      assertEquals(1, journal.forMessage(incoming.id).single().attempts)
+    } finally {
+      InstinctLog.client = savedClient
+    }
+  }
+
+  @Test fun `an old terminal execution without a report is recovered from its stored result`() {
+    val incoming = order("#insto poner el volumen al 40 por ciento")
+    claimedByDeadProcess(incoming)
+    val row = journal.forMessage(incoming.id).single()
+    val command = PhoneCommand.Volume(VolumeOp.SET, 40)
+    assertTrue(journal.beginDispatch(row.executionId, PhoneCommandCodec.encode(command).toString()))
+    assertTrue(journal.transition(row.executionId, ExecutionState.VERIFIED, result = "Volumen verificado al 40 %."))
+    assertTrue(events().isEmpty())
+
+    repeat(2) { InstinctExecutionRecoveryManager.recover(app) }
+    val receipt = events().single { it.kind == "ok" }
+    assertEquals(incoming.id, receipt.message)
+    assertEquals("Volumen verificado al 40 %.", receipt.detail)
+    assertEquals(0, volume())
+    assertEquals(1, journal.get(row.executionId)?.attempts)
+  }
+
+  @Test fun `discarding a waiting order records one final receipt without dispatch`() {
+    InstinctAutonomySettings(app).set(InstinctCategory.VOLUMEN, InstinctAutonomy.CONFIRMAR)
+    val incoming = order("#insto poner el volumen al 40 por ciento")
+    push(incoming)
+    val row = journal.forMessage(incoming.id).single()
+    val id = InstinctProposalCenter.book.pending().single { it.executionId == row.executionId }.id
+    InstinctProposalCenter.discard(app, id)
+    InstinctProposalCenter.discard(app, id)
+    InstinctExecutionRecoveryManager.recover(app)
+    assertEquals(listOf("espera", "descartada"), events().filter { it.message == incoming.id }.map { it.kind })
+    assertEquals(ExecutionState.CANCELLED, journal.get(row.executionId)?.state)
+    assertEquals(0, journal.get(row.executionId)?.attempts)
+    assertEquals(0, volume())
+  }
+
+  @Test fun `mailbox reply modes preserve silence and close an earlier wait`() {
+    val settings = InstinctProposalSettings(app)
+    settings.setChannel(InstinctAckChannel.WHATSAPP)
+    settings.setReplyMode(InstinctReplyMode.NEVER)
+    val silent = order("#insto poner el volumen al 40 por ciento")
+    push(silent)
+    assertEquals(ExecutionState.VERIFIED, journal.forMessage(silent.id).single().state)
+    assertFalse(events().any { it.message == silent.id })
+
+    settings.setReplyMode(InstinctReplyMode.PROBLEMS)
+    val quiet = order("#insto poner el volumen al 60 por ciento")
+    push(quiet)
+    assertFalse(events().any { it.message == quiet.id })
+
+    InstinctAutonomySettings(app).set(InstinctCategory.VOLUMEN, InstinctAutonomy.CONFIRMAR)
+    val waiting = order("#insto poner el volumen al 30 por ciento")
+    push(waiting)
+    val proposal = InstinctProposalCenter.book.pending().single { it.executionId == journal.forMessage(waiting.id).single().executionId }
+    assertTrue(InstinctProposalCenter.claim(app, proposal.id, proposal.token, fromNotification = true) is ProposalBook.Claim.Granted)
+    InstinctProposalCenter.report(app, proposal, PhoneActionExecutor(app).execute(proposal.command, confirmed = true,
+      executionId = proposal.executionId))
+    val receipts = events().filter { it.message == waiting.id }
+    assertEquals(listOf("espera", "ok"), receipts.map { it.kind })
+    assertEquals(2, receipts.map { it.id }.toSet().size)
+  }
+
   @Test fun `a volume already at the level is verified as already so, not as caused`() {
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, max() * 40 / 100, 0)
     val o = order("#insto poner el volumen al 40 por ciento")
@@ -791,7 +888,7 @@ class InstinctExecutionFlowTest {
     val q = order("#insto ver ejecuciones", "#insto estado de ejecución ${row.shortId}", "#insto estado de ejecución e00000000")
     push(q)
     assertEquals("a query changes nothing", 0, volume())
-    val answers = events().filter { it.kind == "ok" && it.message == InstinctMailboxSignature.messageId(q.id) }
+    val answers = events().filter { it.kind == "ok" && it.message == q.id.lowercase() }
     assertEquals(3, answers.size)
     assertTrue(answers[0].detail, answers[0].detail.contains("${row.shortId} verificada"))
     assertTrue(answers[1].detail, answers[1].detail.startsWith("${row.shortId} verificada"))

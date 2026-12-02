@@ -52,7 +52,14 @@ object GeminiDiagnostics {
       GeminiTransport.Provider.GROQ -> current.copy(groqConnectionMillis = millis)
     }
   }
-  @Synchronized internal fun finish(durationMillis: Long, failure: GeminiFailureKind?) {
+  internal fun routerResult(result: InterpretationResult, durationMillis: Long? = null) {
+    val failure = result.failureCause()
+    if (durationMillis != null) finish(durationMillis, failure?.kind)
+    val code = failure?.healthCode() ?: if (result is InterpretationResult.Rejected) HealthCode.SEMANTIC_REJECTION else HealthCode.VERIFIED
+    observe("ai.router", code, durationMillis)
+  }
+
+  @Synchronized private fun finish(durationMillis: Long, failure: GeminiFailureKind?) {
     current = current.copy(interpretations = current.interpretations + 1, lastDurationMillis = durationMillis, lastFailure = failure)
   }
 }

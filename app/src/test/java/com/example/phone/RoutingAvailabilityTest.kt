@@ -36,15 +36,18 @@ class RoutingAvailabilityTest {
     for (kind in listOf(GeminiFailureKind.AUTH, GeminiFailureKind.QUOTA, GeminiFailureKind.NETWORK,
       GeminiFailureKind.SERVER, GeminiFailureKind.INVALID_RESPONSE)) {
       val text = "ayudame a estudiar"
-      assertEquals(kind.toString(), InterpretationResult.Query(), coordinator(DecisionClassifier {
-        throw DecisionException("provider failure", kind)
-      }).interpret(InterpretationRequest(text), parser.parse(text)))
+      val result = coordinator(DecisionClassifier { throw DecisionException("provider failure", kind) })
+        .interpret(InterpretationRequest(text), parser.parse(text)) as InterpretationResult.Query
+      assertFalse(result.needsConfirmation)
+      assertEquals(kind, result.failure?.kind)
     }
   }
 
   @Test fun classifierTimeoutStillRoutesUnhandledRequestToInstinct() = runTest {
-    assertEquals(InterpretationResult.Query(), coordinator(DecisionClassifier { awaitCancellation() })
-      .interpret(InterpretationRequest("ayudame a estudiar"), PhoneRoute.Instinct))
+    val result = coordinator(DecisionClassifier { awaitCancellation() })
+      .interpret(InterpretationRequest("ayudame a estudiar"), PhoneRoute.Instinct) as InterpretationResult.Query
+    assertFalse(result.needsConfirmation)
+    assertEquals(GeminiFailureKind.TIMEOUT, result.failure?.kind)
     assertTrue(currentTime <= 4000)
   }
 
@@ -63,7 +66,8 @@ class RoutingAvailabilityTest {
   @Test fun anUnknownClassifierChoiceStillGoesToInstinct() = runTest {
     val result = coordinator(DecisionClassifier { SemanticDecision("unknown", .99, .99, .99, .99) })
       .interpret(InterpretationRequest("ayudame con esto"), PhoneRoute.Instinct)
-    assertEquals(InterpretationResult.Query(), result)
+    assertFalse((result as InterpretationResult.Query).needsConfirmation)
+    assertEquals(GeminiFailureKind.INVALID_RESPONSE, result.failure?.kind)
   }
 
   @Test fun failedParameterExtractionStillGoesToInstinctForAnUnrecognizedRequest() = runTest {
@@ -75,7 +79,8 @@ class RoutingAvailabilityTest {
     }
     val result = GeminiCoordinator(router, extractor)
       .interpret(InterpretationRequest("ayudame con esto"), PhoneRoute.Instinct)
-    assertEquals(InterpretationResult.Query(), result)
+    assertFalse((result as InterpretationResult.Query).needsConfirmation)
+    assertEquals(GeminiFailureKind.INVALID_RESPONSE, result.failure?.kind)
   }
 
   @Test fun incompleteLocalCommandAsksForItsFieldWithoutWaitingForGoogle() = runTest {

@@ -616,10 +616,10 @@ object InstinctDoorbell {
       verified -> "por el sondeo del buzón (la orden no vino dentro del timbre)."
       else -> "no se despachó."
     })
-    val answered = InstinctLog.lastMessage == InstinctMailboxSignature.messageId(id)
+    val answered = verified && runCatching { InstinctExecutions.journal(app).hasAckForMessage(id.lowercase()) }.getOrDefault(false)
     steps += Step("Resultado", if (InstinctProposalSettings(app).replyMode() == InstinctReplyMode.NEVER) null else answered, when {
       InstinctProposalSettings(app).replyMode() == InstinctReplyMode.NEVER -> "«Responderle a Instinct» está en Nunca: no hay respuesta que ver."
-      answered -> "la respuesta de la prueba quedó en la bitácora. No se ejecutó nada."
+      answered -> "la respuesta de la prueba quedó registrada para la bitácora. No se ejecutó nada."
       else -> "no se registró la respuesta de la prueba."
     })
     return steps

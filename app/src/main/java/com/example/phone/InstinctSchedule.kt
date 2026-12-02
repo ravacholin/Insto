@@ -382,7 +382,7 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
         ScheduledOrder(id, o.getString("order"), o.getString("inner"), o.getLong("fireAt"), o.getString("fingerprint"),
           o.optString("condition").takeIf { it.isNotEmpty() }?.let(::condition), o.getString("label"), o.getLong("createdAt"),
           o.getString("token"), ScheduledOrder.State.valueOf(o.getString("state")),
-          InstinctLogEvents.messageId(o.optString("message")),
+          InstinctLogEvents.correlation(o.optString("message")),
           if (o.optString("source") == ProposalSource.BUZON.name) ProposalSource.BUZON else ProposalSource.WHATSAPP,
           InstinctTriggers.decode(o.optJSONObject("trigger")),
           if (o.has("expiresAt")) o.getLong("expiresAt") else null,

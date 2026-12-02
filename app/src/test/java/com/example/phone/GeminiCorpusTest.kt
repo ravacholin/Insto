@@ -91,7 +91,7 @@ class GeminiCorpusTest {
           SemanticDecision(choice, score, score, .99, .99)
         }, policy = policy)
         val c = GeminiCoordinator(router, StructuredCommandExtractor { expected(item) },
-          verifier = IntentVerifier { _, _ -> group == "paraphrase" })
+          verifier = IntentVerifier { _, _ -> if (group == "paraphrase") VerificationResult.Confirmed else VerificationResult.Denied })
         summary.record(item, c.interpret(InterpretationRequest(text, now = now()), parser.parse(text)))
       }
       summary.report(label, before)

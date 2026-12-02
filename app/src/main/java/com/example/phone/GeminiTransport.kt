@@ -55,7 +55,8 @@ internal object GeminiTransport {
     }
     val circuit = if (transport == null) quotas.circuit(provider, model ?: url, token) else null
     val attempt = circuit?.acquire()
-    if (circuit != null && attempt == null) throw failure(service, ProviderHttp.FailureKind.QUOTA)
+    if (circuit != null && attempt == null) throw DecisionException(
+      "$service limitó las solicitudes. Esperá antes de reintentar.", GeminiFailureKind.QUOTA, HealthCode.CIRCUIT_OPEN)
     val requestBytes = body.toByteArray(Charsets.UTF_8)
     val requestBody = object : RequestBody() {
       override fun contentType() = "application/json; charset=utf-8".toMediaType()
@@ -71,8 +72,8 @@ internal object GeminiTransport {
           context[InterpretationTimings]?.calledProvider()
           ProviderHttp.postReadingHeaders(url, headers, requestBody,
             ProviderHttp.Limits.json(timeoutMillis), transport) { status, header, input ->
+            val retry = if (status == 429) ProviderHttp.retryAfterMillis(status, header("Retry-After")) else null
             if (circuit != null && attempt != null) {
-              val retry = ProviderHttp.retryAfterMillis(status, header("Retry-After"))
               val outcome = if (status == 429) ProviderCircuit.Outcome.Open(retry ?: 60_000L)
                 else ProviderCircuit.Outcome.Success
               circuit.complete(attempt, outcome)
@@ -91,10 +92,11 @@ internal object GeminiTransport {
             ProviderHttp.classifyStatus(status)?.let { kind ->
               val detail = if (status == 429) try {
                 input().use { it.readBounded(16_384) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
-              } catch (_: OversizedErrorBody) { null } else null
+              } catch (_: OversizedErrorBody) { null }
+              catch (_: java.io.IOException) { null } else null
               val error = failure(service, kind)
               throw DecisionException(error.message ?: service, error.kind,
-                providerHealth(status, detail) ?: error.operationalCode)
+                providerHealth(status, detail) ?: error.operationalCode, retry)
             }
             input().use {
               it.readBounded(MAX_RESPONSE_BYTES) { failure(service, ProviderHttp.FailureKind.TOO_LARGE) }.toString(Charsets.UTF_8)

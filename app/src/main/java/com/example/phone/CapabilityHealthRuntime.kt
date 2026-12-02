@@ -49,7 +49,9 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
 
   init {
     GeminiDiagnostics.healthObserver = { id, code, duration ->
-      report(id, code, duration, HealthStage.INTERPRETATION, HealthEvidence.TRANSPORT)
+      val router = id == "ai.router"
+      report(id, code, duration, if (code == HealthCode.SEMANTIC_REJECTION) HealthStage.VALIDATION else HealthStage.INTERPRETATION,
+        if (router) HealthEvidence.EXECUTION else HealthEvidence.TRANSPORT)
     }
     scope.launch {
       engine.load()
@@ -105,7 +107,9 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     pending.offer(PendingHealthObservation(id, code, evidence, duration, stage, executionRef))
   }
 
-  private fun publishedId(id: String) = id in InstinctCapabilities.specs || id in publicOperations || id in omniremotePublicationSignals ||
+  // Router outcomes are local telemetry. They can appear on the next existing catalog publication.
+  private fun publishedId(id: String) = id in InstinctCapabilities.specs || id in publicOperations && id != "ai.router" ||
+    id in omniremotePublicationSignals ||
     id.startsWith("omniremote.device.") && !id.endsWith(".read")
 
   fun omniremoteEvidence(code: HealthCode, previous: HealthCode?) {

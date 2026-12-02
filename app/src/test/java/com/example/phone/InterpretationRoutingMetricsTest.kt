@@ -154,7 +154,7 @@ class InterpretationRoutingMetricsTest {
         counts.verify++
         delay(Latency.VERIFY)
         fault(scenario.groq, "Groq")
-        case.group == "paraphrase"
+        if (case.group == "paraphrase") VerificationResult.Confirmed else VerificationResult.Denied
       }
       val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, decisions), extraction, verifier = verifier,
         fallback = groq, breaker = breaker, speculation = speculation, extractionHealth = extractionHealth)
@@ -242,7 +242,7 @@ class InterpretationRoutingMetricsTest {
         val coordinator = GeminiCoordinator(
           HybridPhoneRouter({ true }, DecisionClassifier { summary.counts.decisions++; error("No provider for a local order") }),
           StructuredCommandExtractor { summary.counts.extraction++; error("No provider for a local order") },
-          verifier = IntentVerifier { _, _ -> summary.counts.verify++; false },
+          verifier = IntentVerifier { _, _ -> summary.counts.verify++; VerificationResult.Denied },
           fallback = StructuredCommandExtractor { summary.counts.groq++; error("No provider for a local order") },
           speculation = FallbackSpeculation.ALWAYS)
         val result = coordinator.interpret(InterpretationRequest(case.text, now = now()), parser.parse(case.text))

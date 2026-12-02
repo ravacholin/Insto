@@ -89,10 +89,13 @@ class GeminiTransportTest {
     assertFalse(http.last.bodyText().contains("private-key"))
   }
   @Test fun groqUsesBearerAuthAndAcceptsOnlyAnExplicitConfirmation() = runBlocking {
-    for ((answer, expected) in listOf("SI" to true, "NO" to false, "SI, ejecutalo" to false)) {
+    for ((answer, expected) in listOf("SI" to VerificationResult.Confirmed, " sí. " to VerificationResult.Confirmed,
+      "No." to VerificationResult.Denied, "SI, ejecutalo" to null)) {
       val http = FakeHttp.json(200, """{"choices":[{"finish_reason":"stop","message":{"content":"$answer"}}]}""")
       val verifier = GroqIntentVerifier({ "private-key" }, http)
-      assertEquals(expected, verifier.confirm(InterpretationRequest("cortá Spotify"), "media_stop_spotify"))
+      val result = verifier.confirm(InterpretationRequest("cortá Spotify"), "media_stop_spotify")
+      if (expected != null) assertEquals(expected, result)
+      else assertEquals(GeminiFailureKind.INVALID_RESPONSE, (result as VerificationResult.Failed).failure.kind)
       assertEquals("Bearer private-key", http.last.header("Authorization"))
       assertNull(http.last.header("x-goog-api-key"))
       assertFalse(http.last.bodyText().contains("private-key"))
@@ -102,8 +105,23 @@ class GeminiTransportTest {
       assertEquals(256, request.getInt("max_completion_tokens"))
       assertEquals("cortá Spotify", request.getJSONArray("messages").getJSONObject(1).getString("content"))
     }
-    assertNull(GroqIntentVerifier({ null }, FakeHttp { error("No network without credentials") })
-      .confirm(InterpretationRequest("cortá Spotify"), "media_stop_spotify"))
+    val missing = GroqIntentVerifier({ null }, FakeHttp { error("No network without credentials") })
+      .confirm(InterpretationRequest("cortá Spotify"), "media_stop_spotify")
+    assertEquals(HealthCode.CREDENTIAL_MISSING, (missing as VerificationResult.Failed).failure.healthCode())
+  }
+
+  @Test fun verificationDistinguishesQuotaRateLimitAndTransport() = runBlocking {
+    val request = InterpretationRequest("dejalo solo con vibraciones")
+    val cases = listOf(
+      FakeHttp.json(429, """{"error":{"code":"insufficient_quota"}}""") to HealthCode.QUOTA,
+      FakeHttp.json(429, "{}") to HealthCode.RATE_LIMIT,
+      FakeHttp { throw java.io.IOException("offline") } to HealthCode.NETWORK,
+    )
+    for ((http, expected) in cases) {
+      val verified = GroqIntentVerifier({ "groq-key" }, http).confirm(request, "vibrate_on")
+      assertEquals(expected, (verified as VerificationResult.Failed).failure.healthCode())
+      assertEquals(1, http.exchanges.size)
+    }
   }
 
   @Test fun independentGroqInterpretsTypedJsonWithTheExistingDraftValidation() = runBlocking {

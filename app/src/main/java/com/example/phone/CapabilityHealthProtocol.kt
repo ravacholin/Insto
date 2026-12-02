@@ -38,7 +38,13 @@ internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, per
         .put("last_success", row.lastSuccess).put("last_failure", row.lastFailure)
         .put("consecutive_failures", row.consecutiveFailures).put("successes", row.successes).put("failures", row.failures)
         .put("p50_ms", row.percentile(50)).put("p95_ms", row.percentile(95)).put("timeouts", row.timeouts)
-        .put("recoveries", row.recoveries)
+        .put("recoveries", row.recoveries).apply {
+          if (row.id == "ai.router") {
+            put("technical_failures", row.technicalFailures)
+            put("semantic_rejections", row.semanticRejections)
+          }
+          if (row.id == "instinct.publication") put("publication_failures", row.failures)
+        }
     }))
     .put("performance", JSONObject(performance).takeIf { performance.isNotEmpty() })
     .put("incidents", JSONArray(history.map { row ->

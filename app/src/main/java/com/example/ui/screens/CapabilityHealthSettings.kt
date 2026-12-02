@@ -141,6 +141,12 @@ internal fun CapabilityHealthSettings() {
       Text("${row.state.label} · ${row.observation.code.detail}")
       if (!row.observation.code.confirmed && row.state.available == false) Text("Causa sin confirmar")
       row.observation.code.action?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+      when (spec.id) {
+        "ai.router" -> Text("Interpretaciones resueltas ${row.successes} · Rechazos semánticos ${row.semanticRejections} · " +
+          "Fallos técnicos ${row.technicalFailures}", style = MaterialTheme.typography.bodySmall)
+        "instinct.publication" -> Text("Lotes confirmados ${row.successes} · Fallos de publicación ${row.failures}",
+          style = MaterialTheme.typography.bodySmall)
+      }
       if (row.checkedAt > 0) Text("Última comprobación ${formatHealthTime(row.checkedAt)}", style = MaterialTheme.typography.bodySmall)
       Row {
         TextButton(enabled = job == null, onClick = {

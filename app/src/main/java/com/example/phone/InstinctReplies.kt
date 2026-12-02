@@ -168,6 +168,7 @@ class InstinctAckLedger<R : Any>(
   private class Batch<R>(val id: Long, var handle: R?, val acceptedAt: Long, val slots: Array<AckEntry?>, val chat: Boolean, val message: String,
     /** An order from the mailbox (1.16.0): its lines always go to the log, whatever the channel, and never to the chat. */
     val logOnly: Boolean = false) {
+    val durable = BooleanArray(slots.size)
     var sent = false
     val complete: Boolean get() = slots.all { it != null }
   }
@@ -212,10 +213,11 @@ class InstinctAckLedger<R : Any>(
   @Synchronized fun tracks(proposalId: Long): Boolean = proposals[proposalId]?.let { batches[it.first] } != null
 
   /** Records the outcome of line [index] that never became a proposal (an invalid line, for example). */
-  @Synchronized fun resolve(ticket: Ticket?, index: Int, entry: AckEntry): Outgoing<R>? {
+  @Synchronized fun resolve(ticket: Ticket?, index: Int, entry: AckEntry, durable: Boolean = false): Outgoing<R>? {
     val batch = ticket?.let { batches[it.id] } ?: return null
     if (index !in batch.slots.indices || batch.slots[index] != null) return null
     batch.slots[index] = entry
+    batch.durable[index] = durable
     return flush(batch)
   }
 
@@ -232,18 +234,21 @@ class InstinctAckLedger<R : Any>(
    * The outcome of proposal [proposalId]. The first one fills its line, and the reply goes out when every line has
    * one. After a [AckKind.WAITING] reply, a final outcome is sent as one follow-up line; anything later is ignored.
    */
-  @Synchronized fun report(proposalId: Long, entry: AckEntry): Outgoing<R>? {
+  @Synchronized fun report(proposalId: Long, entry: AckEntry, durable: Boolean = false): Outgoing<R>? {
     val (batchId, index) = proposals[proposalId] ?: return null
     val batch = batches[batchId] ?: return null
     val current = batch.slots[index]
     if (!batch.sent) {
       // Before the reply: the latest outcome wins, unless the line already ended.
-      if (current == null || !current.kind.final) batch.slots[index] = entry
+      if (current == null || !current.kind.final) {
+        batch.slots[index] = entry
+        batch.durable[index] = durable
+      }
       return flush(batch)
     }
     if (current == null || current.kind.final || !entry.kind.final) return null
     batch.slots[index] = entry
-    return single(batch, entry)
+    return single(batch, entry, durable)
   }
 
   /** One extra line about proposal [proposalId] (for example an undo), while its handle is valid or to the log. */
@@ -295,19 +300,21 @@ class InstinctAckLedger<R : Any>(
   private fun flush(batch: Batch<R>): Outgoing<R>? {
     if (batch.sent || !batch.complete) return null
     batch.sent = true
-    return outgoing(batch, batch.slots.filterNotNull(), mode())
+    val logEntries = batch.slots.filterIndexed { index, _ -> !batch.durable[index] }.filterNotNull()
+    return outgoing(batch, batch.slots.filterNotNull(), mode(), logEntries)
   }
 
   /** A follow-up closes a line Instinct already saw, so «Solo errores y esperas» sends it too. */
-  private fun single(batch: Batch<R>, entry: AckEntry): Outgoing<R>? {
+  private fun single(batch: Batch<R>, entry: AckEntry, durable: Boolean = false): Outgoing<R>? {
     val current = mode()
     if (current == InstinctReplyMode.NEVER) return null
-    return outgoing(batch, listOf(entry.copy(informative = true)), current)
+    val entries = listOf(entry.copy(informative = true))
+    return outgoing(batch, entries, current, if (durable) emptyList() else entries)
   }
 
-  private fun outgoing(batch: Batch<R>, entries: List<AckEntry>, mode: InstinctReplyMode): Outgoing<R>? {
+  private fun outgoing(batch: Batch<R>, entries: List<AckEntry>, mode: InstinctReplyMode, logEntries: List<AckEntry>): Outgoing<R>? {
     val text = if (chatOpen(batch)) InstinctAck.format(entries, mode) else null
-    val events = if (channel().usesLog || batch.logOnly) entries.filter { InstinctAck.sends(it, mode) } else emptyList()
+    val events = if (channel().usesLog || batch.logOnly) logEntries.filter { InstinctAck.sends(it, mode) } else emptyList()
     if (text == null && events.isEmpty()) return null
     return Outgoing(if (text != null) batch.handle else null, text, events, batch.message)
   }

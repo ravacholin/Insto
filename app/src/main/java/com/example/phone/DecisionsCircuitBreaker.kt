@@ -18,8 +18,8 @@ class DecisionsCircuitBreaker(
 
   internal fun acquire(): CircuitAttempt? = circuit.acquire()
 
-  internal fun complete(attempt: CircuitAttempt, failure: GeminiFailureKind?) {
-    circuit.complete(attempt, outcome(failure))
+  internal fun complete(attempt: CircuitAttempt, failure: GeminiFailureKind?, retryAfterMillis: Long? = null) {
+    circuit.complete(attempt, outcome(failure, retryAfterMillis))
   }
 
   /** Decisions failed recently: the next interpretation is likely to need the fallback provider. */
@@ -33,8 +33,8 @@ class DecisionsCircuitBreaker(
 
   internal fun abandon(attempt: CircuitAttempt) = circuit.abandon(attempt)
 
-  private fun outcome(failure: GeminiFailureKind?): ProviderCircuit.Outcome = when (failure) {
-    GeminiFailureKind.QUOTA -> ProviderCircuit.Outcome.Open(quotaRecoveryMillis)
+  private fun outcome(failure: GeminiFailureKind?, retryAfterMillis: Long? = null): ProviderCircuit.Outcome = when (failure) {
+    GeminiFailureKind.QUOTA -> ProviderCircuit.Outcome.Open(retryAfterMillis ?: quotaRecoveryMillis)
     GeminiFailureKind.UNAVAILABLE -> ProviderCircuit.Outcome.Open(recoveryMillis)
     GeminiFailureKind.NETWORK, GeminiFailureKind.SERVER, GeminiFailureKind.TIMEOUT,
     GeminiFailureKind.INVALID_RESPONSE -> ProviderCircuit.Outcome.Failure

@@ -46,6 +46,7 @@ internal enum class HealthCode(
   DECLARATION(HealthState.UNKNOWN, "La función está implementada. Falta observar una ejecución.", confirmed = false),
   PREFLIGHT(HealthState.AVAILABLE, "Las condiciones básicas se cumplen."),
   VERIFIED(HealthState.VERIFIED, "La comprobación observó el resultado esperado."),
+  SEMANTIC_REJECTION(HealthState.VERIFIED, "El router rechazó un pedido o una propuesta por su contenido."),
   HANDOFF(HealthState.LIMITED, "Se entregó la solicitud. El resultado final queda por confirmar."),
   LIMITED(HealthState.LIMITED, "El entorno limita esta función.", "Revisá las condiciones de la función."),
   PERMISSION(HealthState.PERMISSION_MISSING, "Android indica que falta un permiso.", "Concedé el acceso en Ajustes."),
@@ -62,6 +63,7 @@ internal enum class HealthCode(
   MODEL(HealthState.PROVIDER_UNREACHABLE, "El endpoint o modelo solicitado no está disponible.", "Revisá el modelo configurado."),
   PROVIDER_DOWN(HealthState.PROVIDER_UNREACHABLE, "El proveedor no respondió correctamente.", transient = true),
   TIMEOUT(HealthState.DEGRADED, "Se agotó el tiempo de espera.", confirmed = false, transient = true),
+  PUBLICATION_STORAGE(HealthState.DEGRADED, "No se pudo guardar el estado de publicación de la bitácora.", transient = true),
   RESPONSE(HealthState.NOT_OPERATIONAL, "La respuesta no cumple el contrato.", "Revisá la compatibilidad del proveedor."),
   INTERPRETATION(HealthState.NOT_OPERATIONAL, "Insto no pudo resolver la interpretación.", confirmed = false),
   VERSION(HealthState.VERSION_MISMATCH, "El proveedor informa una versión del contrato incompatible.", "Actualizá las aplicaciones."),
@@ -123,6 +125,8 @@ internal data class HealthDiagnostic(
   val recoveryAttempts: Int = 0,
   val retryAt: Long = 0,
   val recoveries: Long = 0,
+  val technicalFailures: Long = 0,
+  val semanticRejections: Long = 0,
 ) {
   val state get() = observation.code.state
   fun at(now: Long) = if (now in checkedAt until expiresAt) this
@@ -200,7 +204,8 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
           row.getLong("at"), row.getLong("expires"), row.longOrNull("success"), row.longOrNull("failure"),
           row.getInt("streak"), row.longOrNull("latency"), row.getLong("successes"), row.getLong("failures"),
           row.getLong("timeouts"), (0 until samples.length()).toList().takeLast(32).map(samples::getLong),
-          row.getInt("attempts"), row.getLong("retry"), row.getLong("recoveries"))
+          row.getInt("attempts"), row.getLong("retry"), row.getLong("recoveries"),
+          row.optLong("technical_failures"), row.optLong("semantic_rejections"))
       }.getOrNull() }.toMap(),
       (0 until incidents.length()).toList().takeLast(64).mapNotNull { index -> runCatching {
         val row = incidents.getJSONObject(index)
@@ -222,6 +227,7 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
         .put("streak", row.consecutiveFailures).put("latency", row.latencyMillis).put("successes", row.successes)
         .put("failures", row.failures).put("timeouts", row.timeouts).put("samples", JSONArray(row.durations))
         .put("attempts", row.recoveryAttempts).put("retry", row.retryAt).put("recoveries", row.recoveries)
+        .put("technical_failures", row.technicalFailures).put("semantic_rejections", row.semanticRejections)
     })
     val incidents = JSONArray(snapshot.incidents.map { row ->
       JSONObject().put("id", row.id).put("code", row.code.name).put("at", row.at)
@@ -440,6 +446,8 @@ internal class CapabilityHealthEngine(
     if (!operation && !permissionGranted && code in setOf(HealthCode.PREFLIGHT, HealthCode.DECLARATION) &&
       old.at(now).state !in setOf(HealthState.UNKNOWN, HealthState.AVAILABLE)) return old to null
     val success = code == HealthCode.VERIFIED
+    val semanticRejection = code == HealthCode.SEMANTIC_REJECTION
+    val technicalFailure = spec.id == "ai.router" && !success && !semanticRejection
     val failure = code.state.isProblem && code != HealthCode.CONSENT && (operation || code != HealthCode.PERMISSION)
     val elapsed = duration?.coerceAtLeast(0)
     val ttl = when {
@@ -454,10 +462,12 @@ internal class CapabilityHealthEngine(
       checkedAt = now, expiresAt = now + ttl,
       lastSuccess = if (success) now else old.lastSuccess,
       lastFailure = if (failure) now else old.lastFailure,
-      consecutiveFailures = if (success) 0 else old.consecutiveFailures + if (failure && (operation || old.observation.code != code)) count.coerceAtMost(Int.MAX_VALUE - old.consecutiveFailures.toLong()).toInt() else 0,
+      consecutiveFailures = if (success || semanticRejection) 0 else old.consecutiveFailures + if (failure && (operation || old.observation.code != code)) count.coerceAtMost(Int.MAX_VALUE - old.consecutiveFailures.toLong()).toInt() else 0,
       latencyMillis = elapsed,
       successes = old.successes + if (operation && success) count else 0,
       failures = old.failures + if (operation && failure) count else 0,
+      technicalFailures = old.technicalFailures + if (operation && technicalFailure) count else 0,
+      semanticRejections = old.semanticRejections + if (operation && semanticRejection) count else 0,
       timeouts = old.timeouts + if (code == HealthCode.TIMEOUT) count else 0,
       durations = if (operation && samples.isNotEmpty()) (old.durations + samples.map { it.coerceAtLeast(0) }).takeLast(32) else old.durations,
       recoveryAttempts = if (success) 0 else old.recoveryAttempts,

@@ -92,6 +92,7 @@ object InstinctExecutionRecoveryManager {
     }
     InstinctQuestionNotifications.refresh(app)
     runCatching { InstinctLog.recoverQuestionReplies(app) }
+    if (!localOnly) runCatching { InstinctLog.recoverAcks(app) }
     if (!localOnly) runCatching { InstinctPlanEngine.recover(app) }
     if (!localOnly) runCatching { journal.prune() }
     touched
@@ -138,11 +139,9 @@ object InstinctExecutionRecoveryManager {
     }
     val kind = ExecutionRecoveryPolicy.ack(state)
     val ok = state == ExecutionState.VERIFIED || state == ExecutionState.HANDED_OFF
-    val moved = InstinctExecutions.move(app, row.executionId, state, result = reason.takeIf { ok }, reason = reason.takeUnless { ok },
-      reported = kind, attribution = attribution)
-    if (row.transport == ExecutionTransport.DECISION || row.transport == ExecutionTransport.CONTEXT) return
-    if (!moved || kind == null || row.reported != null) return
-    if (InstinctProposalSettings(app).replyMode() == InstinctReplyMode.NEVER || row.logMessage.isEmpty()) return
-    InstinctLog.enqueue(app, listOf(AckEntry(kind, row.line, "$reason ${ExecutionRecoveryPolicy.RECOVERED}")), row.logMessage)
+    val entry = kind?.let { AckEntry(it, row.line, "$reason ${ExecutionRecoveryPolicy.RECOVERED}") }
+      ?.takeIf { row.reported == null }
+    InstinctExecutions.move(app, row.executionId, state, result = reason.takeIf { ok }, reason = reason.takeUnless { ok },
+      attribution = attribution, ack = entry)
   }
 }

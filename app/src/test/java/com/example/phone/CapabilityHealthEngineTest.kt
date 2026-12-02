@@ -19,6 +19,54 @@ class CapabilityHealthEngineTest {
   private val id = "microphone"
   private fun file() = File(folder.root, "health.json")
 
+  @Test fun routerRecordsTerminalSuccessRejectionAndTechnicalCauseExactlyOnce() = runTest {
+    val routerId = "ai.router"
+    val publicationId = "instinct.publication"
+    val store = HealthStore(file())
+    val engine = CapabilityHealthEngine(backgroundScope, store, listOf(
+      HealthCheck(routerId) { HealthObservation(HealthCode.DECLARATION) },
+      HealthCheck(publicationId) { HealthObservation(HealthCode.DECLARATION) },
+    ), disk = kotlinx.coroutines.test.StandardTestDispatcher(testScheduler), wallClock = { 1_000L + testScheduler.currentTime })
+    val observed = mutableListOf<HealthCode>()
+    val saved = GeminiDiagnostics.healthObserver
+    try {
+      GeminiDiagnostics.healthObserver = { id, code, _ -> if (id == routerId) observed += code }
+      var confirm: suspend () -> VerificationResult = { VerificationResult.Denied }
+      val router = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("vibrate_on", .89, .89, .99, .99) })
+      val coordinator = GeminiCoordinator(router, StructuredCommandExtractor { error("Sin extracción") },
+        IntentVerifier { _, _ -> confirm() }, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) })
+      val request = InterpretationRequest("dejalo solo con vibraciones")
+      coordinator.interpret(request, PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.VIBRATE_ON)))
+      coordinator.interpret(request, PhoneRoute.Instinct)
+      confirm = { throw DecisionException("cuota agotada", GeminiFailureKind.QUOTA, HealthCode.QUOTA) }
+      coordinator.interpret(request, PhoneRoute.Instinct)
+      confirm = { awaitCancellation() }
+      val cancelled = async { coordinator.interpret(request, PhoneRoute.Instinct) }
+      runCurrent()
+      cancelled.cancel()
+      cancelled.join()
+      assertEquals(listOf(HealthCode.VERIFIED, HealthCode.SEMANTIC_REJECTION, HealthCode.QUOTA), observed)
+
+      for (code in observed) {
+        engine.record(routerId, HealthObservation(code), stage = HealthStage.INTERPRETATION)
+      }
+      engine.record(publicationId, HealthObservation(HealthCode.NETWORK), stage = HealthStage.RESPONSE)
+      val snapshot = store.load(setOf(routerId, publicationId))
+      val routerHealth = snapshot.diagnostics.getValue(routerId)
+      assertEquals(1L, routerHealth.successes)
+      assertEquals(1L, routerHealth.failures)
+      assertEquals(1L, routerHealth.technicalFailures)
+      assertEquals(1L, routerHealth.semanticRejections)
+      val report = snapshot.sanitizedReport(1_000, setOf(routerId, publicationId))
+      assertTrue(report.contains("\"technical_failures\": 1"))
+      assertTrue(report.contains("\"semantic_rejections\": 1"))
+      assertTrue(report.contains("\"publication_failures\": 1"))
+      assertFalse(report.contains(request.text))
+    } finally {
+      GeminiDiagnostics.healthObserver = saved
+    }
+  }
+
   @Test fun measuresFileWritesOverOneVirtualMinute() = runTest {
     val store = HealthStore(file())
     val engine = CapabilityHealthEngine(backgroundScope, store, listOf(HealthCheck(id) {

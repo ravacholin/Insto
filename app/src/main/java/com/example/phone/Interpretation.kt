@@ -29,7 +29,7 @@ data class InterpretationRequest(
 }
 
 sealed interface InterpretationResult {
-  data class Query(val needsConfirmation: Boolean = false) : InterpretationResult
+  data class Query(val needsConfirmation: Boolean = false, val failure: Failure? = null) : InterpretationResult
   /**
    * [learned]: an exact learned phrase or, with [pattern], a learned structure. [contextual]: resolved or completed
    * by the brief operational context stage. Neither comes from a model, so neither teaches phrases or structures.
@@ -43,10 +43,20 @@ sealed interface InterpretationResult {
   /** [source]: the request the local grammar understood, when it differs from the text the user wrote. */
   data class Clarification(val prompt: String, val context: String, val source: String? = null) : InterpretationResult
   data class Plan(val commands: List<PhoneCommand>, val fallback: Boolean = false, val draft: DraftPlan? = null) : InterpretationResult
-  data class Incomplete(val draft: DraftPlan, val prompt: String = draft.prompt(), val fallback: Boolean = false) : InterpretationResult
+  data class Incomplete(val draft: DraftPlan, val prompt: String = draft.prompt(), val fallback: Boolean = false,
+    val failure: Failure? = null) : InterpretationResult
   /** [message] is what the user sees; [reason] lets callers and metrics tell the cases apart without parsing it. */
   data class Rejected(val message: String, val reason: RejectionReason = RejectionReason.NOT_UNDERSTOOD) : InterpretationResult
-  data class Failure(val kind: GeminiFailureKind, val message: String) : InterpretationResult
+  data class Failure(val kind: GeminiFailureKind, val message: String, val operationalCode: String? = null) : InterpretationResult {
+    internal fun healthCode() = HealthCode.entries.firstOrNull { it.name == operationalCode } ?: kind.healthCode()
+  }
+}
+
+internal fun InterpretationResult.failureCause(): InterpretationResult.Failure? = when (this) {
+  is InterpretationResult.Failure -> this
+  is InterpretationResult.Incomplete -> failure
+  is InterpretationResult.Query -> failure
+  else -> null
 }
 
 /** Why a request was not executed. A technical provider error is never a rejection: it is [InterpretationResult.Failure]. */
@@ -76,7 +86,14 @@ class DecisionException(
   internal var operationalCode: HealthCode = kind.healthCode()
     private set
 
-  internal constructor(message: String, kind: GeminiFailureKind, code: HealthCode) : this(message, kind) {
+  internal var retryAfterMillis: Long? = null
+    private set
+
+  internal constructor(message: String, kind: GeminiFailureKind, code: HealthCode, retryAfterMillis: Long? = null) : this(message, kind) {
     operationalCode = code
+    this.retryAfterMillis = retryAfterMillis
   }
+
+  internal fun asFailure() = InterpretationResult.Failure(kind, message ?: kind.label,
+    operationalCode.name.takeIf { operationalCode != kind.healthCode() })
 }

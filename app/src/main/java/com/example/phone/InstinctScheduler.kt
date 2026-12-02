@@ -79,7 +79,7 @@ object InstinctScheduler {
       }
     }
     val order = ScheduledOrder(UUID.randomUUID().toString(), check.order, deferred.inner, deferred.fireAt, fingerprint,
-      deferred.condition, deferred.label, now, message = InstinctLogEvents.messageId(message), source = source,
+      deferred.condition, deferred.label, now, message = InstinctLogEvents.correlation(message), source = source,
       trigger = deferred.trigger, expiresAt = deferred.expiresAt)
     return when (val added = runCatching { store(context).add(order) }.getOrNull()) {
       is InstinctScheduleStore.Add.Added -> { alarms(context.applicationContext, order, true); Outcome.Scheduled(order) }
@@ -257,7 +257,7 @@ object InstinctScheduler {
       ackKey?.let { InstinctExecutions.link(it, execution) }
       fun tell(entry: AckEntry) {
         if (ackKey != null) InstinctProposalCenter.report(app, ackKey, entry)
-        else InstinctExecutions.move(app, execution, InstinctExecutions.stateOf(entry) ?: return, reason = entry.message)
+        else InstinctExecutions.settle(app, 0, entry, executionId = execution)
       }
       if (decision is ScheduleFirePolicy.Decision.Drop) {
         // A recurrence that is no longer valid would be dropped every day: it is cancelled whole.

@@ -282,6 +282,7 @@ internal class InstinctHealthChecks(private val app: Context) : CapabilityHealth
       InstinctExecutions.journal(app).recent(1)
       status(HealthCode.VERIFIED, evidence = HealthEvidence.JOURNAL)
     })
+    add(HealthCheck("instinct.publication", "Publicación de acuses de Instinct") { status(HealthCode.DECLARATION) })
     add(HealthCheck("instinct.execution", "Ejecución local de Instinct") { status(HealthCode.DECLARATION) })
     add(HealthCheck("instinct.plans", "Planes autónomos") {
       if (!InstinctProposalSettings(app).isEnabled()) configured(false)
