@@ -335,6 +335,7 @@ class MainViewModel @JvmOverloads constructor(
   internal var transcriptionHealthObserver: ((HealthCode) -> Unit)? = null
   private val shortcutEngine = AndroidShortcutEngine.of(application)
   private val phoneParser = shortcutEngine.parser()
+  private val routingSettings = com.example.data.AssistantRoutingSettings(application)
   private val shortcutDecisions = GeminiDecisionsClient({ GeminiSettings(application).readKey() })
   private val healthSpeech = com.example.speech.HealthSpeech(application, viewModelScope)
   private val phoneExecutor = PhoneActionExecutor(application, preferredMediaPackage = operationalContext::preferredMediaPackage)
@@ -1344,7 +1345,8 @@ class MainViewModel @JvmOverloads constructor(
     if (confirmation != null && normalized in listOf("si", "si confirmo", "confirmo", "dale", "acepto", "no")) {
       confirmFloatingAction(normalized != "no"); return true
     }
-    val native = com.example.phone.timedStage(com.example.phone.InterpretationStage.LOCAL) { phoneParser.parse(text) }
+    val weatherAlias = routingSettings.weather(text)
+    val native = weatherAlias?.let { PhoneRoute.Local(it) } ?: com.example.phone.timedStage(com.example.phone.InterpretationStage.LOCAL) { phoneParser.parse(text) }
     val remoteOrder = if (native is PhoneRoute.Local) null else OmniremoteCommands.parse(text)
     val local = if (remoteOrder == null) native else {
       val generation = floatingGeneration
@@ -1451,6 +1453,10 @@ class MainViewModel @JvmOverloads constructor(
       return true
     }
     routedRequestText = text
+    if (weatherAlias != null) {
+      queryFloatingWeather(weatherAlias)
+      return true
+    }
     // A new voice request the phone did not recognize: the Instinct choice shows now and Gemini goes on in the
     // background (startEarlyInterpretation). Learned phrases, refusals and context readings keep the usual path.
     if (voice && local == PhoneRoute.Instinct && !offlinePipeline && hybridRouter.isEnabled() &&
@@ -2316,6 +2322,10 @@ class MainViewModel @JvmOverloads constructor(
       sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
       pendingTranscript = transcript
       floatingState.value = floatingState.value.copy(transcript = transcript)
+      if (routingSettings.goesToInstinct(transcript)) {
+        dispatchFloatingAudio(audio, onDispatched)
+        return@launch
+      }
       val interpretationStarted = monotonicClock()
       val timings = com.example.phone.InterpretationTimings()
       val handled = try { withContext(timings) { routeFloatingRequest(transcript, onDispatched, voice = true) } } finally {
@@ -2669,6 +2679,11 @@ class MainViewModel @JvmOverloads constructor(
     // Typed text is the person's own: no local-transcription rules, the usual remote interpretation.
     localRequest = null; offlinePipeline = false
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+      if (routingSettings.goesToInstinct(text)) {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a Instinct…")
+        dispatchFloatingTextQuery(text, onDispatched)
+        return@launch
+      }
       val timings = InterpretationTimings()
       val began = monotonicClock()
       val handled = withContext(timings) { routeFloatingRequest(text, onDispatched) }

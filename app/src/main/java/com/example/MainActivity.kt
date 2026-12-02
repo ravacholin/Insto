@@ -179,10 +179,6 @@ class MainActivity : ComponentActivity() {
               .putExtra(GroqSettingsActivity.EXTRA_PROVIDER, GroqSettingsActivity.SECTION_PHRASES))
           },
           onConfigurationImported = { viewModel.onConfigurationImported() },
-          onSelectOrbHoldBehavior = { viewModel.setOrbHoldBehavior(it) },
-          onSelectWhatsAppFlavor = { viewModel.setPreferredFlavor(it) },
-          onSelectVolumeKeyTrigger = { viewModel.setVolumeKeyTrigger(it) },
-          onSelectFloatingPillMode = { viewModel.setFloatingPillMode(it) },
           onToggleEyesFreeCues = { viewModel.setEyesFreeAudioCues(it) },
           onTestAudioCue = { viewModel.testEyesFreeCue() },
           onToggleBoomerangReturn = { viewModel.setBoomerangReturn(it) },

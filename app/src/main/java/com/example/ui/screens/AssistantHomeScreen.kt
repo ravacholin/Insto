@@ -85,11 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.assist.AssistActivity
-import com.example.data.FloatingPillMode
-import com.example.data.OrbHoldBehavior
 import com.example.data.PinnedContact
-import com.example.data.VolumeKeyTrigger
-import com.example.data.WhatsAppFlavor
 import com.example.ui.AccessibilitySetup
 import com.example.ui.PingAssistUiState
 import com.example.ui.RecordingUiState
@@ -124,10 +120,6 @@ fun AssistantHomeScreen(
   onOpenProviderSettings: () -> Unit,
   onOpenLearnedPhrases: () -> Unit = {},
   onConfigurationImported: () -> Unit = {},
-  onSelectOrbHoldBehavior: (OrbHoldBehavior) -> Unit,
-  onSelectWhatsAppFlavor: (WhatsAppFlavor) -> Unit,
-  onSelectVolumeKeyTrigger: (VolumeKeyTrigger) -> Unit,
-  onSelectFloatingPillMode: (FloatingPillMode) -> Unit,
   onToggleEyesFreeCues: (Boolean) -> Unit,
   onTestAudioCue: () -> Unit,
   onToggleBoomerangReturn: (Boolean) -> Unit,
@@ -238,10 +230,6 @@ fun AssistantHomeScreen(
           onOpenProviderSettings = onOpenProviderSettings,
           onOpenLearnedPhrases = onOpenLearnedPhrases,
           onConfigurationImported = onConfigurationImported,
-          onSelectOrbHoldBehavior = onSelectOrbHoldBehavior,
-          onSelectWhatsAppFlavor = onSelectWhatsAppFlavor,
-          onSelectVolumeKeyTrigger = onSelectVolumeKeyTrigger,
-          onSelectFloatingPillMode = onSelectFloatingPillMode,
           onToggleEyesFreeCues = onToggleEyesFreeCues,
           onTestAudioCue = onTestAudioCue,
           onToggleBoomerangReturn = onToggleBoomerangReturn,
