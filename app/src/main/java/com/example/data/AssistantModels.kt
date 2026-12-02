@@ -116,6 +116,7 @@ data class AssistantPreferences(
   val groqPinnedContactHintsEnabled: Boolean = false,
   /** «Transcripción anticipada»: upload the utterance during a pause, before the end of the trailing silence. */
   val earlyTranscriptionEnabled: Boolean = true,
+  val openKeyboardWithAssistant: Boolean = true,
   /**
    * «Usar reconocimiento local si Groq falla»: when Groq Whisper or the network fails, the same audio is transcribed
    * on the phone with the Vosk model. On by default; without the downloaded model it does nothing.

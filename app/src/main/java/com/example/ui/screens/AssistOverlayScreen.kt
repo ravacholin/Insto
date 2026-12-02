@@ -20,6 +20,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -75,11 +76,16 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
@@ -89,6 +95,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -124,6 +131,8 @@ import com.example.ui.theme.ScanLine
 import com.example.ui.theme.rememberReducedMotion
 import com.example.ui.theme.revealIn
 import com.example.ui.theme.shakeOn
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 
 /** Built-in request examples; tapping one fills the text field. */
 private val requestExamples = listOf(
@@ -184,6 +193,7 @@ fun AssistOverlayScreen(
   /** «Deshacer» on the result card. */
   onUndo: () -> Unit = {},
   onInfoAction: (com.example.phone.InfoAction) -> Unit = {},
+  autoFocusText: Boolean = false,
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) {
   var showExamples by rememberSaveable { mutableStateOf(false) }
   var setupExpanded by rememberSaveable { mutableStateOf(false) }
@@ -198,6 +208,31 @@ fun AssistOverlayScreen(
     (state.mode == FloatingMode.TYPING && state.text.isNotBlank())
   val focus = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
+  val windowInfo = LocalWindowInfo.current
+  val textFocusRequester = remember { FocusRequester() }
+  val textInteractions = remember { MutableInteractionSource() }
+  val notifyTextFocus by rememberUpdatedState(onTextFocus)
+  var textFocused by remember { mutableStateOf(false) }
+  var requestingAutoFocus by remember { mutableStateOf(false) }
+  var autoFocusConsumed by rememberSaveable { mutableStateOf(false) }
+  val textEnabled = !busy || state.deciding
+  LaunchedEffect(autoFocusText, textEnabled, windowInfo) {
+    if (!autoFocusText || autoFocusConsumed || !textEnabled) return@LaunchedEffect
+    snapshotFlow { windowInfo.isWindowFocused }.first { it }
+    if (autoFocusConsumed) return@LaunchedEffect
+    autoFocusConsumed = true
+    requestingAutoFocus = true
+    try {
+      if (textFocusRequester.requestFocus(FocusDirection.Enter)) keyboard?.show()
+    } finally {
+      requestingAutoFocus = false
+    }
+  }
+  LaunchedEffect(textInteractions) {
+    textInteractions.interactions.collect {
+      if (it is PressInteraction.Release) notifyTextFocus()
+    }
+  }
   // What a tap outside would throw away: written text, a recording in progress, a saved audio or an attachment.
   val hasDraft = state.text.isNotBlank() || recording || state.mode == FloatingMode.AUDIO_READY ||
     state.attachment != null
@@ -450,12 +485,25 @@ fun AssistOverlayScreen(
           onClose = onDismissOverlay,
         )
 
+        if (textFocused && (listening || recording)) {
+          Text(stringResource(R.string.overlay_type_or_speak), color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall)
+        }
         // Always there: the car mode only makes the microphone bigger, it never takes the keyboard away.
         run {
           OutlinedTextField(
             value = state.text, onValueChange = onTextChange,
             modifier = Modifier.fillMaxWidth().testTag("overlay_text_input")
-              .onFocusChanged { if (it.isFocused) onTextFocus() },
+              .focusRequester(textFocusRequester)
+              .onFocusChanged {
+                val gainedFocus = it.isFocused && !textFocused
+                textFocused = it.isFocused
+                if (gainedFocus) {
+                  autoFocusConsumed = true
+                  if (!requestingAutoFocus) onTextFocus()
+                }
+              },
+            interactionSource = textInteractions,
             label = if (state.screenshotSelected) ({ Text(stringResource(R.string.screenshot_instruction)) }) else null,
             supportingText = if (state.screenshotSelected) ({
               Text(stringResource(R.string.screenshot_attached), style = MaterialTheme.typography.labelSmall,
@@ -464,7 +512,7 @@ fun AssistOverlayScreen(
             placeholder = if (state.screenshotSelected) null else ({
               Text(stringResource(R.string.overlay_placeholder, state.contactName))
             }),
-            enabled = !busy || state.deciding, maxLines = 4, shape = MaterialTheme.shapes.medium,
+            enabled = textEnabled, maxLines = 4, shape = MaterialTheme.shapes.medium,
             keyboardOptions = KeyboardOptions(imeAction = if (state.screenshotSelected) ImeAction.Default else ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (!state.screenshotSelected && canSend && !busy) onSend() }),
           )

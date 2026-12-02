@@ -266,6 +266,20 @@ class GroqSettingsActivity : ComponentActivity() {
                         },
                       )
                     }
+                    SettingsSection("Panel del asistente") {
+                      SettingsSwitch(
+                        "Abrir teclado con el asistente",
+                        checked = assistantPrefs?.openKeyboardWithAssistant == true,
+                        enabled = assistantPrefs != null,
+                        description = "Muestra el teclado al abrir el panel, mientras Insto escucha.",
+                        onCheckedChange = { enabled ->
+                          scope.launch {
+                            try { preferences.setOpenKeyboardWithAssistant(enabled) }
+                            catch (_: IOException) { message = "No se pudo guardar el ajuste del teclado." }
+                          }
+                        },
+                      )
+                    }
                     SettingsSection("Transcripción anticipada") {
                       SettingsSwitch(
                         "Transcribir durante la pausa",
