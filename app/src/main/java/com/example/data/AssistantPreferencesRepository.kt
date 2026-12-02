@@ -40,6 +40,7 @@ class AssistantPreferencesRepository(private val context: Context) {
     val GROQ_VOCABULARY = booleanPreferencesKey("groq_vocabulary")
     val GROQ_PINNED_CONTACT_HINTS = booleanPreferencesKey("groq_pinned_contact_hints")
     val EARLY_TRANSCRIPTION = booleanPreferencesKey("early_transcription")
+    val OPEN_KEYBOARD_WITH_ASSISTANT = booleanPreferencesKey("open_keyboard_with_assistant")
     val LOCAL_TRANSCRIPTION_FALLBACK = booleanPreferencesKey("local_transcription_fallback")
     val RECENT_LOGS = stringPreferencesKey("recent_logs_json")
   }
@@ -133,6 +134,10 @@ class AssistantPreferencesRepository(private val context: Context) {
     context.assistantDataStore.edit { it[Keys.EARLY_TRANSCRIPTION] = enabled }
   }
 
+  suspend fun setOpenKeyboardWithAssistant(enabled: Boolean) {
+    context.assistantDataStore.edit { it[Keys.OPEN_KEYBOARD_WITH_ASSISTANT] = enabled }
+  }
+
   suspend fun setLocalTranscriptionFallbackEnabled(enabled: Boolean) {
     context.assistantDataStore.edit { it[Keys.LOCAL_TRANSCRIPTION_FALLBACK] = enabled }
   }
@@ -204,6 +209,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       "car_bt_auto_voice" to BackupType.BOOLEAN, "night_window_enabled" to BackupType.BOOLEAN,
       "night_start_hour" to BackupType.INT, "night_end_hour" to BackupType.INT,
       "groq_vocabulary" to BackupType.BOOLEAN, "groq_pinned_contact_hints" to BackupType.BOOLEAN,
+      "open_keyboard_with_assistant" to BackupType.BOOLEAN,
       "early_transcription" to BackupType.BOOLEAN, "local_transcription_fallback" to BackupType.BOOLEAN,
     )
   }
@@ -288,6 +294,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       groqVocabularyEnabled = prefs[Keys.GROQ_VOCABULARY] ?: true,
       groqPinnedContactHintsEnabled = prefs[Keys.GROQ_PINNED_CONTACT_HINTS] ?: false,
       earlyTranscriptionEnabled = prefs[Keys.EARLY_TRANSCRIPTION] ?: true,
+      openKeyboardWithAssistant = prefs[Keys.OPEN_KEYBOARD_WITH_ASSISTANT] ?: true,
       localTranscriptionFallbackEnabled = prefs[Keys.LOCAL_TRANSCRIPTION_FALLBACK] ?: true,
     )
   }

@@ -39,6 +39,7 @@ import com.example.ui.MainViewModel
 import com.example.ui.FloatingMode
 import com.example.ui.screens.AssistOverlayScreen
 import com.example.ui.theme.PingAssistTheme
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CoroutineStart
@@ -50,6 +51,16 @@ class AssistActivity : ComponentActivity() {
   private val viewModel: MainViewModel by viewModels()
   private var warmup: Job? = null
   private var resultClose: Job? = null
+  // A listening session can dispatch after rotation. Deliver its close to the current activity.
+  private class ListeningDispatch {
+    val completed = CompletableDeferred<Unit>()
+
+    fun closePanel() {
+      completed.complete(Unit)
+    }
+  }
+
+  private var listeningDispatch: ListeningDispatch? = null
 
   /**
    * Closes the panel once its result card has been seen: after the «Deshacer» window, or [RESULT_LINGER_MILLIS]
@@ -111,6 +122,14 @@ class AssistActivity : ComponentActivity() {
     }
     historyOnly = savedInstanceState?.getBoolean(STATE_HISTORY_ONLY)
       ?: (intent?.getBooleanExtra(EXTRA_RECENT_ACTIONS, false) == true)
+    val standardAssist = intent?.action == Intent.ACTION_ASSIST
+    val dispatch = (lastCustomNonConfigurationInstance as? ListeningDispatch) ?: ListeningDispatch()
+    listeningDispatch = dispatch
+    val onListeningDispatched = dispatch::closePanel
+    lifecycleScope.launch {
+      dispatch.completed.await()
+      if (!isChangingConfigurations) finish()
+    }
     viewModel.prepareFloatingAssistant()
     val launchedForProposal = savedInstanceState == null && receiveProposalConfirmation(intent)
     if (com.example.BuildConfig.DEBUG) {
@@ -154,18 +173,23 @@ class AssistActivity : ComponentActivity() {
         val state by viewModel.floatingAssistant.collectAsStateWithLifecycle()
         val gemini = remember { com.example.phone.GeminiSettings(this@AssistActivity) }
         // Car or Bluetooth audio: simple panel with a big microphone. Read once per panel; routing is unchanged.
+        val preferencesCache = remember { AssistantPreferencesCache.of(this@AssistActivity) }
+        var openKeyboardWithAssistant by remember { mutableStateOf<Boolean?>(null) }
         var carMode by remember {
-          mutableStateOf(AssistantPreferencesCache.of(this@AssistActivity).current
+          mutableStateOf(preferencesCache.current
             ?.let { ContextRoutingEngine.resolveRoute(this@AssistActivity, it).isCarOrBluetoothActive } == true)
         }
         LaunchedEffect(Unit) {
-          val prefs = AssistantPreferencesCache.of(this@AssistActivity).awaitCurrent()
+          val prefs = preferencesCache.awaitCurrent()
           carMode = ContextRoutingEngine.resolveRoute(this@AssistActivity, prefs).isCarOrBluetoothActive
+          openKeyboardWithAssistant = prefs.openKeyboardWithAssistant
         }
         // While driving, listening starts at once instead of waiting on the Gemini setup prompt. Never over the history.
         var showGeminiSetup by androidx.compose.runtime.saveable.rememberSaveable {
           mutableStateOf(!historyOnly && !carMode && gemini.shouldPromptSetup())
         }
+        val setupShownAtLaunch = remember { showGeminiSetup }
+        val workflowActiveAtLaunch = remember { state.workflowActive }
         val learnedPhrases by remember {
           com.example.data.LearnedPhraseStore(this@AssistActivity).uiSettings
         }.collectAsStateWithLifecycle(initialValue = null)
@@ -178,7 +202,7 @@ class AssistActivity : ComponentActivity() {
         val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
           hasMic = granted
           if (granted && startAfterPermission && (state.screenshotSelected || state.mode != FloatingMode.TYPING)) {
-            viewModel.startFloatingListening { finish() }
+            viewModel.startFloatingListening(onListeningDispatched)
           }
           startAfterPermission = false
         }
@@ -192,7 +216,7 @@ class AssistActivity : ComponentActivity() {
             viewModel.floatingAssistant.value.mode == FloatingMode.IDLE
           ) {
             viewModel.resumeFloatingAssistant()
-            viewModel.startFloatingListening { finish() }
+            viewModel.startFloatingListening(onListeningDispatched)
           }
         }
         val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -226,8 +250,18 @@ class AssistActivity : ComponentActivity() {
           // Confirming an Instinct proposal opens the panel to run it, never the microphone; nor does the history.
           if (savedInstanceState == null && hasMic && !showGeminiSetup && !state.workflowActive && !launchedForProposal &&
             !historyOnly)
-            viewModel.startFloatingListening { finish() }
+            viewModel.startFloatingListening(onListeningDispatched)
         }
+        val autoFocusText = shouldAutoFocusAssistText(
+          enabled = openKeyboardWithAssistant == true,
+          firstCreation = savedInstanceState == null,
+          standardAssist = standardAssist,
+          historyOnly = historyOnly,
+          carMode = carMode,
+          launchedForProposal = launchedForProposal,
+          workflowActive = workflowActiveAtLaunch || state.workflowActive,
+          showGeminiSetup = setupShownAtLaunch || showGeminiSetup,
+        )
         if (showGeminiSetup) {
           AlertDialog(
             onDismissRequest = { showGeminiSetup = false },
@@ -249,7 +283,7 @@ class AssistActivity : ComponentActivity() {
                 showGeminiSetup = false
                 if (hasMic && viewModel.floatingAssistant.value.mode == FloatingMode.IDLE) {
                   viewModel.resumeFloatingAssistant()
-                  viewModel.startFloatingListening { finish() }
+                  viewModel.startFloatingListening(onListeningDispatched)
                 }
               }) { Text("Configurar después") }
             },
@@ -263,6 +297,7 @@ class AssistActivity : ComponentActivity() {
             state = state,
             hasAudioPermission = hasMic,
             autoSendEnabled = autoSendEnabled,
+            autoFocusText = autoFocusText,
             onTextFocus = {
               startAfterPermission = false
               viewModel.enterFloatingTextMode()
@@ -270,7 +305,7 @@ class AssistActivity : ComponentActivity() {
             onTextChange = viewModel::updateFloatingText,
             onMicrophone = {
               hasMic = hasMicrophonePermission()
-              if (hasMic) viewModel.startFloatingListening { finish() }
+              if (hasMic) viewModel.startFloatingListening(onListeningDispatched)
               else {
                 startAfterPermission = true
                 permission.launch(Manifest.permission.RECORD_AUDIO)
@@ -411,11 +446,14 @@ class AssistActivity : ComponentActivity() {
       .onFailure { viewModel.setFloatingContext(null, it.message ?: "No se pudo leer el texto compartido.") }
   }
 
+  @Suppress("OVERRIDE_DEPRECATION")
+  override fun onRetainCustomNonConfigurationInstance(): Any? = listeningDispatch
+
   override fun onStop() {
     warmup?.cancel()
     warmup = null
     ScreenCapture.panelVisible = false
-    viewModel.pauseFloatingAssistant()
+    if (!isChangingConfigurations || intent?.action != Intent.ACTION_ASSIST) viewModel.pauseFloatingAssistant()
     viewModel.detachInstinctProposals()
     super.onStop()
   }

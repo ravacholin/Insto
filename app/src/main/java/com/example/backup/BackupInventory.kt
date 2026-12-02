@@ -50,6 +50,7 @@ object BackupInventory {
     k("night_end_hour", Class.CONFIG, BackupCategory.ASSISTANT, "horario nocturno"),
     k("groq_vocabulary", Class.CONFIG, BackupCategory.ASSISTANT, "vocabulario de Groq"),
     k("groq_pinned_contact_hints", Class.CONFIG, BackupCategory.ASSISTANT, "vocabulario de Groq"),
+    k("open_keyboard_with_assistant", Class.CONFIG, BackupCategory.ASSISTANT, "abrir teclado con el asistente"),
     k("early_transcription", Class.CONFIG, BackupCategory.ASSISTANT, "transcripción anticipada"),
     k("local_transcription_fallback", Class.CONFIG, BackupCategory.ASSISTANT,
       "«Usar reconocimiento local si Groq falla»; el modelo de Vosk (vosk) no viaja"),
