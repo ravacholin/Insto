@@ -4,6 +4,7 @@ import java.util.Calendar
 import java.util.TimeZone
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,9 +20,11 @@ class InfoActionsTest {
     val feels = PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, WeatherIntentParserFeelsLike)
     val temperature = InfoActions.weather(feels)
     assertEquals(listOf("Actualizar", "¿Llueve?"), temperature.map { it.label })
-    assertEquals("Actualizar repeats exactly what was asked", feels, (temperature[0] as InfoAction.Run).command)
+    assertEquals(InfoAction.Run("Actualizar", feels, refreshWeather = true), temperature[0])
     assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN), (temperature[1] as InfoAction.Run).command)
     val rain = InfoActions.weather(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN))
+    assertTrue((rain[0] as InfoAction.Run).refreshWeather)
+    assertFalse((rain[1] as InfoAction.Run).refreshWeather)
     assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE), (rain[1] as InfoAction.Run).command)
     assertTrue(InfoActions.weather(PhoneCommand.Platform(PlatformAction.BATTERY)).isEmpty())
   }

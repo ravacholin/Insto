@@ -12,16 +12,15 @@ object InfoActions {
   const val MAX = 3
 
   /**
-   * The weather card of [asked]: refresh the same query (the SMN service reuses its data while it is valid, so this
-   * never doubles a download) and the other reading, temperature from rain and rain from temperature.
+   * The weather card of [asked]: refresh the same query from the source, or switch between temperature and rain.
    */
   fun weather(asked: PhoneCommand.Platform): List<InfoAction> = when (asked.action) {
     PlatformAction.WEATHER_TEMPERATURE -> listOf(
-      InfoAction.Run("Actualizar", asked),
+      InfoAction.Run("Actualizar", asked, refreshWeather = true),
       InfoAction.Run("¿Llueve?", PhoneCommand.Platform(PlatformAction.WEATHER_RAIN)),
     )
     PlatformAction.WEATHER_RAIN -> listOf(
-      InfoAction.Run("Actualizar", asked),
+      InfoAction.Run("Actualizar", asked, refreshWeather = true),
       InfoAction.Run("Temperatura", PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE)),
     )
     else -> emptyList()

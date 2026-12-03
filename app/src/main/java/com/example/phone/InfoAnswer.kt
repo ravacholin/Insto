@@ -49,7 +49,7 @@ sealed interface InfoAction {
   val label: String
 
   /** A structured command, run as a new local request: its checks, permissions and confirmations apply. */
-  data class Run(override val label: String, val command: PhoneCommand) : InfoAction
+  data class Run(override val label: String, val command: PhoneCommand, val refreshWeather: Boolean = false) : InfoAction
 
   /** One calendar event by its real id (never looked up again by title): handed to the calendar app. */
   data class OpenEvent(override val label: String, val eventId: Long, val beginMillis: Long, val endMillis: Long) : InfoAction

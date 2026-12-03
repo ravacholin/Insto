@@ -35,8 +35,13 @@ class FloatingWeatherTest {
 
   private class FakeWeather : WeatherQueries {
     val requests = mutableListOf<PhoneCommand.Platform>()
+    val refreshes = mutableListOf<PhoneCommand.Platform>()
     val reply = CompletableDeferred<SmnWeatherReply>()
     override suspend fun answer(command: PhoneCommand.Platform): SmnWeatherReply { requests += command; return reply.await() }
+    override suspend fun refresh(command: PhoneCommand.Platform): SmnWeatherReply {
+      refreshes += command
+      return reply.await()
+    }
   }
 
   private fun viewModel(weather: WeatherQueries) = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(),
@@ -61,6 +66,10 @@ class FloatingWeatherTest {
       assertEquals(state.status, state.answer?.spoken)
       assertNull(state.error)
       assertEquals("", state.text)
+      vm.runInfoAction(checkNotNull(state.answer).actions.first())
+      runCurrent()
+      assertEquals(weather.requests, weather.refreshes)
+      assertEquals(1, weather.refreshes.size)
       assertNull("No browser, WhatsApp or other app", shadowOf(app).nextStartedActivity)
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }

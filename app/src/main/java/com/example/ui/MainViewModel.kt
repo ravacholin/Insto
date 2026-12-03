@@ -564,13 +564,13 @@ class MainViewModel @JvmOverloads constructor(
    * failures keep the request for retrying. Network and parsing run on Dispatchers.IO inside [weather].
    * The answer is text on the floating surface only: no browser, WhatsApp, Instinct or speech.
    */
-  private fun queryFloatingWeather(command: PhoneCommand.Platform) {
+  private fun queryFloatingWeather(command: PhoneCommand.Platform, refresh: Boolean = false) {
     if (offlinePipeline) { needsInternet(); return }
     val generation = floatingGeneration
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Consultando el SMN…", error = null)
     viewModelScope.launch {
       val reply = try {
-        weather.answer(command)
+        if (refresh) weather.refresh(command) else weather.answer(command)
       } catch (error: kotlinx.coroutines.CancellationException) {
         throw error
       } catch (_: Exception) {
@@ -603,7 +603,7 @@ class MainViewModel @JvmOverloads constructor(
     if (!offered || state.mode == FloatingMode.SENDING) return
     when (action) {
       is com.example.phone.InfoAction.OpenEvent -> openCalendarEvent(action)
-      is com.example.phone.InfoAction.Run -> runStructured(action.command)
+      is com.example.phone.InfoAction.Run -> runStructured(action.command, action.refreshWeather)
     }
   }
 
@@ -613,16 +613,16 @@ class MainViewModel @JvmOverloads constructor(
    * permissions, confirmations and current-state checks still apply ([runPhoneCommand], and the calendar and SMN
    * queries with their permission and connection checks). Returns false, running nothing, while the panel is busy.
    */
-  internal fun runStructured(command: PhoneCommand): Boolean {
+  internal fun runStructured(command: PhoneCommand, refreshWeather: Boolean = false): Boolean {
     if (!beginStructured()) return false
-    runBegun(command)
+    runBegun(command, refreshWeather)
     return true
   }
 
-  private fun runBegun(command: PhoneCommand) {
+  private fun runBegun(command: PhoneCommand, refreshWeather: Boolean = false) {
     when {
       command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_QUERY -> queryFloatingCalendar(command)
-      command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command) -> queryFloatingWeather(command)
+      command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command) -> queryFloatingWeather(command, refreshWeather)
       else -> runPhoneCommand(command)
     }
   }

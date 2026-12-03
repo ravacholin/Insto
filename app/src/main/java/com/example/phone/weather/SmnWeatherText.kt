@@ -13,6 +13,11 @@ object SmnWeatherText {
   }
 
   fun temperature(observation: SmnCurrentObservation, feelsLikeOnly: Boolean): String {
+    val reading = temperatureReading(observation, feelsLikeOnly)
+    return observation.description?.let { "$reading Estado del tiempo: ${it.trimEnd('.')}." } ?: reading
+  }
+
+  private fun temperatureReading(observation: SmnCurrentObservation, feelsLikeOnly: Boolean): String {
     val station = observation.stationName
     val at = clock(observation.observedAtMillis)
     val measured = "Según el SMN, en $station hay ${number(observation.temperatureCelsius)} grados (medición de las $at)."
@@ -122,11 +127,12 @@ object SmnWeatherText {
     val source = "SMN · medición de las ${clock(observation.observedAtMillis)}"
     val temperature = InfoAnswer.celsius(number(observation.temperatureCelsius))
     val feels = observation.feelsLike
+    val sky = observation.description?.let { InfoAnswer.Row("Estado del tiempo", it) }
     if (feelsLikeOnly) return when (feels) {
       is FeelsLike.Value -> InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", InfoAnswer.celsius(number(feels.celsius)),
-        caption, listOf(InfoAnswer.Row("Temperatura", temperature)), source, spoken)
+        caption, listOfNotNull(InfoAnswer.Row("Temperatura", temperature), sky), source, spoken)
       else -> InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", null, caption,
-        listOf(InfoAnswer.Row(null, spoken)), source, spoken)
+        listOfNotNull(InfoAnswer.Row(null, temperatureReading(observation, true)), sky), source, spoken)
     }
     val feelsText = when (feels) {
       is FeelsLike.Value -> InfoAnswer.celsius(number(feels.celsius))
@@ -134,7 +140,7 @@ object SmnWeatherText {
       FeelsLike.Missing -> "sin dato del SMN"
     }
     return InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Temperatura", temperature, caption,
-      listOf(InfoAnswer.Row("Sensación térmica", feelsText)), source, spoken)
+      listOfNotNull(InfoAnswer.Row("Sensación térmica", feelsText), sky), source, spoken)
   }
 
   fun fallbackTemperatureAnswer(weather: FallbackWeather, feelsLikeOnly: Boolean): InfoAnswer {

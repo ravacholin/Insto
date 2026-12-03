@@ -79,7 +79,8 @@ object SmnObservationParser {
       fields[6] == NOT_CALCULATED -> FeelsLike.NotCalculated
       else -> number(fields[6])?.let(FeelsLike::Value) ?: FeelsLike.Missing
     }
-    return SmnCurrentObservation(station, observedAt, temperature, feelsLike)
+    val description = fields[3].takeIf { it.any(Char::isLetter) && it.length <= 120 }
+    return SmnCurrentObservation(station, observedAt, temperature, feelsLike, description)
   }
 
   private fun number(text: String): BigDecimal? =
@@ -105,7 +106,7 @@ class SmnOpenDataClient(
   suspend fun observations(): List<SmnCurrentObservation> {
     val host = SmnHosts.host(URL)
     cooldown.check(host)
-    val response = transport.get(URL, mapOf("Accept" to "application/zip, application/octet-stream"),
+    val response = transport.get(URL, mapOf("Accept" to "application/zip, application/octet-stream", "Cache-Control" to "no-cache"),
       SmnObservationParser.MAX_COMPRESSED_BYTES)
     SmnResponses.rejectBlocked(host, response, cooldown)
     if (response.code != 200) throw SmnException(SmnErrorKind.NETWORK, "El SMN respondió con el estado ${response.code}.")
