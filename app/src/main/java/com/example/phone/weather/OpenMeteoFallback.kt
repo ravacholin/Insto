@@ -1,15 +1,19 @@
 package com.example.phone.weather
 
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
+import com.google.gson.JsonParseException
+import com.google.gson.JsonParser
+import com.google.gson.JsonPrimitive
 import java.math.BigDecimal
-import org.json.JSONException
-import org.json.JSONObject
 
 /** Current values and the next hours from the backup source. Times are epoch millis. */
 data class FallbackWeather(
   val observedAtMillis: Long,
   val temperatureCelsius: BigDecimal,
   val feelsLikeCelsius: BigDecimal?,
-  /** Hourly precipitation probability, in order, starting at the current hour. */
+  /** Published hourly precipitation probabilities in response order. Missing or invalid hours are omitted. */
   val rain: List<Pair<Long, Int>>,
 )
 
@@ -42,33 +46,39 @@ class OpenMeteoFallback(private val transport: SmnTransport) : WeatherFallback {
 
 object OpenMeteoParser {
   private val localTime = Regex("([0-9]{4})-([0-9]{2})-([0-9]{2})T([0-9]{2}):([0-9]{2})")
+  private val maxPercent = BigDecimal(100)
 
   fun parse(text: String): FallbackWeather = try {
-    val root = JSONObject(text)
-    val current = root.getJSONObject("current")
-    val at = instant(current.getString("time")) ?: malformed()
-    val temperature = number(current.opt("temperature_2m")) ?: malformed()
-    val feels = number(current.opt("apparent_temperature"))
-    val hourly = root.optJSONObject("hourly")
-    val times = hourly?.optJSONArray("time")
-    val probabilities = hourly?.optJSONArray("precipitation_probability")
+    val root = JsonParser.parseString(text) as? JsonObject ?: malformed()
+    val current = root.get("current") as? JsonObject ?: malformed()
+    val at = instant(current.get("time")) ?: malformed()
+    val temperature = temperature(current.get("temperature_2m")) ?: malformed()
+    val feels = temperature(current.get("apparent_temperature"))
+    val hourly = root.get("hourly") as? JsonObject
+    val times = hourly?.get("time") as? JsonArray
+    val probabilities = hourly?.get("precipitation_probability") as? JsonArray
     val rain = if (times == null || probabilities == null) emptyList() else
-      (0 until minOf(times.length(), probabilities.length())).mapNotNull { i ->
-        val time = instant(times.optString(i)) ?: return@mapNotNull null
-        val value = probabilities.opt(i) as? Number ?: return@mapNotNull null
-        time to value.toInt().coerceIn(0, 100)
+      (0 until minOf(times.size(), probabilities.size())).mapNotNull { i ->
+        val time = instant(times[i]) ?: return@mapNotNull null
+        val value = number(probabilities[i]) ?: return@mapNotNull null
+        if (value.signum() < 0 || value > maxPercent || value.stripTrailingZeros().scale() > 0) return@mapNotNull null
+        time to value.toInt()
       }
     FallbackWeather(at, temperature, feels, rain)
-  } catch (error: JSONException) {
+  } catch (error: JsonParseException) {
     throw SmnException(SmnErrorKind.MALFORMED, "Open-Meteo devolvió datos ilegibles.", error)
   }
 
   private fun malformed(): Nothing = throw SmnException(SmnErrorKind.MALFORMED, "Open-Meteo devolvió datos incompletos.")
 
-  private fun number(value: Any?): BigDecimal? = (value as? Number)?.let { BigDecimal(it.toString()) }
+  private fun number(value: JsonElement?): BigDecimal? = (value as? JsonPrimitive)
+    ?.takeIf { it.isNumber }?.asString?.toBigDecimalOrNull()
+
+  private fun temperature(value: JsonElement?): BigDecimal? = number(value)
     ?.takeIf { it > BigDecimal(-90) && it < BigDecimal(70) }
 
-  private fun instant(text: String): Long? {
+  private fun instant(value: JsonElement?): Long? {
+    val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: return null
     val m = localTime.matchEntire(text) ?: return null
     val (y, mo, d, h, mi) = m.destructured
     if (mo.toInt() !in 1..12 || d.toInt() !in 1..31 || h.toInt() !in 0..23 || mi.toInt() !in 0..59) return null
