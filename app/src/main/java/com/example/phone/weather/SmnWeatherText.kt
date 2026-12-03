@@ -123,14 +123,25 @@ object SmnWeatherText {
   // What the panel shows: the same published values as the sentences above, laid out as data. [InfoAnswer.spoken] is
   // always the sentence, word for word.
 
-  fun temperatureAnswer(observation: SmnCurrentObservation, feelsLikeOnly: Boolean): InfoAnswer {
-    val spoken = temperature(observation, feelsLikeOnly)
+  fun temperatureAnswer(
+    observation: SmnCurrentObservation,
+    feelsLikeOnly: Boolean,
+    backup: FallbackWeather? = null,
+  ): InfoAnswer {
+    val description = observation.description ?: backup?.description
+    val backupAt = backup?.takeIf { observation.description == null && it.description != null }
+      ?.let { clock(it.observedAtMillis) }
+    val spoken = temperature(observation, feelsLikeOnly) + if (backupAt == null) "" else
+      " Según Open-Meteo, el estado del tiempo a las $backupAt es $description."
     val caption = "en ${observation.stationName}"
     val source = "SMN · medición de las ${clock(observation.observedAtMillis)}"
     val temperature = InfoAnswer.celsius(number(observation.temperatureCelsius))
     val feels = observation.feelsLike
-    val sky = observation.description?.let { InfoAnswer.Row("Estado del tiempo", it) }
-    val condition = weatherCondition(observation.description)
+    val sky = description?.let {
+      if (backupAt == null) InfoAnswer.Row("Estado del tiempo", it)
+      else InfoAnswer.Row(null, "$it · Open-Meteo, $backupAt")
+    }
+    val condition = weatherCondition(description)
     if (feelsLikeOnly) return when (feels) {
       is FeelsLike.Value -> InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", InfoAnswer.celsius(number(feels.celsius)),
         caption, listOfNotNull(InfoAnswer.Row("Temperatura", temperature), sky), source, spoken, weatherCondition = condition)
@@ -158,7 +169,7 @@ object SmnWeatherText {
       listOf("lluv", "llovizna", "chaparron", "precipitacion").any { it in sky } -> WeatherCondition.RAIN
       listOf("niebla", "neblina", "bruma").any { it in sky } -> WeatherCondition.FOG
       listOf("viento", "ventoso", "rafaga").any { it in sky } -> WeatherCondition.WIND
-      listOf("parcialmente nublado", "algo nublado", "poco nuboso", "parcialmente nuboso").any { it in sky } ->
+      listOf("parcialmente nublado", "algo nublado", "ligeramente nublado", "poco nuboso", "parcialmente nuboso").any { it in sky } ->
         WeatherCondition.PARTLY_CLOUDY
       listOf("nublado", "nuboso", "cubierto").any { it in sky } -> WeatherCondition.CLOUDY
       "despejado" in sky || "soleado" in sky -> WeatherCondition.CLEAR
@@ -167,15 +178,18 @@ object SmnWeatherText {
   }
 
   fun fallbackTemperatureAnswer(weather: FallbackWeather, feelsLikeOnly: Boolean): InfoAnswer {
-    val spoken = fallbackTemperature(weather, feelsLikeOnly)
+    val spoken = fallbackTemperature(weather, feelsLikeOnly) +
+      (weather.description?.let { " Estado del tiempo: $it." } ?: "")
+    val sky = weather.description?.let { InfoAnswer.Row("Estado del tiempo", it) }
+    val condition = weatherCondition(weather.description)
     val source = "Open-Meteo (el SMN no está respondiendo) · dato de las ${clock(weather.observedAtMillis)}"
     val temperature = InfoAnswer.celsius(number(weather.temperatureCelsius))
     val feels = weather.feelsLikeCelsius?.let { InfoAnswer.celsius(number(it)) }
     return if (feelsLikeOnly && feels != null)
       InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", feels, "en Buenos Aires",
-        listOf(InfoAnswer.Row("Temperatura", temperature)), source, spoken)
+        listOfNotNull(InfoAnswer.Row("Temperatura", temperature), sky), source, spoken, weatherCondition = condition)
     else InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Temperatura", temperature, "en Buenos Aires",
-      listOfNotNull(feels?.let { InfoAnswer.Row("Sensación térmica", it) }), source, spoken)
+      listOfNotNull(feels?.let { InfoAnswer.Row("Sensación térmica", it) }, sky), source, spoken, weatherCondition = condition)
   }
 
   fun rainAnswer(location: String, periods: List<SmnRainPeriod>, now: Long): InfoAnswer {

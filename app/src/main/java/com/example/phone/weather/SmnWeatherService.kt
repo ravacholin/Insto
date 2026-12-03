@@ -78,8 +78,12 @@ class SmnWeatherService(
     } ?: return backupTemperature(feelsLikeOnly, refresh) ?: SmnWeatherReply(SmnWeatherText.missingStation(stationName), answered = false)
     val now = clock()
     return when {
-      isCurrentObservation(row.observedAtMillis, now) ->
-        SmnWeatherText.temperatureAnswer(row, feelsLikeOnly).let { SmnWeatherReply(it.spoken, answered = true, display = it) }
+      isCurrentObservation(row.observedAtMillis, now) -> {
+        val backup = if (row.description == null && wantedStation == PhoneCommandParser.normalize(DEFAULT_STATION))
+          backupObservation(refresh) else null
+        val answer = SmnWeatherText.temperatureAnswer(row, feelsLikeOnly, backup)
+        SmnWeatherReply(answer.spoken, answered = true, display = answer)
+      }
       row.observedAtMillis > now -> backupTemperature(feelsLikeOnly, refresh)
         ?: SmnWeatherReply(SmnWeatherText.futureObservation(row.stationName), answered = false)
       else -> backupTemperature(feelsLikeOnly, refresh)

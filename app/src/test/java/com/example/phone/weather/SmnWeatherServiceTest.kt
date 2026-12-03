@@ -157,6 +157,29 @@ class SmnWeatherServiceTest {
     assertEquals("no-cache", transport.calls.last().headers["Cache-Control"])
   }
 
+  @Test fun temperaturaSmnSinDescripcionUsaEstadoActualDelRespaldo() = runBlocking {
+    val row = "Buenos Aires;20-noviembre-2026;15:00;s/d;10 km;23;No se calcula;46;Oeste 5;1006.2"
+    val response = OPEN_METEO_SAMPLE.replace("24.2}", """24.2,"weather_code":2}""")
+    val (service, transport) = service(Clock(smnTime(2026, 11, 20, 15, 10)), fallback = true) { url ->
+      if (url.startsWith(OPEN_METEO)) json(response) else ok(stationArchive(row), "application/zip")
+    }
+
+    val answer = requireNotNull(service.answer(temperature).display)
+    assertEquals(InfoAnswer.celsius("23"), answer.headline)
+    assertEquals("SMN · medición de las 15:00", answer.source)
+    assertEquals(InfoAnswer.WeatherCondition.PARTLY_CLOUDY, answer.weatherCondition)
+    assertTrue(answer.rows.any { it.text == "Parcialmente nublado · Open-Meteo, 15:00" })
+    assertTrue(answer.spoken.contains("Según Open-Meteo"))
+    assertEquals(1, transport.count(OPEN_METEO))
+  }
+
+  @Test fun descripcionSmnTienePrioridadSobreElRespaldo() = runBlocking {
+    val (service, transport) = service(Clock(smnTime(2026, 11, 20, 12, 40)), fallback = true)
+    val answer = requireNotNull(service.answer(temperature).display)
+    assertEquals(InfoAnswer.WeatherCondition.PARTLY_CLOUDY, answer.weatherCondition)
+    assertEquals(0, transport.count(OPEN_METEO))
+  }
+
   private fun stationArchive(rows: String): ByteArray {
     val output = ByteArrayOutputStream()
     ZipOutputStream(output).use { archive ->

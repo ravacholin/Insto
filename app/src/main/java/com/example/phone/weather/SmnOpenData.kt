@@ -23,6 +23,7 @@ object SmnObservationParser {
   private val date = Regex("([0-9]{1,2})-([a-z]+)-([0-9]{4})")
   private val time = Regex("([0-9]{1,2}):([0-9]{2})")
   private val decimal = Regex("-?[0-9]{1,3}(?:\\.[0-9]{1,2})?")
+  private val missingDescriptions = setOf("sin dato", "sin datos", "sin información", "n/a", "s/d")
   const val NOT_CALCULATED = "No se calcula"
 
   /** Extracts the single text entry. Rejects HTML, non-ZIP data, several entries and oversized content. */
@@ -79,7 +80,9 @@ object SmnObservationParser {
       fields[6] == NOT_CALCULATED -> FeelsLike.NotCalculated
       else -> number(fields[6])?.let(FeelsLike::Value) ?: FeelsLike.Missing
     }
-    val description = fields[3].takeIf { it.any(Char::isLetter) && it.length <= 120 }
+    val description = fields[3].takeIf {
+      it.any(Char::isLetter) && it.length <= 120 && it.trimEnd('.').lowercase(java.util.Locale.ROOT) !in missingDescriptions
+    }
     return SmnCurrentObservation(station, observedAt, temperature, feelsLike, description)
   }
 
