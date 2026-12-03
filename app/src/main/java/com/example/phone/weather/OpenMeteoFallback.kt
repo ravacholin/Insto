@@ -15,16 +15,17 @@ data class FallbackWeather(
   val feelsLikeCelsius: BigDecimal?,
   /** Published hourly precipitation probabilities in response order. Missing or invalid hours are omitted. */
   val rain: List<Pair<Long, Int>>,
+  val description: String? = null,
 )
 
-/** Backup source used only when the SMN does not answer. Tests replace it. */
+/** Backup source for readings the SMN does not provide. Tests replace it. */
 fun interface WeatherFallback {
   suspend fun weather(): FallbackWeather
 }
 
 /**
  * Open-Meteo: free, no key, no account, JSON over HTTPS. One GET with fixed coordinates (Capital Federal); no
- * GPS. Used only when the SMN is down, and the answer always names Open-Meteo as its source.
+ * GPS. The answer always names Open-Meteo when it uses these data.
  */
 class OpenMeteoFallback(private val transport: SmnTransport) : WeatherFallback {
   override suspend fun weather(): FallbackWeather {
@@ -38,7 +39,7 @@ class OpenMeteoFallback(private val transport: SmnTransport) : WeatherFallback {
     const val LATITUDE = "-34.6037"
     const val LONGITUDE = "-58.3816"
     const val URL = "https://$HOST/v1/forecast?latitude=$LATITUDE&longitude=$LONGITUDE" +
-      "&current=temperature_2m,apparent_temperature&hourly=precipitation_probability&forecast_hours=6" +
+      "&current=temperature_2m,apparent_temperature,weather_code&hourly=precipitation_probability&forecast_hours=6" +
       "&timezone=America%2FArgentina%2FBuenos_Aires"
     const val MAX_BYTES = 32 * 1024
   }
@@ -64,9 +65,27 @@ object OpenMeteoParser {
         if (value.signum() < 0 || value > maxPercent || value.stripTrailingZeros().scale() > 0) return@mapNotNull null
         time to value.toInt()
       }
-    FallbackWeather(at, temperature, feels, rain)
+    FallbackWeather(at, temperature, feels, rain, weatherDescription(current.get("weather_code")))
   } catch (error: JsonParseException) {
     throw SmnException(SmnErrorKind.MALFORMED, "Open-Meteo devolvió datos ilegibles.", error)
+  }
+
+  // WMO codes published by Open-Meteo. Unknown and non-integer values carry no condition.
+  private fun weatherDescription(value: JsonElement?): String? {
+    val code = (value as? JsonPrimitive)?.takeIf { it.isNumber }?.asString?.toIntOrNull()
+    return when (code) {
+      0 -> "Despejado"
+      1 -> "Mayormente despejado"
+      2 -> "Parcialmente nublado"
+      3 -> "Cubierto"
+      45, 48 -> "Niebla"
+      51, 53, 55, 56, 57 -> "Llovizna"
+      61, 63, 65, 66, 67 -> "Lluvia"
+      71, 73, 75, 77, 85, 86 -> "Nieve"
+      80, 81, 82 -> "Chaparrones"
+      95, 96, 99 -> "Tormenta eléctrica"
+      else -> null
+    }
   }
 
   private fun malformed(): Nothing = throw SmnException(SmnErrorKind.MALFORMED, "Open-Meteo devolvió datos incompletos.")
