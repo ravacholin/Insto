@@ -6,7 +6,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeout
 
 /**
@@ -89,8 +89,10 @@ class FallbackAudioTranscriber(
     val text = try {
       withTimeout(TranscriptionFallbackPolicy.remoteBudgetMillis(file.length())) { remote.transcribe(file) }
     } catch (error: Exception) {
-      if (error is CancellationException && error !is TimeoutCancellationException) { breaker.abandon(attempt); throw error }
-      if (error is TimeoutCancellationException) currentCoroutineContext().ensureActive()
+      if (error is CancellationException && (error !is TimeoutCancellationException || !currentCoroutineContext().isActive)) {
+        breaker.abandon(attempt)
+        throw error
+      }
       val remoteMillis = clock() - started
       if (!TranscriptionFallbackPolicy.eligible(error)) {
         // A doubtful answer is still Groq working; a rejected recording says nothing about Groq.

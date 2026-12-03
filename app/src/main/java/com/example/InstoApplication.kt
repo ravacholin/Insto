@@ -33,7 +33,7 @@ open class InstoApplication:Application() {
   // Insto applied is one, and is kept; an unchanged value is still Insto's to restore (1.20.0).
   runCatching {TemporaryModeManager(this).markUnobserved()}
   // The first start after an update publishes the catalog if its hash changed (1.18.0); the job decides, off this thread.
-  runCatching {com.example.phone.InstinctCatalogPublisher.changed(this)}
+  BackgroundScope.scope.launch { runCatching { com.example.phone.InstinctCatalogPublisher.changed(this@InstoApplication) } }
   // «Callar alarma con la voz» (1.25.0): an alarm volume left lowered by a process that died is restored.
   runCatching {com.example.alarmvoice.AlarmVolumeDucker.restoreLeftover(this)}
  }

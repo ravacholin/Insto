@@ -12,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -192,6 +193,19 @@ class FallbackAudioTranscriberTest {
     assertTrue(thrown.remoteSkipped)
     assertEquals(HealthCode.OFFLINE, thrown.healthCode)
     assertEquals(LocalTranscriptionException.Kind.NO_SPEECH, thrown.localFailure!!.kind)
+  }
+
+  @Test fun callerTimeoutReleasesTheProbeForTheNextDictation() = runTest {
+    val setup = Setup(this, Remote { throw failure(ProviderHttp.FailureKind.QUOTA, retryAfter = 60_000) })
+    setup.run()
+    testScheduler.advanceTimeBy(60_000)
+    setup.remote.answer = { awaitCancellation() }
+    assertNull(withTimeoutOrNull(100) { setup.run() })
+    assertEquals(2, setup.remote.calls)
+    assertEquals(1, setup.local.calls)
+    assertEquals(1, setup.openings)
+    setup.remote.answer = { "Groq volvió" }
+    assertEquals(TranscriptionSource.GROQ, setup.run().source)
   }
 
   @Test fun cancellingNeverStartsTheLocalRecognizerAndReleasesTheProbe() = runTest {

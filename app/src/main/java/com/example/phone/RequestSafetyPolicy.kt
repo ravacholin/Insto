@@ -16,6 +16,16 @@ object RequestSafetyPolicy {
   private val scheduledTime = Regex("\\ba las? ([a-z0-9]+)")
   private val leadingInterjection = Regex("^(?:(?:che|dale|bueno|a ver|eh|ok|okey)\\s+)+")
 
+  private val explicitQuery = Regex("^(?:instinct\\b|(?:me )?explica(?:me)?\\b|contame\\b|que es\\b|como funciona\\b)")
+  private val questionHead = Regex("^(?:que|como|donde|quien(?:es)?|cual(?:es)?|cuant[oa]s?|por que|para que)\\b")
+  private val accentedWhen = Regex("^cuándo\\b", RegexOption.IGNORE_CASE)
+  private val whenQuestion = Regex("^cuando (?:es|son|sera|seran|fue|fueron|juega|juegan|empieza|empiezan|comienza|comienzan|termina|terminan|hay|puedo|podemos|se juega|va a ser)\\b")
+  private val hypotheticalHead = Regex("^(?:supone(?:te)?|supongamos|imagina(?:te)?|imaginemos|dijo|dice|escribio|cito)\\b")
+  private val negationHead = Regex("^(?:no|nunca|ni|jamas|tampoco)\\b")
+  private val negationEnd = Regex("\\s(?:no|nunca)$")
+  private val conditionClause = Regex("\\b(?:cuando|hasta que|a menos que|siempre que|en caso de que|con tal de que|salvo que|salvo si|excepto que|excepto si|a no ser que|sin que)\\b|(?:^|\\s)si\\s+(?!confirmo\\b)")
+  private val routeRestriction = Regex("\\b(?:sin peajes|evitando peajes|sin autopistas|evitando autopistas|pasando por|con una parada)\\b")
+
   internal fun isDoNotDisturbRequest(syntax: String): Boolean =
     syntax == "no molestar" || syntax.startsWith("no molestar durante ") ||
       syntax.startsWith("no molestar por ") || syntax == "no molestar hasta" || syntax.startsWith("no molestar hasta ")
@@ -46,21 +56,19 @@ object RequestSafetyPolicy {
     }
   }
 
-  fun isExplicitQuery(text: String): Boolean = Regex("^(?:instinct\\b|(?:me )?explica(?:me)?\\b|contame\\b|que es\\b|como funciona\\b)")
-    .containsMatchIn(PhoneCommandParser.normalize(text))
+  fun isExplicitQuery(text: String): Boolean = explicitQuery.containsMatchIn(PhoneCommandParser.normalize(text))
   // A question may contain «cuando» or «si». It still goes through intent selection:
   // for example «cuánta batería queda» has a native answer.
   fun isQuestion(text: String): Boolean {
     val normalized = PhoneCommandParser.normalize(text)
-    if (Regex("^(?:que|como|donde|quien(?:es)?|cual(?:es)?|cuant[oa]s?|por que|para que)\\b").containsMatchIn(normalized)) return true
+    if (questionHead.containsMatchIn(normalized)) return true
     if (!normalized.startsWith("cuando ")) return false
     // Preserve the written interrogative before normalization removes its accent/punctuation.
-    if (text.trimStart().startsWith("¿") || Regex("^cuándo\\b", RegexOption.IGNORE_CASE).containsMatchIn(text.trimStart())) return true
+    if (text.trimStart().startsWith("¿") || accentedWhen.containsMatchIn(text.trimStart())) return true
     // Without an interrogative marker, a second clause can be a conditional action:
     // «Cuando termina el partido, apagá la música». Keep it subject to the command guard.
     if (text.contains(',')) return false
-    return Regex("^cuando (?:es|son|sera|seran|fue|fueron|juega|juegan|empieza|empiezan|comienza|comienzan|termina|terminan|hay|puedo|podemos|se juega|va a ser)\\b")
-      .containsMatchIn(normalized)
+    return whenQuestion.containsMatchIn(normalized)
   }
   private val generalRequest = Regex(
     "^(?:hola(?:[, ]+buen(?:os dias|as tardes|as noches| dia))?|buen(?:os dias|as tardes|as noches| dia)|" +
@@ -157,19 +165,18 @@ object RequestSafetyPolicy {
     val s = PhoneCommandParser.normalize(withoutQuotedText(text))
     if (text.trimStart().firstOrNull() in listOf('"', '“', '«') ||
       // Rioplatense forms too: «suponete que…», «imaginate…», «supongamos…».
-      Regex("^(?:supone(?:te)?|supongamos|imagina(?:te)?|imaginemos|dijo|dice|escribio|cito)\\b").containsMatchIn(s))
+      hypotheticalHead.containsMatchIn(s))
       return Refusal("El pedido parece una cita o una hipótesis. Indicá qué querés hacer ahora.", RejectionReason.UNSAFE_OR_HYPOTHETICAL)
     val command = PhoneCommandParser.canonicalRequest(s)
     // «Dale, no, …» and «che, ni se te ocurra …» are negations after an interjection.
     val head = command.replace(leadingInterjection, "")
-    val negated = (!isDoNotDisturbRequest(head) && Regex("^(?:no|nunca|ni|jamas|tampoco)\\b").containsMatchIn(head)) ||
-      Regex("\\s(?:no|nunca)$").containsMatchIn(s)
-    val conditional =
-      Regex("\\b(?:cuando|hasta que|a menos que|siempre que|en caso de que|con tal de que|salvo que|salvo si|excepto que|excepto si|a no ser que|sin que)\\b|(?:^|\\s)si\\s+(?!confirmo\\b)").containsMatchIn(s)
+    val negated = (!isDoNotDisturbRequest(head) && negationHead.containsMatchIn(head)) ||
+      negationEnd.containsMatchIn(s)
+    val conditional = conditionClause.containsMatchIn(s)
     if (negated || conditional)
       return Refusal("El pedido contiene una negación o condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.",
         if (negated) RejectionReason.UNSAFE_OR_HYPOTHETICAL else RejectionReason.BLOCKING_CONDITION)
-    if (Regex("\\b(?:sin peajes|evitando peajes|sin autopistas|evitando autopistas|pasando por|con una parada)\\b").containsMatchIn(s))
+    if (routeRestriction.containsMatchIn(s))
       return Refusal("Esa restricción de ruta no está disponible. No se omitió ni se ejecutó el pedido.", RejectionReason.UNAVAILABLE)
     return null
   }
