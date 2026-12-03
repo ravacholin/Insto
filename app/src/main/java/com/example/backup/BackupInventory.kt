@@ -10,6 +10,7 @@ object BackupInventory {
 
   enum class Class(val label: String) {
     CONFIG("configuración exportable"),
+    ANDROID_BACKUP_ONLY("configuración incluida solo en la copia de Android"),
     SECRET("secreto exportable (solo en la copia completa)"),
     DEVICE_BOUND("vinculado a este teléfono: se genera de nuevo"),
     TRANSIENT("estado operativo transitorio"),
@@ -32,6 +33,8 @@ object BackupInventory {
     Item("insto.gemini.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Gemini"),
     // Assistant
     Item("ping_assist_prefs", Kind.DATASTORE, Class.CONFIG, BackupCategory.ASSISTANT, "preferencias del asistente (nombre histórico)"),
+    Item("assistant_routing", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null,
+      "palabras de envío directo a Instinct y alias de consultas del clima"),
     k("contact_name", Class.CONFIG, BackupCategory.ASSISTANT, "contacto de Instinct"),
     k("contact_phone", Class.CONFIG, BackupCategory.ASSISTANT, "contacto de Instinct"),
     k("driving_contact_name", Class.CONFIG, BackupCategory.ASSISTANT, "contacto de conducción"),
