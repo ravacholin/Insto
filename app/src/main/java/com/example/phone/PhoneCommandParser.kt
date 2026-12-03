@@ -5,7 +5,6 @@ import java.util.Locale
 
 /** Deliberately anchored grammar: mentioning a capability is not an instruction to use it. */
 class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { java.util.Calendar.getInstance() }) {
-  private val alarmRequest = Regex("^(?:(?:(?:pone|configura|crea|programa|inicia|arranca|activa|establece)\\s+)?(?:(?:un|una|el|la)\\s+)?(?:alarma|despertador)\\b|despertame\\b)(.*)$")
   /** General searches require a leading command verb and a nonempty query. */
   fun chatGptSearchQuery(text: String, local: PhoneRoute = parse(text)): String? {
     val match = chatGptSearchPrefix.find(text.trimStart()) ?: return null
@@ -72,16 +71,16 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     if (PhoneCommandParserPatterns.r4.matches(s)) return PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.RESET))
     val clockSyntax = if (numericDot.containsMatchIn(text)) canonicalRequest(normalizeForClock(text)) else s
     ExtendedCommandParser.parse(clockSyntax, calendarNow)?.let { return it }
-    if (RequestSafetyPolicy.rejection(text) == null) CalendarSelectionParser(calendarNow).parse(command)?.let { return it }
+    val allowedBySafetyPolicy = RequestSafetyPolicy.rejection(text) == null
+    if (allowedBySafetyPolicy) CalendarSelectionParser(calendarNow).parse(command)?.let { return it }
     val everyday = EverydayCommandParser(calendarNow).parse(command)
     // An explicit platform search must not be read as a contact or document search for its title.
     if (everyday is PhoneRoute.Local && (everyday.command is PhoneCommand.SpotifySearch || everyday.command is PhoneCommand.YouTubeSearch))
       return everyday
-    if (RequestSafetyPolicy.rejection(text) == null) registry.matchParameters(command)?.let { return it }
+    if (allowedBySafetyPolicy) registry.matchParameters(command)?.let { return it }
     if (PhoneCommandParserPatterns.r5.containsMatchIn(s)) return PhoneRoute.Instinct
     if (everyday != null) return everyday
-    val commandPrefix = "(?:(?:pone|configura|crea|programa|inicia|arranca|activa|establece)\\s+)?(?:(?:un|una|el|la)\\s+)?"
-    val timer = Regex("^${commandPrefix}(?:timer|temporizador|cuenta regresiva|cuenta atras)\\b(.*)$").matchEntire(s)
+    val timer = timerRequest.matchEntire(s)
     if (timer != null) {
       val body = timer.groupValues[1].trim().removePrefix("de ")
       val duration = body.substringBefore(" para ").substringBefore(" llamado ")
@@ -199,6 +198,9 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
   }
 
   companion object {
+    private const val COMMAND_PREFIX = "(?:(?:pone|configura|crea|programa|inicia|arranca|activa|establece)\\s+)?(?:(?:un|una|el|la)\\s+)?"
+    private val alarmRequest = Regex("^(?:${COMMAND_PREFIX}(?:alarma|despertador)\\b|despertame\\b)(.*)$")
+    private val timerRequest = Regex("^${COMMAND_PREFIX}(?:timer|temporizador|cuenta regresiva|cuenta atras)\\b(.*)$")
     private val numericDot = Regex("(?<=[0-9])\\.(?=[0-9])")
     private val punctuation = Regex("[¿?¡!,.;]")
     private val clockPunctuation = Regex("[¿?¡!,;]|(?<![0-9])\\.|\\.(?![0-9])")
