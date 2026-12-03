@@ -22,8 +22,11 @@ data class InfoAnswer(
   val source: String? = null,
   val spoken: String,
   val actions: List<InfoAction> = emptyList(),
+  val weatherCondition: WeatherCondition? = null,
 ) {
   enum class Kind { TEMPERATURE, RAIN, AGENDA, TEXT }
+
+  enum class WeatherCondition { CLEAR, PARTLY_CLOUDY, CLOUDY, RAIN, THUNDERSTORM, WIND, FOG, SNOW }
 
   /** A detail line: an optional [lead] (a name or an hour), the [text] and an optional [note] below it. */
   data class Row(val lead: String?, val text: String, val note: String? = null, val action: InfoAction? = null)

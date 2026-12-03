@@ -57,14 +57,23 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
           contentDescription = answer.spoken
         },
       ) {
-        Text(answer.label.uppercase(), style = type.labelMedium, color = colors.onSurfaceVariant,
-          modifier = Modifier.testTag("overlay_answer_label"))
-        answer.headline?.let {
-          Text(it, style = type.displayMedium, color = colors.onSurface, maxLines = 1,
-            modifier = Modifier.testTag("overlay_answer_headline"))
-        }
-        answer.caption?.let {
-          Text(it, style = type.titleMedium, color = colors.onSurface)
+        Row(
+          modifier = Modifier.fillMaxWidth(),
+          verticalAlignment = Alignment.CenterVertically,
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(answer.label.uppercase(), style = type.labelMedium, color = colors.onSurfaceVariant,
+              modifier = Modifier.testTag("overlay_answer_label"))
+            answer.headline?.let {
+              Text(it, style = type.displayMedium, color = colors.onSurface, maxLines = 1,
+                modifier = Modifier.testTag("overlay_answer_headline"))
+            }
+            answer.caption?.let {
+              Text(it, style = type.titleMedium, color = colors.onSurface)
+            }
+          }
+          answer.weatherCondition?.let { WeatherConditionIcon(it, colors.onSurfaceVariant) }
         }
         if (answer.rows.isNotEmpty()) {
           if (answer.headline != null || answer.caption != null) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.outlineVariant)

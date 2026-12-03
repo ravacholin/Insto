@@ -1,7 +1,9 @@
 package com.example.phone.weather
 
 import com.example.phone.InfoAnswer
+import com.example.phone.InfoAnswer.WeatherCondition
 import java.math.BigDecimal
+import java.text.Normalizer
 import java.util.Calendar
 import java.util.Locale
 
@@ -128,11 +130,12 @@ object SmnWeatherText {
     val temperature = InfoAnswer.celsius(number(observation.temperatureCelsius))
     val feels = observation.feelsLike
     val sky = observation.description?.let { InfoAnswer.Row("Estado del tiempo", it) }
+    val condition = weatherCondition(observation.description)
     if (feelsLikeOnly) return when (feels) {
       is FeelsLike.Value -> InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", InfoAnswer.celsius(number(feels.celsius)),
-        caption, listOfNotNull(InfoAnswer.Row("Temperatura", temperature), sky), source, spoken)
+        caption, listOfNotNull(InfoAnswer.Row("Temperatura", temperature), sky), source, spoken, weatherCondition = condition)
       else -> InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", null, caption,
-        listOfNotNull(InfoAnswer.Row(null, temperatureReading(observation, true)), sky), source, spoken)
+        listOfNotNull(InfoAnswer.Row(null, temperatureReading(observation, true)), sky), source, spoken, weatherCondition = condition)
     }
     val feelsText = when (feels) {
       is FeelsLike.Value -> InfoAnswer.celsius(number(feels.celsius))
@@ -140,7 +143,27 @@ object SmnWeatherText {
       FeelsLike.Missing -> "sin dato del SMN"
     }
     return InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Temperatura", temperature, caption,
-      listOfNotNull(InfoAnswer.Row("Sensación térmica", feelsText), sky), source, spoken)
+      listOfNotNull(InfoAnswer.Row("Sensación térmica", feelsText), sky), source, spoken, weatherCondition = condition)
+  }
+
+  private val diacritics = Regex("\\p{M}+")
+
+  private fun weatherCondition(description: String?): WeatherCondition? {
+    if (description == null) return null
+    val sky = Normalizer.normalize(description.lowercase(Locale.ROOT), Normalizer.Form.NFD)
+      .replace(diacritics, "")
+    return when {
+      "tormenta" in sky || "actividad electrica" in sky -> WeatherCondition.THUNDERSTORM
+      "nieve" in sky || "nevada" in sky -> WeatherCondition.SNOW
+      listOf("lluv", "llovizna", "chaparron", "precipitacion").any { it in sky } -> WeatherCondition.RAIN
+      listOf("niebla", "neblina", "bruma").any { it in sky } -> WeatherCondition.FOG
+      listOf("viento", "ventoso", "rafaga").any { it in sky } -> WeatherCondition.WIND
+      listOf("parcialmente nublado", "algo nublado", "poco nuboso", "parcialmente nuboso").any { it in sky } ->
+        WeatherCondition.PARTLY_CLOUDY
+      listOf("nublado", "nuboso", "cubierto").any { it in sky } -> WeatherCondition.CLOUDY
+      "despejado" in sky || "soleado" in sky -> WeatherCondition.CLEAR
+      else -> null
+    }
   }
 
   fun fallbackTemperatureAnswer(weather: FallbackWeather, feelsLikeOnly: Boolean): InfoAnswer {

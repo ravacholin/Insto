@@ -2,6 +2,7 @@ package com.example.phone.weather
 
 import com.example.phone.InfoAnswer
 import com.example.phone.InfoAnswer.Row
+import com.example.phone.InfoAnswer.WeatherCondition
 import java.math.BigDecimal
 import org.junit.Assert.*
 import org.junit.Test
@@ -43,6 +44,29 @@ class SmnWeatherAnswerTest {
       SmnWeatherText.temperatureAnswer(notCalculated, feelsLikeOnly = false).rows)
     assertEquals(listOf(Row("Sensación térmica", "sin dato del SMN")),
       SmnWeatherText.temperatureAnswer(observation(FeelsLike.Missing), feelsLikeOnly = false).rows)
+  }
+
+  @Test fun pictogramaSegunLaDescripcionPublicada() {
+    val conditions = mapOf(
+      "Despejado" to WeatherCondition.CLEAR,
+      "Algo nublado" to WeatherCondition.PARTLY_CLOUDY,
+      "Mayormente nublado" to WeatherCondition.CLOUDY,
+      "Cubierto con chaparrones" to WeatherCondition.RAIN,
+      "Tormenta eléctrica con lluvia" to WeatherCondition.THUNDERSTORM,
+      "Ráfagas fuertes" to WeatherCondition.WIND,
+      "Neblina" to WeatherCondition.FOG,
+      "Nieve" to WeatherCondition.SNOW,
+      "Estado variable" to null,
+      null to null,
+    )
+    for ((description, expected) in conditions) {
+      val observation = observation(FeelsLike.Value(BigDecimal("28.4"))).copy(description = description)
+      for (feelsLikeOnly in listOf(false, true)) {
+        val answer = SmnWeatherText.temperatureAnswer(observation, feelsLikeOnly)
+        assertEquals(description, expected, answer.weatherCondition)
+        assertEquals(description, answer.rows.find { it.lead == "Estado del tiempo" }?.text)
+      }
+    }
   }
 
   @Test fun respaldoDeOpenMeteoDiceLaFuente() {
