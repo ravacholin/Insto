@@ -1,6 +1,7 @@
 package com.example.phone.weather
 
 import com.example.phone.PhoneCommand
+import com.example.phone.PhoneCommandParser
 import com.example.phone.PlatformAction
 import com.example.phone.PercentRange
 import com.example.phone.WeatherConditions
@@ -51,10 +52,11 @@ class SmnWeatherService(
   private val cooldown = SmnCooldown(clock)
   private val openData = SmnOpenDataClient(transport, cooldown)
   private val forecasts = SmnForecastClient(transport, SmnTokenProvider(transport, cooldown, clock), cooldown)
+  private val wantedStation = PhoneCommandParser.normalize(stationName)
   private val scope = CoroutineScope(SupervisorJob() + io)
   private val lock = Mutex()
-  private val cache = HashMap<String, Pair<Any, Long>>()
-  private val inflight = HashMap<String, Deferred<Any>>()
+  private val cache = HashMap<String, Pair<Any?, Long>>()
+  private val inflight = HashMap<String, Deferred<Any?>>()
 
   override suspend fun answer(command: PhoneCommand.Platform): SmnWeatherReply = when (command.action) {
     PlatformAction.WEATHER_TEMPERATURE -> temperature(command.argument == WeatherIntentParser.FEELS_LIKE)
@@ -63,21 +65,19 @@ class SmnWeatherService(
   }
 
   suspend fun temperature(feelsLikeOnly: Boolean): SmnWeatherReply {
-    val rows = try {
-      cached("tiepre", ::observationExpiry) { openData.observations() }
+    val row = try {
+      stationObservation()
     } catch (error: SmnException) {
       return backupTemperature(feelsLikeOnly) ?: SmnWeatherReply(SmnWeatherText.temperatureFailure, answered = false)
-    }
-    val wanted = fold(stationName)
-    val row = rows.firstOrNull { fold(it.stationName) == wanted }
-      ?: return backupTemperature(feelsLikeOnly) ?: SmnWeatherReply(SmnWeatherText.missingStation(stationName), answered = false)
+    } ?: return backupTemperature(feelsLikeOnly) ?: SmnWeatherReply(SmnWeatherText.missingStation(stationName), answered = false)
     val now = clock()
     return when {
-      row.observedAtMillis > now + FUTURE_TOLERANCE_MILLIS -> backupTemperature(feelsLikeOnly)
+      isCurrentObservation(row.observedAtMillis, now) ->
+        SmnWeatherText.temperatureAnswer(row, feelsLikeOnly).let { SmnWeatherReply(it.spoken, answered = true, display = it) }
+      row.observedAtMillis > now -> backupTemperature(feelsLikeOnly)
         ?: SmnWeatherReply(SmnWeatherText.futureObservation(row.stationName), answered = false)
-      now - row.observedAtMillis > MAX_OBSERVATION_AGE_MILLIS -> backupTemperature(feelsLikeOnly)
+      else -> backupTemperature(feelsLikeOnly)
         ?: SmnWeatherReply(SmnWeatherText.staleObservation(row.stationName), answered = true)
-      else -> SmnWeatherText.temperatureAnswer(row, feelsLikeOnly).let { SmnWeatherReply(it.spoken, answered = true, display = it) }
     }
   }
 
@@ -99,14 +99,18 @@ class SmnWeatherService(
    * null. Never the feels-like and never a forecast value.
    */
   override suspend fun currentTemperature(): BigDecimal? {
-    val rows = try { cached("tiepre", ::observationExpiry) { openData.observations() } } catch (_: SmnException) { null }
-    val now = clock()
-    val wanted = fold(stationName)
-    rows?.firstOrNull { fold(it.stationName) == wanted }
-      ?.takeIf { it.observedAtMillis <= now + FUTURE_TOLERANCE_MILLIS && now - it.observedAtMillis <= MAX_OBSERVATION_AGE_MILLIS }
-      ?.let { return it.temperatureCelsius }
-    return backup()?.takeIf { now - it.observedAtMillis <= MAX_OBSERVATION_AGE_MILLIS }?.temperatureCelsius
+    val row = try { stationObservation() } catch (_: SmnException) { null }
+    if (row != null && isCurrentObservation(row.observedAtMillis, clock())) return row.temperatureCelsius
+    return backupObservation()?.temperatureCelsius
   }
+
+  private suspend fun stationObservation(): SmnCurrentObservation? =
+    cached("tiepre", ::observationExpiry) {
+      openData.observations().firstOrNull { PhoneCommandParser.normalize(it.stationName) == wantedStation }
+    }
+
+  private fun isCurrentObservation(observedAt: Long, now: Long): Boolean =
+    now in (observedAt - FUTURE_TOLERANCE_MILLIS)..(observedAt + MAX_OBSERVATION_AGE_MILLIS)
 
   /**
    * Precipitation probability over the same six-hour window as [rain], as the highest published block. A fresh SMN
@@ -128,9 +132,7 @@ class SmnWeatherService(
       return PercentRange(ranges.maxOf { it.first }, ranges.maxOf { it.second })
     }
     val weather = backup() ?: return null
-    val upcoming = weather.rain.filter { it.first + 3_600_000L > now && it.first < now + WeatherConditions.RAIN_WINDOW_MILLIS }
-    if (upcoming.isEmpty()) return null
-    val highest = upcoming.maxOf { it.second }.coerceIn(0, 100)
+    val highest = upcomingRain(weather, clock()).maxOfOrNull { it.second } ?: return null
     return PercentRange(highest, highest)
   }
 
@@ -141,15 +143,21 @@ class SmnWeatherService(
     } catch (_: SmnException) { null }
   }
 
-  private suspend fun backupTemperature(feelsLikeOnly: Boolean): SmnWeatherReply? = backup()
-    ?.takeIf { clock() - it.observedAtMillis <= MAX_OBSERVATION_AGE_MILLIS }
+  private suspend fun backupObservation(): FallbackWeather? = backup()
+    ?.takeIf { isCurrentObservation(it.observedAtMillis, clock()) }
+
+  private suspend fun backupTemperature(feelsLikeOnly: Boolean): SmnWeatherReply? = backupObservation()
     ?.let { SmnWeatherText.fallbackTemperatureAnswer(it, feelsLikeOnly).let { answer -> SmnWeatherReply(answer.spoken, answered = true, display = answer) } }
 
   private suspend fun backupRain(): SmnWeatherReply? = backup()?.let { weather ->
-    val now = clock()
-    val upcoming = weather.copy(rain = weather.rain.filter { it.first + 3_600_000L > now && it.first < now + RAIN_WINDOW_MILLIS })
+    val upcoming = weather.copy(rain = upcomingRain(weather, clock()))
     SmnWeatherText.fallbackRainAnswer(upcoming).let { SmnWeatherReply(it.spoken, answered = true, display = it) }
   }
+
+  private fun upcomingRain(weather: FallbackWeather, now: Long): List<Pair<Long, Int>> =
+    weather.rain.filter { (hour, percent) ->
+      percent in 0..100 && hour + 3_600_000L > now && hour < now + RAIN_WINDOW_MILLIS
+    }
 
   /** Published blocks overlapping [now, now + 6 h), in order, at most two. Finished blocks are dropped. */
   internal fun window(periods: List<SmnRainPeriod>, now: Long): List<SmnRainPeriod> =
@@ -166,12 +174,12 @@ class SmnWeatherService(
   }
 
   @Suppress("UNCHECKED_CAST")
-  private suspend fun <T : Any> cached(key: String, expiry: (Long) -> Long, fetch: suspend () -> T): T {
+  private suspend fun <T> cached(key: String, expiry: (Long) -> Long, fetch: suspend () -> T): T {
     val pending = lock.withLock {
       cache[key]?.let { (value, until) -> if (until > clock()) return value as T else cache.remove(key) }
       inflight[key] ?: scope.async {
         try {
-          val value: Any = fetch()
+          val value = fetch()
           lock.withLock { cache[key] = value to expiry(clock()) }
           value
         } finally {
@@ -185,8 +193,6 @@ class SmnWeatherService(
   /** Clears the in-memory cache; the cooldown is kept. */
   suspend fun clearCache() = lock.withLock { cache.clear() }
 
-  private fun fold(text: String) = com.example.phone.PhoneCommandParser.normalize(text)
-
   companion object {
     const val DEFAULT_STATION = "Buenos Aires"
     const val DEFAULT_LOCATION_ID = 4864
@@ -195,7 +201,7 @@ class SmnWeatherService(
     internal const val FALLBACK_TTL_MILLIS = 10 * 60_000L
     internal const val MAX_OBSERVATION_AGE_MILLIS = 3 * 60 * 60_000L
     internal const val MAX_FORECAST_AGE_MILLIS = 24 * 60 * 60_000L
-    internal const val RAIN_WINDOW_MILLIS = 6 * 60 * 60_000L
+    internal const val RAIN_WINDOW_MILLIS = WeatherConditions.RAIN_WINDOW_MILLIS
     private const val FUTURE_TOLERANCE_MILLIS = 15 * 60_000L
 
     /** Process-wide, so the cache and the cooldown survive closing the floating panel. */

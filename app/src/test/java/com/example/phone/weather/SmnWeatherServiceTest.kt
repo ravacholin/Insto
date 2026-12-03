@@ -1,10 +1,16 @@
 package com.example.phone.weather
 
+import com.example.phone.InfoAnswer
+import com.example.phone.PercentRange
 import com.example.phone.PhoneCommand
 import com.example.phone.PlatformAction
 import com.example.phone.WeatherIntentParser
 import com.example.phone.weather.SmnTestSupport.jwt
 import com.example.phone.weather.SmnTestSupport.portal
+import java.io.ByteArrayOutputStream
+import java.math.BigDecimal
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -87,6 +93,123 @@ class SmnWeatherServiceTest {
     clock.now = smnTime(2026, 11, 20, 13, 0)
     service.answer(temperature)
     assertEquals("A new hourly file may exist after 13:00", 4, transport.calls.size)
+  }
+
+  @Test fun panelYRutinaCompartenLaEstacionHastaQueVenceLaCache() = runBlocking {
+    val clock = Clock(smnTime(2026, 11, 20, 12, 40))
+    var download = zip
+    val (service, transport) = service(clock, station = "BUENOS ÁIRES") {
+      ok(download, "application/zip")
+    }
+    val rows = SmnObservationParser.unzip(zip)
+    val firstMatch = rows.lineSequence().first { it.trimStart().startsWith("Buenos Aires;") }
+    val revised = firstMatch.replace(";28.3;", ";27.1;")
+
+    assertEquals(InfoAnswer.celsius("28,3"), service.answer(temperature).display?.headline)
+    download = stationArchive("$revised\r\n$rows")
+    clock.now += 5 * 60_000L - 1
+    assertEquals(BigDecimal("28.3"), service.currentTemperature())
+    assertEquals(1, transport.count(OPEN_DATA))
+
+    clock.now++
+    assertEquals(BigDecimal("27.1"), service.currentTemperature())
+    assertEquals(InfoAnswer.celsius("27,1"), service.answer(temperature).display?.headline)
+    assertEquals(2, transport.count(OPEN_DATA))
+  }
+
+  @Test fun panelYRutinaCompartenLaAusenciaDeEstacionHastaQueVenceLaCache() = runBlocking {
+    val clock = Clock(smnTime(2026, 11, 20, 12, 58))
+    val rows = SmnObservationParser.unzip(zip)
+    var download = stationArchive(rows.lineSequence()
+      .filterNot { it.trimStart().startsWith("Buenos Aires;") }.joinToString("\r\n"))
+    val (service, transport) = service(clock) { ok(download, "application/zip") }
+
+    assertFalse(service.answer(temperature).answered)
+    download = zip
+    clock.now = smnTime(2026, 11, 20, 13) - 1
+    assertNull(service.currentTemperature())
+    assertEquals(1, transport.count(OPEN_DATA))
+
+    clock.now++
+    assertEquals(BigDecimal("28.3"), service.currentTemperature())
+    assertNotNull(service.answer(temperature).display)
+    assertEquals(2, transport.count(OPEN_DATA))
+  }
+
+  private fun stationArchive(rows: String): ByteArray {
+    val output = ByteArrayOutputStream()
+    ZipOutputStream(output).use { archive ->
+      archive.putNextEntry(ZipEntry("estado_tiempo20261120.txt"))
+      archive.write(rows.toByteArray(charset("windows-1252")))
+    }
+    return output.toByteArray()
+  }
+
+  @Test fun ambasFuentesAplicanLosMismosLimitesInclusivosDeTemperatura() = runBlocking {
+    val cases = listOf(
+      -15 * 60_000L - 1 to false,
+      -15 * 60_000L to true,
+      3 * 60 * 60_000L to true,
+      3 * 60 * 60_000L + 1 to false,
+    )
+    for ((elapsed, valid) in cases) {
+      val (smn, _) = service(Clock(smnTime(2026, 11, 20, 12) + elapsed))
+      assertEquals("SMN, $elapsed ms", valid, smn.answer(temperature).display != null)
+      assertEquals(if (valid) BigDecimal("28.3") else null, smn.currentTemperature())
+
+      val (backup, _) = openMeteoService(Clock(smnTime(2026, 11, 20, 15) + elapsed), OPEN_METEO_SAMPLE)
+      assertEquals("Open-Meteo, $elapsed ms", valid, backup.answer(temperature).display != null)
+      assertEquals(valid, backup.answer(feelsLike).display != null)
+      assertEquals(if (valid) BigDecimal("24.4") else null, backup.currentTemperature())
+    }
+  }
+
+  @Test fun laRutinaCompruebaLaHoraAlRecibirLaTemperaturaDeRespaldo() = runBlocking {
+    val clock = Clock(smnTime(2026, 11, 20, 18))
+    val (service, _) = service(clock, fallback = true) { url ->
+      if (url.startsWith(OPEN_METEO)) {
+        clock.now++
+        json(OPEN_METEO_SAMPLE)
+      } else html(SMN_OUTAGE_503, 503)
+    }
+
+    assertNull(service.currentTemperature())
+  }
+
+  @Test fun lluviaDeRespaldoConservaLosPorcentajesValidosYSusHoras() = runBlocking {
+    val clock = Clock(smnTime(2026, 11, 20, 15, 10))
+    val response = OPEN_METEO_SAMPLE.replace("[63,71,75,73,62,46]", "[-1,0,12.5,100,120,2.5]")
+    val (service, _) = openMeteoService(clock, response)
+
+    val display = checkNotNull(service.answer(rain).display)
+    assertEquals(InfoAnswer.percentRange(0, 100), display.headline)
+    assertEquals("entre las 16:00 y las 18:00", display.caption)
+    assertEquals(PercentRange(100, 100), service.rainChance())
+  }
+
+  @Test fun lluviaDeRespaldoAceptaUnCeroPublicado() = runBlocking {
+    val clock = Clock(smnTime(2026, 11, 20, 15, 10))
+    val response = OPEN_METEO_SAMPLE.replace("[63,71,75,73,62,46]", "[null,-1,0,120,2.5,\"40\"]")
+    val (service, _) = openMeteoService(clock, response)
+
+    assertEquals(InfoAnswer.percent(0), service.answer(rain).display?.headline)
+    assertEquals(PercentRange(0, 0), service.rainChance())
+  }
+
+  @Test fun lluviaDeRespaldoSinHorasValidasEnLaVentanaQuedaSinDato() = runBlocking {
+    val clock = Clock(smnTime(2026, 11, 20, 15))
+    val response = OPEN_METEO_SAMPLE.replace("[63,71,75,73,62,46]", "[-1,120,12.5,null,100.000000000000000001,100]")
+      .replace("2026-11-20T20:00", "2026-11-20T21:00")
+    val (service, _) = openMeteoService(clock, response)
+
+    val display = checkNotNull(service.answer(rain).display)
+    assertNull(display.headline)
+    assertTrue(display.spoken.contains("no hay probabilidad de lluvia publicada"))
+    assertNull(service.rainChance())
+  }
+
+  private fun openMeteoService(clock: Clock, response: String) = service(clock, fallback = true) { url ->
+    if (url.startsWith(OPEN_METEO)) json(response) else html(SMN_OUTAGE_503, 503)
   }
 
   @Test fun pedidosConcurrentesCompartenUnaDescarga() = runBlocking {
