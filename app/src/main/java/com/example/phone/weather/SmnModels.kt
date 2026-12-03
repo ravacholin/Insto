@@ -54,6 +54,7 @@ data class SmnCurrentObservation(
   /** Published precision is kept (for example «27.6» or «24»). */
   val temperatureCelsius: BigDecimal,
   val feelsLike: FeelsLike,
+  val description: String? = null,
 )
 
 enum class SmnPeriod(val key: String, val startHour: Int, val endHour: Int) {

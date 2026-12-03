@@ -28,7 +28,7 @@ fun interface WeatherFallback {
  */
 class OpenMeteoFallback(private val transport: SmnTransport) : WeatherFallback {
   override suspend fun weather(): FallbackWeather {
-    val response = transport.get(URL, mapOf("Accept" to "application/json"), MAX_BYTES)
+    val response = transport.get(URL, mapOf("Accept" to "application/json", "Cache-Control" to "no-cache"), MAX_BYTES)
     if (response.code != 200) throw SmnException(SmnErrorKind.UNAVAILABLE, "Open-Meteo respondió con el estado ${response.code}.")
     return OpenMeteoParser.parse(String(response.body, Charsets.UTF_8))
   }

@@ -45,14 +45,14 @@ class SmnWeatherServiceTest {
     val (service, _) = service(Clock(smnTime(2026, 11, 20, 12, 40)))
     val reply = service.answer(temperature)
     assertTrue(reply.answered)
-    assertEquals("Según el SMN, en Buenos Aires hay 28,3 grados (medición de las 12:00). La sensación térmica es de 28,4.", reply.text)
-    assertEquals("Según el SMN, la sensación térmica en Buenos Aires es de 28,4 grados (medición de las 12:00).", service.answer(feelsLike).text)
+    assertEquals("Según el SMN, en Buenos Aires hay 28,3 grados (medición de las 12:00). La sensación térmica es de 28,4. Estado del tiempo: Parcialmente nublado.", reply.text)
+    assertEquals("Según el SMN, la sensación térmica en Buenos Aires es de 28,4 grados (medición de las 12:00). Estado del tiempo: Parcialmente nublado.", service.answer(feelsLike).text)
   }
 
   @Test fun noSeCalculaNoSeInventa() = runBlocking {
     val (service, _) = service(Clock(smnTime(2026, 11, 20, 12, 40)), station = "Aeroparque Buenos Aires")
-    assertEquals("Según el SMN, en Aeroparque Buenos Aires hay 25,5 grados (medición de las 12:00).", service.answer(temperature).text)
-    assertEquals("El SMN no calcula la sensación térmica para Aeroparque Buenos Aires en la medición de las 12:00.", service.answer(feelsLike).text)
+    assertEquals("Según el SMN, en Aeroparque Buenos Aires hay 25,5 grados (medición de las 12:00). Estado del tiempo: Parcialmente nublado.", service.answer(temperature).text)
+    assertEquals("El SMN no calcula la sensación térmica para Aeroparque Buenos Aires en la medición de las 12:00. Estado del tiempo: Parcialmente nublado.", service.answer(feelsLike).text)
   }
 
   @Test fun unaMedicionDeMasDeTresHorasNoSePresentaComoActual() = runBlocking {
@@ -134,6 +134,27 @@ class SmnWeatherServiceTest {
     assertEquals(BigDecimal("28.3"), service.currentTemperature())
     assertNotNull(service.answer(temperature).display)
     assertEquals(2, transport.count(OPEN_DATA))
+  }
+
+  @Test fun actualizarDescargaLaMedicionMasRecienteConSuDescripcion() = runBlocking {
+    val clock = Clock(smnTime(2026, 11, 20, 12, 40))
+    val older = "Buenos Aires;20-noviembre-2026;12:00;Parcialmente nublado;10 km;28.3;28.4;46;Oeste 5;1006.2"
+    val newer = older.replace("12:00", "12:30").replace("28.3", "27.1")
+      .replace("Parcialmente nublado", "Ligeramente nublado")
+    var download = stationArchive(older)
+    val (service, transport) = service(clock) { ok(download, "application/zip") }
+
+    assertEquals(InfoAnswer.celsius("28,3"), service.answer(temperature).display?.headline)
+    download = stationArchive("$older\r\n$newer")
+    assertEquals(InfoAnswer.celsius("28,3"), service.answer(temperature).display?.headline)
+
+    val reply = service.refresh(temperature)
+    assertEquals(InfoAnswer.celsius("27,1"), reply.display?.headline)
+    assertTrue(reply.display!!.rows.contains(InfoAnswer.Row("Estado del tiempo", "Ligeramente nublado")))
+    assertTrue(reply.text.contains("Ligeramente nublado"))
+    assertEquals(BigDecimal("27.1"), service.currentTemperature())
+    assertEquals(2, transport.count(OPEN_DATA))
+    assertEquals("no-cache", transport.calls.last().headers["Cache-Control"])
   }
 
   private fun stationArchive(rows: String): ByteArray {
@@ -266,6 +287,8 @@ class SmnWeatherServiceTest {
     clock.now += 2 * 60_000L
     service.answer(rain)
     assertEquals(2, transport.count(API))
+    service.refresh(rain)
+    assertEquals(3, transport.count(API))
     assertEquals("Token reused", 1, transport.count(PORTAL))
 
     val (blocked, blockedTransport) = service(Clock(smnTime(2026, 11, 20, 13))) { url ->

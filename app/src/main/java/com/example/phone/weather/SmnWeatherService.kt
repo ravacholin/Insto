@@ -32,6 +32,8 @@ data class SmnWeatherReply(
  */
 fun interface WeatherQueries : WeatherReadings {
   suspend fun answer(command: PhoneCommand.Platform): SmnWeatherReply
+
+  suspend fun refresh(command: PhoneCommand.Platform): SmnWeatherReply = answer(command)
 }
 
 /**
@@ -58,39 +60,43 @@ class SmnWeatherService(
   private val cache = HashMap<String, Pair<Any?, Long>>()
   private val inflight = HashMap<String, Deferred<Any?>>()
 
-  override suspend fun answer(command: PhoneCommand.Platform): SmnWeatherReply = when (command.action) {
-    PlatformAction.WEATHER_TEMPERATURE -> temperature(command.argument == WeatherIntentParser.FEELS_LIKE)
-    PlatformAction.WEATHER_RAIN -> rain()
+  override suspend fun answer(command: PhoneCommand.Platform): SmnWeatherReply = answer(command, refresh = false)
+
+  override suspend fun refresh(command: PhoneCommand.Platform): SmnWeatherReply = answer(command, refresh = true)
+
+  private suspend fun answer(command: PhoneCommand.Platform, refresh: Boolean): SmnWeatherReply = when (command.action) {
+    PlatformAction.WEATHER_TEMPERATURE -> temperature(command.argument == WeatherIntentParser.FEELS_LIKE, refresh)
+    PlatformAction.WEATHER_RAIN -> rain(refresh)
     else -> throw IllegalArgumentException("No es una consulta del SMN")
   }
 
-  suspend fun temperature(feelsLikeOnly: Boolean): SmnWeatherReply {
+  suspend fun temperature(feelsLikeOnly: Boolean, refresh: Boolean = false): SmnWeatherReply {
     val row = try {
-      stationObservation()
+      stationObservation(refresh)
     } catch (error: SmnException) {
-      return backupTemperature(feelsLikeOnly) ?: SmnWeatherReply(SmnWeatherText.temperatureFailure, answered = false)
-    } ?: return backupTemperature(feelsLikeOnly) ?: SmnWeatherReply(SmnWeatherText.missingStation(stationName), answered = false)
+      return backupTemperature(feelsLikeOnly, refresh) ?: SmnWeatherReply(SmnWeatherText.temperatureFailure, answered = false)
+    } ?: return backupTemperature(feelsLikeOnly, refresh) ?: SmnWeatherReply(SmnWeatherText.missingStation(stationName), answered = false)
     val now = clock()
     return when {
       isCurrentObservation(row.observedAtMillis, now) ->
         SmnWeatherText.temperatureAnswer(row, feelsLikeOnly).let { SmnWeatherReply(it.spoken, answered = true, display = it) }
-      row.observedAtMillis > now -> backupTemperature(feelsLikeOnly)
+      row.observedAtMillis > now -> backupTemperature(feelsLikeOnly, refresh)
         ?: SmnWeatherReply(SmnWeatherText.futureObservation(row.stationName), answered = false)
-      else -> backupTemperature(feelsLikeOnly)
+      else -> backupTemperature(feelsLikeOnly, refresh)
         ?: SmnWeatherReply(SmnWeatherText.staleObservation(row.stationName), answered = true)
     }
   }
 
-  suspend fun rain(): SmnWeatherReply {
+  suspend fun rain(refresh: Boolean = false): SmnWeatherReply {
     val forecast = try {
-      cached("forecast:$locationId", { it + FORECAST_TTL_MILLIS }) { forecasts.forecast(locationId) }
+      cached("forecast:$locationId", { it + FORECAST_TTL_MILLIS }, refresh) { forecasts.forecast(locationId) }
     } catch (error: SmnException) {
-      return backupRain() ?: SmnWeatherReply(SmnWeatherText.rainFailure, answered = false)
+      return backupRain(refresh) ?: SmnWeatherReply(SmnWeatherText.rainFailure, answered = false)
     }
     val now = clock()
     val location = forecast.locationName ?: "la localidad $locationId del SMN"
     if (now - forecast.updatedAtMillis > MAX_FORECAST_AGE_MILLIS)
-      return backupRain() ?: SmnWeatherReply(SmnWeatherText.staleForecast(location), answered = false)
+      return backupRain(refresh) ?: SmnWeatherReply(SmnWeatherText.staleForecast(location), answered = false)
     return SmnWeatherText.rainAnswer(location, window(forecast.periods, now), now).let { SmnWeatherReply(it.spoken, answered = true, display = it) }
   }
 
@@ -104,9 +110,12 @@ class SmnWeatherService(
     return backupObservation()?.temperatureCelsius
   }
 
-  private suspend fun stationObservation(): SmnCurrentObservation? =
-    cached("tiepre", ::observationExpiry) {
-      openData.observations().firstOrNull { PhoneCommandParser.normalize(it.stationName) == wantedStation }
+  private suspend fun stationObservation(refresh: Boolean = false): SmnCurrentObservation? =
+    cached("tiepre", ::observationExpiry, refresh) {
+      val rows = openData.observations().filter { PhoneCommandParser.normalize(it.stationName) == wantedStation }
+      val cutoff = clock() + FUTURE_TOLERANCE_MILLIS
+      rows.filter { it.observedAtMillis <= cutoff }.maxByOrNull { it.observedAtMillis }
+        ?: rows.maxByOrNull { it.observedAtMillis }
     }
 
   private fun isCurrentObservation(observedAt: Long, now: Long): Boolean =
@@ -136,20 +145,20 @@ class SmnWeatherService(
     return PercentRange(highest, highest)
   }
 
-  private suspend fun backup(): FallbackWeather? {
+  private suspend fun backup(refresh: Boolean = false): FallbackWeather? {
     val source = fallback ?: return null
     return try {
-      cached("fallback", { it + FALLBACK_TTL_MILLIS }) { source.weather() }
+      cached("fallback", { it + FALLBACK_TTL_MILLIS }, refresh) { source.weather() }
     } catch (_: SmnException) { null }
   }
 
-  private suspend fun backupObservation(): FallbackWeather? = backup()
+  private suspend fun backupObservation(refresh: Boolean = false): FallbackWeather? = backup(refresh)
     ?.takeIf { isCurrentObservation(it.observedAtMillis, clock()) }
 
-  private suspend fun backupTemperature(feelsLikeOnly: Boolean): SmnWeatherReply? = backupObservation()
+  private suspend fun backupTemperature(feelsLikeOnly: Boolean, refresh: Boolean): SmnWeatherReply? = backupObservation(refresh)
     ?.let { SmnWeatherText.fallbackTemperatureAnswer(it, feelsLikeOnly).let { answer -> SmnWeatherReply(answer.spoken, answered = true, display = answer) } }
 
-  private suspend fun backupRain(): SmnWeatherReply? = backup()?.let { weather ->
+  private suspend fun backupRain(refresh: Boolean): SmnWeatherReply? = backup(refresh)?.let { weather ->
     val upcoming = weather.copy(rain = upcomingRain(weather, clock()))
     SmnWeatherText.fallbackRainAnswer(upcoming).let { SmnWeatherReply(it.spoken, answered = true, display = it) }
   }
@@ -174,9 +183,10 @@ class SmnWeatherService(
   }
 
   @Suppress("UNCHECKED_CAST")
-  private suspend fun <T> cached(key: String, expiry: (Long) -> Long, fetch: suspend () -> T): T {
+  private suspend fun <T> cached(key: String, expiry: (Long) -> Long, refresh: Boolean = false, fetch: suspend () -> T): T {
     val pending = lock.withLock {
-      cache[key]?.let { (value, until) -> if (until > clock()) return value as T else cache.remove(key) }
+      if (refresh) cache.remove(key)
+      else cache[key]?.let { (value, until) -> if (until > clock()) return value as T else cache.remove(key) }
       inflight[key] ?: scope.async {
         try {
           val value = fetch()

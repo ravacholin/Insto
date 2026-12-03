@@ -121,7 +121,8 @@ class SmnForecastClient(
     var renewed = false
     while (true) {
       val token = tokens.token()
-      val response = transport.get(url, mapOf("Authorization" to "JWT ${token.value}", "Accept" to "application/json"),
+      val response = transport.get(url,
+        mapOf("Authorization" to "JWT ${token.value}", "Accept" to "application/json", "Cache-Control" to "no-cache"),
         SmnForecastParser.MAX_BYTES)
       SmnResponses.rejectBlocked(host, response, cooldown)
       if (response.code == 401) {
