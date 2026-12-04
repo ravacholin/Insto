@@ -25,6 +25,8 @@ data class InfoAnswer(
   val weatherCondition: WeatherCondition? = null,
   /** The sky was read after sunset: a clear or partly cloudy sky shows the moon instead of the sun. */
   val weatherAtNight: Boolean = false,
+  /** What touching the datum itself (label, headline, caption, pictogram) does: the weather opens the SMN app. */
+  val openAction: InfoAction? = null,
 ) {
   enum class Kind { TEMPERATURE, RAIN, AGENDA, TEXT }
 

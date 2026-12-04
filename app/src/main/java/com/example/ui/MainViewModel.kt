@@ -583,7 +583,8 @@ class MainViewModel @JvmOverloads constructor(
         retainLocalAudio = false
         floatingSession.discardPending()
         val answer = (reply.display ?: com.example.phone.InfoAnswer.text("Clima", reply.text, source = "SMN"))
-          .copy(actions = com.example.phone.InfoActions.weather(command))
+          .copy(actions = com.example.phone.InfoActions.weather(command),
+            openAction = com.example.phone.InfoActions.weatherApp(command))
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = answer.spoken,
           answer = answer, error = null)
         recordAnswered(command)
@@ -598,7 +599,7 @@ class MainViewModel @JvmOverloads constructor(
   fun runInfoAction(action: com.example.phone.InfoAction) {
     val state = floatingState.value
     val answer = com.example.ui.screens.shownAnswer(state)
-    val offered = answer?.let { shown -> action in shown.actions || shown.rows.any { it.action == action } } == true ||
+    val offered = answer?.let { shown -> action in shown.actions || action == shown.openAction || shown.rows.any { it.action == action } } == true ||
       state.resultCard?.takeIf { com.example.ui.screens.showsResult(state) }?.actions?.contains(action) == true
     if (!offered || state.mode == FloatingMode.SENDING) return
     when (action) {
