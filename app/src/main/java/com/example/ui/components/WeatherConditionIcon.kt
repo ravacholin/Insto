@@ -44,16 +44,25 @@ import kotlin.math.sin
  * them, and the weather itself (rain, flakes, gusts, the bolt) moving slowly on one shared clock. With the system's
  * animations off the drawing stays still at a fixed, readable frame.
  *
+ * After sunset ([night]) a clear or partly cloudy sky shows a crescent moon and a few twinkling stars instead of the
+ * sun; the rest of the weather looks the same by day and by night.
+ *
  * [ink] draws what matters, [muted] what is in the back and [ground] is the card's surface, used to cut the clouds out.
  */
 @Composable
-internal fun WeatherConditionIcon(condition: WeatherCondition, ink: Color, muted: Color, ground: Color) {
+internal fun WeatherConditionIcon(
+  condition: WeatherCondition,
+  ink: Color,
+  muted: Color,
+  ground: Color,
+  night: Boolean = false,
+) {
   val clock = weatherClock()
   Canvas(Modifier.size(48.dp)) {
     val unit = size.minDimension / VIEWPORT
     scale(unit, unit, pivot = Offset.Zero) {
       // Read the clock while drawing, so a frame only redraws the canvas instead of recomposing the card.
-      WeatherGlyph(this, clock.value, ink, muted, ground).draw(condition)
+      WeatherGlyph(this, clock.value, ink, muted, ground).draw(condition, night)
     }
   }
 }
@@ -92,6 +101,13 @@ private val GustPaths: List<Path> by lazy {
   ).map { PathParser().parsePathString(it).toPath() }
 }
 
+/** A disc with a bite taken out of its upper right: the crescent, centered at the origin with radius 1. */
+private val CrescentPath: Path by lazy {
+  val disc = Path().apply { addOval(Rect(Offset.Zero, 1f)) }
+  val bite = Path().apply { addOval(Rect(Offset(0.55f, -0.42f), 0.86f)) }
+  Path.combine(PathOperation.Difference, disc, bite)
+}
+
 private val BoltPath: Path by lazy {
   Path().apply {
     moveTo(26f, 27f)
@@ -114,9 +130,9 @@ private class WeatherGlyph(
 ) {
   private val hairline = Stroke(width = HAIRLINE, cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-  fun draw(condition: WeatherCondition) = when (condition) {
-    WeatherCondition.CLEAR -> clear()
-    WeatherCondition.PARTLY_CLOUDY -> partlyCloudy()
+  fun draw(condition: WeatherCondition, night: Boolean) = when (condition) {
+    WeatherCondition.CLEAR -> if (night) clearNight() else clear()
+    WeatherCondition.PARTLY_CLOUDY -> if (night) partlyCloudyNight() else partlyCloudy()
     WeatherCondition.CLOUDY -> cloudy()
     WeatherCondition.RAIN -> rain()
     WeatherCondition.THUNDERSTORM -> thunderstorm()
@@ -139,6 +155,24 @@ private class WeatherGlyph(
     val sun = Offset(17f, 17f)
     drawCircle(ink, radius = 6.5f, center = sun)
     sunTicks(sun, count = 8, inner = 9.5f, outer = 11.5f, major = 13f, turn = t * 45f)
+    cloud(Offset(3f + 1.2f * sin(t * TAU), 5f), fillTone = 0f)
+  }
+
+  /** A crescent inside a faint orbit and three stars that twinkle out of step. */
+  private fun clearNight() = with(scope) {
+    val center = Offset(22f, 25f)
+    drawCircle(muted.copy(alpha = 0.5f), radius = 15f, center = center, style = Stroke(1f))
+    crescent(center, radius = 9.5f)
+    star(Offset(36f, 11f), size = 2.6f, phase = 0f)
+    star(Offset(40f, 26f), size = 1.8f, phase = 0.33f)
+    star(Offset(11f, 9f), size = 1.6f, phase = 0.66f)
+  }
+
+  /** The crescent behind, a star beside it and the same drifting cloud as by day. */
+  private fun partlyCloudyNight() = with(scope) {
+    crescent(Offset(16f, 16f), radius = 7f)
+    star(Offset(30f, 8f), size = 2f, phase = 0.2f)
+    star(Offset(7f, 28f), size = 1.5f, phase = 0.7f)
     cloud(Offset(3f + 1.2f * sin(t * TAU), 5f), fillTone = 0f)
   }
 
@@ -233,6 +267,21 @@ private class WeatherGlyph(
       }
     }
     cloud(Offset(0f, -5f), fillTone = 0.07f)
+  }
+
+  private fun crescent(center: Offset, radius: Float) = with(scope) {
+    translate(center.x, center.y) {
+      scale(radius, radius, pivot = Offset.Zero) { drawPath(CrescentPath, ink) }
+    }
+  }
+
+  /** A four-pointed sparkle that brightens and dims twice per loop, [phase] of a beat behind the others. */
+  private fun star(center: Offset, size: Float, phase: Float) = with(scope) {
+    val glow = 0.5f + 0.5f * sin((t * 2f + phase) * TAU)
+    val reach = size * (0.7f + 0.3f * glow)
+    val color = ink.copy(alpha = 0.35f + 0.65f * glow)
+    drawLine(color, center - Offset(reach, 0f), center + Offset(reach, 0f), strokeWidth = 1.1f, cap = StrokeCap.Round)
+    drawLine(color, center - Offset(0f, reach), center + Offset(0f, reach), strokeWidth = 1.1f, cap = StrokeCap.Round)
   }
 
   /** Short ticks around [center]; every third one is longer, like the hours on a dial. */

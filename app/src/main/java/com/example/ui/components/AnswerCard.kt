@@ -73,7 +73,10 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
               Text(it, style = type.titleMedium, color = colors.onSurface)
             }
           }
-          answer.weatherCondition?.let { WeatherConditionIcon(it, ink = colors.onSurface, muted = colors.onSurfaceVariant, ground = colors.surface) }
+          answer.weatherCondition?.let {
+            WeatherConditionIcon(it, ink = colors.onSurface, muted = colors.onSurfaceVariant, ground = colors.surface,
+              night = answer.weatherAtNight)
+          }
         }
         if (answer.rows.isNotEmpty()) {
           if (answer.headline != null || answer.caption != null) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.outlineVariant)

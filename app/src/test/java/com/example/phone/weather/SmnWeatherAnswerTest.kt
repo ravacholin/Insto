@@ -69,6 +69,16 @@ class SmnWeatherAnswerTest {
     }
   }
 
+  @Test fun deNocheElPictogramaLoSabe() {
+    val day = observation(FeelsLike.Value(BigDecimal("28.4"))).copy(description = "Despejado")
+    assertFalse(SmnWeatherText.temperatureAnswer(day, feelsLikeOnly = false).weatherAtNight)
+    val night = day.copy(observedAtMillis = smnTime(2026, 11, 20, 23))
+    assertTrue(SmnWeatherText.temperatureAnswer(night, feelsLikeOnly = false).weatherAtNight)
+    assertTrue(SmnWeatherText.temperatureAnswer(night, feelsLikeOnly = true).weatherAtNight)
+    val backup = FallbackWeather(smnTime(2026, 11, 20, 2), BigDecimal("19"), null, emptyList(), "Despejado")
+    assertTrue(SmnWeatherText.fallbackTemperatureAnswer(backup, feelsLikeOnly = false).weatherAtNight)
+  }
+
   @Test fun respaldoDeOpenMeteoDiceLaFuente() {
     val weather = FallbackWeather(smnTime(2026, 11, 20, 15), BigDecimal("24.4"), BigDecimal("24.2"), emptyList())
     val answer = SmnWeatherText.fallbackTemperatureAnswer(weather, feelsLikeOnly = false)

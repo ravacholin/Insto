@@ -142,11 +142,14 @@ object SmnWeatherText {
       else InfoAnswer.Row(null, "$it · Open-Meteo, $backupAt")
     }
     val condition = weatherCondition(description)
+    val night = Daylight.isNight(observation.observedAtMillis)
     if (feelsLikeOnly) return when (feels) {
       is FeelsLike.Value -> InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", InfoAnswer.celsius(number(feels.celsius)),
-        caption, listOfNotNull(InfoAnswer.Row("Temperatura", temperature), sky), source, spoken, weatherCondition = condition)
+        caption, listOfNotNull(InfoAnswer.Row("Temperatura", temperature), sky), source, spoken, weatherCondition = condition,
+        weatherAtNight = night)
       else -> InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", null, caption,
-        listOfNotNull(InfoAnswer.Row(null, temperatureReading(observation, true)), sky), source, spoken, weatherCondition = condition)
+        listOfNotNull(InfoAnswer.Row(null, temperatureReading(observation, true)), sky), source, spoken, weatherCondition = condition,
+        weatherAtNight = night)
     }
     val feelsText = when (feels) {
       is FeelsLike.Value -> InfoAnswer.celsius(number(feels.celsius))
@@ -154,7 +157,8 @@ object SmnWeatherText {
       FeelsLike.Missing -> "sin dato del SMN"
     }
     return InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Temperatura", temperature, caption,
-      listOfNotNull(InfoAnswer.Row("Sensación térmica", feelsText), sky), source, spoken, weatherCondition = condition)
+      listOfNotNull(InfoAnswer.Row("Sensación térmica", feelsText), sky), source, spoken, weatherCondition = condition,
+        weatherAtNight = night)
   }
 
   private val diacritics = Regex("\\p{M}+")
@@ -182,14 +186,17 @@ object SmnWeatherText {
       (weather.description?.let { " Estado del tiempo: $it." } ?: "")
     val sky = weather.description?.let { InfoAnswer.Row("Estado del tiempo", it) }
     val condition = weatherCondition(weather.description)
+    val night = Daylight.isNight(weather.observedAtMillis)
     val source = "Open-Meteo (el SMN no está respondiendo) · dato de las ${clock(weather.observedAtMillis)}"
     val temperature = InfoAnswer.celsius(number(weather.temperatureCelsius))
     val feels = weather.feelsLikeCelsius?.let { InfoAnswer.celsius(number(it)) }
     return if (feelsLikeOnly && feels != null)
       InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", feels, "en Buenos Aires",
-        listOfNotNull(InfoAnswer.Row("Temperatura", temperature), sky), source, spoken, weatherCondition = condition)
+        listOfNotNull(InfoAnswer.Row("Temperatura", temperature), sky), source, spoken, weatherCondition = condition,
+        weatherAtNight = night)
     else InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Temperatura", temperature, "en Buenos Aires",
-      listOfNotNull(feels?.let { InfoAnswer.Row("Sensación térmica", it) }, sky), source, spoken, weatherCondition = condition)
+      listOfNotNull(feels?.let { InfoAnswer.Row("Sensación térmica", it) }, sky), source, spoken, weatherCondition = condition,
+        weatherAtNight = night)
   }
 
   fun rainAnswer(location: String, periods: List<SmnRainPeriod>, now: Long): InfoAnswer {
