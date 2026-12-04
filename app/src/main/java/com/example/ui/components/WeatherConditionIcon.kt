@@ -56,9 +56,10 @@ internal fun WeatherConditionIcon(
   muted: Color,
   ground: Color,
   night: Boolean = false,
+  modifier: Modifier = Modifier,
 ) {
   val clock = weatherClock()
-  Canvas(Modifier.size(48.dp)) {
+  Canvas(modifier.size(ICON_SIZE_DP.dp)) {
     val unit = size.minDimension / VIEWPORT
     scale(unit, unit, pivot = Offset.Zero) {
       // Read the clock while drawing, so a frame only redraws the canvas instead of recomposing the card.
@@ -80,6 +81,9 @@ private fun weatherClock(): State<Float> {
 }
 
 private const val VIEWPORT = 48f
+
+/** Big enough to read next to the headline's display type; the drawing scales from the 48-unit viewport. */
+private const val ICON_SIZE_DP = 80
 private const val LOOP_MS = 12_000
 private const val STILL_FRAME = 0.3f
 private const val HAIRLINE = 1.5f

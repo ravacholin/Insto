@@ -75,7 +75,7 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
           }
           answer.weatherCondition?.let {
             WeatherConditionIcon(it, ink = colors.onSurface, muted = colors.onSurfaceVariant, ground = colors.surface,
-              night = answer.weatherAtNight)
+              night = answer.weatherAtNight, modifier = Modifier.padding(end = 12.dp))
           }
         }
         if (answer.rows.isNotEmpty()) {
