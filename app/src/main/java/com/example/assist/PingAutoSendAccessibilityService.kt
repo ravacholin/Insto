@@ -17,6 +17,7 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.text.TextUtils
@@ -1213,6 +1214,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       shouldOpen: () -> Boolean = { true },
       onOpened: () -> Unit = {},
     ): Boolean {
+      val screenInteractiveAtLaunch = context.getSystemService(PowerManager::class.java)?.isInteractive == true
       val id = ScreenCapture.begin(waitMs)
       var opened = false
       fun open(bitmap: android.graphics.Bitmap?): Boolean {
@@ -1233,6 +1235,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
             this.action = action
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             putExtra(AssistActivity.EXTRA_SCREEN_INVOCATION, id)
+            putExtra(AssistActivity.EXTRA_SCREEN_INTERACTIVE_AT_LAUNCH, screenInteractiveAtLaunch)
           })
           true
         } catch (_: RuntimeException) {

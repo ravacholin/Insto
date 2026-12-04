@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -99,6 +100,9 @@ class AssistActivity : ComponentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     val opened = SystemClock.elapsedRealtime()
+    // Keep the launch state even if the panel wakes the display before Compose requests focus.
+    val screenInteractiveAtLaunch = intent?.getBooleanExtra(EXTRA_SCREEN_INTERACTIVE_AT_LAUNCH, true) != false &&
+      getSystemService(PowerManager::class.java)?.isInteractive == true
     super.onCreate(savedInstanceState)
     // La app es siempre oscura: íconos claros en las barras aunque el sistema esté en modo claro.
     enableEdgeToEdge(
@@ -256,6 +260,7 @@ class AssistActivity : ComponentActivity() {
           enabled = openKeyboardWithAssistant == true,
           firstCreation = savedInstanceState == null,
           standardAssist = standardAssist,
+          screenInteractiveAtLaunch = screenInteractiveAtLaunch,
           historyOnly = historyOnly,
           carMode = carMode,
           launchedForProposal = launchedForProposal,
@@ -464,6 +469,7 @@ class AssistActivity : ComponentActivity() {
   companion object {
     const val ACTION_OPEN_CHAT = "com.example.assist.ACTION_OPEN_CHAT"
     const val ACTION_RECORD_AUDIO = "com.example.assist.ACTION_RECORD_AUDIO"
+    internal const val EXTRA_SCREEN_INTERACTIVE_AT_LAUNCH = "extra_screen_interactive_at_launch"
     const val EXTRA_SCREEN_INVOCATION = "extra_screen_invocation"
     const val EXTRA_RECENT_ACTIONS = "extra_recent_actions"
     private const val STATE_HISTORY_ONLY = "insto_history_only"
