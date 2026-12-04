@@ -15,6 +15,7 @@ class AssistKeyboardPolicyTest {
       "setting disabled" to eligible(enabled = false),
       "activity recreated" to eligible(firstCreation = false),
       "hold to record, open chat or any other action" to eligible(standardAssist = false),
+      "screen off at launch" to eligible(screenInteractiveAtLaunch = false),
       "history only" to eligible(historyOnly = true),
       "car or Bluetooth mode" to eligible(carMode = true),
       "proposal" to eligible(launchedForProposal = true),
@@ -28,12 +29,14 @@ class AssistKeyboardPolicyTest {
     enabled: Boolean = true,
     firstCreation: Boolean = true,
     standardAssist: Boolean = true,
+    screenInteractiveAtLaunch: Boolean = true,
     historyOnly: Boolean = false,
     carMode: Boolean = false,
     launchedForProposal: Boolean = false,
     workflowActive: Boolean = false,
     showGeminiSetup: Boolean = false,
   ): Boolean = shouldAutoFocusAssistText(
-    enabled, firstCreation, standardAssist, historyOnly, carMode, launchedForProposal, workflowActive, showGeminiSetup,
+    enabled, firstCreation, standardAssist, screenInteractiveAtLaunch, historyOnly, carMode,
+    launchedForProposal, workflowActive, showGeminiSetup,
   )
 }
