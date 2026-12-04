@@ -26,6 +26,19 @@ object InfoActions {
     else -> emptyList()
   }
 
+  /** The launcher name of the SMN's own app («SMN: Tiempo y Pronóstico»), matched like «abrí SMN». */
+  const val SMN_APP = "SMN"
+
+  /**
+   * Touching the datum of a weather card hands it to the SMN app installed on the phone, through the same local
+   * «abrí la app» order (its lock and not-installed checks apply). Null for anything that is not weather.
+   */
+  fun weatherApp(asked: PhoneCommand.Platform): InfoAction? = when (asked.action) {
+    PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN ->
+      InfoAction.Run("Abrir la app del SMN", PhoneCommand.OpenApp(SMN_APP))
+    else -> null
+  }
+
   /**
    * The agenda card of [selection]. For one whole day: the day before, the day after, and a new event on that day
    * (handed to the calendar app with the date already set; never a day already past). Otherwise, open the calendar.

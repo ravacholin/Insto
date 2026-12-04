@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -36,12 +37,13 @@ import com.example.phone.ResultCardText
  * where or when it applies, the detail rows and, at the foot, where it comes from. Without a number the rows carry
  * the answer at reading size. Long lists (the agenda) scroll inside the card. TalkBack hears the full sentence once.
  * A few actions on the data ([InfoAnswer.actions]) sit in one quiet row above the foot; an event row with its own
- * action opens that event when touched.
+ * action opens that event when touched. Touching the datum itself runs [InfoAnswer.openAction] (the SMN app).
  */
 @Composable
 fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Modifier, onAction: (InfoAction) -> Unit = {}) {
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
+  val openAction = answer.openAction
   Surface(
     shape = MaterialTheme.shapes.medium,
     color = colors.surface,
@@ -55,10 +57,15 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
         modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
           liveRegion = LiveRegionMode.Polite
           contentDescription = answer.spoken
+          // TalkBack hears the sentence once; the same node opens the app, as a touch on the datum does.
+          openAction?.let { action -> onClick(label = action.label) { onAction(action); true } }
         },
       ) {
         Row(
-          modifier = Modifier.fillMaxWidth(),
+          modifier = Modifier.fillMaxWidth().then(
+            if (openAction == null) Modifier
+            else Modifier.clickable(onClickLabel = openAction.label) { onAction(openAction) }.testTag("overlay_answer_open")
+          ),
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -75,7 +82,7 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
           }
           answer.weatherCondition?.let {
             WeatherConditionIcon(it, ink = colors.onSurface, muted = colors.onSurfaceVariant, ground = colors.surface,
-              night = answer.weatherAtNight)
+              night = answer.weatherAtNight, modifier = Modifier.padding(end = 12.dp))
           }
         }
         if (answer.rows.isNotEmpty()) {

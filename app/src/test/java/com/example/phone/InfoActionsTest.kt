@@ -29,6 +29,13 @@ class InfoActionsTest {
     assertTrue(InfoActions.weather(PhoneCommand.Platform(PlatformAction.BATTERY)).isEmpty())
   }
 
+  @Test fun `touching the weather datum opens the SMN app and nothing else does`() {
+    val open = InfoAction.Run("Abrir la app del SMN", PhoneCommand.OpenApp(InfoActions.SMN_APP))
+    assertEquals(open, InfoActions.weatherApp(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE)))
+    assertEquals(open, InfoActions.weatherApp(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN)))
+    assertNull(InfoActions.weatherApp(PhoneCommand.Platform(PlatformAction.BATTERY)))
+  }
+
   @Test fun `a one-day agenda goes to the neighbouring days and adds an event on that day`() {
     val now = at(2026, 12, 1, 8)
     val actions = InfoActions.agenda(CalendarSelection(from = "2026-12-01"), now)
