@@ -1,0 +1,35 @@
+# Cold start and pill entry points
+Lcom/example/InstoApplication**;
+HSPLcom/example/InstoApplication**;->**(**)**
+Lcom/example/assist/AssistActivity**;
+HSPLcom/example/assist/AssistActivity**;->**(**)**
+Lcom/example/ui/MainViewModel**;
+HSPLcom/example/ui/MainViewModel**;->**(**)**
+
+# Top-level Kotlin composables and their generated classes
+Lcom/example/ui/screens/AssistOverlayScreenKt**;
+HSPLcom/example/ui/screens/AssistOverlayScreenKt**;->**(**)**
+Lcom/example/ui/screens/ComposableSingletons$AssistOverlayScreenKt**;
+HSPLcom/example/ui/screens/ComposableSingletons$AssistOverlayScreenKt**;->**(**)**
+Lcom/example/ui/components/PingOrbKt**;
+HSPLcom/example/ui/components/PingOrbKt**;->**(**)**
+Lcom/example/ui/components/ComposableSingletons$PingOrbKt**;
+HSPLcom/example/ui/components/ComposableSingletons$PingOrbKt**;->**(**)**
+Lcom/example/ui/theme/ThemeKt**;
+HSPLcom/example/ui/theme/ThemeKt**;->**(**)**
+Lcom/example/ui/theme/ComposableSingletons$ThemeKt**;
+HSPLcom/example/ui/theme/ComposableSingletons$ThemeKt**;->**(**)**
+
+# Voice capture, providers, and cached preferences
+Lcom/example/audio/FloatingVoiceCapture**;
+HSPLcom/example/audio/FloatingVoiceCapture**;->**(**)**
+Lcom/example/audio/VoiceSessionPolicy**;
+HSPLcom/example/audio/VoiceSessionPolicy**;->**(**)**
+Lcom/example/phone/ProviderHttp**;
+HSPLcom/example/phone/ProviderHttp**;->**(**)**
+Lcom/example/phone/GeminiCoordinator**;
+HSPLcom/example/phone/GeminiCoordinator**;->**(**)**
+Lcom/example/phone/GeminiSettings**;
+HSPLcom/example/phone/GeminiSettings**;->**(**)**
+Lcom/example/data/AssistantPreferencesCache**;
+HSPLcom/example/data/AssistantPreferencesCache**;->**(**)**
