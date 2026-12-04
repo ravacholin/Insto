@@ -23,6 +23,8 @@ data class InfoAnswer(
   val spoken: String,
   val actions: List<InfoAction> = emptyList(),
   val weatherCondition: WeatherCondition? = null,
+  /** The sky was read after sunset: a clear or partly cloudy sky shows the moon instead of the sun. */
+  val weatherAtNight: Boolean = false,
 ) {
   enum class Kind { TEMPERATURE, RAIN, AGENDA, TEXT }
 
