@@ -131,6 +131,7 @@ object BackupInventory {
     f("instinct-reactivation.json", Class.TRANSIENT, null, "pedido de reactivación después de restaurar"),
     // Other state
     f("temporary-phone-mode.json", Class.TRANSIENT, null, "modo temporal activo"),
+    f("weather-location.json", Class.DEVICE_BOUND, null, "ubicación meteorológica, modo activo y últimas lecturas privadas de este teléfono"),
     f("phone-workflow.json", Class.TRANSIENT, null, "secuencia en curso del panel"),
     f("autosend-metrics.json", Class.HISTORY, null, "métricas del envío automático"),
     f("local-counters.json", Class.HISTORY, null, "contadores locales por día: eventos de accesibilidad y sondeos del buzón"),
