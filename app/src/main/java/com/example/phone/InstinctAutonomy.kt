@@ -20,6 +20,7 @@ enum class InstinctCategory(val label: String) {
   RELOJ("alarmas y temporizadores"),
   APPS("abrir apps y búsquedas"),
   CALENDARIO("calendario"),
+  CLIMA("ubicación y clima"),
   RUTINAS("rutinas"),
   /** «#insto avisarme …» (fase 3): a local notice for the person, only from the signed mailbox. */
   AVISOS("avisos para vos"),
@@ -43,6 +44,7 @@ enum class InstinctCategory(val label: String) {
         command.action == PlatformAction.INSTINCT_CAPABILITY -> InstinctCapabilities.specs[command.argument]?.category
         command.action == PlatformAction.ROUTINE_RUN -> RUTINAS
         command.action in silence -> SILENCIO
+        WorkflowRunner.isWeatherQuery(command) -> CLIMA
         else -> null
       }
       else -> null
@@ -252,6 +254,7 @@ object InstinctGatePreview {
    * not disturb, media, temporary modes and reads run with the phone locked or the screen off, as Android allows.
    */
   fun blocker(command: PhoneCommand, snapshot: GateSnapshot): String? = when {
+    !snapshot.foreground && WorkflowRunner.isWeatherQuery(command) -> "Abrí Insto para ejecutar la acción meteorológica."
     !snapshot.foreground && snapshot.locked && !LockScreenPolicy.runsLocked(command) -> LOCKED
     !snapshot.foreground && opensActivity(command) && !snapshot.accessibility -> NO_ACCESSIBILITY
     else -> null

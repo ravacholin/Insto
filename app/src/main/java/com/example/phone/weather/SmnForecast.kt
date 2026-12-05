@@ -101,8 +101,12 @@ class SmnForecastClient(
   suspend fun forecast(locationId: Int): SmnForecast {
     require(locationId in 1..999_999)
     val url = "https://${SmnHosts.API}/v1/forecast/location/$locationId"
+    return json(url).let { SmnForecastParser.parse(it, locationId) }
+  }
+
+  internal suspend fun json(url: String): String {
     val host = SmnHosts.host(url)
-    check(host == SmnHosts.API) // The token never leaves this host.
+    check(host == SmnHosts.API)
     cooldown.check(host)
     cooldown.check(SmnHosts.PORTAL)
     return try {
@@ -114,7 +118,7 @@ class SmnForecastClient(
         cooldown.start(SmnHosts.API, error.kind)
       }
       throw error
-    }.let { SmnForecastParser.parse(it, locationId) }
+    }
   }
 
   private suspend fun authorized(url: String, host: String): String {

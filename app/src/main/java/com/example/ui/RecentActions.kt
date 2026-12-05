@@ -109,7 +109,7 @@ enum class ActionIcon { TIMER, ALARM, VOLUME, BRIGHTNESS, TORCH, MEDIA, MODE, EV
       is PhoneCommand.Navigate, is PhoneCommand.MapSearch -> MAP
       is PhoneCommand.Platform -> when {
         command.action == PlatformAction.BRIGHTNESS || command.action == PlatformAction.DISPLAY_SETTINGS -> BRIGHTNESS
-        command.action == PlatformAction.WEATHER_TEMPERATURE || command.action == PlatformAction.WEATHER_RAIN -> WEATHER
+        com.example.phone.WorkflowRunner.isWeatherQuery(command) -> WEATHER
         command.action == PlatformAction.CALENDAR_AGENDA || command.action == PlatformAction.CALENDAR_QUERY -> CALENDAR
         command.action in setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON,
           PlatformAction.DND_ON, PlatformAction.DND_OFF) -> MODE

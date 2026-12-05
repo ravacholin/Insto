@@ -27,9 +27,8 @@ object InstinctScheduler {
   internal const val WEATHER_TIMEOUT_MILLIS = 20_000L
 
   internal var wallClock: () -> Long = System::currentTimeMillis
-  /** The structured weather; tests replace it. The SMN with its existing fallback in production. */
+  /** Structured weather readings. Tests replace the device's source. */
   internal var weather: WeatherReadings? = null
-  private val readings: WeatherReadings get() = weather ?: com.example.phone.weather.SmnWeatherService.shared
   /** A seam for tests; arms nothing when replaced. */
   internal var alarms: (Context, ScheduledOrder, Boolean) -> Unit = ::setAlarm
   /**
@@ -267,6 +266,7 @@ object InstinctScheduler {
         return
       }
       order.condition?.let { condition ->
+        val readings = weather ?: com.example.phone.weather.DeviceWeatherQueries.of(app)
         val verdict = WeatherConditions.checkWithin(condition, readings, WEATHER_TIMEOUT_MILLIS)
         when (verdict) {
           WeatherConditions.Verdict.UNKNOWN -> {

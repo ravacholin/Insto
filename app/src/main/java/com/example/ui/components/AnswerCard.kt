@@ -1,6 +1,15 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.Role
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -96,6 +105,38 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
               if (action == null) AnswerRow(row)
               else Column(Modifier.fillMaxWidth().clickable(onClickLabel = action.label) { onAction(action) }
                 .testTag("overlay_answer_row_action")) { AnswerRow(row) }
+            }
+          }
+        }
+      }
+      answer.weatherLocation?.let { location ->
+        var expanded by remember(answer) { mutableStateOf(false) }
+        Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+          Text("Ubicación usada · ${location.location}", style = type.bodySmall)
+          location.station?.let { Text("Estación SMN · $it", style = type.bodySmall) }
+          location.observationAge?.let { Text(it, style = type.bodySmall) }
+          location.expires?.let { Text("Viaje vence el $it", style = type.bodySmall) }
+          location.note?.let { Text(it, style = type.bodySmall, color = colors.onSurfaceVariant) }
+          Box {
+            Box(
+              Modifier.heightIn(min = 48.dp).combinedClickable(
+                role = Role.Button,
+                onClickLabel = "Actualizar ubicación",
+                onLongClickLabel = "Elegir modo de ubicación",
+                onClick = { onAction(location.refresh) },
+                onLongClick = { expanded = true },
+              ).padding(horizontal = 8.dp),
+              contentAlignment = Alignment.CenterStart,
+            ) {
+              Text("↻ Ubicación · ${location.mode}", color = colors.primary, style = type.labelLarge)
+            }
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+              location.modes.forEach { action ->
+                DropdownMenuItem(text = { Text(action.label) }, onClick = {
+                  expanded = false
+                  onAction(action)
+                })
+              }
             }
           }
         }

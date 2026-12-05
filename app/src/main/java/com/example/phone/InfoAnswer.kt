@@ -27,6 +27,7 @@ data class InfoAnswer(
   val weatherAtNight: Boolean = false,
   /** What touching the datum itself (label, headline, caption, pictogram) does: the weather opens the SMN app. */
   val openAction: InfoAction? = null,
+  val weatherLocation: WeatherLocationCard? = null,
 ) {
   enum class Kind { TEMPERATURE, RAIN, AGENDA, TEXT }
 
@@ -60,4 +61,27 @@ sealed interface InfoAction {
 
   /** One calendar event by its real id (never looked up again by title): handed to the calendar app. */
   data class OpenEvent(override val label: String, val eventId: Long, val beginMillis: Long, val endMillis: Long) : InfoAction
+}
+
+/** Metadata for the weather panel. Location and station describe different places. */
+data class WeatherLocationCard(
+  val mode: String,
+  val location: String,
+  val station: String?,
+  val observationAge: String?,
+  val expires: String?,
+  val note: String?,
+  val explicitPlace: String? = null,
+) {
+  val refresh get() = InfoAction.Run("Actualizar ubicación", WeatherIntentParser.locationCommand("refresh"))
+  val modes get() = listOf(
+    InfoAction.Run("Habitual", WeatherIntentParser.locationCommand("habitual")),
+    InfoAction.Run("Adaptativo", WeatherIntentParser.locationCommand("adaptive")),
+    InfoAction.Run("Viaje hasta desactivarlo", WeatherIntentParser.locationCommand("travel")),
+    InfoAction.Run("Viaje por 24 horas", WeatherIntentParser.locationCommand("travel", "86400")),
+    InfoAction.Run("Viaje por 7 días", WeatherIntentParser.locationCommand("travel", "604800")),
+    InfoAction.Run("Desactivar Viaje", WeatherIntentParser.locationCommand("end")),
+  ) + listOfNotNull(explicitPlace?.let {
+    InfoAction.Run("Guardar esta localidad como habitual", WeatherIntentParser.locationCommand("save_home", it))
+  })
 }

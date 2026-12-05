@@ -26,7 +26,7 @@ object PanelHistoryPolicy {
     is PhoneCommand.Platform -> when (command.action) {
       PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON, PlatformAction.DND_ON, PlatformAction.DND_OFF,
       PlatformAction.BATTERY, PlatformAction.BRIGHTNESS, PlatformAction.DISPLAY_SETTINGS, PlatformAction.CALENDAR_AGENDA,
-      PlatformAction.CALENDAR_QUERY, PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN,
+      PlatformAction.CALENDAR_QUERY, PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_LOCATION,
       PlatformAction.RECORDER_OPEN, PlatformAction.FILES_BROWSE, PlatformAction.DIALER_OPEN -> true
       PlatformAction.INSTINCT_CAPABILITY -> InstinctCapabilities.isOmniremote(command)
       // Messages, calls, files, notifications, contacts, shared text, routines, health, app shortcuts: not kept.

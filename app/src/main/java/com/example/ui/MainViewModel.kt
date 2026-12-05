@@ -137,6 +137,7 @@ data class FloatingAssistantState(
   val needsCamera: Boolean = false,
   val needsContacts: Boolean = false,
   val needsCalendarRead: Boolean = false,
+  val needsWeatherLocation: Boolean = false,
   val needsNotifications: Boolean = false,
   val needsClockAccessibility: Boolean = false,
   val geminiConfigured: Boolean = false,
@@ -220,7 +221,7 @@ class MainViewModel @JvmOverloads constructor(
   /** Process-wide and in memory only: the panel closes after each handoff, the next order may refer to it. */
   private val operationalContext: com.example.phone.OperationalContext = com.example.phone.OperationalContext.shared,
   /** SMN temperature and rain queries; process-wide in-memory cache and cooldown. */
-  private val weather: com.example.phone.weather.WeatherQueries = com.example.phone.weather.SmnWeatherService.shared,
+  private val weather: com.example.phone.weather.WeatherQueries = com.example.phone.weather.DeviceWeatherQueries.of(application),
   /** Process-wide: the panel's ViewModel is recreated on every opening, Groq's transcription health is not. */
   transcriptionBreaker: com.example.speech.TranscriptionCircuitBreaker = com.example.speech.TranscriptionCircuitBreaker.shared,
 ) : AndroidViewModel(application) {
@@ -471,11 +472,12 @@ class MainViewModel @JvmOverloads constructor(
     val hadWorkflow = activeWorkflow() != null
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona canceló el pedido; no se ejecutó."); proposals.proposalCommand = null
     sessions.cancel(); floatingJob?.cancel(); cancelEarlyInterpretation()
+    cancelWeatherRequest()
     cancelClockAutomation?.invoke(); cancelClockAutomation = null
     workflow.cancel(); conversation.clear(); clarification=null; clarificationRequest=null; semanticDraft = null; pendingQuery = null; approvedQueryText = null
     confirmation = null; cameraCommand = null; contactsCommand = null; notificationsCommand = null; calendarQuery = null
     floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, instinctChoice = null, instinctChecking = false,
-      appOptions = emptyList(), contactOptions = emptyList(), needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false,
+      appOptions = emptyList(), contactOptions = emptyList(), needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false, needsWeatherLocation = false,
       status = if (hadWorkflow) "Se detuvieron los pasos pendientes. Los ya realizados no se revierten." else "Pedido cancelado.", error = null)
     syncWorkflow()
   }
@@ -559,16 +561,34 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  /**
-   * Same pattern as [queryFloatingCalendar]: the generation guards a stale answer, cancellation propagates and
-   * failures keep the request for retrying. Network and parsing run on Dispatchers.IO inside [weather].
-   * The answer is text on the floating surface only: no browser, WhatsApp, Instinct or speech.
-   */
-  private fun queryFloatingWeather(command: PhoneCommand.Platform, refresh: Boolean = false) {
-    if (offlinePipeline) { needsInternet(); return }
+  private var weatherPermissionRequest: Pair<Long, PhoneCommand.Platform>? = null
+  private var weatherJob: kotlinx.coroutines.Job? = null
+
+  private fun cancelWeatherRequest() {
+    weatherJob?.cancel()
+    weatherJob = null
+    weatherPermissionRequest = null
+  }
+
+  fun onFloatingWeatherPermission() {
+    val request = weatherPermissionRequest
+    weatherPermissionRequest = null
+    floatingState.value = floatingState.value.copy(needsWeatherLocation = false)
+    if (request != null && request.first == floatingGeneration) queryFloatingWeather(request.second, allowPermissionPrompt = false)
+  }
+
+  /** The generation guards late answers. Location permissions are requested only for explicit location controls. */
+  private fun queryFloatingWeather(command: PhoneCommand.Platform, refresh: Boolean = false, allowPermissionPrompt: Boolean = true) {
+    if (offlinePipeline && !weather.supportsOffline()) { needsInternet(); return }
+    if (allowPermissionPrompt && weather.needsLocationPermission(command)) {
+      weatherPermissionRequest = floatingGeneration to command
+      floatingState.value = floatingState.value.copy(needsWeatherLocation = true, mode = FloatingMode.SENDING)
+      return
+    }
     val generation = floatingGeneration
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Consultando el SMN…", error = null)
-    viewModelScope.launch {
+    weatherJob?.cancel()
+    weatherJob = viewModelScope.launch {
       val reply = try {
         if (refresh) weather.refresh(command) else weather.answer(command)
       } catch (error: kotlinx.coroutines.CancellationException) {
@@ -577,7 +597,16 @@ class MainViewModel @JvmOverloads constructor(
         null
       }
       if (generation != floatingGeneration) return@launch
-      if (reply == null || !reply.answered) {
+      proposals.runningProposal?.takeIf { command == proposals.proposalCommand }?.let { proposal ->
+        // The weather card stays on-device. The acknowledgment contains only execution status.
+        val completed = reply?.answered == true
+        InstinctProposalCenter.report(getApplication(), proposal, PhoneActionResult(
+          if (completed) "Acción meteorológica completada en Insto." else "Consulta meteorológica sin datos disponibles.",
+          outcome = if (completed) PhoneActionOutcome.COMPLETED else PhoneActionOutcome.REJECTED,
+        ), com.example.phone.Observation(com.example.phone.OutcomeVerdict.VERIFIED, detail = "acción meteorológica completada"))
+        proposals.runningProposal = null
+      }
+      if (reply == null || !reply.answered && reply.display == null) {
         retainDecisionRequest(reply?.text ?: "No pude consultar el SMN. Volvé a intentarlo.")
       } else {
         retainLocalAudio = false
@@ -587,7 +616,7 @@ class MainViewModel @JvmOverloads constructor(
             openAction = com.example.phone.InfoActions.weatherApp(command))
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = answer.spoken,
           answer = answer, error = null)
-        recordAnswered(command)
+        if (reply.answered) recordAnswered(command)
       }
     }
   }
@@ -599,7 +628,8 @@ class MainViewModel @JvmOverloads constructor(
   fun runInfoAction(action: com.example.phone.InfoAction) {
     val state = floatingState.value
     val answer = com.example.ui.screens.shownAnswer(state)
-    val offered = answer?.let { shown -> action in shown.actions || action == shown.openAction || shown.rows.any { it.action == action } } == true ||
+    val offered = answer?.let { shown -> action in shown.actions || action == shown.openAction || shown.rows.any { it.action == action } ||
+      shown.weatherLocation?.let { action == it.refresh || action in it.modes } == true } == true ||
       state.resultCard?.takeIf { com.example.ui.screens.showsResult(state) }?.actions?.contains(action) == true
     if (!offered || state.mode == FloatingMode.SENDING) return
     when (action) {
@@ -986,6 +1016,10 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean = false, learning: InterpretationRequest? = null) {
+    if (command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command)) {
+      queryFloatingWeather(command)
+      return
+    }
     if (command is PhoneCommand.Platform && command.action == PlatformAction.ROUTINE_RUN) {
       val generation = floatingGeneration
       val app = getApplication<Application>()
@@ -1447,7 +1481,7 @@ class MainViewModel @JvmOverloads constructor(
     semanticDraft = null; conversation.clear(); clarification = null; clarificationRequest = null
     confirmation=null; cameraCommand=null; contactsCommand=null; notificationsCommand=null; appChoiceCommand=null; contactChoiceCommand=null; calendarQuery=null
     workflow.invalidatePreview(); syncWorkflow()
-    floatingState.value = floatingState.value.copy(needsConfirmation=false,appOptions=emptyList(),contactOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false)
+    floatingState.value = floatingState.value.copy(needsConfirmation=false,appOptions=emptyList(),contactOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false,needsWeatherLocation=false)
     operationalContext.beginTurn(local)
     if (searchQuery != null) {
       openChatGptSearch(searchQuery, onDispatched)
@@ -2147,6 +2181,7 @@ class MainViewModel @JvmOverloads constructor(
     proposals.handBackProposals()
     proposals.endRunningProposal("se cerró el asistente antes de confirmarla; no se ejecutó.")
     proposals.proposalCommand = null
+    cancelWeatherRequest()
     learningPreview = null
     patternExample = null
     sessions.cancel()
@@ -2167,7 +2202,7 @@ class MainViewModel @JvmOverloads constructor(
     cameraCommand = null
     contactsCommand = null
     clearScreenshot()
-    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
+    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     actionResults.forget()
   }
 

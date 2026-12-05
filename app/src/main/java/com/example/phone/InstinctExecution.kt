@@ -120,7 +120,12 @@ enum class ActionEffect {
       is PhoneCommand.Platform -> when (command.action) {
         PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON, PlatformAction.DND_ON,
         PlatformAction.DND_OFF -> IDEMPOTENT_SET
-        PlatformAction.BATTERY, PlatformAction.ROUTINE_LIST -> READ_ONLY
+        PlatformAction.BATTERY, PlatformAction.ROUTINE_LIST, PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN -> READ_ONLY
+        PlatformAction.WEATHER_LOCATION -> when (command.argument) {
+          "status", "refresh" -> READ_ONLY
+          "travel" -> NON_IDEMPOTENT
+          else -> IDEMPOTENT_SET
+        }
         PlatformAction.ROUTINE_RUN -> NON_IDEMPOTENT
         PlatformAction.INSTINCT_CAPABILITY -> when {
           command.argument == "calendar_query" -> READ_ONLY

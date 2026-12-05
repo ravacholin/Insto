@@ -106,10 +106,26 @@ internal object ExtendedLocalIntents {
         "Se abre la interfaz nativa para capturar; solo se informa archivo guardado cuando la app devuelve un resultado válido. Sin filtros ni ajustes adicionales.",
         fixed = PhoneCommand.Platform(op), decisionDescription = decisionDescription))
     }
+    add(LocalIntentDefinition("weather_location", IntentCategory.WEATHER, "Usar y configurar la ubicación meteorológica",
+      listOf("actualizá mi ubicación", "activá el modo viaje", "activá el modo viaje hasta el martes",
+        "usá mi ubicación actual para el clima", "volvé a mi ubicación habitual", "desactivá el modo viaje",
+        "qué ubicación estás usando para el clima"),
+      listOf(IntentParameter("argument", "operación", true, "modo, consulta o actualización"),
+        IntentParameter("content", "duración", false, "segundos o día de la semana")),
+      listOf("android.permission.ACCESS_COARSE_LOCATION"),
+      "Ubicación de Android y resolución local del SMN, bajo demanda",
+      "El modo Viaje restaura el modo anterior al vencer.",
+      accepts = { it is PhoneCommand.Platform && it.action == PlatformAction.WEATHER_LOCATION },
+      decisions = false,
+      parseParameters = { request ->
+        WeatherIntentParser.parse(request.raw)?.takeIf {
+          it is PhoneRoute.Local && (it.command as? PhoneCommand.Platform)?.action == PlatformAction.WEATHER_LOCATION
+        }
+      }))
     for ((action, description, examples) in listOf(
-      Triple(PlatformAction.WEATHER_TEMPERATURE, "Consultar la temperatura y la sensación térmica medidas por el SMN en la estación Buenos Aires",
+      Triple(PlatformAction.WEATHER_TEMPERATURE, "Consultar la temperatura y la sensación térmica medidas por el SMN en la estación seleccionada",
         listOf("qué temperatura hace", "cuál es la sensación térmica")),
-      Triple(PlatformAction.WEATHER_RAIN, "Consultar la probabilidad de precipitaciones del SMN para Capital Federal en las próximas horas",
+      Triple(PlatformAction.WEATHER_RAIN, "Consultar la probabilidad de precipitaciones del SMN para la localidad seleccionada en las próximas horas",
         listOf("va a llover", "qué probabilidad de lluvia hay")),
     )) {
       val temperature = action == PlatformAction.WEATHER_TEMPERATURE

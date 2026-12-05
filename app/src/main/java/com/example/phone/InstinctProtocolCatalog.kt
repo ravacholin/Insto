@@ -162,6 +162,7 @@ object InstinctProtocolCatalog {
       appendLine()
       appendLine("Acciones permitidas (usá estas formas):")
       InstinctProposalValidator.examples.forEach { appendLine(example(it)) }
+      appendLine("Las acciones meteorológicas se muestran en el panel de Insto. El acuse informa si se completaron.")
       appendLine()
       appendLine("Preguntas con opciones:")
       appendLine("Formato: «${InstinctProposalProtocol.PREFIX} ${InstinctQuestion.FORM}».")
@@ -293,6 +294,7 @@ object InstinctProtocolCatalog {
   val FIXED_BLOCKERS: List<String> = listOf(
     "el teléfono está bloqueado o la pantalla está apagada y la acción abre una pantalla; las acciones sin interfaz pueden ejecutarse",
     "la orden abre otra app y el servicio de Accesibilidad de Insto no está activo",
+    "las consultas y los cambios de ubicación meteorológica se ejecutan con el panel de Insto abierto",
     "más de 6 órdenes en 10 minutos",
     "una orden programada que se dispara con más de ${InstinctDeferral.LATE_MILLIS / 60_000} minutos de atraso",
     "la acción necesita algo de la persona: un permiso, confirmar una hora que ya pasó o elegir entre varias apps",

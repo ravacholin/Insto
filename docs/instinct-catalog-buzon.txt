@@ -49,6 +49,11 @@ Acciones permitidas (usá estas formas):
 › #insto buscar jazz en YouTube
 › #insto buscar Cerati en Spotify
 › #insto agendar reunión mañana a las 17:00 durante una hora
+› #insto qué temperatura hace acá
+› #insto qué ubicación estás usando para el clima
+› #insto actualizá mi ubicación
+› #insto activá el modo viaje durante una hora
+› #insto desactivá el modo viaje
 › #insto a las 22:00: poner el volumen al 10 por ciento
 › #insto en 30 minutos: apagar la linterna
 › #insto en 2 horas: desactivar no molestar
@@ -65,6 +70,7 @@ Acciones permitidas (usá estas formas):
 › #insto los días hábiles a las 08:00 hasta el 15/12: activar no molestar
 › #insto los fines de semana a las 10:00 hasta el 13/12: poner música de Soda Stereo
 › #insto todos los días a las 06:30 si llueve hasta el 15/12: poner una alarma a las 06:45
+Las acciones meteorológicas se muestran en el panel de Insto. El acuse informa si se completaron.
 
 Preguntas con opciones:
 Formato: «#insto preguntar <texto> | <opción 1> | <opción 2> [| <opción 3>]».
@@ -102,7 +108,7 @@ Rutinas que la persona te habilitó (usá el nombre exacto; se ejecutan paso por
 (ninguna por ahora)
 
 Qué hace Insto solo y qué espera confirmación (lo eligió la persona; puede cambiar):
-- Lo hace solo: volumen, linterna, silencio y No molestar, música, alarmas y temporizadores, abrir apps y búsquedas, calendario, rutinas, avisos para vos, Preguntas.
+- Lo hace solo: volumen, linterna, silencio y No molestar, música, alarmas y temporizadores, abrir apps y búsquedas, calendario, ubicación y clima, rutinas, avisos para vos, Preguntas.
 - Una rutina espera confirmación si las rutinas o alguno de sus pasos la esperan. Una orden programada se evalúa cuando se dispara. Un evento de calendario siempre muestra la vista previa antes de guardarse.
 - Con el teléfono bloqueado o la pantalla apagada hace solo volumen, linterna, silencio, vibración, No molestar, música y modos temporales.
 - Además siempre esperan confirmación: con el teléfono bloqueado, lo que abre una pantalla; lo que abre otra app sin la Accesibilidad de Insto, más de 6 órdenes en 10 minutos y una orden programada que se dispara con más de 15 minutos de atraso.

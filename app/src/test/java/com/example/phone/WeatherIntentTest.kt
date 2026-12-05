@@ -14,7 +14,7 @@ class WeatherIntentTest {
     for (text in listOf("temperatura", "¿Qué temperatura hace?", "qué temperatura hace ahora", "Cuál es la temperatura",
       "¿Cuántos grados hace?", "¿cómo está la temperatura?", "Decime la temperatura", "dime la temperatura, por favor",
       "¿Podés decirme qué temperatura hace?", "¿me podrías decir cuántos grados hay?", "Por favor, ¿qué temperatura hace?",
-      "¿Qué temperatura hay en Buenos Aires?", "qué temperatura hace en capital federal", "quiero saber la temperatura",
+      "¿Qué temperatura hay acá?", "quiero saber la temperatura",
       "che, ¿cuántos grados hace hoy?", "¿me decís la temperatura?", "Temperatura actual")) {
       assertEquals(text, temperature, parser.parse(text))
     }
@@ -22,7 +22,7 @@ class WeatherIntentTest {
 
   @Test fun sensacionTermicaLlevaSuArgumento() {
     for (text in listOf("sensación térmica", "¿Cuál es la sensación térmica?", "decime la sensación térmica", "¿qué sensación térmica hay?",
-      "cuál es la sensación térmica en Buenos Aires")) {
+      "cuál es la sensación térmica aquí")) {
       assertEquals(text, feelsLike, parser.parse(text))
     }
   }
@@ -31,7 +31,7 @@ class WeatherIntentTest {
     for (text in listOf("lluvia", "¿Va a llover?", "va a llover hoy", "¿Qué probabilidad de lluvia hay?", "probabilidad de lluvia",
       "¿Hay pronóstico de lluvia?", "¿va a llover en las próximas horas?", "¿Qué chances de lluvia hay?", "Decime si va a llover",
       "¿Cómo viene la lluvia para las próximas horas?", "¿podés decirme si va a llover?", "¿sabés si va a llover?",
-      "va a llover o no", "¿Llueve?", "probabilidad de precipitaciones", "¿va a llover en Capital?", "necesito saber si va a llover")) {
+      "va a llover o no", "¿Llueve?", "probabilidad de precipitaciones", "¿va a llover acá?", "necesito saber si va a llover")) {
       assertEquals(text, rain, parser.parse(text))
     }
   }
@@ -46,15 +46,14 @@ class WeatherIntentTest {
     }
   }
 
-  @Test fun otroDiaLugarOPasadoSeExplicaSinCambiarLaConsulta() {
-    for (text in listOf("qué temperatura hubo ayer", "va a llover el sábado", "¿va a llover mañana?", "¿Qué temperatura hace en Córdoba?",
-      "va a llover en Rosario", "probabilidad de lluvia para el fin de semana", "¿cuál es la temperatura máxima de hoy?",
+  @Test fun otroDiaOPasadoSeExplicaSinCambiarLaConsulta() {
+    for (text in listOf("qué temperatura hubo ayer", "va a llover el sábado", "¿va a llover mañana?", "probabilidad de lluvia para el fin de semana", "¿cuál es la temperatura máxima de hoy?",
       "temperatura mínima", "va a llover esta noche", "¿llovió ayer?")) {
       val route = parser.parse(text)
       assertTrue("$text -> $route", route is PhoneRoute.Unsupported && !route.recoverable && route.message.contains("SMN"))
     }
     assertEquals(WeatherIntentParser.RAIN_SCOPE, (parser.parse("va a llover el sábado") as PhoneRoute.Unsupported).message)
-    assertEquals("Por ahora solo consulto el SMN para Capital Federal y las próximas horas.", WeatherIntentParser.RAIN_SCOPE)
+    assertEquals("Solo puedo consultar el pronóstico del SMN para las próximas horas.", WeatherIntentParser.RAIN_SCOPE)
   }
 
   @Test fun lasPreguntasIndirectasNoSonCondiciones() {
@@ -78,7 +77,7 @@ class WeatherIntentTest {
 
   @Test fun registroCodecYCatalogo() {
     val registry = LocalIntentRegistry.default
-    val ids = setOf("weather_temperature", "weather_rain")
+    val ids = setOf("weather_temperature", "weather_rain", "weather_location")
     assertTrue(registry.definitions.map { it.id }.containsAll(ids))
     assertTrue(registry.definitions.filter { it.id in ids }.all { it.category == IntentCategory.WEATHER && !it.decisions })
     assertTrue("Local-only: never offered to Gemini Decisions", ids.none { it in CapabilityCatalog.choices })
@@ -88,10 +87,45 @@ class WeatherIntentTest {
       assertEquals(command, PhoneCommandCodec.decode(PhoneCommandCodec.encode(command)))
     }
     for (invalid in listOf(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, "Córdoba"),
-      PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "4864"), PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = "x"))) {
+      PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "4864"), PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = "1234"))) {
       assertTrue(invalid.toString(), runCatching { PhoneCommandCodec.decode(PhoneCommandCodec.encode(invalid)) }.isFailure)
     }
     assertTrue(PhoneCommandCodec.summary(rain.command).contains("SMN"))
+  }
+
+  @Test fun lasLocalidadesExplicitasViajanConLaConsulta() {
+    assertEquals(PhoneRoute.Local((temperature.command as PhoneCommand.Platform).copy(content = "capital federal")),
+      parser.parse("¿Qué temperatura hace en Buenos Aires?"))
+    assertEquals(PhoneRoute.Local((temperature.command as PhoneCommand.Platform).copy(content = "cordoba")),
+      parser.parse("¿Qué temperatura hace en Córdoba?"))
+    assertEquals(PhoneRoute.Local((rain.command as PhoneCommand.Platform).copy(content = "rosario, santa fe")),
+      parser.parse("¿Va a llover en Rosario, Santa Fe?"))
+  }
+
+  @Test fun controlesViajanPorInstoEInstinctSinInterpretacionRemota() = runBlocking {
+    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { error("Decisions inesperado") }),
+      StructuredCommandExtractor { error("Extractor inesperado") })
+    val examples = mapOf(
+      "¿Qué temperatura hace acá?" to temperature.command,
+      "Actualizá mi ubicación" to WeatherIntentParser.locationCommand("refresh"),
+      "Activá el modo viaje" to WeatherIntentParser.locationCommand("travel"),
+      "Activá el modo viaje hasta el martes" to WeatherIntentParser.locationCommand("travel", "martes"),
+      "Activá el modo viaje durante dos horas" to WeatherIntentParser.locationCommand("travel", "7200"),
+      "Usá mi ubicación actual para el clima" to WeatherIntentParser.locationCommand("adaptive"),
+      "Volvé a mi ubicación habitual" to WeatherIntentParser.locationCommand("habitual"),
+      "Desactivá el modo viaje" to WeatherIntentParser.locationCommand("end"),
+      "¿Qué ubicación estás usando para el clima?" to WeatherIntentParser.locationCommand("status"),
+    )
+    for ((text, command) in examples) {
+      val local = parser.parse(text)
+      assertEquals(text, PhoneRoute.Local(command), local)
+      assertEquals(text, command, PhoneCommandCodec.decode(PhoneCommandCodec.encode(command)))
+      assertEquals(text, InterpretationResult.Direct(command), coordinator.interpret(InterpretationRequest(text), local))
+      assertEquals(text, command, (InstinctProposalValidator.check(text, parser) as? ProposalCheck.Valid)?.command)
+      assertFalse(LockScreenPolicy.runsLocked(command))
+    }
+    assertEquals(PhoneRoute.Local(PhoneCommand.Torch(true)), parser.parse("Prendé la linterna"))
+    assertFalse(WeatherIntentParser.isQuery("Activá el modo viaje"))
   }
 
   @Test fun quedanFueraDeSecuenciasYRutinas() {
