@@ -19,6 +19,22 @@ import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
+/** The service answering for one place, as the panel asks it through [DeviceWeatherQueries]. */
+internal class FixedPlace(private val service: SmnWeatherService, private val place: WeatherPlace) {
+  suspend fun answer(command: PhoneCommand.Platform, refresh: Boolean = false): SmnWeatherReply = when (command.action) {
+    PlatformAction.WEATHER_TEMPERATURE -> service.temperature(place, command.argument == WeatherIntentParser.FEELS_LIKE, refresh)
+    PlatformAction.WEATHER_RAIN -> service.rain(place, refresh)
+    else -> error("No es una consulta del SMN")
+  }
+  suspend fun refresh(command: PhoneCommand.Platform) = answer(command, refresh = true)
+  suspend fun currentTemperature() = service.currentTemperature(place)
+  suspend fun rainChance() = service.rainChance(place)
+  fun window(periods: List<SmnRainPeriod>, now: Long) = service.window(periods, now)
+}
+
+/** Capital Federal as the panel resolves it: the «Buenos Aires» station, locality 4864 and its coordinates. */
+internal fun capital(station: String = "Buenos Aires") = WeatherPlace("Buenos Aires", WeatherPoint(-34.58333, -58.48333), station, 4864)
+
 class SmnWeatherServiceTest {
   private val zip = fixture("tiepre-20261120.zip")
   private val forecastJson = String(fixture("forecast-4864.unverified.json"), Charsets.UTF_8)
@@ -26,9 +42,9 @@ class SmnWeatherServiceTest {
   private val feelsLike = PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, WeatherIntentParser.FEELS_LIKE)
   private val rain = PhoneCommand.Platform(PlatformAction.WEATHER_RAIN)
 
-  private fun service(clock: Clock, station: String = SmnWeatherService.DEFAULT_STATION,
+  private fun service(clock: Clock, station: String = "Buenos Aires",
                       forecast: String = forecastJson, fallback: Boolean = false,
-                      handler: (suspend (String) -> SmnHttpResponse)? = null): Pair<SmnWeatherService, FakeTransport> {
+                      handler: (suspend (String) -> SmnHttpResponse)? = null): Pair<FixedPlace, FakeTransport> {
     val transport = FakeTransport { url, _ ->
       handler?.invoke(url) ?: when {
         url.startsWith(OPEN_DATA) -> ok(zip, "application/octet-stream")
@@ -37,8 +53,8 @@ class SmnWeatherServiceTest {
         else -> json(forecast)
       }
     }
-    return SmnWeatherService(transport, clock::read, Dispatchers.Unconfined, station,
-      fallback = if (fallback) OpenMeteoFallback(transport) else null) to transport
+    return FixedPlace(SmnWeatherService(transport, clock::read, Dispatchers.Unconfined,
+      fallback = if (fallback) OpenMeteoFallback(transport) else null), capital(station)) to transport
   }
 
   @Test fun temperaturaConSensacionTermica() = runBlocking {
@@ -260,7 +276,7 @@ class SmnWeatherServiceTest {
     val gate = CompletableDeferred<Unit>()
     val clock = Clock(smnTime(2026, 11, 20, 12, 40))
     val transport = FakeTransport { _, _ -> gate.await(); ok(zip, "application/octet-stream") }
-    val service = SmnWeatherService(transport, clock::read, Dispatchers.Default)
+    val service = FixedPlace(SmnWeatherService(transport, clock::read, Dispatchers.Default), capital())
     val replies = (1..4).map { async(Dispatchers.Default) { service.answer(temperature) } }
     kotlinx.coroutines.delay(50)
     gate.complete(Unit)

@@ -994,25 +994,38 @@ Importar plantillas de rutinas revisadas desde JSON.
 
 ## `weather_temperature` · WEATHER
 
-Consultar la temperatura y la sensación térmica medidas por el SMN en la estación Buenos Aires. Ver [Clima del SMN](WEATHER-SMN.md).
+Consultar la temperatura y la sensación térmica medidas por el SMN en la estación de la localidad en uso (la habitual, la del teléfono o una nombrada). Ver [Clima del SMN](WEATHER-SMN.md).
 
-- Equivalentes: qué temperatura hace / cuál es la sensación térmica
-- Parámetros: argument (`feels_like`, opcional): solo si se pregunta por la sensación térmica
+- Equivalentes: qué temperatura hace / cuál es la sensación térmica / qué temperatura hace en Córdoba
+- Parámetros: argument (`feels_like`, opcional): solo si se pregunta por la sensación térmica; content (lugar, opcional)
 - Permisos: sin acceso especial adicional (red)
 - Ejecución: datos abiertos del SMN «Estado del tiempo presente» (`zipopendata.php?dato=tiepre`), a pedido y sin token
 - Resultado: valor publicado con la hora de medición; una medición de más de tres horas no se informa como actual
-- Disponibilidad: solo gramática local; no lo elige Gemini Decisions. Otra localidad, otro día o el pasado se informan como fuera de alcance
+- Respaldo: Open-Meteo con las coordenadas del lugar, nombrado en la respuesta
+- Disponibilidad: solo gramática local; no lo elige Gemini Decisions. Otro día o el pasado dan un aviso de alcance que remite al pronóstico de hoy o de mañana
 
 ## `weather_rain` · WEATHER
 
-Consultar la probabilidad de precipitaciones del SMN para Capital Federal en las próximas seis horas. Ver [Clima del SMN](WEATHER-SMN.md).
+Consultar la probabilidad de precipitaciones del SMN para la localidad en uso en las próximas seis horas. Ver [Clima del SMN](WEATHER-SMN.md).
 
-- Equivalentes: va a llover / qué probabilidad de lluvia hay
-- Parámetros: ninguno
+- Equivalentes: va a llover / qué probabilidad de lluvia hay / va a llover en Rosario, Santa Fe
+- Parámetros: content (lugar, opcional). «¿Va a llover mañana?» es `weather_forecast`
 - Permisos: sin acceso especial adicional (red)
-- Ejecución: API `ws1` del SMN con la credencial anónima de su portada, a pedido; sin otros proveedores
+- Ejecución: API `ws1` del SMN con la credencial anónima de su portada, a pedido; Open-Meteo con las coordenadas del lugar como respaldo nombrado
 - Resultado: rangos publicados de hasta dos bloques del SMN que cubren la ventana; nunca promedios ni deducciones
 - Disponibilidad: solo gramática local; no lo elige Gemini Decisions. **No verificado en vivo:** la portada del SMN respondió 403 de Cloudflare en la auditoría; si bloquea, Insto lo informa y no insiste
+
+## `weather_forecast` · WEATHER
+
+Consultar el pronóstico de hoy o de mañana para la localidad en uso o una nombrada: mínima, máxima y cada parte del día. Ver [Clima del SMN](WEATHER-SMN.md#pronóstico-de-hoy-y-de-mañana).
+
+- Equivalentes: pronóstico de hoy / pronóstico de mañana / qué tiempo hace hoy / cómo va a estar el tiempo mañana / va a llover mañana, con o sin «en {lugar}»
+- Parámetros: argument (`today` o `tomorrow`, obligatorio); content (lugar, opcional)
+- Permisos: sin acceso especial adicional (red)
+- Ejecución: en paralelo, API `ws1` del SMN (hasta 2,5 s) y el modelo numérico del SMN (`zipopendata.php?dato=pron5d`); Open-Meteo diario solo si ninguno cubre el día. Límite total de 6 s; después, el dato guardado de ese día o un aviso
+- Resultado: tarjeta con «mín.–máx. °C», el día, la localidad, filas por parte del día (sin las ya terminadas hoy) y la fuente nombrada; una mínima ausente no se muestra ni se inventa
+- Alias: «Pronóstico de hoy» y «Pronóstico de mañana» en **Ajustes → SMN y clima → Alias**
+- Disponibilidad: solo gramática local; no lo elige Gemini Decisions. No lo activan «mañana a las 8 poneme una alarma» ni «lluvia de ideas»
 
 ## Frases aprendidas
 
@@ -1028,7 +1041,8 @@ del catálogo. Hay dos maneras de sumarlas.
   la rutina Estudio». La acción se escribe como un pedido que Insto ya entiende
   localmente. Además de lo anterior admite temporizadores, alarmas sin fecha,
   rutinas, navegación, búsquedas de música y video, ajustes, No molestar y las
-  consultas del SMN (temperatura y lluvia, grupo «Clima (SMN)» del editor).
+  consultas del SMN (temperatura, lluvia y pronóstico de hoy o de mañana, grupo
+  «Clima (SMN)» del editor).
 
 Las llamadas, los mensajes, los archivos y los cambios de calendario nunca se
 asocian a una frase. Una coincidencia usa la ruta local con todos sus

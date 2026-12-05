@@ -231,6 +231,7 @@ object InstinctProposalValidator {
     "buscar Cerati en Spotify",
     "agendar reunión mañana a las 17:00 durante una hora",
     "qué temperatura hace acá",
+    "pronóstico de mañana",
     "qué ubicación estás usando para el clima",
     "actualizá mi ubicación",
     "activá el modo viaje durante una hora",

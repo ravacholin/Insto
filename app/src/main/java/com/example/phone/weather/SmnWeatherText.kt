@@ -48,26 +48,26 @@ object SmnWeatherText {
 
   private const val FALLBACK = "Según Open-Meteo (el SMN no está respondiendo)"
 
-  fun fallbackTemperature(weather: FallbackWeather, feelsLikeOnly: Boolean): String {
+  fun fallbackTemperature(weather: FallbackWeather, feelsLikeOnly: Boolean, place: String): String {
     val at = clock(weather.observedAtMillis)
     val feels = weather.feelsLikeCelsius
     if (feelsLikeOnly && feels != null)
-      return "$FALLBACK, la sensación térmica en Buenos Aires es de ${number(feels)} grados (dato de las $at)."
-    val measured = "$FALLBACK, en Buenos Aires hay ${number(weather.temperatureCelsius)} grados (dato de las $at)."
+      return "$FALLBACK, la sensación térmica en $place es de ${number(feels)} grados (dato de las $at)."
+    val measured = "$FALLBACK, en $place hay ${number(weather.temperatureCelsius)} grados (dato de las $at)."
     return if (feels != null) "$measured La sensación térmica es de ${number(feels)}." else measured
   }
 
-  fun fallbackRain(weather: FallbackWeather): String {
+  fun fallbackRain(weather: FallbackWeather, place: String): String {
     val hours = weather.rain
-    if (hours.isEmpty()) return "$FALLBACK, no hay probabilidad de lluvia publicada para Buenos Aires en las próximas horas."
+    if (hours.isEmpty()) return "$FALLBACK, no hay probabilidad de lluvia publicada para $place en las próximas horas."
     val values = hours.map { it.second }
     val min = values.min()
     val max = values.max()
     val span = "entre las ${clock(hours.first().first)} y las ${clock(hours.last().first)}"
-    if (max == 0) return "$FALLBACK, en Buenos Aires $span la probabilidad de lluvia es de un cero por ciento."
+    if (max == 0) return "$FALLBACK, en $place $span la probabilidad de lluvia es de un cero por ciento."
     val peak = clock(hours.first { it.second == max }.first)
     val range = if (min == max) "es de ${percent(max)} por ciento" else "va de ${percent(min)} a ${percent(max)} por ciento"
-    return "$FALLBACK, en Buenos Aires $span la probabilidad de lluvia $range; la más alta es a las $peak."
+    return "$FALLBACK, en $place $span la probabilidad de lluvia $range; la más alta es a las $peak."
   }
   fun staleForecast(location: String) =
     "El pronóstico del SMN para $location no se actualizó en las últimas 24 horas; no lo informo."
@@ -163,7 +163,7 @@ object SmnWeatherText {
 
   private val diacritics = Regex("\\p{M}+")
 
-  private fun weatherCondition(description: String?): WeatherCondition? {
+  internal fun weatherCondition(description: String?): WeatherCondition? {
     if (description == null) return null
     val sky = Normalizer.normalize(description.lowercase(Locale.ROOT), Normalizer.Form.NFD)
       .replace(diacritics, "")
@@ -181,8 +181,8 @@ object SmnWeatherText {
     }
   }
 
-  fun fallbackTemperatureAnswer(weather: FallbackWeather, feelsLikeOnly: Boolean): InfoAnswer {
-    val spoken = fallbackTemperature(weather, feelsLikeOnly) +
+  fun fallbackTemperatureAnswer(weather: FallbackWeather, feelsLikeOnly: Boolean, place: String): InfoAnswer {
+    val spoken = fallbackTemperature(weather, feelsLikeOnly, place) +
       (weather.description?.let { " Estado del tiempo: $it." } ?: "")
     val sky = weather.description?.let { InfoAnswer.Row("Estado del tiempo", it) }
     val condition = weatherCondition(weather.description)
@@ -191,10 +191,10 @@ object SmnWeatherText {
     val temperature = InfoAnswer.celsius(number(weather.temperatureCelsius))
     val feels = weather.feelsLikeCelsius?.let { InfoAnswer.celsius(number(it)) }
     return if (feelsLikeOnly && feels != null)
-      InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", feels, "en Buenos Aires",
+      InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Sensación térmica", feels, "en $place",
         listOfNotNull(InfoAnswer.Row("Temperatura", temperature), sky), source, spoken, weatherCondition = condition,
         weatherAtNight = night)
-    else InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Temperatura", temperature, "en Buenos Aires",
+    else InfoAnswer(InfoAnswer.Kind.TEMPERATURE, "Temperatura", temperature, "en $place",
       listOfNotNull(feels?.let { InfoAnswer.Row("Sensación térmica", it) }, sky), source, spoken, weatherCondition = condition,
         weatherAtNight = night)
   }
@@ -215,9 +215,9 @@ object SmnWeatherText {
       rows, source, spoken)
   }
 
-  fun fallbackRainAnswer(weather: FallbackWeather): InfoAnswer {
-    val spoken = fallbackRain(weather)
-    val source = "Open-Meteo (el SMN no está respondiendo) · Buenos Aires"
+  fun fallbackRainAnswer(weather: FallbackWeather, place: String): InfoAnswer {
+    val spoken = fallbackRain(weather, place)
+    val source = "Open-Meteo (el SMN no está respondiendo) · $place"
     val hours = weather.rain
     if (hours.isEmpty()) return InfoAnswer(InfoAnswer.Kind.RAIN, "Probabilidad de lluvia",
       rows = listOf(InfoAnswer.Row(null, spoken)), source = source, spoken = spoken)
@@ -239,4 +239,110 @@ object SmnWeatherText {
   /** «esta tarde, de 12 a 18 h», «mañana a la mañana, de 6 a 12 h». */
   private fun periodName(period: SmnRainPeriod, today: SmnDate) =
     "${fullName(period, today)}, de ${period.period.startHour} a ${period.period.endHour} h"
+
+  // Forecast for today or tomorrow. Only published values: a missing minimum is not shown or invented, and a missing
+  // probability is never zero.
+
+  private val weekdaysShort = listOf("dom", "lun", "mar", "mié", "jue", "vie", "sáb")
+  private val weekdaysLong = listOf("domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado")
+
+  private fun weekday(date: SmnDate, names: List<String>): String =
+    names[(date.atHour(12)?.let { smnCalendar(it).get(Calendar.DAY_OF_WEEK) } ?: Calendar.SUNDAY) - 1]
+
+  /** «sáb 5/12» or «sábado 5/12». */
+  internal fun dayName(date: SmnDate, long: Boolean = false) =
+    "${weekday(date, if (long) weekdaysLong else weekdaysShort)} ${date.day}/${date.month}"
+
+  private fun partName(period: SmnPeriod) = when (period) {
+    SmnPeriod.EARLY_MORNING -> "Madrugada"
+    SmnPeriod.MORNING -> "Mañana"
+    SmnPeriod.AFTERNOON -> "Tarde"
+    SmnPeriod.NIGHT -> "Noche"
+  }
+
+  /** The source line of the card: which source answered, always named. */
+  fun forecastSource(day: DayForecast): String = when (day.source) {
+    WeatherSource.SMN -> "SMN · pronóstico para ${day.place}"
+    WeatherSource.SMN_MODEL -> "Modelo del SMN (puede diferir del pronóstico oficial)" + (day.station?.let { " · estación $it" } ?: "")
+    WeatherSource.OPEN_METEO -> "Open-Meteo (el SMN no está respondiendo)"
+    else -> day.source.label
+  }
+
+  private fun opening(day: DayForecast) = when (day.source) {
+    WeatherSource.SMN -> "Según el SMN"
+    WeatherSource.SMN_MODEL -> "Según el modelo numérico del SMN (puede diferir del pronóstico oficial)"
+    WeatherSource.OPEN_METEO -> "Según Open-Meteo (el SMN no está respondiendo)"
+    else -> "Según ${day.source.label}"
+  }
+
+  private fun range(min: BigDecimal?, max: BigDecimal?): String? = when {
+    min != null && max != null && min.compareTo(max) != 0 -> "${number(min)}–${number(max)}"
+    max != null -> number(max)
+    min != null -> number(min)
+    else -> null
+  }
+
+  private fun headline(day: DayForecast): String? = when {
+    day.minCelsius != null && day.maxCelsius != null -> InfoAnswer.celsius("${number(day.minCelsius)}–${number(day.maxCelsius)}")
+    day.maxCelsius != null -> "máx. ${InfoAnswer.celsius(number(day.maxCelsius))}"
+    day.minCelsius != null -> "mín. ${InfoAnswer.celsius(number(day.minCelsius))}"
+    else -> null
+  }
+
+  private fun millimetres(value: BigDecimal) = "${number(value.stripTrailingZeros().let { if (it.scale() < 0) it.setScale(0) else it })}${InfoAnswer.NBSP}mm"
+
+  private fun slotText(slot: DaySlot): String = listOfNotNull(
+    range(slot.minCelsius, slot.maxCelsius)?.let(InfoAnswer::celsius),
+    slot.description,
+    headline(slot.probability)?.let { "lluvia $it" },
+    slot.rainMillimetres?.let { millimetres(it) },
+  ).joinToString(" · ").ifEmpty { "sin datos publicados" }
+
+  fun forecastAnswer(day: DayForecast, which: ForecastDay, now: Long): InfoAnswer {
+    val caption = "${which.label}, ${dayName(day.date)} · ${day.place}"
+    val rows = buildList {
+      if (day.source == WeatherSource.OPEN_METEO) {
+        day.description?.let { add(InfoAnswer.Row("Estado del tiempo", it)) }
+        day.rainPercent?.let { add(InfoAnswer.Row("Lluvia", "hasta ${InfoAnswer.percent(it)}")) }
+      }
+      if (day.source == WeatherSource.SMN_MODEL) day.rainMillimetres?.let { add(InfoAnswer.Row("Precipitación del día", millimetres(it))) }
+      day.slots.forEach { add(InfoAnswer.Row(partName(it.period), slotText(it), it.note)) }
+    }
+    return InfoAnswer(InfoAnswer.Kind.FORECAST, "Pronóstico de ${which.label}", headline(day), caption, rows,
+      forecastSource(day), forecastSpoken(day, which), weatherCondition = weatherCondition(day.description))
+  }
+
+  internal fun forecastSpoken(day: DayForecast, which: ForecastDay): String {
+    val extremes = when {
+      day.minCelsius != null && day.maxCelsius != null -> "mínima de ${number(day.minCelsius)} grados y máxima de ${number(day.maxCelsius)}"
+      day.maxCelsius != null -> "máxima de ${number(day.maxCelsius)} grados"
+      day.minCelsius != null -> "mínima de ${number(day.minCelsius)} grados"
+      else -> null
+    }
+    val head = "${opening(day)}, en ${day.place}, ${which.label} ${dayName(day.date, long = true)}" +
+      (extremes?.let { ": $it" } ?: "") + (day.description?.let { ", ${it.lowercase(Locale.ROOT).trimEnd('.')}" } ?: "") + "."
+    val extra = buildList {
+      day.rainPercent?.let { add("La probabilidad de lluvia llega a ${percent(it)} por ciento.") }
+      if (day.source == WeatherSource.SMN_MODEL) day.rainMillimetres?.let {
+        add("Precipitación acumulada: ${number(it)} milímetros.")
+      }
+      day.slots.forEach { slot ->
+        val parts = listOfNotNull(
+          range(slot.minCelsius, slot.maxCelsius)?.let { "$it grados" },
+          slot.description?.lowercase(Locale.ROOT)?.trimEnd('.'),
+          when (val p = slot.probability) {
+            is RainProbability.Range -> "entre ${percent(p.min)} y ${percent(p.max)} por ciento de probabilidad de lluvia"
+            is RainProbability.Exact -> "${percent(p.value)} por ciento de probabilidad de lluvia"
+            RainProbability.Missing -> null
+          },
+          slot.rainMillimetres?.takeIf { day.source != WeatherSource.SMN_MODEL }?.let { "${number(it)} milímetros" },
+        )
+        if (parts.isNotEmpty()) add("A la ${partName(slot.period).lowercase(Locale.ROOT)}, ${parts.joinToString(", ")}.")
+      }
+    }
+    return (listOf(head) + extra).joinToString(" ")
+  }
+
+  fun forecastFailure(which: ForecastDay) =
+    "No pude consultar el pronóstico de ${which.label}: ni el SMN ni Open-Meteo respondieron. Probá de nuevo en unos minutos."
 }

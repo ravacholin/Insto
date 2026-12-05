@@ -58,4 +58,37 @@ class SmnForecastParserTest {
     val unnamed = SmnForecastParser.parse("""{"updated":"2026-11-20T09:00:00","location":{"id":4864},"forecast":[]}""", 4864)
     assertNull(unnamed.locationName)
   }
+
+  @Test fun extremosYFranjasPublicadosSinCompletarAusentes() {
+    val today = forecast.days.first { it.date == SmnDate(2026, 11, 20) }
+    assertNull("temp_min: null today is missing, never zero", today.minCelsius)
+    assertEquals(java.math.BigDecimal("30"), today.maxCelsius)
+    val afternoon = today.slots.first { it.period == SmnPeriod.AFTERNOON }
+    assertEquals(java.math.BigDecimal("29"), afternoon.temperatureCelsius)
+    assertEquals("Tormentas aisladas", afternoon.description)
+    assertEquals(RainProbability.Range(40, 70), afternoon.probability)
+    assertEquals("Norte 23–31 km/h", afternoon.wind)
+    assertEquals(55, afternoon.humidity)
+    val tomorrow = forecast.days.first { it.date == SmnDate(2026, 11, 21) }
+    assertEquals(java.math.BigDecimal("18"), tomorrow.minCelsius)
+    val night = tomorrow.slots.first { it.period == SmnPeriod.NIGHT }
+    assertNull("No wind object", night.wind)
+    assertEquals(RainProbability.Missing, night.probability)
+    // The rain periods are the same as before the forecast card existed.
+    assertEquals(6, forecast.periods.size)
+  }
+
+  @Test fun camposAusentesONulosNoRompenElDia() {
+    val parsed = SmnForecastParser.parse("""{"updated":"2026-12-05T09:00:00-03:00","forecast":[
+      {"date":"2026-12-05","temp_max":"30","morning":{"temperature":null,"weather":null,"wind":{"speed_range":[10]},"humidity":"x"}},
+      {"date":"2026-12-06"}]}""", 1)
+    val day = parsed.days.first()
+    assertNull(day.maxCelsius)
+    val morning = day.slots.single()
+    assertNull(morning.temperatureCelsius)
+    assertNull(morning.description)
+    assertNull(morning.wind)
+    assertNull(morning.humidity)
+    assertTrue(parsed.days[1].slots.isEmpty())
+  }
 }

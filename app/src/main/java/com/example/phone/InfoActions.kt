@@ -12,7 +12,8 @@ object InfoActions {
   const val MAX = 3
 
   /**
-   * The weather card of [asked]: refresh the same query from the source, or switch between temperature and rain.
+   * The weather card of [asked]: refresh the same query from the source, switch between temperature and rain, or
+   * between today's and tomorrow's forecast.
    */
   fun weather(asked: PhoneCommand.Platform): List<InfoAction> = when (asked.action) {
     PlatformAction.WEATHER_TEMPERATURE -> listOf(
@@ -22,6 +23,12 @@ object InfoActions {
     PlatformAction.WEATHER_RAIN -> listOf(
       InfoAction.Run("Actualizar", asked, refreshWeather = true),
       InfoAction.Run("Temperatura", PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = asked.content)),
+    )
+    // The other day first, for the same place, then the same forecast from the source again.
+    PlatformAction.WEATHER_FORECAST -> listOf(
+      if (asked.argument == WeatherIntentParser.TOMORROW) InfoAction.Run("Hoy", asked.copy(argument = WeatherIntentParser.TODAY))
+      else InfoAction.Run("Mañana", asked.copy(argument = WeatherIntentParser.TOMORROW)),
+      InfoAction.Run("Actualizar", asked, refreshWeather = true),
     )
     else -> emptyList()
   }
@@ -34,7 +41,7 @@ object InfoActions {
    * «abrí la app» order (its lock and not-installed checks apply). Null for anything that is not weather.
    */
   fun weatherApp(asked: PhoneCommand.Platform): InfoAction? = when (asked.action) {
-    PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN ->
+    PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_FORECAST ->
       InfoAction.Run("Abrir la app del SMN", PhoneCommand.OpenApp(SMN_APP))
     else -> null
   }

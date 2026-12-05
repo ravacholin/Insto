@@ -1,22 +1,34 @@
-# Clima del SMN: temperatura y probabilidad de lluvia
+# Clima del SMN: temperatura, lluvia y pronóstico de hoy y de mañana
 
 Insto resuelve las consultas meteorológicas en el teléfono. Usa el Servicio Meteorológico Nacional (SMN)
-y conserva el respaldo histórico de Open-Meteo para Capital Federal.
+y, como respaldo nombrado, Open-Meteo.
 
 | Intent | Acción | Fuente |
 | --- | --- | --- |
 | `weather_temperature` | `PlatformAction.WEATHER_TEMPERATURE` (con `argument = "feels_like"` si se pregunta por la sensación térmica) | Datos abiertos «Estado del tiempo presente» (`tiepre`) |
 | `weather_rain` | `PlatformAction.WEATHER_RAIN` | API `ws1` del SMN, pronóstico por localidad |
+| `weather_forecast` | `PlatformAction.WEATHER_FORECAST` con `argument = "today"` o `"tomorrow"` | `ws1`, el modelo numérico del SMN (`pron5d`) y Open-Meteo, en ese orden de preferencia |
 
-Las consultas y el manejo de modos se interpretan de forma local. Instinct puede proponerlas por
-su canal habitual. El resultado se muestra en el panel de Insto y el acuse registra el estado de
-ejecución. Los nombres de estación y las coordenadas del teléfono se mantienen en el dispositivo.
+Las tres aceptan un `content` opcional con el lugar («rosario, santa fe»). Las consultas y el
+manejo de modos se interpretan de forma local. Instinct puede proponerlas por su canal habitual.
+El resultado se muestra en el panel de Insto y el acuse registra el estado de ejecución.
+
+**Un solo camino para todos los lugares.** La localidad habitual, una localidad nombrada, la
+posición del teléfono (Adaptativo) y Viaje se resuelven a un mismo `WeatherPlace` (nombre,
+estación del `tiepre`, localidad de `ws1` y coordenadas) y pasan por las mismas fuentes,
+respaldos y textos. Capital Federal ya no es un caso especial: es solo el valor inicial de la
+localidad habitual, resuelto con el catálogo de estaciones como cualquier otra.
 
 **Respaldo:** si el SMN no responde (caído, bloqueado, sin medición vigente o pronóstico
-viejo), Insto consulta Open-Meteo (`api.open-meteo.com`, gratis y sin clave) con coordenadas
-fijas de Capital Federal y lo dice en la respuesta: «Según Open-Meteo (el SMN no está
-respondiendo), en Buenos Aires hay 24,4 grados (dato de las 15:00)…». Solo si fallan los dos
+viejo), Insto consulta Open-Meteo (`api.open-meteo.com`, gratis y sin clave) con las
+coordenadas del lugar consultado y lo dice en la respuesta: «Según Open-Meteo (el SMN no está
+respondiendo), en Córdoba hay 24,4 grados (dato de las 15:00)…». Solo si fallan los dos
 aparece «Ni el SMN ni Open-Meteo respondieron ahora. Probá de nuevo en unos minutos.»
+
+**Coordenadas.** Para el teléfono (Adaptativo y Viaje) se envían a Open-Meteo las coordenadas
+de la posición, con cuatro decimales; para una localidad, las del catálogo. La privacidad de las
+coordenadas ya no es un requisito de esta función. Al SMN no se le envían coordenadas: la
+estación y la localidad se eligen en el teléfono.
 
 **Caída del SMN (20/11/2026):** `ssl.smn.gob.ar` devolvió HTTP 503 «No server is available to
 handle this request». Cloudflare inyecta en esa página un script `/cdn-cgi/challenge-platform/`,
@@ -57,9 +69,24 @@ como consulta general), «escribí un cuento sobre la lluvia», «no consultes l
 «quiero cambiar el formato de temperatura», «si llueve…» (es una condición), «qué calor
 hace» (es una exclamación).
 
+- **Pronóstico:** «pronóstico de hoy», «pronóstico de mañana», «el pronóstico para mañana»,
+  «pronóstico» (es el de hoy), «¿qué tiempo hace hoy?», «¿qué tiempo va a hacer mañana?», «¿cómo va a
+  estar el tiempo mañana?» y «¿va a llover mañana?» (que es el pronóstico de mañana, no la ventana de
+  seis horas). Todas aceptan «en {lugar}» antes o después del día: «¿qué tiempo hace mañana en
+  Rosario, Santa Fe?».
+- **Localidad habitual:** «guardá Córdoba, Córdoba como localidad habitual del clima» o «usá Rosario
+  como mi ubicación habitual» (operación `save_home`).
+
 **Localidades explícitas.** «¿Qué temperatura hace en Córdoba?» y «¿Va a llover en Rosario,
-Santa Fe?» se resuelven para la localidad nombrada. Las consultas sobre otro día, el pasado,
-partes del día fuera de la ventana de seis horas y máximas o mínimas siguen fuera de alcance.
+Santa Fe?» se resuelven para la localidad nombrada. El pasado, otros días que no sean hoy o
+mañana y partes del día fuera de la ventana de seis horas siguen fuera de alcance. Para la
+temperatura y la lluvia sueltas, «mañana» da el aviso de alcance, que ahora remite al pronóstico:
+«La probabilidad de lluvia del SMN es para las próximas horas. Para el día completo, pedí el
+pronóstico de hoy o de mañana.» «¿Qué tiempo hace el sábado?» responde «Puedo consultar el
+pronóstico del SMN de hoy o de mañana.»
+
+**No activan** el pronóstico: «mañana a las 8 poneme una alarma», «lluvia de ideas», «qué tiempo
+hace» sin día (va a la ruta general), «recordame mañana el pronóstico», «el tiempo pasa volando».
 
 `«Decime si va a llover»` es una pregunta indirecta: `RequestSafetyPolicy.rejection` no la
 trata como condición. Cualquier otra frase con «si» sigue el control habitual.
@@ -67,8 +94,14 @@ trata como condición. Cualquier otra frase con «si» sigue el control habitual
 ## Ubicación meteorológica
 
 - **Habitual**, el modo inicial, consulta la localidad guardada sin leer la ubicación de Android.
-  Capital Federal es el valor inicial. Consultá otra localidad y elegí **Guardar esta localidad
-  como habitual** en el menú de ubicación para cambiarla.
+  Capital Federal es el valor inicial. Para cambiarla: **Ajustes → SMN y clima → Localidad
+  habitual** (campo de texto, «Córdoba, Córdoba», y **Guardar**), por voz («guardá Córdoba, Córdoba
+  como localidad habitual del clima») o consultando otra localidad y eligiendo **Guardar esta
+  localidad como habitual** en el menú de ubicación. Las tres usan la misma resolución que una
+  consulta con lugar (catálogo de estaciones y, si no alcanza, localidades del SMN) y muestran la
+  localidad resuelta o «No encontré esa localidad del SMN». **Volver a Capital Federal** restaura
+  el valor inicial. La misma sección muestra el modo actual con un selector (Habitual, Adaptativo,
+  Viaje); cambiar el modo o la localidad desde Ajustes no hace ninguna consulta del clima.
 - **Adaptativo** reutiliza una posición reciente de Android y solicita una posición puntual si
   hace falta.
 - **Viaje** conserva la estación mientras el desplazamiento desde su selección sea menor que
@@ -95,9 +128,12 @@ programadas de Instinct pueden usar una posición reciente disponible y nunca so
 La temperatura cruza `tiepre` con el catálogo local de estaciones georreferenciadas del SMN.
 Para los pronósticos en viaje, usa el catálogo de localidades del mapa del SMN y elige
 la más cercana en el teléfono. Para consultas por ciudad, busca por nombre si hace falta. La selección de estación no
-depende de un modelo ni requiere transmitir las coordenadas del teléfono. Si Android o el SMN
+depende de un modelo ni transmite coordenadas al SMN. Si Android o el SMN
 no responden, el panel identifica una ubicación sin verificar o una lectura anterior, según
 corresponda. Una lectura guardada de otra zona no se reutiliza para la posición actual.
+
+Las condiciones programadas de Instinct («si llueve», «si hace más de N grados») usan la
+localidad habitual guardada en modo Habitual, con el mismo camino y el mismo respaldo.
 
 El catálogo incluido deriva del [Listado de estaciones meteorológicas del SMN](https://datos.gob.ar/ar/dataset/smn-listado-estaciones-meteorologicas-smn/archivo/smn_9.1),
 publicado bajo [CC BY 2.5 Argentina](https://creativecommons.org/licenses/by/2.5/ar/).
@@ -155,6 +191,82 @@ el rango publicado tiene `min == max`. El arreglo original se conserva en `origi
 Si `location` no trae nombre, la respuesta dice «la localidad 4864 del SMN»; nunca lo
 reemplaza por «Buenos Aires».
 
+## Pronóstico de hoy y de mañana
+
+`WEATHER_FORECAST` muestra una tarjeta (`InfoAnswer.Kind.FORECAST`):
+
+- **Dato:** «13–30 °C» (mínima–máxima). Si falta la mínima (hoy `ws1` puede publicar
+  `temp_min: null`) se muestra solo «máx. 30 °C»; nunca se inventa. Un dato ausente no es cero.
+- **Leyenda:** «hoy, sáb 5/12 · Capital Federal» (día en la zona del SMN, sin `java.time`).
+- **Ícono:** el cielo publicado (`weatherCondition(description)`): para hoy, el de la primera
+  franja que falta; para mañana, el de la tarde.
+- **Filas por franja** (madrugada, mañana, tarde, noche) con temperatura, cielo y lluvia, y
+  viento y humedad como nota cuando `ws1` los publica. Para hoy se omiten las franjas ya terminadas.
+- **Acciones:** el otro día («Hoy» o «Mañana», para el mismo lugar) y «Actualizar». Tocar el dato
+  abre la app del SMN, como en las otras tarjetas.
+- **Fuente:** siempre nombrada en la tarjeta y en `spoken` (la oración completa).
+
+### Fuentes, en orden de preferencia
+
+1. **SMN `ws1`** (`/v1/forecast/location/{id}`). `SmnForecastParser` lee además `temp_min`,
+   `temp_max` y, por franja, `temperature`, `weather.description`, `rain_prob_range`, `wind`
+   (`direction` y `speed_range`) y `humidity`. **La estructura no está verificada** contra una
+   respuesta real (la portada da 403 de Cloudflare desde datacenters): cada campo ausente, `null`
+   o de otro tipo queda vacío. La lectura de la lluvia no cambió. Rótulo: «SMN · pronóstico para
+   {localidad}».
+2. **Modelo numérico del SMN `pron5d`** (`https://ssl.smn.gob.ar/dpd/zipopendata.php?dato=pron5d`,
+   sin token). Se toman la mínima y la máxima del día de los pasos de 3 horas y los milímetros
+   acumulados; no hay porcentaje ni cielo. Rótulo: «Modelo del SMN (puede diferir del pronóstico
+   oficial) · estación {nombre}».
+3. **Open-Meteo diario** con las coordenadas del lugar:
+   `daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&forecast_days=2&timezone=America/Argentina/Buenos_Aires`.
+   Usa la misma tabla WMO que el respaldo actual. Rótulo: «Open-Meteo (el SMN no está respondiendo)».
+
+### Latencia
+
+La preferencia decide qué se muestra, no cómo se pide. `ws1` y `pron5d` se piden **en
+paralelo**. Si `ws1` responde y cubre el día dentro de **2,5 s**, se muestra; si no, se cancela su
+pedido en vuelo (corre en el alcance del servicio, así que no se lo espera) y se muestra `pron5d`.
+Open-Meteo se pide solo si ninguno de los dos cubre el día. El límite total es de **6 s** hasta
+tener una respuesta; después, el dato guardado de ese mismo día o el mensaje de fallo. Con el
+enfriamiento de `ws1` o de la portada activo, `ws1` ni se intenta. La búsqueda de la localidad
+de `ws1`, cuando hace falta, corre dentro de ese mismo pedido y su plazo. `ssl.smn.gob.ar` es otro
+host: el enfriamiento de `ws1` no lo frena. La tarjeta muestra «Consultando el SMN…» mientras tanto.
+
+### Formato de `pron5d` (verificado el 05/12/2026)
+
+HTTP 200 en ~1 s: un ZIP de ~41 KB con `pronostico_5dias20261205.txt` de ~347 KB en **UTF-8**
+y CRLF. El encabezado, entre líneas de asteriscos, dice «Producto basado en un modelo de
+pronóstico numérico del tiempo, por lo tanto puede diferir del pronostico emitido por el SMN».
+Después hay un bloque por estación (**118** ese día): el nombre en mayúsculas con guion bajo
+(`AEROPARQUE`, `BUENOS_AIRES`, `CORDOBA_OBSERVATORIO`), una línea `====`, dos líneas de
+encabezado, otra línea `====` y 40 filas cada 3 horas durante 5 días:
+
+```
+  05/DIC/2026 00Hs.        15.7       329 |  12         0.0
+```
+
+(fecha, °C, dirección | km/h, mm). `SmnModelForecastParser` es puro y tiene los mismos
+resguardos que `tiepre`, con topes propios: máximo **128 KB** comprimido y **768 KB**
+descomprimido contando los bytes realmente inflados, rechazo de HTML, una sola entrada `.txt`
+sin rutas. Decodifica en UTF-8 y, si no decodifica, en Windows-1252. Filas ilegibles se
+descartan. La estación se mapea por nombre normalizado (guion bajo y punto a espacio, sin
+acentos ni paréntesis, sin el sufijo «AERO») contra `smn-stations.tsv`, con cinco alias
+explícitos (`AEROPARQUE`, `JUJUY_U_N`, `LA_QUIACA_OBS`, `SANTA_ROSA_DE_CONLARA_AERO`,
+`SAUCE_VIEJO_AERO`), y se elige la más cercana al lugar dentro de 150 km. El archivo completo
+vive **30 minutos en memoria**, compartido por todas las estaciones; un archivo de más de 48 horas
+no se muestra.
+
+## Indicador de fuente (Centro de salud)
+
+Cada consulta de temperatura, lluvia o pronóstico registra qué fuente respondió (SMN, Modelo del
+SMN, Open-Meteo, dato guardado o ninguna) y, si la preferida falló antes, el tipo de error
+(`BLOCKED`, `RATE_LIMITED`, `TIMEOUT`, `UNAVAILABLE`, …). **Centro de salud → Fuentes del clima**
+muestra el último resultado y cuántas veces respondió cada fuente en los últimos días
+(`LocalCounters`, como los otros contadores). El último resultado vive en el archivo privado del
+clima. Se registra con lo que la consulta ya hizo: ninguna llamada extra a la red. La línea de
+fuente de cada tarjeta ya dice cuál respondió.
+
 ## Red y seguridad
 
 Código en `app/src/main/java/com/example/phone/weather/`.
@@ -167,7 +279,7 @@ Código en `app/src/main/java/com/example/phone/weather/`.
 - **User-Agent honesto:** `Insto/1.12 (Android)`. Sin cookies, sin WebView, sin cloudscraper,
   sin resolver desafíos, sin rotar IP y sin reintentos masivos.
 - **Hosts admitidos:** solo `ssl.smn.gob.ar`, `www.smn.gob.ar` y `ws1.smn.gob.ar`, por HTTPS,
-  sin usuario ni puerto (`SmnHosts`). `ws2` no se usa.
+  sin usuario ni puerto (`SmnHosts`). `ws2` no se usa. El respaldo pide a `api.open-meteo.com`.
 - **`tiepre`:** máximo 64 KB comprimido; se rechaza HTML o lo que no empiece con la firma ZIP;
   un único `.txt` sin rutas; máximo 256 KB descomprimido contando los bytes realmente
   inflados (protección contra zip bombs); decodificación `windows-1252`; filas ilegibles se
@@ -197,7 +309,8 @@ Código en `app/src/main/java/com/example/phone/weather/`.
 - Se descartan los períodos ya terminados.
 - Caché en memoria, compartida por el proceso (`SmnWeatherService.shared`): 5 minutos para el
   `tiepre`, **pero nunca más allá de la próxima hora en punto**, porque el archivo se publica
-  por hora; 15 minutos para el pronóstico. Pedidos concurrentes iguales comparten un único
+  por hora; 15 minutos para el pronóstico; 30 minutos para `pron5d`; 10 minutos para Open-Meteo,
+  por coordenadas redondeadas a dos decimales. Pedidos concurrentes iguales comparten un único
   `Deferred`. Los errores no se guardan en caché (salvo el enfriamiento).
 - Sin caché en disco, sin polling, sin workers y sin llamadas al arrancar.
 
@@ -227,12 +340,12 @@ del SMN llegara ahí, se rechaza con un mensaje y no se hace HTTP.
 
 ## Localidad y copia de seguridad
 
-Temperatura: estación «Buenos Aires» del `tiepre`. Lluvia: localidad `4864`
+La localidad habitual se guarda en el archivo privado del clima (`weather-location.json`, fuera
+de las copias de seguridad): nombre pedido, nombre resuelto, coordenadas y, si se conoce, la
+localidad de `ws1`. Una localidad guardada por una versión anterior sin coordenadas se vuelve a
+resolver con el catálogo. Para Capital Federal, la localidad de `ws1` es `4864`
 (`smn_id_interno` de «Capital Federal»; no confundir con el campo `smn_id`, donde 4864 es
-San Antonio de Paclín). La preferencia para elegir otra localidad o estación **no se
-implementó**, porque dependía de verificar `ws1` (incluida la búsqueda
-`georef/location/search`, que devuelve filas posicionales). Por eso no hay nada nuevo en la
-copia de seguridad cifrada. El token nunca se guarda.
+San Antonio de Paclín): es un dato de catálogo, no un camino aparte. El token nunca se guarda.
 
 ## Pruebas
 
@@ -256,11 +369,21 @@ JVM, sin internet (`python3 scripts/test-phone-core.py`):
   sin tocar `GeminiDiagnostics`, plazo de lectura y errores tipados.
 - `phone/WeatherIntentTest`: frases positivas, negativas y fuera de alcance; política de
   seguridad; coordinador sin Gemini; registro, codec y catálogo; exclusión de secuencias y
-  rutinas.
+  rutinas; pronóstico de hoy y de mañana con y sin lugar; «mañana a las 8 poneme una alarma» y
+  «lluvia de ideas» sin pronóstico; localidad habitual por voz.
+- `phone/weather/SmnModelForecastParserTest`: el `pron5d` real recortado a tres estaciones,
+  mínima, máxima y milímetros del día, franjas terminadas, estación más cercana por nombre
+  normalizado, filas ilegibles, Windows-1252, HTML, varias entradas, rutas y zip bomb.
+- `phone/weather/SmnForecastDayTest`: `ws1` a tiempo (solo la máxima si falta la mínima),
+  `ws1` colgado que se cancela y deja el modelo dentro del límite, `ws1` en enfriamiento que ni
+  se pide, ambas fallas con Open-Meteo y sus coordenadas, ninguna fuente, día en la zona del SMN y
+  parser diario de Open-Meteo.
+- `phone/AssistantRoutingTest`: alias del pronóstico en la validación de duplicados.
 
-Robolectric (`FloatingWeatherTest`, corre con Gradle en CI): consulta y respuesta en la
-superficie, fallo que conserva el pedido, respuesta tardía descartada por generación y
-pedido fuera de alcance sin consulta. **No se ejecutó en este entorno** (no hay Android SDK).
+Robolectric (`FloatingWeatherTest` y `DeviceWeatherQueriesTest`, nivel informativo de CI):
+consulta y respuesta en la superficie, fallo que conserva el pedido, respuesta tardía
+descartada por generación, pedido fuera de alcance sin consulta y la localidad habitual
+guardada usada por el pronóstico y por las condiciones de Instinct.
 
 Falta probarlo en un teléfono real, sobre todo si Cloudflare permite la portada desde una IP
 móvil argentina.

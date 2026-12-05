@@ -123,7 +123,7 @@ internal object ExtendedLocalIntents {
         }
       }))
     for ((action, description, examples) in listOf(
-      Triple(PlatformAction.WEATHER_TEMPERATURE, "Consultar la temperatura y la sensación térmica medidas por el SMN en la estación seleccionada",
+      Triple(PlatformAction.WEATHER_TEMPERATURE, "Consultar la temperatura y la sensación térmica medidas por el SMN en la estación más cercana al lugar",
         listOf("qué temperatura hace", "cuál es la sensación térmica")),
       Triple(PlatformAction.WEATHER_RAIN, "Consultar la probabilidad de precipitaciones del SMN para la localidad seleccionada en las próximas horas",
         listOf("va a llover", "qué probabilidad de lluvia hay")),
@@ -133,12 +133,12 @@ internal object ExtendedLocalIntents {
         if (temperature) listOf(IntentParameter("argument", "feels_like", false, "solo si se pregunta por la sensación térmica")) else emptyList(),
         emptyList(),
         if (temperature) "Datos abiertos del SMN «Estado del tiempo presente» (zipopendata tiepre), a pedido y sin token"
-          else "API ws1 del SMN con credencial anónima de la portada, a pedido; sin otros proveedores",
+          else "API ws1 del SMN con credencial anónima de la portada, a pedido; Open-Meteo como respaldo nombrado",
         if (temperature) "Valor publicado con la hora de medición; más de tres horas de antigüedad no se informa como actual"
           else "Rangos publicados de los bloques del SMN que cubren las próximas seis horas; nunca promedios ni deducciones",
         prompt = "Preguntame, por ejemplo, «¿qué temperatura hace?» o «¿va a llover?».",
-        decisionDescription = if (temperature) "Consultar la temperatura o sensación térmica actuales, sin otra ciudad ni otro día."
-          else "Consultar si va a llover en las próximas horas, sin otra ciudad ni otro día.",
+        decisionDescription = if (temperature) "Consultar la temperatura o sensación térmica actuales, sin otro día."
+          else "Consultar si va a llover en las próximas horas, sin otro día.",
         accepts = { it is PhoneCommand.Platform && it.action == action },
         // Local grammar only: no Gemini Decisions, no Groq classification, no Instinct.
         decisions = false,
@@ -147,6 +147,23 @@ internal object ExtendedLocalIntents {
           WeatherIntentParser.parse(request.raw)?.takeIf { it !is PhoneRoute.Local || (it.command as? PhoneCommand.Platform)?.action == action }
         }))
     }
+    add(LocalIntentDefinition("weather_forecast", IntentCategory.WEATHER,
+      "Consultar el pronóstico de hoy o de mañana para la localidad en uso o una nombrada: mínima, máxima y cada parte del día",
+      listOf("pronóstico de mañana", "qué tiempo hace hoy en Rosario, Santa Fe", "va a llover mañana"),
+      listOf(IntentParameter("argument", "today|tomorrow", true, "hoy o mañana")), emptyList(),
+      "En paralelo: API ws1 del SMN y el modelo numérico del SMN (zipopendata pron5d); Open-Meteo solo si ninguno cubre el día",
+      "Valores publicados, con la fuente nombrada; una mínima ausente no se muestra ni se inventa",
+      prompt = "Preguntame, por ejemplo, «¿qué tiempo hace mañana?» o «pronóstico de hoy».",
+      decisionDescription = "Consultar el pronóstico de hoy o de mañana.",
+      accepts = { it is PhoneCommand.Platform && it.action == PlatformAction.WEATHER_FORECAST },
+      // Local grammar only: no Gemini Decisions, no Groq classification, no Instinct.
+      decisions = false,
+      localSyntax = Regex("pronostico|tiempo|clima|llov"),
+      parseParameters = { request ->
+        WeatherIntentParser.parse(request.raw)?.takeIf {
+          it !is PhoneRoute.Local || (it.command as? PhoneCommand.Platform)?.action == PlatformAction.WEATHER_FORECAST
+        }
+      }))
     for((id,op,desc,examples) in listOf(
       listOf("routine_list",PlatformAction.ROUTINE_LIST,"Listar rutinas locales configuradas",listOf("mostrá mis rutinas","qué rutinas tengo")),
       listOf("routine_import",PlatformAction.ROUTINE_IMPORT,"Importar plantillas de rutinas revisadas desde JSON",listOf("importá rutinas","configurá rutinas desde un archivo")))) {

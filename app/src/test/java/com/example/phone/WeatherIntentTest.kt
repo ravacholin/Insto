@@ -47,13 +47,52 @@ class WeatherIntentTest {
   }
 
   @Test fun otroDiaOPasadoSeExplicaSinCambiarLaConsulta() {
-    for (text in listOf("qué temperatura hubo ayer", "va a llover el sábado", "¿va a llover mañana?", "probabilidad de lluvia para el fin de semana", "¿cuál es la temperatura máxima de hoy?",
+    for (text in listOf("qué temperatura hubo ayer", "va a llover el sábado", "probabilidad de lluvia mañana", "probabilidad de lluvia para el fin de semana", "¿cuál es la temperatura máxima de hoy?",
       "temperatura mínima", "va a llover esta noche", "¿llovió ayer?")) {
       val route = parser.parse(text)
       assertTrue("$text -> $route", route is PhoneRoute.Unsupported && !route.recoverable && route.message.contains("SMN"))
     }
     assertEquals(WeatherIntentParser.RAIN_SCOPE, (parser.parse("va a llover el sábado") as PhoneRoute.Unsupported).message)
-    assertEquals("Solo puedo consultar el pronóstico del SMN para las próximas horas.", WeatherIntentParser.RAIN_SCOPE)
+    // The scope notices point at the forecast instead of contradicting it.
+    assertTrue(WeatherIntentParser.RAIN_SCOPE.contains("pronóstico de hoy o de mañana"))
+    assertTrue(WeatherIntentParser.TEMPERATURE_SCOPE.contains("pronóstico de hoy o de mañana"))
+  }
+
+  @Test fun pronosticoDeHoyYDeManana() {
+    fun forecast(day: String, place: String? = null) =
+      PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_FORECAST, day, content = place))
+    val today = forecast(WeatherIntentParser.TODAY)
+    val tomorrow = forecast(WeatherIntentParser.TOMORROW)
+    for ((text, expected) in listOf(
+      "pronóstico de hoy" to today, "Pronóstico de mañana" to tomorrow, "el pronóstico para mañana" to tomorrow,
+      "pronóstico" to today, "¿Qué tiempo hace hoy?" to today, "qué tiempo hace mañana" to tomorrow,
+      "¿Cómo va a estar el tiempo mañana?" to tomorrow, "¿Va a llover mañana?" to tomorrow, "decime si va a llover mañana" to tomorrow,
+      "¿Qué tiempo va a hacer mañana?" to tomorrow,
+      "¿Qué tiempo hace mañana en Rosario, Santa Fe?" to forecast(WeatherIntentParser.TOMORROW, "rosario, santa fe"),
+      "pronóstico de hoy en Córdoba" to forecast(WeatherIntentParser.TODAY, "cordoba"),
+      "¿va a llover mañana en Mendoza?" to forecast(WeatherIntentParser.TOMORROW, "mendoza"),
+      "¿Qué tiempo hace mañana en Buenos Aires?" to forecast(WeatherIntentParser.TOMORROW, "capital federal"),
+    )) assertEquals(text, expected, parser.parse(text))
+    // Rain today keeps its six-hour window.
+    assertEquals(rain, parser.parse("¿va a llover hoy?"))
+    assertEquals(WeatherIntentParser.FORECAST_SCOPE, (parser.parse("¿qué tiempo hace el sábado?") as PhoneRoute.Unsupported).message)
+  }
+
+  @Test fun mananaSueltoNoEsUnaConsultaDelClima() {
+    for (text in listOf("mañana a las 8 poneme una alarma", "lluvia de ideas", "mañana", "poneme una alarma mañana a las 8",
+      "qué tiempo hace", "recordame mañana el pronóstico", "el tiempo pasa volando", "¿cuánto tiempo falta para mañana?")) {
+      val route = parser.parse(text)
+      val command = (route as? PhoneRoute.Local)?.command as? PhoneCommand.Platform
+      assertFalse(text, command?.action == PlatformAction.WEATHER_FORECAST)
+      assertFalse("$text -> $route", route is PhoneRoute.Unsupported && route.message == WeatherIntentParser.FORECAST_SCOPE)
+    }
+  }
+
+  @Test fun guardarLaLocalidadHabitualPorVoz() {
+    assertEquals(PhoneRoute.Local(WeatherIntentParser.locationCommand("save_home", "cordoba, cordoba")),
+      parser.parse("Guardá Córdoba, Córdoba como localidad habitual del clima"))
+    assertEquals(PhoneRoute.Local(WeatherIntentParser.locationCommand("save_home", "rosario")),
+      parser.parse("usá Rosario como mi ubicación habitual"))
   }
 
   @Test fun lasPreguntasIndirectasNoSonCondiciones() {

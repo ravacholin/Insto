@@ -29,20 +29,50 @@ object SmnForecastParser {
       ?: throw SmnException(SmnErrorKind.MALFORMED, "El pronóstico del SMN no informa su actualización.")
     val days = root.opt("forecast") as? JSONArray
       ?: throw SmnException(SmnErrorKind.MALFORMED, "El pronóstico del SMN no tiene días.")
-    val periods = buildList {
-      for (index in 0 until minOf(days.length(), 14)) {
-        val day = days.opt(index) as? JSONObject ?: continue
-        val date = (day.opt("date") as? String)?.let(::date) ?: continue
-        for (period in SmnPeriod.entries) {
-          val block = day.opt(period.key) as? JSONObject ?: continue
-          val start = date.atHour(period.startHour) ?: continue
-          val end = date.atHour(period.endHour) ?: continue
-          val raw = block.opt("rain_prob_range")
-          add(SmnRainPeriod(date, period, start, end, probability(raw), (raw as? JSONArray)?.toString()))
-        }
+    val periods = ArrayList<SmnRainPeriod>()
+    val daily = ArrayList<SmnForecastDay>()
+    for (index in 0 until minOf(days.length(), 14)) {
+      val day = days.opt(index) as? JSONObject ?: continue
+      val date = (day.opt("date") as? String)?.let(::date) ?: continue
+      val slots = ArrayList<SmnForecastSlot>()
+      for (period in SmnPeriod.entries) {
+        val block = day.opt(period.key) as? JSONObject ?: continue
+        val start = date.atHour(period.startHour) ?: continue
+        val end = date.atHour(period.endHour) ?: continue
+        val raw = block.opt("rain_prob_range")
+        periods += SmnRainPeriod(date, period, start, end, probability(raw), (raw as? JSONArray)?.toString())
+        slots += SmnForecastSlot(period, temperature(block.opt("temperature")), description(block.opt("weather")),
+          probability(raw), wind(block.opt("wind")), humidity(block.opt("humidity")))
       }
+      daily += SmnForecastDay(date, temperature(day.opt("temp_min")), temperature(day.opt("temp_max")), slots)
     }
-    return SmnForecast(locationId, locationName(root.opt("location")), updated, periods)
+    return SmnForecast(locationId, locationName(root.opt("location")), updated, periods, daily)
+  }
+
+  /** A published temperature; null, text, NaN or out-of-range values are missing, never zero. */
+  internal fun temperature(raw: Any?): java.math.BigDecimal? {
+    val number = raw as? Number ?: return null
+    val value = number.toDouble()
+    if (!value.isFinite() || value <= -90 || value >= 70) return null
+    return java.math.BigDecimal(number.toString()).stripTrailingZeros().let { if (it.scale() < 0) it.setScale(0) else it }
+  }
+
+  private fun description(raw: Any?): String? = ((raw as? JSONObject)?.opt("description") as? String)
+    ?.trim()?.takeIf { it.isNotEmpty() && it.length <= 80 }
+
+  private fun humidity(raw: Any?): Int? = (raw as? Number)?.toDouble()
+    ?.takeIf { it.isFinite() && it in 0.0..100.0 }?.let { Math.round(it).toInt() }
+
+  /** «Norte 23–31 km/h» from `wind: {direction, speed_range: [a, b]}`; each part only when published. */
+  private fun wind(raw: Any?): String? {
+    val wind = raw as? JSONObject ?: return null
+    val direction = (wind.opt("direction") as? String)?.trim()?.takeIf { it.isNotEmpty() && it.length <= 30 }
+    val range = wind.opt("speed_range") as? JSONArray
+    val speeds = range?.takeIf { it.length() == 2 }?.let { array ->
+      (0 until 2).map { (array.opt(it) as? Number)?.toDouble()?.takeIf { v -> v.isFinite() && v in 0.0..400.0 }?.toInt() }
+    }?.takeIf { it.all { v -> v != null } }?.map { it!! }
+    val speed = speeds?.let { (a, b) -> if (a == b) "$a km/h" else "$a–$b km/h" }
+    return listOfNotNull(direction, speed).joinToString(" ").takeIf { it.isNotEmpty() }
   }
 
   internal fun probability(raw: Any?): RainProbability {

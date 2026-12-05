@@ -76,16 +76,16 @@ class SmnWeatherAnswerTest {
     assertTrue(SmnWeatherText.temperatureAnswer(night, feelsLikeOnly = false).weatherAtNight)
     assertTrue(SmnWeatherText.temperatureAnswer(night, feelsLikeOnly = true).weatherAtNight)
     val backup = FallbackWeather(smnTime(2026, 11, 20, 2), BigDecimal("19"), null, emptyList(), "Despejado")
-    assertTrue(SmnWeatherText.fallbackTemperatureAnswer(backup, feelsLikeOnly = false).weatherAtNight)
+    assertTrue(SmnWeatherText.fallbackTemperatureAnswer(backup, feelsLikeOnly = false, place = "Buenos Aires").weatherAtNight)
   }
 
   @Test fun respaldoDeOpenMeteoDiceLaFuente() {
     val weather = FallbackWeather(smnTime(2026, 11, 20, 15), BigDecimal("24.4"), BigDecimal("24.2"), emptyList())
-    val answer = SmnWeatherText.fallbackTemperatureAnswer(weather, feelsLikeOnly = false)
+    val answer = SmnWeatherText.fallbackTemperatureAnswer(weather, feelsLikeOnly = false, place = "Buenos Aires")
     assertEquals("24,4$nb°C", answer.headline)
     assertEquals(listOf(Row("Sensación térmica", "24,2$nb°C")), answer.rows)
     assertEquals("Open-Meteo (el SMN no está respondiendo) · dato de las 15:00", answer.source)
-    assertEquals(SmnWeatherText.fallbackTemperature(weather, false), answer.spoken)
+    assertEquals(SmnWeatherText.fallbackTemperature(weather, false, "Buenos Aires"), answer.spoken)
   }
 
   private fun period(day: Int, period: SmnPeriod, probability: RainProbability): SmnRainPeriod {
@@ -129,11 +129,11 @@ class SmnWeatherAnswerTest {
     val hour = 3_600_000L
     val start = smnTime(2026, 11, 20, 15)
     val weather = FallbackWeather(start, BigDecimal("24"), null, listOf(start to 46, start + 2 * hour to 75, start + 5 * hour to 50))
-    val answer = SmnWeatherText.fallbackRainAnswer(weather)
+    val answer = SmnWeatherText.fallbackRainAnswer(weather, "Buenos Aires")
     assertEquals("46–75$nb%", answer.headline)
     assertEquals("entre las 15:00 y las 20:00", answer.caption)
     assertEquals(listOf(Row("La más alta", "75$nb% a las 17:00")), answer.rows)
-    assertEquals(SmnWeatherText.fallbackRain(weather), answer.spoken)
+    assertEquals(SmnWeatherText.fallbackRain(weather, "Buenos Aires"), answer.spoken)
   }
 
   @Test fun respuestaDeTextoUnaFilaPorLinea() {

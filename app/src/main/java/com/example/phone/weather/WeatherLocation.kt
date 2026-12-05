@@ -36,7 +36,7 @@ internal data class WeatherModeState(
   fun endTravel(): WeatherModeState = if (mode == WeatherLocationMode.TRAVEL) WeatherModeState(previous) else this
 }
 
-internal data class WeatherPoint(val latitude: Double, val longitude: Double) {
+data class WeatherPoint(val latitude: Double, val longitude: Double) {
   fun distanceTo(other: WeatherPoint): Double {
     val lat = Math.toRadians(other.latitude - latitude)
     val lon = Math.toRadians(other.longitude - longitude)

@@ -27,4 +27,15 @@ class AssistantRoutingTest {
     assertNull(match("Comprá un paraguas"))
     assertNull(AssistantRouting.weather("clima") { "clima" })
   }
+
+  @Test fun forecastAliasesTakePartInTheDuplicateCheck() {
+    assertEquals(listOf("TEMPERATURE", "FEELS_LIKE", "RAIN", "FORECAST_TODAY", "FORECAST_TOMORROW"), WeatherQuery.entries.map { it.name })
+    assertEquals("Pronóstico de mañana", WeatherQuery.FORECAST_TOMORROW.label)
+    assertEquals(WeatherIntentParser.TOMORROW, WeatherQuery.FORECAST_TOMORROW.command.argument)
+    assertFalse(AssistantRouting.duplicateAliases(listOf("termómetro", "", "paraguas", "el día", "mañana qué")))
+    assertTrue(AssistantRouting.duplicateAliases(listOf("", "", "", "clima de hoy", "Clima de hoy")))
+    assertTrue(AssistantRouting.duplicateAliases(listOf("paraguas", "", "", "", "PARAGUAS")))
+    val aliases = mapOf(WeatherQuery.FORECAST_TODAY to "el día", WeatherQuery.FORECAST_TOMORROW to "mañana qué")
+    assertEquals(WeatherQuery.FORECAST_TOMORROW.command, AssistantRouting.weather("¿Mañana qué?") { aliases[it].orEmpty() })
+  }
 }
