@@ -45,9 +45,13 @@ class DeviceWeatherQueriesTest {
           {"station_id":5,"location":{"id":19,"name":"Córdoba","province":"Córdoba","coord":{"lat":-31.4,"lon":-64.17}}},
           {"station_id":6,"location":{"id":33,"name":"Rosario","province":"Santa Fe","coord":{"lat":-32.95,"lon":-60.67}}}
         ]""")
+        url.startsWith("${API}v1/georef/location/search?name=cordoba") -> json("""[
+          {"id":19,"name":"Córdoba","province":"Córdoba","coord":{"lat":-31.4,"lon":-64.17}}
+        ]""")
         url.startsWith("${API}v1/georef/location/search") -> json("""[
           {"id":33,"name":"Rosario","province":"Santa Fe","coord":{"lat":-32.95,"lon":-60.67}}
         ]""")
+        url == SmnModelForecastClient.URL -> ok(fixture("pron5d-20261205.zip"), "application/zip")
         url in setOf("${API}v1/forecast/location/19", "${API}v1/forecast/location/33") -> {
           val id = url.substringAfterLast('/')
           val name = if (id == "19") "Córdoba" else "Rosario"
@@ -138,5 +142,20 @@ class DeviceWeatherQueriesTest {
     point = WeatherPoint(-32.95, -60.67)
     assertEquals("Rosario", weather.answer(WeatherIntentParser.locationCommand("travel")).station)
     assertTrue(queries().answer(WeatherIntentParser.locationCommand("end")).station.orEmpty().startsWith("Córdoba"))
+  }
+
+  @Test fun laLocalidadGuardadaSirveParaElPronosticoYLasCondiciones() = runBlocking {
+    val weather = queries()
+    assertTrue(weather.saveHome("cordoba, cordoba").orEmpty().contains("ordoba"))
+    assertEquals("Córdoba", weather.answer(temperature).station?.substringBefore(' '))
+    // Instinct's conditions read the saved locality, not Capital Federal, without asking Android.
+    assertNotNull(weather.currentTemperature())
+    val forecast = weather.answer(PhoneCommand.Platform(PlatformAction.WEATHER_FORECAST, WeatherIntentParser.TOMORROW))
+    assertTrue(forecast.text, forecast.answered)
+    assertEquals(WeatherSource.SMN, forecast.source)
+    assertTrue(forecast.display!!.source.orEmpty().contains("Córdoba"))
+    assertEquals(WeatherSource.SMN, WeatherSourceLog.last(app)?.source)
+    assertEquals(0, lastCalls + currentCalls)
+    assertNull("Not an SMN locality", weather.saveHome("ciudad inventada, ningún lado"))
   }
 }

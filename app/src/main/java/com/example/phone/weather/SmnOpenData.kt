@@ -27,37 +27,8 @@ object SmnObservationParser {
   const val NOT_CALCULATED = "No se calcula"
 
   /** Extracts the single text entry. Rejects HTML, non-ZIP data, several entries and oversized content. */
-  fun unzip(bytes: ByteArray): String {
-    if (bytes.size > MAX_COMPRESSED_BYTES) throw SmnException(SmnErrorKind.TOO_LARGE, "El archivo del SMN supera el tamaño admitido.")
-    val start = String(bytes, 0, minOf(bytes.size, 512), Charsets.ISO_8859_1).trimStart()
-    if (start.startsWith("<")) throw SmnException(SmnErrorKind.MALFORMED, "El SMN devolvió una página en lugar del archivo de datos.")
-    if (bytes.size < 4 || bytes[0] != 'P'.code.toByte() || bytes[1] != 'K'.code.toByte() || bytes[2] != 3.toByte() || bytes[3] != 4.toByte())
-      throw SmnException(SmnErrorKind.MALFORMED, "El archivo del SMN no es un ZIP.")
-    try {
-      ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
-        val entry = zip.nextEntry ?: throw SmnException(SmnErrorKind.MALFORMED, "El ZIP del SMN está vacío.")
-        if (entry.isDirectory || !entry.name.endsWith(".txt") || entry.name.contains('/') || entry.name.contains('\\'))
-          throw SmnException(SmnErrorKind.MALFORMED, "El ZIP del SMN no contiene el archivo esperado.")
-        val output = ByteArrayOutputStream()
-        val buffer = ByteArray(8192)
-        while (true) {
-          val count = zip.read(buffer)
-          if (count < 0) break
-          // Guard against zip bombs: count what was actually inflated, not the declared size.
-          if (output.size() + count > MAX_UNCOMPRESSED_BYTES)
-            throw SmnException(SmnErrorKind.TOO_LARGE, "El archivo del SMN descomprimido supera el tamaño admitido.")
-          output.write(buffer, 0, count)
-        }
-        zip.closeEntry()
-        if (zip.nextEntry != null) throw SmnException(SmnErrorKind.MALFORMED, "El ZIP del SMN contiene más de un archivo.")
-        return String(output.toByteArray(), windows1252)
-      }
-    } catch (error: ZipException) {
-      throw SmnException(SmnErrorKind.MALFORMED, "El ZIP del SMN está dañado.", error)
-    } catch (error: java.io.EOFException) {
-      throw SmnException(SmnErrorKind.MALFORMED, "El ZIP del SMN está incompleto.", error)
-    }
-  }
+  fun unzip(bytes: ByteArray): String =
+    String(SmnZip.single(bytes, MAX_COMPRESSED_BYTES, MAX_UNCOMPRESSED_BYTES).second, windows1252)
 
   /** Valid rows only. A row with an unreadable date, hour or temperature is skipped, never guessed. */
   fun parse(text: String): List<SmnCurrentObservation> = text.split("\r\n", "\n").mapNotNull(::row)
@@ -98,6 +69,44 @@ object SmnObservationParser {
     val day = d.groupValues[1].toInt().takeIf { it in 1..31 } ?: return null
     val base = SmnDate(d.groupValues[3].toInt(), month + 1, day).atHour(hour) ?: return null
     return base + minute * 60_000L
+  }
+}
+
+/**
+ * The single `.txt` entry of an SMN open-data ZIP, with its name. Shared by `tiepre` and `pron5d`, each with its own
+ * limits: HTML and non-ZIP data are refused, and the inflated bytes are counted as they are read (zip bombs).
+ */
+internal object SmnZip {
+  fun single(bytes: ByteArray, maxCompressed: Int, maxUncompressed: Int): Pair<String, ByteArray> {
+    if (bytes.size > maxCompressed) throw SmnException(SmnErrorKind.TOO_LARGE, "El archivo del SMN supera el tamaño admitido.")
+    val start = String(bytes, 0, minOf(bytes.size, 512), Charsets.ISO_8859_1).trimStart()
+    if (start.startsWith("<")) throw SmnException(SmnErrorKind.MALFORMED, "El SMN devolvió una página en lugar del archivo de datos.")
+    if (bytes.size < 4 || bytes[0] != 'P'.code.toByte() || bytes[1] != 'K'.code.toByte() || bytes[2] != 3.toByte() || bytes[3] != 4.toByte())
+      throw SmnException(SmnErrorKind.MALFORMED, "El archivo del SMN no es un ZIP.")
+    try {
+      ZipInputStream(ByteArrayInputStream(bytes)).use { zip ->
+        val entry = zip.nextEntry ?: throw SmnException(SmnErrorKind.MALFORMED, "El ZIP del SMN está vacío.")
+        if (entry.isDirectory || !entry.name.endsWith(".txt") || entry.name.contains('/') || entry.name.contains('\\'))
+          throw SmnException(SmnErrorKind.MALFORMED, "El ZIP del SMN no contiene el archivo esperado.")
+        val output = ByteArrayOutputStream()
+        val buffer = ByteArray(8192)
+        while (true) {
+          val count = zip.read(buffer)
+          if (count < 0) break
+          // Guard against zip bombs: count what was actually inflated, not the declared size.
+          if (output.size() + count > maxUncompressed)
+            throw SmnException(SmnErrorKind.TOO_LARGE, "El archivo del SMN descomprimido supera el tamaño admitido.")
+          output.write(buffer, 0, count)
+        }
+        zip.closeEntry()
+        if (zip.nextEntry != null) throw SmnException(SmnErrorKind.MALFORMED, "El ZIP del SMN contiene más de un archivo.")
+        return entry.name to output.toByteArray()
+      }
+    } catch (error: ZipException) {
+      throw SmnException(SmnErrorKind.MALFORMED, "El ZIP del SMN está dañado.", error)
+    } catch (error: java.io.EOFException) {
+      throw SmnException(SmnErrorKind.MALFORMED, "El ZIP del SMN está incompleto.", error)
+    }
   }
 }
 

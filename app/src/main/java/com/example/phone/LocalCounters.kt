@@ -49,6 +49,12 @@ object LocalCounters {
     EARLY_INSTINCT_LOCAL_RUN("early_instinct.local_run", "Acciones del teléfono elegidas desde la elección de Instinct"),
     // An extraction started alongside Groq's confirmation and thrown away because Groq did not confirm.
     EXTRACTION_DISCARDED_UNVERIFIED("extraction.discarded_unverified", "Extracciones descartadas porque Groq no confirmó"),
+    // Which source answered each weather query (docs/WEATHER-SMN.md, «Indicador de fuente»). Counts only.
+    WEATHER_SMN("weather.smn", "Clima: respondió el SMN"),
+    WEATHER_SMN_MODEL("weather.smn_model", "Clima: respondió el modelo del SMN"),
+    WEATHER_OPEN_METEO("weather.open_meteo", "Clima: respondió Open-Meteo"),
+    WEATHER_SAVED("weather.saved", "Clima: se mostró un dato guardado"),
+    WEATHER_NONE("weather.none", "Clima: ninguna fuente respondió"),
     ;
 
     companion object {

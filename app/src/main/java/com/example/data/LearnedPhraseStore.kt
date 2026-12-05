@@ -715,6 +715,9 @@ class LearnedPhraseStore internal constructor(
         PlatformAction.DISPLAY_SETTINGS, PlatformAction.ACCESSIBILITY_SETTINGS, PlatformAction.NOTIFICATION_LIST,
         PlatformAction.BRIGHTNESS, PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN ->
           command.argument == null && command.content == null
+        // Today's or tomorrow's forecast for the place in use; a phrase never carries a place.
+        PlatformAction.WEATHER_FORECAST -> command.argument in setOf(com.example.phone.WeatherIntentParser.TODAY,
+          com.example.phone.WeatherIntentParser.TOMORROW) && command.content == null && command.percent == null
         else -> false
       }
       else -> false

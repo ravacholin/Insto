@@ -241,7 +241,7 @@ object SemanticCommandGuard {
 
   /** Calendar and weather queries carry their own validated time structure. */
   private fun opaqueTemporal(command: PhoneCommand): Boolean = command is PhoneCommand.Platform &&
-    (command.action in CalendarSelection.actions || command.action == PlatformAction.WEATHER_RAIN ||
+    (command.action in CalendarSelection.actions || command.action == PlatformAction.WEATHER_RAIN || command.action == PlatformAction.WEATHER_FORECAST ||
       command.action == PlatformAction.WEATHER_TEMPERATURE || command.action == PlatformAction.WEATHER_LOCATION || command.action == PlatformAction.CALENDAR_AGENDA)
 
   private fun durationOf(command: PhoneCommand, now: Calendar): Int? = when (command) {

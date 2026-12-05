@@ -194,6 +194,7 @@ internal fun CapabilityHealthSettings() {
   HorizontalDivider()
   VoiceLatencySection()
   LocalCountersSection()
+  WeatherSourcesSection()
   SpeculationSection()
   TextButton(onClick = { export.launch("insto-salud.json") }) { Text("Exportar informe sanitizado") }
 
@@ -214,4 +215,4 @@ internal fun CapabilityHealthSettings() {
   }
 }
 
-private fun formatHealthTime(at: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(at))
+internal fun formatHealthTime(at: Long) = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(at))

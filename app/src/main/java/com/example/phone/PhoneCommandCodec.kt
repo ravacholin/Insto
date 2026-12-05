@@ -78,18 +78,20 @@ object PhoneCommandCodec {
       PlatformAction.CALENDAR_QUERY, PlatformAction.CALENDAR_UPDATE, PlatformAction.CALENDAR_DELETE,
       PlatformAction.FILE_OPEN, PlatformAction.FILE_SEARCH, PlatformAction.FILE_SHARE, PlatformAction.FILE_RENAME,
       PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE, PlatformAction.ALARM_DISMISS,
-      PlatformAction.CONTACT_SEARCH, PlatformAction.CONTACT_PHONES, PlatformAction.APP_SETTINGS,
+      PlatformAction.WEATHER_FORECAST, PlatformAction.CONTACT_SEARCH, PlatformAction.CONTACT_PHONES, PlatformAction.APP_SETTINGS,
       PlatformAction.NOTIFICATION_OPEN, PlatformAction.NOTIFICATION_DISMISS,
     )
     if (action == PlatformAction.WEATHER_TEMPERATURE) require(argument == null || argument == WeatherIntentParser.FEELS_LIKE)
+    if (action == PlatformAction.WEATHER_FORECAST) require(argument == WeatherIntentParser.TODAY || argument == WeatherIntentParser.TOMORROW)
     val optionalTargets = setOf(
       PlatformAction.WEATHER_TEMPERATURE, PlatformAction.FILE_OPEN, PlatformAction.FILE_SEARCH, PlatformAction.FILE_SHARE,
       PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE,
     )
     require(if (action in optionalTargets) true else (argument != null) == (action in targetActions))
     val requiredContent = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.TEXT_SHARE, PlatformAction.FILE_RENAME)
-    val optionalContent = CalendarSelection.actions + setOf(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN)
-    if (action in setOf(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN) && content != null)
+    val weatherQueries = setOf(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_FORECAST)
+    val optionalContent = CalendarSelection.actions + weatherQueries
+    if (action in weatherQueries && content != null)
       require(WeatherIntentParser.validPlace(content))
     require(if (action in requiredContent) content != null else action in optionalContent || content == null)
     if (action == PlatformAction.FILE_RENAME)

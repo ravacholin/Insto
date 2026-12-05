@@ -44,6 +44,7 @@ Acciones permitidas (usá estas formas):
 #insto buscar Cerati en Spotify
 #insto agendar reunión mañana a las 17:00 durante una hora
 #insto qué temperatura hace acá
+#insto pronóstico de mañana
 #insto qué ubicación estás usando para el clima
 #insto actualizá mi ubicación
 #insto activá el modo viaje durante una hora

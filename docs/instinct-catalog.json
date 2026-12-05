@@ -94,6 +94,10 @@
     },
     {
       "categoria": "ubicación y clima",
+      "orden": "pronóstico de mañana"
+    },
+    {
+      "categoria": "ubicación y clima",
       "orden": "qué ubicación estás usando para el clima"
     },
     {
@@ -1001,7 +1005,7 @@
       }
     ]
   },
-  "hash": "ce632a2eef6c14a9882db320703a9128c6a49f22240e06b02cb1e08918716737",
+  "hash": "422c490762cd6be00cb8130d97707f6570fca8bfc669447b77fa4e6b1c8f17d0",
   "horas_de_silencio": null,
   "integraciones": {
     "appfunctions": "sin proveedor autorizado",

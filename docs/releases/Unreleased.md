@@ -3,6 +3,15 @@
 - Los acuses de ejecución del buzón quedan pendientes en el diario hasta que la bitácora confirma el evento. Se correlacionan por el UUID de la orden.
 - El router registra el resultado de la interpretación y el Centro de salud distingue los rechazos semánticos, las fallas técnicas y la publicación en la bitácora.
 
+## Clima: pronóstico de hoy y de mañana, localidad configurable y fuente a la vista
+
+- **Pronóstico de hoy y de mañana** (`WEATHER_FORECAST`, `today|tomorrow`, lugar opcional): «pronóstico de mañana», «¿qué tiempo hace hoy en Rosario, Santa Fe?», «¿cómo va a estar el tiempo mañana?», «¿va a llover mañana?». La tarjeta muestra «13–30 °C», «hoy, sáb 5/12 · {localidad}», el cielo y una fila por parte del día (hoy sin las ya terminadas), con «Hoy»/«Mañana» y «Actualizar». Solo valores publicados: si falta la mínima se muestra «máx. 30 °C»; un dato ausente nunca es cero. Alias nuevos «Pronóstico de hoy» y «Pronóstico de mañana», con la validación de duplicados. No lo activan «mañana a las 8 poneme una alarma» ni «lluvia de ideas».
+- **Tres fuentes, siempre nombradas:** `ws1` del SMN (ahora lee `temp_min`, `temp_max`, temperatura, cielo, lluvia, viento y humedad por franja; estructura no verificada, tolera ausencias), el modelo numérico del SMN `pron5d` («Modelo del SMN (puede diferir del pronóstico oficial)», formato verificado el 05/12/2026, parser puro con topes de 128 KB/768 KB, caché de 30 minutos en memoria, estación más cercana del catálogo) y Open-Meteo diario. `ws1` y `pron5d` se piden en paralelo; `ws1` tiene preferencia si llega en 2,5 s, si no se cancela. Límite total de 6 s; con el enfriamiento de `ws1` activo, ni se intenta.
+- **La localidad habitual se configura:** **Ajustes → SMN y clima → Localidad habitual** (campo, Guardar, «Volver a Capital Federal» y selector de modo) o por voz: «guardá Córdoba, Córdoba como localidad habitual del clima». Capital Federal es solo el valor inicial: se quitó su camino especial y todos los lugares (habitual, teléfono, nombrado, Viaje) usan las mismas fuentes, respaldo y textos. Las condiciones de Instinct («si llueve», «si hace más de N grados») usan la localidad guardada.
+- **Open-Meteo con las coordenadas del lugar** también para el respaldo de temperatura y lluvia (las del teléfono en Adaptativo y Viaje). La privacidad de las coordenadas dejó de ser un requisito de esta función; al SMN no se le envían.
+- **Centro de salud → Fuentes del clima:** el último resultado (consulta, fuente y error de la preferida) y cuántas veces respondió cada fuente (SMN, Modelo del SMN, Open-Meteo, dato guardado, ninguna). Sin llamadas extra a la red.
+- Los avisos de alcance de temperatura y lluvia con «mañana» ahora remiten al pronóstico en lugar de contradecirlo.
+
 ## Resiliencia de la interpretación remota
 
 - Groq mantiene `openai/gpt-oss-20b` con razonamiento bajo. El verificador pide un único booleano con JSON Schema estricto y un máximo de 192 tokens de finalización. Se excluye el razonamiento de la respuesta con `include_reasoning: false`. Groq documenta que GPT-OSS no admite `reasoning_format: hidden`. La extracción conserva JSON Object Mode y su presupuesto de 2.560 tokens. El contrato incluye campos todavía ausentes en borradores y categorías del registro local. Migrarlos a un esquema estricto requeriría adaptar el contrato y medir los resultados con el corpus real. [Razonamiento en Groq](https://console.groq.com/docs/reasoning) · [Structured Outputs](https://console.groq.com/docs/structured-outputs)
@@ -35,7 +44,7 @@ En un teléfono físico queda comprobar una corrida con las claves reales y medi
 
 ## Tarjetas de respuesta con acciones
 
-- **Clima:** «Actualizar» (la misma consulta; el servicio del SMN reutiliza lo vigente, no duplica descargas) y la otra lectura: «¿Llueve?» desde la temperatura y «Temperatura» desde la lluvia.
+- **Clima:** «Actualizar» (la misma consulta; el servicio del SMN reutiliza lo vigente, no duplica descargas) y la otra lectura: «¿Llueve?» desde la temperatura y «Temperatura» desde la lluvia. El pronóstico ofrece el otro día («Hoy» o «Mañana») para el mismo lugar.
 - **Agenda de un día:** «Día anterior», «Día siguiente» y «Agregar evento» con la fecha puesta (el calendario lo abre para revisar; nunca en un horario pasado). Tocar un evento lo abre por su identificador real. Otras consultas: «Abrir calendario».
 - **Omniremote:** tras una orden, en la tarjeta de resultado, lo opuesto a lo pedido y «Silenciar» solo si el dispositivo declara esos controles (metadatos en caché; no se llama al equipo ni se inventa su estado), y «Controles» en la app.
 - Todas son comandos tipados, sin IA, y pasan por las validaciones, permisos y confirmaciones de siempre. Abrir otra app nunca figura como verificado.

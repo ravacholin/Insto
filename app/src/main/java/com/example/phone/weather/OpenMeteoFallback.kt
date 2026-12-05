@@ -18,30 +18,55 @@ data class FallbackWeather(
   val description: String? = null,
 )
 
-/** Backup source for readings the SMN does not provide. Tests replace it. */
-fun interface WeatherFallback {
-  suspend fun weather(): FallbackWeather
+/** Backup source for readings the SMN does not provide, at the coordinates of the place asked. Tests replace it. */
+interface WeatherFallback {
+  suspend fun weather(point: WeatherPoint): FallbackWeather
+
+  /** Daily values for today and tomorrow; null when this source has no daily forecast. */
+  suspend fun daily(point: WeatherPoint): List<OpenMeteoDay>? = null
 }
 
+/** One day of Open-Meteo's daily forecast. Missing values are null, never zero. */
+data class OpenMeteoDay(
+  val date: SmnDate,
+  val maxCelsius: BigDecimal?,
+  val minCelsius: BigDecimal?,
+  val rainPercent: Int?,
+  val description: String?,
+)
+
 /**
- * Open-Meteo: free, no key, no account, JSON over HTTPS. One GET with fixed coordinates (Capital Federal); no
- * GPS. The answer always names Open-Meteo when it uses these data.
+ * Open-Meteo: free, no key, no account, JSON over HTTPS. One GET with the coordinates of the place asked (the saved
+ * locality, an explicit one, or the phone's own position in Adaptativo and Viaje). The answer always names Open-Meteo.
  */
 class OpenMeteoFallback(private val transport: SmnTransport) : WeatherFallback {
-  override suspend fun weather(): FallbackWeather {
-    val response = transport.get(URL, mapOf("Accept" to "application/json", "Cache-Control" to "no-cache"), MAX_BYTES)
+  override suspend fun weather(point: WeatherPoint): FallbackWeather =
+    OpenMeteoParser.parse(get(currentUrl(point)))
+
+  override suspend fun daily(point: WeatherPoint): List<OpenMeteoDay> = OpenMeteoParser.daily(get(dailyUrl(point)))
+
+  private suspend fun get(url: String): String {
+    val response = transport.get(url, mapOf("Accept" to "application/json", "Cache-Control" to "no-cache"), MAX_BYTES)
+    if (response.code == 429) throw SmnException(SmnErrorKind.RATE_LIMITED, "Open-Meteo limitó las consultas.")
     if (response.code != 200) throw SmnException(SmnErrorKind.UNAVAILABLE, "Open-Meteo respondió con el estado ${response.code}.")
-    return OpenMeteoParser.parse(String(response.body, Charsets.UTF_8))
+    return String(response.body, Charsets.UTF_8)
   }
 
   companion object {
     const val HOST = "api.open-meteo.com"
-    const val LATITUDE = "-34.6037"
-    const val LONGITUDE = "-58.3816"
-    const val URL = "https://$HOST/v1/forecast?latitude=$LATITUDE&longitude=$LONGITUDE" +
-      "&current=temperature_2m,apparent_temperature,weather_code&hourly=precipitation_probability&forecast_hours=6" +
-      "&timezone=America%2FArgentina%2FBuenos_Aires"
     const val MAX_BYTES = 32 * 1024
+    private const val ZONE = "&timezone=America%2FArgentina%2FBuenos_Aires"
+
+    internal fun coordinates(point: WeatherPoint): String {
+      require(point.latitude in -90.0..90.0 && point.longitude in -180.0..180.0)
+      return "latitude=%.4f&longitude=%.4f".format(java.util.Locale.ROOT, point.latitude, point.longitude)
+    }
+
+    fun currentUrl(point: WeatherPoint) = "https://$HOST/v1/forecast?${coordinates(point)}" +
+      "&current=temperature_2m,apparent_temperature,weather_code&hourly=precipitation_probability&forecast_hours=6$ZONE"
+
+    fun dailyUrl(point: WeatherPoint) = "https://$HOST/v1/forecast?${coordinates(point)}" +
+      "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&forecast_days=2$ZONE"
   }
 }
 
@@ -70,8 +95,36 @@ object OpenMeteoParser {
     throw SmnException(SmnErrorKind.MALFORMED, "Open-Meteo devolvió datos ilegibles.", error)
   }
 
+  /** `daily` arrays, index by index. A day without a valid date is skipped; each value is checked on its own. */
+  fun daily(text: String): List<OpenMeteoDay> = try {
+    val root = JsonParser.parseString(text) as? JsonObject ?: malformed()
+    val daily = root.get("daily") as? JsonObject ?: malformed()
+    val times = daily.get("time") as? JsonArray ?: malformed()
+    fun column(name: String) = daily.get(name) as? JsonArray
+    val max = column("temperature_2m_max")
+    val min = column("temperature_2m_min")
+    val rain = column("precipitation_probability_max")
+    val codes = column("weather_code")
+    (0 until minOf(times.size(), 16)).mapNotNull { i ->
+      val date = (times[i] as? JsonPrimitive)?.takeIf { it.isString }?.asString?.let(::date) ?: return@mapNotNull null
+      val percent = number(rain?.at(i))?.takeIf { it.signum() >= 0 && it <= maxPercent && it.stripTrailingZeros().scale() <= 0 }?.toInt()
+      OpenMeteoDay(date, temperature(max?.at(i)), temperature(min?.at(i)), percent, weatherDescription(codes?.at(i)))
+    }
+  } catch (error: JsonParseException) {
+    throw SmnException(SmnErrorKind.MALFORMED, "Open-Meteo devolvió datos ilegibles.", error)
+  }
+
+  private fun JsonArray.at(index: Int): JsonElement? = if (index < size()) get(index) else null
+
+  private val isoDay = Regex("([0-9]{4})-([0-9]{2})-([0-9]{2})")
+
+  private fun date(text: String): SmnDate? {
+    val (y, m, d) = isoDay.matchEntire(text)?.destructured ?: return null
+    return runCatching { SmnDate(y.toInt(), m.toInt(), d.toInt()).takeIf { it.atHour(0) != null } }.getOrNull()
+  }
+
   // WMO codes published by Open-Meteo. Unknown and non-integer values carry no condition.
-  private fun weatherDescription(value: JsonElement?): String? {
+  internal fun weatherDescription(value: JsonElement?): String? {
     val code = (value as? JsonPrimitive)?.takeIf { it.isNumber }?.asString?.toIntOrNull()
     return when (code) {
       0 -> "Despejado"

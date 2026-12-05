@@ -29,7 +29,7 @@ data class InfoAnswer(
   val openAction: InfoAction? = null,
   val weatherLocation: WeatherLocationCard? = null,
 ) {
-  enum class Kind { TEMPERATURE, RAIN, AGENDA, TEXT }
+  enum class Kind { TEMPERATURE, RAIN, FORECAST, AGENDA, TEXT }
 
   enum class WeatherCondition { CLEAR, PARTLY_CLOUDY, CLOUDY, RAIN, THUNDERSTORM, WIND, FOG, SNOW }
 

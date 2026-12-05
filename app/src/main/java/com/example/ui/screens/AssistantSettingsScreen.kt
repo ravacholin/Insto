@@ -188,7 +188,11 @@ internal fun AssistantSettingsScreen(
         SettingsDescription("Configurá Groq para transcribir audio y Gemini para interpretar pedidos.")
         OutlinedButton(onClick = onOpenProviderSettings) { Text("Abrir ajustes de voz e IA") }
       },
-      SettingsEntry("weather", "SMN y clima", "Alias de consultas del clima", "temperatura sensación térmica lluvia pronóstico") {
+      SettingsEntry("weather", "SMN y clima", "Localidad habitual y alias de consultas del clima",
+        "temperatura sensación térmica lluvia pronóstico localidad habitual ubicación modo viaje") {
+        WeatherHomeSection()
+        HorizontalDivider()
+        SettingsGroupHeader("Alias")
         RoutingAliasesSection(weather = true)
       },
       SettingsEntry("phrases", "Frases aprendidas",
@@ -356,8 +360,7 @@ private fun RoutingAliasesSection(weather: Boolean) {
     else listOf(AssistantRouting.INSTINCT to "Palabras o frases")
   var saved by remember { mutableStateOf(settings.read(fields.map { it.first })) }
   var draft by rememberSaveable { mutableStateOf(ArrayList(saved)) }
-  val aliases = draft.flatMap { AssistantRouting.aliases(it).distinct() }
-  val duplicate = weather && aliases.distinct().size != aliases.size
+  val duplicate = weather && AssistantRouting.duplicateAliases(draft)
 
   SettingsDescription(if (weather) {
     "Escribí un alias por línea. Cada alias se usa como pedido completo, por voz o por escrito."

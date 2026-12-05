@@ -5,6 +5,7 @@ import com.example.phone.PhoneCommand
 import com.example.phone.PlatformAction
 import com.example.phone.StopwatchOp
 import com.example.phone.VolumeOp
+import com.example.phone.WeatherIntentParser
 
 /**
  * Actions offered by the phrase editor in Settings, so a phrase can be configured by tapping instead of
@@ -76,6 +77,10 @@ object PhraseActions {
     platform("notifications", "Teléfono", "Leer las notificaciones", PlatformAction.NOTIFICATION_LIST),
     platform("weather_temperature", "Clima (SMN)", "Decir la temperatura actual", PlatformAction.WEATHER_TEMPERATURE),
     platform("weather_rain", "Clima (SMN)", "Decir la probabilidad de lluvia", PlatformAction.WEATHER_RAIN),
+    fixed("weather_forecast_today", "Clima (SMN)", "Decir el pronóstico de hoy",
+      WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY)),
+    fixed("weather_forecast_tomorrow", "Clima (SMN)", "Decir el pronóstico de mañana",
+      WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW)),
   )
 
   val groups: List<Pair<String, List<Option>>> = options.groupBy { it.group }.toList()
