@@ -160,10 +160,13 @@ object InstinctProposalValidator {
       }
       InstinctDeferral.Parse.None -> Unit
     }
-    if (RequestSafetyPolicy.refusal(order) != null || RequestSafetyPolicy.isQuestion(order))
+    if (RequestSafetyPolicy.refusal(order) != null)
       return ProposalCheck.Invalid(order, ProposalCheck.Reason.UNSAFE)
+    val isQuestion = RequestSafetyPolicy.isQuestion(order)
     val command = (parse(order) as? PhoneRoute.Local)?.command
-      ?: return ProposalCheck.Invalid(order, ProposalCheck.Reason.NOT_LOCAL)
+      ?: return ProposalCheck.Invalid(order, if (isQuestion) ProposalCheck.Reason.UNSAFE else ProposalCheck.Reason.NOT_LOCAL)
+    if (isQuestion && !WorkflowRunner.isWeatherQuery(command))
+      return ProposalCheck.Invalid(order, ProposalCheck.Reason.UNSAFE)
     val reviewed = SemanticCommandGuard.review(InterpretationRequest(order, now = now), InterpretationResult.Direct(command))
     if (reviewed !is InterpretationResult.Direct || reviewed.command != command)
       return ProposalCheck.Invalid(order, ProposalCheck.Reason.SEMANTIC)
@@ -227,6 +230,11 @@ object InstinctProposalValidator {
     "buscar jazz en YouTube",
     "buscar Cerati en Spotify",
     "agendar reunión mañana a las 17:00 durante una hora",
+    "qué temperatura hace acá",
+    "qué ubicación estás usando para el clima",
+    "actualizá mi ubicación",
+    "activá el modo viaje durante una hora",
+    "desactivá el modo viaje",
   )
   /** Deferred forms (1.14.0): the wrapper, then any order above. */
   val deferredExamples: List<String> = listOf(
@@ -272,7 +280,8 @@ object InstinctProposalValidator {
     // Silence, vibrate and Do not disturb, with or without a restoration time. A temporary media volume is not.
     is PhoneCommand.TemporaryMode -> command.kind == ModeKind.SILENT || command.kind == ModeKind.DND
     // The grammar expresses silence, vibrate and Do not disturb without a duration as platform actions.
-    is PhoneCommand.Platform -> command.action in silenceActions
+    is PhoneCommand.Platform -> command.action in silenceActions ||
+      WorkflowRunner.isWeatherQuery(command) && command.argument != "save_home"
     else -> false
   }
 }

@@ -247,6 +247,14 @@ class AssistActivity : ComponentActivity() {
         LaunchedEffect(state.needsCalendarRead) {
           if (state.needsCalendarRead) calendarPermission.launch(Manifest.permission.READ_CALENDAR)
         }
+        val weatherPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+          viewModel.onFloatingWeatherPermission()
+        }
+        LaunchedEffect(state.needsWeatherLocation) {
+          if (state.needsWeatherLocation) weatherPermission.launch(arrayOf(
+            Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION,
+          ))
+        }
         val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
           if (uri != null) viewModel.selectFloatingAttachment(uri)
         }

@@ -69,6 +69,10 @@ object PhoneCommandCodec {
         (content == null || content.toLongOrNull()?.let { it >= 0 && it.toString() == content } == true))
       return PhoneCommand.Platform(action, argument, content = content)
     }
+    if (action == PlatformAction.WEATHER_LOCATION) {
+      WeatherIntentParser.validateLocation(argument, content)
+      return PhoneCommand.Platform(action, argument, content = content)
+    }
     val targetActions = setOf(
       PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.ROUTINE_RUN,
       PlatformAction.CALENDAR_QUERY, PlatformAction.CALENDAR_UPDATE, PlatformAction.CALENDAR_DELETE,
@@ -84,7 +88,9 @@ object PhoneCommandCodec {
     )
     require(if (action in optionalTargets) true else (argument != null) == (action in targetActions))
     val requiredContent = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.TEXT_SHARE, PlatformAction.FILE_RENAME)
-    val optionalContent = CalendarSelection.actions
+    val optionalContent = CalendarSelection.actions + setOf(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN)
+    if (action in setOf(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN) && content != null)
+      require(WeatherIntentParser.validPlace(content))
     require(if (action in requiredContent) content != null else action in optionalContent || content == null)
     if (action == PlatformAction.FILE_RENAME)
       require(content !in setOf(".", "..") && content!!.none { it == '/' || it == '\\' || it.code < 32 })
@@ -181,6 +187,7 @@ object PhoneCommandCodec {
  fun summary(command: PhoneCommand): String = when(command) {
   is PhoneCommand.Platform -> {
     if (command.action == PlatformAction.EXECUTE_APP_SHORTCUT) "Abrir acceso directo"
+    else if (command.action == PlatformAction.WEATHER_LOCATION) WeatherIntentParser.locationSummary(command)
     else if (command.action == PlatformAction.INSTINCT_CAPABILITY) command.argument ?: "acción local" else {
       val calendar = if (command.action in CalendarSelection.actions) CalendarSelection.decode(command) else null
       val content = if (calendar == null) command.content else listOfNotNull(

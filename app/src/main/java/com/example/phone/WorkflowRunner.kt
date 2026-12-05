@@ -83,6 +83,6 @@ class WorkflowRunner(initial: WorkflowSnapshot? = null, private val save: (Workf
 
   companion object {
     fun isWeatherQuery(command: PhoneCommand): Boolean = command is PhoneCommand.Platform &&
-      command.action in setOf(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN)
+      command.action in setOf(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_LOCATION)
   }
 }

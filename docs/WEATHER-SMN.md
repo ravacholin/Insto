@@ -1,15 +1,16 @@
 # Clima del SMN: temperatura y probabilidad de lluvia
 
-Insto responde dos consultas meteorológicas **en el teléfono**, con datos exclusivamente del
-Servicio Meteorológico Nacional (SMN):
+Insto resuelve las consultas meteorológicas en el teléfono. Usa el Servicio Meteorológico Nacional (SMN)
+y conserva el respaldo histórico de Open-Meteo para Capital Federal.
 
 | Intent | Acción | Fuente |
 | --- | --- | --- |
 | `weather_temperature` | `PlatformAction.WEATHER_TEMPERATURE` (con `argument = "feels_like"` si se pregunta por la sensación térmica) | Datos abiertos «Estado del tiempo presente» (`tiepre`) |
 | `weather_rain` | `PlatformAction.WEATHER_RAIN` | API `ws1` del SMN, pronóstico por localidad |
 
-No intervienen Gemini Decisions, Groq ni Instinct. No se usa clave de API, cuenta, GPS ni
-permiso de ubicación.
+Las consultas y el manejo de modos se interpretan de forma local. Instinct puede proponerlas por
+su canal habitual. El resultado se muestra en el panel de Insto y el acuse registra el estado de
+ejecución. Los nombres de estación y las coordenadas del teléfono se mantienen en el dispositivo.
 
 **Respaldo:** si el SMN no responde (caído, bloqueado, sin medición vigente o pronóstico
 viejo), Insto consulta Open-Meteo (`api.open-meteo.com`, gratis y sin clave) con coordenadas
@@ -56,16 +57,67 @@ como consulta general), «escribí un cuento sobre la lluvia», «no consultes l
 «quiero cambiar el formato de temperatura», «si llueve…» (es una condición), «qué calor
 hace» (es una exclamación).
 
-**Fuera de alcance, con mensaje local y sin consultar:** otra localidad («¿qué temperatura
-hace en Córdoba?»), otro día o el pasado («¿qué temperatura hubo ayer?», «¿va a llover el
-sábado?», «¿va a llover mañana?»), partes del día que la ventana no garantiza («esta
-noche») y máximas o mínimas del pronóstico. Respuestas:
-
-- Temperatura: «Por ahora solo consulto la medición actual del SMN en la estación Buenos Aires.»
-- Lluvia: «Por ahora solo consulto el SMN para Capital Federal y las próximas horas.»
+**Localidades explícitas.** «¿Qué temperatura hace en Córdoba?» y «¿Va a llover en Rosario,
+Santa Fe?» se resuelven para la localidad nombrada. Las consultas sobre otro día, el pasado,
+partes del día fuera de la ventana de seis horas y máximas o mínimas siguen fuera de alcance.
 
 `«Decime si va a llover»` es una pregunta indirecta: `RequestSafetyPolicy.rejection` no la
 trata como condición. Cualquier otra frase con «si» sigue el control habitual.
+
+## Ubicación meteorológica
+
+- **Habitual**, el modo inicial, consulta la localidad guardada sin leer la ubicación de Android.
+  Capital Federal es el valor inicial. Consultá otra localidad y elegí **Guardar esta localidad
+  como habitual** en el menú de ubicación para cambiarla.
+- **Adaptativo** reutiliza una posición reciente de Android y solicita una posición puntual si
+  hace falta.
+- **Viaje** conserva la estación mientras el desplazamiento desde su selección sea menor que
+  15 km y siga ofreciendo una observación vigente. Reevalúa al consultar. El menú ofrece
+  viajes de 24 horas, 7 días o sin vencimiento. También podés decir «Activá el modo viaje
+  durante dos horas» o «Activá el modo viaje hasta el martes». Para un día de la semana,
+  el viaje termina al comienzo de la próxima ocurrencia de ese día en la zona horaria del teléfono.
+  Tanto el vencimiento como «Desactivá el modo viaje» restauran el modo anterior.
+
+El toque corto en **Ubicación** pide una actualización puntual. El toque prolongado abre el
+selector de modos. La tarjeta muestra la zona usada, la estación que midió la temperatura,
+las antigüedades disponibles y la fecha de vencimiento. El botón **Actualizar** sigue
+actualizando los datos meteorológicos de la consulta.
+
+`WeatherLocationPolicy` centraliza la vigencia de la posición (10 minutos), el desplazamiento
+para revisar la estación (15 km), el límite para una nueva posición (3 segundos), la pausa
+tras un intento fallido (30 segundos) y el radio máximo de selección de estación (150 km).
+Viaje se restaura por el vencimiento persistido, al leer el modo, también después de un
+reinicio. El archivo privado queda fuera de las copias de seguridad de Android y conserva el
+modo, la ubicación habitual por separado, la última posición redondeada y los resultados
+meteorológicos recientes. Android admite permiso aproximado y preciso. Las condiciones
+programadas de Instinct pueden usar una posición reciente disponible y nunca solicitan una nueva.
+
+La temperatura cruza `tiepre` con el catálogo local de estaciones georreferenciadas del SMN.
+Para los pronósticos en viaje, usa el catálogo de localidades del mapa del SMN y elige
+la más cercana en el teléfono. Para consultas por ciudad, busca por nombre si hace falta. La selección de estación no
+depende de un modelo ni requiere transmitir las coordenadas del teléfono. Si Android o el SMN
+no responden, el panel identifica una ubicación sin verificar o una lectura anterior, según
+corresponda. Una lectura guardada de otra zona no se reutiliza para la posición actual.
+
+El catálogo incluido deriva del [Listado de estaciones meteorológicas del SMN](https://datos.gob.ar/ar/dataset/smn-listado-estaciones-meteorologicas-smn/archivo/smn_9.1),
+publicado bajo [CC BY 2.5 Argentina](https://creativecommons.org/licenses/by/2.5/ar/).
+
+### Verificación en un dispositivo físico
+
+1. Instalá una compilación debug y consultá «¿Qué temperatura hace acá?» en Habitual.
+   Verificá que Android no pida acceso a la ubicación y que figure la localidad guardada.
+2. Mantené presionado **Ubicación**, activá Adaptativo y concedé solo la ubicación aproximada.
+   Consultá temperatura, tocá **Ubicación** y verificá la edad de la posición y el nombre de la estación.
+3. Activá Viaje e iniciá un desplazamiento entre ciudades con estaciones del SMN. Volvé a
+   consultar el clima después de recorrer más de 15 km. En el mismo modo, consultá por una
+   ciudad explícita y luego por «acá». Verificá que cada respuesta indique su lugar.
+4. Decí «Activá el modo viaje durante un minuto». Cerrá Insto o reiniciá el teléfono y
+   consultá «¿Qué ubicación estás usando para el clima?» después del vencimiento.
+   Verificá que haya vuelto al modo anterior y que la ubicación habitual siga disponible.
+5. Guardá una lectura, quitá el permiso o apagá la ubicación y repetí la consulta.
+   Activá también modo avión y revisá que el dato anterior muestre origen y antigüedad.
+6. Enviá desde Instinct `#insto activá el modo viaje hasta el martes`, abrí la propuesta
+   y verificá el vencimiento en Insto. Comprobá que el acuse contenga el estado de ejecución.
 
 ## Respuestas
 

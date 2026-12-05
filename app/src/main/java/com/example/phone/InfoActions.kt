@@ -17,11 +17,11 @@ object InfoActions {
   fun weather(asked: PhoneCommand.Platform): List<InfoAction> = when (asked.action) {
     PlatformAction.WEATHER_TEMPERATURE -> listOf(
       InfoAction.Run("Actualizar", asked, refreshWeather = true),
-      InfoAction.Run("¿Llueve?", PhoneCommand.Platform(PlatformAction.WEATHER_RAIN)),
+      InfoAction.Run("¿Llueve?", PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = asked.content)),
     )
     PlatformAction.WEATHER_RAIN -> listOf(
       InfoAction.Run("Actualizar", asked, refreshWeather = true),
-      InfoAction.Run("Temperatura", PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE)),
+      InfoAction.Run("Temperatura", PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = asked.content)),
     )
     else -> emptyList()
   }

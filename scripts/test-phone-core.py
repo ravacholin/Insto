@@ -97,7 +97,8 @@ def main():
              "DurableFiles", "InfoAnswer", "CapabilityHealth", "CapabilityHealthProtocol", "CapabilityHealthCommands", "HealthObservations", "HealthCatalogUpdates"]
     sources = [str(source / (name + ".kt")) for name in names if (source / (name + ".kt")).exists()]
     # SMN weather clients: pure JVM (OkHttp, org.json, coroutines), no Android types.
-    sources += [str(path) for path in sorted((source / "weather").glob("*.kt"))]
+    sources += [str(path) for path in sorted((source / "weather").glob("*.kt"))
+                if "import android." not in path.read_text()]
     sources += [str(ROOT / "app/src/main/java/com/example/audio/VoiceSessionPolicy.kt")]
     sources += [str(ROOT / "app/src/main/java/com/example/context/SharedTextContext.kt")]
     sources += [str(ROOT / "app/src/main/java/com/example" / path) for path in (
@@ -130,7 +131,8 @@ def main():
     # BackupInventoryTest reads AssistantPreferencesRepository (DataStore): it runs with Gradle.
     tests += [path for path in sorted((ROOT / "app/src/test/java/com/example/backup").glob("*Test.kt"))
               if "AssistantPreferencesRepository" not in path.read_text()]
-    tests += sorted((ROOT / "app/src/test/java/com/example/phone/weather").glob("*.kt"))
+    tests += [path for path in sorted((ROOT / "app/src/test/java/com/example/phone/weather").glob("*.kt"))
+              if "import android." not in path.read_text()]
     for path in sorted((ROOT / "app/src/test/java/com/example/phone").glob("*Test.kt")):
         text = path.read_text()
         # Tests that use Android-backed stores (DataStore) run with Gradle.
