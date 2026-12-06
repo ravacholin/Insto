@@ -112,7 +112,6 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
       answer.weatherLocation?.let { location ->
         var expanded by remember(answer) { mutableStateOf(false) }
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-          Text("Ubicación usada · ${location.location}", style = type.bodySmall)
           location.station?.let { Text("Estación SMN · $it", style = type.bodySmall) }
           location.observationAge?.let { Text(it, style = type.bodySmall) }
           location.expires?.let { Text("Viaje vence el $it", style = type.bodySmall) }
