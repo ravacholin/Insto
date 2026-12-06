@@ -3,6 +3,7 @@ package com.example.ui
 import android.app.Application
 import com.example.assist.PingAssistWidgetProvider
 import com.example.assist.ShortcutHelper
+import com.example.audio.EyesFreeFeedbackManager
 import com.example.data.AssistantActivationMode
 import com.example.data.AssistantPreferencesRepository
 import com.example.data.FloatingPillMode
@@ -62,4 +63,12 @@ internal class SettingsActions(
   fun setCarBtAutoVoice(enabled: Boolean) { scope.launch { repository.setCarBtAutoVoice(enabled) } }
   fun setNightWindowEnabled(enabled: Boolean) { scope.launch { repository.setNightWindowEnabled(enabled) } }
   fun clearLogs() { scope.launch { repository.clearLogs() } }
+
+  fun testEyesFreeCue(eyesFreeAudioCues: Boolean) {
+    EyesFreeFeedbackManager.playStartCue(
+      app,
+      eyesFreeAudioCues,
+    )
+    banner("Played start audio & haptic cue.", false)
+  }
 }

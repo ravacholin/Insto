@@ -1,18 +1,15 @@
 package com.example.ui
 
-import android.Manifest
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.phone.*
@@ -302,6 +299,8 @@ class MainViewModel @JvmOverloads constructor(
   private val voiceLatencyStore by lazy { com.example.audio.VoiceLatencyStore(getApplication()) }
   private val floatingState = MutableStateFlow(FloatingAssistantState())
   val floatingAssistant: StateFlow<FloatingAssistantState> = floatingState
+  /** The latencies for the Centro de salud ([PanelLatencies]); the store stays the lazy one above. */
+  private val latencies = PanelLatencies({ voiceLatencyStore }, floatingState)
   private val floatingLevel = MutableStateFlow(0f)
   /** The microphone level while listening, for the waveform only (read in its draw phase). */
   val floatingAmplitude: StateFlow<Float> = floatingLevel
@@ -419,8 +418,10 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
   private var learningPreview: InterpretationRequest? = null
+  /** «Recordame … cuando …» (1.38.0): the draft, its answer and the list ([ReminderPanel]). */
+  private val reminders = ReminderPanel(application, viewModelScope, floatingSession, floatingState)
   /** «Recordame … cuando …» waiting for «Guardar» (1.38.0); in memory only, gone with the request. */
-  private var pendingReminder: com.example.phone.UserReminderDraft? = null
+  private val pendingReminder: com.example.phone.UserReminderDraft? get() = reminders.pendingReminder
   /** The voice correction being run (1.38.0): its result card shows the change instead of the plain result. */
   private var pendingCorrection: com.example.phone.ActionCorrection? = null
   private val actionCorrections = com.example.phone.ActionCorrectionParser()
@@ -428,6 +429,8 @@ class MainViewModel @JvmOverloads constructor(
   private var patternExample: Pair<InterpretationRequest, PhoneCommand>? = null
   /** «Lo que resolvió la IA» and the rules on trial: from the interpretation to the execution ([AiOutcomeTracker]). */
   private val aiOutcomes = com.example.phone.AiOutcomeTracker()
+  /** Where «Lo que no entendí» and «Lo que resolvió la IA» are kept ([MissedRequestsRecorder]). */
+  private val missed = MissedRequestsRecorder(application, viewModelScope, floatingState) { clarification }
   private var learnedCommandConfirmation = false
   private var semanticDraft: DraftPlan? = null
   /** Instinct's proposals in this session (queue, confirmation, claim); see [ProposalCoordinator]. */
@@ -457,7 +460,9 @@ class MainViewModel @JvmOverloads constructor(
   })
   private data class QueryPreview(val text: String, val generation: Long)
   private var pendingQuery: QueryPreview? = null
-  private var screenshotInvocation: String? = null
+  /** The screenshot and the file attachment before they are sent ([ScreenshotAttachments]). */
+  private val screenshots = ScreenshotAttachments(application, floatingSession, floatingState) { enterFloatingTextMode() }
+  private val screenshotInvocation: String? get() = screenshots.screenshotInvocation
   private var approvedQueryText: String? = null
   private var previewInvalidatedByEdit = false
   private val workflowStore = WorkflowStore(application)
@@ -583,134 +588,38 @@ class MainViewModel @JvmOverloads constructor(
   private var confirmation: PhoneCommand? = null
   private var cameraCommand: PhoneCommand? = null
   private var contactsCommand: PhoneCommand? = null
-  private var calendarQuery: Pair<PhoneCommand.Platform, Long>? = null
+  /** The agenda, the SMN and the actions of their cards ([PanelInfoQueries]). */
+  private val info = PanelInfoQueries(application, viewModelScope, floatingSession, floatingState, weather, proposals,
+    object : PanelInfoQueries.Host {
+      override var retainLocalAudio: Boolean
+        get() = this@MainViewModel.retainLocalAudio
+        set(value) { this@MainViewModel.retainLocalAudio = value }
+      override val offlinePipeline: Boolean get() = this@MainViewModel.offlinePipeline
+      override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
+      override fun holdForUnlock(message: String, resume: () -> Unit) = this@MainViewModel.holdForUnlock(message, resume = resume)
+      override fun needsInternet() = this@MainViewModel.needsInternet()
+      override fun recordAnswered(command: PhoneCommand) = this@MainViewModel.recordAnswered(command)
+      override fun runStructured(command: PhoneCommand, refreshWeather: Boolean) = this@MainViewModel.runStructured(command, refreshWeather)
+      override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
+    })
+  private var calendarQuery: Pair<PhoneCommand.Platform, Long>?
+    get() = info.calendarQuery
+    set(value) { info.calendarQuery = value }
 
-  fun onFloatingCalendarPermission(granted: Boolean) {
-    val (command, generation) = calendarQuery ?: return
-    calendarQuery = null
-    if (generation != floatingGeneration) return
-    floatingState.value = floatingState.value.copy(needsCalendarRead = false)
-    if (granted) queryFloatingCalendar(command)
-    else retainDecisionRequest("Sin el permiso de lectura no pude consultar tu calendario.")
-  }
+  fun onFloatingCalendarPermission(granted: Boolean) = info.onFloatingCalendarPermission(granted)
 
-  private fun queryFloatingCalendar(command: PhoneCommand.Platform) {
-    val app = getApplication<Application>()
-    val generation = floatingGeneration
-    if (app.checkSelfPermission(Manifest.permission.READ_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-      calendarQuery = command to generation
-      retainLocalAudio = true
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsCalendarRead = true,
-        status = "Permití el acceso para consultar tu agenda.", error = null)
-      return
-    }
-    if (app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) {
-      retainDecisionRequest("Desbloqueá el teléfono para consultar tu calendario.")
-      holdForUnlock("Desbloqueá el teléfono para consultar tu calendario.") { queryFloatingCalendar(command) }
-      return
-    }
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Consultando tu calendario…", error = null)
-    viewModelScope.launch {
-      val agenda = try {
-        withContext(kotlinx.coroutines.Dispatchers.IO) {
-          val selection = com.example.phone.CalendarSelection.decode(command)
-          com.example.phone.DeviceCalendar(app.contentResolver).agendaAnswer(selection)
-        }
-      } catch (error: kotlinx.coroutines.CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        null
-      }
-      if (generation != floatingGeneration) return@launch
-      if (agenda == null) {
-        retainDecisionRequest("No pude consultar el calendario. Revisá el permiso y volvé a intentarlo.")
-      } else {
-        retainLocalAudio = false
-        floatingSession.discardPending()
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = agenda.spoken,
-          answer = agenda, error = null)
-        recordAnswered(command)
-      }
-    }
-  }
+  private fun queryFloatingCalendar(command: PhoneCommand.Platform) = info.queryFloatingCalendar(command)
 
-  private var weatherPermissionRequest: Pair<Long, PhoneCommand.Platform>? = null
-  private var weatherJob: kotlinx.coroutines.Job? = null
+  private fun cancelWeatherRequest() = info.cancelWeatherRequest()
 
-  private fun cancelWeatherRequest() {
-    weatherJob?.cancel()
-    weatherJob = null
-    weatherPermissionRequest = null
-  }
-
-  fun onFloatingWeatherPermission() {
-    val request = weatherPermissionRequest
-    weatherPermissionRequest = null
-    floatingState.value = floatingState.value.copy(needsWeatherLocation = false)
-    if (request != null && request.first == floatingGeneration) queryFloatingWeather(request.second, allowPermissionPrompt = false)
-  }
+  fun onFloatingWeatherPermission() = info.onFloatingWeatherPermission()
 
   /** The generation guards late answers. Location permissions are requested only for explicit location controls. */
-  private fun queryFloatingWeather(command: PhoneCommand.Platform, refresh: Boolean = false, allowPermissionPrompt: Boolean = true) {
-    if (offlinePipeline && !weather.supportsOffline()) { needsInternet(); return }
-    if (allowPermissionPrompt && weather.needsLocationPermission(command)) {
-      weatherPermissionRequest = floatingGeneration to command
-      floatingState.value = floatingState.value.copy(needsWeatherLocation = true, mode = FloatingMode.SENDING)
-      return
-    }
-    val generation = floatingGeneration
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Consultando el SMN…", error = null)
-    weatherJob?.cancel()
-    weatherJob = viewModelScope.launch {
-      val reply = try {
-        if (refresh) weather.refresh(command) else weather.answer(command)
-      } catch (error: kotlinx.coroutines.CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        null
-      }
-      if (generation != floatingGeneration) return@launch
-      proposals.runningProposal?.takeIf { command == proposals.proposalCommand }?.let { proposal ->
-        // The weather card stays on-device. The acknowledgment contains only execution status.
-        val completed = reply?.answered == true
-        InstinctProposalCenter.report(getApplication(), proposal, PhoneActionResult(
-          if (completed) "Acción meteorológica completada en Insto." else "Consulta meteorológica sin datos disponibles.",
-          outcome = if (completed) PhoneActionOutcome.COMPLETED else PhoneActionOutcome.REJECTED,
-        ), com.example.phone.Observation(com.example.phone.OutcomeVerdict.VERIFIED, detail = "acción meteorológica completada"))
-        proposals.runningProposal = null
-      }
-      if (reply == null || !reply.answered && reply.display == null) {
-        retainDecisionRequest(reply?.text ?: "No pude consultar el SMN. Volvé a intentarlo.")
-      } else {
-        retainLocalAudio = false
-        floatingSession.discardPending()
-        val answer = (reply.display ?: com.example.phone.InfoAnswer.text("Clima", reply.text, source = "SMN"))
-          .copy(actions = com.example.phone.InfoActions.weather(command),
-            openAction = com.example.phone.InfoActions.weatherApp(command))
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = answer.spoken,
-          answer = answer, error = null)
-        if (reply.answered) recordAnswered(command)
-      }
-    }
-  }
+  private fun queryFloatingWeather(command: PhoneCommand.Platform, refresh: Boolean = false, allowPermissionPrompt: Boolean = true) =
+    info.queryFloatingWeather(command, refresh, allowPermissionPrompt)
 
-  /**
-   * An action of the answer or result card on screen ([com.example.phone.InfoActions]). Only one that card offers, so
-   * nothing stale or ambiguous runs; deterministic, without any AI call.
-   */
-  fun runInfoAction(action: com.example.phone.InfoAction) {
-    val state = floatingState.value
-    val answer = com.example.ui.screens.shownAnswer(state)
-    val offered = answer?.let { shown -> action in shown.actions || action == shown.openAction || shown.rows.any { it.action == action } ||
-      shown.weatherLocation?.let { action == it.refresh || action in it.modes } == true } == true ||
-      state.resultCard?.takeIf { com.example.ui.screens.showsResult(state) }?.actions?.contains(action) == true
-    if (!offered || state.mode == FloatingMode.SENDING) return
-    when (action) {
-      is com.example.phone.InfoAction.OpenEvent -> openCalendarEvent(action)
-      is com.example.phone.InfoAction.Run -> runStructured(action.command, action.refreshWeather)
-      is com.example.phone.InfoAction.ShowReminders -> answerReminders { com.example.phone.UserReminders.list(it) }
-    }
-  }
+  /** An action of the answer or result card on screen ([PanelInfoQueries.runInfoAction]). */
+  fun runInfoAction(action: com.example.phone.InfoAction) = info.runInfoAction(action)
 
   /**
    * A structured command chosen on a card (or from the history): a new request that goes straight to local execution,
@@ -799,148 +708,49 @@ class MainViewModel @JvmOverloads constructor(
   private var confirmationSource: Pair<Long, suspend () -> Boolean>? = null
   private var checkingConfirmation: Long? = null
 
+  /** The history's taps ([HistoryActions]); a run starts here, through [runStructured]. */
+  private val history = HistoryActions(application, viewModelScope, audioDispatcher, floatingSession, floatingState,
+    recentActions, actionResults, proposals, object : HistoryActions.Host {
+      override fun structuredBlock() = this@MainViewModel.structuredBlock()
+      override var structuredStarting: Boolean
+        get() = this@MainViewModel.structuredStarting
+        set(value) { this@MainViewModel.structuredStarting = value }
+      override var confirmationSource: Pair<Long, suspend () -> Boolean>?
+        get() = this@MainViewModel.confirmationSource
+        set(value) { this@MainViewModel.confirmationSource = value }
+      override fun runStructured(command: PhoneCommand) = this@MainViewModel.runStructured(command)
+      override fun reviewStructured(command: PhoneCommand, note: String) = this@MainViewModel.reviewStructured(command, note)
+      override fun beginStructured() = this@MainViewModel.beginStructured()
+      override fun previewWorkflow(commands: List<PhoneCommand>) = this@MainViewModel.previewWorkflow(commands)
+    })
+
   /** Recent actions and quick actions, from the panel's discreet button. */
-  fun openRecentActions() = recentActions.open()
+  fun openRecentActions() = history.openRecentActions()
 
-  /**
-   * From the home screen («Acciones recientes»): the history, silently. A listening that has not heard anything yet
-   * stops (it was opened by a previous launch, not asked for now); a recording, a saved audio or a draft is kept and
-   * the history says why it cannot run anything meanwhile. Never starts the microphone nor any interpretation.
-   */
-  fun openRecentActionsFromHome() {
-    if (floatingState.value.mode == FloatingMode.LISTENING) {
-      sessions.cancel()
-      stopFloatingCapture(discard = true)
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, amplitude = 0f)
-    }
-    recentActions.open()
-  }
-  fun closeRecentActions() = recentActions.close()
-  fun pinRecentAction(id: String) = recentActions.pin(id)
-  fun unpinQuickAction(id: String) = recentActions.unpin(id)
-  fun clearRecentActions() = recentActions.clear()
+  /** From the home screen («Acciones recientes»): the history, silently ([HistoryActions.openRecentActionsFromHome]). */
+  fun openRecentActionsFromHome() = history.openRecentActionsFromHome()
+  fun closeRecentActions() = history.closeRecentActions()
+  fun pinRecentAction(id: String) = history.pinRecentAction(id)
+  fun unpinQuickAction(id: String) = history.unpinQuickAction(id)
+  fun clearRecentActions() = history.clearRecentActions()
 
-  /**
-   * Repeats history entry [id] from its structured command (never from the text shown): straight to local execution,
-   * without audio, transcription, Decisions, extraction or a semantic check. Dates and times are reviewed first;
-   * expired ones are refused ([com.example.phone.PanelHistoryPolicy.replay]).
-   */
-  fun repeatRecentAction(id: String) = fromHistory({ recentActions.command(id) }, "Esa acción ya no está en el historial.") { command ->
-    replay(command) { recentActions.command(id) == command }
-  }
+  /** Repeats history entry [id] from its structured command ([HistoryActions.repeatRecentAction]). */
+  fun repeatRecentAction(id: String) = history.repeatRecentAction(id)
 
-  /**
-   * «Revisar» an entry whose result is unknown: reads the phone's state now (never runs the command to find out). If
-   * the phone already is as it asked, says so and runs nothing; otherwise, or when its state cannot be read (an alarm,
-   * an app), it is offered with «Confirmar», never repeated by itself.
-   */
-  fun checkRecentAction(id: String) = fromHistory({
-    recentActions.command(id)?.let { command ->
-      command to withContext(audioDispatcher) {
-        val verifier = com.example.phone.AndroidActionOutcomeVerifier(getApplication())
-        runCatching { verifier.read(command) }.getOrNull()?.let { now ->
-          com.example.phone.ActionOutcomeRules.judge(command, null, now, com.example.phone.PhoneActionResult("", outcome = PhoneActionOutcome.COMPLETED))
-        }
-      }
-    }
-  }, "Esa acción ya no está en el historial.") { (command, now) ->
-    if (now?.verdict == com.example.phone.OutcomeVerdict.VERIFIED) recentActions.note("Ahora el teléfono ya está así (${now.detail}). No hace falta repetirla.")
-    else if (PanelHistoryPolicy.stale(command, System.currentTimeMillis())) recentActions.note("Su fecha ya pasó. Editala para elegir otra.")
-    else if (reviewStructured(command, "No pude confirmar si se hizo. Revisá el teléfono antes de repetirla")) {
-      val stillCurrent: suspend () -> Boolean = { recentActions.command(id) == command }
-      confirmationSource = floatingGeneration to stillCurrent
-    } else recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
-  }
+  /** «Revisar» an entry whose result is unknown ([HistoryActions.checkRecentAction]). */
+  fun checkRecentAction(id: String) = history.checkRecentAction(id)
 
-  /**
-   * «Editar y ejecutar»: the stored command with [values] applied locally ([com.example.phone.CommandEditor]), never
-   * turned into words nor sent to a model. A new execution with its own row; the entry it came from is not changed.
-   * Its date and time are checked like any repeat (a past one is refused, a fixed one is confirmed).
-   */
-  fun editRecentAction(id: String, values: Map<String, String>) =
-    fromHistory({ recentActions.command(id) }, "Esa acción ya no está en el historial.") { command ->
-      when (val edit = com.example.phone.CommandEditor.apply(command, values)) {
-        is com.example.phone.CommandEditor.Edit.Invalid -> recentActions.note(edit.reason)
-        is com.example.phone.CommandEditor.Edit.Ok -> replay(edit.command) { recentActions.command(id) == command }
-      }
-    }
+  /** «Editar y ejecutar» ([HistoryActions.editRecentAction]). */
+  fun editRecentAction(id: String, values: Map<String, String>) = history.editRecentAction(id, values)
 
   /** Deletes the runs [ids] of one entry or one group of repeats from the history. */
-  fun deleteRecentActions(ids: List<String>) = recentActions.delete(ids)
+  fun deleteRecentActions(ids: List<String>) = history.deleteRecentActions(ids)
 
   /** A quick action: one command runs like a repeat; several are the routine's plan, confirmed as always. */
-  fun runQuickAction(id: String) = fromHistory({ recentActions.quick(id) }, "Ese acceso rápido ya no existe.") { commands ->
-    val stillCurrent: suspend () -> Boolean = { recentActions.quick(id) == commands }
-    val single = commands.singleOrNull()
-    if (single != null) replay(single, stillCurrent)
-    else if (beginStructured()) {
-      previewWorkflow(commands)
-      confirmationSource = floatingGeneration to stillCurrent
-    } else recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
-  }
-
-  /**
-   * A tap in the history: refused at once (with the reason) when the panel cannot run it, and taken once even when
-   * tapped twice quickly: the read from disk suspends, so the guard is set before it and checked again after it,
-   * with the same request and the history still open.
-   */
-  private fun <T : Any> fromHistory(load: suspend () -> T?, missing: String, run: (T) -> Unit) {
-    structuredBlock()?.let { reason -> recentActions.note(reason); return }
-    val token = recentActions.token() ?: return
-    structuredStarting = true
-    val generation = floatingGeneration
-    viewModelScope.launch {
-      try {
-        val loaded = load()
-        if (generation != floatingGeneration || !recentActions.isCurrent(token)) return@launch
-        structuredStarting = false
-        if (loaded == null) recentActions.note(missing) else run(loaded)
-      } finally {
-        structuredStarting = false
-        floatingState.value.recent?.let { floatingState.value = floatingState.value.copy(recent = it.copy(blocked = structuredBlock())) }
-      }
-    }
-  }
-
-  private fun replay(command: PhoneCommand, stillCurrent: suspend () -> Boolean) {
-    val now = System.currentTimeMillis()
-    val started = when (val replay = PanelHistoryPolicy.replay(command, now)) {
-      is PanelHistoryPolicy.Replay.Run -> runStructured(replay.command)
-      is PanelHistoryPolicy.Replay.Review -> reviewStructured(replay.command, replay.note)
-      is PanelHistoryPolicy.Replay.Stale -> { recentActions.note(replay.reason); return }
-    }
-    if (started) confirmationSource = floatingGeneration to stillCurrent
-    else recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
-  }
+  fun runQuickAction(id: String) = history.runQuickAction(id)
 
   /** A finished SMN or agenda answer goes to the history too: read-only, repeatable as it was asked. */
-  private fun recordAnswered(command: PhoneCommand) {
-    if (command == proposals.proposalCommand) return
-    actionResults.recordAnswered(command, com.example.phone.Observation(com.example.phone.OutcomeVerdict.VERIFIED, detail = "consulta respondida"))
-  }
-
-  /** One event by its real id, handed to the calendar app: «Se lo pasé a la app», never «Hecho». */
-  private fun openCalendarEvent(action: com.example.phone.InfoAction.OpenEvent) {
-    val app = getApplication<Application>()
-    if (app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) {
-      retainDecisionRequest("Desbloqueá el teléfono para abrir el evento.")
-      holdForUnlock("Desbloqueá el teléfono para abrir el evento.") { openCalendarEvent(action) }
-      return
-    }
-    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW,
-      android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, action.eventId))
-      .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, action.beginMillis)
-      .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, action.endMillis)
-      .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (runCatching { app.startActivity(intent) }.isFailure) {
-      floatingState.value = floatingState.value.copy(error = "No encontré una app de calendario para abrir el evento.", status = null)
-      return
-    }
-    val line = "Evento abierto en el calendario."
-    floatingState.value = floatingState.value.copy(answer = null, status = line, error = null, phoneActionCompletion = line,
-      resultCard = com.example.phone.ResultCardText.of(com.example.phone.OutcomeVerdict.NOT_OBSERVABLE,
-        PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA), line, com.example.phone.ActionOutcomeRules.HANDED_OFF))
-  }
+  private fun recordAnswered(command: PhoneCommand) = history.recordAnswered(command)
 
   private var appChoiceCommand: PhoneCommand? = null
   private var contactChoiceCommand: PhoneCommand? = null
@@ -1437,63 +1247,23 @@ class MainViewModel @JvmOverloads constructor(
     if (heldForUnlock) holdForUnlock(result.message) { runPhoneCommand(command, confirmed) }
   }
 
-  /**
-   * «Desbloquear y seguir» ([com.example.phone.UnlockThenResume]): a request of the panel stopped only by the lock
-   * screen waits, in memory, while the panel asks the system to unlock. It keeps its retained text or audio and its
-   * [message] as before; only the panel's words change to «Desbloqueá para seguir…», with «Cancelar» visible.
-   */
-  private val unlock = com.example.phone.UnlockThenResume<UnlockResume>(monotonicClock)
-  private class UnlockResume(val resume: () -> Unit, val cancelled: () -> Unit = {})
+  /** «Desbloquear y seguir»: the request held while the system unlocks ([UnlockController]). */
+  private val unlock = UnlockController(viewModelScope, monotonicClock, floatingSession, floatingState)
 
-  private fun holdForUnlock(message: String, cancelled: () -> Unit = {}, resume: () -> Unit) {
-    // Android 7 has no way to ask: as before, the message stays and the person repeats the request.
-    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return
-    val operation = unlock.hold(floatingGeneration, message, UnlockResume(resume, cancelled))
-    floatingState.value = floatingState.value.copy(unlockRequest = operation, status = com.example.phone.UnlockThenResume.PROMPT,
-      error = null)
-    viewModelScope.launch {
-      kotlinx.coroutines.delay(unlock.ttlMillis + 1)
-      if (unlock.current() == null) endUnlock(operation, cancelledByPerson = false)
-    }
-  }
+  private fun holdForUnlock(message: String, cancelled: () -> Unit = {}, resume: () -> Unit) =
+    unlock.holdForUnlock(message, cancelled, resume)
 
   /** Called by the panel before it asks the system: true once per attempt, even across a recreation. */
-  fun claimUnlockRequest(operation: Long): Boolean = unlock.claim(operation)
+  fun claimUnlockRequest(operation: Long): Boolean = unlock.claimUnlockRequest(operation)
 
-  /**
-   * The system's answer. Unlocked: exactly the held request resumes, as a new request of the panel (no transcription,
-   * no model), only if it is the same request, the same attempt and within a minute. Otherwise nothing runs and the
-   * request stays as it was, with its message.
-   */
-  fun onUnlockResult(operation: Long, unlocked: Boolean) {
-    if (!unlocked) { endUnlock(operation, cancelledByPerson = true); return }
-    if (floatingState.value.unlockRequest == operation) floatingState.value = floatingState.value.copy(unlockRequest = null)
-    val held = unlock.take(operation, floatingGeneration) ?: return
-    com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.UNLOCK_RESUMED)
-    sessions.begin(com.example.session.SessionState.INTERPRETING)
-    floatingState.value = floatingState.value.copy(status = null, error = null)
-    held.resume()
-  }
+  /** The system's answer ([UnlockController.onUnlockResult]). */
+  fun onUnlockResult(operation: Long, unlocked: Boolean) = unlock.onUnlockResult(operation, unlocked)
 
   /** «Cancelar» while the panel waits for the unlock. */
-  fun cancelUnlock() {
-    floatingState.value.unlockRequest?.let { endUnlock(it, cancelledByPerson = true) }
-  }
-
-  private fun endUnlock(operation: Long, cancelledByPerson: Boolean) {
-    val held = unlock.cancel(operation)
-    if (floatingState.value.unlockRequest == operation) floatingState.value = floatingState.value.copy(unlockRequest = null,
-      status = null, error = held?.message ?: floatingState.value.error)
-    if (held == null) return
-    if (cancelledByPerson) com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.UNLOCK_CANCELLED)
-    held.request.cancelled()
-  }
+  fun cancelUnlock() = unlock.cancelUnlock()
 
   /** Another request or a closed panel: nothing held runs later. */
-  private fun dropUnlock() {
-    unlock.drop()
-    if (floatingState.value.unlockRequest != null) floatingState.value = floatingState.value.copy(unlockRequest = null)
-  }
+  private fun dropUnlock() = unlock.dropUnlock()
 
   /** Returns false only when this is a general query for Instinct. */
   private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit, voice: Boolean = false): Boolean {
@@ -1856,66 +1626,16 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  /** Shows the reminder to confirm: what it will say, when, until when; and what blocks it, with how to fix it. */
-  private fun offerReminder(asked: com.example.phone.UserReminderDraft) {
-    val generation = floatingGeneration
-    val app = getApplication<Application>()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
-    viewModelScope.launch {
-      val (draft, blocker) = withContext(Dispatchers.IO) {
-        com.example.phone.UserReminders.withSources(app, asked) to
-          (asked.spec()?.let { com.example.phone.UserReminders.blocker(app, it) } ?: com.example.phone.UserReminderParser.UNCLEAR)
-      }
-      if (generation != floatingGeneration || floatingPaused) return@launch
-      pendingReminder = draft
-      sessions.transition(generation, com.example.session.SessionState.AWAITING_CONFIRMATION)
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null,
-        status = draft.confirmation(System.currentTimeMillis()),
-        error = blocker?.let { "${draft.confirmation(System.currentTimeMillis())} $it" }, needsConfirmation = true,
-        reminderPreview = true, reminderBlocked = blocker != null)
-    }
-  }
+  /** Shows the reminder to confirm ([ReminderPanel.offerReminder]). */
+  private fun offerReminder(asked: com.example.phone.UserReminderDraft) = reminders.offerReminder(asked)
 
   /** «Guardar» or «Cancelar» on a reminder. Saved off the main thread; nothing is saved without «Guardar». */
-  private fun resolveReminder(draft: com.example.phone.UserReminderDraft, accept: Boolean) {
-    val blocked = floatingState.value.reminderBlocked
-    dropReminder()
-    if (!accept || blocked) {
-      sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = "No guardé el recordatorio.", error = null)
-      return
-    }
-    val generation = floatingGeneration
-    val app = getApplication<Application>()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
-    viewModelScope.launch {
-      val failure = withContext(Dispatchers.IO) { runCatching { com.example.phone.UserReminders.save(app, draft) }.getOrElse { "No se pudo guardar el recordatorio." } }
-      if (generation != floatingGeneration) return@launch
-      sessions.transition(generation, if (failure == null) com.example.session.SessionState.COMPLETED else com.example.session.SessionState.FAILED)
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE,
-        status = if (failure == null) "Listo, guardé el recordatorio. Lo ves en Ajustes → Recordatorios." else null, error = failure)
-    }
-  }
+  private fun resolveReminder(draft: com.example.phone.UserReminderDraft, accept: Boolean) = reminders.resolveReminder(draft, accept)
 
-  private fun dropReminder() {
-    if (pendingReminder == null && !floatingState.value.reminderPreview) return
-    pendingReminder = null
-    floatingState.value = floatingState.value.copy(needsConfirmation = false, reminderPreview = false, reminderBlocked = false)
-  }
+  private fun dropReminder() = reminders.dropReminder()
 
   /** «¿Qué recordatorios tengo?», «borrá el recordatorio de la ropa»: answered on the panel, read off the main thread. */
-  private fun answerReminders(read: (Application) -> String) {
-    val generation = floatingGeneration
-    val app = getApplication<Application>()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
-    viewModelScope.launch {
-      val reply = withContext(Dispatchers.IO) { runCatching { read(app) }.getOrElse { "No pude leer los recordatorios." } }
-      if (generation != floatingGeneration || floatingPaused) return@launch
-      sessions.transition(generation, com.example.session.SessionState.COMPLETED)
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, status = reply,
-        answer = com.example.phone.InfoAnswer.text("Recordatorios", reply), error = null)
-    }
-  }
+  private fun answerReminders(read: (Application) -> String) = reminders.answerReminders(read)
 
   private suspend fun forgetLastLearnedPhrase() = phraseManagement("No pude borrar la frase. Volvé a intentarlo.") { isCurrent ->
     if (learnedPhrases.forgetLast(isCurrent)) PhraseReply.Done("Olvidé la última frase aprendida que usaste.")
@@ -2226,22 +1946,9 @@ class MainViewModel @JvmOverloads constructor(
     proposals.confirmInstinctProposalFromNotification(id, token)
   }
 
-  /**
-   * «Lo que no entendí»: keeps [text] on the phone when the option is on and the request may be kept
-   * ([com.example.phone.MissedRequests.admits]). Never a shared text, a dictation or anything sent to Instinct.
-   */
-  private fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null) {
-    val origin = missedOrigin()
-    if (!com.example.phone.MissedRequests.admits(text, reason, origin)) return
-    val app = getApplication<Application>()
-    viewModelScope.launch(Dispatchers.IO) {
-      runCatching {
-        com.example.phone.MissedRequestStore.of(app).update { current ->
-          com.example.phone.MissedRequests.record(current, text, ending, reason, System.currentTimeMillis(), proposal, origin)
-        }
-      }
-    }
-  }
+  /** «Lo que no entendí» ([MissedRequestsRecorder.noteMissed]). */
+  private fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null) =
+    missed.noteMissed(text, ending, reason, proposal)
 
   /**
    * Every interpretation of a panel request: counted for the Centro de salud (needed the model or not, numbers only)
@@ -2265,36 +1972,12 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** Where the current request came from, for what «Lo que no entendí» and «Lo que resolvió la IA» may keep. */
-  private fun missedOrigin(): com.example.phone.MissedRequests.Origin {
-    val state = floatingState.value
-    return com.example.phone.MissedRequests.Origin(
-      shared = state.sourceContext != null || state.attachment != null,
-      dictation = clarification?.let { Regex("message|mensaje|whatsapp|mail|note|nota").containsMatchIn(it) } == true)
-  }
+  private fun missedOrigin(): com.example.phone.MissedRequests.Origin = missed.missedOrigin()
 
-  private fun keepAiOutcomes(events: List<com.example.phone.AiOutcomeTracker.Event>) {
-    if (events.isEmpty()) return
-    val app = getApplication<Application>()
-    viewModelScope.launch(Dispatchers.IO) {
-      runCatching {
-        val now = System.currentTimeMillis()
-        com.example.phone.MissedRequestStore.of(app).update { current ->
-          events.fold(current) { state, event -> com.example.phone.AiOutcomeTracker.apply(state, event, now) }
-        }
-      }
-    }
-  }
+  private fun keepAiOutcomes(events: List<com.example.phone.AiOutcomeTracker.Event>) = missed.keepAiOutcomes(events)
 
   /** The person sent [text] to Instinct: it was not a request Insto failed, and it is never kept. */
-  private fun forgetMissed(text: String) {
-    val app = getApplication<Application>()
-    viewModelScope.launch(Dispatchers.IO) {
-      runCatching {
-        val canonical = com.example.phone.MissedRequests.canonical(text)
-        com.example.phone.MissedRequestStore.of(app).update { com.example.phone.MissedRequests.remove(it, canonical) }
-      }
-    }
-  }
+  private fun forgetMissed(text: String) = missed.forgetMissed(text)
 
   private fun retainDecisionRequest(message: String) {
     retainLocalAudio = true
@@ -2366,44 +2049,13 @@ class MainViewModel @JvmOverloads constructor(
     return generation == floatingGeneration
   }
 
-  fun attachScreenshot(invocation: String?) {
-    clearScreenshot()
-    screenshotInvocation = invocation
-    refreshScreenshot()
-  }
+  fun attachScreenshot(invocation: String?) = screenshots.attachScreenshot(invocation)
 
-  fun refreshScreenshot() {
-    val available = ScreenCapture.image(screenshotInvocation) != null
-    if (!available && floatingState.value.screenshotSelected) clearScreenshot()
-    else floatingState.value = floatingState.value.copy(screenshotAvailable = available)
-  }
+  fun refreshScreenshot() = screenshots.refreshScreenshot()
 
-  fun toggleScreenshot() {
-    val state = floatingState.value
-    if (state.screenshotSelected) {
-      clearScreenshot()
-      return
-    }
-    if (!state.canSelectScreenshot || ScreenCapture.image(screenshotInvocation) == null) return
-    floatingState.value = state.copy(screenshotSelected = true, error = null, status = null, needsGroqKey = false)
-  }
+  fun toggleScreenshot() = screenshots.toggleScreenshot()
 
-  fun clearScreenshot() {
-    val id = screenshotInvocation
-    screenshotInvocation = null
-    if (id != null) ScreenCapture.clear(id)
-    val state = floatingState.value
-    if (state.screenshotSelected) {
-      sessions.cancel()
-      stopFloatingCapture(discard = true)
-      transcribingAudio = false
-      floatingSession.discardPending()
-      floatingState.value = state.copy(mode = FloatingMode.TYPING, text = "", transcript = null, status = null,
-        amplitude = 0f, error = null, needsGroqKey = false, screenshotAvailable = false, screenshotSelected = false)
-    } else if (state.screenshotAvailable) {
-      floatingState.value = state.copy(screenshotAvailable = false)
-    }
-  }
+  fun clearScreenshot() = screenshots.clearScreenshot()
 
   fun setFloatingContext(context: SharedTextContext?, error: String? = null) {
     if (floatingState.value.screenshotSelected) clearScreenshot()
@@ -2552,28 +2204,9 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(needsConfirmation = false)
   }
 
-  fun selectFloatingAttachment(uri: android.net.Uri) {
-    enterFloatingTextMode()
-    runCatching {
-      val resolver = getApplication<Application>().contentResolver
-      require(uri.scheme == "content")
-      val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-        null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) cursor.getString(0) else null
-      } ?: "Adjunto"
-      resolver.openAssetFileDescriptor(uri, "r")?.use { } ?: error("Archivo no disponible")
-      FloatingAttachment(uri, name, resolver.getType(uri) ?: "application/octet-stream")
-    }.onSuccess {
-      floatingState.value = floatingState.value.copy(attachment = it, error = null)
-    }.onFailure {
-      floatingState.value = floatingState.value.copy(error = "No se pudo abrir el archivo. Elegí otro adjunto.")
-    }
-  }
+  fun selectFloatingAttachment(uri: android.net.Uri) = screenshots.selectFloatingAttachment(uri)
 
-  fun removeFloatingAttachment() {
-    if (floatingState.value.mode != FloatingMode.SENDING)
-      floatingState.value = floatingState.value.copy(attachment = null)
-  }
+  fun removeFloatingAttachment() = screenshots.removeFloatingAttachment()
 
   fun sendFloatingAttachment(onDispatched: () -> Unit) {
     val state = floatingState.value
@@ -3256,35 +2889,14 @@ class MainViewModel @JvmOverloads constructor(
   }
 
 
-  internal fun recordAssistantLatency(stage: VoiceLatencyStage, millis: Long) {
-    voiceLatencyStore.record(mapOf(stage to millis))
-  }
+  internal fun recordAssistantLatency(stage: VoiceLatencyStage, millis: Long) = latencies.recordAssistantLatency(stage, millis)
 
-  /** Centro de salud: one complete voice request, from the end of speech to the result, by stage. Durations only. */
+  /** Centro de salud: one complete voice request, by stage ([PanelLatencies.recordVoiceLatency]). */
   private fun recordVoiceLatency(
     latency: VoiceLatency, timings: com.example.phone.InterpretationTimings, local: com.example.speech.Transcription? = null,
-  ) {
-    val sample = buildMap {
-      put(VoiceLatencyStage.TOTAL, latency.totalMs)
-      latency.interpretationMs?.let { put(VoiceLatencyStage.INTERPRETATION, it) }
-      val whisper = if (local?.remoteMillis != null || local == null && latency.transcriptionMs != null) 1L else 0L
-      put(VoiceLatencyStage.EXTERNAL_CALLS, timings.callCount() + whisper)
-      // «Transcripción» stays Groq's: a local one has its own stage, plus the failed attempt and the model load.
-      if (local == null) latency.transcriptionMs?.let { put(com.example.audio.VoiceLatencyStage.TRANSCRIPTION, it) }
-      else {
-        local.localMillis?.let { put(com.example.audio.VoiceLatencyStage.LOCAL_TRANSCRIPTION, it) }
-        local.remoteMillis?.let { put(com.example.audio.VoiceLatencyStage.REMOTE_ATTEMPT, it) }
-        local.modelLoadMillis?.let { put(com.example.audio.VoiceLatencyStage.MODEL_LOAD, it) }
-      }
-      timings.snapshot().forEach { (stage, millis) -> put(com.example.audio.VoiceLatencyStage.of(stage), millis) }
-    }
-    runCatching { voiceLatencyStore.record(sample) }
-  }
+  ) = latencies.recordVoiceLatency(latency, timings, local)
 
-  private fun updateVoiceLatency(latency: VoiceLatency) {
-    floatingState.value = floatingState.value.copy(voiceLatency = latency)
-    if (com.example.BuildConfig.DEBUG) android.util.Log.d("InstoVoiceLatency", latency.summary())
-  }
+  private fun updateVoiceLatency(latency: VoiceLatency) = latencies.updateVoiceLatency(latency)
 
   private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit) {
     if (offlinePipeline) { needsInternet(); return }
@@ -3325,10 +2937,14 @@ class MainViewModel @JvmOverloads constructor(
   private val contextRefreshTick = MutableStateFlow(0L)
   private val bannerState = MutableStateFlow<Pair<String?, Boolean>>(null to false)
 
-  private var amplitudeJob: Job? = null
-  private var stopDispatchJob: Job? = null
-  private var dynamicSessionJob: Job? = null
-  private var holdSessionJob: Job? = null
+  /** The home screen's recording ([MainRecording]); its jobs are still cancelled in [onCleared]. */
+  private val mainRecording = MainRecording(application, viewModelScope, recorder, recordingState, bannerState,
+    livePreferences = { livePreferences() }, liveContact = { liveContact(it) },
+    log = { type, contactName, durationSeconds, statusLabel -> logAction(type, contactName, durationSeconds, statusLabel) })
+  private var amplitudeJob: Job? by mainRecording::amplitudeJob
+  private var stopDispatchJob: Job? by mainRecording::stopDispatchJob
+  private var dynamicSessionJob: Job? by mainRecording::dynamicSessionJob
+  private var holdSessionJob: Job? by mainRecording::holdSessionJob
   private var audioCallback: AudioDeviceCallback? = null
 
   init {
@@ -3411,13 +3027,7 @@ class MainViewModel @JvmOverloads constructor(
   fun setCarBtAutoVoice(enabled: Boolean) = settings.setCarBtAutoVoice(enabled)
   fun setNightWindowEnabled(enabled: Boolean) = settings.setNightWindowEnabled(enabled)
 
-  fun testEyesFreeCue() {
-    EyesFreeFeedbackManager.playStartCue(
-      getApplication(),
-      uiState.value.preferences.eyesFreeAudioCues,
-    )
-    bannerState.value = "Played start audio & haptic cue." to false
-  }
+  fun testEyesFreeCue() = settings.testEyesFreeCue(uiState.value.preferences.eyesFreeAudioCues)
 
   fun clearLogs() = settings.clearLogs()
 
@@ -3463,192 +3073,11 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  fun startRecording(lockedHandsFree: Boolean = false): Boolean {
-    dynamicSessionJob?.cancel()
-    dynamicSessionJob = null
-    if (recorder.isRecording) return true
-    if (stopDispatchJob?.isActive == true) return false
+  fun startRecording(lockedHandsFree: Boolean = false): Boolean = mainRecording.startRecording(lockedHandsFree)
 
-    val app = getApplication<Application>()
-    val prefs = livePreferences()
+  fun cancelRecording() = mainRecording.cancelRecording()
 
-    val hasMicPermission =
-      ContextCompat.checkSelfPermission(app, Manifest.permission.RECORD_AUDIO) ==
-        PackageManager.PERMISSION_GRANTED
-    if (!hasMicPermission) {
-      EyesFreeFeedbackManager.playErrorCue(app, prefs.eyesFreeAudioCues)
-      bannerState.value = "Microphone permission is required to record voice notes." to true
-      recordingState.value = RecordingUiState.Idle
-      return false
-    }
-
-    val contact = liveContact(prefs)
-    if (contact == null) {
-      EyesFreeFeedbackManager.playErrorCue(app, prefs.eyesFreeAudioCues)
-      bannerState.value = "Pin a WhatsApp contact before recording." to true
-      return false
-    }
-
-    val startResult = recorder.startRecording()
-    if (startResult.isFailure) {
-      EyesFreeFeedbackManager.playErrorCue(app, prefs.eyesFreeAudioCues)
-      bannerState.value =
-        "Microphone unavailable: ${startResult.exceptionOrNull()?.localizedMessage ?: "Hardware error"}" to
-          true
-      recordingState.value = RecordingUiState.Idle
-      return false
-    }
-
-    EyesFreeFeedbackManager.playStartCue(app, prefs.eyesFreeAudioCues)
-
-    launchAmplitudeUpdates(lockedHandsFree)
-    return true
-  }
-
-  private fun launchAmplitudeUpdates(lockedHandsFree: Boolean) {
-    val initialBars = List(24) { 0.14f }
-    recordingState.value =
-      RecordingUiState.Recording(
-        elapsedMs = recorder.elapsedMillis(),
-        amplitudes = initialBars,
-        isLockedHandsFree = lockedHandsFree,
-      )
-
-    amplitudeJob?.cancel()
-    amplitudeJob =
-      viewModelScope.launch {
-        val rolling = initialBars.toMutableList()
-        while (isActive && recorder.isRecording) {
-          val amp = recorder.sampleNormalizedAmplitude()
-          rolling.removeAt(0)
-          rolling.add(amp)
-          val current = recordingState.value
-          val locked = (current as? RecordingUiState.Recording)?.isLockedHandsFree ?: lockedHandsFree
-          recordingState.value =
-            RecordingUiState.Recording(
-              elapsedMs = recorder.elapsedMillis(),
-              amplitudes = rolling.toList(),
-              isLockedHandsFree = locked,
-            )
-          delay(65L)
-        }
-      }
-  }
-
-  fun cancelRecording() {
-    holdSessionJob?.cancel()
-    holdSessionJob = null
-    dynamicSessionJob?.cancel()
-    dynamicSessionJob = null
-    stopDispatchJob?.cancel()
-    stopDispatchJob = null
-    amplitudeJob?.cancel()
-    amplitudeJob = null
-    recorder.cancelRecording()
-    recordingState.value = RecordingUiState.Idle
-    bannerState.value = "Voice recording cancelled." to false
-  }
-
-  fun stopAndSendRecording(onComplete: (Boolean) -> Unit = {}) {
-    // Detach (don't cancel mid-flight): the hold session itself may be the caller.
-    holdSessionJob.also { holdSessionJob = null }?.cancel()
-    dynamicSessionJob?.cancel()
-    dynamicSessionJob = null
-    if (!recorder.isRecording) {
-      recordingState.value = RecordingUiState.Idle
-      onComplete(false)
-      return
-    }
-    if (stopDispatchJob?.isActive == true) return
-
-    stopDispatchJob =
-      viewModelScope.launch {
-        val remainingMs = recorder.remainingMinDurationMillis(minDurationMs = 650L)
-        recordingState.value = RecordingUiState.Sending
-        if (remainingMs > 0L) {
-          delay(remainingMs)
-        }
-
-        val elapsedSec = ((recorder.elapsedMillis() / 1000L).toInt()).coerceAtLeast(1)
-        amplitudeJob?.cancel()
-        amplitudeJob = null
-
-        val prefs = livePreferences()
-        // MediaRecorder.stop() finalizes the MP4 container: it can block for a while, so not on the main thread.
-        val recordedAudio = withContext(Dispatchers.IO) { recorder.stopRecording() }
-        if (recordedAudio == null) {
-          recordingState.value = RecordingUiState.Idle
-          EyesFreeFeedbackManager.playErrorCue(getApplication(), prefs.eyesFreeAudioCues)
-          bannerState.value = "Recording failed to save audio." to true
-          onComplete(false)
-          return@launch
-        }
-
-        val contact = liveContact(prefs)
-        if (contact == null) {
-          recordedAudio.file.delete()
-          recordingState.value = RecordingUiState.Idle
-          EyesFreeFeedbackManager.playErrorCue(getApplication(), prefs.eyesFreeAudioCues)
-          bannerState.value = "No target contact pinned." to true
-          onComplete(false)
-          return@launch
-        }
-
-        // Automatic Send only with the same checks as the floating panel: this chat (name and number) and this exact
-        // recording. Without a connected Accessibility service (or with an unverifiable AMR fallback) the share opens
-        // unarmed, as before, and the banner asks for the Send tap.
-        val autoSend = com.example.assist.MainAudioSendPolicy.autoSend(
-          accessibilityEnabled = PingAutoSendAccessibilityService.isEnabled(getApplication()),
-          accessibilityConnected = PingAutoSendAccessibilityService.isConnected(),
-          fileName = recordedAudio.file.name,
-        )
-
-        com.example.phone.ActionRepeatMemory.markOther()
-        val dispatchResult =
-          WhatsAppDispatcher.sendWhatsAppAudio(
-            context = getApplication(),
-            phoneNumber = contact.phoneNumber,
-            audioFile = recordedAudio.file,
-            preferredFlavor = prefs.preferredFlavor,
-            isAutoSendServiceEnabled = autoSend,
-            boomerangReturn = prefs.boomerangReturnEnabled,
-            mimeType = recordedAudio.mimeType,
-            recipientName = contact.displayName.takeIf { autoSend },
-          )
-
-        recordingState.value = RecordingUiState.Idle
-
-        val success =
-          when (dispatchResult) {
-            is DispatchResult.AudioDispatched -> {
-              if (!dispatchResult.autoSendArmed) {
-                EyesFreeFeedbackManager.playSentCue(getApplication(), prefs.eyesFreeAudioCues)
-              }
-              val status =
-                when {
-                  dispatchResult.autoSendArmed -> "Auto-sending ${elapsedSec}s audio"
-                  dispatchResult.usedChooserFallback -> "Choose app to send ${elapsedSec}s audio"
-                  else -> "Audio de ${elapsedSec}s listo en WhatsApp: tocá Enviar para mandarlo."
-                }
-              logAction(
-                type = PingActionType.AUDIO_SENT,
-                contactName = contact.displayName,
-                durationSeconds = elapsedSec,
-                statusLabel = status,
-              )
-              bannerState.value = status to false
-              true
-            }
-            is DispatchResult.Error -> {
-              EyesFreeFeedbackManager.playErrorCue(getApplication(), prefs.eyesFreeAudioCues)
-              bannerState.value = dispatchResult.message to true
-              false
-            }
-            else -> false
-          }
-        onComplete(success)
-      }
-  }
+  fun stopAndSendRecording(onComplete: (Boolean) -> Unit = {}) = mainRecording.stopAndSendRecording(onComplete)
 
   private fun logAction(
     type: PingActionType,
@@ -3699,7 +3128,6 @@ class MainViewModel @JvmOverloads constructor(
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L
     /** The Instinct choice once the phone, and Gemini if it was asked, found no action of their own. */
-    private const val BUSY_FOR_REPEAT = "Terminá o cancelá el pedido en curso antes de repetir una acción."
     private const val INSTINCT_CHOICE_STATUS = "No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?"
     private const val INSTINCT_UNRECOGNIZED_TEXT_STATUS = "No lo reconocí como orden del teléfono. ¿Lo envío a Instinct o lo editás?"
     private const val INSTINCT_UNRECOGNIZED_AUDIO_STATUS =

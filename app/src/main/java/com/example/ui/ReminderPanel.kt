@@ -1,0 +1,88 @@
+package com.example.ui
+
+import android.app.Application
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * The panel's reminders («Recordame … cuando …», 1.38.0): the draft waiting for «Guardar», its answer and the list,
+ * extracted from [MainViewModel] without changing behaviour. Launches in [viewModelScope], writes the view model's own
+ * [floatingState] and reads the current request from [floatingSession].
+ */
+internal class ReminderPanel(
+  private val application: Application,
+  private val viewModelScope: CoroutineScope,
+  private val floatingSession: FloatingSessionController,
+  private val floatingState: MutableStateFlow<FloatingAssistantState>,
+) {
+  private val sessions get() = floatingSession.lifecycle
+  private val floatingGeneration: Long get() = floatingSession.generation
+  private val floatingPaused: Boolean get() = floatingSession.paused
+
+  /** «Recordame … cuando …» waiting for «Guardar» (1.38.0); in memory only, gone with the request. */
+  var pendingReminder: com.example.phone.UserReminderDraft? = null
+
+  /** Shows the reminder to confirm: what it will say, when, until when; and what blocks it, with how to fix it. */
+  fun offerReminder(asked: com.example.phone.UserReminderDraft) {
+    val generation = floatingGeneration
+    val app = application
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
+    viewModelScope.launch {
+      val (draft, blocker) = withContext(Dispatchers.IO) {
+        com.example.phone.UserReminders.withSources(app, asked) to
+          (asked.spec()?.let { com.example.phone.UserReminders.blocker(app, it) } ?: com.example.phone.UserReminderParser.UNCLEAR)
+      }
+      if (generation != floatingGeneration || floatingPaused) return@launch
+      pendingReminder = draft
+      sessions.transition(generation, com.example.session.SessionState.AWAITING_CONFIRMATION)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null,
+        status = draft.confirmation(System.currentTimeMillis()),
+        error = blocker?.let { "${draft.confirmation(System.currentTimeMillis())} $it" }, needsConfirmation = true,
+        reminderPreview = true, reminderBlocked = blocker != null)
+    }
+  }
+
+  /** «Guardar» or «Cancelar» on a reminder. Saved off the main thread; nothing is saved without «Guardar». */
+  fun resolveReminder(draft: com.example.phone.UserReminderDraft, accept: Boolean) {
+    val blocked = floatingState.value.reminderBlocked
+    dropReminder()
+    if (!accept || blocked) {
+      sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = "No guardé el recordatorio.", error = null)
+      return
+    }
+    val generation = floatingGeneration
+    val app = application
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
+    viewModelScope.launch {
+      val failure = withContext(Dispatchers.IO) { runCatching { com.example.phone.UserReminders.save(app, draft) }.getOrElse { "No se pudo guardar el recordatorio." } }
+      if (generation != floatingGeneration) return@launch
+      sessions.transition(generation, if (failure == null) com.example.session.SessionState.COMPLETED else com.example.session.SessionState.FAILED)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE,
+        status = if (failure == null) "Listo, guardé el recordatorio. Lo ves en Ajustes → Recordatorios." else null, error = failure)
+    }
+  }
+
+  fun dropReminder() {
+    if (pendingReminder == null && !floatingState.value.reminderPreview) return
+    pendingReminder = null
+    floatingState.value = floatingState.value.copy(needsConfirmation = false, reminderPreview = false, reminderBlocked = false)
+  }
+
+  /** «¿Qué recordatorios tengo?», «borrá el recordatorio de la ropa»: answered on the panel, read off the main thread. */
+  fun answerReminders(read: (Application) -> String) {
+    val generation = floatingGeneration
+    val app = application
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
+    viewModelScope.launch {
+      val reply = withContext(Dispatchers.IO) { runCatching { read(app) }.getOrElse { "No pude leer los recordatorios." } }
+      if (generation != floatingGeneration || floatingPaused) return@launch
+      sessions.transition(generation, com.example.session.SessionState.COMPLETED)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, status = reply,
+        answer = com.example.phone.InfoAnswer.text("Recordatorios", reply), error = null)
+    }
+  }
+}
