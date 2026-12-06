@@ -57,7 +57,7 @@ class UserRemindersSection(private val access: UserReminderAccess) : BackupSecti
       return List(array.length()) { index ->
         val item = array.getJSONObject(index)
         val line = item.getString("line")
-        val spec = ContextRuleSpec.parse(line)
+        val spec = ContextRuleSpec.parse(line, allowPlace = true)
         val end = item.optLong("expiresAt", 0L)
         require(spec != null && InstinctNotice.text(spec.action)?.let(InstinctNotice::valid) == true && end > 0 &&
           item.get("enabled") is Boolean && item.get("once") is Boolean) { "Recordatorio inválido en el respaldo." }

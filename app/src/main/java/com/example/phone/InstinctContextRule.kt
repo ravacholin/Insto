@@ -3,7 +3,9 @@ package com.example.phone
 import java.util.Calendar
 
 internal enum class ContextSignal {
-  BATTERY, CHARGING, WIFI, ONLINE, MEDIA, CALENDAR, HEADPHONES, TIME, UNLOCK
+  BATTERY, CHARGING, WIFI, ONLINE, MEDIA, CALENDAR, HEADPHONES, TIME, UNLOCK,
+  /** At «casa» or «trabajo» (1.39.0): the person's reminders only ([PlaceRules]); never Instinct's rules. */
+  PLACE,
 }
 
 internal data class ContextSnapshot(
@@ -16,6 +18,8 @@ internal data class ContextSnapshot(
   val headphones: Boolean? = null,
   val minute: Int = 0,
   val unlock: Boolean = false,
+  /** At each place, by [Place.code]; a place without data is missing (1.39.0). */
+  val places: Map<Int, Boolean>? = null,
 )
 
 internal data class ContextCondition(
@@ -34,6 +38,7 @@ internal data class ContextCondition(
     ContextSignal.HEADPHONES -> state.headphones?.let { it == expected }
     ContextSignal.TIME -> hours?.contains(state.minute)
     ContextSignal.UNLOCK -> state.unlock
+    ContextSignal.PLACE -> state.places?.get(threshold % Place.PRESENCE)?.let { it == expected }
   }
 }
 
@@ -88,17 +93,22 @@ internal data class ContextRuleSpec(
     val conditionForms: List<String> = listOf("batería menor de N por ciento", "batería mayor de N por ciento",
       "horario HH:MM a HH:MM") + phrases.keys
     private val normalizedPhrases = phrases.mapKeys { PhoneCommandParser.normalize(it.key) }
+    private val placePhrases = PlaceRules.grammar.mapKeys { PhoneCommandParser.normalize(it.key) }
 
     fun isOrder(line: String): Boolean = head.containsMatchIn(line.trimStart())
 
-    fun parse(line: String): ContextRuleSpec? {
+    /**
+     * [allowPlace] (1.39.0): the place conditions («llegada a casa», «salida del trabajo», «en casa») are read only for
+     * the person's reminders and the rules already stored; never for an order of Instinct.
+     */
+    fun parse(line: String, allowPlace: Boolean = false): ContextRuleSpec? {
       if (line.length > 420 || line.any { it.isISOControl() || it == '\u2028' || it == '\u2029' } || !InstinctAck.safe(line)) return null
       val match = form.matchEntire(line.trim()) ?: return null
       val expression = PhoneCommandParser.normalizeForClock(match.groupValues[1])
       val suffix = duration.find(expression)
       val days = if (suffix == null) MAX_DAYS else suffix.groupValues[1].toIntOrNull()?.takeIf { it in 1..MAX_DAYS } ?: return null
       val conditions = expression.substring(0, suffix?.range?.first ?: expression.length).split(" y ")
-        .takeIf { it.size in 1..3 }?.map { condition(it.trim()) ?: return null } ?: return null
+        .takeIf { it.size in 1..3 }?.map { condition(it.trim(), allowPlace) ?: return null } ?: return null
       if (conditions.distinctBy { it.signal }.size != conditions.size) return null
       val action = match.groupValues[2].trim()
       if ('|' in action || isOrder(action) || InstinctQuestion.isRelated(action)) return null
@@ -111,8 +121,9 @@ internal data class ContextRuleSpec(
       return conditions.takeIf { it.distinctBy { c -> c.signal }.size == it.size }
     }
 
-    private fun condition(text: String): ContextCondition? {
+    private fun condition(text: String, allowPlace: Boolean = false): ContextCondition? {
       normalizedPhrases[text]?.let { return it }
+      if (allowPlace) placePhrases[text]?.let { return it }
       battery.matchEntire(text)?.let {
         val percent = it.groupValues[2].toInt().takeIf { value -> value in 0..100 } ?: return null
         return ContextCondition(ContextSignal.BATTERY, it.groupValues[1] == "menor", percent)

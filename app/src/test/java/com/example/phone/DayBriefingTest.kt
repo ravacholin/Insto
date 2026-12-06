@@ -1,0 +1,75 @@
+package com.example.phone
+
+import java.util.Calendar
+import java.util.TimeZone
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** «¿Cómo viene el día?» (1.39.0): the phrases and the card, from simulated sources. JVM only. */
+class DayBriefingTest {
+  private val zone = TimeZone.getTimeZone("UTC")
+  private fun at(day: Int, hour: Int, minute: Int = 0) =
+    Calendar.getInstance(zone).apply { clear(); set(2026, Calendar.DECEMBER, day, hour, minute) }.timeInMillis
+  private fun event(id: Long, title: String, day: Int, hour: Int, hours: Int = 1) =
+    DayBriefing.Event(id, title, at(day, hour), at(day, hour + hours))
+
+  @Test fun `the phrases, and the agenda query stays as it was`() {
+    listOf("¿Cómo viene el día?", "Resumen del día", "¿Qué me espera hoy?", "che, cómo viene el día").forEach {
+      assertEquals(it, BriefingDay.TODAY, DayBriefingParser.parse(it))
+    }
+    listOf("¿Cómo viene mañana?", "Resumen de mañana").forEach { assertEquals(it, BriefingDay.TOMORROW, DayBriefingParser.parse(it)) }
+    listOf("¿Qué tengo hoy?", "Qué tengo mañana", "cómo viene el partido", "no me digas cómo viene el día")
+      .forEach { assertNull(it, DayBriefingParser.parse(it)) }
+  }
+
+  @Test fun `every section from the sources, empty ones left out`() {
+    val now = at(7, 8)
+    val card = DayBriefing.build(BriefingDay.TODAY, now, zone, DayBriefing.Sources(
+      weather = "Máxima 28 °C",
+      agenda = DayBriefing.Agenda.Events(listOf(event(1, "Dentista", 7, 10), event(2, "Clase", 8, 9))),
+      nextAlarm = at(7, 9, 30),
+      running = listOf(DayBriefing.Running("Temporizador 10 min", at(7, 8, 10), timer = true)),
+      reminders = listOf("Sacar la ropa · la próxima vez que llegues a casa")))
+    assertEquals(DayBriefing.LABEL_TODAY, card.label)
+    assertEquals(listOf("Clima", "10:00", "Alarma", "En curso", "Recordatorios"), card.rows.map { it.lead })
+    assertTrue(card.rows.all { it.action != null })
+    assertTrue(card.spoken, card.spoken.contains("Dentista a las 10:00"))
+    val empty = DayBriefing.build(BriefingDay.TODAY, now, zone, DayBriefing.Sources())
+    assertEquals(listOf("No tengo nada anotado para hoy."), empty.rows.map { it.text })
+  }
+
+  @Test fun `five events at most, then y N mas`() {
+    val events = (0 until 7).map { event(it.toLong(), "E$it", 7, 9 + it) }
+    val card = DayBriefing.build(BriefingDay.TODAY, at(7, 8), zone, DayBriefing.Sources(agenda = DayBriefing.Agenda.Events(events)))
+    assertEquals(6, card.rows.size)
+    assertEquals("y 2 más", card.rows.last().text)
+  }
+
+  @Test fun `without the calendar permission it says so`() {
+    val card = DayBriefing.build(BriefingDay.TODAY, at(7, 8), zone, DayBriefing.Sources(agenda = DayBriefing.Agenda.NoAccess))
+    assertEquals(DayBriefing.NO_CALENDAR, card.rows.single().text)
+  }
+
+  @Test fun `after 18 the rest of the day and tomorrow's first item`() {
+    val events = listOf(event(1, "Almuerzo", 7, 13), event(2, "Cena", 7, 21), event(3, "Clase", 8, 9))
+    val evening = DayBriefing.build(BriefingDay.TODAY, at(7, 18, 30), zone, DayBriefing.Sources(agenda = DayBriefing.Agenda.Events(events)))
+    assertEquals(listOf("Cena", "Clase a las 9:00"), evening.rows.map { it.text })
+    assertEquals("Mañana", evening.rows.last().lead)
+    val afternoon = DayBriefing.build(BriefingDay.TODAY, at(7, 17, 59), zone, DayBriefing.Sources(agenda = DayBriefing.Agenda.Events(events)))
+    assertEquals(listOf("Almuerzo", "Cena"), afternoon.rows.map { it.text })
+    val tomorrow = DayBriefing.build(BriefingDay.TOMORROW, at(7, 20), zone, DayBriefing.Sources(agenda = DayBriefing.Agenda.Events(events)))
+    assertEquals(listOf("Clase"), tomorrow.rows.map { it.text })
+    assertFalse(tomorrow.rows.any { it.lead == "Mañana" })
+  }
+
+  @Test fun `timers come from the journal and end`() {
+    val now = at(7, 8)
+    val entries = listOf(PanelHistory.Entry("t", PhoneCommand.Timer(600), "Temporizador", at(7, 7, 55), OutcomeVerdict.VERIFIED),
+      PanelHistory.Entry("o", PhoneCommand.Timer(60), "Temporizador", at(7, 7, 0), OutcomeVerdict.VERIFIED))
+    val running = DayBriefing.running(entries, ModeKind.DND to at(7, 9), now)
+    assertEquals(listOf("Temporizador 10 min", "No molestar"), running.map { it.label })
+  }
+}

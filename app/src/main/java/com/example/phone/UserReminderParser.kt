@@ -29,15 +29,18 @@ internal data class UserReminderDraft(
   internal val conditions: List<ContextCondition>,
   val repeat: Boolean,
   val days: Int,
+  /** How Insto will know each place (1.39.0): «wifi de casa», «ubicación del trabajo»; shown in the confirmation. */
+  val placeSources: Map<Int, String> = emptyMap(),
 ) {
   /** The rule's line, in the same grammar as Instinct's: «cuando <condiciones> por N días: avisarme <texto>». */
   internal fun spec(): ContextRuleSpec? =
     ContextRuleSpec.parse("cuando ${conditions.joinToString(" y ", transform = UserReminderParser::phrase)} por $days días: " +
-      "${InstinctNotice.PHRASE} $text")
+      "${InstinctNotice.PHRASE} $text", allowPlace = true)
 
   /** «Te aviso "sacar la ropa" la próxima vez que desbloquees el teléfono. Vence el sáb 12/12.» */
   fun confirmation(now: Long, zone: TimeZone = TimeZone.getDefault()): String =
-    "Te aviso «$text» ${if (repeat) "cada vez que" else "la próxima vez que"} ${UserReminderParser.describe(conditions)}. " +
+    "Te aviso «$text» ${if (repeat) "cada vez que" else "la próxima vez que"} ${UserReminderParser.describe(conditions)}" +
+      (placeSources.takeIf { it.isNotEmpty() }?.values?.joinToString(", ", prefix = " (", postfix = ")") ?: "") + ". " +
       "Vence el ${UserReminderParser.day(now + days * 86_400_000L, zone)}."
 }
 
@@ -45,7 +48,7 @@ internal object UserReminderParser {
   const val DEFAULT_DAYS = 7
   const val MAX_TEXT = 120
 
-  const val UNCLEAR = "No entendí cuándo avisarte. Probá con «cuando desbloquee el teléfono», «cuando me ponga los auriculares», " +
+  const val UNCLEAR = "No entendí cuándo avisarte. Probá con «cuando desbloquee el teléfono», «cuando llegue a casa», «cuando me ponga los auriculares», " +
     "«cuando enchufe el cargador», «cuando me conecte al wifi», «cuando la batería baje del 20» o «cuando termine la reunión»."
   const val NO_TEXT = "¿Qué querés que te recuerde? Por ejemplo: «recordame sacar la ropa cuando desbloquee el teléfono»."
   const val REFUSED = "El pedido contiene una negación. No guardé ningún recordatorio; decime qué querés que te recuerde."
@@ -140,7 +143,7 @@ internal object UserReminderParser {
       return ContextCondition(ContextSignal.TIME, hours = QuietHours(start, (start + 30) % (24 * 60)))
     }
     for ((pattern, build) in conditions) pattern.matchEntire(text)?.let { return build(it) }
-    return null
+    return PlaceRules.spoken(text)
   }
 
   /** The condition in the rules' grammar ([ContextRuleSpec.parse] reads it back). */
@@ -154,6 +157,7 @@ internal object UserReminderParser {
     ContextSignal.CALENDAR -> if (condition.expected) "evento en curso" else "sin evento en curso"
     ContextSignal.BATTERY -> "batería ${if (condition.expected) "menor" else "mayor"} de ${condition.threshold} por ciento"
     ContextSignal.TIME -> condition.hours!!.let { "horario ${clock(it.start)} a ${clock(it.end)}" }
+    ContextSignal.PLACE -> PlaceRules.phrase(condition)
   }
 
   /** «desbloquees el teléfono y te conectes al wifi»: what the person said, for the confirmation and the list. */
@@ -168,6 +172,7 @@ internal object UserReminderParser {
       ContextSignal.CALENDAR -> if (c.expected) "empiece un evento del calendario" else "termine el evento del calendario en curso"
       ContextSignal.BATTERY -> if (c.expected) "la batería baje del ${c.threshold} %" else "la batería supere el ${c.threshold} %"
       ContextSignal.TIME -> "sean las ${clock(c.hours!!.start)}"
+      ContextSignal.PLACE -> PlaceRules.describe(c)
     }
   }
 
@@ -183,6 +188,7 @@ internal object UserReminderParser {
       ContextSignal.CALENDAR -> if (c.expected) "Empezó un evento" else "Terminó el evento en curso"
       ContextSignal.BATTERY -> if (c.expected) "La batería bajó del ${c.threshold} %" else "La batería superó el ${c.threshold} %"
       ContextSignal.TIME -> "Son las ${clock(c.hours!!.start)}"
+      ContextSignal.PLACE -> PlaceRules.notice(c)
     }
   }
 

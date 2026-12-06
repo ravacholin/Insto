@@ -1,0 +1,312 @@
+package com.example.phone
+
+import android.Manifest
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.LocationManager
+import android.net.wifi.WifiManager
+import android.os.Build
+import java.io.File
+import java.util.Locale
+import org.json.JSONObject
+
+/**
+ * «Recordame … cuando llegue a casa / salga del trabajo / esté en casa» (1.39.0): the person's reminders only, never
+ * Instinct's rules ([ContextRuleSpec.parse] reads these conditions only with `allowPlace`). A place is «casa» or
+ * «trabajo» of Ajustes → Lugares.
+ */
+internal enum class Place(val code: Int, val alias: String, val noun: String, val at: String, val from: String) {
+  HOME(0, "casa", "casa", "a casa", "de casa"),
+  WORK(1, "trabajo", "el trabajo", "al trabajo", "del trabajo");
+
+  companion object {
+    fun of(code: Int): Place? = entries.firstOrNull { it.code == code % PRESENCE }
+    fun alias(alias: String): Place? = entries.firstOrNull { it.alias == alias }
+    /** Added to a place's code in [ContextCondition.threshold]: «esté en casa» (presence) rather than «llegue a casa». */
+    const val PRESENCE = 10
+  }
+}
+
+/** The pure part: the conditions, their words, and whether the person is at a place. */
+internal object PlaceRules {
+  /** Leaving a place by its wifi: disconnected for more than this (a short drop is not leaving). */
+  const val LEAVE_MARGIN_MILLIS = 3 * 60_000L
+  /** The fallback without wifi: a proximity alert of this radius around the geocoded address. */
+  const val RADIUS_METERS = 150f
+
+  fun arrive(place: Place) = ContextCondition(ContextSignal.PLACE, true, place.code)
+  fun leave(place: Place) = ContextCondition(ContextSignal.PLACE, false, place.code)
+  fun presence(place: Place) = ContextCondition(ContextSignal.PLACE, true, place.code + Place.PRESENCE)
+
+  fun place(condition: ContextCondition): Place? = if (condition.signal == ContextSignal.PLACE) Place.of(condition.threshold) else null
+  fun isPresence(condition: ContextCondition) = condition.signal == ContextSignal.PLACE && condition.threshold >= Place.PRESENCE
+
+  /** The rules' grammar for [ContextRuleSpec.parse]: «llegada a casa», «salida del trabajo», «en casa». */
+  val grammar: Map<String, ContextCondition> = Place.entries.flatMap { p ->
+    listOf("llegada ${p.at}" to arrive(p), "salida ${p.from}" to leave(p), "en ${p.noun}" to presence(p))
+  }.toMap()
+
+  fun phrase(c: ContextCondition): String {
+    val p = place(c) ?: return "en casa"
+    return when {
+      isPresence(c) -> "en ${p.noun}"
+      c.expected -> "llegada ${p.at}"
+      else -> "salida ${p.from}"
+    }
+  }
+
+  /** «llegues a casa», «salgas del trabajo», «estés en casa». */
+  fun describe(c: ContextCondition): String {
+    val p = place(c) ?: return "estés en casa"
+    return when {
+      isPresence(c) -> "estés en ${p.noun}"
+      c.expected -> "llegues ${p.at}"
+      else -> "salgas ${p.from}"
+    }
+  }
+
+  fun notice(c: ContextCondition): String {
+    val p = place(c) ?: return "Estás en casa"
+    return when {
+      isPresence(c) -> "Estás en ${p.noun}"
+      c.expected -> "Llegaste ${p.at}"
+      else -> "Saliste ${p.from}"
+    }
+  }
+
+  /** The panel's words, already normalized: «llegue a casa», «salga del trabajo», «este en casa». */
+  private val spoken = listOf(
+    Regex("^(?:llegue|vuelva|este llegando) (?:a (?:mi )?casa)$") to { arrive(Place.HOME) },
+    Regex("^(?:llegue|este llegando) (?:al|a mi) trabajo$") to { arrive(Place.WORK) },
+    Regex("^(?:salga|me vaya) de (?:mi )?casa$") to { leave(Place.HOME) },
+    Regex("^(?:salga|me vaya) del trabajo$") to { leave(Place.WORK) },
+    Regex("^(?:este|estes) en (?:mi )?casa$") to { presence(Place.HOME) },
+    Regex("^(?:este|estes) en el trabajo$") to { presence(Place.WORK) },
+  )
+
+  fun spoken(text: String): ContextCondition? = spoken.firstOrNull { it.first.matches(text) }?.second?.invoke()
+
+  /** How Insto knows it: «wifi de casa» or «ubicación de casa», for the confirmation. */
+  fun source(place: Place, wifi: Boolean) = (if (wifi) "wifi " else "ubicación ") + place.from
+
+  /** A place's wifi as last seen: connected or not, and since when. */
+  data class WifiState(val connected: Boolean, val changedAt: Long)
+
+  /** The state after reading the wifi now: it changes only when the connection did. */
+  fun step(previous: WifiState?, connected: Boolean, now: Long): WifiState = when {
+    previous == null -> WifiState(connected, now - LEAVE_MARGIN_MILLIS)
+    previous.connected != connected -> WifiState(connected, now)
+    else -> previous
+  }
+
+  /** At the place: connected, or disconnected for less than [LEAVE_MARGIN_MILLIS]. */
+  fun present(state: WifiState, now: Long): Boolean = state.connected || now - state.changedAt < LEAVE_MARGIN_MILLIS
+
+  /** When to read again so that leaving is seen at the end of the margin; null when nothing is pending. */
+  fun nextCheck(state: WifiState, now: Long): Long? =
+    if (!state.connected && now - state.changedAt < LEAVE_MARGIN_MILLIS) state.changedAt + LEAVE_MARGIN_MILLIS else null
+
+  /** «"Casa 5G"» → «Casa 5G»; Android's unknown network is no network. */
+  fun ssid(raw: String?): String? = raw?.trim()?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "<unknown ssid>" && it.length <= 64 }
+}
+
+/**
+ * The Android side: the saved wifi of each place («Usar el wifi de casa», in `saved_places` with the addresses, and
+ * in backups), what was seen of it, and the proximity alerts of the fallback. Nothing leaves the phone except the one
+ * geocoding of an address by Android's [Geocoder], cached until the address changes.
+ */
+internal object PlaceTriggers {
+  private val lock = Any()
+  /** The alerts added since the process started (the system drops them at a reboot): added once, not at every evaluation. */
+  private val registered = java.util.Collections.synchronizedSet(HashSet<Place>())
+  const val ACTION_PROXIMITY = "com.example.phone.PLACE_PROXIMITY"
+  const val EXTRA_PLACE = "place"
+  const val WIFI = "wifi"
+  const val LOCATION = "ubicacion"
+
+  private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("saved_places", Context.MODE_PRIVATE)
+
+  fun wifi(context: Context, place: Place): String? = prefs(context).getString("wifi:${place.alias}", null)
+
+  /** «wifi» or «ubicacion»: what the person chose for [place] (the wifi when one is saved and nothing else was said). */
+  fun source(context: Context, place: Place): String =
+    prefs(context).getString("source:${place.alias}", null) ?: if (wifi(context, place) != null) WIFI else LOCATION
+
+  /** «Usar el wifi de casa»: the network connected now. Null when saved; else why not. */
+  fun useCurrentWifi(context: Context, place: Place): String? {
+    if (!locationGranted(context)) return "Falta el permiso de ubicación: Android lo pide para leer el nombre del wifi."
+    if (!locationOn(context)) return "La ubicación del teléfono está apagada: Android la necesita para leer el nombre del wifi."
+    val ssid = currentSsid(context) ?: return "No estás conectado a un wifi ahora."
+    saveWifi(context, place, ssid)
+    return null
+  }
+
+  fun saveWifi(context: Context, place: Place, ssid: String?) {
+    prefs(context).edit().apply {
+      if (ssid == null) remove("wifi:${place.alias}").putString("source:${place.alias}", LOCATION)
+      else putString("wifi:${place.alias}", ssid).putString("source:${place.alias}", WIFI)
+    }.commit()
+    registered.remove(place)
+    InstinctContextScheduler.signal(context)
+  }
+
+  /** Restored from a backup: the network's name and the choice, nothing else. */
+  fun restore(context: Context, place: Place, ssid: String?, source: String?) {
+    prefs(context).edit().apply {
+      if (ssid == null) remove("wifi:${place.alias}") else putString("wifi:${place.alias}", ssid)
+      if (source == null) remove("source:${place.alias}") else putString("source:${place.alias}", source)
+    }.commit()
+  }
+
+  fun locationGranted(context: Context) =
+    context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+  fun backgroundGranted(context: Context) = Build.VERSION.SDK_INT < 29 ||
+    context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+  fun locationOn(context: Context) = runCatching {
+    context.getSystemService(LocationManager::class.java)?.let { if (Build.VERSION.SDK_INT >= 28) it.isLocationEnabled else true }
+  }.getOrNull() == true
+
+  @Suppress("DEPRECATION")
+  fun currentSsid(context: Context): String? = runCatching {
+    PlaceRules.ssid(context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.ssid)
+  }.getOrNull()
+
+  /** What stops a reminder at [place] from working; null when nothing does. */
+  fun blocker(context: Context, place: Place): String? {
+    val address = SavedPlacesRepository(context).address(place.alias)
+    if (source(context, place) == WIFI && wifi(context, place) != null) {
+      if (!locationGranted(context)) return "Falta el permiso de ubicación para reconocer el wifi ${place.from}. Concedelo en Ajustes → Lugares."
+      if (!locationOn(context)) return "La ubicación del teléfono está apagada: sin ella Android no dice el nombre del wifi."
+      return null
+    }
+    if (address == null) return "Primero guardá la dirección ${place.from} o su wifi en Ajustes → Lugares."
+    if (!locationGranted(context) || !backgroundGranted(context))
+      return "Para avisarte sin el wifi ${place.from} necesito la ubicación «todo el tiempo». Activala en Ajustes → Lugares, " +
+        "o mejor usá el wifi ${place.from}."
+    return null
+  }
+
+  /** At each place now, for the rules' evaluation; a place whose state is unknown is left out. */
+  fun presence(context: Context, now: Long): Map<Int, Boolean> = synchronized(lock) {
+    val state = read(context)
+    val out = HashMap<Int, Boolean>()
+    val ssid = if (locationGranted(context)) currentSsid(context) else null
+    for (place in Place.entries) {
+      if (source(context, place) == WIFI) {
+        val saved = wifi(context, place) ?: continue
+        if (!locationGranted(context) || !locationOn(context)) continue
+        val wifi = PlaceRules.step(state.wifi[place], ssid == saved, now)
+        state.wifi[place] = wifi
+        out[place.code] = PlaceRules.present(wifi, now)
+      } else state.geo[place]?.let { out[place.code] = it }
+    }
+    write(context, state)
+    out
+  }
+
+  /** When to evaluate again to see a departure at the end of its margin. */
+  fun nextCheck(context: Context, now: Long): Long? = synchronized(lock) {
+    read(context).wifi.values.mapNotNull { PlaceRules.nextCheck(it, now) }.minOrNull()
+  }
+
+  /** A proximity alert: inside or outside [place]'s radius. */
+  fun entered(context: Context, place: Place, inside: Boolean) = synchronized(lock) {
+    val state = read(context)
+    state.geo[place] = inside
+    write(context, state)
+  }
+
+  /**
+   * The proximity alerts follow the live reminders: one per place that has a reminder and no wifi; all removed when no
+   * place reminder is left. Called by each evaluation.
+   */
+  fun sync(context: Context, rules: List<ContextRule>) {
+    val app = context.applicationContext
+    val manager = app.getSystemService(LocationManager::class.java) ?: return
+    val wanted = rules.flatMap { it.spec.conditions }.mapNotNull(PlaceRules::place).toSet()
+      .filter { source(app, it) != WIFI || wifi(app, it) == null }.toSet()
+    for (place in Place.entries) {
+      val pending = proximityIntent(app, place)
+      if (place !in wanted || !locationGranted(app) || !backgroundGranted(app)) {
+        if (registered.remove(place)) runCatching { manager.removeProximityAlert(pending) }
+        continue
+      }
+      if (place in registered) continue
+      val point = geocode(app, place) ?: continue
+      try { manager.addProximityAlert(point.first, point.second, PlaceRules.RADIUS_METERS, -1, pending); registered += place }
+      catch (_: SecurityException) { /* The permission changed after the check. */ }
+      catch (_: IllegalArgumentException) { /* No provider for proximity alerts. */ }
+    }
+    if (wanted.isEmpty()) synchronized(lock) { read(app).also { it.geo.clear(); write(app, it) } }
+  }
+
+  private fun proximityIntent(context: Context, place: Place): PendingIntent =
+    // Mutable: the system adds whether the phone entered or left the radius.
+    PendingIntent.getBroadcast(context, 7100 + place.code, Intent(context, PlaceProximityReceiver::class.java)
+      .setAction(ACTION_PROXIMITY).putExtra(EXTRA_PLACE, place.alias),
+      PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+
+  /** The address's point, geocoded once and cached until the address changes. */
+  private fun geocode(context: Context, place: Place): Pair<Double, Double>? {
+    val address = SavedPlacesRepository(context).address(place.alias) ?: return null
+    val file = File(context.noBackupFilesDir, "place-geocode.json")
+    val cache = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+    cache.optJSONObject(place.alias)?.takeIf { it.optString("address") == address }?.let {
+      return it.getDouble("lat") to it.getDouble("lon")
+    }
+    if (!Geocoder.isPresent()) return null
+    @Suppress("DEPRECATION")
+    val found = runCatching { Geocoder(context, Locale.forLanguageTag("es-AR")).getFromLocationName(address, 1)?.firstOrNull() }.getOrNull()
+      ?: return null
+    cache.put(place.alias, JSONObject().put("address", address).put("lat", found.latitude).put("lon", found.longitude))
+    runCatching { file.writeText(cache.toString()) }
+    return found.latitude to found.longitude
+  }
+
+  private class State(val wifi: MutableMap<Place, PlaceRules.WifiState>, val geo: MutableMap<Place, Boolean>)
+
+  private fun read(context: Context): State {
+    val json = runCatching { JSONObject(File(context.noBackupFilesDir, "place-presence.json").readText()) }.getOrDefault(JSONObject())
+    val wifi = HashMap<Place, PlaceRules.WifiState>()
+    val geo = HashMap<Place, Boolean>()
+    for (place in Place.entries) {
+      json.optJSONObject("wifi")?.optJSONObject(place.alias)?.let {
+        wifi[place] = PlaceRules.WifiState(it.optBoolean("connected"), it.optLong("changedAt"))
+      }
+      json.optJSONObject("geo")?.takeIf { it.has(place.alias) }?.let { geo[place] = it.getBoolean(place.alias) }
+    }
+    return State(wifi, geo)
+  }
+
+  private fun write(context: Context, state: State) {
+    val wifi = JSONObject()
+    state.wifi.forEach { (place, s) -> wifi.put(place.alias, JSONObject().put("connected", s.connected).put("changedAt", s.changedAt)) }
+    val geo = JSONObject()
+    state.geo.forEach { (place, inside) -> geo.put(place.alias, inside) }
+    runCatching { File(context.noBackupFilesDir, "place-presence.json").writeText(JSONObject().put("wifi", wifi).put("geo", geo).toString()) }
+  }
+}
+
+/** A proximity alert of a place reminder (1.39.0): notes inside or outside, and evaluates the reminders. */
+class PlaceProximityReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action != PlaceTriggers.ACTION_PROXIMITY) return
+    val place = Place.alias(intent.getStringExtra(PlaceTriggers.EXTRA_PLACE).orEmpty()) ?: return
+    if (!intent.hasExtra(LocationManager.KEY_PROXIMITY_ENTERING)) return
+    val inside = intent.getBooleanExtra(LocationManager.KEY_PROXIMITY_ENTERING, false)
+    val app = context.applicationContext
+    val pending = goAsync()
+    InstinctStatePublisher.background(Runnable {
+      try {
+        runCatching { PlaceTriggers.entered(app, place, inside) }
+        InstinctContextScheduler.signal(app)
+      } finally { pending.finish() }
+    })
+  }
+}

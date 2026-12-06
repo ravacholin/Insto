@@ -426,7 +426,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     db.rawQuery("SELECT line, expires_at, enabled, matched, candidate_at, last_at, status, origin, once, completed FROM context_rules ORDER BY id", null).use { rows ->
       buildList {
         while (rows.moveToNext()) {
-          val spec = ContextRuleSpec.parse(rows.getString(0)) ?: continue
+          val spec = ContextRuleSpec.parse(rows.getString(0), allowPlace = true) ?: continue
           add(ContextRule(spec, rows.getLong(1), rows.getInt(2) != 0, rows.getInt(3) != 0,
             if (rows.isNull(4)) null else rows.getLong(4), if (rows.isNull(5)) null else rows.getLong(5), rows.getString(6),
             origin = RuleOrigin.of(if (rows.isNull(7)) null else rows.getString(7)), once = rows.getInt(8) != 0,
@@ -737,7 +737,8 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
         val terminal = ExecutionState.TERMINAL.joinToString(",") { "'${it.name}'" }
         val contextWindow = clock() - ContextRuleSpec.WINDOW
         val prunable = "NOT ($PENDING_ACK) AND state IN ($terminal) AND (transport != 'CONTEXT' OR received_at <= $contextWindow) AND ((question_at IS NULL AND transport != 'DECISION') OR (reported IS NOT NULL AND (question_at IS NULL OR question_at <= ${clock() - InstinctQuestion.HOUR})))"
-        db.delete("executions", "$prunable AND updated_at < ?", arrayOf((clock() - ExecutionJournalPolicy.RETENTION_MILLIS).toString()))
+        db.delete("executions", "$prunable AND updated_at < ? AND (transport != 'PANEL' OR updated_at < ?)",
+          arrayOf((clock() - ExecutionJournalPolicy.RETENTION_MILLIS).toString(), (clock() - ExecutionJournalPolicy.PANEL_RETENTION_MILLIS).toString()))
         db.delete("instinct_clock", "state NOT IN (?, ?) AND updated_at < ?",
           (InstinctClockState.ACTIVE.map { it.name } + (clock() - ExecutionJournalPolicy.RETENTION_MILLIS).toString()).toTypedArray())
         db.delete("claims", "at < ?", arrayOf((clock() - ExecutionJournalPolicy.CLAIM_RETENTION_MILLIS).toString()))

@@ -1,0 +1,124 @@
+package com.example.ui
+
+import android.app.Application
+import com.example.phone.ActionRepeatPolicy
+import com.example.phone.CompoundChainPolicy
+import com.example.phone.CompoundRequestParser
+import com.example.phone.LocalCounters
+import com.example.phone.PanelHistory
+import com.example.phone.PanelHistoryPolicy
+import com.example.phone.PhoneActionExecutor
+import com.example.phone.PhoneCommand
+import com.example.phone.PhoneRoute
+import com.example.session.SessionState
+import java.util.Calendar
+import kotlinx.coroutines.CoroutineScope
+
+/**
+ * The panel's side of a chained request (1.39.0): it detects the chain ([CompoundRequestParser]), asks once when a
+ * step would ask on its own, runs it ([ChainExecution]), offers «otra vez» for the whole chain and handles the
+ * card's «Deshacer». Kept out of [MainViewModel], which only wires it ([Host]).
+ */
+internal class ChainCoordinator(
+  app: Application,
+  private val scope: CoroutineScope,
+  executor: PhoneActionExecutor,
+  private val host: Host,
+) {
+  interface Host {
+    val generation: Long
+    var state: FloatingAssistantState
+    fun transition(to: SessionState): Boolean
+    fun canExecute(): Boolean
+    /** A part read on its own: the learned phrase if any (true), else the local parser (false). Never a model. */
+    suspend fun parsePart(text: String): Pair<PhoneRoute, Boolean>
+    fun refuse(message: String)
+  }
+
+  private class Pending(val commands: List<PhoneCommand>, val repeatOf: String?, val generation: Long)
+
+  private val execution = ChainExecution(app, scope, executor, generation = { host.generation },
+    card = { host.state.resultCard }, show = { host.state = host.state.copy(resultCard = it) })
+  private var pending: Pending? = null
+
+  val waiting: Boolean get() = pending != null
+
+  /** Runs [text] as a chain when it is one; false leaves the request on today's path, unchanged. */
+  suspend fun tryChain(text: String): Boolean {
+    val chain = CompoundRequestParser.parse(text, Calendar.getInstance(), host::parsePart) ?: return false
+    val now = Calendar.getInstance()
+    if (chain.commands.any { CompoundChainPolicy.needsConfirmation(it, now) }) offer(chain.commands, repeatOf = null, repeat = false)
+    else start(chain.commands, confirmed = false, repeatOf = null)
+    return true
+  }
+
+  /** «Otra vez» on a chain: every step read again, never run without «Confirmar». */
+  fun offerRepeat(entries: List<PanelHistory.Entry>) {
+    val now = System.currentTimeMillis()
+    entries.forEach { entry ->
+      (PanelHistoryPolicy.replay(entry.command, now) as? PanelHistoryPolicy.Replay.Stale)?.let { host.refuse(it.reason); return }
+    }
+    offer(entries.map { it.command }, repeatOf = entries.first().id, repeat = true)
+  }
+
+  private fun offer(commands: List<PhoneCommand>, repeatOf: String?, repeat: Boolean) {
+    pending = Pending(commands, repeatOf, host.generation)
+    host.transition(SessionState.AWAITING_CONFIRMATION)
+    val steps = CompoundChainPolicy.preview(commands)
+    host.state = host.state.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null, needsConfirmation = true,
+      repeatOptions = emptyList(), status = if (repeat) ActionRepeatPolicy.prompt(steps) else "¿Hago esto? $steps")
+  }
+
+  /** «Sí» / «No» said or typed while a chain waits. True when it was an answer; anything else drops the chain. */
+  fun answer(normalized: String): Boolean {
+    if (pending == null) return false
+    if (normalized in YES) return resolve(true)
+    if (normalized in NO) return resolve(false)
+    drop()
+    return false
+  }
+
+  /** «Confirmar» / «Cancelar» on the panel. False when no chain waits. */
+  fun resolve(accept: Boolean): Boolean {
+    val waiting = pending ?: return false
+    drop()
+    if (!accept || waiting.generation != host.generation) {
+      host.transition(SessionState.CANCELLED)
+      host.state = host.state.copy(mode = FloatingMode.IDLE, status = "No hice nada.", error = null)
+      return true
+    }
+    start(waiting.commands, confirmed = true, repeatOf = waiting.repeatOf)
+    return true
+  }
+
+  fun drop() {
+    if (pending == null) return
+    pending = null
+    host.state = host.state.copy(needsConfirmation = false)
+  }
+
+  private fun start(commands: List<PhoneCommand>, confirmed: Boolean, repeatOf: String?) {
+    val session = host.generation
+    if (!host.canExecute() || !host.transition(SessionState.EXECUTING)) return
+    host.state = host.state.copy(mode = FloatingMode.SENDING, text = "", transcript = null, error = null, status = null,
+      needsConfirmation = false)
+    LocalCounters.add(LocalCounters.Key.CHAIN_LOCAL)
+    execution.run(commands, confirmed, session, repeatOf) { outcome ->
+      host.transition(if (outcome.failed != null) SessionState.FAILED else SessionState.COMPLETED)
+      host.state = host.state.copy(mode = FloatingMode.IDLE)
+    }
+  }
+
+  /** «Deshacer» on a chain's card. False when the card is not a chain's. */
+  fun undo(): Boolean = execution.undo()
+
+  fun owns(card: com.example.phone.ActionResultCard?): Boolean = execution.owns(card)
+
+  /** A new request: the chain's «Deshacer» goes. */
+  fun forget() = execution.forget()
+
+  companion object {
+    private val YES = listOf("si", "dale", "ejecutar", "confirmar", "confirmo", "ok", "hacelo")
+    private val NO = listOf("no", "cancelar", "cancela", "dejalo")
+  }
+}

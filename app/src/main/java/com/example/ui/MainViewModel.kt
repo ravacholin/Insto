@@ -200,6 +200,8 @@ data class FloatingAssistantState(
   val answer: com.example.phone.InfoAnswer? = null,
   /** The compact list of recent and quick actions, while it is open ([MainViewModel.openRecentActions]). */
   val recent: RecentActions? = null,
+  /** «Sugerencias según tus hábitos» (1.39.0): up to 3 chips before the usual ones. */
+  val habits: List<com.example.phone.HabitSuggestions.Suggestion> = emptyList(),
   /** «Lo de ayer» with several actions that fit: offered to tap, never chosen alone. */
   val repeatOptions: List<RepeatOption> = emptyList(),
   /**
@@ -354,7 +356,36 @@ class MainViewModel @JvmOverloads constructor(
   private val phoneParser = shortcutEngine.parser()
   private val routingSettings = com.example.data.AssistantRoutingSettings(application)
   private val shortcutDecisions = GeminiDecisionsClient({ GeminiSettings(application).readKey() })
-  private val healthSpeech = com.example.speech.HealthSpeech(application, viewModelScope)
+  /** Answers read aloud (1.39.0, [com.example.speech.AnswerSpeech]); the Centro de salud reads its reply as before. */
+  private val answerSpeech = com.example.speech.AnswerSpeech(application, viewModelScope,
+    mode = { floatingPrefs?.answerSpeech ?: com.example.speech.AnswerSpeechMode.PRIVATE },
+    microphone = { floatingState.value.mode == FloatingMode.LISTENING || floatingState.value.mode == FloatingMode.RECORDING })
+  /** Chained requests (1.39.0): detection, one confirmation, the run and its «Deshacer» live in [ChainCoordinator]. */
+  private val chains: ChainCoordinator by lazy {
+    ChainCoordinator(getApplication(), viewModelScope, phoneExecutor, object : ChainCoordinator.Host {
+      override val generation: Long get() = floatingGeneration
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override fun transition(to: com.example.session.SessionState) = sessions.transition(floatingGeneration, to)
+      override fun canExecute() = sessions.canExecute(floatingGeneration)
+      override suspend fun parsePart(text: String) = learnedPhrases.lookup(InterpretationRequest(text))
+        ?.let { PhoneRoute.Local(it) to true } ?: (phoneParser.parse(text) to false)
+      override fun refuse(message: String) = endRepeat(message)
+    })
+  }
+  /** «¿Cómo viene el día?» (1.39.0): one card built on the phone ([DayBriefingPanel]). */
+  private val briefings by lazy {
+    DayBriefingPanel(getApplication(), viewModelScope, weather, { floatingGeneration }, { floatingState.value },
+      { floatingState.value = it }, { sessions.transition(floatingGeneration, it) })
+  }
+  /** «Sugerencias según tus hábitos» (1.39.0): [HabitSuggestionsPanel]. */
+  private val habits by lazy {
+    HabitSuggestionsPanel(getApplication(), viewModelScope, enabled = { floatingPrefs?.habitSuggestions != false },
+      muted = { floatingPrefs?.habitSuggestionsMuted.orEmpty() }, show = { floatingState.value = floatingState.value.copy(habits = it) })
+  }
+  @Suppress("unused") private val answerReader = AnswerReader(viewModelScope, floatingState, answerSpeech,
+    speakableCard = { actionResults.speakable(it.id) || chains.owns(it) }, briefing = com.example.phone.DayBriefing::isBriefing)
   private val phoneExecutor = PhoneActionExecutor(application, preferredMediaPackage = operationalContext::preferredMediaPackage)
   private val conversation = ConversationSession()
   private val groqInterpreter = com.example.phone.GroqIntentVerifier({ GroqKeyStore(application).readValue() })
@@ -508,6 +539,7 @@ class MainViewModel @JvmOverloads constructor(
     operationalContext.clear()
     correctable.clear()
     dropReminder()
+    chains.drop()
     dropUnlock()
     val hadWorkflow = activeWorkflow() != null
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona canceló el pedido; no se ejecutó."); proposals.proposalCommand = null
@@ -676,6 +708,7 @@ class MainViewModel @JvmOverloads constructor(
     when (action) {
       is com.example.phone.InfoAction.OpenEvent -> openCalendarEvent(action)
       is com.example.phone.InfoAction.Run -> runStructured(action.command, action.refreshWeather)
+      is com.example.phone.InfoAction.ShowReminders -> answerReminders { com.example.phone.UserReminders.list(it) }
     }
   }
 
@@ -930,6 +963,7 @@ class MainViewModel @JvmOverloads constructor(
 
   fun confirmFloatingAction(accept: Boolean, onDispatched: () -> Unit = {}) {
     pendingReminder?.let { draft -> resolveReminder(draft, accept); return }
+    if (chains.resolve(accept)) return
     val current = floatingGeneration
     if (checkingConfirmation == current) return
     val source = confirmationSource?.takeIf { it.first == current }?.second
@@ -1259,6 +1293,7 @@ class MainViewModel @JvmOverloads constructor(
   /** A new request: the last result card (and its «Deshacer») goes. */
   private fun clearResultCard() {
     actionResults.forget()
+    chains.forget()
     if (floatingState.value.resultCard != null) floatingState.value = floatingState.value.copy(resultCard = null)
     dropFinishedWorkflow()
   }
@@ -1271,7 +1306,29 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** «Deshacer» on the result card: once, within its window, through the journal and the same verifier. */
-  fun undoFloatingResult() = actionResults.undo()
+  fun undoFloatingResult() { if (!chains.undo()) actionResults.undo() }
+
+  /**
+   * A habit chip: never run by itself. An action is shown to confirm, as a reviewed repeat; «¿Cómo viene el día?» is
+   * a read and is answered.
+   */
+  fun chooseHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
+    if (suggestion !in floatingState.value.habits) return
+    val command = suggestion.command
+    val started = if (command == null) {
+      if (structuredBusy() != null) false else { briefings.answer(com.example.phone.BriefingDay.TODAY); true }
+    } else reviewStructured(command, "Sugerencia según tus hábitos")
+    if (started) habits.used()
+  }
+
+  /** «No sugerir esto»: kept on the phone (and in backups, only its key). */
+  fun muteHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
+    habits.mute(suggestion.key)
+    viewModelScope.launch { runCatching { repository.muteHabitSuggestion(suggestion.key) } }
+  }
+
+  /** A touch on the answer or result card cuts the reading aloud. */
+  fun stopAnswerSpeech() = answerSpeech.stop()
 
   private fun applyPhoneActionResult(
     command: PhoneCommand,
@@ -1443,6 +1500,7 @@ class MainViewModel @JvmOverloads constructor(
     retainLocalAudio = false
     audioAwaitsAction = false
     earlyInterpretation = null
+    answerSpeech.stop()
     val normalized = PhoneCommandParser.normalize(text)
     val diagnostic = CapabilityHealthCommand.of(
       (LocalIntentRegistry.default.matchPhrase(PhoneCommandParser.canonicalRequest(normalized)) as? PhoneRoute.Local)?.command)
@@ -1462,7 +1520,7 @@ class MainViewModel @JvmOverloads constructor(
         sessions.transition(generation, com.example.session.SessionState.COMPLETED)
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null,
           status = reply, answer = com.example.phone.InfoAnswer.text("Centro de salud", reply), error = null)
-        healthSpeech.speak(reply)
+        answerSpeech.diagnostic(reply)
       }
       return true
     }
@@ -1479,6 +1537,7 @@ class MainViewModel @JvmOverloads constructor(
       if (normalized in listOf("no", "cancelar", "cancela", "dejalo")) { resolveReminder(draft, false); return true }
       dropReminder()
     }
+    if (chains.answer(normalized)) return true
     if (workflowLoadError != null) {
       if (normalized in listOf("cancelar", "descartar")) { workflow.clear(); workflowLoadError = null }
       else { retainDecisionRequest(workflowLoadError + " Decí cancelar para descartar el registro dañado."); return true }
@@ -1512,6 +1571,8 @@ class MainViewModel @JvmOverloads constructor(
     // «Recordame sacar la ropa cuando desbloquee el teléfono» (1.38.0): local, never sent to a model with its text.
     // Not for shared text, nor over a pending action.
     if (!pendingAction && activeWorkflow() == null && floatingState.value.sourceContext == null) {
+      // «¿Cómo viene el día?» (1.39.0): the whole phrase only; «¿qué tengo hoy?» stays the agenda query.
+      com.example.phone.DayBriefingParser.parse(text)?.let { briefings.answer(it); return true }
       when (val reminder = com.example.phone.UserReminderParser.parse(text)) {
         null -> Unit
         is com.example.phone.UserReminderRequest.Create -> { offerReminder(reminder.draft); return true }
@@ -1523,6 +1584,8 @@ class MainViewModel @JvmOverloads constructor(
         com.example.phone.UserReminderRequest.List -> { answerReminders { com.example.phone.UserReminders.list(it) }; return true }
         is com.example.phone.UserReminderRequest.Delete -> { answerReminders { com.example.phone.UserReminders.delete(it, reminder.query) }; return true }
       }
+      // «Poné una alarma a las 7 y activá No molestar» (1.39.0): every part local, or today's path unchanged.
+      if (chains.tryChain(text)) return true
     }
     // «No, prendé la linterna»: the «no» answers what came before; the affirmative order is routed again from the
     // start, through the same safety rules, confirmations and final semantic check as any other order.
@@ -1738,6 +1801,7 @@ class MainViewModel @JvmOverloads constructor(
         com.example.phone.ActionRepeatPolicy.Selection.Nothing -> endRepeat(com.example.phone.ActionRepeatPolicy.NOTHING)
         com.example.phone.ActionRepeatPolicy.Selection.Refused -> endRepeat(com.example.phone.ActionRepeatPolicy.REFUSED)
         is com.example.phone.ActionRepeatPolicy.Selection.One -> confirmRepeat(selection.entry)
+        is com.example.phone.ActionRepeatPolicy.Selection.Chain -> chains.offerRepeat(selection.entries)
         is com.example.phone.ActionRepeatPolicy.Selection.Choices -> {
           val zone = java.util.TimeZone.getDefault()
           sessions.transition(generation, com.example.session.SessionState.AWAITING_CLARIFICATION)
@@ -1793,13 +1857,14 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** Shows the reminder to confirm: what it will say, when, until when; and what blocks it, with how to fix it. */
-  private fun offerReminder(draft: com.example.phone.UserReminderDraft) {
+  private fun offerReminder(asked: com.example.phone.UserReminderDraft) {
     val generation = floatingGeneration
     val app = getApplication<Application>()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
     viewModelScope.launch {
-      val blocker = withContext(Dispatchers.IO) {
-        draft.spec()?.let { com.example.phone.UserReminders.blocker(app, it) } ?: com.example.phone.UserReminderParser.UNCLEAR
+      val (draft, blocker) = withContext(Dispatchers.IO) {
+        com.example.phone.UserReminders.withSources(app, asked) to
+          (asked.spec()?.let { com.example.phone.UserReminders.blocker(app, it) } ?: com.example.phone.UserReminderParser.UNCLEAR)
       }
       if (generation != floatingGeneration || floatingPaused) return@launch
       pendingReminder = draft
@@ -2273,6 +2338,7 @@ class MainViewModel @JvmOverloads constructor(
   private fun applyFloatingPrefs(prefs: AssistantPreferences) {
     vocabularyHints.refresh(viewModelScope, prefs)
     floatingPrefs = prefs
+    habits.refresh()
     val contact = prefs.pinnedContact
     floatingContact = contact
     // Loading routing preferences during a send must not erase the active text/recording state.
@@ -2361,6 +2427,7 @@ class MainViewModel @JvmOverloads constructor(
     dropUnlock()
     cancelEarlyInterpretation()
     val requested = monotonicClock()
+    answerSpeech.stop()
     val captureGeneration = sessions.begin(com.example.session.SessionState.CAPTURING)
     clearResultCard()
     pendingQuery = null; approvedQueryText = null
@@ -2650,6 +2717,9 @@ class MainViewModel @JvmOverloads constructor(
     contactsCommand = null
     clearScreenshot()
     dropReminder()
+    chains.drop()
+    chains.forget()
+    answerSpeech.stop()
     floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     actionResults.forget()
   }

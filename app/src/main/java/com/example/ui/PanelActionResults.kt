@@ -66,6 +66,10 @@ internal class PanelActionResults(
   private var pendingUndo: PendingUndo? = null
   private var checking: Job? = null
   private var nextId = 0L
+  /** Cards that may be read aloud (1.39.0): never one that carries a message, a file or Instinct. Main thread only. */
+  private val speakable = HashSet<Long>()
+
+  fun speakable(id: Long): Boolean = id in speakable
 
   /**
    * Read before running, once: the state before is what the verifier compares, what tells whether anything changed
@@ -103,6 +107,10 @@ internal class PanelActionResults(
       return null
     }
     val id = ++nextId
+    if (com.example.speech.AnswerSpeechContent.speakable(command)) {
+      speakable += id
+      if (speakable.size > 32) speakable.remove(speakable.min())
+    }
     followUps(id, command)
     val ticket = if (record) PanelHistory.ticket(command) else null
     val verificationStarted = SystemClock.elapsedRealtime()

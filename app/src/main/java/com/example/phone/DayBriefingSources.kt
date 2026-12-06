@@ -1,0 +1,54 @@
+package com.example.phone
+
+import android.Manifest
+import android.app.AlarmManager
+import android.content.Context
+import android.content.pm.PackageManager
+import java.io.File
+import java.util.Calendar
+import java.util.TimeZone
+
+/**
+ * The Android side of «¿Cómo viene el día?» (1.39.0): reads what [DayBriefing] needs, off the main thread, without the
+ * network (the weather is read apart, by the panel, with its own 2-second wait). Nothing read here is kept or sent.
+ */
+internal object DayBriefingSources {
+  private val lock = Any()
+
+  fun read(context: Context, now: Long = System.currentTimeMillis()): DayBriefing.Sources {
+    val app = context.applicationContext
+    val zone = TimeZone.getDefault()
+    val agenda = if (app.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED)
+      DayBriefing.Agenda.NoAccess
+    else runCatching {
+      val today = Calendar.getInstance(zone).apply { timeInMillis = now }
+      val from = CalendarSelection.iso(today)
+      val until = CalendarSelection.iso((today.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 2) })
+      DayBriefing.Agenda.Events(DeviceCalendar(app.contentResolver, today).find(CalendarSelection(from = from, until = until))
+        .map { DayBriefing.Event(it.id, it.title, it.begin, it.end, it.allDay) })
+    }.getOrDefault(DayBriefing.Agenda.NoAccess)
+    val nextAlarm = runCatching { app.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime }.getOrNull()
+    val mode = runCatching { TemporaryModeManager(app).read()?.let { it.kind to it.expiresAt } }.getOrNull()
+    val entries = runCatching { PanelHistory.recent(app) }.getOrDefault(emptyList())
+    val reminders = runCatching {
+      UserReminders.rules(app).filter { !it.completed && it.enabled && it.expiresAt > now }.map(UserReminders::title)
+    }.getOrDefault(emptyList())
+    return DayBriefing.Sources(agenda = agenda, nextAlarm = nextAlarm, running = DayBriefing.running(entries, mode, now),
+      reminders = reminders)
+  }
+
+  /** Notes that the briefing was asked today (the last 28 days are kept), for the morning suggestion. */
+  fun noteAsked(context: Context, now: Long = System.currentTimeMillis()) = synchronized(lock) {
+    val zone = TimeZone.getDefault()
+    val keep = (0 until HabitSuggestions.WINDOW_DAYS).map { HabitSuggestions.dayOf(now - it * 86_400_000L, zone) }.toSet()
+    val days = (askedDays(context) + HabitSuggestions.dayOf(now, zone)).filter { it in keep }.sorted()
+    runCatching { file(context).writeText(days.joinToString("\n")) }
+  }
+
+  fun askedDays(context: Context): Set<String> = synchronized(lock) {
+    runCatching { file(context).takeIf { it.exists() }?.readLines()?.map { it.trim() }?.filter { it.length == 10 }?.toSet() }
+      .getOrNull() ?: emptySet()
+  }
+
+  private fun file(context: Context) = File(context.applicationContext.noBackupFilesDir, "day-briefing-days.txt")
+}

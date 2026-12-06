@@ -450,8 +450,21 @@ inesperado y la recuperación las saltea. «Borrar historial» sube una época e
 ejecución anterior se descarta en lugar de traer de vuelta lo borrado. El historial se ordena por `received_at`. No se informan a Instinct y
 `recent()` (lo que lista «ver ejecuciones») no las incluye. Solo se guardan comandos que vale la pena repetir
 (`PanelHistoryPolicy.recordable`): nunca mensajes, llamadas, contactos, archivos, notificaciones ni texto compartido.
-Rigen la retención y el tope de filas del diario; «Borrar historial» borra solo las filas `PANEL`. Repetir vuelve a
+Rige el tope de filas del diario; la retención de las filas `PANEL` es de 28 días (`PANEL_RETENTION_MILLIS`, 1.39.0,
+para las sugerencias según los hábitos; el resto del diario sigue en 7). «Borrar historial» borra solo las filas
+`PANEL`. Repetir vuelve a
 decodificar el comando de la fila y lo ejecuta por la vía local de siempre; las fechas y horas absolutas se revisan
 con «Confirmar» (comparando fecha y hora en la zona del dispositivo, y otra vez al confirmar) y las vencidas no se
 reutilizan: se editan. Los accesos rápidos son rutinas configuradas marcadas en `quick-actions.json`; desfijar solo
 borra la rutina que creó el propio fijado.
+
+### Pedidos encadenados (1.39.0)
+
+Cada paso de una cadena («prendé la linterna y poné un timer») es una ejecución `PANEL` propia, escrita como las demás
+(con el registro anticipado de alarmas, temporizadores y eventos). Su `message_id` es
+`panel-chain-<cadena>-<índice>-<total>` (`PanelHistory.chainTicket`/`chainOf`), y cada paso después del primero lleva en
+`parent` la ejecución del primero; el primero, al repetir la cadena con «otra vez», apunta al primer paso de la cadena
+repetida. «Otra vez» exige que todos los pasos de la cadena sigan en el historial, hayan terminado bien y se puedan
+repetir; si falta uno, no repite. «Lo de ayer» no elige pasos sueltos de una cadena. El protocolo con Instinct no cambia:
+estas filas no se informan, como el resto del historial del panel.
+

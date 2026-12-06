@@ -125,7 +125,12 @@ object PanelHistoryPolicy {
  * actions in the configured routines (no second store). Blocking: off the main thread.
  */
 object PanelHistory {
-  data class Entry(val id: String, val command: PhoneCommand, val summary: String, val at: Long, val verdict: OutcomeVerdict)
+  data class Entry(val id: String, val command: PhoneCommand, val summary: String, val at: Long, val verdict: OutcomeVerdict,
+    /** A step of a chained request (1.39.0): the chain's id, this step's position (0-based) and how many it had. */
+    val chain: ChainStep? = null)
+
+  /** Where a history row sits in a chained request (1.39.0), read from its message id ([chainTicket]). */
+  data class ChainStep(val id: String, val index: Int, val size: Int)
 
   /**
    * One execution's identity in the history, taken when it ran: its row is written once with it, and a later check
@@ -148,6 +153,28 @@ object PanelHistory {
     if (!PanelHistoryPolicy.recordable(command)) return null
     val parent = synchronized(lock) { link?.takeIf { it.first == command }?.second.also { link = null } }
     return Ticket("panel-" + java.util.UUID.randomUUID(), epoch, command, at, parent).also { lastIssued = it }
+  }
+
+  /**
+   * A step of a chained request (1.39.0): its message id says which chain, which step and how many there are, so
+   * «otra vez» finds the whole chain; [parent] links every step after the first to the first one's row.
+   */
+  fun chainTicket(command: PhoneCommand, chain: String, index: Int, size: Int, parent: String?, at: Long = System.currentTimeMillis()): Ticket? {
+    if (!PanelHistoryPolicy.recordable(command)) return null
+    return Ticket("$CHAIN_PREFIX$chain-$index-$size", epoch, command, at, parent).also { lastIssued = it }
+  }
+
+  const val CHAIN_PREFIX = "panel-chain-"
+
+  /** The chain a message id belongs to, or null for a single action. */
+  fun chainOf(messageId: String): ChainStep? {
+    if (!messageId.startsWith(CHAIN_PREFIX)) return null
+    val parts = messageId.removePrefix(CHAIN_PREFIX).split('-')
+    if (parts.size < 3) return null
+    val size = parts.last().toIntOrNull() ?: return null
+    val index = parts[parts.size - 2].toIntOrNull() ?: return null
+    val id = parts.dropLast(2).joinToString("-").takeIf { it.isNotEmpty() } ?: return null
+    return ChainStep(id, index, size).takeIf { index in 0 until size }
   }
 
   /** The next ticket for [command] is a correction of the row [parent] (1.38.0): linked, as a new execution. */
@@ -216,7 +243,7 @@ object PanelHistory {
   private fun entryOf(row: ExecutionRecord): Entry? {
     if (row.transport != ExecutionTransport.PANEL) return null
     val command = row.command?.let { runCatching { PhoneCommandCodec.decode(org.json.JSONObject(it)) }.getOrNull() } ?: return null
-    return Entry(row.executionId, command, row.line, row.receivedAt, PanelHistoryPolicy.verdict(row.state))
+    return Entry(row.executionId, command, row.line, row.receivedAt, PanelHistoryPolicy.verdict(row.state), chainOf(row.messageId))
   }
 
   /** One entry by its id, read from the journal (only the panel's rows). */

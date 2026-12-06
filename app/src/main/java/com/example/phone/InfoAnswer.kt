@@ -61,6 +61,9 @@ sealed interface InfoAction {
 
   /** One calendar event by its real id (never looked up again by title): handed to the calendar app. */
   data class OpenEvent(override val label: String, val eventId: Long, val beginMillis: Long, val endMillis: Long) : InfoAction
+
+  /** The person's reminders, answered on the panel as «¿Qué recordatorios tengo?» (1.39.0, the day's briefing). */
+  data class ShowReminders(override val label: String) : InfoAction
 }
 
 /** Metadata for the weather panel. Location and station describe different places. */

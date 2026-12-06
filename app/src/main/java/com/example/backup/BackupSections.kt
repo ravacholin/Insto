@@ -157,6 +157,8 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
     data object Hour : Type
     data object Name : Type
     data object Phone : Type
+    /** «No sugerir esto»: keys of [com.example.phone.HabitSuggestions], never free text. */
+    data object HabitKeys : Type
   }
 
   private fun choices(values: Array<out Enum<*>>) = Type.Choice(values.map { it.name }.toSet())
@@ -175,6 +177,8 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
     "night_window_enabled" to Type.Flag, "night_start_hour" to Type.Hour, "night_end_hour" to Type.Hour,
     "groq_vocabulary" to Type.Flag, "groq_pinned_contact_hints" to Type.Flag, "early_transcription" to Type.Flag,
     "open_keyboard_with_assistant" to Type.Flag, "local_transcription_fallback" to Type.Flag,
+    "answer_speech" to choices(com.example.speech.AnswerSpeechMode.entries.toTypedArray()),
+    "habit_suggestions" to Type.Flag, "habit_suggestions_muted" to Type.HabitKeys,
   )
   val names: Set<String> get() = schema.keys
 
@@ -209,6 +213,7 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
         Type.Hour -> value is Int && value in 0..23
         Type.Name -> value is String && value.isNotBlank() && value.length <= 100
         Type.Phone -> value is String && value.length <= 40 && PhoneNumberUtils.isValidPhoneNumber(value)
+        Type.HabitKeys -> value is String && com.example.phone.HabitSuggestions.validMuted(value)
       }
       require(valid) { "El ajuste «$name» del archivo no es válido." }
       values[name] = value
@@ -363,6 +368,10 @@ interface PlacesAccess {
   fun address(alias: String): String?
   fun save(alias: String, address: String)
   fun remove(alias: String)
+  /** «Usar el wifi de casa» (1.39.0): the network's name and the source chosen («wifi» or «ubicacion»). */
+  fun wifi(alias: String): String? = null
+  fun source(alias: String): String? = null
+  fun restoreWifi(alias: String, ssid: String?, source: String?) = Unit
 }
 
 /** «casa» and «trabajo». Content: `{"casa": "…" | null, "trabajo": "…" | null}`; an absent alias is not touched. */
@@ -372,8 +381,28 @@ class PlacesSection(private val access: PlacesAccess) : BackupSection {
 
   override suspend fun export(): JSONObject? {
     val values = aliases.associateWith { access.address(it) }
-    if (values.values.all { it == null }) return null
-    return JSONObject().apply { values.forEach { (alias, address) -> put(alias, address ?: JSONObject.NULL) } }
+    val wifi = aliases.associateWith { access.wifi(it) }.filterValues { it != null }
+    val sources = aliases.associateWith { access.source(it) }.filterValues { it != null }
+    if (values.values.all { it == null } && wifi.isEmpty()) return null
+    return JSONObject().apply {
+      values.forEach { (alias, address) -> put(alias, address ?: JSONObject.NULL) }
+      if (wifi.isNotEmpty()) put("wifi", JSONObject(wifi))
+      if (sources.isNotEmpty()) put("source", JSONObject(sources))
+    }
+  }
+
+  /** The wifi of each place and its source (1.39.0); a backup from before has none and changes nothing. */
+  private fun wifi(json: JSONObject): Map<String, Pair<String?, String?>> {
+    val wifi = json.optJSONObject("wifi")
+    val source = json.optJSONObject("source")
+    if (wifi == null && source == null) return emptyMap()
+    return aliases.associateWith { alias ->
+      val ssid = wifi?.optString(alias)?.takeIf { it.isNotEmpty() }
+      val chosen = source?.optString(alias)?.takeIf { it.isNotEmpty() }
+      require(ssid == null || ssid.length <= 64) { "El wifi de «$alias» no es válido." }
+      require(chosen == null || chosen in setOf("wifi", "ubicacion")) { "La fuente de «$alias» no es válida." }
+      ssid to chosen
+    }
   }
 
   override suspend fun describeCurrent(): String? = aliases.filter { access.address(it) != null }
@@ -385,6 +414,7 @@ class PlacesSection(private val access: PlacesAccess) : BackupSection {
   }
 
   override fun validate(json: JSONObject): CategorySummary {
+    wifi(json)
     val present = parse(json).filterValues { it != null }.keys
     return CategorySummary(if (present.isEmpty()) "Sin lugares" else present.joinToString(" y "))
   }
@@ -406,11 +436,20 @@ class PlacesSection(private val access: PlacesAccess) : BackupSection {
         else -> attention += "Se conservó tu dirección de «$alias»: la del respaldo es distinta."
       }
     }
+    val networks = wifi(json).filter { (alias, value) -> mode == RestoreMode.REPLACE || access.wifi(alias) == null && value.first != null }
+    if (networks.isNotEmpty()) changes += "Se restaura el wifi de ${networks.keys.joinToString(" y ")}."
     return change(changes, warnings, attention,
       snapshot = {
         val before = aliases.associateWith { access.address(it) }
-        Restorable { before.forEach { (alias, address) -> if (address == null) access.remove(alias) else access.save(alias, address) } }
+        val beforeWifi = aliases.associateWith { access.wifi(it) to access.source(it) }
+        Restorable {
+          before.forEach { (alias, address) -> if (address == null) access.remove(alias) else access.save(alias, address) }
+          beforeWifi.forEach { (alias, value) -> access.restoreWifi(alias, value.first, value.second) }
+        }
       },
-      commit = { save.forEach { (alias, address) -> access.save(alias, address) }; remove.forEach(access::remove) })
+      commit = {
+        save.forEach { (alias, address) -> access.save(alias, address) }; remove.forEach(access::remove)
+        networks.forEach { (alias, value) -> access.restoreWifi(alias, value.first, value.second) }
+      })
   }
 }

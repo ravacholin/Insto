@@ -122,4 +122,10 @@ data class AssistantPreferences(
    * on the phone with the Vosk model. On by default; without the downloaded model it does nothing.
    */
   val localTranscriptionFallbackEnabled: Boolean = true,
+  /** «Leer respuestas en voz alta» (1.39.0). */
+  val answerSpeech: com.example.speech.AnswerSpeechMode = com.example.speech.AnswerSpeechMode.PRIVATE,
+  /** «Sugerencias según tus hábitos» (1.39.0): computed on the phone from the panel's journal. */
+  val habitSuggestions: Boolean = true,
+  /** «No sugerir esto» (1.39.0): the keys of the suggestions the person turned off ([com.example.phone.HabitSuggestions.key]). */
+  val habitSuggestionsMuted: Set<String> = emptySet(),
 )

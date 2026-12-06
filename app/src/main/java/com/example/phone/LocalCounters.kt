@@ -61,6 +61,12 @@ object LocalCounters {
     // How many panel requests still need the model (docs/metrics/intents-baseline.md, «Necesitó IA»). Counts only.
     REQUESTS_INTERPRETED("requests.interpreted", "Pedidos interpretados"),
     REQUESTS_NEEDED_AI("requests.needed_ai", "Pedidos que necesitaron IA (Decisions, extracción o Groq)"),
+    // 1.39.0 (docs/releases/Unreleased.md). Counts only.
+    CHAIN_LOCAL("chain.local", "Pedidos encadenados resueltos en el teléfono"),
+    ANSWERS_SPOKEN("answers.spoken", "Respuestas leídas"),
+    VOICE_UNAVAILABLE("answers.voice_unavailable", "Voz no disponible"),
+    HABIT_SHOWN("habits.shown", "Sugerencias mostradas"),
+    HABIT_USED("habits.used", "Sugerencias usadas"),
     ;
 
     companion object {
