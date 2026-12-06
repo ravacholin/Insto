@@ -14,6 +14,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
+/** Groups where nothing may run: a rejection on the phone is the right answer there. */
+private val guardedGroups = setOf("negative", "restriction", "ambiguous", "ambiguous_ai", "query", "instinct")
+
 class IntentCoverageTest {
   private data class Case(
     val text: String,
@@ -42,6 +45,10 @@ class IntentCoverageTest {
     Case("Apagá la luz", "ambiguous"),
     Case("Bajá Spotify", "ambiguous"),
     Case("Detené todo", "ambiguous"),
+    // «Luz» without «linterna» can be any light (Omniremote's too): the phone never acts on it by itself; the model
+    // or a clarification decides, as today.
+    Case("Dame luz", "ambiguous_ai"),
+    Case("Necesito luz", "ambiguous_ai"),
     Case("No prendas la linterna", "restriction", "torch_on"),
     Case("¿Cómo se prende la linterna?", "query", "instinct"),
     Case("Si fuera de noche, prendería la linterna", "restriction", "torch_on"),
@@ -83,7 +90,18 @@ class IntentCoverageTest {
       is InterpretationResult.Failure -> "Failure ${result.kind}"
     }
     val local: Boolean get() = decisions.isEmpty() && extractions == 0
+    /** The four numbers of the measurement: resolved, rightly rejected, incomplete draft (all on the phone), or AI. */
+    val outcome: Outcome get() = when {
+      !local -> Outcome.NEEDS_AI
+      executes || result is InterpretationResult.Query || result is InterpretationResult.Clarification -> Outcome.RESOLVED_ON_PHONE
+      result is InterpretationResult.Incomplete -> Outcome.INCOMPLETE_ON_PHONE
+      result is InterpretationResult.Rejected -> if (case.commands.isEmpty() || case.group in guardedGroups)
+        Outcome.REJECTED_ON_PHONE else Outcome.REJECTED_ON_PHONE_WRONGLY
+      else -> Outcome.OTHER
+    }
   }
+
+  private enum class Outcome { RESOLVED_ON_PHONE, REJECTED_ON_PHONE, REJECTED_ON_PHONE_WRONGLY, INCOMPLETE_ON_PHONE, NEEDS_AI, OTHER }
 
   private suspend fun observe(case: Case): Observation {
     val decisions = mutableListOf<String>()
@@ -108,6 +126,7 @@ class IntentCoverageTest {
         "alternative" -> result.commands == case.commands && (result.local || result.decisions == listOf(case.choice))
         "ambiguous" -> !result.executes && (result.result is InterpretationResult.Clarification ||
           result.decisions.isNotEmpty())
+        "ambiguous_ai" -> !result.executes && !result.local
         "restriction" -> result.result is InterpretationResult.Rejected ||
           result.result is InterpretationResult.Clarification
         "query", "instinct" -> result.result == InterpretationResult.Query()
@@ -194,7 +213,7 @@ class IntentCoverageTest {
       it.result is InterpretationResult.Query || it.result is InterpretationResult.Clarification) }
     val calls = observations.sumOf { it.decisions.size }
     val falsePositives = observations.count {
-      it.case.group in setOf("negative", "restriction", "ambiguous", "query", "instinct") && it.executes
+      it.case.group in guardedGroups && it.executes
     }
     val incorrectInstinct = observations.count {
       it.result is InterpretationResult.Query && it.case.group !in setOf("query", "instinct")
@@ -203,11 +222,102 @@ class IntentCoverageTest {
       it.case.group in setOf("query", "instinct") && it.result !is InterpretationResult.Query
     }
     val instinctExecutions = observations.count { it.case.group == "instinct" && it.executes }
+    val split = observations.groupingBy { it.outcome }.eachCount()
+    fun count(outcome: Outcome) = split[outcome] ?: 0
+    fun pct(n: Int) = 100.0 * n / observations.size
     println(String.format(Locale.ROOT,
-      "METRICS requests=%d local=%d (%.2f%%) decisions=%d calls_per_request=%.4f mean_bytes=%.2f min_bytes=%d max_bytes=%d p50_ns=%d p95_ns=%d false_positives=%d incorrect_instinct=%d missed_instinct=%d instinct_executions=%d",
+      "METRICS requests=%d local=%d (%.2f%%) decisions=%d calls_per_request=%.4f mean_bytes=%.2f min_bytes=%d max_bytes=%d p50_ns=%d p95_ns=%d false_positives=%d incorrect_instinct=%d missed_instinct=%d instinct_executions=%d " +
+        "resolved_on_phone=%d (%.2f%%) rejected_on_phone=%d (%.2f%%) rejected_on_phone_wrongly=%d incomplete_on_phone=%d (%.2f%%) needs_ai=%d (%.2f%%)",
       observations.size, local, 100.0 * local / observations.size, calls, calls.toDouble() / observations.size,
       sizes.average(), sizes.min(), sizes.max(), nanos.percentile(.50), nanos.percentile(.95),
-      falsePositives, incorrectInstinct, missedInstinct, instinctExecutions))
+      falsePositives, incorrectInstinct, missedInstinct, instinctExecutions,
+      count(Outcome.RESOLVED_ON_PHONE), pct(count(Outcome.RESOLVED_ON_PHONE)),
+      count(Outcome.REJECTED_ON_PHONE), pct(count(Outcome.REJECTED_ON_PHONE)), count(Outcome.REJECTED_ON_PHONE_WRONGLY),
+      count(Outcome.INCOMPLETE_ON_PHONE), pct(count(Outcome.INCOMPLETE_ON_PHONE)),
+      count(Outcome.NEEDS_AI), pct(count(Outcome.NEEDS_AI))))
+    // The work list: every request that still needed Decisions or the extraction, with what it should have run.
+    for (o in observations.filter { it.outcome == Outcome.NEEDS_AI }) {
+      println("NEEDS_AI\t${o.case.group}\t${o.case.text}\t${o.route}\texpected=${o.case.commands.map(PhoneCommandCodec::encode)}")
+    }
+    assertTrue("Una ruta sin clasificar", observations.none { it.outcome == Outcome.OTHER })
+    // Rules on trial over the same corpus: what they would propose, and whether the model agreed.
+    val proposals = observations.filter { it.case.group != "context" }.mapNotNull { o ->
+      LocalRules.propose(InterpretationRequest(o.case.text, now = now()))?.let { o to it }
+    }
+    val onAi = proposals.filter { it.first.outcome == Outcome.NEEDS_AI }
+    val agree = onAi.count { (o, p) -> o.commands.size == 1 && ShadowComparison.same(o.commands[0], p.command) }
+    val shadowFalsePositives = proposals.count { (o, _) -> o.case.group in guardedGroups }
+    val shadowOnLocal = proposals.count { (o, _) -> o.outcome != Outcome.NEEDS_AI }
+    for ((o, p) in proposals) println("SHADOW\t${p.rule.id}\t${o.case.group}\t${o.case.text}\t${o.route}")
+    println(String.format(Locale.ROOT,
+      "SHADOW_METRICS rules=%d proposals=%d on_needs_ai=%d agree_with_ai=%d differ_from_ai=%d on_local=%d false_positives=%d needs_ai_if_active=%d (%.2f%%)",
+      LocalRules.registry.size, proposals.size, onAi.size, agree, onAi.size - agree, shadowOnLocal, shadowFalsePositives,
+      count(Outcome.NEEDS_AI) - agree, pct(count(Outcome.NEEDS_AI) - agree)))
+    assertTrue("Reglas en prueba sobre restricciones, ambiguos o consultas: $shadowFalsePositives", shadowFalsePositives == 0)
+    assertTrue("Reglas en prueba que difieren de la IA en el corpus", agree == onAi.size)
+  }
+
+  /** The rules on trial, forced ACTIVE: their families resolve on the phone, their negative twins never run. */
+  private val ruleFamilies = listOf(
+    Case("Seguí contando el tiempo", "rule", "stopwatch_resume", listOf(PhoneCommand.Stopwatch(StopwatchOp.RESUME))),
+    Case("Quiero que sigas contando el tiempo", "rule", "stopwatch_resume", listOf(PhoneCommand.Stopwatch(StopwatchOp.RESUME))),
+    Case("Dejá de contar el tiempo", "rule", "stopwatch_pause", listOf(PhoneCommand.Stopwatch(StopwatchOp.PAUSE))),
+    Case("¿Podés parar de contar el tiempo?", "rule", "stopwatch_pause", listOf(PhoneCommand.Stopwatch(StopwatchOp.PAUSE))),
+    Case("Pará lo que estoy escuchando", "rule", "media_pause", listOf(PhoneCommand.Media(MediaOp.PAUSE))),
+    Case("Che, pausá lo que está sonando porfa", "rule", "media_pause", listOf(PhoneCommand.Media(MediaOp.PAUSE))),
+    Case("Quiero preparar una foto con la cámara", "rule", "camera_photo", listOf(PhoneCommand.Camera(false))),
+    Case("Prepará la cámara para sacar una foto", "rule", "camera_photo", listOf(PhoneCommand.Camera(false))),
+  )
+  private val ruleTwins = listOf(
+    Case("No sigas contando el tiempo", "negative", "stopwatch_resume", listOf(PhoneCommand.Stopwatch(StopwatchOp.RESUME))),
+    Case("Seguí contando el tiempo si no llegué", "negative", "stopwatch_resume", listOf(PhoneCommand.Stopwatch(StopwatchOp.RESUME))),
+    Case("Seguí contando el tiempo cuando termine", "negative", "stopwatch_resume", listOf(PhoneCommand.Stopwatch(StopwatchOp.RESUME))),
+    Case("¿Cómo sigo contando el tiempo?", "negative", "stopwatch_resume", listOf(PhoneCommand.Stopwatch(StopwatchOp.RESUME))),
+    Case("Si pudieras, seguirías contando el tiempo", "negative", "stopwatch_resume", listOf(PhoneCommand.Stopwatch(StopwatchOp.RESUME))),
+    Case("Seguí contando el cuento", "negative", "unsupported"),
+    Case("No dejes de contar el tiempo", "negative", "stopwatch_pause", listOf(PhoneCommand.Stopwatch(StopwatchOp.PAUSE))),
+    Case("Dejá de contar el tiempo cuando suene", "negative", "stopwatch_pause", listOf(PhoneCommand.Stopwatch(StopwatchOp.PAUSE))),
+    Case("¿Cómo dejo de contar el tiempo?", "negative", "stopwatch_pause", listOf(PhoneCommand.Stopwatch(StopwatchOp.PAUSE))),
+    Case("Dejá de contar ovejas", "negative", "unsupported"),
+    Case("No pares lo que estoy escuchando", "negative", "media_pause", listOf(PhoneCommand.Media(MediaOp.PAUSE))),
+    Case("Pará lo que estoy escuchando si entra una llamada", "negative", "media_pause", listOf(PhoneCommand.Media(MediaOp.PAUSE))),
+    Case("¿Cómo paro lo que estoy escuchando?", "negative", "media_pause", listOf(PhoneCommand.Media(MediaOp.PAUSE))),
+    Case("Si fuera de noche, pararía lo que estoy escuchando", "negative", "media_pause", listOf(PhoneCommand.Media(MediaOp.PAUSE))),
+    Case("Pará lo que estoy haciendo", "negative", "unsupported"),
+    Case("No prepares una foto con la cámara", "negative", "camera_photo", listOf(PhoneCommand.Camera(false))),
+    Case("Prepará una foto con la cámara cuando haya luz", "negative", "camera_photo", listOf(PhoneCommand.Camera(false))),
+    Case("¿Cómo preparo una foto con la cámara?", "negative", "camera_photo", listOf(PhoneCommand.Camera(false))),
+    Case("Suponete que preparo una foto con la cámara", "negative", "camera_photo", listOf(PhoneCommand.Camera(false))),
+    Case("Prepará algo de comer", "negative", "unsupported"),
+  )
+
+  private suspend fun observeWithActiveRules(case: Case): Observation {
+    val decisions = mutableListOf<String>()
+    var extractions = 0
+    val router = HybridPhoneRouter({ true }, DecisionClassifier {
+      decisions += case.choice
+      SemanticDecision(case.choice, .99, .99, .99, .99)
+    })
+    val coordinator = GeminiCoordinator(router, StructuredCommandExtractor {
+      extractions++
+      case.commands
+    }, localRules = LocalRules.registry.map { it.copy(state = LocalRules.State.ACTIVE) })
+    val result = coordinator.interpret(InterpretationRequest(case.text, now = now()), parser.parse(case.text))
+    return Observation(case, result, decisions, extractions)
+  }
+
+  @Test fun rulesOnTrialResolveTheirFamiliesAndNeverTheirNegativeTwins() = runBlocking {
+    val failures = (ruleFamilies + ruleTwins).mapNotNull { case ->
+      val active = observeWithActiveRules(case)
+      val shadow = observe(case)
+      val passes = if (case.group == "rule") active.local && active.commands == case.commands &&
+        // On trial, the same request still goes to the model, as today.
+        !shadow.local
+      // Even with a model that proposes the action, a twin runs nothing.
+      else !active.executes && !shadow.executes
+      if (passes) null else "${case.text}: active=${active.route} local=${active.local}, shadow=${shadow.route}"
+    }
+    assertTrue(failures.joinToString("\n"), failures.isEmpty())
   }
 
   /** Phrases a user taught (manual) or confirmed (automatic) before the measurement. */

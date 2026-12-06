@@ -73,3 +73,50 @@ Medido el 2026-12-06 con `IntentCoverageTest` (las líneas `METRICS` y `LEARNED_
 | Frases aprendidas: acciones locales indebidas / falsos positivos en restricciones | 0 / 0 |
 
 Frente a la tabla de 1.12.0 (21/38 y 10 llamadas), la diferencia es «El fideo en media hora», que ahora llena la duración de la plantilla aprendida sin Decisions.
+
+## «Necesitó IA» y reglas en prueba (Unreleased)
+
+Medido el 2026-12-06 con `IntentCoverageTest.offlineMetrics` (línea `METRICS`, campos nuevos al final; las listas `NEEDS_AI` y `SHADOW` salen en el mismo XML). Hasta ahora el «local» sumaba solo lo que ejecuta, consulta o aclara: las negaciones y restricciones que el teléfono rechaza bien quedaban del lado de «no local», como si necesitaran IA. La medición nueva separa cuatro números: **resuelto en el teléfono** (ejecuta, consulta o aclara), **rechazado correctamente en el teléfono** (grupos donde nada debe ejecutarse), **borrador incompleto resuelto en el teléfono** y **necesitó IA** (Decisions o la extracción; en el arnés no hay Groq). Un rechazo local de algo que sí debía ejecutarse se cuenta aparte (`rejected_on_phone_wrongly`).
+
+«Antes» es `762d59a` con la prueba nueva y el código de producción sin tocar. «Después» suma al corpus dos ambiguos («Dame luz», «Necesito luz», grupo `ambiguous_ai`: el teléfono nunca actúa solo, decide la IA o una aclaración), de ahí los 162 pedidos.
+
+| Métrica | Antes (160) | Después (162) |
+| --- | ---: | ---: |
+| Resuelto en el teléfono | 125 (78,13 %) | 125 (77,16 %) |
+| Rechazado correctamente en el teléfono | 22 (13,75 %) | 22 (13,58 %) |
+| Borrador incompleto resuelto en el teléfono | 1 (0,63 %) | 1 (0,62 %) |
+| Rechazado en el teléfono por error | 1 | 1 |
+| **Necesitó IA** | **11 (6,88 %)** | **13 (8,02 %)** |
+| Necesitaría IA si las reglas en prueba estuvieran activas | — | 10 (6,17 %) |
+| Falsos positivos / derivaciones incorrectas a Instinct | 0 / 0 | 0 / 0 |
+| `PhoneCommandParser.parse`, mediana / p95 | 92 480 / 229 502 ns | 99 536 / 255 498 ns |
+
+Las cuatro reglas nuevas entran **en prueba** (`SHADOW`): no cambian ninguna ruta, así que en el teléfono «necesitó IA» no baja todavía. En el corpus proponen algo para 3 de los pedidos que necesitaron IA, y en los 3 coinciden con lo que ejecutó la IA simulada; ninguna propone nada en restricciones, ambiguos ni consultas (`SHADOW_METRICS … agree_with_ai=3 differ_from_ai=0 false_positives=0`). El parser no cambió: la diferencia del p95 (+11 %, dentro del 20 % admitido) es ruido de la JVM. Proponer cuesta 89 µs en el p95 (`LocalRulesTest`, `LOCAL_RULES_PROPOSE`) y se calcula fuera del hilo principal, en paralelo con la IA.
+
+Las demás cifras no cambian: `LEARNED_METRICS` 22/38 local, 0 acciones locales indebidas, 0 falsos positivos en restricciones; `SemanticGuardCorpusTest` 0/196 acciones incorrectas aceptadas.
+
+«Rechazado en el teléfono por error» es «terminá este modo temporal y volvé al estado anterior»: la «y» lo parte en dos pasos y el segundo no se entiende. Ya pasaba antes y no se tocó en este cambio.
+
+### Lo que sigue necesitando IA y por qué
+
+| Pedido | Decisión | Motivo |
+| --- | --- | --- |
+| seguí contando el tiempo | Regla en prueba `stopwatch.keep_counting` | Familia cerrada: «seguir/continuar» + «contando el tiempo» |
+| pará lo que estoy escuchando | Regla en prueba `media.pause_what_plays` | Familia cerrada: «pausar/parar/detener/frenar» + «lo que estoy escuchando / lo que suena» |
+| quiero preparar una foto con la cámara | Regla en prueba `camera.prepare_photo` | «Preparar» + foto **con la cámara**; «sacá una foto» ya es otra acción del catálogo (capturar), por eso solo «preparar» |
+| necesito luz acá | Ambiguo a propósito | «Luz» sin «linterna» puede ser una luz de Omniremote, como «apagá la luz» |
+| Dame un poco de luz | Ambiguo a propósito | Ídem |
+| dejá de iluminar | Ambiguo a propósito | Ídem: no nombra la linterna |
+| avisame en diez minutos | Ambiguo a propósito | «Avisame» también es un recordatorio (`UserReminderParser`): la misma forma en dos familias |
+| encontrá farmacias por acá | Necesita contexto o mundo | Lugares |
+| encontrá canciones de Soda Stereo | Necesita contexto o mundo | Nombre propio, búsqueda libre |
+| Poné algo de los Beatles | Necesita contexto o mundo | Nombre propio; «poné algo de comer» no es música |
+| necesito entrar a Spotify | Necesita contexto o mundo | «Entrar a» admite cualquier destino (una cuenta, una reunión, una web) |
+| Dame luz, Necesito luz (nuevos) | Ambiguo a propósito | Ver arriba |
+
+Reproducir:
+
+```sh
+scripts/test.sh IntentCoverageTest LocalRulesTest
+# METRICS, NEEDS_AI, SHADOW y SHADOW_METRICS en app/build/test-results/testDebugUnitTest/TEST-com.example.phone.IntentCoverageTest.xml
+```

@@ -58,6 +58,9 @@ object LocalCounters {
     // «Desbloquear y seguir» (docs/releases/Unreleased.md): a panel request stopped only by the lock screen.
     UNLOCK_RESUMED("unlock.resumed", "Pedidos reanudados tras desbloquear"),
     UNLOCK_CANCELLED("unlock.cancelled", "Desbloqueos cancelados"),
+    // How many panel requests still need the model (docs/metrics/intents-baseline.md, «Necesitó IA»). Counts only.
+    REQUESTS_INTERPRETED("requests.interpreted", "Pedidos interpretados"),
+    REQUESTS_NEEDED_AI("requests.needed_ai", "Pedidos que necesitaron IA (Decisions, extracción o Groq)"),
     ;
 
     companion object {

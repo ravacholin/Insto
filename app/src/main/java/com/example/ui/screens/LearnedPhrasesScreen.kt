@@ -144,6 +144,7 @@ fun LearnedPhrasesContent(store: LearnedPhraseStore, onMessage: (String) -> Unit
   }
 
   MissedRequestsSection(onTeach = { entry -> editing = PhraseEditor(entry.text, missed = entry.canonical) }, onMessage = onMessage)
+  AiResolvedSection(onMessage = onMessage)
 
   PatternsSection(settings, store, scope, onMessage)
 

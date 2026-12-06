@@ -119,3 +119,55 @@ internal fun MissedRequestsHealthRow() {
     style = MaterialTheme.typography.bodyMedium,
   )
 }
+
+/** Centro de salud: how many requests of the last 7 days needed the model, and their share. Numbers only. */
+@Composable
+internal fun AiShareHealthRow() {
+  val context = LocalContext.current
+  var totals by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+  LaunchedEffect(Unit) {
+    totals = withContext(Dispatchers.IO) {
+      runCatching { com.example.phone.AiResolved.weekly(LocalCountersStore(context).read()) }.getOrNull()
+    }
+  }
+  val (needed, total) = totals ?: return
+  Text(
+    if (total == 0L) "Pedidos que necesitaron IA (7 días): todavía no hay pedidos."
+    else "Pedidos que necesitaron IA (7 días): $needed de $total (" +
+      "%.1f".format(java.util.Locale("es", "AR"), 100.0 * needed / total) + " %).",
+    style = MaterialTheme.typography.bodyMedium,
+  )
+}
+
+/**
+ * Centro de salud → «Reglas en prueba»: each rule on trial with its matches and differences against the model. No
+ * button activates a rule: that happens in a later change, with the criterion of docs/LOCAL-INTENTS.md.
+ */
+@Composable
+internal fun ShadowRulesHealthSection() {
+  val context = LocalContext.current
+  var open by remember { mutableStateOf(false) }
+  var stats by remember { mutableStateOf<Map<String, com.example.phone.AiResolved.RuleStats>?>(null) }
+  TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar reglas en prueba" else "Reglas en prueba") }
+  if (!open) return
+  LaunchedEffect(Unit) {
+    stats = withContext(Dispatchers.IO) { runCatching { com.example.phone.MissedRequestStore.of(context).read().shadow }.getOrNull() }
+  }
+  val loaded = stats ?: return
+  val trial = com.example.phone.LocalRules.registry.filter { it.state == com.example.phone.LocalRules.State.SHADOW }
+  if (trial.isEmpty()) {
+    Text("No hay reglas en prueba.")
+    return
+  }
+  Text("Se comparan con lo que hizo la IA; no ejecutan nada. Se activan en una versión posterior con 5 coincidencias " +
+    "de 3 días distintos y ninguna diferencia.", style = MaterialTheme.typography.bodySmall)
+  trial.forEach { rule ->
+    val s = loaded[rule.id] ?: com.example.phone.AiResolved.RuleStats()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+      Text(rule.id, style = MaterialTheme.typography.titleSmall)
+      Text("Coincide ${s.matches} · difiere ${s.differences} · sin veredicto ${s.noVerdict}" +
+        if (s.ready()) " · lista para revisar" else "")
+      s.recentDifferences.forEach { Text("Difirió: «$it»", style = MaterialTheme.typography.bodySmall) }
+    }
+  }
+}
