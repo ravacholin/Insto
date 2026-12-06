@@ -585,134 +585,38 @@ class MainViewModel @JvmOverloads constructor(
   private var confirmation: PhoneCommand? = null
   private var cameraCommand: PhoneCommand? = null
   private var contactsCommand: PhoneCommand? = null
-  private var calendarQuery: Pair<PhoneCommand.Platform, Long>? = null
+  /** The agenda, the SMN and the actions of their cards ([PanelInfoQueries]). */
+  private val info = PanelInfoQueries(application, viewModelScope, floatingSession, floatingState, weather, proposals,
+    object : PanelInfoQueries.Host {
+      override var retainLocalAudio: Boolean
+        get() = this@MainViewModel.retainLocalAudio
+        set(value) { this@MainViewModel.retainLocalAudio = value }
+      override val offlinePipeline: Boolean get() = this@MainViewModel.offlinePipeline
+      override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
+      override fun holdForUnlock(message: String, resume: () -> Unit) = this@MainViewModel.holdForUnlock(message, resume = resume)
+      override fun needsInternet() = this@MainViewModel.needsInternet()
+      override fun recordAnswered(command: PhoneCommand) = this@MainViewModel.recordAnswered(command)
+      override fun runStructured(command: PhoneCommand, refreshWeather: Boolean) = this@MainViewModel.runStructured(command, refreshWeather)
+      override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
+    })
+  private var calendarQuery: Pair<PhoneCommand.Platform, Long>?
+    get() = info.calendarQuery
+    set(value) { info.calendarQuery = value }
 
-  fun onFloatingCalendarPermission(granted: Boolean) {
-    val (command, generation) = calendarQuery ?: return
-    calendarQuery = null
-    if (generation != floatingGeneration) return
-    floatingState.value = floatingState.value.copy(needsCalendarRead = false)
-    if (granted) queryFloatingCalendar(command)
-    else retainDecisionRequest("Sin el permiso de lectura no pude consultar tu calendario.")
-  }
+  fun onFloatingCalendarPermission(granted: Boolean) = info.onFloatingCalendarPermission(granted)
 
-  private fun queryFloatingCalendar(command: PhoneCommand.Platform) {
-    val app = getApplication<Application>()
-    val generation = floatingGeneration
-    if (app.checkSelfPermission(Manifest.permission.READ_CALENDAR) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-      calendarQuery = command to generation
-      retainLocalAudio = true
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsCalendarRead = true,
-        status = "Permití el acceso para consultar tu agenda.", error = null)
-      return
-    }
-    if (app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) {
-      retainDecisionRequest("Desbloqueá el teléfono para consultar tu calendario.")
-      holdForUnlock("Desbloqueá el teléfono para consultar tu calendario.") { queryFloatingCalendar(command) }
-      return
-    }
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Consultando tu calendario…", error = null)
-    viewModelScope.launch {
-      val agenda = try {
-        withContext(kotlinx.coroutines.Dispatchers.IO) {
-          val selection = com.example.phone.CalendarSelection.decode(command)
-          com.example.phone.DeviceCalendar(app.contentResolver).agendaAnswer(selection)
-        }
-      } catch (error: kotlinx.coroutines.CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        null
-      }
-      if (generation != floatingGeneration) return@launch
-      if (agenda == null) {
-        retainDecisionRequest("No pude consultar el calendario. Revisá el permiso y volvé a intentarlo.")
-      } else {
-        retainLocalAudio = false
-        floatingSession.discardPending()
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = agenda.spoken,
-          answer = agenda, error = null)
-        recordAnswered(command)
-      }
-    }
-  }
+  private fun queryFloatingCalendar(command: PhoneCommand.Platform) = info.queryFloatingCalendar(command)
 
-  private var weatherPermissionRequest: Pair<Long, PhoneCommand.Platform>? = null
-  private var weatherJob: kotlinx.coroutines.Job? = null
+  private fun cancelWeatherRequest() = info.cancelWeatherRequest()
 
-  private fun cancelWeatherRequest() {
-    weatherJob?.cancel()
-    weatherJob = null
-    weatherPermissionRequest = null
-  }
-
-  fun onFloatingWeatherPermission() {
-    val request = weatherPermissionRequest
-    weatherPermissionRequest = null
-    floatingState.value = floatingState.value.copy(needsWeatherLocation = false)
-    if (request != null && request.first == floatingGeneration) queryFloatingWeather(request.second, allowPermissionPrompt = false)
-  }
+  fun onFloatingWeatherPermission() = info.onFloatingWeatherPermission()
 
   /** The generation guards late answers. Location permissions are requested only for explicit location controls. */
-  private fun queryFloatingWeather(command: PhoneCommand.Platform, refresh: Boolean = false, allowPermissionPrompt: Boolean = true) {
-    if (offlinePipeline && !weather.supportsOffline()) { needsInternet(); return }
-    if (allowPermissionPrompt && weather.needsLocationPermission(command)) {
-      weatherPermissionRequest = floatingGeneration to command
-      floatingState.value = floatingState.value.copy(needsWeatherLocation = true, mode = FloatingMode.SENDING)
-      return
-    }
-    val generation = floatingGeneration
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Consultando el SMN…", error = null)
-    weatherJob?.cancel()
-    weatherJob = viewModelScope.launch {
-      val reply = try {
-        if (refresh) weather.refresh(command) else weather.answer(command)
-      } catch (error: kotlinx.coroutines.CancellationException) {
-        throw error
-      } catch (_: Exception) {
-        null
-      }
-      if (generation != floatingGeneration) return@launch
-      proposals.runningProposal?.takeIf { command == proposals.proposalCommand }?.let { proposal ->
-        // The weather card stays on-device. The acknowledgment contains only execution status.
-        val completed = reply?.answered == true
-        InstinctProposalCenter.report(getApplication(), proposal, PhoneActionResult(
-          if (completed) "Acción meteorológica completada en Insto." else "Consulta meteorológica sin datos disponibles.",
-          outcome = if (completed) PhoneActionOutcome.COMPLETED else PhoneActionOutcome.REJECTED,
-        ), com.example.phone.Observation(com.example.phone.OutcomeVerdict.VERIFIED, detail = "acción meteorológica completada"))
-        proposals.runningProposal = null
-      }
-      if (reply == null || !reply.answered && reply.display == null) {
-        retainDecisionRequest(reply?.text ?: "No pude consultar el SMN. Volvé a intentarlo.")
-      } else {
-        retainLocalAudio = false
-        floatingSession.discardPending()
-        val answer = (reply.display ?: com.example.phone.InfoAnswer.text("Clima", reply.text, source = "SMN"))
-          .copy(actions = com.example.phone.InfoActions.weather(command),
-            openAction = com.example.phone.InfoActions.weatherApp(command))
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = answer.spoken,
-          answer = answer, error = null)
-        if (reply.answered) recordAnswered(command)
-      }
-    }
-  }
+  private fun queryFloatingWeather(command: PhoneCommand.Platform, refresh: Boolean = false, allowPermissionPrompt: Boolean = true) =
+    info.queryFloatingWeather(command, refresh, allowPermissionPrompt)
 
-  /**
-   * An action of the answer or result card on screen ([com.example.phone.InfoActions]). Only one that card offers, so
-   * nothing stale or ambiguous runs; deterministic, without any AI call.
-   */
-  fun runInfoAction(action: com.example.phone.InfoAction) {
-    val state = floatingState.value
-    val answer = com.example.ui.screens.shownAnswer(state)
-    val offered = answer?.let { shown -> action in shown.actions || action == shown.openAction || shown.rows.any { it.action == action } ||
-      shown.weatherLocation?.let { action == it.refresh || action in it.modes } == true } == true ||
-      state.resultCard?.takeIf { com.example.ui.screens.showsResult(state) }?.actions?.contains(action) == true
-    if (!offered || state.mode == FloatingMode.SENDING) return
-    when (action) {
-      is com.example.phone.InfoAction.OpenEvent -> openCalendarEvent(action)
-      is com.example.phone.InfoAction.Run -> runStructured(action.command, action.refreshWeather)
-      is com.example.phone.InfoAction.ShowReminders -> answerReminders { com.example.phone.UserReminders.list(it) }
-    }
-  }
+  /** An action of the answer or result card on screen ([PanelInfoQueries.runInfoAction]). */
+  fun runInfoAction(action: com.example.phone.InfoAction) = info.runInfoAction(action)
 
   /**
    * A structured command chosen on a card (or from the history): a new request that goes straight to local execution,
@@ -844,29 +748,6 @@ class MainViewModel @JvmOverloads constructor(
 
   /** A finished SMN or agenda answer goes to the history too: read-only, repeatable as it was asked. */
   private fun recordAnswered(command: PhoneCommand) = history.recordAnswered(command)
-
-  /** One event by its real id, handed to the calendar app: «Se lo pasé a la app», never «Hecho». */
-  private fun openCalendarEvent(action: com.example.phone.InfoAction.OpenEvent) {
-    val app = getApplication<Application>()
-    if (app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) {
-      retainDecisionRequest("Desbloqueá el teléfono para abrir el evento.")
-      holdForUnlock("Desbloqueá el teléfono para abrir el evento.") { openCalendarEvent(action) }
-      return
-    }
-    val intent = android.content.Intent(android.content.Intent.ACTION_VIEW,
-      android.content.ContentUris.withAppendedId(android.provider.CalendarContract.Events.CONTENT_URI, action.eventId))
-      .putExtra(android.provider.CalendarContract.EXTRA_EVENT_BEGIN_TIME, action.beginMillis)
-      .putExtra(android.provider.CalendarContract.EXTRA_EVENT_END_TIME, action.endMillis)
-      .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
-    if (runCatching { app.startActivity(intent) }.isFailure) {
-      floatingState.value = floatingState.value.copy(error = "No encontré una app de calendario para abrir el evento.", status = null)
-      return
-    }
-    val line = "Evento abierto en el calendario."
-    floatingState.value = floatingState.value.copy(answer = null, status = line, error = null, phoneActionCompletion = line,
-      resultCard = com.example.phone.ResultCardText.of(com.example.phone.OutcomeVerdict.NOT_OBSERVABLE,
-        PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA), line, com.example.phone.ActionOutcomeRules.HANDED_OFF))
-  }
 
   private var appChoiceCommand: PhoneCommand? = null
   private var contactChoiceCommand: PhoneCommand? = null
