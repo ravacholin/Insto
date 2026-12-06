@@ -138,14 +138,14 @@ class FloatingOverlayTest {
     var manual = false
     composeRule.setContent {
       PingAssistTheme {
-        AssistOverlayScreen(FloatingAssistantState(proposalsWaiting = 1,
+        AssistOverlayScreen(FloatingAssistantState(proposalsWaiting = 1, geminiConfigured = true,
           autoSendHealth = com.example.assist.AutoSendHealth.Status(
             com.example.assist.AutoSendHealth.State.NEEDS_REVIEW, "No se confirmó el último envío")),
           true, true, {}, {}, {}, {}, {}, onManualSend = { manual = true })
       }
     }
     composeRule.onNodeWithTag("overlay_setup_chip").assert(hasText("2 avisos"))
-    composeRule.onNodeWithTag("overlay_proposals_waiting").assertExists()
+    composeRule.onNodeWithTag("overlay_proposals_waiting", useUnmergedTree = true).assertExists()
     composeRule.onNodeWithTag("overlay_manual_send").performScrollTo().performClick()
     composeRule.runOnIdle { assertTrue(manual) }
   }
