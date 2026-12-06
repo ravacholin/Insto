@@ -1,4 +1,13 @@
-# Próxima versión de Insto · 1.40.0
+# Próxima versión de Insto · 1.40.1
+
+Versión Android 56. Cuatro detalles visuales del panel y de Ajustes; la estética no cambia (monocroma, contorno de 1 dp, Signal solo para grabar y errores). Con las animaciones del sistema apagadas, todo queda quieto en su estado final.
+
+- **Sin spinner en el botón principal:** mientras el panel trabaja, el botón muestra el riel del glifo «Ejecutando» (una línea con un tramo que la recorre) en negro sobre blanco, en lugar del indicador circular. `PhaseGlyph` acepta un color opcional.
+- **Números que ruedan:** el contador «m:ss» y la cuenta «N s» de la grabación del panel, y los segundos de la cuenta regresiva del orb («CHAT · 0.8 s → MIC»), cambian dígito por dígito: el nuevo entra desde abajo y el viejo sale hacia arriba; lo que no cambia queda quieto (`RollingDigits`, en JetBrains Mono). TalkBack ve un solo elemento con el texto completo, sin región viva ni nodos que aparecen y desaparecen en cada tic.
+- **Destello al terminar bien:** una tarjeta de resultado verificada («Hecho») enciende su contorno en blanco y vuelve a su gris en 600 ms, una sola vez por tarjeta. Los fallos no cambian. La línea que barre el panel, al terminar, completa su pasada hasta el borde derecho (como mucho 350 ms) antes de apagarse.
+- **Ajustes que se despliegan:** las secciones se abren creciendo hacia abajo y se cierran más rápido; la flecha gira media vuelta. Al tocar una sección mientras se cierra otra de más arriba, la cabecera tocada queda donde estaba. Lo que abre la búsqueda o un pedido por voz se abre sin animación.
+
+# Insto 1.40.0
 
 ## Notas y listas
 

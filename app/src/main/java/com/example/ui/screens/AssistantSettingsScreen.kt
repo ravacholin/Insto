@@ -121,7 +121,21 @@ internal fun AssistantSettingsScreen(
   val reducedMotion = com.example.ui.theme.rememberReducedMotion()
   val scroll = rememberScrollState()
   val rowPositions = remember { mutableMapOf<String, Int>() }
-  val toggle: (String) -> Unit = { key -> expanded = if (expanded == key) null else key }
+  // Only a tap unfolds a section with animation (1.40.1); the search and a voice request open it at once.
+  var animateRows by remember { mutableStateOf(false) }
+  // The tapped header stays where it was on screen while the section above folds: its distance from the top of the
+  // viewport is kept by scrolling by what it moved, for as long as the fold lasts.
+  var anchor by remember { mutableStateOf<Pair<String, Int>?>(null) }
+  val toggle: (String) -> Unit = { key ->
+    animateRows = true
+    anchor = rowPositions[key]?.let { key to it - scroll.value }
+    expanded = if (expanded == key) null else key
+  }
+  LaunchedEffect(anchor) {
+    if (anchor == null) return@LaunchedEffect
+    kotlinx.coroutines.delay(com.example.ui.theme.InstoMotion.Long.toLong() + 100L)
+    anchor = null
+  }
 
   // Re-read when the screen comes back from the provider settings.
   var providerRevision by remember { mutableIntStateOf(0) }
@@ -347,7 +361,7 @@ internal fun AssistantSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         OutlinedTextField(
-          value = query, onValueChange = { query = it },
+          value = query, onValueChange = { query = it; animateRows = false },
           modifier = Modifier.fillMaxWidth().testTag("settings_search"),
           placeholder = { Text("Buscar en Ajustes") },
           leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
@@ -364,6 +378,7 @@ internal fun AssistantSettingsScreen(
           hits.forEach { hit ->
             TextButton(onClick = {
               query = ""
+              animateRows = false
               expanded = hit.section.key
               highlightedSetting = hit.setting?.title
               highlighted = hit.section.key
@@ -388,9 +403,17 @@ internal fun AssistantSettingsScreen(
               entry.title,
               expanded == entry.key || onlyMatch == entry.key,
               { toggle(entry.key) },
+              animate = animateRows && needle.isEmpty(),
               status = if (highlighted == entry.key && highlightedSetting != null) "Buscaste: $highlightedSetting" else entry.status,
               modifier = Modifier.testTag("settings_row_${entry.key}")
-                .onGloballyPositioned { rowPositions[entry.key] = it.positionInParent().y.toInt() }
+                .onGloballyPositioned {
+                  val y = it.positionInParent().y.toInt()
+                  rowPositions[entry.key] = y
+                  anchor?.takeIf { (key, _) -> key == entry.key }?.let { (_, onScreen) ->
+                    val drift = (y - scroll.value - onScreen).toFloat()
+                    if (drift != 0f) scroll.dispatchRawDelta(drift)
+                  }
+                }
                 .border(2.dp, color, MaterialTheme.shapes.medium),
               content = entry.content,
             )

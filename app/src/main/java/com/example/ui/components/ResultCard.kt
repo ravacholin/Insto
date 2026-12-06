@@ -29,6 +29,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -42,6 +46,7 @@ import com.example.phone.OutcomeVerdict
 import com.example.phone.ResultCardText
 import com.example.phone.ResultUndoPolicy
 import com.example.ui.AssistPhase
+import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.delay
 
@@ -49,7 +54,7 @@ import kotlinx.coroutines.delay
  * The one result card for every action of the panel, always the same height: the verdict's title, one line of what
  * happened, the reason when it failed, a main button and, only when it can, «Deshacer» for about six seconds. A thin
  * line under «Deshacer» shrinks with the time left (drawn, never recomposed; absent with reduced motion). Signal red
- * only for a failure. TalkBack hears the title, the line and the reason once; the buttons are read on their own.
+ * only for a failure; a success flashes its outline in Paper once. TalkBack hears the title, the line and the reason once; the buttons are read on their own.
  */
 @Composable
 fun ResultCard(
@@ -71,12 +76,35 @@ fun ResultCard(
     if (!reduced) left.animateTo(0f, tween(remaining.toInt(), easing = LinearEasing)) else delay(remaining)
     undoOpen = false
   }
+  // Success flash (1.40.1): the outline starts in Paper and settles back to its color, once per card. Keyed by id, so
+  // neither a recomposition nor a return from «Comprobando…» to the same card plays it again. Read while drawing: no
+  // frame recomposes the card. None with reduced motion. No extra haptic: the DONE phase already has its own.
+  val flash = remember(card.id) { Animatable(0f) }
+  var flashed by remember(card.id) { mutableStateOf(false) }
+  val succeeded = card.verdict == OutcomeVerdict.VERIFIED && !card.verifying
+  LaunchedEffect(card.id, succeeded) {
+    // Back to «Comprobando…» halfway through: the outline returns to its color at once, and the flash is spent.
+    if (!succeeded || reduced) { flash.snapTo(0f); return@LaunchedEffect }
+    if (flashed) return@LaunchedEffect
+    flashed = true
+    flash.snapTo(1f)
+    flash.animateTo(0f, tween(FLASH_MILLIS, easing = InstoMotion.Emphasized))
+  }
+  val shape = MaterialTheme.shapes.medium
   Surface(
-    shape = MaterialTheme.shapes.medium,
+    shape = shape,
     color = colors.surface,
     contentColor = colors.onSurface,
     border = BorderStroke(1.dp, if (failed) colors.error else colors.outline),
-    modifier = modifier.fillMaxWidth().height(CARD_HEIGHT).testTag("overlay_result"),
+    modifier = modifier.fillMaxWidth().height(CARD_HEIGHT).testTag("overlay_result").drawWithContent {
+      drawContent()
+      val alpha = flash.value
+      if (alpha <= 0f) return@drawWithContent
+      // Over the 1 dp border, inset like it, so outline → Paper is a plain blend of the same line.
+      val stroke = 1.dp.toPx()
+      val outline = shape.createOutline(Size(size.width - stroke, size.height - stroke), layoutDirection, this)
+      translate(stroke / 2, stroke / 2) { drawOutline(outline, colors.onSurface.copy(alpha = alpha), style = Stroke(stroke)) }
+    },
   ) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -121,6 +149,7 @@ fun ResultCard(
 }
 
 private val CARD_HEIGHT = 148.dp
+private const val FLASH_MILLIS = 600
 
 private fun glyphOf(verdict: OutcomeVerdict): AssistPhase? = when (verdict) {
   OutcomeVerdict.VERIFIED -> AssistPhase.DONE

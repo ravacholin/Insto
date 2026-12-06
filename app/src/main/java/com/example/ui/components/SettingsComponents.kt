@@ -1,25 +1,38 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.rememberReducedMotion
 
 /** The same top bar, with «Volver», on every settings screen (Ajustes, Voz e IA, Frases aprendidas). */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -48,6 +61,11 @@ fun SettingsGroupHeader(title: String, modifier: Modifier = Modifier) {
   )
 }
 
+/**
+ * A settings row that unfolds its content below the header (1.40.1): it grows from the top and fades in, and folds
+ * back faster; the one chevron turns half a turn. [animate] false (or reduced motion) opens and closes it at once,
+ * as when the search opens a section for you.
+ */
 @Composable
 fun SettingsCategory(
   title: String,
@@ -55,8 +73,16 @@ fun SettingsCategory(
   onClick: () -> Unit,
   status: String? = null,
   modifier: Modifier = Modifier,
+  animate: Boolean = true,
   content: @Composable ColumnScope.() -> Unit,
 ) {
+  val moving = animate && !rememberReducedMotion()
+  val turn by animateFloatAsState(
+    targetValue = if (expanded) 180f else 0f,
+    animationSpec = if (moving) tween(if (expanded) InstoMotion.Medium else InstoMotion.Short,
+      easing = if (expanded) InstoMotion.Emphasized else InstoMotion.Exit) else snap(),
+    label = "settings_chevron",
+  )
   Surface(
     modifier = modifier.fillMaxWidth(),
     shape = MaterialTheme.shapes.medium,
@@ -85,14 +111,25 @@ fun SettingsCategory(
           }
         }
         Icon(
-          if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+          Icons.Filled.ExpandMore,
           contentDescription = null,
           tint = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.graphicsLayer { rotationZ = turn },
         )
       }
-      if (expanded) {
-        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+      AnimatedVisibility(
+        visible = expanded,
+        enter = if (moving) expandVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized),
+          expandFrom = Alignment.Top) + fadeIn(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
+          else EnterTransition.None,
+        exit = if (moving) shrinkVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit),
+          shrinkTowards = Alignment.Top) + fadeOut(tween(InstoMotion.Short, easing = InstoMotion.Exit))
+          else ExitTransition.None,
+      ) {
+        Column {
+          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+          Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        }
       }
     }
   }

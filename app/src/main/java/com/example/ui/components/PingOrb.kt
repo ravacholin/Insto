@@ -16,6 +16,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.OrbHoldBehavior
 import com.example.ui.RecordingUiState
+import com.example.ui.theme.RollingDigits
 import com.example.ui.theme.Signal
 import java.util.Locale
 import kotlin.math.PI
@@ -81,6 +84,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PingOrb(
   contactName: String?,
@@ -413,7 +417,33 @@ fun PingOrb(
                 modifier = Modifier.size(if (compactMode) 34.dp else 44.dp),
               )
               Spacer(modifier = Modifier.height(6.dp))
-              Text(
+              val labelColor =
+                if (isRecording || (isFingerDown && contactName != null && holdProgress > 0.72f))
+                  Color.White
+                else MaterialTheme.colorScheme.onPrimary
+              val countingDown = recordingState == RecordingUiState.Idle && contactName != null && isFingerDown &&
+                holdBehavior == OrbHoldBehavior.PROGRESSIVE_CHAT_THEN_AUDIO
+              if (countingDown) {
+                // «CHAT · 0.8 s → MIC»: only the number rolls, in JetBrains Mono (1.40.1). The whole line is one node
+                // for TalkBack with the full text; the words around the number wrap as before.
+                val remainingTenths = ((holdThresholdMs - holdElapsedMs).coerceAtLeast(0L) / 100L)
+                val seconds = String.format(Locale.forLanguageTag("es-AR"), "%.1f", remainingTenths / 10f)
+                val full = stringResource(R.string.orb_countdown, seconds)
+                val (before, after) = stringResource(R.string.orb_countdown, "\u0000").split('\u0000', limit = 2)
+                  .let { it.first() to it.getOrElse(1) { "" } }
+                val labelStyle = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                FlowRow(
+                  horizontalArrangement = Arrangement.Center,
+                  verticalArrangement = Arrangement.Center,
+                  itemVerticalAlignment = Alignment.CenterVertically,
+                  modifier = Modifier.clearAndSetSemantics { contentDescription = full },
+                ) {
+                  if (before.isNotBlank()) Text(before.trimEnd() + "\u00A0", style = labelStyle, color = labelColor)
+                  // The tenths change every 100 ms: they swap in place and only the second rolls.
+                  RollingDigits(seconds, style = labelStyle, color = labelColor, instantCells = 1)
+                  if (after.isNotBlank()) Text("\u00A0" + after.trimStart(), style = labelStyle, color = labelColor)
+                }
+              } else Text(
                 text =
                   when (recordingState) {
                     is RecordingUiState.Recording -> formatElapsed(recordingState.elapsedMs)
@@ -423,11 +453,6 @@ fun PingOrb(
                     RecordingUiState.Idle ->
                       when {
                         contactName == null -> setContactLabel
-                        isFingerDown && holdBehavior == OrbHoldBehavior.PROGRESSIVE_CHAT_THEN_AUDIO -> {
-                          val remainingTenths = ((holdThresholdMs - holdElapsedMs).coerceAtLeast(0L) / 100L)
-                          val sec = remainingTenths / 10f
-                          stringResource(R.string.orb_countdown, String.format(Locale.forLanguageTag("es-AR"), "%.1f", sec))
-                        }
                         isFingerDown -> holdForAudioLabel
                         else -> openChatLabel
                       }
@@ -436,10 +461,7 @@ fun PingOrb(
                   if (isRecording) MaterialTheme.typography.titleLarge
                   else MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.Bold,
-                color =
-                  if (isRecording || (isFingerDown && contactName != null && holdProgress > 0.72f))
-                    Color.White
-                  else MaterialTheme.colorScheme.onPrimary,
+                color = labelColor,
                 textAlign = TextAlign.Center,
               )
               if (isRecording) {

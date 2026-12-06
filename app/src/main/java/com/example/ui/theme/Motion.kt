@@ -31,10 +31,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.InfiniteAnimationPolicy
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 /**
  * Movimiento de Insto: corto, seco y con una sola curva. Nada rebota salvo lo que se toca; las
@@ -171,40 +173,61 @@ fun Modifier.shakeOn(key: Any?, amplitude: Dp = 6.dp): Modifier = composed {
 
 /**
  * Línea de 1 dp que reemplaza al divisor. Quieta es un divisor; con [active], un tramo blanco la
- * barre de punta a punta: el panel está trabajando.
+ * barre de punta a punta: el panel está trabajando. Cuando [active] pasa a false, el tramo termina
+ * su recorrido hasta el borde derecho (apurándose si hace falta, a lo sumo [SCAN_FINISH_MS]) y
+ * recién ahí se apaga; si vuelve a true en el camino, sigue barriendo desde donde estaba (1.40.1).
+ * Un solo efecto mueve el tramo, así que nunca hay dos barridos a la vez. Todo se lee al dibujar.
  */
 @Composable
 fun ScanLine(active: Boolean, base: Color, modifier: Modifier = Modifier, highlight: Color = Paper) {
   val reduced = rememberReducedMotion()
-  val presence by animateFloatAsState(
-    targetValue = if (active) 1f else 0f,
-    animationSpec = tween(InstoMotion.Medium, easing = InstoMotion.Emphasized),
-    label = "scan_presence",
-  )
-  // While idle (or using reduced motion) there is no sweep to draw or frame to schedule.
-  val sweep = if (!reduced && (active || presence > 0f)) {
-    rememberInfiniteTransition(label = "scan_line").animateFloat(
-      initialValue = 0f,
-      targetValue = 1f,
-      animationSpec = infiniteRepeatable(tween(1100, easing = LinearEasing), RepeatMode.Restart),
-      label = "scan_sweep",
-    )
-  } else null
+  val presence = remember { Animatable(0f) }
+  val sweep = remember { Animatable(0f) }
+  LaunchedEffect(active, reduced) {
+    if (reduced) {
+      // Sin barrido: la línea entera se aclara y se apaga, como siempre.
+      sweep.snapTo(0f)
+      presence.animateTo(if (active) 1f else 0f, tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
+      return@LaunchedEffect
+    }
+    if (active) {
+      launch { presence.animateTo(1f, tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) }
+      // Retoma desde donde esté el tramo (también si estaba terminando su última pasada). Declarado infinito, como
+      // rememberInfiniteTransition, para que las pruebas de Compose no esperen a que termine.
+      val loop: suspend () -> Unit = {
+        while (true) {
+          val left = ((1f - sweep.value) * SCAN_PERIOD_MS).toInt()
+          if (left > 0) sweep.animateTo(1f, tween(left, easing = LinearEasing))
+          sweep.snapTo(0f)
+        }
+      }
+      val policy = coroutineContext[InfiniteAnimationPolicy]
+      if (policy != null) policy.onInfiniteOperation(loop) else loop()
+    }
+    // Ya no trabaja: si había un tramo a la vista, llega al borde derecho y después se apaga.
+    if (presence.value > 0f && sweep.value > 0f) {
+      val left = ((1f - sweep.value) * SCAN_PERIOD_MS).toInt().coerceAtMost(SCAN_FINISH_MS)
+      if (left > 0) sweep.animateTo(1f, tween(left, easing = LinearEasing))
+    }
+    presence.snapTo(0f)
+    sweep.snapTo(0f)
+  }
   Canvas(modifier.fillMaxWidth().height(1.dp)) {
     drawRect(base)
-    if (presence <= 0f) return@Canvas
+    val shown = presence.value
+    if (shown <= 0f) return@Canvas
     if (reduced) {
-      drawRect(highlight.copy(alpha = 0.6f * presence))
+      drawRect(highlight.copy(alpha = 0.6f * shown))
       return@Canvas
     }
     // El tramo crece al centro y se encoge en las puntas, como un cabezal que acelera y frena.
-    val phase = sweep?.value ?: 0f
+    val phase = sweep.value
     val eased = InstoMotion.Emphasized.transform(phase)
     val segment = size.width * (0.18f + 0.22f * kotlin.math.sin(phase * kotlin.math.PI).toFloat())
     val head = -segment + (size.width + segment) * eased
     drawRect(
       brush = Brush.horizontalGradient(
-        colors = listOf(highlight.copy(alpha = 0f), highlight.copy(alpha = presence)),
+        colors = listOf(highlight.copy(alpha = 0f), highlight.copy(alpha = shown)),
         startX = head,
         endX = head + segment,
       ),
@@ -213,3 +236,8 @@ fun ScanLine(active: Boolean, base: Color, modifier: Modifier = Modifier, highli
     )
   }
 }
+
+/** Una pasada del tramo de [ScanLine] de punta a punta. */
+private const val SCAN_PERIOD_MS = 1100
+/** Lo más que tarda [ScanLine] en terminar la pasada después de quedar inactiva. */
+private const val SCAN_FINISH_MS = 350
