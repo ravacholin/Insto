@@ -29,7 +29,9 @@ class FloatingOverlayTest {
     composeRule.onNodeWithText("Documento compartido").assertExists()
     composeRule.onNodeWithTag("overlay_remove_context").performClick()
     composeRule.runOnIdle { assertTrue(removed) }
-    composeRule.onNodeWithTag("overlay_send_button").assertIsNotEnabled()
+    // Nothing to send: the primary button is the microphone.
+    composeRule.onNodeWithTag("overlay_send_button").assertDoesNotExist()
+    composeRule.onNodeWithTag("overlay_microphone").assertIsEnabled()
   }
 
   @get:Rule val composeRule = createComposeRule()
@@ -82,16 +84,16 @@ class FloatingOverlayTest {
     composeRule.runOnIdle { assertTrue(focused) }
   }
 
-  @Test fun `idle blank text cannot send but microphone can restart`() {
+  @Test fun `idle blank text offers the microphone as the primary button`() {
     var restarted = false
     composeRule.setContent {
       PingAssistTheme {
         AssistOverlayScreen(FloatingAssistantState(), false, false, {}, {}, { restarted = true }, {}, {})
       }
     }
-    composeRule.onNodeWithTag("overlay_send_button").assertIsNotEnabled()
+    composeRule.onNodeWithTag("overlay_send_button").assertDoesNotExist()
     // The input row is fixed at the bottom of the panel, outside the scrolling area.
-    composeRule.onNodeWithTag("overlay_microphone").performClick()
+    composeRule.onNodeWithTag("overlay_microphone").assert(hasText("Hablar")).performClick()
     composeRule.runOnIdle { assertTrue(restarted) }
   }
 
@@ -132,6 +134,22 @@ class FloatingOverlayTest {
     composeRule.onNodeWithTag("overlay_microphone").assertDoesNotExist()
     composeRule.onNodeWithTag("overlay_send_button").assertIsEnabled().assert(hasText("Enviar"))
   }
+  @Test fun `a failing auto send opens the notices strip with the manual way out`() {
+    var manual = false
+    composeRule.setContent {
+      PingAssistTheme {
+        AssistOverlayScreen(FloatingAssistantState(proposalsWaiting = 1,
+          autoSendHealth = com.example.assist.AutoSendHealth.Status(
+            com.example.assist.AutoSendHealth.State.NEEDS_REVIEW, "No se confirmó el último envío")),
+          true, true, {}, {}, {}, {}, {}, onManualSend = { manual = true })
+      }
+    }
+    composeRule.onNodeWithTag("overlay_setup_chip").assert(hasText("2 avisos"))
+    composeRule.onNodeWithTag("overlay_proposals_waiting").assertExists()
+    composeRule.onNodeWithTag("overlay_manual_send").performScrollTo().performClick()
+    composeRule.runOnIdle { assertTrue(manual) }
+  }
+
   @Test fun `screenshot control shows availability attachment and explicit send`() {
     val state = mutableStateOf(FloatingAssistantState(mode = FloatingMode.TYPING))
     var sends = 0
