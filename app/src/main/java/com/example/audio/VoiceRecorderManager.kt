@@ -79,7 +79,7 @@ class VoiceRecorderManager(private val context: Context) {
     var lastError: Throwable? = null
 
     for (profile in profiles) {
-      val file = File(dir, "ping_voice_${System.currentTimeMillis()}.${profile.extension}")
+      val file = File(dir, MainRecordingFiles.name(profile.extension, System.currentTimeMillis()))
       val candidate = createMediaRecorder()
       val attempt = runCatching {
         candidate.apply {
@@ -194,6 +194,6 @@ class VoiceRecorderManager(private val context: Context) {
     val files = dir.listFiles() ?: return
     val cutoff = System.currentTimeMillis() - 60 * 60 * 1000L // keep last 1h only
     // Only this recorder's own files: the floating capture keeps its `instinct_*` recordings (retry, share) for 24 h.
-    files.filter { it.name.startsWith("ping_voice_") && it.lastModified() < cutoff }.forEach { it.delete() }
+    files.filter { MainRecordingFiles.isOwn(it.name) && it.lastModified() < cutoff }.forEach { it.delete() }
   }
 }

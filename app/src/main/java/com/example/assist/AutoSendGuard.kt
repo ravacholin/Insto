@@ -40,8 +40,18 @@ object AutoSendGuard {
   fun ownedAudioPreviewMatches(request: Long, shareLaunch: Long, previewRequest: Long,
     expectedWindow: Int, actualWindow: Int, fileName: String?, composer: String?, caption: String?): Boolean =
     request == shareLaunch && request == previewRequest && expectedWindow >= 0 && expectedWindow == actualWindow &&
-      fileName?.startsWith("instinct_") == true && fileName.endsWith(".m4a") &&
-      composer.isNullOrBlank() && caption == null
+      isOwnedAudioFileName(fileName) && composer.isNullOrBlank() && caption == null
+
+  /** The only audio names the preview checks accept: Insto's own recordings, `instinct_*.m4a`. */
+  fun isOwnedAudioFileName(fileName: String?): Boolean =
+    fileName != null && fileName.startsWith("instinct_") && fileName.endsWith(".m4a")
+
+  /**
+   * An automatic Send touch must name both the chat and what is sent: the recipient's number plus the exact text or
+   * the shared file. Without them nothing could prove that the chat on screen is this dispatch's, so it is not armed.
+   */
+  fun canArmClickSend(recipientPhone: String?, expectedText: String?, expectedFileName: String?): Boolean =
+    !recipientPhone.isNullOrBlank() && (expectedText != null || !expectedFileName.isNullOrBlank())
 
   fun freshShareWindowMatches(request: Long, shareLaunch: Long, launchStartedAt: Long, eventAt: Long,
     windowId: Int, prelaunchWindows: Set<Int>?): Boolean =
@@ -62,6 +72,6 @@ object AutoSendGuard {
       audioFileName != null -> attachmentLabels.any { it == audioFileName } &&
         (if (text != null) composerText == text else composerText.isNullOrBlank())
       text != null -> composerText == text
-      else -> true // Older explicit, non-floating entrypoints.
+      else -> false // Nothing expected means nothing can be verified: never approve.
     }
 }

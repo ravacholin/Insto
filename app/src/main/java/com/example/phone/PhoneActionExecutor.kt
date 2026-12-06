@@ -21,20 +21,25 @@ class PhoneActionExecutor(
   /** The media app of the brief operational context, to choose among several sessions instead of asking. */
   private val preferredMediaPackage: () -> String? = { null },
 ) {
-  fun execute(command: PhoneCommand, confirmed: Boolean = false, executionId: String? = null, foreground: Boolean = false, healthSession: Long? = null, reservation: ActionResources.Reservation? = null, canLaunch: () -> Boolean = { true }): PhoneActionResult {
+  /**
+   * [temporaryEdit]: a voice correction of the active temporary mode (1.38.1). The mode is changed in place on that
+   * lease, never ended nor started again.
+   */
+  fun execute(command: PhoneCommand, confirmed: Boolean = false, executionId: String? = null, foreground: Boolean = false, healthSession: Long? = null, reservation: ActionResources.Reservation? = null, canLaunch: () -> Boolean = { true },
+    temporaryEdit: TemporaryModeEdit? = null): PhoneActionResult {
     val admitted = reservation ?: ActionResources.acquire(command) ?: return ActionResources.busy()
     try {
       if (!admitted.start(command) || !canLaunch()) return ActionResources.busy()
-      return executeAdmitted(command, confirmed, executionId, foreground, healthSession, canLaunch)
+      return executeAdmitted(command, confirmed, executionId, foreground, healthSession, canLaunch, temporaryEdit)
     } finally {
       if (reservation == null) admitted.close()
     }
   }
 
   private fun executeAdmitted(command: PhoneCommand, confirmed: Boolean, executionId: String?, foreground: Boolean,
-    healthSession: Long?, canLaunch: () -> Boolean): PhoneActionResult {
+    healthSession: Long?, canLaunch: () -> Boolean, temporaryEdit: TemporaryModeEdit?): PhoneActionResult {
     val started = android.os.SystemClock.elapsedRealtime()
-    val result = executeAction(command, confirmed, executionId, foreground, canLaunch)
+    val result = executeAction(command, confirmed, executionId, foreground, canLaunch, temporaryEdit)
     CapabilityHealthRuntime.current()?.let { health ->
       health.commandResult(command, result, android.os.SystemClock.elapsedRealtime() - started,
         healthSession?.let(health::localRef) ?: executionId?.let { sha256("instinct:$it").take(20) })
@@ -43,7 +48,7 @@ class PhoneActionExecutor(
   }
 
   private fun executeAction(command: PhoneCommand, confirmed: Boolean, executionId: String?, foreground: Boolean,
-    canLaunch: () -> Boolean): PhoneActionResult {
+    canLaunch: () -> Boolean, temporaryEdit: TemporaryModeEdit? = null): PhoneActionResult {
     // 1.20.0: only what needs a screen waits for the phone to be unlocked; settings and reads run locked.
     if (!LockScreenPolicy.runsLocked(command) && context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true)
       return PhoneActionResult(LOCKED, outcome = PhoneActionOutcome.REJECTED, healthCode = HealthCode.UNLOCK.name)
@@ -56,7 +61,9 @@ class PhoneActionExecutor(
         else PlatformActionExecutor(context).execute(command, confirmed, canLaunch)
         is PhoneCommand.Media -> MediaControllerAdapter(context).execute(command,
           if (command.packageName == null) preferredMediaPackage() else null)
-        is PhoneCommand.TemporaryMode -> TemporaryModeManager(context).execute(command, confirmed)
+        is PhoneCommand.TemporaryMode -> if (temporaryEdit != null)
+          TemporaryModeManager(context).edit(temporaryEdit.leaseId, temporaryEdit.previous, command, confirmed)
+          else TemporaryModeManager(context).execute(command, confirmed)
         PhoneCommand.EndMode -> TemporaryModeManager(context).end(force = true)
         is PhoneCommand.Navigate, is PhoneCommand.MapSearch, is PhoneCommand.SavePlace,
         is PhoneCommand.Dial, is PhoneCommand.CalendarEvent, is PhoneCommand.Camera,

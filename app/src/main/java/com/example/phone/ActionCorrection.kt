@@ -58,7 +58,19 @@ data class ActionCorrection(
   /** What the card adds: the previous alarm or timer still exists, the calendar asks for review. */
   val note: String?,
   val mode: ActionCorrectionPolicy.Mode,
-)
+  /** The temporary mode's lease the corrected action created: it is changed in place (1.38.1). */
+  val leaseId: String? = null,
+) {
+  /** How a correction of the temporary mode runs: on its lease, or rejected when that lease is unknown. */
+  fun temporaryEdit(): TemporaryModeEdit? {
+    val before = previous as? PhoneCommand.TemporaryMode ?: return null
+    if (command !is PhoneCommand.TemporaryMode || mode != ActionCorrectionPolicy.Mode.IN_PLACE) return null
+    return TemporaryModeEdit(leaseId, before)
+  }
+}
+
+/** A voice correction of the active temporary mode: the lease to change and the command it was created with. */
+data class TemporaryModeEdit(val leaseId: String?, val previous: PhoneCommand.TemporaryMode)
 
 /**
  * The last correctable action, in memory only: never persisted. It ends after [ttlMillis], when the user cancels or
@@ -70,12 +82,13 @@ class CorrectableAction(
   private val ttlMillis: Long = ActionCorrectionPolicy.TTL_MILLIS,
 ) {
   /** [historyId]: the history row of the action, to link the correction to it; null when it has none. */
-  data class Entry(val command: PhoneCommand, val at: Long, val historyId: String?)
+  data class Entry(val command: PhoneCommand, val at: Long, val historyId: String?, val leaseId: String? = null)
 
   private var entry: Entry? = null
 
-  @Synchronized fun remember(command: PhoneCommand, historyId: String?) {
-    entry = Entry(command, clock(), historyId)
+  /** [leaseId]: the temporary mode's lease the action created, so a correction changes that one. */
+  @Synchronized fun remember(command: PhoneCommand, historyId: String?, leaseId: String? = null) {
+    entry = Entry(command, clock(), historyId, leaseId)
   }
 
   @Synchronized fun current(): Entry? {
