@@ -143,6 +143,8 @@ fun LearnedPhrasesContent(store: LearnedPhraseStore, onMessage: (String) -> Unit
     }
   }
 
+  MissedRequestsSection(onTeach = { entry -> editing = PhraseEditor(entry.text, missed = entry.canonical) }, onMessage = onMessage)
+
   PatternsSection(settings, store, scope, onMessage)
 
   SettingsSection("Copia de seguridad") {
@@ -180,6 +182,13 @@ fun LearnedPhrasesContent(store: LearnedPhraseStore, onMessage: (String) -> Unit
             store.teach(key, command, target, replacing = editor.original?.phrase, display = written, generalize = generalize)
           } catch (_: IOException) { false }
           if (saved) {
+            editor.missed?.let { canonical ->
+              withContext(Dispatchers.IO) {
+                runCatching {
+                  com.example.phone.MissedRequestStore.of(context).update { com.example.phone.MissedRequests.remove(it, canonical) }
+                }
+              }
+            }
             editing = null
             onMessage(if (editor.original == null) "Frase agregada." else "Frase actualizada.")
           } else onMessage("No pude guardar la frase.")
@@ -233,6 +242,8 @@ private fun PatternsSection(
 private data class PhraseEditor(
   val phrase: String = "",
   val original: LearnedPhraseStore.Entry? = null,
+  /** The canonical form of the «Lo que no entendí» entry being taught: it leaves the list once saved. */
+  val missed: String? = null,
 )
 
 @Composable

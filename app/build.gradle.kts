@@ -27,8 +27,8 @@ android {
     applicationId = "com.aistudio.pingassist.qvrtkm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 51
-    versionName = "1.38.0-dev"
+    versionCode = 52
+    versionName = "1.38.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

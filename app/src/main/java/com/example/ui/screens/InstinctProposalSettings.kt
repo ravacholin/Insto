@@ -319,7 +319,7 @@ private fun InstinctContextRulesList(revision: Int, onChange: () -> Unit) {
   var rules by remember { mutableStateOf(emptyList<com.example.phone.ContextRule>()) }
   var feedback by remember { mutableStateOf<String?>(null) }
   val now = com.example.phone.InstinctExecutionJournal.clock()
-  LaunchedEffect(revision) { rules = withContext(Dispatchers.IO) { scheduler.rules(context) } }
+  LaunchedEffect(revision) { rules = withContext(Dispatchers.IO) { scheduler.rules(context, com.example.phone.RuleOrigin.INSTINCT) } }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_context_rules")) {
     Text("Reglas contextuales", style = MaterialTheme.typography.bodyLarge)
     if (rules.isEmpty()) SettingsDescription("No hay reglas contextuales. Instinct puede crearlas desde el buzón firmado.")

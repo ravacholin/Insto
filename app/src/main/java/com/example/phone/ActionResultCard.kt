@@ -27,6 +27,8 @@ data class ActionResultCard(
   val id: Long = 0,
   /** Follow-ups on what the action touched (an Omniremote device): typed, few ([InfoActions]). */
   val actions: List<InfoAction> = emptyList(),
+  /** A remark that is not a failure, in the reason's slot (a voice correction: «La de las 7:00 sigue…»). */
+  val note: String? = null,
 )
 
 /** What a «Deshacer» puts back. Only what is really reversible; never a message, a call or an app opened. */

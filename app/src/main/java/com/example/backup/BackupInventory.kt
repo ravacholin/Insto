@@ -69,6 +69,8 @@ object BackupInventory {
     f("quick-actions.json", Class.DEVICE_BOUND, null, "archivo legado de accesos rápidos, conservado para la migración"),
     f("speculation-policy.json", Class.DEVICE_BOUND, null,
       "evidencia de las operaciones anticipadas: describe la red y los proveedores de este teléfono, no un ajuste"),
+    f("missed-requests.json", Class.HISTORY, null,
+      "«Lo que no entendí»: pedidos sin resolver de los últimos 7 días, en noBackupFilesDir; nunca sale del teléfono"),
     Item("screen_context", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null,
       "captura automática y exclusiones de captura del teléfono"),
     f("screen-actions-metrics.json", Class.TRANSIENT, null, "archivo legado de Insto Mira que se limpia al iniciar"),
@@ -113,7 +115,8 @@ object BackupInventory {
     Item("instinct-executions.db:instinct_clock", Kind.SQLITE, Class.DEVICE_BOUND, null,
       "alarmas y temporizadores de Insto programados en este teléfono"),
     Item("instinct-executions.db:context_rules", Kind.SQLITE, Class.CONFIG, BackupCategory.INSTINCT,
-      "definiciones, estado de activación y vencimiento original, con reactivación explícita"),
+      "definiciones, estado de activación y vencimiento original, con reactivación explícita; los recordatorios " +
+        "de la persona («recordame … cuando …») van en la categoría Recordatorios"),
     Item("instinct-executions.db:preguntas-pendientes", Kind.SQLITE, Class.TRANSIENT, null,
       "preguntas pendientes y respuestas todavía sin confirmar por la bitácora, dentro del diario"),
     f("instinct-trust.json", Class.HISTORY, null, "contadores del ajuste adaptativo"),

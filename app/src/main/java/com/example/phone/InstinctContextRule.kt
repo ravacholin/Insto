@@ -131,6 +131,29 @@ internal data class ContextRuleSpec(
   }
 }
 
+/**
+ * Who made a rule (1.38.0). [INSTINCT]: an order through the signed mailbox, as before. [USER]: a reminder the person
+ * dictated in the panel («Recordame … cuando …»), whose only action is «avisarme». A rule stored before 1.38.0 has no
+ * origin and reads as [INSTINCT].
+ */
+internal enum class RuleOrigin {
+  INSTINCT, USER;
+
+  companion object {
+    /** The stored value; anything missing or unknown is a rule of Instinct, as every rule was before 1.38.0. */
+    fun of(stored: String?): RuleOrigin = if (stored == USER.name) USER else INSTINCT
+
+    /** The person's reminders have their own cap: they never take a place of Instinct's [ContextRuleSpec.MAX_RULES]. */
+    const val MAX_USER_RULES = 12
+
+    fun cap(origin: RuleOrigin): Int = if (origin == USER) MAX_USER_RULES else ContextRuleSpec.MAX_RULES
+
+    /** Whether [rule] fits next to [existing]: only the live rules of its own origin count (a fulfilled one does not). */
+    fun admits(existing: List<ContextRule>, rule: ContextRule): Boolean =
+      existing.any { it.id == rule.id } || existing.count { it.origin == rule.origin && !it.completed } < cap(rule.origin)
+  }
+}
+
 internal data class ContextRule(
   val spec: ContextRuleSpec,
   val expiresAt: Long,
@@ -139,8 +162,13 @@ internal data class ContextRule(
   val candidateAt: Long? = null,
   val lastAt: Long? = null,
   val status: String = "esperando condiciones",
+  val origin: RuleOrigin = RuleOrigin.INSTINCT,
+  /** Fires once and is then fulfilled ([completed]); a reminder «cada vez que…» repeats. Instinct's rules repeat. */
+  val once: Boolean = false,
+  val completed: Boolean = false,
 ) {
-  val id: String get() = spec.id
+  /** A reminder's id differs from an Instinct rule with the same conditions and text: they never replace each other. */
+  val id: String get() = if (origin == RuleOrigin.USER) USER_PREFIX + spec.id.take(23) else spec.id
   val shortId: String get() = id.take(InstinctTriggers.SHORT_ID_LENGTH)
 
   data class Evaluation(val rule: ContextRule, val fire: Boolean = false)
@@ -148,7 +176,7 @@ internal data class ContextRule(
   private fun statusAfterFire() = if (lastAt == null) "límite de disparos alcanzado" else "disparo registrado"
 
   fun evaluate(snapshot: ContextSnapshot, now: Long, budget: Boolean): Evaluation {
-    if (!enabled || now >= expiresAt) return Evaluation(this)
+    if (!enabled || completed || now >= expiresAt) return Evaluation(this)
     if (spec.conditions.any { it.signal == ContextSignal.UNLOCK }) return unlock(snapshot, now, budget)
     val result = spec.evaluate(snapshot)
       ?: return Evaluation(copy(candidateAt = null, status = "condición sin datos o sin permiso"))
@@ -176,7 +204,13 @@ internal data class ContextRule(
 
   private fun fire(now: Long, budget: Boolean): Evaluation {
     val allowed = budget && (lastAt == null || now - lastAt >= ContextRuleSpec.COOLDOWN)
-    return Evaluation(copy(matched = true, candidateAt = null, lastAt = if (allowed) now else lastAt,
-      status = if (allowed) "disparo registrado" else "límite de disparos alcanzado"), allowed)
+    val done = allowed && once
+    return Evaluation(copy(matched = true, candidateAt = null, lastAt = if (allowed) now else lastAt, completed = completed || done,
+      status = when { done -> FULFILLED; allowed -> "disparo registrado"; else -> "límite de disparos alcanzado" }), allowed)
+  }
+
+  companion object {
+    const val USER_PREFIX = "u"
+    const val FULFILLED = "cumplido"
   }
 }

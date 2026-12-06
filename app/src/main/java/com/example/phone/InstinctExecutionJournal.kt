@@ -42,6 +42,14 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
           opened.execSQL("""CREATE TABLE IF NOT EXISTS context_rules (
             id TEXT PRIMARY KEY, line TEXT NOT NULL, expires_at INTEGER NOT NULL, enabled INTEGER NOT NULL,
             matched INTEGER NOT NULL, candidate_at INTEGER, last_at INTEGER, status TEXT NOT NULL)""")
+          // 1.38.0: who made a rule and whether it fires once. A rule saved before has neither and is Instinct's.
+          val ruleColumns = opened.rawQuery("PRAGMA table_info(context_rules)", null).use { columns ->
+            val name = columns.getColumnIndexOrThrow("name")
+            buildSet { while (columns.moveToNext()) add(columns.getString(name)) }
+          }
+          if ("origin" !in ruleColumns) opened.execSQL("ALTER TABLE context_rules ADD COLUMN origin TEXT")
+          if ("once" !in ruleColumns) opened.execSQL("ALTER TABLE context_rules ADD COLUMN once INTEGER NOT NULL DEFAULT 0")
+          if ("completed" !in ruleColumns) opened.execSQL("ALTER TABLE context_rules ADD COLUMN completed INTEGER NOT NULL DEFAULT 0")
           createPlans(opened)
           val executionColumns = opened.rawQuery("PRAGMA table_info(executions)", null).use { columns ->
             val name = columns.getColumnIndexOrThrow("name")
@@ -227,7 +235,9 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
 
   /** The latest executions; the panel's own history ([ExecutionTransport.PANEL]) is not Instinct's and is left out. */
   fun recent(limit: Int = ExecutionJournalPolicy.LIST): List<ExecutionRecord> =
-    database().rawQuery("SELECT * FROM executions WHERE transport != ? ORDER BY updated_at DESC, received_at DESC LIMIT ?",
+    // Neither the panel's history nor the person's reminders (1.38.0): Instinct does not see them.
+    database().rawQuery("SELECT * FROM executions WHERE transport != ? AND NOT (transport = 'CONTEXT' AND occurrence LIKE '${ContextRule.USER_PREFIX}%') " +
+      "ORDER BY updated_at DESC, received_at DESC LIMIT ?",
       arrayOf(ExecutionTransport.PANEL.name, limit.toString())).use(::records)
 
   /**
@@ -236,19 +246,21 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
    * [messageId], the row's identity is the caller's (one execution, one row: a second write of it is ignored).
    */
   internal fun recordEnded(transport: ExecutionTransport, line: String, command: String, state: ExecutionState,
-    result: String?, attribution: ExecutionAttribution? = null, messageId: String? = null, at: Long? = null): ExecutionRecord? = transaction { db ->
+    result: String?, attribution: ExecutionAttribution? = null, messageId: String? = null, at: Long? = null,
+    parent: String? = null): ExecutionRecord? = transaction { db ->
     require(state.terminal)
     val now = clock()
     val id = messageId ?: (transport.name.lowercase() + "-" + java.util.UUID.randomUUID())
     val record = ExecutionRecord(ExecutionIds.of(id, 0), id, 0, transport, line, at?.coerceAtMost(now) ?: now, now, state, command = command,
-      result = result?.take(MAX_TEXT), owner = owner, attribution = attribution)
+      result = result?.take(MAX_TEXT), owner = owner, attribution = attribution, parent = parent)
     if (db.insertWithOnConflict("executions", null, values(record), SQLiteDatabase.CONFLICT_IGNORE) == -1L) null else record
   }
 
   internal fun beginPanel(ticket: PanelHistory.Ticket, command: String): Boolean = transaction { db ->
     val now = clock()
     val record = ExecutionRecord(ticket.id, ticket.messageId, 0, ExecutionTransport.PANEL, PanelHistoryPolicy.name(ticket.command),
-      ticket.at.coerceAtMost(now), now, ExecutionState.DISPATCHING, command = command, owner = owner, attempts = 1, firstDispatchAt = now)
+      ticket.at.coerceAtMost(now), now, ExecutionState.DISPATCHING, command = command, owner = owner, attempts = 1, firstDispatchAt = now,
+      parent = ticket.parent)
     db.insertWithOnConflict("executions", null, values(record), SQLiteDatabase.CONFLICT_IGNORE) != -1L
   }
 
@@ -411,40 +423,46 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
   internal fun contextRules(): List<ContextRule> = contextRules(database())
 
   private fun contextRules(db: SQLiteDatabase): List<ContextRule> =
-    db.rawQuery("SELECT line, expires_at, enabled, matched, candidate_at, last_at, status FROM context_rules ORDER BY id", null).use { rows ->
+    db.rawQuery("SELECT line, expires_at, enabled, matched, candidate_at, last_at, status, origin, once, completed FROM context_rules ORDER BY id", null).use { rows ->
       buildList {
         while (rows.moveToNext()) {
           val spec = ContextRuleSpec.parse(rows.getString(0)) ?: continue
           add(ContextRule(spec, rows.getLong(1), rows.getInt(2) != 0, rows.getInt(3) != 0,
-            if (rows.isNull(4)) null else rows.getLong(4), if (rows.isNull(5)) null else rows.getLong(5), rows.getString(6)))
+            if (rows.isNull(4)) null else rows.getLong(4), if (rows.isNull(5)) null else rows.getLong(5), rows.getString(6),
+            origin = RuleOrigin.of(if (rows.isNull(7)) null else rows.getString(7)), once = rows.getInt(8) != 0,
+            completed = rows.getInt(9) != 0))
         }
       }
     }
 
+  /** Saves [rule] unless its origin's cap ([RuleOrigin.cap]) is reached. The same rule again is already saved. */
   internal fun saveContextRule(rule: ContextRule): Boolean = transaction { db ->
     val now = clock()
     db.delete("context_rules", "expires_at <= ?", arrayOf(now.toString()))
     if (rule.expiresAt <= now) return@transaction false
     val rules = contextRules(db)
-    if (rules.any { it.id == rule.id }) return@transaction true
-    if (rules.size >= ContextRuleSpec.MAX_RULES) return@transaction false
+    if (rules.any { it.id == rule.id && !it.completed }) return@transaction true
+    if (!RuleOrigin.admits(rules.filterNot { it.id == rule.id }, rule)) return@transaction false
     writeContextRule(db, rule)
     true
   }
 
-  internal fun changeContextRule(id: String, enabled: Boolean?): Boolean = transaction { db ->
-    val rule = contextRules(db).singleOrNull { it.shortId == id || it.id == id } ?: return@transaction false
+  /** [origin]: only a rule of that origin (Instinct never changes the person's reminders, nor the panel Instinct's). */
+  internal fun changeContextRule(id: String, enabled: Boolean?, origin: RuleOrigin = RuleOrigin.INSTINCT): Boolean = transaction { db ->
+    val rule = contextRules(db).filter { it.origin == origin }.singleOrNull { it.shortId == id || it.id == id } ?: return@transaction false
     if (enabled != true) cancelContextExecutions(db, rule.id)
     if (enabled == null) return@transaction db.delete("context_rules", "id = ?", arrayOf(rule.id)) == 1
-    if (rule.expiresAt <= clock()) return@transaction false
+    if (rule.expiresAt <= clock() || rule.completed) return@transaction false
     if (rule.enabled != enabled) writeContextRule(db, rule.copy(enabled = enabled, matched = false, candidateAt = null,
       status = if (enabled) "esperando condiciones" else "desactivada"))
     true
   }
 
+  /** «Recibir órdenes» went off: Instinct's rules stop; the person's reminders go on. */
   internal fun pauseContextRules() = transaction { db ->
-    cancelContextExecutions(db, null)
-    contextRules(db).filter { it.matched || it.candidateAt != null }.forEach {
+    val instinct = contextRules(db).filter { it.origin == RuleOrigin.INSTINCT }
+    instinct.forEach { cancelContextExecutions(db, it.id) }
+    instinct.filter { it.matched || it.candidateAt != null }.forEach {
       writeContextRule(db, it.copy(matched = false, candidateAt = null, status = "esperando condiciones"))
     }
   }
@@ -461,15 +479,18 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
       put("id", rule.id); put("line", rule.spec.line); put("expires_at", rule.expiresAt)
       put("enabled", if (rule.enabled) 1 else 0); put("matched", if (rule.matched) 1 else 0)
       put("candidate_at", rule.candidateAt); put("last_at", rule.lastAt); put("status", rule.status)
+      put("origin", rule.origin.name); put("once", if (rule.once) 1 else 0); put("completed", if (rule.completed) 1 else 0)
     }, SQLiteDatabase.CONFLICT_REPLACE).also { check(it != -1L) }
   }
 
   /** One transaction owns the edge, its persistent brake and the dispatch row. */
-  internal fun evaluateContextRules(snapshot: ContextSnapshot, now: Long): List<ExecutionRecord> = transaction { db ->
+  /** [instinct]: whether Instinct's rules are evaluated («Recibir órdenes» on); the person's reminders always are. */
+  internal fun evaluateContextRules(snapshot: ContextSnapshot, now: Long, instinct: Boolean = true): List<ExecutionRecord> = transaction { db ->
     var recent = db.rawQuery("SELECT COUNT(*) FROM executions WHERE transport = 'CONTEXT' AND received_at > ?",
       arrayOf((now - ContextRuleSpec.WINDOW).toString())).use { it.moveToFirst(); it.getInt(0) }
     buildList {
       for (rule in contextRules(db)) {
+        if (!instinct && rule.origin == RuleOrigin.INSTINCT) continue
         val evaluation = rule.evaluate(snapshot, now, recent < ContextRuleSpec.MAX_FIRINGS)
         if (evaluation.rule != rule) writeContextRule(db, evaluation.rule)
         if (!evaluation.fire) continue
@@ -822,7 +843,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
   companion object {
     const val FILE = "instinct-executions.db"
     private val LOCAL = setOf(ExecutionTransport.DECISION, ExecutionTransport.CONTEXT, ExecutionTransport.UNDO, ExecutionTransport.PANEL)
-    private const val VERSION = 7
+    private const val VERSION = 8
     private const val PENDING_ACK =
       "(ack_progress IS NOT NULL AND (ack_confirmed & 1) = 0) OR (ack_final IS NOT NULL AND (ack_confirmed & 2) = 0)"
     private val DEFERRED = setOf(ExecutionTransport.SCHEDULE, ExecutionTransport.TRIGGER, ExecutionTransport.RECURRENCE)

@@ -132,7 +132,9 @@ object PanelHistory {
    * updates that same row ([settle]), never a newer one. [epoch] is the history's at that moment: after a «Borrar
    * historial», a write still pending for an earlier execution is dropped instead of bringing it back.
    */
-  class Ticket internal constructor(val messageId: String, internal val epoch: Long, val command: PhoneCommand, val at: Long) {
+  class Ticket internal constructor(val messageId: String, internal val epoch: Long, val command: PhoneCommand, val at: Long,
+    /** A voice correction (1.38.0): the history row of the action it corrects. That row is never rewritten. */
+    val parent: String? = null) {
     val id: String get() = ExecutionIds.of(messageId, 0)
   }
 
@@ -142,9 +144,19 @@ object PanelHistory {
     private set
 
   /** A ticket for [command], or null for commands the history does not keep. */
-  fun ticket(command: PhoneCommand, at: Long = System.currentTimeMillis()): Ticket? =
-    if (!PanelHistoryPolicy.recordable(command)) null
-    else Ticket("panel-" + java.util.UUID.randomUUID(), epoch, command, at)
+  fun ticket(command: PhoneCommand, at: Long = System.currentTimeMillis()): Ticket? {
+    if (!PanelHistoryPolicy.recordable(command)) return null
+    val parent = synchronized(lock) { link?.takeIf { it.first == command }?.second.also { link = null } }
+    return Ticket("panel-" + java.util.UUID.randomUUID(), epoch, command, at, parent).also { lastIssued = it }
+  }
+
+  /** The next ticket for [command] is a correction of the row [parent] (1.38.0): linked, as a new execution. */
+  private var link: Pair<PhoneCommand, String>? = null
+  fun linkNext(command: PhoneCommand, parent: String?) { synchronized(lock) { link = parent?.let { command to it } } }
+
+  /** The last ticket handed out: which history row the action the panel just ran has. */
+  @Volatile var lastIssued: Ticket? = null
+    private set
 
   fun needsWriteAhead(command: PhoneCommand): Boolean =
     command is PhoneCommand.Alarm || command is PhoneCommand.Timer || command is PhoneCommand.CalendarEvent
@@ -179,7 +191,7 @@ object PanelHistory {
         PhoneCommandCodec.encode(ticket.command).toString(), ActionOutcomeRules.state(observation),
         result = ResultCardText.title(observation.verdict),
         attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED },
-        messageId = ticket.messageId, at = ticket.at)?.let { revision++ } != null
+        messageId = ticket.messageId, at = ticket.at, parent = ticket.parent)?.let { revision++ } != null
     }
   }.getOrDefault(false)
 

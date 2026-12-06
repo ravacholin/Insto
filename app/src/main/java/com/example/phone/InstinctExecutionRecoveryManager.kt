@@ -137,8 +137,13 @@ object InstinctExecutionRecoveryManager {
       InstinctQuestionNotifications.reject(app, row, reason, state)
       return
     }
-    val kind = ExecutionRecoveryPolicy.ack(state)
     val ok = state == ExecutionState.VERIFIED || state == ExecutionState.HANDED_OFF
+    // A reminder of the person (1.38.0) is never reported to Instinct's log.
+    if (UserReminders.owns(row)) {
+      InstinctExecutions.move(app, row.executionId, state, result = reason.takeIf { ok }, reason = reason.takeUnless { ok }, attribution = attribution)
+      return
+    }
+    val kind = ExecutionRecoveryPolicy.ack(state)
     val entry = kind?.let { AckEntry(it, row.line, "$reason ${ExecutionRecoveryPolicy.RECOVERED}") }
       ?.takeIf { row.reported == null }
     InstinctExecutions.move(app, row.executionId, state, result = reason.takeIf { ok }, reason = reason.takeUnless { ok },

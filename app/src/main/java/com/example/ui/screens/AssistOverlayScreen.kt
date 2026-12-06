@@ -419,9 +419,14 @@ fun AssistOverlayScreen(
           }
           if (state.needsConfirmation && idleControls) {
             Row(Modifier.revealIn(0), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
+              // A reminder that cannot work yet (1.38.0) offers only «Cancelar»; the reason and its fix are above.
+              if (!state.reminderBlocked) Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(stringResource(if (state.queryPreview) R.string.overlay_send_query else R.string.overlay_confirm))
+                Text(stringResource(when {
+                  state.reminderPreview -> R.string.overlay_save_reminder
+                  state.queryPreview -> R.string.overlay_send_query
+                  else -> R.string.overlay_confirm
+                }))
               }
               OutlinedButton(onClick = { onConfirm(false) }, shape = MaterialTheme.shapes.small,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_cancel)) }

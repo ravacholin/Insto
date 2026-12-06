@@ -14,6 +14,8 @@ enum class BackupCategory(val id: String, val label: String) {
   ROUTINES("routines", "Rutinas"),
   PLACES("places", "Lugares guardados"),
   SHORTCUTS("shortcuts", "Accesos directos de aplicaciones"),
+  /** 1.38.0: the reminders the person dictated («recordame … cuando …»). Older copies do not have it. */
+  REMINDERS("reminders", "Recordatorios"),
   /** 1.20.0: receiving orders, autonomy, log, mailbox, doorbell and recurring orders. Older copies do not have it. */
   INSTINCT("instinct", "Instinct: órdenes, bitácora, buzón y timbre");
 
@@ -23,7 +25,7 @@ enum class BackupCategory(val id: String, val label: String) {
      * Restore order: least sensitive first, secrets last, so an earlier failure never touches the keys. Instinct goes
      * after the assistant (its contact) and before the API keys.
      */
-    val restoreOrder = listOf(PLACES, SHORTCUTS, ROUTINES, PHRASES, ASSISTANT, INSTINCT, CREDENTIALS)
+    val restoreOrder = listOf(PLACES, SHORTCUTS, ROUTINES, REMINDERS, PHRASES, ASSISTANT, INSTINCT, CREDENTIALS)
   }
 }
 

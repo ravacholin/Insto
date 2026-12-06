@@ -127,6 +127,7 @@
     <string name="overlay_instinct_not_phone">No es una orden del teléfono.</string>
     <string name="overlay_instinct_local">Hacerlo en el teléfono: %1$s</string>
     <string name="overlay_confirm">Confirmar</string>
+    <string name="overlay_save_reminder">Guardar</string>
     <string name="overlay_cancel">Cancelar</string>
     <string name="overlay_manual_review">Abrir el chat para revisar</string>
     <string name="overlay_manual_send">Abrir el chat y enviar a mano</string>

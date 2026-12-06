@@ -74,6 +74,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material3.TextButton
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlinx.coroutines.launch
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -261,6 +263,7 @@ fun AssistantHomeScreen(
           onCancelRecording = onCancelRecording,
           onRequestAudioPermission = onRequestAudioPermission,
           recording = recording,
+          onOpenLearnedPhrases = onOpenLearnedPhrases,
         )
       }
     }
@@ -285,6 +288,7 @@ private fun HomeContent(
   onCancelRecording: () -> Unit,
   onRequestAudioPermission: () -> Unit,
   recording: State<RecordingUiState>? = null,
+  onOpenLearnedPhrases: () -> Unit = {},
 ) {
   val prefs = uiState.preferences
   val route = uiState.effectiveRoute
@@ -317,6 +321,7 @@ private fun HomeContent(
         intro = intro,
         modifier = reveal(0),
       )
+      if (!simple) MissedRequestsNotice(onOpenLearnedPhrases)
 
       run {
         PinnedContactCard(
@@ -725,4 +730,21 @@ private fun PinnedContactCard(
 @Composable
 private fun LiveRecording(recording: State<RecordingUiState>?, fallback: RecordingUiState, content: @Composable (RecordingUiState) -> Unit) {
   content(recording?.value ?: fallback)
+}
+
+/** «3 pedidos para revisar»: «Lo que no entendí» has new entries. Discreet, never a notification. */
+@Composable
+private fun MissedRequestsNotice(onOpen: () -> Unit) {
+  val context = androidx.compose.ui.platform.LocalContext.current
+  val store = remember(context) { com.example.phone.MissedRequestStore.of(context) }
+  val state by store.updates.collectAsStateWithLifecycle()
+  val scope = androidx.compose.runtime.rememberCoroutineScope()
+  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+    scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { store.read() } }
+  }
+  val fresh = state?.takeIf { it.enabled }?.fresh() ?: 0
+  if (fresh < com.example.phone.MissedRequests.NOTICE_FROM) return
+  TextButton(onClick = onOpen, modifier = Modifier.testTag("missed_requests_notice")) {
+    Text("$fresh pedidos para revisar", style = MaterialTheme.typography.labelLarge)
+  }
 }

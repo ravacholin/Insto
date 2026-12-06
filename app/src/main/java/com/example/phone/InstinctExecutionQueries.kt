@@ -18,6 +18,7 @@ object InstinctExecutionQueries {
   fun status(context: Context, shortId: String, showQuestion: Boolean = true): String {
     val short = ExecutionIds.parseShort(shortId) ?: return "«$shortId» no es un id de ejecución: son 8 caracteres de «ver ejecuciones»."
     val row = InstinctExecutions.journal(context).byShort(short)
+      ?.takeUnless { it.transport == ExecutionTransport.CONTEXT && it.occurrence?.startsWith(ContextRule.USER_PREFIX) == true }
     val now = InstinctExecutionJournal.clock()
     return if (row == null) ExecutionText.status(null, short, now, ::clock) else ExecutionText.line(row, now, showQuestion, ::clock)
   }

@@ -9,6 +9,11 @@ internal sealed interface PanelReversal {
   data class State(val reversal: Reversal) : PanelReversal
   /** The `executionData` the calendar action left (`"undo":"create"`). */
   data class Calendar(val data: String) : PanelReversal
+  /**
+   * A voice correction of a level Android does not report back (brightness, 1.38.0): the value before the correction
+   * is set again with the same command, inside the same reservation.
+   */
+  data class Reapply(val command: PhoneCommand.Platform) : PanelReversal
 }
 
 /**
@@ -48,6 +53,13 @@ internal object PanelUndo {
         val result = runCatching { InstinctCalendarActions(app.contentResolver).undo(JSONObject(reversal.data)) }
           .getOrElse { PhoneActionResult("No pude comprobar si se deshizo. Revisá el calendario.", outcome = PhoneActionOutcome.UNCERTAIN) }
         Observation(ResultUndoPolicy.verdictOf(result), detail = result.message)
+      }
+      is PanelReversal.Reapply -> {
+        val result = runCatching { PlatformActionExecutor(app).execute(reversal.command, confirmed = true) }
+          .getOrElse { PhoneActionResult("No pude volver al valor anterior.", outcome = PhoneActionOutcome.REJECTED) }
+        // The setting's write is its own check: Android accepted the value or refused it.
+        if (result.outcome == PhoneActionOutcome.COMPLETED) Observation(OutcomeVerdict.VERIFIED, ExecutionAttribution.CAUSED, "volvió al valor anterior")
+        else Observation(ResultUndoPolicy.verdictOf(result), detail = result.message)
       }
     }
     val state = ResultUndoPolicy.journalState(observation.verdict)
