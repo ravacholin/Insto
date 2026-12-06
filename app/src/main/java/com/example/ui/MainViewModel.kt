@@ -463,7 +463,9 @@ class MainViewModel @JvmOverloads constructor(
   })
   private data class QueryPreview(val text: String, val generation: Long)
   private var pendingQuery: QueryPreview? = null
-  private var screenshotInvocation: String? = null
+  /** The screenshot and the file attachment before they are sent ([ScreenshotAttachments]). */
+  private val screenshots = ScreenshotAttachments(application, floatingSession, floatingState) { enterFloatingTextMode() }
+  private val screenshotInvocation: String? get() = screenshots.screenshotInvocation
   private var approvedQueryText: String? = null
   private var previewInvalidatedByEdit = false
   private val workflowStore = WorkflowStore(application)
@@ -2050,44 +2052,13 @@ class MainViewModel @JvmOverloads constructor(
     return generation == floatingGeneration
   }
 
-  fun attachScreenshot(invocation: String?) {
-    clearScreenshot()
-    screenshotInvocation = invocation
-    refreshScreenshot()
-  }
+  fun attachScreenshot(invocation: String?) = screenshots.attachScreenshot(invocation)
 
-  fun refreshScreenshot() {
-    val available = ScreenCapture.image(screenshotInvocation) != null
-    if (!available && floatingState.value.screenshotSelected) clearScreenshot()
-    else floatingState.value = floatingState.value.copy(screenshotAvailable = available)
-  }
+  fun refreshScreenshot() = screenshots.refreshScreenshot()
 
-  fun toggleScreenshot() {
-    val state = floatingState.value
-    if (state.screenshotSelected) {
-      clearScreenshot()
-      return
-    }
-    if (!state.canSelectScreenshot || ScreenCapture.image(screenshotInvocation) == null) return
-    floatingState.value = state.copy(screenshotSelected = true, error = null, status = null, needsGroqKey = false)
-  }
+  fun toggleScreenshot() = screenshots.toggleScreenshot()
 
-  fun clearScreenshot() {
-    val id = screenshotInvocation
-    screenshotInvocation = null
-    if (id != null) ScreenCapture.clear(id)
-    val state = floatingState.value
-    if (state.screenshotSelected) {
-      sessions.cancel()
-      stopFloatingCapture(discard = true)
-      transcribingAudio = false
-      floatingSession.discardPending()
-      floatingState.value = state.copy(mode = FloatingMode.TYPING, text = "", transcript = null, status = null,
-        amplitude = 0f, error = null, needsGroqKey = false, screenshotAvailable = false, screenshotSelected = false)
-    } else if (state.screenshotAvailable) {
-      floatingState.value = state.copy(screenshotAvailable = false)
-    }
-  }
+  fun clearScreenshot() = screenshots.clearScreenshot()
 
   fun setFloatingContext(context: SharedTextContext?, error: String? = null) {
     if (floatingState.value.screenshotSelected) clearScreenshot()
@@ -2236,28 +2207,9 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(needsConfirmation = false)
   }
 
-  fun selectFloatingAttachment(uri: android.net.Uri) {
-    enterFloatingTextMode()
-    runCatching {
-      val resolver = getApplication<Application>().contentResolver
-      require(uri.scheme == "content")
-      val name = resolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
-        null, null, null)?.use { cursor ->
-        if (cursor.moveToFirst()) cursor.getString(0) else null
-      } ?: "Adjunto"
-      resolver.openAssetFileDescriptor(uri, "r")?.use { } ?: error("Archivo no disponible")
-      FloatingAttachment(uri, name, resolver.getType(uri) ?: "application/octet-stream")
-    }.onSuccess {
-      floatingState.value = floatingState.value.copy(attachment = it, error = null)
-    }.onFailure {
-      floatingState.value = floatingState.value.copy(error = "No se pudo abrir el archivo. Elegí otro adjunto.")
-    }
-  }
+  fun selectFloatingAttachment(uri: android.net.Uri) = screenshots.selectFloatingAttachment(uri)
 
-  fun removeFloatingAttachment() {
-    if (floatingState.value.mode != FloatingMode.SENDING)
-      floatingState.value = floatingState.value.copy(attachment = null)
-  }
+  fun removeFloatingAttachment() = screenshots.removeFloatingAttachment()
 
   fun sendFloatingAttachment(onDispatched: () -> Unit) {
     val state = floatingState.value
