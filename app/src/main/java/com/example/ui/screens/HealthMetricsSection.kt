@@ -98,3 +98,24 @@ internal fun LocalCountersSection() {
     }
   }
 }
+
+/** Centro de salud: «Lo que no entendí» in the last 7 days, totals by why they ended. Numbers only, never the texts. */
+@Composable
+internal fun MissedRequestsHealthRow() {
+  val context = LocalContext.current
+  var totals by remember { mutableStateOf<Map<String, Int>?>(null) }
+  LaunchedEffect(Unit) {
+    totals = withContext(Dispatchers.IO) {
+      runCatching {
+        val state = com.example.phone.MissedRequestStore.of(context).read()
+        if (state.enabled) com.example.phone.MissedRequests.weekly(state, System.currentTimeMillis()) else null
+      }.getOrNull()
+    }
+  }
+  val loaded = totals ?: return
+  Text(
+    if (loaded.isEmpty()) "Lo que no entendí (7 días): nada."
+    else "Lo que no entendí (7 días): " + loaded.entries.sortedByDescending { it.value }.joinToString(" · ") { "${it.key} ${it.value}" },
+    style = MaterialTheme.typography.bodyMedium,
+  )
+}

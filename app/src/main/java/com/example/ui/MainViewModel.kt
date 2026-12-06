@@ -474,7 +474,20 @@ class MainViewModel @JvmOverloads constructor(
     workflow.retry(); advanceWorkflow()
   }
 
+  /** The person cancelled (a button, «cancelar», «no lo hagas»). */
   fun cancelFloatingWorkflow() {
+    // «Lo que no entendí»: a clarification the person gave up on, or a model's proposal they discarded.
+    clarificationRequest?.first?.takeIf { clarification != null || semanticDraft != null }?.let {
+      noteMissed(it, com.example.phone.MissedRequests.Ending.CLARIFICATION_CANCELLED, null)
+    } ?: learningPreview?.takeIf { confirmation != null || activeWorkflow()?.confirmed == false }?.let { request ->
+      noteMissed(request.text, com.example.phone.MissedRequests.Ending.PROPOSAL_DISCARDED, null,
+        proposal = confirmation?.let(PhoneCommandCodec::summary) ?: "un pedido de varios pasos")
+    }
+    cancelWorkflowState()
+  }
+
+  /** Ends what is pending without counting it as a cancellation of the person (a failed check, a rectification). */
+  private fun cancelWorkflowState() {
     clearScreenshot()
     learningPreview = null
     patternExample = null
@@ -908,7 +921,7 @@ class MainViewModel @JvmOverloads constructor(
       if (current != floatingGeneration || floatingPaused) return@launch
       if (valid) applyFloatingConfirmation(true, onDispatched)
       else {
-        if (activeWorkflow()?.confirmed == false) cancelFloatingWorkflow()
+        if (activeWorkflow()?.confirmed == false) cancelWorkflowState()
         confirmation = null
         reviewedReplay = null
         floatingState.value = floatingState.value.copy(needsConfirmation = false)
@@ -960,7 +973,10 @@ class MainViewModel @JvmOverloads constructor(
       if (accept) {
         workflow.confirm()
         advanceWorkflow(learning)
-      } else cancelFloatingWorkflow()
+      } else {
+        learning?.let { noteMissed(it.text, com.example.phone.MissedRequests.Ending.PROPOSAL_DISCARDED, null, proposal = "un pedido de varios pasos") }
+        cancelFloatingWorkflow()
+      }
       return
     }
     val command = confirmation ?: return
@@ -980,6 +996,8 @@ class MainViewModel @JvmOverloads constructor(
     val localCheck = localCheckCommand == command
     localCheckCommand = null
     floatingState.value = floatingState.value.copy(needsConfirmation = false)
+    if (!accept && learning != null)
+      noteMissed(learning.text, com.example.phone.MissedRequests.Ending.PROPOSAL_DISCARDED, null, proposal = PhoneCommandCodec.summary(command))
     if (accept) runPhoneCommand(command, confirmed = !localCheck, learning = learning)
     else if (activeWorkflow() != null) cancelFloatingWorkflow()
     else floatingState.value = floatingState.value.copy(status = "Pedido cancelado.")
@@ -1401,7 +1419,7 @@ class MainViewModel @JvmOverloads constructor(
         else RequestSafetyPolicy.resolveAnaphora(rectification.order, context) ?: run {
           retainDecisionRequest("¿Qué querés cambiar? Decí la orden completa, por ejemplo «poné el volumen al 30»."); return true
         }
-      if (pendingAction) cancelFloatingWorkflow()
+      if (pendingAction) cancelWorkflowState()
       // Not the transcript itself: the usual path, with Gemini before any Instinct choice.
       return routeFloatingRequest(order, onDispatched)
     }
@@ -1732,7 +1750,10 @@ class MainViewModel @JvmOverloads constructor(
   private fun applyResolvedRoute(route: PhoneRoute, text: String): Boolean = when (route) {
     is PhoneRoute.Local -> applyInterpretation(InterpretationResult.Direct(route.command),text)
     is PhoneRoute.Clarify -> applyInterpretation(InterpretationResult.Clarification(route.prompt,route.context),text)
-    is PhoneRoute.Unsupported -> { retainDecisionRequest(route.message); true }
+    is PhoneRoute.Unsupported -> {
+      noteMissed(text, com.example.phone.MissedRequests.Ending.UNSUPPORTED, route.reason)
+      retainDecisionRequest(route.message); true
+    }
     PhoneRoute.Cancel -> { cancelFloatingWorkflow(); true }
     PhoneRoute.Instinct -> false
   }
@@ -1842,6 +1863,7 @@ class MainViewModel @JvmOverloads constructor(
           status = result.prompt)
       }
       is InterpretationResult.Rejected -> {
+        noteMissed(text, com.example.phone.MissedRequests.Ending.REJECTED, result.reason)
         if (offersInstinctAfter(result.reason, result.message, text)) offerInstinctChoice(text, reason = result.message)
         else {
           sessions.transition(floatingGeneration, com.example.session.SessionState.FAILED)
@@ -1910,6 +1932,37 @@ class MainViewModel @JvmOverloads constructor(
 
   /** «Confirmar» in an Instinct proposal notification. Never replaces a request in progress. */
   fun confirmInstinctProposalFromNotification(id: Long, token: String?) = proposals.confirmInstinctProposalFromNotification(id, token)
+
+  /**
+   * «Lo que no entendí»: keeps [text] on the phone when the option is on and the request may be kept
+   * ([com.example.phone.MissedRequests.admits]). Never a shared text, a dictation or anything sent to Instinct.
+   */
+  private fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null) {
+    val state = floatingState.value
+    val origin = com.example.phone.MissedRequests.Origin(
+      shared = state.sourceContext != null || state.attachment != null,
+      dictation = clarification?.let { Regex("message|mensaje|whatsapp|mail|note|nota").containsMatchIn(it) } == true)
+    if (!com.example.phone.MissedRequests.admits(text, reason, origin)) return
+    val app = getApplication<Application>()
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        com.example.phone.MissedRequestStore.of(app).update { current ->
+          com.example.phone.MissedRequests.record(current, text, ending, reason, System.currentTimeMillis(), proposal, origin)
+        }
+      }
+    }
+  }
+
+  /** The person sent [text] to Instinct: it was not a request Insto failed, and it is never kept. */
+  private fun forgetMissed(text: String) {
+    val app = getApplication<Application>()
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        val canonical = com.example.phone.MissedRequests.canonical(text)
+        com.example.phone.MissedRequestStore.of(app).update { com.example.phone.MissedRequests.remove(it, canonical) }
+      }
+    }
+  }
 
   private fun retainDecisionRequest(message: String) {
     retainLocalAudio = true
@@ -2631,6 +2684,7 @@ class MainViewModel @JvmOverloads constructor(
     if (state.mode == FloatingMode.SENDING) return
     // A touch before Gemini answers: its interpretation is cancelled and the choice goes on as before.
     earlyInstinct.chosen(sent = choice != InstinctChoice.EDIT)
+    if (choice != InstinctChoice.EDIT) forgetMissed(text)
     earlyInterpretation = null
     earlyOffer = null
     floatingState.value = state.copy(instinctChoice = null, instinctChecking = false, instinctEarly = false,

@@ -1,7 +1,32 @@
-# Próxima versión de Insto · 1.38.0-dev
+# Próxima versión de Insto · 1.38.0
 
 - Los acuses de ejecución del buzón quedan pendientes en el diario hasta que la bitácora confirma el evento. Se correlacionan por el UUID de la orden.
 - El router registra el resultado de la interpretación y el Centro de salud distingue los rechazos semánticos, las fallas técnicas y la publicación en la bitácora.
+
+## Corregir la última acción con la voz
+
+- **«No, mejor a las 7:30» corrige lo último que hizo el panel.** Durante 120 s después de una alarma, un temporizador, un volumen o brillo con valor, un modo temporal sin vencimiento absoluto o un evento de calendario, una frase corta cambia ese mismo comando: «mejor 7 y media», «que sea a las 8», «sumale diez minutos», «que sean quince», «sacale dos minutos», «un poco más», «más bajo», «al 20», «mejor por una hora», «pasalo a mañana». Lo interpreta un analizador local y determinista (`ActionCorrectionParser`), sin modelo; si no está seguro, no es una corrección y el pedido sigue el camino de siempre.
+- **Qué no es una corrección:** un «no» solo, una negación («no la pongas»), una condición («si llueve»), una hipótesis, una pregunta, otra orden, un valor del tipo equivocado («que sean quince» con un volumen), el mismo valor o uno fuera de rango. Pasan por `RequestSafetyPolicy` como cualquier pedido.
+- **Cuándo se olvida:** a los 120 s, al cancelar, al cerrar el panel a mano o con cualquier pedido nuevo que no sea una corrección. Vive solo en memoria.
+- **La tarjeta dice el cambio:** «Alarma cambiada: 7:00 → 7:30», «Temporizador cambiado: 10 min → 15 min», «Volumen cambiado: 5 % → 8 %». Volumen, brillo y modo temporal se cambian en el lugar y *Deshacer* vuelve al valor de antes de la corrección (el brillo, con una reaplicación verificada). Android no deja borrar una alarma o un temporizador de forma verificable: la corrección crea uno nuevo y la tarjeta avisa «La de las 7:00 sigue: borrala desde el Reloj.»; el evento corregido se abre para revisarlo y guardarlo.
+- **Historial:** la corrección es una ejecución nueva, vinculada a la original (columna `parent` del diario, versión 8).
+
+## «Recordame … cuando …» por voz
+
+- **Recordatorios por estado del teléfono, dictados en el panel:** «recordame sacar la ropa cuando desbloquee el teléfono», «avisame de llamar a Ana cuando me ponga los auriculares», «cuando me conecte al wifi recordame bajar las fotos», «avisame cuando la batería baje del 20». Condiciones: desbloquear, auriculares, cargador, wifi, internet, batería, fin o comienzo de un evento y «cuando sean las …», hasta tres unidas con «y». Analizador local; una condición que no entiende se pregunta con ejemplos y nunca se manda a Gemini. Las negaciones («no me recuerdes…») se rechazan.
+- **Una vez o cada vez:** por defecto avisa la próxima vez y queda cumplido; «cada vez que…» repite. Dura 7 días o lo que se diga («durante 3 días», «por una semana», «por un mes»), con un máximo de 30.
+- **Se confirma antes de guardar:** el panel muestra «Te aviso «sacar la ropa» la próxima vez que desbloquees el teléfono. Vence el sáb 12/12.» con *Guardar* y *Cancelar* (también por voz). Si falta un permiso (notificaciones, el acceso a notificaciones de Insto para leer el estado, alarmas exactas para la hora, calendario), lo dice y no ofrece guardar.
+- **El aviso** es una notificación con *Hecho* y *Recordarme en 10 min*. Los recordatorios usan el motor de las reglas contextuales, con origen `USER` (las reglas guardadas antes no tienen origen y siguen siendo de Instinct), su propio tope de 12 y su propio identificador: nunca ocupan el lugar de una regla de Instinct. Funcionan con «Recibir órdenes» apagado y no pasan por la bitácora ni por «ver ejecuciones».
+- **Administrarlos:** **Ajustes → Recordatorios** lista solo los de la persona, con su estado («esperando · vence sáb 12/12», «en pausa», «cumplido»), *Pausar*/*Reanudar* y *Eliminar*. Por voz: «¿qué recordatorios tengo?» y «borrá el recordatorio de la ropa». La pantalla de reglas de Instinct no cambia; Instinct solo ve cuántos hay y no puede verlos, cambiarlos ni borrarlos.
+- **Copia de seguridad:** categoría nueva «Recordatorios». Al restaurar, uno al que le falta un permiso queda en pausa con el motivo.
+- Los recordatorios a una hora («recordame mañana a las 9…», «en 20 minutos…») siguen como antes.
+
+## «Lo que no entendí»
+
+- **Opción nueva en Frases aprendidas, apagada por defecto:** «Guardar lo que no entendí». Guarda en el teléfono, durante 7 días y hasta 100 pedidos, el texto de lo que el panel no pudo resolver: un rechazo por no entenderlo, un pedido no admitido, una aclaración que se canceló o una propuesta del modelo que se descartó (con esa propuesta). Guarda el texto, la fecha y el motivo; dos formas de lo mismo («che, prendeme el coso» y «prendé el coso») son una sola entrada con la cuenta. Archivo local en `noBackupFilesDir`: no viaja por la red, ni a la bitácora de Instinct, ni en las copias de Android.
+- **Qué nunca guarda:** rechazos de seguridad (negaciones, condiciones, hipótesis), textos compartidos o adjuntos, mensajes dictados, citas, ni lo que se mandó a Instinct (si se elige enviarlo, se borra).
+- **La lista**, en Frases aprendidas y agrupada por día como el historial: *Enseñar* abre el editor de frases con el texto puesto (la misma validación de siempre) y al guardar sale de la lista; *Ignorar* la borra y no vuelve a guardar esa forma; *Borrar todo*; *Exportar* comparte un JSON con forma de corpus (`group`, `text`, motivo) para sumar casos a `IntentCoverageTest`, solo a donde la persona elija. Apagar la opción borra todo.
+- **Indicador discreto** en la pantalla principal con 3 o más entradas nuevas («3 pedidos para revisar»), sin notificaciones. El **Centro de salud** muestra los totales de la semana por motivo, sin textos.
 
 ## Clima: pronóstico de hoy y de mañana, localidad configurable y fuente a la vista
 
