@@ -430,6 +430,8 @@ class MainViewModel @JvmOverloads constructor(
   private var patternExample: Pair<InterpretationRequest, PhoneCommand>? = null
   /** «Lo que resolvió la IA» and the rules on trial: from the interpretation to the execution ([AiOutcomeTracker]). */
   private val aiOutcomes = com.example.phone.AiOutcomeTracker()
+  /** Where «Lo que no entendí» and «Lo que resolvió la IA» are kept ([MissedRequestsRecorder]). */
+  private val missed = MissedRequestsRecorder(application, viewModelScope, floatingState) { clarification }
   private var learnedCommandConfirmation = false
   private var semanticDraft: DraftPlan? = null
   /** Instinct's proposals in this session (queue, confirmation, claim); see [ProposalCoordinator]. */
@@ -1993,22 +1995,9 @@ class MainViewModel @JvmOverloads constructor(
     proposals.confirmInstinctProposalFromNotification(id, token)
   }
 
-  /**
-   * «Lo que no entendí»: keeps [text] on the phone when the option is on and the request may be kept
-   * ([com.example.phone.MissedRequests.admits]). Never a shared text, a dictation or anything sent to Instinct.
-   */
-  private fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null) {
-    val origin = missedOrigin()
-    if (!com.example.phone.MissedRequests.admits(text, reason, origin)) return
-    val app = getApplication<Application>()
-    viewModelScope.launch(Dispatchers.IO) {
-      runCatching {
-        com.example.phone.MissedRequestStore.of(app).update { current ->
-          com.example.phone.MissedRequests.record(current, text, ending, reason, System.currentTimeMillis(), proposal, origin)
-        }
-      }
-    }
-  }
+  /** «Lo que no entendí» ([MissedRequestsRecorder.noteMissed]). */
+  private fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null) =
+    missed.noteMissed(text, ending, reason, proposal)
 
   /**
    * Every interpretation of a panel request: counted for the Centro de salud (needed the model or not, numbers only)
@@ -2032,36 +2021,12 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** Where the current request came from, for what «Lo que no entendí» and «Lo que resolvió la IA» may keep. */
-  private fun missedOrigin(): com.example.phone.MissedRequests.Origin {
-    val state = floatingState.value
-    return com.example.phone.MissedRequests.Origin(
-      shared = state.sourceContext != null || state.attachment != null,
-      dictation = clarification?.let { Regex("message|mensaje|whatsapp|mail|note|nota").containsMatchIn(it) } == true)
-  }
+  private fun missedOrigin(): com.example.phone.MissedRequests.Origin = missed.missedOrigin()
 
-  private fun keepAiOutcomes(events: List<com.example.phone.AiOutcomeTracker.Event>) {
-    if (events.isEmpty()) return
-    val app = getApplication<Application>()
-    viewModelScope.launch(Dispatchers.IO) {
-      runCatching {
-        val now = System.currentTimeMillis()
-        com.example.phone.MissedRequestStore.of(app).update { current ->
-          events.fold(current) { state, event -> com.example.phone.AiOutcomeTracker.apply(state, event, now) }
-        }
-      }
-    }
-  }
+  private fun keepAiOutcomes(events: List<com.example.phone.AiOutcomeTracker.Event>) = missed.keepAiOutcomes(events)
 
   /** The person sent [text] to Instinct: it was not a request Insto failed, and it is never kept. */
-  private fun forgetMissed(text: String) {
-    val app = getApplication<Application>()
-    viewModelScope.launch(Dispatchers.IO) {
-      runCatching {
-        val canonical = com.example.phone.MissedRequests.canonical(text)
-        com.example.phone.MissedRequestStore.of(app).update { com.example.phone.MissedRequests.remove(it, canonical) }
-      }
-    }
-  }
+  private fun forgetMissed(text: String) = missed.forgetMissed(text)
 
   private fun retainDecisionRequest(message: String) {
     retainLocalAudio = true

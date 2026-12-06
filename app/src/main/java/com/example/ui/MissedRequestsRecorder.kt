@@ -1,0 +1,71 @@
+package com.example.ui
+
+import android.app.Application
+import com.example.phone.RejectionReason
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+
+/**
+ * «Lo que no entendí» and «Lo que resolvió la IA» as the panel keeps them, extracted from [MainViewModel] without
+ * changing behaviour: each write runs in [viewModelScope] on [Dispatchers.IO]; the origin reads the view model's own
+ * [floatingState] and its clarification ([currentClarification]).
+ */
+internal class MissedRequestsRecorder(
+  private val application: Application,
+  private val viewModelScope: CoroutineScope,
+  private val floatingState: MutableStateFlow<FloatingAssistantState>,
+  private val currentClarification: () -> String?,
+) {
+  private val clarification: String? get() = currentClarification()
+
+  /**
+   * «Lo que no entendí»: keeps [text] on the phone when the option is on and the request may be kept
+   * ([com.example.phone.MissedRequests.admits]). Never a shared text, a dictation or anything sent to Instinct.
+   */
+  fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null) {
+    val origin = missedOrigin()
+    if (!com.example.phone.MissedRequests.admits(text, reason, origin)) return
+    val app = application
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        com.example.phone.MissedRequestStore.of(app).update { current ->
+          com.example.phone.MissedRequests.record(current, text, ending, reason, System.currentTimeMillis(), proposal, origin)
+        }
+      }
+    }
+  }
+
+  /** Where the current request came from, for what «Lo que no entendí» and «Lo que resolvió la IA» may keep. */
+  fun missedOrigin(): com.example.phone.MissedRequests.Origin {
+    val state = floatingState.value
+    return com.example.phone.MissedRequests.Origin(
+      shared = state.sourceContext != null || state.attachment != null,
+      dictation = clarification?.let { Regex("message|mensaje|whatsapp|mail|note|nota").containsMatchIn(it) } == true)
+  }
+
+  fun keepAiOutcomes(events: List<com.example.phone.AiOutcomeTracker.Event>) {
+    if (events.isEmpty()) return
+    val app = application
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        val now = System.currentTimeMillis()
+        com.example.phone.MissedRequestStore.of(app).update { current ->
+          events.fold(current) { state, event -> com.example.phone.AiOutcomeTracker.apply(state, event, now) }
+        }
+      }
+    }
+  }
+
+  /** The person sent [text] to Instinct: it was not a request Insto failed, and it is never kept. */
+  fun forgetMissed(text: String) {
+    val app = application
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        val canonical = com.example.phone.MissedRequests.canonical(text)
+        com.example.phone.MissedRequestStore.of(app).update { com.example.phone.MissedRequests.remove(it, canonical) }
+      }
+    }
+  }
+}
