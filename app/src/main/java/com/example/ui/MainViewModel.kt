@@ -2164,26 +2164,21 @@ class MainViewModel @JvmOverloads constructor(
 
   /**
    * Every interpretation of a panel request: counted for the Centro de salud (needed the model or not, numbers only)
-   * and followed to its execution ([AiOutcomeTracker]). A rule on trial is computed alongside, off the main thread,
-   * and never changes nor delays the route: the request goes to the model as it would without it.
+   * and followed to its execution ([AiOutcomeTracker]). A rule on trial is computed once the model answers, in the same
+   * context and with the same cheap matching [GeminiCoordinator] already runs for active rules ([LocalRules.active]):
+   * it never changes the route, and no wait on another thread decides when the panel shows the result.
    */
   private suspend fun interpretTracked(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
-    val shadow = if (local !is PhoneRoute.Local && request.draft == null && request.sourceContext == null)
-      viewModelScope.async(Dispatchers.Default) { runCatching { com.example.phone.LocalRules.propose(request) }.getOrNull() }
-    else null
     val timings = kotlinx.coroutines.currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
     val began = monotonicClock()
-    val result = try {
-      withContext(timings) { geminiCoordinator.interpret(request, local, stage) }
-    } catch (error: Throwable) {
-      shadow?.cancel()
-      throw error
-    }
+    val result = withContext(timings) { geminiCoordinator.interpret(request, local, stage) }
     val latency = monotonicClock() - began
     val aiStage = com.example.phone.AiStage.of(timings.snapshot().keys)
     LocalCounters.add(LocalCounters.Key.REQUESTS_INTERPRETED)
     if (aiStage != null) LocalCounters.add(LocalCounters.Key.REQUESTS_NEEDED_AI)
-    val proposal = shadow?.await()
+    val proposal = if (local !is PhoneRoute.Local && request.draft == null && request.sourceContext == null)
+      runCatching { com.example.phone.LocalRules.propose(request) }.getOrNull()
+    else null
     keepAiOutcomes(aiOutcomes.interpreted(request, result, aiStage, latency, proposal, missedOrigin()))
     return result
   }
