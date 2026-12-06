@@ -62,12 +62,12 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconToggleButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -128,6 +128,7 @@ import com.example.ui.AssistPhases
 import com.example.ui.PhaseHaptic
 import com.example.ui.PhaseSignals
 import com.example.ui.components.PhaseGlyph
+import com.example.ui.theme.RollingDigits
 import com.example.ui.components.ResultCard
 import com.example.ui.components.AnswerCard
 import android.view.HapticFeedbackConstants
@@ -1013,7 +1014,8 @@ private fun Waveform(state: FloatingAssistantState) {
           Offset(x, size.height / 2 + half), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Butt)
       }
     }
-    Text(if (state.mode == FloatingMode.RECORDING) "%d:%02d".format(state.elapsedMs / 60000, state.elapsedMs / 1000 % 60)
+    // The digits roll as they change (1.40.1); one node for TalkBack, never a live region.
+    RollingDigits(if (state.mode == FloatingMode.RECORDING) "%d:%02d".format(state.elapsedMs / 60000, state.elapsedMs / 1000 % 60)
       else "${(4 - state.elapsedMs / 1000).coerceAtLeast(0)} s",
       style = MaterialTheme.typography.labelSmall, color = accent)
   }
@@ -1157,7 +1159,8 @@ private fun PrimaryButton(
       label = "overlay_primary_button",
     ) { (shownLabel, shownIcon, shownBusy) ->
       Row(verticalAlignment = Alignment.CenterVertically) {
-        if (shownBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+        // Working: the EXECUTING rail in the button's own ink, never a spinner (1.40.1). Still with reduced motion.
+        if (shownBusy) PhaseGlyph(AssistPhase.EXECUTING, size = 18.dp, color = LocalContentColor.current)
         else Icon(shownIcon, null, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(shownLabel, style = MaterialTheme.typography.labelLarge)

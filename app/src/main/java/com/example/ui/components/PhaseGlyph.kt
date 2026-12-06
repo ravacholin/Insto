@@ -17,7 +17,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -35,11 +37,13 @@ import kotlin.math.sin
  * recording and error. Everything moves in the draw phase (animated values are read inside the Canvas), so no frame
  * recomposes the panel nor touches the semantics tree: no accessibility event comes out of it, and the screenshot's
  * capture never sees it as a change of the screen (1.35.1). With reduced motion every glyph is still, at rest.
+ * [color] is the ink of the monochrome marks (onSurface by default); the white primary button passes its own content
+ * color so the EXECUTING rail reads black on white (1.40.1). Signal stays Signal.
  */
 @Composable
-fun PhaseGlyph(phase: AssistPhase, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+fun PhaseGlyph(phase: AssistPhase, modifier: Modifier = Modifier, size: Dp = 18.dp, color: Color = Color.Unspecified) {
   val reduced = rememberReducedMotion()
-  val ink = MaterialTheme.colorScheme.onSurface
+  val ink = color.takeOrElse { MaterialTheme.colorScheme.onSurface }
   val signal = MaterialTheme.colorScheme.error
   val loop = rememberInfiniteTransition(label = "phase_glyph")
   // One clock for the looping phases; at rest (0.5) with reduced motion.
