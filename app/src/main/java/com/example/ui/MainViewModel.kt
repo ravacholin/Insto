@@ -3411,13 +3411,7 @@ class MainViewModel @JvmOverloads constructor(
   fun setCarBtAutoVoice(enabled: Boolean) = settings.setCarBtAutoVoice(enabled)
   fun setNightWindowEnabled(enabled: Boolean) = settings.setNightWindowEnabled(enabled)
 
-  fun testEyesFreeCue() {
-    EyesFreeFeedbackManager.playStartCue(
-      getApplication(),
-      uiState.value.preferences.eyesFreeAudioCues,
-    )
-    bannerState.value = "Played start audio & haptic cue." to false
-  }
+  fun testEyesFreeCue() = settings.testEyesFreeCue(uiState.value.preferences.eyesFreeAudioCues)
 
   fun clearLogs() = settings.clearLogs()
 
