@@ -3,6 +3,14 @@
 - Los acuses de ejecución del buzón quedan pendientes en el diario hasta que la bitácora confirma el evento. Se correlacionan por el UUID de la orden.
 - El router registra el resultado de la interpretación y el Centro de salud distingue los rechazos semánticos, las fallas técnicas y la publicación en la bitácora.
 
+## Menos pedidos a la IA, medidos con el uso real
+
+- **La medición dice lo que pasa de verdad.** `IntentCoverageTest` separa lo resuelto en el teléfono, lo rechazado bien en el teléfono, el borrador incompleto y lo que **necesitó IA**, y lista estos últimos. En el corpus: 11 de 160 pedidos (6,88 %), no el 22 % que sugería el viejo «77 % local». Ver [métricas](../metrics/intents-baseline.md).
+- **«Guardar lo que resolvió la IA»**, en Frases aprendidas junto a «Lo que no entendí» y apagado por defecto: guarda en el teléfono, 7 días y hasta 100 entradas, los pedidos que pasaron por Decisions, la extracción o Groq y se ejecutaron bien, con la acción, la etapa y la latencia. **Exportar** los da en el formato del corpus (`{"group":"field",…}`). Mismo archivo, retención y deduplicación que «Lo que no entendí»; nada a la red, a la bitácora ni a las copias. Nunca guarda mensajes, llamadas, archivos, citas, textos compartidos ni lo que fue a Instinct.
+- **Centro de salud:** cuántos pedidos de la semana necesitaron IA y qué porcentaje del total son, sin textos.
+- **Reglas en prueba.** Cuatro familias cerradas («seguí contando el tiempo», «dejá de contar el tiempo», «pará lo que estoy escuchando», «prepará una foto con la cámara») entran en prueba: el pedido sigue yendo a la IA como hoy, sin llamadas nuevas, y la regla solo se compara con lo que hizo la IA. El Centro de salud muestra sus coincidencias y diferencias en **Reglas en prueba**. Se activan en una versión posterior, con 5 coincidencias de 3 días distintos y ninguna diferencia ([criterio](../LOCAL-INTENTS.md#reglas-en-prueba)).
+- Lo ambiguo («dame luz», «avisame en diez minutos») y lo que necesita contexto (lugares, nombres propios, búsquedas libres) se queda en la IA a propósito.
+
 ## Duraciones habladas en local
 
 - **«Media hora», «hora y media», «un cuarto de hora» se entienden en el teléfono.** `CommandDuration` lee, solas o combinadas con las cantidades de siempre: «media hora» (30 min), «una hora y media» o «hora y media» (1 h 30), «dos horas y media», «un cuarto de hora» (15 min), «tres cuartos de hora» (45 min), «una hora y cuarto», «un minuto y medio», «medio minuto», «una hora y veinte minutos». Antes terminaban en Decisions o Gemini.

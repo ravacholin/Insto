@@ -1027,6 +1027,26 @@ Consultar el pronóstico de hoy o de mañana para la localidad en uso o una nomb
 - Alias: «Pronóstico de hoy» y «Pronóstico de mañana» en **Ajustes → SMN y clima → Alias**
 - Disponibilidad: solo gramática local; no lo elige Gemini Decisions. No lo activan «mañana a las 8 poneme una alarma» ni «lluvia de ideas»
 
+## Reglas en prueba
+
+Familias cerradas de pedidos que el catálogo todavía no entiende y que hoy resuelve la IA. Están en `LocalRules.registry`, cada una con un identificador estable y un estado:
+
+- **`SHADOW` (en prueba).** No ejecuta nada ni agrega llamadas: el pedido sigue yendo a la IA como hoy. En paralelo, fuera del hilo principal, se calcula lo que la regla propondría y se compara con lo que terminó haciendo la IA (`ShadowComparison`, sobre comandos normalizados con `PhoneCommandCodec`: sin paquetes ni mayúsculas de apps, porcentajes y duraciones en segundos). Cada comparación cuenta como **coincide** (misma acción y mismos parámetros, y se ejecutó bien), **difiere** (la IA ejecutó otra cosa, aclaró, mandó a Instinct o rechazó) o **sin veredicto** (la persona canceló, falló la red o no hubo ejecución). Con «Guardar lo que resolvió la IA» encendido se guardan además los textos de las últimas 5 diferencias de cada regla; si no, solo los números.
+- **`ACTIVE`.** Se comporta como cualquier regla local: resuelve el pedido en el teléfono, después del catálogo y antes de las frases aprendidas, con `RequestSafetyPolicy` antes y `SemanticCommandGuard` después.
+
+Una regla es un conjunto cerrado de formas verbales (voseo, tuteo, infinitivo y el subjuntivo de «quiero que…») seguido de un conjunto cerrado de finales, anclado en los dos extremos. Antes se quitan las muletillas («che», «dale», «a ver», «porfa», «por favor») y las fórmulas «¿podés…?» y «quiero que…». No hay expresiones abiertas. Si una forma coincide con dos reglas de acciones distintas, ninguna propone nada. Las negaciones, condiciones, preguntas, hipótesis y citas las rechaza `RequestSafetyPolicy` antes; el mismo verbo con otro objeto («seguí contando el cuento», «pará lo que estoy haciendo», «prepará algo de comer») no coincide.
+
+| Regla | Estado | Familia | Acción |
+| --- | --- | --- | --- |
+| `stopwatch.keep_counting` | `SHADOW` | «seguí / continuá contando el tiempo», «… con el conteo del tiempo» | Cronómetro: continuar |
+| `stopwatch.stop_counting` | `SHADOW` | «dejá / pará de contar el tiempo (transcurrido)» | Cronómetro: pausar |
+| `media.pause_what_plays` | `SHADOW` | «pausá / pará / detené / frená lo que estoy escuchando / lo que está sonando / lo que suena» | Multimedia: pausar |
+| `camera.prepare_photo` | `SHADOW` | «prepará una foto con la cámara», «prepará la cámara para (sacar / tomar) una foto» | Abrir la cámara de fotos |
+
+No hay ni habrá reglas de este tipo para llamadas, mensajes, archivos, lugares guardados, rutinas ni planes de varios pasos. Los eventos de calendario siguen pidiendo confirmación.
+
+**Criterio para pasar de `SHADOW` a `ACTIVE`:** al menos **5 coincidencias**, de al menos **3 días distintos**, y **cero diferencias**. Una sola diferencia deja la regla en prueba hasta que se revise. El Centro de salud muestra cada regla en **Reglas en prueba** con sus números y marca «lista para revisar» cuando cumple el criterio; no tiene botones para activarla: el cambio de estado se hace en código, en un cambio posterior.
+
 ## Frases aprendidas
 
 Una frase aprendida es un atajo: una frase tuya que Insto traduce a un comando

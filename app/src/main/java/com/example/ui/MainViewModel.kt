@@ -395,6 +395,8 @@ class MainViewModel @JvmOverloads constructor(
   private val actionCorrections = com.example.phone.ActionCorrectionParser()
   /** A model interpretation executed without confirmation: an example for learned structures once it succeeds. */
   private var patternExample: Pair<InterpretationRequest, PhoneCommand>? = null
+  /** «Lo que resolvió la IA» and the rules on trial: from the interpretation to the execution ([AiOutcomeTracker]). */
+  private val aiOutcomes = com.example.phone.AiOutcomeTracker()
   private var learnedCommandConfirmation = false
   private var semanticDraft: DraftPlan? = null
   /** Instinct's proposals in this session (queue, confirmation, claim); see [ProposalCoordinator]. */
@@ -498,6 +500,7 @@ class MainViewModel @JvmOverloads constructor(
 
   /** Ends what is pending without counting it as a cancellation of the person (a failed check, a rectification). */
   private fun cancelWorkflowState() {
+    keepAiOutcomes(aiOutcomes.abandon())
     clearScreenshot()
     learningPreview = null
     patternExample = null
@@ -1277,6 +1280,7 @@ class MainViewModel @JvmOverloads constructor(
     if (localRequest != null && result.confirmation == null &&
       (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF))
       com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_EXECUTED)
+    keepAiOutcomes(aiOutcomes.executed(command, result))
     patternExample?.let { (request, proposed) ->
       // A pending confirmation keeps the example until the same command is executed.
       if (proposed == command && result.confirmation == null) {
@@ -1944,7 +1948,7 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, deciding = true, error = null)
     return try {
       val request = InterpretationRequest(text, draft, sourceContext = floatingState.value.sourceContext)
-      val result = geminiCoordinator.interpret(request, local) { stage ->
+      val result = interpretTracked(request, local) { stage ->
         if (generation == floatingGeneration && !floatingPaused) floatingState.value = floatingState.value.copy(status = stage)
       }
       if (generation != floatingGeneration || !kotlinx.coroutines.currentCoroutineContext().isActive || floatingPaused) true
@@ -2136,16 +2140,60 @@ class MainViewModel @JvmOverloads constructor(
    * ([com.example.phone.MissedRequests.admits]). Never a shared text, a dictation or anything sent to Instinct.
    */
   private fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null) {
-    val state = floatingState.value
-    val origin = com.example.phone.MissedRequests.Origin(
-      shared = state.sourceContext != null || state.attachment != null,
-      dictation = clarification?.let { Regex("message|mensaje|whatsapp|mail|note|nota").containsMatchIn(it) } == true)
+    val origin = missedOrigin()
     if (!com.example.phone.MissedRequests.admits(text, reason, origin)) return
     val app = getApplication<Application>()
     viewModelScope.launch(Dispatchers.IO) {
       runCatching {
         com.example.phone.MissedRequestStore.of(app).update { current ->
           com.example.phone.MissedRequests.record(current, text, ending, reason, System.currentTimeMillis(), proposal, origin)
+        }
+      }
+    }
+  }
+
+  /**
+   * Every interpretation of a panel request: counted for the Centro de salud (needed the model or not, numbers only)
+   * and followed to its execution ([AiOutcomeTracker]). A rule on trial is computed alongside, off the main thread,
+   * and never changes nor delays the route: the request goes to the model as it would without it.
+   */
+  private suspend fun interpretTracked(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
+    val shadow = if (local !is PhoneRoute.Local && request.draft == null && request.sourceContext == null)
+      viewModelScope.async(Dispatchers.Default) { runCatching { com.example.phone.LocalRules.propose(request) }.getOrNull() }
+    else null
+    val timings = kotlinx.coroutines.currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
+    val began = monotonicClock()
+    val result = try {
+      withContext(timings) { geminiCoordinator.interpret(request, local, stage) }
+    } catch (error: Throwable) {
+      shadow?.cancel()
+      throw error
+    }
+    val latency = monotonicClock() - began
+    val aiStage = com.example.phone.AiStage.of(timings.snapshot().keys)
+    LocalCounters.add(LocalCounters.Key.REQUESTS_INTERPRETED)
+    if (aiStage != null) LocalCounters.add(LocalCounters.Key.REQUESTS_NEEDED_AI)
+    val proposal = shadow?.await()
+    keepAiOutcomes(aiOutcomes.interpreted(request, result, aiStage, latency, proposal, missedOrigin()))
+    return result
+  }
+
+  /** Where the current request came from, for what «Lo que no entendí» and «Lo que resolvió la IA» may keep. */
+  private fun missedOrigin(): com.example.phone.MissedRequests.Origin {
+    val state = floatingState.value
+    return com.example.phone.MissedRequests.Origin(
+      shared = state.sourceContext != null || state.attachment != null,
+      dictation = clarification?.let { Regex("message|mensaje|whatsapp|mail|note|nota").containsMatchIn(it) } == true)
+  }
+
+  private fun keepAiOutcomes(events: List<com.example.phone.AiOutcomeTracker.Event>) {
+    if (events.isEmpty()) return
+    val app = getApplication<Application>()
+    viewModelScope.launch(Dispatchers.IO) {
+      runCatching {
+        val now = System.currentTimeMillis()
+        com.example.phone.MissedRequestStore.of(app).update { current ->
+          events.fold(current) { state, event -> com.example.phone.AiOutcomeTracker.apply(state, event, now) }
         }
       }
     }
@@ -2819,7 +2867,7 @@ class MainViewModel @JvmOverloads constructor(
     val request = InterpretationRequest(text)
     earlyOffer = null
     earlyInstinct.start(floatingGeneration,
-      interpret = { geminiCoordinator.interpret(request, local) },
+      interpret = { interpretTracked(request, local) },
       isCurrent = { generation ->
         generation == floatingGeneration && !floatingPaused && floatingState.value.instinctChoice == text &&
           floatingState.value.mode != FloatingMode.SENDING

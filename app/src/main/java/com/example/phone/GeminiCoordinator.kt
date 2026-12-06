@@ -46,7 +46,11 @@ class GeminiCoordinator(
    */
   private val speculationGate: SpeculationGate = SpeculationGate.Always,
   private val onTerminal: (InterpretationResult, Long) -> Unit = { _, _ -> },
+  /** Local rules ([LocalRules]): only the ACTIVE ones resolve a request here; SHADOW ones are compared elsewhere. */
+  private val localRules: List<LocalRules.Rule> = LocalRules.registry,
 ) {
+  private val activeRules = localRules.filter { it.state == LocalRules.State.ACTIVE }
+
   /** An extraction started ahead of need, measured: used when awaited, discarded when cancelled first. */
   private class Speculative(
     val deferred: Deferred<Result<InterpretationResult>>,
@@ -187,6 +191,10 @@ class GeminiCoordinator(
         else -> Unit
       }
     }
+    // An ACTIVE rule extends the local grammar (step 3 of docs/LOCAL-LEARNING.md): after it, before learned phrases.
+    if (isSingleNewTurn && activeRules.isNotEmpty() &&
+      (local == PhoneRoute.Instinct || local is PhoneRoute.Unsupported && local.recoverable))
+      LocalRules.active(request, activeRules)?.let { return it }
     learnedOrContextual(request, local, isSingleNewTurn)?.let { return it }
     // Without Internet only what the phone resolves by itself remains; a query still goes on, so the caller can say
     // that it needs Internet instead of sending it.

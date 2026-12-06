@@ -123,3 +123,88 @@ internal fun MissedRequestsSection(onTeach: (MissedRequests.Entry) -> Unit, onMe
     dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancelar") } },
   )
 }
+
+/**
+ * Frases aprendidas → «Lo que resolvió la IA»: the option (off by default) and, when on, the requests that needed
+ * Decisions, the extraction or Groq and ran well, to export them as corpus cases. Everything stays on the phone.
+ */
+@Composable
+internal fun AiResolvedSection(onMessage: (String) -> Unit) {
+  val context = LocalContext.current
+  val scope = rememberCoroutineScope()
+  val store = remember(context) { MissedRequestStore.of(context) }
+  val state by store.updates.collectAsStateWithLifecycle()
+  var confirmClear by remember { mutableStateOf(false) }
+  LaunchedEffect(store) { withContext(Dispatchers.IO) { runCatching { store.read() } } }
+  fun change(message: String? = null, transform: (MissedRequests.State) -> MissedRequests.State) {
+    scope.launch {
+      val ok = withContext(Dispatchers.IO) { runCatching { store.update(change = transform) }.isSuccess }
+      if (!ok) onMessage("No pude guardar el cambio.") else message?.let(onMessage)
+    }
+  }
+
+  SettingsSection("Lo que resolvió la IA") {
+    val current = state
+    SettingsSwitch(
+      "Guardar lo que resolvió la IA",
+      checked = current?.aiEnabled == true,
+      enabled = current != null,
+      description = "Guarda en este teléfono, durante ${MissedRequests.RETENTION_DAYS} días, los pedidos que necesitaron " +
+        "Gemini o Groq y se ejecutaron bien: el texto, la acción, qué etapa lo resolvió y cuánto tardó. Sirve para " +
+        "saber qué pedidos podría resolver el teléfono. No se envía a ningún lado. No guarda mensajes dictados, citas, " +
+        "textos compartidos, llamadas, mensajes, archivos ni lo que fue a Instinct. Al apagarlo se borra todo.",
+      onCheckedChange = { value -> change { com.example.phone.AiResolved.enable(it, value) } },
+    )
+    if (current == null || !current.aiEnabled) return@SettingsSection
+    val entries = current.aiEntries
+    if (entries.isEmpty()) {
+      SettingsDescription("Todavía no hay pedidos resueltos por la IA.")
+      return@SettingsSection
+    }
+    val now = System.currentTimeMillis()
+    val zone = TimeZone.getDefault()
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("ai_resolved")) {
+      entries.groupBy { RecentActionsText.day(it.at, now, zone) }.forEach { (day, items) ->
+        Text(day, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+        items.forEach { entry ->
+          HorizontalDivider()
+          Text("«${entry.text}»", style = MaterialTheme.typography.bodyLarge)
+          val action = runCatching {
+            com.example.phone.PhoneCommandCodec.summary(com.example.phone.PhoneCommandCodec.decode(org.json.JSONObject(entry.command)))
+          }.getOrDefault("")
+          val detail = buildList {
+            add(RecentActionsText.clock(entry.at, zone))
+            if (action.isNotEmpty()) add(action)
+            add("${entry.stage.label}, ${entry.latencyMillis} ms")
+            if (entry.count > 1) add("${entry.count} veces")
+          }
+          SettingsDescription(detail.joinToString(" · "))
+          TextButton(onClick = { change { com.example.phone.AiResolved.remove(it, entry.canonical) } }) { Text("Quitar") }
+        }
+      }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      OutlinedButton(onClick = {
+        val json = com.example.phone.AiResolved.export(current)
+        val send = Intent(Intent.ACTION_SEND).setType("application/json")
+          .putExtra(Intent.EXTRA_SUBJECT, "insto-resuelto-por-ia.json").putExtra(Intent.EXTRA_TEXT, json)
+        runCatching { context.startActivity(Intent.createChooser(send, "Exportar lo que resolvió la IA").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+          .onFailure { onMessage("No hay ninguna app para compartir el archivo.") }
+      }) { Text("Exportar") }
+      TextButton(onClick = { confirmClear = true }) { Text("Borrar todo", color = MaterialTheme.colorScheme.error) }
+    }
+  }
+
+  if (confirmClear) AlertDialog(
+    onDismissRequest = { confirmClear = false },
+    title = { Text("¿Borrar lo que resolvió la IA?") },
+    text = { Text("Se borran los pedidos guardados. La opción sigue encendida.") },
+    confirmButton = {
+      TextButton(onClick = {
+        confirmClear = false
+        change("Borré los pedidos guardados.") { it.copy(aiEntries = emptyList()) }
+      }) { Text("Borrar todo", color = MaterialTheme.colorScheme.error) }
+    },
+    dismissButton = { TextButton(onClick = { confirmClear = false }) { Text("Cancelar") } },
+  )
+}

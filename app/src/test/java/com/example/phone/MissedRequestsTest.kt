@@ -81,6 +81,18 @@ class MissedRequestsTest {
     assertEquals(State(), MissedRequests.enable(state, false))
   }
 
+  @Test fun `turning it off keeps what the AI resolved and the rules on trial`() {
+    val ai = AiResolved.record(on.copy(aiEnabled = true), "pará lo que estoy escuchando",
+      PhoneCommand.Media(MediaOp.PAUSE), AiStage.DECISIONS, 900, 1_000)
+      .let { AiResolved.shadow(it, "media.pause_what_plays", ShadowComparison.Verdict.MATCH, "pará lo que estoy escuchando", 1_000) }
+      .add("prendeme el coso")
+    val off = MissedRequests.enable(ai, false)
+    assertTrue(off.entries.isEmpty())
+    assertEquals(ai.aiEntries, off.aiEntries)
+    assertEquals(ai.shadow, off.shadow)
+    assertEquals(off, MissedRequests.decode(MissedRequests.encode(off)))
+  }
+
   @Test fun `it survives a round trip and the week counts only numbers`() {
     val state = on.add("prendeme el coso", at = 5_000).add("otra cosa rara", at = 6_000, ending = Ending.CLARIFICATION_CANCELLED, reason = null)
       .let { MissedRequests.ignore(it, "algo") }.copy(seenAt = 5_500)

@@ -43,6 +43,11 @@ internal object MissedRequests {
     val blocked: List<String> = emptyList(),
     /** The latest entry the person already saw on the screen; newer ones count for the home indicator. */
     val seenAt: Long = 0,
+    /** «Guardar lo que resolvió la IA» ([AiResolved]), off by default, with its own entries. */
+    val aiEnabled: Boolean = false,
+    val aiEntries: List<AiResolved.Entry> = emptyList(),
+    /** The rules on trial ([LocalRules]) by id: counts always, texts only while [aiEnabled]. */
+    val shadow: Map<String, AiResolved.RuleStats> = emptyMap(),
   ) {
     fun fresh(): Int = entries.count { it.at > seenAt }
   }
@@ -105,11 +110,17 @@ internal object MissedRequests {
     return prune(state.copy(entries = listOf(entry) + state.entries.filterNot { it.canonical == canonical }), now)
   }
 
-  /** Drops what is older than the retention and keeps the newest [MAX_ENTRIES]. */
-  fun prune(state: State, now: Long): State = state.copy(entries = state.entries
-    .filter { now - it.at < RETENTION_MILLIS && it.at <= now + 60_000 }
-    .sortedByDescending { it.at }
-    .take(MAX_ENTRIES))
+  /** Drops what is older than the retention and keeps the newest [MAX_ENTRIES], in both lists. */
+  fun prune(state: State, now: Long): State = state.copy(
+    entries = state.entries
+      .filter { now - it.at < RETENTION_MILLIS && it.at <= now + 60_000 }
+      .sortedByDescending { it.at }
+      .take(MAX_ENTRIES),
+    aiEntries = state.aiEntries
+      .filter { now - it.at < RETENTION_MILLIS && it.at <= now + 60_000 }
+      .sortedByDescending { it.at }
+      .take(MAX_ENTRIES),
+  )
 
   /** «Ignorar»: the entry goes and its canonical form is never kept again. */
   fun ignore(state: State, canonical: String): State = state.copy(
@@ -119,8 +130,12 @@ internal object MissedRequests {
   /** The entry was taught as a phrase, or sent elsewhere: it goes, and may come back if it fails again. */
   fun remove(state: State, canonical: String): State = state.copy(entries = state.entries.filterNot { it.canonical == canonical })
 
-  /** Turning the option off deletes everything, «Ignorar» included. */
-  fun enable(state: State, value: Boolean): State = if (value) state.copy(enabled = true) else State()
+  /**
+   * Turning the option off deletes everything it kept, «Ignorar» included. «Lo que resolvió la IA» and the counts of
+   * the rules on trial are another option and stay.
+   */
+  fun enable(state: State, value: Boolean): State = if (value) state.copy(enabled = true)
+    else State(aiEnabled = state.aiEnabled, aiEntries = state.aiEntries, shadow = state.shadow)
 
   /** Totals of the last 7 days by why they ended, for the health center: numbers only, never the texts. */
   fun weekly(state: State, now: Long): Map<String, Int> = state.entries
@@ -148,13 +163,20 @@ internal object MissedRequests {
         .put("ending", entry.ending.name).put("reason", entry.reason?.name ?: JSONObject.NULL)
         .put("proposal", entry.proposal ?: JSONObject.NULL).put("count", entry.count)
     }))
+    .put("aiEnabled", state.aiEnabled)
+    .put("aiEntries", JSONArray(state.aiEntries.map(AiResolved::encodeEntry)))
+    .put("shadow", AiResolved.encodeStats(state.shadow))
     .toString()
 
   fun decode(text: String): State {
     val json = JSONObject(text)
     val entries = json.optJSONArray("entries") ?: JSONArray()
     val blocked = json.optJSONArray("blocked") ?: JSONArray()
+    val aiEntries = json.optJSONArray("aiEntries") ?: JSONArray()
     return State(
+      aiEnabled = json.optBoolean("aiEnabled", false),
+      aiEntries = (0 until aiEntries.length()).mapNotNull { runCatching { AiResolved.decodeEntry(aiEntries.getJSONObject(it)) }.getOrNull() },
+      shadow = AiResolved.decodeStats(json.optJSONObject("shadow")),
       enabled = json.optBoolean("enabled", false),
       seenAt = json.optLong("seenAt", 0),
       blocked = (0 until blocked.length()).map(blocked::getString),

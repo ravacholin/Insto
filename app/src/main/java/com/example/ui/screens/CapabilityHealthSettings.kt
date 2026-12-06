@@ -195,6 +195,8 @@ internal fun CapabilityHealthSettings() {
   VoiceLatencySection()
   LocalCountersSection()
   MissedRequestsHealthRow()
+  AiShareHealthRow()
+  ShadowRulesHealthSection()
   WeatherSourcesSection()
   SpeculationSection()
   TextButton(onClick = { export.launch("insto-salud.json") }) { Text("Exportar informe sanitizado") }
