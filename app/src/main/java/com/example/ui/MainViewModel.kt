@@ -302,6 +302,8 @@ class MainViewModel @JvmOverloads constructor(
   private val voiceLatencyStore by lazy { com.example.audio.VoiceLatencyStore(getApplication()) }
   private val floatingState = MutableStateFlow(FloatingAssistantState())
   val floatingAssistant: StateFlow<FloatingAssistantState> = floatingState
+  /** The latencies for the Centro de salud ([PanelLatencies]); the store stays the lazy one above. */
+  private val latencies = PanelLatencies({ voiceLatencyStore }, floatingState)
   private val floatingLevel = MutableStateFlow(0f)
   /** The microphone level while listening, for the waveform only (read in its draw phase). */
   val floatingAmplitude: StateFlow<Float> = floatingLevel
@@ -3256,35 +3258,14 @@ class MainViewModel @JvmOverloads constructor(
   }
 
 
-  internal fun recordAssistantLatency(stage: VoiceLatencyStage, millis: Long) {
-    voiceLatencyStore.record(mapOf(stage to millis))
-  }
+  internal fun recordAssistantLatency(stage: VoiceLatencyStage, millis: Long) = latencies.recordAssistantLatency(stage, millis)
 
-  /** Centro de salud: one complete voice request, from the end of speech to the result, by stage. Durations only. */
+  /** Centro de salud: one complete voice request, by stage ([PanelLatencies.recordVoiceLatency]). */
   private fun recordVoiceLatency(
     latency: VoiceLatency, timings: com.example.phone.InterpretationTimings, local: com.example.speech.Transcription? = null,
-  ) {
-    val sample = buildMap {
-      put(VoiceLatencyStage.TOTAL, latency.totalMs)
-      latency.interpretationMs?.let { put(VoiceLatencyStage.INTERPRETATION, it) }
-      val whisper = if (local?.remoteMillis != null || local == null && latency.transcriptionMs != null) 1L else 0L
-      put(VoiceLatencyStage.EXTERNAL_CALLS, timings.callCount() + whisper)
-      // «Transcripción» stays Groq's: a local one has its own stage, plus the failed attempt and the model load.
-      if (local == null) latency.transcriptionMs?.let { put(com.example.audio.VoiceLatencyStage.TRANSCRIPTION, it) }
-      else {
-        local.localMillis?.let { put(com.example.audio.VoiceLatencyStage.LOCAL_TRANSCRIPTION, it) }
-        local.remoteMillis?.let { put(com.example.audio.VoiceLatencyStage.REMOTE_ATTEMPT, it) }
-        local.modelLoadMillis?.let { put(com.example.audio.VoiceLatencyStage.MODEL_LOAD, it) }
-      }
-      timings.snapshot().forEach { (stage, millis) -> put(com.example.audio.VoiceLatencyStage.of(stage), millis) }
-    }
-    runCatching { voiceLatencyStore.record(sample) }
-  }
+  ) = latencies.recordVoiceLatency(latency, timings, local)
 
-  private fun updateVoiceLatency(latency: VoiceLatency) {
-    floatingState.value = floatingState.value.copy(voiceLatency = latency)
-    if (com.example.BuildConfig.DEBUG) android.util.Log.d("InstoVoiceLatency", latency.summary())
-  }
+  private fun updateVoiceLatency(latency: VoiceLatency) = latencies.updateVoiceLatency(latency)
 
   private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit) {
     if (offlinePipeline) { needsInternet(); return }
