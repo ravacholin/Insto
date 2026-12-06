@@ -92,7 +92,12 @@ object AutoSendCoordinator {
     expectedAttachmentCaption: String? = null,
     expectsImageCaption: Boolean = false,
     onConfirmed: (() -> Unit)? = null,
-  ) {
+  ): Boolean {
+    // A Send touch is armed only for a known chat and a known payload (no more "legacy" arming without them).
+    if (mode == ArmedActionMode.CLICK_SEND && !AutoSendGuard.canArmClickSend(recipientPhone, expectedText, expectedAudioFileName)) {
+      disarm()
+      return false
+    }
     requestId++
     textLaunchCommittedRequestId = -1
     shareLaunchCommittedRequestId = -1
@@ -123,6 +128,7 @@ object AutoSendCoordinator {
       }
       Report(requestId, targetPackage, kind, onConfirmed)
     } else null
+    return true
   }
 
   fun markTextLaunchCommitted(request: Long) {

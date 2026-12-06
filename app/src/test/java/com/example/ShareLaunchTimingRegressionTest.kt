@@ -59,13 +59,13 @@ class ShareLaunchTimingRegressionTest {
     assertFalse(AutoSendCoordinator.isFreshShareWindow(request, 41))
     assertFalse(AutoSendCoordinator.isFreshShareWindow(request, 42))
     assertFalse(AutoSendCoordinator.isFreshShareWindow(request, 43))
-    AutoSendCoordinator.arm("com.whatsapp", expectedAudioFileName = "instinct_next.m4a")
+    AutoSendCoordinator.arm("com.whatsapp", recipientPhone = "+447700900123", expectedAudioFileName = "instinct_next.m4a")
     AutoSendCoordinator.markShareLaunchCommitted(request)
     assertFalse(AutoSendCoordinator.isFreshShareWindow(request, 42))
   }
 
   @Test fun missingSnapshotDoesNotCountAsASuccessfulEmptySnapshot() {
-    AutoSendCoordinator.arm("com.whatsapp", expectedAudioFileName = "instinct_12345678.m4a")
+    AutoSendCoordinator.arm("com.whatsapp", recipientPhone = "+447700900123", expectedAudioFileName = "instinct_12345678.m4a")
     val request = AutoSendCoordinator.requestId
     AutoSendCoordinator.markShareLaunchCommitted(request)
     AutoSendCoordinator.observeShareWindow("com.whatsapp", "android.app.Dialog", SystemClock.uptimeMillis(), 42)

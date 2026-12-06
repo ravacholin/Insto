@@ -214,6 +214,7 @@ private fun readPickedPhoneContact(context: Context, uri: Uri): Pair<String, Str
     arrayOf(
       ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
       ContactsContract.CommonDataKinds.Phone.NUMBER,
+      ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER,
     )
   return runCatching {
       context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
@@ -221,7 +222,12 @@ private fun readPickedPhoneContact(context: Context, uri: Uri): Pair<String, Str
           val nameIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME)
           val numIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NUMBER)
           val displayName = if (nameIdx >= 0) cursor.getString(nameIdx).orEmpty() else ""
-          val number = if (numIdx >= 0) cursor.getString(numIdx).orEmpty() else ""
+          val saved = if (numIdx >= 0) cursor.getString(numIdx).orEmpty() else ""
+          val normalizedIdx = cursor.getColumnIndex(ContactsContract.CommonDataKinds.Phone.NORMALIZED_NUMBER)
+          // A new choice is for WhatsApp: international form (1.38.1). The field shows it before saving; contacts
+          // saved earlier are never rewritten.
+          val number = if (saved.isBlank()) saved
+            else com.example.phone.ContactNumbers.forWhatsApp(context, saved, if (normalizedIdx >= 0) cursor.getString(normalizedIdx) else null)
           if (number.isNotBlank()) displayName.ifBlank { number } to number else null
         } else {
           null

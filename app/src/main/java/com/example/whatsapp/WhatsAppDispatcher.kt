@@ -9,6 +9,7 @@ import android.os.Build
 import androidx.core.content.FileProvider
 import com.example.assist.ArmedActionMode
 import com.example.assist.AutoSendCoordinator
+import com.example.assist.AutoSendGuard
 import com.example.assist.PingAutoSendAccessibilityService
 import com.example.assist.finishUnsent
 import com.example.data.WhatsAppFlavor
@@ -310,32 +311,39 @@ object WhatsAppDispatcher {
     if (recipientName != null && !shouldArm) {
       return DispatchResult.Error("Activá y conectá la Accesibilidad de Insto («Insto · accesibilidad») para enviar el audio automáticamente. La grabación se conserva.")
     }
+    // Only Insto's own `instinct_*.m4a` recordings can be recognized in WhatsApp's preview: anything else is never
+    // armed (the guard would refuse it anyway). Without a recipient the share only opens, for a manual Send.
+    if (recipientName != null && !AutoSendGuard.isOwnedAudioFileName(audioFile.name)) {
+      return DispatchResult.Error("Esta grabación no se puede verificar para enviarla sola. La grabación se conserva.")
+    }
 
-    if (shouldArm && targetPkg != null) {
+    val armed = shouldArm && targetPkg != null && recipientName != null &&
       AutoSendCoordinator.arm(
         targetPackage = targetPkg,
         mode = ArmedActionMode.CLICK_SEND,
         boomerangReturn = boomerangReturn,
         recipientName = recipientName,
-        recipientPhone = if (recipientName != null) phoneNumber else null,
-        expectedAudioFileName = if (recipientName != null) audioFile.name else null,
+        recipientPhone = phoneNumber,
+        expectedAudioFileName = audioFile.name,
         returnPackage = returnPackage,
       )
-      scheduleManualSendHint(context, targetPkg)
+    if (recipientName != null && !armed) {
+      return DispatchResult.Error("No se pudo preparar el envío automático del audio. La grabación se conserva.")
     }
+    if (armed && targetPkg != null) scheduleManualSendHint(context, targetPkg)
 
     val request = AutoSendCoordinator.requestId
     return runCatching {
         if (targetPkg != null) {
-          if (shouldArm && recipientName != null) PingAutoSendAccessibilityService.prepareShareSend(targetPkg, request)
+          if (armed) PingAutoSendAccessibilityService.prepareShareSend(targetPkg, request)
           context.startActivity(sendIntent)
-          if (shouldArm && recipientName != null) {
+          if (armed) {
             AutoSendCoordinator.markShareLaunchCommitted(request)
             PingAutoSendAccessibilityService.requestShareSend(targetPkg, request)
           }
           DispatchResult.AudioDispatched(
             usedPackage = targetPkg,
-            autoSendArmed = shouldArm,
+            autoSendArmed = armed,
             usedChooserFallback = false,
           )
         } else {
@@ -352,7 +360,7 @@ object WhatsAppDispatcher {
         }
       }
       .getOrElse { err ->
-        AutoSendCoordinator.disarm()
+        if (armed) AutoSendCoordinator.disarm()
         DispatchResult.Error(err.localizedMessage ?: "Failed to launch WhatsApp audio share.")
       }
   }

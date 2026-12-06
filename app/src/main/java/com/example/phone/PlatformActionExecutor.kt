@@ -62,7 +62,8 @@ internal class PlatformActionExecutor(private val context: Context) {
         else {
           val resolver=context.contentResolver
           val ok=Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS_MODE,Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL) &&
-            Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS,255*command.percent!!/100)
+            Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS,
+              BrightnessCurve.setting(command.percent!!,perceptual=android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.P))
           if(ok) PhoneActionResult("Brillo ajustado al ${command.percent}%.") else rejected("Android no permitió ajustar el brillo.")
         }
       }
@@ -205,13 +206,13 @@ internal class PlatformActionExecutor(private val context: Context) {
       // «Meme Te amo»: one contacts query by the first word decides where the name ends.
       val tail=command.argument!!
       val first=WhatsAppRecipientSplit.firstWord(tail) ?: return rejected("Indicá a quién y qué querés mandar por WhatsApp.")
-      val (candidates,truncated)=context.findPhoneContacts(first)
+      val (candidates,truncated)=context.findPhoneContacts(first,forWhatsApp=true)
       val split=WhatsAppRecipientSplit.split(tail,candidates)
         ?: return rejected("No encontré a «$first» en tus contactos. Probá: WhatsApp a Ana que diga Hola, o indicá el número.")
       return whatsappSelection(command.copy(argument=split.name,content=split.body),WhatsAppRecipientSplit.resolve(split,truncated))
     }
     val name=command.argument!!
-    val (candidates,truncated)=context.findPhoneContacts(name)
+    val (candidates,truncated)=context.findPhoneContacts(name,forWhatsApp=true)
     return whatsappSelection(command,ContactSelection.resolve(name,candidates,truncated))
   }
 

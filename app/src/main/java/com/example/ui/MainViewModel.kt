@@ -1133,7 +1133,8 @@ class MainViewModel @JvmOverloads constructor(
     val result = try {
       actionResults.probe(command)
       val started = monotonicClock()
-      phoneExecutor.execute(command, confirmed, healthSession = session, reservation = reservation).also {
+      phoneExecutor.execute(command, confirmed, healthSession = session, reservation = reservation,
+        temporaryEdit = temporaryEditFor(command)).also {
         recordAssistantLatency(VoiceLatencyStage.DISPATCH, monotonicClock() - started)
       }
     } catch (error: Throwable) {
@@ -1206,6 +1207,7 @@ class MainViewModel @JvmOverloads constructor(
     val session = ticket.session
     fun current() = session == floatingGeneration && !floatingPaused
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
+    val temporaryEdit = temporaryEditFor(command)
     val running = executionScope.async {
       if (!current()) return@async null
       val reserved = ActionResources.acquire(command) ?: return@async ActionResources.busy()
@@ -1220,7 +1222,7 @@ class MainViewModel @JvmOverloads constructor(
         val started = monotonicClock()
         val id = journalTicket?.id ?: if (omniremote) UUID.randomUUID().toString() else null
         val result = phoneExecutor.execute(command, confirmed, executionId = id, foreground = omniremote,
-          healthSession = session, reservation = reserved, canLaunch = ::current)
+          healthSession = session, reservation = reserved, canLaunch = ::current, temporaryEdit = temporaryEdit)
         recordAssistantLatency(VoiceLatencyStage.DISPATCH, monotonicClock() - started)
         if (journalTicket != null) {
           if (writeAhead) PanelHistory.finishDispatch(app, journalTicket, result)
@@ -1339,7 +1341,7 @@ class MainViewModel @JvmOverloads constructor(
       com.example.phone.ActionRepeatMemory.markOther()
     if (!inWorkflow && command != proposals.proposalCommand && !instinctRoutine && result.confirmation == null &&
       com.example.phone.ActionCorrectionPolicy.correctable(command, result.outcome))
-      correctable.remember(command, PanelHistory.lastIssued?.takeIf { it.command == command }?.id)
+      correctable.remember(command, PanelHistory.lastIssued?.takeIf { it.command == command }?.id, result.modeLease?.id)
     // Stopped only by the lock screen: the same interpreted command runs again once unlocked, with the same checks.
     val heldForUnlock = !inWorkflow && command != proposals.proposalCommand && !instinctRoutine &&
       com.example.phone.UnlockThenResume.lockedOnly(result)
@@ -1485,7 +1487,8 @@ class MainViewModel @JvmOverloads constructor(
     val lastAction = if (pendingAction || activeWorkflow() != null) null else correctable.current()
     val voiceCorrection = lastAction?.let { actionCorrections.parse(text, it.command, correctable.elapsed() ?: 0) }
     correctable.newRequest(isCorrection = voiceCorrection != null)
-    if (voiceCorrection != null && lastAction != null) return runCorrection(voiceCorrection, lastAction.historyId, text)
+    if (voiceCorrection != null && lastAction != null)
+      return runCorrection(voiceCorrection.copy(leaseId = lastAction.leaseId), lastAction.historyId, text)
     // «Otra vez», «lo mismo que ayer»: only the whole phrase, read locally (never Gemini); always shown to confirm.
     if (!pendingAction && activeWorkflow() == null && floatingState.value.sourceContext == null) {
       com.example.phone.ActionRepeatParser.parse(text)?.let { request -> offerRepeat(request); return true }
@@ -1676,6 +1679,13 @@ class MainViewModel @JvmOverloads constructor(
    * Runs a voice correction as a new execution of the corrected command, through the same confirmations, permissions,
    * reservations and checks as any panel action. The history links it to the original row, which is not rewritten.
    */
+  /**
+   * A voice correction of the temporary mode (1.38.1) runs on the mode's own lease, with the same confirmation; it is
+   * never executed as a second mode (which the manager refuses while one is active).
+   */
+  private fun temporaryEditFor(command: PhoneCommand): com.example.phone.TemporaryModeEdit? =
+    pendingCorrection?.takeIf { it.command == command }?.temporaryEdit()
+
   private fun runCorrection(correction: com.example.phone.ActionCorrection, historyId: String?, text: String): Boolean {
     learningPreview = null
     patternExample = null
@@ -3503,7 +3513,14 @@ class MainViewModel @JvmOverloads constructor(
           return@launch
         }
 
-        val autoSendEnabled = PingAutoSendAccessibilityService.isEnabled(getApplication())
+        // Automatic Send only with the same checks as the floating panel: this chat (name and number) and this exact
+        // recording. Without a connected Accessibility service (or with an unverifiable AMR fallback) the share opens
+        // unarmed, as before, and the banner asks for the Send tap.
+        val autoSend = com.example.assist.MainAudioSendPolicy.autoSend(
+          accessibilityEnabled = PingAutoSendAccessibilityService.isEnabled(getApplication()),
+          accessibilityConnected = PingAutoSendAccessibilityService.isConnected(),
+          fileName = recordedAudio.file.name,
+        )
 
         com.example.phone.ActionRepeatMemory.markOther()
         val dispatchResult =
@@ -3512,9 +3529,10 @@ class MainViewModel @JvmOverloads constructor(
             phoneNumber = contact.phoneNumber,
             audioFile = recordedAudio.file,
             preferredFlavor = prefs.preferredFlavor,
-            isAutoSendServiceEnabled = autoSendEnabled,
+            isAutoSendServiceEnabled = autoSend,
             boomerangReturn = prefs.boomerangReturnEnabled,
             mimeType = recordedAudio.mimeType,
+            recipientName = contact.displayName.takeIf { autoSend },
           )
 
         recordingState.value = RecordingUiState.Idle
@@ -3529,7 +3547,7 @@ class MainViewModel @JvmOverloads constructor(
                 when {
                   dispatchResult.autoSendArmed -> "Auto-sending ${elapsedSec}s audio"
                   dispatchResult.usedChooserFallback -> "Choose app to send ${elapsedSec}s audio"
-                  else -> "Prepared ${elapsedSec}s audio in chat"
+                  else -> "Audio de ${elapsedSec}s listo en WhatsApp: tocá Enviar para mandarlo."
                 }
               logAction(
                 type = PingActionType.AUDIO_SENT,

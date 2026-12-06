@@ -451,7 +451,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     val attachmentLabels = WhatsAppSelectors.attachmentLabels(tree, pkg).toMutableList()
     // Audio titles may use a different view ID; require this recording's unique name.
     val fileName = AutoSendCoordinator.expectedAudioFileName
-    if (fileName != null && fileName.startsWith("instinct_") &&
+    if (fileName != null && AutoSendGuard.isOwnedAudioFileName(fileName) &&
       tree.walk().any { it.visible && (it.text == fileName || it.description == fileName) }) attachmentLabels.add(fileName)
     val exactFileMatches = AutoSendGuard.payloadMatches(AutoSendCoordinator.expectedText ?: AutoSendCoordinator.expectedAttachmentCaption,
       fileName, composerText, attachmentLabels)
@@ -650,7 +650,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   /** Fail closed: never click Send in a different chat or an unrecognized share screen. */
   private fun matchesArmedRecipient(tree: UiTree, pkg: String): Boolean {
-    val phone = AutoSendCoordinator.recipientPhone ?: return true // Legacy explicit actions.
+    // No armed recipient, no Send touch: there is no chat to compare with.
+    val phone = AutoSendCoordinator.recipientPhone ?: return false
     return matchesRecipient(tree, pkg, phone, AutoSendCoordinator.recipientName,
       AutoSendGuard.launchMatches(AutoSendCoordinator.requestId, AutoSendCoordinator.expectedText,
         AutoSendCoordinator.expectedAudioFileName, AutoSendCoordinator.textLaunchCommittedRequestId,
