@@ -66,7 +66,7 @@ class DoubtfulTranscriptionFlowTest {
   private fun TestScope.send(transcriber: AudioTranscriber, local: String? = null): Run {
     // In voice_notes, the FileProvider's folder, so an ordinary failure can really hand the audio to WhatsApp.
     val dir = File(app.cacheDir, "voice_notes").apply { mkdirs() }
-    val audio = File.createTempFile("doubtful-audio", ".m4a", dir).apply { writeText("original") }
+    val audio = File.createTempFile("instinct_doubtful", ".m4a", dir).apply { writeText("original") }
     val capture = Capture(audio)
     val vm = MainViewModel(app, capture, StandardTestDispatcher(testScheduler), transcriber,
       hybridRouter = localActionDecisions(), learnedPhrases = emptyLearnedPhrasesForTest())

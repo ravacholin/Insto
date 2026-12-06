@@ -102,7 +102,7 @@ class LocalTranscriptionFallbackFlowTest {
   private inner class Run(scope: TestScope, val remote: AudioTranscriber, val local: Local, online: Boolean,
     router: HybridPhoneRouter = HybridPhoneRouter({ false }, DecisionClassifier { error("Decisions is not used here") })) {
     val dir = File(app.cacheDir, "voice_notes").apply { mkdirs() }
-    val audio: File = File.createTempFile("fallback-audio", ".m4a", dir).apply { writeText("original") }
+    val audio: File = File.createTempFile("instinct_fallback", ".m4a", dir).apply { writeText("original") }
     val capture = Capture(audio)
     val health = mutableListOf<HealthCode>()
     var dispatched = false

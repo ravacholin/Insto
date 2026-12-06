@@ -122,7 +122,7 @@ class InstinctChoiceAfterRejectionFlowTest {
   @Test fun voiceShowsTheTranscriptAndCanSendTheOriginalAudio() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val dir = File(app.cacheDir, "voice_notes").apply { mkdirs() }
-    val audio = File.createTempFile("rejected", ".m4a", dir).apply { writeText("original") }
+    val audio = File.createTempFile("instinct_rejected", ".m4a", dir).apply { writeText("original") }
     val capture = object : FloatingAudioCapture {
       override val snapshot get() = FloatingVoiceCapture.Snapshot(VoiceSessionPolicy.State.RECORDING, 1500, .5f)
       override fun start() = Result.success(Unit)
