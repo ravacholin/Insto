@@ -1,6 +1,7 @@
 package com.example.phone
 
-data class ContactOption(val name: String, val number: String)
+/** [contactId]: the agenda's contact (1.40.0, to remember the choice); null where it is not known. */
+data class ContactOption(val name: String, val number: String, val contactId: Long? = null)
 sealed interface ContactResolution {
   data class Number(val value: String) : ContactResolution
   data class Choose(val options: List<ContactOption>) : ContactResolution

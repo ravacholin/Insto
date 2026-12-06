@@ -191,11 +191,11 @@ class AnswerSpeech(
    * Reads [text] if the setting and the phone allow it ([AnswerSpeechPolicy]). Returns whether it started. Never the
    * content of a message, a notification, a shared text or what went to Instinct: the callers pass only answers.
    */
-  fun answer(text: String, kind: AnswerKind = AnswerKind.SHORT): Boolean {
+  fun answer(text: String, kind: AnswerKind = AnswerKind.SHORT, onDone: (() -> Unit)? = null): Boolean {
     if (text.isBlank() || !AnswerSpeechPolicy.shouldSpeak(mode(), read())) return false
     val spoken = AnswerSpeechText.forEar(text, kind)
     if (spoken.isBlank()) return false
-    start(spoken, health = false)
+    start(spoken, health = false, onDone)
     return true
   }
 
@@ -223,7 +223,8 @@ class AnswerSpeech(
     return SpeechContext(headphones, locked, quiet, microphone(), com.example.alarmvoice.AlarmVoiceCoordinator.active != null)
   }
 
-  private fun start(speech: String, health: Boolean) {
+  /** [onDone]: the reading ended whole (not cut, not failed), on the main thread (1.40.0, the follow-up listening). */
+  private fun start(speech: String, health: Boolean, onDone: (() -> Unit)? = null) {
     speaking?.cancel()
     speaking = scope.launch(Dispatchers.Main.immediate) {
       val initialized = Channel<Int>(1)
@@ -263,6 +264,7 @@ class AnswerSpeech(
         if (health) CapabilityHealthRuntime.current()?.report("voice.tts",
           if (success == true) HealthCode.VERIFIED else if (success == null) HealthCode.TIMEOUT else code, stage = HealthStage.RESPONSE)
         else LocalCounters.add(if (spoke) LocalCounters.Key.ANSWERS_SPOKEN else LocalCounters.Key.VOICE_UNAVAILABLE)
+        if (success == true && spoke && !health) onDone?.let { done -> scope.launch(Dispatchers.Main.immediate) { done() } }
       } finally {
         tts.stop()
         tts.shutdown()

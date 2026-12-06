@@ -214,6 +214,8 @@ fun AssistOverlayScreen(
   /** «No sugerir esto» on a habit chip. */
   onMuteHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
   autoFocusText: Boolean = false,
+  /** 1.40.0: notes, the AI chip, «Otro …» and the follow-up listening. */
+  extras: com.example.ui.PanelExtrasCallbacks = com.example.ui.PanelExtrasCallbacks(),
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) {
   var confirmDiscard by remember { mutableStateOf(false) }
   val context = LocalContext.current
@@ -463,6 +465,11 @@ fun AssistOverlayScreen(
               OutlinedButton(onClick = { onConfirm(false) }, shape = MaterialTheme.shapes.small,
                 modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_cancel)) }
             }
+            // A remembered contact (1.40.0): the full name and number are in the question; «Otro Juan» chooses again.
+            state.contactRechoose?.let { label ->
+              TextButton(onClick = extras.onRechooseContact, modifier = Modifier.heightIn(min = 48.dp)
+                .testTag("overlay_contact_rechoose")) { Text(label) }
+            }
           }
           state.appOptions.forEachIndexed { index, app ->
             OptionRow("${index + 1}. ${app.label}", enabled = idleControls, index = index) { onChooseApp(app) }
@@ -517,6 +524,7 @@ fun AssistOverlayScreen(
           onInfoAction = onInfoAction,
           onClose = onDismissOverlay,
           onTouchCard = onTouchCard,
+          extras = extras,
         )
 
         if (textFocused && (listening || recording)) {
@@ -801,6 +809,7 @@ private sealed interface StatusContent {
   data class Error(val message: String) : StatusContent
   data class Result(val card: com.example.phone.ActionResultCard) : StatusContent
   data class Answer(val answer: com.example.phone.InfoAnswer) : StatusContent
+  data class Notes(val card: com.example.ui.NotesCard) : StatusContent
   data class Info(val line: String, val detail: String?, val wave: Boolean, val phase: AssistPhase? = null) : StatusContent
 }
 
@@ -832,6 +841,10 @@ internal fun assistPhase(state: FloatingAssistantState): AssistPhase? {
 internal fun shownAnswer(state: FloatingAssistantState): com.example.phone.InfoAnswer? =
   state.answer?.takeIf { state.mode == FloatingMode.IDLE && state.error == null && state.status == it.spoken }
 
+/** The list or the notes are on screen (1.40.0): idle, and the status still is the card's sentence. */
+internal fun shownNotes(state: FloatingAssistantState): com.example.ui.NotesCard? =
+  state.notes?.takeIf { state.mode == FloatingMode.IDLE && state.error == null && state.status == it.spoken }
+
 /** The result card is on screen: nothing new is being captured or worked on. */
 internal fun showsResult(state: FloatingAssistantState): Boolean = state.resultCard != null &&
   state.mode != FloatingMode.SENDING && state.mode != FloatingMode.LISTENING && state.mode != FloatingMode.RECORDING
@@ -852,6 +865,7 @@ private fun StatusSpace(
   onInfoAction: (com.example.phone.InfoAction) -> Unit = {},
   onClose: () -> Unit = {},
   onTouchCard: () -> Unit = {},
+  extras: com.example.ui.PanelExtrasCallbacks = com.example.ui.PanelExtrasCallbacks(),
 ) {
   val colors = MaterialTheme.colorScheme
   val busy = state.mode == FloatingMode.SENDING
@@ -873,6 +887,10 @@ private fun StatusSpace(
   val content: StatusContent = state.resultCard?.takeIf { showsResult(state) && onConfigureContact == null }?.let { StatusContent.Result(it) }
     ?: state.error?.let { StatusContent.Error(it) }
     ?: shownAnswer(state)?.let { StatusContent.Answer(it) }
+    ?: shownNotes(state)?.let { StatusContent.Notes(it) }
+    // «Seguir escuchando» (1.40.0): its own line while the microphone reopened by itself; a touch closes it.
+    ?: StatusContent.Info("Te sigo escuchando…", "Decí lo que sigue o tocá para cerrar.", true, AssistPhase.LISTENING)
+      .takeIf { state.followUp && state.mode == FloatingMode.LISTENING }
     ?: StatusContent.Info(phase?.label ?: modeLine, if (phase != null) state.status else state.status.takeIf { !busy },
       state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING, phase)
 
@@ -898,18 +916,32 @@ private fun StatusSpace(
         is StatusContent.Info -> "info:${it.line}"
         is StatusContent.Result -> "result:${it.card.id}:${it.card.isUndo}"
         is StatusContent.Answer -> "answer:${it.answer.spoken}"
+        is StatusContent.Notes -> "notes:${it.card.id}"
       }
     },
     label = "overlay_status",
   ) { shown ->
     when (shown) {
-      is StatusContent.Result -> ResultCard(
+      is StatusContent.Result -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        ResultCard(
+          card = shown.card,
+          primaryLabel = if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null)
+            com.example.phone.ResultCardText.RETRY else com.example.phone.ResultCardText.CLOSE,
+          onPrimary = { if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null) onRetry() else onClose() },
+          onUndo = onUndo,
+          onAction = onInfoAction,
+        )
+        // «¿La próxima vez lo hago sin IA?» (1.40.0): only on «Hecho» or «Se lo pasé a la app» of that same card.
+        state.learnOffer?.takeIf { offer -> offer.cardId == shown.card.id && !shown.card.verifying &&
+          (shown.card.verdict == com.example.phone.OutcomeVerdict.VERIFIED || shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_OBSERVABLE)
+        }?.let { LearnChip(onLearn = extras.onLearn, onNever = extras.onLearnNever) }
+      }
+      is StatusContent.Notes -> com.example.ui.components.NotesCardView(
         card = shown.card,
-        primaryLabel = if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null)
-          com.example.phone.ResultCardText.RETRY else com.example.phone.ResultCardText.CLOSE,
-        onPrimary = { if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null) onRetry() else onClose() },
-        onUndo = onUndo,
-        onAction = onInfoAction,
+        onToggle = { item -> extras.onNotesToggle(shown.card, item) },
+        onShare = { extras.onNotesShare(shown.card) },
+        onUndo = { extras.onNotesUndo(shown.card) },
+        onClose = onClose,
       )
       is StatusContent.Answer -> AnswerCard(answer = shown.answer, onClose = onClose, onAction = onInfoAction)
       is StatusContent.Error -> Surface(
@@ -1130,6 +1162,31 @@ private fun PrimaryButton(
         Spacer(Modifier.width(8.dp))
         Text(shownLabel, style = MaterialTheme.typography.labelLarge)
       }
+    }
+  }
+}
+
+/** The chip under a result the model resolved (1.40.0). A long press: «No preguntar por esto». */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun LearnChip(onLearn: () -> Unit, onNever: () -> Unit) {
+  val colors = MaterialTheme.colorScheme
+  Surface(
+    shape = MaterialTheme.shapes.small, color = colors.surface, contentColor = colors.onSurface,
+    border = BorderStroke(1.dp, colors.outlineVariant),
+    modifier = Modifier.heightIn(min = 40.dp).testTag("overlay_learn_chip"),
+  ) {
+    Box(
+      Modifier.combinedClickable(
+        role = androidx.compose.ui.semantics.Role.Button,
+        onClickLabel = "Guardar la frase",
+        onLongClickLabel = "No preguntar por esto",
+        onClick = onLearn,
+        onLongClick = onNever,
+      ).padding(horizontal = 12.dp, vertical = 10.dp),
+      contentAlignment = Alignment.CenterStart,
+    ) {
+      Text("¿La próxima vez lo hago sin IA?", style = MaterialTheme.typography.labelLarge)
     }
   }
 }

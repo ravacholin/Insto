@@ -15,6 +15,11 @@ data class PhoneActionResult(
   val contactOptions: List<ContactOption> = emptyList(),
   /** The command a chosen contact completes, when it differs from the one executed (a split WhatsApp request). */
   val pendingCommand: PhoneCommand? = null,
+  /**
+   * A remembered contact was used for this name (1.40.0): the confirmation offers «Otro [rechoose]», which shows the
+   * agenda's options again. Null when the contact came from the agenda or from a nickname.
+   */
+  val rechoose: String? = null,
   val outcome: PhoneActionOutcome = PhoneActionOutcome.COMPLETED,
   val launchedAppPackage: String? = null,
   /**

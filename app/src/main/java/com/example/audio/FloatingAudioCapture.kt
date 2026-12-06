@@ -14,6 +14,12 @@ interface FloatingAudioCapture {
    * null (the default) makes no copies. Captures that do not support it ignore it.
    */
   fun setSpeculationListener(listener: SpeculationListener?) {}
+
+  /**
+   * How long the next session waits for a voice before it ends silently (1.40.0, the follow-up listening). Read when
+   * a session starts; null keeps [VoiceSessionPolicy.INITIAL_LISTEN_MS]. Captures that do not support it ignore it.
+   */
+  fun setInitialListen(millis: Long?) {}
 }
 
 /**

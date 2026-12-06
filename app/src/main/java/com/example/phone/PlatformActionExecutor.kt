@@ -202,6 +202,35 @@ internal class PlatformActionExecutor(private val context: Context) {
   private fun whatsappContact(command:PhoneCommand.Platform):PhoneActionResult {
     if(context.checkSelfPermission(Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED)
       return PhoneActionResult("Permití el acceso a tus contactos para encontrar el destinatario, o indicá el número.",needsContacts=true,outcome=PhoneActionOutcome.NEEDS_INPUT)
+    // A nickname or a remembered choice (1.40.0): «mandale a la Colo que llego tarde». Always confirmed.
+    val memory=AndroidContactMemoryAccess(context)
+    var notice:String?=null
+    val remembered=if(ExtendedLocalIntents.isUnsplitWhatsApp(command))
+      ContactMemory.split(command.argument!!,memory.read())?.let { split ->
+        when(val found=memory.lookup(split.name)) {
+          is AndroidContactMemoryAccess.Lookup.Found -> Triple(found.entry,split.name,split.body)
+          is AndroidContactMemoryAccess.Lookup.Discarded -> { notice=found.notice; null }
+          null -> null
+        }
+      }
+    else when(val found=memory.lookup(command.argument!!)) {
+      is AndroidContactMemoryAccess.Lookup.Found -> Triple(found.entry,command.argument,command.content)
+      is AndroidContactMemoryAccess.Lookup.Discarded -> { notice=found.notice; null }
+      null -> null
+    }
+    if(remembered!=null) {
+      val (entry,name,body)=remembered
+      val number=entry.e164 ?: entry.local
+      return PhoneActionResult("Enviar por WhatsApp a ${ContactMemory.shown(entry,whatsapp=true)}:\n$body",
+        confirmation=command.copy(argument=number,content=body),outcome=PhoneActionOutcome.NEEDS_INPUT,
+        pendingCommand=command.copy(argument=name,content=body),
+        rechoose=name.trim().takeIf { entry.kind==ContactMemory.Kind.CHOICE })
+    }
+    if(notice!=null) return whatsappContactFromAgenda(command).let { it.copy(message="$notice ${it.message}") }
+    return whatsappContactFromAgenda(command)
+  }
+
+  private fun whatsappContactFromAgenda(command:PhoneCommand.Platform):PhoneActionResult {
     if(ExtendedLocalIntents.isUnsplitWhatsApp(command)) {
       // «Meme Te amo»: one contacts query by the first word decides where the name ends.
       val tail=command.argument!!

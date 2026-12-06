@@ -206,6 +206,14 @@ data class FloatingAssistantState(
    * while a request stopped only by the lock screen waits. Null otherwise.
    */
   val unlockRequest: Long? = null,
+  /** Notas y listas (1.40.0): the list or the notes shown, while [status] still is its sentence. */
+  val notes: NotesCard? = null,
+  /** «Seguir escuchando después de responder» (1.40.0): the microphone reopened by itself for a follow-up. */
+  val followUp: Boolean = false,
+  /** «¿La próxima vez lo hago sin IA?» (1.40.0) on the result card it belongs to. */
+  val learnOffer: LearnOffer? = null,
+  /** «Otro Juan» (1.40.0): a remembered contact is being confirmed; the label of the chip to choose again. */
+  val contactRechoose: String? = null,
 ) {
   val canSelectScreenshot: Boolean
     get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
@@ -326,6 +334,8 @@ class MainViewModel @JvmOverloads constructor(
     show = { floatingState.value = floatingState.value.copy(recent = it?.copy(blocked = structuredBlock())) })
 
   init {
+    // The rules the person activated in the Centro de salud (1.40.0), read once off the main thread.
+    viewModelScope.launch(audioDispatcher) { runCatching { com.example.phone.ActivatedRules.load(getApplication()) } }
     // The history's buttons follow the same rule [runStructured] applies ([structuredBlock]): never enabled while the
     // view model would refuse the tap, never disabled while it would run it. Cheap: only while the history is open.
     viewModelScope.launch {
@@ -359,6 +369,30 @@ class MainViewModel @JvmOverloads constructor(
   private val answerSpeech = com.example.speech.AnswerSpeech(application, viewModelScope,
     mode = { floatingPrefs?.answerSpeech ?: com.example.speech.AnswerSpeechMode.PRIVATE },
     microphone = { floatingState.value.mode == FloatingMode.LISTENING || floatingState.value.mode == FloatingMode.RECORDING })
+  /** What came last was a message, a call, Instinct or a shared text: no follow-up listening after it (1.40.0). */
+  private var followUpExcluded = false
+  /** The last «dispatched» callback of the panel, for a request said in a follow-up capture. */
+  private var followUpDispatched: () -> Unit = {}
+  /** «Seguir escuchando después de responder» (1.40.0): [FollowUpListening]. */
+  private val followUps: FollowUpListening by lazy {
+    FollowUpListening(getApplication(), viewModelScope, floatingState, object : FollowUpListening.Host {
+      override fun mode() = floatingPrefs?.followUpListening ?: com.example.phone.FollowUpMode.PRIVATE
+      override fun startListening(): Boolean {
+        startFloatingListening(followUpDispatched, followUp = true)
+        return floatingState.value.mode == FloatingMode.LISTENING
+      }
+      override fun stopListening() {
+        if (floatingState.value.mode != FloatingMode.LISTENING) return
+        floatingJob?.cancel()
+        stopFloatingCapture(discard = true)
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, amplitude = 0f, followUp = false)
+      }
+      override fun asking() = clarification != null || semanticDraft != null ||
+        floatingState.value.contactOptions.isNotEmpty() || notesPanel.waiting
+      override fun excluded() = followUpExcluded
+      override fun panelOpen() = !floatingPaused
+    })
+  }
   /** Chained requests (1.39.0): detection, one confirmation, the run and its «Deshacer» live in [ChainCoordinator]. */
   private val chains: ChainCoordinator by lazy {
     ChainCoordinator(getApplication(), viewModelScope, phoneExecutor, object : ChainCoordinator.Host {
@@ -373,6 +407,25 @@ class MainViewModel @JvmOverloads constructor(
       override fun refuse(message: String) = endRepeat(message)
     })
   }
+  /** Notas y listas (1.40.0): [NotesPanel], on the phone only. */
+  private val notesPanel: NotesPanel by lazy {
+    NotesPanel(getApplication(), viewModelScope, object : NotesPanel.Host {
+      override val generation: Long get() = floatingGeneration
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override fun transition(to: com.example.session.SessionState) = sessions.transition(floatingGeneration, to)
+      override fun speak(text: String) { answerSpeech.answer(text, onDone = followUps::afterSpoken) }
+      override fun runCommand(command: PhoneCommand) = runPhoneCommand(command)
+      override suspend fun runChain(text: String) = chains.tryChain(text)
+      override suspend fun parsePart(text: String) = learnedPhrases.lookup(InterpretationRequest(text))
+        ?.let { PhoneRoute.Local(it) to true } ?: (phoneParser.parse(text) to false)
+      override fun shownList(key: String) = followUps.remember(com.example.phone.FollowUpContext.list(key, System.currentTimeMillis()))
+    })
+  }
+  fun toggleNote(card: NotesCard, item: com.example.phone.NoteItem) { followUps.touched(); notesPanel.toggle(card, item) }
+  fun shareNotes(card: NotesCard) { followUps.touched(); notesPanel.askShare(card) }
+  fun undoNotes(card: NotesCard) { followUps.touched(); notesPanel.undo(card) }
   /** «¿Cómo viene el día?» (1.39.0): one card built on the phone ([DayBriefingPanel]). */
   private val briefings by lazy {
     DayBriefingPanel(getApplication(), viewModelScope, weather, { floatingGeneration }, { floatingState.value },
@@ -384,7 +437,8 @@ class MainViewModel @JvmOverloads constructor(
       muted = { floatingPrefs?.habitSuggestionsMuted.orEmpty() }, show = { floatingState.value = floatingState.value.copy(habits = it) })
   }
   @Suppress("unused") private val answerReader = AnswerReader(viewModelScope, floatingState, answerSpeech,
-    speakableCard = { actionResults.speakable(it.id) || chains.owns(it) }, briefing = com.example.phone.DayBriefing::isBriefing)
+    speakableCard = { actionResults.speakable(it.id) || chains.owns(it) }, briefing = com.example.phone.DayBriefing::isBriefing,
+    onSpoken = { followUps.afterSpoken() })
   private val phoneExecutor = PhoneActionExecutor(application, preferredMediaPackage = operationalContext::preferredMediaPackage)
   private val conversation = ConversationSession()
   private val groqInterpreter = com.example.phone.GroqIntentVerifier({ GroqKeyStore(application).readValue() })
@@ -608,15 +662,22 @@ class MainViewModel @JvmOverloads constructor(
 
   fun onFloatingCalendarPermission(granted: Boolean) = info.onFloatingCalendarPermission(granted)
 
-  private fun queryFloatingCalendar(command: PhoneCommand.Platform) = info.queryFloatingCalendar(command)
+  private fun queryFloatingCalendar(command: PhoneCommand.Platform) {
+    followUps.remember(com.example.phone.FollowUpContext.agenda(System.currentTimeMillis()))
+    info.queryFloatingCalendar(command)
+  }
 
   private fun cancelWeatherRequest() = info.cancelWeatherRequest()
 
   fun onFloatingWeatherPermission() = info.onFloatingWeatherPermission()
 
   /** The generation guards late answers. Location permissions are requested only for explicit location controls. */
-  private fun queryFloatingWeather(command: PhoneCommand.Platform, refresh: Boolean = false, allowPermissionPrompt: Boolean = true) =
+  private fun queryFloatingWeather(command: PhoneCommand.Platform, refresh: Boolean = false, allowPermissionPrompt: Boolean = true) {
+    if (command.action == com.example.phone.PlatformAction.WEATHER_FORECAST || command.action == com.example.phone.PlatformAction.WEATHER_TEMPERATURE ||
+      command.action == com.example.phone.PlatformAction.WEATHER_RAIN)
+      followUps.remember(com.example.phone.FollowUpContext.weather(command, System.currentTimeMillis()))
     info.queryFloatingWeather(command, refresh, allowPermissionPrompt)
+  }
 
   /** An action of the answer or result card on screen ([PanelInfoQueries.runInfoAction]). */
   fun runInfoAction(action: com.example.phone.InfoAction) = info.runInfoAction(action)
@@ -774,6 +835,7 @@ class MainViewModel @JvmOverloads constructor(
   fun confirmFloatingAction(accept: Boolean, onDispatched: () -> Unit = {}) {
     pendingReminder?.let { draft -> resolveReminder(draft, accept); return }
     if (chains.resolve(accept)) return
+    if (notesPanel.resolveClear(accept)) return
     val current = floatingGeneration
     if (checkingConfirmation == current) return
     val source = confirmationSource?.takeIf { it.first == current }?.second
@@ -1137,8 +1199,26 @@ class MainViewModel @JvmOverloads constructor(
     viewModelScope.launch { runCatching { repository.muteHabitSuggestion(suggestion.key) } }
   }
 
-  /** A touch on the answer or result card cuts the reading aloud. */
-  fun stopAnswerSpeech() = answerSpeech.stop()
+  /** «¿La próxima vez lo hago sin IA?» (1.40.0). */
+  private val aiLearn by lazy {
+    AiLearnOffers(getApplication(), viewModelScope, learnedPhrases, object : AiLearnOffers.Host {
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override fun excluded() = floatingState.value.sourceContext != null || chains.owns(floatingState.value.resultCard)
+    })
+  }
+
+  init {
+    // Declared after [aiLearn] so its delegate exists when the first state arrives.
+    viewModelScope.launch { floatingState.collect { aiLearn.observe(it) } }
+  }
+
+  fun learnFromAi() { aiLearn.accept() }
+  fun neverLearnFromAi() { aiLearn.never() }
+
+  /** A touch on the answer or result card cuts the reading aloud, and a follow-up listening (1.40.0). */
+  fun stopAnswerSpeech() { answerSpeech.stop(); followUps.touched() }
 
   private fun applyPhoneActionResult(
     command: PhoneCommand,
@@ -1159,7 +1239,10 @@ class MainViewModel @JvmOverloads constructor(
     if (localRequest != null && result.confirmation == null &&
       (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF))
       com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_EXECUTED)
-    keepAiOutcomes(aiOutcomes.executed(command, result))
+    aiOutcomes.executed(command, result).also { keepAiOutcomes(it); aiLearn.consider(it) }
+    // A message, a call, a file: no follow-up listening after it (1.40.0). A choice still pending is a question.
+    if (result.confirmation == null && result.outcome != PhoneActionOutcome.NEEDS_INPUT)
+      followUpExcluded = !com.example.speech.AnswerSpeechContent.speakable(command)
     patternExample?.let { (request, proposed) ->
       // A pending confirmation keeps the example until the same command is executed.
       if (proposed == command && result.confirmation == null) {
@@ -1209,14 +1292,14 @@ class MainViewModel @JvmOverloads constructor(
       phoneActionCompletion = result.message.takeIf {
         !inWorkflow && (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF)
       },
-      resultCard = if (inWorkflow) null else actionResults.cardFor(command, result,
+      resultCard = if (inWorkflow) null else notesPanel.decorate(actionResults.cardFor(command, result,
         // Instinct's proposals are in the journal already: the panel's history keeps the person's own actions.
         record = !recordedBeforeDispatch && command != proposals.proposalCommand, reservation = reservation,
         afterVerification = observedProposal?.let { proposal ->
           val app = getApplication<Application>()
           val report: (Observation) -> Unit = { observation -> InstinctProposalCenter.report(app, proposal, result, observation) }
           report
-        }, correction = correction))
+        }, correction = correction)))
     // «Otra vez» never repeats a message, a call, a step of a plan nor anything of Instinct's: what came last is noted.
     if (result.confirmation == null && result.outcome != PhoneActionOutcome.NEEDS_INPUT && (inWorkflow || instinctRoutine ||
         command == proposals.proposalCommand || !com.example.phone.ActionRepeatPolicy.repeatable(command)))
@@ -1308,6 +1391,7 @@ class MainViewModel @JvmOverloads constructor(
       dropReminder()
     }
     if (chains.answer(normalized)) return true
+    if (notesPanel.answer(text, normalized)) return true
     if (workflowLoadError != null) {
       if (normalized in listOf("cancelar", "descartar")) { workflow.clear(); workflowLoadError = null }
       else { retainDecisionRequest(workflowLoadError + " Decí cancelar para descartar el registro dañado."); return true }
@@ -1340,9 +1424,18 @@ class MainViewModel @JvmOverloads constructor(
     }
     // «Recordame sacar la ropa cuando desbloquee el teléfono» (1.38.0): local, never sent to a model with its text.
     // Not for shared text, nor over a pending action.
+    followUpExcluded = floatingState.value.sourceContext != null
     if (!pendingAction && activeWorkflow() == null && floatingState.value.sourceContext == null) {
+      // «¿Y mañana?» after the weather or the agenda (1.40.0): with a context of the last 2 minutes, in memory only.
+      when (val next = followUps.resolve(text)) {
+        is com.example.phone.FollowUp.Weather -> { runPhoneCommand(next.command); return true }
+        is com.example.phone.FollowUp.Request -> return routeFloatingRequest(next.text, onDispatched, voice)
+        null -> Unit
+      }
       // «¿Cómo viene el día?» (1.39.0): the whole phrase only; «¿qué tengo hoy?» stays the agenda query.
       com.example.phone.DayBriefingParser.parse(text)?.let { briefings.answer(it); return true }
+      // Notas y listas (1.40.0): on the phone only, never a model, Instinct, the log nor the mailbox.
+      if (notesPanel.tryChain(text) || notesPanel.handle(text)) return true
       when (val reminder = com.example.phone.UserReminderParser.parse(text)) {
         null -> Unit
         is com.example.phone.UserReminderRequest.Create -> { offerReminder(reminder.draft); return true }
@@ -1965,7 +2058,7 @@ class MainViewModel @JvmOverloads constructor(
     LocalCounters.add(LocalCounters.Key.REQUESTS_INTERPRETED)
     if (aiStage != null) LocalCounters.add(LocalCounters.Key.REQUESTS_NEEDED_AI)
     val proposal = if (local !is PhoneRoute.Local && request.draft == null && request.sourceContext == null)
-      runCatching { com.example.phone.LocalRules.propose(request) }.getOrNull()
+      runCatching { com.example.phone.LocalRules.propose(request, com.example.phone.ActivatedRules.effective()) }.getOrNull()
     else null
     keepAiOutcomes(aiOutcomes.interpreted(request, result, aiStage, latency, proposal, missedOrigin()))
     return result
@@ -2074,14 +2167,24 @@ class MainViewModel @JvmOverloads constructor(
       needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false)
   }
 
-  fun startFloatingListening(onDispatched: () -> Unit) {
+  fun startFloatingListening(onDispatched: () -> Unit) = startFloatingListening(onDispatched, followUp = false)
+
+  /**
+   * [followUp] (1.40.0): reopened by itself after an answer or a question ([FollowUpListening]). It waits
+   * [com.example.phone.FollowUpPolicy.LISTEN_MILLIS] for a voice and keeps the card on screen; the silence wait of a
+   * recording that started is the usual one.
+   */
+  private fun startFloatingListening(onDispatched: () -> Unit, followUp: Boolean) {
     if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
+    followUpDispatched = onDispatched
+    if (!followUp) followUps.manual()
+    floatingCapture.setInitialListen(if (followUp) com.example.phone.FollowUpPolicy.LISTEN_MILLIS else null)
     dropUnlock()
     cancelEarlyInterpretation()
     val requested = monotonicClock()
     answerSpeech.stop()
     val captureGeneration = sessions.begin(com.example.session.SessionState.CAPTURING)
-    clearResultCard()
+    if (!followUp) clearResultCard()
     pendingQuery = null; approvedQueryText = null
     floatingState.value = floatingState.value.copy(queryPreview = false)
     floatingSession.discardCapture()
@@ -2104,10 +2207,11 @@ class MainViewModel @JvmOverloads constructor(
         error = "Micrófono no disponible. Podés escribir o volver a intentarlo.")
       return
     }
-    actionResults.forget()
+    if (!followUp) actionResults.forget()
     // Listening was asked for: the history closes (it is opened again from its button).
     recentActions.close()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.LISTENING, text = "", elapsedMs = 0, error = null, needsGroqKey = false, transcript = null, voiceLatency = null, needsWhatsAppAccessibility = false, resultCard = null)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.LISTENING, text = "", elapsedMs = 0, error = null, needsGroqKey = false, transcript = null, voiceLatency = null, needsWhatsAppAccessibility = false,
+      resultCard = if (followUp) floatingState.value.resultCard else null, followUp = followUp)
     floatingJob = viewModelScope.launch {
       while (isActive) {
         val sample = floatingCapture.snapshot
@@ -2118,10 +2222,13 @@ class MainViewModel @JvmOverloads constructor(
         when (sample.state) {
           VoiceSessionPolicy.State.IDLE -> {
             stopFloatingCapture(discard = true)
-            floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, amplitude = 0f)
+            if (followUp) followUps.ended()
+            floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, amplitude = 0f, followUp = false)
             return@launch
           }
           VoiceSessionPolicy.State.SEND -> {
+            if (followUp) followUps.heard()
+            floatingState.value = floatingState.value.copy(followUp = false)
             sendFloatingAudio(onDispatched)
             return@launch
           }
@@ -2160,6 +2267,7 @@ class MainViewModel @JvmOverloads constructor(
 
   /** Called on focus, before the keyboard appears, not just after the first character. */
   fun enterFloatingTextMode() {
+    followUps.touched()
     if (floatingState.value.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return
     invalidatePreviewForEditing()
     if (pendingQuery != null) {
@@ -2352,6 +2460,8 @@ class MainViewModel @JvmOverloads constructor(
     dropReminder()
     chains.drop()
     chains.forget()
+    notesPanel.forget()
+    followUps.dismissed()
     answerSpeech.stop()
     floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     actionResults.forget()
@@ -2853,6 +2963,8 @@ class MainViewModel @JvmOverloads constructor(
 
   /** The transcript was sent as text: its retained audio is no longer needed. */
   private fun dropSentFloatingRequest() {
+    // Sent to Instinct: no follow-up listening after it (1.40.0).
+    followUpExcluded = true
     pendingFloatingAudio?.file?.delete()
     pendingFloatingAudio = null
     pendingTranscript = null
