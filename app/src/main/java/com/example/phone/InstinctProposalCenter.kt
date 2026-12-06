@@ -814,8 +814,16 @@ object InstinctProposalCenter {
     val doorbell = mailbox != null && InstinctDoorbell.active(context)
     return InstinctProtocolCatalog.text(InstinctRoutineGrants(context).access().enabledNames(), forChat, log,
       InstinctAutonomySettings(context).policy(), mailbox, doorbell = doorbell,
-      doorbellDirect = doorbell && InstinctDoorbell.settings(context).withOrder())
+      doorbellDirect = doorbell && InstinctDoorbell.settings(context).withOrder()) + userReminders(context)
   }
+
+  /** 1.38.0: Instinct knows the person has reminders of their own (how many), never their text, and cannot change them. */
+  private fun userReminders(context: Context): String {
+    val count = runCatching { UserReminders.count(context) }.getOrDefault(0)
+    return if (count == 0) "" else "\n" + USER_REMINDERS.format(count)
+  }
+
+  internal const val USER_REMINDERS = "Recordatorios de la persona: %d. Los crea y administra ella desde el panel; no se pueden ver, cambiar ni borrar con órdenes."
 
   /**
    * Sends the catalog to Instinct through the newest valid «Responder» action. False when replies are off, there is
@@ -905,6 +913,8 @@ object InstinctProposalCenter {
     else fingerprint(context)
 
   internal fun dispatchContext(context: Context, row: ExecutionRecord, resumeReady: Boolean = false) {
+    // 1.38.0: a reminder of the person goes its own way: never through Instinct, its autonomy or «Recibir órdenes».
+    if (row.occurrence?.startsWith(ContextRule.USER_PREFIX) == true) { UserReminders.dispatch(context, row); return }
     val journal = InstinctExecutions.journal(context)
     if (!InstinctProposalSettings(context).isEnabled() || !journal.contextEnabled(row)) {
       InstinctExecutionRecoveryManager.settle(context, row, ExecutionState.CANCELLED, "regla desactivada o vencida")

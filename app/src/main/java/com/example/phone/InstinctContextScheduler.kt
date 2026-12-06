@@ -23,19 +23,32 @@ internal object InstinctContextScheduler {
   fun rules(app: Context): List<ContextRule> =
     runCatching { InstinctExecutions.existingJournal(app)?.contextRules().orEmpty() }.getOrDefault(emptyList())
 
-  fun create(app: Context, spec: ContextRuleSpec, expiresAt: Long? = null, enabled: Boolean = true): String? {
-    if (enabled) blocker(app, spec)?.let { return it }
+  /** Only the rules of [origin]: what Instinct sees and changes, or the person's reminders. */
+  fun rules(app: Context, origin: RuleOrigin): List<ContextRule> = rules(app).filter { it.origin == origin }
+
+  /**
+   * Saves a rule. [origin] [RuleOrigin.USER] (1.38.0): a reminder from the panel; its only action is «avisarme» and it
+   * fires once when [once]. [matched]: the conditions' state now, so a reminder fires on the next change
+   * («cuando enchufe el cargador» while charging waits for the next time).
+   */
+  fun create(app: Context, spec: ContextRuleSpec, expiresAt: Long? = null, enabled: Boolean = true,
+    origin: RuleOrigin = RuleOrigin.INSTINCT, once: Boolean = false, matched: Boolean = false): String? {
+    if (origin == RuleOrigin.USER && InstinctNotice.text(spec.action) == null) return ContextRuleSpec.INVALID
+    if (enabled) blocker(app, spec, origin)?.let { return it }
     val now = InstinctExecutionJournal.clock()
-    val rule = ContextRule(spec, expiresAt ?: now + spec.days * DAY, enabled = enabled)
+    val rule = ContextRule(spec, expiresAt ?: now + spec.days * DAY, enabled = enabled, origin = origin, once = once, matched = matched)
     if (rule.expiresAt <= now) return "La regla ya venció."
     if (rule.expiresAt - now > ContextRuleSpec.MAX_DAYS * DAY) return "La regla excede el plazo máximo de 30 días."
     if (!runCatching { InstinctExecutions.journal(app).saveContextRule(rule) }.getOrDefault(false))
-      return "No se pudo guardar la regla. El máximo es ${ContextRuleSpec.MAX_RULES} reglas vigentes."
+      return if (origin == RuleOrigin.USER) "No se pudo guardar el recordatorio. El máximo es ${RuleOrigin.MAX_USER_RULES} recordatorios vigentes."
+        else "No se pudo guardar la regla. El máximo es ${ContextRuleSpec.MAX_RULES} reglas vigentes."
+    if (origin == RuleOrigin.USER) { UserReminders.noteActive(true); runCatching { InstinctCatalogPublisher.changed(app) } }
     signal(app)
     return null
   }
 
-  fun blocker(app: Context, spec: ContextRuleSpec): String? {
+  fun blocker(app: Context, spec: ContextRuleSpec, origin: RuleOrigin = RuleOrigin.INSTINCT): String? {
+    if (origin == RuleOrigin.USER) return UserReminders.blocker(app, spec)
     val policy = InstinctAutonomySettings(app).policy()
     val notice = InstinctNotice.text(spec.action)
     if (notice != null) {
@@ -51,20 +64,28 @@ internal object InstinctContextScheduler {
 
   data class Change(val ok: Boolean, val detail: String)
 
-  fun change(app: Context, id: String, enabled: Boolean?): Change {
+  /** Instinct's orders change only Instinct's rules; the panel and Settings pass [RuleOrigin.USER] for reminders. */
+  fun change(app: Context, id: String, enabled: Boolean?, origin: RuleOrigin = RuleOrigin.INSTINCT): Change {
+    val user = origin == RuleOrigin.USER
     if (enabled == true) {
-      val spec = rules(app).singleOrNull { it.shortId == id }?.spec ?: return Change(false, "No hay ninguna regla con id $id.")
-      blocker(app, spec)?.let { return Change(false, it) }
+      val spec = rules(app, origin).singleOrNull { it.shortId == id || it.id == id }?.spec
+        ?: return Change(false, if (user) "No hay ningún recordatorio con id $id." else "No hay ninguna regla con id $id.")
+      blocker(app, spec, origin)?.let { return Change(false, it) }
     }
-    val changed = runCatching { InstinctExecutions.existingJournal(app)?.changeContextRule(id, enabled) == true }.getOrDefault(false)
-    if (!changed) return Change(false, "No se pudo cambiar la regla $id. Revisá su id y su vencimiento.")
-    if (enabled != true) InstinctProposalCenter.removeCancelledContextNotifications(app)
-    InstinctLog.recoverQuestionReplies(app)
+    val changed = runCatching { InstinctExecutions.existingJournal(app)?.changeContextRule(id, enabled, origin) == true }.getOrDefault(false)
+    if (!changed) return Change(false, if (user) "No se pudo cambiar el recordatorio. Revisá que no haya vencido."
+      else "No se pudo cambiar la regla $id. Revisá su id y su vencimiento.")
+    if (!user) {
+      if (enabled != true) InstinctProposalCenter.removeCancelledContextNotifications(app)
+      InstinctLog.recoverQuestionReplies(app)
+    } else runCatching { InstinctCatalogPublisher.changed(app) }
     signal(app)
+    if (user) return Change(true, when (enabled) { true -> "Recordatorio reanudado."; false -> "Recordatorio en pausa."; null -> "Recordatorio eliminado." })
     return Change(true, "Regla $id ${when (enabled) { true -> "activada"; false -> "desactivada"; null -> "eliminada" }}.")
   }
 
   fun status(app: Context, rule: ContextRule, now: Long = InstinctExecutionJournal.clock()): String {
+    if (rule.origin == RuleOrigin.USER) return UserReminders.state(app, rule, now)
     val status = when {
       now >= rule.expiresAt -> "vencida"
       !rule.enabled -> "desactivada"
@@ -74,8 +95,9 @@ internal object InstinctContextScheduler {
     return "${rule.shortId} · $status · ${rule.spec.line}"
   }
 
+  /** For Instinct: its own rules only. The person's reminders appear as a count ([UserReminders.count]). */
   fun describe(app: Context, shortId: String? = null): String {
-    val rules = rules(app)
+    val rules = rules(app, RuleOrigin.INSTINCT)
     if (shortId == null) return rules.joinToString(" | ") { rule ->
       val state = when {
         InstinctExecutionJournal.clock() >= rule.expiresAt -> "vencida"
@@ -83,7 +105,7 @@ internal object InstinctContextScheduler {
         else -> "activa"
       }
       "${rule.shortId} $state"
-    }.ifEmpty { "No hay reglas contextuales." }
+    }.ifEmpty { "No hay reglas contextuales." } + UserReminders.count(app).let { if (it == 0) "" else " | " + InstinctProposalCenter.USER_REMINDERS.format(it) }
     val rule = rules.singleOrNull { it.shortId == shortId } ?: return "No hay ninguna regla con id $shortId."
     val latest = runCatching { InstinctExecutions.journal(app).byOccurrence(rule.id).lastOrNull() }.getOrNull()
     val cap = if (NotificationAccessService.connected == null) " · falta Insto · notificaciones para los eventos en vivo" else ""
@@ -99,7 +121,9 @@ internal object InstinctContextScheduler {
 
   fun signal(context: Context, unlock: Boolean = false) {
     val app = context.applicationContext
-    if (!InstinctProposalSettings(app).isEnabled() || InstinctExecutions.existingJournal(app) == null) return
+    // 1.38.0: the person's reminders work with «Recibir órdenes» off; [evaluate] skips Instinct's rules then.
+    if (!InstinctProposalSettings(app).isEnabled() && !UserReminders.mayBeActive(app)) return
+    if (InstinctExecutions.existingJournal(app) == null) return
     // Battery, network and audio signals come in bursts; an unlock is a pulse of its own and is never merged.
     if (!unlock && !evaluationQueued.compareAndSet(false, true)) return
     InstinctStatePublisher.background(Runnable {
@@ -114,14 +138,18 @@ internal object InstinctContextScheduler {
       runCatching { InstinctExecutions.existingJournal(app)?.pauseContextRules() }
     }
     runCatching { InstinctLog.recoverQuestionReplies(app) }
+    // The person's reminders go on: their next moment is armed again.
+    signal(app)
   }
 
   fun evaluate(app: Context, unlock: Boolean = false) {
     val due = synchronized(lock) {
-      if (!InstinctProposalSettings(app).isEnabled()) return
+      val instinct = InstinctProposalSettings(app).isEnabled()
       val journal = InstinctExecutions.existingJournal(app) ?: return
       val now = InstinctExecutionJournal.clock()
-      val active = journal.contextRules().filter { it.enabled && now < it.expiresAt }
+      fun live(rule: ContextRule) = rule.enabled && !rule.completed && now < rule.expiresAt && (instinct || rule.origin == RuleOrigin.USER)
+      val active = journal.contextRules().filter(::live)
+      UserReminders.noteActive(active.any { it.origin == RuleOrigin.USER })
       if (active.isEmpty()) { arm(app, null); return }
       val signals = active.flatMap { it.spec.conditions }.mapTo(HashSet()) { it.signal }
       val calendar = if (ContextSignal.CALENDAR in signals) runCatching {
@@ -129,8 +157,8 @@ internal object InstinctContextScheduler {
       }.getOrNull() else null
       val events = calendar?.filterNot { it.allDay }
       val snapshot = snapshot(app, now, signals, events, unlock)
-      val due = journal.evaluateContextRules(snapshot, now)
-      val remaining = journal.contextRules().filter { it.enabled && now < it.expiresAt }
+      val due = journal.evaluateContextRules(snapshot, now, instinct)
+      val remaining = journal.contextRules().filter(::live)
       val clocks = remaining.flatMap { it.spec.conditions }.mapNotNull { it.hours }.distinct()
         .flatMap { listOf(ContextRuleSpec.nextTime(now, it.start), ContextRuleSpec.nextTime(now, it.end)) }
       val boundaries = events.orEmpty().flatMap { listOf(it.begin, it.end) }

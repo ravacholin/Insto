@@ -187,6 +187,10 @@ data class FloatingAssistantState(
   val proposalsWaiting: Int = 0,
   val screenshotAvailable: Boolean = false,
   val screenshotSelected: Boolean = false,
+  /** A reminder by state waiting for «Guardar» (1.38.0): the confirmation buttons say «Guardar». */
+  val reminderPreview: Boolean = false,
+  /** That reminder cannot work yet (a permission is missing): only «Cancelar»; the reason is in [error]. */
+  val reminderBlocked: Boolean = false,
   /** The panel's single result card for the last action (title by verdict, «Deshacer» while it can). */
   val resultCard: com.example.phone.ActionResultCard? = null,
   /**
@@ -220,6 +224,8 @@ class MainViewModel @JvmOverloads constructor(
   private val learnedPhrases: LearnedPhraseStore = LearnedPhraseStore(application),
   /** Process-wide and in memory only: the panel closes after each handoff, the next order may refer to it. */
   private val operationalContext: com.example.phone.OperationalContext = com.example.phone.OperationalContext.shared,
+  /** The last panel action that a voice correction can change (1.38.0); process-wide, in memory, 120 s. */
+  private val correctable: com.example.phone.CorrectableAction = com.example.phone.CorrectableAction.shared,
   /** SMN temperature and rain queries; process-wide in-memory cache and cooldown. */
   private val weather: com.example.phone.weather.WeatherQueries = com.example.phone.weather.DeviceWeatherQueries.of(application),
   /** Process-wide: the panel's ViewModel is recreated on every opening, Groq's transcription health is not. */
@@ -372,6 +378,11 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
   private var learningPreview: InterpretationRequest? = null
+  /** «Recordame … cuando …» waiting for «Guardar» (1.38.0); in memory only, gone with the request. */
+  private var pendingReminder: com.example.phone.UserReminderDraft? = null
+  /** The voice correction being run (1.38.0): its result card shows the change instead of the plain result. */
+  private var pendingCorrection: com.example.phone.ActionCorrection? = null
+  private val actionCorrections = com.example.phone.ActionCorrectionParser()
   /** A model interpretation executed without confirmation: an example for learned structures once it succeeds. */
   private var patternExample: Pair<InterpretationRequest, PhoneCommand>? = null
   private var learnedCommandConfirmation = false
@@ -469,6 +480,8 @@ class MainViewModel @JvmOverloads constructor(
     patternExample = null
     // Cancelling ends the operational session: the next order cannot lean on what came before.
     operationalContext.clear()
+    correctable.clear()
+    dropReminder()
     val hadWorkflow = activeWorkflow() != null
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona canceló el pedido; no se ejecutó."); proposals.proposalCommand = null
     sessions.cancel(); floatingJob?.cancel(); cancelEarlyInterpretation()
@@ -878,6 +891,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   fun confirmFloatingAction(accept: Boolean, onDispatched: () -> Unit = {}) {
+    pendingReminder?.let { draft -> resolveReminder(draft, accept); return }
     val current = floatingGeneration
     if (checkingConfirmation == current) return
     val source = confirmationSource?.takeIf { it.first == current }?.second
@@ -1241,6 +1255,8 @@ class MainViewModel @JvmOverloads constructor(
       InstinctProposalCenter.report(getApplication(), proposal, result)
       if (InstinctAck.kindOf(result).final) proposals.runningProposal = null
     }
+    val correction = pendingCorrection?.takeIf { it.command == command }
+    if (result.confirmation == null) pendingCorrection = null
     confirmation = result.confirmation
     if (result.needsCamera) cameraCommand = command
     if (result.needsContacts) contactsCommand = command
@@ -1270,7 +1286,10 @@ class MainViewModel @JvmOverloads constructor(
           val app = getApplication<Application>()
           val report: (Observation) -> Unit = { observation -> InstinctProposalCenter.report(app, proposal, result, observation) }
           report
-        }))
+        }, correction = correction))
+    if (!inWorkflow && command != proposals.proposalCommand && !instinctRoutine && result.confirmation == null &&
+      com.example.phone.ActionCorrectionPolicy.correctable(command, result.outcome))
+      correctable.remember(command, PanelHistory.lastIssued?.takeIf { it.command == command }?.id)
     sessions.transition(floatingGeneration, when {
       result.stopwatchAutomation != null -> com.example.session.SessionState.EXECUTING
       inWorkflow && workflow.snapshot?.finished != true -> com.example.session.SessionState.AWAITING_CONFIRMATION
@@ -1325,6 +1344,11 @@ class MainViewModel @JvmOverloads constructor(
       pendingQuery = null
       floatingState.value = floatingState.value.copy(queryPreview = false, needsConfirmation = false)
     }
+    pendingReminder?.let { draft ->
+      if (normalized in listOf("si", "dale", "guardar", "guarda", "guardalo", "confirmar", "confirmo", "ok")) { resolveReminder(draft, true); return true }
+      if (normalized in listOf("no", "cancelar", "cancela", "dejalo")) { resolveReminder(draft, false); return true }
+      dropReminder()
+    }
     if (workflowLoadError != null) {
       if (normalized in listOf("cancelar", "descartar")) { workflow.clear(); workflowLoadError = null }
       else { retainDecisionRequest(workflowLoadError + " Decí cancelar para descartar el registro dañado."); return true }
@@ -1341,6 +1365,27 @@ class MainViewModel @JvmOverloads constructor(
       if (pendingAction) cancelFloatingWorkflow()
       else retainDecisionRequest("No hay ninguna acción pendiente. No se ejecutó ni se envió nada.")
       return true
+    }
+    // «No, mejor a las 7:30» (1.38.0): a local correction of the last panel action, without a new action nor a model.
+    // Anything that is not clearly one ends the correctable action and follows the usual circuit.
+    val lastAction = if (pendingAction || activeWorkflow() != null) null else correctable.current()
+    val voiceCorrection = lastAction?.let { actionCorrections.parse(text, it.command, correctable.elapsed() ?: 0) }
+    correctable.newRequest(isCorrection = voiceCorrection != null)
+    if (voiceCorrection != null && lastAction != null) return runCorrection(voiceCorrection, lastAction.historyId, text)
+    // «Recordame sacar la ropa cuando desbloquee el teléfono» (1.38.0): local, never sent to a model with its text.
+    // Not for shared text, nor over a pending action.
+    if (!pendingAction && activeWorkflow() == null && floatingState.value.sourceContext == null) {
+      when (val reminder = com.example.phone.UserReminderParser.parse(text)) {
+        null -> Unit
+        is com.example.phone.UserReminderRequest.Create -> { offerReminder(reminder.draft); return true }
+        is com.example.phone.UserReminderRequest.Unclear -> { retainDecisionRequest(reminder.message); return true }
+        is com.example.phone.UserReminderRequest.Refused -> {
+          GeminiDiagnostics.routerResult(InterpretationResult.Rejected(reminder.message, RejectionReason.UNSAFE_OR_HYPOTHETICAL))
+          retainDecisionRequest(reminder.message); return true
+        }
+        com.example.phone.UserReminderRequest.List -> { answerReminders { com.example.phone.UserReminders.list(it) }; return true }
+        is com.example.phone.UserReminderRequest.Delete -> { answerReminders { com.example.phone.UserReminders.delete(it, reminder.query) }; return true }
+      }
     }
     // «No, prendé la linterna»: the «no» answers what came before; the affirmative order is routed again from the
     // start, through the same safety rules, confirmations and final semantic check as any other order.
@@ -1500,6 +1545,84 @@ class MainViewModel @JvmOverloads constructor(
       return false
     }
     return interpretWithGemini(text,local,null)
+  }
+
+  /**
+   * Runs a voice correction as a new execution of the corrected command, through the same confirmations, permissions,
+   * reservations and checks as any panel action. The history links it to the original row, which is not rewritten.
+   */
+  private fun runCorrection(correction: com.example.phone.ActionCorrection, historyId: String?, text: String): Boolean {
+    learningPreview = null
+    patternExample = null
+    proposals.dropActiveProposal(); proposals.endRunningProposal("la persona hizo otro pedido; no se ejecutó."); proposals.proposalCommand = null
+    semanticDraft = null; conversation.clear(); clarification = null; clarificationRequest = null
+    retryLocalCommand = null; retryLocalText = null
+    operationalContext.beginTurn(PhoneRoute.Local(correction.command))
+    routedRequestText = text
+    pendingCorrection = correction
+    PanelHistory.linkNext(correction.command, historyId)
+    GeminiDiagnostics.routerResult(InterpretationResult.Direct(correction.command))
+    return applyInterpretation(InterpretationResult.Direct(correction.command), text, alreadyRecorded = true)
+  }
+
+  /** Shows the reminder to confirm: what it will say, when, until when; and what blocks it, with how to fix it. */
+  private fun offerReminder(draft: com.example.phone.UserReminderDraft) {
+    val generation = floatingGeneration
+    val app = getApplication<Application>()
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
+    viewModelScope.launch {
+      val blocker = withContext(Dispatchers.IO) {
+        draft.spec()?.let { com.example.phone.UserReminders.blocker(app, it) } ?: com.example.phone.UserReminderParser.UNCLEAR
+      }
+      if (generation != floatingGeneration || floatingPaused) return@launch
+      pendingReminder = draft
+      sessions.transition(generation, com.example.session.SessionState.AWAITING_CONFIRMATION)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null,
+        status = draft.confirmation(System.currentTimeMillis()),
+        error = blocker?.let { "${draft.confirmation(System.currentTimeMillis())} $it" }, needsConfirmation = true,
+        reminderPreview = true, reminderBlocked = blocker != null)
+    }
+  }
+
+  /** «Guardar» or «Cancelar» on a reminder. Saved off the main thread; nothing is saved without «Guardar». */
+  private fun resolveReminder(draft: com.example.phone.UserReminderDraft, accept: Boolean) {
+    val blocked = floatingState.value.reminderBlocked
+    dropReminder()
+    if (!accept || blocked) {
+      sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = "No guardé el recordatorio.", error = null)
+      return
+    }
+    val generation = floatingGeneration
+    val app = getApplication<Application>()
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
+    viewModelScope.launch {
+      val failure = withContext(Dispatchers.IO) { runCatching { com.example.phone.UserReminders.save(app, draft) }.getOrElse { "No se pudo guardar el recordatorio." } }
+      if (generation != floatingGeneration) return@launch
+      sessions.transition(generation, if (failure == null) com.example.session.SessionState.COMPLETED else com.example.session.SessionState.FAILED)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE,
+        status = if (failure == null) "Listo, guardé el recordatorio. Lo ves en Ajustes → Recordatorios." else null, error = failure)
+    }
+  }
+
+  private fun dropReminder() {
+    if (pendingReminder == null && !floatingState.value.reminderPreview) return
+    pendingReminder = null
+    floatingState.value = floatingState.value.copy(needsConfirmation = false, reminderPreview = false, reminderBlocked = false)
+  }
+
+  /** «¿Qué recordatorios tengo?», «borrá el recordatorio de la ropa»: answered on the panel, read off the main thread. */
+  private fun answerReminders(read: (Application) -> String) {
+    val generation = floatingGeneration
+    val app = getApplication<Application>()
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
+    viewModelScope.launch {
+      val reply = withContext(Dispatchers.IO) { runCatching { read(app) }.getOrElse { "No pude leer los recordatorios." } }
+      if (generation != floatingGeneration || floatingPaused) return@launch
+      sessions.transition(generation, com.example.session.SessionState.COMPLETED)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, status = reply,
+        answer = com.example.phone.InfoAnswer.text("Recordatorios", reply), error = null)
+    }
   }
 
   private suspend fun forgetLastLearnedPhrase() = phraseManagement("No pude borrar la frase. Volvé a intentarlo.") { isCurrent ->
@@ -2173,6 +2296,7 @@ class MainViewModel @JvmOverloads constructor(
   fun dismissFloatingAssistant(endOperationalContext: Boolean = true) {
     if (endOperationalContext) {
       operationalContext.clear()
+      correctable.clear()
       // The person closed the assistant: the local model's short keep-alive ends now (a ringing alarm keeps its own).
       com.example.speech.LocalSpeechModel.trim()
     }
@@ -2202,6 +2326,7 @@ class MainViewModel @JvmOverloads constructor(
     cameraCommand = null
     contactsCommand = null
     clearScreenshot()
+    dropReminder()
     floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     actionResults.forget()
   }

@@ -127,6 +127,7 @@ object AndroidBackup {
         RoutinesSection(ConfiguredRoutineStore(File(app.noBackupFilesDir, "configured-routines.json"))),
         PlacesSection(RepositoryPlacesAccess(SavedPlacesRepository(app))),
         InstinctSection(com.example.phone.InstinctBackupStore(app)),
+        UserRemindersSection(com.example.phone.AndroidUserReminderAccess(app)),
       ),
       appVersionName = info?.versionName ?: "",
       appVersionCode = code,

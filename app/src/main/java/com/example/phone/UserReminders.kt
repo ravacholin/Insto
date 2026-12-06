@@ -1,0 +1,225 @@
+package com.example.phone
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+
+/**
+ * The person's reminders by state (1.38.0), the Android part: what blocks one, saving it, its state for Settings and
+ * the panel, and the notification when it fires («Hecho», «Recordarme en 10 min»). They live in the same table as
+ * Instinct's context rules, marked [RuleOrigin.USER]; Instinct sees only how many there are, never their text, and
+ * cannot change them. Nothing goes to the network, a model or Instinct's log.
+ */
+internal object UserReminders {
+  const val CHANNEL = "user-reminders"
+  const val ACTION_DONE = "com.example.phone.USER_REMINDER_DONE"
+  const val ACTION_SNOOZE = "com.example.phone.USER_REMINDER_SNOOZE"
+  const val EXTRA_TEXT = "text"
+  const val EXTRA_NOTIFICATION = "notification"
+  const val SNOOZE_MINUTES = 10
+  private const val NOTIFICATION_BASE = 86_000
+
+  /** Whether any reminder is live, as the last evaluation saw it; null until then (unknown: worth one evaluation). */
+  @Volatile private var active: Boolean? = null
+
+  fun noteActive(value: Boolean) { active = value }
+
+  fun mayBeActive(@Suppress("UNUSED_PARAMETER") app: Context): Boolean = active != false
+
+  /** A journal row that fired a reminder of the person. */
+  fun owns(row: ExecutionRecord): Boolean =
+    row.transport == ExecutionTransport.CONTEXT && row.occurrence?.startsWith(ContextRule.USER_PREFIX) == true
+
+  fun rules(app: Context): List<ContextRule> = InstinctContextScheduler.rules(app.applicationContext, RuleOrigin.USER)
+
+  /** How many reminders are live, for Instinct's catalog and state: a number, never their text. */
+  fun count(app: Context, now: Long = InstinctExecutionJournal.clock()): Int =
+    rules(app).count { !it.completed && it.expiresAt > now }
+
+  /**
+   * What stops a reminder from working, and how to fix it; null when nothing does. Notifications always; the
+   * listener «Insto · notificaciones» for the states it hears (unlock, headphones, charging, network, battery,
+   * calendar); exact alarms for a time; the calendar permission for a meeting.
+   */
+  fun blocker(app: Context, spec: ContextRuleSpec): String? {
+    val notice = InstinctNotice.text(spec.action) ?: return ContextRuleSpec.INVALID
+    if (!InstinctNotice.valid(notice)) return ContextRuleSpec.INVALID
+    if (!canNotify(app)) return "Insto no puede mostrar notificaciones. Activalas en Ajustes de Android → Apps → Insto → Notificaciones."
+    if (spec.conditions.any { it.signal != ContextSignal.TIME } &&
+      !NotificationManagerCompat.getEnabledListenerPackages(app).contains(app.packageName))
+      return "Falta el acceso a notificaciones de Insto: con él se entera de que desbloqueaste, enchufaste o te conectaste. " +
+        "Activalo en Ajustes de Android → Notificaciones → Acceso a notificaciones → Insto."
+    if (spec.conditions.any { it.signal == ContextSignal.TIME } && Build.VERSION.SDK_INT >= 31 &&
+      app.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() != true)
+      return "Falta el permiso de alarmas exactas. Activalo en Ajustes de Android → Apps → Insto → Alarmas y recordatorios."
+    if (!InstinctContextScheduler.hasPermissions(app, spec))
+      return "Falta el permiso para leer el calendario. Concedelo en Ajustes de Android → Apps → Insto → Permisos → Calendario."
+    return null
+  }
+
+  private fun canNotify(app: Context): Boolean {
+    if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+      return false
+    return app.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
+  }
+
+  /**
+   * Saves [draft] once the person confirmed it. The conditions' state now is kept as already seen, so it fires on the
+   * next change: «cuando enchufe el cargador» while it charges waits for the next time. Null when saved; else why not.
+   */
+  fun save(context: Context, draft: UserReminderDraft): String? {
+    val app = context.applicationContext
+    val spec = draft.spec() ?: return UserReminderParser.UNCLEAR
+    val signals = spec.conditions.mapTo(HashSet()) { it.signal }
+    val matched = spec.conditions.none { it.signal == ContextSignal.UNLOCK } &&
+      runCatching { spec.evaluate(InstinctContextScheduler.snapshotNow(app, signals)) == true }.getOrDefault(false)
+    return InstinctContextScheduler.create(app, spec, origin = RuleOrigin.USER, once = !draft.repeat, matched = matched)
+  }
+
+  /** «esperando · vence sáb 12/12», «cumplido», «en pausa»… with what blocks it when something does. */
+  fun state(app: Context, rule: ContextRule, now: Long = InstinctExecutionJournal.clock()): String = when {
+    rule.completed -> "cumplido"
+    now >= rule.expiresAt -> "vencido"
+    !rule.enabled -> "en pausa · vence ${UserReminderParser.day(rule.expiresAt)}"
+    else -> (blocker(app, rule.spec) ?: when (rule.status) {
+      "esperando desbloqueo" -> "esperando que desbloquees"
+      "condición sin datos o sin permiso" -> "sin datos del teléfono para la condición"
+      "límite de disparos alcanzado" -> "esperando (demasiados avisos seguidos)"
+      else -> "esperando"
+    }) + " · vence ${UserReminderParser.day(rule.expiresAt)}"
+  }
+
+  /** «Sacar la ropa · la próxima vez que desbloquees el teléfono». */
+  fun title(rule: ContextRule): String =
+    "${UserReminderParser.text(rule)} · ${if (rule.once) "la próxima vez que" else "cada vez que"} ${UserReminderParser.describe(rule.spec.conditions)}"
+
+  /** «¿Qué recordatorios tengo?»: the live ones, each on a line. */
+  fun list(app: Context, now: Long = InstinctExecutionJournal.clock()): String {
+    val live = rules(app).filter { !it.completed && it.expiresAt > now }
+    if (live.isEmpty()) return "No tenés recordatorios guardados. Probá con «recordame sacar la ropa cuando desbloquee el teléfono»."
+    return live.joinToString("\n") { "• ${title(it)} (${state(app, it, now)})" }
+  }
+
+  /** «Borrá el recordatorio de la ropa»: one match is deleted; none or several are said, nothing deleted. */
+  fun delete(app: Context, query: String): String {
+    val now = InstinctExecutionJournal.clock()
+    val found = UserReminderParser.matching(rules(app).filter { !it.completed && it.expiresAt > now }, query)
+    return when (found.size) {
+      0 -> "No encontré ningún recordatorio sobre «$query». Decí «¿qué recordatorios tengo?» para verlos."
+      1 -> InstinctContextScheduler.change(app, found.single().id, null, RuleOrigin.USER).let {
+        if (it.ok) "Borré el recordatorio «${UserReminderParser.text(found.single())}»." else it.detail
+      }
+      else -> "Hay ${found.size} recordatorios sobre «$query». Decí más palabras del texto o borralo en Ajustes → Recordatorios."
+    }
+  }
+
+  /** A reminder fired: its notification, and its journal row ends. Never through Instinct or its log. */
+  fun dispatch(context: Context, row: ExecutionRecord) {
+    val app = context.applicationContext
+    val journal = InstinctExecutions.journal(app)
+    val rule = rules(app).firstOrNull { it.id == row.occurrence }
+    if (rule == null || !journal.contextEnabled(row)) {
+      InstinctExecutionRecoveryManager.settle(app, row, ExecutionState.CANCELLED, "recordatorio eliminado o vencido")
+      return
+    }
+    if (!InstinctContextScheduler.hasPermissions(app, rule.spec) ||
+      row.owner != InstinctExecutionJournal.owner && !InstinctContextScheduler.stillMatches(app, rule)) {
+      InstinctExecutionRecoveryManager.settle(app, row, ExecutionState.CANCELLED, "las condiciones ya no se cumplen o falta un permiso")
+      return
+    }
+    if (!InstinctExecutions.begin(app, row.executionId, null)) return
+    val failure = show(app, UserReminderParser.text(rule))
+    InstinctExecutions.move(app, row.executionId, if (failure == null) ExecutionState.VERIFIED else ExecutionState.FAILED,
+      result = "recordatorio mostrado".takeIf { failure == null }, reason = failure)
+  }
+
+  private fun channel(manager: NotificationManager) {
+    if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+      NotificationChannel(CHANNEL, "Insto · recordatorios", NotificationManager.IMPORTANCE_HIGH).apply {
+        description = "Los recordatorios que dictaste en el panel («recordame … cuando …»)."
+      })
+  }
+
+  /** Shows [text] with «Hecho» and «Recordarme en 10 min»; the reason it was not shown otherwise. */
+  fun show(app: Context, text: String): String? {
+    if (!canNotify(app)) return "Insto no puede mostrar notificaciones."
+    val manager = app.getSystemService(NotificationManager::class.java) ?: return "Insto no puede mostrar notificaciones."
+    channel(manager)
+    val id = NOTIFICATION_BASE + (Math.floorMod(text.hashCode(), 1000))
+    fun action(action: String, code: Int): PendingIntent = PendingIntent.getBroadcast(app, id * 2 + code,
+      Intent(app, UserReminderReceiver::class.java).setAction(action).putExtra(EXTRA_TEXT, text).putExtra(EXTRA_NOTIFICATION, id),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val notification = NotificationCompat.Builder(app, CHANNEL)
+      .setSmallIcon(android.R.drawable.ic_popup_reminder)
+      .setContentTitle("Recordatorio")
+      .setContentText(text)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+      .setCategory(NotificationCompat.CATEGORY_REMINDER)
+      .setPriority(NotificationCompat.PRIORITY_HIGH)
+      .setAutoCancel(true)
+      .addAction(0, "Hecho", action(ACTION_DONE, 0))
+      .addAction(0, "Recordarme en $SNOOZE_MINUTES min", action(ACTION_SNOOZE, 1))
+      .build()
+    return try { manager.notify(id, notification); null } catch (_: SecurityException) { "Insto no puede mostrar notificaciones." }
+  }
+
+  /**
+   * «Recordarme en 10 min»: a reminder of the person with one condition of time, from ten minutes from now, once.
+   * Null when saved; else why not.
+   */
+  fun snooze(app: Context, text: String, now: Long = InstinctScheduler.wallClock()): String? {
+    val start = Math.floorMod(InstinctAutonomySettings.minuteOfDay(now) + SNOOZE_MINUTES, 24 * 60)
+    val condition = ContextCondition(ContextSignal.TIME, hours = QuietHours(start, (start + 30) % (24 * 60)))
+    val draft = UserReminderDraft(text, listOf(condition), repeat = false, days = 1)
+    return save(app, draft)
+  }
+}
+
+/** The buttons of a reminder's notification: «Hecho» closes it; «Recordarme en 10 min» saves a new one, once. */
+class UserReminderReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val app = context.applicationContext
+    val id = intent.getIntExtra(UserReminders.EXTRA_NOTIFICATION, 0)
+    app.getSystemService(NotificationManager::class.java)?.cancel(id)
+    if (intent.action != UserReminders.ACTION_SNOOZE) return
+    val text = intent.getStringExtra(UserReminders.EXTRA_TEXT)?.takeIf { it.isNotBlank() } ?: return
+    val pending = goAsync()
+    InstinctStatePublisher.background(Runnable {
+      try { runCatching { UserReminders.snooze(app, text) } } finally { pending.finish() }
+    })
+  }
+}
+
+/** The reminders' store for the backup: the journal's rules of [RuleOrigin.USER]. */
+class AndroidUserReminderAccess(context: Context) : com.example.backup.UserReminderAccess {
+  private val app = context.applicationContext
+
+  override fun current(): List<com.example.backup.UserReminderBackup> {
+    val now = InstinctExecutionJournal.clock()
+    return UserReminders.rules(app).filter { !it.completed && it.expiresAt > now }
+      .map { com.example.backup.UserReminderBackup(it.spec.line, it.expiresAt, it.enabled, it.once) }
+  }
+
+  override fun restore(items: List<com.example.backup.UserReminderBackup>, replace: Boolean): List<String> {
+    if (replace) UserReminders.rules(app).forEach { InstinctContextScheduler.change(app, it.id, null, RuleOrigin.USER) }
+    val attention = ArrayList<String>()
+    for (item in items) {
+      val spec = ContextRuleSpec.parse(item.line) ?: continue
+      val text = InstinctNotice.text(spec.action).orEmpty()
+      val failure = InstinctContextScheduler.create(app, spec, item.expiresAt, item.enabled, RuleOrigin.USER, item.once) ?: continue
+      // A permission this phone has not granted yet: kept paused, so it is not lost.
+      val paused = item.enabled && InstinctContextScheduler.create(app, spec, item.expiresAt, false, RuleOrigin.USER, item.once) == null
+      attention += if (paused) "El recordatorio «$text» quedó en pausa: $failure" else "No se restauró «$text»: $failure"
+    }
+    return attention
+  }
+}

@@ -90,7 +90,9 @@ internal class PanelActionResults(
    */
   fun cardFor(command: PhoneCommand, result: PhoneActionResult, record: Boolean = true,
     reservation: ActionResources.Reservation? = null,
-    afterVerification: ((Observation) -> Unit)? = null): ActionResultCard? {
+    afterVerification: ((Observation) -> Unit)? = null,
+    /** A voice correction (1.38.0): the card shows the change, its remark and a «Deshacer» to the value before it. */
+    correction: com.example.phone.ActionCorrection? = null): ActionResultCard? {
     val probe = probe?.takeIf { it.command == command }
     this.probe = null
     forget()
@@ -112,7 +114,7 @@ internal class PanelActionResults(
         ticket?.let { PanelHistory.record(app, it, first) }
         afterVerification?.invoke(first)
       }
-      return finalCard(id, command, result, probe, first)
+      return finalCard(id, command, result, probe, first, correction)
     }
     val settled = history.async {
       val observation = try {
@@ -136,20 +138,28 @@ internal class PanelActionResults(
       val observation = settled.await()
       val shown = card()
       if (PanelResultGuard.applies(request, generation(), id, shown)) {
-        show(finalCard(id, command, result, probe, observation).copy(actions = shown!!.actions))
+        show(finalCard(id, command, result, probe, observation, correction).copy(actions = shown!!.actions))
       }
     }
-    return ResultCardText.checking(command, result.message, id)
+    return ResultCardText.checking(command, correction?.summary ?: result.message, id)
   }
 
-  private fun finalCard(id: Long, command: PhoneCommand, result: PhoneActionResult, probe: Probe?, observation: Observation): ActionResultCard {
+  private fun finalCard(id: Long, command: PhoneCommand, result: PhoneActionResult, probe: Probe?, observation: Observation,
+    correction: com.example.phone.ActionCorrection? = null): ActionResultCard {
     val kind = ResultUndoPolicy.kind(command, result.executionData)
-    val reversal: PanelReversal? = if (!ResultUndoPolicy.offered(kind, observation.verdict)) null
+    val previous = correction?.previous as? PhoneCommand.Platform
+    val reversal: PanelReversal? = if (!ResultUndoPolicy.offered(kind, observation.verdict)) {
+      // A corrected brightness: Android does not report it back, so «Deshacer» sets the value before the correction.
+      if (previous != null && result.outcome == PhoneActionOutcome.COMPLETED && observation.verdict != OutcomeVerdict.NOT_ACHIEVED)
+        PanelReversal.Reapply(previous) else null
+    }
       else if (kind == UndoKind.CALENDAR_EVENT) result.executionData?.let { PanelReversal.Calendar(it) }
       else probe?.capture?.let { InstinctUndoActions.complete(it, result, observation) }?.let { PanelReversal.State(it) }
     val until = reversal?.let { SystemClock.elapsedRealtime() + ResultUndoPolicy.WINDOW_MILLIS }
     if (reversal != null) pendingUndo = PendingUndo(command, reversal, id)
-    return ResultCardText.of(observation.verdict, command, result.message, observation.detail, until).copy(id = id)
+    val card = ResultCardText.of(observation.verdict, command, result.message, observation.detail, until).copy(id = id)
+    return if (correction == null || observation.verdict == OutcomeVerdict.NOT_ACHIEVED) card
+      else card.copy(line = correction.summary, note = correction.note)
   }
 
   /**

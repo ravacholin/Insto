@@ -48,7 +48,7 @@ class InstinctBackupStore(context: Context) : InstinctBackupAccess {
       doorbellWithOrder = InstinctDoorbell.settings(app).withOrder(),
       doorbellDistributor = InstinctDoorbell.settings(app).chosen(),
       recurrences = recurrences,
-      contextRules = InstinctContextScheduler.rules(app).filter { it.expiresAt > InstinctExecutionJournal.clock() }
+      contextRules = InstinctContextScheduler.rules(app, RuleOrigin.INSTINCT).filter { it.expiresAt > InstinctExecutionJournal.clock() }
         .map { InstinctBackupRule(it.spec.line, it.expiresAt, it.enabled) },
       plans = InstinctPlanEngine.portable(app).map { (line, deadline) -> com.example.backup.InstinctBackupPlan(line, deadline) },
       showQuestionsOnLockScreen = text(InstinctAutonomySettings.QUESTION_VISIBILITY)?.toBooleanStrictOrNull(),

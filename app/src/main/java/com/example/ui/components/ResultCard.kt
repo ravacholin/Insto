@@ -82,7 +82,7 @@ fun ResultCard(
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
           liveRegion = LiveRegionMode.Polite
-          contentDescription = listOfNotNull(card.title, card.line, card.reason).joinToString(". ")
+          contentDescription = listOfNotNull(card.title, card.line, card.reason ?: card.note).joinToString(". ")
         }) {
         (if (card.verifying) AssistPhase.EXECUTING else glyphOf(card.verdict))?.let { PhaseGlyph(it) }
         Column(Modifier.weight(1f)) {
@@ -92,7 +92,7 @@ fun ResultCard(
             maxLines = 1, overflow = TextOverflow.Ellipsis)
           Text(card.line, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
           // The reason's slot is always there, empty or not: the card never changes height.
-          Text(card.reason.orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+          Text((card.reason ?: card.note).orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }

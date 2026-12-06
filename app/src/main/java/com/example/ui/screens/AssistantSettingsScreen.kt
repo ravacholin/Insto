@@ -201,6 +201,10 @@ internal fun AssistantSettingsScreen(
         SettingsDescription("Atajos con tus palabras: elegí qué hace Insto cuando decís una frase. Podés agregarlas, editarlas y borrarlas.")
         OutlinedButton(onClick = onOpenLearnedPhrases) { Text("Editar frases") }
       },
+      SettingsEntry("reminders", "Recordatorios", "Avisos cuando pasa algo en el teléfono",
+        "recordame avisame cuando desbloquee auriculares cargador wifi batería") {
+        UserRemindersSettingsSection()
+      },
       SettingsEntry("shortcuts", "Accesos directos", "Atajos de apps de Android", "apps atajos shortcuts") {
         AppShortcutSettings()
       },
