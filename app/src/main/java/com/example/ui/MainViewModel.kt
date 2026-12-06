@@ -1019,7 +1019,10 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(needsConfirmation = false)
     if (!accept && learning != null)
       noteMissed(learning.text, com.example.phone.MissedRequests.Ending.PROPOSAL_DISCARDED, null, proposal = PhoneCommandCodec.summary(command))
-    if (accept) runPhoneCommand(command, confirmed = !localCheck, learning = learning)
+    // A repeated agenda query is answered on the panel, as from the history ([runBegun]).
+    if (accept && parent != null && command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_QUERY)
+      queryFloatingCalendar(command)
+    else if (accept) runPhoneCommand(command, confirmed = !localCheck, learning = learning)
     else if (activeWorkflow() != null) cancelFloatingWorkflow()
     else floatingState.value = floatingState.value.copy(status = "Pedido cancelado.")
   }
