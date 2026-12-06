@@ -180,7 +180,7 @@ class FloatingHybridRoutingTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val directory = File(app.cacheDir, "voice_notes").apply { mkdirs() }
-    val file = File.createTempFile("hybrid-query", ".m4a", directory).apply { writeText("original bytes") }
+    val file = File.createTempFile("instinct_hybrid", ".m4a", directory).apply { writeText("original bytes") }
     val disconnect = ConnectedAccessibility.start(app)
     val capture = object : FloatingAudioCapture {
       override val snapshot = FloatingVoiceCapture.Snapshot(VoiceSessionPolicy.State.RECORDING, 1500, .5f)

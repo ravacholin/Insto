@@ -125,7 +125,7 @@ class FloatingPhoneRoutingTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val dir = File(app.cacheDir, "voice_notes").apply { mkdirs() }
-    val audio = File.createTempFile("route-audio", ".m4a", dir).apply { writeText("original-audio-bytes") }
+    val audio = File.createTempFile("instinct_route", ".m4a", dir).apply { writeText("original-audio-bytes") }
     val disconnect = ConnectedAccessibility.start(app)
     try {
       withContext(Dispatchers.IO) { AssistantPreferencesRepository(app).savePinnedContact("Instinct", "+447700900123") }
