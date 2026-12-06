@@ -145,7 +145,7 @@ class FloatingOverlayTest {
       }
     }
     composeRule.onNodeWithTag("overlay_setup_chip").assert(hasText("2 avisos"))
-    composeRule.onNodeWithTag("overlay_proposals_waiting").assertExists()
+    composeRule.onNodeWithTag("overlay_proposals_waiting", useUnmergedTree = true).assertExists()
     composeRule.onNodeWithTag("overlay_manual_send").performScrollTo().performClick()
     composeRule.runOnIdle { assertTrue(manual) }
   }
