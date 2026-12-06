@@ -283,3 +283,7 @@ En un teléfono físico queda comprobar una corrida con las claves reales y medi
 - Las copias de seguridad incluyen alias, favoritos y habilitación. Insto vuelve a consultar su disponibilidad en Android al restaurarlos.
 
 [Guía de accesos directos](../APP-SHORTCUTS.md)
+
+## Interno
+
+- MainViewModel dividido en controladores, sin cambios de comportamiento.
