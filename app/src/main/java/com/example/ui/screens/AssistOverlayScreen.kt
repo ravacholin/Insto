@@ -183,6 +183,8 @@ fun AssistOverlayScreen(
   onChooseApp: (AppOption) -> Unit = {},
   /** «Lo de ayer» with several candidates: the one to repeat (still confirmed after). */
   onChooseRepeat: (com.example.ui.RepeatOption) -> Unit = {},
+  /** «Cancelar» while the panel waits for the phone to be unlocked to go on with the request. */
+  onCancelUnlock: () -> Unit = {},
   onChooseContact: (ContactOption) -> Unit = {},
   onContinueWorkflow: () -> Unit = {},
   onRetryWorkflow: () -> Unit = {},
@@ -454,6 +456,10 @@ fun AssistOverlayScreen(
           }
           state.appOptions.forEachIndexed { index, app ->
             OptionRow("${index + 1}. ${app.label}", enabled = idleControls, index = index) { onChooseApp(app) }
+          }
+          if (state.unlockRequest != null) {
+            OutlinedButton(onClick = onCancelUnlock, shape = MaterialTheme.shapes.small,
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_cancel_unlock")) { Text(stringResource(R.string.overlay_cancel)) }
           }
           state.repeatOptions.forEachIndexed { index, option ->
             OptionRow("${index + 1}. ${option.label}", enabled = idleControls, index = index) { onChooseRepeat(option) }

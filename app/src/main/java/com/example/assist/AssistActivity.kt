@@ -255,6 +255,9 @@ class AssistActivity : ComponentActivity() {
             Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION,
           ))
         }
+        LaunchedEffect(state.unlockRequest) {
+          state.unlockRequest?.let(::requestUnlock)
+        }
         val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
           if (uri != null) viewModel.selectFloatingAttachment(uri)
         }
@@ -362,6 +365,7 @@ class AssistActivity : ComponentActivity() {
             onConfirm = { accepted -> viewModel.confirmFloatingAction(accepted) { finish() } },
             onChooseApp = viewModel::chooseFloatingApp,
             onChooseRepeat = viewModel::chooseRepeatOption,
+            onCancelUnlock = viewModel::cancelUnlock,
             onChooseContact = viewModel::chooseFloatingContact,
             onContinueWorkflow = viewModel::continueFloatingWorkflow,
             onRetryWorkflow = viewModel::retryFloatingWorkflow,
@@ -440,6 +444,22 @@ class AssistActivity : ComponentActivity() {
     setIntent(Intent(this, AssistActivity::class.java))
     if (id > 0) viewModel.confirmInstinctProposalFromNotification(id, token)
     return true
+  }
+
+  /**
+   * «Desbloquear y seguir»: asks the system to dismiss the lock screen over this panel (it shows when locked) for the
+   * request the view model holds; its answer resumes it or leaves it as it was. Asked once per attempt.
+   */
+  private fun requestUnlock(operation: Long) {
+    if (!viewModel.claimUnlockRequest(operation)) return
+    val keyguard = getSystemService(android.app.KeyguardManager::class.java)
+    if (keyguard == null || !keyguard.isKeyguardLocked) { viewModel.onUnlockResult(operation, true); return }
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) { viewModel.onUnlockResult(operation, false); return }
+    keyguard.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
+      override fun onDismissSucceeded() = viewModel.onUnlockResult(operation, true)
+      override fun onDismissCancelled() = viewModel.onUnlockResult(operation, false)
+      override fun onDismissError() = viewModel.onUnlockResult(operation, false)
+    })
   }
 
   private fun receiveScreenshotInvocation(incoming: Intent?) {

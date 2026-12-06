@@ -308,7 +308,7 @@ internal class AndroidShortcutEngine private constructor(private val app: Contex
     val access = access()
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N_MR1 || access != ShortcutAccess.GRANTED) {
       requestRefresh()
-      return@synchronized rejected(if (access == ShortcutAccess.LOCKED) "Desbloqueá el teléfono para abrir el acceso directo."
+      return@synchronized rejected(if (access == ShortcutAccess.LOCKED) LOCKED_MESSAGE
         else "Android no concede a Insto acceso a los shortcuts. Revisá el diagnóstico en Configuración.")
     }
     refreshOnFirstRemoteUse()
@@ -468,6 +468,8 @@ internal class AndroidShortcutEngine private constructor(private val app: Contex
   private fun rejected(message: String) = PhoneActionResult(message, outcome = PhoneActionOutcome.REJECTED)
 
   companion object {
+    /** The panel can ask to unlock and run it then ([UnlockThenResume]). */
+    const val LOCKED_MESSAGE = "Desbloqueá el teléfono para abrir el acceso directo."
     @Volatile private var instance: AndroidShortcutEngine? = null
     fun of(context: Context): AndroidShortcutEngine {
       val app = context.applicationContext
