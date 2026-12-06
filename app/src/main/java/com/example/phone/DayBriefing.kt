@@ -1,0 +1,192 @@
+package com.example.phone
+
+import java.util.Calendar
+import java.util.Locale
+import java.util.TimeZone
+
+/** Which day «¿Cómo viene el día?» is about. */
+enum class BriefingDay { TODAY, TOMORROW }
+
+/**
+ * «¿Cómo viene el día?», «resumen del día», «¿qué me espera hoy?», «¿cómo viene mañana?», «resumen de mañana» (1.39.0).
+ * The whole phrase only (a courtesy word before it is fine); «¿qué tengo hoy?» stays the agenda query it was.
+ */
+object DayBriefingParser {
+  private val courtesy = Regex("^(?:(?:che|dale|bueno|a ver|decime|contame|por favor|porfa)\\s+)+")
+  private val today = setOf(
+    "como viene el dia", "como viene el dia de hoy", "como viene hoy", "como viene mi dia", "resumen del dia",
+    "resumen de hoy", "resumen del dia de hoy", "resumime el dia", "que me espera hoy", "que me espera el dia de hoy",
+  )
+  private val tomorrow = setOf(
+    "como viene manana", "como viene el dia de manana", "como viene el dia manana", "resumen de manana",
+    "resumen del dia de manana", "que me espera manana", "resumime manana",
+  )
+
+  fun parse(text: String): BriefingDay? {
+    val s = PhoneCommandParser.normalize(text).replace(courtesy, "").removeSuffix(" por favor").trim()
+    return when (s) {
+      in today -> BriefingDay.TODAY
+      in tomorrow -> BriefingDay.TOMORROW
+      else -> null
+    }
+  }
+}
+
+/**
+ * The day's briefing (1.39.0): one card, no AI, built on the phone from what the phone already knows. Pure: the caller
+ * reads the sources (SMN weather, the calendar, [android.app.AlarmManager.getNextAlarmClock], the panel's journal,
+ * Insto's temporary mode and the person's reminders) and passes them here. Empty sections are left out.
+ */
+object DayBriefing {
+  const val LABEL_TODAY = "Tu día"
+  const val LABEL_TOMORROW = "Mañana"
+  const val MAX_EVENTS = 5
+  /** From this hour, «hoy» shows what is left of the day and a line with tomorrow's first item. */
+  const val EVENING_HOUR = 18
+  /** The weather may arrive later than this: the card is shown without it and completed when it comes. */
+  const val WEATHER_WAIT_MILLIS = 2_000L
+  private const val DAY = 86_400_000L
+
+  data class Event(val id: Long, val title: String, val begin: Long, val end: Long, val allDay: Boolean = false)
+
+  /** Something Insto left running: a timer, or a temporary mode until [until]. */
+  data class Running(val label: String, val until: Long, val timer: Boolean)
+
+  sealed interface Agenda {
+    data object NoAccess : Agenda
+    data class Events(val events: List<Event>) : Agenda
+  }
+
+  data class Sources(
+    /** One line of the SMN's forecast or reading; null when there is none (yet). */
+    val weather: String? = null,
+    /** All events from the start of today to the end of tomorrow; [Agenda.NoAccess] without the permission. */
+    val agenda: Agenda = Agenda.Events(emptyList()),
+    val nextAlarm: Long? = null,
+    val running: List<Running> = emptyList(),
+    /** Live reminders of the person ([UserReminders.title]). */
+    val reminders: List<String> = emptyList(),
+  )
+
+  fun isBriefing(answer: InfoAnswer): Boolean = answer.label == LABEL_TODAY || answer.label == LABEL_TOMORROW
+
+  fun build(day: BriefingDay, now: Long, zone: TimeZone, sources: Sources): InfoAnswer {
+    val rows = ArrayList<InfoAnswer.Row>()
+    val spoken = ArrayList<String>()
+    val evening = day == BriefingDay.TODAY && hour(now, zone) >= EVENING_HOUR
+    val (start, end) = bounds(day, now, zone)
+    val forecast = WeatherIntentParser.forecastCommand(if (day == BriefingDay.TODAY) WeatherIntentParser.TODAY else WeatherIntentParser.TOMORROW)
+
+    sources.weather?.trim()?.takeIf { it.isNotEmpty() }?.let {
+      rows += InfoAnswer.Row("Clima", it, action = InfoAction.Run("Ver pronóstico", forecast))
+      spoken += it.trimEnd('.') + "."
+    }
+
+    when (val agenda = sources.agenda) {
+      Agenda.NoAccess -> {
+        rows += InfoAnswer.Row("Agenda", NO_CALENDAR)
+        spoken += "$NO_CALENDAR."
+      }
+      is Agenda.Events -> {
+        // In the evening, only what is left of today.
+        val events = agenda.events.filter { it.end > start && it.begin < end && (!evening || it.allDay || it.end > now) }
+          .sortedWith(compareBy<Event>({ !it.allDay }, { it.begin }))
+        events.take(MAX_EVENTS).forEach { event ->
+          rows += InfoAnswer.Row(if (event.allDay) "Todo el día" else clock(event.begin, zone), event.title,
+            action = InfoAction.OpenEvent("Abrir", event.id, event.begin, event.end))
+        }
+        if (events.size > MAX_EVENTS) rows += InfoAnswer.Row(null, "y ${events.size - MAX_EVENTS} más",
+          action = InfoAction.Run("Abrir calendario", PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA)))
+        if (events.isNotEmpty()) spoken += when (events.size) {
+          1 -> "Tenés ${eventPhrase(events.first(), zone)}."
+          else -> "Tenés ${events.size} eventos" + events.take(2).joinToString(", ", prefix = ": ") { eventPhrase(it, zone) } +
+            (if (events.size > 2) " y más" else "") + "."
+        }
+      }
+    }
+
+    sources.nextAlarm?.takeIf { it > now && it - now <= DAY && (day == BriefingDay.TODAY || it in start until end) }?.let { at ->
+      val sameDay = dayOf(at, zone) == dayOf(now, zone)
+      val text = "Alarma " + (if (sameDay) "hoy" else "mañana") + " a las ${clock(at, zone)}"
+      rows += InfoAnswer.Row("Alarma", text, action = InfoAction.Run("Ver alarmas", PhoneCommand.ClockList(true)))
+      spoken += "$text."
+    }
+
+    if (day == BriefingDay.TODAY) sources.running.filter { it.until > now }.forEach { running ->
+      val text = "${running.label} hasta las ${clock(running.until, zone)}"
+      rows += InfoAnswer.Row("En curso", text,
+        action = if (running.timer) InfoAction.Run("Ver temporizadores", PhoneCommand.ClockList(false)) else null)
+      spoken += "$text."
+    }
+
+    if (sources.reminders.isNotEmpty()) {
+      val text = if (sources.reminders.size == 1) sources.reminders.single() else "${sources.reminders.size} recordatorios activos"
+      rows += InfoAnswer.Row("Recordatorios", text, action = InfoAction.ShowReminders("Ver recordatorios"))
+      spoken += if (sources.reminders.size == 1) "Recordatorio: $text." else "Tenés $text."
+    }
+
+    if (evening) firstTomorrow(now, zone, sources)?.let {
+      rows += InfoAnswer.Row("Mañana", it.first, action = it.second)
+      spoken += "Mañana: ${it.first}."
+    }
+
+    val label = if (day == BriefingDay.TODAY) LABEL_TODAY else LABEL_TOMORROW
+    if (rows.isEmpty()) {
+      val nothing = if (day == BriefingDay.TODAY) "No tengo nada anotado para hoy." else "No tengo nada anotado para mañana."
+      return InfoAnswer(InfoAnswer.Kind.TEXT, label, rows = listOf(InfoAnswer.Row(null, nothing)), spoken = nothing)
+    }
+    return InfoAnswer(InfoAnswer.Kind.TEXT, label, rows = rows, spoken = spoken.joinToString(" "))
+  }
+
+  /** After 18:00: tomorrow's first event, or else the alarm if it rings tomorrow. */
+  private fun firstTomorrow(now: Long, zone: TimeZone, sources: Sources): Pair<String, InfoAction?>? {
+    val (start, end) = bounds(BriefingDay.TOMORROW, now, zone)
+    val event = (sources.agenda as? Agenda.Events)?.events?.filter { it.begin in start until end }
+      ?.sortedWith(compareBy<Event>({ !it.allDay }, { it.begin }))?.firstOrNull()
+    if (event != null) return (if (event.allDay) event.title else "${event.title} a las ${clock(event.begin, zone)}") to
+      InfoAction.OpenEvent("Abrir", event.id, event.begin, event.end)
+    return sources.nextAlarm?.takeIf { it in start until end }?.let {
+      "Alarma a las ${clock(it, zone)}" to InfoAction.Run("Ver alarmas", PhoneCommand.ClockList(true))
+    }
+  }
+
+  /** What Insto left running now: timers from the panel's journal, and its temporary mode. */
+  fun running(entries: List<PanelHistory.Entry>, mode: Pair<ModeKind, Long>?, now: Long): List<Running> {
+    val timers = entries.filter { ActionRepeatPolicy.finished(it) }.mapNotNull { entry ->
+      val timer = entry.command as? PhoneCommand.Timer ?: return@mapNotNull null
+      val until = entry.at + timer.seconds * 1000L
+      if (until <= now) null else Running(CompoundChainPolicy.label(timer), until, timer = true)
+    }
+    val temporary = mode?.takeIf { it.second > now }?.let { (kind, until) ->
+      Running(when (kind) {
+        ModeKind.DND -> "No molestar"
+        ModeKind.SILENT -> "Silencio"
+        ModeKind.MEDIA_VOLUME -> "Volumen temporal"
+      }, until, timer = false)
+    }
+    return (timers + listOfNotNull(temporary)).sortedBy { it.until }
+  }
+
+  /** [start, end) of the day asked, in [zone]. */
+  fun bounds(day: BriefingDay, now: Long, zone: TimeZone): Pair<Long, Long> {
+    val c = Calendar.getInstance(zone).apply {
+      timeInMillis = now
+      set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
+      if (day == BriefingDay.TOMORROW) add(Calendar.DAY_OF_MONTH, 1)
+    }
+    val start = c.timeInMillis
+    c.add(Calendar.DAY_OF_MONTH, 1)
+    return start to c.timeInMillis
+  }
+
+  private fun eventPhrase(event: Event, zone: TimeZone) =
+    if (event.allDay) "${event.title}, todo el día" else "${event.title} a las ${clock(event.begin, zone)}"
+
+  private fun hour(at: Long, zone: TimeZone) = Calendar.getInstance(zone).apply { timeInMillis = at }.get(Calendar.HOUR_OF_DAY)
+  private fun dayOf(at: Long, zone: TimeZone) = Calendar.getInstance(zone).apply { timeInMillis = at }
+    .let { it.get(Calendar.YEAR) * 400 + it.get(Calendar.DAY_OF_YEAR) }
+  private fun clock(at: Long, zone: TimeZone) = Calendar.getInstance(zone).apply { timeInMillis = at }
+    .let { "%d:%02d".format(Locale.ROOT, it.get(Calendar.HOUR_OF_DAY), it.get(Calendar.MINUTE)) }
+
+  const val NO_CALENDAR = "Sin acceso al calendario"
+}

@@ -250,6 +250,11 @@ object ExecutionTransitions {
 object ExecutionJournalPolicy {
   /** Terminal rows are kept this long for «ver ejecuciones» and «estado de ejecución», then pruned. */
   const val RETENTION_MILLIS = 7 * 24 * 60 * 60_000L
+  /**
+   * The panel's own rows (transport PANEL) are kept 28 days (1.39.0): «Sugerencias según tus hábitos» reads four weeks
+   * of them on the phone. Still bounded by [MAX_ROWS], and «Borrar historial» deletes them all.
+   */
+  const val PANEL_RETENTION_MILLIS = 28 * 24 * 60 * 60_000L
   /** Claimed ids are kept as long as 1.19.0 kept them in `instinct-mailbox-seen.json`. */
   const val CLAIM_RETENTION_MILLIS = InstinctMailboxSeen.RETENTION_MILLIS
   const val MAX_ROWS = 2_000

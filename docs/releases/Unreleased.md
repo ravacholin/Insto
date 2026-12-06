@@ -1,4 +1,52 @@
-# Próxima versión de Insto · 1.38.0
+# Próxima versión de Insto · 1.39.0
+
+## Pedidos encadenados
+
+- **Dos o tres órdenes en un solo pedido, resueltas en el teléfono:** «Poné una alarma a las 7 de la mañana y activá No molestar por una hora», «Prendé la linterna y después poné un timer de diez minutos», «Subí el volumen, luego pasá a la siguiente canción». Conectores: «y», «y después», «y también», «y además», «después» y «luego», con o sin coma. Lo hace `CompoundRequestParser`, sin modelo.
+- **Es una cadena solo si cada parte, sola, es una orden local** (`PhoneCommandParser`, `LocalIntentRegistry` o una frase aprendida exacta) y pasa `RequestSafetyPolicy` y `SemanticCommandGuard`. Si una parte no se entiende, es ambigua («a las 7» sin mañana o tarde), pide un dato o va a Instinct, el pedido entero sigue el camino de siempre. El texto completo pasa antes por las mismas reglas: con negaciones, condiciones, hipótesis o preguntas no se divide.
+- **Solo se corta donde después del conector viene un verbo de orden:** «las 8 y media», «cuarenta y cinco minutos», «hora y cuarto», «lunes y miércoles», «Simon y Garfunkel» y lo que está entre comillas no se tocan.
+- **Lo que nunca va en una cadena:** llamadas, mensajes, archivos, borrar eventos, rutinas, importaciones, Instinct, accesos directos, el cronómetro, «otra vez» y las correcciones por voz.
+- **Se ejecuta en orden** con `WorkflowRunner`, con la reserva, la lectura previa, el registro anticipado, el verificador y la fila del historial de cada paso. Si ningún paso pediría confirmación, se hace directo; si alguno la pediría (un modo temporal, un evento, una alarma sin fecha para una hora ya pasada), se pide **una sola** confirmación con la lista: «¿Hago esto? Alarma 7:00 · No molestar 1 h». Si un paso falla, los siguientes no se hacen.
+- **Una sola tarjeta:** «Alarma 7:00 ✓ · No molestar 1 h ✓». *Deshacer* revierte en orden inverso lo que se puede revertir y dice lo que no («No se pudo revertir: …»).
+- **Historial:** cada paso es una ejecución del diario vinculada a la primera (columna `parent`); su identificador de mensaje guarda la cadena y la posición. «Otra vez» repite la cadena entera, siempre con confirmación, solo si todos sus pasos están en el historial, terminaron bien y se pueden repetir. Las frases aprendidas y «Lo que no entendí» nunca aprenden ni guardan una cadena.
+- **Centro de salud:** «Pedidos encadenados resueltos en el teléfono», sin textos.
+
+## Respuestas habladas
+
+- **Ajuste nuevo en Voz e IA → Respuestas y sugerencias: «Leer respuestas en voz alta»**, con *Nunca*, *Con auriculares o bloqueado* (por defecto) y *Siempre*.
+- **Qué lee:** el clima, la agenda, las listas de alarmas y recordatorios, la batería, el resumen del día y los resultados cortos de una acción. **Nunca** el contenido de un mensaje, las notificaciones de otras apps, un texto compartido ni lo que va a Instinct.
+- **Texto pensado para el oído:** las horas en palabras («a las siete y media»), sin símbolos ni emojis, «grados» y «por ciento» dichos, y unas tres oraciones como máximo (el resumen del día, algo más).
+- **Cuándo se calla:** al empezar a grabar, con un pedido nuevo, al cerrar el panel o al tocar la tarjeta. Nunca habla mientras el micrófono escucha ni mientras suena una alarma. En silencio o No molestar, solo por auriculares.
+- **Cómo suena:** la voz local en español si está instalada; si no, la voz por defecto. Foco de audio transitorio que baja el volumen de lo que suena, y el motor de voz se libera al terminar. `AnswerSpeech` reemplaza a `HealthSpeech`: el Centro de salud lee su respuesta como antes.
+- **Centro de salud:** «Respuestas leídas» y «Voz no disponible», sin textos.
+
+## Recordatorios por lugar
+
+- **«Recordame sacar la ropa cuando llegue a casa»**, «… cuando salga del trabajo», «… cuando esté en casa». Se combinan con las otras condiciones usando «y», hasta tres. Son solo de la persona: la condición `PLACE` no existe para las reglas de Instinct.
+- **El wifi primero.** En **Ajustes → Lugares**, «Usar el wifi de casa» (o del trabajo) guarda el nombre de la red conectada. Llegar es conectarse; irse es pasar más de 3 minutos sin esa red (un corte corto no cuenta). Android pide el permiso de ubicación para leer el nombre del wifi: se explica antes de pedirlo, y se avisa si la ubicación del teléfono está apagada. Insto no guarda ni envía la ubicación.
+- **Sin wifi:** una alerta de proximidad de Android (`LocationManager.addProximityAlert`, radio de 150 m, sin Play Services) sobre la dirección guardada, geocodificada una vez y cacheada hasta que la dirección cambie. Necesita la ubicación «todo el tiempo», que se activa desde Ajustes → Lugares. Sin ella el recordatorio no se guarda y se sugiere usar el wifi. Las alertas se quitan cuando no queda ningún recordatorio por lugar.
+- **La confirmación dice cómo se va a saber:** «Te aviso «sacar la ropa» la próxima vez que llegues a casa (wifi de casa).» Ajustes → Recordatorios y «¿qué recordatorios tengo?» muestran la condición.
+- **Copia de seguridad:** los lugares llevan el wifi de cada uno y la fuente elegida. Al restaurar, un recordatorio sin el permiso que necesita queda en pausa con el motivo.
+
+## «¿Cómo viene el día?»
+
+- **Frases:** «¿cómo viene el día?», «resumen del día», «¿qué me espera hoy?», «¿cómo viene mañana?», «resumen de mañana». «¿Qué tengo hoy?» sigue siendo la consulta de la agenda.
+- **Una tarjeta, sin IA**, con lo que el teléfono ya sabe y sin las secciones vacías: el clima del SMN (si tarda más de 2 s, la tarjeta aparece sin él y se completa cuando llega), la agenda (hasta 5 eventos y después «y N más»), la próxima alarma de las próximas 24 horas, los temporizadores y el modo temporal que dejó Insto, y los recordatorios activos.
+- **Después de las 18**, «hoy» muestra lo que queda del día y una línea con lo primero de mañana. Cada sección se toca: el pronóstico, el evento, el calendario, las alarmas, los temporizadores o los recordatorios.
+- Sin permiso de calendario dice «Sin acceso al calendario». Con «Leer respuestas en voz alta» se lee como un resumen natural.
+
+## Sugerencias según tus hábitos
+
+- **Hasta 3 atajos al abrir el panel, calculados en el teléfono** con el historial de los últimos 28 días: acciones que terminaron en *Hecho* o *Se lo pasé a la app*, repetidas en al menos 3 días distintos a ±60 minutos de la hora actual, separando días hábiles y fines de semana. Los pedidos equivalentes cuentan juntos (la misma alarma o el mismo temporizador; volumen y brillo a ±10).
+- **Nunca sugiere** llamadas, mensajes, archivos, borrados, rutinas, nada de Instinct, ni algo cuya última ejecución terminó en *No se pudo*. Tampoco una alarma que ya está puesta a esa hora ni un modo temporal que ya está activo.
+- **Según el momento:** con un evento que empieza en menos de 30 minutos, «No molestar hasta las HH:MM» (el fin del evento); a la mañana, si es costumbre, «¿Cómo viene el día?».
+- **Van primero, con un tono propio**, antes de los atajos de siempre. Tocar muestra la tarjeta de confirmación: nunca se ejecutan solas («¿Cómo viene el día?» es una consulta y se responde). Mantener apretado ofrece «No sugerir esto».
+- **Ajuste «Sugerencias según tus hábitos»**, activado por defecto, con «Volver a sugerir todo». Nada sale a la red, a la bitácora ni a las copias, salvo la lista de «No sugerir». No demora la apertura del panel, respeta «reducir movimiento» y se recalcula cada 15 minutos como máximo.
+- El historial del panel en el diario se conserva 28 días (antes 7), con el mismo tope de filas, para que las sugerencias tengan cuatro semanas. «Borrar historial» lo borra todo igual que antes.
+- **Centro de salud:** «Sugerencias mostradas» y «Sugerencias usadas», sin textos.
+
+# Insto 1.38.0
+
 
 - Los acuses de ejecución del buzón quedan pendientes en el diario hasta que la bitácora confirma el evento. Se correlacionan por el UUID de la orden.
 - El router registra el resultado de la interpretación y el Centro de salud distingue los rechazos semánticos, las fallas técnicas y la publicación en la bitácora.

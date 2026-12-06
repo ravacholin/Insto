@@ -137,6 +137,38 @@ class IntentCoverageTest {
     assertTrue(failures.joinToString("\n"), failures.isEmpty())
   }
 
+  /**
+   * Chained requests (1.39.0): read by [CompoundRequestParser] before the router, with the same local parser. A chain
+   * runs only when every part is local; otherwise (null) the whole text follows the cases above, unchanged.
+   */
+  private val chainCases = listOf(
+    "Poné una alarma a las 7 de la mañana y activá No molestar por una hora" to
+      listOf(PhoneCommand.Alarm(7, 0), PhoneCommand.TemporaryMode(ModeKind.DND, 3600)),
+    // «A las 7» alone asks «¿de la mañana o de la tarde?»: a part that asks is not local, so no chain.
+    "Poné una alarma a las 7 y activá No molestar por una hora" to null,
+    "Prendé la linterna y después poné un timer de diez minutos" to listOf(PhoneCommand.Torch(true), PhoneCommand.Timer(600)),
+    "Subí el volumen, luego pasá a la siguiente canción" to listOf(PhoneCommand.Volume(VolumeOp.UP), PhoneCommand.Media(MediaOp.NEXT)),
+    "Apagá la linterna y también abrí Spotify y además poné un timer de cinco minutos" to
+      listOf(PhoneCommand.Torch(false), PhoneCommand.OpenApp("spotify"), PhoneCommand.Timer(300)),
+    "Despertame a las ocho y media de la mañana" to null,
+    "Temporizador de una hora y media" to null,
+    "Poné música de Simon y Garfunkel" to null,
+    "No prendas la linterna y poné un timer de diez minutos" to null,
+    "Si llueve prendé la linterna y poné un timer de diez minutos" to null,
+    "¿Prendo la linterna y pongo un timer?" to null,
+    "Llamá a Ana y prendé la linterna" to null,
+    "Prendé la linterna y explicame la Revolución francesa" to null,
+    "Prendé la linterna y prendé la linterna" to null,
+  )
+
+  @Test fun chainedRequestsSplitOnlyWhenEveryPartIsLocal() = runBlocking {
+    val failures = chainCases.mapNotNull { (text, expected) ->
+      val chain = CompoundRequestParser.parse(text, now()) { parser.parse(it) to false }
+      if (chain?.commands == expected) null else "$text: ${chain?.commands}"
+    }
+    assertTrue(failures.joinToString("\n"), failures.isEmpty())
+  }
+
   @Test fun explicitQueriesAndAmbiguousTargetsCannotBeTurnedIntoActionsByDecisions() = runBlocking {
     val misleadingChoices = mapOf(
       "Abrí música" to "app_open",

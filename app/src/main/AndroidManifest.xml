@@ -8,6 +8,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- 1.39.0: place reminders without the wifi (proximity alert); asked only from Ajustes → Lugares. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- Exact alarms (temporary modes, deferred orders). Without declaring it, «Alarms & reminders» shows the switch
          greyed out and the person cannot grant it. -->
@@ -152,6 +154,7 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".phone.UserReminderReceiver" android:exported="false" />
+        <receiver android:name=".phone.PlaceProximityReceiver" android:exported="false" />
         <receiver android:name=".phone.InstinctScheduleReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

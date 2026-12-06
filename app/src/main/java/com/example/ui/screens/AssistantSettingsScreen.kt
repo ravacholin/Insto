@@ -201,6 +201,14 @@ internal fun AssistantSettingsScreen(
         SettingsDescription("Atajos con tus palabras: elegí qué hace Insto cuando decís una frase. Podés agregarlas, editarlas y borrarlas.")
         OutlinedButton(onClick = onOpenLearnedPhrases) { Text("Editar frases") }
       },
+      SettingsEntry("answers", "Respuestas y sugerencias",
+        "Voz: ${prefs.answerSpeech.label.lowercase()} · Sugerencias: " + if (prefs.habitSuggestions) "activas" else "desactivadas",
+        "leer voz alta respuestas auriculares hábitos sugerencias") {
+        AnswerHabitSettingsSection(prefs)
+      },
+      SettingsEntry("places", "Lugares", "Casa y trabajo, con su wifi", "casa trabajo wifi ubicación llegar salir") {
+        PlacesSettingsSection()
+      },
       SettingsEntry("reminders", "Recordatorios", "Avisos cuando pasa algo en el teléfono",
         "recordame avisame cuando desbloquee auriculares cargador wifi batería") {
         UserRemindersSettingsSection()

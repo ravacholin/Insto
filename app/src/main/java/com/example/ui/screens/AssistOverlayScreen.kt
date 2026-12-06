@@ -87,6 +87,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -203,6 +207,12 @@ fun AssistOverlayScreen(
   /** «Deshacer» on the result card. */
   onUndo: () -> Unit = {},
   onInfoAction: (com.example.phone.InfoAction) -> Unit = {},
+  /** A touch on the answer or result card: it stops the reading aloud (1.39.0). */
+  onTouchCard: () -> Unit = {},
+  /** A habit chip (1.39.0): shown to confirm, never run by itself. */
+  onHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
+  /** «No sugerir esto» on a habit chip. */
+  onMuteHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
   autoFocusText: Boolean = false,
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) {
   var confirmDiscard by remember { mutableStateOf(false) }
@@ -479,6 +489,9 @@ fun AssistOverlayScreen(
             !state.needsConfirmation && !state.workflowActive && state.text.isBlank()) {
             SuggestionsRow(
               learnedPhrases = learnedPhrases,
+              habits = state.habits,
+              onHabit = onHabit,
+              onMuteHabit = onMuteHabit,
               reducedMotion = reducedMotion,
               onOpenRecent = onOpenRecent,
               onPick = { phrase ->
@@ -503,6 +516,7 @@ fun AssistOverlayScreen(
           onUndo = onUndo,
           onInfoAction = onInfoAction,
           onClose = onDismissOverlay,
+          onTouchCard = onTouchCard,
         )
 
         if (textFocused && (listening || recording)) {
@@ -709,6 +723,9 @@ private fun SuggestionsRow(
   reducedMotion: Boolean,
   onOpenRecent: () -> Unit,
   onPick: (String) -> Unit,
+  habits: List<com.example.phone.HabitSuggestions.Suggestion> = emptyList(),
+  onHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
+  onMuteHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
 ) {
   val learned = learnedPhrases.distinct().take(3)
   val examples = requestExamples.filter { it !in learned }
@@ -719,8 +736,12 @@ private fun SuggestionsRow(
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     modifier = Modifier.fillMaxWidth().testTag("overlay_suggestions"),
   ) {
+    // The habits first, in a tone of their own (1.39.0).
+    itemsIndexed(habits, key = { _, habit -> "habit:${habit.key}" }) { index, habit ->
+      HabitChip(habit, Modifier.reveal(reducedMotion, index, distance = 8.dp), onHabit, onMuteHabit)
+    }
     itemsIndexed(chips, key = { index, phrase -> phrase ?: "recent:$index" }) { index, phrase ->
-      val reveal = Modifier.reveal(reducedMotion, index.coerceAtMost(6), distance = 8.dp)
+      val reveal = Modifier.reveal(reducedMotion, (index + habits.size).coerceAtMost(6), distance = 8.dp)
       if (phrase == null) {
         SuggestionChip(onClick = onOpenRecent, label = { Text(recentLabel) }, shape = MaterialTheme.shapes.small,
           modifier = reveal.testTag("overlay_recent_open"))
@@ -728,6 +749,33 @@ private fun SuggestionsRow(
         SuggestionChip(onClick = { onPick(phrase) }, label = { Text(phrase) }, shape = MaterialTheme.shapes.small,
           modifier = reveal)
       }
+    }
+  }
+}
+
+/** A habit chip: a tap shows it to confirm; a long press offers «No sugerir esto». */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun HabitChip(
+  habit: com.example.phone.HabitSuggestions.Suggestion,
+  modifier: Modifier,
+  onHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit,
+  onMute: (com.example.phone.HabitSuggestions.Suggestion) -> Unit,
+) {
+  var menu by remember { mutableStateOf(false) }
+  Box(modifier) {
+    Surface(
+      shape = MaterialTheme.shapes.small,
+      color = MaterialTheme.colorScheme.secondaryContainer,
+      contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+      modifier = Modifier.heightIn(min = 32.dp).testTag("overlay_habit")
+        .combinedClickable(onClick = { onHabit(habit) }, onLongClick = { menu = true }, onLongClickLabel = "No sugerir esto"),
+    ) {
+      Text(habit.label, style = MaterialTheme.typography.labelLarge,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+    }
+    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+      androidx.compose.material3.DropdownMenuItem(text = { Text("No sugerir esto") }, onClick = { menu = false; onMute(habit) })
     }
   }
 }
@@ -803,6 +851,7 @@ private fun StatusSpace(
   onUndo: () -> Unit = {},
   onInfoAction: (com.example.phone.InfoAction) -> Unit = {},
   onClose: () -> Unit = {},
+  onTouchCard: () -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
   val busy = state.mode == FloatingMode.SENDING
@@ -829,6 +878,13 @@ private fun StatusSpace(
 
   AnimatedContent(
     targetState = content,
+    // Any touch on the card stops the reading aloud; the touch still reaches the card's buttons.
+    modifier = Modifier.pointerInput(Unit) {
+      awaitEachGesture {
+        awaitFirstDown(requireUnconsumed = false)
+        onTouchCard()
+      }
+    },
     // Like a departures board: the new line comes up from below, the old one leaves upwards.
     transitionSpec = {
       (slideInVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) { it / 2 } +

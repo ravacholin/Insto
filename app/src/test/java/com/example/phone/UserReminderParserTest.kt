@@ -61,7 +61,8 @@ class UserReminderParserTest {
   }
 
   @Test fun `unclear conditions are asked, never guessed`() {
-    assertTrue(UserReminderParser.parse("recordame la ropa cuando llegue a casa") is UserReminderRequest.Unclear)
+    // 1.39.0: «cuando llegue a casa» is now a place reminder (PlaceRulesTest); a place Insto does not know stays unclear.
+    assertTrue(UserReminderParser.parse("recordame la ropa cuando llegue a lo de mi abuela") is UserReminderRequest.Unclear)
     assertTrue(UserReminderParser.parse("avisame cuando sea el momento") is UserReminderRequest.Unclear)
   }
 

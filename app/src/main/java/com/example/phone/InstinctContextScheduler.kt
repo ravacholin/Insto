@@ -150,6 +150,8 @@ internal object InstinctContextScheduler {
       fun live(rule: ContextRule) = rule.enabled && !rule.completed && now < rule.expiresAt && (instinct || rule.origin == RuleOrigin.USER)
       val active = journal.contextRules().filter(::live)
       UserReminders.noteActive(active.any { it.origin == RuleOrigin.USER })
+      // Proximity alerts only while a place reminder is live (1.39.0).
+      runCatching { PlaceTriggers.sync(app, active.filter { it.origin == RuleOrigin.USER }) }
       if (active.isEmpty()) { arm(app, null); return }
       val signals = active.flatMap { it.spec.conditions }.mapTo(HashSet()) { it.signal }
       val calendar = if (ContextSignal.CALENDAR in signals) runCatching {
@@ -162,8 +164,10 @@ internal object InstinctContextScheduler {
       val clocks = remaining.flatMap { it.spec.conditions }.mapNotNull { it.hours }.distinct()
         .flatMap { listOf(ContextRuleSpec.nextTime(now, it.start), ContextRuleSpec.nextTime(now, it.end)) }
       val boundaries = events.orEmpty().flatMap { listOf(it.begin, it.end) }
+      // A wifi lost less than 3 minutes ago: read again at the end of the margin to see the departure.
+      val place = if (ContextSignal.PLACE in signals) runCatching { PlaceTriggers.nextCheck(app, now) }.getOrNull() else null
       val next = (remaining.map { it.expiresAt } + remaining.mapNotNull { it.candidateAt?.plus(ContextRuleSpec.DEBOUNCE) } +
-        clocks + boundaries).filter { it > now }.minOrNull()
+        clocks + boundaries + listOfNotNull(place)).filter { it > now }.minOrNull()
       runCatching { arm(app, next) }
       due
     }
@@ -217,6 +221,7 @@ internal object InstinctContextScheduler {
         audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.any { InstinctAudioDevices.headphones(it.type) }
       }.getOrNull() else null,
       minute = InstinctAutonomySettings.minuteOfDay(now), unlock = unlock,
+      places = if (ContextSignal.PLACE in signals) runCatching { PlaceTriggers.presence(app, now) }.getOrNull() else null,
     )
   }
 

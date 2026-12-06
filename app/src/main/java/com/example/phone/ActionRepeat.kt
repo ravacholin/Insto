@@ -56,6 +56,11 @@ object ActionRepeatPolicy {
     data class Choices(val entries: List<PanelHistory.Entry>) : Selection
     /** The action that fits is one that is never repeated (a call, a message, a file, Instinct, a failure). */
     data object Refused : Selection
+    /**
+     * The last thing was a chained request (1.39.0): every one of its steps, in order. Only when all of them are in
+     * the history, ended well and can be repeated; otherwise the chain is [Refused].
+     */
+    data class Chain(val entries: List<PanelHistory.Entry>) : Selection
     data object Nothing : Selection
   }
 
@@ -88,7 +93,15 @@ object ActionRepeatPolicy {
     val other = otherAt?.takeIf { it <= now && now - it <= LAST_WINDOW_MILLIS }
     if (other != null && (newest == null || other >= newest.at)) return Selection.Refused
     if (newest == null || now - newest.at > LAST_WINDOW_MILLIS) return Selection.Nothing
+    newest.chain?.let { chain -> return chain(chain, entries) }
     return if (finished(newest) && repeatable(newest.command)) Selection.One(newest) else Selection.Refused
+  }
+
+  /** A whole chain, or [Selection.Refused] when a step is missing, failed or is never repeated. */
+  private fun chain(chain: PanelHistory.ChainStep, entries: List<PanelHistory.Entry>): Selection {
+    val steps = entries.filter { it.chain?.id == chain.id }.sortedBy { it.chain!!.index }.distinctBy { it.chain!!.index }
+    if (steps.size != chain.size || steps.any { !finished(it) || !repeatable(it.command) }) return Selection.Refused
+    return Selection.Chain(steps)
   }
 
   private fun yesterday(night: Boolean, entries: List<PanelHistory.Entry>, now: Long, zone: TimeZone): Selection {
@@ -107,7 +120,8 @@ object ActionRepeatPolicy {
       maxOf(yesterday.timeInMillis, target - YESTERDAY_WINDOW_MILLIS) until
         minOf(today.timeInMillis, target + YESTERDAY_WINDOW_MILLIS + 1)
     }
-    val candidates = entries.filter { it.at in window && finished(it) }
+    // A step of a chain is never repeated alone: «lo de ayer» offers single actions only.
+    val candidates = entries.filter { it.at in window && finished(it) && it.chain == null }
     if (candidates.isEmpty()) return Selection.Nothing
     val reference = if (night) now else target
     val repeatable = candidates.filter { repeatable(it.command) }

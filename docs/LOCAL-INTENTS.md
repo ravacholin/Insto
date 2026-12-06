@@ -1076,3 +1076,12 @@ aprendida. La guía completa está en
 ## Accesos directos de aplicaciones
 
 El intent local **execute_app_shortcut** utiliza el catálogo del dispositivo y se puede usar como paso de un workflow. Consultá la [guía de accesos directos](APP-SHORTCUTS.md).
+
+## Pedidos encadenados, resumen del día y recordatorios por lugar (1.39.0)
+
+Estas tres funciones se resuelven en el teléfono, antes de Gemini y sin sumar entradas al catálogo:
+
+- **Pedidos encadenados** (`CompoundRequestParser`): dos o tres órdenes unidas por «y», «y después», «y también», «y además», «después» o «luego». Se corta solo donde después del conector viene un verbo de orden, y es una cadena solo si **cada** parte sola es una orden local de este catálogo (o una frase aprendida exacta; las estructuras aprendidas no) y pasa `RequestSafetyPolicy` y `SemanticCommandGuard`. Si no, el pedido entero sigue igual que antes. Pasos admitidos: alarmas, temporizadores, volumen, linterna, silencio/vibrar/No molestar y modos temporales, multimedia, abrir una app, navegar o buscar en el mapa, búsquedas de música, Spotify o YouTube, eventos de calendario, ajustes, la cámara y ver alarmas o temporizadores. Nunca llamadas, mensajes, archivos, borrados, rutinas, importaciones, Instinct, accesos directos ni el cronómetro. Los casos están en `IntentCoverageTest` (`chainCases`).
+- **«¿Cómo viene el día?»** (`DayBriefingParser`): solo la frase completa («¿cómo viene el día?», «resumen del día», «¿qué me espera hoy?», «¿cómo viene mañana?», «resumen de mañana»). «¿Qué tengo hoy?» sigue siendo `calendar_agenda`.
+- **Recordatorios por lugar** (`UserReminderParser` con `PlaceRules`): «cuando llegue a casa», «cuando salga del trabajo», «cuando esté en casa». La condición `PLACE` es solo de los recordatorios de la persona: `ContextRuleSpec.parse` no la lee en una orden de Instinct.
+

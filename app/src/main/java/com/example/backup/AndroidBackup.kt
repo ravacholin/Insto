@@ -105,6 +105,11 @@ class RepositoryAssistantAccess(private val repository: AssistantPreferencesRepo
 }
 
 class RepositoryPlacesAccess(private val repository: SavedPlacesRepository) : PlacesAccess {
+  override fun wifi(alias: String) = com.example.phone.Place.alias(alias)?.let { repository.wifi(it) }
+  override fun source(alias: String) = com.example.phone.Place.alias(alias)?.let { repository.source(it) }
+  override fun restoreWifi(alias: String, ssid: String?, source: String?) {
+    com.example.phone.Place.alias(alias)?.let { repository.restoreWifi(it, ssid, source) }
+  }
   override fun address(alias: String) = repository.address(alias)
   override fun save(alias: String, address: String) = repository.save(alias, address)
   override fun remove(alias: String) = repository.remove(alias)

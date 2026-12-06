@@ -387,6 +387,9 @@ class AssistActivity : ComponentActivity() {
             learnedPhrases = phraseSuggestions,
             onUndo = viewModel::undoFloatingResult,
             onInfoAction = viewModel::runInfoAction,
+            onTouchCard = viewModel::stopAnswerSpeech,
+            onHabit = viewModel::chooseHabit,
+            onMuteHabit = viewModel::muteHabit,
           )
         }
       }

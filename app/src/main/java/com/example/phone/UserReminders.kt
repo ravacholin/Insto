@@ -63,6 +63,7 @@ internal object UserReminders {
       return "Falta el permiso de alarmas exactas. Activalo en Ajustes de Android → Apps → Insto → Alarmas y recordatorios."
     if (!InstinctContextScheduler.hasPermissions(app, spec))
       return "Falta el permiso para leer el calendario. Concedelo en Ajustes de Android → Apps → Insto → Permisos → Calendario."
+    spec.conditions.mapNotNull(PlaceRules::place).distinct().forEach { place -> PlaceTriggers.blocker(app, place)?.let { return it } }
     return null
   }
 
@@ -80,9 +81,19 @@ internal object UserReminders {
     val app = context.applicationContext
     val spec = draft.spec() ?: return UserReminderParser.UNCLEAR
     val signals = spec.conditions.mapTo(HashSet()) { it.signal }
-    val matched = spec.conditions.none { it.signal == ContextSignal.UNLOCK } &&
+    // «Cuando esté en casa» (1.39.0) fires already if the person is there; «cuando llegue» waits for the next arrival.
+    val matched = spec.conditions.none { it.signal == ContextSignal.UNLOCK || PlaceRules.isPresence(it) } &&
       runCatching { spec.evaluate(InstinctContextScheduler.snapshotNow(app, signals)) == true }.getOrDefault(false)
     return InstinctContextScheduler.create(app, spec, origin = RuleOrigin.USER, once = !draft.repeat, matched = matched)
+  }
+
+  /** The draft with how each of its places will be known («wifi de casa»), for the confirmation (1.39.0). */
+  fun withSources(app: Context, draft: UserReminderDraft): UserReminderDraft {
+    val places = draft.conditions.mapNotNull(PlaceRules::place).distinct()
+    if (places.isEmpty()) return draft
+    return draft.copy(placeSources = places.associate { place ->
+      place.code to PlaceRules.source(place, PlaceTriggers.source(app, place) == PlaceTriggers.WIFI && PlaceTriggers.wifi(app, place) != null)
+    })
   }
 
   /** «esperando · vence sáb 12/12», «cumplido», «en pausa»… with what blocks it when something does. */
@@ -213,7 +224,7 @@ class AndroidUserReminderAccess(context: Context) : com.example.backup.UserRemin
     if (replace) UserReminders.rules(app).forEach { InstinctContextScheduler.change(app, it.id, null, RuleOrigin.USER) }
     val attention = ArrayList<String>()
     for (item in items) {
-      val spec = ContextRuleSpec.parse(item.line) ?: continue
+      val spec = ContextRuleSpec.parse(item.line, allowPlace = true) ?: continue
       val text = InstinctNotice.text(spec.action).orEmpty()
       val failure = InstinctContextScheduler.create(app, spec, item.expiresAt, item.enabled, RuleOrigin.USER, item.once) ?: continue
       // A permission this phone has not granted yet: kept paused, so it is not lost.
