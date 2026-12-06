@@ -361,6 +361,7 @@ class AssistActivity : ComponentActivity() {
             },
             onConfirm = { accepted -> viewModel.confirmFloatingAction(accepted) { finish() } },
             onChooseApp = viewModel::chooseFloatingApp,
+            onChooseRepeat = viewModel::chooseRepeatOption,
             onChooseContact = viewModel::chooseFloatingContact,
             onContinueWorkflow = viewModel::continueFloatingWorkflow,
             onRetryWorkflow = viewModel::retryFloatingWorkflow,

@@ -200,12 +200,17 @@ data class FloatingAssistantState(
   val answer: com.example.phone.InfoAnswer? = null,
   /** The compact list of recent and quick actions, while it is open ([MainViewModel.openRecentActions]). */
   val recent: RecentActions? = null,
+  /** «Lo de ayer» with several actions that fit: offered to tap, never chosen alone. */
+  val repeatOptions: List<RepeatOption> = emptyList(),
 ) {
   val canSelectScreenshot: Boolean
     get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
       attachment == null && sourceContext == null && !needsConfirmation && !workflowActive &&
       appOptions.isEmpty() && contactOptions.isEmpty()
 }
+
+/** One action from the history offered for «lo de ayer»; [id] is its history row, read again when chosen. */
+data class RepeatOption(val id: String, val label: String)
 
 /** The pill's status while the local recognizer transcribes (Groq failed or there is no Internet). */
 private const val LOCAL_RECOGNITION_STATUS = "Reconocimiento local…"
@@ -503,7 +508,7 @@ class MainViewModel @JvmOverloads constructor(
     workflow.cancel(); conversation.clear(); clarification=null; clarificationRequest=null; semanticDraft = null; pendingQuery = null; approvedQueryText = null
     confirmation = null; cameraCommand = null; contactsCommand = null; notificationsCommand = null; calendarQuery = null
     floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, instinctChoice = null, instinctChecking = false,
-      appOptions = emptyList(), contactOptions = emptyList(), needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false, needsWeatherLocation = false,
+      appOptions = emptyList(), contactOptions = emptyList(), repeatOptions = emptyList(), needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false, needsWeatherLocation = false,
       status = if (hadWorkflow) "Se detuvieron los pasos pendientes. Los ya realizados no se revierten." else "Pedido cancelado.", error = null)
     syncWorkflow()
   }
@@ -703,7 +708,7 @@ class MainViewModel @JvmOverloads constructor(
       state.mode == FloatingMode.SENDING || transcribingAudio || decidingRequest -> "Hay un pedido en curso. Esperá a que termine."
       proposals.activeProposal != null -> "Hay una propuesta de Instinct esperando tu respuesta."
       activeWorkflow() != null || confirmation != null || pendingQuery != null || semanticDraft != null || clarification != null ||
-        state.needsConfirmation -> "Hay un pedido esperando tu confirmación. Respondelo o cancelalo primero."
+        state.needsConfirmation || state.repeatOptions.isNotEmpty() -> "Hay un pedido esperando tu confirmación. Respondelo o cancelalo primero."
       pendingFloatingAudio != null || state.mode == FloatingMode.AUDIO_READY -> "Hay un audio guardado. Envialo o descartalo primero."
       state.text.isNotBlank() || state.attachment != null || state.screenshotSelected -> "Hay un borrador en el panel. Envialo o borralo primero."
       floatingBusy() -> "Hay un pedido en curso. Terminalo o cancelalo primero."
@@ -737,6 +742,7 @@ class MainViewModel @JvmOverloads constructor(
     // its row in the history), after its date and time are validated again ([confirmFloatingAction]).
     confirmation = command
     reviewedReplay = command
+    repeatParent = null
     floatingState.value = floatingState.value.copy(needsConfirmation = true, mode = FloatingMode.IDLE,
       status = "$note: ${runCatching { shortcutEngine.summary(command) }.getOrDefault(PanelHistoryPolicy.name(command))}.")
     return true
@@ -744,6 +750,8 @@ class MainViewModel @JvmOverloads constructor(
 
   /** A repeat waiting for «Confirmar»: validated again when confirmed (time passes while it is on screen). */
   private var reviewedReplay: PhoneCommand? = null
+  /** «Otra vez» waiting for «Confirmar»: the command and the history row the new execution is linked to. */
+  private var repeatParent: Pair<PhoneCommand, String>? = null
   private var confirmationSource: Pair<Long, suspend () -> Boolean>? = null
   private var checkingConfirmation: Long? = null
 
@@ -982,6 +990,8 @@ class MainViewModel @JvmOverloads constructor(
     val command = confirmation ?: return
     learnedCommandConfirmation = false
     confirmation = null
+    val parent = repeatParent?.takeIf { it.first == command }?.second
+    repeatParent = null
     if (accept && command == reviewedReplay) {
       reviewedReplay = null
       // Validated again now, not only when the history loaded: its date and time may have passed meanwhile.
@@ -991,6 +1001,8 @@ class MainViewModel @JvmOverloads constructor(
         sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
         return
       }
+      // «Otra vez»: a new execution, linked in the history to the one it repeats (that row is not rewritten).
+      if (parent != null) PanelHistory.linkNext(command, parent)
     } else if (command == reviewedReplay) reviewedReplay = null
     // The confirmation of a local transcription checks the text only: the command's own confirmations still follow.
     val localCheck = localCheckCommand == command
@@ -1305,6 +1317,10 @@ class MainViewModel @JvmOverloads constructor(
           val report: (Observation) -> Unit = { observation -> InstinctProposalCenter.report(app, proposal, result, observation) }
           report
         }, correction = correction))
+    // «Otra vez» never repeats a message, a call, a step of a plan nor anything of Instinct's: what came last is noted.
+    if (result.confirmation == null && result.outcome != PhoneActionOutcome.NEEDS_INPUT && (inWorkflow || instinctRoutine ||
+        command == proposals.proposalCommand || !com.example.phone.ActionRepeatPolicy.repeatable(command)))
+      com.example.phone.ActionRepeatMemory.markOther()
     if (!inWorkflow && command != proposals.proposalCommand && !instinctRoutine && result.confirmation == null &&
       com.example.phone.ActionCorrectionPolicy.correctable(command, result.outcome))
       correctable.remember(command, PanelHistory.lastIssued?.takeIf { it.command == command }?.id)
@@ -1373,11 +1389,13 @@ class MainViewModel @JvmOverloads constructor(
     }
     if (normalized in listOf("cancelar", "cancela", "dejalo", "olvidalo") || normalized == "no" &&
       (activeWorkflow() != null || semanticDraft != null || clarification != null || confirmation != null ||
-        floatingState.value.contactOptions.isNotEmpty() || floatingState.value.appOptions.isNotEmpty())) {
+        floatingState.value.contactOptions.isNotEmpty() || floatingState.value.appOptions.isNotEmpty() ||
+        floatingState.value.repeatOptions.isNotEmpty())) {
       cancelFloatingWorkflow(); return true
     }
     val pendingAction = activeWorkflow()?.confirmed == false || semanticDraft != null || clarification != null ||
-      confirmation != null || floatingState.value.contactOptions.isNotEmpty() || floatingState.value.appOptions.isNotEmpty()
+      confirmation != null || floatingState.value.contactOptions.isNotEmpty() || floatingState.value.appOptions.isNotEmpty() ||
+      floatingState.value.repeatOptions.isNotEmpty()
     // «No lo hagas», «No envíes ese mensaje»: cancels what is pending and never runs or sends it.
     if (RequestSafetyPolicy.cancelsPending(text)) {
       if (pendingAction) cancelFloatingWorkflow()
@@ -1390,6 +1408,10 @@ class MainViewModel @JvmOverloads constructor(
     val voiceCorrection = lastAction?.let { actionCorrections.parse(text, it.command, correctable.elapsed() ?: 0) }
     correctable.newRequest(isCorrection = voiceCorrection != null)
     if (voiceCorrection != null && lastAction != null) return runCorrection(voiceCorrection, lastAction.historyId, text)
+    // «Otra vez», «lo mismo que ayer»: only the whole phrase, read locally (never Gemini); always shown to confirm.
+    if (!pendingAction && activeWorkflow() == null && floatingState.value.sourceContext == null) {
+      com.example.phone.ActionRepeatParser.parse(text)?.let { request -> offerRepeat(request); return true }
+    }
     // «Recordame sacar la ropa cuando desbloquee el teléfono» (1.38.0): local, never sent to a model with its text.
     // Not for shared text, nor over a pending action.
     if (!pendingAction && activeWorkflow() == null && floatingState.value.sourceContext == null) {
@@ -1474,6 +1496,13 @@ class MainViewModel @JvmOverloads constructor(
       if (selected != null) { chooseFloatingContact(selected); return true }
       if (index != null || !fresh) { retainDecisionRequest("Elegí una de las opciones disponibles o decí cancelar."); return true }
     }
+    val repeats = floatingState.value.repeatOptions
+    if (repeats.isNotEmpty()) {
+      val index = PhoneCommandParser.choiceIndex(normalized)
+      val selected = index?.let(repeats::getOrNull)
+      if (selected != null) { loadRepeatOption(selected); return true }
+      if (index != null || !fresh) { retainDecisionRequest("Elegí una de las opciones disponibles o decí cancelar."); return true }
+    }
     val options = floatingState.value.appOptions
     if (options.isNotEmpty()) {
       val index = PhoneCommandParser.choiceIndex(normalized)
@@ -1544,7 +1573,7 @@ class MainViewModel @JvmOverloads constructor(
     semanticDraft = null; conversation.clear(); clarification = null; clarificationRequest = null
     confirmation=null; cameraCommand=null; contactsCommand=null; notificationsCommand=null; appChoiceCommand=null; contactChoiceCommand=null; calendarQuery=null
     workflow.invalidatePreview(); syncWorkflow()
-    floatingState.value = floatingState.value.copy(needsConfirmation=false,appOptions=emptyList(),contactOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false,needsWeatherLocation=false)
+    floatingState.value = floatingState.value.copy(needsConfirmation=false,appOptions=emptyList(),contactOptions=emptyList(),repeatOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false,needsWeatherLocation=false)
     operationalContext.beginTurn(local)
     if (searchQuery != null) {
       openChatGptSearch(searchQuery, onDispatched)
@@ -1581,6 +1610,82 @@ class MainViewModel @JvmOverloads constructor(
     PanelHistory.linkNext(correction.command, historyId)
     GeminiDiagnostics.routerResult(InterpretationResult.Direct(correction.command))
     return applyInterpretation(InterpretationResult.Direct(correction.command), text, alreadyRecorded = true)
+  }
+
+  /**
+   * «Otra vez» / «lo de ayer»: the action is read from the history off the main thread ([ActionRepeatPolicy]) and
+   * always shown first («Repetir: … · Confirmar / Cancelar»), never run by itself; several that fit are offered to tap.
+   */
+  private fun offerRepeat(request: com.example.phone.RepeatRequest) {
+    val generation = floatingGeneration
+    val app = getApplication<Application>()
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
+    viewModelScope.launch {
+      val now = System.currentTimeMillis()
+      val selection = withContext(Dispatchers.IO) {
+        runCatching {
+          com.example.phone.ActionRepeatPolicy.select(request, PanelHistory.recent(app), now, java.util.TimeZone.getDefault(),
+            com.example.phone.ActionRepeatMemory.otherAt)
+        }.getOrNull()
+      }
+      if (generation != floatingGeneration || floatingPaused) return@launch
+      when (selection) {
+        null -> endRepeat("No pude leer el historial.")
+        com.example.phone.ActionRepeatPolicy.Selection.Nothing -> endRepeat(com.example.phone.ActionRepeatPolicy.NOTHING)
+        com.example.phone.ActionRepeatPolicy.Selection.Refused -> endRepeat(com.example.phone.ActionRepeatPolicy.REFUSED)
+        is com.example.phone.ActionRepeatPolicy.Selection.One -> confirmRepeat(selection.entry)
+        is com.example.phone.ActionRepeatPolicy.Selection.Choices -> {
+          val zone = java.util.TimeZone.getDefault()
+          sessions.transition(generation, com.example.session.SessionState.AWAITING_CLARIFICATION)
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null,
+            status = "¿Cuál repito?", repeatOptions = selection.entries.map {
+              RepeatOption(it.id, "${it.summary} · ${RecentActionsText.clock(it.at, zone)}")
+            })
+        }
+      }
+    }
+  }
+
+  private fun endRepeat(message: String) {
+    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = null, error = message,
+      repeatOptions = emptyList())
+  }
+
+  private fun confirmRepeat(entry: PanelHistory.Entry) {
+    val command = entry.command
+    val replay = PanelHistoryPolicy.replay(command, System.currentTimeMillis())
+    if (replay is PanelHistoryPolicy.Replay.Stale) { endRepeat(replay.reason); return }
+    sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
+    confirmation = command
+    reviewedReplay = command
+    repeatParent = command to entry.id
+    val app = getApplication<Application>()
+    val stillCurrent: suspend () -> Boolean = { withContext(Dispatchers.IO) { runCatching { PanelHistory.entry(app, entry.id)?.command == command }.getOrDefault(false) } }
+    confirmationSource = floatingGeneration to stillCurrent
+    floatingState.value = floatingState.value.copy(needsConfirmation = true, mode = FloatingMode.IDLE, text = "", error = null,
+      repeatOptions = emptyList(), status = com.example.phone.ActionRepeatPolicy.prompt(
+        runCatching { shortcutEngine.summary(command) }.getOrDefault(PanelHistoryPolicy.name(command))))
+  }
+
+  /** A tap on one of the actions offered for «lo de ayer»: read again from the history, then shown to confirm. */
+  fun chooseRepeatOption(option: RepeatOption) {
+    if (floatingState.value.mode == FloatingMode.SENDING) return
+    loadRepeatOption(option)
+  }
+
+  private fun loadRepeatOption(option: RepeatOption) {
+    if (option !in floatingState.value.repeatOptions) return
+    val generation = floatingGeneration
+    val app = getApplication<Application>()
+    floatingState.value = floatingState.value.copy(repeatOptions = emptyList(), mode = FloatingMode.SENDING)
+    viewModelScope.launch {
+      val entry = withContext(Dispatchers.IO) { runCatching { PanelHistory.entry(app, option.id) }.getOrNull() }
+      if (generation != floatingGeneration || floatingPaused) return@launch
+      if (entry == null || !com.example.phone.ActionRepeatPolicy.finished(entry) ||
+        !com.example.phone.ActionRepeatPolicy.repeatable(entry.command)) endRepeat("Esa acción ya no está en el historial.")
+      else confirmRepeat(entry)
+    }
   }
 
   /** Shows the reminder to confirm: what it will say, when, until when; and what blocks it, with how to fix it. */
@@ -2085,7 +2190,7 @@ class MainViewModel @JvmOverloads constructor(
     cameraCommand = null; contactsCommand = null; notificationsCommand = null; appChoiceCommand = null; contactChoiceCommand = null
     floatingState.value = floatingState.value.copy(sourceContext = context, attachment = if (context != null || error != null) null else floatingState.value.attachment,
       text = if (context != null) "" else floatingState.value.text,
-      error = error, status = null, needsConfirmation = false, contactOptions = emptyList(), appOptions = emptyList(),
+      error = error, status = null, needsConfirmation = false, contactOptions = emptyList(), appOptions = emptyList(), repeatOptions = emptyList(),
       needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false)
   }
 
@@ -2290,6 +2395,7 @@ class MainViewModel @JvmOverloads constructor(
           failed(app.getString(com.example.R.string.screenshot_prepare_failed))
           return@launch
         }
+        com.example.phone.ActionRepeatMemory.markOther()
         val result = WhatsAppDispatcher.sendWhatsAppAttachment(app, contact.phoneNumber,
           attachment.uri, attachment.name, attachment.mimeType, state.text,
           prefs.preferredFlavor, contact.displayName, floatingReturnPackage, onConfirmed = cleanup)
@@ -2380,7 +2486,7 @@ class MainViewModel @JvmOverloads constructor(
     contactsCommand = null
     clearScreenshot()
     dropReminder()
-    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
+    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     actionResults.forget()
   }
 
@@ -2684,7 +2790,7 @@ class MainViewModel @JvmOverloads constructor(
     if (state.mode == FloatingMode.SENDING) return
     // A touch before Gemini answers: its interpretation is cancelled and the choice goes on as before.
     earlyInstinct.chosen(sent = choice != InstinctChoice.EDIT)
-    if (choice != InstinctChoice.EDIT) forgetMissed(text)
+    if (choice != InstinctChoice.EDIT) { forgetMissed(text); com.example.phone.ActionRepeatMemory.markOther() }
     earlyInterpretation = null
     earlyOffer = null
     floatingState.value = state.copy(instinctChoice = null, instinctChecking = false, instinctEarly = false,
@@ -2770,6 +2876,7 @@ class MainViewModel @JvmOverloads constructor(
       return
     }
     floatingState.value = floatingState.value.copy(status = "Enviando el audio original a Instinct…")
+    com.example.phone.ActionRepeatMemory.markOther()
     val result = WhatsAppDispatcher.sendWhatsAppAudio(
       getApplication(), contact.phoneNumber, audio.file, prefs.preferredFlavor,
       PingAutoSendAccessibilityService.isEnabled(getApplication()), boomerangReturn = true,
@@ -2820,6 +2927,7 @@ class MainViewModel @JvmOverloads constructor(
     }
     floatingSession.discardCapture()
     if (text.isNotBlank()) dropSentFloatingRequest()
+    com.example.phone.ActionRepeatMemory.markOther()
     floatingState.value = state.copy(mode = FloatingMode.SENDING, error = null)
     onDispatched()
   }
@@ -2865,6 +2973,7 @@ class MainViewModel @JvmOverloads constructor(
     stopFloatingCapture(discard = true)
     if (result is DispatchResult.AudioDispatched) pendingFloatingAudio = null // WhatsApp owns the shared file now.
     else if (text.isNotBlank()) dropSentFloatingRequest()
+    com.example.phone.ActionRepeatMemory.markOther()
     pendingTranscript = null
     floatingState.value = state.copy(mode = FloatingMode.SENDING, error = null)
     onDispatched()
@@ -2954,6 +3063,7 @@ class MainViewModel @JvmOverloads constructor(
     }
     val payload = floatingState.value.sourceContext?.query(text) ?: text
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a Instinct…")
+    com.example.phone.ActionRepeatMemory.markOther()
     val result = WhatsAppDispatcher.sendWhatsAppText(getApplication(), contact.phoneNumber,
       payload, prefs.preferredFlavor, PingAutoSendAccessibilityService.isEnabled(getApplication()), contact.displayName, floatingReturnPackage)
     if (result is DispatchResult.Error) {
@@ -3250,6 +3360,7 @@ class MainViewModel @JvmOverloads constructor(
 
         val autoSendEnabled = PingAutoSendAccessibilityService.isEnabled(getApplication())
 
+        com.example.phone.ActionRepeatMemory.markOther()
         val dispatchResult =
           WhatsAppDispatcher.sendWhatsAppAudio(
             context = getApplication(),
