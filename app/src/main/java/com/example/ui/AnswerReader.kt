@@ -19,6 +19,8 @@ internal class AnswerReader(
   private val speech: AnswerSpeech,
   private val speakableCard: (ActionResultCard) -> Boolean,
   private val briefing: (InfoAnswer) -> Boolean,
+  /** The reading ended whole (1.40.0): the follow-up listening may start. */
+  private val onSpoken: () -> Unit = {},
 ) {
   private var lastAnswer: InfoAnswer? = null
   private var lastCard: Long? = null
@@ -38,6 +40,6 @@ internal class AnswerReader(
     val cardText = card?.let { listOfNotNull(it.title, it.line, it.reason, it.note).joinToString(". ") }
     val (text, kind) = AnswerSpeechContent.pick(answer?.label, answer?.spoken, answer?.let(briefing) == true, cardText,
       shared = s.sourceContext != null) ?: return
-    speech.answer(text, kind)
+    speech.answer(text, kind, onDone = onSpoken)
   }
 }

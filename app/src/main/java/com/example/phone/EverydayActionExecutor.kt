@@ -34,12 +34,26 @@ internal class EverydayActionExecutor(private val context: Context) {
             return PhoneActionResult("Permití el acceso a tus contactos para buscar ese nombre, o indicá el número.",
               needsContacts = true, outcome = PhoneActionOutcome.NEEDS_INPUT)
           }
+          // A nickname or a remembered choice (1.40.0): always confirmed, with the full name and the number.
+          var notice: String? = null
+          when (val remembered = AndroidContactMemoryAccess(context).lookup(command.target)) {
+            is AndroidContactMemoryAccess.Lookup.Found -> {
+              val entry = remembered.entry
+              return PhoneActionResult("¿Llamo a ${ContactMemory.shown(entry, whatsapp = false)}?",
+                confirmation = PhoneCommand.Dial(entry.local), outcome = PhoneActionOutcome.NEEDS_INPUT,
+                rechoose = command.target.trim().takeIf { entry.kind == ContactMemory.Kind.CHOICE })
+            }
+            is AndroidContactMemoryAccess.Lookup.Discarded -> notice = remembered.notice
+            null -> Unit
+          }
           val (candidates, truncated) = context.findPhoneContacts(command.target)
           when (val selection = ContactSelection.resolve(command.target, candidates, truncated)) {
-            is ContactResolution.Number -> command.copy(target = selection.value)
-            is ContactResolution.Choose -> return PhoneActionResult("Elegí el contacto y número que querés llamar.", contactOptions = selection.options, outcome = PhoneActionOutcome.NEEDS_INPUT)
+            is ContactResolution.Number -> if (notice == null) command.copy(target = selection.value) else return PhoneActionResult(
+              "$notice ¿Llamo a ${candidates.firstOrNull { PhoneNumbers.canonical(it.number) == selection.value }?.name ?: command.target} (${selection.value})?",
+              confirmation = command.copy(target = selection.value), outcome = PhoneActionOutcome.NEEDS_INPUT)
+            is ContactResolution.Choose -> return PhoneActionResult(listOfNotNull(notice, "Elegí el contacto y número que querés llamar.").joinToString(" "), contactOptions = selection.options, outcome = PhoneActionOutcome.NEEDS_INPUT)
             ContactResolution.Refine -> return PhoneActionResult("Hay muchas coincidencias. Indicá un nombre más completo o el número.", outcome = PhoneActionOutcome.REJECTED)
-            ContactResolution.Missing -> return PhoneActionResult("No encontré un número para ${command.target}. Podés indicar el número directamente.", outcome = PhoneActionOutcome.REJECTED)
+            ContactResolution.Missing -> return PhoneActionResult(listOfNotNull(notice, "No encontré un número para ${command.target}. Podés indicar el número directamente.").joinToString(" "), outcome = PhoneActionOutcome.REJECTED)
           }
         }
       }

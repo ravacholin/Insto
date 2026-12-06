@@ -59,6 +59,7 @@ object BackupInventory {
       "«Usar reconocimiento local si Groq falla»; el modelo de Vosk (vosk) no viaja"),
     k("answer_speech", Class.CONFIG, BackupCategory.ASSISTANT, "«Leer respuestas en voz alta»"),
     k("habit_suggestions", Class.CONFIG, BackupCategory.ASSISTANT, "«Sugerencias según tus hábitos»"),
+    k("follow_up_listening", Class.CONFIG, BackupCategory.ASSISTANT, "«Seguir escuchando después de responder» (1.40.0)"),
     k("habit_suggestions_muted", Class.CONFIG, BackupCategory.ASSISTANT,
       "«No sugerir esto»: solo las claves de lo silenciado; las sugerencias se calculan en el teléfono y no viajan"),
     k("mic_prompted_once", Class.TRANSIENT, null, "si ya se pidió el micrófono en este teléfono"),
@@ -137,6 +138,13 @@ object BackupInventory {
     f("capability-health-boot", Class.TRANSIENT, null, "generación local del arranque"),
     f("instinct-readiness-needed.json", Class.TRANSIENT, null, "permisos que una orden necesitó en este teléfono"),
     f("instinct-reactivation.json", Class.TRANSIENT, null, "pedido de reactivación después de restaurar"),
+    // 1.40.0
+    f("notes-lists.json", Class.CONFIG, BackupCategory.NOTES, "notas y listas: ítems, tachados de las últimas 24 h y notas sueltas"),
+    f("contact-memory.json", Class.CONFIG, BackupCategory.CONTACTS,
+      "apodos y contactos elegidos: id del contacto y número normalizado; al restaurar se revalidan contra la agenda"),
+    f("activated-rules.json", Class.CONFIG, BackupCategory.LOCAL_RULES, "reglas locales que la persona activó desde el Centro de salud"),
+    f("ai-learn-declined.json", Class.HISTORY, null,
+      "«¿La próxima vez lo hago sin IA?»: claves de las frases ignoradas o con «No preguntar por esto»; nunca sale del teléfono"),
     // Other state
     f("temporary-phone-mode.json", Class.TRANSIENT, null, "modo temporal activo"),
     f("place-presence.json", Class.TRANSIENT, null, "si estás en casa o en el trabajo según el wifi o la ubicación (1.39.0)"),

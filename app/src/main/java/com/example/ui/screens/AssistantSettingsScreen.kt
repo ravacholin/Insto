@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.border
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
@@ -72,6 +75,9 @@ private class SettingsEntry(
   val content: @Composable ColumnScope.() -> Unit,
 )
 
+/** How long a row opened from a search result stays outlined. */
+private const val HIGHLIGHT_MILLIS = 1_500L
+
 private class SettingsGroup(val title: String, val entries: List<SettingsEntry>)
 
 private fun normalized(text: String): String =
@@ -106,8 +112,15 @@ internal fun AssistantSettingsScreen(
   BackHandler(onBack = onBack)
 
   var confirmClearLogs by rememberSaveable { mutableStateOf(false) }
-  var expanded by rememberSaveable { mutableStateOf(initialEntry) }
-  var query by rememberSaveable { mutableStateOf("") }
+  // «?clima»: opened by voice with a search typed (1.40.0); otherwise the row to open.
+  var expanded by rememberSaveable { mutableStateOf(initialEntry?.takeUnless { it.startsWith("?") }) }
+  var query by rememberSaveable { mutableStateOf(initialEntry?.takeIf { it.startsWith("?") }?.drop(1).orEmpty()) }
+  // The row a search result opened: scrolled into view and outlined for a moment (1.40.0).
+  var highlighted by remember { mutableStateOf(initialEntry?.takeUnless { it.startsWith("?") || it.isEmpty() }) }
+  var highlightedSetting by remember { mutableStateOf<String?>(null) }
+  val reducedMotion = com.example.ui.theme.rememberReducedMotion()
+  val scroll = rememberScrollState()
+  val rowPositions = remember { mutableMapOf<String, Int>() }
   val toggle: (String) -> Unit = { key -> expanded = if (expanded == key) null else key }
 
   // Re-read when the screen comes back from the provider settings.
@@ -213,6 +226,14 @@ internal fun AssistantSettingsScreen(
         "recordame avisame cuando desbloquee auriculares cargador wifi batería") {
         UserRemindersSettingsSection()
       },
+      SettingsEntry("notes", "Notas y listas", "Listas con casillas y notas sueltas",
+        "notas listas súper compras anotar tachar") {
+        NotesSettingsSection()
+      },
+      SettingsEntry("contacts", "Contactos", "Apodos y contactos elegidos",
+        "contactos apodos mamá papá elegido recordar") {
+        ContactMemorySettingsSection()
+      },
       SettingsEntry("shortcuts", "Accesos directos", "Atajos de apps de Android", "apps atajos shortcuts") {
         AppShortcutSettings()
       },
@@ -299,6 +320,15 @@ internal fun AssistantSettingsScreen(
   )
 
   val needle = normalized(query.trim())
+  val hits = remember(needle) { com.example.ui.SettingsIndex.search(query) }
+  LaunchedEffect(highlighted) {
+    val key = highlighted ?: return@LaunchedEffect
+    kotlinx.coroutines.delay(50)
+    rowPositions[key]?.let { y -> if (reducedMotion) scroll.scrollTo(y) else scroll.animateScrollTo(y) }
+    kotlinx.coroutines.delay(HIGHLIGHT_MILLIS)
+    highlighted = null
+    highlightedSetting = null
+  }
   val visibleGroups = if (needle.isEmpty()) groups else groups.mapNotNull { group ->
     val matches = group.entries.filter { entry ->
       normalized("${group.title} ${entry.title} ${entry.status.orEmpty()} ${entry.keywords}").contains(needle)
@@ -313,7 +343,7 @@ internal fun AssistantSettingsScreen(
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
       Column(
         Modifier.widthIn(max = 620.dp).fillMaxWidth().navigationBarsPadding()
-          .verticalScroll(rememberScrollState()).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+          .verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         OutlinedTextField(
@@ -329,18 +359,39 @@ internal fun AssistantSettingsScreen(
           singleLine = true,
           shape = MaterialTheme.shapes.medium,
         )
-        if (visibleGroups.isEmpty()) {
+        if (hits.isNotEmpty()) {
+          SettingsGroupHeader("Resultados")
+          hits.forEach { hit ->
+            TextButton(onClick = {
+              query = ""
+              expanded = hit.section.key
+              highlightedSetting = hit.setting?.title
+              highlighted = hit.section.key
+            }, modifier = Modifier.fillMaxWidth().testTag("settings_hit_${hit.section.key}")) {
+              Column(Modifier.fillMaxWidth()) {
+                Text(hit.setting?.title ?: hit.section.title, style = MaterialTheme.typography.bodyLarge)
+                SettingsDescription(if (hit.setting != null) hit.section.title else hit.section.group)
+              }
+            }
+          }
+        }
+        if (visibleGroups.isEmpty() && hits.isEmpty()) {
           SettingsDescription("No hay ajustes que coincidan con «${query.trim()}».", Modifier.padding(8.dp))
         }
         visibleGroups.forEach { group ->
           SettingsGroupHeader(group.title)
           group.entries.forEach { entry ->
+            val outline = if (highlighted == entry.key) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent
+            val color = if (reducedMotion) outline
+              else androidx.compose.animation.animateColorAsState(outline, label = "settings_highlight").value
             SettingsCategory(
               entry.title,
               expanded == entry.key || onlyMatch == entry.key,
               { toggle(entry.key) },
-              status = entry.status,
-              modifier = Modifier.testTag("settings_row_${entry.key}"),
+              status = if (highlighted == entry.key && highlightedSetting != null) "Buscaste: $highlightedSetting" else entry.status,
+              modifier = Modifier.testTag("settings_row_${entry.key}")
+                .onGloballyPositioned { rowPositions[entry.key] = it.positionInParent().y.toInt() }
+                .border(2.dp, color, MaterialTheme.shapes.medium),
               content = entry.content,
             )
           }

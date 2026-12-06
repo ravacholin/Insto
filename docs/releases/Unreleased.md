@@ -1,4 +1,57 @@
-# Próxima versión de Insto · 1.39.0
+# Próxima versión de Insto · 1.40.0
+
+## Notas y listas
+
+- **Listas y notas en el teléfono, sin IA:** «anotá leche en la lista del súper», «agregá pan y huevos a la lista del súper», «sumá yerba a la lista», «sacá la leche de la lista», «tachá el pan», «ya compré la yerba», «¿qué hay en la lista del súper?», «leeme la lista», «¿qué listas tengo?» y «vaciá la lista del súper», que siempre pide confirmación. Las notas sueltas: «anotá: llamar al contador», «anotá que el lunes viene el plomero», «¿qué anoté?», «mis notas».
+- **Qué lista:** «la lista» es la última que usaste o, si no hay, la del súper. «Lista del súper», «de compras» y «del supermercado» son la misma. Las otras listas se crean la primera vez que las nombrás («anotá tornillos en la lista de la ferretería»).
+- **Cómo se guarda:** en un archivo del teléfono (`notes-lists.json`), sin red. Cada ítem tiene texto, fecha y si está tachado. Lo tachado queda 24 horas en gris y después se borra. No se repiten ítems: «Leche» y «la leche» son el mismo (`PhraseCanonicalizer`).
+- **Tarjeta del panel** con casillas para tachar, **Compartir** (la lista va por WhatsApp a un contacto con el flujo de envío de siempre, siempre confirmado) y **Deshacer** durante unos segundos. Deshacer vuelve la lista a como estaba antes del cambio; no usa el diario de `PanelUndo`, porque las notas no son acciones de Android.
+- **Respuestas habladas:** con «Leer respuestas en voz alta», se leen la lista o las notas, hasta 8 ítems y después «y N más».
+- **En cadenas:** «anotá pan y poné un timer de diez minutos» funciona. Agregar y sacar ítems pueden ir en una cadena; vaciar y compartir, no. «Otra vez» no repite notas y las sugerencias según tus hábitos no sugieren notas.
+- **Ajustes → Notas y listas:** ver, editar y borrar las listas, sus ítems y las notas.
+- **«Lo que no entendí»:** «anotá» deja de contar como mensaje cuando la frase es de notas. Nada va a Instinct, a la bitácora ni al buzón.
+- **Copia de seguridad:** sección «Notas y listas», que se restaura reemplazando o sumando lo que falta.
+- **Centro de salud:** «Cambios en notas y listas» y «Listas y notas consultadas», sin textos.
+
+## Conversación de ida y vuelta
+
+- **Ajuste nuevo en Voz e IA → Respuestas y sugerencias: «Seguir escuchando después de responder»**, con *Nunca*, *Con auriculares o bloqueado* (por defecto) y *Siempre*.
+- **Cuándo se reabre el micrófono:** cuando termina de leer una respuesta en voz alta, o cuando el panel hace una pregunta (una aclaración, un borrador al que le falta un dato, la elección de un contacto). Escucha 6 segundos con el mismo detector de voz; si nadie habla, se cierra sin ruido. Si empezaste a hablar, la espera del silencio final es la de siempre.
+- **Cuándo no:** nunca después de un mensaje, una llamada, algo que fue a Instinct, un texto compartido o un error, ni mientras suena una alarma. Como máximo 3 veces seguidas; un toque en la pantalla o cerrar el panel lo corta.
+- **La píldora lo muestra** con un estado propio («Te sigo escuchando…»); tocarla lo cancela.
+- **Seguimientos con contexto** (2 minutos, en memoria): después del clima, «¿y mañana?», «¿y el finde?», «¿y en Rosario?»; después de la agenda, «¿y mañana?», «¿y el lunes?»; después de una alarma, un timer o un modo temporal, «mejor a las 8» o «que sean veinte» (la corrección por voz de siempre, con confirmación); después de una lista, «agregá también café». Sin un contexto válido, la frase sigue el camino de siempre.
+- **Centro de salud:** «Seguimientos escuchados» y «Seguimientos usados», sin textos.
+
+## Insto aprende de lo que resolvió la IA
+
+- **Chip «¿La próxima vez lo hago sin IA?»** en la tarjeta de resultado cuando el pedido pasó por Decisions, la extracción de Gemini o Groq y terminó en *Hecho* o *Se lo pasé a la app*. Tocarlo guarda la frase en Frases aprendidas: generalizada si tiene una duración, una hora o un porcentaje que se pueda generalizar, o exacta si no.
+- **Nunca se ofrece** para mensajes, llamadas, archivos, citas, borrados, rutinas, Instinct, textos compartidos, cadenas ni correcciones, ni si la frase ya significa otra acción.
+- **No insiste:** si lo ignorás dos veces para la misma frase, o lo mantenés apretado («No preguntar por esto»), no vuelve a aparecer.
+- **Reglas en prueba que se activan:** cuando una regla cumple el criterio de [LOCAL-INTENTS](../LOCAL-INTENTS.md#reglas-en-prueba) (5 coincidencias de 3 días distintos, ninguna diferencia), el Centro de salud muestra **Activar**. Activada, se resuelve en el teléfono; queda guardada y va en la copia de seguridad («Reglas activadas»). **Desactivar** la devuelve a prueba. Nada se activa solo, y una regla con alguna diferencia nunca ofrece Activar.
+- **Centro de salud:** «Frases aprendidas desde la IA» y «Reglas activadas», sin textos.
+
+## Contactos con apodo y memoria de la elección
+
+- **Insto recuerda a quién elegiste:** si «Juan» tenía varias opciones y elegiste a Juan Pérez, la próxima vez lo usa directo, pero la confirmación (llamada o WhatsApp) siempre muestra el nombre completo y el número, y ofrece **«Otro Juan»**. Elegir otro reemplaza el recuerdo.
+- **Apodos:** «guardá a Juan Pérez como el contador», «mamá es María López». Después, «llamá a mamá» o «mandale a la Colo que llego tarde». Un apodo gana sobre la búsqueda en la agenda. Se ven y se olvidan en **Ajustes → Contactos**.
+- **Nunca un número viejo:** se guardan el identificador del contacto y el número, como lo tiene la agenda (las llamadas siguen marcando ese) y en formato internacional para WhatsApp (con el 9 de Argentina). Antes de usarlos se comparan con la agenda: si el contacto se borró o el número cambió, se descarta con un aviso y se busca como siempre.
+- **Siempre con la confirmación de siempre.** Ni un mensaje ni una llamada se hacen sin confirmar. Un recuerdo usado para llamar ahora muestra «¿Llamo a Juan Pérez (número)?» antes de abrir el marcador.
+- **Copia de seguridad:** «Apodos y contactos elegidos». Al restaurar se revisa cada uno contra la agenda de este teléfono; lo que no coincide no se restaura y se avisa.
+- **Centro de salud:** «Contactos por apodo o elección recordada» y «Apodos o elecciones descartados por un cambio en la agenda», sin textos.
+
+## Buscador en Ajustes
+
+- **Buscador arriba de Ajustes** con un índice declarado en un solo lugar (`SettingsIndex`): cada sección y cada ajuste tienen su título y palabras clave. Ignora tildes y mayúsculas y encuentra partes de palabras.
+- **Los resultados** muestran el ajuste y su sección. Tocar uno abre la sección, la lleva a la vista y la marca un momento (sin animación con «reducir movimiento»); la fila dice qué ajuste buscaste.
+- **Por voz, en el teléfono:** «abrí los ajustes del clima», «ajustes de Instinct», «configurá los lugares» abren Insto en esa sección. Si no coincide con ninguna, se abre Ajustes con la búsqueda escrita. Lo que hoy abre los ajustes de Android sigue igual.
+- Una prueba JVM verifica que todas las secciones de Ajustes tengan su entrada en el índice.
+- **Centro de salud:** «Ajustes abiertos por voz», sin textos.
+
+## Interno
+
+- MainViewModel dividido en controladores, sin cambios de comportamiento. Las funciones nuevas viven en controladores propios (`NotesPanel`, `FollowUpListening`, `AiLearnOffers`, `ContactMemoryPanel`).
+
+# Insto 1.39.0
 
 ## Pedidos encadenados
 
@@ -283,7 +336,3 @@ En un teléfono físico queda comprobar una corrida con las claves reales y medi
 - Las copias de seguridad incluyen alias, favoritos y habilitación. Insto vuelve a consultar su disponibilidad en Android al restaurarlos.
 
 [Guía de accesos directos](../APP-SHORTCUTS.md)
-
-## Interno
-
-- MainViewModel dividido en controladores, sin cambios de comportamiento.

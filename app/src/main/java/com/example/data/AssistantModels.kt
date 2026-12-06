@@ -128,4 +128,6 @@ data class AssistantPreferences(
   val habitSuggestions: Boolean = true,
   /** «No sugerir esto» (1.39.0): the keys of the suggestions the person turned off ([com.example.phone.HabitSuggestions.key]). */
   val habitSuggestionsMuted: Set<String> = emptySet(),
+  /** «Seguir escuchando después de responder» (1.40.0). */
+  val followUpListening: com.example.phone.FollowUpMode = com.example.phone.FollowUpMode.PRIVATE,
 )

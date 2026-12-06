@@ -38,6 +38,23 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
   )
   SettingsDescription("Nunca lee mensajes, notificaciones ni lo que va a Instinct. Tocá la tarjeta para callarlo.")
   HorizontalDivider()
+  SettingsGroupHeader("Seguir escuchando después de responder")
+  SettingsChoices(
+    options = com.example.phone.FollowUpMode.entries,
+    selected = prefs.followUpListening,
+    onSelect = { mode -> scope.launch { runCatching { repository.setFollowUpListening(mode) } } },
+    label = { it.label },
+    description = {
+      when (it) {
+        com.example.phone.FollowUpMode.NEVER -> null
+        com.example.phone.FollowUpMode.PRIVATE -> "Después de leer una respuesta o de hacerte una pregunta, escucha 6 segundos si tenés auriculares o la pantalla bloqueada."
+        com.example.phone.FollowUpMode.ALWAYS -> "Siempre escucha 6 segundos después de una respuesta leída o de una pregunta."
+      }
+    },
+  )
+  SettingsDescription("Aceptá seguimientos cortos como «¿y mañana?» o «mejor a las 8». Nunca después de un mensaje, una llamada, " +
+    "algo de Instinct o un error, ni mientras suena una alarma. Tocá la pantalla para cortarlo.")
+  HorizontalDivider()
   SettingsSwitch("Sugerencias según tus hábitos", prefs.habitSuggestions,
     onCheckedChange = { value -> scope.launch { runCatching { repository.setHabitSuggestions(value) } } },
     description = "Hasta 3 atajos según lo que solés pedir a esta hora. Se calculan en el teléfono y no salen de él.")

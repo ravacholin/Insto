@@ -133,6 +133,13 @@ object AndroidBackup {
         PlacesSection(RepositoryPlacesAccess(SavedPlacesRepository(app))),
         InstinctSection(com.example.phone.InstinctBackupStore(app)),
         UserRemindersSection(com.example.phone.AndroidUserReminderAccess(app)),
+        NotesSection(object : NotesAccess {
+          val store = com.example.phone.NotesStore.of(app)
+          override fun read() = store.read()
+          override fun write(book: com.example.phone.NotesBook) = store.replace(book)
+        }),
+        ContactMemorySection(com.example.phone.AndroidContactMemoryAccess(app)),
+        ActivatedRulesSection(com.example.phone.ActivatedRules.store(app)),
       ),
       appVersionName = info?.versionName ?: "",
       appVersionCode = code,

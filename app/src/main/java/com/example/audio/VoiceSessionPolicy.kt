@@ -16,7 +16,13 @@ package com.example.audio
  * Constants were calibrated on real WebRTC VAD decisions over real Spanish speech, in quiet, low-voice and noisy
  * conditions: docs/VOICE-CAPTURE.md and VoiceCaptureTraceTest.
  */
-class VoiceSessionPolicy {
+class VoiceSessionPolicy(
+  /**
+   * How long to wait for a voice before giving up silently. The follow-up listening (1.40.0) waits 6 s; the silence
+   * wait of a recording that already started ([trailingSilenceMs]) is never shortened.
+   */
+  private val initialListenMs: Long = INITIAL_LISTEN_MS,
+) {
   enum class State { LISTENING, RECORDING, SEND, IDLE }
   private var state = State.LISTENING
 
@@ -74,7 +80,7 @@ class VoiceSessionPolicy {
       candidateStartMs = null
     }
     // A candidate in progress may finish confirming after the initial window.
-    if (state == State.LISTENING && candidateStartMs == null && elapsedMs >= INITIAL_LISTEN_MS) state = State.IDLE
+    if (state == State.LISTENING && candidateStartMs == null && elapsedMs >= initialListenMs) state = State.IDLE
   }
 
   /** Manual send: needs detected speech, confirmed or still a candidate. */

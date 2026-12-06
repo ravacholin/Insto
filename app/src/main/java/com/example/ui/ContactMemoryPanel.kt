@@ -1,0 +1,139 @@
+package com.example.ui
+
+import android.Manifest
+import android.app.Application
+import android.content.pm.PackageManager
+import com.example.phone.AndroidContactMemoryAccess
+import com.example.phone.ContactMemory
+import com.example.phone.ContactOption
+import com.example.phone.ContactResolution
+import com.example.phone.ContactSelection
+import com.example.phone.PhoneCommand
+import com.example.phone.PhoneNumbers
+import com.example.phone.PlatformAction
+import com.example.phone.findPhoneContacts
+import com.example.session.SessionState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Contactos con apodo y memoria de la elección on the panel (1.40.0), kept out of [MainViewModel]: «guardá a Juan
+ * Pérez como el contador» / «mamá es María López» (with a choice when the agenda has several), the memory of the
+ * contact chosen among several for a name, and «Otro Juan». The executors use the memory ([AndroidContactMemoryAccess]);
+ * every call and every message keeps its usual confirmation.
+ */
+internal class ContactMemoryPanel(
+  private val app: Application,
+  private val scope: CoroutineScope,
+  private val host: Host,
+) {
+  interface Host {
+    val generation: Long
+    var state: FloatingAssistantState
+    fun transition(to: SessionState): Boolean
+    /** Runs [command] through the panel's usual path again (checks, confirmations). */
+    fun rerun(command: PhoneCommand)
+    /** The pending confirmation is dropped without running anything. */
+    fun dropConfirmation()
+  }
+
+  private val memory by lazy { AndroidContactMemoryAccess(app) }
+  /** A nickname waiting for the person to choose among the agenda's options. */
+  private var pendingNickname: String? = null
+  /** The order «Otro Juan» runs again, without the remembered choice. */
+  private var rechooseCommand: PhoneCommand? = null
+
+  /** A nickname order; false when [text] is not one. */
+  fun handle(text: String): Boolean {
+    val order = ContactMemory.parseNickname(text) ?: return false
+    if (app.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+      host.state = host.state.copy(mode = FloatingMode.IDLE, needsContacts = true, error = null, text = "", transcript = null,
+        status = "Permití el acceso a tus contactos para guardar el apodo.")
+      host.transition(SessionState.AWAITING_CLARIFICATION)
+      return true
+    }
+    val generation = host.generation
+    host.state = host.state.copy(mode = FloatingMode.SENDING, status = "Buscando a ${order.contact}…", error = null)
+    scope.launch {
+      val selection = withContext(Dispatchers.IO) {
+        runCatching { app.findPhoneContacts(order.contact).let { (c, t) -> c to ContactSelection.resolve(order.contact, c, t) } }.getOrNull()
+      }
+      if (generation != host.generation) return@launch
+      val (candidates, resolution) = selection ?: (emptyList<ContactOption>() to ContactResolution.Missing)
+      when (resolution) {
+        is ContactResolution.Number -> save(order.nickname, candidates.first { PhoneNumbers.canonical(it.number) == resolution.value })
+        is ContactResolution.Choose -> {
+          pendingNickname = order.nickname
+          host.state = host.state.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null,
+            status = "¿A cuál de tus contactos guardo como «${order.nickname}»?", contactOptions = resolution.options)
+          host.transition(SessionState.AWAITING_CLARIFICATION)
+        }
+        ContactResolution.Refine, ContactResolution.Missing -> {
+          host.state = host.state.copy(mode = FloatingMode.IDLE, status = null, text = "", transcript = null,
+            error = "No encontré a «${order.contact}» en tus contactos. No guardé ningún apodo.")
+          host.transition(SessionState.FAILED)
+        }
+      }
+    }
+    return true
+  }
+
+  private fun save(nickname: String, option: ContactOption) {
+    val generation = host.generation
+    scope.launch {
+      val entry = withContext(Dispatchers.IO) { runCatching { memory.saveNickname(nickname, option) }.getOrNull() }
+      if (generation != host.generation) return@launch
+      if (entry == null) {
+        host.state = host.state.copy(mode = FloatingMode.IDLE, status = null, error = "No pude guardar el apodo. Volvé a intentarlo.")
+        host.transition(SessionState.FAILED)
+        return@launch
+      }
+      host.state = host.state.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null, contactOptions = emptyList(),
+        status = "Listo: «${entry.label}» es ${ContactMemory.shown(entry, whatsapp = false)}.")
+      host.transition(SessionState.COMPLETED)
+    }
+  }
+
+  /** A contact was chosen: for a pending nickname it saves it (true); otherwise the choice is remembered for [pending]. */
+  fun chosen(option: ContactOption, pending: PhoneCommand?): Boolean {
+    pendingNickname?.let { nickname ->
+      pendingNickname = null
+      host.state = host.state.copy(contactOptions = emptyList())
+      save(nickname, option)
+      return true
+    }
+    val query = when {
+      pending is PhoneCommand.Dial -> pending.target
+      pending is PhoneCommand.Platform && pending.action == PlatformAction.MESSAGE_SEND -> pending.argument
+      else -> null
+    }?.takeIf { PhoneNumbers.canonical(it) == null } ?: return false
+    scope.launch(Dispatchers.IO) { runCatching { memory.rememberChoice(query, option) } }
+    return false
+  }
+
+  /** A result used a remembered choice: keep what «Otro …» runs again. */
+  fun offered(name: String?, command: PhoneCommand?) {
+    rechooseCommand = command.takeIf { name != null }
+    host.state = host.state.copy(contactRechoose = name?.let { "Otro ${it.replaceFirstChar(Char::uppercase)}" })
+  }
+
+  /** «Otro Juan»: the confirmation goes and the agenda's options show again; the next choice replaces the memory. */
+  fun rechoose(): Boolean {
+    val command = rechooseCommand ?: return false
+    val name = when (command) {
+      is PhoneCommand.Dial -> command.target
+      is PhoneCommand.Platform -> command.argument
+      else -> null
+    } ?: return false
+    rechooseCommand = null
+    AndroidContactMemoryAccess.skipNext = ContactMemory.keyOf(name)
+    host.dropConfirmation()
+    host.state = host.state.copy(contactRechoose = null)
+    host.rerun(command)
+    return true
+  }
+
+  fun forget() { pendingNickname = null; rechooseCommand = null }
+}

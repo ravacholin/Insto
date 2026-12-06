@@ -43,6 +43,7 @@ class AssistantPreferencesRepository(private val context: Context) {
     val OPEN_KEYBOARD_WITH_ASSISTANT = booleanPreferencesKey("open_keyboard_with_assistant")
     val LOCAL_TRANSCRIPTION_FALLBACK = booleanPreferencesKey("local_transcription_fallback")
     val ANSWER_SPEECH = stringPreferencesKey("answer_speech")
+    val FOLLOW_UP_LISTENING = stringPreferencesKey("follow_up_listening")
     val HABIT_SUGGESTIONS = booleanPreferencesKey("habit_suggestions")
     val HABIT_SUGGESTIONS_MUTED = stringPreferencesKey("habit_suggestions_muted")
     val RECENT_LOGS = stringPreferencesKey("recent_logs_json")
@@ -149,6 +150,10 @@ class AssistantPreferencesRepository(private val context: Context) {
     context.assistantDataStore.edit { it[Keys.ANSWER_SPEECH] = mode.name }
   }
 
+  suspend fun setFollowUpListening(mode: com.example.phone.FollowUpMode) {
+    context.assistantDataStore.edit { it[Keys.FOLLOW_UP_LISTENING] = mode.name }
+  }
+
   suspend fun setHabitSuggestions(enabled: Boolean) {
     context.assistantDataStore.edit { it[Keys.HABIT_SUGGESTIONS] = enabled }
   }
@@ -235,7 +240,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       "open_keyboard_with_assistant" to BackupType.BOOLEAN,
       "early_transcription" to BackupType.BOOLEAN, "local_transcription_fallback" to BackupType.BOOLEAN,
       "answer_speech" to BackupType.STRING, "habit_suggestions" to BackupType.BOOLEAN,
-      "habit_suggestions_muted" to BackupType.STRING,
+      "habit_suggestions_muted" to BackupType.STRING, "follow_up_listening" to BackupType.STRING,
     )
   }
 
@@ -322,6 +327,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       openKeyboardWithAssistant = prefs[Keys.OPEN_KEYBOARD_WITH_ASSISTANT] ?: true,
       localTranscriptionFallbackEnabled = prefs[Keys.LOCAL_TRANSCRIPTION_FALLBACK] ?: true,
       answerSpeech = com.example.speech.AnswerSpeechMode.of(prefs[Keys.ANSWER_SPEECH]),
+      followUpListening = com.example.phone.FollowUpMode.of(prefs[Keys.FOLLOW_UP_LISTENING]),
       habitSuggestions = prefs[Keys.HABIT_SUGGESTIONS] ?: true,
       habitSuggestionsMuted = com.example.phone.HabitSuggestions.decodeMuted(prefs[Keys.HABIT_SUGGESTIONS_MUTED]),
     )

@@ -70,7 +70,7 @@ class FloatingVoiceCapture internal constructor(
   )
   /** A speculative copy of the utterance until [lastSpeechMs]; [delivered] once its listener has it. */
   private class Speculation(val lastSpeechMs: Long, val file: File) { var delivered = false }
-  private class Session(val input: CaptureInput, val listener: SpeculationListener?) {
+  private class Session(val input: CaptureInput, val listener: SpeculationListener?, val initialListenMs: Long = VoiceSessionPolicy.INITIAL_LISTEN_MS) {
     var output: File? = null
     var directory: File? = null
     /** Guarded by the session: speculations, the current one and whether the session ended. */
@@ -91,12 +91,14 @@ class FloatingVoiceCapture internal constructor(
   @Volatile private var speculationListener: SpeculationListener? = null
 
   override fun setSpeculationListener(listener: SpeculationListener?) { speculationListener = listener }
+  @Volatile private var initialListen: Long? = null
+  override fun setInitialListen(millis: Long?) { initialListen = millis }
   override val snapshot: Snapshot get() = active?.snapshot ?: lastSnapshot
 
   override fun start(): Result<Unit> = runCatching {
     cancel()
     lastSnapshot = Snapshot()
-    val session = Session(openInput(), speculationListener)
+    val session = Session(openInput(), speculationListener, initialListen ?: VoiceSessionPolicy.INITIAL_LISTEN_MS)
     active = session
     val detector = newDetector()
     try {
@@ -123,7 +125,7 @@ class FloatingVoiceCapture internal constructor(
   }.onFailure { cancel() }
 
   private fun capture(session: Session, detector: SpeechDetector) {
-    val policy = VoiceSessionPolicy()
+    val policy = VoiceSessionPolicy(session.initialListenMs)
     // Before confirmation: the pre-roll plus the unconfirmed candidate, so first syllables are kept.
     val pending = ArrayDeque<ShortArray>()
     val frame = ShortArray(FRAME_SAMPLES)

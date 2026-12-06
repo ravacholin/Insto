@@ -1,0 +1,147 @@
+package com.example.ui
+
+import java.text.Normalizer
+import java.util.Locale
+
+/**
+ * The search index of Ajustes (1.40.0), declared in one place: every section of [screens.AssistantSettingsScreen] and
+ * the settings inside it, each with its title and the words it is also found by. Pure, so a JVM test checks that every
+ * section of the screen has an entry. The search ignores accents and capitals and matches parts of words.
+ */
+object SettingsIndex {
+  data class Section(val key: String, val title: String, val group: String, val keywords: String = "")
+
+  data class Setting(val section: String, val title: String, val keywords: String = "")
+
+  data class Hit(val section: Section, val setting: Setting?)
+
+  val sections: List<Section> = listOf(
+    Section("assistant", "Asistente predeterminado", "Activación", "asistente predeterminado boton inicio mantener apretado rol"),
+    Section("screen", "Lo que hay en pantalla", "Activación", "captura pantalla screenshot leer pantalla"),
+    Section("accessibility", "Accesibilidad", "Activación", "accesibilidad reloj alarma servicio permisos"),
+    Section("providers", "Reconocimiento e interpretación", "Voz e IA", "groq gemini clave api transcripcion proveedores ia"),
+    Section("weather", "SMN y clima", "Voz e IA", "clima tiempo temperatura sensacion termica lluvia pronostico localidad smn alias"),
+    Section("phrases", "Frases aprendidas", "Voz e IA", "atajos palabras ensenar frases aprendidas"),
+    Section("answers", "Respuestas y sugerencias", "Voz e IA", "leer voz alta respuestas auriculares habitos sugerencias seguir escuchando"),
+    Section("places", "Lugares", "Voz e IA", "casa trabajo wifi ubicacion llegar salir lugares"),
+    Section("reminders", "Recordatorios", "Voz e IA", "recordame avisame cuando desbloquee auriculares cargador wifi bateria"),
+    Section("notes", "Notas y listas", "Voz e IA", "notas listas super compras anotar tachar"),
+    Section("contacts", "Contactos", "Voz e IA", "contactos apodos mama papa elegido recordar contacto"),
+    Section("shortcuts", "Accesos directos", "Voz e IA", "apps atajos shortcuts accesos directos"),
+    Section("alarmvoice", "Callar alarma con la voz", "Voz e IA", "alarma callar voz posponer"),
+    Section("direct_instinct", "Envío directo a Instinct", "Instinct", "fidelo audio texto palabras clave instinct envio directo"),
+    Section("proposals", "Propuestas de Instinct", "Instinct", "propuestas instinct sugerencias acciones"),
+    Section("omniremote", "Omniremote", "Instinct", "control remoto tv dispositivos omniremote casa"),
+    Section("driving", "Modo auto y Bluetooth", "Conducción y sonido", "auto manejar bluetooth conduccion contacto de manejo"),
+    Section("night", "Horario nocturno", "Conducción y sonido", "noche nocturno dormir silencio horario"),
+    Section("feedback", "Sonido y vibración", "Conducción y sonido", "sonido vibracion tonos avisos sonoros manos libres"),
+    Section("health", "Centro de salud", "Mantenimiento", "salud diagnostico contadores reglas en prueba activar"),
+    Section("backup", "Copia de seguridad y restauración", "Mantenimiento", "copia seguridad respaldo exportar importar restaurar backup"),
+    Section("activity", "Actividad reciente", "Mantenimiento", "actividad historial registros"),
+  )
+
+  val settings: List<Setting> = listOf(
+    Setting("assistant", "Usar Insto como asistente", "predeterminado"),
+    Setting("screen", "Leer la pantalla", "captura"),
+    Setting("accessibility", "Servicio de accesibilidad", "reloj alarma timer"),
+    Setting("providers", "Clave de Groq", "transcripcion"),
+    Setting("providers", "Clave de Gemini", "interpretacion"),
+    Setting("weather", "Localidad habitual", "ciudad ubicacion"),
+    Setting("weather", "Alias del clima", "alias"),
+    Setting("phrases", "Editar frases", "atajos"),
+    Setting("answers", "Leer respuestas en voz alta", "voz auriculares"),
+    Setting("answers", "Seguir escuchando después de responder", "conversacion seguimiento microfono ida y vuelta"),
+    Setting("answers", "Sugerencias según tus hábitos", "habitos"),
+    Setting("places", "Casa", "wifi"),
+    Setting("places", "Trabajo", "wifi"),
+    Setting("reminders", "Recordatorios guardados", "avisos"),
+    Setting("notes", "Listas", "super compras"),
+    Setting("notes", "Notas sueltas", "anotar"),
+    Setting("contacts", "Apodos", "mama papa contador"),
+    Setting("contacts", "Contactos elegidos", "recordar eleccion"),
+    Setting("shortcuts", "Atajos de apps", "shortcuts"),
+    Setting("alarmvoice", "Callar alarma con la voz", "posponer"),
+    Setting("direct_instinct", "Palabras de envío directo", "fidelo"),
+    Setting("proposals", "Propuestas de Instinct", "sugerencias"),
+    Setting("omniremote", "Dispositivos", "tv"),
+    Setting("driving", "Voz automática con el Bluetooth del auto", "bluetooth"),
+    Setting("driving", "Contacto de manejo", "contacto"),
+    Setting("night", "Horario nocturno", "silencio"),
+    Setting("feedback", "Sonidos de aviso", "tonos manos libres"),
+    Setting("feedback", "Volver a la app anterior", "boomerang"),
+    Setting("health", "Reglas en prueba", "activar desactivar"),
+    Setting("backup", "Exportar configuración", "respaldo"),
+    Setting("backup", "Importar configuración", "restaurar"),
+    Setting("activity", "Borrar historial", "registros"),
+  )
+
+  fun normalized(text: String): String =
+    Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "")
+      .replace(Regex("[^a-z0-9ñ ]"), " ").replace(Regex("\\s+"), " ").trim()
+
+  fun section(key: String): Section? = sections.firstOrNull { it.key == key }
+
+  private fun matches(haystack: String, words: List<String>): Boolean {
+    val hay = normalized(haystack).split(' ')
+    return words.all { w -> hay.any { it.contains(w) } }
+  }
+
+  /** Settings first (with their section), then sections, for [query]; every word must appear, in part. */
+  fun search(query: String): List<Hit> {
+    val words = normalized(query).split(' ').filter { it.length >= 2 }
+    if (words.isEmpty()) return emptyList()
+    val bySection = sections.associateBy { it.key }
+    val inSettings = settings.filter { s ->
+      val section = bySection[s.section] ?: return@filter false
+      matches("${s.title} ${s.keywords} ${section.title}", words)
+    }.map { Hit(bySection.getValue(it.section), it) }
+    val inSections = sections.filter { matches("${it.title} ${it.keywords} ${it.group}", words) }.map { Hit(it, null) }
+    return (inSettings + inSections).distinct().take(MAX_HITS)
+  }
+
+  const val MAX_HITS = 12
+
+  // ---- «abrí los ajustes del clima», «ajustes de Instinct», «configurá los lugares» ----
+
+  /** Where a spoken order opens Ajustes: a section ([sectionKey]) or a search with [query] typed. */
+  data class Target(val sectionKey: String?, val query: String)
+
+  private val open = Regex("^(?:abri|abrime|abrir|mostrame|mostra|anda a|ir a|llevame a)\\s+(?:los\\s+|la\\s+)?(?:ajustes|configuracion|opciones)(?:\\s+de\\s+insto)?(?:\\s+(?:de|del|de la|de los|de las|sobre)\\s+(.+))?$")
+  private val bare = Regex("^(?:ajustes|configuracion)\\s+(?:de|del|de la|de los|de las)\\s+(.+)$")
+  private val configure = Regex("^(?:configura|configurame|configurar)\\s+(?:el\\s+|la\\s+|los\\s+|las\\s+|mis\\s+|mi\\s+)?(.+)$")
+
+  /**
+   * The order in [text], or null. [androidSettings] says the phone's own parser already reads it («abrí los ajustes de
+   * wifi» opens Android's settings): then it is left as it was.
+   */
+  fun parseVoice(text: String, androidSettings: Boolean = false): Target? {
+    // What already opened Android's settings keeps doing it.
+    if (androidSettings || text.any { it == '?' || it == '¿' }) return null
+    val n = normalized(text).removePrefix("che ").removeSuffix(" por favor").trim()
+    configure.matchEntire(n)?.let { c ->
+      // «Configurá los lugares»: only a short subject that names a section; «configurá una alarma…» is not this.
+      val subject = c.groupValues[1].trim()
+      if (subject.any(Char::isDigit) || subject.split(' ').size > 3) return null
+      return bestSection(subject)?.let { Target(it.key, subject) }
+    }
+    val m = open.matchEntire(n) ?: bare.matchEntire(n) ?: return null
+    val subject = m.groupValues.getOrNull(1).orEmpty().trim()
+    if (subject.isEmpty()) return if (!n.contains("insto")) null else Target(null, "")
+    val hit = bestSection(subject)
+    return Target(hit?.key, subject)
+  }
+
+  /** The section [subject] names: by title or keyword, the best single section. */
+  fun bestSection(subject: String): Section? {
+    val words = normalized(subject).split(' ').filter { it.length >= 3 && it !in stopWords }
+    if (words.isEmpty()) return null
+    val scored = sections.map { s ->
+      val hay = normalized("${s.title} ${s.keywords}").split(' ')
+      s to words.count { w -> hay.any { it.startsWith(w) || w.startsWith(it) && it.length >= 4 } }
+    }.filter { it.second > 0 }
+    val best = scored.maxOfOrNull { it.second } ?: return null
+    return scored.filter { it.second == best }.singleOrNull()?.first
+  }
+
+  private val stopWords = setOf("los", "las", "del", "con", "para", "mis", "que")
+}

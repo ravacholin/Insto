@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -21,6 +22,7 @@ import com.example.phone.LocalCounterDays
 import com.example.phone.LocalCounters
 import com.example.phone.LocalCountersStore
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Centro de salud: p50 and p95 of the voice latency, per day and stage. Read off the main thread. */
@@ -154,19 +156,30 @@ internal fun ShadowRulesHealthSection() {
     stats = withContext(Dispatchers.IO) { runCatching { com.example.phone.MissedRequestStore.of(context).read().shadow }.getOrNull() }
   }
   val loaded = stats ?: return
+  val rulesStore = remember { com.example.phone.ActivatedRules.store(context) }
+  var activated by remember { mutableStateOf(com.example.phone.ActivatedRules.current) }
+  val scope = rememberCoroutineScope()
+  fun change(id: String, on: Boolean) = scope.launch {
+    activated = withContext(Dispatchers.IO) {
+      runCatching { if (on) rulesStore.activate(id) else rulesStore.deactivate(id); rulesStore.read() }.getOrDefault(activated)
+    }
+  }
   val trial = com.example.phone.LocalRules.registry.filter { it.state == com.example.phone.LocalRules.State.SHADOW }
   if (trial.isEmpty()) {
     Text("No hay reglas en prueba.")
     return
   }
-  Text("Se comparan con lo que hizo la IA; no ejecutan nada. Se activan en una versión posterior con 5 coincidencias " +
+  Text("Se comparan con lo que hizo la IA; no ejecutan nada hasta que las activás. «Activar» aparece con 5 coincidencias " +
     "de 3 días distintos y ninguna diferencia.", style = MaterialTheme.typography.bodySmall)
   trial.forEach { rule ->
     val s = loaded[rule.id] ?: com.example.phone.AiResolved.RuleStats()
+    val on = rule.id in activated
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(rule.id, style = MaterialTheme.typography.titleSmall)
       Text("Coincide ${s.matches} · difiere ${s.differences} · sin veredicto ${s.noVerdict}" +
-        if (s.ready()) " · lista para revisar" else "")
+        when { on -> " · activada"; s.ready() -> " · lista para activar"; else -> "" })
+      if (on) TextButton(onClick = { change(rule.id, false) }) { Text("Desactivar") }
+      else if (com.example.phone.ActivatedRules.canActivate(rule, s, activated)) TextButton(onClick = { change(rule.id, true) }) { Text("Activar") }
       s.recentDifferences.forEach { Text("Difirió: «$it»", style = MaterialTheme.typography.bodySmall) }
     }
   }
