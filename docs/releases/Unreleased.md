@@ -3,6 +3,30 @@
 - Los acuses de ejecución del buzón quedan pendientes en el diario hasta que la bitácora confirma el evento. Se correlacionan por el UUID de la orden.
 - El router registra el resultado de la interpretación y el Centro de salud distingue los rechazos semánticos, las fallas técnicas y la publicación en la bitácora.
 
+## Duraciones habladas en local
+
+- **«Media hora», «hora y media», «un cuarto de hora» se entienden en el teléfono.** `CommandDuration` lee, solas o combinadas con las cantidades de siempre: «media hora» (30 min), «una hora y media» o «hora y media» (1 h 30), «dos horas y media», «un cuarto de hora» (15 min), «tres cuartos de hora» (45 min), «una hora y cuarto», «un minuto y medio», «medio minuto», «una hora y veinte minutos». Antes terminaban en Decisions o Gemini.
+- **Sirve en todos los lugares que piden una duración:** temporizadores («poné un temporizador de media hora», «timer de un cuarto de hora para fideos»), modos temporales («No molestar por una hora y media»), la duración de un evento, el borrador que pide el dato que falta, las frases aprendidas con duración («El fideo en media hora») y la corrección por voz («mejor media hora»).
+- **«A las ocho y media» sigue siendo una hora del reloj:** sin unidad no hay duración, así que alarmas y eventos no cambian. Si sobra cualquier texto que no es parte de la duración, no se interpreta como tal.
+- El borrador de calendario (`ConversationSession`) y el control semántico (`SemanticCommandGuard`) usan el mismo patrón: el control ya no confunde «una hora y media» con «una hora».
+
+## Desbloquear y seguir
+
+- **Con el teléfono bloqueado, el panel pide el desbloqueo y sigue solo.** Cuando un pedido ya interpretado se frena únicamente por el bloqueo (una acción que abre una pantalla, la consulta del calendario, abrir un evento, un acceso directo), el panel dice «Desbloqueá para seguir…», deja visible *Cancelar* y pide a Android que muestre el desbloqueo.
+- **Al desbloquear se reanuda el mismo pedido**, sin volver a transcribir ni a llamar a Gemini o Groq, con las confirmaciones, permisos y comprobaciones de siempre: si necesitaba confirmación, se muestra después del desbloqueo.
+- **Si se cancela o falla**, el pedido queda como antes (texto o audio retenido y el mensaje de error) y no se ejecuta nada.
+- **Nunca un pedido viejo:** vive solo en memoria y se descarta a los 60 s, al cerrar el panel, con otro pedido o si cambia el intento de desbloqueo. Todo pasa por un único lugar, `UnlockThenResume`.
+- **Propuestas de Instinct desde la notificación:** con el teléfono bloqueado y una acción que necesita la pantalla, *Confirmar* abre el panel, pide el desbloqueo y sigue con el flujo de la propuesta, con su confirmación. Si se cancela, la propuesta vuelve a su notificación. Los niveles de autonomía y lo que Instinct puede hacer bloqueado no cambian.
+- **Centro de salud:** cuenta «Pedidos reanudados tras desbloquear» y «Desbloqueos cancelados», sin textos. En Android 7 (sin esta función del sistema) todo sigue como antes.
+
+## «Otra vez» y «lo mismo que ayer»
+
+- **Repetir por voz.** «Otra vez», «de nuevo», «repetilo», «repetí lo último», «lo mismo», «hacé lo mismo» (con «che», «dale», «bueno» o «a ver» adelante y «por favor» al final) repiten la última acción del panel que terminó en *Hecho* o *Se lo pasé a la app*, si fue hace menos de 12 horas. «Lo de ayer» o «lo mismo que ayer» buscan la de ayer más cercana a esta hora (±90 min); «lo mismo que anoche», la de anoche (de 18 a 4).
+- **Solo frases completas, sin modelo:** las lee un analizador local (`ActionRepeatParser`). Si la frase trae algo más («otra vez la alarma pero a las 8», «no lo hagas otra vez») no es una repetición y sigue el camino de siempre, con `RequestSafetyPolicy`.
+- **Siempre se muestra antes:** «Repetir: Alarma 7:00» con *Confirmar* y *Cancelar*. Una fecha que ya pasó no se mueve sola: se pide editarla. Si hay varias acciones de ayer que encajan, se ofrecen hasta tres para tocar (o elegir por voz, «la segunda»); nunca elige sola. La ejecución nueva queda en el diario vinculada a la original (columna `parent`, como la corrección).
+- **Lo que nunca se repite:** llamadas, mensajes, archivos, borrado de eventos, órdenes de Instinct o lo que se le mandó, y lo que terminó en *No se pudo* o *No pude confirmarlo*: «Eso no lo repito; pedímelo de nuevo.» Si no hay nada que sirva: «No encuentro nada para repetir.» No va a Gemini, y «Lo que no entendí» no guarda estas frases.
+- No es la corrección por voz («mejor a las 7:30»), que no cambia.
+
 ## Corregir la última acción con la voz
 
 - **«No, mejor a las 7:30» corrige lo último que hizo el panel.** Durante 120 s después de una alarma, un temporizador, un volumen o brillo con valor, un modo temporal sin vencimiento absoluto o un evento de calendario, una frase corta cambia ese mismo comando: «mejor 7 y media», «que sea a las 8», «sumale diez minutos», «que sean quince», «sacale dos minutos», «un poco más», «más bajo», «al 20», «mejor por una hora», «pasalo a mañana». Lo interpreta un analizador local y determinista (`ActionCorrectionParser`), sin modelo; si no está seguro, no es una corrección y el pedido sigue el camino de siempre.
