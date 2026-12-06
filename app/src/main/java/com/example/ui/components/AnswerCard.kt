@@ -35,6 +35,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.phone.InfoAction
@@ -169,10 +170,21 @@ private fun AnswerRow(row: InfoAnswer.Row) {
     return
   }
   if (row.note == null) {
-    // A name and its value on one line: «Sensación térmica    26,1 °C».
+    if (stacksValueBelow(row.text)) {
+      // A long value («Parcialmente nublado con llovizna en la hora») goes under its name, at full width: side by
+      // side it squeezed the name into one letter per line.
+      Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(lead, style = type.bodyLarge, color = colors.onSurfaceVariant)
+        Text(row.text, style = type.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+      }
+      return
+    }
+    // A name and its value on one line: «Sensación térmica    26,1 °C». Both share the width, so neither can push
+    // the other down to a sliver.
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
       Text(lead, style = type.bodyLarge, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
-      Text(row.text, style = type.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface)
+      Text(row.text, style = type.titleMedium, fontWeight = FontWeight.SemiBold, color = colors.onSurface,
+        textAlign = TextAlign.End, modifier = Modifier.weight(1f, fill = false))
     }
     return
   }
@@ -183,3 +195,8 @@ private fun AnswerRow(row: InfoAnswer.Row) {
     Text(row.note, style = type.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
   }
 }
+
+/** A value longer than a short datum («24,2 °C», «no se calcula», «sin dato del SMN») goes under its name. */
+internal fun stacksValueBelow(value: String): Boolean = value.length > STACK_VALUE_AFTER
+
+private const val STACK_VALUE_AFTER = 16
