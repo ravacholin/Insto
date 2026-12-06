@@ -166,9 +166,8 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
           .removeSurrounding("\"").removeSurrounding("“", "”").removeSurrounding("«", "»")
       }
     }
-    val quantity = "[a-z0-9]+(?: y [a-z]+)? (?:horas?|minutos?|segundos?)"
-    val duration = Regex("(?:que dure |durante |y (?:que dure )?)(media hora|$quantity(?: (?:y )?$quantity)*)$").find(syntax)
-    if (duration != null) draft.duration = if (duration.groupValues[1] == "media hora") "treinta minutos" else duration.groupValues[1]
+    val duration = Regex("(?:que dure |durante |y (?:que dure )?)(${CommandDuration.PATTERN})$").find(syntax)
+    if (duration != null) draft.duration = duration.groupValues[1]
     val timeSyntax = syntax.substring(0, duration?.range?.first ?: syntax.length).trimEnd()
     val explicitTime = Regex("(?:\\ba las? |^mejor (?:a las? )?)(${ClockTime.PATTERN})(?=$|[ ,.!?])").find(timeSyntax)
     val time = explicitTime ?: if (!fresh) {

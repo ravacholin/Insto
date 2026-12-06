@@ -149,7 +149,7 @@ object SemanticCommandGuard {
   internal data class Day(val phrase: String, val offset: Int)
 
   private const val NUMBER = "(?:[0-9]+|[a-z]+(?: y [a-z]+)?)"
-  private val durationPhrase = Regex("\\b((?:$NUMBER (?:horas?|minutos?|segundos?)(?: y )?)+)")
+  private val durationPhrase = Regex("\\b(${CommandDuration.PATTERN})(?![a-z0-9])")
   private val explicitPercent = Regex("\\b($NUMBER) ?(?:%|por ciento)")
   private val contextualPercent = Regex("\\b(?:al?|en) ($NUMBER)\\b(?! ?(?:%|por ciento|horas?|minutos?|segundos?|de la|y media|y cuarto|:))")
   private val levelTopic = Regex("\\b(?:volumen|sonido|brillo)\\b")
