@@ -138,7 +138,7 @@ class FloatingOverlayTest {
     var manual = false
     composeRule.setContent {
       PingAssistTheme {
-        AssistOverlayScreen(FloatingAssistantState(proposalsWaiting = 1,
+        AssistOverlayScreen(FloatingAssistantState(proposalsWaiting = 1, geminiConfigured = true,
           autoSendHealth = com.example.assist.AutoSendHealth.Status(
             com.example.assist.AutoSendHealth.State.NEEDS_REVIEW, "No se confirmó el último envío")),
           true, true, {}, {}, {}, {}, {}, onManualSend = { manual = true })
