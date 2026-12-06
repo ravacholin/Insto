@@ -2,6 +2,10 @@ package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
@@ -24,7 +28,6 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -37,6 +40,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -106,6 +111,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.phone.AppOption
@@ -195,8 +201,6 @@ fun AssistOverlayScreen(
   onInfoAction: (com.example.phone.InfoAction) -> Unit = {},
   autoFocusText: Boolean = false,
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) {
-  var showExamples by rememberSaveable { mutableStateOf(false) }
-  var setupExpanded by rememberSaveable { mutableStateOf(false) }
   var confirmDiscard by remember { mutableStateOf(false) }
   val context = LocalContext.current
   val colors = MaterialTheme.colorScheme
@@ -270,6 +274,13 @@ fun AssistOverlayScreen(
     if (state.needsGroqKey) add(SetupItem(stringResource(R.string.overlay_setup_groq), null, onConfigureGroq))
   }
 
+  // A failing auto-send blocks sending, so the notices strip opens by itself while it lasts; otherwise it starts closed.
+  val autoSendNotice = state.autoSendHealth
+    ?.takeIf { !state.screenshotSelected && it.state != com.example.assist.AutoSendHealth.State.READY }
+    ?.let { AutoSendNotice("${it.state.title}. ${it.reason}", it.lastUncertain) }
+  var noticesExpanded by rememberSaveable(autoSendNotice != null) { mutableStateOf(autoSendNotice != null) }
+  val reducedMotion = rememberReducedMotion()
+
   // The panel rises from the bottom edge and settles: one curve, no bounce.
   val entrance = remember { Animatable(0f) }
   LaunchedEffect(Unit) { entrance.animateTo(1f, tween(InstoMotion.Long, easing = InstoMotion.Emphasized)) }
@@ -335,15 +346,18 @@ fun AssistOverlayScreen(
             }
           }
 
-          if (setupItems.isNotEmpty()) {
-            SetupChip(setupItems, setupExpanded, enabled = !busy) { setupExpanded = !setupExpanded }
+          if (setupItems.isNotEmpty() || state.proposalsWaiting > 0 || autoSendNotice != null) {
+            NoticesStrip(
+              setupItems = setupItems,
+              proposalsWaiting = state.proposalsWaiting,
+              autoSend = autoSendNotice,
+              expanded = noticesExpanded,
+              enabled = !busy,
+              manualSendEnabled = idleControls,
+              reducedMotion = reducedMotion,
+              onManualSend = onManualSend,
+            ) { noticesExpanded = !noticesExpanded }
           }
-
-          if (state.proposalsWaiting > 0) Text(
-            if (state.proposalsWaiting == 1) stringResource(R.string.overlay_proposal_waiting_one)
-            else stringResource(R.string.overlay_proposal_waiting_many, state.proposalsWaiting),
-            color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier.testTag("overlay_proposals_waiting"))
 
           if (state.workflowLines.isNotEmpty()) {
             Text(state.workflowLines.joinToString("\n"), style = MaterialTheme.typography.bodyMedium)
@@ -369,8 +383,12 @@ fun AssistOverlayScreen(
           }
 
           state.transcript?.let {
-            Text(stringResource(R.string.overlay_heard, it), color = colors.onSurfaceVariant,
-              style = MaterialTheme.typography.bodyMedium, maxLines = 3)
+            // The phrase itself, quoted; TalkBack still hears «Escuché: …» for context.
+            val heard = stringResource(R.string.overlay_heard, it)
+            Text("\u00AB$it\u00BB", color = colors.onSurface, style = MaterialTheme.typography.titleMedium,
+              maxLines = 3, overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.reveal(reducedMotion, 0).semantics { contentDescription = heard }
+                .testTag("overlay_transcript"))
           }
           if (com.example.BuildConfig.DEBUG) state.voiceLatency?.takeIf { it.finalizationMs != null }?.let {
             Text(it.summary(), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
@@ -441,34 +459,20 @@ fun AssistOverlayScreen(
             }
           }
 
-          state.autoSendHealth?.takeIf { !state.screenshotSelected && it.state != com.example.assist.AutoSendHealth.State.READY }?.let { health ->
-            Text("${health.state.title}. ${health.reason}", color = colors.onSurfaceVariant,
-              style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_autosend_health"))
-            OutlinedButton(onClick = onManualSend, enabled = idleControls,
-              modifier = Modifier.testTag("overlay_manual_send")) {
-              Text(stringResource(if (health.lastUncertain) R.string.overlay_manual_review else R.string.overlay_manual_send))
-            }
-          }
-
           state.recent?.let { recent ->
             // Enabled by the view model's own rule ([RecentActions.blocked]), the one its execution checks.
             com.example.ui.components.RecentActionsList(recent, recentCallbacks)
           }
-          // Discreet: the history and the quick actions, only with nothing else going on.
+          // Suggestions at one touch (learned phrases, the history, examples), only with nothing else going on.
           if (idleControls && state.recent == null && !state.screenshotSelected && state.instinctChoice == null &&
             !state.needsConfirmation && !state.workflowActive && state.text.isBlank()) {
-            TextButton(onClick = onOpenRecent, modifier = Modifier.testTag("overlay_recent_open")) {
-              Text(stringResource(R.string.overlay_recent_open), style = MaterialTheme.typography.labelLarge)
-            }
-          }
-          if (idleControls && !state.screenshotSelected) {
-            ExamplesSection(
-              expanded = showExamples,
-              onToggle = { showExamples = !showExamples },
+            SuggestionsRow(
               learnedPhrases = learnedPhrases,
-              onPick = { example ->
+              reducedMotion = reducedMotion,
+              onOpenRecent = onOpenRecent,
+              onPick = { phrase ->
                 onTextFocus()
-                onTextChange(example)
+                onTextChange(phrase)
               },
             )
           }
@@ -539,6 +543,7 @@ fun AssistOverlayScreen(
           listening = listening,
           canSend = canSend,
           simpleMode = simpleMode,
+          reducedMotion = reducedMotion,
           onAttach = { focus.clearFocus(); keyboard?.hide(); onAttach() },
           onScreenshot = onScreenshot,
           onMicrophone = { focus.clearFocus(); keyboard?.hide(); onMicrophone() },
@@ -593,13 +598,7 @@ private fun OverlayHeader(
       Spacer(Modifier.width(6.dp))
       Text(state.contactName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
     }
-    Spacer(Modifier.width(10.dp))
-    Column(Modifier.weight(1f)) {
-      Text(stringResource(R.string.overlay_title, state.contactName), fontWeight = FontWeight.Bold,
-        style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      Text(stringResource(R.string.overlay_subtitle), color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.labelSmall, maxLines = 1)
-    }
+    Spacer(Modifier.weight(1f))
     IconButton(onClick = onSettings, enabled = !busy) {
       Icon(Icons.Filled.Settings, stringResource(R.string.overlay_settings),
         tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -610,9 +609,29 @@ private fun OverlayHeader(
   }
 }
 
+/** The auto-send health line and its manual way out, shown inside the notices strip. */
+private data class AutoSendNotice(val line: String, val review: Boolean)
+
+/**
+ * One collapsible strip for everything that asks for attention without being the request itself: pending setup,
+ * proposals waiting for Instinct and the auto-send health. Same look as the former setup chip.
+ */
 @Composable
-private fun SetupChip(items: List<SetupItem>, expanded: Boolean, enabled: Boolean, onToggle: () -> Unit) {
+private fun NoticesStrip(
+  setupItems: List<SetupItem>,
+  proposalsWaiting: Int,
+  autoSend: AutoSendNotice?,
+  expanded: Boolean,
+  enabled: Boolean,
+  manualSendEnabled: Boolean,
+  reducedMotion: Boolean,
+  onManualSend: () -> Unit,
+  onToggle: () -> Unit,
+) {
   val colors = MaterialTheme.colorScheme
+  val total = setupItems.size + (if (proposalsWaiting > 0) 1 else 0) + (if (autoSend != null) 1 else 0)
+  val onlySetup = total == setupItems.size
+  val warning = setupItems.isNotEmpty() || autoSend != null
   Surface(shape = MaterialTheme.shapes.medium, color = colors.tertiaryContainer, contentColor = colors.onTertiaryContainer,
     modifier = Modifier.fillMaxWidth()) {
     Column {
@@ -622,19 +641,46 @@ private fun SetupChip(items: List<SetupItem>, expanded: Boolean, enabled: Boolea
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        Icon(Icons.Filled.WarningAmber, null, modifier = Modifier.size(18.dp))
-        Text(pluralStringResource(R.plurals.overlay_setup_chip, items.size, items.size),
-          modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+        if (warning) Icon(Icons.Filled.WarningAmber, null, modifier = Modifier.size(18.dp))
+        else Icon(painterResource(R.drawable.ic_chat_bubble), null, modifier = Modifier.size(18.dp))
+        Text(
+          if (onlySetup) pluralStringResource(R.plurals.overlay_setup_chip, total, total)
+          else pluralStringResource(R.plurals.overlay_notices, total, total),
+          modifier = Modifier.weight(1f), style = MaterialTheme.typography.labelLarge,
+        )
         Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null)
       }
-      AnimatedVisibility(expanded) {
+      AnimatedVisibility(
+        expanded,
+        enter = if (reducedMotion) EnterTransition.None else
+          expandVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) + fadeIn(tween(InstoMotion.Medium)),
+        exit = if (reducedMotion) ExitTransition.None else
+          shrinkVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) + fadeOut(tween(InstoMotion.Short)),
+      ) {
         Column(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 4.dp)) {
-          items.forEach { item ->
+          setupItems.forEach { item ->
             TextButton(
               onClick = item.onClick, enabled = enabled,
               modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                 .then(item.tag?.let { Modifier.testTag(it) } ?: Modifier),
             ) { Text(item.label, modifier = Modifier.fillMaxWidth(), color = colors.onTertiaryContainer) }
+          }
+          if (proposalsWaiting > 0) Text(
+            if (proposalsWaiting == 1) stringResource(R.string.overlay_proposal_waiting_one)
+            else stringResource(R.string.overlay_proposal_waiting_many, proposalsWaiting),
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
+              .testTag("overlay_proposals_waiting"),
+          )
+          autoSend?.let { notice ->
+            Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+              Text(notice.line, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("overlay_autosend_health"))
+              OutlinedButton(onClick = onManualSend, enabled = manualSendEnabled, shape = MaterialTheme.shapes.small,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_manual_send")) {
+                Text(stringResource(if (notice.review) R.string.overlay_manual_review else R.string.overlay_manual_send))
+              }
+            }
           }
         }
       }
@@ -642,27 +688,42 @@ private fun SetupChip(items: List<SetupItem>, expanded: Boolean, enabled: Boolea
   }
 }
 
+/**
+ * Suggestions at one touch: a few learned phrases, the history, then the built-in examples. Shown only when the panel
+ * is idle and empty.
+ */
 @Composable
-private fun ExamplesSection(expanded: Boolean, onToggle: () -> Unit, learnedPhrases: List<String>, onPick: (String) -> Unit) {
-  Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    TextButton(onClick = onToggle) {
-      Text(stringResource(if (expanded) R.string.overlay_examples_hide else R.string.overlay_examples),
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    AnimatedVisibility(expanded) {
-      Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("overlay_examples")) {
-          (learnedPhrases + requestExamples).distinct().forEachIndexed { index, example ->
-            SuggestionChip(onClick = { onPick(example) }, label = { Text(example) }, shape = MaterialTheme.shapes.small,
-              modifier = Modifier.revealIn(index.coerceAtMost(12), distance = 8.dp))
-          }
-        }
-        Text(stringResource(R.string.overlay_examples_note), color = MaterialTheme.colorScheme.onSurfaceVariant,
-          style = MaterialTheme.typography.labelSmall)
+private fun SuggestionsRow(
+  learnedPhrases: List<String>,
+  reducedMotion: Boolean,
+  onOpenRecent: () -> Unit,
+  onPick: (String) -> Unit,
+) {
+  val learned = learnedPhrases.distinct().take(3)
+  val examples = requestExamples.filter { it !in learned }
+  val recentLabel = stringResource(R.string.overlay_recent_open)
+  // null marks the «Recientes» chip.
+  val chips: List<String?> = learned + listOf<String?>(null) + examples
+  LazyRow(
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    modifier = Modifier.fillMaxWidth().testTag("overlay_suggestions"),
+  ) {
+    itemsIndexed(chips, key = { index, phrase -> phrase ?: "recent:$index" }) { index, phrase ->
+      val reveal = Modifier.reveal(reducedMotion, index.coerceAtMost(6), distance = 8.dp)
+      if (phrase == null) {
+        SuggestionChip(onClick = onOpenRecent, label = { Text(recentLabel) }, shape = MaterialTheme.shapes.small,
+          modifier = reveal.testTag("overlay_recent_open"))
+      } else {
+        SuggestionChip(onClick = { onPick(phrase) }, label = { Text(phrase) }, shape = MaterialTheme.shapes.small,
+          modifier = reveal)
       }
     }
   }
 }
+
+/** [revealIn], or nothing when the system asks for less motion. */
+private fun Modifier.reveal(reducedMotion: Boolean, index: Int, distance: Dp = 14.dp): Modifier =
+  if (reducedMotion) this else revealIn(index, distance)
 
 @Composable
 private fun OptionRow(label: String, enabled: Boolean, index: Int = 0, onClick: () -> Unit) {
@@ -889,6 +950,7 @@ private fun InputRow(
   listening: Boolean,
   canSend: Boolean,
   simpleMode: Boolean,
+  reducedMotion: Boolean,
   onAttach: () -> Unit,
   onScreenshot: () -> Unit,
   onMicrophone: () -> Unit,
@@ -897,9 +959,9 @@ private fun InputRow(
   val micEnabled = !busy && !recording && !listening && state.attachment == null
   // The microphone becomes «Enviar» once there is written text.
   val showMic = state.text.isBlank() || state.screenshotSelected
-  val (label, icon) = primaryButton(state.mode, recording || listening, state.screenshotSelected)
   // Car mode: the same controls, with a big microphone on top.
   val bigMic = simpleMode && showMic && !state.screenshotSelected
+  val role = primaryRole(state, canSend, simpleMode)
   if (bigMic) {
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
       FilledIconButton(
@@ -932,40 +994,63 @@ private fun InputRow(
       })
     }
     Spacer(Modifier.weight(1f))
-    if (showMic && !bigMic) {
+    // With the microphone as the primary button, the small one would only repeat it.
+    if (showMic && !bigMic && role != PrimaryRole.TALK) {
       FilledTonalIconButton(
         onClick = onMicrophone, enabled = micEnabled,
         modifier = Modifier.size(48.dp).testTag("overlay_microphone"),
       ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone)) }
     }
-    PrimaryButton(label, icon, canSend, busy, onSend)
+    if (role == PrimaryRole.TALK) PrimaryButton(role, enabled = micEnabled, busy = false, reducedMotion, onMicrophone)
+    else PrimaryButton(role, enabled = canSend && !busy, busy = busy, reducedMotion, onSend)
+  }
+}
+
+/** What the panel's white button does right now. [TALK] is the microphone, when there is nothing to send yet. */
+internal enum class PrimaryRole { TALK, DONE, RETRY, SEND_SCREENSHOT, SEND }
+
+/**
+ * The primary button's job. The microphone takes it only with nothing to send, nothing being captured or worked on,
+ * no capture selected and outside car mode (which has its own big microphone).
+ */
+internal fun primaryRole(state: FloatingAssistantState, canSend: Boolean, simpleMode: Boolean): PrimaryRole {
+  val capturing = state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING
+  return when {
+    capturing -> PrimaryRole.DONE
+    state.mode == FloatingMode.AUDIO_READY -> PrimaryRole.RETRY
+    state.screenshotSelected -> PrimaryRole.SEND_SCREENSHOT
+    !canSend && !simpleMode && state.mode != FloatingMode.SENDING && state.text.isBlank() -> PrimaryRole.TALK
+    else -> PrimaryRole.SEND
   }
 }
 
 @Composable
-private fun primaryButton(mode: FloatingMode, capturing: Boolean, screenshotSelected: Boolean): Pair<String, ImageVector> = when {
-  capturing -> stringResource(R.string.overlay_button_done) to Icons.Filled.Check
-  mode == FloatingMode.AUDIO_READY -> stringResource(R.string.overlay_button_retry) to Icons.Filled.Replay
-  screenshotSelected -> stringResource(R.string.screenshot_send) to Icons.AutoMirrored.Filled.Send
-  else -> stringResource(R.string.overlay_button_send) to Icons.AutoMirrored.Filled.Send
+private fun primaryButton(role: PrimaryRole): Pair<String, ImageVector> = when (role) {
+  PrimaryRole.TALK -> stringResource(R.string.overlay_button_talk) to Icons.Filled.Mic
+  PrimaryRole.DONE -> stringResource(R.string.overlay_button_done) to Icons.Filled.Check
+  PrimaryRole.RETRY -> stringResource(R.string.overlay_button_retry) to Icons.Filled.Replay
+  PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send) to Icons.AutoMirrored.Filled.Send
+  PrimaryRole.SEND -> stringResource(R.string.overlay_button_send) to Icons.AutoMirrored.Filled.Send
 }
 
 @Composable
 private fun PrimaryButton(
-  label: String,
-  icon: ImageVector,
-  canSend: Boolean,
+  role: PrimaryRole,
+  enabled: Boolean,
   busy: Boolean,
-  onSend: () -> Unit,
+  reducedMotion: Boolean,
+  onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Button(onClick = onSend, enabled = canSend && !busy, shape = MaterialTheme.shapes.small,
-    modifier = modifier.height(48.dp).testTag("overlay_send_button")) {
-    // Label and icon roll over vertically when the button changes job (send, done, retry).
+  val (label, icon) = primaryButton(role)
+  Button(onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.small,
+    modifier = modifier.height(48.dp).testTag(if (role == PrimaryRole.TALK) "overlay_microphone" else "overlay_send_button")) {
+    // Label and icon roll over vertically when the button changes job (talk, send, done, retry).
     AnimatedContent(
       targetState = Triple(label, icon, busy),
       transitionSpec = {
-        (slideInVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) { it } + fadeIn()) togetherWith
+        if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None using SizeTransform(clip = true)
+        else (slideInVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) { it } + fadeIn()) togetherWith
           (slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it } + fadeOut()) using
           SizeTransform(clip = true)
       },

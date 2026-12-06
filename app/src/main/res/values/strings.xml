@@ -76,8 +76,6 @@
     <!-- Panel flotante -->
     <string name="overlay_open_instinct">Abrir el chat de Instinct</string>
     <string name="overlay_send_to_instinct">Enviar el texto al chat de Instinct</string>
-    <string name="overlay_title">Teléfono + %1$s</string>
-    <string name="overlay_subtitle">Destino automático</string>
     <string name="overlay_settings">Ajustes de Insto</string>
     <string name="overlay_close">Cerrar asistente</string>
     <string name="overlay_selected_text">Texto seleccionado</string>
@@ -87,6 +85,10 @@
     <plurals name="overlay_setup_chip">
         <item quantity="one">%1$d cosa por activar</item>
         <item quantity="other">%1$d cosas por activar</item>
+    </plurals>
+    <plurals name="overlay_notices">
+        <item quantity="one">%1$d aviso</item>
+        <item quantity="other">%1$d avisos</item>
     </plurals>
     <string name="overlay_setup_gemini">Configurar la clave de Gemini</string>
     <string name="overlay_setup_clock">Activar Accesibilidad para el cronómetro</string>
@@ -107,9 +109,6 @@
     <string name="overlay_workflow_retry">Reintentar solo este paso</string>
     <string name="overlay_workflow_cancel">Cancelar pasos pendientes</string>
     <string name="overlay_access_settings">Habilitar acceso en Ajustes</string>
-    <string name="overlay_examples">Ejemplos de pedidos</string>
-    <string name="overlay_examples_hide">Ocultar ejemplos</string>
-    <string name="overlay_examples_note">Las llamadas y eventos se revisan en su propia app.</string>
     <string name="overlay_type_or_speak">Escribí o hablá</string>
     <string name="overlay_placeholder">Pedime algo del teléfono o consultá a %1$s</string>
     <string name="overlay_remove_attachment">Quitar adjunto</string>
@@ -122,7 +121,7 @@
     <string name="overlay_instinct_reason">Motivo: %1$s</string>
     <string name="overlay_instinct_edit">Editar</string>
     <string name="overlay_instinct_checking">Revisando si es una orden del teléfono…</string>
-    <string name="overlay_recent_open">Acciones recientes</string>
+    <string name="overlay_recent_open">Recientes</string>
     <string name="home_recent_actions">Acciones recientes y accesos rápidos</string>
     <string name="overlay_instinct_not_phone">No es una orden del teléfono.</string>
     <string name="overlay_instinct_local">Hacerlo en el teléfono: %1$s</string>
@@ -133,6 +132,7 @@
     <string name="overlay_manual_send">Abrir el chat y enviar a mano</string>
     <string name="overlay_attach">Adjuntar imagen o documento</string>
     <string name="overlay_microphone">Activar escucha</string>
+    <string name="overlay_button_talk">Hablar</string>
     <string name="overlay_button_send">Enviar</string>
     <string name="overlay_button_done">Listo</string>
     <string name="overlay_button_retry">Reintentar</string>
