@@ -913,6 +913,11 @@ class MainViewModel @JvmOverloads constructor(
   private var contactChoiceCommand: PhoneCommand? = null
   private var notificationsCommand: PhoneCommand? = null
   private var retainLocalAudio = false
+  /**
+   * A background action is running for the current request: its result, not the route that dispatched it, decides
+   * whether the recording stays («Enviar audio», retry) or goes ([applyPhoneActionResult]).
+   */
+  private var audioAwaitsAction = false
   private var routedRequestText = ""
   private var retryLocalCommand: Pair<PhoneCommand, Boolean>? = null
   private var retryLocalText: String? = null
@@ -1119,7 +1124,9 @@ class MainViewModel @JvmOverloads constructor(
     val writeAhead = activeWorkflow() == null && proposals.proposalCommand == null && PanelHistory.needsWriteAhead(command)
     val omniremote = InstinctCapabilities.isOmniremote(command)
     if (writeAhead || omniremote || command is PhoneCommand.Platform && command.action == PlatformAction.EXECUTE_APP_SHORTCUT) {
-      if (omniremote) retainLocalAudio = true
+      // The result arrives after the route returns: the recording waits for it instead of being deleted now.
+      retainLocalAudio = true
+      audioAwaitsAction = true
       dispatchBackgroundAction(ticket, confirmed, learning, writeAhead, omniremote)
       return
     }
@@ -1236,7 +1243,10 @@ class MainViewModel @JvmOverloads constructor(
       val result = running.await()
       if (result == null) {
         executions.complete(ticket, PhoneActionOutcome.NEEDS_INPUT)
-        if (session == floatingGeneration) retainDecisionRequest("La acción quedó pendiente. Podés reintentar.")
+        if (session == floatingGeneration) {
+          audioAwaitsAction = false
+          retainDecisionRequest("La acción quedó pendiente. Podés reintentar.")
+        }
         return@launch
       }
       if (executions.complete(ticket, result) && session == floatingGeneration) {
@@ -1312,6 +1322,11 @@ class MainViewModel @JvmOverloads constructor(
     appChoiceCommand = command.takeIf {result.appOptions.isNotEmpty()}
     contactChoiceCommand = (result.pendingCommand ?: command).takeIf {result.contactOptions.isNotEmpty()}
     retainLocalAudio = result.retainRequest
+    // A background action's recording was kept until now: a result that does not keep the request lets it go.
+    if (audioAwaitsAction) {
+      audioAwaitsAction = false
+      if (!result.retainRequest) floatingSession.discardPending()
+    }
     retryLocalCommand = if (result.retainRequest) command to confirmed else null
     retryLocalText = if (result.retainRequest) routedRequestText else null
     val nextMode = if (result.retainRequest && pendingFloatingAudio != null) FloatingMode.AUDIO_READY
@@ -1426,6 +1441,7 @@ class MainViewModel @JvmOverloads constructor(
   /** Returns false only when this is a general query for Instinct. */
   private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit, voice: Boolean = false): Boolean {
     retainLocalAudio = false
+    audioAwaitsAction = false
     earlyInterpretation = null
     val normalized = PhoneCommandParser.normalize(text)
     val diagnostic = CapabilityHealthCommand.of(
