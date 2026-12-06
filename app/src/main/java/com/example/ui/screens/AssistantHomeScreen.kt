@@ -133,7 +133,8 @@ fun AssistantHomeScreen(
   /** The orb's live state ([com.example.ui.MainViewModel.recordingUi]); without it, [PingAssistUiState.recordingState]. */
   recording: State<RecordingUiState>? = null,
   /** True when something outside the app (the floating pill's gear) asked for the settings screen. */
-  openSettingsRequest: Boolean = false,
+  /** Ajustes to open: "" as they are, a row key, or «?búsqueda» (1.40.0); null for none. */
+  openSettingsRequest: String? = null,
   onSettingsRequestHandled: () -> Unit = {},
   modifier: Modifier = Modifier,
 ) {
@@ -160,8 +161,8 @@ fun AssistantHomeScreen(
   val instinct = rememberInstinctSummary()
   val openSettings: (String?) -> Unit = { settingsEntry = it ?: "" }
   LaunchedEffect(openSettingsRequest) {
-    if (openSettingsRequest) {
-      settingsEntry = ""
+    if (openSettingsRequest != null) {
+      settingsEntry = openSettingsRequest
       onSettingsRequestHandled()
     }
   }

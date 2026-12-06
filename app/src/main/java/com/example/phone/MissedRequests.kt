@@ -85,7 +85,9 @@ internal object MissedRequests {
     if (normalized.isBlank()) return false
     // «Otra vez», «lo de ayer»: always answered on the phone ([ActionRepeatParser]), never a request it failed.
     if (ActionRepeatParser.parse(trimmed) != null) return false
-    if (negationOrCondition.containsMatchIn(normalized) || messageWords.containsMatchIn(normalized)) return false
+    // «Anotá leche en la lista» (1.40.0) is a note for Insto, not a dictated message: the message words do not apply.
+    val note = runCatching { NotesCommandParser.parse(trimmed) != null }.getOrDefault(false)
+    if (negationOrCondition.containsMatchIn(normalized) || !note && messageWords.containsMatchIn(normalized)) return false
     val refusal = RequestSafetyPolicy.refusal(trimmed)
     if (refusal != null && refusal.reason != RejectionReason.UNAVAILABLE) return false
     return true

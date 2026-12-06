@@ -60,7 +60,7 @@ object ActivatedRules {
  * phrase, and the chip's memory of being ignored. Never a message, a call, a file, an appointment, a deletion, a
  * routine, Instinct, a shared text, a chain or a correction; never a phrase that already means another action.
  */
-object AiLearnPolicy {
+internal object AiLearnPolicy {
   const val MAX_IGNORED = 2
 
   private val excluded = setOf(PlatformAction.ROUTINE_RUN, PlatformAction.ROUTINE_LIST, PlatformAction.ROUTINE_IMPORT,

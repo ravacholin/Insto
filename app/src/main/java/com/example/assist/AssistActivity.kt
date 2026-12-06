@@ -226,6 +226,16 @@ class AssistActivity : ComponentActivity() {
         val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
           viewModel.onFloatingCameraPermission(granted)
         }
+        LaunchedEffect(state.openSettings) {
+          val target = state.openSettings ?: return@LaunchedEffect
+          viewModel.settingsOpened()
+          viewModel.pauseFloatingAssistant()
+          startActivity(Intent(this@AssistActivity, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+            .putExtra(MainActivity.EXTRA_SETTINGS_TARGET, target)
+            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+          finish()
+        }
         LaunchedEffect(state.needsCamera) {
           if (state.needsCamera) cameraPermission.launch(Manifest.permission.CAMERA)
         }
@@ -311,6 +321,10 @@ class AssistActivity : ComponentActivity() {
         androidx.compose.runtime.CompositionLocalProvider(com.example.ui.screens.LocalFloatingLevel provides level) {
           AssistOverlayScreen(
             state = state,
+            extras = com.example.ui.PanelExtrasCallbacks(
+              onNotesToggle = viewModel::toggleNote, onNotesShare = viewModel::shareNotes, onNotesUndo = viewModel::undoNotes,
+              onLearn = viewModel::learnFromAi, onLearnNever = viewModel::neverLearnFromAi,
+              onRechooseContact = viewModel::rechooseContact, onStopFollowUp = viewModel::stopAnswerSpeech),
             hasAudioPermission = hasMic,
             autoSendEnabled = autoSendEnabled,
             autoFocusText = autoFocusText,

@@ -214,6 +214,8 @@ data class FloatingAssistantState(
   val learnOffer: LearnOffer? = null,
   /** «Otro Juan» (1.40.0): a remembered contact is being confirmed; the label of the chip to choose again. */
   val contactRechoose: String? = null,
+  /** «Abrí los ajustes del clima» (1.40.0): the Ajustes target to open («key», or «?búsqueda»); the panel opens it once. */
+  val openSettings: String? = null,
 ) {
   val canSelectScreenshot: Boolean
     get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
@@ -423,6 +425,40 @@ class MainViewModel @JvmOverloads constructor(
       override fun shownList(key: String) = followUps.remember(com.example.phone.FollowUpContext.list(key, System.currentTimeMillis()))
     })
   }
+  /** Contactos con apodo y memoria de la elección (1.40.0): [ContactMemoryPanel]. */
+  private val contactMemory: ContactMemoryPanel by lazy {
+    ContactMemoryPanel(getApplication(), viewModelScope, object : ContactMemoryPanel.Host {
+      override val generation: Long get() = floatingGeneration
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override fun transition(to: com.example.session.SessionState) = sessions.transition(floatingGeneration, to)
+      override fun rerun(command: PhoneCommand) = runPhoneCommand(command)
+      override fun dropConfirmation() {
+        confirmation = null
+        confirmationSource = null
+        floatingState.value = floatingState.value.copy(needsConfirmation = false)
+      }
+    })
+  }
+  private fun openSettingsByVoice(text: String): Boolean {
+    val android = phoneParser.parse(text) is PhoneRoute.Local
+    val target = com.example.ui.SettingsIndex.parseVoice(text, androidSettings = android) ?: return false
+    com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.SETTINGS_BY_VOICE)
+    com.example.phone.ActionRepeatMemory.markOther()
+    followUpExcluded = true
+    val title = target.sectionKey?.let { com.example.ui.SettingsIndex.section(it)?.title }
+    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null,
+      status = title?.let { "Abriendo Ajustes: $it." } ?: "Abriendo Ajustes.",
+      openSettings = target.sectionKey ?: "?${target.query}")
+    return true
+  }
+
+  /** The panel opened Ajustes ([FloatingAssistantState.openSettings]). */
+  fun settingsOpened() { floatingState.value = floatingState.value.copy(openSettings = null) }
+
+  fun rechooseContact() { followUps.touched(); contactMemory.rechoose() }
   fun toggleNote(card: NotesCard, item: com.example.phone.NoteItem) { followUps.touched(); notesPanel.toggle(card, item) }
   fun shareNotes(card: NotesCard) { followUps.touched(); notesPanel.askShare(card) }
   fun undoNotes(card: NotesCard) { followUps.touched(); notesPanel.undo(card) }
@@ -979,6 +1015,7 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(contactOptions = emptyList())
     val pending = contactChoiceCommand
     contactChoiceCommand = null
+    if (contactMemory.chosen(option, pending)) return
     val number = PhoneNumbers.canonical(option.number) ?: return
     // The chosen number replaces the name; a WhatsApp message still goes through its confirmation.
     runPhoneCommand(if (pending is PhoneCommand.Platform && pending.action == PlatformAction.MESSAGE_SEND)
@@ -1300,6 +1337,7 @@ class MainViewModel @JvmOverloads constructor(
           val report: (Observation) -> Unit = { observation -> InstinctProposalCenter.report(app, proposal, result, observation) }
           report
         }, correction = correction)))
+    if (!inWorkflow) contactMemory.offered(result.rechoose, if (result.rechoose != null) result.pendingCommand ?: command else null)
     // «Otra vez» never repeats a message, a call, a step of a plan nor anything of Instinct's: what came last is noted.
     if (result.confirmation == null && result.outcome != PhoneActionOutcome.NEEDS_INPUT && (inWorkflow || instinctRoutine ||
         command == proposals.proposalCommand || !com.example.phone.ActionRepeatPolicy.repeatable(command)))
@@ -1435,6 +1473,9 @@ class MainViewModel @JvmOverloads constructor(
       // «¿Cómo viene el día?» (1.39.0): the whole phrase only; «¿qué tengo hoy?» stays the agenda query.
       com.example.phone.DayBriefingParser.parse(text)?.let { briefings.answer(it); return true }
       // Notas y listas (1.40.0): on the phone only, never a model, Instinct, the log nor the mailbox.
+      // «Abrí los ajustes del clima», «configurá los lugares» (1.40.0): Insto's own Ajustes, on the phone.
+      if (openSettingsByVoice(text)) return true
+      if (contactMemory.handle(text)) return true
       if (notesPanel.tryChain(text) || notesPanel.handle(text)) return true
       when (val reminder = com.example.phone.UserReminderParser.parse(text)) {
         null -> Unit
@@ -2461,6 +2502,7 @@ class MainViewModel @JvmOverloads constructor(
     chains.drop()
     chains.forget()
     notesPanel.forget()
+    contactMemory.forget()
     followUps.dismissed()
     answerSpeech.stop()
     floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)

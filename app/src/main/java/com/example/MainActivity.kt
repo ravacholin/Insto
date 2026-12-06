@@ -191,7 +191,7 @@ class MainActivity : ComponentActivity() {
           onClearLogs = { viewModel.clearLogs() },
           onDismissBanner = { viewModel.clearBanner() },
           openSettingsRequest = openSettingsRequest,
-          onSettingsRequestHandled = { openSettingsRequest = false },
+          onSettingsRequestHandled = { openSettingsRequest = null },
         )
 
         val currentEditor = editorTarget
@@ -223,7 +223,7 @@ class MainActivity : ComponentActivity() {
   }
 
   // Set by the floating pill's gear; the home screen opens its settings and clears it.
-  private var openSettingsRequest by mutableStateOf(false)
+  private var openSettingsRequest by mutableStateOf<String?>(null)
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
@@ -234,11 +234,14 @@ class MainActivity : ComponentActivity() {
   private fun consumeOpenSettings(intent: Intent?) {
     if (intent?.getBooleanExtra(EXTRA_OPEN_SETTINGS, false) != true) return
     intent.removeExtra(EXTRA_OPEN_SETTINGS)
-    openSettingsRequest = true
+    // A section («weather») or a search («?clima») from a spoken order (1.40.0); "" opens Ajustes as they are.
+    openSettingsRequest = intent.getStringExtra(EXTRA_SETTINGS_TARGET).orEmpty()
+    intent.removeExtra(EXTRA_SETTINGS_TARGET)
   }
 
   companion object {
     const val EXTRA_PROMPT_CONTACT_SETUP = "extra_prompt_contact_setup"
     const val EXTRA_OPEN_SETTINGS = "extra_open_settings"
+    const val EXTRA_SETTINGS_TARGET = "extra_settings_target"
   }
 }

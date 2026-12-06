@@ -32,6 +32,8 @@ object CompoundRequestParser {
     "reproduci", "reproduce", "mostra", "mostrame", "despertame", "llevame", "navega", "pasa", "pasame", "avanza", "volve",
     "pone", "poneme", "prendeme", "apagame", "encendeme", "mutea", "callate", "anda", "abrir", "buscar", "mostrar",
     "silenciar", "bajar", "subir", "reproducir", "llevar", "navegar", "sacame", "saca", "toma", "graba", "agenda",
+    // Notas y listas (1.40.0): «anotá pan y poné un timer de diez minutos».
+    "anota", "anotame", "agrega", "agregame", "suma", "sumame", "tacha", "tachame",
   )
 
   /**
