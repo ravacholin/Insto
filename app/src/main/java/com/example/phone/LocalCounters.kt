@@ -55,6 +55,9 @@ object LocalCounters {
     WEATHER_OPEN_METEO("weather.open_meteo", "Clima: respondió Open-Meteo"),
     WEATHER_SAVED("weather.saved", "Clima: se mostró un dato guardado"),
     WEATHER_NONE("weather.none", "Clima: ninguna fuente respondió"),
+    // «Desbloquear y seguir» (docs/releases/Unreleased.md): a panel request stopped only by the lock screen.
+    UNLOCK_RESUMED("unlock.resumed", "Pedidos reanudados tras desbloquear"),
+    UNLOCK_CANCELLED("unlock.cancelled", "Desbloqueos cancelados"),
     ;
 
     companion object {

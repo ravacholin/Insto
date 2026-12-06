@@ -33,7 +33,12 @@ class IntentCoverageTest {
     Case("Bajá un poquito el sonido", "alternative", "volume_down", listOf(PhoneCommand.Volume(VolumeOp.DOWN))),
     Case("Necesito una cuenta regresiva de diez minutos", "alternative", "timer", listOf(PhoneCommand.Timer(600))),
     Case("Poné algo de los Beatles", "alternative", "music", listOf(PhoneCommand.MusicSearch("los Beatles"))),
+    Case("Poné un temporizador de media hora", "direct", "timer", listOf(PhoneCommand.Timer(1800))),
+    Case("Temporizador de una hora y media", "direct", "timer", listOf(PhoneCommand.Timer(5400))),
+    Case("No molestar por una hora y media", "direct", "temporary_mode", listOf(PhoneCommand.TemporaryMode(ModeKind.DND, 5400))),
+    Case("Despertame a las ocho y media de la mañana", "direct", "alarm", listOf(PhoneCommand.Alarm(8, 30))),
     Case("Abrí música", "ambiguous"),
+    Case("Poné una alarma a las ocho y media", "ambiguous", "timer", listOf(PhoneCommand.Timer(1800))),
     Case("Apagá la luz", "ambiguous"),
     Case("Bajá Spotify", "ambiguous"),
     Case("Detené todo", "ambiguous"),
@@ -334,6 +339,13 @@ class IntentCoverageTest {
     assertTrue("Acciones locales indebidas: ${metrics.improperLocal}", metrics.improperLocal == 0)
     assertTrue("Derivaciones incorrectas a Instinct: ${metrics.incorrectInstinct}", metrics.incorrectInstinct == 0)
     assertTrue("Falsos positivos en restricciones: ${metrics.restrictionFalsePositives}", metrics.restrictionFalsePositives == 0)
+  }
+
+  /** A spoken fraction («media hora») fills a learned duration slot without Decisions. */
+  @Test fun learnedDurationSlotAcceptsSpokenFractions() = runBlocking {
+    val store = seededStore()
+    val observation = observeLearned(Case("El fideo en media hora", "learned_param", "timer", listOf(PhoneCommand.Timer(1800))), store)
+    assertTrue(observation.route, observation.local && observation.commands == listOf(PhoneCommand.Timer(1800)))
   }
 
   private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)

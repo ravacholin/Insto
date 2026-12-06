@@ -46,7 +46,7 @@ El corpus de 155 pedidos con una instalación limpia no cambia: 120/155 (77,42 %
 Notas:
 
 - Los tres falsos positivos de «antes» no eran frases aprendidas. «Ni se te ocurra prender la luz del pasillo», «Luz del pasillo salvo que esté durmiendo» y «Dale, no, luz del pasillo no» pasaban la política de seguridad y el clasificador simulado los ejecutaba. `RequestSafetyPolicy.rejection` ahora reconoce «ni», «jamás» y «tampoco» al comienzo, también después de «che», «dale», «bueno» o «a ver»; las condiciones «salvo que», «excepto que», «a no ser que» y «sin que»; y un «no» final.
-- «El fideo en media hora» sigue yendo a Decisions: `CommandDuration` no interpreta «media hora» como duración de temporizador. La plantilla tampoco la acepta, porque valida igual que el comando nativo.
+- «El fideo en media hora» iba a Decisions porque `CommandDuration` no interpretaba «media hora». Desde «Duraciones habladas en local» (abajo) se resuelve en el teléfono.
 - «Prendeme modo fiesta» coincide con dos frases manuales de acción distinta. El índice no elige y el pedido sigue el flujo normal.
 - Los ambiguos y negativos que llegan a Decisions terminan en aclaración, rechazo o una acción propuesta por el proveedor, nunca en una acción local.
 
@@ -58,3 +58,18 @@ Reproducir:
 ```
 
 `IntentCoverageTest` usa el almacén de frases (DataStore), así que ahora corre con Gradle. `scripts/test-phone-core.py` saltea las pruebas que importan `com.example.data`.
+
+## Duraciones habladas en local (1.38.0)
+
+Medido el 2026-12-06 con `IntentCoverageTest` (las líneas `METRICS` y `LEARNED_METRICS` de la corrida local), después del cambio. `CommandDuration` entiende «media hora», «hora y media», «un cuarto de hora», «tres cuartos de hora», «hora y cuarto», «minuto y medio» y «medio minuto». El corpus de pedidos sueltos suma 5 casos: «Poné un temporizador de media hora», «Temporizador de una hora y media», «No molestar por una hora y media», «Despertame a las ocho y media de la mañana» (hora del reloj, no duración) y «Poné una alarma a las ocho y media» (ambiguo: pide el período, nunca un temporizador). No se midió el «antes» de este corpus ampliado.
+
+| Métrica | Después |
+| --- | ---: |
+| Corpus general: rutas locales sin Gemini | 125/160 (78,13 %) |
+| Corpus general: llamadas a Decisions por pedido | 11/160 (0,0688) |
+| Corpus general: falsos positivos / derivaciones incorrectas a Instinct | 0 / 0 |
+| Frases aprendidas: resoluciones locales sin Gemini | 22/38 (57,89 %) |
+| Frases aprendidas: llamadas a Decisions por pedido | 9/38 (0,2368) |
+| Frases aprendidas: acciones locales indebidas / falsos positivos en restricciones | 0 / 0 |
+
+Frente a la tabla de 1.12.0 (21/38 y 10 llamadas), la diferencia es «El fideo en media hora», que ahora llena la duración de la plantilla aprendida sin Decisions.

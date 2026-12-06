@@ -78,6 +78,8 @@ internal object MissedRequests {
     if (quoted.containsMatchIn(trimmed)) return false
     val normalized = PhoneCommandParser.normalize(trimmed)
     if (normalized.isBlank()) return false
+    // «Otra vez», «lo de ayer»: always answered on the phone ([ActionRepeatParser]), never a request it failed.
+    if (ActionRepeatParser.parse(trimmed) != null) return false
     if (negationOrCondition.containsMatchIn(normalized) || messageWords.containsMatchIn(normalized)) return false
     val refusal = RequestSafetyPolicy.refusal(trimmed)
     if (refusal != null && refusal.reason != RejectionReason.UNAVAILABLE) return false
