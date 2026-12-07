@@ -283,7 +283,7 @@ class MainViewModel @JvmOverloads constructor(
   /** The contact the route sends to now (car, headphones…), else the pinned one. */
   private fun liveContact(prefs: AssistantPreferences) =
     ContextRoutingEngine.resolveRoute(getApplication(), prefs).contact ?: prefs.pinnedContact
-  private val vocabularyHints = VocabularyHintProvider(application)
+  private val vocabularyHints = VocabularyHintProvider(application, learnedPhrases)
   private val remoteTranscriber = audioTranscriber ?: GroqTranscriber(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
     settings = { livePreferences().let { com.example.speech.GroqTranscriptionSettings.of(it.groqWhisperModel, it.groqLanguageAuto) } },

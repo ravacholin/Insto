@@ -9,7 +9,7 @@ Configurations (docs/VOICE-CAPTURE.md, «Comparar configuraciones de Whisper»):
 
 Every request uses what the app sends: language=es, temperature=0, response_format=verbose_json,
 timestamp_granularities[]=segment and, for C and D, a prompt built like VocabularyHints (a plain list of words,
-estimated at most 200 tokens). Only the standard library is used.
+with the intro sentence, at most 600 characters). Only the standard library is used.
 
 Usage:
   scripts/voice/compare-whisper.py --self-test
@@ -49,7 +49,6 @@ SEEDS = ["Insto", "Instinct", "Omniremote", "Groq", "Gemini", "Shizuku", "Niagar
          "DiarioELE", "Nodo ELE", "Flowbox", "Bravia", "Cosme", "Tita",
          "poné", "sacá", "prendé", "apagá", "subí", "bajá", "abrí", "cerrá", "mandame", "recordame", "avisame"]
 FIXED = ["Instinct", "WhatsApp", "Spotify", "YouTube", "linterna", "cronómetro", "temporizador", "alarma", "No molestar"]
-MAX_TOKENS = 200
 NEGATIONS = {"no", "nunca", "ni", "nada", "nadie", "tampoco", "sin", "jamas"}
 NUMBER_WORDS = {
     # «un», «una» and «uno» are left out: as articles they would count as numbers in almost every order.
@@ -67,17 +66,18 @@ def estimate_tokens(text):
 
 
 def build_prompt(dictionary):
-    out, seen = "", set()
-    for term in list(dictionary) + FIXED:
+    """Like VocabularyHints.build: the intro sentence, the fixed names, then the dictionary; at most 600 characters."""
+    intro, out, seen = "Podés escuchar pedidos con estas palabras y nombres. ", "", set()
+    for term in FIXED + list(dictionary):
         key = fold(term)
         if not key or key in seen:
             continue
         seen.add(key)
         candidate = term if not out else out + ", " + term
-        if estimate_tokens(candidate) > MAX_TOKENS:
+        if len(intro) + len(candidate) > 600:
             break
         out = candidate
-    return out
+    return intro + out if out else ""
 
 
 def fold(text):
@@ -249,7 +249,7 @@ def self_test():
               "subí el volumen al 50 %", [])
     assert s["negations_ok"] is False and s["numbers_ok"] is True and s["intent_ok"] is True
     prompt = build_prompt(SEEDS)
-    assert prompt.startswith("Insto, Instinct, Omniremote") and estimate_tokens(prompt) <= MAX_TOKENS
+    assert prompt.startswith("Podés escuchar pedidos con estas palabras y nombres. Instinct, WhatsApp") and len(prompt) <= 600
     rows = [{"config": "A", "score": {"wer": 0.5}, "millis": 300, "seconds": 2.0},
             {"config": "A", "error": "HTTP 429", "score": {}, "millis": 100, "seconds": 2.0}]
     a = summarize(rows)["A"]
