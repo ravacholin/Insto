@@ -77,6 +77,16 @@ object LocalCounters {
     CONTACT_REMEMBERED("contacts.remembered", "Contactos por apodo o elección recordada"),
     CONTACT_DISCARDED("contacts.discarded", "Apodos o elecciones descartados por un cambio en la agenda"),
     SETTINGS_BY_VOICE("settings.voice", "Ajustes abiertos por voz"),
+    // 1.44.0 (docs/releases/Unreleased.md). Counts only, never the texts.
+    CATALOG_OPENED("catalog.opened", "Catálogo abierto"),
+    CATALOG_EXAMPLE_TRIED("catalog.example", "Ejemplos probados desde el catálogo"),
+    PHRASE_TAP_CORRECTED("phrase.tap_corrected", "Frases corregidas tocando"),
+    VOCABULARY_ADDED("vocabulary.added", "Palabras agregadas al vocabulario"),
+    NOW_STRIP_USED("now_strip.used", "Franja Ahora usada"),
+    NOW_STRIP_ACTION("now_strip.action", "Acciones desde la franja"),
+    FIX_OFFERED("fix.offered", "Errores con arreglo ofrecido"),
+    FIX_TAPPED("fix.tapped", "Arreglos tocados"),
+    FIX_RESUMED("fix.resumed", "Pedidos retomados después de un arreglo"),
     ;
 
     companion object {

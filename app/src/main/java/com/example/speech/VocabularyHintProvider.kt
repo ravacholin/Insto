@@ -60,7 +60,8 @@ internal class VocabularyHintProvider(
           learned.entries.sortedByDescending { it.uses }.map { it.phrase }
         } else emptyList()
         val apps = runCatching { launcherApps(context).map { it.label }.sorted() }.getOrDefault(emptyList())
-        VocabularyHints.build(routines, places, phrases, apps, options.contacts, options.includeContacts)
+        val custom = runCatching { CustomVocabularyStore.of(context).read() }.getOrDefault(emptyList())
+        VocabularyHints.build(routines, places, phrases, apps, options.contacts, options.includeContacts, custom = custom)
       }
     }
   }

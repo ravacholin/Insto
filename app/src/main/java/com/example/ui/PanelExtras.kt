@@ -21,4 +21,18 @@ data class PanelExtrasCallbacks(
   val onRechooseContact: () -> Unit = {},
   /** A touch on the follow-up listening's line: the microphone closes. */
   val onStopFollowUp: () -> Unit = {},
+  /** 1.44.0: a touch on the phrase heard puts it back in the field to correct it. */
+  val onEditHeard: (String) -> Unit = {},
+  /** «Recordar cómo se escribe» on a word of the phrase heard. */
+  val onRememberWord: (String) -> Unit = {},
+  /** La franja «Ahora». */
+  val now: com.example.ui.components.NowStripActions = com.example.ui.components.NowStripActions(),
+  /** The fix under an error ([PanelErrors]). */
+  val onFix: (PanelFix) -> Unit = {},
+  /** Whether a network error can wait in the queue («Mandarlo cuando haya conexión»). */
+  val fixCanWait: () -> Boolean = { false },
+  /** An error with a fix was shown (counted once). */
+  val onFixShown: (String) -> Unit = {},
+  /** «¿Qué podés hacer?»: the catalog. */
+  val onOpenCatalog: () -> Unit = {},
 )

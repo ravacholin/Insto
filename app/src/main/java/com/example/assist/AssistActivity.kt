@@ -185,7 +185,9 @@ class AssistActivity : ComponentActivity() {
     }
     viewModel.prepareFloatingAssistant()
     // A request kept without Internet («Hacer ahora», 1.43.0) opens the panel like a proposal: never the microphone.
-    val launchedForProposal = savedInstanceState == null && (receiveProposalConfirmation(intent) || receivePendingRun(intent))
+    // An example from the catalog (1.44.0) opens it the same way: the phrase in the field, never the microphone.
+    val launchedForProposal = savedInstanceState == null &&
+      (receiveProposalConfirmation(intent) || receivePendingRun(intent) || receivePrefill(intent) || receiveNowAction(intent))
     if (com.example.BuildConfig.DEBUG) {
       com.example.phone.ProviderHttp.connectionLogger = { android.util.Log.d("InstoVoiceLatency", it) }
     }
@@ -287,6 +289,28 @@ class AssistActivity : ComponentActivity() {
             .putExtra(MainActivity.EXTRA_SETTINGS_TARGET, target)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
           finishPanel()
+        }
+        // «¿Qué podés hacer?» (1.44.0): the catalog, opened once; the panel leaves as it does for Ajustes.
+        LaunchedEffect(state.openCatalog) {
+          val category = state.openCatalog ?: return@LaunchedEffect
+          viewModel.catalogOpened()
+          openCatalog(category)
+        }
+        // Ejemplos con tus datos (1.44.0): read again when the learned chips change; off the main thread.
+        LaunchedEffect(learnedPhrases) {
+          val all = learnedPhrases?.takeIf { it.enabled }?.entries.orEmpty().sortedByDescending { it.uses }.map { it.display ?: it.phrase }
+          viewModel.refreshExamples(all.drop(3), phraseSuggestions)
+        }
+        // A finished action may have ended a timer or a mode: the strip reads its sources again.
+        LaunchedEffect(state.resultCard?.id) { if (state.resultCard != null) viewModel.refreshNowStrip() }
+        val fixPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+          val asked = pendingFixPermission
+          pendingFixPermission = null
+          if (!granted && asked != null && !shouldShowRequestPermissionRationale(asked)) {
+            // Denied for good: Android's page for Insto; coming back checks it again.
+            viewModel.pauseFloatingAssistant()
+            com.example.ui.PhoneReadiness.appDetails(this@AssistActivity)
+          } else viewModel.checkFix { com.example.ui.PhoneReadiness.met(this@AssistActivity, it) }
         }
         LaunchedEffect(state.needsCamera) {
           if (state.needsCamera) cameraPermission.launch(Manifest.permission.CAMERA)
@@ -413,7 +437,23 @@ class AssistActivity : ComponentActivity() {
             extras = com.example.ui.PanelExtrasCallbacks(
               onNotesToggle = viewModel::toggleNote, onNotesShare = viewModel::shareNotes, onNotesUndo = viewModel::undoNotes,
               onLearn = viewModel::learnFromAi, onLearnNever = viewModel::neverLearnFromAi,
-              onRechooseContact = viewModel::rechooseContact, onStopFollowUp = viewModel::stopAnswerSpeech),
+              onRechooseContact = viewModel::rechooseContact, onStopFollowUp = viewModel::stopAnswerSpeech,
+              onEditHeard = { viewModel.editHeardPhrase(it) }, onRememberWord = viewModel::rememberWord,
+              now = com.example.ui.components.NowStripActions(onToggle = viewModel::toggleNowStrip,
+                onAct = { item -> viewModel.runNowItem(item) { finishPanel() } }, onDiscard = viewModel::discardNowItem),
+              onFix = { fix ->
+                if (viewModel.applyFix(fix) { finishPanel() }) {
+                  if (fix is com.example.ui.PanelFix.Permission) {
+                    pendingFixPermission = fix.permission
+                    fixPermission.launch(fix.permission)
+                  } else {
+                    viewModel.pauseFloatingAssistant()
+                    com.example.ui.PhoneReadiness.open(this@AssistActivity, fix)
+                  }
+                }
+              },
+              fixCanWait = viewModel::fixCanWait, onFixShown = viewModel::fixShown,
+              onOpenCatalog = { openCatalog("") }),
             hasAudioPermission = hasMic,
             autoSendEnabled = autoSendEnabled,
             autoFocusText = autoFocusText,
@@ -514,6 +554,39 @@ class AssistActivity : ComponentActivity() {
     autoSendEnabled = PingAutoSendAccessibilityService.isEnabled(this)
     if (!ScreenCapture.unlocked(this)) viewModel.clearScreenshot()
     viewModel.prepareFloatingAssistant()
+    // Back from applying a fix (1.44.0): met, the request goes on; not met, the error stays.
+    viewModel.checkFix { com.example.ui.PhoneReadiness.met(this, it) }
+  }
+
+  /** The permission a fix asked for, while Android's dialog is up. */
+  private var pendingFixPermission: String? = null
+
+  /** «Qué puede hacer Insto» (1.44.0): its own screen; the panel leaves, as for Ajustes. */
+  private fun openCatalog(category: String) {
+    viewModel.pauseFloatingAssistant()
+    runCatching { startActivity(com.example.ui.CapabilitiesActivity.intent(this, category)) }
+    finishPanel()
+  }
+
+  /**
+   * «Cancelar» or «Terminar ahora» on the Inicio's strip «Ahora» (1.44.0): the person's tap, run here through the same
+   * path as a spoken order (verifier, history, result card, «Deshacer»). Consumed once.
+   */
+  private fun receiveNowAction(incoming: Intent?): Boolean {
+    val kind = incoming?.getStringExtra(EXTRA_NOW_ACTION)
+      ?.let { runCatching { com.example.ui.NowStrip.Kind.valueOf(it) }.getOrNull() } ?: return false
+    incoming.removeExtra(EXTRA_NOW_ACTION)
+    if (kind != com.example.ui.NowStrip.Kind.TIMER && kind != com.example.ui.NowStrip.Kind.MODE) return false
+    viewModel.runNowItem(com.example.ui.NowStrip.Item("home:$kind", kind, "", Long.MAX_VALUE)) { finishPanel() }
+    return true
+  }
+
+  /** An example from the catalog: the phrase in the field, as typed; nothing runs. Consumed once. */
+  private fun receivePrefill(incoming: Intent?): Boolean {
+    val text = incoming?.getStringExtra(EXTRA_PREFILL_TEXT)?.takeIf { it.isNotBlank() } ?: return false
+    incoming.removeExtra(EXTRA_PREFILL_TEXT)
+    viewModel.prefillFloatingText(text.take(300))
+    return true
   }
 
   override fun onNewIntent(intent: Intent) {
@@ -523,6 +596,8 @@ class AssistActivity : ComponentActivity() {
     receiveScreenshotInvocation(intent)
     receiveProposalConfirmation(intent)
     receivePendingRun(intent)
+    receivePrefill(intent)
+    receiveNowAction(intent)
     // A repeated hotkey brings the existing panel forward without destroying its draft. From the home screen's
     // «Acciones recientes»: the history, silently (an empty listening stops; a recording or a draft is kept).
     if (intent.getBooleanExtra(EXTRA_RECENT_ACTIONS, false)) {
@@ -655,6 +730,10 @@ class AssistActivity : ComponentActivity() {
     internal const val EXTRA_SCREEN_INTERACTIVE_AT_LAUNCH = "extra_screen_interactive_at_launch"
     const val EXTRA_SCREEN_INVOCATION = "extra_screen_invocation"
     const val EXTRA_RECENT_ACTIONS = "extra_recent_actions"
+    /** 1.44.0: a phrase for the field (an example of the catalog); never sent by itself. */
+    const val EXTRA_PREFILL_TEXT = "extra_prefill_text"
+    /** 1.44.0: the Inicio's strip «Ahora»: a [com.example.ui.NowStrip.Kind] (TIMER or MODE) to cancel or end. */
+    const val EXTRA_NOW_ACTION = "extra_now_action"
     private const val STATE_HISTORY_ONLY = "insto_history_only"
     /** How long a result card without «Deshacer» stays before the panel closes. */
     const val RESULT_LINGER_MILLIS = 2_500L

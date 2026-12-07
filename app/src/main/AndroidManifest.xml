@@ -193,6 +193,7 @@
         <activity android:name=".phone.CalendarActionActivity" android:exported="false" />
         <activity android:name=".phone.RoutineImportActivity" android:exported="false" />
         <activity android:name=".speech.GroqSettingsActivity" android:exported="false" />
+        <activity android:name=".ui.CapabilitiesActivity" android:exported="false" />
 
         <activity
             android:name=".MainActivity"

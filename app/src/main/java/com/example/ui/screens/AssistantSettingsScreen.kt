@@ -251,9 +251,11 @@ internal fun AssistantSettingsScreen(
           "Groq: ${keyLabel(it.groq)} · Gemini: " +
             if (it.gemini == StoredKey.Status.PRESENT) (if (it.geminiEnabled) "activo" else "desactivado") else keyLabel(it.gemini)
         } ?: "Groq y Gemini",
-        "groq gemini clave api transcripción proveedores") {
+        "groq gemini clave api transcripción proveedores vocabulario palabras propias") {
         SettingsDescription("Configurá Groq para transcribir audio y Gemini para interpretar pedidos.")
         OutlinedButton(onClick = onOpenProviderSettings) { Text("Abrir ajustes de voz e IA") }
+        HorizontalDivider()
+        CustomVocabularySection()
       },
       SettingsEntry("weather", "SMN y clima", "Localidad habitual y alias de consultas del clima",
         "temperatura sensación térmica lluvia pronóstico localidad habitual ubicación modo viaje") {
