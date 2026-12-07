@@ -112,6 +112,7 @@ internal class FloatingSessionController(
     if (taken.resolved) return transcript
     taken.resolved = true
     LocalCounters.add(if (transcript != null) LocalCounters.Key.SPECULATION_USED else LocalCounters.Key.SPECULATION_FAILED)
+    if (transcript == null) com.example.speech.TranscriptionDiagnostics.safely { speculationDiscarded() }
     if (transcript != null) taken.track?.used()
     else taken.track?.failed(quota = failure?.let {
       com.example.speech.TranscriptionFallbackPolicy.kindOf(it) == com.example.phone.ProviderHttp.FailureKind.QUOTA } == true)
@@ -126,6 +127,7 @@ internal class FloatingSessionController(
     if (taken.resolved) return
     taken.resolved = true
     LocalCounters.add(LocalCounters.Key.SPECULATION_DISCARDED)
+    com.example.speech.TranscriptionDiagnostics.safely { speculationDiscarded() }
     taken.track?.discarded()
   }
 

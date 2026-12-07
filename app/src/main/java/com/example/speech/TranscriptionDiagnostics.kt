@@ -1,6 +1,7 @@
 package com.example.speech
 
 import com.example.phone.LocalCounters
+import java.io.File
 import org.json.JSONObject
 
 /**
@@ -11,8 +12,27 @@ import org.json.JSONObject
  * The Whisper numbers are not probabilities of being right: `avg_logprob` is the mean log-probability of the decoded
  * tokens, `no_speech_prob` the model's estimate that the window held no speech, `compression_ratio` how repetitive the
  * text is. They are useful compared with each other on the same phone, not as absolute thresholds.
+ *
+ * Four different things are counted apart: answers Groq sent ([Snapshot.requests] minus errors), answers rejected
+ * (empty or doubtful), early transcriptions discarded (the person kept talking, or the panel closed) and the texts
+ * Insto really used, by where they came from ([Source]). Every entry point is wrapped by [safely] at its call site:
+ * a failure here never touches the transcription.
  */
 object TranscriptionDiagnostics {
+  /** Where the text Insto handed to the router came from. */
+  enum class Source(val label: String) {
+    GROQ_TURBO("Groq Large V3 Turbo"), GROQ_LARGE_V3("Groq Large V3"), VOSK("Vosk (en el teléfono)");
+
+    companion object {
+      fun of(model: GroqWhisperModel) = if (model == GroqWhisperModel.TURBO) GROQ_TURBO else GROQ_LARGE_V3
+    }
+  }
+
+  /** Runs a diagnostics update; whatever it throws is dropped, so it can never reject a valid transcription. */
+  internal inline fun safely(block: TranscriptionDiagnostics.() -> Unit) {
+    try { block() } catch (_: Throwable) { }
+  }
+
   /** What one `verbose_json` answer says about itself. Null fields: the answer did not carry them. */
   data class Quality(
     val segments: Int = 0,
@@ -66,12 +86,47 @@ object TranscriptionDiagnostics {
     val lastPromptTokens: Int = 0,
     val lastQuality: Quality? = null,
     val lastError: String? = null,
-  )
+    /** Early transcriptions whose answer was not used: discarded or failed. They are also in [requests]. */
+    val speculationsDiscarded: Long = 0,
+    /** Texts Insto handed to the router, by origin: the only count of «what was actually used». */
+    val used: Map<Source, Long> = emptyMap(),
+    val lastUsed: Source? = null,
+  ) {
+    /** Groq answered (accepted, empty or doubtful), counting early transcriptions. */
+    val received: Long get() = requests - errors
+    /** Groq answered but the answer was rejected (empty, or doubtful by [TranscriptionConfidence]). */
+    val rejected: Long get() = empty + doubtful
+  }
 
   @Volatile private var current = Snapshot()
   fun snapshot(): Snapshot = current
 
-  @Synchronized fun reset() { current = Snapshot() }
+  @Synchronized fun reset() {
+    current = Snapshot()
+    acceptedModels.clear()
+  }
+
+  /** Model of the last accepted answers, by recording path, so [used] can tell Turbo from Large V3 for sure. */
+  private val acceptedModels = object : LinkedHashMap<String, GroqWhisperModel>() {
+    override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, GroqWhisperModel>?) = size > 8
+  }
+
+  /** Groq accepted the transcription of [file] with [model]. */
+  @Synchronized internal fun accepted(file: File, model: GroqWhisperModel) { acceptedModels[file.path] = model }
+
+  /**
+   * Insto handed to the router the text transcribed from [file]: by Vosk when [local], else by the Groq model that
+   * accepted it. Unknown (no accepted answer recorded for that file): not counted, never guessed.
+   */
+  @Synchronized internal fun used(file: File, local: Boolean) {
+    val source = if (local) Source.VOSK else acceptedModels[file.path]?.let(Source::of) ?: return
+    current = current.copy(used = current.used + (source to (current.used[source] ?: 0L) + 1), lastUsed = source)
+  }
+
+  /** An early transcription that will not be used. */
+  @Synchronized internal fun speculationDiscarded() {
+    current = current.copy(speculationsDiscarded = current.speculationsDiscarded + 1)
+  }
 
   /** One Groq request that got an answer ([Outcome.OK], [Outcome.EMPTY] or [Outcome.DOUBTFUL]). */
   @Synchronized internal fun answered(model: GroqWhisperModel, millis: Long, prompt: String?, quality: Quality?, outcome: Outcome) {

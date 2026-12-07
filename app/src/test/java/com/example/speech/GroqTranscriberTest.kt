@@ -6,6 +6,7 @@ import java.io.File
 import kotlinx.coroutines.*
 import org.junit.Assert.*
 import org.junit.Test
+import okhttp3.MediaType.Companion.toMediaType
 
 class GroqTranscriberTest {
   /** Every request feeds the process-wide diagnostics and day counters: leave them as other classes expect. */
@@ -58,10 +59,8 @@ class GroqTranscriberTest {
       assertEquals("https://api.groq.com/openai/v1/audio/transcriptions", exchange.url)
       assertEquals("Bearer personal-key", exchange.header("Authorization"))
       val fields = parts(exchange)
-      assertEquals(listOf("model", "language", "response_format", "timestamp_granularities[]", "temperature", "file"),
-        fields.keys.toList())
-      assertEquals("whisper-large-v3", fields.getValue("model").second.toString(Charsets.UTF_8))
-      assertEquals("segment", fields.getValue("timestamp_granularities[]").second.toString(Charsets.UTF_8))
+      assertEquals(listOf("model", "language", "response_format", "temperature", "file"), fields.keys.toList())
+      assertEquals("whisper-large-v3-turbo", fields.getValue("model").second.toString(Charsets.UTF_8))
       assertEquals("es", fields.getValue("language").second.toString(Charsets.UTF_8))
       assertEquals("verbose_json", fields.getValue("response_format").second.toString(Charsets.UTF_8))
       assertEquals("0", fields.getValue("temperature").second.toString(Charsets.UTF_8))
@@ -79,15 +78,66 @@ class GroqTranscriberTest {
       assertTrue(exchange.request.body!!.contentLength() > file.length())
     } finally { file.delete() }
   }
-  @Test fun turboAndAutomaticLanguageComeFromTheSettings() = runBlocking {
+  @Test fun largeV3AndAutomaticLanguageComeFromTheSettings() = runBlocking {
     val file = File.createTempFile("test-audio", ".m4a").apply { writeText("audio") }
     try {
       val http = ok("Hello")
-      val settings = GroqTranscriptionSettings.of(GroqWhisperModel.TURBO, autoLanguage = true)
+      val settings = GroqTranscriptionSettings.of(GroqWhisperModel.LARGE_V3, autoLanguage = true)
       assertEquals("Hello", GroqTranscriber({ "personal-key" }, http, settings = { settings }).transcribe(file))
       val fields = parts(http.last)
-      assertEquals("whisper-large-v3-turbo", fields.getValue("model").second.toString(Charsets.UTF_8))
+      assertEquals("whisper-large-v3", fields.getValue("model").second.toString(Charsets.UTF_8))
       assertFalse("Automatic detection sends no language", "language" in fields)
+    } finally { file.delete() }
+  }
+
+  /**
+   * The request of Insto 1.46.0 (before #177), built here with that version's code, copied as it was. With the
+   * default settings the request sent now must be the same, part by part: names, part headers and bytes.
+   */
+  private fun requestOf146(file: File, prompt: () -> String?): okhttp3.RequestBody =
+    okhttp3.MultipartBody.Builder().setType(okhttp3.MultipartBody.FORM)
+      .addFormDataPart("model", "whisper-large-v3-turbo")
+      .addFormDataPart("language", "es")
+      .addFormDataPart("response_format", "verbose_json")
+      .addFormDataPart("temperature", "0")
+      .apply { prompt()?.takeIf { it.isNotBlank() }?.let { addFormDataPart("prompt", it) } }
+      .addFormDataPart("file", "recording.m4a", object : okhttp3.RequestBody() {
+        override fun contentType() = "audio/mp4".toMediaType()
+        override fun contentLength() = file.length()
+        override fun writeTo(sink: okio.BufferedSink) { sink.write(file.readBytes()) }
+      })
+      .build()
+
+  private fun partsOf(body: okhttp3.RequestBody): List<Pair<String, String>> {
+    val buffer = okio.Buffer().also(body::writeTo)
+    val boundary = "--" + body.contentType()!!.parameter("boundary")!!
+    return buffer.readString(Charsets.ISO_8859_1).split(boundary).drop(1).dropLast(1).map { chunk ->
+      val section = chunk.removePrefix("\r\n").removeSuffix("\r\n")
+      val split = section.indexOf("\r\n\r\n")
+      section.substring(0, split) to section.substring(split + 4)
+    }
+  }
+
+  @Test fun theDefaultRequestIsTheOneOf146() = runBlocking {
+    val audio = byteArrayOf(0, 1, 2, 3, 127, -1, 13, 10)
+    val file = File.createTempFile("test-audio", ".m4a").apply { writeBytes(audio) }
+    try {
+      val prompt = VocabularyHints.build(routines = listOf("Salir"), places = listOf("Casa"), apps = listOf("Mercado Pago"),
+        custom = listOf("Jésica"))
+      for (hint in listOf(prompt, null, "  ")) {
+        val http = ok("Poné una alarma")
+        assertEquals("Poné una alarma", GroqTranscriber({ "k" }, http, prompt = { hint }).transcribe(file))
+        val sent = http.last.request.body!!
+        assertEquals(partsOf(requestOf146(file) { hint }), partsOf(sent))
+        assertEquals(requestOf146(file) { hint }.contentType()!!.type, sent.contentType()!!.type)
+        assertEquals(requestOf146(file) { hint }.contentType()!!.subtype, sent.contentType()!!.subtype)
+      }
+      // And the settings a phone has without touching Ajustes are those.
+      assertEquals(GroqWhisperModel.TURBO, GroqTranscriptionSettings().model)
+      assertEquals("es", GroqTranscriptionSettings().language)
+      assertEquals(GroqWhisperModel.TURBO, GroqWhisperModel.of(null))
+      assertEquals(GroqWhisperModel.TURBO, com.example.data.AssistantPreferences().groqWhisperModel)
+      assertFalse(com.example.data.AssistantPreferences().groqLanguageAuto)
     } finally { file.delete() }
   }
 
@@ -99,7 +149,7 @@ class GroqTranscriberTest {
       val stats = TranscriptionDiagnostics.snapshot()
       assertEquals(1L, stats.requests)
       assertEquals(1L, stats.acceptedWithDoubt)
-      assertEquals(GroqWhisperModel.LARGE_V3, stats.lastModel)
+      assertEquals(GroqWhisperModel.TURBO, stats.lastModel)
       val quality = stats.lastQuality!!
       assertEquals(2, quality.segments)
       assertEquals(2.4, quality.audioSeconds!!, 0.0)
@@ -140,6 +190,7 @@ class GroqTranscriberTest {
     } finally { file.delete() }
   }
   @Test fun cancellationDuringUploadCancelsTheCallAndKeepsTheAudio() = runBlocking {
+    TranscriptionDiagnostics.reset()
     val file = File.createTempFile("test-audio", ".m4a").apply { writeText("audio") }
     try {
       val entered = java.util.concurrent.CountDownLatch(1)
@@ -151,6 +202,9 @@ class GroqTranscriberTest {
       assertTrue(http.last.isCanceled)
       assertEquals(1, http.exchanges.size)
       assertEquals("audio", file.readText())
+      // A cancellation (the person kept talking, closed the panel) is not a Groq error.
+      assertEquals(0L, TranscriptionDiagnostics.snapshot().errors)
+      assertEquals(0L, TranscriptionDiagnostics.snapshot().requests)
     } finally { file.delete() }
   }
   @Test fun emptyRecognitionDoesNotBecomeAGeneralQuery() = runBlocking {

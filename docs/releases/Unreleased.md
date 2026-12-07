@@ -499,10 +499,14 @@ En un teléfono físico queda comprobar una corrida con las claves reales y medi
 
 [Guía de accesos directos](../APP-SHORTCUTS.md)
 
-## Transcripción con Groq más precisa y medible
+## Transcripción con Groq: vuelve a la de 1.46.0
 
-- **Modelo:** Whisper Large V3 por defecto (Groq publica 10,3 % de WER contra 12 % de Turbo). Large V3 Turbo se puede elegir en Voz e IA › Transcripción. También se puede elegir español fijo (por defecto) o detección automática del idioma. Pide `timestamp_granularities[]=segment`; solo el texto llega al router.
-- **Diccionario personal:** el vocabulario propio de 1.44 ahora arranca con términos sugeridos (Insto, Shizuku, Niagara Launcher, Bravia, poné, sacá, avisame…). Se pueden pausar términos o el diccionario entero y restaurar las sugeridas. El prompt de Whisper es el de siempre (frase inicial, nombres fijos, diccionario, rutinas, lugares, frases aprendidas y apps): la lista sin frase inicial que se probó empeoró mucho el reconocimiento y se volvió atrás.
-- **Calidad y latencia:** en Voz e IA › Transcripción se ven los pedidos por modelo, la latencia, el largo del prompt y los números de Whisper de la última respuesta. En el Centro de salud, por día, las transcripciones por modelo, las vacías, las dudosas y los errores. Sirven para observar; no rechazan ni reintentan nada.
-- **Comparación A/B/C/D:** `scripts/voice/compare-whisper.py` (ver docs/VOICE-CAPTURE.md). Todavía no se corrió con audios reales.
+La transcripción empeoró con #177 y #178. Esta versión vuelve a la petición y al prompt de 1.46.0 y conserva el selector, el diccionario y los diagnósticos.
+
+- **Modelo:** Whisper Large V3 Turbo por defecto, como siempre. Large V3 queda como opción voluntaria en Voz e IA › Transcripción. La elección se guarda en una clave nueva (`groq_whisper_model_choice`), porque con #177 Large V3 venía preseleccionado y un valor guardado no prueba que alguien lo eligiera. La clave anterior no se borra. Español fijo por defecto; la detección automática sigue siendo opcional.
+- **Petición:** los mismos campos, en el mismo orden, que en 1.46.0 (`model`, `language=es`, `response_format=verbose_json`, `temperature=0`, `prompt`, `file`). Se quitó `timestamp_granularities[]`. Una prueba compara parte por parte la petición actual con la de 1.46.0.
+- **Diccionario personal:** las sugerencias (Insto, Shizuku, poné, sacá…) ya no se envían solas. Aparecen con «Ver sugerencias», pausadas, y se envían solo si las marcás. Un archivo de #177/#178 se recupera sin borrar nada: las sugeridas que ese código agregó al final quedan pausadas y a la vista, y tus palabras siguen como estaban. Lo mismo pasa con un respaldo sin estado, que ahora guarda las pausadas y las sugeridas. Al prompt van como mucho 60 términos del diccionario, el tope de 1.46.0, y cualquier cambio rearma el prompt en caché.
+- **Límite de Groq:** el prompt mantiene su tope de 600 caracteres, que equivale a unos 170–215 tokens reales en español. Además se corta si una estimación liviana supera los 224 tokens, algo que solo pasa con textos atípicos.
+- **Calidad y latencia:** distingue los pedidos, las respuestas recibidas, las rechazadas (vacías o dudosas), las anticipadas descartadas y los textos usados según su origen: Groq Turbo, Groq Large V3 o Vosk. Un error en los diagnósticos ya no puede rechazar una transcripción válida, y una cancelación no cuenta como error.
+- **Comparación A/B/C/D:** `scripts/voice/compare-whisper.py` arma la misma petición y el mismo prompt que la app. La intención deja de darse por buena si se pierde una negación o cambia una cantidad, un horario, un destinatario o la acción. También cuenta los rechazos injustificados y los errores de API. Todavía no se corrió con audios reales.
 - **Captura:** se auditó y no se cambió (ver docs/VOICE-CAPTURE.md).

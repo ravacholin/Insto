@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -362,6 +363,14 @@ class MainViewModel @JvmOverloads constructor(
         val recent = state.recent ?: return@collect
         val blocked = structuredBlock()
         if (recent.blocked != blocked) floatingState.value = state.copy(recent = recent.copy(blocked = blocked))
+      }
+    }
+    // Any change to the personal dictionary (a word, a pause, its switch, a restore) rebuilds the Whisper prompt: a
+    // paused word must stop going to Groq from the next request, not from the next opening of the panel.
+    viewModelScope.launch {
+      com.example.speech.CustomVocabularyStore.updates.drop(1).collect {
+        vocabularyHints.invalidate()
+        floatingPrefs?.let { prefs -> vocabularyHints.refresh(viewModelScope, prefs) }
       }
     }
   }
@@ -2822,8 +2831,12 @@ class MainViewModel @JvmOverloads constructor(
       localRequest = null
       val fallbackActive = audioTranscriber.active()
       var result: com.example.speech.Transcription? = null
+      // The recording whose transcription is used: the early copy when its answer replaces the final upload.
+      var transcribedFile = audio.file
       val transcript = try {
-        pendingTranscript ?: speculation?.let { floatingSession.awaitSpeculation(it, finalLastSpeechMs) } ?: try {
+        pendingTranscript ?: speculation?.let { taken ->
+          floatingSession.awaitSpeculation(taken, finalLastSpeechMs)?.also { transcribedFile = taken.file }
+        } ?: try {
           audioTranscriber.transcribeDetailed(audio.file).also {
             require(it.text.isNotBlank()) { "La grabación no produjo una transcripción." }
             result = it
@@ -2905,6 +2918,8 @@ class MainViewModel @JvmOverloads constructor(
         local.fallbackReason?.let { com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.fallback(it)) }
       }
       if (!reusedTranscript) updateVoiceLatency(floatingState.value.voiceLatency!!.copy(transcriptionMs = monotonicClock() - transcriptionStarted))
+      // «Calidad y latencia»: which recognizer wrote the text used (Groq Turbo, Groq Large V3 or Vosk). Count only.
+      if (!reusedTranscript) com.example.speech.TranscriptionDiagnostics.safely { used(transcribedFile, local = local != null) }
       if (attachingScreenshot) {
         audio.file.delete()
         pendingFloatingAudio = null

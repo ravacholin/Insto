@@ -1,11 +1,12 @@
 [
-  {"file": "audios/01-alarma.wav", "expected": "Poné una alarma a las 7:30", "tags": ["corta", "rioplatense", "horario"], "intent": ["alarma", "7", "30"]},
-  {"file": "audios/02-negacion.wav", "expected": "No le mandes nada a Cosme", "tags": ["corta", "negación", "nombre"], "terms": ["Cosme"], "intent": ["no", "Cosme"]},
-  {"file": "audios/03-volumen.wav", "expected": "Bajá el volumen al 30 %", "tags": ["corta", "rioplatense", "porcentaje"], "intent": ["volumen", "30"]},
+  {"file": "audios/01-alarma.wav", "expected": "Poné una alarma a las 7:30", "tags": ["corta", "rioplatense", "horario"], "intent": ["alarma"]},
+  {"file": "audios/02-negacion.wav", "expected": "No le mandes nada a Cosme", "tags": ["corta", "negación", "nombre"], "recipients": ["Cosme"], "intent": ["Cosme"]},
+  {"file": "audios/03-volumen.wav", "expected": "Bajá el volumen al 30 %", "tags": ["corta", "rioplatense", "porcentaje"], "intent": ["volumen"]},
   {"file": "audios/04-shizuku.wav", "expected": "Abrí Shizuku", "tags": ["corta", "vocabulario raro"], "terms": ["Shizuku"], "intent": ["Shizuku"]},
-  {"file": "audios/05-instinct.wav", "expected": "Recordame mañana mandarle a Tita el texto de DiarioELE", "tags": ["larga", "nombre", "vocabulario raro"], "terms": ["Tita", "DiarioELE"], "intent": ["Tita", "DiarioELE"]},
+  {"file": "audios/05-instinct.wav", "expected": "Recordame mañana mandarle a Tita el texto de DiarioELE", "tags": ["larga", "nombre", "vocabulario raro"], "terms": ["DiarioELE"], "recipients": ["Tita"], "intent": ["DiarioELE"]},
   {"file": "audios/06-bravia.wav", "expected": "Prendé la Bravia", "tags": ["corta", "rioplatense", "nombre"], "terms": ["Bravia"], "intent": ["Bravia"]},
-  {"file": "audios/07-temporizador.wav", "expected": "Poné un temporizador de 15 minutos", "tags": ["corta", "número"], "intent": ["temporizador", "15"]},
+  {"file": "audios/07-temporizador.wav", "expected": "Poné un temporizador de 15 minutos", "tags": ["corta", "número"], "intent": ["temporizador"]},
   {"file": "audios/08-silencio.wav", "expected": "", "tags": ["silencio"]},
+  {"file": "audios/10-no-prender.wav", "expected": "No prendas la linterna", "tags": ["corta", "negación"], "intent": ["linterna"]},
   {"file": "audios/09-ruido-cocina.wav", "expected": "Sacá la alarma", "tags": ["corta", "ruido ambiental", "rioplatense"], "intent": ["alarma"]}
 ]

@@ -63,7 +63,7 @@ object BackupInventory {
     k("night_end_hour", Class.CONFIG, BackupCategory.ASSISTANT, "horario nocturno"),
     k("groq_vocabulary", Class.CONFIG, BackupCategory.ASSISTANT, "vocabulario de Groq"),
     k("groq_pinned_contact_hints", Class.CONFIG, BackupCategory.ASSISTANT, "vocabulario de Groq"),
-    k("groq_whisper_model", Class.CONFIG, BackupCategory.ASSISTANT, "modelo de transcripción de Groq"),
+    k("groq_whisper_model_choice", Class.CONFIG, BackupCategory.ASSISTANT, "modelo de transcripción de Groq"),
     k("groq_language_auto", Class.CONFIG, BackupCategory.ASSISTANT, "idioma de la transcripción"),
     k("open_keyboard_with_assistant", Class.CONFIG, BackupCategory.ASSISTANT, "abrir teclado con el asistente"),
     k("early_transcription", Class.CONFIG, BackupCategory.ASSISTANT, "transcripción anticipada"),
@@ -159,7 +159,7 @@ object BackupInventory {
       "«¿La próxima vez lo hago sin IA?»: claves de las frases ignoradas o con «No preguntar por esto»; nunca sale del teléfono"),
     // 1.44.0
     f("custom-vocabulary.json", Class.CONFIG, BackupCategory.VOCABULARY,
-      "vocabulario propio: palabras que la persona enseñó tocando la frase escuchada; al restaurar solo se suman"),
+      "diccionario personal: palabras que la persona enseñó y sugerencias pausadas o activadas; al restaurar solo se suman"),
     // Other state
     f("temporary-phone-mode.json", Class.TRANSIENT, null, "modo temporal activo"),
     f("place-presence.json", Class.TRANSIENT, null, "si estás en casa o en el trabajo según el wifi o la ubicación (1.39.0)"),
