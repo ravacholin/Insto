@@ -2,6 +2,7 @@ package com.example.speech
 
 import android.content.Context
 import com.example.data.AssistantPreferences
+import com.example.data.LearnedPhraseStore
 import com.example.phone.ConfiguredRoutineStore
 import com.example.phone.SavedPlacesRepository
 import com.example.phone.launcherApps
@@ -9,14 +10,14 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/**
- * Builds the Whisper prompt ([VocabularyHints]) off the main thread and keeps the last one. The learned phrases are
- * not read: they are intent shortcuts for the router, and sending whole orders to Whisper can make it invent them.
- */
-internal class VocabularyHintProvider(private val context: Context) {
+internal class VocabularyHintProvider(
+  private val context: Context,
+  private val learnedPhrases: LearnedPhraseStore,
+) {
   private var refreshJob: Job? = null
   private var lastOptions: Options? = null
   @Volatile private var cachedPrompt: String? = null
@@ -54,9 +55,13 @@ internal class VocabularyHintProvider(private val context: Context) {
           ConfiguredRoutineStore(File(context.noBackupFilesDir, "configured-routines.json")).read().map { it.name }
         }.getOrDefault(emptyList())
         val places = runCatching { SavedPlacesRepository(context).aliases() }.getOrDefault(emptyList())
+        val learned = learnedPhrases.uiSettings.first()
+        val phrases = if (learned.enabled) {
+          learned.entries.sortedByDescending { it.uses }.map { it.phrase }
+        } else emptyList()
         val apps = runCatching { launcherApps(context).map { it.label }.sorted() }.getOrDefault(emptyList())
         val custom = runCatching { CustomVocabularyStore.of(context).load().promptTerms }.getOrDefault(emptyList())
-        VocabularyHints.build(routines, places, apps, options.contacts, options.includeContacts, custom = custom)
+        VocabularyHints.build(routines, places, phrases, apps, options.contacts, options.includeContacts, custom = custom)
       }
     }
   }

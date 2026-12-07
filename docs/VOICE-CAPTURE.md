@@ -248,14 +248,11 @@ diagnóstico.
 Groq factura como mínimo 10 s por pedido: una orden corta cuesta lo mismo que 10 s de audio. Con Large V3, unos
 USD 0,0003 por orden; con Turbo, unos USD 0,0001. El cambio de modelo no agrega pedidos.
 
-**Vocabulario (`prompt`).** `VocabularyHints` arma una lista de palabras separadas por comas, sin frase de
-introducción, sin instrucciones y sin pedidos completos (Whisper lee el prompt como lo dicho antes del audio y puede
-devolverlo como si lo hubiera escuchado). Orden: diccionario personal, nombres fijos, rutinas, lugares, apps y, si se
-permitió, los contactos fijados. Groq admite hasta 224 tokens y Whisper conserva los **últimos** de un prompt más
-largo, así que se corta en el primer término entero que pasaría 200 tokens estimados (2,5 bytes UTF-8 por token, más
-pesimista que lo real en español). Las frases aprendidas ya no se envían: son atajos de intención para el router, no
-vocabulario acústico. Lo que se aprende tocando una palabra («Recordar cómo se escribe») sí entra, porque va al
-diccionario.
+**Vocabulario (`prompt`).** Igual que antes de este cambio (se probó una lista sin frase inicial, con el
+diccionario primero y sin frases aprendidas, y el reconocimiento empeoró mucho; se volvió atrás). `VocabularyHints`
+arma «Podés escuchar pedidos con estas palabras y nombres. » seguido de: nombres fijos, diccionario personal (solo
+los términos activos y si el diccionario está encendido), rutinas, lugares, frases aprendidas, apps y, si se permitió,
+los contactos fijados; hasta 600 caracteres.
 
 **Diccionario personal** (`CustomVocabularyStore`, el mismo archivo de 1.44.0). Arranca con los términos sugeridos
 (Insto, Instinct, Omniremote, Groq, Gemini, Shizuku, Niagara Launcher, Fidelo, Expanish, DiarioELE, Nodo ELE, Flowbox,
@@ -274,8 +271,7 @@ acierto. No se agregó ningún rechazo ni reintento: el único rechazo sigue sie
 umbrales estándar de Whisper).
 
 **Volver a la configuración anterior.** En Ajustes: «Large V3 Turbo» y apagar «Usar el diccionario personal» deja el
-pedido como antes, salvo `timestamp_granularities[]=segment` (sin efecto en el texto) y el prompt sin frase de
-introducción ni frases aprendidas. «Restaurar valores de transcripción» vuelve a Large V3, español, vocabulario
+pedido como antes, salvo `timestamp_granularities[]=segment` (sin efecto en el texto). «Restaurar valores de transcripción» vuelve a Large V3, español, vocabulario
 encendido y diccionario con las sugeridas, sin borrar palabras propias. En código: `GroqWhisperModel.DEFAULT`.
 
 ### Auditoría de la captura (sin cambios)
