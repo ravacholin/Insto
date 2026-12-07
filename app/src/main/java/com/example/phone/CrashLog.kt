@@ -56,22 +56,32 @@ object CrashLog {
     else -> Kind.OTHER
   }
 
+  /** How many frames of each exception are kept whatever their package ([extract]). */
+  const val TOP_FRAMES = 12
+  // A Java frame: «at pkg.Class.method(File.kt:12)», «at a.b.c(SourceFile:3)», «at x.y(Native Method)». Nothing else.
+  private val frame = Regex("""^at [\w$.<>/-]+\([\w$. -]*(?::\d+)?\)$""")
   private val exceptionLine = Regex("""^(Caused by: )?([a-zA-Z_$][\w$]*\.)+[\w$]*(Exception|Error|Throwable)\b.*""")
 
   /**
-   * The trace reduced to exception classes (their messages cut: they may carry what the person said) and Insto's own
-   * frames, at most [MAX_TRACE] bytes.
+   * The trace reduced to exception classes (their messages cut: they may carry what the person said) and frames, at
+   * most [MAX_TRACE] bytes. Insto's own frames are always kept; besides them, the first [TOP_FRAMES] frames of each
+   * exception whatever their package (1.43.1): a release build renames Insto's classes (R8), so its frames do not say
+   * `com.example`, and a crash inside Compose or Android had no frame left at all. A frame is only a class, a method
+   * and a line, retraced with the release's `mapping.txt`; never text.
    */
   fun extract(trace: String): String {
     val out = StringBuilder()
+    var frames = 0
     for (raw in trace.lineSequence()) {
       val line = raw.trim()
       val kept = when {
         exceptionLine.matches(line) -> {
+          frames = 0
           val caused = line.startsWith("Caused by: ")
           (if (caused) "Caused by: " else "") + line.removePrefix("Caused by: ").substringBefore(':').substringBefore(' ')
         }
         line.startsWith("at $FRAMES.") || (line.contains(" $FRAMES.") && line.contains("(")) -> line.substringBefore(" + ").take(240)
+        frame.matches(line) && frames < TOP_FRAMES -> { frames++; line.take(240) }
         else -> null
       } ?: continue
       if (out.length + kept.length + 1 > MAX_TRACE) break
@@ -180,7 +190,7 @@ object CrashLog {
   }.getOrDefault("")
 
   /**
-   * Notes an uncaught exception, synchronously and minimally (its classes and Insto's first frames), then hands it to
+   * Notes an uncaught exception, synchronously and minimally (its classes and first frames, [extract]), then hands it to
    * the handler that was there before. The crash is never swallowed.
    */
   fun installHandler(context: Context) {
@@ -193,7 +203,7 @@ object CrashLog {
   private class CrashHandler(private val app: Context, private val previous: Thread.UncaughtExceptionHandler?) : Thread.UncaughtExceptionHandler {
     override fun uncaughtException(thread: Thread, error: Throwable) {
       try {
-        val trace = extract(error.stackTraceToString().lineSequence().take(400).joinToString("\n")).lines().take(24).joinToString("\n")
+        val trace = extract(error.stackTraceToString().lineSequence().take(400).joinToString("\n")).lines().take(60).joinToString("\n")
         val main = thread === android.os.Looper.getMainLooper()?.thread
         update(app) { merge(it, Entry(System.currentTimeMillis(), Kind.CRASH, place(trace, if (main) true else null), trace, fromHandler = true)) }
       } catch (_: Throwable) {
