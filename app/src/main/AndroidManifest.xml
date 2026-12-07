@@ -173,6 +173,17 @@
         </receiver>
         <receiver android:name=".phone.UserReminderReceiver" android:exported="false" />
         <receiver android:name=".phone.PlaceProximityReceiver" android:exported="false" />
+        <!-- Sugerencias proactivas (1.46.0): its exact alarm, its wifi watch and «Ahora no»; re-armed after a reboot,
+             an update or a time change. Nothing runs by itself: it only notifies. -->
+        <receiver android:name=".phone.ProactiveReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
         <!-- Pedidos en espera (1.43.0): «Descartar» in their notification. -->
         <receiver android:name=".phone.PendingRequestReceiver" android:exported="false" />
         <receiver android:name=".phone.InstinctScheduleReceiver" android:exported="false">

@@ -286,6 +286,10 @@ internal fun AssistantSettingsScreen(
         "cuanto tardo llevame ruta colectivo auto caminando bici maps google routes clave") {
         RouteSettingsSection()
       },
+      SettingsEntry("proactive", "Sugerencias proactivas", "Escenas sugeridas y aviso de lluvia, solo con notificaciones",
+        "sugerencias proactivas escenas sugerir aviso lluvia paraguas notificacion") {
+        ProactiveSettingsSection()
+      },
       SettingsEntry("reminders", "Recordatorios", "Avisos cuando pasa algo en el teléfono",
         "recordame avisame cuando desbloquee auriculares cargador wifi batería") {
         UserRemindersSettingsSection()

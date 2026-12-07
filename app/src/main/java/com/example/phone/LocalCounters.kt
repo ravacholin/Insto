@@ -87,6 +87,16 @@ object LocalCounters {
     FIX_OFFERED("fix.offered", "Errores con arreglo ofrecido"),
     FIX_TAPPED("fix.tapped", "Arreglos tocados"),
     FIX_RESUMED("fix.resumed", "Pedidos retomados después de un arreglo"),
+    // 1.46.0 (docs/releases/Unreleased.md): sugerencias proactivas, per function. Counts only, never names or texts.
+    PROACTIVE_SCENE_SHOWN("proactive.scene_shown", "Escena sugerida: avisos mostrados"),
+    PROACTIVE_SCENE_ACCEPTED("proactive.scene_accepted", "Escena sugerida: aceptados"),
+    PROACTIVE_SCENE_DISMISSED("proactive.scene_dismissed", "Escena sugerida: descartados"),
+    PROACTIVE_RAIN_SHOWN("proactive.rain_shown", "Aviso de lluvia: avisos mostrados"),
+    PROACTIVE_RAIN_ACCEPTED("proactive.rain_accepted", "Aviso de lluvia: pronóstico abierto"),
+    PROACTIVE_RAIN_DISMISSED("proactive.rain_dismissed", "Aviso de lluvia: descartados"),
+    PROACTIVE_RAIN_NO_DATA("proactive.rain_no_data", "Aviso de lluvia: sin datos"),
+    ARRIVAL_DRAFTED("arrival.drafted", "Avisar llegada: borradores"),
+    ARRIVAL_SENT("arrival.sent", "Avisar llegada: mensajes enviados"),
     ;
 
     companion object {

@@ -150,6 +150,15 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
           }
         }
       }
+      // An editable draft (1.46.0): what the field holds is what «Enviar» sends; nothing goes without that touch.
+      answer.draftAction?.let { send ->
+        var text by remember(answer) { mutableStateOf(answer.draft.orEmpty()) }
+        com.example.ui.components.TracedTextField(value = text, onValueChange = { text = it.take(1000) }, maxLines = 4,
+          label = { Text("Mensaje") }, modifier = Modifier.fillMaxWidth().testTag("overlay_answer_draft"))
+        OutlinedButton(onClick = { onAction(send.copy(command = send.command.copy(message = text.trim()))) },
+          enabled = text.isNotBlank(), shape = MaterialTheme.shapes.small,
+          modifier = Modifier.heightIn(min = 40.dp).testTag("overlay_answer_send")) { Text(send.label) }
+      }
       // Kept apart from the sentence TalkBack reads: each action is its own button.
       if (answer.actions.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxWidth().testTag("overlay_answer_actions")) {

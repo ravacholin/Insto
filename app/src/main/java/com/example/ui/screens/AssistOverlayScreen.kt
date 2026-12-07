@@ -889,19 +889,23 @@ private fun HabitChip(
   onMute: (com.example.phone.HabitSuggestions.Suggestion) -> Unit,
 ) {
   var menu by remember { mutableStateOf(false) }
+  // A suggested scene (1.46.0): outlined, and «Ahora no» only for today.
+  val proactive = habit.kind == com.example.phone.HabitSuggestions.Kind.PROACTIVE
+  val muteLabel = if (proactive) "Ahora no" else "No sugerir esto"
   Box(modifier) {
     Surface(
       shape = MaterialTheme.shapes.small,
       color = MaterialTheme.colorScheme.secondaryContainer,
       contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+      border = if (proactive) androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
       modifier = Modifier.heightIn(min = 32.dp).testTag("overlay_habit")
-        .combinedClickable(onClick = { onHabit(habit) }, onLongClick = { menu = true }, onLongClickLabel = "No sugerir esto"),
+        .combinedClickable(onClick = { onHabit(habit) }, onLongClick = { menu = true }, onLongClickLabel = muteLabel),
     ) {
       Text(habit.label, style = MaterialTheme.typography.labelLarge,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
     }
     androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-      com.example.ui.theme.DropdownMenuItem(text = { Text("No sugerir esto") }, onClick = { menu = false; onMute(habit) })
+      com.example.ui.theme.DropdownMenuItem(text = { Text(muteLabel) }, onClick = { menu = false; onMute(habit) })
     }
   }
 }

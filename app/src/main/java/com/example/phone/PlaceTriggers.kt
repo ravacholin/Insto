@@ -128,6 +128,9 @@ internal object PlaceTriggers {
   const val WIFI = "wifi"
   const val LOCATION = "ubicacion"
 
+  /** The places a suggested scene waits for (1.46.0, [ProactiveScheduler]): they keep their alerts without a reminder. */
+  @Volatile var extraPlaces: Set<Place> = emptySet()
+
   private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("saved_places", Context.MODE_PRIVATE)
 
   fun wifi(context: Context, place: Place): String? = prefs(context).getString("wifi:${place.alias}", null)
@@ -229,7 +232,7 @@ internal object PlaceTriggers {
   fun sync(context: Context, rules: List<ContextRule>) {
     val app = context.applicationContext
     val manager = app.getSystemService(LocationManager::class.java) ?: return
-    val wanted = rules.flatMap { it.spec.conditions }.mapNotNull(PlaceRules::place).toSet()
+    val wanted = (rules.flatMap { it.spec.conditions }.mapNotNull(PlaceRules::place).toSet() + extraPlaces)
       .filter { source(app, it) != WIFI || wifi(app, it) == null }.toSet()
     for (place in Place.entries) {
       val pending = proximityIntent(app, place)
@@ -310,6 +313,7 @@ class PlaceProximityReceiver : BroadcastReceiver() {
       try {
         runCatching { PlaceTriggers.entered(app, place, inside) }
         InstinctContextScheduler.signal(app)
+        ProactiveScheduler.signal(app)
       } finally { pending.finish() }
     })
   }

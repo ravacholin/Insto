@@ -29,6 +29,8 @@ data class SmnWeatherReply(
   val source: WeatherSource? = null,
   /** The failure of the preferred source, when one failed before another answered (or none did). */
   val error: SmnErrorKind? = null,
+  /** The day behind a forecast answer, as the source published it (1.46.0, the rain notice reads it); null otherwise. */
+  val forecast: DayForecast? = null,
 )
 
 /**
@@ -188,7 +190,7 @@ class SmnWeatherService(
     val shown = chosen ?: return failure(SmnWeatherText.forecastFailure(day), error ?: SmnErrorKind.UNAVAILABLE)
     val answer = SmnWeatherText.forecastAnswer(shown, day, now)
     return SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = shown.issuedAtMillis,
-      source = shown.source, error = error.takeIf { shown.source != WeatherSource.SMN })
+      source = shown.source, error = error.takeIf { shown.source != WeatherSource.SMN }, forecast = shown)
   }
 
   private fun officialDay(forecast: SmnForecast, place: WeatherPlace, date: SmnDate, now: Long): DayForecast? {

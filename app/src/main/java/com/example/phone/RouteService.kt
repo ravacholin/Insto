@@ -62,7 +62,8 @@ class RouteQueries(context: Context) {
     data class Failed(val message: String) : Reply
   }
 
-  private data class Place(val label: String, val query: String, val lat: Double? = null, val lng: Double? = null)
+  /** A destination resolved to one place: a label for the card, the text Routes and Maps read, and its point if known. */
+  data class Place(val label: String, val query: String, val lat: Double? = null, val lng: Double? = null)
 
   fun answer(command: PhoneCommand.Route, now: Long = System.currentTimeMillis()): Reply {
     val mode = command.mode ?: settings.mode()
@@ -74,22 +75,55 @@ class RouteQueries(context: Context) {
     }
     if (places.size > 1) return Reply.Answer(choices(command, places, mode))
     val place = places.single()
-    val origin = location() ?: return Reply.Answer(fallback(place, mode, "No pude saber dónde estás ahora."))
-    val key = settings.key() ?: return Reply.Answer(fallback(place, mode, "Configurá la clave de Google Routes en Ajustes › Cómo llegar."))
-    val cacheKey = cache.key(origin.first, origin.second, place.query, mode)
-    val cached = cache.get(cacheKey)
-    val travel = cached?.let { it.seconds to it.meters } ?: compute(key, origin, place, mode)
-      ?: return Reply.Answer(fallback(place, mode, "Google Routes no respondió. Probá en Maps."))
-    if (cached == null) cache.put(cacheKey, travel.first, travel.second)
-    return Reply.Answer(card(command, place, mode, travel.first, travel.second, now))
+    return when (val travel = travel(place, mode)) {
+      Travel.NoOrigin -> Reply.Answer(fallback(place, mode, "No pude saber dónde estás ahora."))
+      Travel.NoKey -> Reply.Answer(fallback(place, mode, "Configurá la clave de Google Routes en Ajustes › Cómo llegar."))
+      Travel.Failed -> Reply.Answer(fallback(place, mode, "Google Routes no respondió. Probá en Maps."))
+      is Travel.Measured -> Reply.Answer(card(command, place, mode, travel.seconds, travel.meters, now))
+    }
   }
 
-  private sealed interface Resolved {
+  /** The travel time to one place (1.46.0, shared with «avisale a X que llego»): from the cache or one Routes query. */
+  sealed interface Travel {
+    /** [straight]: the distance in a straight line, when the place's point is known. */
+    data class Measured(val seconds: Long, val meters: Long, val straight: Long?) : Travel
+    data object NoOrigin : Travel
+    data object NoKey : Travel
+    data object Failed : Travel
+  }
+
+  fun travel(place: Place, mode: TravelMode): Travel {
+    val origin = location() ?: return Travel.NoOrigin
+    val key = settings.key() ?: return Travel.NoKey
+    val cacheKey = cache.key(origin.first, origin.second, place.query, mode)
+    val cached = cache.get(cacheKey)
+    val travel = cached?.let { it.seconds to it.meters } ?: compute(key, origin, place, mode) ?: return Travel.Failed
+    if (cached == null) cache.put(cacheKey, travel.first, travel.second)
+    val straight = if (place.lat != null && place.lng != null) ArrivalText.meters(origin.first, origin.second, place.lat, place.lng) else null
+    return Travel.Measured(travel.first, travel.second, straight)
+  }
+
+  sealed interface Resolved {
     data class Places(val places: List<Place>) : Resolved
     data class Failed(val message: String) : Resolved
   }
 
-  private fun resolve(destination: String): Resolved {
+  /** The saved address of [alias] («casa», «trabajo»), or null. */
+  fun saved(alias: String): String? = SavedPlacesRepository(app).address(alias)?.takeIf { it.isNotBlank() }
+
+  /** The first postal address of the agenda's contact [contactId], or null (1.46.0). */
+  fun contactAddress(contactId: Long): String? {
+    if (app.checkSelfPermission(Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) return null
+    return runCatching {
+      app.contentResolver.query(ContactsContract.CommonDataKinds.StructuredPostal.CONTENT_URI,
+        arrayOf(ContactsContract.CommonDataKinds.StructuredPostal.FORMATTED_ADDRESS),
+        "${ContactsContract.CommonDataKinds.StructuredPostal.CONTACT_ID} = ?", arrayOf(contactId.toString()), null)?.use { c ->
+        generateSequence { if (c.moveToNext()) c.getString(0) else null }.mapNotNull { it?.replace('\n', ' ')?.trim()?.takeIf(String::isNotEmpty) }.firstOrNull()
+      }
+    }.getOrNull()
+  }
+
+  fun resolve(destination: String): Resolved {
     settings.chosen(destination)?.let { return Resolved.Places(listOf(Place(RouteText.place(destination), it))) }
     val repository = SavedPlacesRepository(app)
     val saved = repository.aliases().associateWith { repository.address(it).orEmpty() }.filterValues { it.isNotBlank() }
@@ -141,7 +175,7 @@ class RouteQueries(context: Context) {
     return Resolved.Places(places.ifEmpty { listOf(Place(RouteText.place(text), text)) }.take(3))
   }
 
-  private fun located(): Boolean = app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+  fun located(): Boolean = app.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
     app.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
   /** The fused location, balanced accuracy (about a block), a recent one when it is fresh. */

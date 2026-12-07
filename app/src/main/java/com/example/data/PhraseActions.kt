@@ -12,7 +12,7 @@ import com.example.phone.WeatherIntentParser
  * writing a request. Every option builds a command that [LearnedPhraseStore.allowsManual] accepts.
  */
 object PhraseActions {
-  enum class Input { NONE, PERCENT, MINUTES, APP, ROUTINE, PLACE, SEARCH, SCENE, SECONDS }
+  enum class Input { NONE, PERCENT, MINUTES, APP, ROUTINE, PLACE, SEARCH, SCENE, SECONDS, CONTACT }
 
   data class Option(
     val id: String,
@@ -89,6 +89,10 @@ object PhraseActions {
     Option("route", "Mapas", "Cuánto tardo a un lugar", Input.PLACE) { value ->
       text(value)?.let { PhoneCommand.Route(it) }
     },
+    // 1.46.0: «avisale a Laura que llego»: a draft on its card; nothing is sent without «Enviar».
+    Option("arrival", "Mensajes", "Avisarle a alguien cuándo llego", Input.CONTACT) { value ->
+      text(value)?.takeIf { it.length <= 60 }?.let { PhoneCommand.Arrival(it) }
+    },
     platform("battery", "Teléfono", "Decir el nivel de batería", PlatformAction.BATTERY),
     platform("notifications", "Teléfono", "Leer las notificaciones", PlatformAction.NOTIFICATION_LIST),
     platform("weather_temperature", "Clima (SMN)", "Decir la temperatura actual", PlatformAction.WEATHER_TEMPERATURE),
@@ -113,6 +117,7 @@ object PhraseActions {
     is PhoneCommand.YouTubeSearch -> options.first { it.id == "youtube_search" }
     is PhoneCommand.Navigate -> options.first { it.id == "navigate" }
     is PhoneCommand.Route -> options.first { it.id == "route" }
+    is PhoneCommand.Arrival -> options.first { it.id == "arrival" }
     is PhoneCommand.Scene -> options.first { it.id == if (command.end) "scene_off" else "scene_on" }
     is PhoneCommand.Media -> when (command.operation) {
       MediaOp.SEEK_FORWARD -> options.first { it.id == "media_forward" }

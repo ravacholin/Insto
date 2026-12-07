@@ -24,6 +24,8 @@ object PanelHistoryPolicy {
     is PhoneCommand.Scene, is PhoneCommand.Route -> true
     // A place's address, a number to call: personal, and nothing a quick repeat needs.
     is PhoneCommand.SavePlace, is PhoneCommand.Dial -> false
+    // «Avisale a X que llego» (1.46.0) is a draft: what is sent is the message, never repeated without its card.
+    is PhoneCommand.Arrival -> false
     is PhoneCommand.Platform -> when (command.action) {
       PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON, PlatformAction.DND_ON, PlatformAction.DND_OFF,
       PlatformAction.BATTERY, PlatformAction.BRIGHTNESS, PlatformAction.DISPLAY_SETTINGS, PlatformAction.CALENDAR_AGENDA,

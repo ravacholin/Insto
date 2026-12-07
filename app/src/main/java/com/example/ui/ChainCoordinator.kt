@@ -33,6 +33,8 @@ internal class ChainCoordinator(
     /** A part read on its own: the learned phrase if any (true), else the local parser (false). Never a model. */
     suspend fun parsePart(text: String): Pair<PhoneRoute, Boolean>
     fun refuse(message: String)
+    /** «Avisale a X que llego y …» (1.46.0): the message's card, with the other steps to run once it is sent. */
+    fun arrival(command: PhoneCommand.Arrival)
   }
 
   private class Pending(val commands: List<PhoneCommand>, val repeatOf: String?, val generation: Long)
@@ -46,10 +48,25 @@ internal class ChainCoordinator(
   /** Runs [text] as a chain when it is one; false leaves the request on today's path, unchanged. */
   suspend fun tryChain(text: String): Boolean {
     val chain = CompoundRequestParser.parse(text, Calendar.getInstance(), host::parsePart) ?: return false
-    val now = Calendar.getInstance()
-    if (chain.commands.any { CompoundChainPolicy.needsConfirmation(it, now) }) offer(chain.commands, repeatOf = null, repeat = false)
-    else start(chain.commands, confirmed = false, repeatOf = null)
+    val arrivals = chain.commands.filterIsInstance<PhoneCommand.Arrival>()
+    if (arrivals.size > 1) { host.refuse("Puedo avisar una llegada por vez. Pedímelas de a una."); return true }
+    arrivals.singleOrNull()?.let { arrival ->
+      // Nothing runs before the message is reviewed and sent; «llevame a …» also says where the person goes.
+      val rest = chain.commands.filter { it !== arrival }
+      val navigate = rest.filterIsInstance<PhoneCommand.Navigate>().firstOrNull()
+      host.arrival(arrival.copy(destination = arrival.destination ?: navigate?.destination,
+        mode = arrival.mode ?: navigate?.mode?.takeIf { it != com.example.phone.TravelMode.DRIVING }, then = rest))
+      return true
+    }
+    runSteps(chain.commands)
     return true
+  }
+
+  /** Steps already read: asked once when one of them would ask, otherwise run. */
+  fun runSteps(commands: List<PhoneCommand>) {
+    val now = Calendar.getInstance()
+    if (commands.any { CompoundChainPolicy.needsConfirmation(it, now) }) offer(commands, repeatOf = null, repeat = false)
+    else start(commands, confirmed = false, repeatOf = null)
   }
 
   /** «Otra vez» on a chain: every step read again, never run without «Confirmar». */

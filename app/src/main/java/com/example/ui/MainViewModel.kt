@@ -423,6 +423,7 @@ class MainViewModel @JvmOverloads constructor(
       override suspend fun parsePart(text: String) = learnedPhrases.lookup(InterpretationRequest(text))
         ?.let { PhoneRoute.Local(it) to true } ?: (phoneParser.parse(text) to false)
       override fun refuse(message: String) = endRepeat(message)
+      override fun arrival(command: PhoneCommand.Arrival) = info.queryArrival(command)
     })
   }
   /** Notas y listas (1.40.0): [NotesPanel], on the phone only. */
@@ -539,6 +540,12 @@ class MainViewModel @JvmOverloads constructor(
   fun fixCanWait(): Boolean = fixPanel.canWait()
 
   fun toggleNowStrip() { followUps.touched(); nowPanel.toggle() }
+
+  /** A proactive notice's button (1.46.0): the person's tap, run like a card's action. Nothing runs by itself. */
+  fun runProactive(command: PhoneCommand) {
+    followUps.touched()
+    runStructured(command)
+  }
   fun runNowItem(item: NowStrip.Item, onDispatched: () -> Unit) {
     followUps.touched()
     followUpDispatched = onDispatched
@@ -906,7 +913,34 @@ class MainViewModel @JvmOverloads constructor(
       command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_QUERY -> queryFloatingCalendar(command)
       command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command) -> queryFloatingWeather(command, refreshWeather)
       command is PhoneCommand.Route -> info.queryRoute(command)
+      command is PhoneCommand.Arrival -> runArrival(command)
       else -> runPhoneCommand(command)
+    }
+  }
+
+  /** «Avisale a X que llego» sent from its card, until its result arrives ([applyPhoneActionResult]). */
+  private var sentArrival: Pair<PhoneCommand.Platform, PhoneCommand.Arrival>? = null
+
+  /**
+   * «Avisale a X que llego» (1.46.0): without a message it is a card to review ([PanelInfoQueries.queryArrival]). With
+   * one, the card's «Enviar» was the confirmation: the WhatsApp message goes like any other, with its auto-send check.
+   */
+  private fun runArrival(command: PhoneCommand.Arrival) {
+    val number = command.number
+    val message = command.message?.trim()
+    if (message == null || number == null) { info.queryArrival(command); return }
+    if (message.isEmpty()) { retainDecisionRequest("El mensaje está vacío. Escribilo antes de enviarlo."); return }
+    val send = PhoneCommand.Platform(PlatformAction.MESSAGE_SEND, argument = number, content = message)
+    sentArrival = send to command
+    runPhoneCommand(send, confirmed = true)
+  }
+
+  /** The steps chained after a sent arrival message, as a new request once its card is on screen. */
+  private fun runAfterArrival(steps: List<PhoneCommand>) {
+    viewModelScope.launch {
+      kotlinx.coroutines.delay(ARRIVAL_THEN_DELAY_MILLIS)
+      if (steps.size == 1) { runStructured(steps.single()); return@launch }
+      if (beginStructured()) chains.runSteps(steps)
     }
   }
 
@@ -1203,6 +1237,10 @@ class MainViewModel @JvmOverloads constructor(
       info.queryRoute(command)
       return
     }
+    if (command is PhoneCommand.Arrival) {
+      runArrival(command)
+      return
+    }
     if (command is PhoneCommand.Platform && command.action == PlatformAction.ROUTINE_RUN) {
       val generation = floatingGeneration
       val app = getApplication<Application>()
@@ -1400,6 +1438,15 @@ class MainViewModel @JvmOverloads constructor(
   fun chooseHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
     if (suggestion !in floatingState.value.habits) return
     val command = suggestion.command
+    if (suggestion.kind == com.example.phone.HabitSuggestions.Kind.PROACTIVE && command != null) {
+      // A suggested scene (1.46.0): the chip is the person's tap; it runs as if said, with its card and «Deshacer».
+      if (structuredBusy() != null) return
+      val app = getApplication<Application>()
+      viewModelScope.launch(Dispatchers.IO) { runCatching { com.example.phone.ProactiveScheduler.accepted(app) } }
+      habits.mute(suggestion.key)
+      runStructured(command)
+      return
+    }
     val started = if (command == null) {
       if (structuredBusy() != null) false else { briefings.answer(com.example.phone.BriefingDay.TODAY); true }
     } else reviewStructured(command, "Sugerencia según tus hábitos")
@@ -1409,6 +1456,12 @@ class MainViewModel @JvmOverloads constructor(
   /** «No sugerir esto»: kept on the phone (and in backups, only its key). */
   fun muteHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
     habits.mute(suggestion.key)
+    if (suggestion.kind == com.example.phone.HabitSuggestions.Kind.PROACTIVE) {
+      val app = getApplication<Application>()
+      val scene = (suggestion.command as? PhoneCommand.Scene)?.name ?: return
+      viewModelScope.launch(Dispatchers.IO) { runCatching { com.example.phone.ProactiveScheduler.dismissed(app, scene) } }
+      return
+    }
     viewModelScope.launch { runCatching { repository.muteHabitSuggestion(suggestion.key) } }
   }
 
@@ -1441,6 +1494,21 @@ class MainViewModel @JvmOverloads constructor(
     reservation: ActionResources.Reservation? = null,
     recordedBeforeDispatch: Boolean = false,
   ) {
+    sentArrival?.takeIf { it.first == command }?.let { (_, arrival) ->
+      sentArrival = null
+      val sent = result.confirmation == null &&
+        (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF)
+      if (sent) {
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ARRIVAL_SENT)
+        val app = getApplication<Application>()
+        arrival.destination?.let { destination ->
+          viewModelScope.launch(Dispatchers.IO) {
+            runCatching { com.example.phone.ArrivalMemory.of(app).remember(arrival.shown ?: arrival.contact, destination) }
+          }
+        }
+        if (arrival.then.isNotEmpty()) runAfterArrival(arrival.then)
+      }
+    }
     val inWorkflow = activeWorkflow() != null
     if (inWorkflow) reservation?.close()
     if (inWorkflow) try {workflow.accept(result)} catch (_: Exception) {
@@ -3580,6 +3648,8 @@ class MainViewModel @JvmOverloads constructor(
 
   companion object {
     private const val PERSISTING = "…"
+    /** The sent message's card stays on screen this long before the chained steps start. */
+    private const val ARRIVAL_THEN_DELAY_MILLIS = 1_200L
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L
     /** The Instinct choice once the phone, and Gemini if it was asked, found no action of their own. */

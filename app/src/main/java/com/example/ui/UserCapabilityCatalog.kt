@@ -92,6 +92,9 @@ object UserCapabilityCatalog {
       Capability("Llamadas", listOf("Llamá a Ana", "Llamá a mamá"), Requirement.CONTACTS,
         accepts = { it is PhoneCommand.Dial || it is PhoneCommand.Platform && it.action == PlatformAction.CALL_DIRECT }),
       Capability("Marcador", listOf("Abrí el marcador"), accepts = platform(PlatformAction.DIALER_OPEN)),
+      // 1.46.0: a draft with the time of arrival, reviewed on its card; nothing is sent without «Enviar».
+      Capability("Avisar cuándo llegás", listOf("Avisale a Laura que llego", "Mandale a Juan a qué hora llego en colectivo",
+        "Decile a mamá que estoy llegando a casa"), Requirement.LOCATION, accepts = { it is PhoneCommand.Arrival }),
       Capability("Mensajes a Instinct por WhatsApp", listOf("Instinct, ayudame a estudiar"), path = Path.INSTINCT),
     )),
     Category("media", "Música y multimedia", "musica cancion canciones multimedia youtube spotify volumen reproducir pausar adelantar atrasar sonando escuchando", listOf(
@@ -117,6 +120,9 @@ object UserCapabilityCatalog {
         accepts = platform(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_FORECAST)),
       Capability("Pronóstico", listOf("Pronóstico del tiempo para mañana", "¿Cómo va a estar el clima mañana?"), Requirement.NETWORK,
         accepts = platform(PlatformAction.WEATHER_FORECAST, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_TEMPERATURE)),
+      // 1.46.0: a notice in the morning, turned on in Ajustes; nothing to say.
+      Capability("Aviso de lluvia", listOf("Abrí los ajustes del aviso de lluvia", "Abrí los ajustes de sugerencias proactivas"), Requirement.NETWORK,
+        Path.SETTINGS),
     )),
     Category("notes", "Notas y listas", "notas nota listas lista super compras anotar tachar", listOf(
       Capability("Listas", listOf("Anotá leche en la lista del súper", "¿Qué hay en la lista del súper?", "Sacá la leche de la lista"),
@@ -140,6 +146,8 @@ object UserCapabilityCatalog {
     )),
     Category("modes", "Modos del teléfono", "modos modo silencio no molestar linterna vibrar wifi bluetooth escenas escena clase rodaje", listOf(
       Capability("Escenas", listOf("Modo clase", "Modo clase por dos horas", "Terminá modo clase"), path = Path.SCENE),
+      // 1.46.0: proposed with a notice when you arrive somewhere or an event starts; never run by itself.
+      Capability("Sugerir escenas", listOf("Configurá las escenas", "Abrí los ajustes de sugerencias proactivas"), path = Path.SETTINGS),
       Capability("Silencio por un rato", listOf("Silenciá el teléfono durante una hora", "No molestar por 30 minutos"),
         accepts = { it is PhoneCommand.TemporaryMode && it.kind in setOf(ModeKind.SILENT, ModeKind.DND) }),
       Capability("No molestar", listOf("Activá No molestar", "Desactivá No molestar"), accepts = platform(PlatformAction.DND_ON, PlatformAction.DND_OFF)),

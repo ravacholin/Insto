@@ -10,6 +10,7 @@ import com.example.phone.DeviceCalendar
 import com.example.phone.HabitSuggestions
 import com.example.phone.LocalCounters
 import com.example.phone.PanelHistory
+import com.example.phone.ProactiveScheduler
 import com.example.phone.TemporaryModeManager
 import java.util.Calendar
 import java.util.TimeZone
@@ -34,32 +35,42 @@ internal class HabitSuggestionsPanel(
   private var cached: Pair<Long, List<HabitSuggestions.Suggestion>>? = null
   private var job: Job? = null
 
+  /** The suggested scene still valid (1.46.0), first and on its own: never cached, never muted like a habit. */
+  private var proactive: HabitSuggestions.Suggestion? = null
+
   /** The panel opened: the chips of this slot, from the cache or computed now in the background. */
   fun refresh() {
-    if (!enabled()) { show(emptyList()); return }
+    val habitsOn = enabled()
     val now = System.currentTimeMillis()
     val slot = HabitSuggestions.slot(now)
     val muted = muted()
-    cached?.takeIf { it.first == slot }?.let { (_, chips) -> present(chips.filter { it.key !in muted }); return }
     job?.cancel()
     job = scope.launch {
-      val chips = withContext(Dispatchers.IO) { runCatching { compute(now, muted) }.getOrDefault(emptyList()) }
-      cached = slot to chips
-      present(chips)
+      val chip = withContext(Dispatchers.IO) { runCatching { ProactiveScheduler.chip(app, now) }.getOrNull() }
+      val kept = cached?.takeIf { it.first == slot }?.second
+      val habits = when {
+        !habitsOn -> emptyList()
+        kept != null -> kept.filter { it.key !in muted }
+        else -> withContext(Dispatchers.IO) { runCatching { compute(now, muted) }.getOrDefault(emptyList()) }
+          .also { cached = slot to it }
+      }
+      proactive = chip
+      present(habits)
     }
   }
 
   /** «No sugerir esto»: gone at once, here and in the cache. */
   fun mute(key: String) {
+    if (key == proactive?.key) proactive = null
     cached = cached?.let { (slot, chips) -> slot to chips.filter { it.key != key } }
-    cached?.second?.let(show)
+    show(listOfNotNull(proactive) + cached?.second.orEmpty())
   }
 
   fun used() = LocalCounters.add(LocalCounters.Key.HABIT_USED)
 
   private fun present(chips: List<HabitSuggestions.Suggestion>) {
     if (chips.isNotEmpty()) LocalCounters.add(LocalCounters.Key.HABIT_SHOWN, chips.size.toLong())
-    show(chips)
+    show(listOfNotNull(proactive) + chips)
   }
 
   private fun compute(now: Long, muted: Set<String>): List<HabitSuggestions.Suggestion> {

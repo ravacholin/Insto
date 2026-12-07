@@ -27,7 +27,8 @@ object HabitSuggestions {
   private val keyShape = Regex("[a-z0-9_.:-]{1,80}")
   private const val MAX_MUTED = 200
 
-  enum class Kind { HABIT, EVENT, BRIEFING }
+  /** [PROACTIVE] (1.46.0): the scene suggested by context, still valid, above the habits ([ProactiveScheduler.chip]). */
+  enum class Kind { HABIT, EVENT, BRIEFING, PROACTIVE }
 
   /** A chip. [command] is null only for «¿Cómo viene el día?» ([Kind.BRIEFING]), which is a read. */
   data class Suggestion(val key: String, val label: String, val command: PhoneCommand?, val kind: Kind)

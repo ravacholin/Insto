@@ -57,6 +57,8 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     val s = canonicalRequest(original)
     if (s in listOf("cancelar", "cancela", "olvidalo", "nada", "dejalo")) return PhoneRoute.Cancel
     // 1.45.0: media, scenes and «¿cuánto tardo a X?», whole phrases read before the rest of the grammar.
+    // 1.46.0: «avisale a X que llego», before the messages of the rest of the grammar.
+    ArrivalMessageParser.parse(s)?.let { return it }
     MediaCommandParser.parse(s)?.let { return it }
     SceneParser.parse(s)?.let { return it }
     RouteParser.parse(s)?.let { return it }
