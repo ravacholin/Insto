@@ -8,6 +8,12 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GroqTranscriberTest {
+  /** Every request feeds the process-wide diagnostics and day counters: leave them as other classes expect. */
+  @org.junit.After fun clearDiagnostics() {
+    TranscriptionDiagnostics.reset()
+    com.example.phone.LocalCounters.drain()
+  }
+
   private fun ok(text: String) = FakeHttp.json(200, """{"text":"$text"}""")
 
   /** Minimal multipart reader: name -> (headers, content). Enough to check what Groq receives. */
@@ -52,8 +58,10 @@ class GroqTranscriberTest {
       assertEquals("https://api.groq.com/openai/v1/audio/transcriptions", exchange.url)
       assertEquals("Bearer personal-key", exchange.header("Authorization"))
       val fields = parts(exchange)
-      assertEquals(listOf("model", "language", "response_format", "temperature", "file"), fields.keys.toList())
-      assertEquals("whisper-large-v3-turbo", fields.getValue("model").second.toString(Charsets.UTF_8))
+      assertEquals(listOf("model", "language", "response_format", "timestamp_granularities[]", "temperature", "file"),
+        fields.keys.toList())
+      assertEquals("whisper-large-v3", fields.getValue("model").second.toString(Charsets.UTF_8))
+      assertEquals("segment", fields.getValue("timestamp_granularities[]").second.toString(Charsets.UTF_8))
       assertEquals("es", fields.getValue("language").second.toString(Charsets.UTF_8))
       assertEquals("verbose_json", fields.getValue("response_format").second.toString(Charsets.UTF_8))
       assertEquals("0", fields.getValue("temperature").second.toString(Charsets.UTF_8))
@@ -71,6 +79,39 @@ class GroqTranscriberTest {
       assertTrue(exchange.request.body!!.contentLength() > file.length())
     } finally { file.delete() }
   }
+  @Test fun turboAndAutomaticLanguageComeFromTheSettings() = runBlocking {
+    val file = File.createTempFile("test-audio", ".m4a").apply { writeText("audio") }
+    try {
+      val http = ok("Hello")
+      val settings = GroqTranscriptionSettings.of(GroqWhisperModel.TURBO, autoLanguage = true)
+      assertEquals("Hello", GroqTranscriber({ "personal-key" }, http, settings = { settings }).transcribe(file))
+      val fields = parts(http.last)
+      assertEquals("whisper-large-v3-turbo", fields.getValue("model").second.toString(Charsets.UTF_8))
+      assertFalse("Automatic detection sends no language", "language" in fields)
+    } finally { file.delete() }
+  }
+
+  @Test fun onlyTheTextReachesTheCallerAndTheMetadataTheDiagnostics() {
+    TranscriptionDiagnostics.reset()
+    run {
+      val answer = outcome(verbose("Poné una alarma", "$sound,${segment(0.92, -1.4, 1.1, 2.0, 2.4)}"))
+      assertEquals("Poné una alarma", answer.getOrThrow())
+      val stats = TranscriptionDiagnostics.snapshot()
+      assertEquals(1L, stats.requests)
+      assertEquals(1L, stats.acceptedWithDoubt)
+      assertEquals(GroqWhisperModel.LARGE_V3, stats.lastModel)
+      val quality = stats.lastQuality!!
+      assertEquals(2, quality.segments)
+      assertEquals(2.4, quality.audioSeconds!!, 0.0)
+      assertEquals(-1.4, quality.minAvgLogprob!!, 0.0)
+      assertEquals(0.92, quality.maxNoSpeechProb!!, 0.0)
+      assertEquals("spanish", quality.language)
+      outcome(FakeHttp.json(500, "x"))
+      assertEquals(1L, TranscriptionDiagnostics.snapshot().errors)
+      assertEquals("HTTP 500", TranscriptionDiagnostics.snapshot().lastError)
+    }
+  }
+
   @Test fun errorsNeverExposeProviderBodyOrKeyAndAreNeverRetried() = runBlocking {
     val file = File.createTempFile("test-audio", ".m4a").apply { writeText("audio") }
     try {

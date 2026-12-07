@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.example.speech.CustomVocabularyStore
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsGroupHeader
+import com.example.ui.components.SettingsSwitch
 import com.example.ui.components.TracedTextField
 import com.example.ui.theme.OutlinedButton
 import com.example.ui.theme.TextButton
@@ -33,8 +35,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * «Vocabulario propio» (1.44.0), in Ajustes → Reconocimiento e interpretación: the words taught with «Recordar cómo se
- * escribe», to see, add, edit and delete. Read and written off the main thread.
+ * «Diccionario personal» (1.44.0 «Vocabulario propio», extended): the words taught with «Recordar cómo se escribe»
+ * and the suggested terms, to add, edit, pause and delete, plus the switch of the whole dictionary. Shown in Ajustes →
+ * Reconocimiento e interpretación and in Voz e IA → Transcripción. Read and written off the main thread.
  */
 @Composable
 internal fun CustomVocabularySection() {
@@ -42,31 +45,42 @@ internal fun CustomVocabularySection() {
   val store = remember { CustomVocabularyStore.of(context) }
   val scope = rememberCoroutineScope()
   val updated by CustomVocabularyStore.updates.collectAsState()
-  var words by remember { mutableStateOf<List<String>?>(null) }
-  LaunchedEffect(updated) { words = withContext(Dispatchers.IO) { runCatching { store.read() }.getOrDefault(emptyList()) } }
+  var dictionary by remember { mutableStateOf<CustomVocabularyStore.Dictionary?>(null) }
+  suspend fun reload() { dictionary = withContext(Dispatchers.IO) { runCatching { store.load() }.getOrNull() } }
+  LaunchedEffect(updated) { reload() }
   // The word being edited: "" adds a new one.
   var editing by remember { mutableStateOf<String?>(null) }
   fun change(block: () -> Unit) = scope.launch {
     withContext(Dispatchers.IO) { runCatching(block) }
-    words = withContext(Dispatchers.IO) { runCatching { store.read() }.getOrDefault(emptyList()) }
+    reload()
   }
-  SettingsGroupHeader("Vocabulario propio")
-  SettingsDescription("Palabras y nombres que le enseñaste al reconocimiento tocando la frase escuchada. Van antes que " +
-    "los nombres de las apps, solo en el pedido de transcripción.")
-  val list = words
-  if (list != null && list.isEmpty()) Text("Todavía no agregaste palabras.", style = MaterialTheme.typography.bodyMedium,
+  SettingsGroupHeader("Diccionario personal")
+  SettingsDescription("Nombres, apps y palabras que Groq tiene que escribir bien. Van primero en la lista de " +
+    "vocabulario que acompaña cada audio; solo palabras, nunca contactos ni mensajes. Los pausados no se envían.")
+  val current = dictionary
+  SettingsSwitch("Usar el diccionario personal", checked = current?.enabled == true, enabled = current != null,
+    onCheckedChange = { enabled -> change { store.setEnabled(enabled) } })
+  val terms = current?.terms.orEmpty()
+  if (current != null && terms.isEmpty()) Text("Todavía no agregaste palabras.", style = MaterialTheme.typography.bodyMedium,
     color = MaterialTheme.colorScheme.onSurfaceVariant)
   Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-    list.orEmpty().forEach { word ->
+    terms.forEach { term ->
+      val word = term.text
       Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("vocabulary_word"), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked = term.enabled, enabled = current?.enabled == true,
+          onCheckedChange = { enabled -> change { store.setTermEnabled(word, enabled) } })
         Text(word, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+          color = if (term.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.weight(1f))
         TextButton(onClick = { editing = word }) { Text("Editar") }
         TextButton(onClick = { change { store.remove(word) } }) { Text("Borrar") }
       }
     }
   }
-  OutlinedButton(onClick = { editing = "" }, modifier = Modifier.testTag("vocabulary_add")) { Text("Agregar palabra") }
+  Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+    OutlinedButton(onClick = { editing = "" }, modifier = Modifier.testTag("vocabulary_add")) { Text("Agregar palabra") }
+    TextButton(onClick = { change { store.restoreDefaults() } }) { Text("Restaurar sugeridas") }
+  }
   editing?.let { original ->
     var value by remember(original) { mutableStateOf(original) }
     AlertDialog(

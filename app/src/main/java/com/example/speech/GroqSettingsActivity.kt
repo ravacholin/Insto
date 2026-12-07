@@ -241,34 +241,7 @@ class GroqSettingsActivity : ComponentActivity() {
                       }) { Text("Borrar clave de Groq", color = MaterialTheme.colorScheme.error) }
                       TextButton(onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.groq.com/keys"))) } }) { Text("Abrir Groq para obtener una clave") }
                     }
-                    SettingsSection("Vocabulario de transcripción") {
-                      SettingsSwitch(
-                        "Enviar nombres y frases a Groq",
-                        checked = assistantPrefs?.groqVocabularyEnabled == true,
-                        enabled = assistantPrefs != null,
-                        description = "Envía nombres de apps, rutinas, lugares y frases aprendidas junto con el audio.",
-                        onCheckedChange = { enabled ->
-                          scope.launch {
-                            try { preferences.setGroqVocabularyEnabled(enabled) }
-                            catch (_: IOException) { message = "No se pudo guardar el ajuste de vocabulario." }
-                          }
-                        },
-                      )
-                      HorizontalDivider()
-                      SettingsSwitch(
-                        "Incluir contactos fijados",
-                        checked = assistantPrefs?.groqVocabularyEnabled == true &&
-                          assistantPrefs?.groqPinnedContactHintsEnabled == true,
-                        enabled = assistantPrefs?.groqVocabularyEnabled == true,
-                        description = "Agrega los nombres del contacto fijado y del contacto para conducir.",
-                        onCheckedChange = { enabled ->
-                          scope.launch {
-                            try { preferences.setGroqPinnedContactHintsEnabled(enabled) }
-                            catch (_: IOException) { message = "No se pudo guardar el ajuste de contactos." }
-                          }
-                        },
-                      )
-                    }
+                    GroqTranscriptionSettingsSection(assistantPrefs, preferences, onMessage = { message = it })
                     SettingsSection("Panel del asistente") {
                       SettingsSwitch(
                         "Abrir teclado con el asistente",

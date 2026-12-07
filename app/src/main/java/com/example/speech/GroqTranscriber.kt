@@ -6,6 +6,7 @@ import com.example.phone.providerHealth
 import com.example.phone.readBounded
 import java.io.File
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,6 +22,8 @@ class GroqTranscriber(
   /** Test seam replacing the network; production uses the shared transport. */
   private val transport: Interceptor? = null,
   private val prompt: () -> String? = { null },
+  /** Model and language, read for each request (Ajustes → Voz e IA → Transcripción). */
+  private val settings: () -> GroqTranscriptionSettings = { GroqTranscriptionSettings() },
 ) : AudioTranscriber {
   override suspend fun transcribe(file: File): String {
     val token = key()?.trim()?.takeIf { it.isNotEmpty() }
@@ -29,20 +32,29 @@ class GroqTranscriber(
     if (!file.isFile || file.length() == 0L || file.length() > MAX_AUDIO_BYTES) {
       throw TranscriptionException.audioRejected("El audio está vacío o supera el límite de 24 MB. La grabación se conserva.")
     }
+    val config = settings()
+    val model = config.model
+    val hint = prompt()?.takeIf { it.isNotBlank() }
+    // Only the text field of the answer ever leaves this function: segments and metadata go to the diagnostics.
     val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-      .addFormDataPart("model", "whisper-large-v3-turbo")
-      .addFormDataPart("language", "es")
+      .addFormDataPart("model", model.id)
+      .apply { config.language?.let { addFormDataPart("language", it) } }
       .addFormDataPart("response_format", "verbose_json")
+      // Segment timestamps cost no latency (Groq's API reference); word timestamps would.
+      .addFormDataPart("timestamp_granularities[]", "segment")
       .addFormDataPart("temperature", "0")
-      .apply { prompt()?.takeIf { it.isNotBlank() }?.let { addFormDataPart("prompt", it) } }
+      .apply { hint?.let { addFormDataPart("prompt", it) } }
       .addFormDataPart("file", "recording.m4a", AudioFileBody(file))
       .build()
       .let(::OneShotBody)
-    return withTimeout(ProviderHttp.Limits.UPLOAD.callMillis - ProviderHttp.Limits.GRACE_MILLIS) {
+    val started = System.nanoTime()
+    fun elapsed() = (System.nanoTime() - started) / 1_000_000L
+    return try { withTimeout(ProviderHttp.Limits.UPLOAD.callMillis - ProviderHttp.Limits.GRACE_MILLIS) {
       try {
         ProviderHttp.postReadingHeaders(TRANSCRIPTIONS_URL, mapOf("Authorization" to "Bearer $token"), body,
           ProviderHttp.Limits.UPLOAD, transport) { code, header, input ->
           ProviderHttp.classifyStatus(code)?.let { kind ->
+            TranscriptionDiagnostics.failed(model, hint, "HTTP $code")
             val body = if (code == 429) try {
               input().use { it.readBounded(16_384) { ProviderHttp.ResponseTooLarge() }.toString(Charsets.UTF_8) }
             } catch (_: ProviderHttp.ResponseTooLarge) { null } else null
@@ -52,11 +64,20 @@ class GroqTranscriber(
           val bytes = input().use { it.readBounded(MAX_RESPONSE_BYTES) { ProviderHttp.ResponseTooLarge() } }
           val response = JSONObject(bytes.toString(Charsets.UTF_8))
           val text = response.optString("text").trim()
-          if (text.isBlank()) throw TranscriptionException("No se reconoció un pedido. El audio se conserva.", false,
-            HealthCode.INTERPRETATION, ProviderHttp.FailureKind.INVALID_RESPONSE)
+          val segments = TranscriptionConfidence.segments(response)
+          val quality = TranscriptionDiagnostics.Quality.of(response, segments)
+          if (text.isBlank()) {
+            TranscriptionDiagnostics.answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.EMPTY)
+            throw TranscriptionException("No se reconoció un pedido. El audio se conserva.", false,
+              HealthCode.INTERPRETATION, ProviderHttp.FailureKind.INVALID_RESPONSE)
+          }
           // verbose_json: every segment doubtful (silence with an unlikely text, or a repetition) means Whisper
           // probably invented it. Missing segments or fields accept the text, as with plain json.
-          if (TranscriptionConfidence.rejects(TranscriptionConfidence.segments(response))) throw TranscriptionException.doubtful()
+          if (TranscriptionConfidence.rejects(segments)) {
+            TranscriptionDiagnostics.answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.DOUBTFUL)
+            throw TranscriptionException.doubtful()
+          }
+          TranscriptionDiagnostics.answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.OK)
           text
         }
       } catch (error: CancellationException) {
@@ -70,8 +91,12 @@ class GroqTranscriber(
           ProviderHttp.FailureKind.NETWORK -> HealthCode.NETWORK
           else -> HealthCode.RESPONSE
         }
+        TranscriptionDiagnostics.failed(model, hint, kind.name)
         throw TranscriptionException("No se pudo transcribir. Revisá la conexión y reintentá; el audio se conserva.", false, code, kind)
       }
+    } } catch (timeout: TimeoutCancellationException) {
+      TranscriptionDiagnostics.failed(model, hint, ProviderHttp.FailureKind.TIMEOUT.name)
+      throw timeout
     }
   }
 

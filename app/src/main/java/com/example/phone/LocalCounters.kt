@@ -42,6 +42,12 @@ object LocalCounters {
     LOCAL_CONFIRMATION("local.confirmation", "Pedidos con texto local que pidieron confirmación"),
     LOCAL_EXECUTED("local.executed", "Acciones ejecutadas con texto local"),
     TRANSCRIPTION_CIRCUIT_OPENED("transcription.circuit_opened", "Aperturas del circuito de transcripción"),
+    // Groq Whisper quality (speech/TranscriptionDiagnostics.kt): which model, empty answers, API errors. Counts only.
+    TRANSCRIPTION_GROQ_V3("transcription.groq_v3", "Transcripciones con Groq Large V3"),
+    TRANSCRIPTION_GROQ_TURBO("transcription.groq_turbo", "Transcripciones con Groq Large V3 Turbo"),
+    TRANSCRIPTION_GROQ_EMPTY("transcription.groq_empty", "Transcripciones vacías de Groq"),
+    TRANSCRIPTION_GROQ_SOME_DOUBT("transcription.groq_some_doubt", "Transcripciones aceptadas con algún tramo dudoso"),
+    TRANSCRIPTION_GROQ_ERROR("transcription.groq_error", "Errores de Groq al transcribir"),
     // The Instinct choice shown before Gemini answers (docs/releases/Unreleased.md, «Menos espera»).
     EARLY_INSTINCT_SHOWN("early_instinct.shown", "Elecciones de Instinct mostradas antes de Gemini"),
     EARLY_INSTINCT_SENT("early_instinct.sent", "Enviadas a Instinct antes de que terminara Gemini (Gemini cancelado)"),
