@@ -24,6 +24,7 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     }
     if (normalized.startsWith("instinct") || isExplicitGeneralRequest(text)) return PhoneRoute.Instinct
     if (PhoneCommandParserPatterns.r1.containsMatchIn(normalized)) return PhoneRoute.Instinct
+    if (RouteParser.isClarification(context)) return RouteParser.reply(context, text) ?: direct
     when (context) {
       "app" -> return parse("abrí $text")
       "navigate" -> return parse("llevame a $text")

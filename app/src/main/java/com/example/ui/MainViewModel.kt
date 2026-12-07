@@ -1870,6 +1870,10 @@ class MainViewModel @JvmOverloads constructor(
       retainDecisionRequest("Indicá el número o el nombre de una de las opciones, o decí cancelar.")
       return true
     }
+    if (context != null && !fresh && com.example.phone.RouteParser.isClarification(context)) {
+      val reply = phoneParser.parseReply(context, text)
+      if (reply != PhoneRoute.Instinct) return applyResolvedRoute(reply, text)
+    }
     if (context != null && !fresh || context == "intent:calendar" && correction) {
       if (context == "intent:calendar" || !context!!.startsWith("intent:")) {
         when (val reply = conversation.accept(text, allowSemantic=hybridRouter.isEnabled())) {

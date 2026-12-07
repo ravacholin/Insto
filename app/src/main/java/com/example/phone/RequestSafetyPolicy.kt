@@ -156,6 +156,9 @@ object RequestSafetyPolicy {
     fun asResult(): InterpretationResult.Rejected = InterpretationResult.Rejected(message, reason)
   }
 
+  internal fun withoutArrivalWhen(canonical: String, text: String): String =
+    RouteParser.withoutWhen(canonical, ArrivalMessageParser.withoutWhen(canonical, text))
+
   fun rejection(text: String): String? = refusal(text)?.message
 
   fun refusal(text: String): Refusal? {
@@ -173,7 +176,7 @@ object RequestSafetyPolicy {
     val negated = (!isDoNotDisturbRequest(head) && negationHead.containsMatchIn(head)) ||
       negationEnd.containsMatchIn(s)
     // «Avisale a Laura cuándo llego» (1.46.0) asks for the time of arrival: that «cuando» is not a condition.
-    val conditional = conditionClause.containsMatchIn(ArrivalMessageParser.withoutWhen(command, s))
+    val conditional = conditionClause.containsMatchIn(withoutArrivalWhen(command, s))
     if (negated || conditional)
       return Refusal("El pedido contiene una negación o condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.",
         if (negated) RejectionReason.UNSAFE_OR_HYPOTHETICAL else RejectionReason.BLOCKING_CONDITION)
