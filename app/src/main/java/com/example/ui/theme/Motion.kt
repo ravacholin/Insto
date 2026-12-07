@@ -56,6 +56,9 @@ object InstoMotion {
   const val Long = 420
   /** Entre bloque y bloque cuando una pantalla aparece en cascada. */
   const val Stagger = 45
+
+  /** [Exit] for Android's view animations (the launch splash's exit, 1.42.0): the same curve, not a new one. */
+  val ExitInterpolator = android.animation.TimeInterpolator { Exit.transform(it) }
 }
 
 /**
@@ -74,14 +77,24 @@ fun isReducedMotion(context: android.content.Context): Boolean = runCatching {
   Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
 }.getOrDefault(false)
 
-/** Entrada en cascada: sube 14 dp y aparece, [index] bloques después del primero. Una sola vez. */
-fun Modifier.revealIn(index: Int, distance: Dp = 14.dp): Modifier = composed {
+/**
+ * Entrada en cascada: sube 14 dp y aparece, [index] bloques después del primero. Una sola vez. [delayMillis] lo usa
+ * [cascadeIn] para descontar lo que ya pasó desde que arrancó la cascada.
+ */
+fun Modifier.revealIn(
+  index: Int,
+  distance: Dp = 14.dp,
+  delayMillis: Int = index * InstoMotion.Stagger,
+): Modifier = composed {
   val progress = remember { Animatable(0f) }
   val distancePx = with(LocalDensity.current) { distance.toPx() }
+  val gate = LocalRevealGate.current
   LaunchedEffect(Unit) {
+    // The Home waits for the launch splash to start leaving (1.42.0), so both read as one movement.
+    gate?.let { open -> snapshotFlow { open.value }.first { it } }
     progress.animateTo(
       1f,
-      tween(InstoMotion.Long, delayMillis = index * InstoMotion.Stagger, easing = InstoMotion.Emphasized),
+      tween(InstoMotion.Long, delayMillis = delayMillis, easing = InstoMotion.Emphasized),
     )
   }
   graphicsLayer {
@@ -89,6 +102,61 @@ fun Modifier.revealIn(index: Int, distance: Dp = 14.dp): Modifier = composed {
     alpha = p
     translationY = (1f - p) * distancePx
   }
+}
+
+/**
+ * Cuándo puede empezar una cascada [revealIn] (1.42.0): null, en el acto (el panel, Ajustes); en el Inicio, cuando el
+ * splash de arranque empieza a irse ([com.example.MainActivity]). Lo que ya empezó no vuelve a esperar.
+ */
+val LocalRevealGate = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Boolean>?> { null }
+
+/**
+ * Una cascada que se juega una sola vez por [Cascade] (1.42.0): las filas de una tarjeta o los chips de una fila entran
+ * con [revealIn], [InstoMotion.Stagger] entre cada uno, contados desde que la cascada empezó. Un elemento que se compone
+ * tarde (al volver a la vista en una lista perezosa, al rotar, al agregarse a una lista ya abierta) ve que su turno ya
+ * pasó y aparece quieto. Solo los primeros [MAX_DELAYED] esperan; del siguiente en adelante, sin demora. Nada con
+ * las animaciones apagadas.
+ */
+@androidx.compose.runtime.Immutable
+class Cascade internal constructor(private val startedAt: Long, private val active: Boolean) {
+  /** The delay left for the element at [index] at [now], or null when it shows still. */
+  internal fun delayFor(index: Int, now: Long): Int? {
+    if (!active || index < 0 || index >= MAX_DELAYED) return null
+    val elapsed = (now - startedAt).coerceAtLeast(0L)
+    val turn = index * InstoMotion.Stagger
+    if (elapsed >= turn + InstoMotion.Long) return null
+    return (turn - elapsed).coerceAtLeast(0L).toInt()
+  }
+
+  companion object {
+    /** Cuántos elementos esperan su turno; del noveno en adelante aparecen sin demora. */
+    const val MAX_DELAYED = 8
+
+    /** A cascade that never plays: everything still. */
+    val Still = Cascade(0L, active = false)
+
+    /** For tests: one that started at [startedAt] (uptime milliseconds). */
+    internal fun startedAt(startedAt: Long) = Cascade(startedAt, active = true)
+  }
+}
+
+/**
+ * The cascade of the card or row identified by [key] (a card's id, an answer's sentence, a list's key): it starts the
+ * first time that key is composed, and the start survives recompositions and rotations, so it never plays twice.
+ */
+@Composable
+fun rememberCascade(key: Any): Cascade {
+  val reduced = rememberReducedMotion()
+  val startedAt = androidx.compose.runtime.saveable.rememberSaveable(key.toString()) {
+    android.os.SystemClock.uptimeMillis()
+  }
+  return remember(startedAt, reduced) { if (reduced) Cascade.Still else Cascade.startedAt(startedAt) }
+}
+
+/** [revealIn] at [index] of [cascade], only while its turn has not passed (see [Cascade]). */
+fun Modifier.cascadeIn(cascade: Cascade, index: Int, distance: Dp = 14.dp): Modifier = composed {
+  val delay = remember(cascade) { cascade.delayFor(index, android.os.SystemClock.uptimeMillis()) }
+  if (delay == null) Modifier else Modifier.revealIn(index, distance, delayMillis = delay)
 }
 
 /** Al apretar, el bloque se hunde apenas. Usa el mismo [interaction] que el clic. */

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.scrollFade
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -23,6 +24,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
@@ -59,23 +61,22 @@ import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
+import com.example.ui.theme.AssistChip
 import androidx.compose.material3.AssistChipDefaults
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.IconToggleButton
+import com.example.ui.theme.Button
+import com.example.ui.theme.FilledIconButton
+import com.example.ui.theme.FilledTonalButton
+import com.example.ui.theme.FilledTonalIconButton
+import com.example.ui.theme.IconToggleButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.IconButton
+import com.example.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.SuggestionChip
+import com.example.ui.theme.OutlinedButton
+import com.example.ui.theme.SuggestionChip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -139,9 +140,11 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
 import com.example.ui.theme.overlayTypography
 import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.WithInstoTouch
 import com.example.ui.theme.ScanLine
 import com.example.ui.theme.rememberReducedMotion
 import com.example.ui.theme.revealIn
+import com.example.ui.theme.cascadeIn
 import com.example.ui.theme.shakeOn
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
@@ -220,7 +223,7 @@ fun AssistOverlayScreen(
   extras: com.example.ui.PanelExtrasCallbacks = com.example.ui.PanelExtrasCallbacks(),
   /** 1.42.0: the back gesture's preview and the panel's own exit, driven by the activity. Null: neither. */
   motion: PanelMotion? = null,
-) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) {
+) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) { WithInstoTouch {
   var confirmDiscard by remember { mutableStateOf(false) }
   val context = LocalContext.current
   val colors = MaterialTheme.colorScheme
@@ -344,7 +347,9 @@ fun AssistOverlayScreen(
       onClick = {},
     ) {
       Column(
-        Modifier.heightIn(max = 640.dp).animateContentSize(tween(220)).padding(16.dp),
+        // The panel changes size on the house curve (1.42.0), like everything that comes in.
+        Modifier.heightIn(max = 640.dp)
+          .animateContentSize(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onOpenSettings, onDismissOverlay,
@@ -353,9 +358,10 @@ fun AssistOverlayScreen(
         ScanLine(active = busy, base = colors.outlineVariant, modifier = Modifier.testTag("overlay_scan_line"),
           drawIn = assemble)
 
-        // Everything transient sits here, above the fixed input row.
+        // Everything transient sits here, above the fixed input row. Its edges fade while there is more (1.42.0).
+        val contentScroll = rememberScrollState()
         Column(
-          Modifier.weight(1f, fill = false).block(1).verticalScroll(rememberScrollState()),
+          Modifier.weight(1f, fill = false).block(1).scrollFade(contentScroll).verticalScroll(contentScroll),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           state.sourceContext?.let { reference ->
@@ -552,8 +558,9 @@ fun AssistOverlayScreen(
             style = MaterialTheme.typography.labelSmall)
         }
         // Always there: the car mode only makes the microphone bigger, it never takes the keyboard away.
+        // 1.42.0: Insto's own field (Material's outlined field, built the same way) whose outline traces itself on focus.
         run {
-          OutlinedTextField(
+          com.example.ui.components.TracedTextField(
             value = state.text, onValueChange = onTextChange,
             modifier = Modifier.fillMaxWidth().block(2).testTag("overlay_text_input")
               .focusRequester(textFocusRequester)
@@ -632,7 +639,7 @@ fun AssistOverlayScreen(
       },
     )
   }
-}
+} }
 
 @Composable
 private fun OverlayHeader(
@@ -770,16 +777,18 @@ private fun SuggestionsRow(
   val recentLabel = stringResource(R.string.overlay_recent_open)
   // null marks the «Recientes» chip.
   val chips: List<String?> = learned + listOf<String?>(null) + examples
+  // One cascade per showing of the row (1.42.0): a chip scrolled back into view does not come up again.
+  val cascade = com.example.ui.theme.rememberCascade("suggestions")
   LazyRow(
     horizontalArrangement = Arrangement.spacedBy(8.dp),
     modifier = Modifier.fillMaxWidth().testTag("overlay_suggestions"),
   ) {
     // The habits first, in a tone of their own (1.39.0).
     itemsIndexed(habits, key = { _, habit -> "habit:${habit.key}" }) { index, habit ->
-      HabitChip(habit, Modifier.reveal(reducedMotion, index, distance = 8.dp), onHabit, onMuteHabit)
+      HabitChip(habit, Modifier.cascadeIn(cascade, index, distance = 8.dp), onHabit, onMuteHabit)
     }
     itemsIndexed(chips, key = { index, phrase -> phrase ?: "recent:$index" }) { index, phrase ->
-      val reveal = Modifier.reveal(reducedMotion, (index + habits.size).coerceAtMost(6), distance = 8.dp)
+      val reveal = Modifier.cascadeIn(cascade, index + habits.size, distance = 8.dp)
       if (phrase == null) {
         SuggestionChip(onClick = onOpenRecent, label = { Text(recentLabel) }, shape = MaterialTheme.shapes.small,
           modifier = reveal.testTag("overlay_recent_open"))
@@ -813,24 +822,28 @@ private fun HabitChip(
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
     }
     androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-      androidx.compose.material3.DropdownMenuItem(text = { Text("No sugerir esto") }, onClick = { menu = false; onMute(habit) })
+      com.example.ui.theme.DropdownMenuItem(text = { Text("No sugerir esto") }, onClick = { menu = false; onMute(habit) })
     }
   }
 }
 
+/** The panel's size changes on the house curve (1.42.0), as its [animateContentSize] does: no spring. */
+private fun PanelSizeTransform(clip: Boolean) =
+  SizeTransform(clip) { _, _ -> tween(InstoMotion.Medium, easing = InstoMotion.Emphasized) }
+
 /** How dark the veil behind the panel gets (1.41.0). */
 private const val VEIL_ALPHA = 0.45f
 
-/** [revealIn], or nothing when the system asks for less motion. */
-private fun Modifier.reveal(reducedMotion: Boolean, index: Int, distance: Dp = 14.dp): Modifier =
-  if (reducedMotion) this else revealIn(index, distance)
-
 @Composable
 private fun OptionRow(label: String, enabled: Boolean, index: Int = 0, onClick: () -> Unit) {
+  val interaction = remember { MutableInteractionSource() }
   Surface(
     onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.small,
     color = MaterialTheme.colorScheme.surfaceVariant,
-    modifier = Modifier.revealIn(index.coerceAtMost(8)).fillMaxWidth().heightIn(min = 48.dp),
+    interactionSource = interaction,
+    // The house touch (1.42.0): Material's Surface only knows its ripple, which the theme turns off.
+    modifier = Modifier.revealIn(index.coerceAtMost(8)).fillMaxWidth().heightIn(min = 48.dp)
+      .indication(interaction, com.example.ui.theme.InstoIndication(MaterialTheme.shapes.small)),
   ) {
     Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), contentAlignment = Alignment.CenterStart) {
       Text(label, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -948,7 +961,7 @@ private fun StatusSpace(
       (slideInVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) { it / 2 } +
         fadeIn(tween(InstoMotion.Medium))) togetherWith
         (slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it / 3 } +
-          fadeOut(tween(InstoMotion.Short))) using SizeTransform(clip = false)
+          fadeOut(tween(InstoMotion.Short))) using PanelSizeTransform(clip = false)
     },
     contentKey = {
       when (it) {
@@ -976,7 +989,11 @@ private fun StatusSpace(
         // «¿La próxima vez lo hago sin IA?» (1.40.0): only on «Hecho» or «Se lo pasé a la app» of that same card.
         state.learnOffer?.takeIf { offer -> offer.cardId == shown.card.id && !shown.card.verifying &&
           (shown.card.verdict == com.example.phone.OutcomeVerdict.VERIFIED || shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_OBSERVABLE)
-        }?.let { LearnChip(onLearn = extras.onLearn, onNever = extras.onLearnNever) }
+        }?.let {
+          // After the card's own two steps (verdict, buttons), once per card (1.42.0).
+          LearnChip(onLearn = extras.onLearn, onNever = extras.onLearnNever,
+            modifier = Modifier.cascadeIn(com.example.ui.theme.rememberCascade("learn:${shown.card.id}"), 2, distance = 8.dp))
+        }
       }
       is StatusContent.Notes -> com.example.ui.components.NotesCardView(
         card = shown.card,
@@ -1258,10 +1275,10 @@ private fun PrimaryButton(
     AnimatedContent(
       targetState = Triple(label, icon, busy),
       transitionSpec = {
-        if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None using SizeTransform(clip = true)
+        if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None using PanelSizeTransform(clip = true)
         else (slideInVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) { it } + fadeIn()) togetherWith
           (slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it } + fadeOut()) using
-          SizeTransform(clip = true)
+          PanelSizeTransform(clip = true)
       },
       contentKey = { (shownLabel, _, shownBusy) -> shownLabel to shownBusy },
       label = "overlay_primary_button",
@@ -1280,12 +1297,12 @@ private fun PrimaryButton(
 /** The chip under a result the model resolved (1.40.0). A long press: «No preguntar por esto». */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun LearnChip(onLearn: () -> Unit, onNever: () -> Unit) {
+private fun LearnChip(onLearn: () -> Unit, onNever: () -> Unit, modifier: Modifier = Modifier) {
   val colors = MaterialTheme.colorScheme
   Surface(
     shape = MaterialTheme.shapes.small, color = colors.surface, contentColor = colors.onSurface,
     border = BorderStroke(1.dp, colors.outlineVariant),
-    modifier = Modifier.heightIn(min = 40.dp).testTag("overlay_learn_chip"),
+    modifier = modifier.heightIn(min = 40.dp).testTag("overlay_learn_chip"),
   ) {
     Box(
       Modifier.combinedClickable(

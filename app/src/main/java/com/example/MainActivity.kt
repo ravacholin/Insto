@@ -13,6 +13,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -21,6 +22,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.splashscreen.SplashScreenViewProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -30,7 +33,10 @@ import com.example.speech.GroqSettingsActivity
 import com.example.ui.MainViewModel
 import com.example.ui.components.ContactEditorSheet
 import com.example.ui.screens.AssistantHomeScreen
+import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.LocalRevealGate
 import com.example.ui.theme.PingAssistTheme
+import com.example.ui.theme.isReducedMotion
 
 private enum class ContactEditorTarget {
   PRIMARY,
@@ -51,8 +57,19 @@ class MainActivity : ComponentActivity() {
     AppForegroundCoordinator.onAppOpened(this)
   }
 
+  /**
+   * When the Home's opening cascade may start (1.42.0): as the launch splash starts to leave, so both read as one
+   * movement. Open from the start when the activity is recreated (no splash then), and at the latest
+   * [SPLASH_FALLBACK_MS] after the first composition, for a launch the system shows without a splash.
+   */
+  private val introGate = mutableStateOf(false)
+
   override fun onCreate(savedInstanceState: Bundle?) {
+    // Before super.onCreate: it swaps Theme.MyApplication.Starting for Theme.MyApplication. Nothing holds it on screen.
+    val splash = installSplashScreen()
     super.onCreate(savedInstanceState)
+    introGate.value = savedInstanceState != null
+    splash.setOnExitAnimationListener { provider -> leaveSplash(provider) }
     // La app es siempre oscura: íconos claros en las barras aunque el sistema esté en modo claro.
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -63,7 +80,11 @@ class MainActivity : ComponentActivity() {
     if (savedInstanceState == null) consumeOpenSettings(intent)
 
     setContent {
-      PingAssistTheme {
+      LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(SPLASH_FALLBACK_MS)
+        introGate.value = true
+      }
+      CompositionLocalProvider(LocalRevealGate provides introGate) { PingAssistTheme {
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         val recording = viewModel.recordingUi.collectAsStateWithLifecycle()
         val lifecycleOwner = LocalLifecycleOwner.current
@@ -218,8 +239,30 @@ class MainActivity : ComponentActivity() {
             },
           )
         }
-      }
+      } }
     }
+  }
+
+  /**
+   * The splash leaves as the Home comes in (1.42.0): the icon rises 24 dp, shrinks to 0.9 and fades while the black
+   * behind it fades ([InstoMotion.Medium], [InstoMotion.Exit]); the Home's cascade starts at the same moment. With
+   * reduced motion it goes at once.
+   */
+  private fun leaveSplash(provider: SplashScreenViewProvider) {
+    introGate.value = true
+    if (isReducedMotion(this)) {
+      provider.remove()
+      return
+    }
+    val duration = InstoMotion.Medium.toLong()
+    runCatching { provider.iconView }.getOrNull()?.animate()
+      ?.translationY(-24f * resources.displayMetrics.density)
+      ?.scaleX(0.9f)?.scaleY(0.9f)?.alpha(0f)
+      ?.setDuration(duration)?.setInterpolator(InstoMotion.ExitInterpolator)
+      ?.start()
+    provider.view.animate().alpha(0f).setDuration(duration).setInterpolator(InstoMotion.ExitInterpolator)
+      .withEndAction { provider.remove() }
+      .start()
   }
 
   // Set by the floating pill's gear; the home screen opens its settings and clears it.
@@ -240,6 +283,8 @@ class MainActivity : ComponentActivity() {
   }
 
   companion object {
+    /** The latest the Home's cascade waits for the splash's exit (1.42.0). */
+    private const val SPLASH_FALLBACK_MS = 300L
     const val EXTRA_PROMPT_CONTACT_SETUP = "extra_prompt_contact_setup"
     const val EXTRA_OPEN_SETTINGS = "extra_open_settings"
     const val EXTRA_SETTINGS_TARGET = "extra_settings_target"

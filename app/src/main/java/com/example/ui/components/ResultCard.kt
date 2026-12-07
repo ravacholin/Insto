@@ -16,10 +16,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,6 +47,8 @@ import com.example.phone.ResultCardText
 import com.example.phone.ResultUndoPolicy
 import com.example.ui.AssistPhase
 import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.cascadeIn
+import com.example.ui.theme.rememberCascade
 import com.example.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.delay
 
@@ -106,9 +108,12 @@ fun ResultCard(
       translate(stroke / 2, stroke / 2) { drawOutline(outline, colors.onSurface.copy(alpha = alpha), style = Stroke(stroke)) }
     },
   ) {
+    // The verdict, then the buttons, one after the other (1.42.0); once per card: neither «Comprobando…» → «Hecho» nor
+    // a recomposition plays it again.
+    val cascade = rememberCascade("result:${card.id}")
     Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
+        modifier = Modifier.cascadeIn(cascade, 0).fillMaxWidth().clearAndSetSemantics {
           liveRegion = LiveRegionMode.Polite
           contentDescription = listOfNotNull(card.title, card.line, card.reason ?: card.note).joinToString(". ")
         }) {
@@ -125,7 +130,8 @@ fun ResultCard(
         }
       }
       Spacer(Modifier.weight(1f))
-      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.cascadeIn(cascade, 1)) {
         OutlinedButton(onClick = onPrimary, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 40.dp)
           .testTag("overlay_result_primary")) { Text(primaryLabel) }
         // No disabled «Deshacer»: when it cannot be undone, there is no button at all.

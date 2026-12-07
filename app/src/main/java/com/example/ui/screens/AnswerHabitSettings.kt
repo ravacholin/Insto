@@ -1,7 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedButton
+import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember

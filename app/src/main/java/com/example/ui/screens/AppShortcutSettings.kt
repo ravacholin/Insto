@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.example.ui.theme.scrollFade
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
@@ -20,10 +22,10 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -100,7 +102,9 @@ internal fun AppShortcutSettings() {
   OutlinedTextField(search, { search = it }, label = { Text("Buscar accesos directos") },
     modifier = Modifier.fillMaxWidth(), singleLine = true)
   if (groups.isEmpty()) SettingsDescription(if (search.isBlank()) "Android no devolvió accesos directos." else "Sin resultados.")
-  else LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
+  else {
+  val listState = rememberLazyListState()
+  LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp).scrollFade(listState), state = listState) {
     groups.forEach { group ->
       val first = group.first()
       item(key = "app-" + first.key.packageName + "-" + first.key.profile) {
@@ -116,6 +120,7 @@ internal fun AppShortcutSettings() {
         })
       }
     }
+  }
   }
 }
 
