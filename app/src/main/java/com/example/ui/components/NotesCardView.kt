@@ -19,24 +19,27 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.phone.NoteItem
 import com.example.phone.NotesLists
 import com.example.phone.ResultCardText
 import com.example.ui.NotesCard
+import com.example.ui.PhaseHaptic
+import com.example.ui.playHapticNow
 import kotlinx.coroutines.delay
 
 /**
@@ -55,6 +58,9 @@ fun NotesCardView(
 ) {
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
+  val view = LocalView.current
+  // Items the person tapped whose strike has not started yet: only those get a touch (not an undo, not a voice change).
+  val tapped = remember { mutableSetOf<Long>() }
   var undoOpen by remember(card) { mutableStateOf(card.undoUntil?.let { SystemClock.elapsedRealtime() < it } == true) }
   LaunchedEffect(card) {
     val until = card.undoUntil ?: return@LaunchedEffect
@@ -79,23 +85,26 @@ fun NotesCardView(
           color = colors.onSurfaceVariant)
       }
       Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        card.items.forEach { item ->
+        card.items.forEach { item -> key(item.id) {
           val checked = item.checkedAt != null
           if (card.listKey == null) {
             Text(item.text, style = type.bodyLarge, modifier = Modifier.padding(vertical = 4.dp))
           } else Row(
             Modifier.fillMaxWidth().heightIn(min = 44.dp)
-              .toggleable(checked, role = Role.Checkbox) { onToggle(item) }
+              .toggleable(checked, role = Role.Checkbox) { tapped += item.id; onToggle(item) }
               .testTag("overlay_notes_item"),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
           ) {
             Checkbox(checked = checked, onCheckedChange = null)
-            Text(item.text, style = type.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
-              color = if (checked) colors.onSurfaceVariant else colors.onSurface,
-              textDecoration = if (checked) TextDecoration.LineThrough else null)
+            // The strike is drawn (1.42.0); a touch goes with it only when this item was tapped, as it starts.
+            StrikeText(item.text, struck = checked, style = type.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+              color = colors.onSurface, struckColor = colors.onSurfaceVariant,
+              onStrikeStart = { crossing ->
+                if (tapped.remove(item.id)) view.playHapticNow(if (crossing) PhaseHaptic.TOGGLE_ON else PhaseHaptic.TOGGLE_OFF)
+              })
           }
-        }
+        } }
       }
       Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 40.dp)) { Text(ResultCardText.CLOSE) }

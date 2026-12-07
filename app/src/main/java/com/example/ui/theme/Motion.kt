@@ -36,6 +36,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
 /**
@@ -64,12 +66,13 @@ object InstoMotion {
 @Composable
 fun rememberReducedMotion(): Boolean {
   val context = LocalContext.current
-  return remember(context) {
-    runCatching {
-      Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
-    }.getOrDefault(false)
-  }
+  return remember(context) { isReducedMotion(context) }
 }
+
+/** [rememberReducedMotion] outside Compose (the panel's activity decides its exit with it, 1.42.0). */
+fun isReducedMotion(context: android.content.Context): Boolean = runCatching {
+  Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f
+}.getOrDefault(false)
 
 /** Entrada en cascada: sube 14 dp y aparece, [index] bloques después del primero. Una sola vez. */
 fun Modifier.revealIn(index: Int, distance: Dp = 14.dp): Modifier = composed {
@@ -179,11 +182,30 @@ fun Modifier.shakeOn(key: Any?, amplitude: Dp = 6.dp): Modifier = composed {
  * Un solo efecto mueve el tramo, así que nunca hay dos barridos a la vez. Todo se lee al dibujar.
  */
 @Composable
-fun ScanLine(active: Boolean, base: Color, modifier: Modifier = Modifier, highlight: Color = Paper) {
+fun ScanLine(
+  active: Boolean,
+  base: Color,
+  modifier: Modifier = Modifier,
+  highlight: Color = Paper,
+  /**
+   * 1.42.0: the line draws itself once from the centre to both edges ([InstoMotion.Long], Emphasized, after a short
+   * delay) when it first appears. A sweep that is already asked for waits for the line to be whole, so there are never
+   * two effects at once. Read when the line enters composition; nothing with reduced motion.
+   */
+  drawIn: Boolean = false,
+) {
   val reduced = rememberReducedMotion()
   val presence = remember { Animatable(0f) }
   val sweep = remember { Animatable(0f) }
+  val drawn = remember { Animatable(if (drawIn && !reduced) 0f else 1f) }
+  LaunchedEffect(Unit) {
+    if (drawn.value < 1f) {
+      drawn.animateTo(1f, tween(InstoMotion.Long, delayMillis = InstoMotion.Stagger, easing = InstoMotion.Emphasized))
+    }
+  }
   LaunchedEffect(active, reduced) {
+    // The sweep starts on the line already drawn.
+    if (active && drawn.value < 1f) snapshotFlow { drawn.value }.first { it >= 1f }
     if (reduced) {
       // Sin barrido: la línea entera se aclara y se apaga, como siempre.
       sweep.snapTo(0f)
@@ -213,6 +235,13 @@ fun ScanLine(active: Boolean, base: Color, modifier: Modifier = Modifier, highli
     sweep.snapTo(0f)
   }
   Canvas(modifier.fillMaxWidth().height(1.dp)) {
+    val whole = drawn.value
+    if (whole < 1f) {
+      // Still drawing itself in: only the base, growing from the centre.
+      val width = size.width * whole
+      drawRect(base, topLeft = Offset((size.width - width) / 2f, 0f), size = Size(width, size.height))
+      return@Canvas
+    }
     drawRect(base)
     val shown = presence.value
     if (shown <= 0f) return@Canvas

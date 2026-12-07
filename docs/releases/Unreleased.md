@@ -1,4 +1,27 @@
-# Próxima versión de Insto · 1.40.1
+# Próxima versión de Insto · 1.42.0
+
+Versión Android 58. Cinco mejoras de movimiento y de tacto; la estética no cambia (monocroma, contorno de 1 dp, Signal solo para grabar y errores, una sola curva). Con las animaciones del sistema apagadas, todo queda quieto en su estado final: el panel se cierra al instante, sin vista previa del gesto.
+
+- **El panel se cierra con el gesto de atrás:** mientras el dedo avanza (Android 14+), el panel se achica hasta 0,94 desde su borde de abajo, baja hasta 24 dp y el velo se aclara en la misma proporción. Si soltás sin confirmar, vuelve a su lugar; si confirmás, termina de irse desde donde quedó. Durante el gesto no se corta nada (micrófono, grabación, lectura en voz alta, pedidos): eso pasa recién al confirmar, como siempre. Con una captura de pantalla elegida, atrás solo la quita; con el diálogo de descartar abierto, atrás lo cierra; atrás con un borrador hace lo mismo que antes.
+- **Una sola salida del panel:** atrás, la X, el toque afuera sin borrador, el botón Cerrar de las tarjetas y el cierre solo después de una tarjeta de resultado usan la misma: el panel baja unos 40 dp, se achica a 0,97 y se desvanece junto con el velo (240 ms), y recién ahí se cierra, sin sumar la animación del sistema. Mientras se va no recibe toques y se cierra una sola vez; si la animación no termina en 400 ms, se cierra igual. Con la pantalla apagada u otra app adelante, se cierra directo. El micrófono se suelta en el acto y el panel sigue mostrando lo que mostraba hasta irse. El cierre solo después de una tarjeta conserva, como antes, el contexto para seguir («¿y mañana?»).
+- **Los envíos no esperan:** mandar un texto, un audio o un adjunto, pasar a WhatsApp, al marcador o a otra app, abrir Ajustes y el aviso de una acción completada cierran el panel en el acto, con la transición de siempre.
+- **Ajustes → Inicio con el gesto de atrás:** Ajustes se corre a la derecha (hasta un quinto del ancho) y se achica a 0,96 siguiendo el dedo; si se cancela, vuelve, y si se confirma la transición de siempre sigue desde ahí, sin salto. El Inicio no se ve detrás durante el gesto (haría falta rehacer la navegación).
+- **Onda de voz que corre:** la onda muestra los últimos 48 niveles del micrófono, uno cada 45 ms: lo nuevo entra por la derecha y lo viejo se va por la izquierda, con un desplazamiento suave entre muestras. Mismo trazo, alto y color. Al empezar a escuchar arranca plana. Con las animaciones apagadas, barras quietas según el nivel actual, como antes.
+- **El panel se arma al abrir:** la línea de la cabecera se traza desde el centro hacia los bordes y la cabecera, el contenido y la fila de entrada aparecen uno después del otro (45 ms entre bloques). Una vez por apertura: no se repite al cambiar de fase ni al rotar, y no atrasa el teclado, el micrófono ni la medición de apertura. Si el panel ya está trabajando, el barrido de la línea empieza cuando terminó de trazarse.
+- **Tachado que se dibuja:** en la tarjeta de listas, tachar un ítem dibuja una raya de 1 dp de izquierda a derecha (180 ms, línea por línea si ocupa dos) y después el texto pasa a gris; destildar o tocar Deshacer la recoge de derecha a izquierda. Lo que ya venía tachado se ve quieto. En Ajustes → Notas y listas, la misma raya, quieta. Tachar o destildar ya no vuelve a deslizar toda la tarjeta: se actualiza en su lugar.
+- **Vibración pegada a lo visual** (siempre la del sistema, que respeta su ajuste): al terminar bien, una confirmación (Android 11+) con el destello de «Hecho», en lugar del doble tic; un error, un rechazo (Android 11+) cuando tiembla la tarjeta; tachar y destildar en una lista, la de activar y desactivar (Android 14+; un tic antes); el gesto de atrás, una vez al pasar la mitad y otra si vuelve atrás (Android 14+). El tic al empezar a escuchar no cambia.
+
+# Insto 1.41.0
+
+Versión Android 57. Cinco movimientos del panel, en la misma estética.
+
+- **Velo propio detrás del panel:** Ink de 0 a 0,45 con la misma curva de entrada del panel, sin el oscurecido del sistema; desenfoque leve (24 px) en Android 12+ cuando el sistema lo permite.
+- **La frase escuchada entra palabra por palabra** (comillas primero, 30 ms entre palabras, ~600 ms en total), sin mover el diseño.
+- **El dato grande de la respuesta rueda desde 0** una sola vez, con cifras tabulares.
+- **El glifo de la fase cruza el ícono que sale con el que entra;** de «Escuchando» a «Pensando» el anillo se contrae.
+- **Acciones recientes:** lo que se va se cierra, lo que llega se abre y el resto se desliza; los botones de lo que sale quedan desactivados.
+
+# Insto 1.40.1
 
 Versión Android 56. Cuatro detalles visuales del panel y de Ajustes; la estética no cambia (monocroma, contorno de 1 dp, Signal solo para grabar y errores). Con las animaciones del sistema apagadas, todo queda quieto en su estado final.
 

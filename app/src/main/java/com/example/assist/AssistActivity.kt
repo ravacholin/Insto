@@ -13,6 +13,8 @@ import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import com.example.ui.playHapticNow
+import com.example.ui.theme.InstoMotion
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
@@ -81,12 +83,59 @@ class AssistActivity : ComponentActivity() {
           viewModel.floatingAssistant.first { it.resultCard != shown }
         }
         val now = (changed ?: viewModel.floatingAssistant.value).resultCard ?: return@launch
-        if (now == shown) { finish(); return@launch }
+        // The panel's own exit (1.42.0), without letting go of the session: as before, a card that closes by itself
+        // keeps the follow-up context («¿y mañana?»).
+        if (now == shown) { closePanel(release = false); return@launch }
         shown = now
       }
     }
   }
   private var autoSendEnabled by mutableStateOf(false)
+
+  /** 1.42.0: the back gesture's preview and the panel's own exit, drawn by [AssistOverlayScreen]. */
+  private val panelMotion = com.example.ui.screens.PanelMotion()
+  /** Every way out goes through it, so [finish] runs once ([PanelCloser]). */
+  private val closer by lazy { PanelCloser(lifecycleScope, ::finishWindow) }
+  /**
+   * What the panel showed when its own exit started: letting go of the session clears the state, and the panel must
+   * not jump to another screen while it leaves.
+   */
+  private var frozenState by mutableStateOf<com.example.ui.FloatingAssistantState?>(null)
+
+  /**
+   * The person's close (1.42.0): back confirmed, the X, a tap outside without a draft, the result card's own close.
+   * [release] lets go of the session at once (the microphone is free right away), as closing always did; a result card
+   * that closes by itself never did. Then the panel goes down a little, shrinks and fades, and finishes; directly when
+   * not resumed or with reduced motion. Sends and handoffs never come here: they use [finishPanel].
+   */
+  private fun closePanel(release: Boolean) {
+    if (closer.closing) return
+    val resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+    val reduced = com.example.ui.theme.isReducedMotion(this)
+    val animated = resumed && !reduced
+    closer.close(resumed, reduced) {
+      if (animated) {
+        frozenState = viewModel.floatingAssistant.value
+        panelMotion.closing = true
+      }
+      if (release) viewModel.dismissFloatingAssistant()
+    }
+  }
+
+  /** A send, a handoff to another window or the toast of a completion: finish now, with the theme's transition. */
+  private fun finishPanel() = closer.finishNow()
+
+  private fun finishWindow(ownExit: Boolean) {
+    // Only after the panel's own exit: the system's closing animation would play on top of it. Elsewhere the theme's.
+    if (ownExit && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+    }
+    finish()
+    if (ownExit && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+      @Suppress("DEPRECATION")
+      overridePendingTransition(0, 0)
+    }
+  }
   /**
    * Opened to show the history (the home screen's «Acciones recientes»): a silent panel. No microphone, no audio
    * permission request, no Gemini setup prompt and no network warm-up; the person can still tap the microphone. Kept
@@ -120,7 +169,7 @@ class AssistActivity : ComponentActivity() {
         } else {
           viewModel.openPinnedWhatsAppChat(prefs)
         }
-        finish()
+        finishPanel()
       }
       return
     }
@@ -132,7 +181,7 @@ class AssistActivity : ComponentActivity() {
     val onListeningDispatched = dispatch::closePanel
     lifecycleScope.launch {
       dispatch.completed.await()
-      if (!isChangingConfigurations) finish()
+      if (!isChangingConfigurations) finishPanel()
     }
     viewModel.prepareFloatingAssistant()
     val launchedForProposal = savedInstanceState == null && receiveProposalConfirmation(intent)
@@ -164,7 +213,7 @@ class AssistActivity : ComponentActivity() {
             lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) closeAfterResult(card)
           else {
             Toast.makeText(this@AssistActivity, card?.let { "${it.title}. ${it.line}" } ?: message, Toast.LENGTH_SHORT).show()
-            finish()
+            finishPanel()
           }
         }
       }
@@ -174,7 +223,9 @@ class AssistActivity : ComponentActivity() {
     }
     setContent {
       PingAssistTheme {
-        val state by viewModel.floatingAssistant.collectAsStateWithLifecycle()
+        val live by viewModel.floatingAssistant.collectAsStateWithLifecycle()
+        // While the panel leaves by itself it keeps showing what it showed (1.42.0).
+        val state = frozenState ?: live
         val gemini = remember { com.example.phone.GeminiSettings(this@AssistActivity) }
         // Car or Bluetooth audio: simple panel with a big microphone. Read once per panel; routing is unchanged.
         val preferencesCache = remember { AssistantPreferencesCache.of(this@AssistActivity) }
@@ -212,7 +263,7 @@ class AssistActivity : ComponentActivity() {
         }
         val groqSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
           if (result.resultCode == RESULT_OK && viewModel.floatingAssistant.value.needsGroqKey) {
-            viewModel.sendFloatingAudio { finish() }
+            viewModel.sendFloatingAudio { finishPanel() }
           }
         }
         val geminiSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -234,7 +285,7 @@ class AssistActivity : ComponentActivity() {
             .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
             .putExtra(MainActivity.EXTRA_SETTINGS_TARGET, target)
             .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
-          finish()
+          finishPanel()
         }
         LaunchedEffect(state.needsCamera) {
           if (state.needsCamera) cameraPermission.launch(Manifest.permission.CAMERA)
@@ -315,8 +366,45 @@ class AssistActivity : ComponentActivity() {
             },
           )
         }
-        val dismiss = { viewModel.dismissFloatingAssistant(); finish() }
-        BackHandler { if (state.screenshotSelected) viewModel.clearScreenshot() else dismiss() }
+        val dismiss = { closePanel(release = true) }
+        // Back (1.42.0). With a screenshot selected it only drops it, without preview or close. While closing it does
+        // nothing more (enabled, so the system does not finish the window on its own).
+        BackHandler(enabled = panelMotion.closing || state.screenshotSelected) {
+          if (!panelMotion.closing) viewModel.clearScreenshot()
+        }
+        // Otherwise the gesture previews the close: the panel shrinks towards 0.94 from its bottom edge, drops up to
+        // 24 dp and the veil fades in proportion. Nothing is stopped while the finger moves (microphone, recording,
+        // speech, requests): only a confirmed back closes, exactly as before. Cancelled, it settles back.
+        val view = androidx.compose.ui.platform.LocalView.current
+        val backScope = androidx.compose.runtime.rememberCoroutineScope()
+        androidx.activity.compose.PredictiveBackHandler(enabled = !panelMotion.closing && !state.screenshotSelected) { events ->
+          val reduced = com.example.ui.theme.isReducedMotion(this@AssistActivity)
+          var armed = false
+          try {
+            events.collect { event ->
+              if (reduced) return@collect
+              panelMotion.back.snapTo(com.example.ui.screens.PanelMotion.easeBack(event.progress))
+              com.example.ui.AssistPhases.backThreshold(armed, event.progress)?.let {
+                armed = it == com.example.ui.PhaseHaptic.THRESHOLD_ON
+                view.playHapticNow(it)
+              }
+            }
+            dismiss()
+          } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            backScope.launch {
+              panelMotion.back.animateTo(0f,
+                androidx.compose.animation.core.tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
+            }
+            throw cancelled
+          }
+        }
+        // The panel's own exit: down ~40 dp, to 0.97 and out, with the veil; then finish (or at the 400 ms limit).
+        LaunchedEffect(panelMotion.closing) {
+          if (!panelMotion.closing) return@LaunchedEffect
+          panelMotion.exit.animateTo(1f,
+            androidx.compose.animation.core.tween(InstoMotion.Medium, easing = InstoMotion.Exit))
+          closer.animationEnded()
+        }
         val level = viewModel.floatingAmplitude.collectAsStateWithLifecycle()
         androidx.compose.runtime.CompositionLocalProvider(com.example.ui.screens.LocalFloatingLevel provides level) {
           AssistOverlayScreen(
@@ -351,9 +439,9 @@ class AssistActivity : ComponentActivity() {
             onScreenshot = viewModel::toggleScreenshot,
             onSend = {
               if (state.screenshotSelected && state.mode == FloatingMode.TYPING || state.attachment != null) {
-                viewModel.sendFloatingAttachment { finish() }
-              } else if (state.mode == FloatingMode.TYPING) viewModel.sendFloatingText { finish() }
-              else viewModel.sendFloatingAudio { finish() }
+                viewModel.sendFloatingAttachment { finishPanel() }
+              } else if (state.mode == FloatingMode.TYPING) viewModel.sendFloatingText { finishPanel() }
+              else viewModel.sendFloatingAudio { finishPanel() }
             },
             onConfigureGroq = {
               viewModel.pauseFloatingAssistant()
@@ -376,7 +464,7 @@ class AssistActivity : ComponentActivity() {
               viewModel.pauseFloatingAssistant()
               startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PROMPT_CONTACT_SETUP, true))
             },
-            onConfirm = { accepted -> viewModel.confirmFloatingAction(accepted) { finish() } },
+            onConfirm = { accepted -> viewModel.confirmFloatingAction(accepted) { finishPanel() } },
             onChooseApp = viewModel::chooseFloatingApp,
             onChooseRepeat = viewModel::chooseRepeatOption,
             onCancelUnlock = viewModel::cancelUnlock,
@@ -384,9 +472,9 @@ class AssistActivity : ComponentActivity() {
             onContinueWorkflow = viewModel::continueFloatingWorkflow,
             onRetryWorkflow = viewModel::retryFloatingWorkflow,
             onCancelWorkflow = viewModel::cancelFloatingWorkflow,
-            onInstinct = { viewModel.openFloatingInstinct { finish() } },
-            onManualSend = { viewModel.openFloatingInstinctManually { finish() } },
-            onInstinctChoice = { choice -> viewModel.chooseInstinctSend(choice) { finish() } },
+            onInstinct = { viewModel.openFloatingInstinct { finishPanel() } },
+            onManualSend = { viewModel.openFloatingInstinctManually { finishPanel() } },
+            onInstinctChoice = { choice -> viewModel.chooseInstinctSend(choice) { finishPanel() } },
             onInstinctLocalAction = viewModel::runInstinctLocalAction,
             onOpenRecent = viewModel::openRecentActions,
             recentCallbacks = remember {
@@ -404,6 +492,7 @@ class AssistActivity : ComponentActivity() {
             onTouchCard = viewModel::stopAnswerSpeech,
             onHabit = viewModel::chooseHabit,
             onMuteHabit = viewModel::muteHabit,
+            motion = panelMotion,
           )
         }
       }

@@ -125,13 +125,14 @@ import com.example.ui.FloatingAssistantState
 import com.example.ui.FloatingMode
 import com.example.ui.AssistPhase
 import com.example.ui.AssistPhases
-import com.example.ui.PhaseHaptic
+import com.example.ui.playHaptic
+import com.example.ui.LevelHistory
+import androidx.compose.ui.draw.clipToBounds
 import com.example.ui.PhaseSignals
 import com.example.ui.components.PhaseGlyph
 import com.example.ui.theme.RollingDigits
 import com.example.ui.components.ResultCard
 import com.example.ui.components.AnswerCard
-import android.view.HapticFeedbackConstants
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -217,6 +218,8 @@ fun AssistOverlayScreen(
   autoFocusText: Boolean = false,
   /** 1.40.0: notes, the AI chip, «Otro …» and the follow-up listening. */
   extras: com.example.ui.PanelExtrasCallbacks = com.example.ui.PanelExtrasCallbacks(),
+  /** 1.42.0: the back gesture's preview and the panel's own exit, driven by the activity. Null: neither. */
+  motion: PanelMotion? = null,
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) {
   var confirmDiscard by remember { mutableStateOf(false) }
   val context = LocalContext.current
@@ -265,17 +268,10 @@ fun AssistOverlayScreen(
   val view = LocalView.current
   var hapticPhase by remember { mutableStateOf<AssistPhase?>(null) }
   LaunchedEffect(phase) {
-    when (AssistPhases.haptic(hapticPhase, phase)) {
-      PhaseHaptic.TICK -> view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-      PhaseHaptic.DOUBLE -> {
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-        kotlinx.coroutines.delay(90)
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-      }
-      PhaseHaptic.LONG -> view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
-      null -> Unit
-    }
+    // 1.42.0: success is CONFIRM (with the «Hecho» flash) and an error REJECT (as the shake starts) from Android 11.
+    val haptic = AssistPhases.haptic(hapticPhase, phase)
     hapticPhase = phase
+    haptic?.let { view.playHaptic(it) }
   }
 
   val setupItems = buildList {
@@ -302,12 +298,23 @@ fun AssistOverlayScreen(
   val entrance = remember { Animatable(0f) }
   LaunchedEffect(Unit) { entrance.animateTo(1f, tween(InstoMotion.Long, easing = InstoMotion.Emphasized)) }
   val riseDistance = with(LocalDensity.current) { 40.dp.toPx() }
+  // The panel builds itself once per opening (1.42.0): the scan line draws in from the centre and header, content and
+  // input row come up one after another. Not again on a phase change, a recomposition or a rotation; never with
+  // reduced motion. Only drawing: focus, keyboard and microphone start as before.
+  var assembled by rememberSaveable { mutableStateOf(false) }
+  val assemble = remember { !assembled && !reducedMotion }
+  LaunchedEffect(Unit) { assembled = true }
+  fun Modifier.block(index: Int): Modifier = if (assemble) revealIn(index) else this
 
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
     // The veil behind the panel (1.41.0): plain Ink up to 0.45, on the panel's own curve and clock instead of the
     // system's dim, which came in at another pace. It is part of the window, so it leaves with it. Read while drawing.
+    // 1.42.0: the back gesture and the exit fade it in the same proportion as they move the panel.
     Box(Modifier.matchParentSize()
-      .drawBehind { drawRect(com.example.ui.theme.Ink, alpha = VEIL_ALPHA * if (reducedMotion) 1f else entrance.value) }
+      .drawBehind {
+        val leaving = motion?.let { (1f - it.back.value) * (1f - it.exit.value) } ?: 1f
+        drawRect(com.example.ui.theme.Ink, alpha = VEIL_ALPHA * leaving * if (reducedMotion) 1f else entrance.value)
+      }
       .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
         onClick = dismissFromOutside))
     Surface(
@@ -315,9 +322,15 @@ fun AssistOverlayScreen(
         .widthIn(max = 560.dp).fillMaxWidth()
         .graphicsLayer {
           val p = entrance.value
-          alpha = (p * 1.6f).coerceAtMost(1f)
-          translationY = (1f - p) * riseDistance
-          val scale = 0.97f + 0.03f * p
+          // 1.42.0: the back gesture's preview ([back]) and the own exit ([exit]) add on top of the entrance, so the
+          // exit goes on from wherever the gesture left the panel.
+          val back = motion?.back?.value ?: 0f
+          val exit = motion?.exit?.value ?: 0f
+          alpha = (p * 1.6f).coerceAtMost(1f) * (1f - exit)
+          translationY = (1f - p) * riseDistance +
+            (back * PanelMotion.BACK_DROP_DP + exit * PanelMotion.EXIT_DROP_DP) * density
+          val scale = (0.97f + 0.03f * p) * (1f - (1f - PanelMotion.BACK_SCALE) * back) *
+            (1f - (1f - PanelMotion.EXIT_SCALE) * exit)
           scaleX = scale
           scaleY = scale
           transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
@@ -334,13 +347,15 @@ fun AssistOverlayScreen(
         Modifier.heightIn(max = 640.dp).animateContentSize(tween(220)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onOpenSettings, onDismissOverlay)
+        OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onOpenSettings, onDismissOverlay,
+          modifier = Modifier.block(0))
         // The divider doubles as the activity line: while Insto works, a white segment sweeps across it.
-        ScanLine(active = busy, base = colors.outlineVariant, modifier = Modifier.testTag("overlay_scan_line"))
+        ScanLine(active = busy, base = colors.outlineVariant, modifier = Modifier.testTag("overlay_scan_line"),
+          drawIn = assemble)
 
         // Everything transient sits here, above the fixed input row.
         Column(
-          Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+          Modifier.weight(1f, fill = false).block(1).verticalScroll(rememberScrollState()),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           state.sourceContext?.let { reference ->
@@ -514,6 +529,7 @@ fun AssistOverlayScreen(
         }
 
         StatusSpace(
+          modifier = Modifier.block(1),
           state = state,
           phase = phase,
           hasAudioPermission = hasAudioPermission,
@@ -539,7 +555,7 @@ fun AssistOverlayScreen(
         run {
           OutlinedTextField(
             value = state.text, onValueChange = onTextChange,
-            modifier = Modifier.fillMaxWidth().testTag("overlay_text_input")
+            modifier = Modifier.fillMaxWidth().block(2).testTag("overlay_text_input")
               .focusRequester(textFocusRequester)
               .onFocusChanged {
                 val gainedFocus = it.isFocused && !textFocused
@@ -574,6 +590,7 @@ fun AssistOverlayScreen(
         }
 
         InputRow(
+          modifier = Modifier.block(2),
           state = state,
           busy = busy,
           recording = recording,
@@ -587,6 +604,14 @@ fun AssistOverlayScreen(
           onSend = onSend,
         )
       }
+    }
+    // Closing (1.42.0): the panel takes no more touches while it leaves.
+    if (motion?.closing == true) {
+      Box(Modifier.matchParentSize().testTag("overlay_closing").pointerInput(Unit) {
+        awaitPointerEventScope {
+          while (true) awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial).changes.forEach { it.consume() }
+        }
+      })
     }
   }
 
@@ -617,8 +642,9 @@ private fun OverlayHeader(
   onInstinct: () -> Unit,
   onSettings: () -> Unit,
   onClose: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
-  Row(verticalAlignment = Alignment.CenterVertically) {
+  Row(modifier, verticalAlignment = Alignment.CenterVertically) {
     // Labelled so it reads as «open Instinct's chat», not as a generic chat icon.
     FilledTonalButton(
       onClick = { keyboardHide(); onInstinct() },
@@ -868,6 +894,7 @@ private fun StatusSpace(
   simpleMode: Boolean,
   onRetry: (() -> Unit)?,
   onConfigureContact: (() -> Unit)?,
+  modifier: Modifier = Modifier,
   onUndo: () -> Unit = {},
   onInfoAction: (com.example.phone.InfoAction) -> Unit = {},
   onClose: () -> Unit = {},
@@ -876,6 +903,12 @@ private fun StatusSpace(
 ) {
   val colors = MaterialTheme.colorScheme
   val busy = state.mode == FloatingMode.SENDING
+  // One sampler for the whole status area: the wave keeps its history when the line above it changes.
+  val waveClock = rememberWaveClock(
+    capturing = state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING,
+    reduced = rememberReducedMotion(),
+    fallback = { state.amplitude },
+  )
   val modeLine = when (state.mode) {
     FloatingMode.LISTENING -> stringResource(R.string.overlay_mode_listening)
     FloatingMode.RECORDING -> stringResource(R.string.overlay_mode_recording)
@@ -904,7 +937,7 @@ private fun StatusSpace(
   AnimatedContent(
     targetState = content,
     // Any touch on the card stops the reading aloud; the touch still reaches the card's buttons.
-    modifier = Modifier.pointerInput(Unit) {
+    modifier = modifier.pointerInput(Unit) {
       awaitEachGesture {
         awaitFirstDown(requireUnconsumed = false)
         onTouchCard()
@@ -923,7 +956,9 @@ private fun StatusSpace(
         is StatusContent.Info -> "info:${it.line}"
         is StatusContent.Result -> "result:${it.card.id}:${it.card.isUndo}"
         is StatusContent.Answer -> "answer:${it.answer.spoken}"
-        is StatusContent.Notes -> "notes:${it.card.id}"
+        // By list, not by card (1.42.0): a toggle or an undo updates the same card in place, so the strike can be seen
+        // drawing; a new card id each change used to slide the whole card in again.
+        is StatusContent.Notes -> "notes:${it.card.listKey ?: "-"}"
       }
     },
     label = "overlay_status",
@@ -995,7 +1030,7 @@ private fun StatusSpace(
         shown.detail?.let {
           Text(it, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
         }
-        if (shown.wave) Waveform(state)
+        if (shown.wave) Waveform(state, waveClock)
       }
     }
   }
@@ -1004,13 +1039,76 @@ private fun StatusSpace(
 /** The live microphone level ([com.example.ui.MainViewModel.floatingAmplitude]); null falls back to the state's. */
 val LocalFloatingLevel = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Float>?> { null }
 
+/**
+ * The voice wave's clock (1.42.0): the last [LevelHistory.CAPACITY] levels and the frame time, which only the drawing
+ * reads, so a new sample redraws the wave without recomposing anything.
+ */
+private class WaveClock {
+  val history = LevelHistory()
+  /** When the newest level was taken; -1 before the first. */
+  var sampledAt = -1L
+  val frame = androidx.compose.runtime.mutableLongStateOf(0L)
+
+  /** How far the wave has run towards the next sample, 0..1. */
+  fun fraction(now: Long): Float =
+    if (sampledAt < 0) 0f else ((now - sampledAt).toFloat() / LevelHistory.SAMPLE_MILLIS).coerceIn(0f, 1f)
+}
+
+/**
+ * Samples the microphone level every [LevelHistory.SAMPLE_MILLIS] while the panel listens or records, starting from a
+ * flat line each time listening starts. Nothing with reduced motion (the bars stay still on the current level).
+ */
 @Composable
-private fun Waveform(state: FloatingAssistantState) {
+private fun rememberWaveClock(capturing: Boolean, reduced: Boolean, fallback: () -> Float): WaveClock? {
+  if (reduced) return null
+  val clock = remember { WaveClock() }
+  val level = LocalFloatingLevel.current
+  val read by rememberUpdatedState { level?.value ?: fallback() }
+  LaunchedEffect(capturing) {
+    if (!capturing) return@LaunchedEffect
+    clock.history.reset()
+    clock.sampledAt = -1L
+    val loop: suspend () -> Unit = {
+      while (true) androidx.compose.runtime.withFrameMillis { now ->
+        if (clock.sampledAt < 0 || now - clock.sampledAt >= LevelHistory.SAMPLE_MILLIS) {
+          clock.history.push(read())
+          // Keeps the cadence; after a long pause (a stalled frame) it starts again from now.
+          clock.sampledAt = if (clock.sampledAt < 0 || now - clock.sampledAt > 2 * LevelHistory.SAMPLE_MILLIS) now
+            else clock.sampledAt + LevelHistory.SAMPLE_MILLIS
+        }
+        clock.frame.longValue = now
+      }
+    }
+    // Endless like the scan line's sweep: declared so, for Compose's tests not to wait on it.
+    val policy = coroutineContext[androidx.compose.ui.platform.InfiniteAnimationPolicy]
+    if (policy != null) policy.onInfiniteOperation(loop) else loop()
+  }
+  return clock
+}
+
+@Composable
+private fun Waveform(state: FloatingAssistantState, clock: WaveClock?) {
   val level = LocalFloatingLevel.current
   val accent = if (state.mode == FloatingMode.RECORDING) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     if (state.mode == FloatingMode.RECORDING) RecordingMark(accent)
-    Canvas(Modifier.weight(1f).height(26.dp)) {
+    Canvas(Modifier.weight(1f).height(26.dp).clipToBounds()) {
+      if (clock != null) {
+        // The recent past runs right to left (1.42.0): the newest level comes in past the right edge and slides in,
+        // the oldest leaves past the left one. The offset between samples follows the frame time, so it never jumps.
+        val count = clock.history.capacity
+        val step = size.width / (count - 1)
+        val shift = clock.fraction(clock.frame.longValue)
+        val stroke = 2.dp.toPx()
+        for (i in 0 until count) {
+          val x = (i + 0.5f - shift) * step
+          val half = 2f + size.height * 0.45f * clock.history[i].coerceIn(0f, 1f)
+          drawLine(accent, Offset(x, size.height / 2 - half), Offset(x, size.height / 2 + half),
+            strokeWidth = stroke, cap = StrokeCap.Butt)
+        }
+        return@Canvas
+      }
+      // Reduced motion: still bars on the current level, as before.
       repeat(32) { i ->
         val shape = 0.25f + 0.75f * kotlin.math.abs(kotlin.math.sin(i * 1.7f))
         // Read while drawing: a new level redraws the bars without recomposing the panel.
@@ -1062,6 +1160,7 @@ private fun InputRow(
   onScreenshot: () -> Unit,
   onMicrophone: () -> Unit,
   onSend: () -> Unit,
+  modifier: Modifier = Modifier,
 ) {
   val micEnabled = !busy && !recording && !listening && state.attachment == null
   // The microphone becomes «Enviar» once there is written text.
@@ -1069,47 +1168,50 @@ private fun InputRow(
   // Car mode: the same controls, with a big microphone on top.
   val bigMic = simpleMode && showMic && !state.screenshotSelected
   val role = primaryRole(state, canSend, simpleMode)
-  if (bigMic) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-      FilledIconButton(
-        onClick = onMicrophone, enabled = micEnabled, shape = MaterialTheme.shapes.large,
-        modifier = Modifier.size(112.dp).testTag("overlay_microphone"),
-      ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone), modifier = Modifier.size(52.dp)) }
-    }
-  }
-  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    if (!state.screenshotSelected) {
-      IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
-        Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach))
+  // One block for the opening cascade (1.42.0); the same 12 dp as the panel's column between its two rows.
+  Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    if (bigMic) {
+      Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        FilledIconButton(
+          onClick = onMicrophone, enabled = micEnabled, shape = MaterialTheme.shapes.large,
+          modifier = Modifier.size(112.dp).testTag("overlay_microphone"),
+        ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone), modifier = Modifier.size(52.dp)) }
       }
     }
-    IconToggleButton(
-      checked = state.screenshotSelected,
-      onCheckedChange = { onScreenshot() },
-      enabled = state.screenshotSelected || state.canSelectScreenshot,
-      modifier = Modifier.size(48.dp).testTag("overlay_screenshot"),
-    ) {
-      Icon(Icons.Filled.Screenshot, stringResource(when {
-        state.screenshotSelected -> R.string.screenshot_remove
-        state.screenshotAvailable -> R.string.screenshot_add
-        else -> R.string.screenshot_unavailable
-      }), tint = when {
-        state.screenshotSelected -> MaterialTheme.colorScheme.primary
-        state.screenshotAvailable -> MaterialTheme.colorScheme.onSurfaceVariant
-        else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-      })
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+      horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (!state.screenshotSelected) {
+        IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
+          Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach))
+        }
+      }
+      IconToggleButton(
+        checked = state.screenshotSelected,
+        onCheckedChange = { onScreenshot() },
+        enabled = state.screenshotSelected || state.canSelectScreenshot,
+        modifier = Modifier.size(48.dp).testTag("overlay_screenshot"),
+      ) {
+        Icon(Icons.Filled.Screenshot, stringResource(when {
+          state.screenshotSelected -> R.string.screenshot_remove
+          state.screenshotAvailable -> R.string.screenshot_add
+          else -> R.string.screenshot_unavailable
+        }), tint = when {
+          state.screenshotSelected -> MaterialTheme.colorScheme.primary
+          state.screenshotAvailable -> MaterialTheme.colorScheme.onSurfaceVariant
+          else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+        })
+      }
+      Spacer(Modifier.weight(1f))
+      // With the microphone as the primary button, the small one would only repeat it.
+      if (showMic && !bigMic && role != PrimaryRole.TALK) {
+        FilledTonalIconButton(
+          onClick = onMicrophone, enabled = micEnabled,
+          modifier = Modifier.size(48.dp).testTag("overlay_microphone"),
+        ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone)) }
+      }
+      if (role == PrimaryRole.TALK) PrimaryButton(role, enabled = micEnabled, busy = false, reducedMotion, onMicrophone)
+      else PrimaryButton(role, enabled = canSend && !busy, busy = busy, reducedMotion, onSend)
     }
-    Spacer(Modifier.weight(1f))
-    // With the microphone as the primary button, the small one would only repeat it.
-    if (showMic && !bigMic && role != PrimaryRole.TALK) {
-      FilledTonalIconButton(
-        onClick = onMicrophone, enabled = micEnabled,
-        modifier = Modifier.size(48.dp).testTag("overlay_microphone"),
-      ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone)) }
-    }
-    if (role == PrimaryRole.TALK) PrimaryButton(role, enabled = micEnabled, busy = false, reducedMotion, onMicrophone)
-    else PrimaryButton(role, enabled = canSend && !busy, busy = busy, reducedMotion, onSend)
   }
 }
 

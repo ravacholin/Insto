@@ -1,0 +1,37 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+
+/**
+ * The panel's way out (1.42.0), held by its activity and drawn by [AssistOverlayScreen]: [back] follows the back
+ * gesture (0 to 1, already eased) and [exit] the panel's own exit. Both are read while drawing. While [closing], the
+ * panel takes no touches.
+ */
+@Stable
+class PanelMotion {
+  val back = Animatable(0f)
+  val exit = Animatable(0f)
+  var closing by mutableStateOf(false)
+
+  companion object {
+    /** How far the gesture takes the panel: scale, drop (dp). The veil fades in the same proportion. */
+    const val BACK_SCALE = 0.94f
+    const val BACK_DROP_DP = 24f
+    /** The exit: drop (dp) and scale, while it fades out with the veil. */
+    const val EXIT_DROP_DP = 40f
+    const val EXIT_SCALE = 0.97f
+
+    /**
+     * The gesture's progress, decelerated (like Android's own back preview): it answers the first centimetres of the
+     * finger and settles towards the end, never linear.
+     */
+    fun easeBack(progress: Float): Float {
+      val p = progress.coerceIn(0f, 1f)
+      return 1f - (1f - p) * (1f - p)
+    }
+  }
+}
