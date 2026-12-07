@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.activity.compose.BackHandler
+import com.example.ui.playHapticNow
+import kotlinx.coroutines.launch
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -109,7 +111,43 @@ internal fun AssistantSettingsScreen(
   val prefs = uiState.preferences
   val system = uiState.systemState
 
-  BackHandler(onBack = onBack)
+  // Back to Inicio with the predictive gesture (1.42.0): Ajustes follows the finger to the right (up to a fifth of the
+  // width, like its own transition) and shrinks to 0.96. Cancelled, it settles back; confirmed, the usual transition
+  // (home_settings) takes over from where the finger left it: the offset added here returns to 0 on the same clock and
+  // curve as that slide, so the screen keeps moving right without a jump. A dialog on top handles back first.
+  val backShift = remember { androidx.compose.animation.core.Animatable(0f) }
+  val backScale = remember { androidx.compose.animation.core.Animatable(0f) }
+  val backScope = androidx.compose.runtime.rememberCoroutineScope()
+  val backView = androidx.compose.ui.platform.LocalView.current
+  val reducedBack = com.example.ui.theme.rememberReducedMotion()
+  androidx.activity.compose.PredictiveBackHandler { events ->
+    var armed = false
+    try {
+      events.collect { event ->
+        if (reducedBack) return@collect
+        val p = com.example.ui.screens.PanelMotion.easeBack(event.progress)
+        backShift.snapTo(p)
+        backScale.snapTo(p)
+        com.example.ui.AssistPhases.backThreshold(armed, event.progress)?.let {
+          armed = it == com.example.ui.PhaseHaptic.THRESHOLD_ON
+          backView.playHapticNow(it)
+        }
+      }
+      if (backShift.value > 0f) backScope.launch {
+        backShift.animateTo(0f, androidx.compose.animation.core.tween(com.example.ui.theme.InstoMotion.Medium,
+          easing = com.example.ui.theme.InstoMotion.Exit))
+      }
+      onBack()
+    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+      backScope.launch {
+        val settle = androidx.compose.animation.core.tween<Float>(com.example.ui.theme.InstoMotion.Short,
+          easing = com.example.ui.theme.InstoMotion.Emphasized)
+        launch { backShift.animateTo(0f, settle) }
+        backScale.animateTo(0f, settle)
+      }
+      throw cancelled
+    }
+  }
 
   var confirmClearLogs by rememberSaveable { mutableStateOf(false) }
   // «?clima»: opened by voice with a search typed (1.40.0); otherwise the row to open.
@@ -352,7 +390,12 @@ internal fun AssistantSettingsScreen(
   // A search with a single match opens it.
   val onlyMatch = visibleGroups.flatMap { it.entries }.singleOrNull()?.key?.takeIf { needle.isNotEmpty() }
 
-  Column(Modifier.fillMaxSize()) {
+  Column(Modifier.fillMaxSize().graphicsLayer {
+    translationX = backShift.value * size.width / 5f
+    val scale = 1f - 0.04f * backScale.value
+    scaleX = scale
+    scaleY = scale
+  }) {
     SettingsTopBar("Ajustes", onBack = onBack)
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
       Column(

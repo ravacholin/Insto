@@ -19,7 +19,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.phone.AndroidContactMemoryAccess
 import com.example.phone.ContactMemory
@@ -93,9 +92,9 @@ internal fun NotesSettingsSection() {
 @Composable
 private fun NoteRow(text: String, crossed: Boolean, onEdit: () -> Unit, onDelete: () -> Unit) {
   Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-    Text(text, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium.copy(
-      textDecoration = if (crossed) TextDecoration.LineThrough else null),
-      color = if (crossed) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+    // The same drawn strike as the panel's card (1.42.0); nothing toggles here, so it is always drawn still.
+    com.example.ui.components.StrikeText(text, struck = crossed, style = MaterialTheme.typography.bodyMedium,
+      modifier = Modifier.weight(1f))
     TextButton(onClick = onEdit) { Text("Editar") }
     TextButton(onClick = onDelete) { Text("Borrar") }
   }
