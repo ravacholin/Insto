@@ -27,9 +27,13 @@ vosk = "0.3.47"
 jna = "5.13.0"
 # «Cómo llegar» (1.45.0): the current place with balanced accuracy, from FusedLocationProviderClient.
 playServicesLocation = "21.3.0"
+# play-services-location brings androidx.fragment 1.0.0, and lintVitalRelease refuses the Activity Result API with a
+# Fragment older than 1.3.0 (InvalidFragmentVersionForActivityResult): the release must name a current one.
+fragment = "1.8.9"
 
 
 [libraries]
+androidx-fragment = { group = "androidx.fragment", name = "fragment", version.ref = "fragment" }
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "coreKtx" }

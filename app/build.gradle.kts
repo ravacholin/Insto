@@ -133,6 +133,7 @@ dependencies {
   implementation(libs.kotlinx.coroutines.core)
   implementation(libs.okhttp)
   implementation(libs.play.services.location)
+  implementation(libs.androidx.fragment)
   implementation(libs.gson)
   implementation(libs.unifiedpush.connector)
   implementation(libs.tink)
