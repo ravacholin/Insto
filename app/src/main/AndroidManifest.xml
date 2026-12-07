@@ -106,13 +106,19 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Observe user changes to a temporary phone setting until its scheduled restoration" />
         </service>
         <receiver android:name=".phone.TemporaryModeReceiver" android:exported="false">
-            <intent-filter><action android:name="android.intent.action.BOOT_COMPLETED" /></intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
         </receiver>
         <receiver android:name=".phone.InstinctClockReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
@@ -155,6 +161,8 @@
         </receiver>
         <receiver android:name=".phone.UserReminderReceiver" android:exported="false" />
         <receiver android:name=".phone.PlaceProximityReceiver" android:exported="false" />
+        <!-- Pedidos en espera (1.43.0): «Descartar» in their notification. -->
+        <receiver android:name=".phone.PendingRequestReceiver" android:exported="false" />
         <receiver android:name=".phone.InstinctScheduleReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

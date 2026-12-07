@@ -184,7 +184,8 @@ class AssistActivity : ComponentActivity() {
       if (!isChangingConfigurations) finishPanel()
     }
     viewModel.prepareFloatingAssistant()
-    val launchedForProposal = savedInstanceState == null && receiveProposalConfirmation(intent)
+    // A request kept without Internet («Hacer ahora», 1.43.0) opens the panel like a proposal: never the microphone.
+    val launchedForProposal = savedInstanceState == null && (receiveProposalConfirmation(intent) || receivePendingRun(intent))
     if (com.example.BuildConfig.DEBUG) {
       com.example.phone.ProviderHttp.connectionLogger = { android.util.Log.d("InstoVoiceLatency", it) }
     }
@@ -492,6 +493,8 @@ class AssistActivity : ComponentActivity() {
             onTouchCard = viewModel::stopAnswerSpeech,
             onHabit = viewModel::chooseHabit,
             onMuteHabit = viewModel::muteHabit,
+            onRunPending = { id -> viewModel.runPendingRequest(id) { finishPanel() } },
+            onDiscardPending = viewModel::discardPendingRequest,
             motion = panelMotion,
           )
         }
@@ -519,6 +522,7 @@ class AssistActivity : ComponentActivity() {
     receiveSharedText(intent)
     receiveScreenshotInvocation(intent)
     receiveProposalConfirmation(intent)
+    receivePendingRun(intent)
     // A repeated hotkey brings the existing panel forward without destroying its draft. From the home screen's
     // «Acciones recientes»: the history, silently (an empty listening stops; a recording or a draft is kept).
     if (intent.getBooleanExtra(EXTRA_RECENT_ACTIONS, false)) {
@@ -549,6 +553,18 @@ class AssistActivity : ComponentActivity() {
     // Consumed once: a recreated activity or a repeated delivery of this intent does not confirm again.
     setIntent(Intent(this, AssistActivity::class.java))
     if (id > 0) viewModel.confirmInstinctProposalFromNotification(id, token)
+    return true
+  }
+
+  /**
+   * «Hacer ahora» in the notice of a request kept without Internet (1.43.0): the person's tap, so the request runs
+   * again through the usual pipeline. Consumed once: a recreated activity does not run it twice.
+   */
+  private fun receivePendingRun(incoming: Intent?): Boolean {
+    if (incoming?.action != com.example.phone.PendingRequestNotice.ACTION_RUN) return false
+    val id = incoming.getStringExtra(com.example.phone.PendingRequestNotice.EXTRA_ID)
+    setIntent(Intent(this, AssistActivity::class.java))
+    if (id != null) viewModel.runPendingRequest(id) { finishPanel() }
     return true
   }
 

@@ -159,6 +159,13 @@ object BackupInventory {
     Item("voice_notes", Kind.DIRECTORY, Class.TRANSIENT, null, "caché: notas de voz grabadas mientras se envían"),
     f("restore-in-progress.json", Class.TRANSIENT, null, "marca de restauración interrumpida"),
     Item("captures", Kind.DIRECTORY, Class.NOT_EXPORTABLE, null, "fotos, videos y audios capturados"),
+    // 1.43.0, fiabilidad: solo códigos, horarios y contadores; nunca texto ni audio de pedidos.
+    f("crash-log.json", Class.HISTORY, null, "caja negra: cierres inesperados (tipo, hora y frames de Insto)"),
+    f("swallowed-failures.json", Class.HISTORY, null, "errores tragados por área: cantidad y clase de excepción"),
+    f("saved-data-events.json", Class.HISTORY, null, "archivos apartados o recuperados de su copia anterior"),
+    f("punctuality.json", Class.HISTORY, null, "atraso de los disparos programados: solo duraciones"),
+    f("pending-requests.json", Class.TRANSIENT, null, "pedidos en espera de Internet (vencen a las 6 horas)"),
+    Item("pending-requests", Kind.DIRECTORY, Class.TRANSIENT, null, "audios de los pedidos en espera"),
   )
 
   fun named(name: String): Item? = items.firstOrNull { it.name == name }

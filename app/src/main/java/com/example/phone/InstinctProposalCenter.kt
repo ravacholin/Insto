@@ -34,12 +34,12 @@ class InstinctProposalSettings(context: Context) {
   private val ackChannel = File(app.noBackupFilesDir, "instinct-proposals-ack-channel")
 
   /** Read on every posted notification: one small file, before anything of the notification is touched. */
-  fun isEnabled(): Boolean = Build.VERSION.SDK_INT >= MIN_SDK && runCatching { enabled.readText() == "true" }.getOrDefault(false)
+  fun isEnabled(): Boolean = Build.VERSION.SDK_INT >= MIN_SDK && DurableFiles.readSetting(enabled, false, DurableFiles::flag)
 
   fun setEnabled(value: Boolean) {
-    if (value) { enabled.writeText("true"); InstinctContextScheduler.signal(app); InstinctStatePublisher.rearm(app); InstinctMailbox.rearm(app); InstinctCatalogPublisher.changed(app) }
+    if (value) { DurableFiles.writeSetting(enabled, "true"); InstinctContextScheduler.signal(app); InstinctStatePublisher.rearm(app); InstinctMailbox.rearm(app); InstinctCatalogPublisher.changed(app) }
     else {
-      if (enabled.exists()) enabled.delete()
+      DurableFiles.writeSetting(enabled, null)
       // The state's heartbeat and the mailbox's polling stop with the switch.
       InstinctStatePublisher.rearm(app)
       InstinctMailbox.rearm(app)
@@ -56,19 +56,19 @@ class InstinctProposalSettings(context: Context) {
   }
 
   /** «Responderle a Instinct». Never by default; a restore never brings it, like the other switches. */
-  fun replyMode(): InstinctReplyMode = runCatching { InstinctReplyMode.valueOf(replyMode.readText()) }.getOrDefault(InstinctReplyMode.NEVER)
+  fun replyMode(): InstinctReplyMode = DurableFiles.readSetting(replyMode, InstinctReplyMode.NEVER) { InstinctReplyMode.valueOf(it.trim()) }
   fun setReplyMode(value: InstinctReplyMode) {
     if (value == InstinctReplyMode.NEVER) {
-      if (replyMode.exists()) replyMode.delete()
+      DurableFiles.writeSetting(replyMode, null)
       InstinctProposalCenter.acks.clear()
-    } else replyMode.writeText(value.name)
+    } else DurableFiles.writeSetting(replyMode, value.name)
     InstinctCatalogPublisher.changed(app)
   }
 
   /** «Canal de estados» (1.15.0): WhatsApp by default; a restore never brings it, like the other switches. */
-  fun channel(): InstinctAckChannel = runCatching { InstinctAckChannel.valueOf(ackChannel.readText()) }.getOrDefault(InstinctAckChannel.WHATSAPP)
+  fun channel(): InstinctAckChannel = DurableFiles.readSetting(ackChannel, InstinctAckChannel.WHATSAPP) { InstinctAckChannel.valueOf(it.trim()) }
   fun setChannel(value: InstinctAckChannel) {
-    if (value == InstinctAckChannel.WHATSAPP) { if (ackChannel.exists()) ackChannel.delete() } else ackChannel.writeText(value.name)
+    DurableFiles.writeSetting(ackChannel, value.name.takeIf { value != InstinctAckChannel.WHATSAPP })
     InstinctCatalogPublisher.changed(app)
   }
 

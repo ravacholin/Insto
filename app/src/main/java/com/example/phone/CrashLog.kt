@@ -1,0 +1,213 @@
+package com.example.phone
+
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
+import android.content.Context
+import android.os.Build
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Caja negra (1.43.0): Insto's unexpected exits — crashes, ANRs and Android's kills — in `noBackupFilesDir`. Each entry
+ * keeps the kind, the time, where Insto was and a short extract of the trace: exception classes and Insto's own frames
+ * (`com.example`), never an exception's message, a request's text or audio. At most [MAX_ENTRIES].
+ */
+object CrashLog {
+  enum class Kind(val label: String) {
+    CRASH("error"), CRASH_NATIVE("error nativo"), ANR("ANR"), LOW_MEMORY("falta de memoria"),
+    EXCESSIVE_RESOURCE_USAGE("uso excesivo de recursos"), INITIALIZATION_FAILURE("falla al iniciar"),
+    OTHER("cierre forzado"),
+  }
+
+  data class Entry(val at: Long, val kind: Kind, val place: String, val trace: String, val fromHandler: Boolean = false)
+  data class State(val lastExit: Long = 0, val entries: List<Entry> = emptyList())
+
+  const val FILE = "crash-log.json"
+  const val MAX_ENTRIES = 20
+  const val MAX_TRACE = 4 * 1024
+  const val WEEK_MILLIS = 7 * 24 * 60 * 60_000L
+  private const val HANDLER_MATCH_MILLIS = 15_000L
+  private const val FRAMES = "com.example"
+
+  // ApplicationExitInfo's reasons, as constants: the pure part is tested on the JVM and runs on Android 7 too.
+  private const val REASON_EXIT_SELF = 1
+  private const val REASON_SIGNALED = 2
+  private const val REASON_LOW_MEMORY = 3
+  private const val REASON_CRASH = 4
+  private const val REASON_CRASH_NATIVE = 5
+  private const val REASON_ANR = 6
+  private const val REASON_INITIALIZATION_FAILURE = 7
+  private const val REASON_EXCESSIVE_RESOURCE_USAGE = 9
+  private const val REASON_USER_REQUESTED = 10
+  private const val REASON_USER_STOPPED = 11
+  private const val REASON_PACKAGE_UPDATED = 16
+
+  /** The kind of an exit [reason]; null for the exits the person or Insto itself caused, and for updates. */
+  fun classify(reason: Int): Kind? = when (reason) {
+    REASON_USER_REQUESTED, REASON_USER_STOPPED, REASON_EXIT_SELF, REASON_PACKAGE_UPDATED -> null
+    REASON_CRASH -> Kind.CRASH
+    REASON_CRASH_NATIVE -> Kind.CRASH_NATIVE
+    REASON_ANR -> Kind.ANR
+    REASON_LOW_MEMORY -> Kind.LOW_MEMORY
+    REASON_EXCESSIVE_RESOURCE_USAGE -> Kind.EXCESSIVE_RESOURCE_USAGE
+    REASON_INITIALIZATION_FAILURE -> Kind.INITIALIZATION_FAILURE
+    REASON_SIGNALED -> Kind.OTHER
+    else -> Kind.OTHER
+  }
+
+  private val exceptionLine = Regex("""^(Caused by: )?([a-zA-Z_$][\w$]*\.)+[\w$]*(Exception|Error|Throwable)\b.*""")
+
+  /**
+   * The trace reduced to exception classes (their messages cut: they may carry what the person said) and Insto's own
+   * frames, at most [MAX_TRACE] bytes.
+   */
+  fun extract(trace: String): String {
+    val out = StringBuilder()
+    for (raw in trace.lineSequence()) {
+      val line = raw.trim()
+      val kept = when {
+        exceptionLine.matches(line) -> {
+          val caused = line.startsWith("Caused by: ")
+          (if (caused) "Caused by: " else "") + line.removePrefix("Caused by: ").substringBefore(':').substringBefore(' ')
+        }
+        line.startsWith("at $FRAMES.") || (line.contains(" $FRAMES.") && line.contains("(")) -> line.substringBefore(" + ").take(240)
+        else -> null
+      } ?: continue
+      if (out.length + kept.length + 1 > MAX_TRACE) break
+      out.append(kept).append('\n')
+    }
+    return out.toString().trimEnd()
+  }
+
+  /** «en el panel», «en la accesibilidad», «con Insto abierto» or «en segundo plano», from the frames and the importance. */
+  fun place(trace: String, foreground: Boolean?): String = when {
+    listOf("assist.AssistActivity", "ui.MainViewModel", "ui.screens.AssistOverlay", "ui.FloatingSession").any { "$FRAMES.$it" in trace } -> "en el panel"
+    "$FRAMES.assist.PingAutoSendAccessibilityService" in trace -> "en la accesibilidad"
+    "$FRAMES.alarmvoice." in trace -> "en «Callar alarma con la voz»"
+    foreground == true -> "con Insto abierto"
+    foreground == false -> "en segundo plano"
+    else -> "sin datos de pantalla"
+  }
+
+  /** Adds an exit unless the uncaught handler already wrote the same crash; keeps the newest [MAX_ENTRIES]. */
+  fun merge(state: State, entry: Entry): State {
+    val twin = state.entries.firstOrNull { it.fromHandler && entry.kind == Kind.CRASH && it.kind == Kind.CRASH &&
+      kotlin.math.abs(it.at - entry.at) <= HANDLER_MATCH_MILLIS }
+    val entries = if (twin != null) state.entries.map { if (it === twin) it.copy(fromHandler = false) else it }
+      else (state.entries + entry).sortedBy { it.at }.takeLast(MAX_ENTRIES)
+    return state.copy(entries = entries)
+  }
+
+  /** «Sin cierres inesperados en 7 días» or «Se cerró 2 veces (ANR en el panel, 14:02)». */
+  fun summary(state: State, now: Long, time: (Long) -> String): String {
+    val week = state.entries.filter { now - it.at in 0 until WEEK_MILLIS }
+    val last = week.maxByOrNull { it.at } ?: return "Sin cierres inesperados en 7 días"
+    val times = if (week.size == 1) "1 vez" else "${week.size} veces"
+    return "Se cerró $times (${last.kind.label} ${last.place}, ${time(last.at)})"
+  }
+
+  /** Plain text for an issue: the version, Android and each entry with its extract. */
+  fun report(state: State, header: String, time: (Long) -> String): String = buildString {
+    append(header)
+    if (state.entries.isEmpty()) append("\n\nSin cierres registrados.")
+    state.entries.sortedByDescending { it.at }.forEach { e ->
+      append("\n\n").append(time(e.at)).append(" · ").append(e.kind.name).append(" · ").append(e.place)
+      if (e.trace.isNotBlank()) append('\n').append(e.trace)
+    }
+  }
+
+  fun encode(state: State): String = JSONObject().put("lastExit", state.lastExit).put("entries", JSONArray(state.entries.map {
+    JSONObject().put("at", it.at).put("kind", it.kind.name).put("place", it.place).put("trace", it.trace).put("handler", it.fromHandler)
+  })).toString()
+
+  fun decode(text: String): State {
+    val o = JSONObject(text)
+    val a = o.optJSONArray("entries") ?: JSONArray()
+    return State(o.optLong("lastExit"), (0 until a.length()).mapNotNull { i ->
+      runCatching {
+        val e = a.getJSONObject(i)
+        Entry(e.getLong("at"), Kind.valueOf(e.getString("kind")), e.optString("place"), e.optString("trace").take(MAX_TRACE),
+          e.optBoolean("handler"))
+      }.getOrNull()
+    }.takeLast(MAX_ENTRIES))
+  }
+
+  // Android.
+
+  private val lock = Any()
+  private fun file(context: Context) = File(context.applicationContext.noBackupFilesDir, FILE)
+
+  fun read(context: Context): State = synchronized(lock) { DurableFiles.readOrSetAside(file(context), State()) { decode(it) } }
+
+  private fun update(context: Context, change: (State) -> State) = synchronized(lock) {
+    val f = file(context)
+    DurableFiles.writeAtomically(f, encode(change(DurableFiles.readOrSetAside(f, State()) { decode(it) })))
+  }
+
+  /**
+   * At start, off the main thread: the exits Android recorded since the last one read (Android 11+). The first run
+   * after installing this version only notes where to start, so old exits are not shown as new.
+   */
+  fun collect(context: Context) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+    val app = context.applicationContext
+    val manager = app.getSystemService(ActivityManager::class.java) ?: return
+    val exits = runCatching { manager.getHistoricalProcessExitReasons(app.packageName, 0, 10) }.getOrNull() ?: return
+    update(app) { state ->
+      val first = !file(app).exists() && state.lastExit == 0L
+      val fresh = exits.filter { it.timestamp > state.lastExit }.sortedBy { it.timestamp }
+      var next = state.copy(lastExit = maxOf(state.lastExit, exits.maxOfOrNull { it.timestamp } ?: 0L))
+      if (!first) for (exit in fresh) {
+        val kind = classify(exit.reason) ?: continue
+        val trace = if (kind == Kind.ANR || kind == Kind.CRASH || kind == Kind.CRASH_NATIVE) traceOf(exit) else ""
+        val foreground = exit.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND_SERVICE
+        next = merge(next, Entry(exit.timestamp, kind, place(trace, foreground), trace))
+      }
+      next
+    }
+  }
+
+  @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
+  private fun traceOf(exit: ApplicationExitInfo): String = runCatching {
+    exit.traceInputStream?.use { stream ->
+      // Enough of the dump to find the main thread and Insto's frames, without reading megabytes.
+      val bytes = ByteArray(256 * 1024)
+      var total = 0
+      while (total < bytes.size) { val n = stream.read(bytes, total, bytes.size - total); if (n <= 0) break; total += n }
+      extract(String(bytes, 0, total, Charsets.UTF_8))
+    }.orEmpty()
+  }.getOrDefault("")
+
+  /**
+   * Notes an uncaught exception, synchronously and minimally (its classes and Insto's first frames), then hands it to
+   * the handler that was there before. The crash is never swallowed.
+   */
+  fun installHandler(context: Context) {
+    val app = context.applicationContext
+    val previous = Thread.getDefaultUncaughtExceptionHandler()
+    if (previous is CrashHandler) return
+    Thread.setDefaultUncaughtExceptionHandler(CrashHandler(app, previous))
+  }
+
+  private class CrashHandler(private val app: Context, private val previous: Thread.UncaughtExceptionHandler?) : Thread.UncaughtExceptionHandler {
+    override fun uncaughtException(thread: Thread, error: Throwable) {
+      try {
+        val trace = extract(error.stackTraceToString().lineSequence().take(400).joinToString("\n")).lines().take(24).joinToString("\n")
+        val main = thread === android.os.Looper.getMainLooper()?.thread
+        update(app) { merge(it, Entry(System.currentTimeMillis(), Kind.CRASH, place(trace, if (main) true else null), trace, fromHandler = true)) }
+      } catch (_: Throwable) {
+        // Recording must never stand between the crash and Android.
+      } finally {
+        if (previous != null) previous.uncaughtException(thread, error)
+        else { android.os.Process.killProcess(android.os.Process.myPid()); kotlin.system.exitProcess(10) }
+      }
+    }
+  }
+
+  /** Header of «Copiar informe». */
+  fun header(context: Context): String {
+    val version = runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }.getOrNull() ?: "?"
+    return "Insto $version · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · ${Build.MANUFACTURER} ${Build.MODEL}"
+  }
+}

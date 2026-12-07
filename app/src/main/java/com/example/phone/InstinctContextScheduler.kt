@@ -227,13 +227,14 @@ internal object InstinctContextScheduler {
 
   private fun arm(app: Context, at: Long?) {
     val manager = app.getSystemService(AlarmManager::class.java) ?: return
-    val pending = PendingIntent.getBroadcast(app, 0, Intent(app, InstinctScheduleReceiver::class.java).setAction(ACTION_TICK),
-      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    if (at == null) { manager.cancel(pending); return }
+    // 1.43.0: the tick carries when it should fire, for «Puntualidad».
+    fun pending(exact: Boolean) = PendingIntent.getBroadcast(app, 0, Intent(app, InstinctScheduleReceiver::class.java).setAction(ACTION_TICK)
+      .also { if (at != null) Punctuality.tag(it, at, exact) }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    if (at == null) { manager.cancel(pending(false)); return }
     if (Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()) {
-      try { manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending); return }
+      try { manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(true)); return }
       catch (_: SecurityException) { /* Permission can change after the check. */ }
     }
-    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
+    manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(false))
   }
 }

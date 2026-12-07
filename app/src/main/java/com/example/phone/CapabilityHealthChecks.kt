@@ -234,7 +234,7 @@ internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealth
       when (health.state) {
         com.example.assist.AutoSendHealth.State.DISABLED -> permission(false)
         com.example.assist.AutoSendHealth.State.NEEDS_REVIEW -> status(HealthCode.LIMITED, authorized = true)
-        com.example.assist.AutoSendHealth.State.READY -> permission(true)
+        com.example.assist.AutoSendHealth.State.READY, com.example.assist.AutoSendHealth.State.UNVERIFIED_VERSION -> permission(true)
       }
     },
     HealthCheck("screen.capture", "Captura de pantalla para Instinct") {

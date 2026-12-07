@@ -1,0 +1,260 @@
+package com.example.phone
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import java.io.File
+import java.util.UUID
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Pedidos en espera (1.43.0), the pure part: a request the panel kept because it needed Internet survives the panel
+ * and the process, for six hours, at most three. It never runs by itself: only «Hacer ahora», a tap, runs it again,
+ * through the usual pipeline, because it may have effects (messages, alarms).
+ */
+object PendingRequests {
+  const val MAX = 3
+  const val TTL_MILLIS = 6 * 60 * 60_000L
+
+  data class Request(
+    val id: String,
+    val at: Long,
+    val reason: String,
+    /** The audio's file name inside the store's folder, or null for a typed request. */
+    val audio: String? = null,
+    val mimeType: String? = null,
+    val text: String? = null,
+    val notified: Boolean = false,
+  )
+
+  data class Notice(val count: Int, val oldestAt: Long, val firstId: String)
+
+  /** Live requests only: one older than six hours (or from a clock that went back over a day) is gone. */
+  fun live(requests: List<Request>, now: Long): List<Request> = requests.filter { now - it.at in -TTL_MILLIS until TTL_MILLIS }
+
+  /** [request] added; the oldest leave beyond [MAX]. Returns what stays and what was dropped (their audio goes too). */
+  fun add(requests: List<Request>, request: Request, now: Long): Pair<List<Request>, List<Request>> {
+    val alive = live(requests, now)
+    val all = (alive + request).sortedBy { it.at }
+    val kept = all.takeLast(MAX)
+    return kept to (requests - kept.toSet())
+  }
+
+  /**
+   * The request to run again: only with [confirmedByTap] (the person touched «Hacer ahora») and only while it lives.
+   * Anything else — a network coming back, a panel opening, a boot — runs nothing.
+   */
+  fun toRun(requests: List<Request>, id: String, now: Long, confirmedByTap: Boolean): Request? =
+    if (!confirmedByTap) null else live(requests, now).firstOrNull { it.id == id }
+
+  fun notice(requests: List<Request>, now: Long): Notice? {
+    val alive = live(requests, now).sortedBy { it.at }
+    val first = alive.firstOrNull() ?: return null
+    return Notice(alive.size, first.at, first.id)
+  }
+
+  /** «Tenés 1 pedido sin hacer de las 14:02» / «Tenés 2 pedidos sin hacer desde las 14:02». */
+  fun sentence(notice: Notice, time: (Long) -> String): String =
+    if (notice.count == 1) "Tenés 1 pedido sin hacer de las ${time(notice.oldestAt)}"
+    else "Tenés ${notice.count} pedidos sin hacer desde las ${time(notice.oldestAt)}"
+
+  fun encode(requests: List<Request>): String = JSONArray(requests.map {
+    JSONObject().put("id", it.id).put("at", it.at).put("reason", it.reason).put("audio", it.audio).put("mime", it.mimeType)
+      .put("text", it.text).put("notified", it.notified)
+  }).toString()
+
+  fun decode(text: String): List<Request> {
+    val a = JSONArray(text)
+    return (0 until a.length()).mapNotNull { i ->
+      runCatching {
+        val o = a.getJSONObject(i)
+        fun opt(key: String) = if (o.isNull(key)) null else o.optString(key).takeIf { it.isNotEmpty() }
+        Request(o.getString("id"), o.getLong("at"), o.optString("reason"), opt("audio"), opt("mime"), opt("text"), o.optBoolean("notified"))
+      }.getOrNull()
+    }
+  }
+}
+
+/**
+ * The requests in `noBackupFilesDir/pending-requests.json`, each audio copied into `pending-requests/` under its own
+ * name. Expired requests are removed with their audio on every read. Atomic writes ([DurableFiles]).
+ */
+class PendingRequestStore internal constructor(private val dir: File, private val clock: () -> Long = System::currentTimeMillis) {
+  private val file = File(dir, FILE)
+  private val audioDir = File(dir, AUDIO_DIR)
+
+  fun list(): List<PendingRequests.Request> = synchronized(DurableFiles.lockFor(file)) {
+    val all = DurableFiles.readOrSetAside(file, emptyList()) { PendingRequests.decode(it) }
+    val alive = PendingRequests.live(all, clock())
+    if (alive.size != all.size) save(alive)
+    sweep(alive)
+    alive
+  }
+
+  /** Keeps a request: a copy of [audio] (the panel deletes its own) or [text]. Null when nothing could be kept. */
+  fun add(audio: File?, mimeType: String?, text: String?, reason: String): PendingRequests.Request? = synchronized(DurableFiles.lockFor(file)) {
+    if (audio == null && text.isNullOrBlank()) return null
+    val id = UUID.randomUUID().toString()
+    val name = audio?.let { id + "." + (it.extension.ifEmpty { "audio" }) }
+    try {
+      if (audio != null) { audioDir.mkdirs(); audio.copyTo(File(audioDir, name!!), overwrite = true) }
+      val request = PendingRequests.Request(id, clock(), reason, name, mimeType, text?.takeIf { audio == null })
+      val (kept, _) = PendingRequests.add(list(), request, clock())
+      save(kept)
+      sweep(kept)
+      request
+    } catch (error: Exception) {
+      name?.let { File(audioDir, it).delete() }
+      SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+      null
+    }
+  }
+
+  fun remove(id: String) = synchronized(DurableFiles.lockFor(file)) {
+    val all = list()
+    if (all.none { it.id == id }) return
+    val kept = all.filterNot { it.id == id }
+    save(kept)
+    sweep(kept)
+  }
+
+  fun clear() = synchronized(DurableFiles.lockFor(file)) { save(emptyList()); sweep(emptyList()) }
+
+  /** Marks every live request as already notified: one notification per request, not one per network change. */
+  fun markNotified() = synchronized(DurableFiles.lockFor(file)) {
+    val all = list()
+    if (all.all { it.notified }) return
+    save(all.map { it.copy(notified = true) })
+  }
+
+  fun audioOf(request: PendingRequests.Request): File? = request.audio?.let { File(audioDir, it) }?.takeIf { it.isFile }
+
+  private fun save(requests: List<PendingRequests.Request>) {
+    if (requests.isEmpty()) DurableFiles.delete(file) else DurableFiles.writeAtomically(file, PendingRequests.encode(requests))
+  }
+
+  /** Audio files without a live request (expired, dropped, run or discarded) are deleted. */
+  private fun sweep(alive: List<PendingRequests.Request>) {
+    val keep = alive.mapNotNull { it.audio }.toSet()
+    audioDir.listFiles()?.filter { it.name !in keep }?.forEach { it.delete() }
+  }
+
+  companion object {
+    const val FILE = "pending-requests.json"
+    const val AUDIO_DIR = "pending-requests"
+
+    fun of(context: Context) = PendingRequestStore(context.applicationContext.noBackupFilesDir)
+  }
+}
+
+/**
+ * When a validated network comes back while requests wait, ONE quiet notification: «Tenés 1 pedido sin hacer de las
+ * 14:02 · Hacer ahora / Descartar». The network callback lives only while there are requests; the panel also checks
+ * when it opens. Nothing here runs a request.
+ */
+object PendingRequestNotice {
+  const val CHANNEL_ID = "insto-pending-requests"
+  const val ACTION_RUN = "com.example.phone.RUN_PENDING_REQUEST"
+  const val ACTION_DISCARD = "com.example.phone.DISCARD_PENDING_REQUEST"
+  const val EXTRA_ID = "pending_request_id"
+  private const val NOTIFICATION_ID = 7_343
+
+  private var callback: ConnectivityManager.NetworkCallback? = null
+
+  /** Starts watching the network if requests wait; stops when none does. Cheap; any thread. */
+  fun watch(context: Context) {
+    val app = context.applicationContext
+    val waiting = runCatching { PendingRequestStore.of(app).list().isNotEmpty() }.getOrDefault(false)
+    synchronized(this) {
+      val manager = app.getSystemService(ConnectivityManager::class.java) ?: return
+      if (!waiting) {
+        callback?.let { runCatching { manager.unregisterNetworkCallback(it) } }
+        callback = null
+        return
+      }
+      if (callback != null) return
+      val cb = object : ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+          if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+            com.example.BackgroundScope.executor.execute { runCatching { check(app, online = true) } }
+        }
+      }
+      val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED).build()
+      if (runCatching { manager.registerNetworkCallback(request, cb) }.isSuccess) callback = cb
+    }
+  }
+
+  /** With a validated network ([online]), notifies the requests not notified yet. Off the main thread. */
+  fun check(context: Context, online: Boolean = context.internetValidated()) {
+    val app = context.applicationContext
+    val store = PendingRequestStore.of(app)
+    val requests = store.list()
+    if (requests.isEmpty()) { cancel(app); watch(app); return }
+    if (!online || requests.all { it.notified }) return
+    val notice = PendingRequests.notice(requests, System.currentTimeMillis()) ?: return
+    if (show(app, notice)) store.markNotified()
+  }
+
+  private fun show(app: Context, notice: PendingRequests.Notice): Boolean {
+    if (!InstinctProposalCenter.canNotify(app, InstinctProposalCenter.NOTICE_CHANNEL_ID)) return false
+    val manager = app.getSystemService(NotificationManager::class.java) ?: return false
+    if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+      NotificationChannel(CHANNEL_ID, "Insto · pedidos en espera", NotificationManager.IMPORTANCE_LOW).apply {
+        description = "Aviso silencioso cuando vuelve Internet y hay un pedido que quedó sin hacer."
+        setSound(null, null)
+        enableVibration(false)
+      })
+    val run = PendingIntent.getActivity(app, NOTIFICATION_ID,
+      Intent(app, com.example.assist.AssistActivity::class.java).setAction(ACTION_RUN).putExtra(EXTRA_ID, notice.firstId)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val discard = PendingIntent.getBroadcast(app, NOTIFICATION_ID + 1,
+      Intent(app, PendingRequestReceiver::class.java).setAction(ACTION_DISCARD).putExtra(EXTRA_ID, notice.firstId),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    // Touching the body opens the panel, where the same row waits: it runs nothing.
+    val open = PendingIntent.getActivity(app, NOTIFICATION_ID + 2,
+      Intent(app, com.example.assist.AssistActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val text = PendingRequests.sentence(notice, ::clock)
+    val notification = InstinctProposalCenter.builder(app, CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setContentTitle(text).setOnlyAlertOnce(true).setAutoCancel(true).setContentIntent(open)
+      .addAction(Notification.Action.Builder(null, "Hacer ahora", run).build())
+      .addAction(Notification.Action.Builder(null, "Descartar", discard).build())
+      .apply { if (Build.VERSION.SDK_INT < 26) @Suppress("DEPRECATION") setPriority(Notification.PRIORITY_LOW) }
+      .build()
+    return runCatching { manager.notify(NOTIFICATION_ID, notification) }.isSuccess
+  }
+
+  fun cancel(context: Context) {
+    runCatching { context.applicationContext.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
+  }
+
+  fun clock(at: Long): String = java.text.SimpleDateFormat("H:mm", java.util.Locale.ROOT).format(java.util.Date(at))
+}
+
+/** «Descartar» in the notification: the request and its audio are deleted. Not exported. */
+class PendingRequestReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    if (intent.action != PendingRequestNotice.ACTION_DISCARD) return
+    val id = intent.getStringExtra(PendingRequestNotice.EXTRA_ID) ?: return
+    val app = context.applicationContext
+    val pending = goAsync()
+    com.example.BackgroundScope.executor.execute {
+      try {
+        runCatching { PendingRequestStore.of(app).remove(id) }
+        PendingRequestNotice.cancel(app)
+        runCatching { PendingRequestNotice.watch(app) }
+      } finally { pending.finish() }
+    }
+  }
+}

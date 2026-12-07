@@ -42,12 +42,14 @@ internal object DayBriefingSources {
     val zone = TimeZone.getDefault()
     val keep = (0 until HabitSuggestions.WINDOW_DAYS).map { HabitSuggestions.dayOf(now - it * 86_400_000L, zone) }.toSet()
     val days = (askedDays(context) + HabitSuggestions.dayOf(now, zone)).filter { it in keep }.sorted()
-    runCatching { file(context).writeText(days.joinToString("\n")) }
+    runCatching { DurableFiles.writeAtomically(file(context), days.joinToString("\n")) }
+      .onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
   }
 
   fun askedDays(context: Context): Set<String> = synchronized(lock) {
-    runCatching { file(context).takeIf { it.exists() }?.readLines()?.map { it.trim() }?.filter { it.length == 10 }?.toSet() }
-      .getOrNull() ?: emptySet()
+    runCatching {
+      DurableFiles.readOrSetAside(file(context), emptySet()) { text -> text.lines().map { it.trim() }.filter { it.length == 10 }.toSet() }
+    }.getOrNull() ?: emptySet()
   }
 
   private fun file(context: Context) = File(context.applicationContext.noBackupFilesDir, "day-briefing-days.txt")

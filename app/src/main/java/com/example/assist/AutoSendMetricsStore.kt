@@ -28,18 +28,38 @@ class AutoSendMetricsStore(context: Context) {
     writer.execute {
       runCatching {
         val version = versionCode(app, packageName) ?: return@runCatching
-        synchronized(lock) {
-          val updated = AutoSendMetrics.record(read(), flavor, version, kind, strategy, outcome, now)
-          val stream = file.startWrite()
-          try {
-            stream.write(AutoSendMetrics.encode(updated).toByteArray(Charsets.UTF_8))
-            file.finishWrite(stream)
-          } catch (error: Exception) {
-            file.failWrite(stream)
-            throw error
-          }
-        }
+        synchronized(lock) { write(AutoSendMetrics.record(read(), flavor, version, kind, strategy, outcome, now)) }
       }
+    }
+  }
+
+  /**
+   * 1.43.0: the installed version of [packageName] when its chat screen should be looked at (an update after a
+   * confirmed send, not looked at yet); null otherwise. Reads a small file: off the main thread.
+   */
+  fun pendingSelectorCheck(packageName: String): Long? {
+    val flavor = AutoSendMetrics.Flavor.of(packageName) ?: return null
+    val version = versionCode(app, packageName) ?: return null
+    return version.takeIf { AutoSendMetrics.needsSelectorCheck(read(), flavor, it) }
+  }
+
+  /** Records what the look at a chat of [versionCode] found. Never throws and never blocks the caller. */
+  fun recordSelectorCheck(packageName: String, versionCode: Long, found: Boolean) {
+    val flavor = AutoSendMetrics.Flavor.of(packageName) ?: return
+    val now = System.currentTimeMillis()
+    writer.execute {
+      runCatching { synchronized(lock) { write(AutoSendMetrics.recordSelectorCheck(read(), flavor, versionCode, found, now)) } }
+    }
+  }
+
+  private fun write(snapshot: AutoSendMetrics.Snapshot) {
+    val stream = file.startWrite()
+    try {
+      stream.write(AutoSendMetrics.encode(snapshot).toByteArray(Charsets.UTF_8))
+      file.finishWrite(stream)
+    } catch (error: Exception) {
+      file.failWrite(stream)
+      throw error
     }
   }
 
@@ -65,7 +85,10 @@ class AutoSendMetricsStore(context: Context) {
 fun AutoSendCoordinator.finishReport(context: Context, request: Long, outcome: AutoSendMetrics.Outcome) {
   val report = reportFor(request) ?: return
   if (!report.finish()) return
-  if (outcome == AutoSendMetrics.Outcome.CONFIRMED) report.onConfirmed?.invoke()
+  if (outcome == AutoSendMetrics.Outcome.CONFIRMED) {
+    report.onConfirmed?.invoke()
+    ManualSendNotice.confirmed(context, recipientPhone)
+  }
   AutoSendMetricsStore(context).record(report.packageName, report.kind, report.strategy, outcome)
 }
 

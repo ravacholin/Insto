@@ -22,7 +22,8 @@ class InstinctBackupStore(context: Context) : InstinctBackupAccess {
   private fun file(name: String) = File(app.noBackupFilesDir, name)
   private fun text(name: String): String? = runCatching { file(name).takeIf { it.isFile }?.readText()?.trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
   private fun put(name: String, value: String?) {
-    if (value == null) file(name).delete() else writeAtomically(file(name), value, "insto-restore-")
+    // 1.43.0: through DurableFiles, so a deleted setting also loses its previous copy and is never brought back.
+    DurableFiles.writeSetting(file(name), value)
   }
 
   override fun read(): InstinctBackupData {

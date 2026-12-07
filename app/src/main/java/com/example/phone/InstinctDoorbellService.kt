@@ -31,16 +31,16 @@ class InstinctDoorbellSettings(context: Context) {
   private val stateFile = File(app.noBackupFilesDir, STATE_FILE)
   private val sealedFile = File(app.noBackupFilesDir, SEALED_FILE)
 
-  fun enabled(): Boolean = runCatching { enabledFile.readText() == "true" }.getOrDefault(false)
-  internal fun writeEnabled(value: Boolean) { if (value) enabledFile.writeText("true") else enabledFile.delete() }
+  fun enabled(): Boolean = DurableFiles.readSetting(enabledFile, false, DurableFiles::flag)
+  internal fun writeEnabled(value: Boolean) { DurableFiles.writeSetting(enabledFile, if (value) "true" else null) }
 
   /** «Incluir la orden en el timbre» (1.18.0): off by default. */
-  fun withOrder(): Boolean = runCatching { withOrderFile.readText() == "true" }.getOrDefault(false)
-  internal fun writeWithOrder(value: Boolean) { if (value) withOrderFile.writeText("true") else withOrderFile.delete() }
+  fun withOrder(): Boolean = DurableFiles.readSetting(withOrderFile, false, DurableFiles::flag)
+  internal fun writeWithOrder(value: Boolean) { DurableFiles.writeSetting(withOrderFile, if (value) "true" else null) }
 
   /** The distributor chosen in Settings when there are several; null lets a single one be used. */
-  fun chosen(): String? = runCatching { chosenFile.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
-  internal fun writeChosen(value: String?) { if (value == null) chosenFile.delete() else chosenFile.writeText(value) }
+  fun chosen(): String? = DurableFiles.readSetting<String?>(chosenFile, null) { it.trim() }?.takeIf { it.isNotEmpty() }
+  internal fun writeChosen(value: String?) { DurableFiles.writeSetting(chosenFile, value) }
 
   internal fun endpoint(): String? = runCatching { endpointFile.readText() }.getOrNull()?.takeIf(InstinctDoorbellEndpoint::valid)
   fun maskedEndpoint(): String = InstinctDoorbellEndpoint.mask(endpoint())

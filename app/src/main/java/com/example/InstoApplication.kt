@@ -14,6 +14,15 @@ open class InstoApplication:Application() {
 
  override fun onCreate() {
   super.onCreate()
+  // Caja negra (1.43.0): where the reliability records go, and the uncaught handler first (it only notes and hands
+  // the crash on). The exits Android recorded are read off the main thread, without delaying the start.
+  runCatching { com.example.phone.ReliabilityFiles.init(noBackupFilesDir) }
+  runCatching { com.example.phone.CrashLog.installHandler(this) }
+  BackgroundScope.scope.launch {
+   runCatching { com.example.phone.CrashLog.collect(this@InstoApplication) }
+   // Pedidos en espera (1.43.0): the network is watched again only while some wait.
+   runCatching { com.example.phone.PendingRequestNotice.watch(this@InstoApplication) }
+  }
   // Debug builds only: disk or network work on the main thread, and leaked streams, show up in logcat («StrictMode»).
   if (BuildConfig.DEBUG) {
    android.os.StrictMode.setThreadPolicy(android.os.StrictMode.ThreadPolicy.Builder()

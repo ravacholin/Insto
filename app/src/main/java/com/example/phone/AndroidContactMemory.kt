@@ -27,8 +27,7 @@ class AndroidContactMemoryAccess(context: Context) : ContactMemoryAccess {
   }
 
   override fun write(book: ContactMemory.Book) = synchronized(DurableFiles.lockFor(file)) {
-    file.parentFile?.mkdirs()
-    file.writeText(ContactMemory.encode(book))
+    DurableFiles.writeAtomically(file, ContactMemory.encode(book))
   }
 
   fun update(change: (ContactMemory.Book) -> ContactMemory.Book) = synchronized(DurableFiles.lockFor(file)) { write(change(read())) }

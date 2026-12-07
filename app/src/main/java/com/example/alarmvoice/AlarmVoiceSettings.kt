@@ -1,7 +1,11 @@
 package com.example.alarmvoice
 
 import android.content.Context
+import com.example.phone.DurableFiles
+import com.example.phone.SwallowedFailures
 import java.io.File
+import java.io.StringReader
+import java.io.StringWriter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -17,24 +21,26 @@ class AlarmVoiceSettings(context: Context) {
   private val enabledFile = File(app.noBackupFilesDir, "alarm-voice-enabled")
   private val propsFile = File(app.noBackupFilesDir, "alarm-voice.properties")
 
-  fun isEnabled(): Boolean = runCatching { enabledFile.readText() == "true" }.getOrDefault(false)
+  fun isEnabled(): Boolean = DurableFiles.readSetting(enabledFile, false, DurableFiles::flag)
 
   /** Turning it on needs the model; the screen checks it first, this refuses anyway. */
   fun setEnabled(value: Boolean): Boolean {
     if (value) {
       if (!AlarmVoiceModel(app).isInstalled()) return false
-      enabledFile.writeText("true")
+      DurableFiles.writeSetting(enabledFile, "true")
     } else {
-      if (enabledFile.exists()) enabledFile.delete()
+      DurableFiles.writeSetting(enabledFile, null)
       AlarmVoiceCoordinator.cancelAll(app, "función desactivada")
     }
     return true
   }
 
-  private fun props(): Properties = Properties().apply { runCatching { propsFile.inputStream().use { load(it) } } }
-  private fun save(change: Properties.() -> Unit) {
+  private fun props(): Properties = DurableFiles.readSetting(propsFile, Properties()) { text -> Properties().apply { load(StringReader(text)) } }
+  private fun save(change: Properties.() -> Unit) = synchronized(DurableFiles.lockFor(propsFile)) {
     val p = props(); p.change()
-    runCatching { propsFile.outputStream().use { p.store(it, null) } }
+    runCatching { DurableFiles.writeAtomically(propsFile, StringWriter().also { p.store(it, null) }.toString()) }
+      .onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
+    Unit
   }
 
   fun keywords(): List<String> = props().getProperty("keywords")?.let { KeywordMatcher.parse(it) }?.takeIf { it.isNotEmpty() }
@@ -100,19 +106,19 @@ object AlarmVoiceDiagnostics {
     p.setProperty("category", d.category ?: ""); p.setProperty("channel", d.channelId ?: "")
     p.setProperty("actions", d.actionTitles.joinToString("\u001F")); p.setProperty("fullScreen", d.fullScreen.toString())
     p.setProperty("insistent", d.insistent.toString()); p.setProperty("verdict", d.verdict)
-    runCatching { File(context.noBackupFilesDir, FILE).outputStream().use { p.store(it, null) } }
+    runCatching { DurableFiles.writeAtomically(File(context.noBackupFilesDir, FILE), StringWriter().also { p.store(it, null) }.toString()) }
   }
 
   fun last(context: Context): ClockDiagnostic? = runCatching {
     val f = File(context.noBackupFilesDir, FILE)
     if (!f.exists()) return null
-    val p = Properties().apply { f.inputStream().use { load(it) } }
+    val p = DurableFiles.readSetting<Properties?>(f, null) { text -> Properties().apply { load(StringReader(text)) } } ?: return null
     ClockDiagnostic(p.getProperty("at").toLong(), p.getProperty("package"), p.getProperty("category").ifEmpty { null },
       p.getProperty("channel").ifEmpty { null }, p.getProperty("actions").split('\u001F').filter { it.isNotEmpty() },
       p.getProperty("fullScreen").toBoolean(), p.getProperty("insistent").toBoolean(), p.getProperty("verdict"))
   }.getOrNull()
 
-  fun clear(context: Context) { lastWritten = null; File(context.noBackupFilesDir, FILE).delete() }
+  fun clear(context: Context) { lastWritten = null; DurableFiles.delete(File(context.noBackupFilesDir, FILE)) }
 }
 
 /**
@@ -128,15 +134,16 @@ object AlarmVoiceLog {
     runCatching {
       val f = File(context.applicationContext.noBackupFilesDir, FILE)
       val stamp = SimpleDateFormat("dd/MM HH:mm:ss", Locale.getDefault()).format(Date())
-      val lines = (if (f.exists()) f.readLines() else emptyList()) + "$stamp · ${event.replace('\n', ' ')}"
-      f.writeText(lines.takeLast(MAX).joinToString("\n"))
+      val lines = DurableFiles.readOrSetAside(f, emptyList()) { it.lines() } + "$stamp · ${event.replace('\n', ' ')}"
+      DurableFiles.writeAtomically(f, lines.takeLast(MAX).joinToString("\n"))
     }
     Unit
   }
 
   fun lines(context: Context): List<String> = synchronized(lock) {
-    runCatching { File(context.applicationContext.noBackupFilesDir, FILE).readLines() }.getOrDefault(emptyList())
+    runCatching { DurableFiles.readOrSetAside(File(context.applicationContext.noBackupFilesDir, FILE), emptyList()) { it.lines() } }
+      .getOrDefault(emptyList())
   }
 
-  fun clear(context: Context) = synchronized(lock) { File(context.applicationContext.noBackupFilesDir, FILE).delete(); Unit }
+  fun clear(context: Context) = synchronized(lock) { DurableFiles.delete(File(context.applicationContext.noBackupFilesDir, FILE)); Unit }
 }

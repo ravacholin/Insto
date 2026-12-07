@@ -45,10 +45,17 @@ object AutoSendMetrics {
 
   data class Attempt(val flavor: Flavor, val versionCode: Long, val outcome: Outcome, val at: Long)
 
+  /**
+   * 1.43.0: a look, without touching anything, at a WhatsApp chat of a version with no confirmed send yet: whether the
+   * selectors found the message box and the Send or microphone button. One per flavor and version.
+   */
+  data class SelectorCheck(val versionCode: Long, val found: Boolean, val at: Long)
+
   data class Snapshot(
     val rows: List<Row> = emptyList(),
     val lastConfirmed: Map<Flavor, Long> = emptyMap(),
     val lastAttempt: Attempt? = null,
+    val selectorChecks: Map<Flavor, SelectorCheck> = emptyMap(),
   ) {
     val confirmed: Int get() = rows.filter { it.outcome == Outcome.CONFIRMED }.sumOf { it.count }
     val failed: Int get() = rows.filter { it.outcome != Outcome.CONFIRMED }.sumOf { it.count }
@@ -77,8 +84,17 @@ object AutoSendMetrics {
     val updated = existing?.copy(count = existing.count + 1, lastAt = now) ?: Row(flavor, versionCode, kind, clean, outcome, 1, now)
     val rows = (listOf(updated) + snapshot.rows.filterNot { it === existing }).sortedByDescending { it.lastAt }.take(MAX_ROWS)
     val confirmed = if (outcome == Outcome.CONFIRMED) snapshot.lastConfirmed + (flavor to versionCode) else snapshot.lastConfirmed
-    return Snapshot(rows, confirmed, Attempt(flavor, versionCode, outcome, now))
+    return Snapshot(rows, confirmed, Attempt(flavor, versionCode, outcome, now), snapshot.selectorChecks)
   }
+
+  /** Whether a chat of [versionCode] should still be looked at: not confirmed by a send, not checked already. */
+  fun needsSelectorCheck(snapshot: Snapshot, flavor: Flavor, versionCode: Long): Boolean {
+    val confirmed = snapshot.lastConfirmed[flavor] ?: return false
+    return confirmed != versionCode && snapshot.selectorChecks[flavor]?.versionCode != versionCode
+  }
+
+  fun recordSelectorCheck(snapshot: Snapshot, flavor: Flavor, versionCode: Long, found: Boolean, now: Long): Snapshot =
+    snapshot.copy(selectorChecks = snapshot.selectorChecks + (flavor to SelectorCheck(versionCode, found, now)))
 
   fun encode(snapshot: Snapshot): String = JSONObject().put("version", 1)
     .put("rows", JSONArray(snapshot.rows.map {
@@ -86,6 +102,11 @@ object AutoSendMetrics {
         .put("strategy", it.strategy).put("outcome", it.outcome.id).put("count", it.count).put("lastAt", it.lastAt)
     }))
     .put("lastConfirmed", JSONObject().apply { snapshot.lastConfirmed.forEach { (flavor, code) -> put(flavor.id, code) } })
+    .put("selectorChecks", JSONObject().apply {
+      snapshot.selectorChecks.forEach { (flavor, c) ->
+        put(flavor.id, JSONObject().put("versionCode", c.versionCode).put("found", c.found).put("at", c.at))
+      }
+    })
     .apply {
       snapshot.lastAttempt?.let {
         put("lastAttempt", JSONObject().put("flavor", it.flavor.id).put("versionCode", it.versionCode)
@@ -116,6 +137,13 @@ object AutoSendMetrics {
         Attempt(Flavor.byId(o.getString("flavor"))!!, o.getLong("versionCode"), Outcome.byId(o.getString("outcome"))!!, o.getLong("at"))
       }.getOrNull()
     }
-    return Snapshot(rows, confirmed, attempt)
+    val checks = root.optJSONObject("selectorChecks")?.let { o ->
+      Flavor.entries.mapNotNull { flavor ->
+        o.optJSONObject(flavor.id)?.let { c ->
+          runCatching { flavor to SelectorCheck(c.getLong("versionCode"), c.getBoolean("found"), c.getLong("at")) }.getOrNull()
+        }
+      }.toMap()
+    }.orEmpty()
+    return Snapshot(rows, confirmed, attempt, checks)
   }
 }

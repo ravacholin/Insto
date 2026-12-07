@@ -7,8 +7,16 @@ package com.example.assist
 object AutoSendHealth {
   enum class State(val title: String) {
     READY("Auto-envío listo"),
+    /**
+     * 1.43.0: WhatsApp was updated after a confirmed send and this version has none yet. Not an error: «por
+     * verificar». Sending works as when [READY].
+     */
+    UNVERIFIED_VERSION("Auto-envío por verificar"),
     NEEDS_REVIEW("Auto-envío: necesita revisión"),
-    DISABLED("Accesibilidad desactivada"),
+    DISABLED("Accesibilidad desactivada");
+
+    /** Insto may send automatically without asking for a review first. */
+    val usable: Boolean get() = this == READY || this == UNVERIFIED_VERSION
   }
 
   /** [lastUncertain]: the last touch may have sent; the manual path only opens the chat to check, never resends. */
@@ -22,7 +30,9 @@ object AutoSendHealth {
 
   /**
    * An enabled, connected service with WhatsApp installed is ready: Insto does not ask for a «confirmed» send
-   * before trusting it. Only a recent attempt that really failed asks for review.
+   * before trusting it. Only a recent attempt that really failed asks for review. After a WhatsApp update that follows
+   * a confirmed send, the new version is «por verificar» ([State.UNVERIFIED_VERSION]) until a send with it is
+   * confirmed; a look at its chat screen that does not find the selectors asks for review (1.43.0).
    */
   fun evaluate(
     enabled: Boolean,
@@ -41,8 +51,16 @@ object AutoSendHealth {
       return Status(State.NEEDS_REVIEW,
         "El último envío automático no se pudo confirmar (${last.outcome.label}). Revisá el chat; podés enviar a mano.",
         lastUncertain = last.outcome == AutoSendMetrics.Outcome.UNCERTAIN)
-    return if (metrics.lastConfirmed[installed.flavor] == installed.versionCode)
-      Status(State.READY, "Último envío confirmado con ${installed.flavor.label}$version.")
-    else Status(State.READY, "Accesibilidad activa con ${installed.flavor.label}$version.")
+    val confirmed = metrics.lastConfirmed[installed.flavor]
+    if (confirmed == installed.versionCode) return Status(State.READY, "Último envío confirmado con ${installed.flavor.label}$version.")
+    // Never a confirmed send: as before, an enabled, connected service is ready.
+    if (confirmed == null) return Status(State.READY, "Accesibilidad activa con ${installed.flavor.label}$version.")
+    val check = metrics.selectorChecks[installed.flavor]?.takeIf { it.versionCode == installed.versionCode }
+    val shown = installed.versionName ?: installed.versionCode.toString()
+    return when (check?.found) {
+      false -> Status(State.NEEDS_REVIEW, "WhatsApp cambió su pantalla: puede que el envío automático no funcione.")
+      true -> Status(State.UNVERIFIED_VERSION, "Selectores verificados con WhatsApp $shown. Falta confirmar un envío con esta versión.")
+      null -> Status(State.UNVERIFIED_VERSION, "WhatsApp se actualizó (versión $shown). Falta confirmar un envío con esta versión.")
+    }
   }
 }

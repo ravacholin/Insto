@@ -100,6 +100,8 @@ class FallbackAudioTranscriber(
         throw error
       }
       val kind = TranscriptionFallbackPolicy.kindOf(error)
+      // 1.43.0: Groq's failure is not shown when the phone transcribes instead; it is counted (class only).
+      com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.VOZ, error)
       val failure = error as? TranscriptionException ?: when (kind) {
         ProviderHttp.FailureKind.TIMEOUT -> TranscriptionException(
           "Groq tardó demasiado. El audio se conserva para reintentar.", false, HealthCode.TIMEOUT, kind)
@@ -134,6 +136,7 @@ class FallbackAudioTranscriber(
     } catch (error: CancellationException) {
       throw error
     } catch (error: Exception) {
+      if (error !is LocalTranscriptionException) com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.VOZ, error)
       val localError = error as? LocalTranscriptionException
         ?: LocalTranscriptionException(LocalTranscriptionException.Kind.UNSUPPORTED_AUDIO,
           "El reconocimiento local no pudo leer el audio. Se conserva para reintentar.")
