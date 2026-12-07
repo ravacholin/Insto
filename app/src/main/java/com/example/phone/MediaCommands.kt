@@ -1,7 +1,7 @@
 package com.example.phone
 
 /**
- * Control de medios (1.45.0), read on the phone and never by a model: «pausá / pará la música», «seguí», «poné play»,
+ * Control de medios (1.45.0), read on the phone and never by a model: «pausá la música», «pará la música» (stop), «seguí», «poné play»,
  * «siguiente», «anterior», «adelantá 30 segundos», «atrasá diez segundos», «¿qué está sonando?» and «poné lo que
  * estaba escuchando». Reads the canonical request ([PhoneCommandParser.canonicalRequest]: lowercase, no accents, the
  * verb folded). Whole phrases only: anything else returns null and goes on to the rest of the grammar.
@@ -9,7 +9,9 @@ package com.example.phone
 internal object MediaCommandParser {
   private const val WHAT = "(?:(?:la|el|esta|este) )?(?:musica|cancion|tema|reproduccion|audio|podcast|pista)"
 
-  private val pause = Regex("^(?:pausa|para|frena|pausar|parar)(?: $WHAT)?$")
+  private val pause = Regex("^(?:pausa|frena|pausar)(?: $WHAT)?$")
+  /** «Pará la música» is a stop, as in the catalog's media_stop; the session falls back to pause when it cannot stop. */
+  private val stop = Regex("^(?:para|parar|detene|detener)(?: $WHAT)?$")
   private val play = Regex("^(?:segui|seguir|segui con (?:la musica|el tema|la cancion)|pone play|dale play|play|" +
     "reanuda|continua|continua con (?:la musica|el tema)|reanuda $WHAT|segui $WHAT)$")
   private val next = Regex("^(?:(?:pasa|pone|salta|anda)(?: (?:a la|al|a))? )?(?:siguiente|proxima|proximo)(?: (?:cancion|tema|pista))?$|" +
@@ -20,7 +22,8 @@ internal object MediaCommandParser {
   private val back = Regex("^(?:atrasa|atrasale|retrocede|rebobina|volve|atrasar|retroceder)(?: $WHAT)?(?: para atras)? (${CommandDuration.PATTERN})$")
   private val status = Regex("^(?:que (?:esta sonando|suena|estoy escuchando|cancion (?:es esta|esta sonando|suena|es)|tema (?:es este|esta sonando|suena))|" +
     "quien canta(?: esto| esta cancion)?|que es esto que suena)$")
-  private val resume = Regex("^(?:pone|segui con|volve a poner|retoma|pone de nuevo) lo que (?:estaba|estuve|estabamos) escuchando$")
+  // «Seguí con lo que estaba escuchando» continues the current session (PLAY), so it is not a resume of the last app.
+  private val resume = Regex("^(?:pone|volve a poner|retoma|pone de nuevo) lo que (?:estaba|estuve|estabamos) escuchando$")
 
   /** At most an hour each way; a seek of 0 is no seek. */
   const val MAX_SEEK_SECONDS = 3600
@@ -32,6 +35,7 @@ internal object MediaCommandParser {
     if (resume.matches(text)) return media(MediaOp.RESUME_LAST)
     if (status.matches(text)) return media(MediaOp.STATUS)
     if (pause.matches(text)) return media(MediaOp.PAUSE)
+    if (stop.matches(text)) return media(MediaOp.STOP)
     if (play.matches(text)) return media(MediaOp.PLAY)
     if (next.matches(text)) return media(MediaOp.NEXT)
     if (previous.matches(text)) return media(MediaOp.PREVIOUS)
