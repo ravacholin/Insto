@@ -24,16 +24,16 @@ class GeminiSettings internal constructor(directory: File, private val keys: Gro
    */
   fun hasUsableKey(): Boolean = cached()?.keyUsable ?: (readKey() != null)
   fun shouldPromptSetup(): Boolean = GeminiSetupPolicy.shouldPrompt(hasUsableKey(), localChoice.exists())
-  fun continueLocally() = changing { localChoice.writeText("true") }
+  fun continueLocally() = changing { DurableFiles.writeSetting(localChoice, "true") }
   fun isEnabled(): Boolean = enabledFlag() && hasUsableKey()
   fun saveKey(value: String) = changing { keys.save(value); setEnabled(true) }
-  fun setEnabled(value: Boolean) = changing { enabled.writeText(value.toString()) }
-  fun clear() = changing { keys.clear(); if (enabled.exists()) check(enabled.delete()) }
+  fun setEnabled(value: Boolean) = changing { DurableFiles.writeSetting(enabled, value.toString()) }
+  fun clear() = changing { keys.clear(); if (enabled.exists()) check(DurableFiles.delete(enabled)) }
   /** The stored switch, independent of whether a key exists. For backup and restore only. */
   fun enabledFlag(): Boolean = cached()?.enabled ?: readEnabledFile()
   fun hasLocalChoice(): Boolean = localChoice.exists()
   fun setLocalChoice(value: Boolean) = changing {
-    if (value) localChoice.writeText("true") else if (localChoice.exists()) check(localChoice.delete())
+    if (value) DurableFiles.writeSetting(localChoice, "true") else if (localChoice.exists()) check(DurableFiles.delete(localChoice))
   }
   /** Saves a restored key keeping the restored switch, unlike [saveKey], which turns Decisions on. */
   fun restoreKey(value: String) = changing { keys.save(value) }
@@ -49,7 +49,7 @@ class GeminiSettings internal constructor(directory: File, private val keys: Gro
     Cache.store(cacheKey, generation, snapshot)
   }
 
-  private fun readEnabledFile(): Boolean = runCatching { enabled.readText() == "true" }.getOrDefault(false)
+  private fun readEnabledFile(): Boolean = DurableFiles.readSetting(enabled, false, DurableFiles::flag)
   private fun cached(): Snapshot? = Cache.get(cacheKey)
   /** Every write to gemini-key.enc, gemini-enabled or gemini-local-choice goes through here, even when it fails. */
   private inline fun changing(block: () -> Unit) {

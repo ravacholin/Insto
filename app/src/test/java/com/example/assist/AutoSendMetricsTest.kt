@@ -52,8 +52,8 @@ class AutoSendMetricsTest {
 
     val confirmed = AutoSendMetrics.record(empty, Flavor.WHATSAPP, 262000, Kind.TEXT, "send.id.send", Outcome.CONFIRMED, 1)
     assertEquals(State.READY, AutoSendHealth.evaluate(true, true, installed, confirmed, 10).state)
-    // A WhatsApp update does not ask for review either.
-    assertEquals(State.READY,
+    // 1.43.0: a WhatsApp update after a confirmed send is «por verificar», not a review.
+    assertEquals(State.UNVERIFIED_VERSION,
       AutoSendHealth.evaluate(true, true, installed.copy(versionCode = 263000, versionName = "2.26.30"), confirmed, 10).state)
     val failedAfter = AutoSendMetrics.record(confirmed, Flavor.WHATSAPP, 262000, Kind.AUDIO, "send.label", Outcome.NOT_FOUND, 2)
     assertEquals(State.NEEDS_REVIEW, AutoSendHealth.evaluate(true, true, installed, failedAfter, 10).state)
@@ -63,5 +63,31 @@ class AutoSendMetricsTest {
     // A failure with the other flavor does not change this one.
     val otherFlavor = AutoSendMetrics.record(confirmed, Flavor.BUSINESS, 5, Kind.TEXT, null, Outcome.TIMEOUT, 3)
     assertEquals(State.READY, AutoSendHealth.evaluate(true, true, installed, otherFlavor, 10).state)
+  }
+
+  @Test fun anUpdatedWhatsAppIsToVerifyUntilASendIsConfirmedAndItsScreenDecidesAReview() {
+    val updated = installed.copy(versionCode = 263000, versionName = "2.26.30")
+    val confirmedBefore = AutoSendMetrics.record(AutoSendMetrics.Snapshot(), Flavor.WHATSAPP, 262000, Kind.TEXT, "send.id.send", Outcome.CONFIRMED, 1)
+    val toVerify = AutoSendHealth.evaluate(true, true, updated, confirmedBefore, 10)
+    assertEquals(State.UNVERIFIED_VERSION, toVerify.state)
+    assertTrue(toVerify.state.usable)
+    assertTrue(toVerify.reason.contains("2.26.30"))
+    // One look per version: needed now, not after it is recorded, and never without a confirmed send before.
+    assertTrue(AutoSendMetrics.needsSelectorCheck(confirmedBefore, Flavor.WHATSAPP, 263000))
+    assertFalse(AutoSendMetrics.needsSelectorCheck(AutoSendMetrics.Snapshot(), Flavor.WHATSAPP, 263000))
+    val seen = AutoSendMetrics.recordSelectorCheck(confirmedBefore, Flavor.WHATSAPP, 263000, found = true, now = 5)
+    assertFalse(AutoSendMetrics.needsSelectorCheck(seen, Flavor.WHATSAPP, 263000))
+    assertEquals(seen, AutoSendMetrics.decode(AutoSendMetrics.encode(seen)))
+    assertEquals(State.UNVERIFIED_VERSION, AutoSendHealth.evaluate(true, true, updated, seen, 10).state)
+    // The screen changed: review, not an error of sending.
+    val changed = AutoSendMetrics.recordSelectorCheck(confirmedBefore, Flavor.WHATSAPP, 263000, found = false, now = 5)
+    val review = AutoSendHealth.evaluate(true, true, updated, changed, 10)
+    assertEquals(State.NEEDS_REVIEW, review.state)
+    assertFalse(review.state.usable)
+    // A later confirmed send with the new version settles it; a check of an older version says nothing.
+    val sent = AutoSendMetrics.record(changed, Flavor.WHATSAPP, 263000, Kind.TEXT, "send.id.send", Outcome.CONFIRMED, 6)
+    assertEquals(State.READY, AutoSendHealth.evaluate(true, true, updated, sent, 10).state)
+    val newer = updated.copy(versionCode = 264000, versionName = "2.26.40")
+    assertEquals(State.UNVERIFIED_VERSION, AutoSendHealth.evaluate(true, true, newer, changed, 10).state)
   }
 }

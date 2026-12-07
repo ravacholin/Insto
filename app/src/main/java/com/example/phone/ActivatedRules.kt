@@ -40,8 +40,7 @@ object ActivatedRules {
     }
 
     fun write(ids: Set<String>) = synchronized(DurableFiles.lockFor(file)) {
-      file.parentFile?.mkdirs()
-      file.writeText(encode(ids))
+      DurableFiles.writeAtomically(file, encode(ids))
       current = ids
     }
 
@@ -99,8 +98,7 @@ internal object AiLearnPolicy {
   class Store internal constructor(private val file: File) {
     fun read(): Declines = synchronized(DurableFiles.lockFor(file)) { DurableFiles.readOrSetAside(file, Declines()) { decode(it) } }
     fun update(change: (Declines) -> Declines) = synchronized(DurableFiles.lockFor(file)) {
-      file.parentFile?.mkdirs()
-      file.writeText(encode(change(read())))
+      DurableFiles.writeAtomically(file, encode(change(read())))
     }
   }
 

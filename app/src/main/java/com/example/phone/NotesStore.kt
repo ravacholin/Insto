@@ -25,10 +25,10 @@ class NotesStore internal constructor(private val file: File, private val clock:
   fun replace(book: NotesBook) = synchronized(DurableFiles.lockFor(file)) { write(book) }
 
   private fun write(book: NotesBook) {
-    file.parentFile?.mkdirs()
-    val temporary = File(file.parentFile, file.name + ".tmp")
-    temporary.writeText(NotesBook.encode(book))
-    if (!temporary.renameTo(file)) { file.writeText(NotesBook.encode(book)); temporary.delete() }
+    // 1.43.0: one atomic write (AtomicFile). Before, a failed rename fell back to writing the file directly.
+    DurableFiles.writeAtomically(file, NotesBook.encode(book))
+    // A temporary left by an older version is no longer used.
+    File(file.parentFile, file.name + ".tmp").takeIf { it.exists() }?.delete()
     changes.value = book
   }
 

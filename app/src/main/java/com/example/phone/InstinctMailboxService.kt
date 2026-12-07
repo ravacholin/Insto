@@ -28,9 +28,9 @@ class InstinctMailboxSettings(context: Context) {
   private val capFile = File(app.noBackupFilesDir, "instinct-whatsapp-cap")
   private val intervalFile = File(app.noBackupFilesDir, "instinct-mailbox-interval")
 
-  fun enabled(): Boolean = runCatching { enabledFile.readText() == "true" }.getOrDefault(false)
+  fun enabled(): Boolean = DurableFiles.readSetting(enabledFile, false, DurableFiles::flag)
   fun setEnabled(value: Boolean) {
-    if (value) enabledFile.writeText("true") else enabledFile.delete()
+    DurableFiles.writeSetting(enabledFile, if (value) "true" else null)
     InstinctMailbox.rearm(app)
     InstinctCatalogPublisher.changed(app)
   }
@@ -52,24 +52,24 @@ class InstinctMailboxSettings(context: Context) {
   fun generateKey(): String = InstinctMailboxKey.generate().also { saveKey(it) }
 
   fun accept(): InstinctMailboxAccept =
-    runCatching { InstinctMailboxAccept.valueOf(acceptFile.readText()) }.getOrDefault(InstinctMailboxAccept.WHATSAPP_Y_BUZON)
+    DurableFiles.readSetting(acceptFile, InstinctMailboxAccept.WHATSAPP_Y_BUZON) { InstinctMailboxAccept.valueOf(it.trim()) }
   fun setAccept(value: InstinctMailboxAccept) {
-    if (value == InstinctMailboxAccept.WHATSAPP_Y_BUZON) acceptFile.delete() else acceptFile.writeText(value.name)
+    DurableFiles.writeSetting(acceptFile, value.name.takeIf { value != InstinctMailboxAccept.WHATSAPP_Y_BUZON })
     InstinctCatalogPublisher.changed(app)
   }
 
   /** «Las órdenes por WhatsApp (sin firma) como máximo en»: Solo (default) or Confirmar. */
   fun whatsappCap(): InstinctAutonomy =
-    if (runCatching { capFile.readText() }.getOrNull() == InstinctAutonomy.CONFIRMAR.name) InstinctAutonomy.CONFIRMAR else InstinctAutonomy.SOLO
+    if (DurableFiles.readSetting(capFile, null) { it } == InstinctAutonomy.CONFIRMAR.name) InstinctAutonomy.CONFIRMAR else InstinctAutonomy.SOLO
   fun setWhatsappCap(value: InstinctAutonomy) {
-    if (value == InstinctAutonomy.CONFIRMAR) capFile.writeText(value.name) else capFile.delete()
+    DurableFiles.writeSetting(capFile, value.name.takeIf { value == InstinctAutonomy.CONFIRMAR })
   }
 
   /** 2, 5 (default) or 15 minutes. */
-  fun intervalMinutes(): Int = runCatching { intervalFile.readText().trim().toInt() }.getOrNull()?.takeIf { it in INTERVALS } ?: 5
+  fun intervalMinutes(): Int = DurableFiles.readSetting<Int?>(intervalFile, null) { it.trim().toInt() }?.takeIf { it in INTERVALS } ?: 5
   fun setIntervalMinutes(value: Int) {
     if (value !in INTERVALS) return
-    if (value == 5) intervalFile.delete() else intervalFile.writeText(value.toString())
+    DurableFiles.writeSetting(intervalFile, value.toString().takeIf { value != 5 })
     InstinctMailbox.rearm(app)
   }
 

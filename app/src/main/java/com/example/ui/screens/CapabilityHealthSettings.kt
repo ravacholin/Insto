@@ -110,6 +110,11 @@ internal fun CapabilityHealthSettings() {
   note?.let { Text(it) }
   // «Latido del timbre»: its own row while the doorbell is mute, with the same two fixes as the home.
   DoorbellMutedCard()
+  // 1.43.0: fiabilidad. Exits, saved data and punctuality: codes, times and counters only.
+  HorizontalDivider()
+  StabilitySection()
+  SavedDataSection()
+  PunctualitySection()
 
   HorizontalDivider()
   TextButton(onClick = { filter = if (filter == HealthState.UNKNOWN) null else HealthState.UNKNOWN }) {

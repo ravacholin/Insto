@@ -20,7 +20,8 @@ class TemporaryModeManager(private val context: Context) {
  private val audio=context.getSystemService(AudioManager::class.java)
  private val notifications=context.getSystemService(NotificationManager::class.java)
  private val alarms=context.getSystemService(AlarmManager::class.java)
- private fun pending()=PendingIntent.getBroadcast(context,42,Intent(context,TemporaryModeReceiver::class.java).setAction(EXPIRE),PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+ // 1.43.0: the expiry carries its planned time for «Puntualidad» (extras do not change which alarm it is).
+ private fun pending(lease:ModeLease?=null,exact:Boolean=false)=PendingIntent.getBroadcast(context,42,Intent(context,TemporaryModeReceiver::class.java).setAction(EXPIRE).also { if(lease!=null) Punctuality.tag(it,lease.expiresAt,exact) },PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
  fun read(): ModeLease? = synchronized(LOCK) {
   val text = try { file.openRead().bufferedReader().use { it.readText() } } catch (_: java.io.FileNotFoundException) {
    if (!file.baseFile.exists()) return@synchronized null
@@ -126,7 +127,7 @@ class TemporaryModeManager(private val context: Context) {
   notifications.notify(TemporaryModeService.NOTIFICATION_ID,TemporaryModeService.notification(context,lease))
  }
  private fun clock(at:Long)=java.text.SimpleDateFormat("H:mm",java.util.Locale.ROOT).format(java.util.Date(at))
- private fun schedule(lease:ModeLease,exact:Boolean){if(exact)alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,lease.expiresAt,pending()) else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,lease.expiresAt,pending())}
+ private fun schedule(lease:ModeLease,exact:Boolean){if(exact)alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,lease.expiresAt,pending(lease,true)) else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP,lease.expiresAt,pending(lease,false))}
  fun observeManualChange() = synchronized(LOCK) {
   val lease = read() ?: return@synchronized
   if (!lease.owned) return@synchronized

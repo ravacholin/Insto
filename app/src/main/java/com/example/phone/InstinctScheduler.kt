@@ -383,21 +383,21 @@ object InstinctScheduler {
     }
   }
 
-  private fun pendingIntent(context: Context, order: ScheduledOrder): PendingIntent = PendingIntent.getBroadcast(context, 0,
+  private fun pendingIntent(context: Context, order: ScheduledOrder, exact: Boolean = false): PendingIntent = PendingIntent.getBroadcast(context, 0,
     Intent(context, InstinctScheduleReceiver::class.java).setAction(ACTION_FIRE).setData(Uri.parse("insto-scheduled:${order.id}"))
-      .putExtra(EXTRA_ID, order.id).putExtra(EXTRA_TOKEN, order.token),
+      .putExtra(EXTRA_ID, order.id).putExtra(EXTRA_TOKEN, order.token).also { Punctuality.tag(it, order.fireAt, exact) },
     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
   /** Exact only when Android allows exact alarms; otherwise inexact, and a late firing waits for Confirmar. */
   private fun setAlarm(context: Context, order: ScheduledOrder, arm: Boolean) {
     val manager = context.getSystemService(AlarmManager::class.java) ?: return
-    val intent = pendingIntent(context, order)
-    if (!arm) { manager.cancel(intent); return }
+    if (!arm) { manager.cancel(pendingIntent(context, order)); return }
     val exact = Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()
+    val intent = pendingIntent(context, order, exact)
     runCatching {
       if (exact) manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, order.fireAt, intent)
       else manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, order.fireAt, intent)
-    }
+    }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
   }
 }
 
@@ -413,11 +413,14 @@ class InstinctScheduleReceiver : BroadcastReceiver() {
         val token = intent.getStringExtra(InstinctScheduler.EXTRA_TOKEN) ?: return
         val pending = goAsync()
         com.example.BackgroundScope.scope.launch {
-          try { runCatching { InstinctScheduler.fire(context, id, token) } } finally { pending.finish() }
+          try {
+            runCatching { Punctuality.observe(context, intent, Punctuality.Kind.INSTINCT_ORDER) }
+            runCatching { InstinctScheduler.fire(context, id, token) }
+          } finally { pending.finish() }
         }
       }
-      InstinctContextScheduler.ACTION_TICK -> contextRules(context)
-      InstinctPlanEngine.ACTION_TICK -> plans(context)
+      InstinctContextScheduler.ACTION_TICK -> contextRules(context, intent)
+      InstinctPlanEngine.ACTION_TICK -> plans(context, intent)
       Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED,
       Intent.ACTION_TIMEZONE_CHANGED, AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
         val app = context.applicationContext
@@ -427,10 +430,12 @@ class InstinctScheduleReceiver : BroadcastReceiver() {
         InstinctStatePublisher.background(Runnable {
           try {
             runCatching { InstinctCatalogPublisher.changed(app) }
-            runCatching { InstinctScheduler.rearm(app, zoneChanged = zoneChanged) }
+            runCatching { InstinctScheduler.rearm(app, zoneChanged = zoneChanged) }.onFailure(::programming)
+            // Without the journal there is nothing to re-arm here: the person's reminders and the place alerts are
+            // rules of the journal ([UserReminders]), so they exist only once it does.
             if (InstinctExecutions.existingJournal(app) != null) {
-              runCatching { InstinctContextScheduler.evaluate(app) }
-              runCatching { InstinctPlanEngine.recover(app) }
+              runCatching { InstinctContextScheduler.evaluate(app) }.onFailure(::programming)
+              runCatching { InstinctPlanEngine.recover(app) }.onFailure(::programming)
             }
           } finally { pending?.finish() }
         })
@@ -439,19 +444,25 @@ class InstinctScheduleReceiver : BroadcastReceiver() {
   }
 
   /** A plan's wait or deadline, or a boot: every active plan goes on from its row (1.23.0). */
-  private fun plans(context: Context) {
+  private fun plans(context: Context, intent: Intent) {
     val pending = goAsync()
     InstinctStatePublisher.background(Runnable {
-      try { runCatching { InstinctPlanEngine.recover(context.applicationContext) } }
-      finally { pending?.finish() }
+      try {
+        runCatching { Punctuality.observe(context, intent, Punctuality.Kind.PLAN_TICK) }
+        runCatching { InstinctPlanEngine.recover(context.applicationContext) }.onFailure(::programming)
+      } finally { pending?.finish() }
     })
   }
 
-  private fun contextRules(context: Context) {
+  private fun contextRules(context: Context, intent: Intent) {
     val pending = goAsync()
     InstinctStatePublisher.background(Runnable {
-      try { runCatching { InstinctContextScheduler.evaluate(context.applicationContext) } }
-      finally { pending?.finish() }
+      try {
+        runCatching { Punctuality.observe(context, intent, Punctuality.Kind.REMINDER) }
+        runCatching { InstinctContextScheduler.evaluate(context.applicationContext) }.onFailure(::programming)
+      } finally { pending?.finish() }
     })
   }
+
+  private fun programming(error: Throwable) = SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, error)
 }

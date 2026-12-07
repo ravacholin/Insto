@@ -92,7 +92,7 @@ object InstinctLog {
       if (pending.isEmpty()) return
       fill(outbox(app), journal)
       if (InstinctLogSettings(app).configured()) schedule(app)
-    }.onFailure { publication(HealthCode.PUBLICATION_STORAGE) }
+    }.onFailure { publication(HealthCode.PUBLICATION_STORAGE); SwallowedFailures.note(SwallowedFailures.Area.BITACORA, it) }
   }
 
   internal fun recoverAcks(context: Context) {
@@ -124,14 +124,14 @@ object InstinctLog {
       if (events.isEmpty()) return
       outbox(app).add(events)
       schedule(app)
-    }
+    }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.BITACORA, it) }
   }
 
   /** Writes ready-made [events] (the phone's state, for example) to the outbox and arms the job. Never throws. */
   fun enqueueEvents(context: Context, events: List<InstinctLogEvent>) {
     if (events.isEmpty()) return
     val app = context.applicationContext
-    runCatching { outbox(app).add(events); schedule(app) }
+    runCatching { outbox(app).add(events); schedule(app) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.BITACORA, it) }
   }
 
   /**
@@ -142,8 +142,9 @@ object InstinctLog {
   fun drain(context: Context): Boolean = synchronized(drainLock) {
     try {
       drainLocked(context.applicationContext)
-    } catch (_: Exception) {
+    } catch (error: Exception) {
       publication(HealthCode.PUBLICATION_STORAGE)
+      SwallowedFailures.note(SwallowedFailures.Area.BITACORA, error)
       true
     }
   }
@@ -220,9 +221,10 @@ object InstinctLog {
   data class Status(val ok: Boolean, val at: Long, val reason: String?)
 
   fun status(context: Context): Status? = runCatching {
-    val text = File(context.applicationContext.noBackupFilesDir, STATUS_FILE).readText()
-    val parts = text.split(':', limit = 3)
-    Status(parts[0] == "ok", parts[1].toLong(), parts.getOrNull(2))
+    DurableFiles.readSetting<Status?>(File(context.applicationContext.noBackupFilesDir, STATUS_FILE), null) { text ->
+      val parts = text.split(':', limit = 3)
+      Status(parts[0] == "ok", parts[1].toLong(), parts.getOrNull(2))
+    }
   }.getOrNull()
 
   private fun status(context: Context, result: InstinctLogClient.Result) = runCatching {
@@ -230,8 +232,8 @@ object InstinctLog {
       is InstinctLogClient.Result.Accepted -> "ok:${clock()}"
       is InstinctLogClient.Result.Failed -> "fail:${clock()}:${result.reason}"
     }
-    File(context.applicationContext.noBackupFilesDir, STATUS_FILE).writeText(text)
-  }
+    DurableFiles.writeSetting(File(context.applicationContext.noBackupFilesDir, STATUS_FILE), text)
+  }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.BITACORA, it) }
 
   /** «Bitácora: última escritura HH:MM · pendientes N», or why it could not write. Never any content. */
   fun diagnosis(context: Context): String {
@@ -284,10 +286,11 @@ class InstinctLogBootReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     // After a boot, and after an update of Insto (1.18.0): the catalog's hash carries Insto's version.
     if (intent.action != Intent.ACTION_BOOT_COMPLETED && intent.action != Intent.ACTION_MY_PACKAGE_REPLACED) return
-    runCatching { InstinctLog.rearm(context) }
-    runCatching { InstinctStatePublisher.rearm(context) }
-    runCatching { InstinctMailbox.rearm(context) }
-    runCatching { InstinctDoorbell.rearm(context) }
+    val programming = { error: Throwable -> SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, error) }
+    runCatching { InstinctLog.rearm(context) }.onFailure(programming)
+    runCatching { InstinctStatePublisher.rearm(context) }.onFailure(programming)
+    runCatching { InstinctMailbox.rearm(context) }.onFailure(programming)
+    runCatching { InstinctDoorbell.rearm(context) }.onFailure(programming)
     runCatching { InstinctCatalogPublisher.changed(context) }
     // 1.20.0: what the journal holds unfinished is continued or settled by the doorbell's drain job, off this thread.
     runCatching { InstinctExecutionRecoveryManager.later(context) }

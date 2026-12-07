@@ -155,7 +155,12 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       AutoSendCoordinator.lastKnownForegroundPackage = pkg
     }
 
-    // Strict Zero-Trust gate: never inspect any window unless explicitly armed for WhatsApp
+    // 1.43.0: a WhatsApp updated after a confirmed send gets one look at its chat screen, without touching anything.
+    if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && !AutoSendCoordinator.isArmedFor(pkg)) {
+      maybeCheckSelectors(pkg, event.className?.toString())
+    }
+
+    // Strict Zero-Trust gate: never act on any window unless explicitly armed for WhatsApp
     if (!AutoSendCoordinator.isArmedFor(pkg)) return
 
     if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && AutoSendCoordinator.expectedAudioFileName != null) {
@@ -177,6 +182,55 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   private var nextPollAt = 0L
+
+  /** «$pkg@$versionCode» already looked at, or not to be looked at, in this process. */
+  private val selectorSettled: MutableSet<String> = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap())
+  @Volatile private var nextSelectorLook = 0L
+
+  /**
+   * Selectors check without sending (1.43.0): when the person opens a WhatsApp chat whose version has no confirmed send
+   * yet, after an update, Insto looks once for the message box and the Send or microphone button and records whether
+   * it found them. It reads only which controls exist; it touches nothing, keeps no text and never opens WhatsApp.
+   */
+  private fun maybeCheckSelectors(pkg: String, className: String?) {
+    if (AutoSendMetrics.Flavor.of(pkg) == null) return
+    val now = SystemClock.elapsedRealtime()
+    if (now < nextSelectorLook) return
+    nextSelectorLook = now + 3_000L
+    val app = applicationContext
+    com.example.BackgroundScope.executor.execute {
+      val store = AutoSendMetricsStore(app)
+      val installed = AutoSendMetricsStore.versionCode(app, pkg) ?: return@execute
+      val key = "$pkg@$installed"
+      if (key in selectorSettled) return@execute
+      val version = runCatching { store.pendingSelectorCheck(pkg) }.getOrNull()
+      if (version == null) { selectorSettled += key; return@execute }
+      // The chat's controls appear a moment after the window: look once it settled.
+      mainHandler.postDelayed({ runCatching { inspectSelectors(pkg, className, version, key) } }, 700L)
+    }
+  }
+
+  private fun inspectSelectors(pkg: String, className: String?, version: Long, key: String) {
+    if (key in selectorSettled || AutoSendCoordinator.isArmedFor(pkg)) return
+    val root = rootInActiveWindow ?: return
+    val found = try {
+      if (root.packageName?.toString() != pkg) return
+      val tree = AccessibilityUiTree(root)
+      val composer = WhatsAppSelectors.composer(tree, pkg, "") is WhatsAppSelectors.Result.Found
+      val button = WhatsAppSelectors.sendButton(tree, pkg) is WhatsAppSelectors.Result.Found ||
+        WhatsAppSelectors.voiceMic(tree, pkg) is WhatsAppSelectors.Result.Found
+      when {
+        composer && button -> true
+        // Only a screen known to be a chat counts as «not found»; any other screen (the chat list) says nothing.
+        className?.endsWith(".Conversation") == true -> false
+        else -> return
+      }
+    } finally { root.recycle() }
+    selectorSettled += key
+    AutoSendMetricsStore(this).recordSelectorCheck(pkg, version, found)
+    if (!found) com.example.phone.CapabilityHealthRuntime.current()?.report("whatsapp.autosend",
+      com.example.phone.HealthCode.LIMITED, stage = com.example.phone.HealthStage.DISPATCH)
+  }
 
   private fun schedulePoll(poll: Runnable, delay: Long) {
     mainHandler.removeCallbacks(poll)
@@ -492,7 +546,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     AutoSendCoordinator.reportFor(request)?.apply { this.strategy = strategy; touched = true }
     if (!keepUntilSubmitted) AutoSendCoordinator.disarm()
     if (click != null && phone != null) {
-      if (runCatching(click).getOrDefault(false)) confirmShareSubmitted(pkg, request, phone, name, boomerang, returnPkg, imageCaption)
+      if (runCatching(click).onFailure { com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.ENVIO_WHATSAPP, it) }
+          .getOrDefault(false)) confirmShareSubmitted(pkg, request, phone, name, boomerang, returnPkg, imageCaption)
       else {
         finish(request, AutoSendMetrics.Outcome.UNCERTAIN)
         showUnconfirmedTextHint()

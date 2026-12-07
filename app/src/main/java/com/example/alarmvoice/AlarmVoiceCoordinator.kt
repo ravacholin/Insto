@@ -312,8 +312,9 @@ object AlarmVolumeDucker {
     runCatching {
       val audio = context.getSystemService(AudioManager::class.java) ?: return
       val file = File(context.applicationContext.noBackupFilesDir, FILE)
-      val original = if (file.exists()) file.readText().trim().toInt() else audio.getStreamVolume(AudioManager.STREAM_ALARM)
-      if (!file.exists()) file.writeText(original.toString())
+      val saved = com.example.phone.DurableFiles.readSetting<Int?>(file, null) { it.trim().toInt() }
+      val original = saved ?: audio.getStreamVolume(AudioManager.STREAM_ALARM)
+      if (saved == null) com.example.phone.DurableFiles.writeSetting(file, original.toString())
       val min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(AudioManager.STREAM_ALARM) else 1
       audio.setStreamVolume(AudioManager.STREAM_ALARM, duckedVolume(original, percent, min), 0)
     }.onFailure { AlarmVoiceLog.add(context, "No pude bajar el volumen: ${it.javaClass.simpleName}") }
@@ -321,12 +322,11 @@ object AlarmVolumeDucker {
 
   fun restore(context: Context) {
     val file = File(context.applicationContext.noBackupFilesDir, FILE)
-    if (!file.exists()) return
+    val original = com.example.phone.DurableFiles.readSetting<Int?>(file, null) { it.trim().toInt() } ?: return
     runCatching {
-      val original = file.readText().trim().toInt()
       context.getSystemService(AudioManager::class.java)?.setStreamVolume(AudioManager.STREAM_ALARM, original, 0)
     }
-    file.delete()
+    com.example.phone.DurableFiles.delete(file)
   }
 
   /** On the next start of the process: nothing listens yet, so a saved volume is a leftover. */

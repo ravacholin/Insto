@@ -218,6 +218,9 @@ fun AssistOverlayScreen(
   onHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
   /** «No sugerir esto» on a habit chip. */
   onMuteHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
+  /** Pedidos en espera (1.43.0): «Hacer ahora» and «Descartar» on the row, with the request's id. */
+  onRunPending: (String) -> Unit = {},
+  onDiscardPending: (String) -> Unit = {},
   autoFocusText: Boolean = false,
   /** 1.40.0: notes, the AI chip, «Otro …» and the follow-up listening. */
   extras: com.example.ui.PanelExtrasCallbacks = com.example.ui.PanelExtrasCallbacks(),
@@ -292,7 +295,7 @@ fun AssistOverlayScreen(
 
   // A failing auto-send blocks sending, so the notices strip opens by itself while it lasts; otherwise it starts closed.
   val autoSendNotice = state.autoSendHealth
-    ?.takeIf { !state.screenshotSelected && it.state != com.example.assist.AutoSendHealth.State.READY }
+    ?.takeIf { !state.screenshotSelected && !it.state.usable }
     ?.let { AutoSendNotice("${it.state.title}. ${it.reason}", it.lastUncertain) }
   var noticesExpanded by rememberSaveable(autoSendNotice != null) { mutableStateOf(autoSendNotice != null) }
   val reducedMotion = rememberReducedMotion()
@@ -398,6 +401,10 @@ fun AssistOverlayScreen(
               reducedMotion = reducedMotion,
               onManualSend = onManualSend,
             ) { noticesExpanded = !noticesExpanded }
+          }
+
+          state.pendingRequest?.takeIf { idleControls }?.let { pending ->
+            PendingRequestLine(pending.text, onRun = { onRunPending(pending.id) }, onDiscard = { onDiscardPending(pending.id) })
           }
 
           if (state.workflowLines.isNotEmpty()) {
@@ -681,6 +688,17 @@ private fun OverlayHeader(
 
 /** The auto-send health line and its manual way out, shown inside the notices strip. */
 private data class AutoSendNotice(val line: String, val review: Boolean)
+
+/** One quiet line for a request kept without Internet (1.43.0): its time and two text actions, nothing more. */
+@Composable
+private fun PendingRequestLine(text: String, onRun: () -> Unit, onDiscard: () -> Unit) {
+  Row(Modifier.fillMaxWidth().testTag("overlay_pending_request"), verticalAlignment = Alignment.CenterVertically) {
+    Text(text, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant,
+      style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    TextButton(onClick = onRun, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_pending_run)) }
+    TextButton(onClick = onDiscard, modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_pending_discard)) }
+  }
+}
 
 /**
  * One collapsible strip for everything that asks for attention without being the request itself: pending setup,

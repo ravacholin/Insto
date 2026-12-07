@@ -103,6 +103,8 @@
     <string name="overlay_mode_idle_no_mic">Podés escribir o permitir el micrófono</string>
     <string name="overlay_retry">Reintentar</string>
     <string name="overlay_configure_contact">Configurar contacto de Instinct</string>
+    <string name="overlay_pending_run">Hacer ahora</string>
+    <string name="overlay_pending_discard">Descartar</string>
     <string name="overlay_proposal_waiting_one">Instinct propuso una acción. Aparece cuando termines o canceles este pedido.</string>
     <string name="overlay_proposal_waiting_many">Instinct propuso %1$d acciones. Aparecen de a una cuando termines o canceles este pedido.</string>
     <string name="overlay_workflow_continue">Ya lo revisé · continuar sin repetir</string>

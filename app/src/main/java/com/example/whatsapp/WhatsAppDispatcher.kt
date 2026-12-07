@@ -51,6 +51,7 @@ object WhatsAppDispatcher {
       if (AutoSendCoordinator.requestId == request && AutoSendCoordinator.isArmedFor(pkg)) {
         val touched = AutoSendCoordinator.reportFor(request)?.touched == true
         val image = AutoSendCoordinator.expectsImageCaption
+        val phone = AutoSendCoordinator.recipientPhone
         AutoSendCoordinator.finishUnsent(context, request)
         AutoSendCoordinator.disarm()
         // Before any touch the content is still in WhatsApp; after one, it may have been sent: never repeat it.
@@ -59,8 +60,8 @@ object WhatsAppDispatcher {
           image -> " Revisá el destinatario y el texto de la imagen para completar el envío en WhatsApp."
           else -> " No se envió nada: el contenido quedó listo en WhatsApp para que toques Enviar."
         }
-        android.widget.Toast.makeText(context, AutoSendCoordinator.textWaitReason + advice,
-          android.widget.Toast.LENGTH_LONG).show()
+        // 1.43.0: a notification that stays (the same text) instead of a Toast; it only opens the chat.
+        com.example.assist.ManualSendNotice.show(context, pkg, phone, AutoSendCoordinator.textWaitReason + advice)
       }
     }, 9_000L)
   }

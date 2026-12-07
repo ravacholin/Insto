@@ -256,7 +256,7 @@ internal object PlaceTriggers {
   private fun geocode(context: Context, place: Place): Pair<Double, Double>? {
     val address = SavedPlacesRepository(context).address(place.alias) ?: return null
     val file = File(context.noBackupFilesDir, "place-geocode.json")
-    val cache = runCatching { JSONObject(file.readText()) }.getOrDefault(JSONObject())
+    val cache = runCatching { DurableFiles.readOrSetAside(file, JSONObject()) { JSONObject(it) } }.getOrDefault(JSONObject())
     cache.optJSONObject(place.alias)?.takeIf { it.optString("address") == address }?.let {
       return it.getDouble("lat") to it.getDouble("lon")
     }
@@ -265,14 +265,17 @@ internal object PlaceTriggers {
     val found = runCatching { Geocoder(context, Locale.forLanguageTag("es-AR")).getFromLocationName(address, 1)?.firstOrNull() }.getOrNull()
       ?: return null
     cache.put(place.alias, JSONObject().put("address", address).put("lat", found.latitude).put("lon", found.longitude))
-    runCatching { file.writeText(cache.toString()) }
+    runCatching { DurableFiles.writeAtomically(file, cache.toString()) }
+      .onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
     return found.latitude to found.longitude
   }
 
   private class State(val wifi: MutableMap<Place, PlaceRules.WifiState>, val geo: MutableMap<Place, Boolean>)
 
   private fun read(context: Context): State {
-    val json = runCatching { JSONObject(File(context.noBackupFilesDir, "place-presence.json").readText()) }.getOrDefault(JSONObject())
+    val json = runCatching {
+      DurableFiles.readOrSetAside(File(context.noBackupFilesDir, "place-presence.json"), JSONObject()) { JSONObject(it) }
+    }.getOrDefault(JSONObject())
     val wifi = HashMap<Place, PlaceRules.WifiState>()
     val geo = HashMap<Place, Boolean>()
     for (place in Place.entries) {
@@ -289,7 +292,8 @@ internal object PlaceTriggers {
     state.wifi.forEach { (place, s) -> wifi.put(place.alias, JSONObject().put("connected", s.connected).put("changedAt", s.changedAt)) }
     val geo = JSONObject()
     state.geo.forEach { (place, inside) -> geo.put(place.alias, inside) }
-    runCatching { File(context.noBackupFilesDir, "place-presence.json").writeText(JSONObject().put("wifi", wifi).put("geo", geo).toString()) }
+    runCatching { DurableFiles.writeAtomically(File(context.noBackupFilesDir, "place-presence.json"), JSONObject().put("wifi", wifi).put("geo", geo).toString()) }
+      .onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
   }
 }
 

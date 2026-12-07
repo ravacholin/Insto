@@ -8,11 +8,40 @@ import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
 
 /** The shared per-file lock and the setting aside of unreadable files. No Android. */
 class DurableFilesTest {
   private fun dir(): File = Files.createTempDirectory("insto-durable").toFile()
+
+  @After fun restore() { DurableFiles.beforeCommit = null }
+
+  @Test fun `a cut write leaves the previous content and a damaged file comes back from its previous copy`() {
+    val file = File(dir(), "contact-memory.json")
+    DurableFiles.writeAtomically(file, "[1]")
+    DurableFiles.writeAtomically(file, "[1,2]")
+    assertEquals("[1]", DurableFiles.previousOf(file).readText())
+    // The power goes out after the bytes and before the commit: AtomicFile's failWrite keeps the file as it was.
+    DurableFiles.beforeCommit = { throw java.io.IOException("corte") }
+    assertTrue(runCatching { DurableFiles.writeAtomically(file, "[1,2,3]") }.isFailure)
+    DurableFiles.beforeCommit = null
+    assertEquals("[1,2]", file.readText())
+    assertFalse(File(file.path + ".new").exists())
+    // Now the file itself is damaged: it is set aside and the previous copy is read and put back.
+    file.writeText("[1,2")
+    val read = DurableFiles.readOrSetAside(file, emptyList<Int>()) { text -> org.json.JSONArray(text).let { a -> (0 until a.length()).map(a::getInt) } }
+    assertEquals(listOf(1), read)
+    assertEquals("[1]", file.readText())
+    assertTrue(file.parentFile!!.list()!!.any { it.startsWith("contact-memory.json.ilegible-") })
+    // A setting deleted on purpose does not come back from its copy.
+    val flag = File(file.parentFile, "gemini-enabled")
+    DurableFiles.writeSetting(flag, "true")
+    DurableFiles.writeSetting(flag, "false")
+    DurableFiles.writeSetting(flag, null)
+    assertEquals(false, DurableFiles.readSetting(flag, false, DurableFiles::flag))
+    assertFalse(flag.exists())
+  }
 
   @Test fun `an unreadable file is set aside, not erased, and reads as empty`() {
     val file = File(dir(), "s.json").apply { writeText("{cortado") }
