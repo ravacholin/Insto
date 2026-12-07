@@ -201,6 +201,7 @@ fun AssistOverlayScreen(
   onHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
   /** «No sugerir esto» on a habit chip. */
   onMuteHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
+  onSnoozeHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
   /** Pedidos en espera (1.43.0): «Hacer ahora» and «Descartar» on the row, with the request's id. */
   onRunPending: (String) -> Unit = {},
   onDiscardPending: (String) -> Unit = {},
@@ -534,6 +535,7 @@ fun AssistOverlayScreen(
               habits = state.habits,
               onHabit = onHabit,
               onMuteHabit = onMuteHabit,
+              onSnoozeHabit = onSnoozeHabit,
               reducedMotion = reducedMotion,
               onOpenRecent = onOpenRecent,
               onPick = { phrase ->
@@ -794,6 +796,7 @@ private fun SuggestionsRow(
   habits: List<com.example.phone.HabitSuggestions.Suggestion> = emptyList(),
   onHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
   onMuteHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
+  onSnoozeHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
 ) {
   val learned = learnedPhrases.distinct().take(3)
   val shownExamples = examples.filter { it !in learned }
@@ -808,7 +811,7 @@ private fun SuggestionsRow(
   ) {
     // The habits first, in a tone of their own (1.39.0).
     itemsIndexed(habits, key = { _, habit -> "habit:${habit.key}" }) { index, habit ->
-      HabitChip(habit, Modifier.cascadeIn(cascade, index, distance = 8.dp), onHabit, onMuteHabit)
+      HabitChip(habit, Modifier.cascadeIn(cascade, index, distance = 8.dp), onHabit, onMuteHabit, onSnoozeHabit)
     }
     itemsIndexed(chips, key = { index, phrase -> phrase ?: "recent:$index" }) { index, phrase ->
       val reveal = Modifier.cascadeIn(cascade, index + habits.size, distance = 8.dp)
@@ -879,7 +882,10 @@ private fun HeardPhraseEditor(
   }
 }
 
-/** A habit chip: a tap shows it to confirm; a long press offers «No sugerir esto». */
+/**
+ * A habit chip: a tap shows it to confirm; a long press says why it is suggested (Ambient, 1.47.0) and offers «Ahora no»
+ * (some hours) and «No sugerir esto» (for good, until Ajustes clears it).
+ */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun HabitChip(
@@ -887,6 +893,7 @@ private fun HabitChip(
   modifier: Modifier,
   onHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit,
   onMute: (com.example.phone.HabitSuggestions.Suggestion) -> Unit,
+  onSnooze: (com.example.phone.HabitSuggestions.Suggestion) -> Unit,
 ) {
   var menu by remember { mutableStateOf(false) }
   // A suggested scene (1.46.0): outlined, and «Ahora no» only for today.
@@ -905,6 +912,11 @@ private fun HabitChip(
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
     }
     androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+      habit.reason?.let { reason ->
+        Text(reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("overlay_habit_reason"))
+      }
+      if (!proactive) com.example.ui.theme.DropdownMenuItem(text = { Text("Ahora no") }, onClick = { menu = false; onSnooze(habit) })
       com.example.ui.theme.DropdownMenuItem(text = { Text(muteLabel) }, onClick = { menu = false; onMute(habit) })
     }
   }

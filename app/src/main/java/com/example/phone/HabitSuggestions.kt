@@ -27,11 +27,17 @@ object HabitSuggestions {
   private val keyShape = Regex("[a-z0-9_.:-]{1,80}")
   private const val MAX_MUTED = 200
 
-  /** [PROACTIVE] (1.46.0): the scene suggested by context, still valid, above the habits ([ProactiveScheduler.chip]). */
-  enum class Kind { HABIT, EVENT, BRIEFING, PROACTIVE }
+  /**
+   * [PROACTIVE] (1.46.0): the scene suggested by context, still valid, above the habits ([ProactiveScheduler.chip]).
+   * [CONTEXT] (1.47.0): a rule of the moment that needs no history (headphones just connected).
+   */
+  enum class Kind { HABIT, EVENT, BRIEFING, PROACTIVE, CONTEXT }
 
-  /** A chip. [command] is null only for «¿Cómo viene el día?» ([Kind.BRIEFING]), which is a read. */
-  data class Suggestion(val key: String, val label: String, val command: PhoneCommand?, val kind: Kind)
+  /**
+   * A chip. [command] is null only for «¿Cómo viene el día?» ([Kind.BRIEFING]), which is a read. [reason] (1.47.0) is
+   * why it is suggested now, shown on a long press: Ambient explains itself.
+   */
+  data class Suggestion(val key: String, val label: String, val command: PhoneCommand?, val kind: Kind, val reason: String? = null)
 
   /** The next event of the calendar, if it starts soon. */
   data class Event(val title: String, val begin: Long, val end: Long)
@@ -48,30 +54,118 @@ object HabitSuggestions {
     /** Days (yyyy-MM-dd) «¿Cómo viene el día?» was asked, for the morning chip. */
     val briefingDays: Set<String> = emptySet(),
     val muted: Set<String> = emptySet(),
-  )
-
-  fun suggest(entries: List<PanelHistory.Entry>, now: Now): List<Suggestion> {
-    val out = ArrayList<Suggestion>()
-    contextual(now).forEach { if (it.key !in now.muted) out += it }
-    for (candidate in candidates(entries, now)) {
-      if (out.size >= MAX) break
-      if (candidate.key in now.muted || out.any { it.key == candidate.key }) continue
-      out += candidate
-    }
-    return out.take(MAX)
+    /**
+     * Ambient (1.47.0): the circumstances read now ([com.example.ambient.AmbientSignals]) and what was learned. Null
+     * circumstances (Ambient unavailable) keep the 1.39 behaviour: the journal and the clock only.
+     */
+    val circumstances: com.example.ambient.Circumstances? = null,
+    val ambient: com.example.ambient.AmbientModel.State = com.example.ambient.AmbientModel.State(),
+    /** Insto saw a media session before, so «Seguir escuchando» has something to resume. */
+    val lastMediaKnown: Boolean = false,
+    /** Silence and «No molestar» can be set (the notification policy access is granted). */
+    val quietAllowed: Boolean = true,
+  ) {
+    val tags: Set<com.example.ambient.Tag> get() = circumstances?.tags.orEmpty()
   }
 
-  /** The chips that come from the moment, not from the journal: a meeting about to start, the morning briefing. */
+  /**
+   * At most [MAX] chips, in this order: the moment's rules (an event about to start, the morning briefing), what
+   * Ambient learned for these circumstances, the headphones rule, then the journal's time habits. Never two of the
+   * same family (two ways of silencing, two ways of playing music), never one muted, snoozed or dismissed again and
+   * again ([com.example.ambient.AmbientModel.suppressed]), never one already in effect or not allowed now.
+   */
+  fun suggest(entries: List<PanelHistory.Entry>, now: Now): List<Suggestion> {
+    val out = ArrayList<Suggestion>()
+    fun offer(candidate: Suggestion) {
+      if (out.size >= MAX || candidate.key in now.muted || out.any { it.key == candidate.key || family(it) == family(candidate) }) return
+      if (com.example.ambient.AmbientModel.suppressed(now.ambient, candidate.key, now.at)) return
+      if (candidate.command != null && (!allowed(candidate.command, now) || alreadyThere(candidate.command, now))) return
+      out += candidate
+    }
+    contextual(now).forEach(::offer)
+    learned(entries, now).forEach(::offer)
+    headphones(now)?.let(::offer)
+    candidates(entries, now).forEach(::offer)
+    return out
+  }
+
+  /** The chips that come from the moment, not from the journal: an event about to start, the morning briefing. */
   internal fun contextual(now: Now): List<Suggestion> = buildList {
     now.nextEvent?.takeIf { it.begin > now.at && it.begin - now.at <= EVENT_LEAD_MINUTES * 60_000L && it.end > it.begin }?.let { event ->
-      if (ModeKind.DND !in now.activeModes) {
-        val seconds = ((event.end - now.at) / 1000).toInt().coerceAtLeast(60)
+      val seconds = ((event.end - now.at) / 1000).toInt().coerceAtLeast(60)
+      val starts = clock(event.begin, now.zone)
+      // A class: silence until it ends (1.47.0); a meeting or another event: «No molestar» until it ends.
+      if (com.example.ambient.AmbientRules.eventTag(event.title) == com.example.ambient.Tag.CLASS) {
+        if (ModeKind.SILENT !in now.activeModes && ModeKind.DND !in now.activeModes)
+          add(Suggestion("event.silent", "Silenciar hasta las ${clock(event.end, now.zone)}",
+            PhoneCommand.TemporaryMode(ModeKind.SILENT, seconds, deadlineMillis = event.end), Kind.EVENT, "Tenés una clase a las $starts."))
+      } else if (ModeKind.DND !in now.activeModes) {
         add(Suggestion("event.dnd", "No molestar hasta las ${clock(event.end, now.zone)}",
-          PhoneCommand.TemporaryMode(ModeKind.DND, seconds, deadlineMillis = event.end), Kind.EVENT))
+          PhoneCommand.TemporaryMode(ModeKind.DND, seconds, deadlineMillis = event.end), Kind.EVENT, "Tenés un evento a las $starts."))
       }
     }
     val hour = calendar(now.at, now.zone).get(Calendar.HOUR_OF_DAY)
-    if (hour in 5..11 && habitualBriefing(now)) add(Suggestion("briefing", "¿Cómo viene el día?", null, Kind.BRIEFING))
+    if (hour in 5..11 && habitualBriefing(now)) add(Suggestion("briefing", "¿Cómo viene el día?", null, Kind.BRIEFING,
+      "Lo preguntaste varias mañanas."))
+  }
+
+  /**
+   * What Ambient learned for these circumstances ([com.example.ambient.AmbientModel.ranked]), as the journal's newest
+   * finished command with that key: the learning keeps keys only, the journal the command.
+   */
+  internal fun learned(entries: List<PanelHistory.Entry>, now: Now): List<Suggestion> {
+    val circumstances = now.circumstances ?: return emptyList()
+    if (now.ambient.keys.isEmpty()) return emptyList()
+    val commands = LinkedHashMap<String, PanelHistory.Entry>()
+    entries.sortedByDescending { it.at }.forEach { entry ->
+      if (entry.at <= now.at && eligible(entry.command) && ActionRepeatPolicy.finished(entry)) commands.putIfAbsent(key(entry.command), entry)
+    }
+    return com.example.ambient.AmbientModel.ranked(now.ambient, circumstances).mapNotNull { score ->
+      val entry = commands[score.key] ?: return@mapNotNull null
+      Suggestion(score.key, label(entry.command, entry.summary), entry.command, Kind.HABIT, score.reason)
+    }
+  }
+
+  /** Headphones just connected and nothing playing: resume what was playing last (1.47.0), when Insto knows it. */
+  internal fun headphones(now: Now): Suggestion? {
+    if (com.example.ambient.Tag.HEADPHONES !in now.tags || com.example.ambient.Tag.MEDIA in now.tags || !now.lastMediaKnown) return null
+    return Suggestion("media:resume_last", "Seguir escuchando", PhoneCommand.Media(MediaOp.RESUME_LAST), Kind.CONTEXT,
+      "Conectaste auriculares.")
+  }
+
+  /**
+   * One family per chip: two ways of quieting the phone or of playing something are redundant. A command's own key
+   * otherwise.
+   */
+  internal fun family(suggestion: Suggestion): String = when (val command = suggestion.command) {
+    null -> suggestion.key
+    is PhoneCommand.TemporaryMode -> if (command.kind == ModeKind.MEDIA_VOLUME) "volume" else "quiet"
+    is PhoneCommand.Platform -> when (command.action) {
+      PlatformAction.SILENT_ON, PlatformAction.VIBRATE_ON, PlatformAction.DND_ON -> "quiet"
+      else -> suggestion.key
+    }
+    is PhoneCommand.Media -> if (command.operation == MediaOp.PLAY || command.operation == MediaOp.RESUME_LAST) "media" else suggestion.key
+    is PhoneCommand.MusicSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.YouTubeSearch -> "media"
+    is PhoneCommand.OpenApp -> if (MediaApp.entries.any { it.packageName == command.packageName }) "media" else suggestion.key
+    else -> suggestion.key
+  }
+
+  /** What the phone allows now: silence and «No molestar» need the notification policy access. */
+  internal fun allowed(command: PhoneCommand, now: Now): Boolean = when (command) {
+    is PhoneCommand.TemporaryMode -> command.kind == ModeKind.MEDIA_VOLUME || now.quietAllowed
+    is PhoneCommand.Platform -> command.action !in setOf(PlatformAction.SILENT_ON, PlatformAction.VIBRATE_ON, PlatformAction.DND_ON,
+      PlatformAction.DND_OFF, PlatformAction.SILENT_OFF) || now.quietAllowed
+    else -> true
+  }
+
+  /**
+   * Checked again when a chip is tapped (1.47.0): time passed while it was on screen. Its moment passed, it is already
+   * in effect, or it is no longer allowed: it does not run, and the chip goes.
+   */
+  fun stillValid(suggestion: Suggestion, now: Now): Boolean {
+    val command = suggestion.command ?: return true
+    if (!allowed(command, now) || alreadyThere(command, now)) return false
+    return !PanelHistoryPolicy.stale(command, now.at, now.zone)
   }
 
   /** The briefing was asked on [MIN_DAYS] or more of the last [WINDOW_DAYS] mornings. */
@@ -85,7 +179,8 @@ object HabitSuggestions {
     val since = now.at - WINDOW_DAYS * DAY
     val minute = minuteOfDay(now.at, now.zone)
     val weekend = weekend(now.at, now.zone)
-    val usable = entries.filter { it.at in since..now.at && eligible(it.command) }
+    // An action run from its suggestion is not a habit (1.47.0): insisting on a chip cannot teach it.
+    val usable = entries.filter { it.at in since..now.at && eligible(it.command) && !fromSuggestion(it, now) }
     // Equivalent orders together; the newest first in each group.
     val groups = cluster(usable.sortedByDescending { it.at })
     return groups.mapNotNull { group ->
@@ -98,7 +193,8 @@ object HabitSuggestions {
       if (days.size < MIN_DAYS) return@mapNotNull null
       val command = near.first().command
       if (alreadyThere(command, now)) return@mapNotNull null
-      Triple(days.size, near.first().at, Suggestion(key(command), label(command, near.first().summary), command, Kind.HABIT))
+      Triple(days.size, near.first().at, Suggestion(key(command), label(command, near.first().summary), command, Kind.HABIT,
+        com.example.ambient.AmbientModel.reason(days.size, emptySet())))
     }.sortedWith(compareByDescending<Triple<Int, Long, Suggestion>> { it.first }.thenByDescending { it.second }).map { it.third }
   }
 
@@ -118,7 +214,12 @@ object HabitSuggestions {
     }
   }
 
-  /** An alarm already set at that time, or a temporary mode already on: nothing to suggest. */
+  private fun fromSuggestion(entry: PanelHistory.Entry, now: Now): Boolean {
+    val accepted = now.ambient.keys[key(entry.command)]?.feedback?.accepted ?: return false
+    return accepted.any { entry.at - it in 0..com.example.ambient.AmbientModel.SUGGESTED_WINDOW_MILLIS }
+  }
+
+  /** An alarm already set at that time, a temporary mode already on, music already playing: nothing to suggest. */
   private fun alreadyThere(command: PhoneCommand, now: Now): Boolean = when (command) {
     is PhoneCommand.Alarm -> now.nextAlarm?.let { next ->
       val c = calendar(next, now.zone)
@@ -127,6 +228,9 @@ object HabitSuggestions {
     is PhoneCommand.TemporaryMode -> command.kind in now.activeModes
     is PhoneCommand.Platform -> command.action == PlatformAction.DND_ON && ModeKind.DND in now.activeModes ||
       command.action == PlatformAction.SILENT_ON && ModeKind.SILENT in now.activeModes
+    is PhoneCommand.Media -> (command.operation == MediaOp.PLAY || command.operation == MediaOp.RESUME_LAST) &&
+      com.example.ambient.Tag.MEDIA in now.tags
+    is PhoneCommand.MusicSearch, is PhoneCommand.SpotifySearch -> com.example.ambient.Tag.MEDIA in now.tags
     else -> false
   }
 

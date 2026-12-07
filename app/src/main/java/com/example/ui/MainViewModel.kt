@@ -1447,6 +1447,18 @@ class MainViewModel @JvmOverloads constructor(
    */
   fun chooseHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
     if (suggestion !in floatingState.value.habits) return
+    // Ambient (1.47.0): checked again off the main thread; a chip whose moment passed goes and nothing runs.
+    viewModelScope.launch {
+      if (!habits.stillValid(suggestion)) {
+        habits.stale(suggestion.key)
+        floatingState.value = floatingState.value.copy(status = "Esa sugerencia ya no aplica.", error = null)
+        return@launch
+      }
+      if (suggestion in floatingState.value.habits) runHabit(suggestion)
+    }
+  }
+
+  private fun runHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
     val command = suggestion.command
     if (suggestion.kind == com.example.phone.HabitSuggestions.Kind.PROACTIVE && command != null) {
       // A suggested scene (1.46.0): the chip is the person's tap; it runs as if said, with its card and «Deshacer».
@@ -1460,7 +1472,13 @@ class MainViewModel @JvmOverloads constructor(
     val started = if (command == null) {
       if (structuredBusy() != null) false else { briefings.answer(com.example.phone.BriefingDay.TODAY); true }
     } else reviewStructured(command, "Sugerencia según tus hábitos")
-    if (started) habits.used()
+    if (started) habits.used(suggestion.key)
+  }
+
+  /** «Ahora no» (1.47.0): hidden for some hours; dismissed again and again, Ambient stops suggesting it. */
+  fun snoozeHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
+    if (suggestion.kind == com.example.phone.HabitSuggestions.Kind.PROACTIVE) { muteHabit(suggestion); return }
+    habits.snooze(suggestion.key)
   }
 
   /** «No sugerir esto»: kept on the phone (and in backups, only its key). */

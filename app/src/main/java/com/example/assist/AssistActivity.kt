@@ -534,6 +534,7 @@ class AssistActivity : ComponentActivity() {
             onTouchCard = viewModel::stopAnswerSpeech,
             onHabit = viewModel::chooseHabit,
             onMuteHabit = viewModel::muteHabit,
+            onSnoozeHabit = viewModel::snoozeHabit,
             onRunPending = { id -> viewModel.runPendingRequest(id) { finishPanel() } },
             onDiscardPending = viewModel::discardPendingRequest,
             motion = panelMotion,

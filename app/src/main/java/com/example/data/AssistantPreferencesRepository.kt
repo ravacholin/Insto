@@ -181,6 +181,8 @@ class AssistantPreferencesRepository(private val context: Context) {
 
   suspend fun setHabitSuggestions(enabled: Boolean) {
     context.assistantDataStore.edit { it[Keys.HABIT_SUGGESTIONS] = enabled }
+    // Insto Ambient (1.47.0) follows the same switch: off, it stops learning at once.
+    com.example.ambient.AmbientStore.setEnabled(context, enabled)
   }
 
   /** «No sugerir esto»: kept on the phone and in backups (only the keys, never the journal). */

@@ -104,6 +104,29 @@ object LocalCounters {
     PROACTIVE_RAIN_NO_DATA("proactive.rain_no_data", "Aviso de lluvia: sin datos"),
     ARRIVAL_DRAFTED("arrival.drafted", "Avisar llegada: borradores"),
     ARRIVAL_SENT("arrival.sent", "Avisar llegada: mensajes enviados"),
+    // 1.47.0 Ambient (docs/AMBIENT-CONTEXT.md): counts only, never keys, names or texts.
+    AMBIENT_LEARNED("ambient.learned", "Ambient: acciones aprendidas por iniciativa propia"),
+    AMBIENT_FROM_SUGGESTION("ambient.from_suggestion", "Ambient: acciones hechas desde una sugerencia (no cuentan como hábito)"),
+    AMBIENT_ACCEPTED("ambient.accepted", "Ambient: sugerencias aceptadas"),
+    AMBIENT_SNOOZED("ambient.snoozed", "Ambient: sugerencias descartadas por ahora"),
+    AMBIENT_BLOCKED("ambient.blocked", "Ambient: sugerencias bloqueadas"),
+    AMBIENT_STALE("ambient.stale", "Ambient: sugerencias que ya no valían al tocarlas"),
+    AMBIENT_CACHE_HIT("ambient.cache_hit", "Ambient: sugerencias servidas desde la caché"),
+    AMBIENT_COMPUTED("ambient.computed", "Ambient: sugerencias calculadas"),
+    AMBIENT_RESET("ambient.reset", "Ambient: aprendizaje reiniciado"),
+    // 1.47.0 Context: counts only, never the content or the entities.
+    CONTEXT_RECEIVED("context.received", "Context: contenidos recibidos para entender"),
+    CONTEXT_REJECTED("context.rejected", "Context: contenidos rechazados (formato, tamaño o permiso)"),
+    CONTEXT_LOCAL("context.local", "Context: extracciones resueltas en el teléfono"),
+    CONTEXT_AI("context.ai", "Context: extracciones con Gemini"),
+    CONTEXT_AI_REUSED("context.ai_reused", "Context: extracciones reutilizadas sin llamar a la IA"),
+    CONTEXT_AI_FAILED("context.ai_failed", "Context: extracciones con Gemini fallidas"),
+    CONTEXT_RESOLVED("context.resolved", "Context: referencias resueltas («eso», «ahí»)"),
+    CONTEXT_AMBIGUOUS("context.ambiguous", "Context: referencias ambiguas, con aclaración"),
+    CONTEXT_UNRESOLVED("context.unresolved", "Context: referencias sin dato que las resuelva"),
+    CONTEXT_ACTION("context.action", "Context: acciones propuestas desde lo compartido"),
+    CONTEXT_KEPT("context.kept", "Context: datos conservados en la memoria"),
+    CONTEXT_FORGOTTEN("context.forgotten", "Context: datos borrados o vencidos de la memoria"),
     ;
 
     companion object {
