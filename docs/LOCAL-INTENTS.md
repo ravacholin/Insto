@@ -1094,3 +1094,10 @@ Se resuelven en el teléfono, antes de Gemini, sin sumar entradas al catálogo y
 - **Apodos** (`ContactMemory.parseNickname`): «guardá a Juan Pérez como el contador», «mamá es María López», «la Colo es Carolina Gómez». «X es Y» cuenta solo con una palabra de familia o con «mi / el / la» y una o dos palabras. Después, «llamá a mamá» y «mandale a la Colo que llego tarde» usan el apodo antes que la agenda, siempre con la confirmación de siempre, que muestra el nombre completo y el número.
 - **Ajustes por voz** (`SettingsIndex.parseVoice`): «abrí los ajustes del clima», «ajustes de Instinct», «configurá los lugares». Si nombra una sección, abre Ajustes en esa sección; si no, abre Ajustes con la búsqueda escrita. Lo que hoy abre los ajustes de Android («abrí los ajustes del wifi») sigue igual.
 - **Frases que la IA resolvió:** con el chip «¿La próxima vez lo hago sin IA?» la frase pasa a [Frases aprendidas](LOCAL-LEARNING.md) como una frase de la persona.
+
+## Catálogo de capacidades y franja «Ahora» por voz (1.44.0)
+
+Se resuelven en el teléfono, antes de Gemini y sin sumar entradas al catálogo; solo la frase completa, como «¿cómo viene el día?»:
+
+- **«¿Qué podés hacer?»** (`UserCapabilityCatalog.parseVoice`): «¿qué podés hacer?», «¿qué sabés hacer?», «ayuda» y «¿qué puedo pedirte?» abren la pantalla «Qué puede hacer Insto». «¿Qué podés hacer con las alarmas?», «… con las listas» o «… sobre el clima» la abren en esa categoría, si la palabra nombra una sola. Con «Leer respuestas en voz alta», lee los nombres de las categorías o tres ejemplos. «Ayudame a estudiar…» no coincide y sigue su camino. Cada ejemplo del catálogo pasa por su parser local en `UserCapabilityCatalogTest`.
+- **«¿Qué tengo puesto?»** (`NowStrip.parseVoice`): «¿qué tengo puesto?», «¿qué está corriendo?», «¿qué dejé activo?» y «¿cuánto le falta al timer?» despliegan la franja «Ahora» del panel y leen hasta tres cosas (timers, modo temporal, pedidos en espera, recordatorios por lugar o estado). Sin nada andando: «No dejé nada corriendo.».

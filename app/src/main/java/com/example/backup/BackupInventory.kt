@@ -145,6 +145,9 @@ object BackupInventory {
     f("activated-rules.json", Class.CONFIG, BackupCategory.LOCAL_RULES, "reglas locales que la persona activó desde el Centro de salud"),
     f("ai-learn-declined.json", Class.HISTORY, null,
       "«¿La próxima vez lo hago sin IA?»: claves de las frases ignoradas o con «No preguntar por esto»; nunca sale del teléfono"),
+    // 1.44.0
+    f("custom-vocabulary.json", Class.CONFIG, BackupCategory.VOCABULARY,
+      "vocabulario propio: palabras que la persona enseñó tocando la frase escuchada; al restaurar solo se suman"),
     // Other state
     f("temporary-phone-mode.json", Class.TRANSIENT, null, "modo temporal activo"),
     f("place-presence.json", Class.TRANSIENT, null, "si estás en casa o en el trabajo según el wifi o la ubicación (1.39.0)"),

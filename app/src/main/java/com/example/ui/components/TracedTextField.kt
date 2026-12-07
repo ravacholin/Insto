@@ -38,6 +38,10 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.Paper
@@ -81,10 +85,21 @@ fun TracedTextField(
   val labelRoom = if (label != null) {
     Modifier.semantics(mergeDescendants = true) {}.padding(top = minimizedLabelHalfHeight())
   } else Modifier
+  // 1.44.0: a text put in from outside (a chip, the phrase heard to correct) leaves the cursor at its end; what the
+  // person types keeps its own cursor and selection.
+  var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
+  val seen = remember { arrayOf(value) }
+  if (value != seen[0]) {
+    seen[0] = value
+    if (value != field.text) field = TextFieldValue(value, TextRange(value.length))
+  }
   CompositionLocalProvider(LocalTextSelectionColors provides TextSelectionColors(handleColor = Paper, backgroundColor = Steel)) {
     BasicTextField(
-      value = value,
-      onValueChange = onValueChange,
+      value = field,
+      onValueChange = {
+        field = it
+        if (it.text != value) onValueChange(it.text)
+      },
       modifier = modifier.then(labelRoom),
       enabled = enabled,
       textStyle = textStyle,
@@ -96,7 +111,7 @@ fun TracedTextField(
       maxLines = maxLines,
       decorationBox = { innerTextField ->
         OutlinedTextFieldDefaults.DecorationBox(
-          value = value,
+          value = field.text,
           innerTextField = innerTextField,
           enabled = enabled,
           singleLine = false,

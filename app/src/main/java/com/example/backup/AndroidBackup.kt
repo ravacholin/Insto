@@ -140,6 +140,7 @@ object AndroidBackup {
         }),
         ContactMemorySection(com.example.phone.AndroidContactMemoryAccess(app)),
         ActivatedRulesSection(com.example.phone.ActivatedRules.store(app)),
+        CustomVocabularySection(com.example.speech.CustomVocabularyStore.of(app)),
       ),
       appVersionName = info?.versionName ?: "",
       appVersionCode = code,
