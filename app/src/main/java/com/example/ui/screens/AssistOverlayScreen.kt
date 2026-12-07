@@ -1064,6 +1064,7 @@ private fun StatusSpace(
           onPrimary = { if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null) onRetry() else onClose() },
           onUndo = onUndo,
           onAction = onInfoAction,
+          onFix = extras.onFix,
         )
         // «¿La próxima vez lo hago sin IA?» (1.40.0): only on «Hecho» or «Se lo pasé a la app» of that same card.
         state.learnOffer?.takeIf { offer -> offer.cardId == shown.card.id && !shown.card.verifying &&

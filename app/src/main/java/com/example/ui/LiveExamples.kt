@@ -38,6 +38,10 @@ object LiveExamples {
     val missing: Set<Requirement> = emptySet(),
     /** «2026-12-07»: the day's shuffle. */
     val day: String = "",
+    /** 1.45.0: the person's scenes, as named («clase»). */
+    val scenes: List<String> = emptyList(),
+    /** 1.45.0: the last music app Insto saw, when nothing plays now («Spotify»). */
+    val lastMusicApp: String? = null,
   )
 
   private data class Example(val text: String, val needs: Requirement? = null)
@@ -71,6 +75,7 @@ object LiveExamples {
       add(Example("Pausá la música", Requirement.NOTIFICATION_ACCESS))
       add(Example("Siguiente canción", Requirement.NOTIFICATION_ACCESS))
     }
+    if (!s.musicPlaying && s.lastMusicApp != null) add(Example("Poné lo que estaba escuchando"))
     if (s.timerRunning) add(Example("¿Cuánto le falta al timer?"))
     if (s.headphones) add(Example("Leeme ${NotesLists.phrase(s.lists.firstOrNull() ?: NotesLists.DEFAULT_NAME)}"))
     if (s.alarmTomorrow) add(Example("¿A qué hora me despierto?"))
@@ -86,6 +91,11 @@ object LiveExamples {
     s.places.take(2).forEach { place ->
       add(Example("Llevame ${towards(place)}"))
       if (place in setOf("casa", "trabajo")) add(Example("Recordame regar las plantas cuando llegue ${towards(place)}", Requirement.LOCATION))
+      add(Example("¿Cuánto tardo ${towards(place)}?", Requirement.LOCATION))
+    }
+    s.scenes.take(2).forEachIndexed { i, name ->
+      val title = com.example.phone.SceneText.title(name)
+      add(Example(if (i == 0) title else "$title por una hora"))
     }
     if (!s.weatherLocality.isNullOrBlank()) add(Example("¿Llueve mañana?", Requirement.NETWORK))
     s.learned.take(4).forEach { add(Example(it)) }

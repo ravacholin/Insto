@@ -861,6 +861,7 @@ class MainViewModel @JvmOverloads constructor(
       override fun recordAnswered(command: PhoneCommand) = this@MainViewModel.recordAnswered(command)
       override fun runStructured(command: PhoneCommand, refreshWeather: Boolean) = this@MainViewModel.runStructured(command, refreshWeather)
       override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
+      override fun recordLatency(stage: VoiceLatencyStage, millis: Long) = recordAssistantLatency(stage, millis)
     })
   private var calendarQuery: Pair<PhoneCommand.Platform, Long>?
     get() = info.calendarQuery
@@ -904,6 +905,7 @@ class MainViewModel @JvmOverloads constructor(
     when {
       command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_QUERY -> queryFloatingCalendar(command)
       command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command) -> queryFloatingWeather(command, refreshWeather)
+      command is PhoneCommand.Route -> info.queryRoute(command)
       else -> runPhoneCommand(command)
     }
   }
@@ -1195,6 +1197,10 @@ class MainViewModel @JvmOverloads constructor(
   private fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean = false, learning: InterpretationRequest? = null) {
     if (command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command)) {
       queryFloatingWeather(command)
+      return
+    }
+    if (command is PhoneCommand.Route) {
+      info.queryRoute(command)
       return
     }
     if (command is PhoneCommand.Platform && command.action == PlatformAction.ROUTINE_RUN) {

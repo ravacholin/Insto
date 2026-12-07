@@ -148,6 +148,8 @@ internal class EverydayCommandParser(private val now: () -> Calendar) {
     "a pie", "caminando" -> TravelMode.WALKING
     "en bici", "en bicicleta" -> TravelMode.BICYCLING
     "en colectivo", "en transporte publico" -> TravelMode.TRANSIT
+    // Nothing said: the mode chosen in Ajustes › Cómo llegar (1.45.0).
+    "" -> RouteDefaults.mode
     else -> TravelMode.DRIVING
   }
 }

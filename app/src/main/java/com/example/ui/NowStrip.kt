@@ -12,7 +12,10 @@ import java.util.TimeZone
  * ([NowStripSources]) and draw the same line. Nothing here leaves the phone.
  */
 object NowStrip {
-  enum class Kind { TIMER, MODE, PENDING, PLACE_REMINDER, STATE_REMINDER }
+  enum class Kind { TIMER, MODE, PENDING, PLACE_REMINDER, STATE_REMINDER, SCENE }
+
+  /** A scene without a duration (1.45.0): on until it is ended. */
+  const val OPEN_ENDED = Long.MAX_VALUE
 
   /** One thing running. [until] is when it ends (a timer, a mode) or expires (a request, a reminder). */
   data class Item(val id: String, val kind: Kind, val label: String, val until: Long, val detail: String? = null)
@@ -64,6 +67,7 @@ object NowStrip {
     for (item in shown) when (item.kind) {
       Kind.TIMER -> pieces += Piece(Segment("Timer", countdownUntil = item.until), 1)
       Kind.MODE -> pieces += Piece(Segment("${item.label} hasta ${clock(item.until, zone)}"), 1)
+      Kind.SCENE -> pieces += Piece(Segment(if (item.until == OPEN_ENDED) item.label else "${item.label} hasta ${clock(item.until, zone)}"), 1)
       Kind.PENDING -> if (!pendingDone) {
         pendingDone = true
         val n = shown.count { it.kind == Kind.PENDING }
@@ -96,6 +100,7 @@ object NowStrip {
   fun rowText(item: Item, now: Long, zone: TimeZone = TimeZone.getDefault()): String = when (item.kind) {
     Kind.TIMER -> item.label
     Kind.MODE -> "${item.label} hasta las ${clock(item.until, zone)}"
+    Kind.SCENE -> if (item.until == OPEN_ENDED) "${item.label} activo" else "${item.label} hasta las ${clock(item.until, zone)}"
     Kind.PENDING -> "Pendiente: ${item.label}"
     Kind.PLACE_REMINDER, Kind.STATE_REMINDER -> item.label
   }

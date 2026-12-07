@@ -30,7 +30,13 @@ internal object NowStripSources {
           place = rule.spec.conditions.any { it.signal == ContextSignal.PLACE || PlaceRules.place(it) != null })
       }
     }.getOrDefault(emptyList())
-    return NowStrip.build(running, pending, reminders, now)
+    // 1.45.0: the scene that is on, with its end (or open-ended).
+    val scene = runCatching { com.example.phone.SceneRunner(app).active() }.getOrNull()?.let { lease ->
+      val until = if (lease.endsAt > 0) lease.endsAt else NowStrip.OPEN_ENDED
+      NowStrip.Item("scene:${lease.startedAt}", NowStrip.Kind.SCENE, com.example.phone.SceneText.title(lease.name), until, detail = lease.name)
+    }
+    val items = NowStrip.build(running, pending, reminders, now)
+    return if (scene == null || scene.until <= now) items else (items + scene).sortedWith(compareBy<NowStrip.Item>({ it.until }, { it.kind.ordinal }))
   }
 
   /** «Pausar» a reminder from the strip: the same change as Ajustes → Recordatorios. */

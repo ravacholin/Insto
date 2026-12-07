@@ -576,8 +576,11 @@ class AssistActivity : ComponentActivity() {
     val kind = incoming?.getStringExtra(EXTRA_NOW_ACTION)
       ?.let { runCatching { com.example.ui.NowStrip.Kind.valueOf(it) }.getOrNull() } ?: return false
     incoming.removeExtra(EXTRA_NOW_ACTION)
-    if (kind != com.example.ui.NowStrip.Kind.TIMER && kind != com.example.ui.NowStrip.Kind.MODE) return false
-    viewModel.runNowItem(com.example.ui.NowStrip.Item("home:$kind", kind, "", Long.MAX_VALUE)) { finishPanel() }
+    val detail = incoming.getStringExtra(EXTRA_NOW_DETAIL)
+    incoming.removeExtra(EXTRA_NOW_DETAIL)
+    if (kind != com.example.ui.NowStrip.Kind.TIMER && kind != com.example.ui.NowStrip.Kind.MODE &&
+      kind != com.example.ui.NowStrip.Kind.SCENE) return false
+    viewModel.runNowItem(com.example.ui.NowStrip.Item("home:$kind", kind, "", Long.MAX_VALUE, detail)) { finishPanel() }
     return true
   }
 
@@ -734,6 +737,7 @@ class AssistActivity : ComponentActivity() {
     const val EXTRA_PREFILL_TEXT = "extra_prefill_text"
     /** 1.44.0: the Inicio's strip «Ahora»: a [com.example.ui.NowStrip.Kind] (TIMER or MODE) to cancel or end. */
     const val EXTRA_NOW_ACTION = "extra_now_action"
+    const val EXTRA_NOW_DETAIL = "extra_now_detail"
     private const val STATE_HISTORY_ONLY = "insto_history_only"
     /** How long a result card without «Deshacer» stays before the panel closes. */
     const val RESULT_LINGER_MILLIS = 2_500L

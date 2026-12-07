@@ -24,6 +24,8 @@ object SettingsIndex {
     Section("phrases", "Frases aprendidas", "Voz e IA", "atajos palabras ensenar frases aprendidas"),
     Section("answers", "Respuestas y sugerencias", "Voz e IA", "leer voz alta respuestas auriculares habitos sugerencias seguir escuchando"),
     Section("places", "Lugares", "Voz e IA", "casa trabajo wifi ubicacion llegar salir lugares"),
+    Section("scenes", "Escenas", "Voz e IA", "escenas modo clase rodaje no molestar brillo timbre pasos terminar"),
+    Section("routes", "Cómo llegar", "Voz e IA", "cuanto tardo llevame ruta maps google routes clave auto colectivo caminando bici"),
     Section("reminders", "Recordatorios", "Voz e IA", "recordame avisame cuando desbloquee auriculares cargador wifi bateria"),
     Section("notes", "Notas y listas", "Voz e IA", "notas listas super compras anotar tachar"),
     Section("contacts", "Contactos", "Voz e IA", "contactos apodos mama papa elegido recordar contacto"),

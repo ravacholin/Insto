@@ -163,7 +163,7 @@ private fun NowRow(item: NowStrip.Item, now: Long, enabled: Boolean, onAct: (Now
     TextButton(onClick = { onAct(item) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
       Text(when (item.kind) {
         NowStrip.Kind.TIMER -> "Cancelar"
-        NowStrip.Kind.MODE -> "Terminar ahora"
+        NowStrip.Kind.MODE, NowStrip.Kind.SCENE -> "Terminar ahora"
         NowStrip.Kind.PENDING -> "Enviar ahora"
         NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> "Pausar"
       })

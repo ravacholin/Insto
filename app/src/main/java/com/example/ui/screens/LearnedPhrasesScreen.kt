@@ -433,13 +433,16 @@ private fun ActionPickerDialog(current: PhoneCommand?, onDismiss: () -> Unit, on
             option.build(name)?.let { onPick(it, null) }
           }
           else -> {
-            val numeric = option.input == PhraseActions.Input.PERCENT || option.input == PhraseActions.Input.MINUTES
+            val numeric = option.input == PhraseActions.Input.PERCENT || option.input == PhraseActions.Input.MINUTES ||
+              option.input == PhraseActions.Input.SECONDS
             OutlinedTextField(
               value, { value = it },
               label = { Text(when (option.input) {
                 PhraseActions.Input.PERCENT -> "Porcentaje (0 a 100)"
                 PhraseActions.Input.MINUTES -> "Minutos"
                 PhraseActions.Input.PLACE -> "Lugar o dirección"
+                PhraseActions.Input.SECONDS -> "Segundos"
+                PhraseActions.Input.SCENE -> "Nombre de la escena (como en Ajustes › Escenas)"
                 else -> "Qué buscar"
               }) },
               singleLine = true,

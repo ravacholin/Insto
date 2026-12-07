@@ -1,3 +1,36 @@
+# Insto 1.45.0
+
+Versión Android 61. Tres funciones nuevas que reutilizan lo que ya estaba: el parseo local, los pedidos encadenados, la tarjeta de resultado con «Deshacer», la autonomía de Instinct, el catálogo «¿Qué podés hacer?», «Lo que no entendí», los lugares guardados y el parseo de duraciones. Misma estética; unidades métricas.
+
+## Control de medios
+
+- **En local, sin IA:** «pausá / pará la música», «seguí», «poné play», «siguiente», «anterior», «adelantá 30 segundos», «atrasá diez segundos», «¿qué está sonando?» y «poné lo que estaba escuchando» (`MediaCommandParser`, antes que el resto de la gramática). Las duraciones usan `CommandDuration`; un salto va de 1 s a 1 h y no se pasa del tema.
+- **Con acceso a notificaciones** usa las sesiones activas (`MediaSessionManager.getActiveSessions`); **sin él,** play, pausa, siguiente y anterior salen como teclas multimedia (`AudioManager.dispatchMediaKeyEvent`) y la tarjeta dice que no puede ver qué suena.
+- **«Poné lo que estaba escuchando»** reanuda la última sesión conocida aunque esté en pausa; si ya no hay ninguna, abre la última app de música usada (`LastMediaStore`, solo en el teléfono).
+- **Tarjeta viva:** app, tema y artista, con anterior / play-pausa / siguiente que siguen el estado de la sesión mientras está en pantalla. «Deshacer» en una pausa reanuda, y al revés.
+
+## Escenas
+
+- **Ajustes › Escenas:** crear, editar, reordenar y borrar. Cada escena tiene nombre, alias de voz y pasos en orden: No molestar (con o sin excepciones, o apagado), timbre (silencio, vibración, normal), brillo, pausar la música, temporizador, abrir una app, WhatsApp con texto fijo a un contacto y una orden para Instinct por el buzón firmado.
+- **Por voz:** «modo clase», «activá modo rodaje», «modo clase por dos horas» (duración local); «terminá modo clase» o «salí del modo rodaje». Funciona encadenado: «poné modo clase y pausá la música».
+- **Foto antes de tocar nada:** No molestar, timbre, brillo y lo que sonaba se guardan antes del primer paso (`SceneLease`, escritura atómica en `noBackupFilesDir`). «Terminá…», «Deshacer» y el fin de la duración devuelven solo lo que sigue como lo dejó la escena: un cambio a mano en el medio se respeta. El fin es una alarma que sobrevive reinicios y cambios de hora (`SceneReceiver`).
+- **Paso que falla, los demás siguen:** sin acceso a No molestar o sin «Modificar ajustes del sistema», la tarjeta dice qué paso falló («No molestar ✗ · Vibrar ✓ · Brillo ✗») con el arreglo de un toque; al volver, el mismo pedido aplica solo lo que faltaba.
+- **WhatsApp e Instinct** piden confirmación (una sola, con la lista); desde Instinct rige la autonomía de la categoría nueva «escenas» (Solo por defecto, como las demás), nunca manda WhatsApp por su cuenta y pide confirmación antes de los pasos con orden a Instinct.
+- **Tarjeta:** nombre, pasos aplicados, cuenta regresiva si tiene duración y «Deshacer». La franja «Ahora» muestra la escena activa con «Terminar ahora». Las escenas entran en el catálogo vivo de Instinct.
+
+## Cómo llegar
+
+- **En local:** «¿cuánto tardo a casa?», «¿cuánto tardo en colectivo / caminando / en auto / en bici a X?», «¿en cuánto llego al trabajo?». «Llevame a X» abre la navegación ya iniciada en Maps (`google.navigation:q=…&mode=d|w|b`); en colectivo, las indicaciones de Maps; sin Maps, `geo:` para cualquier app de mapas.
+- **Destinos:** los lugares guardados (casa, trabajo y cualquier palabra de su dirección, como «Expanish»), la dirección de un contacto («a lo de Juan») o texto libre con el geocodificador cerca de donde estás. Con varias coincidencias, chips; la elección se recuerda.
+- **Origen:** la ubicación fusionada con precisión equilibrada. **Tiempo:** Google Routes API con tránsito real en auto y transporte público; clave y modo por defecto en Ajustes › Cómo llegar (la clave va cifrada y nunca a la copia de seguridad). Caché de 5 minutos por origen, destino y modo.
+- **Tarjeta:** destino, modo, duración, distancia en km o m, hora estimada de llegada, «Llevame» y los otros modos. Sin clave o si la API falla: «Abrir en Maps». La latencia va al Centro de salud («Cómo llegar»).
+
+## Catálogo, «Lo que no entendí» y pruebas
+
+- **«¿Qué podés hacer?»:** controlar lo que suena (con saltos), qué suena y lo de antes, escenas (con tus escenas) y cuánto tardo (con tus lugares). Los ejemplos del panel suman tus escenas, «¿Cuánto tardo a casa?» y «Poné lo que estaba escuchando».
+- **Enseñar frases:** activar o terminar una escena, cuánto tardo a un lugar, qué suena, lo que estaba escuchando y adelantar o atrasar.
+- **Pruebas JVM livianas** del parseo nuevo: `MediaCommandParserTest`, `SceneParserTest`, `RouteParserTest`.
+
 # Insto 1.44.0
 
 Versión Android 60. Cinco mejoras de uso, en la misma estética (monocroma, oscura, contorno de 1 dp, Signal solo para grabar y errores, la curva de la casa y el toque propio). Con las animaciones del sistema apagadas, todo aparece en su estado final. Nada de esto va a Instinct, a la bitácora ni al buzón.

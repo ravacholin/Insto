@@ -124,7 +124,7 @@ object InstinctProtocolCatalog {
    */
   fun text(routines: List<String>, forChat: Boolean = false, log: InstinctCatalogLog? = null,
     autonomy: InstinctAutonomyPolicy = InstinctAutonomyPolicy(), mailbox: InstinctCatalogLog? = null, doorbell: Boolean = false,
-    doorbellDirect: Boolean = false): String {
+    doorbellDirect: Boolean = false, scenes: List<String> = emptyList()): String {
     fun example(order: String) = (if (forChat) CHAT_MARK else "") + "${InstinctProposalProtocol.PREFIX} $order"
     return buildString {
       appendLine("Órdenes para Insto ($TITLE)")
@@ -200,6 +200,13 @@ object InstinctProtocolCatalog {
       if (routines.isEmpty()) appendLine("(ninguna por ahora)")
       else routines.forEach { appendLine(example("$ROUTINE_FORM $it")) }
       appendLine()
+      // 1.45.0: the person's scenes, only when there are some.
+      if (scenes.isNotEmpty()) {
+        appendLine("Escenas de la persona (varios ajustes juntos; «por N horas» vuelve sola a como estaba; sus WhatsApp y órdenes piden confirmación):")
+        scenes.forEach { appendLine(example("activar ${SceneText.title(it).lowercase()}")) }
+        appendLine(example("terminar ${SceneText.title(scenes.first()).lowercase()}"))
+        appendLine()
+      }
       appendLine(InstinctAutonomyCatalog.text(autonomy))
       appendLine()
       // The state only travels through the log: without it Instinct has nothing to read.
@@ -320,7 +327,7 @@ object InstinctProtocolCatalog {
     capabilityHealth: Map<String, Map<String, Any>> = emptyMap(),
     operationsHealth: Map<String, Map<String, Any>> = emptyMap(),
     targetHealth: Map<String, Map<String, Any>> = emptyMap(),
-    parse: (String) -> PhoneRoute = PhoneCommandParser()::parse): InstinctCatalogJson {
+    parse: (String) -> PhoneRoute = PhoneCommandParser()::parse, scenes: List<String> = emptyList()): InstinctCatalogJson {
     fun category(order: String) = (parse(order) as? PhoneRoute.Local)?.command?.let(InstinctCategory::of)?.label
     val quiet = autonomy.quiet
     val value = mapOf(
@@ -381,6 +388,10 @@ object InstinctProtocolCatalog {
       "rutinas" to routines.map { name ->
         mapOf("nombre" to name, "orden" to "$ROUTINE_FORM $name") +
           listOfNotNull(routineRevisions[name]?.let { "revision" to it })
+      },
+      "escenas" to scenes.map { name ->
+        val title = SceneText.title(name).lowercase()
+        mapOf("nombre" to name, "orden" to "activar $title", "con_duracion" to "activar $title por 2 horas", "terminar" to "terminar $title")
       },
       "limites" to mapOf(
         "lineas_por_mensaje" to InstinctProposalProtocol.MAX_LINES,

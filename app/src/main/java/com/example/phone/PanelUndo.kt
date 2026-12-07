@@ -14,6 +14,11 @@ internal sealed interface PanelReversal {
    * is set again with the same command, inside the same reservation.
    */
   data class Reapply(val command: PhoneCommand.Platform) : PanelReversal
+  /**
+   * 1.45.0: the opposite order, whose own result is its check: play after a pause (and the other way round), or the end
+   * of a scene, which puts back its photo.
+   */
+  data class Run(val command: PhoneCommand) : PanelReversal
 }
 
 /**
@@ -59,6 +64,17 @@ internal object PanelUndo {
           .getOrElse { PhoneActionResult("No pude volver al valor anterior.", outcome = PhoneActionOutcome.REJECTED) }
         // The setting's write is its own check: Android accepted the value or refused it.
         if (result.outcome == PhoneActionOutcome.COMPLETED) Observation(OutcomeVerdict.VERIFIED, ExecutionAttribution.CAUSED, "volvió al valor anterior")
+        else Observation(ResultUndoPolicy.verdictOf(result), detail = result.message)
+      }
+      is PanelReversal.Run -> {
+        val result = runCatching {
+          when (val run = reversal.command) {
+            is PhoneCommand.Media -> MediaControllerAdapter(app).execute(run)
+            is PhoneCommand.Scene -> SceneRunner(app).end(run.name)
+            else -> PhoneActionResult("No se puede deshacer.", outcome = PhoneActionOutcome.REJECTED)
+          }
+        }.getOrElse { PhoneActionResult("No pude deshacerlo.", outcome = PhoneActionOutcome.REJECTED) }
+        if (result.outcome == PhoneActionOutcome.COMPLETED) Observation(OutcomeVerdict.VERIFIED, ExecutionAttribution.CAUSED, "volvió a como estaba")
         else Observation(ResultUndoPolicy.verdictOf(result), detail = result.message)
       }
     }

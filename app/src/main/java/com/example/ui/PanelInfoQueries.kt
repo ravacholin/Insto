@@ -36,6 +36,8 @@ internal class PanelInfoQueries(
     fun recordAnswered(command: PhoneCommand)
     fun runStructured(command: PhoneCommand, refreshWeather: Boolean): Boolean
     fun answerReminders(read: (Application) -> String)
+    /** «Cómo llegar» (1.45.0): its time, for the health center. */
+    fun recordLatency(stage: com.example.audio.VoiceLatencyStage, millis: Long) {}
   }
 
   private val floatingGeneration: Long get() = floatingSession.generation
@@ -155,6 +157,41 @@ internal class PanelInfoQueries(
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = answer.spoken,
           answer = answer, error = null)
         if (reply.answered) recordAnswered(command)
+      }
+    }
+  }
+
+  private var routeJob: kotlinx.coroutines.Job? = null
+
+  /**
+   * «¿Cuánto tardo a X?» (1.45.0): the travel time on an answer card, like the weather: off the main thread, for this
+   * request only. A failure with a fix (the location permission) keeps the request so it resumes after the fix.
+   */
+  fun queryRoute(command: PhoneCommand.Route) {
+    if (offlinePipeline) { needsInternet(); return }
+    val generation = floatingGeneration
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Calculando el viaje…", error = null)
+    routeJob?.cancel()
+    routeJob = viewModelScope.launch {
+      val started = android.os.SystemClock.elapsedRealtime()
+      val reply = try {
+        withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.phone.RouteQueries(application).answer(command) }
+      } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        com.example.phone.RouteQueries.Reply.Failed("No pude calcular el viaje. Volvé a intentarlo.")
+      }
+      host.recordLatency(com.example.audio.VoiceLatencyStage.ROUTE, android.os.SystemClock.elapsedRealtime() - started)
+      if (generation != floatingGeneration) return@launch
+      when (reply) {
+        is com.example.phone.RouteQueries.Reply.Failed -> retainDecisionRequest(reply.message)
+        is com.example.phone.RouteQueries.Reply.Answer -> {
+          retainLocalAudio = false
+          floatingSession.discardPending()
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = reply.answer.spoken,
+            answer = reply.answer, error = null)
+          if (reply.answer.headline != null) recordAnswered(command)
+        }
       }
     }
   }

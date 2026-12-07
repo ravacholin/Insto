@@ -25,6 +25,8 @@ enum class InstinctCategory(val label: String) {
   /** «#insto avisarme …» (fase 3): a local notice for the person, only from the signed mailbox. */
   AVISOS("avisos para vos"),
   PREGUNTAS("Preguntas"),
+  /** 1.45.0: the person's scenes («modo clase»). From Instinct a scene never sends WhatsApp and asks before its gated steps. */
+  ESCENAS("escenas"),
   ;
 
   companion object {
@@ -40,6 +42,7 @@ enum class InstinctCategory(val label: String) {
       is PhoneCommand.Alarm, is PhoneCommand.Timer, is PhoneCommand.ClockList -> RELOJ
       is PhoneCommand.OpenApp, is PhoneCommand.MusicSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.YouTubeSearch -> APPS
       is PhoneCommand.CalendarEvent -> CALENDARIO
+      is PhoneCommand.Scene -> ESCENAS
       is PhoneCommand.Platform -> when {
         command.action == PlatformAction.INSTINCT_CAPABILITY -> InstinctCapabilities.specs[command.argument]?.category
         command.action == PlatformAction.ROUTINE_RUN -> RUTINAS
@@ -300,7 +303,8 @@ object LockScreenPolicy {
     PlatformAction.DND_ON, PlatformAction.DND_OFF, PlatformAction.BATTERY, PlatformAction.ROUTINE_LIST)
 
   fun runsLocked(command: PhoneCommand): Boolean = when (command) {
-    is PhoneCommand.Volume, is PhoneCommand.Torch, is PhoneCommand.Media, is PhoneCommand.TemporaryMode, PhoneCommand.EndMode -> true
+    is PhoneCommand.Volume, is PhoneCommand.Torch, is PhoneCommand.Media, is PhoneCommand.TemporaryMode, PhoneCommand.EndMode,
+    is PhoneCommand.Scene -> true
     is PhoneCommand.Platform -> command.action in lockSafe || command.action == PlatformAction.INSTINCT_CAPABILITY &&
       InstinctCapabilities.specs[command.argument]?.runsLocked == true
     else -> false

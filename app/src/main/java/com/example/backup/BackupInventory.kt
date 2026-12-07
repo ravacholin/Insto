@@ -31,6 +31,12 @@ object BackupInventory {
     f("gemini-local-choice", Class.CONFIG, BackupCategory.CREDENTIALS, "«seguir en local»"),
     Item("insto.groq.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Groq"),
     Item("insto.gemini.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Gemini"),
+    f("routes-key.enc", Class.NOT_EXPORTABLE, null, "clave de Google Routes, cifrada con el Keystore; se vuelve a cargar en Ajustes › Cómo llegar"),
+    Item("insto.routes.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Google Routes"),
+    Item("routes", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "modo por defecto de Cómo llegar y destinos elegidos"),
+    f("scenes.json", Class.ANDROID_BACKUP_ONLY, null, "escenas de la persona: nombre, alias y pasos"),
+    f("scene-active.json", Class.DEVICE_BOUND, null, "escena activa y la foto del estado previo para restaurarlo"),
+    Item("media_last", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null, "última app de música que sonó, para «poné lo que estaba escuchando»"),
     // Assistant
     Item("ping_assist_prefs", Kind.DATASTORE, Class.CONFIG, BackupCategory.ASSISTANT, "preferencias del asistente (nombre histórico)"),
     Item("assistant_routing", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null,

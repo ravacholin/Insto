@@ -43,6 +43,8 @@ internal object LiveExamplesSources {
       musicPlaying = music, headphones = headphones, alarmTomorrow = alarmTomorrow,
       hour = calendar.get(Calendar.HOUR_OF_DAY), timerRunning = timerRunning,
       missing = PhoneReadiness.missing(app),
+      scenes = runCatching { com.example.phone.SceneStore(app).read().map { it.name } }.getOrDefault(emptyList()),
+      lastMusicApp = runCatching { com.example.phone.LastMediaStore.read(app)?.packageName?.let { com.example.phone.MediaNow.appLabel(app, it) } }.getOrNull(),
       day = "%04d-%02d-%02d".format(calendar.get(Calendar.YEAR), calendar.get(Calendar.MONTH) + 1, calendar.get(Calendar.DAY_OF_MONTH)),
     )
   }

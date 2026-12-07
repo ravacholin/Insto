@@ -12,6 +12,8 @@ class PhraseActionsTest {
     PhraseActions.Input.ROUTINE -> "Estudio"
     PhraseActions.Input.PLACE -> "Córdoba"
     PhraseActions.Input.SEARCH -> "jazz"
+    PhraseActions.Input.SECONDS -> "30"
+    PhraseActions.Input.SCENE -> "clase"
     else -> ""
   }
 

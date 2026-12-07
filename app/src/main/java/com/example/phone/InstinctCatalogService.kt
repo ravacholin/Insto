@@ -108,6 +108,7 @@ object InstinctCatalogPublisher {
     val names = routines.enabledNames()
     val health = CapabilityHealthRuntime.current()
     return InstinctProtocolCatalog.json(names, InstinctAutonomySettings(app).policy(), channels, instoVersion(),
+      scenes = runCatching { SceneStore(app).read().map { it.name } }.getOrDefault(emptyList()),
       availability = availability, calendarIds = enabledCalendars, calendarWriteIds = writableCalendars,
       calendarLabels = calendars.filter { it.id in enabledCalendars }.associate {
         it.id to InstinctAck.cut(InstinctAck.flat(it.label), 80).takeIf(InstinctAck::safe).orEmpty()

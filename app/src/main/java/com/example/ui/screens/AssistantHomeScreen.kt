@@ -552,6 +552,10 @@ private fun HomeNowStrip(single: Boolean, modifier: Modifier = Modifier) {
       when (item.kind) {
         com.example.ui.NowStrip.Kind.TIMER, com.example.ui.NowStrip.Kind.MODE ->
           panel { putExtra(AssistActivity.EXTRA_NOW_ACTION, item.kind.name) }
+        com.example.ui.NowStrip.Kind.SCENE -> panel {
+          putExtra(AssistActivity.EXTRA_NOW_ACTION, item.kind.name)
+          putExtra(AssistActivity.EXTRA_NOW_DETAIL, item.detail)
+        }
         com.example.ui.NowStrip.Kind.PENDING -> panel {
           action = com.example.phone.PendingRequestNotice.ACTION_RUN
           putExtra(com.example.phone.PendingRequestNotice.EXTRA_ID, item.detail)
