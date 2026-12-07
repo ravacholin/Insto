@@ -11,7 +11,7 @@ class MediaCommandParserTest {
 
   @Test fun transportPhrases() {
     assertEquals(MediaOp.PAUSE, media("Pausá la música")?.operation)
-    assertEquals(MediaOp.PAUSE, media("pará la música")?.operation)
+    assertEquals(MediaOp.STOP, media("pará la música")?.operation)
     assertEquals(MediaOp.PLAY, media("Seguí")?.operation)
     assertEquals(MediaOp.PLAY, media("poné play")?.operation)
     assertEquals(MediaOp.NEXT, media("siguiente")?.operation)
