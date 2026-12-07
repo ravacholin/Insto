@@ -172,7 +172,8 @@ object RequestSafetyPolicy {
     val head = command.replace(leadingInterjection, "")
     val negated = (!isDoNotDisturbRequest(head) && negationHead.containsMatchIn(head)) ||
       negationEnd.containsMatchIn(s)
-    val conditional = conditionClause.containsMatchIn(s)
+    // «Avisale a Laura cuándo llego» (1.46.0) asks for the time of arrival: that «cuando» is not a condition.
+    val conditional = conditionClause.containsMatchIn(ArrivalMessageParser.withoutWhen(command, s))
     if (negated || conditional)
       return Refusal("El pedido contiene una negación o condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.",
         if (negated) RejectionReason.UNSAFE_OR_HYPOTHETICAL else RejectionReason.BLOCKING_CONDITION)

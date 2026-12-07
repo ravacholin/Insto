@@ -42,6 +42,8 @@ open class InstoApplication:Application() {
    runCatching { com.example.phone.SceneStore(this@InstoApplication).warm() }
    runCatching { com.example.phone.RouteSettings(this@InstoApplication).warm() }
   }
+  // Sugerencias proactivas (1.46.0): its alarm armed again (its own worker); disarmed when both switches are off.
+  runCatching { com.example.phone.ProactiveScheduler.signal(this) }
   preferencesCache // Starts loading now, before any screen, tile or widget asks for it.
   // A gap between processes may contain manual changes that no observer could see: a value that differs from the one
   // Insto applied is one, and is kept; an unchanged value is still Insto's to restore (1.20.0).

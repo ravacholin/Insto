@@ -1,0 +1,368 @@
+package com.example.phone
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Build
+import android.provider.CalendarContract
+import androidx.core.app.NotificationCompat
+import java.io.File
+import java.util.Calendar
+import java.util.concurrent.Executors
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Ajustes › Sugerencias proactivas (1.46.0): each one has its own switch, off by default, and the rain notice its time,
+ * days, span «afuera» and threshold. Kept in the preferences `proactive`.
+ */
+class ProactiveSettings(context: Context) {
+  private val prefs = context.applicationContext.getSharedPreferences("proactive", Context.MODE_PRIVATE)
+
+  fun scenesOn(): Boolean = prefs.getBoolean("scenes", false)
+  fun rainOn(): Boolean = prefs.getBoolean("rain", false)
+  fun setScenes(on: Boolean) = prefs.edit().putBoolean("scenes", on).apply()
+  fun setRain(on: Boolean) = prefs.edit().putBoolean("rain", on).apply()
+
+  fun rain(): RainSettings = RainSettings(
+    prefs.getInt("rain.alert", 7 * 60 + 30).coerceIn(0, 24 * 60 - 1),
+    prefs.getStringSet("rain.days", null)?.mapNotNull { it.toIntOrNull() }?.filter { it in Calendar.SUNDAY..Calendar.SATURDAY }?.toSet()
+      ?: (Calendar.SUNDAY..Calendar.SATURDAY).toSet(),
+    prefs.getInt("rain.from", 8 * 60).coerceIn(0, 24 * 60),
+    prefs.getInt("rain.until", 20 * 60).coerceIn(0, 24 * 60),
+    prefs.getInt("rain.threshold", 60).takeIf { it in RainSettings.THRESHOLDS } ?: 60,
+  )
+
+  fun saveRain(settings: RainSettings) {
+    prefs.edit().putInt("rain.alert", settings.alertMinute).putStringSet("rain.days", settings.days.map { it.toString() }.toSet())
+      .putInt("rain.from", settings.outFrom).putInt("rain.until", settings.outUntil).putInt("rain.threshold", settings.threshold).apply()
+  }
+}
+
+/**
+ * The Android side of the proactive suggestions (1.46.0): reads where the phone is ([PlaceTriggers], wifi and, without
+ * it, 150 m proximity), the person's own calendars and the forecast ([com.example.phone.weather.DeviceWeatherQueries],
+ * SMN then its backup), applies [SceneSuggestionRules] and [RainAlertRules], and posts local notifications. Never
+ * WhatsApp, the log or Instinct; nothing runs on its own. One exact alarm, armed again after a reboot, an update or a
+ * clock change, like [SceneReceiver] and the reminders. Works off the main thread.
+ */
+object ProactiveScheduler {
+  const val ACTION_TICK = "com.example.phone.PROACTIVE_TICK"
+  const val ACTION_NETWORK = "com.example.phone.PROACTIVE_NETWORK"
+  const val ACTION_DISMISS_SCENE = "com.example.phone.PROACTIVE_DISMISS_SCENE"
+  const val ACTION_DISMISS_RAIN = "com.example.phone.PROACTIVE_DISMISS_RAIN"
+  const val EXTRA_SCENE = "scene"
+  const val EXTRA_ENDS_AT = "endsAt"
+  const val EXTRA_MINUTES = "minutes"
+  const val STATE_FILE = "proactive-state.json"
+  const val SCENE_CHANNEL = "insto_proactive_scenes"
+  const val RAIN_CHANNEL = "insto_proactive_rain"
+  const val SCENE_NOTIFICATION = 46_001
+  const val RAIN_NOTIFICATION = 46_002
+  /** The real time; tests replace it. */
+  internal var clock: () -> Long = System::currentTimeMillis
+
+  private val worker by lazy { Executors.newSingleThreadExecutor { Thread(it, "insto-proactivas") } }
+  private val lock = Any()
+  @Volatile private var networkWatched = false
+
+  /** Something changed (a network, a proximity alert, the app opened, a setting): evaluate on the worker. */
+  fun signal(context: Context) {
+    val app = context.applicationContext
+    if (!ProactiveSettings(app).let { it.scenesOn() || it.rainOn() }) { worker.execute { runCatching { disarm(app) } }; return }
+    worker.execute { runCatching { evaluate(app) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) } }
+  }
+
+  // ---- State -----------------------------------------------------------------------------------------------------
+
+  private fun file(context: Context) = File(context.noBackupFilesDir, STATE_FILE)
+
+  fun state(context: Context): ProactiveState = synchronized(lock) {
+    runCatching { DurableFiles.readOrSetAside(file(context), ProactiveState()) { ProactiveState.decode(it) } }.getOrDefault(ProactiveState())
+  }
+
+  private fun update(context: Context, change: (ProactiveState) -> ProactiveState): ProactiveState = synchronized(lock) {
+    val next = change(state(context))
+    runCatching { DurableFiles.writeAtomically(file(context), next.encode()) }
+      .onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
+    next
+  }
+
+  private fun count(context: Context, key: LocalCounters.Key) {
+    LocalCounters.add(key)
+    runCatching { LocalCountersStore(context).flush() }
+  }
+
+  /** A scene was ended by hand or undone (1.46.0): it is not suggested again for 3 hours. */
+  fun sceneEnded(context: Context, scene: String) {
+    val app = context.applicationContext
+    runCatching { update(app) { it.ended(scene, clock()).copy(current = it.current?.takeIf { c -> SceneParser.key(c.scene) != SceneParser.key(scene) }) } }
+  }
+
+  /** «Activar» (notification or chip): counted, and the suggestion is no longer on screen. */
+  fun accepted(context: Context) {
+    val app = context.applicationContext
+    count(app, LocalCounters.Key.PROACTIVE_SCENE_ACCEPTED)
+    update(app) { it.copy(current = null) }
+    runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(SCENE_NOTIFICATION) }
+  }
+
+  /** «Ahora no», a swipe or a long press on the chip: not suggested again today. */
+  fun dismissed(context: Context, scene: String) {
+    val app = context.applicationContext
+    count(app, LocalCounters.Key.PROACTIVE_SCENE_DISMISSED)
+    val now = clock()
+    update(app) { it.dismissedNow(scene, ProactiveState.day(now)) }
+    runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(SCENE_NOTIFICATION) }
+  }
+
+  fun rainOpened(context: Context) {
+    count(context.applicationContext, LocalCounters.Key.PROACTIVE_RAIN_ACCEPTED)
+    runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(RAIN_NOTIFICATION) }
+  }
+
+  /** The panel's chip (1.46.0): the suggestion still valid, its scene not on. Null otherwise. */
+  fun chip(context: Context, now: Long = clock()): HabitSuggestions.Suggestion? {
+    val app = context.applicationContext
+    if (!ProactiveSettings(app).scenesOn()) return null
+    val current = state(app).valid(now) ?: return null
+    if (SceneRunner(app).active()?.let { SceneParser.key(it.name) == SceneParser.key(current.scene) } == true) return null
+    val seconds = SceneSuggestionRules.seconds(current.endsAt, current.defaultMinutes, now)
+    return HabitSuggestions.Suggestion("proactive:" + SceneParser.key(current.scene),
+      "Activar " + SceneText.title(current.scene).replaceFirstChar { it.lowercase() } +
+        (current.endsAt?.takeIf { seconds > 0 }?.let { " hasta las " + ArrivalText.clock(it) } ?: ""),
+      PhoneCommand.Scene(current.scene, seconds), HabitSuggestions.Kind.PROACTIVE)
+  }
+
+  // ---- Evaluation --------------------------------------------------------------------------------------------------
+
+  fun evaluate(context: Context) {
+    val app = context.applicationContext
+    val settings = ProactiveSettings(app)
+    val now = clock()
+    val wakes = ArrayList<Long>()
+    if (settings.scenesOn()) scenes(app, now)?.let(wakes::add) else { syncPlaces(app, emptySet()); watchNetwork(app, false) }
+    if (settings.rainOn()) rain(app, settings.rain(), now)?.let(wakes::add)
+    arm(app, wakes.filter { it > now }.minOrNull())
+  }
+
+  private fun scenes(app: Context, now: Long): Long? {
+    val scenes = SceneStore(app).read().filter { !it.suggest.isEmpty }
+      .map { SceneSuggestionRules.Scene(it.name, it.suggest.places, it.suggest.keywords, it.defaultMinutes) }
+    val places = scenes.flatMap { it.places }.mapNotNull { Place.alias(it) }.toSet()
+    syncPlaces(app, places)
+    watchNetwork(app, places.any { PlaceTriggers.source(app, it) == PlaceTriggers.WIFI && PlaceTriggers.wifi(app, it) != null })
+    if (scenes.isEmpty()) return null
+    val seen = if (places.isEmpty()) emptyMap() else runCatching { PlaceTriggers.presence(app, now) }.getOrDefault(emptyMap())
+    val here = places.associate { place -> place.alias to (seen[place.code] == true) }
+    val keywords = scenes.any { it.keywords.isNotEmpty() }
+    val events = if (keywords) events(app, now) else emptyList()
+    val day = ProactiveState.day(now)
+    var suggestion: SceneSuggestionRules.Suggestion? = null
+    val state = update(app) { previous ->
+      val located = previous.forDay(day).located(here, now)
+      suggestion = SceneSuggestionRules.decide(now, ProactiveState.minuteOfDay(now), day, scenes, located.presence, events,
+        SceneRunner(app).active()?.name, located)
+      suggestion?.let { located.suggestedNow(it, day, now) } ?: located
+    }
+    suggestion?.let { notifyScene(app, it); count(app, LocalCounters.Key.PROACTIVE_SCENE_SHOWN) }
+    val wifiCheck = if (places.isEmpty()) null else runCatching { PlaceTriggers.nextCheck(app, now) }.getOrNull()
+    return listOfNotNull(SceneSuggestionRules.nextCheck(now, scenes, state.presence, events), wifiCheck).minOrNull()
+  }
+
+  /** The person's own timed events around now (1 h back, 6 h ahead); never subscriptions, all-day or declined. */
+  private fun events(app: Context, now: Long): List<SceneSuggestionRules.CalendarRow> {
+    if (app.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return emptyList()
+    val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
+      android.content.ContentUris.appendId(it, now - 60 * 60_000L)
+      android.content.ContentUris.appendId(it, now + 6 * 60 * 60_000L)
+    }.build()
+    val projection = arrayOf(CalendarContract.Instances._ID, CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN,
+      CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.CALENDAR_ACCESS_LEVEL,
+      CalendarContract.Instances.SELF_ATTENDEE_STATUS, CalendarContract.Instances.STATUS)
+    val rows = ArrayList<SceneSuggestionRules.CalendarRow>()
+    runCatching {
+      app.contentResolver.query(uri, projection, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+        while (c.moveToNext() && rows.size < 200) rows += SceneSuggestionRules.CalendarRow(c.getLong(0).toString(), c.getString(1).orEmpty(),
+          c.getLong(2), c.getLong(3), c.getInt(4) != 0, c.getInt(5),
+          c.getInt(6) == CalendarContract.Attendees.ATTENDEE_STATUS_DECLINED, c.getInt(7) == CalendarContract.Events.STATUS_CANCELED)
+      }
+    }
+    return rows.filter(SceneSuggestionRules::own)
+  }
+
+  private fun rain(app: Context, settings: RainSettings, now: Long): Long? {
+    val day = ProactiveState.day(now)
+    val calendar = Calendar.getInstance().apply { timeInMillis = now }
+    val handled = state(app).rainDay == day
+    when (RainAlertRules.due(settings, calendar.get(Calendar.DAY_OF_WEEK), ProactiveState.minuteOfDay(now),
+      calendar.get(Calendar.SECOND), handled)) {
+      RainAlertRules.Due.NOW -> {
+        // At most one notice a day: marked before asking, so a later forecast never sends another.
+        update(app) { it.copy(rainDay = day) }
+        val forecast = forecast(app)
+        when (val outcome = RainAlertRules.decide(forecast, settings)) {
+          is RainAlertRules.Outcome.Warn -> { notifyRain(app, outcome.text); count(app, LocalCounters.Key.PROACTIVE_RAIN_SHOWN) }
+          RainAlertRules.Outcome.NoData -> count(app, LocalCounters.Key.PROACTIVE_RAIN_NO_DATA)
+          RainAlertRules.Outcome.Dry -> Unit
+        }
+      }
+      // Off or in Doze until the span «afuera» began: that day is skipped.
+      RainAlertRules.Due.LATE_SKIP -> update(app) { it.copy(rainDay = day) }
+      else -> Unit
+    }
+    return RainAlertRules.next(settings, now)
+  }
+
+  /** Today's forecast by the existing path (SMN, then its backup); null when no source answered. */
+  private fun forecast(app: Context): RainAlertRules.Forecast? = runCatching {
+    runBlocking {
+      withTimeoutOrNull(60_000) {
+        com.example.phone.weather.DeviceWeatherQueries.of(app)
+          .answer(PhoneCommand.Platform(PlatformAction.WEATHER_FORECAST, argument = com.example.phone.weather.ForecastDay.TODAY.argument))
+      }
+    }?.forecast?.let(RainAlertRules.Forecast::of)
+  }.getOrNull()
+
+  // ---- Places ------------------------------------------------------------------------------------------------------
+
+  /** The places the scenes wait for keep their proximity alerts even without a reminder ([PlaceTriggers.sync]). */
+  private fun syncPlaces(app: Context, places: Set<Place>) {
+    PlaceTriggers.extraPlaces = places
+    runCatching { PlaceTriggers.sync(app, InstinctContextScheduler.rules(app, RuleOrigin.USER).filter { it.enabled && !it.completed }) }
+  }
+
+  private fun networkIntent(app: Context): PendingIntent = PendingIntent.getBroadcast(app, 4602,
+    Intent(app, ProactiveReceiver::class.java).setAction(ACTION_NETWORK),
+    PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+
+  /** A wifi place: connecting and disconnecting wake the evaluation, even with Insto closed. */
+  private fun watchNetwork(app: Context, wanted: Boolean) {
+    val manager = app.getSystemService(ConnectivityManager::class.java) ?: return
+    if (wanted == networkWatched) return
+    runCatching {
+      if (wanted) manager.registerNetworkCallback(NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+        networkIntent(app))
+      else manager.unregisterNetworkCallback(networkIntent(app))
+      networkWatched = wanted
+    }
+  }
+
+  // ---- Alarm -------------------------------------------------------------------------------------------------------
+
+  private fun tick(app: Context): PendingIntent = PendingIntent.getBroadcast(app, 4601,
+    Intent(app, ProactiveReceiver::class.java).setAction(ACTION_TICK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+  private fun arm(app: Context, at: Long?) {
+    val alarms = app.getSystemService(AlarmManager::class.java) ?: return
+    if (at == null) { runCatching { alarms.cancel(tick(app)) }; return }
+    val exact = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+    runCatching {
+      if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, tick(app))
+      else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, tick(app))
+    }
+  }
+
+  private fun disarm(app: Context) {
+    arm(app, null)
+    syncPlaces(app, emptySet())
+    watchNetwork(app, false)
+  }
+
+  // ---- Notifications -----------------------------------------------------------------------------------------------
+
+  private fun channels(manager: NotificationManager) {
+    if (Build.VERSION.SDK_INT < 26) return
+    manager.createNotificationChannel(NotificationChannel(SCENE_CHANNEL, "Insto · escenas sugeridas", NotificationManager.IMPORTANCE_DEFAULT).apply {
+      description = "Propone activar una escena al llegar a un lugar o al empezar un evento. Nunca la activa sola."
+    })
+    manager.createNotificationChannel(NotificationChannel(RAIN_CHANNEL, "Insto · aviso de lluvia", NotificationManager.IMPORTANCE_LOW).apply {
+      description = "«Llevá paraguas»: un aviso por día, sin sonido."
+      setSound(null, null)
+      enableVibration(false)
+    })
+  }
+
+  private fun allowed(app: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
+    app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+  private fun notifyScene(app: Context, suggestion: SceneSuggestionRules.Suggestion) {
+    val manager = app.getSystemService(NotificationManager::class.java) ?: return
+    if (!allowed(app)) return
+    channels(manager)
+    val activate = PendingIntent.getActivity(app, 4611, Intent(app, com.example.assist.AssistActivity::class.java)
+      .setAction(com.example.assist.AssistActivity.ACTION_PROACTIVE_SCENE).putExtra(EXTRA_SCENE, suggestion.scene)
+      .putExtra(EXTRA_ENDS_AT, suggestion.endsAt ?: 0L).putExtra(EXTRA_MINUTES, suggestion.defaultMinutes)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val dismiss = PendingIntent.getBroadcast(app, 4612, Intent(app, ProactiveReceiver::class.java).setAction(ACTION_DISMISS_SCENE)
+      .putExtra(EXTRA_SCENE, suggestion.scene), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val open = PendingIntent.getActivity(app, 4613, Intent(app, com.example.assist.AssistActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val notification = NotificationCompat.Builder(app, SCENE_CHANNEL)
+      .setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setContentTitle(SceneSuggestionRules.title(suggestion.scene))
+      .setContentText(SceneSuggestionRules.detail(suggestion))
+      .setCategory(NotificationCompat.CATEGORY_RECOMMENDATION)
+      .setContentIntent(open).setDeleteIntent(dismiss).setAutoCancel(true)
+      .setTimeoutAfter(SceneSuggestionRules.VALID_MILLIS)
+      .addAction(0, "Activar", activate)
+      .addAction(0, "Ahora no", dismiss)
+      .build()
+    runCatching { manager.notify(SCENE_NOTIFICATION, notification) }
+  }
+
+  private fun notifyRain(app: Context, text: String) {
+    val manager = app.getSystemService(NotificationManager::class.java) ?: return
+    if (!allowed(app)) return
+    channels(manager)
+    val forecast = PendingIntent.getActivity(app, 4621, Intent(app, com.example.assist.AssistActivity::class.java)
+      .setAction(com.example.assist.AssistActivity.ACTION_PROACTIVE_FORECAST).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val dismiss = PendingIntent.getBroadcast(app, 4622, Intent(app, ProactiveReceiver::class.java).setAction(ACTION_DISMISS_RAIN),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val title = text.substringBefore(':')
+    val notification = NotificationCompat.Builder(app, RAIN_CHANNEL)
+      .setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setContentTitle(title)
+      .setContentText(text.substringAfter(": "))
+      .setStyle(NotificationCompat.BigTextStyle().bigText(text.substringAfter(": ")))
+      .setPriority(NotificationCompat.PRIORITY_LOW).setSilent(true)
+      .setContentIntent(forecast).setDeleteIntent(dismiss).setAutoCancel(true)
+      .addAction(0, "Ver pronóstico", forecast)
+      .build()
+    runCatching { manager.notify(RAIN_NOTIFICATION, notification) }
+  }
+}
+
+/** The proactive alarm, its network callback, «Ahora no» and the moments its alarm must be armed again. */
+class ProactiveReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val app = context.applicationContext
+    val pending = goAsync()
+    Thread {
+      try {
+        runCatching {
+          when (intent.action) {
+            ProactiveScheduler.ACTION_DISMISS_SCENE -> intent.getStringExtra(ProactiveScheduler.EXTRA_SCENE)?.let { ProactiveScheduler.dismissed(app, it) }
+            ProactiveScheduler.ACTION_DISMISS_RAIN -> {
+              LocalCounters.add(LocalCounters.Key.PROACTIVE_RAIN_DISMISSED)
+              LocalCountersStore(app).flush()
+            }
+            else -> if (ProactiveSettings(app).let { it.scenesOn() || it.rainOn() }) ProactiveScheduler.evaluate(app)
+          }
+        }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+      } finally {
+        pending.finish()
+      }
+    }.start()
+  }
+}

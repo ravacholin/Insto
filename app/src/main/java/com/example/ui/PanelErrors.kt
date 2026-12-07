@@ -51,6 +51,7 @@ object PanelErrors {
     "No se habilitaron los contactos." to PanelFix.Permission(CONTACTS, "contactos"),
     "Falta el permiso de ubicación para reconocer el wifi" to PanelFix.Permission(LOCATION, "ubicación"),
     "Falta el permiso de ubicación para calcular cuánto tardás." to PanelFix.Permission(LOCATION, "ubicación"),
+    "Falta el permiso de ubicación para calcular cuándo llegás." to PanelFix.Permission(LOCATION, "ubicación"),
     "Para avisarte sin el wifi" to PanelFix.LocationAlways,
     // Services of Android.
     "Activá la Accesibilidad de Insto" to PanelFix.Accessibility,

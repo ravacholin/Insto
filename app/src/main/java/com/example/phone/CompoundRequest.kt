@@ -109,6 +109,8 @@ object CompoundChainPolicy {
     PhoneCommand.EndMode, is PhoneCommand.Media, is PhoneCommand.OpenApp, is PhoneCommand.Navigate, is PhoneCommand.MapSearch,
     is PhoneCommand.YouTubeSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch, is PhoneCommand.CalendarEvent,
     is PhoneCommand.Settings, is PhoneCommand.Camera, is PhoneCommand.ClockList, is PhoneCommand.Scene -> true
+    // «Avisale a Laura que llego y llevame…» (1.46.0): the message waits on its card; the other steps run once it is sent.
+    is PhoneCommand.Arrival -> true
     is PhoneCommand.Platform -> command.action in setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON,
       PlatformAction.DND_ON, PlatformAction.DND_OFF, PlatformAction.BRIGHTNESS)
     // A route answers on its own card (1.45.0); «llevame» is a Navigate.

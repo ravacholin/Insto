@@ -29,6 +29,8 @@ object PhoneCommandCodec {
    is PhoneCommand.Media -> obj("media", "operation" to c.operation.name, "packageName" to c.packageName, "seconds" to c.seconds.takeIf { it > 0 })
    is PhoneCommand.Scene -> obj("scene", "name" to c.name, "seconds" to c.seconds.takeIf { it > 0 }, "end" to c.end.takeIf { it })
    is PhoneCommand.Route -> obj("route", "destination" to c.destination, "mode" to c.mode?.name, "rememberAs" to c.rememberAs)
+   // Only what was said: the card's choices (number, edited text, chained steps) live in memory and are never stored.
+   is PhoneCommand.Arrival -> obj("arrival", "contact" to c.contact, "destination" to c.destination, "mode" to c.mode?.name)
    is PhoneCommand.TemporaryMode -> obj("temporary_mode", "kind" to c.kind.name, "seconds" to c.seconds, "percent" to c.percent, "approximate" to c.approximate, "deadlineMillis" to c.deadlineMillis)
    PhoneCommand.EndMode -> obj("end_mode")
   }
@@ -193,6 +195,12 @@ object PhoneCommandCodec {
       if (o.has("mode")) TravelMode.valueOf(str("mode")) else null,
       if (o.has("rememberAs")) str("rememberAs").also { require(it.length <= 120) } else null)
    }
+   "arrival" -> {
+    fields("contact", "destination", "mode")
+    PhoneCommand.Arrival(str("contact").also { require(it.length <= 120) },
+      if (o.has("destination")) str("destination").also { require(it.length <= 300) } else null,
+      if (o.has("mode")) TravelMode.valueOf(str("mode")) else null)
+   }
    "temporary_mode" -> {
     fields("kind", "seconds", "percent", "approximate", "deadlineMillis")
     val kind = ModeKind.valueOf(str("kind"))
@@ -264,5 +272,7 @@ object PhoneCommandCodec {
   is PhoneCommand.Scene -> if (command.end) "Terminar ${SceneText.title(command.name)} y restaurar"
     else SceneText.title(command.name) + (if (command.seconds > 0) " por ${CompoundChainPolicy.duration(command.seconds)}" else "")
   is PhoneCommand.Route -> "Cuánto tardo a ${command.destination}" + (command.mode?.let { " · ${RouteText.mode(it)}" } ?: "")
+  is PhoneCommand.Arrival -> "Avisarle a ${command.shown ?: RouteText.place(command.contact)} cuándo llego" +
+    (command.destination?.let { " · a $it" } ?: "") + (command.mode?.let { " · ${RouteText.mode(it)}" } ?: "")
  }
 }

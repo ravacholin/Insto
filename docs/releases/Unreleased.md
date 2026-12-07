@@ -1,3 +1,41 @@
+# Insto 1.46.0
+
+Versión Android 64. Tres funciones nuevas que reutilizan lo que ya estaba: escenas con su `SceneLease`, los lugares y su detección (`PlaceTriggers`), `RouteService` con su caché, `WhatsAppDispatcher` con la verificación de envío, la memoria de contactos y apodos, los pedidos encadenados, el pronóstico de hoy con su fuente de respaldo, la tarjeta de resultado, los chips de hábitos, el Centro de salud y el catálogo «¿Qué podés hacer?». Misma estética; unidades métricas.
+
+## Sugerencias proactivas
+
+- **Ajustes › Sugerencias proactivas:** dos interruptores, apagados por defecto. Al prender uno, pide solo los permisos que faltan, de a uno, con el arreglo de un toque de 1.44 (notificaciones; para escenas, también calendario y ubicación «todo el tiempo» si sus disparadores los usan).
+- **Solo proponen o avisan,** con notificaciones locales de Insto: nunca WhatsApp, la bitácora ni Instinct, y nunca ejecutan nada solos. El estado (lo avisado, lo descartado, los contadores del día) se escribe de forma atómica en `noBackupFilesDir` y sobrevive reinicios. Una alarma exacta, que se vuelve a armar tras reiniciar, actualizar o cambiar la hora (`ProactiveReceiver`, como `SceneReceiver`).
+- **Centro de salud:** avisos mostrados, aceptados y descartados de cada función, sin nombres ni textos; «Aviso de lluvia: sin datos» cuando ninguna fuente respondió.
+
+### Escena sugerida por contexto
+
+- **«Sugerirla cuando…»** en el editor de cada escena (Ajustes › Escenas): al llegar a casa o al trabajo (wifi; si no, proximidad de 150 m) y/o cuando empieza un evento cuyo título tiene ciertas palabras («clase»). Solo calendarios propios: nunca suscripciones (feriados, cumpleaños), eventos de todo el día ni rechazados. Duración por defecto opcional.
+- **Cuándo:** 5 minutos seguidos en el lugar (si te fuiste antes, nada); de 5 minutos antes a 10 después del inicio del evento. Si coinciden los dos, una sola sugerencia.
+- **Cuándo no:** con la escena activa; si la terminaste a mano o con «Deshacer» en las últimas 3 horas; si ya se sugirió para ese evento, o para ese lugar ese día; si la descartaste ese día; entre las 23:00 y las 7:00; o si ya hubo 3 sugerencias en el día.
+- **Aviso:** «¿Activo modo clase?» con «Activar» y «Ahora no». Con hora de fin del evento, «Activar» dura hasta esa hora («hasta las 13:00»); si no, la duración por defecto de la escena. «Activar» la corre igual que por voz: `SceneLease`, tarjeta, «Deshacer» y franja «Ahora»; WhatsApp e Instinct siguen pidiendo confirmación.
+- **En el panel:** mientras la sugerencia vale, aparece como chip (con contorno) antes de los de hábitos; mantenerlo apretado ofrece «Ahora no».
+
+### Aviso de lluvia
+
+- **Ajustes:** hora del aviso (7:30), días (todos), franja «afuera» fija (8:00 a 20:00), umbral 40, 60 (por defecto) u 80 % y la misma localidad del pronóstico.
+- **Regla:** a la hora del aviso, el pronóstico de hoy por el camino de siempre (SMN y, si falla, el respaldo). Cuentan solo los períodos del SMN (madrugada, mañana, tarde, noche) que se cruzan con la franja «afuera»; avisa si alguno llega al umbral. Como mucho un aviso por día. Sin datos, no avisa ni muestra error. Si el teléfono estaba apagado o en Doze, avisa al despertar solo si todavía no empezó la franja «afuera».
+- **Notificación:** canal de baja importancia, sin sonido. «Llevá paraguas: 70 % de lluvia a la tarde.», mínima y máxima si están («14° / 22°») y la fuente al final. «Ver pronóstico» abre el panel con la tarjeta del pronóstico de hoy.
+
+## «Avisale a X que llego»
+
+- **En local, sin IA** (`ArrivalMessageParser`, antes que el resto de la gramática): «avisale a Laura que llego», «… cuándo llego», «decile a mamá que estoy llegando», «mandale a Juan a qué hora llego», «… que llego a casa», «avisale a Juan que voy para lo de él», con modo («en colectivo / caminando / en auto / en bici»). Negaciones y condiciones nunca coinciden. Encadenado: «avisale a Laura que llego y llevame a lo de Laura» (el «llevame» corre después de enviar).
+- **Contacto:** apodos y elecciones recordadas; chips si hay varios. **Destino:** el que dice la frase (lugar guardado, «a lo de X» o texto libre con el geocodificador); si no, el último usado con ese contacto (recordado solo en el teléfono) o su dirección; si no hay, chips «Casa», «Trabajo», «A lo de X» y «Otro…».
+- **Tiempo:** ubicación fusionada y una consulta a Google Routes con caché; la latencia va al Centro de salud («Avisar llegada»). Duración redondeada hacia arriba a múltiplos de 5 minutos y hora de llegada en 24 h. A menos de 300 m: «Ya estoy llegando.».
+- **Siempre se confirma:** la tarjeta muestra contacto, destino, modo y el borrador editable («Llego en 20 min, a las 13:45 aprox.»; «(en colectivo)» en transporte público), con «Enviar», «Cambiar destino» y los otros modos. Se envía por `WhatsAppDispatcher` con la verificación de siempre; sin «Deshacer», porque un mensaje enviado no se borra.
+- **Errores:** sin permiso de ubicación, el arreglo de un toque que retoma el pedido. Sin clave de Routes o si la API falla, la tarjeta lo dice y ofrece «Mandar sin hora» («Ya salgo para allá.», editable) o «Reintentar»; nunca inventa una hora. Instinct no puede pedirlo ni está en su catálogo vivo.
+
+## Catálogo, frases y pruebas
+
+- **«¿Qué podés hacer?»:** «Avisar cuándo llegás» (mensajes), «Sugerir escenas» (modos) y «Aviso de lluvia» (clima).
+- **Enseñar frases:** «Avisarle a alguien cuándo llego», también desde «Lo que no entendí».
+- **Pruebas JVM livianas** con reloj inyectado: `ArrivalMessageParserTest`, `ArrivalTextTest`, `SceneSuggestionRulesTest`, `RainAlertRulesTest`.
+
 # Insto 1.45.2
 
 Versión Android 63.

@@ -187,7 +187,8 @@ class AssistActivity : ComponentActivity() {
     // A request kept without Internet («Hacer ahora», 1.43.0) opens the panel like a proposal: never the microphone.
     // An example from the catalog (1.44.0) opens it the same way: the phrase in the field, never the microphone.
     val launchedForProposal = savedInstanceState == null &&
-      (receiveProposalConfirmation(intent) || receivePendingRun(intent) || receivePrefill(intent) || receiveNowAction(intent))
+      (receiveProposalConfirmation(intent) || receivePendingRun(intent) || receivePrefill(intent) || receiveNowAction(intent) ||
+        receiveProactive(intent))
     if (com.example.BuildConfig.DEBUG) {
       com.example.phone.ProviderHttp.connectionLogger = { android.util.Log.d("InstoVoiceLatency", it) }
     }
@@ -584,6 +585,32 @@ class AssistActivity : ComponentActivity() {
     return true
   }
 
+  /**
+   * Sugerencias proactivas (1.46.0): «Activar» on a scene's notice runs the scene as if said (lease, card, «Deshacer»,
+   * «Ahora»); «Ver pronóstico» on the rain notice opens today's forecast card. Consumed once.
+   */
+  private fun receiveProactive(incoming: Intent?): Boolean {
+    when (incoming?.action) {
+      ACTION_PROACTIVE_SCENE -> {
+        val scene = incoming.getStringExtra(com.example.phone.ProactiveScheduler.EXTRA_SCENE)?.takeIf { it.isNotBlank() } ?: return false
+        val endsAt = incoming.getLongExtra(com.example.phone.ProactiveScheduler.EXTRA_ENDS_AT, 0L).takeIf { it > 0 }
+        val minutes = incoming.getIntExtra(com.example.phone.ProactiveScheduler.EXTRA_MINUTES, 0)
+        incoming.action = null
+        val seconds = com.example.phone.SceneSuggestionRules.seconds(endsAt, minutes, System.currentTimeMillis())
+        com.example.phone.ProactiveScheduler.accepted(this)
+        viewModel.runProactive(com.example.phone.PhoneCommand.Scene(scene, seconds))
+        return true
+      }
+      ACTION_PROACTIVE_FORECAST -> {
+        incoming.action = null
+        com.example.phone.ProactiveScheduler.rainOpened(this)
+        viewModel.runProactive(com.example.phone.PhoneCommand.Platform(com.example.phone.PlatformAction.WEATHER_FORECAST, argument = "today"))
+        return true
+      }
+      else -> return false
+    }
+  }
+
   /** An example from the catalog: the phrase in the field, as typed; nothing runs. Consumed once. */
   private fun receivePrefill(incoming: Intent?): Boolean {
     val text = incoming?.getStringExtra(EXTRA_PREFILL_TEXT)?.takeIf { it.isNotBlank() } ?: return false
@@ -601,6 +628,7 @@ class AssistActivity : ComponentActivity() {
     receivePendingRun(intent)
     receivePrefill(intent)
     receiveNowAction(intent)
+    receiveProactive(intent)
     // A repeated hotkey brings the existing panel forward without destroying its draft. From the home screen's
     // «Acciones recientes»: the history, silently (an empty listening stops; a recording or a draft is kept).
     if (intent.getBooleanExtra(EXTRA_RECENT_ACTIONS, false)) {
@@ -730,6 +758,10 @@ class AssistActivity : ComponentActivity() {
     private const val BLUR_BEHIND_RADIUS_PX = 24
     const val ACTION_OPEN_CHAT = "com.example.assist.ACTION_OPEN_CHAT"
     const val ACTION_RECORD_AUDIO = "com.example.assist.ACTION_RECORD_AUDIO"
+    /** 1.46.0: «Activar» on a suggested scene's notice ([com.example.phone.ProactiveScheduler]). */
+    const val ACTION_PROACTIVE_SCENE = "com.example.assist.ACTION_PROACTIVE_SCENE"
+    /** 1.46.0: «Ver pronóstico» on the rain notice. */
+    const val ACTION_PROACTIVE_FORECAST = "com.example.assist.ACTION_PROACTIVE_FORECAST"
     internal const val EXTRA_SCREEN_INTERACTIVE_AT_LAUNCH = "extra_screen_interactive_at_launch"
     const val EXTRA_SCREEN_INVOCATION = "extra_screen_invocation"
     const val EXTRA_RECENT_ACTIONS = "extra_recent_actions"

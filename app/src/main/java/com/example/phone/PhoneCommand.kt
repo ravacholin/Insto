@@ -39,6 +39,27 @@ sealed interface PhoneCommand {
    * choice among several matches carries [rememberAs], the words that asked, so the choice is remembered.
    */
   data class Route(val destination: String, val mode: TravelMode? = null, val rememberAs: String? = null) : PhoneCommand
+  /**
+   * «Avisale a Laura que llego» (1.46.0): a WhatsApp draft to [contact] with the time to [destination] (null: the last one
+   * used with the contact, then their address, then chips) by [mode] (null: the default of Ajustes › Cómo llegar). Never
+   * sent without a tap on its card. The rest is filled by the card, in memory only (never stored): the chosen [number]
+   * and [shown] name, the agenda's [contactId], [choose] to offer the destinations again, [withoutTime] for «Mandar sin
+   * hora», [rememberContact] (the words that asked, when the person chose among several contacts), the edited [message]
+   * that «Enviar» sends and [then], the steps of a chain that run once it is sent.
+   */
+  data class Arrival(
+    val contact: String,
+    val destination: String? = null,
+    val mode: TravelMode? = null,
+    val number: String? = null,
+    val shown: String? = null,
+    val contactId: Long? = null,
+    val choose: Boolean = false,
+    val withoutTime: Boolean = false,
+    val rememberContact: String? = null,
+    val message: String? = null,
+    val then: List<PhoneCommand> = emptyList(),
+  ) : PhoneCommand
   data class TemporaryMode(val kind: ModeKind, val seconds: Int, val percent: Int = 0, val approximate: Boolean = false, val deadlineMillis: Long? = null) : PhoneCommand
   data object EndMode : PhoneCommand
   data class Navigate(val destination: String, val mode: TravelMode = TravelMode.DRIVING) : PhoneCommand

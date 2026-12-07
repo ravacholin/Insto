@@ -705,6 +705,9 @@ class LearnedPhraseStore internal constructor(
       is PhoneCommand.Settings, PhoneCommand.EndMode, is PhoneCommand.Route -> true
       // 1.45.0: a scene without a fixed end (a duration is relative, like a timer).
       is PhoneCommand.Scene -> command.name.isNotBlank()
+      // 1.46.0: only the contact, place and mode; the message is always reviewed and sent from its card.
+      is PhoneCommand.Arrival -> command.contact.isNotBlank() && command.message == null && command.number == null &&
+        command.then.isEmpty() && !command.withoutTime && !command.choose
       is PhoneCommand.Alarm -> command.date == null
       is PhoneCommand.TemporaryMode -> command.deadlineMillis == null
       is PhoneCommand.Platform -> when (command.action) {

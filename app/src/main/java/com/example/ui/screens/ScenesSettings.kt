@@ -46,8 +46,8 @@ import kotlinx.coroutines.withContext
  */
 @Composable
 internal fun ScenesSettingsSection() {
-  val context = LocalContext.current
-  val store = remember { SceneStore(context.applicationContext) }
+  val context = LocalContext.current.applicationContext
+  val store = remember { SceneStore(context) }
   val scope = rememberCoroutineScope()
   var scenes by remember { mutableStateOf(store.read()) }
   var editing by remember { mutableStateOf<SceneDefinition?>(null) }
@@ -56,6 +56,8 @@ internal fun ScenesSettingsSection() {
     scenes = list
     scope.launch {
       message = withContext(Dispatchers.IO) { runCatching { store.save(list) }.exceptionOrNull()?.let { "No se pudo guardar." } }
+      // «Sugerirla cuando…» (1.46.0): the places and events to watch may have changed.
+      com.example.phone.ProactiveScheduler.signal(context)
     }
   }
   SettingsDescription("Decí «modo clase», «activá modo rodaje» o «modo clase por dos horas». Con duración, al terminar " +
@@ -74,6 +76,7 @@ internal fun ScenesSettingsSection() {
     SettingsGroupHeader(SceneText.title(scene.name))
     if (scene.aliases.isNotEmpty()) SettingsDescription("También: " + scene.aliases.joinToString(", "))
     SettingsDescription(SceneText.steps(scene.steps))
+    suggestionSummary(scene)?.let { SettingsDescription(it) }
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
       TextButton(onClick = { editing = scene }) { Text("Editar") }
       if (index > 0) TextButton(onClick = { save(scenes.toMutableList().apply { add(index - 1, removeAt(index)) }) }) { Text("Subir") }
@@ -97,6 +100,9 @@ private fun SceneEditor(scene: SceneDefinition, onCancel: () -> Unit, onSave: (S
   var steps by remember { mutableStateOf(scene.steps) }
   var adding by remember { mutableStateOf<String?>(null) }
   var error by remember { mutableStateOf<String?>(null) }
+  var places by remember { mutableStateOf(scene.suggest.places) }
+  var keywords by remember { mutableStateOf(scene.suggest.keywords.joinToString(", ")) }
+  var minutes by remember { mutableStateOf(scene.defaultMinutes.takeIf { it > 0 }?.toString().orEmpty()) }
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
     OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth().testTag("scene_name"), singleLine = true,
       label = { Text("Nombre (por ejemplo, clase)") })
@@ -125,20 +131,49 @@ private fun SceneEditor(scene: SceneDefinition, onCancel: () -> Unit, onSave: (S
           ?: com.example.phone.launcherApps(context).firstOrNull { PhoneCommandParser.normalize(it.label).contains(wanted) }
       }) }
     }
+    // 1.46.0: optional; only proposed, never run by itself (Ajustes › Sugerencias proactivas).
+    SettingsGroupHeader("Sugerirla cuando…")
+    SettingsDescription("Llegás a un lugar (5 minutos ahí) o empieza un evento tuyo con ciertas palabras en el título. " +
+      "Te llega un aviso con «Activar» y «Ahora no». Se enciende en Ajustes › Sugerencias proactivas.")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+      com.example.phone.SceneSuggestion.PLACES.forEach { place ->
+        FilterChip(selected = place in places, onClick = { places = if (place in places) places - place else places + place },
+          label = { Text("Llego a " + place) })
+      }
+    }
+    OutlinedTextField(keywords, { keywords = it.take(200) }, Modifier.fillMaxWidth().testTag("scene_keywords"), singleLine = true,
+      label = { Text("Palabras del evento, separadas por coma (por ejemplo, clase)") })
+    OutlinedTextField(minutes, { minutes = it.filter(Char::isDigit).take(4) }, Modifier.fillMaxWidth(), singleLine = true,
+      label = { Text("Duración por defecto, en minutos (opcional)") })
+    SettingsDescription("Si el evento tiene hora de fin, dura hasta esa hora; si no, esta duración.")
     error?.let { SettingsDescription(it) }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       OutlinedButton(onClick = {
         val clean = name.trim()
+        val duration = minutes.toIntOrNull() ?: 0
         when {
           clean.isEmpty() -> error = "Poné un nombre."
           steps.isEmpty() -> error = "Agregá al menos un paso."
-          else -> onSave(scene.copy(name = clean, steps = steps,
+          duration > MAX_DEFAULT_MINUTES -> error = "La duración puede ser de hasta $MAX_DEFAULT_MINUTES minutos."
+          else -> onSave(scene.copy(name = clean, steps = steps, defaultMinutes = duration,
+            suggest = com.example.phone.SceneSuggestion(places, com.example.phone.SceneSuggestion.keywords(keywords)),
             aliases = aliases.split(',').map { it.trim() }.filter { it.isNotEmpty() }.distinct().take(com.example.phone.SceneCodec.MAX_ALIASES)))
         }
       }, modifier = Modifier.testTag("scene_save")) { Text("Guardar") }
       TextButton(onClick = onCancel) { Text("Cancelar") }
     }
   }
+}
+
+/** Up to 24 hours, like a scene said with a duration. */
+private const val MAX_DEFAULT_MINUTES = 24 * 60
+
+/** «Se sugiere al llegar a casa · eventos con «clase»», or null without triggers. */
+private fun suggestionSummary(scene: SceneDefinition): String? {
+  val parts = listOfNotNull(
+    scene.suggest.places.takeIf { it.isNotEmpty() }?.let { "al llegar a " + it.joinToString(" o ") },
+    scene.suggest.keywords.takeIf { it.isNotEmpty() }?.let { "eventos con " + it.joinToString(", ") { k -> "«$k»" } })
+  return if (parts.isEmpty()) null else "Se sugiere " + parts.joinToString(" · ")
 }
 
 @OptIn(ExperimentalLayoutApi::class)

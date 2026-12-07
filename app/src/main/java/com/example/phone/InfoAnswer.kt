@@ -28,6 +28,12 @@ data class InfoAnswer(
   /** What touching the datum itself (label, headline, caption, pictogram) does: the weather opens the SMN app. */
   val openAction: InfoAction? = null,
   val weatherLocation: WeatherLocationCard? = null,
+  /**
+   * A message to review before it goes (1.46.0, «avisale a X que llego»): the card shows [draftAction]'s text in an
+   * editable field and its button sends what the field holds, the only way it is sent.
+   */
+  val draft: String? = null,
+  val draftAction: InfoAction.SendDraft? = null,
 ) {
   enum class Kind { TEMPERATURE, RAIN, FORECAST, AGENDA, TEXT }
 
@@ -64,6 +70,12 @@ sealed interface InfoAction {
 
   /** The person's reminders, answered on the panel as «¿Qué recordatorios tengo?» (1.39.0, the day's briefing). */
   data class ShowReminders(override val label: String) : InfoAction
+
+  /** «Enviar» under an editable draft (1.46.0): [command] carries the text as the field holds it when touched. */
+  data class SendDraft(override val label: String, val command: PhoneCommand.Arrival) : InfoAction
+
+  /** «Otro…» (1.46.0): [text] goes to the panel's field to be finished and sent, as if typed; nothing runs. */
+  data class Prefill(override val label: String, val text: String) : InfoAction
 }
 
 /** Metadata for the weather panel. Location and station describe different places. */

@@ -188,6 +188,8 @@ class SceneRunner(context: Context) {
       return@synchronized PhoneActionResult("${name?.let(SceneText::title) ?: "Ninguna escena"} no está activo.",
         outcome = PhoneActionOutcome.REJECTED)
     val back = restore(lease)
+    // Ended by hand or undone (1.46.0): not suggested again for 3 hours.
+    ProactiveScheduler.sceneEnded(app, lease.name)
     PhoneActionResult("Terminé ${SceneText.title(lease.name).replaceFirstChar { it.lowercase() }}" +
       (if (back.isEmpty()) "." else ": volvió ${back.joinToString(", ")}."), verifiedLocally = true)
   }

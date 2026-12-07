@@ -36,7 +36,28 @@ data class SceneDefinition(
   val name: String,
   val aliases: List<String> = emptyList(),
   val steps: List<SceneStep> = emptyList(),
+  /** «Sugerirla cuando…» (1.46.0): when Insto proposes it by a notification. Empty: never. */
+  val suggest: SceneSuggestion = SceneSuggestion(),
+  /** The length «Activar» uses from a suggestion when the event has no end (1.46.0); 0: until it is ended. */
+  val defaultMinutes: Int = 0,
 )
+
+/**
+ * «Sugerirla cuando…» (1.46.0): arriving at «casa» or «trabajo» of Ajustes › Lugares ([places], their aliases) and the
+ * start of an event of the person's own calendars whose title has one of the [keywords]. Either, both or none.
+ */
+data class SceneSuggestion(val places: Set<String> = emptySet(), val keywords: List<String> = emptyList()) {
+  val isEmpty: Boolean get() = places.isEmpty() && keywords.isEmpty()
+
+  companion object {
+    const val MAX_KEYWORDS = 6
+    val PLACES = listOf("casa", "trabajo")
+
+    /** «clase, taller» → [«clase», «taller»]: trimmed, distinct, at most [MAX_KEYWORDS] of up to 40 characters. */
+    fun keywords(text: String): List<String> = text.split(',').map { it.trim().take(40) }.filter { it.isNotEmpty() }
+      .distinctBy { PhoneCommandParser.normalize(it) }.take(MAX_KEYWORDS)
+  }
+}
 
 object SceneText {
   /** «Modo clase» for «clase» or «modo clase»; kept as written otherwise. */
@@ -81,7 +102,12 @@ object SceneCodec {
   fun encode(scenes: List<SceneDefinition>): String = JSONArray().apply {
     scenes.forEach { scene ->
       put(JSONObject().put("id", scene.id).put("name", scene.name).put("aliases", JSONArray(scene.aliases))
-        .put("steps", JSONArray().apply { scene.steps.forEach { put(step(it)) } }))
+        .put("steps", JSONArray().apply { scene.steps.forEach { put(step(it)) } })
+        .apply {
+          if (!scene.suggest.isEmpty) put("suggest", JSONObject().put("places", JSONArray(scene.suggest.places.sorted()))
+            .put("keywords", JSONArray(scene.suggest.keywords)))
+          if (scene.defaultMinutes > 0) put("defaultMinutes", scene.defaultMinutes)
+        })
     }
   }.toString()
 
@@ -94,7 +120,14 @@ object SceneCodec {
       val aliases = o.optJSONArray("aliases")?.let { a -> (0 until a.length()).map { a.optString(it).trim() } }.orEmpty()
         .filter { it.isNotEmpty() && it.length <= 60 }.take(MAX_ALIASES)
       val steps = o.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::step) } }.orEmpty()
-      SceneDefinition(o.optString("id").ifBlank { "scene-$i" }, name, aliases, steps.take(MAX_STEPS))
+      val suggest = o.optJSONObject("suggest")?.let { x ->
+        SceneSuggestion(
+          x.optJSONArray("places")?.let { a -> (0 until a.length()).map { a.optString(it) } }.orEmpty()
+            .filter { it in SceneSuggestion.PLACES }.toSet(),
+          SceneSuggestion.keywords(x.optJSONArray("keywords")?.let { a -> (0 until a.length()).joinToString(",") { a.optString(it).replace(",", " ") } }.orEmpty()))
+      } ?: SceneSuggestion()
+      SceneDefinition(o.optString("id").ifBlank { "scene-$i" }, name, aliases, steps.take(MAX_STEPS), suggest,
+        o.optInt("defaultMinutes", 0).coerceIn(0, 1440))
     }.take(MAX_SCENES)
   }
 

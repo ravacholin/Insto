@@ -443,6 +443,7 @@ private fun ActionPickerDialog(current: PhoneCommand?, onDismiss: () -> Unit, on
                 PhraseActions.Input.PLACE -> "Lugar o dirección"
                 PhraseActions.Input.SECONDS -> "Segundos"
                 PhraseActions.Input.SCENE -> "Nombre de la escena (como en Ajustes › Escenas)"
+                PhraseActions.Input.CONTACT -> "Contacto (como lo decís, por ejemplo Laura)"
                 else -> "Qué buscar"
               }) },
               singleLine = true,

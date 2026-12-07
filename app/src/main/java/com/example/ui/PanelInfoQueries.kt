@@ -38,6 +38,8 @@ internal class PanelInfoQueries(
     fun answerReminders(read: (Application) -> String)
     /** «Cómo llegar» (1.45.0): its time, for the health center. */
     fun recordLatency(stage: com.example.audio.VoiceLatencyStage, millis: Long) {}
+    /** «Otro…» on the arrival card (1.46.0): the text goes to the field, as typed; nothing runs. */
+    fun prefill(text: String) {}
   }
 
   private val floatingGeneration: Long get() = floatingSession.generation
@@ -196,6 +198,40 @@ internal class PanelInfoQueries(
     }
   }
 
+  private var arrivalJob: kotlinx.coroutines.Job? = null
+
+  /**
+   * «Avisale a X que llego» (1.46.0): the contact, the destination and the travel time on a card with the draft to
+   * review, like the route's card: off the main thread, for this request only. Nothing is sent from here.
+   */
+  fun queryArrival(command: PhoneCommand.Arrival) {
+    if (offlinePipeline && !command.withoutTime) { needsInternet(); return }
+    val generation = floatingGeneration
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Calculando cuándo llegás…", error = null)
+    arrivalJob?.cancel()
+    arrivalJob = viewModelScope.launch {
+      val started = android.os.SystemClock.elapsedRealtime()
+      val reply = try {
+        withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.phone.ArrivalQueries(application).answer(command) }
+      } catch (error: kotlinx.coroutines.CancellationException) {
+        throw error
+      } catch (_: Exception) {
+        com.example.phone.RouteQueries.Reply.Failed("No pude preparar el aviso. Volvé a intentarlo.")
+      }
+      host.recordLatency(com.example.audio.VoiceLatencyStage.ARRIVAL, android.os.SystemClock.elapsedRealtime() - started)
+      if (generation != floatingGeneration) return@launch
+      when (reply) {
+        is com.example.phone.RouteQueries.Reply.Failed -> retainDecisionRequest(reply.message)
+        is com.example.phone.RouteQueries.Reply.Answer -> {
+          retainLocalAudio = false
+          floatingSession.discardPending()
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = reply.answer.spoken,
+            answer = reply.answer, error = null)
+        }
+      }
+    }
+  }
+
   /**
    * An action of the answer or result card on screen ([com.example.phone.InfoActions]). Only one that card offers, so
    * nothing stale or ambiguous runs; deterministic, without any AI call.
@@ -204,6 +240,7 @@ internal class PanelInfoQueries(
     val state = floatingState.value
     val answer = com.example.ui.screens.shownAnswer(state)
     val offered = answer?.let { shown -> action in shown.actions || action == shown.openAction || shown.rows.any { it.action == action } ||
+      (action is com.example.phone.InfoAction.SendDraft && shown.draftAction?.let { it.command == action.command.copy(message = null) } == true) ||
       shown.weatherLocation?.let { action == it.refresh || action in it.modes } == true } == true ||
       state.resultCard?.takeIf { com.example.ui.screens.showsResult(state) }?.actions?.contains(action) == true
     if (!offered || state.mode == FloatingMode.SENDING) return
@@ -211,6 +248,8 @@ internal class PanelInfoQueries(
       is com.example.phone.InfoAction.OpenEvent -> openCalendarEvent(action)
       is com.example.phone.InfoAction.Run -> runStructured(action.command, action.refreshWeather)
       is com.example.phone.InfoAction.ShowReminders -> answerReminders { com.example.phone.UserReminders.list(it) }
+      is com.example.phone.InfoAction.SendDraft -> if (!action.command.message.isNullOrBlank()) runStructured(action.command, false)
+      is com.example.phone.InfoAction.Prefill -> host.prefill(action.text)
     }
   }
 

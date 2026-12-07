@@ -36,6 +36,10 @@ object BackupInventory {
     Item("routes", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "modo por defecto de Cómo llegar y destinos elegidos"),
     f("scenes.json", Class.ANDROID_BACKUP_ONLY, null, "escenas de la persona: nombre, alias y pasos"),
     f("scene-active.json", Class.DEVICE_BOUND, null, "escena activa y la foto del estado previo para restaurarlo"),
+    // 1.46.0: sugerencias proactivas y «avisale a X que llego».
+    Item("proactive", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores y horarios de las sugerencias proactivas"),
+    f("proactive-state.json", Class.DEVICE_BOUND, null, "qué se sugirió, descartó y contó hoy; dónde está el teléfono desde cuándo"),
+    f("arrival-destinations.json", Class.DEVICE_BOUND, null, "último destino usado con cada contacto para avisar la llegada"),
     Item("media_last", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null, "última app de música que sonó, para «poné lo que estaba escuchando»"),
     // Assistant
     Item("ping_assist_prefs", Kind.DATASTORE, Class.CONFIG, BackupCategory.ASSISTANT, "preferencias del asistente (nombre histórico)"),
