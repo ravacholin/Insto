@@ -1,5 +1,18 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterExitState
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector2D
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -10,6 +23,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -54,14 +68,24 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.round
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
@@ -72,6 +96,9 @@ import androidx.compose.ui.unit.dp
 import com.example.phone.CommandEditor
 import com.example.ui.ActionIcon
 import com.example.ui.RecentActions
+import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.rememberReducedMotion
+import kotlinx.coroutines.launch
 
 /** What the list of recent actions can do; each one goes to the view model, which checks it again. */
 class RecentActionsCallbacks(
@@ -93,10 +120,16 @@ class RecentActionsCallbacks(
  * by day, with repeats grouped (how many, when last; each run listed on demand). Each line has its kind's icon, what
  * was observed (mark and words, never colour alone), one clear button and a menu (edit, pin, unpin, delete). The same
  * quiet card as the answers; no animation stands between a tap and its action. Buttons follow [RecentActions.blocked].
+ *
+ * Rearranging (1.41.0): what leaves (deleted, unpinned, the history cleared) closes, what arrives opens and the rest
+ * slides to its place; the callback has already run, the motion is only its consequence, and a leaving row's buttons
+ * are off so it takes no second tap. Each gap travels with the item above it, so nothing jumps when an item goes.
+ * Whatever is there when the list opens is simply there; with reduced motion everything changes at once.
  */
 @Composable
 fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, modifier: Modifier = Modifier) {
   val enabled = recent.blocked == null
+  val reduced = rememberReducedMotion()
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
   var editing by remember { mutableStateOf<RecentActions.Group?>(null) }
@@ -109,28 +142,59 @@ fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, 
       }
       recent.message?.let { Text(it, style = type.bodySmall, color = colors.onSurface, modifier = Modifier.testTag("overlay_recent_message")) }
       recent.blocked?.let { Text(it, style = type.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.testTag("overlay_recent_blocked")) }
-      Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        if (recent.quick.isNotEmpty()) {
-          Text("Accesos rápidos", style = type.labelSmall, color = colors.onSurfaceVariant)
-          QuickGrid(recent.quick, enabled, callbacks)
+      Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+        val gap = Modifier.padding(bottom = LIST_GAP)
+        Appear(recent.quick.isNotEmpty(), reduced) {
+          Text("Accesos rápidos", style = type.labelSmall, color = colors.onSurfaceVariant, modifier = gap)
         }
-        recent.suggestions.forEach { suggestion ->
-          Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().testTag("overlay_recent_suggestion")) {
-            Icon(Icons.Filled.PushPin, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.width(8.dp))
-            Text("La usás seguido: ${suggestion.title}", style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f))
-            TextButton(onClick = { callbacks.onPin(suggestion.id) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Fijar") }
+        QuickGrid(recent.quick, enabled, reduced, callbacks)
+        rememberKept(recent.suggestions, { it.id }, reduced).forEach { kept ->
+          val suggestion = kept.value
+          key(kept.key) {
+            kept.Show {
+              Row(verticalAlignment = Alignment.CenterVertically,
+                modifier = gap.fillMaxWidth().testTag("overlay_recent_suggestion")) {
+                Icon(Icons.Filled.PushPin, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text("La usás seguido: ${suggestion.title}", style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                  modifier = Modifier.weight(1f))
+                TextButton(onClick = { callbacks.onPin(suggestion.id) }, enabled = kept.present,
+                  modifier = Modifier.heightIn(min = 48.dp)) { Text("Fijar") }
+              }
+            }
           }
         }
-        if (recent.quick.isNotEmpty() || recent.suggestions.isNotEmpty()) HorizontalDivider(color = colors.outlineVariant)
-        if (recent.empty && !recent.readFailed) Text("Todavía no hay acciones del panel.", style = type.bodyMedium, color = colors.onSurfaceVariant)
-        recent.days.forEach { day ->
-          Text(day.label, style = type.labelSmall, color = colors.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
-          day.groups.forEach { group -> GroupRow(group, enabled, callbacks, onEdit = { editing = group }) }
+        Appear(recent.quick.isNotEmpty() || recent.suggestions.isNotEmpty(), reduced) {
+          HorizontalDivider(gap, color = colors.outlineVariant)
         }
-        if (!recent.empty) TextButton(onClick = callbacks.onClear, modifier = Modifier.testTag("overlay_recent_clear")) {
-          Text("Borrar historial")
+        Appear(recent.empty && !recent.readFailed, reduced) {
+          Text("Todavía no hay acciones del panel.", style = type.bodyMedium, color = colors.onSurfaceVariant, modifier = gap)
+        }
+        rememberKept(recent.days, { it.label }, reduced).forEach { day ->
+          key(day.key) {
+            day.Show {
+              Column {
+                Text(day.value.label, style = type.labelSmall, color = colors.onSurfaceVariant,
+                  modifier = Modifier.padding(top = 4.dp).then(gap))
+                rememberKept(day.value.groups, { it.id }, reduced).forEach { group ->
+                  key(group.key) {
+                    group.Show {
+                      Column(gap) {
+                        GroupRow(group.value, enabled, callbacks, leaving = !group.present || !day.present,
+                          onEdit = { editing = group.value })
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+        Appear(!recent.empty, reduced) {
+          val leaving = transition.targetState != EnterExitState.Visible
+          TextButton(onClick = callbacks.onClear, enabled = !leaving, modifier = Modifier.testTag("overlay_recent_clear")) {
+            Text("Borrar historial")
+          }
         }
       }
     }
@@ -140,40 +204,64 @@ fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, 
   }
 }
 
-/** Quick actions, three per row: tap runs, long press (or the accessibility action) offers to unpin. */
+/**
+ * Quick actions, three per row: tap runs, long press (or the accessibility action) offers to unpin. One layout for
+ * all the cells, so a cell that changes row after an unpin slides there instead of jumping (1.41.0).
+ */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun QuickGrid(quick: List<RecentActions.Quick>, enabled: Boolean, callbacks: RecentActionsCallbacks) {
+private fun QuickGrid(quick: List<RecentActions.Quick>, enabled: Boolean, reduced: Boolean, callbacks: RecentActionsCallbacks) {
   val colors = MaterialTheme.colorScheme
-  quick.chunked(3).forEach { row ->
-    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-      row.forEach { item ->
+  val kept = rememberKept(quick, { it.id }, reduced)
+  Layout(content = {
+    kept.forEach { cell ->
+      val item = cell.value
+      key(cell.key) {
         var menu by remember { mutableStateOf(false) }
-        Box(Modifier.weight(1f)) {
-          Surface(shape = MaterialTheme.shapes.small, color = colors.surfaceVariant, contentColor = colors.onSurface,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("overlay_quick_run")
-              .combinedClickable(enabled = enabled, onClickLabel = "Ejecutar", onLongClickLabel = "Opciones",
-                onLongClick = { menu = true }, onClick = { callbacks.onRunQuick(item.id) })) {
-            Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-              Icon(icon(item.icon), contentDescription = null, modifier = Modifier.size(18.dp),
-                tint = if (enabled) colors.onSurface else colors.onSurfaceVariant)
-              Text(item.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                color = if (enabled) colors.onSurface else colors.onSurfaceVariant)
+        val active = enabled && cell.present
+        Box(Modifier.glideToPlace(!reduced)) {
+          cell.Show {
+            // The row's gap is inside the cell, so a row that empties closes whole.
+            Box(Modifier.padding(bottom = LIST_GAP)) {
+              Surface(shape = MaterialTheme.shapes.small, color = colors.surfaceVariant, contentColor = colors.onSurface,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("overlay_quick_run")
+                  .combinedClickable(enabled = active, onClickLabel = "Ejecutar", onLongClickLabel = "Opciones",
+                    onLongClick = { menu = true }, onClick = { callbacks.onRunQuick(item.id) })) {
+                Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                  Icon(icon(item.icon), contentDescription = null, modifier = Modifier.size(18.dp),
+                    tint = if (enabled) colors.onSurface else colors.onSurfaceVariant)
+                  Text(item.name, style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                    color = if (enabled) colors.onSurface else colors.onSurfaceVariant)
+                }
+              }
+              DropdownMenu(expanded = menu && cell.present, onDismissRequest = { menu = false }) {
+                DropdownMenuItem(text = { Text("Desfijar") }, onClick = { menu = false; callbacks.onUnpinQuick(item.id) },
+                  modifier = Modifier.testTag("overlay_quick_remove"))
+              }
             }
-          }
-          DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-            DropdownMenuItem(text = { Text("Desfijar") }, onClick = { menu = false; callbacks.onUnpinQuick(item.id) },
-              modifier = Modifier.testTag("overlay_quick_remove"))
           }
         }
       }
-      repeat(3 - row.size) { Spacer(Modifier.weight(1f)) }
+    }
+  }) { measurables, constraints ->
+    val spacing = QUICK_SPACING.roundToPx()
+    val cellWidth = ((constraints.maxWidth - spacing * (QUICK_COLUMNS - 1)) / QUICK_COLUMNS).coerceAtLeast(0)
+    val rows = measurables.map { it.measure(Constraints.fixedWidth(cellWidth)) }.chunked(QUICK_COLUMNS)
+    val heights = rows.map { row -> row.maxOf { it.height } }
+    layout(constraints.maxWidth, heights.sum()) {
+      var y = 0
+      rows.forEachIndexed { r, row ->
+        row.forEachIndexed { c, cell -> cell.place(c * (cellWidth + spacing), y) }
+        y += heights[r]
+      }
     }
   }
 }
 
 @Composable
-private fun GroupRow(group: RecentActions.Group, enabled: Boolean, callbacks: RecentActionsCallbacks, onEdit: () -> Unit) {
+private fun GroupRow(
+  group: RecentActions.Group, enabled: Boolean, callbacks: RecentActionsCallbacks, leaving: Boolean, onEdit: () -> Unit,
+) {
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
   var menu by remember { mutableStateOf(false) }
@@ -202,14 +290,14 @@ private fun GroupRow(group: RecentActions.Group, enabled: Boolean, callbacks: Re
             RecentActions.Primary.EDIT -> onEdit()
           }
         },
-        enabled = enabled && (primary != RecentActions.Primary.EDIT || group.fields.isNotEmpty()),
+        enabled = enabled && !leaving && (primary != RecentActions.Primary.EDIT || group.fields.isNotEmpty()),
         modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_recent_${primary.name.lowercase()}"),
       ) { Text(primary.label) }
       Box {
-        IconButton(onClick = { menu = true }, modifier = Modifier.testTag("overlay_recent_menu")) {
+        IconButton(onClick = { menu = true }, enabled = !leaving, modifier = Modifier.testTag("overlay_recent_menu")) {
           Icon(Icons.Filled.MoreVert, contentDescription = "Más opciones de ${group.title}")
         }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        DropdownMenu(expanded = menu && !leaving, onDismissRequest = { menu = false }) {
           if (group.fields.isNotEmpty()) DropdownMenuItem(text = { Text("Editar y ejecutar") }, enabled = enabled,
             onClick = { menu = false; onEdit() }, modifier = Modifier.testTag("overlay_recent_edit"))
           if (group.primary != RecentActions.Primary.REPEAT && !group.stale) DropdownMenuItem(text = { Text("Repetir igual") }, enabled = enabled,
@@ -226,7 +314,7 @@ private fun GroupRow(group: RecentActions.Group, enabled: Boolean, callbacks: Re
         }
       }
     }
-    if (group.count > 1) TextButton(onClick = { expanded = !expanded }, modifier = Modifier.heightIn(min = 40.dp)
+    if (group.count > 1) TextButton(onClick = { expanded = !expanded }, enabled = !leaving, modifier = Modifier.heightIn(min = 40.dp)
       .semantics { contentDescription = if (expanded) "Ocultar ejecuciones" else "Ver ejecuciones" }) {
       Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
       Text(if (expanded) "Ocultar" else "${group.count} ejecuciones", style = type.labelSmall)
@@ -317,3 +405,101 @@ private fun icon(kind: ActionIcon): ImageVector = when (kind) {
   ActionIcon.OTHER -> Icons.Filled.Bolt
 }
 
+
+/** The space under each item of the list; it closes with the item (1.41.0). */
+private val LIST_GAP = 6.dp
+private val QUICK_SPACING = 6.dp
+private const val QUICK_COLUMNS = 3
+
+private val ListEnter = expandVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized), expandFrom = Alignment.Top) +
+  fadeIn(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
+private val ListExit = shrinkVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit), shrinkTowards = Alignment.Top) +
+  fadeOut(tween(InstoMotion.Short, easing = InstoMotion.Exit))
+
+/** Something of the list that comes and goes by itself (the divider, «Borrar historial»); there from the start if so. */
+@Composable
+private fun Appear(visible: Boolean, reduced: Boolean, content: @Composable androidx.compose.animation.AnimatedVisibilityScope.() -> Unit) =
+  AnimatedVisibility(visible, enter = if (reduced) EnterTransition.None else ListEnter,
+    exit = if (reduced) ExitTransition.None else ListExit, content = content)
+
+/**
+ * An item of the list as shown: [present] while the data still has it, [value] its last value (so a leaving item can
+ * still be drawn while it closes), and its own transition, null with reduced motion.
+ */
+private class Kept<T>(val key: Any, val value: T, val present: Boolean, val state: MutableTransitionState<Boolean>?) {
+  @Composable
+  fun Show(content: @Composable () -> Unit) {
+    val transition = state ?: return content()
+    AnimatedVisibility(visibleState = transition, enter = ListEnter, exit = ListExit) { content() }
+  }
+}
+
+private class KeptMemory<T> {
+  var started = false
+  var order: List<Any> = emptyList()
+  val last = HashMap<Any, T>()
+  val states = HashMap<Any, MutableTransitionState<Boolean>>()
+}
+
+/**
+ * [items] with the ones that just left kept in their place until they have closed. Items there the first time are
+ * shown at once; later ones open. Keys are the model's stable ids.
+ */
+@Composable
+private fun <T> rememberKept(items: List<T>, key: (T) -> Any, reduced: Boolean): List<Kept<T>> {
+  val memory = remember { KeptMemory<T>() }
+  val byKey = LinkedHashMap<Any, T>().apply { items.forEach { put(key(it), it) } }
+  if (reduced) {
+    memory.order = byKey.keys.toList()
+    memory.states.clear()
+    memory.last.clear()
+    memory.last.putAll(byKey)
+    memory.started = true
+    return byKey.map { (k, v) -> Kept(k, v, present = true, state = null) }
+  }
+  // A leaving item stays until its transition has finished closing; reading it here recomposes when it does.
+  val alive = memory.order.filter { k ->
+    k in byKey || memory.states[k]?.let { !(it.isIdle && !it.currentState) } == true
+  }.filter { it in byKey || it in memory.last }
+  val order = keepLeaving(alive, byKey.keys.toList())
+  val shown = order.map { k ->
+    val state = memory.states.getOrPut(k) { MutableTransitionState(!memory.started).apply { targetState = true } }
+    Kept(k, byKey[k] ?: memory.last.getValue(k), present = k in byKey, state = state)
+  }
+  memory.order = order
+  memory.last.putAll(byKey)
+  memory.last.keys.retainAll(order.toSet())
+  memory.states.keys.retainAll(order.toSet())
+  SideEffect {
+    memory.started = true
+    shown.forEach { it.state?.targetState = it.present }
+  }
+  return shown
+}
+
+/**
+ * The keys of [now] in order, with each key of [before] that is gone put back right after the key that preceded it
+ * (or first), so a leaving item closes where it was (1.41.0). Pure, for the tests.
+ */
+internal fun <K> keepLeaving(before: List<K>, now: List<K>): List<K> {
+  val result = now.toMutableList()
+  before.forEachIndexed { i, k ->
+    if (k in result) return@forEachIndexed
+    val anchor = (i - 1 downTo 0).asSequence().map { before[it] }.firstOrNull { it in result }
+    result.add(if (anchor == null) 0 else result.indexOf(anchor) + 1, k)
+  }
+  return result
+}
+
+/** Slides to a new place in its parent instead of jumping there; the first place is taken as is (1.41.0). */
+private fun Modifier.glideToPlace(enabled: Boolean): Modifier = if (!enabled) this else composed {
+  val scope = rememberCoroutineScope()
+  val glide = remember { arrayOfNulls<Animatable<IntOffset, AnimationVector2D>>(1) }
+  var target by remember { mutableStateOf<IntOffset?>(null) }
+  onPlaced { target = it.positionInParent().round() }.offset {
+    val to = target ?: return@offset IntOffset.Zero
+    val anim = glide[0] ?: Animatable(to, IntOffset.VectorConverter).also { glide[0] = it }
+    if (anim.targetValue != to) scope.launch { anim.animateTo(to, tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) }
+    anim.value - to
+  }
+}

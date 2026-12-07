@@ -484,6 +484,36 @@ class AssistActivity : ComponentActivity() {
     incoming?.removeExtra(EXTRA_SCREEN_INVOCATION)
   }
 
+  // A light blur behind the panel where the system allows it (Android 12+, 1.41.0). The listener answers at once with
+  // the current state and again when the system turns cross-window blur off (battery saver, for one); without blur
+  // only the panel's veil stays.
+  private val blurListener = java.util.function.Consumer<Boolean> { enabled -> applyBlur(enabled) }
+
+  override fun onAttachedToWindow() {
+    super.onAttachedToWindow()
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+      // Never let the blur keep the panel from opening (an emulator or a test window without the service).
+      runCatching { windowManager.addCrossWindowBlurEnabledListener(blurListener) }
+    }
+  }
+
+  override fun onDetachedFromWindow() {
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
+      runCatching { windowManager.removeCrossWindowBlurEnabledListener(blurListener) }
+    }
+    super.onDetachedFromWindow()
+  }
+
+  private fun applyBlur(enabled: Boolean) {
+    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return
+    if (enabled) {
+      window.attributes = window.attributes.apply { blurBehindRadius = BLUR_BEHIND_RADIUS_PX }
+      window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+    } else {
+      window.clearFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+    }
+  }
+
   override fun onDestroy() {
     if (screenOffRegistered) unregisterReceiver(screenOff)
     if (isFinishing) viewModel.clearScreenshot()
@@ -513,6 +543,8 @@ class AssistActivity : ComponentActivity() {
     Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
   companion object {
+    /** A light blur, so what is behind still reads as a place, not as a screen to read (1.41.0). */
+    private const val BLUR_BEHIND_RADIUS_PX = 24
     const val ACTION_OPEN_CHAT = "com.example.assist.ACTION_OPEN_CHAT"
     const val ACTION_RECORD_AUDIO = "com.example.assist.ACTION_RECORD_AUDIO"
     internal const val EXTRA_SCREEN_INTERACTIVE_AT_LAUNCH = "extra_screen_interactive_at_launch"

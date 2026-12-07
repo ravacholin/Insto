@@ -83,8 +83,10 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
             Text(answer.label.uppercase(), style = type.labelMedium, color = colors.onSurfaceVariant,
               modifier = Modifier.testTag("overlay_answer_label"))
             answer.headline?.let {
-              Text(it, style = type.displayMedium, color = colors.onSurface, maxLines = 1,
-                modifier = Modifier.testTag("overlay_answer_headline"))
+              // The datum's digits roll up from 0 the first time the card shows (1.41.0); the face stays Plus Jakarta
+              // Sans with tabular figures. The sentence TalkBack hears is still [InfoAnswer.spoken], once.
+              com.example.ui.theme.RollingDigits(it, style = type.displayMedium, color = colors.onSurface,
+                monospace = false, rollIn = true, modifier = Modifier.testTag("overlay_answer_headline"))
             }
             answer.caption?.let {
               Text(it, style = type.titleMedium, color = colors.onSurface)

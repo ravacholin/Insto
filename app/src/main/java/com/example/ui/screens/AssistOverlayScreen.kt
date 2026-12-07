@@ -304,9 +304,12 @@ fun AssistOverlayScreen(
   val riseDistance = with(LocalDensity.current) { 40.dp.toPx() }
 
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
-    Box(Modifier.matchParentSize().clickable(
-      interactionSource = remember { MutableInteractionSource() }, indication = null,
-      onClick = dismissFromOutside))
+    // The veil behind the panel (1.41.0): plain Ink up to 0.45, on the panel's own curve and clock instead of the
+    // system's dim, which came in at another pace. It is part of the window, so it leaves with it. Read while drawing.
+    Box(Modifier.matchParentSize()
+      .drawBehind { drawRect(com.example.ui.theme.Ink, alpha = VEIL_ALPHA * if (reducedMotion) 1f else entrance.value) }
+      .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
+        onClick = dismissFromOutside))
     Surface(
       modifier = Modifier.imePadding().navigationBarsPadding().padding(12.dp)
         .widthIn(max = 560.dp).fillMaxWidth()
@@ -401,11 +404,11 @@ fun AssistOverlayScreen(
 
           state.transcript?.let {
             // The phrase itself, quoted; TalkBack still hears «Escuché: …» for context.
+            // The quotes first, then word by word, all while drawing (1.41.0).
             val heard = stringResource(R.string.overlay_heard, it)
-            Text("\u00AB$it\u00BB", color = colors.onSurface, style = MaterialTheme.typography.titleMedium,
-              maxLines = 3, overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.reveal(reducedMotion, 0).semantics { contentDescription = heard }
-                .testTag("overlay_transcript"))
+            com.example.ui.components.HeardPhrase(it, style = MaterialTheme.typography.titleMedium, color = colors.onSurface,
+              reducedMotion = reducedMotion,
+              modifier = Modifier.semantics { contentDescription = heard }.testTag("overlay_transcript"))
           }
           if (com.example.BuildConfig.DEBUG) state.voiceLatency?.takeIf { it.finalizationMs != null }?.let {
             Text(it.summary(), color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
@@ -788,6 +791,9 @@ private fun HabitChip(
     }
   }
 }
+
+/** How dark the veil behind the panel gets (1.41.0). */
+private const val VEIL_ALPHA = 0.45f
 
 /** [revealIn], or nothing when the system asks for less motion. */
 private fun Modifier.reveal(reducedMotion: Boolean, index: Int, distance: Dp = 14.dp): Modifier =
