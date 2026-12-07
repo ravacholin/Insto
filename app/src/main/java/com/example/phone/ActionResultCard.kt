@@ -29,6 +29,12 @@ data class ActionResultCard(
   val actions: List<InfoAction> = emptyList(),
   /** A remark that is not a failure, in the reason's slot (a voice correction: «La de las 7:00 sigue…»). */
   val note: String? = null,
+  /** 1.45.0: what plays, for the live media card (app, track, artist and its three buttons). */
+  val media: MediaSnapshot? = null,
+  /** 1.45.0: a scene's end (wall clock), for its countdown. */
+  val endsAt: Long? = null,
+  /** 1.45.0: the error of a step that failed (a scene's), whose one-touch fix the card offers. */
+  val fixError: String? = null,
 )
 
 /** What a «Deshacer» puts back. Only what is really reversible; never a message, a call or an app opened. */

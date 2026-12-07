@@ -156,19 +156,53 @@ internal class PanelActionResults(
     correction: com.example.phone.ActionCorrection? = null): ActionResultCard {
     val kind = ResultUndoPolicy.kind(command, result.executionData)
     val previous = correction?.previous as? PhoneCommand.Platform
-    val reversal: PanelReversal? = if (!ResultUndoPolicy.offered(kind, observation.verdict)) {
+    val state: PanelReversal? = if (!ResultUndoPolicy.offered(kind, observation.verdict)) {
       // A corrected brightness: Android does not report it back, so «Deshacer» sets the value before the correction.
       if (previous != null && result.outcome == PhoneActionOutcome.COMPLETED && observation.verdict != OutcomeVerdict.NOT_ACHIEVED)
         PanelReversal.Reapply(previous) else null
     }
       else if (kind == UndoKind.CALENDAR_EVENT) result.executionData?.let { PanelReversal.Calendar(it) }
       else probe?.capture?.let { InstinctUndoActions.complete(it, result, observation) }?.let { PanelReversal.State(it) }
+    val reversal = state ?: runAgainst(command, result, observation)
     val until = reversal?.let { SystemClock.elapsedRealtime() + ResultUndoPolicy.WINDOW_MILLIS }
     if (reversal != null) pendingUndo = PendingUndo(command, reversal, id)
     val card = ResultCardText.of(observation.verdict, command, result.message, observation.detail, until).copy(id = id)
-    return if (correction == null || observation.verdict == OutcomeVerdict.NOT_ACHIEVED) card
-      else card.copy(line = correction.summary, note = correction.note)
+    val decorated = decorate(command, result, observation, card)
+    return if (correction == null || observation.verdict == OutcomeVerdict.NOT_ACHIEVED) decorated
+      else decorated.copy(line = correction.summary, note = correction.note)
   }
+
+  /**
+   * 1.45.0: «Deshacer» for what Android does not read back the usual way: play after a pause and the other way round
+   * (on the same app), and the end of a scene, which puts back its photo. Never after a failure.
+   */
+  private fun runAgainst(command: PhoneCommand, result: PhoneActionResult, observation: Observation): PanelReversal? {
+    if (observation.verdict == OutcomeVerdict.NOT_ACHIEVED) return null
+    return when (command) {
+      is PhoneCommand.Media -> com.example.phone.MediaCommandParser.opposite(command.operation)?.let { op ->
+        PanelReversal.Run(PhoneCommand.Media(op, com.example.phone.MediaNow.packageOf(result.executionData) ?: command.packageName))
+      }
+      is PhoneCommand.Scene -> if (!command.end && result.outcome == PhoneActionOutcome.COMPLETED)
+        PanelReversal.Run(PhoneCommand.Scene(command.name, end = true)) else null
+      else -> null
+    }
+  }
+
+  /** 1.45.0: the live media card (what plays, its buttons) and a scene's card (its steps, countdown and fix). */
+  private fun decorate(command: PhoneCommand, result: PhoneActionResult, observation: Observation, card: ActionResultCard): ActionResultCard =
+    when (command) {
+      is PhoneCommand.Media -> {
+        val pkg = com.example.phone.MediaNow.packageOf(result.executionData)
+        val media = pkg?.let { runCatching { com.example.phone.MediaNow.snapshot(app, it) }.getOrNull() }
+        if (media == null || observation.verdict == OutcomeVerdict.NOT_ACHIEVED) card else card.copy(media = media)
+      }
+      is PhoneCommand.Scene -> if (command.end) card else card.copy(
+        title = if (observation.verdict == OutcomeVerdict.NOT_ACHIEVED) card.title else com.example.phone.SceneText.title(command.name),
+        line = result.message.substringAfter(": ", result.message),
+        endsAt = com.example.phone.SceneRestore.endsAt(result.executionData)?.takeIf { it > 0 },
+        fixError = com.example.phone.SceneRestore.fix(result.executionData))
+      else -> card
+    }
 
   /**
    * After an Omniremote order: actions on the same device, from the controls Omniremote declared for it (its cached

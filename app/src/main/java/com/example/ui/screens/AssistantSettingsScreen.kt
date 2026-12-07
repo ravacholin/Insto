@@ -278,6 +278,14 @@ internal fun AssistantSettingsScreen(
       SettingsEntry("places", "Lugares", "Casa y trabajo, con su wifi", "casa trabajo wifi ubicación llegar salir") {
         PlacesSettingsSection()
       },
+      SettingsEntry("scenes", "Escenas", "Modo clase, modo rodaje: varios ajustes con una frase",
+        "escenas modo clase rodaje no molestar brillo timbre pasos") {
+        ScenesSettingsSection()
+      },
+      SettingsEntry("routes", "Cómo llegar", "Cuánto tardás y «llevame», con Google Routes",
+        "cuanto tardo llevame ruta colectivo auto caminando bici maps google routes clave") {
+        RouteSettingsSection()
+      },
       SettingsEntry("reminders", "Recordatorios", "Avisos cuando pasa algo en el teléfono",
         "recordame avisame cuando desbloquee auriculares cargador wifi batería") {
         UserRemindersSettingsSection()

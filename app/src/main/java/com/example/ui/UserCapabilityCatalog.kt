@@ -45,6 +45,8 @@ object UserCapabilityCatalog {
     PHRASES,
     CATALOG,
     NOW,
+    /** 1.45.0: a scene by its name; the test gives it one («clase»), the panel shows the person's own. */
+    SCENE,
     /** Goes to the model: excluded from the parser test. */
     AI,
     /** Goes to Instinct: excluded from the parser test. */
@@ -61,6 +63,19 @@ object UserCapabilityCatalog {
   )
 
   data class Category(val key: String, val title: String, val keywords: String, val capabilities: List<Capability>)
+
+  /**
+   * 1.45.0: the examples with the person's own data, where the capability has some: their scenes, their saved places
+   * and the trips to them. The fixed examples otherwise.
+   */
+  fun examples(capability: Capability, scenes: List<String>, places: List<String>): List<String> = when {
+    capability.path == Path.SCENE && scenes.isNotEmpty() -> com.example.phone.SceneText.title(scenes.first()).let { title ->
+      listOf(title, "$title por dos horas", "Terminá ${title.lowercase()}")
+    }
+    capability.title == "Cuánto tardo" && places.isNotEmpty() ->
+      places.take(2).map { "¿Cuánto tardo ${if (it == "trabajo") "al trabajo" else "a $it"}?" } + capability.examples.last()
+    else -> capability.examples
+  }
 
   private fun platform(vararg actions: PlatformAction): (PhoneCommand) -> Boolean = { it is PhoneCommand.Platform && it.action in actions }
 
@@ -79,11 +94,14 @@ object UserCapabilityCatalog {
       Capability("Marcador", listOf("Abrí el marcador"), accepts = platform(PlatformAction.DIALER_OPEN)),
       Capability("Mensajes a Instinct por WhatsApp", listOf("Instinct, ayudame a estudiar"), path = Path.INSTINCT),
     )),
-    Category("media", "Música y multimedia", "musica cancion canciones multimedia youtube spotify volumen reproducir pausar", listOf(
+    Category("media", "Música y multimedia", "musica cancion canciones multimedia youtube spotify volumen reproducir pausar adelantar atrasar sonando escuchando", listOf(
       Capability("Buscar música", listOf("Poné música de Soda Stereo", "Buscá jazz en YouTube"),
         accepts = { it is PhoneCommand.MusicSearch || it is PhoneCommand.YouTubeSearch || it is PhoneCommand.SpotifySearch }),
-      Capability("Controlar lo que suena", listOf("Pausá la música", "Siguiente canción"), Requirement.NOTIFICATION_ACCESS,
-        accepts = { it is PhoneCommand.Media && it.operation in setOf(MediaOp.PAUSE, MediaOp.NEXT, MediaOp.PLAY, MediaOp.PREVIOUS) }),
+      Capability("Controlar lo que suena", listOf("Pausá la música", "Siguiente canción", "Adelantá treinta segundos"), Requirement.NOTIFICATION_ACCESS,
+        accepts = { it is PhoneCommand.Media && it.operation in setOf(MediaOp.PAUSE, MediaOp.NEXT, MediaOp.PLAY, MediaOp.PREVIOUS,
+          MediaOp.SEEK_FORWARD, MediaOp.SEEK_BACK) }),
+      Capability("Qué suena y lo de antes", listOf("¿Qué está sonando?", "Poné lo que estaba escuchando"), Requirement.NOTIFICATION_ACCESS,
+        accepts = { it is PhoneCommand.Media && it.operation in setOf(MediaOp.STATUS, MediaOp.RESUME_LAST) }),
       Capability("Volumen", listOf("Poné el volumen al cincuenta por ciento", "Subí el volumen"), accepts = { it is PhoneCommand.Volume }),
       Capability("Música para el momento", listOf("Poné algo tranquilo para concentrarme"), Requirement.AI_KEY, Path.AI),
     )),
@@ -120,14 +138,17 @@ object UserCapabilityCatalog {
       Capability("Buscar un contacto", listOf("Buscá el contacto José Pérez"), Requirement.CONTACTS,
         accepts = platform(PlatformAction.CONTACT_SEARCH, PlatformAction.CONTACT_PHONES)),
     )),
-    Category("modes", "Modos del teléfono", "modos modo silencio no molestar linterna vibrar wifi bluetooth", listOf(
+    Category("modes", "Modos del teléfono", "modos modo silencio no molestar linterna vibrar wifi bluetooth escenas escena clase rodaje", listOf(
+      Capability("Escenas", listOf("Modo clase", "Modo clase por dos horas", "Terminá modo clase"), path = Path.SCENE),
       Capability("Silencio por un rato", listOf("Silenciá el teléfono durante una hora", "No molestar por 30 minutos"),
         accepts = { it is PhoneCommand.TemporaryMode && it.kind in setOf(ModeKind.SILENT, ModeKind.DND) }),
       Capability("No molestar", listOf("Activá No molestar", "Desactivá No molestar"), accepts = platform(PlatformAction.DND_ON, PlatformAction.DND_OFF)),
       Capability("Linterna", listOf("Prendé la linterna", "Apagá la linterna"), accepts = { it is PhoneCommand.Torch }),
     )),
-    Category("navigation", "Navegación", "navegacion llevame mapa mapas ir como llego cerca", listOf(
-      Capability("Cómo llegar", listOf("Llevame a Plaza de Mayo", "Llevame a pie a Retiro"), accepts = { it is PhoneCommand.Navigate }),
+    Category("navigation", "Navegación", "navegacion llevame mapa mapas ir como llego cerca cuanto tardo colectivo caminando bici auto", listOf(
+      Capability("Cuánto tardo", listOf("¿Cuánto tardo a casa?", "¿Cuánto tardo en colectivo a Plaza de Mayo?"), Requirement.LOCATION,
+        accepts = { it is PhoneCommand.Route }),
+      Capability("Llevame", listOf("Llevame a Plaza de Mayo", "Llevame a pie a Retiro"), accepts = { it is PhoneCommand.Navigate }),
       Capability("Buscar cerca", listOf("Buscá farmacias cerca"), accepts = { it is PhoneCommand.MapSearch }),
     )),
     Category("apps", "Apps y accesos directos", "apps app aplicaciones abrir accesos directos atajos ajustes camara", listOf(

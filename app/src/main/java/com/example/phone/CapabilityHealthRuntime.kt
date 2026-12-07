@@ -412,6 +412,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       is PhoneCommand.Volume -> "volume"
       is PhoneCommand.Torch -> "torch"
       is PhoneCommand.Media -> "media"
+      is PhoneCommand.Scene -> "scene"
       is PhoneCommand.TemporaryMode, PhoneCommand.EndMode -> "temporary_mode"
       is PhoneCommand.OpenApp -> "open_app"
       is PhoneCommand.CalendarEvent -> "calendar_create"

@@ -44,6 +44,8 @@ internal object PhoneReadiness {
       is PanelFix.Permission -> granted(context, fix.permission)
       PanelFix.Accessibility -> com.example.assist.PingAutoSendAccessibilityService.isEnabled(context)
       PanelFix.NotificationAccess -> notificationAccess(context)
+      PanelFix.DndAccess -> context.getSystemService(android.app.NotificationManager::class.java).isNotificationPolicyAccessGranted
+      PanelFix.WriteSettings -> Settings.System.canWrite(context)
       is PanelFix.ProviderKey -> when (fix.provider) {
         PanelFix.Provider.GROQ -> com.example.speech.GroqKeyStore(context).readValue() != null
         PanelFix.Provider.GEMINI -> com.example.phone.GeminiSettings(context).hasUsableKey()
@@ -90,6 +92,9 @@ internal object PhoneReadiness {
     when (fix) {
       PanelFix.Accessibility -> AccessibilitySetup.open(context)
       PanelFix.NotificationAccess -> context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+      PanelFix.DndAccess -> context.startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+      PanelFix.WriteSettings -> context.startActivity(Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS,
+        Uri.fromParts("package", context.packageName, null)))
       is PanelFix.ProviderKey -> context.startActivity(Intent(context, GroqSettingsActivity::class.java)
         .putExtra(GroqSettingsActivity.EXTRA_PROVIDER, if (fix.provider == PanelFix.Provider.GEMINI)
           GroqSettingsActivity.PROVIDER_GEMINI else GroqSettingsActivity.PROVIDER_GROQ))

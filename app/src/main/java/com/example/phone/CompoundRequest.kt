@@ -108,10 +108,11 @@ object CompoundChainPolicy {
     is PhoneCommand.Alarm, is PhoneCommand.Timer, is PhoneCommand.Volume, is PhoneCommand.Torch, is PhoneCommand.TemporaryMode,
     PhoneCommand.EndMode, is PhoneCommand.Media, is PhoneCommand.OpenApp, is PhoneCommand.Navigate, is PhoneCommand.MapSearch,
     is PhoneCommand.YouTubeSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch, is PhoneCommand.CalendarEvent,
-    is PhoneCommand.Settings, is PhoneCommand.Camera, is PhoneCommand.ClockList -> true
+    is PhoneCommand.Settings, is PhoneCommand.Camera, is PhoneCommand.ClockList, is PhoneCommand.Scene -> true
     is PhoneCommand.Platform -> command.action in setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON,
       PlatformAction.DND_ON, PlatformAction.DND_OFF, PlatformAction.BRIGHTNESS)
-    is PhoneCommand.Dial, is PhoneCommand.SavePlace, is PhoneCommand.Stopwatch -> false
+    // A route answers on its own card (1.45.0); «llevame» is a Navigate.
+    is PhoneCommand.Dial, is PhoneCommand.SavePlace, is PhoneCommand.Stopwatch, is PhoneCommand.Route -> false
   }
 
   /**
@@ -171,7 +172,12 @@ object CompoundChainPolicy {
       MediaOp.NEXT -> "Siguiente"
       MediaOp.PREVIOUS -> "Anterior"
       MediaOp.STATUS -> "Qué suena"
+      MediaOp.SEEK_FORWARD -> "Adelantar ${duration(command.seconds)}"
+      MediaOp.SEEK_BACK -> "Atrasar ${duration(command.seconds)}"
+      MediaOp.RESUME_LAST -> "Lo que escuchabas"
     }
+    is PhoneCommand.Scene -> (if (command.end) "Fin de " else "") + SceneText.title(command.name) +
+      (if (command.seconds > 0) " ${duration(command.seconds)}" else "")
     is PhoneCommand.OpenApp -> command.name.replaceFirstChar { it.titlecase(Locale.ROOT) }
     else -> summary(command)
   }

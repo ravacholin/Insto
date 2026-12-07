@@ -278,6 +278,8 @@ object InstinctProposalValidator {
     is PhoneCommand.Media, is PhoneCommand.OpenApp, is PhoneCommand.ClockList,
     is PhoneCommand.MusicSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.YouTubeSearch,
     is PhoneCommand.CalendarEvent -> true
+    // 1.45.0: one of the person's scenes (its WhatsApp and Instinct steps ask, under ESCENAS' autonomy).
+    is PhoneCommand.Scene -> true
     // Silence, vibrate and Do not disturb, with or without a restoration time. A temporary media volume is not.
     is PhoneCommand.TemporaryMode -> command.kind == ModeKind.SILENT || command.kind == ModeKind.DND
     // The grammar expresses silence, vibrate and Do not disturb without a duration as platform actions.

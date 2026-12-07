@@ -14,6 +14,10 @@ sealed interface PanelFix {
   data class Permission(val permission: String, val name: String) : PanelFix
   data object Accessibility : PanelFix
   data object NotificationAccess : PanelFix
+  /** 1.45.0: «Acceso a No molestar» (scenes, silence). */
+  data object DndAccess : PanelFix
+  /** 1.45.0: «Modificar ajustes del sistema» (the brightness of a scene). */
+  data object WriteSettings : PanelFix
   data class ProviderKey(val provider: Provider) : PanelFix
   data object LocationAlways : PanelFix
   /** Internet missing: «Reintentar», or «Mandarlo cuando haya conexión» when the request can wait (PendingRequests). */
@@ -46,6 +50,7 @@ object PanelErrors {
     "No se habilitó la cámara." to PanelFix.Permission(CAMERA, "cámara"),
     "No se habilitaron los contactos." to PanelFix.Permission(CONTACTS, "contactos"),
     "Falta el permiso de ubicación para reconocer el wifi" to PanelFix.Permission(LOCATION, "ubicación"),
+    "Falta el permiso de ubicación para calcular cuánto tardás." to PanelFix.Permission(LOCATION, "ubicación"),
     "Para avisarte sin el wifi" to PanelFix.LocationAlways,
     // Services of Android.
     "Activá la Accesibilidad de Insto" to PanelFix.Accessibility,
@@ -53,6 +58,8 @@ object PanelErrors {
     "Android indica que Accesibilidad está habilitada" to PanelFix.Accessibility,
     "Falta el acceso a notificaciones de Insto" to PanelFix.NotificationAccess,
     "Habilitá el acceso a notificaciones para controlar sesiones multimedia." to PanelFix.NotificationAccess,
+    "Habilitá el acceso a No molestar" to PanelFix.DndAccess,
+    "Habilitá el acceso para modificar el brillo" to PanelFix.WriteSettings,
     // Providers.
     "Configurá tu clave de Groq" to PanelFix.ProviderKey(PanelFix.Provider.GROQ),
     "Groq rechazó la clave." to PanelFix.ProviderKey(PanelFix.Provider.GROQ),
@@ -72,6 +79,8 @@ object PanelErrors {
     // Places of Insto's Ajustes.
     "Primero guardá la dirección" to PanelFix.OpenSettings("places"),
     "No pude abrir las frases aprendidas." to PanelFix.OpenSettings("phrases"),
+    "No tengo una escena llamada" to PanelFix.OpenSettings("scenes"),
+    "Configurá la clave de Google Routes" to PanelFix.OpenSettings("routes"),
     // No fix possible: shown as before.
     "Desbloqueá el teléfono" to null,
     "Groq alcanzó su cuota" to null,
@@ -97,6 +106,8 @@ object PanelErrors {
     is PanelFix.Permission -> "Dar permiso de ${fix.name}"
     PanelFix.Accessibility -> "Activar Accesibilidad"
     PanelFix.NotificationAccess -> "Activar acceso a notificaciones"
+    PanelFix.DndAccess -> "Permitir No molestar"
+    PanelFix.WriteSettings -> "Permitir cambiar el brillo"
     is PanelFix.ProviderKey -> "Configurar ${fix.provider.label}"
     PanelFix.LocationAlways -> "Permitir la ubicación todo el tiempo"
     PanelFix.Network -> if (canWait) "Mandarlo cuando haya conexión" else "Reintentar"
@@ -107,7 +118,7 @@ object PanelErrors {
   /** Whether the fix takes the person to another screen of Android (or of Insto) and back. */
   fun leavesPanel(fix: PanelFix): Boolean = when (fix) {
     PanelFix.Accessibility, PanelFix.NotificationAccess, is PanelFix.ProviderKey, PanelFix.LocationAlways,
-    is PanelFix.OpenSettings -> true
+    is PanelFix.OpenSettings, PanelFix.DndAccess, PanelFix.WriteSettings -> true
     else -> false
   }
 }

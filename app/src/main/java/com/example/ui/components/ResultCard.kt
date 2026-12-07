@@ -15,6 +15,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.Surface
@@ -66,8 +70,26 @@ fun ResultCard(
   onUndo: () -> Unit,
   modifier: Modifier = Modifier,
   onAction: (com.example.phone.InfoAction) -> Unit = {},
+  /** 1.45.0: the one-touch fix of a step that failed ([ActionResultCard.fixError]). */
+  onFix: (com.example.ui.PanelFix) -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
+  // 1.45.0: the live media card follows the session while it is on screen; a scene's card counts down.
+  val context = androidx.compose.ui.platform.LocalContext.current
+  var live by remember(card.id, card.media) { mutableStateOf(card.media) }
+  val watched = card.media?.packageName
+  if (watched != null) androidx.compose.runtime.DisposableEffect(card.id, watched) {
+    val watch = com.example.phone.MediaNow.watch(context, watched) { snapshot -> live = snapshot ?: live?.copy(playing = false) }
+    onDispose { runCatching { watch?.close() } }
+  }
+  var wallNow by remember(card.id) { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(card.id, card.endsAt) {
+    if (card.endsAt == null) return@LaunchedEffect
+    while (true) { wallNow = System.currentTimeMillis(); delay(15_000) }
+  }
+  val countdown = card.endsAt?.let { com.example.phone.SceneText.remaining(it, wallNow) }
+  val fix = card.fixError?.let(com.example.ui.PanelErrors::fixFor)
+  val media = live
   val failed = card.verdict == OutcomeVerdict.NOT_ACHIEVED
   val reduced = rememberReducedMotion()
   var undoOpen by remember(card) { mutableStateOf(ResultUndoPolicy.open(card, SystemClock.elapsedRealtime())) }
@@ -115,17 +137,18 @@ fun ResultCard(
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.cascadeIn(cascade, 0).fillMaxWidth().clearAndSetSemantics {
           liveRegion = LiveRegionMode.Polite
-          contentDescription = listOfNotNull(card.title, card.line, card.reason ?: card.note).joinToString(". ")
+          contentDescription = listOfNotNull(media?.let(::mediaTitle) ?: card.title, media?.line ?: card.line,
+            card.reason ?: card.note ?: countdown).joinToString(". ")
         }) {
         (if (card.verifying) AssistPhase.EXECUTING else glyphOf(card.verdict))?.let { PhaseGlyph(it) }
         Column(Modifier.weight(1f)) {
           // «Comprobando…» is discreet: the secondary color until Android reports the new state.
-          Text(card.title, style = MaterialTheme.typography.titleSmall,
+          Text(media?.let(::mediaTitle) ?: card.title, style = MaterialTheme.typography.titleSmall,
             color = if (failed) colors.error else if (card.verifying) colors.onSurfaceVariant else colors.onSurface,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
-          Text(card.line, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          Text(media?.line ?: card.line, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
           // The reason's slot is always there, empty or not: the card never changes height.
-          Text((card.reason ?: card.note).orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+          Text((card.reason ?: card.note ?: countdown).orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
@@ -134,9 +157,36 @@ fun ResultCard(
         modifier = Modifier.cascadeIn(cascade, 1)) {
         OutlinedButton(onClick = onPrimary, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 40.dp)
           .testTag("overlay_result_primary")) { Text(primaryLabel) }
+        // 1.45.0: the media card's three buttons, on the session that played; they follow its state.
+        if (media != null) {
+          val controls = listOf(
+            Triple(com.example.phone.MediaOp.PREVIOUS, androidx.compose.material.icons.Icons.Filled.SkipPrevious, "Anterior"),
+            if (media.playing) Triple(com.example.phone.MediaOp.PAUSE, androidx.compose.material.icons.Icons.Filled.Pause, "Pausa")
+            else Triple(com.example.phone.MediaOp.PLAY, androidx.compose.material.icons.Icons.Filled.PlayArrow, "Seguir"),
+            Triple(com.example.phone.MediaOp.NEXT, androidx.compose.material.icons.Icons.Filled.SkipNext, "Siguiente"),
+          )
+          controls.forEach { (op, icon, label) ->
+            com.example.ui.theme.IconButton(onClick = {
+              if (com.example.phone.MediaNow.control(context, media.packageName, op) && op != com.example.phone.MediaOp.NEXT &&
+                op != com.example.phone.MediaOp.PREVIOUS) live = media.copy(playing = op == com.example.phone.MediaOp.PLAY)
+            }, enabled = when (op) {
+              com.example.phone.MediaOp.PREVIOUS -> media.canPrevious
+              com.example.phone.MediaOp.NEXT -> media.canNext
+              else -> true
+            }, modifier = Modifier.testTag("overlay_result_media")) {
+              androidx.compose.material3.Icon(icon, contentDescription = label)
+            }
+          }
+        }
+        // A step that failed for lack of a permission (a scene's): its fix, one touch.
+        if (fix != null && !(undoOpen && !card.isUndo && media != null)) {
+          TextButton(onClick = { onFix(fix) }, modifier = Modifier.testTag("overlay_result_fix")) {
+            Text(com.example.ui.PanelErrors.label(fix), maxLines = 1, overflow = TextOverflow.Ellipsis)
+          }
+        }
         // No disabled «Deshacer»: when it cannot be undone, there is no button at all.
         // Follow-ups on the device just used (Omniremote): never together with «Deshacer», at most two.
-        if (!(undoOpen && !card.isUndo)) card.actions.take(2).forEach { action ->
+        if (!(undoOpen && !card.isUndo) && media == null && fix == null) card.actions.take(2).forEach { action ->
           TextButton(onClick = { onAction(action) }, modifier = Modifier.testTag("overlay_result_action")) {
             Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
@@ -156,6 +206,9 @@ fun ResultCard(
 
 private val CARD_HEIGHT = 148.dp
 private const val FLASH_MILLIS = 600
+
+/** «Spotify · Sonando». */
+private fun mediaTitle(media: com.example.phone.MediaSnapshot): String = media.app + " · " + if (media.playing) "Sonando" else "En pausa"
 
 private fun glyphOf(verdict: OutcomeVerdict): AssistPhase? = when (verdict) {
   OutcomeVerdict.VERIFIED -> AssistPhase.DONE

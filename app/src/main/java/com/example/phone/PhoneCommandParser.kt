@@ -56,6 +56,10 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     val original = normalize(text)
     val s = canonicalRequest(original)
     if (s in listOf("cancelar", "cancela", "olvidalo", "nada", "dejalo")) return PhoneRoute.Cancel
+    // 1.45.0: media, scenes and «¿cuánto tardo a X?», whole phrases read before the rest of the grammar.
+    MediaCommandParser.parse(s)?.let { return it }
+    SceneParser.parse(s)?.let { return it }
+    RouteParser.parse(s)?.let { return it }
     val registry = LocalIntentRegistry.default
     val phrase = registry.matchPhrase(s)
     if (phrase is PhoneRoute.Local) return phrase

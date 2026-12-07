@@ -38,6 +38,10 @@
         <package android:name="com.aistudio.omnitvremote.qvrtm" />
         <package android:name="com.google.android.youtube" />
         <package android:name="com.spotify.music" />
+        <!-- «Llevame» (1.45.0): Maps' navigation, or any map app through geo:. -->
+        <package android:name="com.google.android.apps.maps" />
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="geo" /></intent>
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="google.navigation" /></intent>
         <intent><action android:name="android.intent.action.CALL" /><data android:scheme="tel" /></intent>
         <intent><action android:name="android.media.action.IMAGE_CAPTURE" /></intent>
         <intent><action android:name="android.media.action.VIDEO_CAPTURE" /></intent>
@@ -106,6 +110,14 @@
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Observe user changes to a temporary phone setting until its scheduled restoration" />
         </service>
         <receiver android:name=".phone.TemporaryModeReceiver" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <receiver android:name=".phone.SceneReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />

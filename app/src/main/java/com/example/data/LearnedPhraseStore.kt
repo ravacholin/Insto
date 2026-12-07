@@ -702,7 +702,9 @@ class LearnedPhraseStore internal constructor(
     internal fun allowsManual(command: PhoneCommand): Boolean = allows(command) || when (command) {
       is PhoneCommand.Timer, is PhoneCommand.ClockList, is PhoneCommand.Navigate, is PhoneCommand.MapSearch,
       is PhoneCommand.YouTubeSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch,
-      is PhoneCommand.Settings, PhoneCommand.EndMode -> true
+      is PhoneCommand.Settings, PhoneCommand.EndMode, is PhoneCommand.Route -> true
+      // 1.45.0: a scene without a fixed end (a duration is relative, like a timer).
+      is PhoneCommand.Scene -> command.name.isNotBlank()
       is PhoneCommand.Alarm -> command.date == null
       is PhoneCommand.TemporaryMode -> command.deadlineMillis == null
       is PhoneCommand.Platform -> when (command.action) {

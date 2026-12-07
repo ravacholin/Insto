@@ -17,6 +17,7 @@ import com.example.phone.PlatformAction
 import com.example.phone.UserReminderParser
 import com.example.phone.UserReminderRequest
 import com.example.phone.WeatherIntentParser
+import com.example.phone.SceneParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -48,6 +49,8 @@ class UserCapabilityCatalogTest {
     UserCapabilityCatalog.Path.PHRASES -> PhraseVoiceCommands.parse(example, parser) != null
     UserCapabilityCatalog.Path.CATALOG -> UserCapabilityCatalog.parseVoice(example) != null
     UserCapabilityCatalog.Path.NOW -> NowStrip.parseVoice(example)
+    UserCapabilityCatalog.Path.SCENE -> SceneParser.parse(PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(example)),
+      listOf(SceneParser.Entry("clase", setOf("clase")))) is PhoneRoute.Local
     UserCapabilityCatalog.Path.AI, UserCapabilityCatalog.Path.INSTINCT -> error("excluded")
   }
 

@@ -62,6 +62,7 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
     when (item.kind) {
       NowStrip.Kind.TIMER -> run(PhoneCommand.Platform(PlatformAction.TIMER_DISMISS))
       NowStrip.Kind.MODE -> run(PhoneCommand.EndMode)
+      NowStrip.Kind.SCENE -> item.detail?.let { run(PhoneCommand.Scene(it, end = true)) }
       NowStrip.Kind.PENDING -> item.detail?.let { host.runPending(it) }
       NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> item.detail?.let { id ->
         scope.launch {

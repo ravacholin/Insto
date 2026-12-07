@@ -167,7 +167,13 @@ private fun CapabilityBlock(
   val tone = if (needs != null) colors.onSurfaceVariant.copy(alpha = 0.6f) else colors.onSurface
   Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
     Text(capability.title, style = MaterialTheme.typography.titleSmall, color = tone)
-    capability.examples.forEach { example ->
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val personal = androidx.compose.runtime.remember(capability) {
+      UserCapabilityCatalog.examples(capability,
+        runCatching { com.example.phone.SceneStore(context).read().map { it.name } }.getOrDefault(emptyList()),
+        runCatching { com.example.phone.SavedPlacesRepository(context).aliases() }.getOrDefault(emptyList()))
+    }
+    personal.forEach { example ->
       Text("«$example»", style = MaterialTheme.typography.bodyMedium,
         color = if (needs != null) tone else colors.onSurfaceVariant,
         modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp)

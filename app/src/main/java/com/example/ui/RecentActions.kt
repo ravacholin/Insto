@@ -103,7 +103,8 @@ enum class ActionIcon { TIMER, ALARM, VOLUME, BRIGHTNESS, TORCH, MEDIA, MODE, EV
       is PhoneCommand.Volume -> VOLUME
       is PhoneCommand.Torch -> TORCH
       is PhoneCommand.Media, is PhoneCommand.MusicSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.YouTubeSearch -> MEDIA
-      is PhoneCommand.TemporaryMode, PhoneCommand.EndMode -> MODE
+      is PhoneCommand.TemporaryMode, PhoneCommand.EndMode, is PhoneCommand.Scene -> MODE
+      is PhoneCommand.Route -> MAP
       is PhoneCommand.CalendarEvent -> EVENT
       is PhoneCommand.OpenApp, is PhoneCommand.Camera, is PhoneCommand.Settings -> APP
       is PhoneCommand.Navigate, is PhoneCommand.MapSearch -> MAP

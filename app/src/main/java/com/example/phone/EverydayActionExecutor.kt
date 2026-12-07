@@ -59,6 +59,7 @@ internal class EverydayActionExecutor(private val context: Context) {
       }
       else -> command
     }
+    if (resolved is PhoneCommand.Navigate) navigate(resolved)?.let { return it }
     val spec = NativeIntentSpec.forCommand(resolved) ?: return PhoneActionResult("No pude preparar ese pedido del teléfono.", outcome = PhoneActionOutcome.REJECTED)
     val intent = Intent(spec.action).apply {
       setDataAndType(spec.dataUri?.let(Uri::parse), spec.mimeType)
@@ -107,5 +108,24 @@ internal class EverydayActionExecutor(private val context: Context) {
       else -> "Búsqueda abierta en Maps."
     }
     return PhoneActionResult(message, outcome = PhoneActionOutcome.HANDOFF)
+  }
+
+  /**
+   * «Llevame» (1.45.0): navigation already started in Maps; without Maps, the generic `geo:` for any map app. Public
+   * transport (no navigation mode) and anything else go on to the directions URL. Null: not handled here.
+   */
+  private fun navigate(command: PhoneCommand.Navigate): PhoneActionResult? {
+    fun start(spec: NativeIntentSpec?, packageName: String?): Boolean {
+      spec ?: return false
+      val intent = Intent(spec.action, Uri.parse(spec.dataUri)).setPackage(packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+      if (intent.resolveActivity(context.packageManager) == null) return false
+      return runCatching { context.startActivity(intent) }.isSuccess
+    }
+    val mapsInstalled = runCatching { context.packageManager.getPackageInfo(NativeIntentSpec.MAPS_PACKAGE, 0) }.isSuccess
+    if (mapsInstalled && start(NativeIntentSpec.navigation(command), NativeIntentSpec.MAPS_PACKAGE))
+      return PhoneActionResult("Navegación iniciada en Maps.", outcome = PhoneActionOutcome.HANDOFF, launchedAppPackage = NativeIntentSpec.MAPS_PACKAGE)
+    if (!mapsInstalled && start(NativeIntentSpec.geo(command.destination), null))
+      return PhoneActionResult("Destino abierto en tu app de mapas.", outcome = PhoneActionOutcome.HANDOFF)
+    return null
   }
 }
