@@ -12,7 +12,7 @@ import com.example.phone.WeatherIntentParser
  * writing a request. Every option builds a command that [LearnedPhraseStore.allowsManual] accepts.
  */
 object PhraseActions {
-  enum class Input { NONE, PERCENT, MINUTES, APP, ROUTINE, PLACE, SEARCH }
+  enum class Input { NONE, PERCENT, MINUTES, APP, ROUTINE, PLACE, SEARCH, SCENE, SECONDS }
 
   data class Option(
     val id: String,
@@ -50,6 +50,18 @@ object PhraseActions {
     fixed("media_pause", "Música y video", "Pausar", PhoneCommand.Media(MediaOp.PAUSE)),
     fixed("media_next", "Música y video", "Siguiente", PhoneCommand.Media(MediaOp.NEXT)),
     fixed("media_previous", "Música y video", "Anterior", PhoneCommand.Media(MediaOp.PREVIOUS)),
+    // 1.45.0: what plays, the last thing heard and a seek.
+    fixed("media_status", "Música y video", "Decir qué está sonando", PhoneCommand.Media(MediaOp.STATUS)),
+    fixed("media_resume_last", "Música y video", "Poner lo que estaba escuchando", PhoneCommand.Media(MediaOp.RESUME_LAST)),
+    Option("media_forward", "Música y video", "Adelantar unos segundos", Input.SECONDS) { value ->
+      value.toIntOrNull()?.takeIf { it in 1..3600 }?.let { PhoneCommand.Media(MediaOp.SEEK_FORWARD, seconds = it) }
+    },
+    Option("media_back", "Música y video", "Atrasar unos segundos", Input.SECONDS) { value ->
+      value.toIntOrNull()?.takeIf { it in 1..3600 }?.let { PhoneCommand.Media(MediaOp.SEEK_BACK, seconds = it) }
+    },
+    // 1.45.0: scenes, by the name set in Ajustes › Escenas.
+    Option("scene_on", "Escenas", "Activar una escena", Input.SCENE) { value -> text(value)?.let { PhoneCommand.Scene(it) } },
+    Option("scene_off", "Escenas", "Terminar una escena", Input.SCENE) { value -> text(value)?.let { PhoneCommand.Scene(it, end = true) } },
     Option("spotify_search", "Música y video", "Buscar en Spotify", Input.SEARCH) { value ->
       text(value)?.let { PhoneCommand.SpotifySearch(it) }
     },
@@ -72,6 +84,10 @@ object PhraseActions {
     fixed("stopwatch_reset", "Reloj", "Reiniciar el cronómetro", PhoneCommand.Stopwatch(StopwatchOp.RESET)),
     Option("navigate", "Mapas", "Ir a un lugar", Input.PLACE) { value ->
       text(value)?.let { PhoneCommand.Navigate(it) }
+    },
+    // 1.45.0: «¿cuánto tardo?» to a place, in the default mode.
+    Option("route", "Mapas", "Cuánto tardo a un lugar", Input.PLACE) { value ->
+      text(value)?.let { PhoneCommand.Route(it) }
     },
     platform("battery", "Teléfono", "Decir el nivel de batería", PlatformAction.BATTERY),
     platform("notifications", "Teléfono", "Leer las notificaciones", PlatformAction.NOTIFICATION_LIST),
@@ -96,6 +112,13 @@ object PhraseActions {
     is PhoneCommand.SpotifySearch -> options.first { it.id == "spotify_search" }
     is PhoneCommand.YouTubeSearch -> options.first { it.id == "youtube_search" }
     is PhoneCommand.Navigate -> options.first { it.id == "navigate" }
+    is PhoneCommand.Route -> options.first { it.id == "route" }
+    is PhoneCommand.Scene -> options.first { it.id == if (command.end) "scene_off" else "scene_on" }
+    is PhoneCommand.Media -> when (command.operation) {
+      MediaOp.SEEK_FORWARD -> options.first { it.id == "media_forward" }
+      MediaOp.SEEK_BACK -> options.first { it.id == "media_back" }
+      else -> options.firstOrNull { it.input == Input.NONE && it.build() == command }
+    }
     is PhoneCommand.Platform -> if (command.action == PlatformAction.ROUTINE_RUN) options.first { it.id == "routine_run" }
       else options.firstOrNull { it.input == Input.NONE && it.build() == command }
     else -> options.firstOrNull { it.input == Input.NONE && it.build() == command }

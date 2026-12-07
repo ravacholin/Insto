@@ -13,6 +13,27 @@ data class NativeIntentSpec(
 ) {
   companion object {
     private fun encode(value: String) = URLEncoder.encode(value, "UTF-8")
+    const val MAPS_PACKAGE = "com.google.android.apps.maps"
+
+    /**
+     * «Llevame» (1.45.0): Maps' turn-by-turn navigation already started (`google.navigation:q=…&mode=d|w|b`). Public
+     * transport has no navigation mode: null, and the directions URL ([forCommand]) shows its options.
+     */
+    fun navigation(command: PhoneCommand.Navigate): NativeIntentSpec? {
+      if (command.destination.isBlank() || command.destination.length > 2000) return null
+      val mode = when (command.mode) {
+        TravelMode.DRIVING -> "d"
+        TravelMode.WALKING -> "w"
+        TravelMode.BICYCLING -> "b"
+        TravelMode.TRANSIT -> return null
+      }
+      return NativeIntentSpec("android.intent.action.VIEW", "google.navigation:q=${encode(command.destination)}&mode=$mode",
+        preferredPackage = MAPS_PACKAGE)
+    }
+
+    /** Without Maps: any map app, through the generic `geo:` scheme. */
+    fun geo(destination: String): NativeIntentSpec? = destination.takeIf { it.isNotBlank() && it.length <= 2000 }
+      ?.let { NativeIntentSpec("android.intent.action.VIEW", "geo:0,0?q=${encode(it)}") }
     fun forCommand(command: PhoneCommand): NativeIntentSpec? {
       val payload = when (command) {
         is PhoneCommand.Navigate -> command.destination

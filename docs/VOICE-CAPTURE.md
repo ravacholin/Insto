@@ -210,3 +210,20 @@ conversacionales:
 
 Corpus de 32 frases (`ConversationalNegationTest.negationMetrics`): antes 0 falsos positivos y 8 falsos negativos
 (rectificaciones legítimas rechazadas); ahora 0 y 0. Es un corpus escrito para esta tarea, no habla real.
+
+## Corregir la frase escuchada (1.44.0)
+
+La frase que el panel muestra entre comillas se puede tocar (subrayado punteado gris de 1 dp):
+
+- **Un toque** la pasa al campo de texto con el foco y el cursor al final, y el panel dice «Corregí el texto y
+  envialo.». Lo que esperaba una respuesta (confirmación, opciones, borrador, recordatorio) se descarta sin
+  ejecutar; un audio retenido se borra. Al enviar, la frase corregida se interpreta de cero, primero en local. Si la
+  acción ya se había hecho, el pedido nuevo no la deshace. No hace nada mientras se graba o escucha, mientras se
+  ejecuta una acción ni mientras las palabras todavía están entrando (`HeardPhrase` espera su reloj).
+- **Mantener apretada una palabra** (`PhraseWords.at`) ofrece «Corregir esta palabra», que cambia solo esa
+  (`PhraseWords.replace`) y pasa al campo, y «Recordar cómo se escribe», que la guarda en el vocabulario propio.
+- **Vocabulario propio** (`CustomVocabularyStore`, `custom-vocabulary.json`): hasta 60 palabras de hasta 40
+  caracteres, sin repetidas (sin distinguir tildes ni mayúsculas). `VocabularyHints.build` las pone justo después de
+  los términos fijos y antes de rutinas, lugares, frases y apps, dentro de los 600 caracteres de siempre; la pista se
+  rehace al guardar una. Solo viajan como parte del pedido de transcripción, como los lugares y las rutinas. Se
+  editan en Ajustes → Voz e IA → Reconocimiento e interpretación y la copia de seguridad las restaura sumando.

@@ -2,7 +2,11 @@ package com.example.phone
 
 enum class StopwatchOp { START, PAUSE, RESUME, RESET, STATUS }
 enum class TravelMode { DRIVING, WALKING, BICYCLING, TRANSIT }
-enum class MediaOp { PLAY, PAUSE, STOP, NEXT, PREVIOUS, STATUS }
+/**
+ * 1.45.0: [SEEK_FORWARD] and [SEEK_BACK] move the playing track by [PhoneCommand.Media.seconds]; [RESUME_LAST] plays
+ * the last known session even when it is paused, or opens the last music app used.
+ */
+enum class MediaOp { PLAY, PAUSE, STOP, NEXT, PREVIOUS, STATUS, SEEK_FORWARD, SEEK_BACK, RESUME_LAST }
 enum class MediaApp(val label: String, val packageName: String) {
   SPOTIFY("Spotify", "com.spotify.music"),
   YOUTUBE("YouTube", "com.google.android.youtube"),
@@ -24,7 +28,17 @@ enum class PlatformAction {
 }
 sealed interface PhoneCommand {
   data class Platform(val action: PlatformAction, val argument: String? = null, val percent: Int? = null, val content: String? = null) : PhoneCommand
-  data class Media(val operation: MediaOp, val packageName: String? = null) : PhoneCommand
+  data class Media(val operation: MediaOp, val packageName: String? = null, val seconds: Int = 0) : PhoneCommand
+  /**
+   * A named scene of Ajustes → Escenas (1.45.0), by its name as the person said it: started for [seconds] (0: until it
+   * is ended) or, with [end], ended and its snapshot restored.
+   */
+  data class Scene(val name: String, val seconds: Int = 0, val end: Boolean = false) : PhoneCommand
+  /**
+   * «¿Cuánto tardo a X?» (1.45.0): time and distance to [destination] by [mode] (null: the default of Ajustes). A
+   * choice among several matches carries [rememberAs], the words that asked, so the choice is remembered.
+   */
+  data class Route(val destination: String, val mode: TravelMode? = null, val rememberAs: String? = null) : PhoneCommand
   data class TemporaryMode(val kind: ModeKind, val seconds: Int, val percent: Int = 0, val approximate: Boolean = false, val deadlineMillis: Long? = null) : PhoneCommand
   data object EndMode : PhoneCommand
   data class Navigate(val destination: String, val mode: TravelMode = TravelMode.DRIVING) : PhoneCommand

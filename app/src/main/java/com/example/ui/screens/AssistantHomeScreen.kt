@@ -339,6 +339,8 @@ private fun HomeContent(
       run {
         ReadinessCard(steps, modifier = reveal(2))
       }
+      // La franja «Ahora» (1.44.0): only when something is running; in the car, only its first thing.
+      HomeNowStrip(single = simple, modifier = reveal(2))
 
       // «Latido del timbre»: only while the doorbell is mute.
       DoorbellMutedCard(modifier = reveal(2))
@@ -406,6 +408,9 @@ private fun HomeContent(
           })
         }
       }, modifier = reveal(6).testTag("home_recent_actions")) { Text(stringResource(R.string.home_recent_actions)) }
+      // «Qué puede hacer Insto» (1.44.0), as discreet as the history.
+      TextButton(onClick = { runCatching { context.startActivity(com.example.ui.CapabilitiesActivity.intent(context)) } },
+        modifier = reveal(6).testTag("home_catalog")) { Text("¿Qué podés hacer?") }
     }
   }
 }
@@ -509,6 +514,74 @@ private fun BigTalkButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     }
     Text(stringResource(R.string.home_talk_to_insto), style = MaterialTheme.typography.titleLarge)
   }
+}
+
+/**
+ * The Inicio's strip «Ahora» (1.44.0): read when the Inicio comes back to the front and after each of its own actions,
+ * never on a timer. «Cancelar» and «Terminar ahora» open the panel, which runs them as a spoken order; a pending request
+ * runs there too, through 1.43.0's «Hacer ahora».
+ */
+@Composable
+private fun HomeNowStrip(single: Boolean, modifier: Modifier = Modifier) {
+  val context = LocalContext.current
+  val scope = androidx.compose.runtime.rememberCoroutineScope()
+  var items by remember { mutableStateOf(emptyList<com.example.ui.NowStrip.Item>()) }
+  var expanded by rememberSaveable { mutableStateOf(false) }
+  var generation by remember { mutableStateOf(0) }
+  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { generation++ }
+  LaunchedEffect(generation) {
+    items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      runCatching { com.example.ui.NowStripSources.read(context) }.getOrDefault(emptyList())
+    }
+    if (items.isEmpty()) expanded = false
+  }
+  if (items.isEmpty()) return
+  fun panel(intent: Intent.() -> Unit) = runCatching {
+    context.startActivity(Intent(context, AssistActivity::class.java).apply {
+      intent()
+      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+    })
+  }
+  com.example.ui.components.NowStripView(items, expanded, com.example.ui.components.NowStripActions(
+    onToggle = {
+      if (!expanded) com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.NOW_STRIP_USED)
+      expanded = !expanded
+    },
+    onAct = { item ->
+      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.NOW_STRIP_ACTION)
+      when (item.kind) {
+        com.example.ui.NowStrip.Kind.TIMER, com.example.ui.NowStrip.Kind.MODE ->
+          panel { putExtra(AssistActivity.EXTRA_NOW_ACTION, item.kind.name) }
+        com.example.ui.NowStrip.Kind.SCENE -> panel {
+          putExtra(AssistActivity.EXTRA_NOW_ACTION, item.kind.name)
+          putExtra(AssistActivity.EXTRA_NOW_DETAIL, item.detail)
+        }
+        com.example.ui.NowStrip.Kind.PENDING -> panel {
+          action = com.example.phone.PendingRequestNotice.ACTION_RUN
+          putExtra(com.example.phone.PendingRequestNotice.EXTRA_ID, item.detail)
+        }
+        else -> item.detail?.let { id ->
+          scope.launch {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.ui.NowStripSources.pauseReminder(context, id) }
+            generation++
+          }
+        }
+      }
+    },
+    onDiscard = { item ->
+      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.NOW_STRIP_ACTION)
+      item.detail?.let { id ->
+        scope.launch {
+          kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching { com.example.phone.PendingRequestStore.of(context).remove(id) }
+            com.example.phone.PendingRequestNotice.cancel(context)
+            runCatching { com.example.phone.PendingRequestNotice.watch(context) }
+          }
+          generation++
+        }
+      }
+    },
+  ), modifier = modifier, single = single)
 }
 
 /** One card instead of three status pills: «Todo listo» or «N cosas por activar», leading to the next step. */

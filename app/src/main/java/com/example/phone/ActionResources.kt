@@ -42,6 +42,8 @@ object ActionResources {
     is PhoneCommand.Stopwatch -> setOf("stopwatch")
     is PhoneCommand.Media -> if (command.operation == MediaOp.STATUS) emptySet() else setOf("media")
     is PhoneCommand.MusicSearch -> setOf("media")
+    // 1.45.0: a scene touches all of these at once; its end too.
+    is PhoneCommand.Scene -> setOf("scene", "ringer", "brightness", "media")
     is PhoneCommand.Platform -> when (command.action) {
       PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON,
       PlatformAction.DND_ON, PlatformAction.DND_OFF -> setOf("ringer")

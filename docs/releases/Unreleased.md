@@ -1,4 +1,85 @@
-# Próxima versión de Insto · 1.42.0
+# Insto 1.45.1
+
+Versión Android 62.
+
+- **Caja negra con ubicación del error:** además de los marcos de Insto, guarda los primeros 12 marcos de cada excepción de cualquier paquete (Android, Compose o clases renombradas por R8), que se reconstruyen con el `mapping.txt` de la publicación. Los mensajes de las excepciones se siguen descartando. Antes, en la versión firmada, un cierre quedaba solo como «java.lang.IllegalArgumentException», sin ninguna línea.
+
+# Insto 1.45.0
+
+Versión Android 61. Tres funciones nuevas que reutilizan lo que ya estaba: el parseo local, los pedidos encadenados, la tarjeta de resultado con «Deshacer», la autonomía de Instinct, el catálogo «¿Qué podés hacer?», «Lo que no entendí», los lugares guardados y el parseo de duraciones. Misma estética; unidades métricas.
+
+## Control de medios
+
+- **En local, sin IA:** «pausá / pará la música», «seguí», «poné play», «siguiente», «anterior», «adelantá 30 segundos», «atrasá diez segundos», «¿qué está sonando?» y «poné lo que estaba escuchando» (`MediaCommandParser`, antes que el resto de la gramática). Las duraciones usan `CommandDuration`; un salto va de 1 s a 1 h y no se pasa del tema.
+- **Con acceso a notificaciones** usa las sesiones activas (`MediaSessionManager.getActiveSessions`); **sin él,** play, pausa, siguiente y anterior salen como teclas multimedia (`AudioManager.dispatchMediaKeyEvent`) y la tarjeta dice que no puede ver qué suena.
+- **«Poné lo que estaba escuchando»** reanuda la última sesión conocida aunque esté en pausa; si ya no hay ninguna, abre la última app de música usada (`LastMediaStore`, solo en el teléfono).
+- **Tarjeta viva:** app, tema y artista, con anterior / play-pausa / siguiente que siguen el estado de la sesión mientras está en pantalla. «Deshacer» en una pausa reanuda, y al revés.
+
+## Escenas
+
+- **Ajustes › Escenas:** crear, editar, reordenar y borrar. Cada escena tiene nombre, alias de voz y pasos en orden: No molestar (con o sin excepciones, o apagado), timbre (silencio, vibración, normal), brillo, pausar la música, temporizador, abrir una app, WhatsApp con texto fijo a un contacto y una orden para Instinct por el buzón firmado.
+- **Por voz:** «modo clase», «activá modo rodaje», «modo clase por dos horas» (duración local); «terminá modo clase» o «salí del modo rodaje». Funciona encadenado: «poné modo clase y pausá la música».
+- **Foto antes de tocar nada:** No molestar, timbre, brillo y lo que sonaba se guardan antes del primer paso (`SceneLease`, escritura atómica en `noBackupFilesDir`). «Terminá…», «Deshacer» y el fin de la duración devuelven solo lo que sigue como lo dejó la escena: un cambio a mano en el medio se respeta. El fin es una alarma que sobrevive reinicios y cambios de hora (`SceneReceiver`).
+- **Paso que falla, los demás siguen:** sin acceso a No molestar o sin «Modificar ajustes del sistema», la tarjeta dice qué paso falló («No molestar ✗ · Vibrar ✓ · Brillo ✗») con el arreglo de un toque; al volver, el mismo pedido aplica solo lo que faltaba.
+- **WhatsApp e Instinct** piden confirmación (una sola, con la lista); desde Instinct rige la autonomía de la categoría nueva «escenas» (Solo por defecto, como las demás), nunca manda WhatsApp por su cuenta y pide confirmación antes de los pasos con orden a Instinct.
+- **Tarjeta:** nombre, pasos aplicados, cuenta regresiva si tiene duración y «Deshacer». La franja «Ahora» muestra la escena activa con «Terminar ahora». Las escenas entran en el catálogo vivo de Instinct.
+
+## Cómo llegar
+
+- **En local:** «¿cuánto tardo a casa?», «¿cuánto tardo en colectivo / caminando / en auto / en bici a X?», «¿en cuánto llego al trabajo?». «Llevame a X» abre la navegación ya iniciada en Maps (`google.navigation:q=…&mode=d|w|b`); en colectivo, las indicaciones de Maps; sin Maps, `geo:` para cualquier app de mapas.
+- **Destinos:** los lugares guardados (casa, trabajo y cualquier palabra de su dirección, como «Expanish»), la dirección de un contacto («a lo de Juan») o texto libre con el geocodificador cerca de donde estás. Con varias coincidencias, chips; la elección se recuerda.
+- **Origen:** la ubicación fusionada con precisión equilibrada. **Tiempo:** Google Routes API con tránsito real en auto y transporte público; clave y modo por defecto en Ajustes › Cómo llegar (la clave va cifrada y nunca a la copia de seguridad). Caché de 5 minutos por origen, destino y modo.
+- **Tarjeta:** destino, modo, duración, distancia en km o m, hora estimada de llegada, «Llevame» y los otros modos. Sin clave o si la API falla: «Abrir en Maps». La latencia va al Centro de salud («Cómo llegar»).
+
+## Catálogo, «Lo que no entendí» y pruebas
+
+- **«¿Qué podés hacer?»:** controlar lo que suena (con saltos), qué suena y lo de antes, escenas (con tus escenas) y cuánto tardo (con tus lugares). Los ejemplos del panel suman tus escenas, «¿Cuánto tardo a casa?» y «Poné lo que estaba escuchando».
+- **Enseñar frases:** activar o terminar una escena, cuánto tardo a un lugar, qué suena, lo que estaba escuchando y adelantar o atrasar.
+- **Pruebas JVM livianas** del parseo nuevo: `MediaCommandParserTest`, `SceneParserTest`, `RouteParserTest`.
+
+# Insto 1.44.0
+
+Versión Android 60. Cinco mejoras de uso, en la misma estética (monocroma, oscura, contorno de 1 dp, Signal solo para grabar y errores, la curva de la casa y el toque propio). Con las animaciones del sistema apagadas, todo aparece en su estado final. Nada de esto va a Instinct, a la bitácora ni al buzón.
+
+## «¿Qué podés hacer?»
+
+- **Un catálogo, en un solo lugar** (`UserCapabilityCatalog`): 15 categorías (alarmas y timers, mensajes y llamadas, música, agenda, clima, notas y listas, recordatorios, lugares, contactos, modos del teléfono, navegación, apps y ajustes, pedidos encadenados, seguimientos y correcciones, Instinct). Cada capacidad tiene título, dos o tres ejemplos reales y lo que necesita, si necesita algo. Una prueba JVM pasa cada ejemplo por el camino local que lo lee; solo quedan afuera, explícitamente, los de la IA y los de Instinct. Se llama así para no confundirlo con `phone.CapabilityCatalog`, el catálogo semántico que lee el modelo.
+- **Pantalla «Qué puede hacer Insto»:** se abre desde el Inicio (un botón discreto junto a «Acciones recientes»), desde el chip «¿Qué podés hacer?» del panel y por voz. Las categorías se despliegan como en Ajustes y el buscador ignora tildes y mayúsculas. Tocar un ejemplo abre el panel con la frase en el campo, sin ejecutarla. Si falta un requisito (permiso, Accesibilidad, acceso a notificaciones, clave de IA), la capacidad se ve en gris con «Necesita: …» y un botón que lleva al mismo lugar que el Inicio y Ajustes.
+- **Por voz, en local:** «¿qué podés hacer?», «¿qué sabés hacer?», «ayuda» y «¿qué puedo pedirte?» abren el catálogo; «¿qué podés hacer con las alarmas?» o «… con las listas» lo abren en esa categoría. Con «Leer respuestas en voz alta», lee los nombres de las categorías o tres ejemplos de la pedida. «Ayudame a estudiar…» sigue yendo a donde iba.
+- **Centro de salud:** «Catálogo abierto» y «Ejemplos probados desde el catálogo», sin textos.
+
+## Tocar la frase escuchada para corregirla
+
+- **Un toque en la frase** que Insto escuchó la pasa al campo de texto para corregirla (foco y cursor al final) con «Corregí el texto y envialo.». Si el pedido esperaba algo (una confirmación, opciones, un borrador), se descarta sin ejecutar nada; al enviar, la frase corregida se interpreta de cero, primero en local. Si la acción ya se había hecho, se puede editar igual, pero el pedido nuevo no la deshace. Mientras se graba o escucha, o mientras las palabras todavía están entrando, el toque no hace nada.
+- **Se ve que se puede tocar:** un subrayado punteado gris de 1 dp bajo la frase y el toque de la casa. TalkBack la anuncia con la acción «Corregir la frase».
+- **Mantener apretada una palabra** abre un menú chico: «Corregir esta palabra» (cambia solo esa y pasa al campo) y «Recordar cómo se escribe», que la guarda en el vocabulario propio.
+- **Vocabulario propio** (`CustomVocabularyStore`, `custom-vocabulary.json`, escritura atómica): entra en las pistas del reconocimiento antes que los nombres de las apps, dentro del límite de siempre. Se ve, se agrega, se edita y se borra en Ajustes → Voz e IA → Reconocimiento e interpretación (y lo encuentra el buscador de Ajustes). En la copia de seguridad es la sección «Vocabulario propio», que al restaurar solo suma lo que falta.
+- **Campo de texto:** cuando el texto llega desde afuera (esta corrección, un chip), el cursor queda al final; lo que escribís conserva su cursor y su selección.
+- **Centro de salud:** «Frases corregidas tocando» y «Palabras agregadas al vocabulario».
+
+## La franja «Ahora»
+
+- **Lo que dejaste andando, en una línea:** timers y modo temporal con su fin, pedidos en espera y recordatorios por lugar o por estado, ordenados por lo que termina primero: «Ahora · Timer 4:12 · No molestar hasta 18:30 · 2 pendientes». Los segundos del timer ruedan (`RollingDigits`); con más de tres cosas, «+N». Se lee al abrir el panel o el Inicio y después de cada cambio, nunca con un sondeo. Sin nada andando, no se muestra.
+- **En el panel,** arriba de los chips de sugerencias cuando está en reposo; en el **Inicio,** debajo de la tarjeta «Todo listo», con la cascada de entrada. En el auto o con audio Bluetooth, solo lo primero. Reemplaza la línea de pedidos en espera de 1.43.0 cuando la franja ya los muestra.
+- **Un toque la despliega** en filas con su acción: «Cancelar» el timer, «Terminar ahora» el modo, «Enviar ahora» o «Descartar» un pedido en espera (descartar pide confirmación) y «Pausar» un recordatorio. Cancelar y terminar van por el mismo camino que la voz: verificador, historial, tarjeta de resultado y «Deshacer». Desde el Inicio, abren el panel para eso.
+- **Por voz, en local:** «¿qué tengo puesto?», «¿qué está corriendo?», «¿qué dejé activo?» y «¿cuánto le falta al timer?» despliegan las filas y leen hasta tres cosas.
+- **TalkBack** oye una sola línea estable, sin los segundos: ningún nodo aparece ni desaparece en cada tic.
+- **Centro de salud:** «Franja Ahora usada» y «Acciones desde la franja».
+
+## Ejemplos con tus datos
+
+- **Los chips de ejemplo dejan de ser fijos** (`LiveExamples`): hasta seis, armados con lo que Insto ya tiene en el teléfono. Primero lo del momento: con música sonando, «Pausá la música» y «Siguiente canción»; con auriculares, «Leeme la lista del súper»; con una alarma para mañana, «¿A qué hora me despierto?»; de noche, «Poné una alarma a las 7 de la mañana»; con un timer andando, «¿Cuánto le falta al timer?». Después tus datos: un apodo o un contacto que elegiste, tus listas, tus lugares guardados, la localidad del clima y frases aprendidas que no están ya en los chips.
+- **Estables durante el día:** el orden se mezcla una vez por día, así no saltan en cada apertura. Sin lo que ya está en los chips (hábitos, frases) ni lo que necesita algo que falta. Sin datos propios, unos pocos genéricos. Nunca el nombre de un contacto que no sea un apodo o una elección guardada.
+- **Tocar uno solo completa el campo,** como antes.
+
+## Errores con arreglo a un toque
+
+- **Cada error conocido del panel tiene su arreglo** (`PanelErrors`, `PanelFix`): permiso (calendario, cámara, contactos, ubicación), Accesibilidad, acceso a notificaciones, clave de Groq o Gemini, ubicación todo el tiempo, conexión, reintentar o abrir una sección de Ajustes. La tarjeta de error muestra el texto y un solo botón, con el estilo de los botones del panel; Signal y el temblor de siempre.
+- **El pedido espera el arreglo** (`FixThenResume`, con las reglas de «desbloquear y seguir»): solo el texto, en memoria y por 5 minutos; nunca el audio. Cuando el arreglo se cumple (el permiso concedido, el servicio activo al volver, la conexión de vuelta), «Listo, sigo con tu pedido» y el pedido vuelve a pasar por el camino de siempre, así que cualquier confirmación se pide de nuevo. Si empezó otro pedido o se cerró el panel, no se retoma nada; si al volver el arreglo no se cumplió, el error queda como estaba.
+- **Sin conexión:** si el pedido puede quedar en espera, el botón dice «Mandarlo cuando haya conexión» y usa la cola de 1.43.0 (visible en la franja «Ahora»); si el panel sigue abierto cuando vuelve la red, sale solo.
+- **Centro de salud:** «Errores con arreglo ofrecido», «Arreglos tocados» y «Pedidos retomados después de un arreglo».
+
+# Insto 1.42.0
 
 Versión Android 58. Mejoras de movimiento y de tacto; la estética no cambia (monocroma, contorno de 1 dp, Signal solo para grabar y errores, una sola curva). Con las animaciones del sistema apagadas, todo queda quieto en su estado final: el panel se cierra al instante, sin vista previa del gesto.
 

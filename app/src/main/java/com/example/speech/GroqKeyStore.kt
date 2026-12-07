@@ -47,7 +47,7 @@ class GroqKeyStore internal constructor(
   constructor(context: Context, provider: String = "groq") :
     this(context.noBackupFilesDir, provider, memoize = true, secret = ::keystoreSecret)
 
-  init { require(provider in setOf("groq", "gemini")) }
+  init { require(provider in setOf("groq", "gemini", "routes")) }
   private val file = File(directory, "$provider-key.enc")
   private val alias = "insto.$provider.personal.v1"
 

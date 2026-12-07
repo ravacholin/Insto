@@ -29,7 +29,9 @@ enum class VoiceLatencyStage(val key: String, val label: String) {
   LOCAL_TRANSCRIPTION("local_transcription", "Transcripción local"),
   /** The failed Groq attempt before a local transcription. */
   REMOTE_ATTEMPT("remote_attempt", "Intento fallido de Groq"),
-  MODEL_LOAD("model_load", "Carga del modelo local");
+  MODEL_LOAD("model_load", "Carga del modelo local"),
+  /** «¿Cuánto tardo a X?» (1.45.0): from the question to the travel time on the card (location, geocoder, Routes API). */
+  ROUTE("route", "Cómo llegar");
 
   companion object {
     fun of(stage: InterpretationStage): VoiceLatencyStage = when (stage) {

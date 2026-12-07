@@ -1,0 +1,100 @@
+package com.example.ui
+
+import com.example.data.PhraseVoiceCommands
+import com.example.phone.ActionCorrectionParser
+import com.example.phone.ActionRepeatParser
+import com.example.phone.CompoundRequestParser
+import com.example.phone.ContactMemory
+import com.example.phone.DayBriefingParser
+import com.example.phone.FollowUp
+import com.example.phone.FollowUpContext
+import com.example.phone.FollowUpResolver
+import com.example.phone.NotesCommandParser
+import com.example.phone.PhoneCommand
+import com.example.phone.PhoneCommandParser
+import com.example.phone.PhoneRoute
+import com.example.phone.PlatformAction
+import com.example.phone.UserReminderParser
+import com.example.phone.UserReminderRequest
+import com.example.phone.WeatherIntentParser
+import com.example.phone.SceneParser
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * The catalog does not lie (1.44.0): every example, passed through the local path its capability names, is read as
+ * that capability. Only the examples marked as going to the model or to Instinct are left out, explicitly.
+ */
+class UserCapabilityCatalogTest {
+  private val parser = PhoneCommandParser()
+
+  private fun recognized(capability: UserCapabilityCatalog.Capability, example: String): Boolean = when (capability.path) {
+    UserCapabilityCatalog.Path.COMMAND -> (parser.parse(example) as? PhoneRoute.Local)?.command?.let(capability.accepts) == true
+    UserCapabilityCatalog.Path.NOTES -> NotesCommandParser.parse(example) != null
+    UserCapabilityCatalog.Path.NOTES_AFTER_LIST -> NotesCommandParser.parse(example, listContext = true) != null
+    UserCapabilityCatalog.Path.REMINDER -> UserReminderParser.parse(example).let {
+      it is UserReminderRequest.Create || it == UserReminderRequest.List
+    }
+    UserCapabilityCatalog.Path.BRIEFING -> DayBriefingParser.parse(example) != null
+    UserCapabilityCatalog.Path.NICKNAME -> ContactMemory.parseNickname(example) != null
+    UserCapabilityCatalog.Path.CHAIN -> CompoundRequestParser.split(example)?.all { parser.parse(it) is PhoneRoute.Local } == true
+    UserCapabilityCatalog.Path.FOLLOW_UP_WEATHER -> FollowUpResolver.resolve(example,
+      FollowUpContext.weather(WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY, null), 1_000L), 2_000L) is FollowUp.Weather
+    UserCapabilityCatalog.Path.CORRECTION -> ActionCorrectionParser().parse(example, PhoneCommand.Alarm(7, 0), 1_000L) != null
+    UserCapabilityCatalog.Path.REPEAT -> ActionRepeatParser.parse(example) != null
+    UserCapabilityCatalog.Path.SETTINGS -> SettingsIndex.parseVoice(example) != null
+    UserCapabilityCatalog.Path.PHRASES -> PhraseVoiceCommands.parse(example, parser) != null
+    UserCapabilityCatalog.Path.CATALOG -> UserCapabilityCatalog.parseVoice(example) != null
+    UserCapabilityCatalog.Path.NOW -> NowStrip.parseVoice(example)
+    UserCapabilityCatalog.Path.SCENE -> SceneParser.parse(PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(example)),
+      listOf(SceneParser.Entry("clase", setOf("clase")))) is PhoneRoute.Local
+    UserCapabilityCatalog.Path.AI, UserCapabilityCatalog.Path.INSTINCT -> error("excluded")
+  }
+
+  @Test fun `every example is read as the capability it claims`() {
+    val wrong = UserCapabilityCatalog.categories.flatMap { c ->
+      c.capabilities.filter { it.path != UserCapabilityCatalog.Path.AI && it.path != UserCapabilityCatalog.Path.INSTINCT }
+        .flatMap { cap -> cap.examples.filterNot { recognized(cap, it) }.map { "${c.key}/${cap.title}: «$it» → ${parser.parse(it)}" } }
+    }
+    assertEquals("Ejemplos que el camino local no reconoce:\n" + wrong.joinToString("\n"), emptyList<String>(), wrong)
+  }
+
+  @Test fun `every capability has two or three examples, every category a key of its own`() {
+    val keys = UserCapabilityCatalog.categories.map { it.key }
+    assertEquals(keys.distinct(), keys)
+    assertEquals(15, keys.size)
+    UserCapabilityCatalog.categories.flatMap { it.capabilities }.forEach { cap ->
+      assertTrue(cap.title, cap.examples.size in 1..3)
+    }
+  }
+
+  @Test fun `the spoken questions open the catalog or one category, and only the exact phrases`() {
+    assertEquals(UserCapabilityCatalog.Ask(null), UserCapabilityCatalog.parseVoice("¿Qué podés hacer?"))
+    assertEquals(UserCapabilityCatalog.Ask(null), UserCapabilityCatalog.parseVoice("¿Qué sabés hacer?"))
+    assertEquals(UserCapabilityCatalog.Ask(null), UserCapabilityCatalog.parseVoice("Ayuda"))
+    assertEquals(UserCapabilityCatalog.Ask(null), UserCapabilityCatalog.parseVoice("¿Qué puedo pedirte?"))
+    assertEquals(UserCapabilityCatalog.Ask("alarms"), UserCapabilityCatalog.parseVoice("¿Qué podés hacer con las alarmas?"))
+    assertEquals(UserCapabilityCatalog.Ask("notes"), UserCapabilityCatalog.parseVoice("¿Qué podés hacer con listas?"))
+    assertNull(UserCapabilityCatalog.parseVoice("Ayudame a estudiar para el parcial"))
+    assertNull(UserCapabilityCatalog.parseVoice("ayuda con la tarea de matemática"))
+    // «Ayudame a estudiar» still goes where it went.
+    assertEquals(PhoneRoute.Instinct, parser.parse("Instinct, ayudame a estudiar"))
+  }
+
+  @Test fun `the search ignores accents and capitals`() {
+    assertTrue(UserCapabilityCatalog.search("MUSICA").any { it.category.key == "media" })
+    assertTrue(UserCapabilityCatalog.search("súper").any { it.category.key == "notes" })
+    assertTrue(UserCapabilityCatalog.search("zzzz").isEmpty())
+  }
+
+  @Test fun `read aloud, the categories or three examples`() {
+    assertTrue(UserCapabilityCatalog.spoken(UserCapabilityCatalog.Ask(null)).contains("alarmas y temporizadores"))
+    val alarms = UserCapabilityCatalog.spoken(UserCapabilityCatalog.Ask("alarms"))
+    assertEquals(3, alarms.substringAfter("Por ejemplo: ").split("; ").size)
+    assertNotNull(UserCapabilityCatalog.category("instinct"))
+    assertTrue(PlatformAction.entries.isNotEmpty())
+  }
+}

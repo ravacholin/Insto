@@ -26,7 +26,9 @@ object PhoneCommandCodec {
    is PhoneCommand.ClockList -> obj("clock_list", "alarms" to c.alarms)
    is PhoneCommand.Settings -> obj("settings", "kind" to c.kind)
    is PhoneCommand.SavePlace -> obj("save_place", "alias" to c.alias, "address" to c.address)
-   is PhoneCommand.Media -> obj("media", "operation" to c.operation.name, "packageName" to c.packageName)
+   is PhoneCommand.Media -> obj("media", "operation" to c.operation.name, "packageName" to c.packageName, "seconds" to c.seconds.takeIf { it > 0 })
+   is PhoneCommand.Scene -> obj("scene", "name" to c.name, "seconds" to c.seconds.takeIf { it > 0 }, "end" to c.end.takeIf { it })
+   is PhoneCommand.Route -> obj("route", "destination" to c.destination, "mode" to c.mode?.name, "rememberAs" to c.rememberAs)
    is PhoneCommand.TemporaryMode -> obj("temporary_mode", "kind" to c.kind.name, "seconds" to c.seconds, "percent" to c.percent, "approximate" to c.approximate, "deadlineMillis" to c.deadlineMillis)
    PhoneCommand.EndMode -> obj("end_mode")
   }
@@ -170,10 +172,26 @@ object PhoneCommandCodec {
     PhoneCommand.SavePlace(a, str("address"))
    }
    "media" -> {
-    fields("operation", "packageName")
+    fields("operation", "packageName", "seconds")
     val pkg = if (o.has("packageName")) str("packageName") else null
     require(pkg == null || Regex("[a-zA-Z][a-zA-Z0-9_.]+").matches(pkg))
-    PhoneCommand.Media(MediaOp.valueOf(str("operation")), pkg)
+    val op = MediaOp.valueOf(str("operation"))
+    val seek = op == MediaOp.SEEK_FORWARD || op == MediaOp.SEEK_BACK
+    val seconds = if (seek) integer("seconds", 1..3600) else integer("seconds", 0..0, 0)
+    PhoneCommand.Media(op, pkg, seconds)
+   }
+   "scene" -> {
+    fields("name", "seconds", "end")
+    val end = bool("end", false)
+    val seconds = integer("seconds", 0..86400, 0)
+    require(!end || seconds == 0)
+    PhoneCommand.Scene(str("name").also { require(it.length <= 60) }, seconds, end)
+   }
+   "route" -> {
+    fields("destination", "mode", "rememberAs")
+    PhoneCommand.Route(str("destination").also { require(it.length <= 300) },
+      if (o.has("mode")) TravelMode.valueOf(str("mode")) else null,
+      if (o.has("rememberAs")) str("rememberAs").also { require(it.length <= 120) } else null)
    }
    "temporary_mode" -> {
     fields("kind", "seconds", "percent", "approximate", "deadlineMillis")
@@ -217,6 +235,9 @@ object PhoneCommandCodec {
       MediaOp.NEXT -> "siguiente"
       MediaOp.PREVIOUS -> "anterior"
       MediaOp.STATUS -> "consultar"
+      MediaOp.SEEK_FORWARD -> "adelantar ${command.seconds} s"
+      MediaOp.SEEK_BACK -> "atrasar ${command.seconds} s"
+      MediaOp.RESUME_LAST -> "poner lo que estaba escuchando"
     }
     val app = command.packageName?.let { pkg -> MediaApp.entries.firstOrNull { it.packageName == pkg }?.label ?: pkg }
     "Multimedia: $operation" + (app?.let { " en $it" } ?: "")
@@ -240,5 +261,8 @@ object PhoneCommandCodec {
   is PhoneCommand.MusicSearch -> command.app?.let { "Reproducir ${command.query} en ${it.label}" } ?: "Buscar música: ${command.query}"
   is PhoneCommand.Settings -> "Abrir ajustes de ${command.kind}"
   PhoneCommand.EndMode -> "Terminar modo temporal y restaurar ahora"
+  is PhoneCommand.Scene -> if (command.end) "Terminar ${SceneText.title(command.name)} y restaurar"
+    else SceneText.title(command.name) + (if (command.seconds > 0) " por ${CompoundChainPolicy.duration(command.seconds)}" else "")
+  is PhoneCommand.Route -> "Cuánto tardo a ${command.destination}" + (command.mode?.let { " · ${RouteText.mode(it)}" } ?: "")
  }
 }

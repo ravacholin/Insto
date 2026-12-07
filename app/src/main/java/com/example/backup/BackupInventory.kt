@@ -31,6 +31,12 @@ object BackupInventory {
     f("gemini-local-choice", Class.CONFIG, BackupCategory.CREDENTIALS, "«seguir en local»"),
     Item("insto.groq.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Groq"),
     Item("insto.gemini.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Gemini"),
+    f("routes-key.enc", Class.NOT_EXPORTABLE, null, "clave de Google Routes, cifrada con el Keystore; se vuelve a cargar en Ajustes › Cómo llegar"),
+    Item("insto.routes.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Google Routes"),
+    Item("routes", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "modo por defecto de Cómo llegar y destinos elegidos"),
+    f("scenes.json", Class.ANDROID_BACKUP_ONLY, null, "escenas de la persona: nombre, alias y pasos"),
+    f("scene-active.json", Class.DEVICE_BOUND, null, "escena activa y la foto del estado previo para restaurarlo"),
+    Item("media_last", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null, "última app de música que sonó, para «poné lo que estaba escuchando»"),
     // Assistant
     Item("ping_assist_prefs", Kind.DATASTORE, Class.CONFIG, BackupCategory.ASSISTANT, "preferencias del asistente (nombre histórico)"),
     Item("assistant_routing", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null,
@@ -145,6 +151,9 @@ object BackupInventory {
     f("activated-rules.json", Class.CONFIG, BackupCategory.LOCAL_RULES, "reglas locales que la persona activó desde el Centro de salud"),
     f("ai-learn-declined.json", Class.HISTORY, null,
       "«¿La próxima vez lo hago sin IA?»: claves de las frases ignoradas o con «No preguntar por esto»; nunca sale del teléfono"),
+    // 1.44.0
+    f("custom-vocabulary.json", Class.CONFIG, BackupCategory.VOCABULARY,
+      "vocabulario propio: palabras que la persona enseñó tocando la frase escuchada; al restaurar solo se suman"),
     // Other state
     f("temporary-phone-mode.json", Class.TRANSIENT, null, "modo temporal activo"),
     f("place-presence.json", Class.TRANSIENT, null, "si estás en casa o en el trabajo según el wifi o la ubicación (1.39.0)"),

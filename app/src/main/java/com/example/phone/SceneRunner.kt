@@ -1,0 +1,392 @@
+package com.example.phone
+
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.media.AudioManager
+import android.media.session.PlaybackState
+import android.provider.AlarmClock
+import android.provider.Settings
+import android.util.AtomicFile
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The scene that is on now (1.45.0): what the phone was like before it ([previous], the «foto»), what the scene set
+ * ([applied]), how each step went and when it ends. Written before the first step touches anything, so a crash or a
+ * reboot never loses the way back. Pure.
+ */
+data class SceneLease(
+  val name: String,
+  val startedAt: Long,
+  /** Wall-clock end; 0 when the scene has no duration. */
+  val endsAt: Long = 0,
+  val previous: SceneState = SceneState(),
+  val applied: SceneState = SceneState(),
+  val steps: List<SceneStepResult> = emptyList(),
+) {
+  val failed: List<SceneStepResult> get() = steps.filter { !it.ok }
+
+  fun encode(): String = JSONObject().put("name", name).put("startedAt", startedAt).put("endsAt", endsAt)
+    .put("previous", previous.json()).put("applied", applied.json())
+    .put("steps", JSONArray().apply { steps.forEach { put(it.json()) } }).toString()
+
+  companion object {
+    fun decode(text: String?): SceneLease? = runCatching {
+      val o = JSONObject(text!!)
+      SceneLease(o.getString("name"), o.getLong("startedAt"), o.optLong("endsAt"),
+        SceneState.of(o.optJSONObject("previous")), SceneState.of(o.optJSONObject("applied")),
+        o.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { SceneStepResult.of(a.optJSONObject(it)) } }.orEmpty())
+    }.getOrNull()
+  }
+}
+
+/** The parts of the phone a scene changes and puts back. Null: not read, or not touched. */
+data class SceneState(
+  val interruptionFilter: Int? = null,
+  val ringerMode: Int? = null,
+  val brightness: Int? = null,
+  val brightnessMode: Int? = null,
+  /** The app that was playing (before), or the one the scene paused (applied). */
+  val playing: String? = null,
+) {
+  fun json(): JSONObject = JSONObject().apply {
+    interruptionFilter?.let { put("filter", it) }
+    ringerMode?.let { put("ringer", it) }
+    brightness?.let { put("brightness", it) }
+    brightnessMode?.let { put("brightnessMode", it) }
+    playing?.let { put("playing", it) }
+  }
+
+  companion object {
+    fun of(o: JSONObject?): SceneState = if (o == null) SceneState() else SceneState(
+      o.optInt("filter", -1).takeIf { it >= 0 }, o.optInt("ringer", -1).takeIf { it >= 0 },
+      o.optInt("brightness", -1).takeIf { it >= 0 }, o.optInt("brightnessMode", -1).takeIf { it >= 0 },
+      o.optString("playing").takeIf { it.isNotBlank() })
+  }
+}
+
+/** How one step went: [error] is the message whose fix the card offers ([com.example.ui.PanelErrors]). */
+data class SceneStepResult(val index: Int, val label: String, val ok: Boolean, val error: String? = null) {
+  fun json(): JSONObject = JSONObject().put("index", index).put("label", label).put("ok", ok).apply { error?.let { put("error", it) } }
+
+  companion object {
+    fun of(o: JSONObject?): SceneStepResult? = o?.let {
+      runCatching { SceneStepResult(it.getInt("index"), it.getString("label"), it.getBoolean("ok"), it.optString("error").takeIf(String::isNotBlank)) }.getOrNull()
+    }
+  }
+}
+
+/** What the restore puts back: only what still is what the scene set (a manual change in between is kept). Pure. */
+object SceneRestore {
+  fun back(previous: Int?, applied: Int?, current: Int?): Int? =
+    if (previous != null && applied != null && current == applied && previous != applied) previous else null
+
+  /** «No molestar ✓ · Brillo ✗». */
+  fun line(steps: List<SceneStepResult>): String =
+    steps.joinToString(" · ") { "${it.label} ${if (it.ok) "✓" else "✗"}" }.ifBlank { "Sin pasos" }
+
+  /** The result's `executionData`: the scene, its end and the first failure, for the card. */
+  fun data(lease: SceneLease): String = JSONObject().put("scene", lease.name).put("endsAt", lease.endsAt)
+    .apply { lease.failed.firstOrNull { it.error != null }?.let { put("fix", it.error) } }.toString()
+
+  fun endsAt(data: String?): Long? = data?.let { runCatching { JSONObject(it).takeIf { o -> o.has("scene") }?.optLong("endsAt") }.getOrNull() }
+  fun fix(data: String?): String? = data?.let { runCatching { JSONObject(it).optString("fix").takeIf(String::isNotBlank) }.getOrNull() }
+}
+
+/**
+ * Applies a scene on the phone and puts it back (1.45.0). Before the first step it takes the «foto» (Do not disturb,
+ * ringer, brightness, what plays) and writes it ([SceneLease]); then every step runs on its own, so one refused by
+ * Android (No molestar without its access, the brightness without «Modificar ajustes») does not stop the rest and the
+ * card says which one and how to fix it. Calling the same scene again applies only what failed (the fix, then the
+ * request again). «Terminá modo X», «Deshacer» and the end of its time put back what the scene changed and is still
+ * as the scene left it. The end is an alarm that survives a reboot ([SceneReceiver]).
+ */
+class SceneRunner(context: Context) {
+  private val app = context.applicationContext
+  private val file = AtomicFile(File(app.noBackupFilesDir, "scene-active.json"))
+  private val audio get() = app.getSystemService(AudioManager::class.java)
+  private val notifications get() = app.getSystemService(NotificationManager::class.java)
+
+  fun active(): SceneLease? = synchronized(LOCK) {
+    runCatching { SceneLease.decode(file.readFully().toString(Charsets.UTF_8)) }.getOrNull()
+  }
+
+  private fun write(lease: SceneLease?) {
+    if (lease == null) { file.delete(); return }
+    val out = file.startWrite()
+    try {
+      out.write(lease.encode().toByteArray(Charsets.UTF_8))
+      file.finishWrite(out)
+    } catch (e: Exception) {
+      file.failWrite(out)
+      throw e
+    }
+  }
+
+  /**
+   * «Modo clase (por dos horas)». [confirmed]: the person accepted its WhatsApp and Instinct steps (or Instinct's
+   * autonomy did); [fromInstinct]: an order of Instinct, which never sends a message on its own.
+   */
+  fun run(command: PhoneCommand.Scene, confirmed: Boolean, fromInstinct: Boolean = false): PhoneActionResult = synchronized(LOCK) {
+    if (command.end) return@synchronized end(command.name)
+    val scene = SceneStore(app).find(command.name)
+      ?: return@synchronized PhoneActionResult("No tengo una escena llamada ${command.name}. Creala en Ajustes › Escenas.",
+        outcome = PhoneActionOutcome.REJECTED)
+    val title = SceneText.title(scene.name)
+    if (scene.steps.isEmpty()) return@synchronized PhoneActionResult("$title no tiene pasos. Agregalos en Ajustes › Escenas.",
+      outcome = PhoneActionOutcome.REJECTED)
+    val gated = scene.steps.filter { it.gated }
+    if (gated.isNotEmpty() && !confirmed && !fromInstinct) {
+      return@synchronized PhoneActionResult("$title incluye ${gated.joinToString(" y ") { SceneText.step(it) }}. ¿Lo hago?",
+        confirmation = command, outcome = PhoneActionOutcome.NEEDS_INPUT)
+    }
+    val now = System.currentTimeMillis()
+    val current = active()
+    val again = current != null && SceneParser.key(current.name) == SceneParser.key(scene.name)
+    // Another scene was on: its photo goes back first, so the new one takes a clean photo.
+    if (current != null && !again) restore(current)
+    val endsAt = if (command.seconds > 0) now + command.seconds * 1000L else if (again) current!!.endsAt else 0L
+    val base = if (again) current!!.copy(endsAt = endsAt) else SceneLease(scene.name, now, endsAt, photo())
+    // Write-ahead: the way back is on disk before anything changes.
+    write(base)
+    val only = if (again) base.failed.map { it.index }.toSet() else null
+    var applied = base.applied
+    val results = base.steps.filter { only == null || it.index !in only }.toMutableList()
+    scene.steps.forEachIndexed { index, step ->
+      if (only != null && index !in only) return@forEachIndexed
+      if (step.gated && (!confirmed || fromInstinct && step is SceneStep.WhatsApp)) {
+        results += SceneStepResult(index, SceneText.step(step), false, "Ese paso pide tu confirmación.")
+        return@forEachIndexed
+      }
+      val (result, state) = apply(index, step, applied)
+      applied = state
+      results += result
+    }
+    val lease = base.copy(applied = applied, steps = results.sortedBy { it.index })
+    write(lease)
+    if (lease.endsAt > 0) schedule(lease.endsAt) else cancel()
+    val ok = lease.steps.count { it.ok }
+    val line = SceneRestore.line(lease.steps)
+    if (ok == 0) {
+      write(null)
+      cancel()
+      return@synchronized PhoneActionResult("No pude aplicar $title: $line.", outcome = PhoneActionOutcome.REJECTED,
+        executionData = SceneRestore.data(lease))
+    }
+    PhoneActionResult("$title: $line", verifiedLocally = true, executionData = SceneRestore.data(lease))
+  }
+
+  /** «Terminá modo clase», «Deshacer», its time. [name] null: whatever scene is on. */
+  fun end(name: String?): PhoneActionResult = synchronized(LOCK) {
+    val lease = active()
+    if (lease == null || (name != null && SceneParser.key(name) != SceneParser.key(lease.name)))
+      return@synchronized PhoneActionResult("${name?.let(SceneText::title) ?: "Ninguna escena"} no está activo.",
+        outcome = PhoneActionOutcome.REJECTED)
+    val back = restore(lease)
+    PhoneActionResult("Terminé ${SceneText.title(lease.name).replaceFirstChar { it.lowercase() }}" +
+      (if (back.isEmpty()) "." else ": volvió ${back.joinToString(", ")}."), verifiedLocally = true)
+  }
+
+  /** The alarm fired, the phone restarted or its clock changed: ends a scene whose time is over, or arms its end again. */
+  fun reconcile(now: Long = System.currentTimeMillis()) {
+    synchronized(LOCK) {
+      val lease = active() ?: return
+      if (lease.endsAt <= 0) return
+      if (lease.endsAt <= now) restore(lease) else schedule(lease.endsAt)
+    }
+  }
+
+  private fun photo(): SceneState {
+    val resolver = app.contentResolver
+    val playing = MediaNow.sessions(app)?.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }?.packageName
+    return SceneState(
+      runCatching { notifications.currentInterruptionFilter }.getOrNull(),
+      runCatching { audio.ringerMode }.getOrNull(),
+      runCatching { Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS) }.getOrNull(),
+      runCatching { Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE) }.getOrNull(),
+      playing)
+  }
+
+  private fun apply(index: Int, step: SceneStep, applied: SceneState): Pair<SceneStepResult, SceneState> {
+    val label = SceneText.step(step)
+    fun ok(state: SceneState = applied) = SceneStepResult(index, label, true) to state
+    fun failed(error: String) = SceneStepResult(index, label, false, error) to applied
+    return try {
+      when (step) {
+        is SceneStep.Dnd -> {
+          if (!notifications.isNotificationPolicyAccessGranted) return failed(DND_ACCESS)
+          val filter = if (!step.on) NotificationManager.INTERRUPTION_FILTER_ALL
+            else if (step.exceptions) NotificationManager.INTERRUPTION_FILTER_PRIORITY else NotificationManager.INTERRUPTION_FILTER_NONE
+          notifications.setInterruptionFilter(filter)
+          ok(applied.copy(interruptionFilter = filter))
+        }
+        is SceneStep.Ringer -> {
+          val mode = when (step.mode) {
+            RingerChoice.SILENT -> AudioManager.RINGER_MODE_SILENT
+            RingerChoice.VIBRATE -> AudioManager.RINGER_MODE_VIBRATE
+            RingerChoice.NORMAL -> AudioManager.RINGER_MODE_NORMAL
+          }
+          if (mode == AudioManager.RINGER_MODE_SILENT && !notifications.isNotificationPolicyAccessGranted) return failed(DND_ACCESS)
+          audio.ringerMode = mode
+          ok(applied.copy(ringerMode = mode))
+        }
+        is SceneStep.Brightness -> {
+          if (!Settings.System.canWrite(app)) return failed(WRITE_SETTINGS)
+          val value = BrightnessCurve.setting(step.percent, perceptual = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P)
+          val resolver = app.contentResolver
+          Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
+          Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, value)
+          ok(applied.copy(brightness = value, brightnessMode = Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL))
+        }
+        SceneStep.PauseMedia -> {
+          val sessions = MediaNow.sessions(app)
+          val playing = sessions?.firstOrNull { it.playbackState?.state == PlaybackState.STATE_PLAYING }
+          when {
+            playing != null -> { playing.transportControls.pause(); ok(applied.copy(playing = playing.packageName)) }
+            sessions != null -> ok() // Nothing was playing: nothing to pause.
+            else -> {
+              val result = MediaControllerAdapter(app).execute(PhoneCommand.Media(MediaOp.PAUSE))
+              if (result.outcome == PhoneActionOutcome.REJECTED) failed(result.message) else ok()
+            }
+          }
+        }
+        is SceneStep.Timer -> {
+          val intent = Intent(AlarmClock.ACTION_SET_TIMER).putExtra(AlarmClock.EXTRA_LENGTH, step.seconds)
+            .putExtra(AlarmClock.EXTRA_MESSAGE, step.label).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+          if (intent.resolveActivity(app.packageManager) == null) failed("No hay una aplicación Reloj compatible instalada.")
+          else { app.startActivity(intent); ok() }
+        }
+        is SceneStep.OpenApp -> {
+          val launch = app.packageManager.getLaunchIntentForPackage(step.packageName)
+            ?: return failed("${step.label} ya no está instalada.")
+          app.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+          ok()
+        }
+        is SceneStep.WhatsApp -> {
+          val result = PlatformActionExecutor(app).execute(PhoneCommand.Platform(PlatformAction.MESSAGE_SEND,
+            argument = step.number, content = step.text), confirmed = true)
+          if (result.outcome == PhoneActionOutcome.REJECTED || result.outcome == PhoneActionOutcome.NEEDS_INPUT) failed(result.message) else ok()
+        }
+        is SceneStep.Instinct -> {
+          val error = SceneInstinct.send(app, step.order)
+          if (error != null) failed(error) else ok()
+        }
+      }
+    } catch (_: SecurityException) {
+      failed(if (step is SceneStep.Brightness) WRITE_SETTINGS else DND_ACCESS)
+    } catch (_: Exception) {
+      failed("Android no permitió ese paso.")
+    }
+  }
+
+  /** Puts back what the scene changed and is still as it left it; the lease and its alarm go. What came back, in words. */
+  private fun restore(lease: SceneLease): List<String> {
+    val back = ArrayList<String>()
+    val before = lease.previous
+    val set = lease.applied
+    runCatching {
+      SceneRestore.back(before.interruptionFilter, set.interruptionFilter, notifications.currentInterruptionFilter)?.let {
+        if (notifications.isNotificationPolicyAccessGranted) { notifications.setInterruptionFilter(it); back += "No molestar" }
+      }
+    }
+    runCatching {
+      SceneRestore.back(before.ringerMode, set.ringerMode, audio.ringerMode)?.let { audio.ringerMode = it; back += "el timbre" }
+    }
+    runCatching {
+      val resolver = app.contentResolver
+      if (Settings.System.canWrite(app)) {
+        val now = Settings.System.getInt(resolver, Settings.System.SCREEN_BRIGHTNESS)
+        val previous = before.brightness
+        if (previous != null && set.brightness != null && now == set.brightness) {
+          Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, previous)
+          before.brightnessMode?.let { Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, it) }
+          back += "el brillo"
+        }
+      }
+    }
+    runCatching {
+      val paused = set.playing
+      if (paused != null && paused == before.playing) {
+        val session = MediaNow.sessions(app)?.firstOrNull { it.packageName == paused }
+        if (session != null && session.playbackState?.state != PlaybackState.STATE_PLAYING) {
+          session.transportControls.play(); back += "la música"
+        }
+      }
+    }
+    write(null)
+    cancel()
+    return back
+  }
+
+  private fun pending(): PendingIntent = PendingIntent.getBroadcast(app, 45, Intent(app, SceneReceiver::class.java).setAction(EXPIRE),
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+  private fun schedule(at: Long) {
+    val alarms = app.getSystemService(AlarmManager::class.java) ?: return
+    val exact = android.os.Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+    runCatching {
+      if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending())
+      else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending())
+    }
+  }
+
+  private fun cancel() {
+    runCatching { app.getSystemService(AlarmManager::class.java)?.cancel(pending()) }
+  }
+
+  companion object {
+    private val LOCK = Any()
+    const val EXPIRE = "com.example.phone.EXPIRE_SCENE"
+    /** The texts the card's fix recognizes ([com.example.ui.PanelErrors]). */
+    const val DND_ACCESS = "Habilitá el acceso a No molestar para aplicar este modo y reintentá."
+    const val WRITE_SETTINGS = "Habilitá el acceso para modificar el brillo y reintentá el pedido."
+  }
+}
+
+/** A scene's order for Instinct: signed and left in the mailbox, as Instinct's own orders arrive (1.45.0). */
+internal object SceneInstinct {
+  /** Null when it was left in the mailbox; otherwise why not. */
+  fun send(context: Context, order: String): String? {
+    val app = context.applicationContext
+    // Never the network on the main thread: there it goes on its own and the step counts as sent.
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+      Thread { runCatching { send(app, order) } }.start()
+      return null
+    }
+    val log = InstinctLogSettings(app)
+    val url = log.url(); val token = log.token()
+    val settings = InstinctMailboxSettings(app)
+    val key = settings.key()
+    if (url == null || token == null) return "Configurá la bitácora de Instinct para mandarle órdenes."
+    if (key == null || settings.blocker() != null) return "Encendé el buzón de Instinct y guardá su clave."
+    val id = java.util.UUID.randomUUID().toString()
+    val at = InstinctLogEvents.iso(InstinctMailbox.clock())
+    val lines = listOf(order.trim())
+    val signed = MailboxOrder(id, at, lines, InstinctMailboxSignature.sign(key, InstinctMailboxSignature.canonical(id, at, lines)))
+    val published = runCatching { InstinctLog.client().post(url, InstinctMailboxPoll.orderBody(token, signed)) }
+      .getOrElse { InstinctLogClient.Raw.Failed(InstinctLogClient.Failure.NETWORK) }
+    InstinctDoorbellScript.publishFailure(published)?.let { return "No pude dejar la orden en el buzón: $it." }
+    runCatching { InstinctMailbox.poll(app, MailboxPollOrigin.PANEL) }
+    return null
+  }
+}
+
+/** The end of a scene's time, and the moments its alarm must be armed again: a boot, an update, a clock change. */
+class SceneReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val pending = goAsync()
+    Thread {
+      try {
+        runCatching { SceneRunner(context).reconcile() }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+      } finally {
+        pending.finish()
+      }
+    }.start()
+  }
+}

@@ -251,9 +251,11 @@ internal fun AssistantSettingsScreen(
           "Groq: ${keyLabel(it.groq)} · Gemini: " +
             if (it.gemini == StoredKey.Status.PRESENT) (if (it.geminiEnabled) "activo" else "desactivado") else keyLabel(it.gemini)
         } ?: "Groq y Gemini",
-        "groq gemini clave api transcripción proveedores") {
+        "groq gemini clave api transcripción proveedores vocabulario palabras propias") {
         SettingsDescription("Configurá Groq para transcribir audio y Gemini para interpretar pedidos.")
         OutlinedButton(onClick = onOpenProviderSettings) { Text("Abrir ajustes de voz e IA") }
+        HorizontalDivider()
+        CustomVocabularySection()
       },
       SettingsEntry("weather", "SMN y clima", "Localidad habitual y alias de consultas del clima",
         "temperatura sensación térmica lluvia pronóstico localidad habitual ubicación modo viaje") {
@@ -275,6 +277,14 @@ internal fun AssistantSettingsScreen(
       },
       SettingsEntry("places", "Lugares", "Casa y trabajo, con su wifi", "casa trabajo wifi ubicación llegar salir") {
         PlacesSettingsSection()
+      },
+      SettingsEntry("scenes", "Escenas", "Modo clase, modo rodaje: varios ajustes con una frase",
+        "escenas modo clase rodaje no molestar brillo timbre pasos") {
+        ScenesSettingsSection()
+      },
+      SettingsEntry("routes", "Cómo llegar", "Cuánto tardás y «llevame», con Google Routes",
+        "cuanto tardo llevame ruta colectivo auto caminando bici maps google routes clave") {
+        RouteSettingsSection()
       },
       SettingsEntry("reminders", "Recordatorios", "Avisos cuando pasa algo en el teléfono",
         "recordame avisame cuando desbloquee auriculares cargador wifi batería") {

@@ -20,7 +20,8 @@ object PanelHistoryPolicy {
     is PhoneCommand.Volume, is PhoneCommand.Torch, is PhoneCommand.Media, is PhoneCommand.TemporaryMode, PhoneCommand.EndMode,
     is PhoneCommand.Timer, is PhoneCommand.Alarm, is PhoneCommand.ClockList, is PhoneCommand.Stopwatch, is PhoneCommand.OpenApp,
     is PhoneCommand.Navigate, is PhoneCommand.MapSearch, is PhoneCommand.Camera, is PhoneCommand.YouTubeSearch,
-    is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch, is PhoneCommand.Settings, is PhoneCommand.CalendarEvent -> true
+    is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch, is PhoneCommand.Settings, is PhoneCommand.CalendarEvent,
+    is PhoneCommand.Scene, is PhoneCommand.Route -> true
     // A place's address, a number to call: personal, and nothing a quick repeat needs.
     is PhoneCommand.SavePlace, is PhoneCommand.Dial -> false
     is PhoneCommand.Platform -> when (command.action) {

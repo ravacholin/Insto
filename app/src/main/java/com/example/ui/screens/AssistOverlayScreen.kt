@@ -149,23 +149,6 @@ import com.example.ui.theme.shakeOn
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 
-/** Built-in request examples; tapping one fills the text field. */
-private val requestExamples = listOf(
-  "Llevame a Plaza de Mayo",
-  "Llevame a pie a Retiro",
-  "Llevame a casa",
-  "Buscá farmacias cerca",
-  "Llamá a Ana",
-  "Agendá reunión mañana a las 17:00 durante una hora",
-  "Abrí la cámara para grabar",
-  "Buscá jazz en YouTube",
-  "Poné música de Soda Stereo",
-  "Pausá la música",
-  "Qué tengo mañana",
-  "Mostrá mis rutinas",
-  "Silenciá el teléfono durante una hora",
-)
-
 private data class SetupItem(val label: String, val tag: String?, val onClick: () -> Unit)
 
 /** Assistant input lives here; WhatsApp is only brought forward at dispatch time. */
@@ -251,6 +234,17 @@ fun AssistOverlayScreen(
     snapshotFlow { windowInfo.isWindowFocused }.first { it }
     if (autoFocusConsumed) return@LaunchedEffect
     autoFocusConsumed = true
+    requestingAutoFocus = true
+    try {
+      if (textFocusRequester.requestFocus(FocusDirection.Enter)) keyboard?.show()
+    } finally {
+      requestingAutoFocus = false
+    }
+  }
+  // 1.44.0: the phrase heard came back to the field to be corrected: the field takes the focus, cursor at the end.
+  val correcting = state.mode == FloatingMode.TYPING && state.status == com.example.ui.HEARD_EDIT_STATUS
+  LaunchedEffect(correcting) {
+    if (!correcting) return@LaunchedEffect
     requestingAutoFocus = true
     try {
       if (textFocusRequester.requestFocus(FocusDirection.Enter)) keyboard?.show()
@@ -403,7 +397,8 @@ fun AssistOverlayScreen(
             ) { noticesExpanded = !noticesExpanded }
           }
 
-          state.pendingRequest?.takeIf { idleControls }?.let { pending ->
+          // La franja «Ahora» (1.44.0) shows the pending requests among the rest: the 1.43.0 line only without it.
+          state.pendingRequest?.takeIf { idleControls && state.now.none { it.kind == com.example.ui.NowStrip.Kind.PENDING } }?.let { pending ->
             PendingRequestLine(pending.text, onRun = { onRunPending(pending.id) }, onDiscard = { onDiscardPending(pending.id) })
           }
 
@@ -434,8 +429,9 @@ fun AssistOverlayScreen(
             // The phrase itself, quoted; TalkBack still hears «Escuché: …» for context.
             // The quotes first, then word by word, all while drawing (1.41.0).
             val heard = stringResource(R.string.overlay_heard, it)
-            com.example.ui.components.HeardPhrase(it, style = MaterialTheme.typography.titleMedium, color = colors.onSurface,
-              reducedMotion = reducedMotion,
+            // 1.44.0: a touch puts it back in the field to correct it; a long press on a word, that word only.
+            val editable = !recording && !listening && (!busy || state.deciding)
+            HeardPhraseEditor(it, editable, reducedMotion, extras,
               modifier = Modifier.semantics { contentDescription = heard }.testTag("overlay_transcript"))
           }
           if (com.example.BuildConfig.DEBUG) state.voiceLatency?.takeIf { it.finalizationMs != null }?.let {
@@ -524,9 +520,16 @@ fun AssistOverlayScreen(
             com.example.ui.components.RecentActionsList(recent, recentCallbacks)
           }
           // Suggestions at one touch (learned phrases, the history, examples), only with nothing else going on.
-          if (idleControls && state.recent == null && !state.screenshotSelected && state.instinctChoice == null &&
-            !state.needsConfirmation && !state.workflowActive && state.text.isBlank()) {
+          val suggesting = idleControls && state.recent == null && !state.screenshotSelected && state.instinctChoice == null &&
+            !state.needsConfirmation && !state.workflowActive && state.text.isBlank()
+          // La franja «Ahora» (1.44.0): one line above the chips, at rest; in the car only its first thing.
+          if (idleControls && state.recent == null && state.instinctChoice == null && !state.needsConfirmation && state.now.isNotEmpty()) {
+            com.example.ui.components.NowStripView(state.now, state.nowExpanded, extras.now, single = simpleMode)
+          }
+          if (suggesting) {
             SuggestionsRow(
+              examples = state.examples.ifEmpty { com.example.ui.LiveExamples.fallback },
+              onOpenCatalog = extras.onOpenCatalog,
               learnedPhrases = learnedPhrases,
               habits = state.habits,
               onHabit = onHabit,
@@ -782,6 +785,8 @@ private fun NoticesStrip(
  */
 @Composable
 private fun SuggestionsRow(
+  examples: List<String>,
+  onOpenCatalog: () -> Unit,
   learnedPhrases: List<String>,
   reducedMotion: Boolean,
   onOpenRecent: () -> Unit,
@@ -791,10 +796,10 @@ private fun SuggestionsRow(
   onMuteHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit = {},
 ) {
   val learned = learnedPhrases.distinct().take(3)
-  val examples = requestExamples.filter { it !in learned }
+  val shownExamples = examples.filter { it !in learned }
   val recentLabel = stringResource(R.string.overlay_recent_open)
-  // null marks the «Recientes» chip.
-  val chips: List<String?> = learned + listOf<String?>(null) + examples
+  // null marks the «Recientes» chip; [CATALOG_CHIP] the catalog's (1.44.0), at the end.
+  val chips: List<String?> = learned + listOf<String?>(null) + shownExamples + CATALOG_CHIP
   // One cascade per showing of the row (1.42.0): a chip scrolled back into view does not come up again.
   val cascade = com.example.ui.theme.rememberCascade("suggestions")
   LazyRow(
@@ -810,11 +815,67 @@ private fun SuggestionsRow(
       if (phrase == null) {
         SuggestionChip(onClick = onOpenRecent, label = { Text(recentLabel) }, shape = MaterialTheme.shapes.small,
           modifier = reveal.testTag("overlay_recent_open"))
+      } else if (phrase == CATALOG_CHIP) {
+        SuggestionChip(onClick = onOpenCatalog, label = { Text(phrase) }, shape = MaterialTheme.shapes.small,
+          modifier = reveal.testTag("overlay_catalog_open"))
       } else {
         SuggestionChip(onClick = { onPick(phrase) }, label = { Text(phrase) }, shape = MaterialTheme.shapes.small,
           modifier = reveal)
       }
     }
+  }
+}
+
+/** The chip that opens «Qué puede hacer Insto» (1.44.0). */
+private const val CATALOG_CHIP = "¿Qué podés hacer?"
+
+/**
+ * The phrase heard (1.44.0): [editable] makes a touch put it back in the field and a long press on a word offer
+ * «Corregir esta palabra» and «Recordar cómo se escribe», each with a small field to write it right.
+ */
+@Composable
+private fun HeardPhraseEditor(
+  phrase: String,
+  editable: Boolean,
+  reducedMotion: Boolean,
+  extras: com.example.ui.PanelExtrasCallbacks,
+  modifier: Modifier = Modifier,
+) {
+  val colors = MaterialTheme.colorScheme
+  var menuWord by remember(phrase) { mutableStateOf<com.example.ui.PhraseWords.Word?>(null) }
+  // The word being written right, and whether it replaces the word (true) or joins the vocabulary (false).
+  var editing by remember(phrase) { mutableStateOf<Pair<com.example.ui.PhraseWords.Word, Boolean>?>(null) }
+  Box {
+    com.example.ui.components.HeardPhrase(phrase, style = MaterialTheme.typography.titleMedium, color = colors.onSurface,
+      reducedMotion = reducedMotion, modifier = modifier,
+      onTap = if (editable) ({ extras.onEditHeard(phrase) }) else null,
+      onLongPressWord = if (editable) ({ menuWord = it }) else null,
+      underline = colors.outline)
+    androidx.compose.material3.DropdownMenu(expanded = menuWord != null, onDismissRequest = { menuWord = null }) {
+      com.example.ui.theme.DropdownMenuItem(text = { Text("Corregir esta palabra") },
+        onClick = { editing = menuWord?.let { it to true }; menuWord = null })
+      com.example.ui.theme.DropdownMenuItem(text = { Text("Recordar cómo se escribe") },
+        onClick = { editing = menuWord?.let { it to false }; menuWord = null })
+    }
+  }
+  editing?.let { (word, replace) ->
+    var value by remember(word) { mutableStateOf(word.text) }
+    AlertDialog(
+      onDismissRequest = { editing = null },
+      title = { Text(if (replace) "Corregir «${word.text}»" else "Recordar cómo se escribe") },
+      text = {
+        com.example.ui.components.TracedTextField(value = value, onValueChange = { value = it }, maxLines = 1,
+          modifier = Modifier.fillMaxWidth().testTag("overlay_word_field"))
+      },
+      dismissButton = { TextButton(onClick = { editing = null }) { Text(stringResource(R.string.overlay_cancel)) } },
+      confirmButton = {
+        TextButton(enabled = value.isNotBlank(), onClick = {
+          editing = null
+          if (replace) extras.onEditHeard(com.example.ui.PhraseWords.replace(phrase, word, value))
+          else extras.onRememberWord(value)
+        }, modifier = Modifier.testTag("overlay_word_confirm")) { Text(if (replace) "Corregir" else "Guardar") }
+      },
+    )
   }
 }
 
@@ -1003,6 +1064,7 @@ private fun StatusSpace(
           onPrimary = { if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null) onRetry() else onClose() },
           onUndo = onUndo,
           onAction = onInfoAction,
+          onFix = extras.onFix,
         )
         // «¿La próxima vez lo hago sin IA?» (1.40.0): only on «Hecho» or «Se lo pasé a la app» of that same card.
         state.learnOffer?.takeIf { offer -> offer.cardId == shown.card.id && !shown.card.verifying &&
@@ -1036,6 +1098,16 @@ private fun StatusSpace(
             PhaseGlyph(AssistPhase.ERROR, Modifier.padding(top = 1.dp), size = 20.dp)
             Text(shown.message, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
               modifier = Modifier.weight(1f))
+          }
+          // Errores con arreglo a un toque (1.44.0): one button with the fix, in the panel's own button style.
+          val fix = com.example.ui.PanelErrors.fixFor(shown.message)
+            ?.takeIf { !(it == com.example.ui.PanelFix.Retry && onRetry != null) && onConfigureContact == null }
+          if (fix != null) {
+            LaunchedEffect(shown.message) { extras.onFixShown(shown.message) }
+            OutlinedButton(onClick = { extras.onFix(fix) }, shape = MaterialTheme.shapes.small,
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_error_fix")) {
+              Text(com.example.ui.PanelErrors.label(fix, canWait = extras.fixCanWait()))
+            }
           }
           if (onRetry != null || onConfigureContact != null) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

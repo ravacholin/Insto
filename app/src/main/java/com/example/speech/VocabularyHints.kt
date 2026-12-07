@@ -20,8 +20,10 @@ object VocabularyHints {
     contacts: List<String> = emptyList(),
     includeContacts: Boolean = false,
     fixedTerms: List<String> = fixed,
+    /** «Recordar cómo se escribe» (1.44.0): the person's own words, before the apps, so they never fall off. */
+    custom: List<String> = emptyList(),
   ): String? {
-    val terms = sequenceOf(fixedTerms, routines, places, learnedPhrases, apps,
+    val terms = sequenceOf(fixedTerms, custom, routines, places, learnedPhrases, apps,
       if (includeContacts) contacts else emptyList()).flatten()
     val seen = mutableSetOf<String>()
     val prompt = StringBuilder(INTRO)

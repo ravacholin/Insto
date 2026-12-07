@@ -20,6 +20,8 @@ enum class BackupCategory(val id: String, val label: String) {
   NOTES("notes", "Notas y listas"),
   CONTACTS("contacts", "Apodos y contactos elegidos"),
   LOCAL_RULES("local_rules", "Reglas activadas"),
+  /** 1.44.0: the words taught with «Recordar cómo se escribe». Restoring only adds. */
+  VOCABULARY("vocabulary", "Vocabulario propio"),
   /** 1.20.0: receiving orders, autonomy, log, mailbox, doorbell and recurring orders. Older copies do not have it. */
   INSTINCT("instinct", "Instinct: órdenes, bitácora, buzón y timbre");
 
@@ -29,7 +31,7 @@ enum class BackupCategory(val id: String, val label: String) {
      * Restore order: least sensitive first, secrets last, so an earlier failure never touches the keys. Instinct goes
      * after the assistant (its contact) and before the API keys.
      */
-    val restoreOrder = listOf(PLACES, SHORTCUTS, ROUTINES, REMINDERS, NOTES, CONTACTS, LOCAL_RULES, PHRASES, ASSISTANT, INSTINCT, CREDENTIALS)
+    val restoreOrder = listOf(PLACES, SHORTCUTS, ROUTINES, REMINDERS, NOTES, CONTACTS, LOCAL_RULES, VOCABULARY, PHRASES, ASSISTANT, INSTINCT, CREDENTIALS)
   }
 }
 

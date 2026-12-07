@@ -221,12 +221,23 @@ data class FloatingAssistantState(
   val contactRechoose: String? = null,
   /** «Abrí los ajustes del clima» (1.40.0): the Ajustes target to open («key», or «?búsqueda»); the panel opens it once. */
   val openSettings: String? = null,
+  /** «¿Qué podés hacer?» (1.44.0): the catalog to open («» all of it, or a category's key); the panel opens it once. */
+  val openCatalog: String? = null,
+  /** La franja «Ahora» (1.44.0): what Insto left running, read when the panel opens and after each change. */
+  val now: List<NowStrip.Item> = emptyList(),
+  /** Its rows are open (a touch on the line, or «¿qué tengo puesto?»). */
+  val nowExpanded: Boolean = false,
+  /** Ejemplos con tus datos (1.44.0): the example chips, built from this phone's data ([LiveExamples]). */
+  val examples: List<String> = emptyList(),
 ) {
   val canSelectScreenshot: Boolean
     get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
       attachment == null && sourceContext == null && !needsConfirmation && !workflowActive &&
       appOptions.isEmpty() && contactOptions.isEmpty()
 }
+
+/** «Corregí el texto y envialo.»: the line after a touch on the phrase heard (1.44.0). */
+internal const val HEARD_EDIT_STATUS = "Corregí el texto y envialo."
 
 /** One action from the history offered for «lo de ayer»; [id] is its history row, read again when chosen. */
 data class RepeatOption(val id: String, val label: String)
@@ -467,6 +478,160 @@ class MainViewModel @JvmOverloads constructor(
   fun toggleNote(card: NotesCard, item: com.example.phone.NoteItem) { followUps.touched(); notesPanel.toggle(card, item) }
   fun shareNotes(card: NotesCard) { followUps.touched(); notesPanel.askShare(card) }
   fun undoNotes(card: NotesCard) { followUps.touched(); notesPanel.undo(card) }
+  /** La franja «Ahora» (1.44.0): [NowPanel]. */
+  private val nowPanel: NowPanel by lazy {
+    NowPanel(getApplication(), viewModelScope, object : NowPanel.Host {
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override fun runStructured(command: PhoneCommand) = this@MainViewModel.runStructured(command)
+      override fun structuredBlock() = this@MainViewModel.structuredBlock()
+      override fun runPending(id: String) = runPendingRequest(id, followUpDispatched)
+      override fun discardPending(id: String) = discardPendingRequest(id)
+      override fun answered(text: String) {
+        sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+        answerSpeech.answer(text, onDone = followUps::afterSpoken)
+      }
+    })
+  }
+  /** Errores con arreglo a un toque (1.44.0): [FixPanel]. */
+  private var fixDispatched: () -> Unit = {}
+  private val fixPanel: FixPanel by lazy {
+    FixPanel(getApplication(), monotonicClock, object : FixPanel.Host {
+      override val generation: Long get() = floatingGeneration
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override fun failedRequest(): String? {
+        val state = floatingState.value
+        return state.text.ifBlank { null } ?: state.transcript?.ifBlank { null } ?: routedRequestText.ifBlank { null }
+          ?: FixPanel.AUDIO.takeIf { pendingFloatingAudio != null }
+      }
+      override fun resend(request: String) {
+        if (request == FixPanel.AUDIO) {
+          if (pendingFloatingAudio == null) return
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, error = null)
+          sendFloatingAudio(fixDispatched)
+          return
+        }
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = request, error = null)
+        sendFloatingText(fixDispatched)
+      }
+      override fun keepPending() = persistPendingRequest(GeminiCoordinator.OFFLINE_MESSAGE)
+      override fun online() = networkAvailable()
+    })
+  }
+
+  /** The fix under an error was touched (1.44.0). True when the panel must open or ask something for it. */
+  fun applyFix(fix: PanelFix, onDispatched: () -> Unit): Boolean {
+    followUps.touched()
+    fixDispatched = onDispatched
+    return fixPanel.tapped(fix)
+  }
+
+  /** Back in the panel, or a permission answered: resumes the held request when [met] says its fix is met. */
+  fun checkFix(met: (PanelFix) -> Boolean) = fixPanel.check(met)
+
+  /** The error card showed a fix: counted once per error. */
+  fun fixShown(error: String?) = fixPanel.shown(error)
+
+  /** Whether «Mandarlo cuando haya conexión» applies to the error on screen. */
+  fun fixCanWait(): Boolean = fixPanel.canWait()
+
+  fun toggleNowStrip() { followUps.touched(); nowPanel.toggle() }
+  fun runNowItem(item: NowStrip.Item, onDispatched: () -> Unit) {
+    followUps.touched()
+    followUpDispatched = onDispatched
+    nowPanel.act(item)
+  }
+  fun discardNowItem(item: NowStrip.Item) { followUps.touched(); nowPanel.discard(item) }
+  /** The Inicio's strip changed something: the panel reads it again when it opens. */
+  fun refreshNowStrip() = nowPanel.refresh()
+
+  /** «¿Qué podés hacer?», «ayuda», «¿qué podés hacer con las alarmas?» (1.44.0): the catalog, on the phone. */
+  private fun openCatalogByVoice(text: String): Boolean {
+    val ask = UserCapabilityCatalog.parseVoice(text) ?: return false
+    com.example.phone.ActionRepeatMemory.markOther()
+    followUpExcluded = true
+    val spoken = UserCapabilityCatalog.spoken(ask)
+    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null,
+      status = spoken, openCatalog = ask.categoryKey.orEmpty())
+    answerSpeech.answer(spoken)
+    return true
+  }
+
+  /** The panel opened the catalog ([FloatingAssistantState.openCatalog]). */
+  fun catalogOpened() { floatingState.value = floatingState.value.copy(openCatalog = null) }
+
+  /**
+   * Opened with an example from the catalog or a phrase to finish (1.44.0): the phrase goes in the field, as if typed,
+   * and nothing runs until the person sends it.
+   */
+  fun prefillFloatingText(text: String) {
+    if (text.isBlank()) return
+    val mode = floatingState.value.mode
+    if (mode == FloatingMode.LISTENING) { floatingJob?.cancel(); stopFloatingCapture(discard = true) }
+    else if (mode != FloatingMode.IDLE && mode != FloatingMode.TYPING) return
+    enterFloatingTextMode()
+    floatingState.value = floatingState.value.copy(text = text, amplitude = 0f, followUp = false)
+  }
+
+  /**
+   * Tocar la frase escuchada (1.44.0): the phrase goes back to the field to be corrected. Whatever waited for an answer
+   * (a confirmation, options, a draft) is dropped; nothing that already ran is undone. Not while listening, recording
+   * or running an action. False when it did nothing.
+   */
+  fun editHeardPhrase(text: String): Boolean {
+    val state = floatingState.value
+    if (text.isBlank() || state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING) return false
+    if (state.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return false
+    val waiting = confirmation != null || semanticDraft != null || clarification != null || activeWorkflow()?.confirmed == false ||
+      state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty() || state.repeatOptions.isNotEmpty() ||
+      pendingReminder != null || pendingQuery != null
+    if (waiting) cancelWorkflowState()
+    answerSpeech.stop()
+    fixPanel.drop()
+    enterFloatingTextMode()
+    pendingFloatingAudio?.file?.delete()
+    pendingFloatingAudio = null
+    pendingTranscript = null
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
+      status = HEARD_EDIT_STATUS, error = null, instinctChoice = null, needsConfirmation = false, followUp = false)
+    com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.PHRASE_TAP_CORRECTED)
+    return true
+  }
+
+  /** «Recordar cómo se escribe»: the word joins the person's vocabulary, used from the next request. */
+  fun rememberWord(word: String) {
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+      val added = withContext(audioDispatcher) { runCatching { com.example.speech.CustomVocabularyStore.of(app).add(word) }.getOrDefault(false) }
+      if (added) {
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.VOCABULARY_ADDED)
+        vocabularyHints.invalidate()
+        floatingPrefs?.let { vocabularyHints.refresh(viewModelScope, it) }
+      }
+      val clean = com.example.speech.CustomVocabularyStore.clean(word) ?: word
+      floatingState.value = floatingState.value.copy(status = if (added) "Listo, recuerdo cómo se escribe «$clean»." else "«$clean» ya estaba en tu vocabulario.")
+    }
+  }
+
+  /** Ejemplos con tus datos (1.44.0): read off the main thread; [shown] are the chips already on screen. */
+  fun refreshExamples(learned: List<String>, shown: List<String>) {
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+      val examples = withContext(audioDispatcher) {
+        runCatching {
+          val timer = NowStripSources.read(app).any { it.kind == NowStrip.Kind.TIMER }
+          LiveExamples.build(LiveExamplesSources.read(app, learned, timer),
+            exclude = shown + floatingState.value.habits.map { it.label })
+        }.getOrDefault(LiveExamples.fallback)
+      }
+      floatingState.value = floatingState.value.copy(examples = examples)
+    }
+  }
+
   /** «¿Cómo viene el día?» (1.39.0): one card built on the phone ([DayBriefingPanel]). */
   private val briefings by lazy {
     DayBriefingPanel(getApplication(), viewModelScope, weather, { floatingGeneration }, { floatingState.value },
@@ -696,6 +861,7 @@ class MainViewModel @JvmOverloads constructor(
       override fun recordAnswered(command: PhoneCommand) = this@MainViewModel.recordAnswered(command)
       override fun runStructured(command: PhoneCommand, refreshWeather: Boolean) = this@MainViewModel.runStructured(command, refreshWeather)
       override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
+      override fun recordLatency(stage: VoiceLatencyStage, millis: Long) = recordAssistantLatency(stage, millis)
     })
   private var calendarQuery: Pair<PhoneCommand.Platform, Long>?
     get() = info.calendarQuery
@@ -739,6 +905,7 @@ class MainViewModel @JvmOverloads constructor(
     when {
       command is PhoneCommand.Platform && command.action == PlatformAction.CALENDAR_QUERY -> queryFloatingCalendar(command)
       command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command) -> queryFloatingWeather(command, refreshWeather)
+      command is PhoneCommand.Route -> info.queryRoute(command)
       else -> runPhoneCommand(command)
     }
   }
@@ -1030,6 +1197,10 @@ class MainViewModel @JvmOverloads constructor(
   private fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean = false, learning: InterpretationRequest? = null) {
     if (command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command)) {
       queryFloatingWeather(command)
+      return
+    }
+    if (command is PhoneCommand.Route) {
+      info.queryRoute(command)
       return
     }
     if (command is PhoneCommand.Platform && command.action == PlatformAction.ROUTINE_RUN) {
@@ -1475,6 +1646,9 @@ class MainViewModel @JvmOverloads constructor(
         is com.example.phone.FollowUp.Request -> return routeFloatingRequest(next.text, onDispatched, voice)
         null -> Unit
       }
+      // «¿Qué podés hacer?» and «¿qué tengo puesto?» (1.44.0): the whole phrase only, on the phone.
+      if (openCatalogByVoice(text)) return true
+      if (NowStrip.parseVoice(text)) { nowPanel.answer(); return true }
       // «¿Cómo viene el día?» (1.39.0): the whole phrase only; «¿qué tengo hoy?» stays the agenda query.
       com.example.phone.DayBriefingParser.parse(text)?.let { briefings.answer(it); return true }
       // Notas y listas (1.40.0): on the phone only, never a model, Instinct, the log nor the mailbox.
@@ -2151,6 +2325,7 @@ class MainViewModel @JvmOverloads constructor(
     }
     workflowLoadError?.let {floatingState.value = floatingState.value.copy(error = it)}
     refreshPendingRequests()
+    nowPanel.refresh()
     val gemini = com.example.phone.GeminiSettings(getApplication())
     // From the process cache computed at start (no Keystore decryption on the main thread); before that, one read.
     val configured = gemini.hasUsableKey()
@@ -2513,6 +2688,8 @@ class MainViewModel @JvmOverloads constructor(
     chains.forget()
     notesPanel.forget()
     contactMemory.forget()
+    fixPanel.drop()
+    nowPanel.forget()
     followUps.dismissed()
     answerSpeech.stop()
     floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
@@ -2907,6 +3084,7 @@ class MainViewModel @JvmOverloads constructor(
           com.example.phone.PendingRequests.notice(list, now)
         }.getOrNull()
       }
+      nowPanel.refresh()
       floatingState.value = floatingState.value.copy(pendingRequest = notice?.let {
         PendingRequestRow(it.firstId, com.example.phone.PendingRequests.sentence(it, com.example.phone.PendingRequestNotice::clock))
       })

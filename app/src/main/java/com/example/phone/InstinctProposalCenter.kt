@@ -814,7 +814,8 @@ object InstinctProposalCenter {
     val doorbell = mailbox != null && InstinctDoorbell.active(context)
     return InstinctProtocolCatalog.text(InstinctRoutineGrants(context).access().enabledNames(), forChat, log,
       InstinctAutonomySettings(context).policy(), mailbox, doorbell = doorbell,
-      doorbellDirect = doorbell && InstinctDoorbell.settings(context).withOrder()) + userReminders(context)
+      doorbellDirect = doorbell && InstinctDoorbell.settings(context).withOrder(),
+      scenes = runCatching { SceneStore(context).read().map { it.name } }.getOrDefault(emptyList())) + userReminders(context)
   }
 
   /** 1.38.0: Instinct knows the person has reminders of their own (how many), never their text, and cannot change them. */

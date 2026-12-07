@@ -65,6 +65,9 @@ class PhoneActionExecutor(
           TemporaryModeManager(context).edit(temporaryEdit.leaseId, temporaryEdit.previous, command, confirmed)
           else TemporaryModeManager(context).execute(command, confirmed)
         PhoneCommand.EndMode -> TemporaryModeManager(context).end(force = true)
+        is PhoneCommand.Scene -> SceneRunner(context).run(command, confirmed, fromInstinct = executionId != null)
+        // «¿Cuánto tardo…?» answers on its own card from the panel ([RouteQuery]); here it opens the route in Maps.
+        is PhoneCommand.Route -> EverydayActionExecutor(context).execute(PhoneCommand.Navigate(command.destination, command.mode ?: TravelMode.DRIVING))
         is PhoneCommand.Navigate, is PhoneCommand.MapSearch, is PhoneCommand.SavePlace,
         is PhoneCommand.Dial, is PhoneCommand.CalendarEvent, is PhoneCommand.Camera,
         is PhoneCommand.YouTubeSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch -> EverydayActionExecutor(context).execute(command)

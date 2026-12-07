@@ -1,0 +1,57 @@
+package com.example.ui
+
+import com.example.phone.DayBriefing
+import com.example.phone.PendingRequests
+import java.util.TimeZone
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NowStripTest {
+  private val utc = TimeZone.getTimeZone("UTC")
+  private val now = 1_800_000_000_000L - 1_800_000_000_000L % 86_400_000L + 17 * 3_600_000L // 17:00 UTC
+
+  private fun pending(id: String) = PendingRequests.Request(id, now - 60_000L, "offline", text = "poné música")
+
+  @Test fun `ordered by what ends first, in one line`() {
+    val items = NowStrip.build(
+      running = listOf(DayBriefing.Running("No molestar", now + 90 * 60_000L, timer = false),
+        DayBriefing.Running("Timer de 5 minutos", now + 252_000L, timer = true)),
+      pending = listOf(pending("a"), pending("b")), reminders = emptyList(), now = now)
+    assertEquals(NowStrip.Kind.TIMER, items.first().kind)
+    assertEquals("Ahora · Timer 4:12 · No molestar hasta 18:30 · 2 pendientes", NowStrip.line(items, now, utc))
+  }
+
+  @Test fun `more than three pieces end in +N, and nothing shows nothing`() {
+    val items = NowStrip.build(
+      running = listOf(DayBriefing.Running("Timer", now + 60_000L, true), DayBriefing.Running("Timer", now + 120_000L, true),
+        DayBriefing.Running("Silencio", now + 600_000L, false)),
+      pending = listOf(pending("a")),
+      reminders = listOf(NowStrip.Reminder("r", "Regar", now + 86_400_000L, place = true)), now = now)
+    assertTrue(NowStrip.line(items, now, utc)!!.endsWith("+2"))
+    assertEquals(1, NowStrip.segments(items, now, utc, max = 1).size - 1)
+    assertNull(NowStrip.line(emptyList(), now, utc))
+    assertTrue(NowStrip.segments(items, now + 365L * 86_400_000L, utc).isEmpty())
+  }
+
+  @Test fun `a timer that ended leaves without waiting for the sources`() {
+    val items = NowStrip.build(listOf(DayBriefing.Running("Timer", now + 1_000L, true)), emptyList(), emptyList(), now)
+    assertEquals(1, NowStrip.live(items, now).size)
+    assertTrue(NowStrip.live(items, now + 2_000L).isEmpty())
+  }
+
+  @Test fun `spoken, up to three, and the voice question`() {
+    val items = NowStrip.build((1..4).map { DayBriefing.Running("Timer $it", now + it * 600_000L, true) }, emptyList(), emptyList(), now)
+    val spoken = NowStrip.spoken(items, now, utc)
+    assertTrue(spoken, spoken.startsWith("Timer 1, faltan 10 minutos"))
+    assertTrue(spoken.endsWith("Y 1 más."))
+    assertEquals(NowStrip.NOTHING, NowStrip.spoken(emptyList(), now, utc))
+    assertTrue(NowStrip.parseVoice("¿Qué tengo puesto?"))
+    assertTrue(NowStrip.parseVoice("¿qué está corriendo?"))
+    assertTrue(NowStrip.parseVoice("¿Qué dejé activo?"))
+    assertTrue(NowStrip.parseVoice("¿Cuánto le falta al timer?"))
+    assertFalse(NowStrip.parseVoice("¿Qué tengo mañana?"))
+  }
+}

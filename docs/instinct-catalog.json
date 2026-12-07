@@ -119,6 +119,7 @@
     "alarmas y temporizadores": "solo",
     "avisos para vos": "solo",
     "calendario": "solo",
+    "escenas": "solo",
     "linterna": "solo",
     "música": "solo",
     "rutinas": "solo",
@@ -306,7 +307,10 @@
               "STOP",
               "NEXT",
               "PREVIOUS",
-              "STATUS"
+              "STATUS",
+              "SEEK_FORWARD",
+              "SEEK_BACK",
+              "RESUME_LAST"
             ],
             "maxLength": 120,
             "type": "string"
@@ -946,6 +950,7 @@
     "referencia_cifrada_id_sha256",
     "sondeo_de_respaldo"
   ],
+  "escenas": [],
   "firma_buzon": "insto-v4",
   "formas": {
     "clima": [
@@ -1005,7 +1010,7 @@
       }
     ]
   },
-  "hash": "422c490762cd6be00cb8130d97707f6570fca8bfc669447b77fa4e6b1c8f17d0",
+  "hash": "ad57433821b87d47bfaf147a2d2fbcf0f918c17151a67dad5ce77eb01b4c70f6",
   "horas_de_silencio": null,
   "integraciones": {
     "appfunctions": "sin proveedor autorizado",
