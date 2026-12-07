@@ -45,14 +45,14 @@ import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.Button
+import com.example.ui.theme.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledIconButton
+import com.example.ui.theme.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
@@ -73,7 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.launch
 import androidx.compose.ui.res.pluralStringResource
@@ -95,6 +95,8 @@ import com.example.ui.components.PingOrb
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.outlineSheen
 import com.example.ui.theme.pressSink
+import com.example.ui.theme.InstoIndication
+import androidx.compose.foundation.indication
 import com.example.ui.theme.revealIn
 import com.example.whatsapp.PhoneNumberUtils
 
@@ -442,13 +444,16 @@ private fun HomeHeader(
 
     if (healthIssues > 0) {
       val description = stringResource(R.string.home_health_badge_description, healthIssues)
+      val badgeInteraction = remember { MutableInteractionSource() }
       Surface(
         onClick = { onOpenSettings(SettingsKeys.HEALTH) },
+        interactionSource = badgeInteraction,
         shape = MaterialTheme.shapes.small,
         color = MaterialTheme.colorScheme.errorContainer,
         contentColor = MaterialTheme.colorScheme.onErrorContainer,
         modifier = Modifier.padding(end = 8.dp).heightIn(min = 48.dp).testTag("health_badge")
-          .semantics { contentDescription = description },
+          .semantics { contentDescription = description }
+          .indication(badgeInteraction, InstoIndication(MaterialTheme.shapes.small)),
       ) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
           Icon(Icons.Filled.WarningAmber, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -581,7 +586,9 @@ private fun InstinctSummaryCard(summary: InstinctSummary?, modifier: Modifier = 
     shape = MaterialTheme.shapes.large,
     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    modifier = modifier.pressSink(interaction, 0.98f).fillMaxWidth().testTag("instinct_summary"),
+    // Material's Card draws no touch of its own here (no ripple in the theme): the house one, over its shape (1.42.0).
+    modifier = modifier.pressSink(interaction, 0.98f).fillMaxWidth().testTag("instinct_summary")
+      .indication(interaction, InstoIndication(MaterialTheme.shapes.large)),
   ) {
     AnimatedContent(targetState = summary, label = "instinct_summary") { shown ->
       Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -634,7 +641,7 @@ private fun PinnedContactCard(
     modifier =
       modifier.pressSink(interaction, 0.98f).fillMaxWidth()
         .clip(MaterialTheme.shapes.large)
-        .clickable(interactionSource = interaction, indication = androidx.compose.material3.ripple()) { onEditClick() }
+        .clickable(interactionSource = interaction, indication = InstoIndication(MaterialTheme.shapes.large)) { onEditClick() }
         .testTag("pinned_contact_card"),
   ) {
     Row(

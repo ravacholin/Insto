@@ -1,10 +1,14 @@
 package com.example.ui.theme
 
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.unit.dp
 
 /**
@@ -61,10 +65,25 @@ val AppShapes =
     extraLarge = RoundedCornerShape(4.dp),
   )
 
+/** El toque de la casa (1.42.0): uno solo, compartido, para que nada lo vuelva a crear en cada recomposición. */
+internal val InstoTouch = InstoIndication()
+
+/**
+ * Un `MaterialTheme` anidado (el del panel, por su tipografía) vuelve a proveer el ripple de Material como
+ * `LocalIndication`: esto devuelve el toque de la casa adentro.
+ */
+@Composable
+fun WithInstoTouch(content: @Composable () -> Unit) =
+  CompositionLocalProvider(LocalIndication provides InstoTouch, content = content)
+
 /**
  * La app es siempre oscura. [darkTheme] queda por compatibilidad con quien lo pase, pero no
  * cambia la paleta.
+ *
+ * 1.42.0: sin ripple de Material en ningún lado. Todo `clickable` toma [InstoIndication] por `LocalIndication`, y los
+ * controles de Material lo toman por los envoltorios de `InstoControls.kt`.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Suppress("UNUSED_PARAMETER")
 @Composable
 fun PingAssistTheme(
@@ -75,6 +94,11 @@ fun PingAssistTheme(
     colorScheme = InstoColorScheme,
     typography = AppTypography,
     shapes = AppShapes,
-    content = content,
-  )
+  ) {
+    CompositionLocalProvider(
+      LocalIndication provides InstoTouch,
+      LocalRippleConfiguration provides null,
+      content = content,
+    )
+  }
 }

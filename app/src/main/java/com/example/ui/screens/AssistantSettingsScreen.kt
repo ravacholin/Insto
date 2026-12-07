@@ -2,6 +2,8 @@ package com.example.ui.screens
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.playHapticNow
+import com.example.ui.theme.scrollFade
+import com.example.ui.theme.scrolledUnderLine
 import kotlinx.coroutines.launch
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.Arrangement
@@ -24,12 +26,12 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import com.example.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -397,10 +399,13 @@ internal fun AssistantSettingsScreen(
     scaleY = scale
   }) {
     SettingsTopBar("Ajustes", onBack = onBack)
-    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+    // 1.42.0: the 1 dp line under the header shows only once the list has gone under it, and the list's edges fade
+    // while there is more above or below.
+    Box(Modifier.fillMaxSize().scrolledUnderLine(scroll, MaterialTheme.colorScheme.outlineVariant),
+      contentAlignment = Alignment.TopCenter) {
       Column(
         Modifier.widthIn(max = 620.dp).fillMaxWidth().navigationBarsPadding()
-          .verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
+          .scrollFade(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
         OutlinedTextField(

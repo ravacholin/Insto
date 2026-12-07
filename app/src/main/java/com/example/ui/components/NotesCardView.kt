@@ -11,11 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Checkbox
+import com.example.ui.theme.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +39,8 @@ import com.example.phone.NotesLists
 import com.example.phone.ResultCardText
 import com.example.ui.NotesCard
 import com.example.ui.PhaseHaptic
+import com.example.ui.theme.cascadeIn
+import com.example.ui.theme.rememberCascade
 import com.example.ui.playHapticNow
 import kotlinx.coroutines.delay
 
@@ -84,13 +86,16 @@ fun NotesCardView(
         Text(if (card.listKey == null) "No tenés notas." else "La lista está vacía.", style = type.bodyMedium,
           color = colors.onSurfaceVariant)
       }
+      // The items come up one after another (1.42.0), once per list: a toggle, an undo or an item added later shows still.
+      val cascade = rememberCascade("notes:${card.listKey ?: "-"}")
       Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        card.items.forEach { item -> key(item.id) {
+        card.items.forEachIndexed { index, item -> key(item.id) {
           val checked = item.checkedAt != null
+          val reveal = Modifier.cascadeIn(cascade, index + 1)
           if (card.listKey == null) {
-            Text(item.text, style = type.bodyLarge, modifier = Modifier.padding(vertical = 4.dp))
+            Text(item.text, style = type.bodyLarge, modifier = reveal.padding(vertical = 4.dp))
           } else Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp)
+            reveal.fillMaxWidth().heightIn(min = 44.dp)
               .toggleable(checked, role = Role.Checkbox) { tapped += item.id; onToggle(item) }
               .testTag("overlay_notes_item"),
             verticalAlignment = Alignment.CenterVertically,

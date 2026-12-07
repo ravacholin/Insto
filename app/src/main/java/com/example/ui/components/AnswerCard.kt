@@ -1,10 +1,12 @@
 package com.example.ui.components
 
+import com.example.ui.theme.scrollFade
+import com.example.ui.theme.cascadeIn
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import com.example.ui.theme.DropdownMenuItem
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,10 +23,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -99,14 +101,19 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
         }
         if (answer.rows.isNotEmpty()) {
           if (answer.headline != null || answer.caption != null) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.outlineVariant)
+          val rowsScroll = rememberScrollState()
+          val rowsCascade = com.example.ui.theme.rememberCascade("answer:${answer.label}:${answer.spoken}")
           Column(
             verticalArrangement = Arrangement.spacedBy(10.dp),
-            modifier = Modifier.heightIn(max = 260.dp).verticalScroll(rememberScrollState()),
+            // The edges fade while there is more of the list above or below (1.42.0).
+            modifier = Modifier.heightIn(max = 260.dp).scrollFade(rowsScroll).verticalScroll(rowsScroll),
           ) {
-            answer.rows.forEach { row ->
+            // The rows come up one after another (1.42.0), once per answer; the big datum is the first step (0).
+            answer.rows.forEachIndexed { index, row ->
               val action = row.action
-              if (action == null) AnswerRow(row)
-              else Column(Modifier.fillMaxWidth().clickable(onClickLabel = action.label) { onAction(action) }
+              val reveal = Modifier.cascadeIn(rowsCascade, index + 1)
+              if (action == null) Box(reveal) { AnswerRow(row) }
+              else Column(reveal.fillMaxWidth().clickable(onClickLabel = action.label) { onAction(action) }
                 .testTag("overlay_answer_row_action")) { AnswerRow(row) }
             }
           }

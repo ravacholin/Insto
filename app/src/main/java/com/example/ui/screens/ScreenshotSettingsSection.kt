@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.lazy.rememberLazyListState
+import com.example.ui.theme.scrollFade
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,10 +13,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
+import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -87,7 +89,8 @@ internal fun ScreenshotSettingsSection() {
           OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.settings_screen_pick_search)) })
           val shown = apps.filter { it.packageName !in excluded && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
-          LazyColumn(Modifier.heightIn(max = 360.dp)) {
+          val listState = rememberLazyListState()
+          LazyColumn(Modifier.heightIn(max = 360.dp).scrollFade(listState), state = listState) {
             items(shown, key = { it.packageName }) { app ->
               TextButton(onClick = {
                 excluded = excluded + app.packageName

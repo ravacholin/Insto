@@ -9,6 +9,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
+import com.example.ui.theme.Button
+import com.example.ui.theme.TextButton
+import com.example.ui.theme.OutlinedButton
+import com.example.ui.theme.Switch
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -345,7 +349,7 @@ private fun PhraseEditorDialog(
               Text("Usar también con otros valores", style = MaterialTheme.typography.bodyMedium)
               SettingsDescription("«${com.example.phone.LearnedPhraseIndex.describe(template, phrase)}»")
             }
-            androidx.compose.material3.Switch(checked = generalize, onCheckedChange = { generalize = it })
+            com.example.ui.theme.Switch(checked = generalize, onCheckedChange = { generalize = it })
           }
         }
       }
