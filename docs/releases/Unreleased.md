@@ -1,3 +1,9 @@
+# Insto 1.45.1
+
+Versión Android 62.
+
+- **Caja negra con ubicación del error:** además de los marcos de Insto, guarda los primeros 12 marcos de cada excepción de cualquier paquete (Android, Compose o clases renombradas por R8), que se reconstruyen con el `mapping.txt` de la publicación. Los mensajes de las excepciones se siguen descartando. Antes, en la versión firmada, un cierre quedaba solo como «java.lang.IllegalArgumentException», sin ninguna línea.
+
 # Insto 1.45.0
 
 Versión Android 61. Tres funciones nuevas que reutilizan lo que ya estaba: el parseo local, los pedidos encadenados, la tarjeta de resultado con «Deshacer», la autonomía de Instinct, el catálogo «¿Qué podés hacer?», «Lo que no entendí», los lugares guardados y el parseo de duraciones. Misma estética; unidades métricas.
