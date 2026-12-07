@@ -29,4 +29,16 @@ class RollingDigitsTest {
     assertEquals(emptySet<Int>(), rollingChanges("3 s", "3 s"))
     assertEquals(setOf(0, 1), rollingChanges("", "ab"))
   }
+
+  @Test
+  fun `a datum rolls its digits up from zero and leaves the rest still (1_41_0)`() {
+    // «24°»: two digits, the degree sign is not listed.
+    assertEquals(listOf(Triple(0, 0, 0f), Triple(1, 0, 0f)), rollInFrames("24°", 0f))
+    assertEquals(listOf(Triple(0, 1, 0f), Triple(1, 2, 0f)), rollInFrames("24°", 0.5f))
+    assertEquals(listOf(Triple(0, 2, 0f), Triple(1, 4, 0f)), rollInFrames("24°", 1f))
+    val half = rollInFrames("−5 %", 0.3f).single()
+    assertEquals(1, half.first)
+    assertEquals(1, half.second)
+    assertEquals(0.5f, half.third, 0.001f)
+  }
 }
