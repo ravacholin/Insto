@@ -35,8 +35,9 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * «Diccionario personal» (1.44.0 «Vocabulario propio», extended): the words taught with «Recordar cómo se escribe»
- * and the suggested terms, to add, edit, pause and delete, plus the switch of the whole dictionary. Shown in Ajustes →
+ * «Diccionario personal» (1.44.0 «Vocabulario propio», extended): the words taught with «Recordar cómo se escribe»,
+ * to add, edit, pause and delete, plus the switch of the whole dictionary. Suggestions appear apart, only after «Ver
+ * sugerencias» (or paused by the recovery of a #177 file), and are sent only once checked. Shown in Ajustes →
  * Reconocimiento e interpretación and in Voz e IA → Transcripción. Read and written off the main thread.
  */
 @Composable
@@ -55,31 +56,37 @@ internal fun CustomVocabularySection() {
     reload()
   }
   SettingsGroupHeader("Diccionario personal")
-  SettingsDescription("Nombres, apps y palabras que Groq tiene que escribir bien. Van primero en la lista de " +
-    "vocabulario que acompaña cada audio; solo palabras, nunca contactos ni mensajes. Los pausados no se envían.")
+  SettingsDescription("Nombres y palabras que Groq tiene que escribir bien. Van primero en la lista de vocabulario " +
+    "que acompaña cada audio; solo palabras, nunca contactos ni mensajes. Los pausados no se envían.")
   val current = dictionary
   SettingsSwitch("Usar el diccionario personal", checked = current?.enabled == true, enabled = current != null,
     onCheckedChange = { enabled -> change { store.setEnabled(enabled) } })
-  val terms = current?.terms.orEmpty()
-  if (current != null && terms.isEmpty()) Text("Todavía no agregaste palabras.", style = MaterialTheme.typography.bodyMedium,
-    color = MaterialTheme.colorScheme.onSurfaceVariant)
-  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-    terms.forEach { term ->
-      val word = term.text
-      Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("vocabulary_word"), verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(checked = term.enabled, enabled = current?.enabled == true,
-          onCheckedChange = { enabled -> change { store.setTermEnabled(word, enabled) } })
-        Text(word, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
-          color = if (term.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.weight(1f))
-        TextButton(onClick = { editing = word }) { Text("Editar") }
-        TextButton(onClick = { change { store.remove(word) } }) { Text("Borrar") }
-      }
+  val own = current?.terms.orEmpty().filterNot { it.suggested }
+  val suggestions = current?.terms.orEmpty().filter { it.suggested }
+  @Composable fun TermRow(term: CustomVocabularyStore.Term) {
+    val word = term.text
+    Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("vocabulary_word"), verticalAlignment = Alignment.CenterVertically) {
+      Checkbox(checked = term.enabled, enabled = current?.enabled == true,
+        onCheckedChange = { enabled -> change { store.setTermEnabled(word, enabled) } })
+      Text(word, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        color = if (term.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.weight(1f))
+      TextButton(onClick = { editing = word }) { Text("Editar") }
+      TextButton(onClick = { change { store.remove(word) } }) { Text("Borrar") }
     }
   }
+  if (current != null && own.isEmpty()) Text("Todavía no agregaste palabras.", style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant)
+  Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { own.forEach { TermRow(it) } }
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
     OutlinedButton(onClick = { editing = "" }, modifier = Modifier.testTag("vocabulary_add")) { Text("Agregar palabra") }
-    TextButton(onClick = { change { store.restoreDefaults() } }) { Text("Restaurar sugeridas") }
+    TextButton(onClick = { change { store.addSuggestions() } }) { Text("Ver sugerencias") }
+  }
+  if (suggestions.isNotEmpty()) {
+    SettingsGroupHeader("Sugerencias")
+    SettingsDescription("Opcionales: no se envían a Groq hasta que las marques. Si alguna la habías enseñado vos, " +
+      "marcala o tocala en la frase escuchada para que vuelva a tus palabras.")
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { suggestions.forEach { TermRow(it) } }
   }
   editing?.let { original ->
     var value by remember(original) { mutableStateOf(original) }

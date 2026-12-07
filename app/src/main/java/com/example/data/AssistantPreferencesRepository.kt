@@ -39,7 +39,13 @@ class AssistantPreferencesRepository(private val context: Context) {
     val NIGHT_END_HOUR = intPreferencesKey("night_end_hour")
     val GROQ_VOCABULARY = booleanPreferencesKey("groq_vocabulary")
     val GROQ_PINNED_CONTACT_HINTS = booleanPreferencesKey("groq_pinned_contact_hints")
-    val GROQ_WHISPER_MODEL = stringPreferencesKey("groq_whisper_model")
+    /**
+     * The Whisper model chosen in Ajustes. Not `groq_whisper_model`, the key of #177/#178: Large V3 was their
+     * preselected default, so a value saved there may not have been a real choice. That key is left as it was (never
+     * deleted) and no longer read: everyone starts again on Turbo, the model of 1.46.0, and Large V3 is chosen again
+     * on purpose.
+     */
+    val GROQ_WHISPER_MODEL = stringPreferencesKey("groq_whisper_model_choice")
     val GROQ_LANGUAGE_AUTO = booleanPreferencesKey("groq_language_auto")
     val EARLY_TRANSCRIPTION = booleanPreferencesKey("early_transcription")
     val OPEN_KEYBOARD_WITH_ASSISTANT = booleanPreferencesKey("open_keyboard_with_assistant")
@@ -256,7 +262,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       "car_bt_auto_voice" to BackupType.BOOLEAN, "night_window_enabled" to BackupType.BOOLEAN,
       "night_start_hour" to BackupType.INT, "night_end_hour" to BackupType.INT,
       "groq_vocabulary" to BackupType.BOOLEAN, "groq_pinned_contact_hints" to BackupType.BOOLEAN,
-      "groq_whisper_model" to BackupType.STRING, "groq_language_auto" to BackupType.BOOLEAN,
+      "groq_whisper_model_choice" to BackupType.STRING, "groq_language_auto" to BackupType.BOOLEAN,
       "open_keyboard_with_assistant" to BackupType.BOOLEAN,
       "early_transcription" to BackupType.BOOLEAN, "local_transcription_fallback" to BackupType.BOOLEAN,
       "answer_speech" to BackupType.STRING, "habit_suggestions" to BackupType.BOOLEAN,

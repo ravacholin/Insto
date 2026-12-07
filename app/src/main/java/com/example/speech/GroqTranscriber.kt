@@ -7,6 +7,8 @@ import com.example.phone.readBounded
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeout
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
@@ -36,17 +38,9 @@ class GroqTranscriber(
     val model = config.model
     val hint = prompt()?.takeIf { it.isNotBlank() }
     // Only the text field of the answer ever leaves this function: segments and metadata go to the diagnostics.
-    val body = MultipartBody.Builder().setType(MultipartBody.FORM)
-      .addFormDataPart("model", model.id)
-      .apply { config.language?.let { addFormDataPart("language", it) } }
-      .addFormDataPart("response_format", "verbose_json")
-      // Segment timestamps cost no latency (Groq's API reference); word timestamps would.
-      .addFormDataPart("timestamp_granularities[]", "segment")
-      .addFormDataPart("temperature", "0")
-      .apply { hint?.let { addFormDataPart("prompt", it) } }
-      .addFormDataPart("file", "recording.m4a", AudioFileBody(file))
-      .build()
-      .let(::OneShotBody)
+    // The fields, their order and their values are those of Insto 1.46.0 (before #177); only the model may differ,
+    // when the person chose Large V3, and the language, when they asked for automatic detection.
+    val body = requestBody(model, config.language, hint, file)
     val started = System.nanoTime()
     fun elapsed() = (System.nanoTime() - started) / 1_000_000L
     return try { withTimeout(ProviderHttp.Limits.UPLOAD.callMillis - ProviderHttp.Limits.GRACE_MILLIS) {
@@ -54,7 +48,7 @@ class GroqTranscriber(
         ProviderHttp.postReadingHeaders(TRANSCRIPTIONS_URL, mapOf("Authorization" to "Bearer $token"), body,
           ProviderHttp.Limits.UPLOAD, transport) { code, header, input ->
           ProviderHttp.classifyStatus(code)?.let { kind ->
-            TranscriptionDiagnostics.failed(model, hint, "HTTP $code")
+            TranscriptionDiagnostics.safely { failed(model, hint, "HTTP $code") }
             val body = if (code == 429) try {
               input().use { it.readBounded(16_384) { ProviderHttp.ResponseTooLarge() }.toString(Charsets.UTF_8) }
             } catch (_: ProviderHttp.ResponseTooLarge) { null } else null
@@ -65,19 +59,23 @@ class GroqTranscriber(
           val response = JSONObject(bytes.toString(Charsets.UTF_8))
           val text = response.optString("text").trim()
           val segments = TranscriptionConfidence.segments(response)
-          val quality = TranscriptionDiagnostics.Quality.of(response, segments)
+          // Diagnostics only: a failure reading them is no reason to lose a valid transcription.
+          val quality = runCatching { TranscriptionDiagnostics.Quality.of(response, segments) }.getOrNull()
           if (text.isBlank()) {
-            TranscriptionDiagnostics.answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.EMPTY)
+            TranscriptionDiagnostics.safely { answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.EMPTY) }
             throw TranscriptionException("No se reconoció un pedido. El audio se conserva.", false,
               HealthCode.INTERPRETATION, ProviderHttp.FailureKind.INVALID_RESPONSE)
           }
           // verbose_json: every segment doubtful (silence with an unlikely text, or a repetition) means Whisper
           // probably invented it. Missing segments or fields accept the text, as with plain json.
           if (TranscriptionConfidence.rejects(segments)) {
-            TranscriptionDiagnostics.answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.DOUBTFUL)
+            TranscriptionDiagnostics.safely { answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.DOUBTFUL) }
             throw TranscriptionException.doubtful()
           }
-          TranscriptionDiagnostics.answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.OK)
+          TranscriptionDiagnostics.safely {
+            answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.OK)
+            accepted(file, model)
+          }
           text
         }
       } catch (error: CancellationException) {
@@ -91,11 +89,14 @@ class GroqTranscriber(
           ProviderHttp.FailureKind.NETWORK -> HealthCode.NETWORK
           else -> HealthCode.RESPONSE
         }
-        TranscriptionDiagnostics.failed(model, hint, kind.name)
+        // A cancellation that surfaced as an I/O error (the call was cancelled) is not a Groq failure.
+        if (kind != ProviderHttp.FailureKind.CANCELLED && currentCoroutineContext().isActive) {
+          TranscriptionDiagnostics.safely { failed(model, hint, kind.name) }
+        }
         throw TranscriptionException("No se pudo transcribir. Revisá la conexión y reintentá; el audio se conserva.", false, code, kind)
       }
     } } catch (timeout: TimeoutCancellationException) {
-      TranscriptionDiagnostics.failed(model, hint, ProviderHttp.FailureKind.TIMEOUT.name)
+      TranscriptionDiagnostics.safely { failed(model, hint, ProviderHttp.FailureKind.TIMEOUT.name) }
       throw timeout
     }
   }
@@ -121,7 +122,23 @@ class GroqTranscriber(
     override fun writeTo(sink: BufferedSink) = delegate.writeTo(sink)
   }
 
-  private companion object {
+  internal companion object {
+    /**
+     * The multipart request, field by field as Insto 1.46.0 sent it: model, language, response_format, temperature,
+     * prompt (only when there is one), file. #177 added `timestamp_granularities[]`; it is gone again. Internal so a
+     * test compares it with the 1.46.0 request.
+     */
+    fun requestBody(model: GroqWhisperModel, language: String?, prompt: String?, file: File): RequestBody =
+      MultipartBody.Builder().setType(MultipartBody.FORM)
+        .addFormDataPart("model", model.id)
+        .apply { language?.let { addFormDataPart("language", it) } }
+        .addFormDataPart("response_format", "verbose_json")
+        .addFormDataPart("temperature", "0")
+        .apply { prompt?.takeIf { it.isNotBlank() }?.let { addFormDataPart("prompt", it) } }
+        .addFormDataPart("file", "recording.m4a", AudioFileBody(file))
+        .build()
+        .let(::OneShotBody)
+
     const val TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
     const val MAX_AUDIO_BYTES = 24L * 1024 * 1024
     /**

@@ -1,16 +1,17 @@
 package com.example.speech
 
 /**
- * The Whisper model Groq uses (Ajustes → Voz e IA → Transcripción). Groq's speech-to-text page (checked 2026-12-07):
- * Large V3 has the lower word error rate (10,3 % vs 12 %) and costs about 2,8 times as much per audio hour; Turbo is
- * the best price-performance. Both bill at least 10 s per request.
+ * The Whisper model Groq uses (Ajustes → Voz e IA → Transcripción). Turbo is the default: it is what Insto used up to
+ * 1.46.0, when Groq transcribed well, and the request is the same as then. Large V3 stays selectable on purpose: Groq
+ * reports a lower word error rate on its own benchmarks (10,3 % vs 12 %), at about 2,8 times the cost per audio hour
+ * and more latency; on this phone's short Spanish orders that is not proven (scripts/voice/compare-whisper.py).
  */
 enum class GroqWhisperModel(val id: String, val label: String) {
-  LARGE_V3("whisper-large-v3", "Large V3"),
-  TURBO("whisper-large-v3-turbo", "Large V3 Turbo");
+  TURBO("whisper-large-v3-turbo", "Large V3 Turbo"),
+  LARGE_V3("whisper-large-v3", "Large V3");
 
   companion object {
-    val DEFAULT = LARGE_V3
+    val DEFAULT = TURBO
     fun of(id: String?): GroqWhisperModel = entries.firstOrNull { it.id == id || it.name == id } ?: DEFAULT
   }
 }

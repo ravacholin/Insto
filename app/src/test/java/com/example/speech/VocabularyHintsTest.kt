@@ -54,4 +54,36 @@ class VocabularyHintsTest {
     assertFalse(defaultPrompt.contains("Marcos"))
     assertTrue(VocabularyHints.build(contacts = contacts, includeContacts = true)!!.endsWith(", Inés, Marcos"))
   }
+
+  /** The same string as GOLDEN_PROMPT in scripts/voice/compare-whisper.py: the script measures what the app sends. */
+  @Test fun buildsThe146PromptTheComparisonScriptUses() {
+    assertEquals("Podés escuchar pedidos con estas palabras y nombres. Instinct, WhatsApp, Spotify, YouTube, linterna, " +
+      "cronómetro, temporizador, alarma, No molestar, Jésica, Salir de casa, Casa, Trabajo, " +
+      "prendé la luz del living, Calculadora, Mercado Pago",
+      VocabularyHints.build(routines = listOf("Salir de casa"), places = listOf("Casa", "Trabajo"),
+        learnedPhrases = listOf("prendé la luz del living"), apps = listOf("Calculadora", "Mercado Pago"),
+        custom = listOf("Jésica")))
+  }
+
+  @Test fun theTokenGuardNeverShortensAnUsual600CharacterPrompt() {
+    // A phone with many apps: the 600 characters fill up, as in 1.46.0 (≈200–215 real Whisper tokens).
+    val apps = listOf("Ajustes", "Archivos", "Banco Galicia", "Calculadora", "Calendario", "Cámara", "Chrome", "Clima",
+      "Contactos", "Cuenta DNI", "Drive", "Duolingo", "Facebook", "Fotos", "Gmail", "Google", "Grabadora", "Instagram",
+      "Keep", "Mapas", "Mensajes", "Mercado Libre", "Mercado Pago", "Moovit", "Netflix", "Notion", "PedidosYa", "Rappi",
+      "Reloj", "Slack", "Strava", "SUBE", "Teléfono", "Telegram", "Uber", "Ualá", "Waze", "Zoom")
+    val prompt = VocabularyHints.build(places = listOf("Casa", "Trabajo"), learnedPhrases = listOf("apagá la linterna"),
+      apps = apps, custom = listOf("Jésica", "Cosme"))!!
+    // Cut by the 600 characters, as before, not by the tokens: the next app would not have fitted anyway.
+    val next = apps.first { !prompt.contains(it) }
+    assertTrue(prompt.length + 2 + next.length > 600)
+    assertTrue(VocabularyHints.estimateTokens(prompt) <= VocabularyHints.GROQ_PROMPT_TOKENS)
+  }
+
+  @Test fun aPromptFarOverGroqsTokenLimitIsCut() {
+    val heavy = (1..80).map { "Ñañañá$it" }
+    val prompt = VocabularyHints.build(custom = heavy)!!
+    assertTrue("cut by the tokens, well before 600 characters", prompt.length < 500)
+    assertTrue(VocabularyHints.estimateTokens(prompt) <= VocabularyHints.GROQ_PROMPT_TOKENS)
+    assertTrue(prompt.startsWith("Podés escuchar pedidos con estas palabras y nombres. Instinct,"))
+  }
 }

@@ -47,8 +47,9 @@ internal fun GroqTranscriptionSettingsSection(
       label = { it.label },
       description = {
         when (it) {
-          GroqWhisperModel.LARGE_V3 -> "Más preciso. Predeterminado."
-          GroqWhisperModel.TURBO -> "Un poco más rápido y consume menos cuota; algo menos preciso."
+          GroqWhisperModel.TURBO -> "Predeterminado: el que Insto usó siempre. Rápido y con menos cuota."
+          GroqWhisperModel.LARGE_V3 -> "Opcional. Más lento y consume unas 2,8 veces más cuota; en tus pedidos " +
+            "cortos no está probado que transcriba mejor."
         }
       },
     )
@@ -65,8 +66,8 @@ internal fun GroqTranscriptionSettingsSection(
       "Enviar vocabulario a Groq",
       checked = prefs?.groqVocabularyEnabled == true,
       enabled = prefs != null,
-      description = "Envía junto con el audio una lista de palabras: tu diccionario, nombres de apps, rutinas y lugares. " +
-        "Nunca frases ni pedidos completos.",
+      description = "Envía junto con el audio una lista de palabras: tu diccionario, rutinas, lugares, frases " +
+        "aprendidas y nombres de apps.",
       onCheckedChange = { enabled ->
         save("No se pudo guardar el ajuste de vocabulario.") { preferences.setGroqVocabularyEnabled(enabled) }
       },
@@ -88,6 +89,7 @@ internal fun GroqTranscriptionSettingsSection(
   TextButton(onClick = {
     save("No se pudieron restaurar los valores.") {
       preferences.resetGroqTranscription()
+      // The dictionary is switched on again and its suggestions paused; the person's own words are never touched.
       withContext(Dispatchers.IO) { runCatching { CustomVocabularyStore.of(context).restoreDefaults() } }
       onMessage("Transcripción con los valores predeterminados.")
     }
@@ -108,10 +110,13 @@ private fun TranscriptionStatsSection() {
 /** The text of «Calidad y latencia». Pure, so it is tested without Android. */
 internal object TranscriptionStats {
   fun describe(stats: TranscriptionDiagnostics.Snapshot): String {
-    if (stats.requests == 0L) return "Todavía no hubo transcripciones con Groq desde que se abrió Insto."
+    if (stats.requests == 0L && stats.used.isEmpty()) return "Todavía no hubo transcripciones desde que se abrió Insto."
     val lines = mutableListOf<String>()
-    lines += "Pedidos a Groq: ${stats.requests} · errores: ${stats.errors} · vacíos: ${stats.empty} · " +
-      "dudosos: ${stats.doubtful} · con algún tramo dudoso: ${stats.acceptedWithDoubt}"
+    lines += "Pedidos a Groq: ${stats.requests} · respuestas recibidas: ${stats.received} · errores: ${stats.errors}"
+    lines += "Rechazadas: ${stats.rejected} (vacías: ${stats.empty} · dudosas: ${stats.doubtful}) · aceptadas con algún " +
+      "tramo dudoso: ${stats.acceptedWithDoubt} · anticipadas descartadas: ${stats.speculationsDiscarded}"
+    lines += "Textos usados: " + TranscriptionDiagnostics.Source.entries.joinToString(" · ") { "${it.label} ${stats.used[it] ?: 0}" }
+    stats.lastUsed?.let { lines += "Último texto usado: ${it.label}" }
     stats.byModel.forEach { (model, s) ->
       lines += "${model.label}: ${s.requests} pedidos" + (s.meanMillis?.let { " · latencia media $it ms" } ?: "")
     }
@@ -120,7 +125,7 @@ internal object TranscriptionStats {
     stats.lastMillis?.let { last += "$it ms" }
     stats.lastError?.let { last += "error $it" }
     last += "vocabulario ${stats.lastPromptChars} caracteres (≈${stats.lastPromptTokens} de ${VocabularyHints.GROQ_PROMPT_TOKENS} tokens)"
-    lines += "Último: " + last.joinToString(" · ")
+    if (stats.requests > 0) lines += "Último pedido a Groq: " + last.joinToString(" · ")
     stats.lastQuality?.let { q ->
       val parts = mutableListOf("${q.segments} tramos")
       q.audioSeconds?.let { parts += "audio ${format(it, 1)} s" }

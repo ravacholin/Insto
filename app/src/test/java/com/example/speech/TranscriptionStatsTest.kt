@@ -6,7 +6,7 @@ import org.junit.Test
 
 class TranscriptionStatsTest {
   @Test fun withoutRequestsSaysSo() {
-    assertEquals("Todavía no hubo transcripciones con Groq desde que se abrió Insto.",
+    assertEquals("Todavía no hubo transcripciones desde que se abrió Insto.",
       TranscriptionStats.describe(TranscriptionDiagnostics.Snapshot()))
   }
 
@@ -18,9 +18,12 @@ class TranscriptionStatsTest {
       lastQuality = TranscriptionDiagnostics.Quality(segments = 1, audioSeconds = 1.84, minAvgLogprob = -0.234,
         maxNoSpeechProb = 0.01, maxCompressionRatio = 0.9, maxTemperature = 0.0),
     ))
-    assertTrue(text, text.contains("Pedidos a Groq: 3 · errores: 1 · vacíos: 1"))
+    assertTrue(text, text.contains("Pedidos a Groq: 3 · respuestas recibidas: 2 · errores: 1"))
+    assertTrue(text, text.contains("Rechazadas: 1 (vacías: 1 · dudosas: 0)"))
+    assertTrue(text, text.contains("anticipadas descartadas: 0"))
+    assertTrue(text, text.contains("Textos usados: Groq Large V3 Turbo 0 · Groq Large V3 0 · Vosk (en el teléfono) 0"))
     assertTrue(text, text.contains("Large V3: 3 pedidos · latencia media 500 ms"))
-    assertTrue(text, text.contains("Último: Large V3 · 420 ms · vocabulario 180 caracteres (≈72 de 224 tokens)"))
+    assertTrue(text, text.contains("Último pedido a Groq: Large V3 · 420 ms · vocabulario 180 caracteres (≈72 de 224 tokens)"))
     assertTrue(text, text.contains("audio 1.8 s · avg_logprob mín. -0.23"))
     assertTrue(text, text.contains("no probabilidades"))
   }
@@ -33,5 +36,34 @@ class TranscriptionStatsTest {
     assertEquals(0.2, quality.maxTemperature!!, 0.0)
     assertEquals(-0.6, quality.minAvgLogprob!!, 0.0)
     assertEquals(false, quality.someDoubtful)
+  }
+
+  @org.junit.After fun clear() {
+    TranscriptionDiagnostics.reset()
+    com.example.phone.LocalCounters.drain()
+  }
+
+  @Test fun theTextUsedSaysWhichRecognizerWroteIt() {
+    TranscriptionDiagnostics.reset()
+    val turbo = java.io.File("/tmp/a.m4a")
+    val v3 = java.io.File("/tmp/b.m4a")
+    TranscriptionDiagnostics.accepted(turbo, GroqWhisperModel.TURBO)
+    TranscriptionDiagnostics.accepted(v3, GroqWhisperModel.LARGE_V3)
+    TranscriptionDiagnostics.used(v3, local = false)
+    TranscriptionDiagnostics.used(turbo, local = false)
+    TranscriptionDiagnostics.used(java.io.File("/tmp/c.m4a"), local = true)
+    // A file Groq never accepted is not guessed.
+    TranscriptionDiagnostics.used(java.io.File("/tmp/d.m4a"), local = false)
+    TranscriptionDiagnostics.speculationDiscarded()
+    val stats = TranscriptionDiagnostics.snapshot()
+    assertEquals(mapOf(TranscriptionDiagnostics.Source.GROQ_LARGE_V3 to 1L, TranscriptionDiagnostics.Source.GROQ_TURBO to 1L,
+      TranscriptionDiagnostics.Source.VOSK to 1L), stats.used)
+    assertEquals(TranscriptionDiagnostics.Source.VOSK, stats.lastUsed)
+    assertEquals(1L, stats.speculationsDiscarded)
+    assertTrue(TranscriptionStats.describe(stats).contains("Último texto usado: Vosk (en el teléfono)"))
+  }
+
+  @Test fun aFailingDiagnosticNeverEscapes() {
+    TranscriptionDiagnostics.safely { throw IllegalStateException("boom") }
   }
 }

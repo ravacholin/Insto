@@ -3,12 +3,21 @@ package com.example.speech
 import com.example.phone.PhoneCommandParser
 
 object VocabularyHints {
-  /** Groq's documented limit for `prompt`; only shown in «Calidad y latencia», it does not cut the prompt. */
+  /** Groq's documented limit for `prompt` (Whisper keeps at most 224 tokens of it). */
   const val GROQ_PROMPT_TOKENS = 224
 
-  /** A pessimistic token estimate (2,5 UTF-8 bytes per token), for the diagnostics only. */
-  fun estimateTokens(text: String): Int =
-    if (text.isEmpty()) 0 else kotlin.math.ceil(text.toByteArray(Charsets.UTF_8).size / 2.5).toInt()
+  /** Whisper's pre-tokenization: a word, a number or a run of punctuation, each with its leading space. */
+  private val chunks = Regex(" ?\\p{L}+| ?\\p{N}+| ?[^\\s\\p{L}\\p{N}]+|\\s+")
+
+  /**
+   * An estimate of Whisper's tokens without its tokenizer: each chunk counts one token per 4,5 UTF-8 bytes, at least
+   * one. Checked against the real multilingual tokenizer on Spanish prompts of names and apps (scripts/voice/
+   * README.md): within about −7 % / +8 %. It is a guard against prompts far over the limit (non-Latin scripts, many
+   * accents), never a reason to shorten the usual 600-character prompt of 1.46.0 (≈170–215 real tokens).
+   */
+  fun estimateTokens(text: String): Int = chunks.findAll(text).sumOf { chunk ->
+    maxOf(1, (chunk.value.toByteArray(Charsets.UTF_8).size * 2 + 8) / 9)
+  }
 
   private const val MAX_LENGTH = 600
   private const val INTRO = "Podés escuchar pedidos con estas palabras y nombres. "
@@ -41,6 +50,8 @@ object VocabularyHints {
       if (normalized.isBlank() || !seen.add(normalized)) continue
       val separator = if (prompt.length == INTRO.length) "" else ", "
       if (term.length > MAX_LENGTH - prompt.length - separator.length) break
+      // Only an unusual prompt reaches this: what Whisper would drop anyway is not sent.
+      if (estimateTokens(prompt.toString() + separator + term) > GROQ_PROMPT_TOKENS) break
       prompt.append(separator).append(term)
     }
     return prompt.takeIf { it.length > INTRO.length }?.toString()
