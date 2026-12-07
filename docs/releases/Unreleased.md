@@ -1,3 +1,9 @@
+# Insto 1.45.2
+
+Versión Android 63.
+
+- **El pronóstico ya no cierra Insto:** al aparecer una tarjeta alta (el pronóstico de hoy o de mañana), el campo de texto del panel quedaba más chico que su propio borde; el contorno trazado (`TracedTextField`, 1.42.0) calculaba un radio con un rango vacío (`coerceIn(0, negativo)`) y la app se cerraba con `IllegalArgumentException`. Ahora el tamaño interno y el radio nunca bajan de 0. Encontrado con la caja negra de 1.45.1 y el `mapping.txt` de la publicación.
+
 # Insto 1.45.1
 
 Versión Android 62.

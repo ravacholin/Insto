@@ -156,7 +156,7 @@ private fun TracedOutline(focused: Boolean, rest: Color, shape: Shape) {
   }
   Box(Modifier.fillMaxSize().drawWithCache {
     val stroke = 1.dp.toPx()
-    val inner = Size(size.width - stroke, size.height - stroke)
+    val inner = Size((size.width - stroke).coerceAtLeast(0f), (size.height - stroke).coerceAtLeast(0f))
     val outline = shape.createOutline(inner, layoutDirection, this)
     val radius = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: 0f
     val quarters = outlineQuarters(inner, radius).map { PathMeasure().apply { setPath(it, false) } }
@@ -188,7 +188,9 @@ private fun TracedOutline(focused: Boolean, rest: Color, shape: Shape) {
 internal fun outlineQuarters(size: Size, radius: Float): List<Path> {
   val w = size.width
   val h = size.height
-  val r = radius.coerceIn(0f, minOf(w, h) / 2f)
+  // A field squeezed to less than its stroke (a tall card above it, the panel's own size change) has a negative
+  // inner size: coerceIn with an empty range threw and closed Insto (1.45.2). Nothing to round there.
+  val r = radius.coerceIn(0f, (minOf(w, h) / 2f).coerceAtLeast(0f))
   val cx = w / 2f
   val cy = h / 2f
   fun quarter(fromY: Float, toX: Float, cornerRect: Rect, start: Float, sweep: Float) = Path().apply {
