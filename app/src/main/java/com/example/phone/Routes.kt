@@ -3,6 +3,14 @@ package com.example.phone
 import java.util.Calendar
 import java.util.Locale
 
+/** Arrival vocabulary shared by route questions and messages about arrival. */
+internal object ArrivalPhrases {
+  const val WHEN = "cuando llego"
+  const val ARRIVAL = "$WHEN|a que hora llego|en cuanto llego|con que demora llego"
+  const val DURATION = "cuanto (?:tiempo )?(?:tardo|demoro|(?:me )?falta)"
+  const val MESSAGE = "$ARRIVAL|$DURATION(?: en llegar| para llegar)?"
+}
+
 /**
  * «¿Cuánto tardo a X?» (1.45.0), read on the phone and never by a model: «¿cuánto tardo a casa?», «¿cuánto tardo en
  * colectivo a Expanish?», «¿cuánto tardo caminando hasta lo de Juan?», «¿en cuánto llego al trabajo en bici?». Reads
@@ -11,18 +19,51 @@ import java.util.Locale
 object RouteParser {
   private const val MODES = "en colectivo|en bondi|en subte|en tren|en transporte publico|en transporte|en auto|en coche|en el auto|" +
     "en taxi|en uber|manejando|caminando|a pie|andando|en bici|en bicicleta|pedaleando"
-  private const val ASK = "cuanto (?:tardo|tarda|tardas|tardamos|se tarda|demoro|demora|me lleva|me tardo|tiempo tardo|tiempo me lleva)|" +
-    "en cuanto (?:llego|estoy)|cuanto (?:me )?falta para llegar|cuanto hay"
-  private val question = Regex("^(?:$ASK)(?: en llegar)?(?: ($MODES))?(?: en llegar)? (?:a|al|a la|hasta|hasta el|hasta la|para) (.+?)(?: ($MODES))?$")
+  private const val ASK = "${ArrivalPhrases.ARRIVAL}|${ArrivalPhrases.DURATION}|" +
+    "cuanto (?:tarda|tardas|tardamos|se tarda|demora|me lleva|me tardo|tiempo me lleva)|en cuanto estoy|cuanto hay"
+  private const val TO = "(?:a|al|a la|hasta|hasta el|hasta la|para)"
+  private const val CONTEXT = "route"
+  private const val DESTINATION_PROMPT = "¿A dónde? Por ejemplo, al trabajo."
+  private const val TRAVEL = "(?: en llegar| para llegar)?(?: ($MODES))?(?: en llegar| para llegar)?"
+  private val question = Regex("^(?:$ASK)$TRAVEL $TO (.+?)(?: ($MODES))?$")
+  private val missingDestination = Regex("^(?:${ArrivalPhrases.ARRIVAL}|${ArrivalPhrases.DURATION})$TRAVEL$")
+  private val destinationReply = Regex("^(?:$TO )?(.+?)(?: ($MODES))?$")
+  private val whenHead = Regex("^${ArrivalPhrases.WHEN}\\b")
+
+  internal fun withoutWhen(canonical: String, text: String): String =
+    if (whenHead.containsMatchIn(canonical) && (question.matches(canonical) || missingDestination.matches(canonical)))
+      text.replaceFirst(Regex("\\b${ArrivalPhrases.WHEN}\\b"), "a que hora llego")
+    else text
 
   fun parse(s: String): PhoneRoute? {
-    val match = question.matchEntire(s.trim()) ?: return null
-    val destination = match.groupValues[2].trim().removeSuffix(" desde aca").trim()
+    val text = s.trim()
+    missingDestination.matchEntire(text)?.let { return route("", readMode(it.groupValues[1])) }
+    val match = question.matchEntire(text) ?: return null
+    val place = match.groupValues[2]
+    if (RequestSafetyPolicy.refusal("ruta $place") != null) return null
+    val mode = readMode(match.groupValues[1].ifEmpty { match.groupValues[3] })
+    return route(place, mode)
+  }
+
+  internal fun isClarification(context: String): Boolean = context == CONTEXT || context.startsWith("$CONTEXT:")
+
+  internal fun reply(context: String, text: String): PhoneRoute? {
+    if (RequestSafetyPolicy.refusal(text) != null || RequestSafetyPolicy.isGeneralRequest(text) || '?' in text || '¿' in text)
+      return null
+    val match = destinationReply.matchEntire(PhoneCommandParser.normalize(text)) ?: return null
+    val mode = readMode(match.groupValues[2])
+      ?: TravelMode.entries.firstOrNull { context == "$CONTEXT:${it.name}" }
+    return route(match.groupValues[1], mode)
+  }
+
+  private fun route(place: String, mode: TravelMode?): PhoneRoute {
+    val destination = place.trim().removeSuffix(" desde aca").trim()
     if (destination.isEmpty() || destination in setOf("ahi", "alla", "el lugar", "lugar", "destino"))
-      return PhoneRoute.Clarify("¿A dónde? Por ejemplo, cuánto tardo a casa.", "route")
-    val mode = (match.groupValues[1].ifEmpty { match.groupValues[3] }).takeIf { it.isNotEmpty() }?.let(::mode)
+      return PhoneRoute.Clarify(DESTINATION_PROMPT, mode?.let { "$CONTEXT:${it.name}" } ?: CONTEXT)
     return PhoneRoute.Local(PhoneCommand.Route(destination, mode))
   }
+
+  private fun readMode(words: String): TravelMode? = words.takeIf { it.isNotEmpty() }?.let(::mode)
 
   fun mode(words: String): TravelMode = when (words.trim()) {
     "en colectivo", "en bondi", "en subte", "en tren", "en transporte publico", "en transporte" -> TravelMode.TRANSIT

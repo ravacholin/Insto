@@ -22,6 +22,20 @@ class ArrivalMessageParserTest {
     assertEquals("mama", arrival("decile a mamá que estoy llegando")?.contact)
   }
 
+  @Test fun `arrival questions produce the same draft command`() {
+    val expected = PhoneCommand.Arrival("laura", "el trabajo", TravelMode.BICYCLING)
+    val phrases = listOf("cuándo llego", "cuando llego", "en cuanto llego", "con qué demora llego",
+      "a qué hora llego", "cuánto tardo", "cuánto demoro", "cuánto me falta para llegar",
+      "cuánto tiempo falta para llegar")
+    for (phrase in phrases) {
+      val request = "avisale a Laura $phrase al trabajo en bici"
+      assertEquals(request, expected, arrival(request))
+      assertNull(request, RequestSafetyPolicy.refusal(request))
+    }
+    assertNull(arrival("avisale a Laura con qué demora llego si llueve"))
+    assertNull(arrival("no le avises a Laura en cuanto llego"))
+  }
+
   @Test fun `a mode is read`() {
     assertEquals(TravelMode.TRANSIT, arrival("avisale a Laura que llego en colectivo")?.mode)
     assertEquals(TravelMode.WALKING, arrival("avisale a Laura que llego caminando")?.mode)

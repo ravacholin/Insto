@@ -20,7 +20,7 @@ object ArrivalMessageParser {
   private const val MODES = "en colectivo|en bondi|en subte|en tren|en transporte publico|en transporte|en auto|en coche|en el auto|" +
     "en taxi|en uber|manejando|caminando|a pie|andando|en bici|en bicicleta|pedaleando"
   private const val WHEN = "que (?:ya )?(?:llego|estoy llegando|voy llegando|ya llego|estoy yendo|voy|ya voy|salgo|ya salgo|estoy saliendo)|" +
-    "cuando llego|a que hora llego|en cuanto llego|cuanto (?:me )?falta(?: para llegar)?|cuanto tardo(?: en llegar)?"
+    ArrivalPhrases.MESSAGE
   private const val TO = "(?:a la|a lo de|al|a|para lo de|para el|para la|para|hacia|hasta el|hasta la|hasta)"
 
   private val phrase = Regex("^$VERB$CHANNEL (?:a |al )?(.+?) ($WHEN)(?: ($MODES))?(?: ($TO) (.+?))?(?: ($MODES))?$")
@@ -31,14 +31,14 @@ object ArrivalMessageParser {
   /** «A lo de él», «a su casa»: the contact's own address. */
   private val theirPlace = setOf("lo de el", "lo de ella", "lo de ellos", "lo de ellas", "su casa", "lo suyo", "su departamento", "su depto")
 
-  private val asksWhen = Regex("^$VERB$CHANNEL (?:a |al )?.+? cuando llego(?: .*)?$")
+  private val asksWhen = Regex("^$VERB$CHANNEL (?:a |al )?.+? ${ArrivalPhrases.WHEN}(?: .*)?$")
 
   /**
    * [text] with the «cuando llego» of «avisale a Laura cuándo llego» read as «a qué hora llego», so the safety policy
    * does not take it for a condition; [canonical] decides whether the request is one. Anything else stays as it is.
    */
   fun withoutWhen(canonical: String, text: String): String =
-    if (asksWhen.matches(canonical.trim())) text.replaceFirst(Regex("\\bcuando llego\\b"), "a que hora llego") else text
+    if (asksWhen.matches(canonical.trim())) text.replaceFirst(Regex("\\b${ArrivalPhrases.WHEN}\\b"), "a que hora llego") else text
 
   fun parse(s: String): PhoneRoute? {
     val text = s.trim()
