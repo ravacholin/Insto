@@ -114,6 +114,10 @@ data class AssistantPreferences(
   val recentLogs: List<PingActionLog> = emptyList(),
   val groqVocabularyEnabled: Boolean = true,
   val groqPinnedContactHintsEnabled: Boolean = false,
+  /** The Whisper model of Groq's transcription; Large V3 by default, Turbo selectable. */
+  val groqWhisperModel: com.example.speech.GroqWhisperModel = com.example.speech.GroqWhisperModel.DEFAULT,
+  /** Let Whisper detect the language instead of asking for Spanish. Off by default. */
+  val groqLanguageAuto: Boolean = false,
   /** «Transcripción anticipada»: upload the utterance during a pause, before the end of the trailing silence. */
   val earlyTranscriptionEnabled: Boolean = true,
   val openKeyboardWithAssistant: Boolean = true,

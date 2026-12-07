@@ -26,6 +26,8 @@ object TranscriptionConfidence {
     val noSpeechProb: Double? = null,
     val avgLogprob: Double? = null,
     val compressionRatio: Double? = null,
+    /** The decoding temperature Whisper ended up using for this window (it raises it from 0 when decoding fails). */
+    val temperature: Double? = null,
   ) {
     val doubtfulSilence: Boolean
       get() = noSpeechProb != null && avgLogprob != null && noSpeechProb > NO_SPEECH_PROB && avgLogprob < AVG_LOGPROB
@@ -39,7 +41,7 @@ object TranscriptionConfidence {
     return (0 until array.length()).mapNotNull { index ->
       val item = array.opt(index) as? JSONObject ?: return@mapNotNull null
       Segment(item.number("start"), item.number("end"), item.number("no_speech_prob"), item.number("avg_logprob"),
-        item.number("compression_ratio"))
+        item.number("compression_ratio"), item.number("temperature"))
     }
   }
 

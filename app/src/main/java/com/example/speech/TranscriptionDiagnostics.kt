@@ -1,0 +1,110 @@
+package com.example.speech
+
+import com.example.phone.LocalCounters
+import org.json.JSONObject
+
+/**
+ * Quality and latency of the Groq transcriptions, for observation and calibration only: nothing here accepts, rejects
+ * or retries a request. Process-local aggregate, like [com.example.phone.GeminiDiagnostics]: never the text, the
+ * prompt, the audio or the key. The day totals that must survive a restart go to [LocalCounters] (Centro de salud).
+ *
+ * The Whisper numbers are not probabilities of being right: `avg_logprob` is the mean log-probability of the decoded
+ * tokens, `no_speech_prob` the model's estimate that the window held no speech, `compression_ratio` how repetitive the
+ * text is. They are useful compared with each other on the same phone, not as absolute thresholds.
+ */
+object TranscriptionDiagnostics {
+  /** What one `verbose_json` answer says about itself. Null fields: the answer did not carry them. */
+  data class Quality(
+    val segments: Int = 0,
+    val audioSeconds: Double? = null,
+    /** The lowest `avg_logprob` among the segments (the least sure window). */
+    val minAvgLogprob: Double? = null,
+    val maxNoSpeechProb: Double? = null,
+    val maxCompressionRatio: Double? = null,
+    /** The highest temperature Whisper used: above 0 means it had to retry the decoding of some window. */
+    val maxTemperature: Double? = null,
+    /** At least one segment is doubtful by [TranscriptionConfidence] (a whole doubtful answer is rejected there). */
+    val someDoubtful: Boolean = false,
+    /** The language Whisper reports, when it reports one (useful with automatic detection). */
+    val language: String? = null,
+  ) {
+    companion object {
+      fun of(response: JSONObject, segments: List<TranscriptionConfidence.Segment>): Quality = Quality(
+        segments = segments.size,
+        audioSeconds = response.number("duration") ?: segments.mapNotNull { it.end }.maxOrNull(),
+        minAvgLogprob = segments.mapNotNull { it.avgLogprob }.minOrNull(),
+        maxNoSpeechProb = segments.mapNotNull { it.noSpeechProb }.maxOrNull(),
+        maxCompressionRatio = segments.mapNotNull { it.compressionRatio }.maxOrNull(),
+        maxTemperature = segments.mapNotNull { it.temperature }.maxOrNull(),
+        someDoubtful = segments.any { it.doubtful },
+        language = response.optString("language").trim().takeIf { it.isNotEmpty() && it.length <= 20 },
+      )
+
+      private fun JSONObject.number(name: String): Double? =
+        (opt(name) as? Number)?.toDouble()?.takeIf { !it.isNaN() && !it.isInfinite() }
+    }
+  }
+
+  enum class Outcome { OK, EMPTY, DOUBTFUL, ERROR }
+
+  data class ModelStats(val requests: Long = 0, val answered: Long = 0, val totalMillis: Long = 0) {
+    /** Mean latency of the requests Groq answered (empty and doubtful answers included). */
+    val meanMillis: Long? get() = if (answered == 0L) null else totalMillis / answered
+  }
+
+  data class Snapshot(
+    val requests: Long = 0,
+    val empty: Long = 0,
+    val doubtful: Long = 0,
+    /** Accepted, but with at least one doubtful segment: worth looking at when calibrating. */
+    val acceptedWithDoubt: Long = 0,
+    val errors: Long = 0,
+    val byModel: Map<GroqWhisperModel, ModelStats> = emptyMap(),
+    val lastModel: GroqWhisperModel? = null,
+    val lastMillis: Long? = null,
+    val lastPromptChars: Int = 0,
+    val lastPromptTokens: Int = 0,
+    val lastQuality: Quality? = null,
+    val lastError: String? = null,
+  )
+
+  @Volatile private var current = Snapshot()
+  fun snapshot(): Snapshot = current
+
+  @Synchronized fun reset() { current = Snapshot() }
+
+  /** One Groq request that got an answer ([Outcome.OK], [Outcome.EMPTY] or [Outcome.DOUBTFUL]). */
+  @Synchronized internal fun answered(model: GroqWhisperModel, millis: Long, prompt: String?, quality: Quality?, outcome: Outcome) {
+    val stats = current.byModel[model] ?: ModelStats()
+    current = current.copy(
+      requests = current.requests + 1,
+      empty = current.empty + if (outcome == Outcome.EMPTY) 1 else 0,
+      doubtful = current.doubtful + if (outcome == Outcome.DOUBTFUL) 1 else 0,
+      acceptedWithDoubt = current.acceptedWithDoubt + if (outcome == Outcome.OK && quality?.someDoubtful == true) 1 else 0,
+      byModel = current.byModel + (model to stats.copy(stats.requests + 1, stats.answered + 1, stats.totalMillis + millis)),
+      lastModel = model, lastMillis = millis,
+      lastPromptChars = prompt?.length ?: 0, lastPromptTokens = prompt?.let(VocabularyHints::estimateTokens) ?: 0,
+      lastQuality = quality, lastError = null,
+    )
+    LocalCounters.add(if (model == GroqWhisperModel.TURBO) LocalCounters.Key.TRANSCRIPTION_GROQ_TURBO
+      else LocalCounters.Key.TRANSCRIPTION_GROQ_V3)
+    when (outcome) {
+      Outcome.EMPTY -> LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_GROQ_EMPTY)
+      Outcome.OK -> if (quality?.someDoubtful == true) LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_GROQ_SOME_DOUBT)
+      else -> Unit // DOUBTFUL is counted where the panel handles it (TRANSCRIPTION_DOUBTFUL).
+    }
+  }
+
+  /** A request that Groq or the network did not answer; [kind] is a class name, never the provider's body. */
+  @Synchronized internal fun failed(model: GroqWhisperModel, prompt: String?, kind: String) {
+    val stats = current.byModel[model] ?: ModelStats()
+    current = current.copy(
+      requests = current.requests + 1, errors = current.errors + 1,
+      byModel = current.byModel + (model to stats.copy(requests = stats.requests + 1)),
+      lastModel = model, lastMillis = null,
+      lastPromptChars = prompt?.length ?: 0, lastPromptTokens = prompt?.let(VocabularyHints::estimateTokens) ?: 0,
+      lastQuality = null, lastError = kind,
+    )
+    LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_GROQ_ERROR)
+  }
+}

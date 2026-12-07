@@ -98,7 +98,7 @@ Whisper puede devolver texto inventado cuando el audio es silencio, ruido o mús
 una palabra repetida). Ese texto no está vacío, así que antes podía terminar como turno de Instinct: si el
 interpretador local no lo manejaba, el panel mandaba el audio original al agente.
 
-**Qué se pide.** `GroqTranscriber` pide `response_format=verbose_json` (mismo `whisper-large-v3-turbo`,
+**Qué se pide.** `GroqTranscriber` pide `response_format=verbose_json` (modelo elegido en Ajustes, ver más abajo,
 `language=es`, `temperature=0` y el prompt de vocabulario). La documentación de Groq
 (console.groq.com/docs/speech-to-text) muestra que cada elemento de `segments` trae `id`, `seek`, `start`, `end`,
 `text`, `tokens`, `temperature`, `avg_logprob`, `compression_ratio` y `no_speech_prob`. Groq no publica umbrales
@@ -227,3 +227,88 @@ La frase que el panel muestra entre comillas se puede tocar (subrayado punteado 
   los términos fijos y antes de rutinas, lugares, frases y apps, dentro de los 600 caracteres de siempre; la pista se
   rehace al guardar una. Solo viajan como parte del pedido de transcripción, como los lugares y las rutinas. Se
   editan en Ajustes → Voz e IA → Reconocimiento e interpretación y la copia de seguridad las restaura sumando.
+
+## Transcripción con Groq: modelo, diccionario y diagnóstico
+
+Documentación de Groq consultada el 2026-12-07 (console.groq.com/docs/speech-to-text y la referencia de la API).
+
+**Qué se pide en cada audio** (`GroqTranscriber`, sin llamadas extra): `model` (por defecto `whisper-large-v3`;
+`whisper-large-v3-turbo` en Ajustes), `language=es` (o nada, con «Detectar el idioma automáticamente»),
+`response_format=verbose_json`, `timestamp_granularities[]=segment` (según Groq, los tiempos por tramo no agregan
+latencia; los de palabra sí, y no se piden), `temperature=0` (igual a «0.0»; Whisper la sube solo si un tramo falla) y
+`prompt` con el vocabulario. Del JSON solo sale el campo `text` hacia el router: los tramos y sus números quedan en el
+diagnóstico.
+
+| | Large V3 | Large V3 Turbo |
+| --- | ---: | ---: |
+| WER publicado por Groq | 10,3 % | 12 % |
+| Costo por hora de audio | USD 0,111 | USD 0,04 |
+| Factor de velocidad publicado | 189 | 216 |
+
+Groq factura como mínimo 10 s por pedido: una orden corta cuesta lo mismo que 10 s de audio. Con Large V3, unos
+USD 0,0003 por orden; con Turbo, unos USD 0,0001. El cambio de modelo no agrega pedidos.
+
+**Vocabulario (`prompt`).** `VocabularyHints` arma una lista de palabras separadas por comas, sin frase de
+introducción, sin instrucciones y sin pedidos completos (Whisper lee el prompt como lo dicho antes del audio y puede
+devolverlo como si lo hubiera escuchado). Orden: diccionario personal, nombres fijos, rutinas, lugares, apps y, si se
+permitió, los contactos fijados. Groq admite hasta 224 tokens y Whisper conserva los **últimos** de un prompt más
+largo, así que se corta en el primer término entero que pasaría 200 tokens estimados (2,5 bytes UTF-8 por token, más
+pesimista que lo real en español). Las frases aprendidas ya no se envían: son atajos de intención para el router, no
+vocabulario acústico. Lo que se aprende tocando una palabra («Recordar cómo se escribe») sí entra, porque va al
+diccionario.
+
+**Diccionario personal** (`CustomVocabularyStore`, el mismo archivo de 1.44.0). Arranca con los términos sugeridos
+(Insto, Instinct, Omniremote, Groq, Gemini, Shizuku, Niagara Launcher, Fidelo, Expanish, DiarioELE, Nodo ELE, Flowbox,
+Bravia, Cosme, Tita y los imperativos poné, sacá, prendé, apagá, subí, bajá, abrí, cerrá, mandame, recordame,
+avisame). Se agregan, editan, borran y pausan términos, o se apaga el diccionario entero. Sin duplicados (sin tildes ni
+mayúsculas), 40 caracteres por término, 100 términos. Un archivo de 1.44.0 conserva sus palabras primero y suma las
+sugeridas. Nunca se agregan contactos, mensajes ni historial por su cuenta. El respaldo lleva las palabras.
+
+**Diagnóstico** (`TranscriptionDiagnostics`, solo para observar y calibrar). En memoria: pedidos por modelo y su
+latencia media, la última latencia, el largo del prompt (caracteres y tokens estimados), el último error y, de la
+última respuesta, tramos, duración, `avg_logprob` mínimo, `no_speech_prob` y `compression_ratio` máximos, la
+temperatura efectiva máxima y el idioma informado. Se ve en Voz e IA › Transcripción › «Calidad y latencia». Por día,
+en el Centro de salud (`LocalCounters`): transcripciones con cada modelo, vacías, aceptadas con algún tramo dudoso y
+errores de Groq; los respaldos locales y los rechazos por baja confianza ya se contaban. No es una probabilidad de
+acierto. No se agregó ningún rechazo ni reintento: el único rechazo sigue siendo el de arriba (todos los tramos dudosos,
+umbrales estándar de Whisper).
+
+**Volver a la configuración anterior.** En Ajustes: «Large V3 Turbo» y apagar «Usar el diccionario personal» deja el
+pedido como antes, salvo `timestamp_granularities[]=segment` (sin efecto en el texto) y el prompt sin frase de
+introducción ni frases aprendidas. «Restaurar valores de transcripción» vuelve a Large V3, español, vocabulario
+encendido y diccionario con las sugeridas, sin borrar palabras propias. En código: `GroqWhisperModel.DEFAULT`.
+
+### Auditoría de la captura (sin cambios)
+
+Se revisó si la grabación limita a Whisper. No se cambió nada porque no hay una mejora medida que lo justifique:
+
+- **Formato.** `AudioRecord` con `VOICE_RECOGNITION`, 16 kHz, mono, PCM de 16 bits: lo que Whisper usa (Groq baja
+  todo a 16 kHz mono). Se codifica en AAC-LC a 64 kbit/s (4 bits por muestra), que para voz a 16 kHz es casi
+  transparente. Un WAV pesaría cuatro veces más (32 KB/s), subiría más lento por datos móviles y cambiaría el archivo
+  que va a Instinct, el que lee el respaldo local y la estimación de duración del presupuesto de Groq. Para comparar,
+  `compare-whisper.py` acepta el mismo audio en WAV y en M4A.
+- **Saturación y volumen.** No hay ganancia ni normalización por software. `VOICE_RECOGNITION` pide al sistema la
+  señal con el menor procesamiento. No se midió en un teléfono: si aparecen tramos con `avg_logprob` bajo en voces
+  bajas, el diagnóstico lo va a mostrar.
+- **Primeras y últimas sílabas.** 500 ms de pre-roll cubren el retardo máximo medido del VAD (460 ms). El final
+  espera 1100–2400 ms de silencio después de la última voz, así que no corta la cola. La transcripción anticipada
+  se descarta si la voz sigue.
+- **Silencios y ruido.** No se recorta el silencio final ni se aplica supresión de ruido en el panel. `NoiseSuppressor`
+  y `AcousticEchoCanceler` solo están en el servicio de «detener alarma por voz», que es otra sesión de micrófono.
+- **Micrófono.** Se libera (`stop` y `release`) al terminar cada captura. El micrófono no queda abierto.
+
+### Comparar configuraciones de Whisper
+
+`scripts/voice/compare-whisper.py` manda los mismos audios con A (Turbo sin diccionario), B (Large V3 sin
+diccionario), C (Turbo con diccionario) y D (Large V3 con diccionario). Usa los mismos parámetros que la app y no
+ejecuta nada de lo que dicen los audios. Mide WER, negaciones conservadas, números, horarios y porcentajes, términos
+propios, palabras clave de la intención, silencios bien tratados (texto vacío o dudoso), latencia p50 y máxima,
+pedidos y audio facturado (mínimo de 10 s) con su costo estimado. `--noise-db` agrega ruido blanco a los WAV.
+`--dry-run` muestra cuántos pedidos y cuánta cuota usaría, sin llamar a Groq. `--self-test` prueba las métricas sin
+red.
+
+Los casos van en un JSON (ver `scripts/voice/whisper-cases.example.json`: órdenes cortas rioplatenses, negación,
+porcentaje, horario, vocabulario raro, silencio y ruido de cocina) con audios propios o autorizados. **Todavía no se
+corrió con audios reales**: el repositorio no tiene grabaciones y este entorno no tiene clave de Groq. No hay resultados
+medidos de A–D.
+

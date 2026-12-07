@@ -498,3 +498,11 @@ En un teléfono físico queda comprobar una corrida con las claves reales y medi
 - Las copias de seguridad incluyen alias, favoritos y habilitación. Insto vuelve a consultar su disponibilidad en Android al restaurarlos.
 
 [Guía de accesos directos](../APP-SHORTCUTS.md)
+
+## Transcripción con Groq más precisa y medible
+
+- **Modelo:** Whisper Large V3 por defecto (Groq publica 10,3 % de WER contra 12 % de Turbo). Large V3 Turbo se puede elegir en Voz e IA › Transcripción. También se puede elegir español fijo (por defecto) o detección automática del idioma. Pide `timestamp_granularities[]=segment`; solo el texto llega al router.
+- **Diccionario personal:** el vocabulario propio de 1.44 ahora arranca con términos sugeridos (Insto, Shizuku, Niagara Launcher, Bravia, poné, sacá, avisame…). Se pueden pausar términos o el diccionario entero y restaurar las sugeridas. Va primero en el prompt de Whisper, que ahora es una lista de palabras sin instrucciones, sin frases aprendidas y con un máximo de 200 tokens estimados (Groq admite 224).
+- **Calidad y latencia:** en Voz e IA › Transcripción se ven los pedidos por modelo, la latencia, el largo del prompt y los números de Whisper de la última respuesta. En el Centro de salud, por día, las transcripciones por modelo, las vacías, las dudosas y los errores. Sirven para observar; no rechazan ni reintentan nada.
+- **Comparación A/B/C/D:** `scripts/voice/compare-whisper.py` (ver docs/VOICE-CAPTURE.md). Todavía no se corrió con audios reales.
+- **Captura:** se auditó y no se cambió (ver docs/VOICE-CAPTURE.md).

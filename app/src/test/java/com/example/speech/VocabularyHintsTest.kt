@@ -7,28 +7,49 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VocabularyHintsTest {
-  @Test fun preservesSourcePriorityAndOrder() {
+  @Test fun theDictionaryComesFirstThenTheOtherSourcesInOrder() {
     val prompt = VocabularyHints.build(
       routines = listOf("Arranque"),
       places = listOf("casa"),
-      learnedPhrases = listOf("abrí el reproductor", "sacá una foto"),
       apps = listOf("VLC"),
       contacts = listOf("Inés"),
       includeContacts = true,
+      custom = listOf("Shizuku", "poné"),
     )!!
-    assertTrue(prompt.endsWith(
-      "Instinct, WhatsApp, Spotify, YouTube, linterna, cronómetro, temporizador, alarma, No molestar, " +
-        "Arranque, casa, abrí el reproductor, sacá una foto, VLC, Inés",
-    ))
+    assertEquals("Shizuku, poné, Instinct, WhatsApp, Spotify, YouTube, linterna, cronómetro, temporizador, alarma, " +
+      "No molestar, Arranque, casa, VLC, Inés", prompt)
   }
 
-  @Test fun stopsAtTheFirstWholeTermThatDoesNotFit() {
-    val baseline = VocabularyHints.build()!!
-    val fullTerm = "a".repeat(600 - baseline.length - 2)
-    val prompt = VocabularyHints.build(routines = listOf(fullTerm, "Corte"), apps = listOf("VLC"))
-    assertEquals(600, prompt?.length)
-    assertEquals("$baseline, $fullTerm", prompt)
-    assertEquals(baseline, VocabularyHints.build(routines = listOf(fullTerm + "a"), apps = listOf("VLC")))
+  @Test fun isAPlainListWithoutInstructions() {
+    val prompt = VocabularyHints.build(custom = CustomVocabularyStore.SEEDS)!!
+    assertTrue(prompt.startsWith("Insto, Instinct, Omniremote"))
+    assertFalse(prompt.contains("Podés"))
+    assertFalse(prompt.contains("."))
+  }
+
+  @Test fun theSuggestedDictionaryFitsGroqsLimitByAWideMargin() {
+    val prompt = VocabularyHints.build(custom = CustomVocabularyStore.SEEDS)!!
+    assertTrue(VocabularyHints.estimateTokens(prompt) <= VocabularyHints.MAX_TOKENS)
+    assertTrue(VocabularyHints.MAX_TOKENS < VocabularyHints.GROQ_PROMPT_TOKENS)
+    CustomVocabularyStore.SEEDS.forEach { assertTrue(it, prompt.contains(it)) }
+  }
+
+  @Test fun stopsAtTheFirstWholeTermThatDoesNotFitTheTokenBudget() {
+    // Distinct names without digits: «Aplicación bc», «Aplicación bd»…
+    val apps = (10..210).map { n -> "Aplicación " + n.toString().map { 'a' + (it - '0') }.joinToString("") }
+    val prompt = VocabularyHints.build(apps = apps)!!
+    assertTrue(VocabularyHints.estimateTokens(prompt) <= VocabularyHints.MAX_TOKENS)
+    val kept = prompt.split(", ").size
+    val next = VocabularyHints.build(apps = apps, maxTokens = Int.MAX_VALUE)!!.split(", ").take(kept + 1).joinToString(", ")
+    assertTrue("The next whole term would pass the budget", VocabularyHints.estimateTokens(next) > VocabularyHints.MAX_TOKENS)
+    // The highest priority terms are never the ones dropped.
+    assertTrue(VocabularyHints.build(apps = apps, custom = listOf("Shizuku"))!!.startsWith("Shizuku, Instinct"))
+  }
+
+  @Test fun estimatesTokensPessimisticallyFromUtf8Bytes() {
+    assertEquals(0, VocabularyHints.estimateTokens(""))
+    assertEquals(1, VocabularyHints.estimateTokens("a"))
+    assertEquals(2, VocabularyHints.estimateTokens("poné")) // 5 bytes
   }
 
   @Test fun retainsTheFirstSpellingForNormalizedDuplicates() {
