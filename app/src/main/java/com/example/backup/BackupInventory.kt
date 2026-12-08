@@ -34,6 +34,10 @@ object BackupInventory {
     f("routes-key.enc", Class.NOT_EXPORTABLE, null, "clave de Google Routes, cifrada con el Keystore; se vuelve a cargar en Ajustes › Cómo llegar"),
     Item("insto.routes.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Google Routes"),
     Item("routes", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "modo por defecto de Cómo llegar y destinos elegidos"),
+    // 1.50.1: la cuenta de Spotify, solo para encontrar qué reproducir (Ajustes › Spotify).
+    f("spotify-key.enc", Class.NOT_EXPORTABLE, null, "permiso de Spotify (refresh token), cifrado con el Keystore; se vuelve a conectar en Ajustes › Spotify"),
+    Item("insto.spotify.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra el permiso de Spotify"),
+    Item("spotify", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "Client ID de la app de Spotify de la persona (no es secreto)"),
     f("scenes.json", Class.ANDROID_BACKUP_ONLY, null, "escenas de la persona: nombre, alias y pasos"),
     f("scene-active.json", Class.DEVICE_BOUND, null, "escena activa y la foto del estado previo para restaurarlo"),
     // 1.46.0: sugerencias proactivas y «avisale a X que llego».

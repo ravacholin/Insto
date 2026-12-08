@@ -295,6 +295,10 @@ internal fun AssistantSettingsScreen(
         "cuanto tardo llevame ruta colectivo auto caminando bici maps google routes clave") {
         RouteSettingsSection()
       },
+      SettingsEntry("spotify", "Spotify", "Tu cuenta, para que «reproducí Billordo en Spotify» suene",
+        "spotify musica reproducir cuenta conectar client id") {
+        SpotifySettingsSection()
+      },
       SettingsEntry("proactive", "Sugerencias proactivas", "Escenas sugeridas y aviso de lluvia, solo con notificaciones",
         "sugerencias proactivas escenas sugerir aviso lluvia paraguas notificacion") {
         ProactiveSettingsSection()
