@@ -24,7 +24,7 @@ responden sin abrirla.
 
 | Área | Ejemplos de comprobaciones |
 |---|---|
-| Activación y permisos | asistente predeterminado, accesibilidad, notificaciones, No molestar, cámara, ubicación, batería, superposición |
+| Activación y permisos | asistente predeterminado, accesibilidad, notificaciones, No molestar, cámara, ubicación, batería |
 | Voz y micrófono | micrófono, reconocimiento de Android, síntesis de voz, modelo de voz local (Vosk) |
 | Inteligencia artificial | Gemini, clave de Groq, router local, frases aprendidas |
 | WhatsApp y pantalla | WhatsApp instalado, contacto de Instinct, envío automático, captura de pantalla |
@@ -34,6 +34,10 @@ responden sin abrirla.
 | Ajustes del teléfono | volumen, linterna, silencio, vibración, No molestar, modos temporales |
 | Apps, música y servicios | abrir apps y enlaces, accesos directos, YouTube, Spotify, Google Routes |
 | Dispositivos de la casa | Omniremote y sus dispositivos |
+
+No hay comprobación de «superposición en pantalla»: Insto no declara `SYSTEM_ALERT_WINDOW` (por eso Android no la
+lista en «Mostrar sobre otras apps») y no lo necesita, porque la píldora flotante es una ventana de accesibilidad
+(`TYPE_ACCESSIBILITY_OVERLAY`). Hasta la 1.53.0 el Centro de salud lo pedía igual y el aviso no se podía resolver.
 
 `HealthCatalog` (`phone/HealthCatalog.kt`) decide el área y la etiqueta en castellano de cada capacidad de Instinct.
 `HealthCatalogTest` comprueba que ninguna se muestre con su id interno.
@@ -46,7 +50,7 @@ responden sin abrirla.
 | Situación | Botón |
 |---|---|
 | Permiso de ejecución (micrófono, contactos, calendario, cámara, ubicación, notificaciones en Android 13+) | «Permitir …»: el diálogo de Android ahí mismo. Si Android ya no lo muestra, se abre la página de permisos de Insto |
-| Acceso especial | La pantalla exacta: No molestar, alarmas exactas, accesibilidad, acceso a notificaciones, batería, superposición, pantalla completa, asistente |
+| Acceso especial | La pantalla exacta: No molestar, alarmas exactas, accesibilidad, acceso a notificaciones, batería, pantalla completa, asistente |
 | Clave de proveedor | La de Gemini o la de Groq, según el aviso |
 | Sin conexión | Ajustes de red de Android |
 | Falla pasajera con reparación registrada | «Reparar» |
