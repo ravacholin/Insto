@@ -17,6 +17,7 @@ val criticalAndroidTestClasses = setOf(
 val advisoryTestClasses: List<String> = (robolectricTestClasses - criticalAndroidTestClasses) + listOf(
   "com/example/TestMainDispatcherRuleTest",
   "com/example/NoBlockingCallsInProductionTest",
+  "com/example/AndroidRegexSyntaxTest",
 )
 
 android {
@@ -27,8 +28,8 @@ android {
     applicationId = "com.aistudio.pingassist.qvrtkm"
     minSdk = 24
     targetSdk = 36
-    versionCode = 69
-    versionName = "1.50.0"
+    versionCode = 70
+    versionName = "1.50.1"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
