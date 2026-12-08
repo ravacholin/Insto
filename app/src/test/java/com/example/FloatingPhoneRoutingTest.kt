@@ -41,27 +41,27 @@ class FloatingPhoneRoutingTest {
     // Each test has a fresh cacheDir; attach the provider to refresh its cached roots.
     Robolectric.buildContentProvider(FileProvider::class.java).create()
   }
-  @Test fun nativeTextHandsOffOnceAndCompletionIsConsumedOnce() = runTest {
+  @Test fun localStopwatchCompletesInInstoAndCompletionIsConsumedOnce() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     try {
       val vm = MainViewModel(app, hybridRouter = localActionDecisions())
       vm.updateFloatingText("iniciá el cronómetro")
       vm.sendFloatingText { fail("Phone request must not send WhatsApp") }
-      assertEquals("com.android.deskclock.action.START_STOPWATCH", shadowOf(app).nextStartedActivity.action)
+      // 1.51.0: the stopwatch is Insto's own; nothing is handed to the Reloj.
+      assertNull(shadowOf(app).nextStartedActivity)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(app).running)
       assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       assertEquals("", vm.floatingAssistant.value.text)
       val completion = vm.floatingAssistant.value.phoneActionCompletion
       assertNotNull(completion)
       assertEquals(completion, vm.consumePhoneActionCompletion())
       assertNull(vm.consumePhoneActionCompletion())
-      vm.sendFloatingText { fail("Consumed request cannot dispatch twice") }
-      assertNull(shadowOf(app).nextStartedActivity)
       vm.dismissFloatingAssistant()
     } finally { resetMainForTest() }
   }
 
-  @Test fun unsupportedNativePausePreservesDraftAndRequestsAccessibility() = runTest {
+  @Test fun pausingAStoppedStopwatchPreservesTheDraftAndSaysWhy() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     try {
@@ -70,36 +70,32 @@ class FloatingPhoneRoutingTest {
       vm.sendFloatingText { fail("Phone request must not send WhatsApp") }
       assertEquals("pausá el cronómetro", vm.floatingAssistant.value.text)
       assertEquals(FloatingMode.TYPING, vm.floatingAssistant.value.mode)
-      assertNotNull(vm.floatingAssistant.value.error)
+      assertEquals("El cronómetro no está corriendo.", vm.floatingAssistant.value.error)
       assertNull(vm.consumePhoneActionCompletion())
       assertNull(shadowOf(app).nextStartedActivity)
-      assertTrue(vm.floatingAssistant.value.needsClockAccessibility)
-      assertTrue(vm.floatingAssistant.value.appOptions.isEmpty())
       vm.dismissFloatingAssistant()
     } finally { resetMainForTest() }
   }
 
-  @Test fun nativeResetStaysOpenUntilConfirmedAndCancelDoesNotLaunchClock() = runTest {
+  @Test fun stopwatchResetStaysOpenUntilConfirmed() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
-    installGoogleClock(app, listOf("com.android.deskclock.action.RESET_STOPWATCH"))
+    com.example.clock.LocalClockController.stopwatch(app, com.example.phone.StopwatchOp.START, confirmed = false)
     try {
       val vm = MainViewModel(app, hybridRouter = localActionDecisions())
       vm.updateFloatingText("reiniciá el cronómetro")
       vm.sendFloatingText { fail("Phone request must not send WhatsApp") }
       assertTrue(vm.floatingAssistant.value.needsConfirmation)
       assertNull(vm.consumePhoneActionCompletion())
-      assertNull(shadowOf(app).nextStartedActivity)
       vm.confirmFloatingAction(false)
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
       assertNull(vm.consumePhoneActionCompletion())
-      assertNull(shadowOf(app).nextStartedActivity)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(app).running)
       vm.updateFloatingText("reiniciá el cronómetro")
       vm.sendFloatingText { fail("Phone request must not send WhatsApp") }
       vm.confirmFloatingAction(true)
-      assertEquals("com.android.deskclock.action.RESET_STOPWATCH", shadowOf(app).nextStartedActivity.action)
       assertNotNull(vm.consumePhoneActionCompletion())
-      vm.confirmFloatingAction(true)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(app).idle)
       assertNull(shadowOf(app).nextStartedActivity)
       vm.dismissFloatingAssistant()
     } finally { resetMainForTest() }
@@ -175,7 +171,7 @@ class FloatingPhoneRoutingTest {
       vm.sendFloatingAudio { fail("Must not dispatch") }
       advanceUntilIdle()
       assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
-      assertEquals("com.android.deskclock.action.START_STOPWATCH", shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity.action)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(ApplicationProvider.getApplicationContext<Application>()).running)
       vm.dismissFloatingAssistant()
     } finally { audio.delete(); resetMainForTest() }
   }
@@ -206,9 +202,10 @@ class FloatingPhoneRoutingTest {
     try {
       val vm = MainViewModel(ApplicationProvider.getApplicationContext<Application>(),
         audioDispatcher = StandardTestDispatcher(testScheduler), hybridRouter = localActionDecisions())
-      vm.updateFloatingText("timer de diez minutos")
+      // 1.51.0: timers are Insto's own; the alarms still need a Reloj, and none answers this one.
+      vm.updateFloatingText("mostrá las alarmas")
       vm.sendFloatingText { fail("No clock installed") }
-      assertEquals("timer de diez minutos", vm.floatingAssistant.value.text)
+      assertEquals("mostrá las alarmas", vm.floatingAssistant.value.text)
       advanceUntilIdle()
       assertEquals(FloatingMode.TYPING, vm.floatingAssistant.value.mode)
       assertNotNull(vm.floatingAssistant.value.error)
@@ -220,7 +217,7 @@ class FloatingPhoneRoutingTest {
     val audio = File.createTempFile("route-audio", ".m4a").apply { writeText("original") }
     try {
       val capture = Capture(audio)
-      val vm = MainViewModel(ApplicationProvider.getApplicationContext<Application>(), capture, StandardTestDispatcher(testScheduler), AudioTranscriber { "timer de diez minutos" }, hybridRouter = localActionDecisions())
+      val vm = MainViewModel(ApplicationProvider.getApplicationContext<Application>(), capture, StandardTestDispatcher(testScheduler), AudioTranscriber { "mostrá las alarmas" }, hybridRouter = localActionDecisions())
       vm.startFloatingListening {}
       capture.snapshot = FloatingVoiceCapture.Snapshot(VoiceSessionPolicy.State.RECORDING, 1000)
       runCurrent(); vm.sendFloatingAudio { fail("Must not dispatch") }; advanceUntilIdle()
@@ -249,11 +246,12 @@ class FloatingPhoneRoutingTest {
       runCurrent(); vm.sendFloatingAudio {}; runCurrent()
       vm.pauseFloatingAssistant(); release.complete(Unit); advanceUntilIdle()
       assertNull(shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(ApplicationProvider.getApplicationContext<Application>()).idle)
       assertEquals(FloatingMode.AUDIO_READY, vm.floatingAssistant.value.mode)
       assertTrue(audio.exists())
       vm.resumeFloatingAssistant(); vm.sendFloatingAudio {}; advanceUntilIdle()
       assertEquals(2, calls)
-      assertEquals("com.android.deskclock.action.START_STOPWATCH", shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity.action)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(ApplicationProvider.getApplicationContext<Application>()).running)
       vm.dismissFloatingAssistant()
     } finally { audio.delete(); resetMainForTest() }
   }
@@ -284,6 +282,7 @@ class FloatingPhoneRoutingTest {
       runCurrent(); vm.sendFloatingAudio {}; runCurrent(); vm.dismissFloatingAssistant()
       answer.complete("iniciá el cronómetro"); advanceUntilIdle()
       assertNull(shadowOf(ApplicationProvider.getApplicationContext<Application>()).nextStartedActivity)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(ApplicationProvider.getApplicationContext<Application>()).idle)
     } finally { audio.delete(); resetMainForTest() }
   }
 }

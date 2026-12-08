@@ -50,7 +50,9 @@ object DayBriefing {
   data class Event(val id: Long, val title: String, val begin: Long, val end: Long, val allDay: Boolean = false)
 
   /** Something Insto left running: a timer, or a temporary mode until [until]. */
-  data class Running(val label: String, val until: Long, val timer: Boolean)
+  data class Running(val label: String, val until: Long, val timer: Boolean,
+    /** 1.51.0: the Insto timer it is, for its «Cancelar»; [paused] is what is left of a paused one ([until] is then open). */
+    val id: String? = null, val paused: Long? = null)
 
   sealed interface Agenda {
     data object NoAccess : Agenda
@@ -119,7 +121,7 @@ object DayBriefing {
     }
 
     if (day == BriefingDay.TODAY) sources.running.filter { it.until > now }.forEach { running ->
-      val text = "${running.label} hasta las ${clock(running.until, zone)}"
+      val text = running.paused?.let { "${running.label}, pausado" } ?: "${running.label} hasta las ${clock(running.until, zone)}"
       rows += InfoAnswer.Row("En curso", text,
         action = if (running.timer) InfoAction.Run("Ver temporizadores", PhoneCommand.ClockList(false)) else null)
       spoken += "$text."
@@ -156,13 +158,8 @@ object DayBriefing {
     }
   }
 
-  /** What Insto left running now: timers from the panel's journal, and its temporary mode. */
-  fun running(entries: List<PanelHistory.Entry>, mode: Pair<ModeKind, Long>?, now: Long): List<Running> {
-    val timers = entries.filter { ActionRepeatPolicy.finished(it) }.mapNotNull { entry ->
-      val timer = entry.command as? PhoneCommand.Timer ?: return@mapNotNull null
-      val until = entry.at + timer.seconds * 1000L
-      if (until <= now) null else Running(CompoundChainPolicy.label(timer), until, timer = true)
-    }
+  /** What Insto left running now: its own timers (1.51.0) and its temporary mode. */
+  fun running(timers: List<Running>, mode: Pair<ModeKind, Long>?, now: Long): List<Running> {
     val temporary = mode?.takeIf { it.second > now }?.let { (kind, until) ->
       Running(when (kind) {
         ModeKind.DND -> "No molestar"
@@ -170,7 +167,20 @@ object DayBriefing {
         ModeKind.MEDIA_VOLUME -> "Volumen temporal"
       }, until, timer = false)
     }
-    return (timers + listOfNotNull(temporary)).sortedBy { it.until }
+    return (timers.filter { it.until > now } + listOfNotNull(temporary)).sortedBy { it.until }
+  }
+
+  /**
+   * Insto's timers as the strip and the briefing show them: a running one until its end, a paused one open with what is
+   * left. A ringing one has ended: its own screen shows it.
+   */
+  fun timers(timers: List<com.example.clock.LocalTimer>, now: com.example.clock.ClockNow): List<Running> = timers.mapNotNull { t ->
+    val label = t.label.ifBlank { null }?.let { "Temporizador «$it»" } ?: CompoundChainPolicy.label(PhoneCommand.Timer((t.durationMs / 1000).toInt()))
+    when (t.state) {
+      com.example.clock.LocalTimerState.RUNNING -> Running(label, t.wallEnd(now), timer = true, id = t.id)
+      com.example.clock.LocalTimerState.PAUSED -> Running(label, Long.MAX_VALUE, timer = true, id = t.id, paused = t.remainingMs)
+      com.example.clock.LocalTimerState.RINGING -> null
+    }
   }
 
   /** [start, end) of the day asked, in [zone]. */

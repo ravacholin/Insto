@@ -35,7 +35,7 @@ class LocalIntentRegistryTest {
     assertEquals(PhoneRoute.Cancel, registry.reply("timer", "cancelar"))
   }
   @Test fun unimplementedIntegrationIsARecognizedLocalError() {
-    assertTrue(registry.resolve("timer_update", "modificá el temporizador") is PhoneRoute.Unsupported)
+    assertTrue(registry.resolve("alarm_update", "modificá la alarma") is PhoneRoute.Unsupported)
     assertTrue(registry.resolve("recorder_stop", "detené la grabación de otra app") is PhoneRoute.Unsupported)
   }
   @Test fun settingsAndConnectivityChangesAreSeparateActions() {

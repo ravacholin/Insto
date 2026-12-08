@@ -312,7 +312,7 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
     /** What the card says besides the change: the Clock keeps the previous one, the calendar asks for review. */
     fun note(previous: PhoneCommand): String? = when (previous) {
       is PhoneCommand.Alarm -> "La de las ${clock(previous.hour, previous.minute)} sigue: borrala desde el Reloj."
-      is PhoneCommand.Timer -> "El de ${duration(previous.seconds)} sigue: cancelalo desde el Reloj."
+      is PhoneCommand.Timer -> "El de ${duration(previous.seconds)} sigue: decime «cancelá el timer de ${com.example.clock.ClockSpeech.duration(previous.seconds * 1000L)}» si no lo querés."
       is PhoneCommand.CalendarEvent -> "Revisalo y guardalo en el calendario. Si guardaste el anterior, borralo desde ahí."
       else -> null
     }

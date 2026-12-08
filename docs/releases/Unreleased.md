@@ -1,3 +1,32 @@
+# Insto 1.51.0
+
+Versión Android 71. Temporizadores y cronómetro propios de Insto: ya no se delegan en el Reloj. Las alarmas siguen
+en el Reloj.
+
+## Temporizadores
+
+- Varios a la vez y con nombre: «pausá el timer de la pasta», «sumale 2 minutos al timer», «cancelá el timer de los
+  huevos», «¿cuánto le falta a la pasta?». `timer_pause`, `timer_resume` y `timer_update` dejan de ser no disponibles;
+  nuevo `timer_status`.
+- Se programan con una alarma exacta de Android; si el permiso de alarmas exactas no está, usan una inexacta y lo
+  avisan. Se rearman tras reiniciar, actualizar, cambiar la hora o el permiso.
+- Al vencer suenan con el sonido de alarma en bucle y vibración, en una pantalla sobre el bloqueo con «Detener» y
+  «+1 min». Se cortan solos a los 10 minutos.
+
+## Cronómetro
+
+- Propio de Insto: iniciar, pausar, seguir, poner en cero (con confirmación) y «¿cuánto lleva el cronómetro?».
+- Se quita la automatización por Accesibilidad del Reloj de Google.
+
+## «Ahora»
+
+- Muestra los temporizadores reales (los pausados sin descontar) y el cronómetro contando hacia arriba.
+
+## Pendiente de verificar en un teléfono
+
+- Que suene con la pantalla bloqueada; la pantalla completa en Android 14+ (`USE_FULL_SCREEN_INTENT`); el rearmado
+  tras reiniciar.
+
 # Insto 1.50.1
 
 Versión Android 70. Arreglo del cierre de Insto que empezó en 1.49.0. Sin cambios visibles.

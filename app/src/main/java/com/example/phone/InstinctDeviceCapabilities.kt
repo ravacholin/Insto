@@ -168,7 +168,8 @@ private object AndroidIntentCapabilities : InstinctCapabilityAdapter {
       return null
     }
     val handler = when (spec.id) {
-      "clock_timer" -> PhoneActionExecutor.clockIntent(PhoneCommand.Timer(1))
+      // 1.51.0: the timer is Insto's own, so it needs no Reloj.
+      "clock_timer" -> return null
       "clock_alarm" -> PhoneActionExecutor.clockIntent(PhoneCommand.Alarm(0, 0))
       "open_app" -> {
         if (params == null) return null

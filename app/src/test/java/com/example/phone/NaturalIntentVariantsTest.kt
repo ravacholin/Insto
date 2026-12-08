@@ -59,7 +59,8 @@ class NaturalIntentVariantsTest {
         PhoneCommand.Platform(PlatformAction.MESSAGE_SEND, "+541112345678", content = "¡Llegué, José!"),
     )
     for ((text, command) in cases) assertEquals(text, PhoneRoute.Local(command), parser.parse(text))
-    assertTrue(parser.parse("Quiero editar el temporizador") is PhoneRoute.Unsupported)
+    // 1.51.0: editing Insto's own timer asks how much time to add.
+    assertTrue(parser.parse("Quiero editar el temporizador") is PhoneRoute.Clarify)
   }
 
   @Test fun durationsNeverBecomePermanentModes() {

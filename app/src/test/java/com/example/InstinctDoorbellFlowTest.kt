@@ -892,10 +892,11 @@ class InstinctDoorbellFlowTest {
   @Test fun `a direct order that would open another app from the background waits instead of opening it`() {
     val token = register()
     InstinctDoorbell.setWithOrder(app, true)
-    installNativeHandler(app, android.provider.AlarmClock.ACTION_SET_TIMER)
-    ringWith(token, payload(order("#insto poner un temporizador de 3 minutos")))
+    // 1.51.0: a timer is Insto's own and opens nothing; an alarm still opens the Reloj.
+    installNativeHandler(app, android.provider.AlarmClock.ACTION_SET_ALARM)
+    ringWith(token, payload(order("#insto poner una alarma a las 23:59")))
     assertNull(shadowOf(app).nextStartedActivity)
-    assertEquals(listOf("espera"), acks("poner un temporizador de 3 minutos"))
+    assertEquals(listOf("espera"), acks("poner una alarma a las 23:59"))
   }
 
   @Test fun `autonomy Nunca refuses a direct order and Confirmar makes it wait`() {

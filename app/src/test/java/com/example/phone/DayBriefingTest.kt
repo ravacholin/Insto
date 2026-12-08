@@ -65,11 +65,19 @@ class DayBriefingTest {
     assertFalse(tomorrow.rows.any { it.lead == "Mañana" })
   }
 
-  @Test fun `timers come from the journal and end`() {
+  @Test fun `timers come from Insto's own clock and end`() {
     val now = at(7, 8)
-    val entries = listOf(PanelHistory.Entry("t", PhoneCommand.Timer(600), "Temporizador", at(7, 7, 55), OutcomeVerdict.VERIFIED),
-      PanelHistory.Entry("o", PhoneCommand.Timer(60), "Temporizador", at(7, 7, 0), OutcomeVerdict.VERIFIED))
-    val running = DayBriefing.running(entries, ModeKind.DND to at(7, 9), now)
-    assertEquals(listOf("Temporizador 10 min", "No molestar"), running.map { it.label })
+    val clock = com.example.clock.ClockNow(elapsed = 1_000_000L, wall = now, boot = 3)
+    fun timer(id: String, label: String, left: Long, state: com.example.clock.LocalTimerState) =
+      com.example.clock.LocalTimer(id, label, 600_000L, state, clock.elapsed + left, now + left, left, 3)
+    val timers = DayBriefing.timers(listOf(
+      timer("a", "", 300_000L, com.example.clock.LocalTimerState.RUNNING),
+      timer("b", "pasta", 120_000L, com.example.clock.LocalTimerState.PAUSED),
+      timer("c", "", 0L, com.example.clock.LocalTimerState.RINGING)), clock)
+    val running = DayBriefing.running(timers, ModeKind.DND to at(7, 9), now)
+    assertEquals(listOf("Temporizador 10 min", "No molestar", "Temporizador «pasta»"), running.map { it.label })
+    assertEquals(now + 300_000L, running.first().until)
+    assertEquals(120_000L, running.last().paused)
+    assertEquals("a", running.first().id)
   }
 }

@@ -81,7 +81,15 @@ class PhoneActionExecutor(
         is PhoneCommand.Navigate, is PhoneCommand.MapSearch, is PhoneCommand.SavePlace,
         is PhoneCommand.Dial, is PhoneCommand.CalendarEvent, is PhoneCommand.Camera,
         is PhoneCommand.YouTubeSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch -> EverydayActionExecutor(context).execute(command, canLaunch)
-        is PhoneCommand.Timer, is PhoneCommand.Alarm, is PhoneCommand.ClockList -> {
+        // 1.51.0: timers and the stopwatch are Insto's own; only alarms still go to the Reloj.
+        is PhoneCommand.Timer -> com.example.clock.LocalClockController.startTimer(context, command.seconds, command.label)
+        is PhoneCommand.TimerControl -> com.example.clock.LocalClockController.control(context, command)
+        is PhoneCommand.ClockList -> if (!command.alarms) com.example.clock.LocalClockController.list(context) else {
+          val intent = checkNotNull(clockIntent(command))
+          if (intent.resolveActivity(context.packageManager) == null) PhoneActionResult("No hay una aplicación Reloj compatible instalada.", outcome = PhoneActionOutcome.REJECTED)
+          else { launch(intent); PhoneActionResult("Abriendo el Reloj.", outcome = PhoneActionOutcome.HANDOFF) }
+        }
+        is PhoneCommand.Alarm -> {
           if (command is PhoneCommand.Alarm && command.date != null) {
             val current = dateNow()
             val next = (current.clone() as Calendar).apply {
@@ -101,9 +109,9 @@ class PhoneActionExecutor(
           }
           val intent = checkNotNull(clockIntent(command))
           if (intent.resolveActivity(context.packageManager) == null) PhoneActionResult("No hay una aplicación Reloj compatible instalada.", outcome = PhoneActionOutcome.REJECTED)
-          else { launch(intent); PhoneActionResult(if (command is PhoneCommand.ClockList) "Abriendo el Reloj." else "Solicitud enviada al Reloj. Revisá allí la alarma o el temporizador.", outcome = PhoneActionOutcome.HANDOFF) }
+          else { launch(intent); PhoneActionResult("Solicitud enviada al Reloj. Revisá allí la alarma.", outcome = PhoneActionOutcome.HANDOFF) }
         }
-        is PhoneCommand.Stopwatch -> NativeStopwatchController(context).execute(command.operation, confirmed)
+        is PhoneCommand.Stopwatch -> com.example.clock.LocalClockController.stopwatch(context, command.operation, confirmed)
         is PhoneCommand.OpenApp -> openApp(command)
         is PhoneCommand.Volume -> {
           val audio = context.getSystemService(AudioManager::class.java)
@@ -163,14 +171,13 @@ class PhoneActionExecutor(
   companion object {
     const val LOCKED = "Desbloqueá el teléfono para ejecutar este pedido."
     fun clockIntent(command: PhoneCommand): Intent? = when (command) {
-      is PhoneCommand.Timer -> Intent(AlarmClock.ACTION_SET_TIMER)
-        .putExtra(AlarmClock.EXTRA_LENGTH, command.seconds).putExtra(AlarmClock.EXTRA_MESSAGE, command.label).putExtra(AlarmClock.EXTRA_SKIP_UI, true)
       is PhoneCommand.Alarm -> Intent(AlarmClock.ACTION_SET_ALARM)
         .putExtra(AlarmClock.EXTRA_HOUR, command.hour).putExtra(AlarmClock.EXTRA_MINUTES, command.minute)
         .putExtra(AlarmClock.EXTRA_MESSAGE, command.label).putExtra(AlarmClock.EXTRA_SKIP_UI, true).apply {
           if (command.days.isNotEmpty()) putIntegerArrayListExtra(AlarmClock.EXTRA_DAYS, ArrayList(command.days))
         }
-      is PhoneCommand.ClockList -> Intent(if (command.alarms) AlarmClock.ACTION_SHOW_ALARMS else AlarmClock.ACTION_SHOW_TIMERS)
+      // 1.51.0: timers are Insto's own; only the alarms are the Reloj's.
+      is PhoneCommand.ClockList -> if (command.alarms) Intent(AlarmClock.ACTION_SHOW_ALARMS) else null
       else -> null
     }
   }

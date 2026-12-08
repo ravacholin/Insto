@@ -12,7 +12,7 @@ import java.util.TimeZone
  * ([NowStripSources]) and draw the same line. Nothing here leaves the phone.
  */
 object NowStrip {
-  enum class Kind { TIMER, MODE, PENDING, PLACE_REMINDER, STATE_REMINDER, SCENE }
+  enum class Kind { TIMER, MODE, PENDING, PLACE_REMINDER, STATE_REMINDER, SCENE, STOPWATCH }
 
   /** A scene without a duration (1.45.0): on until it is ended. */
   const val OPEN_ENDED = Long.MAX_VALUE
@@ -22,13 +22,17 @@ object NowStrip {
     /** «Hasta que…» (1.48.0): «llegues a casa»; [until] then is its cap. */
     val condition: String? = null,
     /** The condition can no longer be watched: «No puedo ver cuándo llegás; termina 18:40.» */
-    val blind: String? = null)
+    val blind: String? = null,
+    /** 1.51.0: a paused timer's or stopwatch's frozen time, in milliseconds ([until] is then [OPEN_ENDED]). */
+    val paused: Long? = null,
+    /** 1.51.0: a running stopwatch counts up from this instant (wall clock). */
+    val since: Long? = null)
 
   /** A live reminder of the person, as the sources read it. */
   data class Reminder(val id: String, val title: String, val expiresAt: Long, val place: Boolean)
 
   /** One piece of the compact line. [countdownUntil]: the timer's remaining time is drawn live (RollingDigits). */
-  data class Segment(val text: String, val countdownUntil: Long? = null)
+  data class Segment(val text: String, val countdownUntil: Long? = null, val countupFrom: Long? = null)
 
   const val MAX_SEGMENTS = 3
   const val SPOKEN_MAX = 3
@@ -41,7 +45,7 @@ object NowStrip {
   ): List<Item> {
     val items = ArrayList<Item>()
     running.filter { it.until > now }.forEachIndexed { i, r ->
-      items += if (r.timer) Item("timer:$i:${r.until}", Kind.TIMER, r.label, r.until)
+      items += if (r.timer) Item(r.id?.let { "timer:$it" } ?: "timer:$i:${r.until}", Kind.TIMER, r.label, r.until, detail = r.id, paused = r.paused)
         else Item("mode:${r.until}", Kind.MODE, r.label, r.until)
     }
     PendingRequests.live(pending, now).forEach { p ->
@@ -52,6 +56,17 @@ object NowStrip {
       items += Item("reminder:${r.id}", if (r.place) Kind.PLACE_REMINDER else Kind.STATE_REMINDER, r.title, r.expiresAt, detail = r.id)
     }
     return items.sortedWith(compareBy<Item>({ it.until }, { it.kind.ordinal }))
+  }
+
+  /** Insto's stopwatch (1.51.0): counting since [now] - [elapsed], or paused at [elapsed]. */
+  fun stopwatch(running: Boolean, elapsed: Long, now: Long): Item =
+    Item("stopwatch", Kind.STOPWATCH, "Cronómetro", OPEN_ENDED, paused = if (running) null else elapsed, since = if (running) now - elapsed else null)
+
+  /** «4:12» left of a timer, «12:03» on a stopwatch, frozen when paused. */
+  fun time(item: Item, now: Long): String = when {
+    item.paused != null -> com.example.clock.ClockSpeech.clock(item.paused, up = item.kind == Kind.STOPWATCH)
+    item.kind == Kind.STOPWATCH -> com.example.clock.ClockSpeech.clock(now - (item.since ?: now), up = true)
+    else -> remaining(item.until, now)
   }
 
   /** The items still running at [now] (a timer that ended goes without waiting for the sources). */
@@ -69,7 +84,10 @@ object NowStrip {
     var pendingDone = false
     var remindersDone = false
     for (item in shown) when (item.kind) {
-      Kind.TIMER -> pieces += Piece(Segment("Timer", countdownUntil = item.until), 1)
+      Kind.TIMER -> pieces += Piece(item.paused?.let { Segment("Timer pausado ${time(item, now)}") }
+        ?: Segment("Timer", countdownUntil = item.until), 1)
+      Kind.STOPWATCH -> pieces += Piece(item.since?.let { Segment("Cronómetro", countupFrom = it) }
+        ?: Segment("Cronómetro pausado ${time(item, now)}"), 1)
       Kind.MODE -> pieces += Piece(Segment(item.condition?.let { "${item.label} hasta que $it" } ?: "${item.label} hasta ${clock(item.until, zone)}"), 1)
       Kind.SCENE -> pieces += Piece(Segment(item.condition?.let { "${item.label} hasta que $it" }
         ?: if (item.until == OPEN_ENDED) item.label else "${item.label} hasta ${clock(item.until, zone)}"), 1)
@@ -98,13 +116,15 @@ object NowStrip {
   /** The line as one sentence, for TalkBack and the tests. */
   fun line(items: List<Item>, now: Long, zone: TimeZone = TimeZone.getDefault(), max: Int = MAX_SEGMENTS): String? {
     val segments = segments(items, now, zone, max).takeIf { it.isNotEmpty() } ?: return null
-    return "Ahora · " + segments.joinToString(" · ") { s -> s.countdownUntil?.let { "${s.text} ${remaining(it, now)}" } ?: s.text }
+    return "Ahora · " + segments.joinToString(" · ") { s -> s.countdownUntil?.let { "${s.text} ${remaining(it, now)}" }
+      ?: s.countupFrom?.let { "${s.text} ${com.example.clock.ClockSpeech.clock(now - it, up = true)}" } ?: s.text }
   }
 
   /** The row of one item, expanded. */
   fun rowText(item: Item, now: Long, zone: TimeZone = TimeZone.getDefault()): String = item.blind?.let { "${item.label}. $it" }
     ?: item.condition?.let { "${item.label} hasta que $it (o hasta las ${clock(item.until, zone)})" } ?: when (item.kind) {
-    Kind.TIMER -> item.label
+    Kind.TIMER -> if (item.paused != null) "${item.label}, pausado" else item.label
+    Kind.STOPWATCH -> if (item.paused != null) "Cronómetro, pausado" else "Cronómetro"
     Kind.MODE -> "${item.label} hasta las ${clock(item.until, zone)}"
     Kind.SCENE -> if (item.until == OPEN_ENDED) "${item.label} activo" else "${item.label} hasta las ${clock(item.until, zone)}"
     Kind.PENDING -> "Pendiente: ${item.label}"
@@ -117,7 +137,10 @@ object NowStrip {
     if (shown.isEmpty()) return NOTHING
     val parts = shown.take(SPOKEN_MAX).map { item ->
       when (item.kind) {
-        Kind.TIMER -> "${item.label}, faltan ${spokenRemaining(item.until, now)}"
+        Kind.TIMER -> item.paused?.let { "${item.label}, pausado con ${com.example.clock.ClockSpeech.duration(it)}" }
+          ?: "${item.label}, faltan ${spokenRemaining(item.until, now)}"
+        Kind.STOPWATCH -> "El cronómetro ${if (item.paused != null) "está pausado en" else "lleva"} " +
+          com.example.clock.ClockSpeech.duration(item.paused ?: (now - (item.since ?: now)))
         else -> rowText(item, now, zone)
       }
     }

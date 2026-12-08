@@ -71,7 +71,7 @@ class FloatingScreenshotFlowTest {
       vm.updateFloatingText("iniciá el cronómetro")
       vm.sendFloatingText { fail("The local clock path does not share attachments") }
       advanceUntilIdle()
-      assertEquals("com.android.deskclock.action.START_STOPWATCH", shadowOf(app).nextStartedActivity?.action)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(app).running)
       assertTrue(bitmap.isRecycled)
       assertFalse(ScreenshotFiles.directory(app).exists())
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }

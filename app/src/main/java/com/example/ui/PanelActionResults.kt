@@ -100,7 +100,7 @@ internal class PanelActionResults(
     val probe = probe?.takeIf { it.command == command }
     this.probe = null
     forget()
-    if (result.outcome == PhoneActionOutcome.NEEDS_INPUT || result.confirmation != null || result.stopwatchAutomation != null ||
+    if (result.outcome == PhoneActionOutcome.NEEDS_INPUT || result.confirmation != null ||
       result.needsCamera || result.needsContacts || result.needsNotifications || result.appOptions.isNotEmpty() ||
       result.contactOptions.isNotEmpty()) {
       reservation?.close()

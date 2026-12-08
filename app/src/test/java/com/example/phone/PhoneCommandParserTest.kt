@@ -47,7 +47,8 @@ class PhoneCommandParserTest {
     assertEquals(PhoneRoute.Local(PhoneCommand.Torch(true)), parser.parse("prendé la linterna"))
     assertEquals(PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.SET, 50)), parser.parse("poné el volumen al cincuenta por ciento"))
     assertEquals(PhoneRoute.Local(PhoneCommand.OpenApp("spotify")), parser.parse("abrí Spotify"))
-    assertTrue(parser.parse("cancelá el timer de fideos") is PhoneRoute.Unsupported)
+    // 1.51.0: Insto owns its timers, so it cancels one by its name.
+    assertEquals(PhoneRoute.Local(PhoneCommand.TimerControl(TimerOp.CANCEL, "fideos")), parser.parse("cancelá el timer de fideos"))
     assertEquals(PhoneRoute.Local(PhoneCommand.Settings("wifi")), parser.parse("activá el wifi"))
   }
   @Test fun naturalFlashlightCommandsStayLocal() {

@@ -41,7 +41,6 @@ class WorkflowRunner(initial: WorkflowSnapshot? = null, private val save: (Workf
     if (s.finished) return
     val step = s.steps[s.cursor]
     val status = when {
-      result.stopwatchAutomation != null -> StepStatus.EXECUTING
       result.outcome == PhoneActionOutcome.NEEDS_INPUT -> StepStatus.WAITING_INPUT
       result.outcome == PhoneActionOutcome.UNCERTAIN -> StepStatus.UNCERTAIN
       result.outcome == PhoneActionOutcome.REJECTED -> StepStatus.FAILED

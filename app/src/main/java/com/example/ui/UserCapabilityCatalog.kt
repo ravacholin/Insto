@@ -87,7 +87,10 @@ object UserCapabilityCatalog {
         accepts = { it is PhoneCommand.Alarm }),
       Capability("Temporizadores", listOf("Poné un timer de diez minutos", "Temporizador de una hora y treinta minutos"),
         accepts = { it is PhoneCommand.Timer }),
-      Capability("Cronómetro", listOf("Iniciá el cronómetro", "Abrí el cronómetro"), accepts = { it is PhoneCommand.Stopwatch }),
+      // 1.51.0: the timers are Insto's own, so each one can be paused, extended or cancelled by its name.
+      Capability("Manejar un temporizador", listOf("Pausá el timer de la pasta", "Sumale dos minutos al timer", "Cancelá el timer de los huevos"),
+        accepts = { it is PhoneCommand.TimerControl }),
+      Capability("Cronómetro", listOf("Iniciá el cronómetro", "¿Cuánto lleva el cronómetro?"), accepts = { it is PhoneCommand.Stopwatch }),
       Capability("Lo que dejé corriendo", listOf("¿Qué tengo puesto?", "¿Qué está corriendo?"), path = Path.NOW),
     )),
     Category("messages", "Mensajes y llamadas", "mensajes mensaje whatsapp llamadas llamar llamada telefono marcador", listOf(

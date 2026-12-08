@@ -29,11 +29,13 @@ internal object DayBriefingSources {
     }.getOrDefault(DayBriefing.Agenda.NoAccess)
     val nextAlarm = runCatching { app.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime }.getOrNull()
     val mode = runCatching { TemporaryModeManager(app).read()?.let { it.kind to it.expiresAt } }.getOrNull()
-    val entries = runCatching { PanelHistory.recent(app) }.getOrDefault(emptyList())
+    val timers = runCatching {
+      DayBriefing.timers(com.example.clock.LocalClockController.timers(app), com.example.clock.LocalClockController.now(app))
+    }.getOrDefault(emptyList())
     val reminders = runCatching {
       UserReminders.rules(app).filter { !it.completed && it.enabled && it.expiresAt > now }.map(UserReminders::title)
     }.getOrDefault(emptyList())
-    return DayBriefing.Sources(agenda = agenda, nextAlarm = nextAlarm, running = DayBriefing.running(entries, mode, now),
+    return DayBriefing.Sources(agenda = agenda, nextAlarm = nextAlarm, running = DayBriefing.running(timers, mode, now),
       reminders = reminders)
   }
 

@@ -190,25 +190,45 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
       val media = listOf("acceso especial a sesiones multimedia")
       val policy = listOf("android.permission.ACCESS_NOTIFICATION_POLICY")
       parsed("timer",IntentCategory.CLOCK,"Crear temporizador con duración y etiqueta opcional","poné un timer de diez minutos","temporizador de diez minutos", "timer","¿Cuánto tiempo? Por ejemplo, diez minutos.",
-        listOf(p("seconds","entero 1..2147483647"),p("label",required=false)),"AlarmClock.ACTION_SET_TIMER",clock,"Solicitud entregada al Reloj",
+        listOf(p("seconds","entero 1..86400"),p("label",required=false)),"LocalClockController: temporizador propio de Insto con alarma exacta",result="Temporizador de Insto en marcha, verificado localmente",
         decisionDescription = "Iniciar una cuenta regresiva nueva con la duración pedida y conservar su etiqueta si se indica.") { it is PhoneCommand.Timer }
       parsed("alarm",IntentCategory.CLOCK,"Crear alarma con hora, período y repetición opcional; no omitir fechas", "poné una alarma a las ocho de la mañana","despertame a las ocho de la mañana", "alarm","¿A qué hora y qué día? Indicá la hora completa.",
         listOf(p("hour","entero 0..23"),p("minute","entero 0..59"),p("days","días 1..7",false),p("date","fecha local hoy/mañana sin repetición",false),p("label",required=false)),"AlarmClock.ACTION_SET_ALARM",clock,"Solicitud entregada al Reloj; fechas especiales requieren soporte explícito",
         decisionDescription = "Crear una alarma nueva para una hora, con la fecha, el período o la repetición indicados.") { it is PhoneCommand.Alarm }
       fixed("alarms_show",IntentCategory.CLOCK,"Consultar alarmas","mostrá mis alarmas","abrí las alarmas",PhoneCommand.ClockList(true),"AlarmClock.ACTION_SHOW_ALARMS",clock,
         decisionDescription = "Mostrar la lista de alarmas existentes, sin crear ni modificar una alarma.")
-      fixed("timers_show",IntentCategory.CLOCK,"Consultar temporizadores","mostrá los timers","ver temporizadores",PhoneCommand.ClockList(false),"AlarmClock.ACTION_SHOW_TIMERS",clock,
+      fixed("timers_show",IntentCategory.CLOCK,"Consultar temporizadores","mostrá los timers","ver temporizadores",PhoneCommand.ClockList(false),"LocalClockController: lista de temporizadores de Insto",
         decisionDescription = "Mostrar la lista de cuentas regresivas existentes, sin iniciar un temporizador.")
       fixed("alarm_snooze",IntentCategory.CLOCK,"Posponer la alarma que está sonando con la duración predeterminada del Reloj","posponé la alarma","dame unos minutos más con la alarma",PhoneCommand.Platform(PlatformAction.ALARM_SNOOZE),"AlarmClock.ACTION_SNOOZE_ALARM",clock,"Solicitud de posposición entregada al Reloj",
         decisionDescription = "Posponer la alarma que está sonando por el intervalo predeterminado.")
-      fixed("timer_dismiss",IntentCategory.CLOCK,"Descartar temporizador mediante la interfaz del Reloj; sin seleccionar otro temporizador","cancelá un temporizador","descartá el timer",PhoneCommand.Platform(PlatformAction.TIMER_DISMISS),"AlarmClock.ACTION_DISMISS_TIMER",clock,"Solicitud entregada al Reloj con interfaz visible",
-        decisionDescription = "Cancelar o descartar un temporizador existente, en vez de pausarlo o modificarlo.")
+      // 1.51.0: Insto owns its timers, so it pauses, resumes, adds time to and cancels each one by its name.
+      for ((id, op, desc, examples, decision) in listOf(
+        TimerIntent("timer_dismiss", TimerOp.CANCEL, "Cancelar un temporizador de Insto, o detener el que suena", listOf("cancelá el temporizador", "cancelá el timer de la pasta"),
+          "Cancelar o detener un temporizador existente, en vez de pausarlo o modificarlo."),
+        TimerIntent("timer_pause", TimerOp.PAUSE, "Pausar un temporizador de Insto", listOf("pausá el temporizador", "pausá el timer de la pasta"),
+          "Pausar un temporizador en marcha conservando lo que le falta."),
+        TimerIntent("timer_resume", TimerOp.RESUME, "Reanudar un temporizador pausado de Insto", listOf("reanudá el temporizador", "seguí con el timer de la pasta"),
+          "Reanudar un temporizador pausado desde donde quedó."),
+        TimerIntent("timer_update", TimerOp.ADD, "Sumarle tiempo a un temporizador de Insto", listOf("sumale dos minutos al timer", "agregale cinco minutos al temporizador de la pasta"),
+          "Sumarle tiempo a un temporizador existente, en vez de crear uno nuevo."),
+        TimerIntent("timer_status", TimerOp.STATUS, "Consultar cuánto le falta a un temporizador de Insto", listOf("cuánto le falta al temporizador", "cuánto le falta al timer de la pasta"),
+          "Decir cuánto le falta a un temporizador, sin cambiarlo."),
+      )) {
+        add(LocalIntentDefinition(id, IntentCategory.CLOCK, desc, examples,
+          listOfNotNull(p("label", required = false, detail = "nombre del temporizador, si hay varios"),
+            if (op == TimerOp.ADD) p("seconds", "entero 1..86400") else null),
+          emptyList(), "LocalClockController: temporizadores propios de Insto", "Operación hecha y verificada en Insto",
+          prompt = if (op == TimerOp.ADD) "¿Cuánto tiempo le sumo? Por ejemplo, sumale dos minutos al timer." else "¿Qué temporizador?",
+          accepts = { it is PhoneCommand.TimerControl && it.operation == op }, decisionDescription = decision,
+          parseParameters = { request ->
+            TimerControlParser.parse(PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(request.raw)))
+              ?.takeIf { it is PhoneRoute.Clarify || it is PhoneRoute.Local && (it.command as? PhoneCommand.TimerControl)?.operation == op }
+          }))
+      }
       for ((id, op, verb) in listOf(Triple("start",StopwatchOp.START,"iniciar"),Triple("pause",StopwatchOp.PAUSE,"pausar"),Triple("resume",StopwatchOp.RESUME,"continuar"),Triple("reset",StopwatchOp.RESET,"reiniciar"),Triple("show",StopwatchOp.STATUS,"mostrar"))) {
-        fixed("stopwatch_$id",IntentCategory.CLOCK,"$verb el cronómetro","$verb el cronómetro","quiero $verb el cronómetro",PhoneCommand.Stopwatch(op),"NativeStopwatchController y accesibilidad autorizada",listOf("accesibilidad si el Reloj no exporta la acción"))
+        fixed("stopwatch_$id",IntentCategory.CLOCK,"$verb el cronómetro","$verb el cronómetro","quiero $verb el cronómetro",PhoneCommand.Stopwatch(op),"LocalClockController: cronómetro propio de Insto")
       }
-      for ((id, desc) in listOf("alarm_update" to "Modificar una alarma existente", "timer_update" to "Modificar un temporizador existente", "timer_pause" to "Pausar un temporizador", "timer_resume" to "Reanudar un temporizador")) {
-        unavailable(id,IntentCategory.CLOCK,desc,desc.lowercase(),"quiero ${desc.lowercase()}",listOf(p("selector"),p("changes",required=false)),"Integración específica de Reloj; Android no ofrece CRUD universal",clock,"Reconocí el pedido, pero este Reloj no tiene una integración verificada para esa operación. Podés pedir abrir las alarmas o los temporizadores.")
-      }
+      unavailable("alarm_update",IntentCategory.CLOCK,"Modificar una alarma existente","modificar una alarma existente","quiero modificar una alarma existente",listOf(p("selector"),p("changes",required=false)),"Integración específica de Reloj; Android no ofrece CRUD universal",clock,"Reconocí el pedido, pero este Reloj no tiene una integración verificada para esa operación. Podés pedir abrir las alarmas.")
       parsed("calendar",IntentCategory.CALENDAR,"Crear evento con título, fecha, hora y duración","agendá reunión mañana a las 17:00","creá reunión mañana a las 17:00","calendar","Indicá título, fecha y hora del evento.",listOf(p("title"),p("beginMillis","fecha futura en zona del teléfono"),p("endMillis","fecha posterior al inicio",false,"duración predeterminada de una hora si no se indica otra")),"Intent.ACTION_INSERT CalendarContract.Events",result="Borrador entregado a Calendario para revisión y guardado",
         decisionDescription = "Crear un evento nuevo en el calendario con el título, fecha, hora y duración indicados.",
         decisionParameters = listOf("title", "date", "time")) { it is PhoneCommand.CalendarEvent }
@@ -352,3 +372,6 @@ private object LocalIntentRegistryPatterns {
   val r8 = Regex("^(?:hoy|manana)\\b")
   val r9 = Regex("\\b(?:hoy|manana)\\b")
 }
+
+/** One of Insto's timer operations in the catalog (1.51.0). */
+private data class TimerIntent(val id: String, val op: TimerOp, val description: String, val examples: List<String>, val decision: String)

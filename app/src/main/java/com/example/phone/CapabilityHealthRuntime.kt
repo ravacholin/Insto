@@ -241,10 +241,10 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
 
   fun commandResult(command: PhoneCommand, result: PhoneActionResult, duration: Long, executionRef: String? = null) {
     val id = commandId(command) ?: return
-    if (result.stopwatchAutomation != null || result.confirmation != null || result.contactOptions.isNotEmpty() ||
+    if (result.confirmation != null || result.contactOptions.isNotEmpty() ||
       result.appOptions.isNotEmpty()) return
     val missing = result.needsCamera || result.needsContacts || result.needsNotifications ||
-      result.needsClockAccessibility || result.accessSettingsAction != null
+      result.accessSettingsAction != null
     if (result.outcome == PhoneActionOutcome.COMPLETED && !result.verifiedLocally && result.healthCode == null &&
       (command is PhoneCommand.Volume || command is PhoneCommand.Torch || command is PhoneCommand.TemporaryMode ||
         command == PhoneCommand.EndMode || command is PhoneCommand.Platform && command.action in observedSettings)) {

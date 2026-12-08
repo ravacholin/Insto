@@ -91,7 +91,6 @@
         <item quantity="other">%1$d avisos</item>
     </plurals>
     <string name="overlay_setup_gemini">Configurar la clave de Gemini</string>
-    <string name="overlay_setup_clock">Activar Accesibilidad para el cronómetro</string>
     <string name="overlay_setup_whatsapp">Activar el envío automático de WhatsApp</string>
     <string name="overlay_setup_groq">Configurar mi clave de Groq</string>
     <string name="overlay_mode_listening">Te escucho… o tocá para escribir</string>

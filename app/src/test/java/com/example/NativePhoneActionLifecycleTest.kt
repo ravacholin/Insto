@@ -48,11 +48,9 @@ class NativePhoneActionLifecycleTest {
       assertSame("The activity ViewModel must use this test's Application", app, vm.getApplication<Application>())
       vm.updateFloatingText("iniciá el cronómetro")
       vm.sendFloatingText { fail("Local request must not send WhatsApp") }
-      val launched = shadowOf(app).nextStartedActivity
-      assertNotNull("Clock handoff missing: ${vm.floatingAssistant.value}", launched)
-      assertEquals("com.android.deskclock.action.START_STOPWATCH", launched!!.action)
-      assertEquals("com.google.android.deskclock", launched.component?.packageName)
-      assertEquals("com.android.deskclock.HandleDeskClockApiCalls", launched.component?.className)
+      // 1.51.0: the stopwatch is Insto's own: it runs here and nothing opens.
+      assertNull(shadowOf(app).nextStartedActivity)
+      assertTrue("Stopwatch not running: ${vm.floatingAssistant.value}", com.example.clock.LocalClockController.stopwatch(app).running)
       assertNotNull(vm.floatingAssistant.value.phoneActionCompletion)
       assertFalse(activity.isFinishing)
       controller.pause().stop()

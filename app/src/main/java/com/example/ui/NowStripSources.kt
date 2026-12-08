@@ -4,7 +4,6 @@ import android.content.Context
 import com.example.phone.ContextSignal
 import com.example.phone.DayBriefing
 import com.example.phone.InstinctContextScheduler
-import com.example.phone.PanelHistory
 import com.example.phone.PendingRequestStore
 import com.example.phone.PlaceRules
 import com.example.phone.RuleOrigin
@@ -22,8 +21,12 @@ internal object NowStripSources {
     val app = context.applicationContext
     val modeLease = runCatching { TemporaryModeManager(app).read() }.getOrNull()
     val mode = modeLease?.let { it.kind to it.expiresAt }
-    val entries = runCatching { PanelHistory.recent(app) }.getOrDefault(emptyList())
-    val running = DayBriefing.running(entries, mode, now)
+    // 1.51.0: Insto's own timers and stopwatch, read from their store.
+    val clockNow = runCatching { com.example.clock.LocalClockController.now(app) }.getOrNull()
+    val timers = runCatching { DayBriefing.timers(com.example.clock.LocalClockController.timers(app), clockNow!!) }.getOrDefault(emptyList())
+    val running = DayBriefing.running(timers, mode, now)
+    val stopwatch = runCatching { com.example.clock.LocalClockController.stopwatch(app) }.getOrNull()
+      ?.takeIf { !it.idle }?.let { NowStrip.stopwatch(it.running, it.elapsed(clockNow!!), now) }
     val pending = runCatching { PendingRequestStore.of(app).list() }.getOrDefault(emptyList())
     val reminders = runCatching {
       UserReminders.rules(app).filter { it.enabled && !it.completed && it.expiresAt > now }.map { rule ->
@@ -42,7 +45,8 @@ internal object NowStripSources {
       val until = modeLease?.until
       if (item.kind == NowStrip.Kind.MODE && until != null) condition(app, item, until, now) else item
     }
-    return if (scene == null || scene.until <= now) items else (items + scene).sortedWith(compareBy<NowStrip.Item>({ it.until }, { it.kind.ordinal }))
+    val extra = listOfNotNull(scene?.takeIf { it.until > now }, stopwatch)
+    return if (extra.isEmpty()) items else (items + extra).sortedWith(compareBy<NowStrip.Item>({ it.until }, { it.kind.ordinal }))
   }
 
   private fun condition(app: Context, item: NowStrip.Item, until: com.example.phone.UntilCondition, now: Long): NowStrip.Item {

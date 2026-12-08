@@ -12,11 +12,20 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class PhoneActionExecutorTest {
-  @Test fun clockIntentsCarryExactDurationAndTime() {
-    val timer = PhoneActionExecutor.clockIntent(PhoneCommand.Timer(600, "fideos"))!!
-    assertEquals(AlarmClock.ACTION_SET_TIMER, timer.action)
-    assertEquals(600, timer.getIntExtra(AlarmClock.EXTRA_LENGTH, -1))
-    assertEquals("fideos", timer.getStringExtra(AlarmClock.EXTRA_MESSAGE))
+  @Test fun timersRunInInstoAndAreControlledByName() {
+    val app = ApplicationProvider.getApplicationContext<Application>()
+    val executor = PhoneActionExecutor(app)
+    val started = executor.execute(PhoneCommand.Timer(600, "fideos"))
+    assertTrue(started.message, started.verifiedLocally)
+    assertNull(org.robolectric.Shadows.shadowOf(app).nextStartedActivity)
+    assertEquals(listOf("fideos"), com.example.clock.LocalClockController.timers(app).map { it.label })
+    assertTrue(executor.execute(PhoneCommand.TimerControl(TimerOp.PAUSE, "los fideos")).verifiedLocally)
+    assertEquals(com.example.clock.LocalTimerState.PAUSED, com.example.clock.LocalClockController.timers(app).single().state)
+    assertTrue(executor.execute(PhoneCommand.TimerControl(TimerOp.CANCEL)).verifiedLocally)
+    assertTrue(com.example.clock.LocalClockController.timers(app).isEmpty())
+    assertEquals(PhoneActionOutcome.REJECTED, executor.execute(PhoneCommand.TimerControl(TimerOp.CANCEL)).outcome)
+  }
+  @Test fun alarmIntentsCarryExactTime() {
     val alarm = PhoneActionExecutor.clockIntent(PhoneCommand.Alarm(7, 30, listOf(2, 4)))!!
     assertEquals(7, alarm.getIntExtra(AlarmClock.EXTRA_HOUR, -1))
     assertEquals(30, alarm.getIntExtra(AlarmClock.EXTRA_MINUTES, -1))

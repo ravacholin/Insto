@@ -175,7 +175,6 @@ fun AssistOverlayScreen(
   /** The header's gear: Insto's own settings screen, not only the voice and AI section. */
   onOpenSettings: () -> Unit = onConfigureGroq,
   onConfigureContact: () -> Unit = {},
-  onConfigureClockAccessibility: () -> Unit = {},
   onConfirm: (Boolean) -> Unit = {},
   onChooseApp: (AppOption) -> Unit = {},
   /** «Lo de ayer» with several candidates: the one to repeat (still confirmed after). */
@@ -282,9 +281,6 @@ fun AssistOverlayScreen(
 
   val setupItems = buildList {
     if (!state.screenshotSelected && !state.geminiConfigured) add(SetupItem(stringResource(R.string.overlay_setup_gemini), null, onConfigureGroq))
-    if (state.needsClockAccessibility) {
-      add(SetupItem(stringResource(R.string.overlay_setup_clock), null, onConfigureClockAccessibility))
-    }
     if (state.needsWhatsAppAccessibility) {
       add(SetupItem(stringResource(R.string.overlay_setup_whatsapp), "overlay_enable_auto_send") {
         AccessibilitySetup.open(context)

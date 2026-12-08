@@ -1,6 +1,8 @@
 package com.example.phone
 
 enum class StopwatchOp { START, PAUSE, RESUME, RESET, STATUS }
+/** 1.51.0: what can be done to a timer Insto owns; [PhoneCommand.TimerControl]. */
+enum class TimerOp { PAUSE, RESUME, ADD, CANCEL, STATUS }
 enum class TravelMode { DRIVING, WALKING, BICYCLING, TRANSIT }
 /**
  * 1.45.0: [SEEK_FORWARD] and [SEEK_BACK] move the playing track by [PhoneCommand.Media.seconds]; [RESUME_LAST] plays
@@ -97,6 +99,11 @@ sealed interface PhoneCommand {
   data class Alarm(val hour: Int, val minute: Int, val days: List<Int> = emptyList(), val label: String = "", val date: String? = null) : PhoneCommand
   data class ClockList(val alarms: Boolean) : PhoneCommand
   data class Stopwatch(val operation: StopwatchOp) : PhoneCommand
+  /**
+   * 1.51.0: an operation on Insto's own timers. [label] names one («el de la pasta»), [id] picks it exactly (the strip's
+   * «Cancelar»); with neither, the only one or the ringing one. [seconds] is what [TimerOp.ADD] adds.
+   */
+  data class TimerControl(val operation: TimerOp, val label: String = "", val seconds: Int = 0, val id: String = "") : PhoneCommand
   data class OpenApp(val name: String, internal val packageName: String? = null) : PhoneCommand
   data class Volume(val operation: VolumeOp, val percent: Int = 0) : PhoneCommand
   data class Torch(val enabled: Boolean) : PhoneCommand
