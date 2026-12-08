@@ -103,6 +103,8 @@ object LiveUpdatePlan {
   enum class Status(val text: String) {
     ACTIVE("Live Updates: activas"),
     BLOCKED("Live Updates: bloqueadas por Android"),
+    /** Android does not promote them (blocked, or the phone lacks the chip): posted as an ordinary ongoing notice. */
+    NOT_PROMOTED("Live Updates: sin chip; se ven como notificación común"),
     OFF("Live Updates: apagadas"),
     UNAVAILABLE("Live Updates: no disponibles en esta versión de Android"),
   }
@@ -110,7 +112,8 @@ object LiveUpdatePlan {
   fun status(sdk: Int, enabled: Boolean, canPromote: Boolean, notifications: Boolean): Status = when {
     sdk < 36 -> Status.UNAVAILABLE
     !enabled -> Status.OFF
-    !canPromote || !notifications -> Status.BLOCKED
+    !notifications -> Status.BLOCKED
+    !canPromote -> Status.NOT_PROMOTED
     else -> Status.ACTIVE
   }
 
@@ -162,6 +165,24 @@ object LiveUpdates {
   fun canPromote(context: Context): Boolean = Build.VERSION.SDK_INT >= 36 &&
     runCatching { context.getSystemService(NotificationManager::class.java).canPostPromotedNotifications() }.getOrDefault(false)
 
+  /**
+   * Android's page for this app's Live Updates; where the phone lacks it, the app's notification settings, and last the
+   * app's info. Returns false only when none opened.
+   */
+  fun openPromotionSettings(context: Context): Boolean {
+    val pkg = context.packageName
+    val candidates = buildList {
+      if (Build.VERSION.SDK_INT >= 36) add(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
+        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, pkg))
+      if (Build.VERSION.SDK_INT >= 26) add(Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, pkg))
+      add(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null)))
+    }
+    return candidates.any { intent ->
+      runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }.getOrDefault(false)
+    }
+  }
+
   fun canNotify(context: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
     context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
@@ -186,7 +207,9 @@ internal object LiveUpdatePublisher {
   fun publish(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     val settings = LiveUpdateSettings(context).read()
-    val allowed = LiveUpdates.canNotify(context) && LiveUpdates.canPromote(context)
+    // Without promotion the same notice still goes out, as an ordinary ongoing one with the system's countdown: a timer
+    // must never vanish from view just because Android (or the phone's maker) withholds the chip.
+    val allowed = LiveUpdates.canNotify(context)
     val now = System.currentTimeMillis()
     val shown = if (allowed) LiveUpdatePlan.plan(NowStripSources.read(context, now), now, settings) else null
     // A mode that is the protagonist goes only on its service's notice, never on the Live Update's own.

@@ -63,8 +63,10 @@ recibe `BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`) y los interruptores de Ajustes.
 ## Cómo se apaga
 
 - Ajustes › Activación › En la barra de estado: interruptor general y uno solo para el cronómetro.
-- Android puede bloquearlas: `canPostPromotedNotifications()` en false. Entonces Insto no publica nada (tampoco una
-  notificación común en su lugar) y Ajustes muestra «Android tiene desactivadas las actualizaciones en vivo de
-  Insto» con un botón a `ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS`.
+- Android puede no promoverlas: `canPostPromotedNotifications()` en false (bloqueadas o un teléfono sin el chip).
+  Desde 1.52.1 Insto publica igual la misma notificación, como notificación común en curso con la cuenta regresiva
+  del sistema: un temporizador nunca desaparece de la vista. Ajustes lo explica y su botón prueba, en orden,
+  `ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS`, `ACTION_APP_NOTIFICATION_SETTINGS` y la info de la app.
 - Sin permiso de notificaciones tampoco se publica; Ajustes muestra el pedido de permiso.
-- El Centro de salud dice el estado: activas, bloqueadas por Android, apagadas o no disponibles en esta versión.
+- El Centro de salud dice el estado: activas, sin chip (notificación común), bloqueadas (sin permiso de
+  notificaciones), apagadas o no disponibles en esta versión.

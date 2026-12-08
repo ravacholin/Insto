@@ -1,9 +1,7 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.content.Intent
 import android.os.Build
-import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -59,13 +57,10 @@ internal fun StatusBarSettingsSection() {
       SettingsDescription("Permití las notificaciones de Insto para mostrar lo que está en curso.")
       OutlinedButton(onClick = { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Permitir notificaciones") }
     } else if (available && !canPromote) {
-      SettingsDescription("Android tiene desactivadas las actualizaciones en vivo de Insto.")
-      OutlinedButton(onClick = {
-        if (Build.VERSION.SDK_INT >= 36) runCatching {
-          context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
-            .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }
-      }) { Text("Abrir ajustes de Android") }
+      SettingsDescription("Android no le da a Insto el chip de la barra de estado. Lo que está en curso igual se ve, " +
+        "como notificación común con la cuenta regresiva. Para el chip, activá las actualizaciones en vivo de Insto " +
+        "en los ajustes de notificaciones, si tu teléfono las ofrece.")
+      OutlinedButton(onClick = { LiveUpdates.openPromotionSettings(context) }) { Text("Abrir ajustes de Android") }
     }
   }
 }
