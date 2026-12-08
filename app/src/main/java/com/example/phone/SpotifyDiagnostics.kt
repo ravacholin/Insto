@@ -8,7 +8,7 @@ import org.json.JSONObject
 
 internal enum class SpotifyStage(val label: String, val budget: Long) {
   AUTH("autorización", 8_000), CATALOG("catálogo", 12_000), DEVICES("dispositivo", 6_000),
-  PLAY("inicio", 6_000), VERIFY("verificación", 5_000),
+  START_DEVICE("arranque del reproductor", 9_000), PLAY("inicio", 6_000), VERIFY("verificación", 5_000),
 }
 
 internal enum class SpotifyProblem(val label: String) {
@@ -26,7 +26,8 @@ internal enum class SpotifyProblem(val label: String) {
   RESPONSE("Spotify devolvió una respuesta inválida."),
   REQUEST("Spotify rechazó la solicitud."),
   NOT_FOUND("Spotify no encontró el contenido pedido."),
-  NO_DEVICE("Spotify no tiene un dispositivo activo. Abrí Spotify y activá el reproductor que quieras usar."),
+  NO_DEVICE("Spotify todavía no ofrece un reproductor disponible. Si acaba de abrirse, probá «Reintentar»."),
+  AMBIGUOUS_DEVICE("Hay varios reproductores de Spotify disponibles. Elegí dónde escuchar desde Spotify Connect."),
   RESTRICTED("Spotify no permite controlar el dispositivo activo a distancia."),
   UNKNOWN_WRITE("Insto no pudo confirmar si Spotify recibió el pedido."),
   UNCONFIRMED("Spotify aceptó el pedido. Insto no pudo confirmar el resultado.");
@@ -115,7 +116,8 @@ internal object SpotifyErrorResponse {
       reason == "invalid_grant" || response.code == 401 -> SpotifyProblem.EXPIRED
       scopeRejected || reason == "invalid_scope" || message?.startsWith("Insufficient", ignoreCase = true) == true -> SpotifyProblem.SCOPES
       reason == "PREMIUM_REQUIRED" || message?.contains("premium", ignoreCase = true) == true -> SpotifyProblem.PREMIUM
-      reason == "NO_ACTIVE_DEVICE" || message?.contains("No active device", ignoreCase = true) == true -> SpotifyProblem.NO_DEVICE
+      reason == "NO_ACTIVE_DEVICE" || message?.contains("No active device", ignoreCase = true) == true ||
+        (response.code == 404 && message.equals("Device not found", ignoreCase = true)) -> SpotifyProblem.NO_DEVICE
       reason in setOf("DEVICE_NOT_CONTROLLABLE", "RESTRICTION_VIOLATED", "AD_PLAYING", "NOT_PLAYING_LOCALLY") -> SpotifyProblem.RESTRICTED
       response.code == 403 -> SpotifyProblem.DENIED
       else -> SpotifyProblem.REQUEST
@@ -139,6 +141,7 @@ internal class SpotifyAttempt(private val operation: String) {
   var http: Int? = null
   var endpoint: String? = null
   var requestStage: SpotifyStage? = null
+  var playerLaunch: String? = null
   var connection: SpotifyConnectionCheck? = null
 
   suspend fun <T> measure(stage: SpotifyStage, block: suspend () -> T): T {
@@ -162,7 +165,7 @@ internal class SpotifyAttempt(private val operation: String) {
     .put("last_stage", stages.keys.lastOrNull()?.name).put("http", http).put("endpoint", endpoint)
     .put("duration_ms", (System.nanoTime() - started) / 1_000_000)
     .put("stage_ms", JSONObject(stages.mapKeys { it.key.name })).put("failure", failure?.json())
-    .put("connection", connection?.json())
+    .put("connection", connection?.json()).put("player_launch", playerLaunch)
 }
 
 /** Uses the same atomic writer as the health report. Diagnostic data stays outside Android backups. */

@@ -137,7 +137,7 @@ internal data class SpotifyConnectionCheck(
     !api && error?.problem in setOf(SpotifyProblem.DENIED, SpotifyProblem.CLIENT, SpotifyProblem.PREMIUM) -> "Acceso rechazado"
     !configured || !stored -> "Sin configurar"
     error != null || readPlayback == false || modifyPlayback == false ||
-      (device != null && device != SpotifyDeviceStatus.AVAILABLE) -> "Conexión degradada"
+      (device != null && device !in setOf(SpotifyDeviceStatus.AVAILABLE, SpotifyDeviceStatus.READY)) -> "Conexión degradada"
     catalog -> "API operativa"
     renewed -> "Autenticado"
     else -> "Autorización guardada"
@@ -174,8 +174,12 @@ internal class SpotifyService(
       val scopes = active.token.scopes
       check = check.copy(readPlayback = SpotifyPkce.READ_PLAYBACK in scopes, modifyPlayback = SpotifyPkce.MODIFY_PLAYBACK in scopes)
       if (check.readPlayback == true) {
-        val device = attempt.measure(SpotifyStage.DEVICES) { device(active) }
-        val availability = spotifyDeviceStatus(device)
+        val devices = attempt.measure(SpotifyStage.DEVICES) { devices(active, SpotifyStage.DEVICES) }
+        val availability = when {
+          devices.count(SpotifyDevice::active) > 1 || selectDevice(devices, play = true) == null &&
+            devices.count(::canControl) > 1 -> SpotifyDeviceStatus.AMBIGUOUS
+          else -> spotifyDeviceStatus(selectDevice(devices, play = true))
+        }
         check = check.copy(api = true, device = availability)
       }
       attempt.result = if (attempt.failure == null) "checked" else "failed"
@@ -194,7 +198,7 @@ internal class SpotifyService(
     }
   }
 
-  suspend fun execute(command: PhoneCommand): Observation {
+  suspend fun execute(command: PhoneCommand, launchPlayer: suspend () -> Boolean = { false }): Observation {
     val music = command as? PhoneCommand.MusicSearch
     val play = music != null || (command as? PhoneCommand.Media)?.operation == MediaOp.PLAY
     val attempt = SpotifyAttempt(if (music != null) "play" else if (play) "resume" else "pause")
@@ -206,13 +210,11 @@ internal class SpotifyService(
           ?: fail(SpotifyProblem.NOT_FOUND, SpotifyStage.CATALOG, attempt)
       }
       requireScopes(active.token)
-      val (device, already) = attempt.measure(SpotifyStage.DEVICES) {
-        val device = device(active) ?: fail(SpotifyProblem.NO_DEVICE, SpotifyStage.DEVICES, attempt)
-        if (spotifyDeviceStatus(device) != SpotifyDeviceStatus.AVAILABLE)
-          fail(SpotifyProblem.RESTRICTED, SpotifyStage.DEVICES, attempt)
+      var device = findDevice(active, play, launchPlayer)
+      val already = if (device.active) attempt.measure(SpotifyStage.DEVICES) {
         val current = active.request { api.get(attempt, SpotifyStage.DEVICES, it.value, "v1/me/player") }
-        device to spotifyPlaybackMatches(current, device, item, play)
-      }
+        spotifyPlaybackMatches(current, device, item, play)
+      } else false
       val content = item?.title?.takeIf { it.isNotBlank() }?.let { title ->
         " «$title»" + item.artist?.takeIf { it.isNotBlank() }?.let { " de $it" }.orEmpty()
       }.orEmpty()
@@ -222,11 +224,14 @@ internal class SpotifyService(
         return Observation(OutcomeVerdict.VERIFIED, ExecutionAttribution.ALREADY,
           detail = if (play) "Ya está sonando$content en Spotify." else "Spotify ya estaba en pausa.")
       }
-      attempt.measure(SpotifyStage.PLAY) {
-        active.request {
-          requireScopes(it)
-          api.playback(attempt, it.value, item, play)
-        }
+      try {
+        device = sendPlayback(active, device, item, play)
+      } catch (e: SpotifyApiException) {
+        // A definitive no-device rejection is safe to recover. A timed-out or accepted write must never be repeated.
+        if (!play || e.failure.stage != SpotifyStage.PLAY || e.failure.status != 404 ||
+          e.failure.problem != SpotifyProblem.NO_DEVICE || attempt.playerLaunch != null) throw e
+        device = startPlayer(active, launchPlayer, failedDevice = device.id)
+        device = sendPlayback(active, device, item, play)
       }
       attempt.result = "accepted"
       attempt.verification = "pending"
@@ -272,10 +277,85 @@ internal class SpotifyService(
       fail(SpotifyProblem.SCOPES, SpotifyStage.AUTH)
   }
 
-  private suspend fun device(active: Authorized): SpotifyDevice? = active.request { token ->
-    val devices = api.get(active.attempt, SpotifyStage.DEVICES, token.value, "v1/me/player/devices")?.getJSONArray("devices")
-      ?: fail(SpotifyProblem.RESPONSE, SpotifyStage.DEVICES, active.attempt)
-    (0 until devices.length()).map { SpotifyDevice.read(devices.getJSONObject(it)) }.singleOrNull(SpotifyDevice::active)
+  private suspend fun findDevice(active: Authorized, play: Boolean, launchPlayer: suspend () -> Boolean): SpotifyDevice {
+    val attempt = active.attempt
+    val first = attempt.measure(SpotifyStage.DEVICES) { devices(active, SpotifyStage.DEVICES) }
+    selectDevice(first, play)?.let { device ->
+      if (!canControl(device)) fail(SpotifyProblem.RESTRICTED, SpotifyStage.DEVICES, attempt)
+      return device
+    }
+    if (!play || first.any(SpotifyDevice::active)) unavailable(first, SpotifyStage.DEVICES, attempt)
+
+    return startPlayer(active, launchPlayer, initial = first)
+  }
+
+  private suspend fun startPlayer(
+    active: Authorized,
+    launchPlayer: suspend () -> Boolean,
+    initial: List<SpotifyDevice> = emptyList(),
+    failedDevice: String? = null,
+  ): SpotifyDevice {
+    val attempt = active.attempt
+    return attempt.measure(SpotifyStage.START_DEVICE) {
+      currentCoroutineContext().ensureActive()
+      if (!launchPlayer()) {
+        attempt.playerLaunch = "unavailable"
+        unavailable(initial, SpotifyStage.START_DEVICE, attempt)
+      }
+      attempt.playerLaunch = "requested"
+      var latest = initial
+      // Spotify Connect can register the Android app after the launcher returns. Probe only for this request.
+      for (wait in listOf(300L, 500L, 900L, 1_400L, 1_800L, 2_000L)) {
+        delay(wait)
+        latest = devices(active, SpotifyStage.START_DEVICE)
+        selectDevice(latest, play = true)?.takeIf { it.active || it.id != failedDevice }?.let { device ->
+          if (!canControl(device)) fail(SpotifyProblem.RESTRICTED, SpotifyStage.START_DEVICE, attempt)
+          attempt.playerLaunch = "device_available"
+          return@measure device
+        }
+      }
+      attempt.playerLaunch = "no_device"
+      unavailable(latest, SpotifyStage.START_DEVICE, attempt)
+    }
+  }
+
+  private suspend fun sendPlayback(
+    active: Authorized, chosen: SpotifyDevice, item: SpotifyLink?, play: Boolean,
+  ): SpotifyDevice = active.attempt.measure(SpotifyStage.PLAY) {
+    val attempt = active.attempt
+    val target = if (chosen.active) chosen else {
+      // Recheck before targeting an idle device explicitly. An active Connect device takes priority.
+      val current = devices(active, SpotifyStage.PLAY)
+      val next = selectDevice(current, play = true) ?: unavailable(current, SpotifyStage.PLAY, attempt)
+      if (!next.active && next.id != chosen.id) unavailable(current, SpotifyStage.PLAY, attempt)
+      next
+    }
+    if (!canControl(target)) fail(SpotifyProblem.RESTRICTED, SpotifyStage.PLAY, attempt)
+    active.request {
+      requireScopes(it)
+      api.playback(attempt, it.value, item, play, target.id.takeUnless { target.active })
+    }
+    target
+  }
+
+  private fun canControl(device: SpotifyDevice) = !device.restricted && device.id.isNotBlank()
+
+  private fun selectDevice(devices: List<SpotifyDevice>, play: Boolean): SpotifyDevice? {
+    val active = devices.filter(SpotifyDevice::active)
+    if (active.isNotEmpty()) return active.singleOrNull()
+    return if (play) devices.filter(::canControl).distinctBy(SpotifyDevice::id).singleOrNull() else null
+  }
+
+  private fun unavailable(devices: List<SpotifyDevice>, stage: SpotifyStage, attempt: SpotifyAttempt): Nothing {
+    val problem = if (devices.count(SpotifyDevice::active) > 1 || devices.count(::canControl) > 1)
+      SpotifyProblem.AMBIGUOUS_DEVICE else SpotifyProblem.NO_DEVICE
+    fail(problem, stage, attempt)
+  }
+
+  private suspend fun devices(active: Authorized, stage: SpotifyStage): List<SpotifyDevice> = active.request { token ->
+    val found = api.get(active.attempt, stage, token.value, "v1/me/player/devices")?.getJSONArray("devices")
+      ?: fail(SpotifyProblem.RESPONSE, stage, active.attempt)
+    (0 until found.length()).map { SpotifyDevice.read(found.getJSONObject(it)) }
   }
 
   private suspend fun catalog(active: Authorized, url: HttpUrl) = active.request { api.catalog(active.attempt, it.value, url) }
@@ -341,7 +421,8 @@ internal class SpotifyAccount(context: Context) {
 
   fun disconnect() = tokens.replace { keys.clear(); diagnostics.authorizationChanged() }
   fun record(attempt: SpotifyAttempt) = diagnostics.record(attempt)
-  suspend fun execute(command: PhoneCommand) = service.execute(command)
+  suspend fun execute(command: PhoneCommand, launchPlayer: suspend () -> Boolean) =
+    service.execute(command, launchPlayer)
   suspend fun diagnose() = service.diagnose(clientId() != null, tokens.credentials().second)
 
   companion object {

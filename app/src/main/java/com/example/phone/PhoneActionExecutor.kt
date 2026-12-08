@@ -62,7 +62,7 @@ class PhoneActionExecutor(
         // 1.50.0: any media order makes a playback request still being checked stale: it no longer acts.
         is PhoneCommand.Media -> {
           if (command.usesSpotifyPlayer())
-            MediaPlaybackCoordinator.android(context).spotify(command)
+            MediaPlaybackCoordinator.android(context, canLaunch).spotify(command)
           else {
             if (command.operation != MediaOp.STATUS) MediaPlaybackGate.supersede("orden ${command.operation.name.lowercase()}")
             MediaControllerAdapter(context).execute(command, if (command.packageName == null) preferredMediaPackage() else null)
@@ -80,7 +80,7 @@ class PhoneActionExecutor(
           outcome = PhoneActionOutcome.REJECTED)
         is PhoneCommand.Navigate, is PhoneCommand.MapSearch, is PhoneCommand.SavePlace,
         is PhoneCommand.Dial, is PhoneCommand.CalendarEvent, is PhoneCommand.Camera,
-        is PhoneCommand.YouTubeSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch -> EverydayActionExecutor(context).execute(command)
+        is PhoneCommand.YouTubeSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch -> EverydayActionExecutor(context).execute(command, canLaunch)
         is PhoneCommand.Timer, is PhoneCommand.Alarm, is PhoneCommand.ClockList -> {
           if (command is PhoneCommand.Alarm && command.date != null) {
             val current = dateNow()

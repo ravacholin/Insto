@@ -67,8 +67,8 @@ internal fun SpotifySettingsSection() {
     if (clientId.isEmpty()) clientId = status?.clientId.orEmpty()
   }
   val linked = status?.linked
-  SettingsDescription("Insto usa Spotify Connect en el dispositivo activo de tu cuenta. Para escuchar en otro, " +
-    "elegilo primero desde Spotify. Spotify requiere Premium para iniciar, reanudar o pausar por Web API.")
+  SettingsDescription("Insto usa el dispositivo activo de Spotify Connect. Si hace falta, abre Spotify para preparar " +
+    "la reproducción. Podés elegir otro dispositivo desde Spotify. El control por Web API requiere Premium.")
   SettingsGroupHeader("Conectar cuenta")
   SettingsDescription("En developer.spotify.com/dashboard, abrí o creá tu app de Spotify con Web API y registrá " +
     "${SpotifyPkce.REDIRECT} como Redirect URI. Copiá el Client ID acá.")
