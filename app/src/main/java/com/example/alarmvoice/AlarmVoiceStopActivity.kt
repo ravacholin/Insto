@@ -97,7 +97,7 @@ class AlarmVoiceStopActivity : ComponentActivity() {
   override fun onDestroy() {
     // Closing the screen ends listening; the service restores the volume in its finally, this covers the rest.
     if (isFinishing && !isChangingConfigurations) {
-      AlarmVoiceStopService.requestStop("pantalla cerrada")
+      AlarmVoiceStopService.requestAlarmStop("pantalla cerrada")
       if (!AlarmVoiceStopService.isRunning) AlarmVolumeDucker.restore(this)
     }
     super.onDestroy()
@@ -106,11 +106,12 @@ class AlarmVoiceStopActivity : ComponentActivity() {
   private fun stopAlarmNow() {
     if (stopping) return
     stopping = true
-    AlarmVoiceStopService.requestStop("botón Detener")
+    AlarmVoiceStopService.requestAlarmStop("botón Detener")
     val app = applicationContext
+    val id = alarmId
     thread(name = "alarm-voice-dismiss") {
       if (test) { AlarmVoiceCoordinator.finishUi("Era una prueba: no había alarma."); return@thread }
-      val method = AlarmVoiceCoordinator.dismiss(app)
+      val method = AlarmVoiceCoordinator.dismiss(app, expectedId = id)
       AlarmVoiceLog.add(app, "Apagada con el botón «Detener» de Insto: $method")
       com.example.audio.EyesFreeFeedbackManager.playSentCue(app, false)
       AlarmVoiceCoordinator.finishUi("Alarma apagada.")
@@ -118,7 +119,7 @@ class AlarmVoiceStopActivity : ComponentActivity() {
   }
 
   private fun stopListening() {
-    AlarmVoiceStopService.requestStop("dejé de escuchar")
+    AlarmVoiceStopService.requestAlarmStop("dejé de escuchar")
     if (!AlarmVoiceStopService.isRunning) AlarmVolumeDucker.restore(this)
     finish()
   }

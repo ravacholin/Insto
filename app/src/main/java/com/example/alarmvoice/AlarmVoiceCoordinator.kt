@@ -133,7 +133,7 @@ object AlarmVoiceCoordinator {
     cancelAlert(context)
     if (!byInsto) {
       AlarmVoiceLog.add(context, "La alarma se apagó desde el Reloj; dejo de escuchar")
-      AlarmVoiceStopService.requestStop("alarma apagada a mano")
+      AlarmVoiceStopService.requestAlarmStop("alarma apagada a mano")
       finishUi("La alarma ya se apagó.")
     }
     if (!AlarmVoiceStopService.isRunning) { AlarmVolumeDucker.restore(context); AlarmVoiceEngine.release() }
@@ -243,8 +243,8 @@ object AlarmVoiceCoordinator {
    * Turns the alarm off: the saved «Detener» action first; when there is none, it fails, or the alarm is still there
    * after [verifyMs], the system's dismiss intent. Blocking: called from the listening thread.
    */
-  fun dismiss(context: Context, verifyMs: Long = 2_500L): String {
-    val alarm = active ?: return "la alarma ya no estaba sonando"
+  fun dismiss(context: Context, expectedId: Long, verifyMs: Long = 2_500L): String {
+    val alarm = active?.takeIf { it.id == expectedId } ?: return "la alarma ya no estaba sonando"
     dismissingKey = alarm.key
     var method: String? = null
     alarm.stop?.let { pi ->

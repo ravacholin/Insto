@@ -19,6 +19,13 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
+import com.example.alarmvoice.AlarmVoiceSettings
+import com.example.alarmvoice.AlarmVoiceUiState
+import com.example.assist.AssistantRoleHelper
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
  * Rings while an Insto timer has ended (1.51.0): the alarm sound in a loop and vibration, a notification that opens
@@ -29,21 +36,48 @@ class TimerRingingService : Service() {
   private var vibrating = false
   private val handler = Handler(Looper.getMainLooper())
   private val timeout = Runnable { stop() }
+  private var session: RingSession? = null
+
+  internal inner class RingSession(val id: Long) {
+    val voiceState = MutableStateFlow(AlarmVoiceUiState())
+    var listeningStarted = false
+
+    fun isCurrent() = activeSession === this
+
+    /** Called by the voice worker. Only the ring it listened to can be stopped. */
+    fun dismiss(): Boolean {
+      val dismiss = FutureTask {
+        if (!isCurrent() || !AlarmVoiceSettings(this@TimerRingingService).isEnabled()) return@FutureTask false
+        if (LocalClockController.ringing(this@TimerRingingService).isEmpty()) return@FutureTask false
+        stop()
+        true
+      }
+      if (!handler.post(dismiss)) return false
+      return runCatching { dismiss.get(2_500L, TimeUnit.MILLISECONDS) }
+        .onFailure { dismiss.cancel(false) }
+        .getOrDefault(false)
+    }
+  }
 
   override fun onBind(intent: Intent?): IBinder? = null
 
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     // Android requires startForeground soon after every start, even one that only stops.
-    startForeground(NOTIFICATION_ID, notification(this, LocalClockController.ringing(this)))
+    val ringing = LocalClockController.ringing(this)
+    startForeground(NOTIFICATION_ID, notification(this, ringing))
     when (intent?.action) {
-      STOP -> { LocalClockController.stopRinging(this); stop(); return START_NOT_STICKY }
+      STOP -> { stop(); return START_NOT_STICKY }
       SNOOZE -> { LocalClockController.snoozeRinging(this); stop(); return START_NOT_STICKY }
     }
-    if (LocalClockController.ringing(this).isEmpty()) { stop(); return START_NOT_STICKY }
-    active = true
+    if (ringing.isEmpty()) { stop(); return START_NOT_STICKY }
+    val newSession = session == null
+    if (newSession) session = RingSession(sessionIds.incrementAndGet()).also { activeSession = it }
     ring()
     handler.removeCallbacks(timeout)
     handler.postDelayed(timeout, TIMEOUT)
+    if (newSession && AlarmVoiceSettings(this).isEnabled() && AssistantRoleHelper.isDefaultAssistant(this)) {
+      runCatching { startActivity(screenIntent(this)) }
+    }
     return START_NOT_STICKY
   }
 
@@ -80,7 +114,7 @@ class TimerRingingService : Service() {
     player = null
     if (vibrating) runCatching { vibrator()?.cancel() }
     vibrating = false
-    active = false
+    endSession()
     stopForeground(STOP_FOREGROUND_REMOVE)
     stopSelf()
     sendBroadcast(Intent(CHANGED).setPackage(packageName))
@@ -89,11 +123,16 @@ class TimerRingingService : Service() {
   }
 
   override fun onDestroy() {
-    active = false
+    endSession()
     handler.removeCallbacks(timeout)
     player?.let { runCatching { it.stop() }; it.release() }
     if (vibrating) runCatching { vibrator()?.cancel() }
     super.onDestroy()
+  }
+
+  private fun endSession() {
+    if (activeSession === session) activeSession = null
+    session = null
   }
 
   companion object {
@@ -111,13 +150,14 @@ class TimerRingingService : Service() {
       val app = context.applicationContext
       if (LocalClockController.ringing(app).isEmpty()) {
         // Only a running service receives this; nothing is started just to stop.
-        if (active) LocalClockController.startService(app, Intent(app, TimerRingingService::class.java).setAction(STOP))
+        if (activeSession != null) LocalClockController.startService(app, Intent(app, TimerRingingService::class.java).setAction(STOP))
         app.sendBroadcast(Intent(CHANGED).setPackage(app.packageName))
       } else LocalClockController.startService(app, Intent(app, TimerRingingService::class.java))
     }
 
-    /** Whether the service is ringing in this process. */
-    @Volatile private var active = false
+    private val sessionIds = AtomicLong()
+    @Volatile internal var activeSession: RingSession? = null
+      private set
 
     fun action(context: Context, action: String): PendingIntent {
       val intent = Intent(context, TimerRingingService::class.java).setAction(action)
@@ -125,6 +165,9 @@ class TimerRingingService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         else PendingIntent.getService(context, action.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
+
+    private fun screenIntent(context: Context) = Intent(context, TimerRingingActivity::class.java)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION)
 
     internal fun notification(context: Context, ringing: List<LocalTimer>): Notification {
       val manager = context.getSystemService(NotificationManager::class.java)
@@ -134,18 +177,19 @@ class TimerRingingService : Service() {
           setSound(null, null)
           enableVibration(false)
         })
-      val screen = PendingIntent.getActivity(context, 0, Intent(context, TimerRingingActivity::class.java)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+      val screen = PendingIntent.getActivity(context, 0, screenIntent(context),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
       val title = ringing.singleOrNull()?.let { "Terminó el temporizador ${it.label.ifBlank { null }?.let { l -> "«$l»" } ?: "de ${ClockSpeech.duration(it.durationMs)}"}" }
         ?: if (ringing.isEmpty()) "Temporizador de Insto" else "Terminaron ${ringing.size} temporizadores"
+      val voiceEnabled = ringing.isNotEmpty() && AlarmVoiceSettings(context).isEnabled()
       return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(com.example.R.drawable.ic_insto_live)
-        .setContentTitle(title).setContentText("Tocá Detener o sumá un minuto.")
+        .setContentTitle(title).setContentText(if (voiceEnabled) "Tocá Escuchar para detenerlo con la voz." else "Tocá Detener o sumá un minuto.")
         .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true)
         .setContentIntent(screen).setFullScreenIntent(screen, true)
         .addAction(0, "Detener", action(context, STOP))
         .addAction(0, "+1 min", action(context, SNOOZE))
+        .apply { if (voiceEnabled) addAction(0, "Escuchar", screen) }
         .build()
     }
   }
