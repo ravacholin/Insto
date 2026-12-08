@@ -40,6 +40,7 @@ import com.example.alarmvoice.AlarmVoiceDiagnostics
 import com.example.alarmvoice.AlarmVoiceLog
 import com.example.alarmvoice.AlarmVoiceModel
 import com.example.alarmvoice.AlarmVoiceSettings
+import com.example.alarmvoice.AlarmVoiceStopService
 import com.example.alarmvoice.KeywordMatcher
 import com.example.assist.AssistantRoleHelper
 import com.example.phone.NotificationAccessService
@@ -52,8 +53,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal const val ALARM_VOICE_EXPLANATION =
-  "Cuando suena una alarma o termina un temporizador de Insto o del Reloj, Insto muestra una pantalla de aviso y escucha " +
-    "unos segundos. Si decís una de tus palabras, hace lo mismo que tocar «Detener». " +
+  "Los temporizadores de Insto empiezan a escuchar automáticamente cuando suenan. Las alarmas y los temporizadores " +
+    "del Reloj usan su pantalla de escucha. Si decís una de tus palabras, hace lo mismo que tocar «Detener». " +
     "El reconocimiento es 100 % en el teléfono: no se graba ni se envía audio a ningún lado. De las notificaciones " +
     "del Reloj solo se leen el paquete, la categoría y los títulos de los botones; el contenido de otras " +
     "notificaciones no se lee."
@@ -73,7 +74,10 @@ fun AlarmVoiceSettingsSection() {
   var askDownload by remember { mutableStateOf(false) }
   val prefs by remember { com.example.data.AssistantPreferencesRepository(context) }.preferencesFlow
     .collectAsStateWithLifecycle(initialValue = null)
-  val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { revision++ }
+  val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    if (granted) AlarmVoiceStopService.refreshTimerStandby(context)
+    revision++
+  }
   val notifications = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { revision++ }
   val assistantRole = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { revision++ }
 
@@ -216,7 +220,7 @@ private fun Requirements(
     }
     SettingsDescription("Modelo ${AlarmVoiceModel.MODEL_NAME}" + (size?.let { " · $it MB en el teléfono." } ?: "."))
   }
-  Requirement(assistant || fullScreen, "Abrir la pantalla sobre el bloqueo",
+  Requirement(assistant || fullScreen, "Abrir la escucha para avisos del Reloj",
     "Insto necesita ser el asistente digital predeterminado o tener el permiso de pantalla completa. Sin ninguno, " +
       "solo podrá mostrarte una notificación con el botón «Escuchar».") {
     OutlinedButton(onClick = onAssistant) { Text("Elegir Insto como asistente") }

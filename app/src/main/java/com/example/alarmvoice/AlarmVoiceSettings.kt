@@ -32,6 +32,7 @@ class AlarmVoiceSettings(context: Context) {
       DurableFiles.writeSetting(enabledFile, null)
       AlarmVoiceCoordinator.cancelAll(app, "función desactivada")
     }
+    AlarmVoiceStopService.refreshTimerStandby(app, mayStart = value)
     return true
   }
 

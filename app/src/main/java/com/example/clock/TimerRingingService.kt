@@ -20,6 +20,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
 import com.example.alarmvoice.AlarmVoiceSettings
+import com.example.alarmvoice.AlarmVoiceStopService
 import com.example.alarmvoice.AlarmVoiceUiState
 import com.example.assist.AssistantRoleHelper
 import java.util.concurrent.FutureTask
@@ -75,10 +76,20 @@ class TimerRingingService : Service() {
     ring()
     handler.removeCallbacks(timeout)
     handler.postDelayed(timeout, TIMEOUT)
-    if (newSession && AlarmVoiceSettings(this).isEnabled() && AssistantRoleHelper.isDefaultAssistant(this)) {
-      runCatching { startActivity(screenIntent(this)) }
-    }
+    if (newSession) session?.let(::startVoice)
     return START_NOT_STICKY
+  }
+
+  private fun startVoice(ring: RingSession) {
+    AlarmVoiceStopService.startForTimer(this, ring)
+    if (ring.listeningStarted || AlarmVoiceStopService.isRunning || !AlarmVoiceSettings(this).isEnabled() ||
+      !AssistantRoleHelper.isDefaultAssistant(this)) return
+    // If Android refused to start the microphone service, the assistant can try to bring up the ring screen.
+    handler.postDelayed({
+      if (ring.isCurrent() && !ring.listeningStarted && !AlarmVoiceStopService.isRunning) {
+        runCatching { startActivity(screenIntent(this)) }
+      }
+    }, 1_200L)
   }
 
   private fun ring() {
@@ -181,15 +192,13 @@ class TimerRingingService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
       val title = ringing.singleOrNull()?.let { "Terminó el temporizador ${it.label.ifBlank { null }?.let { l -> "«$l»" } ?: "de ${ClockSpeech.duration(it.durationMs)}"}" }
         ?: if (ringing.isEmpty()) "Temporizador de Insto" else "Terminaron ${ringing.size} temporizadores"
-      val voiceEnabled = ringing.isNotEmpty() && AlarmVoiceSettings(context).isEnabled()
       return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(com.example.R.drawable.ic_insto_live)
-        .setContentTitle(title).setContentText(if (voiceEnabled) "Tocá Escuchar para detenerlo con la voz." else "Tocá Detener o sumá un minuto.")
+        .setContentTitle(title).setContentText("Tocá Detener o sumá un minuto.")
         .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true)
         .setContentIntent(screen).setFullScreenIntent(screen, true)
         .addAction(0, "Detener", action(context, STOP))
         .addAction(0, "+1 min", action(context, SNOOZE))
-        .apply { if (voiceEnabled) addAction(0, "Escuchar", screen) }
         .build()
     }
   }

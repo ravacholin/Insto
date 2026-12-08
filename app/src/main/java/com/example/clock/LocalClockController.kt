@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
+import com.example.alarmvoice.AlarmVoiceStopService
 import com.example.phone.PhoneActionOutcome
 import com.example.phone.PhoneActionResult
 import com.example.phone.PhoneCommand
@@ -45,7 +46,10 @@ object LocalClockController {
         done("Temporizador ${name}de ${ClockSpeech.duration(change.timer.durationMs)} en marcha." + inexact(exact))
       }
     }
-  }.also { changed(context) }
+  }.also {
+    changed(context)
+    if (it.verifiedLocally) AlarmVoiceStopService.refreshTimerStandby(context)
+  }
 
   fun control(context: Context, command: PhoneCommand.TimerControl): PhoneActionResult = synchronized(lock) {
     val store = LocalClockStore(context)
@@ -84,7 +88,11 @@ object LocalClockController {
       TimerOp.CANCEL -> if (timer.state == LocalTimerState.RINGING) "Temporizador $name detenido." else "Temporizador $name cancelado."
       TimerOp.STATUS -> error("handled above")
     })
-  }.also { changed(context) }
+  }.also {
+    changed(context)
+    AlarmVoiceStopService.refreshTimerStandby(context,
+      mayStart = command.operation == TimerOp.RESUME || command.operation == TimerOp.ADD)
+  }
 
   /** «Descartá el timer» (TIMER_DISMISS): the ringing one, or the only one; with several, asks which. */
   fun dismiss(context: Context): PhoneActionResult = control(context, PhoneCommand.TimerControl(TimerOp.CANCEL))
@@ -141,7 +149,10 @@ object LocalClockController {
   internal fun stopRinging(context: Context): Unit = synchronized<Unit>(lock) {
     val store = LocalClockStore(context)
     store.saveTimers(store.timers().filterNot { it.state == LocalTimerState.RINGING })
-  }.also { changed(context) }
+  }.also {
+    changed(context)
+    AlarmVoiceStopService.refreshTimerStandby(context, mayStart = false)
+  }
 
   /** «+1 min» while ringing: every ringing timer starts again with one more minute. */
   internal fun snoozeRinging(context: Context, ms: Long = 60_000L): Unit = synchronized<Unit>(lock) {
@@ -154,7 +165,10 @@ object LocalClockController {
       arm(context, change.timer, now)
     }
     store.saveTimers(timers)
-  }.also { changed(context) }
+  }.also {
+    changed(context)
+    AlarmVoiceStopService.refreshTimerStandby(context)
+  }
 
   internal fun ringing(context: Context): List<LocalTimer> = timers(context).filter { it.state == LocalTimerState.RINGING }
 
