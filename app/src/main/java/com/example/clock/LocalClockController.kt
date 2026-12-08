@@ -135,7 +135,7 @@ object LocalClockController {
       // Delivered early (an inexact alarm): wait for the real end.
       is LocalTimers.Change.Rejected -> { arm(context, timer, now) }
     }
-  }.also { changed(context) }
+  }.also { com.example.phone.LiveUpdates.publishNow(context) }
 
   /** «Detener» while ringing: every ringing timer goes. */
   internal fun stopRinging(context: Context): Unit = synchronized<Unit>(lock) {
