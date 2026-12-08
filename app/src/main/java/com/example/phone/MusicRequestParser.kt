@@ -28,6 +28,9 @@ internal object MusicRequestParser {
   private val personal = Regex("^a (.+)$")
   private val something = Regex("^algo (?:de|del) (.+)$")
   private val music = Regex("^(?:la )?musica (?:de |del )?(.+)$")
+  // Without an app, «algo de X» is music only when X could be an artist or a genre: not «algo de comer», nor another
+  // service («algo de Netflix»), which belong to other requests.
+  private val notMusic = Regex("^(?:[a-z]+(?:ar|er|ir)|netflix|disney|prime video|hbo|max|deezer|tidal|soundcloud|apple music|amazon music|youtube music|la tele|la radio)$")
   private val vague = setOf("musica", "la musica", "algo", "algo de musica", "cualquier cosa", "lo que sea", "de", "del")
 
   fun parse(r: FoldedRequest): PhoneRoute? {
@@ -58,7 +61,11 @@ internal object MusicRequestParser {
       val name = unquote(said(it))
       return PhoneCommand.MusicSearch(name, app, MusicKind.ARTIST, artist = name)
     }
-    (something.matchEntire(body) ?: music.matchEntire(body))?.let { return PhoneCommand.MusicSearch(unquote(said(it)), app) }
+    something.matchEntire(body)?.let {
+      if (app == null && notMusic.matches(it.groupValues[1])) return null
+      return PhoneCommand.MusicSearch(unquote(said(it)), app)
+    }
+    music.matchEntire(body)?.let { return PhoneCommand.MusicSearch(unquote(said(it)), app) }
     // With the app named, anything else is a title to play, as before 1.50.0.
     return if (app != null) PhoneCommand.MusicSearch(unquote(r.capture(IntRange(offset, offset + body.length - 1))), app) else null
   }
