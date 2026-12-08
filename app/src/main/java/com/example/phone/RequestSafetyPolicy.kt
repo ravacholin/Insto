@@ -14,15 +14,12 @@ object RequestSafetyPolicy {
   private val fixedModifiers = Regex("\\b(?:durante|dentro de|a partir de|hasta|por ciento|por (?:un|una|[0-9]+))\\b|%")
   private val duration = Regex("\\b(?:por|en) [a-z0-9 ]{1,40} (?:segundos?|minutos?|horas?)\\b")
   private val scheduledTime = Regex("\\ba las? ([a-z0-9]+)")
-  private val leadingInterjection = Regex("^(?:(?:che|dale|bueno|a ver|eh|ok|okey)\\s+)+")
 
   private val explicitQuery = Regex("^(?:instinct\\b|(?:me )?explica(?:me)?\\b|contame\\b|que es\\b|como funciona\\b)")
   private val questionHead = Regex("^(?:que|como|donde|quien(?:es)?|cual(?:es)?|cuant[oa]s?|por que|para que)\\b")
   private val accentedWhen = Regex("^cuándo\\b", RegexOption.IGNORE_CASE)
   private val whenQuestion = Regex("^cuando (?:es|son|sera|seran|fue|fueron|juega|juegan|empieza|empiezan|comienza|comienzan|termina|terminan|hay|puedo|podemos|se juega|va a ser)\\b")
   private val hypotheticalHead = Regex("^(?:supone(?:te)?|supongamos|imagina(?:te)?|imaginemos|dijo|dice|escribio|cito)\\b")
-  private val negationHead = Regex("^(?:no|nunca|ni|jamas|tampoco)\\b")
-  private val negationEnd = Regex("\\s(?:no|nunca)$")
   private val conditionClause = Regex("\\b(?:cuando|hasta que|a menos que|siempre que|en caso de que|con tal de que|salvo que|salvo si|excepto que|excepto si|a no ser que|sin que)\\b|(?:^|\\s)si\\s+(?!confirmo\\b)")
   private val routeRestriction = Regex("\\b(?:sin peajes|evitando peajes|sin autopistas|evitando autopistas|pasando por|con una parada)\\b")
 
@@ -46,7 +43,7 @@ object RequestSafetyPolicy {
     }
   }
 
-  private fun startsAction(text: String): Boolean {
+  internal fun startsAction(text: String): Boolean {
     val syntax = PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(text))
     if (LocalIntentRegistry.default.matchPhrase(syntax) != null) return true
     val head = PhoneCommandParser.leadingWord.find(syntax)?.groupValues?.get(1)
@@ -170,18 +167,142 @@ object RequestSafetyPolicy {
       // Rioplatense forms too: «suponete que…», «imaginate…», «supongamos…».
       hypotheticalHead.containsMatchIn(s))
       return Refusal("El pedido parece una cita o una hipótesis. Indicá qué querés hacer ahora.", RejectionReason.UNSAFE_OR_HYPOTHETICAL)
+    // A negation is not a refusal: «No encuentro WhatsApp, abrilo» or «No me molestes durante una hora» are orders.
+    // Only a request that asks for nothing to be done ends here: it takes back the order, or only prohibits.
+    if (retracts(text)) return Refusal(RETRACTED, RejectionReason.CANCELLED)
+    if (onlyProhibits(text) || forbidsTheOrder(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED)
     val command = PhoneCommandParser.canonicalRequest(s)
-    // «Dale, no, …» and «che, ni se te ocurra …» are negations after an interjection.
-    val head = command.replace(leadingInterjection, "")
-    val negated = (!isDoNotDisturbRequest(head) && negationHead.containsMatchIn(head)) ||
-      negationEnd.containsMatchIn(s)
     // «Avisale a Laura cuándo llego» (1.46.0) asks for the time of arrival: that «cuando» is not a condition.
-    val conditional = conditionClause.containsMatchIn(withoutArrivalWhen(command, s))
-    if (negated || conditional)
-      return Refusal("El pedido contiene una negación o condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.",
-        if (negated) RejectionReason.UNSAFE_OR_HYPOTHETICAL else RejectionReason.BLOCKING_CONDITION)
+    if (conditionClause.containsMatchIn(withoutArrivalWhen(command, s)))
+      return Refusal("El pedido contiene una condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.",
+        RejectionReason.BLOCKING_CONDITION)
     if (routeRestriction.containsMatchIn(s))
       return Refusal("Esa restricción de ruta no está disponible. No se omitió ni se ejecutó el pedido.", RejectionReason.UNAVAILABLE)
     return null
+  }
+
+  const val RETRACTED = "Listo, no hago nada: retiraste el pedido."
+  const val PROHIBITED = "Listo, no lo hago. No se ejecutó nada."
+
+  // Prohibitions. A negation is grammar, not intent: it is never a reason to refuse a request. The one guarantee kept
+  // here is that an explicit prohibition («no abras WhatsApp») never becomes the action it forbids. A prohibition is
+  // a negative imperative of a command verb the grammar already knows (PhoneCommandParser's verb table, which holds
+  // the subjunctive forms): «no abras», «nunca apagues», «no me pongas», «ni se te ocurra prender», «no quiero que
+  // prendas». Anything else with «no» («no encuentro WhatsApp», «no quiero escuchar más música», «no me molestes»)
+  // is an ordinary request, interpreted by its meaning on the usual path.
+
+  private val clauseBreak = Regex("\\s*(?:[,;]|[.!…:]+(?=\\s|$))\\s*|\\s+(?:y|e|pero|sino)\\s+(?=(?:no|nunca|jam[aá]s|tampoco|ni)\\b)",
+    RegexOption.IGNORE_CASE)
+  private val prohibitionLead = Regex("^(?:(?:che|dale|bueno|eh|ah|uy|ok|okey|a ver|pero|y|e|sino)\\s+)*" +
+    "(?:no|nunca|jamas|tampoco|ni)(?: mas)?(?: se te ocurra| quiero que| hace falta que)?((?: (?:me|te|se|le|les|lo|la|los|las|nos))*) ([a-z]+)\\b")
+  private val negatedLead = Regex("^(?:no|nunca|jamas|tampoco|ni)\\b")
+  private val filler = Regex("^(?:(?:no|che|dale|bueno|eh|ah|uy|ok|okey|a ver|mejor|pero)\\s*)*$")
+  private val retraction = Regex("^(?:(?:mejor|che|bueno|eh|ah|uy)\\s+)*no(?:\\s+no)*$")
+
+  /** The clauses of [text] as written (outside quotes), split at punctuation and before a coordinated negation. */
+  internal fun clauses(text: String): List<String> {
+    val masked = text.replace(quotes) { "_".repeat(it.value.length) }
+    val result = mutableListOf<String>()
+    var start = 0
+    for (m in clauseBreak.findAll(masked)) {
+      result += text.substring(start, m.range.first).trim()
+      start = m.range.last + 1
+    }
+    result += text.substring(start).trim()
+    return result.filter { it.isNotEmpty() }
+  }
+
+  private fun syntax(clause: String) = PhoneCommandParser.normalize(withoutQuotedText(clause))
+
+  /** «No abras WhatsApp», «Ni se te ocurra prender la linterna»: an explicit prohibition of a command verb. */
+  internal fun isProhibition(clause: String): Boolean {
+    if ('?' in clause || '¿' in clause) return false
+    val s = syntax(clause)
+    val match = prohibitionLead.find(s) ?: return false
+    val verb = match.groupValues[2]
+    // «No dejes de avisarme» asks to do it.
+    if (verb.startsWith("dej") && s.substring(match.range.last + 1).trimStart().startsWith("de ")) return false
+    return PhoneCommandParser.canonicalVerb(verb) != null
+  }
+
+  /** «No encuentro WhatsApp», «No hay luz»: a negated clause that is neither an order nor a prohibition. */
+  internal fun isNegatedStatement(clause: String): Boolean {
+    val s = syntax(clause)
+    return negatedLead.containsMatchIn(s) && !retraction.matches(s) && !isProhibition(clause) && !startsAction(s)
+  }
+
+  private val genericVerbs = setOf("hace", "ejecuta", "deja")
+
+  /**
+   * «Abrí el acceso directo X pero nunca lo ejecutes», «Abrí WhatsApp, no lo abras»: a prohibition that points back
+   * at the order with «lo/la» and forbids that same action (or any: «no lo hagas»). The prohibition wins.
+   */
+  private fun forbidsTheOrder(text: String): Boolean {
+    val parts = clauses(text)
+    val order = parts.firstOrNull { !isProhibition(it) && !filler.matches(syntax(it)) } ?: return false
+    val orderVerb = PhoneCommandParser.leadingWord.find(PhoneCommandParser.canonicalRequest(syntax(order)))?.groupValues?.get(1)
+    return parts.any { part ->
+      if (!isProhibition(part)) return@any false
+      val match = prohibitionLead.find(syntax(part))!!
+      val verb = PhoneCommandParser.canonicalVerb(match.groupValues[2])
+      Regex("\\b(?:lo|la|los|las)\\b").containsMatchIn(match.groupValues[1]) && (verb in genericVerbs || verb == orderVerb)
+    }
+  }
+
+  /** «Prendé la linterna, no», «No, no, no»: a final «no» takes back what came before. */
+  private fun retracts(text: String): Boolean {
+    if ('?' in text || '¿' in text) return false
+    val parts = clauses(text)
+    val last = parts.lastOrNull()?.let(::syntax) ?: return false
+    return retraction.matches(last) ||
+      parts.size == 1 && last.endsWith(" no") && !negatedLead.containsMatchIn(last) && startsAction(last.removeSuffix(" no"))
+  }
+
+  /** Every clause prohibits an action or is a bare «no» or interjection: nothing is asked to be done. */
+  private fun onlyProhibits(text: String): Boolean {
+    val parts = clauses(text)
+    return parts.any(::isProhibition) && parts.all { isProhibition(it) || filler.matches(syntax(it)) }
+  }
+
+  // «No a Pedro», «no tanto», «no en Spotify»: an elliptic contrast after the order, never a clause of its own.
+  private val contrast = Regex("^no (?:(?:a|al|a la|a las|en|el|la|los|las|de|del|con|tan|tanto|muy|mas)\\b.*|[a-z0-9]+)$")
+  private val clitic = Regex("^no (?:me|te|se|lo|le|nos|les)\\b")
+  // «Mandale a Juan: no me esperes», «Anotá: no comprar pan»: what follows is the text to send or note, not a restriction.
+  private val payloadHead = Regex("^(?:(?:che|dale|bueno|por favor)\\s+)*(?:manda|mandale|envia|enviale|escribi|escribile|decile|deci|" +
+    "avisale|contestale|responde|respondele|anota|anotame|recordame|recorda|agenda|agendame|redacta|busca|buscame|googlea)\\b")
+  // «Poné música sin cambiar el volumen»: «sin» and an infinitive of a command verb restrict that action.
+  private val withoutAction = Regex("\\s+sin\\s+([a-záéíóúñ]+r)\\b.*$", RegexOption.IGNORE_CASE)
+
+  /**
+   * «No abras Spotify, abrí YouTube», «Prendé la linterna, no la apagues», «Llamá a Juan, no a Pedro», «Poné música
+   * sin cambiar el volumen»: the order left once the prohibited clauses, the contrasts after it and a «sin» restriction
+   * are set apart; null when [text] has none, or nothing but them. The prohibited action is not in the order, so no
+   * later stage can run it. A first clause that only states something («No encuentro WhatsApp, abrilo») is kept: it
+   * is context, not a restriction. A message, a note or a search keeps its words: they are its content.
+   */
+  fun withoutProhibitions(text: String): String? {
+    val parts = clauses(text)
+    if (parts.isEmpty() || retracts(text) || forbidsTheOrder(text) || payloadHead.containsMatchIn(syntax(parts.first()))) return null
+    var restricted = false
+    val kept = parts.mapIndexedNotNull { index, part ->
+      val s = syntax(part)
+      val drop = isProhibition(part) ||
+        index > 0 && '?' !in part && contrast.matches(s) && !clitic.containsMatchIn(s)
+      if (drop) restricted = true
+      val restriction = withoutAction.find(part)?.takeIf { PhoneCommandParser.canonicalVerb(syntax(it.groupValues[1])) != null }
+      if (restriction != null) restricted = true
+      (restriction?.let { part.substring(0, it.range.first) } ?: part).takeUnless { drop || filler.matches(s) }
+    }
+    if (!restricted || kept.isEmpty()) return null
+    val order = kept.joinToString(", ")
+    val body = syntax(order).replaceFirst(Regex("^(?:mejor|en realidad|quise decir|digo)\\s+"), "")
+    return order.takeIf { startsAction(body) || anaphoricOrder.containsMatchIn(body) }
+  }
+
+  /** The orders [text] forbids, written as affirmative orders («no abras Spotify» → «abras Spotify»). */
+  internal fun prohibitedOrders(text: String): List<String> = clauses(text).filter(::isProhibition).map { clause ->
+    val s = syntax(clause)
+    val match = prohibitionLead.find(s)!!
+    match.groupValues[2] + s.substring(match.range.last + 1)
   }
 }

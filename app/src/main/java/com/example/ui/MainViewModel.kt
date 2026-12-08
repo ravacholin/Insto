@@ -1770,7 +1770,7 @@ class MainViewModel @JvmOverloads constructor(
         is com.example.phone.UserReminderRequest.Create -> { offerReminder(reminder.draft); return true }
         is com.example.phone.UserReminderRequest.Unclear -> { retainDecisionRequest(reminder.message); return true }
         is com.example.phone.UserReminderRequest.Refused -> {
-          GeminiDiagnostics.routerResult(InterpretationResult.Rejected(reminder.message, RejectionReason.UNSAFE_OR_HYPOTHETICAL))
+          GeminiDiagnostics.routerResult(InterpretationResult.Rejected(reminder.message, reminder.reason))
           retainDecisionRequest(reminder.message); return true
         }
         com.example.phone.UserReminderRequest.List -> { answerReminders { com.example.phone.UserReminders.list(it) }; return true }
@@ -1797,6 +1797,9 @@ class MainViewModel @JvmOverloads constructor(
       // Not the transcript itself: the usual path, with Gemini before any Instinct choice.
       return routeFloatingRequest(order, onDispatched)
     }
+    // «No abras Spotify, abrí YouTube», «Llamá a Juan, no a Pedro»: only the order goes on, through the same path as
+    // any other. The prohibited clause is not in the text any later stage reads, so nothing can run it.
+    RequestSafetyPolicy.withoutProhibitions(text)?.let { order -> return routeFloatingRequest(order, onDispatched, voice) }
     val active = activeWorkflow()
     when (val phraseCommand = PhraseVoiceCommands.parse(text, phoneParser)) {
       PhraseVoiceCommand.ForgetLast -> { forgetLastLearnedPhrase(); return true }
@@ -3105,11 +3108,11 @@ class MainViewModel @JvmOverloads constructor(
 
   /**
    * A new request that an interpretation rejected or could not interpret: instead of only an error, the panel asks
-   * whether to send it to Instinct or edit it. Refusals (a negation, a hypothesis), a pending request and a missing
-   * connection keep their message: Instinct is not the answer to those.
+   * whether to send it to Instinct or edit it. Refusals (a hypothesis, a condition), a cancellation, a request that
+   * only prohibits, a pending request and a missing connection keep their message: Instinct is not the answer to those.
    */
   private fun offersInstinctAfter(reason: RejectionReason?, message: String, text: String): Boolean {
-    if (reason == RejectionReason.UNSAFE_OR_HYPOTHETICAL || reason == RejectionReason.BLOCKING_CONDITION) return false
+    if (reason in RejectionReason.FINAL) return false
     if (offlinePipeline || message == GeminiCoordinator.OFFLINE_MESSAGE || text.isBlank()) return false
     val state = floatingState.value
     return activeWorkflow() == null && semanticDraft == null && clarification == null && confirmation == null &&

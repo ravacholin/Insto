@@ -120,7 +120,7 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
     if(text.trimStart().startsWith("¿") || LocalIntentRegistryPatterns.r4.containsMatchIn(normalized)) return null
     if(LocalIntentRegistryPatterns.r5.containsMatchIn(normalized)) return null
     if(id=="brightness_set" && PhoneCommandParser.number(normalized.removeSuffix("por ciento").removeSuffix("%").trim())==null && !LocalIntentRegistryPatterns.r6.containsMatchIn(normalized)) return null
-    // Do not inherit an intent for a new verb, query, negation or condition.
+    // A reply that starts a new verb, a query, a «no…» or a condition is a new request, not this intent's datum.
     if (LocalIntentRegistryPatterns.r7.containsMatchIn(normalized)) return null
     val parser=PhoneCommandParser()
     if(id=="alarm" && source!=null) {
@@ -343,7 +343,7 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
 private object LocalIntentRegistryPatterns {
   val r1 = Regex("[a-z][a-z0-9_]*")
   val r2 = Regex("\\b(?:despues|luego|manana|hoy)\\b")
-  val r3 = Regex("^(?:no |nunca |explica|conta|como |que es )")
+  val r3 = Regex("^(?:explica|conta|como |que es )")
   val r4 = Regex("^(?:por que|para que|cuant[oa]s?|cual(?:es)?|donde|quien(?:es)?|hola$|gracias$)\\b")
   val r5 = Regex("^(?:necesito|quiero|quisiera|me gustaria|podes|puedes|podrias|sabes|decime|dime|tengo|haceme|hace|haz|dame)\\b")
   val r6 = Regex("^[0-9]")

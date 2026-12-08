@@ -135,7 +135,9 @@ class OperationalContext(
 
     /** «Ahora, poné…»: a leading discourse marker split off by a comma is not a step of its own. */
     fun withoutDiscourseLead(steps: List<String>): List<String> =
-      if (steps.size >= 2 && discourseOnly.matches(PhoneCommandParser.normalize(steps.first()))) steps.drop(1) else steps
+      if (steps.size >= 2 && isDiscourseLead(steps.first())) steps.drop(1) else steps
+
+    internal fun isDiscourseLead(text: String): Boolean = discourseOnly.matches(PhoneCommandParser.normalize(text))
 
     /** Process-wide holder: one per app process, gone with it. */
     val shared = OperationalContext()

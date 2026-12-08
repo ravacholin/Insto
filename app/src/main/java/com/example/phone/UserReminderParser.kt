@@ -15,8 +15,8 @@ internal sealed interface UserReminderRequest {
   data class Create(val draft: UserReminderDraft) : UserReminderRequest
   /** It is a reminder, but the condition is not one Insto understands: ask, with examples. Never sent to a model. */
   data class Unclear(val message: String) : UserReminderRequest
-  /** «No me recuerdes…»: a negation is refused as any other. */
-  data class Refused(val message: String) : UserReminderRequest
+  /** «No me recuerdes…» (nothing to save, [RejectionReason.PROHIBITED]) or a reminder whose text is a hypothesis. */
+  data class Refused(val message: String, val reason: RejectionReason) : UserReminderRequest
   /** «¿Qué recordatorios tengo?» */
   data object List : UserReminderRequest
   /** «Borrá el recordatorio de la ropa»: [query] is matched against the reminders' text. */
@@ -51,14 +51,16 @@ internal object UserReminderParser {
   const val UNCLEAR = "No entendí cuándo avisarte. Probá con «cuando desbloquee el teléfono», «cuando llegue a casa», «cuando me ponga los auriculares», " +
     "«cuando enchufe el cargador», «cuando me conecte al wifi», «cuando la batería baje del 20» o «cuando termine la reunión»."
   const val NO_TEXT = "¿Qué querés que te recuerde? Por ejemplo: «recordame sacar la ropa cuando desbloquee el teléfono»."
-  const val REFUSED = "El pedido contiene una negación. No guardé ningún recordatorio; decime qué querés que te recuerde."
+  const val NOT_WANTED = "Listo, no guardo ningún recordatorio."
+  const val HYPOTHETICAL = "El recordatorio parece una cita o una hipótesis. No guardé nada; decime qué querés que te recuerde."
 
   private const val VERB = "(?:recordame|recorda(?:melo)?|acordame|avisame)"
   private const val WHEN = "(cuando|cada vez que|la proxima vez que)"
   private val textFirst = Regex("^(?:por favor )?$VERB,? (?:que |de |lo de )?(.+?),? $WHEN (.+)$")
   private val conditionFirst = Regex("^$WHEN (.+?),? (?:(?:vos |por favor )?$VERB),? (?:que |de |lo de )?(.+)$")
   private val conditionOnly = Regex("^(?:por favor )?avisame,? $WHEN (.+)$")
-  private val negated = Regex("^no (?:me )?(?:recuerdes|avises|recordes|recordas|avisas|recordame|avisame)\\b")
+  // «No me recuerdes…» asks for no reminder. «¿No me avisás…?» is a polite request: not here.
+  private val notWanted = Regex("^no (?:me )?(?:recuerdes|avises|recordes)\\b")
   private val list = Regex("^(?:que|cuales) (?:son )?(?:los |mis )?recordatorios (?:tengo|hay|tenes)$|^(?:mostrame|decime|lista|ver|leeme) (?:mis |los )?recordatorios$|^mis recordatorios$")
   private val delete = Regex("^(?:borra|borrame|elimina|eliminame|quita|cancela|saca)(?: el)? recordatorio (?:de |del |de la |que dice |sobre |para )?(.+)$")
   private val duration = Regex("\\s+(?:durante|por) (?:(?:los )?(?:proximos )?([a-z0-9]+) dias|una semana|un mes)$")
@@ -69,7 +71,7 @@ internal object UserReminderParser {
     val normalized = PhoneCommandParser.normalize(text)
     if (list.matches(normalized)) return UserReminderRequest.List
     delete.matchEntire(normalized)?.let { return UserReminderRequest.Delete(it.groupValues[1].trim()) }
-    if (negated.containsMatchIn(normalized)) return UserReminderRequest.Refused(REFUSED)
+    if (notWanted.containsMatchIn(normalized)) return UserReminderRequest.Refused(NOT_WANTED, RejectionReason.PROHIBITED)
     // Clock punctuation kept («las 9:30»), the rest of the punctuation as written (to capture the text as said).
     val source = folded.text.trimEnd('.', '!', ' ')
     val (whenWord, conditionText, reminder) = textFirst.matchEntire(source)?.let { m ->
@@ -78,9 +80,9 @@ internal object UserReminderParser {
       Triple(m.groupValues[1], m.groupValues[2], folded.capture(m.groups[3]!!.range))
     } ?: conditionOnly.matchEntire(source)?.let { m -> Triple(m.groupValues[1], m.groupValues[2], null) }
       ?: return null
-    // A hypothesis or a condition with «si» inside is refused as always.
+    // A hypothesis or a quote is refused as always; a negation in the text («que no me olvide la llave») is its text.
     if (RequestSafetyPolicy.refusal(reminder.orEmpty())?.reason == RejectionReason.UNSAFE_OR_HYPOTHETICAL)
-      return UserReminderRequest.Refused(REFUSED)
+      return UserReminderRequest.Refused(HYPOTHETICAL, RejectionReason.UNSAFE_OR_HYPOTHETICAL)
     var expression = PhoneCommandParser.normalizeForClock(conditionText).trimEnd('.')
     var days = DEFAULT_DAYS
     duration.find(expression)?.let { match ->

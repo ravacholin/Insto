@@ -87,8 +87,8 @@ object LocalRules {
   }
 
   /**
-   * What a rule would run for [request], or null: a continuation, shared text, a refused request (negation, condition,
-   * hypothesis, quote), two rules with different actions, or a proposal the final guard would not accept.
+   * What a rule would run for [request], or null: a continuation, shared text, a refused request (condition, hypothesis,
+   * quote, prohibition), two rules with different actions, or a proposal the final guard would not accept.
    */
   fun propose(request: InterpretationRequest, rules: List<Rule> = registry): Proposal? {
     if (request.draft != null || request.sourceContext != null) return null

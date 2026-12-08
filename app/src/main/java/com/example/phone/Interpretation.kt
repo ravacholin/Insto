@@ -67,10 +67,19 @@ enum class RejectionReason {
   UNAVAILABLE,
   /** A condition, in the request («cuando…», «si…») or in the session (a pending request), prevents executing now. */
   BLOCKING_CONDITION,
-  /** A negation, cancellation, quote or hypothesis: executing anything would contradict the user. */
+  /** A quote or a hypothesis: the text is not an order to execute now. A negation alone is never this. */
   UNSAFE_OR_HYPOTHETICAL,
   /** The phone action is only the topic of the request (a search or a message), or outside what Insto covers. */
   OUT_OF_SCOPE,
+  /** The person cancelled or took back the order («cancelá», «Prendé la linterna, no»): nothing is pending. */
+  CANCELLED,
+  /** The request only prohibits («No abras WhatsApp»): understood, and doing nothing is what was asked. */
+  PROHIBITED;
+
+  companion object {
+    /** The request was understood as written and nothing more is to be done: no Instinct offer, nothing to learn. */
+    val FINAL = setOf(UNSAFE_OR_HYPOTHETICAL, BLOCKING_CONDITION, CANCELLED, PROHIBITED)
+  }
 }
 
 enum class GeminiFailureKind(val label: String) {
