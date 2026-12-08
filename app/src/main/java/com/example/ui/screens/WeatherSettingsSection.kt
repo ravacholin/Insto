@@ -118,7 +118,8 @@ internal fun WeatherSourcesSection() {
     lines = withContext(Dispatchers.IO) {
       val last = WeatherSourceLog.last(context)
       val totals = WeatherSourceLog.totals(LocalCountersStore(context).read())
-      listOf(last?.let { "Última consulta (${formatHealthTime(it.atMillis)}): ${WeatherSourceLog.describe(it)}" }
+      listOfNotNull(last?.let { "Estado: ${WeatherSourceLog.status(it).label}" },
+        last?.let { "Última consulta (${formatHealthTime(it.atMillis)}): ${WeatherSourceLog.describe(it)}" }
         ?: "Todavía no hubo consultas del clima.") +
         totals.filterValues { it > 0 }.map { (source, count) -> "${source.label}: $count" }
     }

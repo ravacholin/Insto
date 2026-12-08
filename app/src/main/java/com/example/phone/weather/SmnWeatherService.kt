@@ -13,6 +13,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import com.example.phone.InfoAnswer
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -31,6 +33,11 @@ data class SmnWeatherReply(
   val error: SmnErrorKind? = null,
   /** The day behind a forecast answer, as the source published it (1.46.0, the rain notice reads it); null otherwise. */
   val forecast: DayForecast? = null,
+  /**
+   * 1.50.0: short lines other cards repeat (the day's briefing): an SMN warning in force, «Lluvia probable desde ~16 h ·
+   * 4 mm · Open-Meteo», gusts. Empty when there is nothing to add.
+   */
+  val notes: List<String> = emptyList(),
 )
 
 /**
@@ -57,6 +64,8 @@ data class WeatherPlace(
   val point: WeatherPoint?,
   val stationName: String? = null,
   val localityId: Int? = null,
+  /** 1.50.0: outside Argentina Open-Meteo is the main source; the SMN is neither asked nor named. */
+  val abroad: Boolean = false,
 )
 
 /** Waits of the forecast query: ws1 is shown only if it answers within [officialMillis]; nothing after [totalMillis]. */
@@ -78,12 +87,15 @@ class SmnWeatherService(
   private val openData = SmnOpenDataClient(transport, cooldown)
   private val forecasts = SmnForecastClient(transport, SmnTokenProvider(transport, cooldown, clock), cooldown)
   private val model = SmnModelForecastClient(transport, cooldown)
+  private val alertFeed = SmnAlertClient(transport, cooldown)
   private val scope = CoroutineScope(SupervisorJob() + io)
   private val lock = Mutex()
   private val cache = HashMap<String, Pair<Any?, Long>>()
   private val inflight = HashMap<String, Deferred<Any?>>()
 
   suspend fun temperature(place: WeatherPlace, feelsLikeOnly: Boolean, refresh: Boolean = false): SmnWeatherReply {
+    if (place.abroad) return backupTemperature(place, feelsLikeOnly, refresh, null, primary = true)
+      ?: failure(SmnWeatherText.openMeteoFailure, SmnErrorKind.UNAVAILABLE)
     val station = place.stationName
       ?: return backupTemperature(place, feelsLikeOnly, refresh, null) ?: failure(SmnWeatherText.temperatureFailure, null)
     val row = try {
@@ -109,6 +121,7 @@ class SmnWeatherService(
   }
 
   suspend fun rain(place: WeatherPlace, refresh: Boolean = false): SmnWeatherReply {
+    if (place.abroad) return backupRain(place, refresh, null, primary = true) ?: failure(SmnWeatherText.openMeteoFailure, SmnErrorKind.UNAVAILABLE)
     val id = place.localityId ?: return backupRain(place, refresh, null) ?: failure(SmnWeatherText.rainFailure, null)
     val forecast = try {
       forecast(id, refresh)
@@ -144,7 +157,7 @@ class SmnWeatherService(
     val date = day.date(now)
     val errors = LinkedHashMap<WeatherSource, SmnErrorKind>()
     val blocked = cooldown.active(SmnHosts.API) ?: cooldown.active(SmnHosts.PORTAL)
-    val official = if (place.localityId == null && resolveLocality == null) null
+    val official = if (place.abroad || place.localityId == null && resolveLocality == null) null
       else if (blocked != null) { errors[WeatherSource.SMN] = blocked; null }
       // In the service scope, so cancelling it never waits for a transport that is slow to stop.
       else scope.async {
@@ -154,7 +167,7 @@ class SmnWeatherService(
           forecast(id, refresh, shared = false)
         }
       }
-    val modelFile = scope.async { runCatching { modelForecast(refresh) } }
+    val modelFile = if (place.abroad) null else scope.async { runCatching { modelForecast(refresh) } }
     var chosen: DayForecast? = null
     if (official != null) {
       val result = withTimeoutOrNull(timing.officialMillis.coerceAtMost(remaining())) { official.await() }
@@ -167,7 +180,7 @@ class SmnWeatherService(
         if (chosen == null && result.isSuccess) errors[WeatherSource.SMN] = SmnErrorKind.UNAVAILABLE
       }
     }
-    if (chosen == null) {
+    if (chosen == null && modelFile != null) {
       val result = withTimeoutOrNull(remaining()) { modelFile.await() }
       if (result == null) errors[WeatherSource.SMN_MODEL] = SmnErrorKind.TIMEOUT
       else result.exceptionOrNull()?.let { errors[WeatherSource.SMN_MODEL] = kindOf(it) }
@@ -180,18 +193,97 @@ class SmnWeatherService(
       }
       if (result == null) errors[WeatherSource.OPEN_METEO] = SmnErrorKind.TIMEOUT
       else result.exceptionOrNull()?.let { errors[WeatherSource.OPEN_METEO] = kindOf(it) }
-      chosen = result?.getOrNull()?.firstOrNull { it.date == date }?.let { openMeteo ->
-        DayForecast(date, WeatherSource.OPEN_METEO, place.label,
+      // 1.50.0: «today» is the place's own date (Open-Meteo's offset), not Buenos Aires's.
+      val days = result?.getOrNull()
+      val local = days?.firstOrNull()?.utcOffsetSeconds?.let { offset ->
+        PlaceClock(offset).let { it.date(it.midnight(now, if (day == ForecastDay.TOMORROW) 1 else 0) + 12 * 3_600_000L) }
+      } ?: date
+      chosen = days?.firstOrNull { it.date == local }?.let { openMeteo ->
+        DayForecast(local, WeatherSource.OPEN_METEO, place.label,
           minCelsius = openMeteo.minCelsius, maxCelsius = openMeteo.maxCelsius, description = openMeteo.description,
-          rainPercent = openMeteo.rainPercent, issuedAtMillis = now)
+          rainPercent = openMeteo.rainPercent, issuedAtMillis = now, primary = place.abroad)
       }?.takeIf { it.minCelsius != null || it.maxCelsius != null || it.rainPercent != null }
     }
     val error = errors.values.firstOrNull()
     val shown = chosen ?: return failure(SmnWeatherText.forecastFailure(day), error ?: SmnErrorKind.UNAVAILABLE)
     val answer = SmnWeatherText.forecastAnswer(shown, day, now)
     return SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = shown.issuedAtMillis,
-      source = shown.source, error = error.takeIf { shown.source != WeatherSource.SMN }, forecast = shown)
+      source = shown.source, error = error.takeIf { shown.source != WeatherSource.SMN && !place.abroad }, forecast = shown)
   }
+
+  // ---- 1.50.0: rain hour by hour, SMN warnings and wind ----------------------------------------------------------
+
+  /** Open-Meteo's hours at [point]: the same request and the same cache entry as the backup reading. */
+  suspend fun hourly(point: WeatherPoint, refresh: Boolean = false): FallbackWeather? = backupResult(point, refresh).getOrNull()
+
+  /** «¿A qué hora empieza a llover?» and the rest of [HourlyAsk] but the warnings. Always Open-Meteo, always named. */
+  suspend fun hourlyRain(place: WeatherPlace, ask: HourlyAsk, refresh: Boolean = false): SmnWeatherReply {
+    val point = place.point ?: return failure(SmnWeatherText.noCoordinates(place.label), null)
+    val result = backupResult(point, refresh)
+    val weather = result.getOrElse { return failure(SmnWeatherText.openMeteoFailure, kindOf(it)) }
+    val answer = HourlyRain.answer(ask, weather, place.label, clock())
+    return SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = weather.fetchedAtMillis,
+      source = WeatherSource.OPEN_METEO)
+  }
+
+  /** The SMN warnings in force at [point]; a failure stays a failure, never «none». Cached ten minutes. */
+  suspend fun alerts(point: WeatherPoint, refresh: Boolean = false): AlertCheck = try {
+    AlertCheck.Checked(SmnAlerts.active(cached("smn-alerts", { it + ALERTS_TTL_MILLIS }, refresh) { alertFeed.alerts() }, point, clock()))
+  } catch (error: CancellationException) {
+    throw error
+  } catch (error: Exception) {
+    AlertCheck.Failed(kindOf(error))
+  }
+
+  /**
+   * «¿Hay alerta?» / «¿Hay tormentas?». The SMN's warnings decide; for storms Open-Meteo may add its thunderstorm hours,
+   * which never replace or contradict a warning. Abroad there are no official warnings to ask.
+   */
+  suspend fun alertReply(place: WeatherPlace, storms: Boolean, refresh: Boolean = false): SmnWeatherReply {
+    val point = place.point ?: return failure(SmnWeatherText.noCoordinates(place.label), null)
+    val now = clock()
+    val model = if (storms) backupResult(point, refresh).getOrNull()?.let { SmnWeatherText.stormHours(it, now) } else null
+    val check = if (place.abroad) null else alerts(point, refresh)
+    val active = (check as? AlertCheck.Checked)?.active.orEmpty()
+    val (official, source) = when (check) {
+      null -> SmnAlertText.ABROAD to (if (model != null) WeatherSource.OPEN_METEO else WeatherSource.NONE)
+      is AlertCheck.Failed -> SmnAlertText.FAILED to (if (model != null) WeatherSource.OPEN_METEO else WeatherSource.NONE)
+      is AlertCheck.Checked -> (if (active.isEmpty()) SmnAlertText.none(place.label) else SmnAlertText.active(active, place.label)) to WeatherSource.SMN
+    }
+    // A warning in force is never followed by a model saying there will be no storm.
+    val extra = model?.takeIf { active.isEmpty() || it.second }?.first
+    val text = listOfNotNull(official, extra).joinToString(" ")
+    val rows = active.map { InfoAnswer.Row("Aviso", it.event.replaceFirstChar(Char::uppercase),
+      listOfNotNull("emitido a las ${SmnWeatherText.clock(it.issuedAtMillis)}", it.areas).joinToString(" · ")) } +
+      listOfNotNull(extra?.let { InfoAnswer.Row("Open-Meteo", it) })
+    val display = InfoAnswer(InfoAnswer.Kind.TEXT, if (storms) "¿Hay tormentas?" else "Alertas del SMN",
+      if (active.isNotEmpty()) "Aviso vigente" else null, "en ${place.label}",
+      rows.ifEmpty { listOf(InfoAnswer.Row(null, official)) },
+      if (place.abroad) "Open-Meteo" else "SMN · avisos a corto plazo" + (if (extra != null) " · Open-Meteo (modelo)" else ""), text,
+      weatherCondition = if (active.isNotEmpty() || model?.second == true) InfoAnswer.WeatherCondition.THUNDERSTORM else null)
+    return SmnWeatherReply(text, answered = check !is AlertCheck.Failed || extra != null, display = display,
+      observedAtMillis = null, source = source, error = (check as? AlertCheck.Failed)?.kind)
+  }
+
+  /**
+   * What the rain and forecast cards add (1.50.0): the SMN warnings in force (Argentina only), Open-Meteo's rain hour
+   * by hour and its gusts over [from, until). Each part waits at most [EXTRAS_MILLIS]; whatever does not arrive is
+   * left out, never replaced by «none».
+   */
+  suspend fun extras(place: WeatherPlace, from: Long, until: Long, rain: Boolean, gusts: Boolean): Extras = coroutineScope {
+    val point = place.point ?: return@coroutineScope Extras()
+    val warnings = if (place.abroad) null else async { withTimeoutOrNull(EXTRAS_MILLIS) { alerts(point) } }
+    val hours = if (fallback == null) null else async { withTimeoutOrNull(EXTRAS_MILLIS) { hourly(point) } }
+    val active = (warnings?.await() as? AlertCheck.Checked)?.active.orEmpty()
+    val weather = hours?.await()
+    val now = clock()
+    val local = PlaceClock(weather?.utcOffsetSeconds)
+    Extras(active,
+      weather?.takeIf { rain }?.let { HourlyRain.summary(it, maxOf(now, from), until, today = from <= now) },
+      weather?.takeIf { gusts }?.let { HourlyRain.gusts(it.hours, maxOf(now, from), until, now, local) })
+  }
+
+  data class Extras(val alerts: List<SmnAlert> = emptyList(), val rain: String? = null, val gusts: String? = null)
 
   private fun officialDay(forecast: SmnForecast, place: WeatherPlace, date: SmnDate, now: Long): DayForecast? {
     if (!fresh(forecast, now)) return null
@@ -309,28 +401,39 @@ class SmnWeatherService(
 
   private fun pointKey(point: WeatherPoint) = "%.2f,%.2f".format(java.util.Locale.ROOT, point.latitude, point.longitude)
 
-  private suspend fun backup(point: WeatherPoint, refresh: Boolean = false): FallbackWeather? {
-    val source = fallback ?: return null
+  private suspend fun backup(point: WeatherPoint, refresh: Boolean = false, maxAge: Long = HOURLY_TTL_MILLIS): FallbackWeather? =
+    backupResult(point, refresh, maxAge).getOrNull()
+
+  /**
+   * One Open-Meteo request per point serves the current reading and the hours (1.50.0). The entry is kept for
+   * [HOURLY_TTL_MILLIS]; a current reading asks again once it is older than [maxAge] ([FALLBACK_TTL_MILLIS]).
+   */
+  private suspend fun backupResult(point: WeatherPoint, refresh: Boolean = false, maxAge: Long = HOURLY_TTL_MILLIS): Result<FallbackWeather> {
+    val source = fallback ?: return Result.failure(SmnException(SmnErrorKind.UNAVAILABLE, "Sin fuente de respaldo."))
+    val key = "fallback:${pointKey(point)}"
+    suspend fun load(again: Boolean) = cached(key, { it + HOURLY_TTL_MILLIS }, again) { source.weather(point).copy(fetchedAtMillis = clock()) }
     return try {
-      cached("fallback:${pointKey(point)}", { it + FALLBACK_TTL_MILLIS }, refresh) { source.weather(point) }
-    } catch (_: SmnException) { null }
+      val value = load(refresh)
+      Result.success(if (!refresh && clock() - value.fetchedAtMillis > maxAge) load(true) else value)
+    } catch (error: SmnException) { Result.failure(error) }
   }
 
-  private suspend fun backupObservation(point: WeatherPoint, refresh: Boolean = false): FallbackWeather? = backup(point, refresh)
-    ?.takeIf { isCurrentObservation(it.observedAtMillis, clock()) }
+  private suspend fun backupObservation(point: WeatherPoint, refresh: Boolean = false): FallbackWeather? =
+    backup(point, refresh, FALLBACK_TTL_MILLIS)?.takeIf { isCurrentObservation(it.observedAtMillis, clock()) }
 
-  private suspend fun backupTemperature(place: WeatherPlace, feelsLikeOnly: Boolean, refresh: Boolean, error: SmnErrorKind?): SmnWeatherReply? =
+  private suspend fun backupTemperature(place: WeatherPlace, feelsLikeOnly: Boolean, refresh: Boolean, error: SmnErrorKind?,
+    primary: Boolean = false): SmnWeatherReply? =
     place.point?.let { backupObservation(it, refresh) }?.let {
-      SmnWeatherText.fallbackTemperatureAnswer(it, feelsLikeOnly, place.label).let { answer ->
+      SmnWeatherText.fallbackTemperatureAnswer(it, feelsLikeOnly, place.label, primary).let { answer ->
         SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = it.observedAtMillis,
           source = WeatherSource.OPEN_METEO, error = error)
       }
     }
 
-  private suspend fun backupRain(place: WeatherPlace, refresh: Boolean, error: SmnErrorKind?): SmnWeatherReply? =
+  private suspend fun backupRain(place: WeatherPlace, refresh: Boolean, error: SmnErrorKind?, primary: Boolean = false): SmnWeatherReply? =
     place.point?.let { backup(it, refresh) }?.let { weather ->
       val upcoming = weather.copy(rain = upcomingRain(weather, clock()))
-      SmnWeatherText.fallbackRainAnswer(upcoming, place.label).let {
+      SmnWeatherText.fallbackRainAnswer(upcoming, place.label, primary).let {
         SmnWeatherReply(it.spoken, answered = true, display = it, observedAtMillis = weather.observedAtMillis,
           source = WeatherSource.OPEN_METEO, error = error)
       }
@@ -394,6 +497,11 @@ class SmnWeatherService(
     internal const val OBSERVATION_TTL_MILLIS = 5 * 60_000L
     internal const val FORECAST_TTL_MILLIS = 15 * 60_000L
     internal const val FALLBACK_TTL_MILLIS = 10 * 60_000L
+    /** 1.50.0: Open-Meteo's hours, under the same per-point key. */
+    internal const val HOURLY_TTL_MILLIS = 30 * 60_000L
+    /** 1.50.0: the SMN's short-term warnings change by the hour. */
+    internal const val ALERTS_TTL_MILLIS = 10 * 60_000L
+    internal const val EXTRAS_MILLIS = 2_500L
     internal const val MODEL_TTL_MILLIS = 30 * 60_000L
     internal const val MAX_OBSERVATION_AGE_MILLIS = 3 * 60 * 60_000L
     internal const val MAX_FORECAST_AGE_MILLIS = 24 * 60 * 60_000L

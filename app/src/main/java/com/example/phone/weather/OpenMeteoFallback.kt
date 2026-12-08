@@ -16,6 +16,28 @@ data class FallbackWeather(
   /** Published hourly precipitation probabilities in response order. Missing or invalid hours are omitted. */
   val rain: List<Pair<Long, Int>>,
   val description: String? = null,
+  /** 1.50.0: every published hour (up to 48), each value checked on its own; a missing value is null, never zero. */
+  val hours: List<OpenMeteoHour> = emptyList(),
+  /** The place's offset from UTC as Open-Meteo published it (`timezone=auto`); null for data built without it. */
+  val utcOffsetSeconds: Int? = null,
+  /** The place's IANA zone as Open-Meteo published it («America/Argentina/Cordoba», «Europe/Madrid»). */
+  val timezone: String? = null,
+  /** When this answer was downloaded (the service sets it), so a cached copy is never shown as a fresher reading. */
+  val fetchedAtMillis: Long = 0,
+)
+
+/**
+ * One hour of Open-Meteo's model (1.50.0). [atMillis] is the start of the hour. Probability (%), amount (mm, the hour's
+ * total) and wind are separate values and each may be missing: null is «no data», never zero. Model estimates, never
+ * measurements.
+ */
+data class OpenMeteoHour(
+  val atMillis: Long,
+  val probability: Int?,
+  val millimetres: BigDecimal?,
+  val code: Int?,
+  val windKmh: BigDecimal?,
+  val gustKmh: BigDecimal?,
 )
 
 /** Backup source for readings the SMN does not provide, at the coordinates of the place asked. Tests replace it. */
@@ -33,6 +55,8 @@ data class OpenMeteoDay(
   val minCelsius: BigDecimal?,
   val rainPercent: Int?,
   val description: String?,
+  /** The place's offset from UTC (`timezone=auto`), to know which local date is «today» there. */
+  val utcOffsetSeconds: Int? = null,
 )
 
 /**
@@ -55,7 +79,10 @@ class OpenMeteoFallback(private val transport: SmnTransport) : WeatherFallback {
   companion object {
     const val HOST = "api.open-meteo.com"
     const val MAX_BYTES = 32 * 1024
-    private const val ZONE = "&timezone=America%2FArgentina%2FBuenos_Aires"
+    /** 1.50.0: the place's own zone; the answer says which ([FallbackWeather.utcOffsetSeconds]). */
+    private const val ZONE = "&timezone=auto"
+    /** The hours one request brings: enough for «esta noche» and «mañana a la noche». */
+    const val FORECAST_HOURS = 48
 
     internal fun coordinates(point: WeatherPoint): String {
       require(point.latitude in -90.0..90.0 && point.longitude in -180.0..180.0)
@@ -63,7 +90,9 @@ class OpenMeteoFallback(private val transport: SmnTransport) : WeatherFallback {
     }
 
     fun currentUrl(point: WeatherPoint) = "https://$HOST/v1/forecast?${coordinates(point)}" +
-      "&current=temperature_2m,apparent_temperature,weather_code&hourly=precipitation_probability&forecast_hours=6$ZONE"
+      "&current=temperature_2m,apparent_temperature,weather_code" +
+      "&hourly=precipitation_probability,precipitation,weather_code,wind_speed_10m,wind_gusts_10m" +
+      "&forecast_hours=$FORECAST_HOURS$ZONE"
 
     fun dailyUrl(point: WeatherPoint) = "https://$HOST/v1/forecast?${coordinates(point)}" +
       "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&forecast_days=2$ZONE"
@@ -76,24 +105,50 @@ object OpenMeteoParser {
 
   fun parse(text: String): FallbackWeather = try {
     val root = JsonParser.parseString(text) as? JsonObject ?: malformed()
+    // With `timezone=auto` the times are the place's local time: without its offset they cannot be read.
+    val offset = offset(root) ?: malformed()
+    val zone = (root.get("timezone") as? JsonPrimitive)?.takeIf { it.isString }?.asString?.take(64)
     val current = root.get("current") as? JsonObject ?: malformed()
-    val at = instant(current.get("time")) ?: malformed()
+    val at = instant(current.get("time"), offset) ?: malformed()
     val temperature = temperature(current.get("temperature_2m")) ?: malformed()
     val feels = temperature(current.get("apparent_temperature"))
-    val hourly = root.get("hourly") as? JsonObject
-    val times = hourly?.get("time") as? JsonArray
-    val probabilities = hourly?.get("precipitation_probability") as? JsonArray
-    val rain = if (times == null || probabilities == null) emptyList() else
-      (0 until minOf(times.size(), probabilities.size())).mapNotNull { i ->
-        val time = instant(times[i]) ?: return@mapNotNull null
-        val value = number(probabilities[i]) ?: return@mapNotNull null
-        if (value.signum() < 0 || value > maxPercent || value.stripTrailingZeros().scale() > 0) return@mapNotNull null
-        time to value.toInt()
-      }
-    FallbackWeather(at, temperature, feels, rain, weatherDescription(current.get("weather_code")))
+    val hours = hours(root.get("hourly") as? JsonObject, offset)
+    val rain = hours.mapNotNull { hour -> hour.probability?.let { hour.atMillis to it } }
+    FallbackWeather(at, temperature, feels, rain, weatherDescription(current.get("weather_code")), hours, offset, zone)
   } catch (error: JsonParseException) {
     throw SmnException(SmnErrorKind.MALFORMED, "Open-Meteo devolvió datos ilegibles.", error)
   }
+
+  /** `hourly` arrays, index by index. An hour without a valid time is skipped; each value is checked on its own. */
+  private fun hours(hourly: JsonObject?, offset: Int): List<OpenMeteoHour> {
+    val times = hourly?.get("time") as? JsonArray ?: return emptyList()
+    fun column(name: String) = hourly.get(name) as? JsonArray
+    val probability = column("precipitation_probability")
+    val amount = column("precipitation")
+    val codes = column("weather_code")
+    val wind = column("wind_speed_10m")
+    val gusts = column("wind_gusts_10m")
+    return (0 until minOf(times.size(), MAX_HOURS)).mapNotNull { i ->
+      val time = instant(times[i], offset) ?: return@mapNotNull null
+      OpenMeteoHour(time, percent(probability?.at(i)), bounded(amount?.at(i), MAX_MM_PER_HOUR),
+        (codes?.at(i) as? JsonPrimitive)?.takeIf { it.isNumber }?.asString?.toIntOrNull()?.takeIf { it in 0..99 },
+        bounded(wind?.at(i), MAX_KMH), bounded(gusts?.at(i), MAX_KMH))
+    }
+  }
+
+  private const val MAX_HOURS = 72
+  private val MAX_MM_PER_HOUR = BigDecimal(500)
+  private val MAX_KMH = BigDecimal(400)
+
+  private fun percent(value: JsonElement?): Int? = number(value)
+    ?.takeIf { it.signum() >= 0 && it <= maxPercent && it.stripTrailingZeros().scale() <= 0 }?.toInt()
+
+  /** A non-negative published value below [max]; anything else is missing, never zero. */
+  private fun bounded(value: JsonElement?, max: BigDecimal): BigDecimal? = number(value)?.takeIf { it.signum() >= 0 && it < max }
+
+  /** `utc_offset_seconds`, a whole number of seconds within ±18 h. */
+  internal fun offset(root: JsonObject): Int? = number(root.get("utc_offset_seconds"))
+    ?.takeIf { it.stripTrailingZeros().scale() <= 0 && it.abs() <= BigDecimal(18 * 3600) }?.toInt()
 
   /** `daily` arrays, index by index. A day without a valid date is skipped; each value is checked on its own. */
   fun daily(text: String): List<OpenMeteoDay> = try {
@@ -105,10 +160,10 @@ object OpenMeteoParser {
     val min = column("temperature_2m_min")
     val rain = column("precipitation_probability_max")
     val codes = column("weather_code")
+    val offset = offset(root)
     (0 until minOf(times.size(), 16)).mapNotNull { i ->
       val date = (times[i] as? JsonPrimitive)?.takeIf { it.isString }?.asString?.let(::date) ?: return@mapNotNull null
-      val percent = number(rain?.at(i))?.takeIf { it.signum() >= 0 && it <= maxPercent && it.stripTrailingZeros().scale() <= 0 }?.toInt()
-      OpenMeteoDay(date, temperature(max?.at(i)), temperature(min?.at(i)), percent, weatherDescription(codes?.at(i)))
+      OpenMeteoDay(date, temperature(max?.at(i)), temperature(min?.at(i)), percent(rain?.at(i)), weatherDescription(codes?.at(i)), offset)
     }
   } catch (error: JsonParseException) {
     throw SmnException(SmnErrorKind.MALFORMED, "Open-Meteo devolvió datos ilegibles.", error)
@@ -149,11 +204,16 @@ object OpenMeteoParser {
   private fun temperature(value: JsonElement?): BigDecimal? = number(value)
     ?.takeIf { it > BigDecimal(-90) && it < BigDecimal(70) }
 
-  private fun instant(value: JsonElement?): Long? {
+  /** A local «2026-11-20T15:00» at [offsetSeconds] from UTC, as epoch millis; null for an impossible date. */
+  internal fun instant(value: JsonElement?, offsetSeconds: Int): Long? {
     val text = (value as? JsonPrimitive)?.takeIf { it.isString }?.asString ?: return null
     val m = localTime.matchEntire(text) ?: return null
     val (y, mo, d, h, mi) = m.destructured
     if (mo.toInt() !in 1..12 || d.toInt() !in 1..31 || h.toInt() !in 0..23 || mi.toInt() !in 0..59) return null
-    return SmnDate(y.toInt(), mo.toInt(), d.toInt()).atHour(h.toInt())?.plus(mi.toInt() * 60_000L)
+    val utc = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC"), java.util.Locale.ROOT)
+    return try {
+      utc.apply { isLenient = false; clear(); set(y.toInt(), mo.toInt() - 1, d.toInt(), h.toInt(), mi.toInt()) }.timeInMillis -
+        offsetSeconds * 1000L
+    } catch (_: IllegalArgumentException) { null }
   }
 }

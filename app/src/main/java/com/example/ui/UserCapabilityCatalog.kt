@@ -120,8 +120,16 @@ object UserCapabilityCatalog {
     Category("weather", "Clima", "clima tiempo lluvia llueve temperatura pronostico smn", listOf(
       Capability("Temperatura y lluvia", listOf("¿Qué temperatura hace?", "¿Llueve mañana?"), Requirement.NETWORK,
         accepts = platform(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_FORECAST)),
-      Capability("Pronóstico", listOf("Pronóstico del tiempo para mañana", "¿Cómo va a estar el clima mañana?"), Requirement.NETWORK,
+      Capability("Pronóstico", listOf("Pronóstico del tiempo para mañana", "¿Cómo va a estar el clima mañana?",
+        "¿Cómo va a estar mañana en Basavilbaso?"), Requirement.NETWORK,
         accepts = platform(PlatformAction.WEATHER_FORECAST, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_TEMPERATURE)),
+      // 1.50.0: rain hour by hour (Open-Meteo), the laundry and the SMN's short-term warnings.
+      Capability("Lluvia hora por hora", listOf("¿A qué hora empieza a llover?", "¿Cuándo para de llover?",
+        "¿Va a llover en las próximas dos horas?"), Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),
+      Capability("Cuánto y cuándo llueve", listOf("¿Llueve esta noche?", "¿Cuánto va a llover?", "Mostrame el pronóstico por hora"),
+        Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),
+      Capability("¿Puedo tender la ropa?", listOf("¿Puedo tender la ropa?"), Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),
+      Capability("Alertas del SMN", listOf("¿Hay alerta?", "¿Hay tormentas?"), Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_RAIN)),
       // 1.46.0: a notice in the morning, turned on in Ajustes; nothing to say.
       Capability("Aviso de lluvia", listOf("Abrí los ajustes del aviso de lluvia", "Abrí los ajustes de sugerencias proactivas"), Requirement.NETWORK,
         Path.SETTINGS),

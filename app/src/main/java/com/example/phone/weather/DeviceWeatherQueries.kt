@@ -106,16 +106,23 @@ internal class DeviceWeatherQueries(
       state, Target("unresolved", query.content.orEmpty()),
     )
     val day = ForecastDay.of(query.argument).takeIf { query.action == PlatformAction.WEATHER_FORECAST }
+    // 1.50.0: rain hour by hour and the SMN warnings, by the argument of the rain query.
+    val ask = HourlyAsk.of(query.argument).takeIf { query.action == PlatformAction.WEATHER_RAIN }
+    val online = online()
+    val abroad = online && abroad(target)
     val result = when {
-      !online() -> unavailable("Sin conexión para consultar el SMN.", SmnErrorKind.NETWORK)
-      day != null -> forecast(target, day, refresh)
-      query.action == PlatformAction.WEATHER_RAIN -> rain(target, refresh)
-      else -> temperature(target, state, query.argument == WeatherIntentParser.FEELS_LIKE, refresh)
+      !online -> unavailable("Sin conexión para consultar el clima.", SmnErrorKind.NETWORK)
+      ask == HourlyAsk.Alerts || ask == HourlyAsk.Storms -> smn.alertReply(place(target, abroad), ask == HourlyAsk.Storms, refresh)
+      ask != null -> smn.hourlyRain(place(target, abroad), ask, refresh)
+      day != null -> withExtras(forecast(target, day, refresh, abroad), target, abroad, day)
+      query.action == PlatformAction.WEATHER_RAIN -> withExtras(rain(target, refresh, abroad), target, abroad, null)
+      else -> temperature(target, state, query.argument == WeatherIntentParser.FEELS_LIKE, refresh, abroad)
     }
-    // A forecast is saved per date: tomorrow's saved forecast is never shown as today's.
+    // A forecast is saved per date: tomorrow's saved forecast is never shown as today's. Hourly answers and warnings
+    // are never saved: an old one could show a rain already past or a warning no longer in force.
     val key = "${query.action.name}:${day?.date(clock()) ?: query.argument.orEmpty()}:${target.key}"
-    if (result.observedAtMillis != null && result.display?.headline != null) saveReading(key, target, result)
-    val reply = if (result.observedAtMillis == null) savedReading(key, target)?.copy(error = result.error) ?: result else result
+    if (ask == null && result.observedAtMillis != null && result.display?.headline != null) saveReading(key, target, result)
+    val reply = if (ask == null && result.observedAtMillis == null) savedReading(key, target)?.copy(error = result.error) ?: result else result
     recordSource(query, reply)
     val change = when (operation) {
       "habitual", "adaptive", "travel", "end" -> "Modo meteorológico: ${state.mode.label}."
@@ -160,7 +167,7 @@ internal class DeviceWeatherQueries(
   private fun recordSource(query: PhoneCommand.Platform, reply: SmnWeatherReply) {
     val source = reply.source ?: return
     com.example.phone.LocalCounters.add(WeatherSourceLog.counter(source))
-    val last = WeatherSourceLog.Last(source, reply.error, query.action.name, clock())
+    val last = WeatherSourceLog.Last(source, reply.error, WeatherSourceLog.action(query), clock())
     store.update { it.put(WeatherSourceLog.KEY, last.json()) }
   }
 
@@ -272,8 +279,58 @@ internal class DeviceWeatherQueries(
         matchesProvince(it.province, province)
     }?.distinctBy { it.id }?.singleOrNull()
 
-  private suspend fun temperature(target: Target, state: WeatherModeState, feelsLike: Boolean, refresh: Boolean): SmnWeatherReply {
+  /**
+   * 1.50.0: the phone's position outside Argentina makes Open-Meteo the main source. A place near an SMN station is
+   * Argentina; one outside Argentina's bounding box is not; in between (borders, remote areas) Open-Meteo's own zone
+   * decides, from the same cached request. Saved and named places are SMN localities: always Argentina.
+   */
+  private suspend fun abroad(target: Target): Boolean {
+    if (!target.device) return false
+    val point = target.point ?: return false
+    if (bundledStations.any { it.point.distanceTo(point) <= WeatherRegion.NEAR_STATION_KM }) return false
+    if (!WeatherRegion.inBox(point)) return true
+    val zone = smn.hourly(point)?.timezone ?: return false
+    return !WeatherRegion.argentineZone(zone)
+  }
+
+  private fun place(target: Target, abroad: Boolean) =
+    WeatherPlace(target.label, target.point, localityId = target.locality?.id, abroad = abroad)
+
+  /**
+   * The rain and forecast cards with what 1.50.0 adds: an SMN warning in force first, then Open-Meteo's rain hour by
+   * hour («Lluvia probable desde ~16 h · 4 mm») and, for the forecast, its gusts. Only for an answer with data.
+   */
+  private suspend fun withExtras(reply: SmnWeatherReply, target: Target, abroad: Boolean, day: ForecastDay?): SmnWeatherReply {
+    if (!reply.answered || reply.source == WeatherSource.NONE) return reply
+    val now = clock()
+    val offset = if (abroad && target.point != null) smn.hourly(target.point)?.utcOffsetSeconds else null
+    val places = PlaceClock(offset)
+    val from = if (day == ForecastDay.TOMORROW) places.midnight(now, 1) else now
+    val until = if (day == null) now + 6 * 3_600_000L else places.midnight(now, if (day == ForecastDay.TOMORROW) 2 else 1)
+    val extras = smn.extras(place(target, abroad), from, until, rain = true, gusts = day != null)
+    if (extras.alerts.isEmpty() && extras.rain == null && extras.gusts == null) return reply
+    val warning = extras.alerts.firstOrNull()
+    val rows = listOfNotNull(
+      warning?.let { InfoAnswer.Row("Aviso del SMN", it.event.replaceFirstChar(Char::uppercase), "emitido a las ${SmnWeatherText.clock(it.issuedAtMillis)}") },
+      extras.rain?.let { InfoAnswer.Row("Por hora", it, "según Open-Meteo") },
+      extras.gusts?.let { InfoAnswer.Row("Viento", it.trimEnd('.'), "según Open-Meteo") },
+    )
+    val text = listOfNotNull(warning?.let { SmnAlertText.active(extras.alerts, target.label) }, reply.text,
+      extras.rain?.let { "Por hora, según Open-Meteo: ${HourlyRain.spoken(it)}." },
+      extras.gusts?.let { "Según Open-Meteo: ${it.replaceFirstChar(Char::lowercase)}" }).joinToString(" ")
+    val display = reply.display?.let { answer ->
+      answer.copy(rows = rows.take(if (warning != null) 1 else 0) + answer.rows + rows.drop(if (warning != null) 1 else 0), spoken = text,
+        weatherCondition = if (warning != null) InfoAnswer.WeatherCondition.THUNDERSTORM else answer.weatherCondition)
+    }
+    val notes = listOfNotNull(warning?.let { SmnAlertText.line(it) }, extras.rain?.let { "$it · Open-Meteo" },
+      extras.gusts?.trimEnd('.')?.let { "$it · Open-Meteo" })
+    return reply.copy(text = text, display = display, notes = notes)
+  }
+
+  private suspend fun temperature(target: Target, state: WeatherModeState, feelsLike: Boolean, refresh: Boolean,
+    abroad: Boolean = false): SmnWeatherReply {
     val point = target.point ?: return unavailable("No pude verificar las coordenadas de esa localidad en el catálogo del SMN.")
+    if (abroad) return smn.temperature(WeatherPlace(target.label, point, abroad = true), feelsLike, refresh)
     var failed: SmnErrorKind? = null
     val rows = try { smn.observations(refresh) } catch (error: SmnException) { failed = error.kind; null }
     val selected = rows?.let { observation(target, state, it, point) }
@@ -309,14 +366,16 @@ internal class DeviceWeatherQueries(
     return row
   }
 
-  private suspend fun rain(target: Target, refresh: Boolean): SmnWeatherReply {
+  private suspend fun rain(target: Target, refresh: Boolean, abroad: Boolean = false): SmnWeatherReply {
+    if (abroad) return smn.rain(place(target, true), refresh)
     val locality = forecastLocality(target)
     return smn.rain(WeatherPlace(target.label, target.point, localityId = locality?.id), refresh)
   }
 
   /** The locality lookup (which may ask ws1) runs inside the forecast's own ws1 request, within its time limit. */
-  private suspend fun forecast(target: Target, day: ForecastDay, refresh: Boolean): SmnWeatherReply {
-    val place = WeatherPlace(target.label, target.point, localityId = target.locality?.id)
+  private suspend fun forecast(target: Target, day: ForecastDay, refresh: Boolean, abroad: Boolean = false): SmnWeatherReply {
+    val place = place(target, abroad)
+    if (abroad) return smn.forecastDay(place, day, bundledStations, refresh)
     return smn.forecastDay(place, day, bundledStations, refresh) { forecastLocality(target)?.id }
   }
 

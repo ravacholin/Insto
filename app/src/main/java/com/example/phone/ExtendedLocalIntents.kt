@@ -125,8 +125,9 @@ internal object ExtendedLocalIntents {
     for ((action, description, examples) in listOf(
       Triple(PlatformAction.WEATHER_TEMPERATURE, "Consultar la temperatura y la sensación térmica medidas por el SMN en la estación más cercana al lugar",
         listOf("qué temperatura hace", "cuál es la sensación térmica")),
-      Triple(PlatformAction.WEATHER_RAIN, "Consultar la probabilidad de precipitaciones del SMN para la localidad seleccionada en las próximas horas",
-        listOf("va a llover", "qué probabilidad de lluvia hay")),
+      Triple(PlatformAction.WEATHER_RAIN, "Consultar la probabilidad de precipitaciones del SMN para la localidad seleccionada en las próximas horas, " +
+        "la lluvia hora por hora de Open-Meteo (inicio, fin, milímetros, tender la ropa) y los avisos a corto plazo del SMN",
+        listOf("va a llover", "qué probabilidad de lluvia hay", "a qué hora empieza a llover", "hay alerta")),
     )) {
       val temperature = action == PlatformAction.WEATHER_TEMPERATURE
       add(LocalIntentDefinition(action.name.lowercase(java.util.Locale.ROOT), IntentCategory.WEATHER, description, examples,
@@ -142,7 +143,7 @@ internal object ExtendedLocalIntents {
         accepts = { it is PhoneCommand.Platform && it.action == action },
         // Local grammar only: no Gemini Decisions, no Groq classification, no Instinct.
         decisions = false,
-        localSyntax = Regex("temperatura|grados|termica|llov|lluvia|precipitaci|maxima|minima"),
+        localSyntax = Regex("temperatura|grados|termica|llov|lluvia|precipitaci|maxima|minima|ropa|alerta|aviso|tormenta|por hora|horario"),
         parseParameters = { request ->
           WeatherIntentParser.parse(request.raw)?.takeIf { it !is PhoneRoute.Local || (it.command as? PhoneCommand.Platform)?.action == action }
         }))

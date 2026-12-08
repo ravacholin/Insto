@@ -159,6 +159,8 @@ data class DayForecast(
   val slots: List<DaySlot> = emptyList(),
   /** When the source issued the data (ws1 `updated`, model file date, Open-Meteo download). */
   val issuedAtMillis: Long,
+  /** 1.50.0: Open-Meteo as the main source (abroad), not as the SMN's backup. */
+  val primary: Boolean = false,
 )
 
 data class DaySlot(

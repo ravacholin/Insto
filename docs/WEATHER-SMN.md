@@ -257,12 +257,80 @@ explícitos (`AEROPARQUE`, `JUJUY_U_N`, `LA_QUIACA_OBS`, `SANTA_ROSA_DE_CONLARA_
 vive **30 minutos en memoria**, compartido por todas las estaciones; un archivo de más de 48 horas
 no se muestra.
 
+## Lluvia hora por hora, avisos del SMN y viajes (1.50.0)
+
+### Lluvia hora por hora (Open-Meteo)
+
+- **Una sola request.** La consulta de respaldo que ya existía (`OpenMeteoFallback.currentUrl`) pide
+  ahora 48 horas con `precipitation_probability`, `precipitation` (mm), `weather_code`,
+  `wind_speed_10m` y `wind_gusts_10m`, y `timezone=auto`. La temperatura de respaldo, la lluvia de
+  respaldo y las preguntas horarias comparten esa respuesta, con la misma clave por punto
+  (`fallback:lat,lon`) y 30 minutos de caché.
+- **Parseo** (`OpenMeteoParser.parse`): cada valor se valida solo; uno ausente, negativo o fuera de
+  rango queda `null`, nunca cero. Las horas se leen con `utc_offset_seconds` de la respuesta; una
+  respuesta sin ese dato es `MALFORMED` (sin zona no se pueden leer las horas locales).
+- **Preguntas** (`WEATHER_RAIN` con argumento, gramática local en `WeatherIntentParser`):
+  `start` («¿a qué hora empieza a llover?»), `stop` («¿cuándo para de llover?»), `next:N` («¿va a
+  llover en las próximas dos horas?»), `morning`/`afternoon`/`night` y `tomorrow_*` («¿llueve esta
+  tarde?», «¿llueve mañana a la mañana?»), `amount` («¿cuánto va a llover?»), `laundry` («¿puedo
+  tender la ropa?») y `hourly` («mostrame el pronóstico por hora»). Todas aceptan «en X».
+- **Reglas** (`HourlyRain`, puro): una hora es lluviosa con probabilidad ≥ 50 % o con ≥ 0,2 mm y
+  probabilidad ≥ 30 %. El inicio y el fin son aproximados: «alrededor de las 16» si la hora tiene
+  ≥ 70 % (o, para el fin, < 30 %), y «entre las 15 y las 17» si no. Probabilidad (%), cantidad (mm)
+  e intensidad (débil < 2,5 mm/h ≤ moderada < 7,6 mm/h ≤ fuerte) se dicen por separado. Con horas
+  sin dato se dice «al menos X mm (faltan datos de N h)».
+- **La ropa:** próximas 6 horas. Lluvia probable, ≥ 40 % o ≥ 0,2 mm: «Mejor no». Ráfagas desde
+  `HourlyRain.gustKmh` (50 km/h): «Mejor no por el viento». < 20 %, 0 mm, todas las horas con dato y
+  ráfagas conocidas: «Sí». Sin probabilidad ni milímetros: «No lo puedo decir». El resto: «Con riesgo».
+  La respuesta dice por qué, con los números.
+- **En las tarjetas existentes:** la respuesta clásica de lluvia (SMN si su pronóstico está fresco,
+  como antes) suma la fila «Por hora · Lluvia probable desde ~16 h · 4 mm · según Open-Meteo»; el
+  pronóstico de hoy o de mañana suma esa fila y, si hay, «Ráfagas de hasta 62 km/h alrededor de las
+  17». «¿Cómo viene el día?» repite esas líneas debajo del clima. La tarjeta de lluvia ofrece «Por
+  hora». Cada agregado espera como mucho 2,5 s; lo que no llega se omite, no se reemplaza por «nada».
+- Las respuestas horarias no se guardan como «último dato» (podrían mostrar una lluvia ya pasada).
+
+### Avisos a corto plazo del SMN
+
+- **Endpoint:** `https://ssl.smn.gob.ar/feeds/avisocorto_GeoRSS.xml` (verificado el 08/12/2026:
+  HTTP 200, `text/xml`, sin token, mismo host de datos abiertos que `tiepre`). RSS 2.0 en UTF-8; cada
+  `<item>` trae título («Aviso Meteorológico a muy Corto Plazo N° 4729 del 08-12-2026 a las 11:53
+  HOA.»), una descripción con «AVISO A CORTO PLAZO por ocurrencia de …» y los departamentos,
+  `<dc:date>` con zona y `<georss:polygon>` («lat lon lat lon …»). Fixture real:
+  `app/src/test/resources/smn/avisocorto-20261208.xml`.
+- **No publica vencimiento.** El SMN da a estos avisos entre 2 y 3 horas de validez; Insto usa
+  la menor (`SmnAlerts.validMillis` = 2 h): un aviso vencido no se muestra nunca. Un ítem sin fecha
+  o sin polígono se descarta.
+- **Ubicación:** punto dentro del polígono (ray casting) con las coordenadas del lugar consultado.
+- **`ws1`:** `/v1/warning/…` responde 401 sin el token anónimo, igual que cualquier ruta, y la
+  portada que da el token devuelve 403 de Cloudflare desde la nube: no se pudo verificar su formato
+  y no se usa. `https://ssl.smn.gob.ar/CAP/AR.php` (CAP) existe pero estaba vacío, y
+  `zipopendata.php?dato=alertas` trae un `.txt` vacío: tampoco se pudieron verificar. Por eso las
+  alertas amarillas, naranjas y rojas por zona **todavía no se consultan**, y la respuesta lo dice.
+- **Preguntas:** «¿hay alerta?» (`alerts`) y «¿hay tormentas?» (`storms`). Con el SMN caído:
+  «No pude consultar las alertas del SMN.», nunca «no hay». Para tormentas, Open-Meteo puede sumar
+  sus horas de tormenta (códigos WMO 95–99) como modelo, pero no contradice un aviso vigente.
+- Un aviso vigente aparece primero en la respuesta de lluvia y de pronóstico y en «¿Cómo viene el día?».
+
+### Viajes y zona horaria
+
+- `timezone=auto` en las dos consultas de Open-Meteo; las horas se muestran en la zona del lugar
+  (`PlaceClock`), y «hoy»/«mañana» del pronóstico de respaldo es la fecha local del lugar.
+- **Fuera de Argentina** (solo la posición del teléfono; las localidades guardadas o nombradas son
+  del SMN): a menos de 60 km de una estación del catálogo es Argentina; fuera del rectángulo de
+  Argentina no lo es; en el medio decide la zona IANA que devuelve Open-Meteo (`WeatherRegion`). Fuera
+  de Argentina Open-Meteo es la fuente principal: no se intenta el SMN ni se lo menciona, y no queda
+  como «degradado».
+- Una consulta por otra localidad («¿cómo va a estar mañana en Basavilbaso?») no cambia la
+  ubicación habitual: solo «guardá X como localidad habitual» la cambia.
+
 ## Indicador de fuente (Centro de salud)
 
 Cada consulta de temperatura, lluvia o pronóstico registra qué fuente respondió (SMN, Modelo del
 SMN, Open-Meteo, dato guardado o ninguna) y, si la preferida falló antes, el tipo de error
 (`BLOCKED`, `RATE_LIMITED`, `TIMEOUT`, `UNAVAILABLE`, …). **Centro de salud → Fuentes del clima**
-muestra el último resultado y cuántas veces respondió cada fuente en los últimos días
+muestra el estado (Operativo; Degradado si respondió un respaldo o un dato guardado después de
+una falla; No operativo si no respondió nadie), el último resultado y cuántas veces respondió cada fuente en los últimos días
 (`LocalCounters`, como los otros contadores). El último resultado vive en el archivo privado del
 clima. Se registra con lo que la consulta ya hizo: ninguna llamada extra a la red. La línea de
 fuente de cada tarjeta ya dice cuál respondió.
@@ -310,7 +378,9 @@ Código en `app/src/main/java/com/example/phone/weather/`.
 - Caché en memoria, compartida por el proceso (`SmnWeatherService.shared`): 5 minutos para el
   `tiepre`, **pero nunca más allá de la próxima hora en punto**, porque el archivo se publica
   por hora; 15 minutos para el pronóstico; 30 minutos para `pron5d`; 10 minutos para Open-Meteo,
-  por coordenadas redondeadas a dos decimales. Pedidos concurrentes iguales comparten un único
+  por coordenadas redondeadas a dos decimales (desde 1.50.0 la misma entrada vive 30 minutos y
+  sirve también las horas; una temperatura actual se vuelve a pedir si el dato tiene más de 10
+  minutos); 10 minutos para el feed de avisos del SMN. Pedidos concurrentes iguales comparten un único
   `Deferred`. Los errores no se guardan en caché (salvo el enfriamiento).
 - Sin caché en disco, sin polling, sin workers y sin llamadas al arrancar.
 

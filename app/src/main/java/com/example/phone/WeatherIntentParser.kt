@@ -114,8 +114,19 @@ object WeatherIntentParser {
     return place
   }
 
+  // 1.50.0: «¿cómo va a estar mañana en Basavilbaso?»: without «el tiempo», only a day (and a place) may follow.
+  private val bareHead = Regex("^como (?:va a estar|estara) (.+)$")
+
   /** Today's or tomorrow's forecast, with or without a place; null when the sentence is not one. */
   private fun forecast(s: String, text: String): PhoneRoute? {
+    bareHead.matchEntire(s)?.let { bare -> forecastTail.matchEntire(bare.groupValues[1]) }?.let { m ->
+      val (dayFirst, placeAfter, placeFirst, dayAfter) = m.destructured
+      val day = dayFirst.ifEmpty { dayAfter }.takeIf { it.isNotEmpty() } ?: return null
+      val place = placeAfter.ifEmpty { placeFirst }.takeIf { it.isNotEmpty() }?.let { qualify(it, text) }
+      if (place != null && (!validPlace(place) || units.containsMatchIn(place))) return null
+      val content = place?.let { if (capitalTail.matches("en $it")) "capital federal" else it }
+      return PhoneRoute.Local(forecastCommand(if (day == "manana") TOMORROW else TODAY, content))
+    }
     val head = forecastHead.matchEntire(s)
     val rainy = if (head == null) rainTomorrowHead.matchEntire(s) else null
     val tail = head?.groupValues?.get(1) ?: rainy?.groupValues?.get(1) ?: return null
@@ -149,11 +160,69 @@ object WeatherIntentParser {
   private val past = Regex("^(?:que|cual fue la|cuanta) temperatura (?:hubo|hizo|habia|hacia|tuvimos)\\b|^(?:llovio|cuanto llovio)\\b|^cuantos grados (?:hubo|hizo|hacia)\\b")
   private val extremes = Regex("^(?:(?:cual (?:es|sera) la|que|la) )?(?:temperatura (?:maxima|minima)(?: (?:de |para )?(?:hoy|manana|pasado manana))?|(?:maxima|minima) (?:de |para )?(?:hoy|manana|pasado manana))$")
 
+  // ---- 1.50.0: rain hour by hour, the SMN warnings and the laundry --------------------------------------------------
+
+  /** Arguments of [PlatformAction.WEATHER_RAIN] beyond the classic six-hour question. */
+  private val hourlyArguments = setOf("start", "stop", "amount", "laundry", "hourly", "alerts", "storms") +
+    listOf("morning", "afternoon", "night").flatMap { listOf(it, "tomorrow_$it") }
+  private val nextHours = Regex("next:([0-9]{1,2})")
+
+  internal fun validRainArgument(argument: String?): Boolean = argument == null || argument in hourlyArguments ||
+    nextHours.matchEntire(argument)?.groupValues?.get(1)?.toInt()?.let { it in 1..12 } == true
+
+  private const val RAIN_VERB = "(?:va a llover|llueve|llovera|hay lluvia|vamos a tener lluvia|hay probabilidad de lluvia|hay chances de lluvia)"
+  private const val PLACE_TAIL = "(?: (?:en|para) ([a-z][a-z ,'-]{0,99}?))?"
+  private val startRain = Regex("^(?:a que hora|cuando|para cuando) (?:(?:empieza|comienza|arranca|se larga|va a empezar|va a comenzar|va a arrancar) a llover|va a llover|llueve|llovera|se larga la lluvia|empieza la lluvia|llega la lluvia)$PLACE_TAIL(?: hoy)?$")
+  private val stopRain = Regex("^(?:(?:a que hora|cuando|para cuando) (?:para|deja|va a parar|va a dejar|termina|va a terminar) de llover|" +
+    "(?:a que hora|cuando) (?:para|termina|se va) la lluvia|hasta (?:que hora|cuando) (?:llueve|va a llover|sigue lloviendo|sigue la lluvia|dura la lluvia))$PLACE_TAIL$")
+  private val amountRain = Regex("^(?:cuanto (?:va a llover|llueve|llovera)|cuantos milimetros (?:van a caer|va a llover|caen|se esperan|llueve)|" +
+    "cuanta lluvia (?:va a caer|cae|se espera))$PLACE_TAIL(?: hoy)?$")
+  private val laundry = Regex("^(?:(?:puedo|podre|se puede|conviene|da para|es buen dia para) (?:tender|colgar|secar afuera) la ropa|tiendo la ropa)(?: (?:hoy|ahora|afuera))?$PLACE_TAIL$")
+  private val table = Regex("^(?:(?:el )?pronostico (?:por hora|hora por hora|horario)|(?:la )?lluvia (?:por hora|hora por hora)|como viene (?:la lluvia )?hora por hora)$PLACE_TAIL$")
+  private val alerts = Regex("^(?:hay (?:alguna |algun )?(?:alerta|alertas|aviso|avisos)(?: (?:meteorologic[oa]s?|del smn|a corto plazo|del tiempo|por el clima))?|" +
+    "(?:que|cuales) (?:alertas|avisos) (?:hay|tiene el smn)|(?:las )?alertas del smn|hay alerta meteorologica)$PLACE_TAIL$")
+  private val storms = Regex("^(?:hay (?:alguna )?tormentas?|va a haber (?:una )?tormentas?|viene (?:una )?tormenta|se viene (?:una )?tormenta|" +
+    "hay (?:alerta|aviso|alertas|avisos) (?:de|por) tormentas?)(?: (?:hoy|ahora))?$PLACE_TAIL$")
+  private val partRain = Regex("^$RAIN_VERB (esta manana|esta tarde|esta noche|a la tarde|a la noche|manana (?:a la|por la) (?:manana|tarde|noche)|manana temprano)$PLACE_TAIL$")
+  private val nextRain = Regex("^$RAIN_VERB (?:en|para) (?:la proxima hora|las proximas (dos|tres|cuatro|2|3|4|[5-9]|1[0-2]) horas)$PLACE_TAIL$")
+  private val counts = mapOf("dos" to 2, "tres" to 3, "cuatro" to 4)
+
+  /** «¿A qué hora empieza a llover?», «¿llueve esta tarde?», «¿hay alerta?»…; null when the sentence is none of them. */
+  private fun hourly(s: String, text: String): PhoneRoute? {
+    fun local(argument: String, place: String?): PhoneRoute? {
+      val named = place?.takeIf { it.isNotEmpty() }?.let { qualify(it, text) }
+      if (named != null && (!validPlace(named) || units.containsMatchIn(named))) return null
+      val content = named?.let { if (capitalTail.matches("en $it")) "capital federal" else it }
+      return PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument, content = content))
+    }
+    for ((grammar, argument) in listOf(startRain to "start", stopRain to "stop", amountRain to "amount", laundry to "laundry",
+      table to "hourly", storms to "storms", alerts to "alerts")) {
+      grammar.matchEntire(s)?.let { return local(argument, it.groupValues[1]) }
+    }
+    partRain.matchEntire(s)?.let { m ->
+      val words = m.groupValues[1]
+      val argument = when {
+        words == "esta manana" -> "morning"
+        words == "manana temprano" -> "tomorrow_morning"
+        words.startsWith("manana") -> "tomorrow_" + when { words.endsWith("manana") -> "morning"; words.endsWith("tarde") -> "afternoon"; else -> "night" }
+        words.endsWith("tarde") -> "afternoon"
+        else -> "night"
+      }
+      return local(argument, m.groupValues[2])
+    }
+    nextRain.matchEntire(s)?.let { m ->
+      val count = m.groupValues[1].let { counts[it] ?: it.toIntOrNull() ?: 1 }
+      return local("next:$count", m.groupValues[2])
+    }
+    return null
+  }
+
   /** Null when the sentence is not an SMN query. */
   fun parse(text: String): PhoneRoute? {
     val raw = body(text) ?: return null
     control(raw, text)?.let { return it }
     val s = here.replace(raw, "").replace(spaces, " ").trim()
+    hourly(s, text)?.let { return it }
     forecast(s, text)?.let { return it }
     if (past.containsMatchIn(s)) return PhoneRoute.Unsupported(TEMPERATURE_SCOPE, reason = RejectionReason.OUT_OF_SCOPE)
     if (extremes.matches(s)) return PhoneRoute.Unsupported(TEMPERATURE_SCOPE, reason = RejectionReason.OUT_OF_SCOPE)

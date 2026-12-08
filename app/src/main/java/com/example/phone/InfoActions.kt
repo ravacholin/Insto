@@ -20,9 +20,12 @@ object InfoActions {
       InfoAction.Run("Actualizar", asked, refreshWeather = true),
       InfoAction.Run("¿Llueve?", PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, content = asked.content)),
     )
-    PlatformAction.WEATHER_RAIN -> listOf(
+    // 1.50.0: the classic rain card offers the hour-by-hour table; the hourly and warning cards keep it short.
+    PlatformAction.WEATHER_RAIN -> listOfNotNull(
       InfoAction.Run("Actualizar", asked, refreshWeather = true),
-      InfoAction.Run("Temperatura", PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = asked.content)),
+      InfoAction.Run("Por hora", asked.copy(argument = "hourly")).takeIf { asked.argument == null },
+      InfoAction.Run("Temperatura", PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, content = asked.content))
+        .takeIf { asked.argument != "alerts" && asked.argument != "storms" },
     )
     // The other day first, for the same place, then the same forecast from the source again.
     PlatformAction.WEATHER_FORECAST -> listOf(
