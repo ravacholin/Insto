@@ -124,7 +124,7 @@ internal fun MissedRequestsHealthRow() {
   )
 }
 
-/** Centro de salud (1.52.0): whether the Live Updates are on, blocked by Android, off or not in this Android. */
+/** Notification access and availability of the status bar chip. */
 @Composable
 internal fun LiveUpdatesHealthRow() {
   val context = LocalContext.current

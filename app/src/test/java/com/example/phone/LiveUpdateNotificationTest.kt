@@ -1,0 +1,77 @@
+package com.example.phone
+
+import android.Manifest
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.os.Build
+import androidx.test.core.app.ApplicationProvider
+import com.example.clock.LocalClockController
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(application = Application::class, sdk = [24, 35, 36])
+class LiveUpdateNotificationTest {
+  private val app = ApplicationProvider.getApplicationContext<Application>()
+  private val manager get() = app.getSystemService(NotificationManager::class.java)
+
+  @Test fun ordinaryNotificationFollowsTheTimerOnAndroidWithoutPromotion() {
+    if (Build.VERSION.SDK_INT >= 33) shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    LocalClockController.startTimer(app, 120, "Pasta")
+    LocalClockController.startTimer(app, 240, "Arroz")
+    val first = LocalClockController.timers(app).first { it.label == "Pasta" }.id
+
+    val running = checkNotNull(published())
+    assertEquals(LiveUpdatePlan.Status.STANDARD, LiveUpdates.status(app))
+    assertTrue(running.flags and Notification.FLAG_ONGOING_EVENT != 0)
+    assertTrue(running.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    assertTrue(running.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+    assertEquals(3, running.actions.size)
+
+    control(TimerOp.ADD, first, seconds = 60)
+    val extended = checkNotNull(published())
+    assertTrue(extended.`when` > running.`when`)
+
+    LocalClockController.control(app, PhoneCommand.TimerControl(TimerOp.CANCEL, label = "Arroz"))
+    control(TimerOp.PAUSE, first)
+    val paused = checkNotNull(published())
+    assertFalse(paused.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    assertEquals(2, paused.actions.size)
+
+    control(TimerOp.RESUME, first)
+    assertTrue(checkNotNull(published()).extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+
+    control(TimerOp.CANCEL, first)
+    assertNull(published())
+  }
+
+  @Test
+  @Config(sdk = [35, 36])
+  fun grantingNotificationPermissionPublishesAnExistingTimer() {
+    shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    LocalClockController.startTimer(app, 120, "Pasta")
+    assertNull(published())
+    assertEquals(LiveUpdatePlan.Status.APP_BLOCKED, LiveUpdates.status(app))
+
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    assertNotNull(published())
+  }
+
+  private fun control(operation: TimerOp, id: String, seconds: Int = 0) {
+    LocalClockController.control(app, PhoneCommand.TimerControl(operation, seconds = seconds, id = id))
+  }
+
+  private fun published(): Notification? {
+    LiveUpdates.publishNow(app)
+    return manager.activeNotifications.singleOrNull { it.id == LiveUpdates.NOTIFICATION_ID }?.notification
+  }
+}

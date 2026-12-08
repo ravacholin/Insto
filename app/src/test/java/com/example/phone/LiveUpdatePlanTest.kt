@@ -1,6 +1,7 @@
 package com.example.phone
 
 import com.example.phone.LiveUpdatePlan.Action
+import com.example.phone.LiveUpdatePlan.Status
 import com.example.ui.NowStrip
 import com.example.ui.NowStrip.Kind
 import java.util.TimeZone
@@ -31,16 +32,16 @@ class LiveUpdatePlanTest {
   private fun plan(vararg items: NowStrip.Item, settings: LiveUpdatePlan.Settings = on) =
     LiveUpdatePlan.plan(items.toList(), now, settings, zone)
 
-  @Test fun theNearestRealEndIsShown() {
+  @Test fun theNearestRunningTimerWinsEvenWhenAModeEndsSooner() {
     assertEquals("timer:pasta", plan(mode(20 * min), timer("pasta", 5 * min), scene(40 * min))!!.item.id)
-    assertEquals(Kind.MODE, plan(mode(3 * min), timer("pasta", 5 * min))!!.item.kind)
+    assertEquals("timer:pasta", plan(mode(3 * min), timer("pasta", 5 * min), timer("rice", 6 * min))!!.item.id)
     assertEquals(Kind.SCENE, plan(scene(3 * min), mode(30 * min))!!.item.kind)
   }
 
-  @Test fun runningWinsOverPausedAndTheStopwatchComesOnlyWithoutAnEnd() {
+  @Test fun thePausedTimerWithTheLeastTimeLeftWinsWithoutARunningTimer() {
     assertEquals("timer:b", plan(paused("a", 1 * min), timer("b", 50 * min))!!.item.id)
     assertEquals(Kind.TIMER, plan(running, timer("b", 50 * min))!!.item.kind)
-    assertEquals(Kind.STOPWATCH, plan(paused("a", 1 * min), running)!!.item.kind)
+    assertEquals(Kind.TIMER, plan(paused("a", 1 * min), running, mode(3 * min))!!.item.kind)
     assertEquals(Kind.TIMER, plan(stopped, paused("a", 4 * min))!!.item.kind)
     assertEquals("timer:c", plan(stopped, paused("a", 4 * min), paused("c", 2 * min))!!.item.id)
     assertEquals(Kind.STOPWATCH, plan(stopped)!!.item.kind)
@@ -57,7 +58,7 @@ class LiveUpdatePlanTest {
     val shown = plan(timer("pasta", 5 * min), mode(20 * min), running, pending)!!
     assertEquals(2, shown.more)
     assertEquals("Termina a las 15:05 · +2 en curso", shown.body)
-    assertEquals("Pausado · +1 en curso", plan(paused("a", 4 * min), stopped)!!.body)
+    assertEquals("Pausado · 4:00 restantes · +1 en curso", plan(paused("a", 4 * min), stopped)!!.body)
   }
 
   @Test fun aRunningTimerCountsDownWithTheSystemsChronometer() {
@@ -73,7 +74,7 @@ class LiveUpdatePlanTest {
   @Test fun aPausedTimerShowsItsFrozenTime() {
     val shown = plan(paused("pasta", 4 * min + 12_000))!!
     assertEquals("4:12", shown.chip)
-    assertEquals("Pausado", shown.body)
+    assertEquals("Pausado · 4:12 restantes", shown.body)
     assertNull(shown.countdownTo)
     assertNull(shown.timeoutAt)
     assertEquals(listOf(Action.RESUME, Action.CANCEL), shown.actions)
@@ -88,7 +89,7 @@ class LiveUpdatePlanTest {
     assertEquals(listOf(Action.PAUSE), shown.actions)
     val frozen = plan(stopped)!!
     assertEquals("12:03", frozen.chip)
-    assertEquals("Pausado", frozen.body)
+    assertEquals("Pausado · 12:03", frozen.body)
     assertEquals(listOf(Action.RESUME, Action.RESET), frozen.actions)
   }
 
@@ -120,11 +121,11 @@ class LiveUpdatePlanTest {
     assertNull(plan(timer("pasta", -1_000)))
   }
 
-  @Test fun statusLine() {
-    assertEquals(LiveUpdatePlan.Status.UNAVAILABLE, LiveUpdatePlan.status(35, true, true, true))
-    assertEquals(LiveUpdatePlan.Status.OFF, LiveUpdatePlan.status(36, false, true, true))
-    assertEquals(LiveUpdatePlan.Status.NOT_PROMOTED, LiveUpdatePlan.status(36, true, false, true))
-    assertEquals(LiveUpdatePlan.Status.BLOCKED, LiveUpdatePlan.status(36, true, true, false))
-    assertEquals("Live Updates: activas", LiveUpdatePlan.status(36, true, true, true).text)
+  @Test fun notificationAccessAndPromotionAreIndependent() {
+    assertEquals(Status.OFF, LiveUpdatePlan.status(enabled = false, canNotify = true, channelBlocked = false, canPromote = true))
+    assertEquals(Status.APP_BLOCKED, LiveUpdatePlan.status(enabled = true, canNotify = false, channelBlocked = true, canPromote = true))
+    assertEquals(Status.CHANNEL_BLOCKED, LiveUpdatePlan.status(enabled = true, canNotify = true, channelBlocked = true, canPromote = true))
+    assertEquals(Status.STANDARD, LiveUpdatePlan.status(enabled = true, canNotify = true, channelBlocked = false, canPromote = false))
+    assertEquals(Status.PROMOTION_AVAILABLE, LiveUpdatePlan.status(enabled = true, canNotify = true, channelBlocked = false, canPromote = true))
   }
 }

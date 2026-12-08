@@ -20,6 +20,7 @@ object AppForegroundCoordinator {
 
   fun onAppOpened(activity: Activity) {
     com.example.phone.AndroidShortcutEngine.of(activity).visible(activity)
+    com.example.phone.LiveUpdates.refresh(activity)
     val now = clock()
     synchronized(this) {
       if (lastOpenedAt != 0L && now - lastOpenedAt in 0 until MIN_SPACING_MILLIS) return

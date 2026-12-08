@@ -292,9 +292,10 @@ class InstinctLockScreenTest {
 
   private val settings = listOf(PhoneCommand.Volume(VolumeOp.SET, 30), PhoneCommand.Volume(VolumeOp.UP), PhoneCommand.Torch(true),
     PhoneCommand.Torch(false), PhoneCommand.Media(MediaOp.PAUSE), PhoneCommand.TemporaryMode(ModeKind.SILENT, 3600), PhoneCommand.EndMode,
+    PhoneCommand.Timer(60),
     PhoneCommand.Platform(PlatformAction.SILENT_ON), PhoneCommand.Platform(PlatformAction.VIBRATE_ON), PhoneCommand.Platform(PlatformAction.DND_ON),
     PhoneCommand.Platform(PlatformAction.DND_OFF), PhoneCommand.Platform(PlatformAction.BATTERY))
-  private val screens = listOf(PhoneCommand.Alarm(7, 0), PhoneCommand.Timer(60), PhoneCommand.OpenApp("Spotify"),
+  private val screens = listOf(PhoneCommand.Alarm(7, 0), PhoneCommand.OpenApp("Spotify"),
     PhoneCommand.YouTubeSearch("lluvia"), PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA))
 
   @Test fun `a locked phone never blocks every action at once - settings run locked`() {

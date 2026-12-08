@@ -52,7 +52,7 @@ object SettingsIndex {
     Setting("screen", "Leer la pantalla", "captura"),
     Setting("panel", "Mantener para confirmar llamadas, mensajes y borrados", "confirmacion apretar sostener seguridad"),
     Setting("accessibility", "Servicio de accesibilidad", "reloj alarma timer"),
-    Setting("statusbar", "Mostrar en la barra de estado", "chip pantalla de bloqueo siempre encendida live updates temporizador modo escena"),
+    Setting("statusbar", "Mostrar notificaciones en curso", "chip pantalla de bloqueo siempre encendida live updates temporizador modo escena"),
     Setting("statusbar", "Cronómetro en la barra de estado", "cronometro olvidado"),
     Setting("providers", "Clave de Groq", "transcripcion"),
     Setting("providers", "Clave de Gemini", "interpretacion"),

@@ -1,3 +1,13 @@
+# Insto 1.52.2
+
+Versión Android 74. Los temporizadores muestran la cuenta regresiva y sus controles en el panel de
+notificaciones, incluso en Android 15 y 16.0. El chip se solicita desde Android 16.1 si el sistema lo permite.
+
+- En marcha: «Pausar», «+1 min» y «Cancelar». En pausa: tiempo restante, «Seguir» y «Cancelar».
+- El temporizador tiene prioridad sobre el cronómetro, los modos y las escenas. Con varios activos, aparece el
+  que vence primero.
+- Ajustes y Centro de salud indican si Android bloquea las notificaciones de Insto o la categoría «Insto · en curso».
+
 # Insto 1.52.1
 
 Versión Android 73. Arreglo de 1.52.0: en teléfonos donde Android no promueve las actualizaciones en vivo de Insto
