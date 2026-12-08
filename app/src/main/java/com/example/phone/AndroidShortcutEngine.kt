@@ -327,12 +327,14 @@ internal class AndroidShortcutEngine private constructor(private val app: Contex
       }
       if (expectedRevision != null && expectedRevision != entry.revision)
         return@synchronized rejected("El acceso directo cambió desde la confirmación. Volvé a elegirlo.")
-      if (!confirmed || !remote && expectedRevision == null) return@synchronized PhoneActionResult("¿Abrir «${entry.localLabel}»? La aplicación decide qué hace este acceso directo.",
+      // A shortcut the user asked for runs at once: the catalogue already checked it is enabled and unchanged.
+      // Only a remote request still has to arrive confirmed.
+      if (remote && !confirmed) return@synchronized PhoneActionResult("¿Abrir «${entry.localLabel}»? La aplicación decide qué hace este acceso directo.",
         confirmation = entry.command().copy(content = entry.revision.toString()), outcome = PhoneActionOutcome.NEEDS_INPUT)
       val activity = foreground.get()
       if (activity?.hasWindowFocus() != true || activity.isFinishing || activity.isDestroyed ||
         app.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true)
-        return@synchronized PhoneActionResult("Abrí Insto con el teléfono desbloqueado para confirmar el acceso directo.",
+        return@synchronized PhoneActionResult("Abrí Insto con el teléfono desbloqueado para abrir el acceso directo.",
           outcome = if (remote) PhoneActionOutcome.NEEDS_INPUT else PhoneActionOutcome.REJECTED)
       if (!hasPermission()) return@synchronized rejected("Android retiró el acceso a los shortcuts. Revisá el diagnóstico.")
       if (synchronized(pendingLock) { packages[user to entry.key.packageName] == true })

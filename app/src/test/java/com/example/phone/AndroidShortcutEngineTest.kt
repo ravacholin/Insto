@@ -56,7 +56,7 @@ class AndroidShortcutEngineTest {
     assertTrue(flags and LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST != 0)
     assertTrue(flags and LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED_BY_ANY_LAUNCHER != 0)
 
-    val command = withContext(Dispatchers.IO) { PhoneActionExecutor(app).execute(entry.command()).confirmation!! }
+    val command = entry.command()
     launcher.setHasShortcutHostPermission(false)
     assertEquals(PhoneActionOutcome.REJECTED, withContext(Dispatchers.IO) {
       PhoneActionExecutor(app).execute(command, confirmed = true)
@@ -72,11 +72,10 @@ class AndroidShortcutEngineTest {
     assertFalse("Android shortcut query or profile unavailable", engine.state.value.partial)
     val entry = engine.state.value.entries.single()
     val executor = PhoneActionExecutor(app)
-    val preview = withContext(Dispatchers.IO) { executor.execute(entry.command(), confirmed = true) }
-    val command = checkNotNull(preview.confirmation)
-    assertEquals(PhoneActionOutcome.NEEDS_INPUT, preview.outcome)
+    val command = entry.command()
+    // Without a confirmation step, a shortcut still needs Insto in the foreground to launch.
+    assertEquals(PhoneActionOutcome.REJECTED, withContext(Dispatchers.IO) { executor.execute(command) }.outcome)
     assertNull(launcher.launch)
-    assertEquals(PhoneActionOutcome.REJECTED, withContext(Dispatchers.IO) { executor.execute(command, confirmed = true) }.outcome)
 
     val controller = Robolectric.buildActivity(ShortcutTestActivity::class.java).setup()
     val activity = controller.get()

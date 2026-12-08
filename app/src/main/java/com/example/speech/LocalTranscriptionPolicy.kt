@@ -63,7 +63,7 @@ object LocalTranscriptionPolicy {
     PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.TEXT_SHARE, PlatformAction.FILE_SHARE,
     PlatformAction.FILE_RENAME, PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE,
     PlatformAction.CALENDAR_UPDATE, PlatformAction.CALENDAR_DELETE, PlatformAction.ROUTINE_RUN,
-    PlatformAction.ROUTINE_IMPORT, PlatformAction.EXECUTE_APP_SHORTCUT, PlatformAction.INSTINCT_CAPABILITY,
+    PlatformAction.ROUTINE_IMPORT, PlatformAction.INSTINCT_CAPABILITY,
     PlatformAction.NOTIFICATION_DISMISS, PlatformAction.CAPTURE_PHOTO, PlatformAction.CAPTURE_VIDEO,
     PlatformAction.CAPTURE_AUDIO,
   )
