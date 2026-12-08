@@ -63,11 +63,12 @@ object ContactMemory {
     "esposa", "esposo", "marido", "mujer", "novia", "novio", "suegra", "suegro", "hija", "hijo", "madrina", "padrino")
   private val isPhrase = Regex("^(.+?)\\s+es\\s+(.+)$")
   /** What a nickname or a contact may never be: words that mean the request is something else. */
-  private val notAName = Regex("\\b(?:que|cuando|si|donde|como|cuanto|cuanta|hoy|manana|ayer|hora|clima|temperatura|lluvia|alarma|timer|lista)\\b")
+  // «La Colo no es Carolina»: «no» before «es» negates the statement, it is not part of a nickname.
+  private val notAName = Regex("\\b(?:no|nunca|que|cuando|si|donde|como|cuanto|cuanta|hoy|manana|ayer|hora|clima|temperatura|lluvia|alarma|timer|lista)\\b")
 
   /**
    * The nickname order in [text], or null. «X es Y» counts only with a family word («mamá es María López») or «mi»
-   * / «el» / «la» and one or two words («la Colo es Carolina Gómez»); never a question, a negation or a condition.
+   * / «el» / «la» and one or two words («la Colo es Carolina Gómez»); never a question, a negated statement or a condition.
    */
   fun parseNickname(text: String): Nickname? {
     if (text.any { it == '?' || it == '¿' }) return null

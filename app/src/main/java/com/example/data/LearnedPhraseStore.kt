@@ -179,7 +179,7 @@ class LearnedPhraseStore internal constructor(
 
   /**
    * Matches a learned structure. Runs after exact phrases and only for requests the local grammar did not resolve.
-   * The same safety key as phrases applies: questions, negations, conditions, quotes and joined actions never match.
+   * The same safety key as phrases applies: questions, prohibitions, conditions, quotes and joined actions never match.
    */
   suspend fun lookupPattern(request: InterpretationRequest): PhrasePatterns.Match? {
     val phrase = key(request) ?: return null
@@ -507,8 +507,10 @@ class LearnedPhraseStore internal constructor(
     private val patternData = stringPreferencesKey("patterns")
     const val PATTERN_LIMIT = 60
     private const val MAX_PATTERN_VALUES = 6
-    private val conditionalOrNegative = Regex(
-      "\\b(?:no|nunca|jamas|tampoco|ni|sin|si|cuando|salvo|excepto|mientras|siempre que|a condicion de|en caso de)\\b",
+    // Conditions and restrictions a learned command cannot keep. A negation is part of the phrase's meaning:
+    // «no quiero escuchar más música» may be taught; a prohibition is refused by [RequestSafetyPolicy] above.
+    private val conditional = Regex(
+      "\\b(?:sin|si|cuando|salvo|excepto|mientras|siempre que|a condicion de|en caso de)\\b",
     )
     private val questionHead = Regex("^(?:(?:me )?pod(?:es|rias|ria|emos|riamos)|se puede|es posible|sabes|seria posible)\\b")
 
@@ -520,7 +522,7 @@ class LearnedPhraseStore internal constructor(
         RequestSafetyPolicy.rejection(request.text) != null) return null
       return PhoneCommandParser.normalize(request.text).takeIf {
         it.isNotBlank() && it.length <= 2000 &&
-          !conditionalOrNegative.containsMatchIn(it) && !questionHead.containsMatchIn(it)
+          !conditional.containsMatchIn(it) && !questionHead.containsMatchIn(it)
       }
     }
 

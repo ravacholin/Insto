@@ -138,7 +138,7 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
     if (body.contains('"') || body.contains('«')) return null
     var marked = false
     no.find(body)?.let { body = body.substring(it.range.last + 1).trim(); marked = true }
-    // Negations, conditions and hypotheses are refused as always; a lone «no» corrects nothing.
+    // Conditions, hypotheses and prohibitions are refused as always; a lone «no» corrects nothing.
     if (body.isBlank() || RequestSafetyPolicy.refusal(body) != null || RequestSafetyPolicy.hasJoinedActions(body)) return null
     while (true) {
       val found = marker.find(body) ?: break

@@ -9,8 +9,9 @@ import java.util.Calendar
  * a learned phrase or structure, Gemini Decisions or Groq. No model or network call. Codecs already validate
  * formats and ranges; this checks meaning: every explicit duration, percentage, time, day, repetition, quoted
  * text, step and direction must be represented by the commands, and a device action may not come from a
- * mention inside a search or a message. Conditions, negations and questions are rejected earlier by
- * [RequestSafetyPolicy] at the same entry point, so they are not checked twice.
+ * mention inside a search or a message, and no command may be an action the text explicitly prohibits («no abras
+ * Spotify»). Conditions and hypotheses are rejected earlier by [RequestSafetyPolicy] at the same entry point.
+ * A negation alone is never a reason to reject: only the prohibited action itself is.
  *
  * Only explicit data is enforced. Courtesy, interjections, diminutives and labels are not essential: a command
  * without them still represents the request.
@@ -62,6 +63,13 @@ object SemanticCommandGuard {
       if (wanted.isNotEmpty() && payloads.none { it == wanted || wanted in it })
         return Verdict.Rejected("La interpretación cambió o perdió el texto citado «$quote». No se ejecutó ni se envió.")
     }
+
+    // «No abras Spotify, abrí YouTube»: whoever proposed them, no command may be the action the text forbids.
+    val forbidden = RequestSafetyPolicy.prohibitedOrders(text).mapNotNull { order ->
+      (PhoneCommandParser { now }.parse(order) as? PhoneRoute.Local)?.command
+    }
+    if (commands.any { command -> forbidden.any { sameAction(it, command) } })
+      return Verdict.Rejected("Pediste que no se hiciera esa acción. No se ejecutó.", RejectionReason.PROHIBITED)
 
     if (commands.size < steps.size)
       return Verdict.Rejected("La interpretación omitió pasos del pedido. No se ejecutó ninguno; indicá cada acción.")
@@ -275,6 +283,10 @@ object SemanticCommandGuard {
     is PhoneCommand.CalendarEvent -> CalendarSelection.iso(local(command.beginMillis, now))
     else -> null
   }
+
+  private fun sameAction(forbidden: PhoneCommand, proposed: PhoneCommand): Boolean = forbidden == proposed ||
+    forbidden is PhoneCommand.OpenApp && proposed is PhoneCommand.OpenApp &&
+    PhoneCommandParser.normalize(forbidden.name) == PhoneCommandParser.normalize(proposed.name)
 
   private fun isDeviceEffect(command: PhoneCommand): Boolean = when (command) {
     is PhoneCommand.Torch, is PhoneCommand.Volume, is PhoneCommand.TemporaryMode, PhoneCommand.EndMode,

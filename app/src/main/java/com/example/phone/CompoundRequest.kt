@@ -66,7 +66,7 @@ object CompoundRequestParser {
   }
 
   /**
-   * The chain in [text], or null when it is not one. The whole text first passes [RequestSafetyPolicy] (negations,
+   * The chain in [text], or null when it is not one. The whole text first passes [RequestSafetyPolicy] (prohibitions,
    * conditions, hypotheses, questions are never split); each part must also pass it, be read by [parse] as a local
    * order, be admitted in a chain, and pass [SemanticCommandGuard] against its own words. [parse] answers a part's
    * route and whether it came from a learned phrase (then its payload need not be in the words).

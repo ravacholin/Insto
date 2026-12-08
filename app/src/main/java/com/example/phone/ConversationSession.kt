@@ -24,7 +24,7 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
     if (normalized in listOf("cancelar", "cancela", "no", "dejalo", "olvidalo")) {
       val active = calendarDraft != null || pending != null || lastPlan != null || pendingDraft != null
       clear()
-      return if (active) ConversationResult.Prompt("Pedido cancelado.", RejectionReason.UNSAFE_OR_HYPOTHETICAL) else ConversationResult.Pass
+      return if (active) ConversationResult.Prompt("Pedido cancelado.", RejectionReason.CANCELLED) else ConversationResult.Pass
     }
     if (normalized in listOf("si", "dale", "ok", "confirmo", "confirmar") && (calendarDraft != null || pending != null))
       return ConversationResult.Prompt("Todavía hay datos pendientes. Completá o corregí el pedido antes de confirmarlo.")
@@ -285,6 +285,12 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
         ';' in m.value || verbs.containsMatchIn(PhoneCommandParser.normalize(input.substring(m.range.last + 1)))
       }.filter { m -> syntax.getOrNull(m.range.first) != '_' }
         .filterNot { m -> courtesy.matches(PhoneCommandParser.normalize(input.substring(0, m.range.first))) }.toList()
+        // «No encuentro WhatsApp, abrilo», «No hay luz, prendé la linterna»: a first clause that states a negation
+        // (not an order, not a prohibition) is the context of the order after it, not a step of its own.
+        .let { found ->
+          val lead = found.firstOrNull()?.let { input.substring(0, it.range.first) }
+          if (lead != null && RequestSafetyPolicy.isNegatedStatement(lead)) found.drop(1) else found
+        }
       if (boundaries.isEmpty()) return listOf(input)
       val result = mutableListOf<String>()
       var start = 0

@@ -39,7 +39,6 @@ internal object ShortcutResolver {
   val token = Regex("[0-9a-f]{64}")
   private val explicit = Regex("^(?:(?:ejecuta|ejecutar|abri|abre|abrir|lanza|usa) )?(?:(?:el|un) )?(?:acceso directo|shortcut|atajo(?: de aplicacion)?)(?: (.+))?$")
   private val open = Regex("^(?:abri|abre|abrir|ejecuta|ejecutar|lanza|usa) (.+)$")
-  private val negation = Regex("\\b(?:no|nunca|jamas|tampoco|ni)\\b")
   private fun folded(text: String) = PhoneCommandParser.normalize(text.replace(Regex("[\"“”«»]"), ""))
   private fun normalized(text: String) = PhoneCommandParser.canonicalRequest(folded(text))
 
@@ -47,7 +46,6 @@ internal object ShortcutResolver {
 
   private fun canResolve(text: String): Boolean =
     RequestSafetyPolicy.refusal(text) == null && !RequestSafetyPolicy.isGeneralRequest(text) &&
-      !negation.containsMatchIn(normalized(RequestSafetyPolicy.withoutQuotedText(text))) &&
       '?' !in text && '¿' !in text && ConversationSession.splitSteps(text).size == 1
 
   fun explicitTarget(text: String): String? = if (canResolve(text))
@@ -57,7 +55,8 @@ internal object ShortcutResolver {
     val genericApp = (native as? PhoneRoute.Local)?.command as? PhoneCommand.OpenApp
     if (native != PhoneRoute.Instinct && genericApp == null) return native
     if (!canResolve(text)) return if (isShortcutOrder(text))
-      PhoneRoute.Unsupported("Indicá un solo acceso directo para abrir ahora.", reason = RejectionReason.UNSAFE_OR_HYPOTHETICAL)
+      RequestSafetyPolicy.refusal(text)?.let { PhoneRoute.Unsupported(it.message, reason = it.reason) }
+        ?: PhoneRoute.Unsupported("Indicá un solo acceso directo para abrir ahora.", reason = RejectionReason.NOT_UNDERSTOOD)
     else native
     val query = explicitTarget(text)
     val syntax = normalized(text)

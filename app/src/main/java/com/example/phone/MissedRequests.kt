@@ -6,7 +6,8 @@ import org.json.JSONObject
 /**
  * «Lo que no entendí» (1.38.0): the requests the panel could not resolve, kept on the phone so the person can teach
  * them as phrases. Off by default. Only the text the person said and why it ended; never a shared text, a message
- * being dictated, a quote, a negation, a condition or a hypothesis, and never anything sent to Instinct. At most
+ * being dictated, a quote, a condition, a hypothesis, a cancellation or a prohibition, and never anything sent to
+ * Instinct. At most
  * [MAX_ENTRIES] entries and [RETENTION_DAYS] days. The pure part: what is kept, for how long, and in which form.
  */
 internal object MissedRequests {
@@ -64,20 +65,20 @@ internal object MissedRequests {
     "\\b(?:mensaje|mensajito|whatsapp|wasap|wsp|telegram|sms|mail|email|correo|nota|anota|anotame|escribile|escribi|" +
       "mandale|manda|enviale|envia|decile|deci|contestale|responde|respondele|avisale|dictado)\\b")
   private val quoted = Regex("[\"“”«»]")
-  private val negationOrCondition = Regex(
-    "\\b(?:no|nunca|jamas|tampoco|ni|si|cuando|salvo|excepto|mientras|siempre que|en caso de|suponete|supongamos|imaginate|" +
+  private val conditionOrHypothesis = Regex(
+    "\\b(?:si|cuando|salvo|excepto|mientras|siempre que|en caso de|suponete|supongamos|imaginate|" +
       "suponiendo|hipoteticamente)\\b")
 
   /** The canonical form two requests share when they mean the same words: the one learned phrases use. */
   fun canonical(text: String): String = PhraseCanonicalizer.canonical(PhoneCommandParser.normalize(text))
 
   /**
-   * Whether [text], ended with [reason], may be kept. Safety refusals (a negation, a condition, a hypothesis), a
+   * Whether [text], ended with [reason], may be kept. Final refusals (a condition, a hypothesis, a prohibition), a
    * shared text, a dictation and anything quoted never are; nor a blank or very long text.
    */
   fun admits(text: String, reason: RejectionReason?, origin: Origin = Origin()): Boolean {
     if (origin.shared || origin.dictation) return false
-    if (reason == RejectionReason.UNSAFE_OR_HYPOTHETICAL || reason == RejectionReason.BLOCKING_CONDITION) return false
+    if (reason in RejectionReason.FINAL) return false
     val trimmed = text.trim()
     if (trimmed.isEmpty() || trimmed.length > MAX_TEXT || '\n' in trimmed) return false
     if (quoted.containsMatchIn(trimmed)) return false
@@ -87,7 +88,7 @@ internal object MissedRequests {
     if (ActionRepeatParser.parse(trimmed) != null) return false
     // «Anotá leche en la lista» (1.40.0) is a note for Insto, not a dictated message: the message words do not apply.
     val note = runCatching { NotesCommandParser.parse(trimmed) != null }.getOrDefault(false)
-    if (negationOrCondition.containsMatchIn(normalized) || !note && messageWords.containsMatchIn(normalized)) return false
+    if (conditionOrHypothesis.containsMatchIn(normalized) || !note && messageWords.containsMatchIn(normalized)) return false
     val refusal = RequestSafetyPolicy.refusal(trimmed)
     if (refusal != null && refusal.reason != RejectionReason.UNAVAILABLE) return false
     return true

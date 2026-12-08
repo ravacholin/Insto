@@ -256,7 +256,7 @@ sealed interface NotesCommand {
 /**
  * «Anotá leche en la lista del súper», «¿qué hay en la lista?», «anotá que el lunes viene el plomero». Local and
  * deterministic: the whole phrase must have one of these shapes, else it is not a notes request. The order part goes
- * through [RequestSafetyPolicy] (negations, conditions, hypotheses never run); what is noted is a literal payload,
+ * through [RequestSafetyPolicy] (conditions, hypotheses and prohibitions never run); what is noted is a literal payload,
  * like a quoted text. Every item must be in the words said ([grounded]), the same discipline as [SemanticCommandGuard].
  */
 object NotesCommandParser {

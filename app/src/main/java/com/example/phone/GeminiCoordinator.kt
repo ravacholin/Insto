@@ -207,7 +207,7 @@ class GeminiCoordinator(
       is PhoneRoute.Clarify -> InterpretationResult.Clarification(local.prompt, local.context)
       is PhoneRoute.Unsupported -> InterpretationResult.Rejected(if (local.recoverable) OFFLINE_MESSAGE else local.message,
         if (local.recoverable) RejectionReason.UNAVAILABLE else local.reason)
-      PhoneRoute.Cancel -> InterpretationResult.Rejected("Pedido cancelado.", RejectionReason.UNSAFE_OR_HYPOTHETICAL)
+      PhoneRoute.Cancel -> InterpretationResult.Rejected("Pedido cancelado.", RejectionReason.CANCELLED)
     }
     // A general-knowledge question needs no classifier: it goes to Instinct as any query would (see OpenQuestionFilter).
     if (isSingleNewTurn && local == PhoneRoute.Instinct && request.sourceContext == null && canDeferToInstinct &&
@@ -232,7 +232,7 @@ class GeminiCoordinator(
       }
       is PhoneRoute.Clarify -> InterpretationResult.Clarification(local.prompt, local.context)
       is PhoneRoute.Unsupported -> InterpretationResult.Rejected(local.message, local.reason)
-      PhoneRoute.Cancel -> InterpretationResult.Rejected("Pedido cancelado.", RejectionReason.UNSAFE_OR_HYPOTHETICAL)
+      PhoneRoute.Cancel -> InterpretationResult.Rejected("Pedido cancelado.", RejectionReason.CANCELLED)
     }
     if (isSingleNewTurn && local is PhoneRoute.Unsupported && !local.recoverable)
       return InterpretationResult.Rejected(local.message, local.reason)

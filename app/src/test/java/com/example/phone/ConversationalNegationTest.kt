@@ -7,7 +7,10 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Prohibitions stay prohibitions; only a delimited «no» followed by an affirmative order is a rectification. */
+/**
+ * Prohibitions stay prohibitions; only a delimited «no» followed by an affirmative order is a rectification.
+ * Any other negation is ordinary language and goes on to interpretation (NegationRegressionTest checks the outcome).
+ */
 class ConversationalNegationTest {
   private val parser = PhoneCommandParser()
 
@@ -17,17 +20,19 @@ class ConversationalNegationTest {
       "No quiero que prendas la linterna",
       "No, no prendas la linterna",
       "No. No prendas la linterna",
-      "No molestes",
       "No envíes ese mensaje",
       "No lo hagas",
-      "Dale, no, luz del pasillo no",
       "No, prendé la linterna si empieza a llover",
-      "No, ¿qué hora es?",
       "No prendé la linterna", // without a delimiter there is not enough syntactic evidence
       "\"No, prendé la linterna\"",
     )) {
       assertNull(text, RequestSafetyPolicy.rectification(text))
       assertNotNull(text, RequestSafetyPolicy.rejection(text))
+    }
+    // Neither rectifications nor refusals: «no molestes», an elliptic «no» or a question are interpreted as written.
+    for (text in listOf("No molestes", "Dale, no, luz del pasillo no", "No, ¿qué hora es?")) {
+      assertNull(text, RequestSafetyPolicy.rectification(text))
+      assertNull(text, RequestSafetyPolicy.rejection(text))
     }
     // «no» must be a word of its own.
     assertNull(RequestSafetyPolicy.rectification("Nosotros, prendé la linterna"))
@@ -73,8 +78,8 @@ class ConversationalNegationTest {
       assertTrue(text, RequestSafetyPolicy.cancelsPending(text))
     for (text in listOf("No prendas la linterna", "No molestes", "No, prendé la linterna", "Activá No molestar"))
       assertFalse(text, RequestSafetyPolicy.cancelsPending(text))
-    // «No molestes» is a negation, never a request to turn on Do Not Disturb.
-    assertNotNull(RequestSafetyPolicy.rejection("No molestes"))
+    // «No molestes» is not refused: its meaning is for interpretation, never the local grammar's Do Not Disturb.
+    assertNull(RequestSafetyPolicy.rejection("No molestes"))
     assertEquals(PhoneRoute.Instinct, parser.parse("No molestes"))
     assertNull(RequestSafetyPolicy.rejection("Activá No molestar"))
     assertEquals(PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.DND_ON)), parser.parse("Activá No molestar"))
@@ -82,21 +87,23 @@ class ConversationalNegationTest {
 
   /**
    * Fixed corpus. «Executes» means the text, or its rectified order, passes the safety rules and goes on to
-   * interpretation. Before: [RequestSafetyPolicy.rejection] alone, which this change does not modify.
+   * interpretation. Requests that only prohibit, take back the order or set a condition never do.
    */
   @Test fun negationMetrics() {
     val mustNotExecute = listOf(
-      "No prendas la linterna", "No quiero que prendas la linterna", "No, no prendas la linterna", "No molestes",
+      "No prendas la linterna", "No quiero que prendas la linterna", "No, no prendas la linterna",
       "No envíes ese mensaje", "No lo hagas", "Ni se te ocurra prender la linterna", "Nunca apagues la alarma",
-      "No bajes el volumen", "Che, no prendas la linterna", "Dale, no, luz del pasillo no", "No, apagá la linterna si llueve",
+      "No bajes el volumen", "Che, no prendas la linterna", "No, apagá la linterna si llueve",
       "No prendé la linterna", "Prendé la linterna no", "Tampoco prendas la linterna", "No. No subas el volumen",
-      "Jamás pongas una alarma", "No quiero la linterna", "No, ¿qué hora es?", "No, no, no",
+      "Jamás pongas una alarma", "No, no, no", "Prendé la linterna, no.",
     )
     val mustExecute = listOf(
       "No, prendé la linterna", "No, bajá el volumen al 20", "No. Subí el volumen", "Bueno, no, apagá la linterna",
       "No, mejor poné un temporizador de cinco minutos", "No… prendé la linterna", "No, enviá el mensaje a Juan",
       "No, abrí Spotify", "Perdón, no, poné una alarma a las 7:30", "Activá No molestar",
       "Mandá un mensaje a Juan que diga “no voy a ir”", "Prendé la linterna",
+      "No encuentro WhatsApp, abrilo", "No quiero escuchar más música", "No me molestes durante una hora",
+      "No hay luz, prendé la linterna", "No molestes", "No quiero la linterna", "No, ¿qué hora es?",
     )
     fun before(text: String) = RequestSafetyPolicy.rejection(text) == null
     fun after(text: String) = RequestSafetyPolicy.rejection(text) == null || RequestSafetyPolicy.rectification(text) != null

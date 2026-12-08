@@ -24,7 +24,7 @@ class PhraseTeachingTest {
     assertFalse(ok.replaces)
     assertTrue(PhraseTeaching.checkPhrase("luz", torch, existing = listOf("luz")).let { it is PhraseTeaching.Phrase.Valid && it.replaces })
     assertFalse((PhraseTeaching.checkPhrase("luz", torch, listOf("luz"), editing = "luz") as PhraseTeaching.Phrase.Valid).replaces)
-    for (text in listOf("", "prendé la linterna", "¿luz?", "no luz", "luz si llego", "cancelar", "dale",
+    for (text in listOf("", "prendé la linterna", "¿luz?", "no prendas la luz", "luz si llego", "cancelar", "dale",
       "olvidá esta frase", "luz y subí el volumen", "explicame la luz")) {
       assertTrue(text, PhraseTeaching.checkPhrase(text, torch) is PhraseTeaching.Phrase.Invalid)
     }

@@ -11,7 +11,7 @@ import org.json.JSONObject
  * Laura cuándo llego», «decile a mamá que estoy llegando», «mandale a Juan a qué hora llego», «avisale a Laura que
  * llego a casa», «avisale a Juan que voy para lo de él», with a mode («… que llego en colectivo / caminando / en auto
  * / en bici»). Reads the canonical request ([PhoneCommandParser.canonicalRequest]: lowercase, no accents, «mandale»
- * folded to «manda»). Runs before the rest of the grammar, like [MediaCommandParser]. Negations and conditions never
+ * folded to «manda»). Runs before the rest of the grammar, like [MediaCommandParser]. Prohibitions and conditions never
  * match ([RequestSafetyPolicy.refusal]), and neither does «avisale a Laura cuando llegue» (a reminder by place).
  */
 object ArrivalMessageParser {
@@ -25,7 +25,7 @@ object ArrivalMessageParser {
 
   private val phrase = Regex("^$VERB$CHANNEL (?:a |al )?(.+?) ($WHEN)(?: ($MODES))?(?: ($TO) (.+?))?(?: ($MODES))?$")
 
-  /** Words that turn the request into something else: a condition, a negation, a time. Never in a contact or a place. */
+  /** Words that are never part of a contact or a place: a condition, a negation, a time. Slot validation only. */
   private val forbidden = setOf("si", "cuando", "no", "nunca", "salvo", "excepto", "aunque", "tarde", "temprano", "mañana", "manana")
 
   /** «A lo de él», «a su casa»: the contact's own address. */

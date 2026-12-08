@@ -73,7 +73,7 @@ object PhraseTeaching {
     if (normalized in controls || PhraseVoiceCommands.parse(text) != null)
       return Phrase.Invalid("«$text» es una orden de control de Insto. Elegí otra frase.")
     val key = LearnedPhraseStore.key(InterpretationRequest(text)) ?: return Phrase.Invalid(
-      "Usá una frase de un solo paso, sin preguntas, negaciones ni condiciones como «si» o «cuando».",
+      "Usá una frase de un solo paso, sin preguntas, prohibiciones ni condiciones como «si» o «cuando».",
     )
     when (val local = parser.parse(text)) {
       is PhoneRoute.Local -> return Phrase.Invalid(

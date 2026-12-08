@@ -4,7 +4,7 @@ package com.example.phone
  * Deterministic canonical form of a learned-phrase key, so «Che, prendeme la luz porfa», «prendé la luz» and
  * «prender la luz» compare equal.
  *
- * It runs after [com.example.data.LearnedPhraseStore.key], which already rejected questions, negations, conditions and
+ * It runs after [com.example.data.LearnedPhraseStore.key], which already rejected questions, prohibitions, conditions and
  * joined actions. It never drops negation or condition words. Verbs are reduced only to their own infinitive, never to
  * a synonym: «prender» and «encender» stay different. Equivalence of meaning belongs to the local grammar and Decisions.
  */

@@ -65,7 +65,7 @@ internal fun MissedRequestsSection(onTeach: (MissedRequests.Entry) -> Unit, onMe
       enabled = current != null,
       description = "Guarda en este teléfono, durante ${MissedRequests.RETENTION_DAYS} días, el texto de los pedidos que " +
         "Insto no pudo resolver, para que los enseñes como frases. No se envía a ningún lado ni a Instinct. " +
-        "No guarda textos compartidos, mensajes dictados, citas, negaciones ni condiciones. Al apagarlo se borra todo.",
+        "No guarda textos compartidos, mensajes dictados, citas, condiciones ni pedidos que solo prohíben algo. Al apagarlo se borra todo.",
       onCheckedChange = { value -> change { MissedRequests.enable(it, value) } },
     )
     if (current == null || !current.enabled) return@SettingsSection
