@@ -47,6 +47,8 @@ object UserCapabilityCatalog {
     NOW,
     /** 1.45.0: a scene by its name; the test gives it one («clase»), the panel shows the person's own. */
     SCENE,
+    /** 1.48.0: «guardá eso como…», read by [com.example.phone.RoutineVoice.request]. */
+    ROUTINE,
     /** Goes to the model: excluded from the parser test. */
     AI,
     /** Goes to Instinct: excluded from the parser test. */
@@ -144,12 +146,15 @@ object UserCapabilityCatalog {
       Capability("Buscar un contacto", listOf("Buscá el contacto José Pérez"), Requirement.CONTACTS,
         accepts = platform(PlatformAction.CONTACT_SEARCH, PlatformAction.CONTACT_PHONES)),
     )),
-    Category("modes", "Modos del teléfono", "modos modo silencio no molestar linterna vibrar wifi bluetooth escenas escena clase rodaje", listOf(
+    Category("modes", "Modos del teléfono", "modos modo silencio no molestar linterna vibrar wifi bluetooth escenas escena clase rodaje hasta que", listOf(
       Capability("Escenas", listOf("Modo clase", "Modo clase por dos horas", "Terminá modo clase"), path = Path.SCENE),
       // 1.46.0: proposed with a notice when you arrive somewhere or an event starts; never run by itself.
       Capability("Sugerir escenas", listOf("Configurá las escenas", "Abrí los ajustes de sugerencias proactivas"), path = Path.SETTINGS),
       Capability("Silencio por un rato", listOf("Silenciá el teléfono durante una hora", "No molestar por 30 minutos"),
         accepts = { it is PhoneCommand.TemporaryMode && it.kind in setOf(ModeKind.SILENT, ModeKind.DND) }),
+      // 1.48.0: ends when an event ends, when you arrive or leave, or when you take off the headphones; 4 h at most.
+      Capability("Modos hasta que pase algo", listOf("No molestar hasta que llegue a casa", "Silenciá el teléfono hasta que salga del trabajo",
+        "No molestar hasta que me saque los auriculares"), accepts = { it is PhoneCommand.TemporaryMode && it.until != null }),
       Capability("No molestar", listOf("Activá No molestar", "Desactivá No molestar"), accepts = platform(PlatformAction.DND_ON, PlatformAction.DND_OFF)),
       Capability("Linterna", listOf("Prendé la linterna", "Apagá la linterna"), accepts = { it is PhoneCommand.Torch }),
     )),
@@ -168,10 +173,11 @@ object UserCapabilityCatalog {
         path = Path.PHRASES),
       Capability("Qué puede hacer Insto", listOf("¿Qué podés hacer?", "¿Qué podés hacer con las listas?"), path = Path.CATALOG),
     )),
-    Category("chains", "Pedidos encadenados", "encadenados cadena varios pedidos juntos y despues", listOf(
+    Category("chains", "Pedidos encadenados", "encadenados cadena varios pedidos juntos y despues rutina rutinas guardar", listOf(
       Capability("Varias cosas de una vez", listOf("Poné una alarma a las 7 de la mañana y activá No molestar",
         "Prendé la linterna y poné un timer de cinco minutos"), path = Path.CHAIN),
       Capability("Repetir", listOf("Otra vez", "Lo mismo que ayer"), path = Path.REPEAT),
+      Capability("Guardar lo que hiciste como rutina", listOf("Guardá eso como modo cine", "Guardá lo que hice como llegué"), path = Path.ROUTINE),
     )),
     Category("followups", "Seguimientos", "seguimientos seguimiento y manana mejor correccion corregir tambien", listOf(
       Capability("Después del clima", listOf("¿Y mañana?", "¿Y en Rosario?"), path = Path.FOLLOW_UP_WEATHER),

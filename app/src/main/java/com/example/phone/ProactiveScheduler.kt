@@ -180,7 +180,7 @@ object ProactiveScheduler {
   }
 
   /** The person's own timed events around now (1 h back, 6 h ahead); never subscriptions, all-day or declined. */
-  private fun events(app: Context, now: Long): List<SceneSuggestionRules.CalendarRow> {
+  internal fun events(app: Context, now: Long): List<SceneSuggestionRules.CalendarRow> {
     if (app.checkSelfPermission(Manifest.permission.READ_CALENDAR) != PackageManager.PERMISSION_GRANTED) return emptyList()
     val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also {
       android.content.ContentUris.appendId(it, now - 60 * 60_000L)

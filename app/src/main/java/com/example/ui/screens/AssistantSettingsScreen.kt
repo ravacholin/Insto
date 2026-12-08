@@ -282,6 +282,10 @@ internal fun AssistantSettingsScreen(
         "escenas modo clase rodaje no molestar brillo timbre pasos") {
         ScenesSettingsSection()
       },
+      SettingsEntry("routines", "Rutinas", "Las que guardaste diciendo «guardá eso como…»",
+        "rutinas guardar eso como modo cine pasos renombrar borrar") {
+        RoutinesSettingsSection()
+      },
       SettingsEntry("routes", "Cómo llegar", "Cuánto tardás y «llevame», con Google Routes",
         "cuanto tardo llevame ruta colectivo auto caminando bici maps google routes clave") {
         RouteSettingsSection()

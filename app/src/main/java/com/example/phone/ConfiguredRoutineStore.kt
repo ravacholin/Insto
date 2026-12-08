@@ -5,9 +5,24 @@ import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ConfiguredRoutine(val name: String, val commands: List<PhoneCommand>, val id: String = UUID.randomUUID().toString())
+/**
+ * Where a routine came from (1.48.0). Read from disk without the field (before 1.48.0) it is [IMPORTED].
+ */
+enum class RoutineOrigin {
+  /** An imported template, or a quick action pinned from the history. */
+  IMPORTED,
+  /** «Guardá eso como modo cine»: built from the panel's last actions, reviewed and saved by the person. */
+  USER_DEMONSTRATED,
+}
 
-/** Explicitly imported templates only; never learns a routine from a casual request. */
+data class ConfiguredRoutine(val name: String, val commands: List<PhoneCommand>, val id: String = UUID.randomUUID().toString(),
+  val origin: RoutineOrigin = RoutineOrigin.IMPORTED)
+
+/**
+ * Explicitly imported templates, pinned quick actions and (1.48.0) routines the person built by doing the steps and
+ * then asking «guardá eso como…». Still never learns a routine from a casual request: that one is an explicit order,
+ * always shown step by step to confirm before anything is saved ([RoutineDemonstration]).
+ */
 class ConfiguredRoutineStore(private val legacy: File) {
   data class Snapshot(val routines: List<ConfiguredRoutine>, val quick: List<QuickMark>)
 
@@ -68,6 +83,8 @@ class ConfiguredRoutineStore(private val legacy: File) {
     // Commit the primary first. A failed or interrupted mirror never makes an uncommitted change visible.
     writeAtomically(file, data, "insto-routines-")
     revision++
+    // 1.48.0: the names a saved routine answers to by voice follow every change (a save, an import, a restore).
+    RoutineVoice.publish(snapshot.routines)
     runCatching { writeAtomically(previous, data, "insto-routines-") }
   }
 
@@ -107,23 +124,27 @@ class ConfiguredRoutineStore(private val legacy: File) {
       require(array.length() <= 50)
       val values=(0 until array.length()).map { index ->
         val o=array.getJSONObject(index)
-        require(o.keys().asSequence().all { it in setOf("name", "commands", "id") })
+        require(o.keys().asSequence().all { it in setOf("name", "commands", "id", "origin") })
         val name=o.get("name");require(name is String && name.isNotBlank() && name.length<=100)
         val commands=o.getJSONArray("commands");require(commands.length() in 1..10)
         val id = if (o.has("id")) o.getString("id").also { require(UUID.fromString(it).toString() == it) }
           else UUID.randomUUID().toString()
+        val origin = if (o.has("origin")) RoutineOrigin.valueOf(o.getString("origin")) else RoutineOrigin.IMPORTED
         ConfiguredRoutine(name,(0 until commands.length()).map {PhoneCommandCodec.decode(commands.getJSONObject(it))}.also { steps ->
           require(steps.none {it is PhoneCommand.Platform && it.action in setOf(PlatformAction.ROUTINE_RUN,PlatformAction.ROUTINE_IMPORT)}) {"No se admiten rutinas anidadas ni importaciones dentro de rutinas"}
           require(steps.none(WorkflowRunner::isWeatherQuery)) {"Las consultas al SMN no forman parte de rutinas"}
-        }, id)
+          require(steps.none(UntilParser::carries)) {"Los modos «hasta que…» no forman parte de rutinas"}
+        }, id, origin)
       }
       require(values.map {PhoneCommandParser.normalize(it.name)}.distinct().size==values.size) {"Nombres de rutina duplicados"}
       require(values.map { it.id }.distinct().size == values.size) { "Identidades de rutina duplicadas" }
       return values
     }
-    fun encode(values:List<ConfiguredRoutine>, includeIds: Boolean = true):String = JSONArray(values.map {routine ->
+    fun encode(values:List<ConfiguredRoutine>, includeIds: Boolean = true, includeOrigin: Boolean = true):String = JSONArray(values.map {routine ->
       JSONObject().put("name",routine.name).put("commands",JSONArray(routine.commands.map(PhoneCommandCodec::encode)))
         .apply { if (includeIds) put("id", routine.id) }
+        // Only when it is not the default, so a file without demonstrated routines reads the same as before 1.48.0.
+        .apply { if (includeOrigin && routine.origin != RoutineOrigin.IMPORTED) put("origin", routine.origin.name) }
     }).toString()
   }
 }

@@ -10,6 +10,7 @@ import com.example.phone.PanelHistoryPolicy
 import com.example.phone.PhoneActionExecutor
 import com.example.phone.PhoneCommand
 import com.example.phone.PhoneRoute
+import com.example.phone.PlatformAction
 import com.example.session.SessionState
 import java.util.Calendar
 import kotlinx.coroutines.CoroutineScope
@@ -35,6 +36,8 @@ internal class ChainCoordinator(
     fun refuse(message: String)
     /** «Avisale a X que llego y …» (1.46.0): the message's card, with the other steps to run once it is sent. */
     fun arrival(command: PhoneCommand.Arrival)
+    /** «Modo cine y pausá la música» (1.48.0): the steps of a routine saved with «guardá eso como…»; null for any other. */
+    suspend fun demonstrated(name: String): List<PhoneCommand>?
   }
 
   private class Pending(val commands: List<PhoneCommand>, val repeatOf: String?, val generation: Long)
@@ -47,7 +50,18 @@ internal class ChainCoordinator(
 
   /** Runs [text] as a chain when it is one; false leaves the request on today's path, unchanged. */
   suspend fun tryChain(text: String): Boolean {
-    val chain = CompoundRequestParser.parse(text, Calendar.getInstance(), host::parsePart) ?: return false
+    val parsed = CompoundRequestParser.parse(text, Calendar.getInstance(), host::parsePart) ?: return false
+    // A saved routine takes its place with its own steps, in order (1.48.0). Any other routine is not chained.
+    val expanded = ArrayList<PhoneCommand>()
+    for (command in parsed.commands) {
+      if (command is PhoneCommand.Platform && command.action == PlatformAction.ROUTINE_RUN) {
+        val steps = host.demonstrated(command.argument.orEmpty())
+        if (steps == null) { host.refuse("Solo puedo encadenar las rutinas que guardaste con «guardá eso como…». No hice nada."); return true }
+        expanded += steps
+      } else expanded += command
+    }
+    if (expanded.size > MAX_STEPS) { host.refuse("Son demasiados pasos para un solo pedido. Pedilos por partes."); return true }
+    val chain = parsed.copy(commands = expanded)
     val arrivals = chain.commands.filterIsInstance<PhoneCommand.Arrival>()
     if (arrivals.size > 1) { host.refuse("Puedo avisar una llegada por vez. Pedímelas de a una."); return true }
     arrivals.singleOrNull()?.let { arrival ->
@@ -137,5 +151,7 @@ internal class ChainCoordinator(
   companion object {
     private val YES = listOf("si", "dale", "ejecutar", "confirmar", "confirmo", "ok", "hacelo")
     private val NO = listOf("no", "cancelar", "cancela", "dejalo")
+    /** A saved routine (8 steps at most) and two more orders. */
+    private const val MAX_STEPS = 10
   }
 }

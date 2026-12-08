@@ -25,6 +25,7 @@ object SettingsIndex {
     Section("answers", "Respuestas y sugerencias", "Voz e IA", "leer voz alta respuestas auriculares habitos sugerencias seguir escuchando"),
     Section("places", "Lugares", "Voz e IA", "casa trabajo wifi ubicacion llegar salir lugares"),
     Section("scenes", "Escenas", "Voz e IA", "escenas modo clase rodaje no molestar brillo timbre pasos terminar"),
+    Section("routines", "Rutinas", "Voz e IA", "rutinas guardar eso como modo cine pasos renombrar borrar"),
     Section("routes", "Cómo llegar", "Voz e IA", "cuanto tardo llevame ruta maps google routes clave auto colectivo caminando bici"),
     Section("proactive", "Sugerencias proactivas", "Voz e IA", "proactivas sugerir aviso paraguas notificaciones umbral"),
     Section("reminders", "Recordatorios", "Voz e IA", "recordame avisame cuando desbloquee auriculares cargador wifi bateria"),

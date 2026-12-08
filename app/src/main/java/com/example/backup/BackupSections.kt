@@ -8,6 +8,7 @@ import com.example.data.VolumeKeyTrigger
 import com.example.data.WhatsAppFlavor
 import com.example.phone.ConfiguredRoutine
 import com.example.phone.ConfiguredRoutineStore
+import com.example.phone.RoutineOrigin
 import com.example.phone.QuickActionMarks
 import com.example.phone.QuickMark
 import com.example.phone.PhoneCommandParser
@@ -306,8 +307,10 @@ class RoutinesSection(private val store: ConfiguredRoutineStore) : BackupSection
     if (routines.isEmpty()) return null
     // Keep the legacy routines and quick arrays readable by older versions.
     val ids = JSONObject().apply { routines.forEach { put(it.name, it.id) } }
-    return JSONObject().put("routines", JSONArray(ConfiguredRoutineStore.encode(routines, includeIds = false)))
-      .put("routineIds", ids).put("quick", JSONObject(QuickActionMarks.encode(quick)).getJSONArray("items"))
+    // 1.48.0: «guardá eso como…» travels beside them too, so an older version still reads the routines.
+    val origins = JSONObject().apply { routines.filter { it.origin != RoutineOrigin.IMPORTED }.forEach { put(it.name, it.origin.name) } }
+    return JSONObject().put("routines", JSONArray(ConfiguredRoutineStore.encode(routines, includeIds = false, includeOrigin = false)))
+      .put("routineIds", ids).put("routineOrigins", origins).put("quick", JSONObject(QuickActionMarks.encode(quick)).getJSONArray("items"))
   }
 
   override suspend fun describeCurrent(): String? = runCatching { store.read() }.getOrDefault(emptyList())
@@ -319,6 +322,11 @@ class RoutinesSection(private val store: ConfiguredRoutineStore) : BackupSection
     if (ids != null) for (index in 0 until array.length()) {
       val routine = array.optJSONObject(index) ?: continue
       ids.optString(routine.optString("name")).takeIf(String::isNotBlank)?.let { routine.put("id", it) }
+    }
+    val origins = json.optJSONObject("routineOrigins")
+    if (origins != null) for (index in 0 until array.length()) {
+      val routine = array.optJSONObject(index) ?: continue
+      origins.optString(routine.optString("name")).takeIf { it in RoutineOrigin.entries.map(RoutineOrigin::name) }?.let { routine.put("origin", it) }
     }
     return try { ConfiguredRoutineStore.decode(array.toString()) }
       catch (error: IllegalArgumentException) { throw IllegalArgumentException(error.message?.takeIf { it.length < 120 } ?: "Hay rutinas no válidas.") }

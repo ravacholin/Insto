@@ -173,7 +173,8 @@ object RequestSafetyPolicy {
     if (onlyProhibits(text) || forbidsTheOrder(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED)
     val command = PhoneCommandParser.canonicalRequest(s)
     // «Avisale a Laura cuándo llego» (1.46.0) asks for the time of arrival: that «cuando» is not a condition.
-    if (conditionClause.containsMatchIn(withoutArrivalWhen(command, s)))
+    // «No molestar hasta que llegue a casa» (1.48.0): only that exact form, with a known condition, is not refused.
+    if (conditionClause.containsMatchIn(withoutArrivalWhen(command, s)) && !UntilParser.accepts(command))
       return Refusal("El pedido contiene una condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.",
         RejectionReason.BLOCKING_CONDITION)
     if (routeRestriction.containsMatchIn(s))

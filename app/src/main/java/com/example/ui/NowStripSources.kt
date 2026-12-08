@@ -20,7 +20,8 @@ import com.example.phone.UserReminders
 internal object NowStripSources {
   fun read(context: Context, now: Long = System.currentTimeMillis()): List<NowStrip.Item> {
     val app = context.applicationContext
-    val mode = runCatching { TemporaryModeManager(app).read()?.let { it.kind to it.expiresAt } }.getOrNull()
+    val modeLease = runCatching { TemporaryModeManager(app).read() }.getOrNull()
+    val mode = modeLease?.let { it.kind to it.expiresAt }
     val entries = runCatching { PanelHistory.recent(app) }.getOrDefault(emptyList())
     val running = DayBriefing.running(entries, mode, now)
     val pending = runCatching { PendingRequestStore.of(app).list() }.getOrDefault(emptyList())
@@ -34,9 +35,20 @@ internal object NowStripSources {
     val scene = runCatching { com.example.phone.SceneRunner(app).active() }.getOrNull()?.let { lease ->
       val until = if (lease.endsAt > 0) lease.endsAt else NowStrip.OPEN_ENDED
       NowStrip.Item("scene:${lease.startedAt}", NowStrip.Kind.SCENE, com.example.phone.SceneText.title(lease.name), until, detail = lease.name)
+        .let { item -> lease.until?.let { condition(app, item, it, now) } ?: item }
     }
-    val items = NowStrip.build(running, pending, reminders, now)
+    // 1.48.0: a mode that ends «hasta que…» says its condition, or that it can no longer watch it.
+    val items = NowStrip.build(running, pending, reminders, now).map { item ->
+      val until = modeLease?.until
+      if (item.kind == NowStrip.Kind.MODE && until != null) condition(app, item, until, now) else item
+    }
     return if (scene == null || scene.until <= now) items else (items + scene).sortedWith(compareBy<NowStrip.Item>({ it.until }, { it.kind.ordinal }))
+  }
+
+  private fun condition(app: Context, item: NowStrip.Item, until: com.example.phone.UntilCondition, now: Long): NowStrip.Item {
+    val watched = runCatching { com.example.phone.UntilWatch.watchable(app, until, now) }.getOrDefault(true)
+    return item.copy(condition = com.example.phone.UntilText.condition(until),
+      blind = if (watched) null else com.example.phone.UntilText.blind(until, item.until))
   }
 
   /** «Pausar» a reminder from the strip: the same change as Ajustes → Recordatorios. */

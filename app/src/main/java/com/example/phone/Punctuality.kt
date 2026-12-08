@@ -21,6 +21,8 @@ import org.json.JSONObject
 object Punctuality {
   enum class Kind(val label: String) {
     REMINDER("Recordatorios"), INSTINCT_ORDER("Órdenes programadas"), PLAN_TICK("Planes"), TEMPORARY_MODE("Fin del modo temporal"),
+    /** 1.48.0: from the condition of «hasta que…» (the event's end, the place, the headphones) to the end of the mode. */
+    UNTIL_CONDITION("Fin por condición («hasta que…»)"),
   }
 
   data class Sample(val delayMillis: Long, val exact: Boolean)

@@ -121,6 +121,8 @@ internal object InstinctContextScheduler {
 
   fun signal(context: Context, unlock: Boolean = false) {
     val app = context.applicationContext
+    // 1.48.0: a mode or a scene that ends «hasta que…» hears the same signals, whatever the rules and reminders.
+    UntilWatch.signal(app)
     // 1.38.0: the person's reminders work with «Recibir órdenes» off; [evaluate] skips Instinct's rules then.
     if (!InstinctProposalSettings(app).isEnabled() && !UserReminders.mayBeActive(app)) return
     if (InstinctExecutions.existingJournal(app) == null) return

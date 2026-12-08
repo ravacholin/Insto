@@ -1,3 +1,73 @@
+# Insto 1.48.0
+
+Versión Android 66. Dos funciones que reutilizan lo que ya estaba, sin módulos ni almacenes nuevos: el historial del
+panel (`PanelHistory`, `PanelHistoryPolicy.Replay`), las rutinas configuradas (`ConfiguredRoutineStore`), los pedidos
+encadenados (`ChainCoordinator`), las escenas y los modos temporales con su foto y su restauración (`SceneLease`,
+`ModeLease`), los disparadores de lugares, calendario y auriculares de los recordatorios y de Instinct, la tarjeta de
+resultado, la franja «Ahora», el Centro de salud y el catálogo «¿Qué podés hacer?». Misma estética.
+
+## «Guardá eso como…»
+
+- **Rutinas armadas haciendo las cosas.** Hacés algunas acciones con Insto y decís «guardá eso como modo cine»,
+  «guardá lo que hice como llegué» o «acordate de esto como modo lectura». «Eso» son las acciones del panel
+  terminadas bien en los últimos 10 minutos, como mucho 8, en orden; la misma acción repetida seguida cuenta una vez.
+  Si no hay ninguna: «No hice nada en los últimos minutos para guardar.»
+- **Nunca se guarda a ciegas.** Una tarjeta muestra el nombre (editable) y cada paso con su casilla. Lo que no puede
+  repetirse igual cualquier día aparece tachado con el motivo («tiene hora fija», «es una alarma: podría duplicarse»,
+  «ya pasó») y no entra. Sin pasos marcados, «Guardar» queda apagado. Si el nombre ya existe: «Ya tenés “modo
+  cine”. ¿Reemplazarla?».
+- **Nombres:** la misma regla que las frases enseñadas. Nada que ya signifique otra acción, ni una frase aprendida, ni
+  el nombre de una escena.
+- **Por voz:** «modo cine», «activá modo cine», también encadenado («modo cine y pausá la música»). Corre por el mismo
+  camino que los pedidos encadenados: una confirmación si algún paso la pide, la tarjeta con cada paso y «Deshacer»
+  donde ya existía. «Borrá la rutina modo cine» pregunta antes de borrar.
+- **Ajustes › Rutinas:** ver los pasos, renombrar, quitar pasos y borrar. Viajan en la copia de seguridad, en la
+  sección de rutinas (el origen va aparte, así una versión anterior las sigue leyendo).
+- **Instinct:** una rutina guardada así no queda habilitada; se enciende en el mismo lugar que las demás
+  (Propuestas de Instinct › Rutinas para Instinct) y solo entonces aparece en su catálogo vivo.
+- **Almacén:** `ConfiguredRoutine` suma `origin` (`USER_DEMONSTRATED`); un archivo sin ese campo se lee como antes.
+
+## «Hasta que…»
+
+- **Modos que terminan por contexto.** «No molestar hasta que termine la clase», «silencio hasta que salga del
+  trabajo», «modo rodaje hasta que llegue a casa», «modo clase hasta que me saque los auriculares». Para los modos
+  temporales (silencio, No molestar, volumen multimedia) y las escenas; nada más. «Vibración hasta las 13» sigue
+  como estaba, por hora.
+- **Solo disparadores que ya existían:** el fin del evento en curso, o del próximo que empieza en 10 minutos o menos
+  (solo calendarios propios: nunca suscripciones, eventos de todo el día ni rechazados; si hay dos, chips para elegir;
+  si no hay ninguno, «No veo ningún evento ahora.» y no hace nada); llegar a casa o al trabajo, o salir (con el margen
+  de 3 minutos de siempre); desconectar los auriculares. Cualquier otra condición («hasta que llueva») se rechaza con
+  ejemplos. Solo se abrió la forma exacta «[modo o escena] hasta que [condición conocida]»; el resto de los «hasta
+  que» sigue rechazado y las negaciones e hipótesis pasan por `RequestSafetyPolicy` como siempre.
+- **Tope innegociable:** un evento, su fin más 15 minutos; un lugar o los auriculares, 4 horas. Lo que llegue primero
+  termina el modo. La tarjeta lo dice: «No molestar hasta que llegues a casa (o 4 h como máximo, 18:40).» Si la
+  condición ya se cumple al pedirlo («ya estás en casa»), no cambia nada.
+- **Al terminar** se devuelve solo lo que sigue como lo dejó el modo (un cambio a mano en el medio se respeta), igual
+  que con duración. «Deshacer» y «Terminar ahora» como siempre.
+- **Franja «Ahora»:** muestra la condición; si ya no se puede vigilar (se revocó el permiso, se borró el evento o el
+  lugar), sigue hasta el tope y avisa: «No puedo ver cuándo llegás; termina 18:40.»
+- **Sin servicio ni receiver nuevos:** la condición se guarda junto al lease (escritura atómica en
+  `noBackupFilesDir`) y la leen las mismas señales que disparan los recordatorios por estado y los disparadores de
+  Instinct, más la alarma del propio modo, que se vuelve a armar tras reiniciar, actualizar o cambiar la hora.
+- **Cruce:** si arranca otro modo o escena del mismo tipo rige la regla de siempre (otro modo temporal se rechaza;
+  otra escena reemplaza a la anterior), y la condición del anterior se va con él.
+- **Instinct** no puede crear terminaciones por condición en esta versión; tampoco entran en rutinas.
+
+## Centro de salud
+
+- Contadores sin nombres ni textos: modos terminados por condición, por tope y a mano, y rutinas guardadas.
+- **Puntualidad:** nuevo tipo «Fin por condición», la demora entre la condición y el fin del modo.
+
+## Catálogo
+
+- «¿Qué podés hacer?»: «Guardar lo que hiciste como rutina» y «Modos hasta que pase algo».
+
+## Pruebas
+
+- JVM livianas, con reloj fijo: `RoutineDemonstrationTest` (selección de «eso», nombres que chocan, codec con el
+  origen y compatibilidad hacia atrás) y `UntilConditionsTest` (gramática, condiciones rechazadas, negaciones, tope,
+  «lo que llegue primero», restauración parcial y cruce de leases).
+
 # Insto 1.47.0
 
 Versión Android 65. Insto Ambient e Insto Context: Insto entiende mejor las circunstancias y a qué te referís, sin

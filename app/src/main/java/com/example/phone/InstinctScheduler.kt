@@ -128,6 +128,8 @@ object InstinctScheduler {
     val app = context.applicationContext
     // The person's reminders (1.38.0) hear the unlock with «Recibir órdenes» off too; the signal itself checks.
     if (event == PhoneEvent.UNLOCK) InstinctContextScheduler.signal(app, unlock = true)
+    // 1.48.0: «modo clase hasta que me saque los auriculares», with «Recibir órdenes» off too.
+    if (event == PhoneEvent.HEADPHONES_OFF) UntilWatch.signal(app)
     if (!InstinctProposalSettings(app).isEnabled()) return
     InstinctPlanEngine.onPhoneEvent(app, event)
     val matching = runCatching { store(app).pending() }.getOrDefault(emptyList()).filter { InstinctTriggers.fires(it.trigger, event) }

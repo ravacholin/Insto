@@ -478,7 +478,7 @@ private fun InstinctRoutineSwitches(revision: Int, onChange: () -> Unit) {
   val access = remember(revision) { grants.access() }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_routines")) {
     Text("Rutinas para Instinct", style = MaterialTheme.typography.bodyLarge)
-    SettingsDescription(if (routines.isEmpty()) "No hay rutinas configuradas. Importá una para que Instinct pueda pedirla por su nombre."
+    SettingsDescription(if (routines.isEmpty()) "No hay rutinas configuradas. Importá una, o guardá una diciendo «guardá eso como…», para que Instinct pueda pedirla por su nombre."
       else "Instinct puede pedir «#insto ejecutar la rutina <nombre>» solo para las que enciendas acá. Si la rutina cambia, se apaga sola.")
     routines.forEach { routine ->
       val blocker = com.example.phone.InstinctRoutines.blocker(routine)

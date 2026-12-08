@@ -111,7 +111,11 @@ object CompoundChainPolicy {
     is PhoneCommand.Settings, is PhoneCommand.Camera, is PhoneCommand.ClockList, is PhoneCommand.Scene -> true
     // «Avisale a Laura que llego y llevame…» (1.46.0): the message waits on its card; the other steps run once it is sent.
     is PhoneCommand.Arrival -> true
-    is PhoneCommand.Platform -> command.action in setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON,
+    // 1.48.0: a routine saved with «guardá eso como…» joins a chain by its name; [com.example.ui.ChainCoordinator] puts
+    // its steps in its place, and refuses any other routine.
+    is PhoneCommand.Platform -> if (command.action == PlatformAction.ROUTINE_RUN)
+      command.argument?.let { RoutineDemonstration.key(it) in RoutineVoice.names } == true
+      else command.action in setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON,
       PlatformAction.DND_ON, PlatformAction.DND_OFF, PlatformAction.BRIGHTNESS)
     // A route answers on its own card (1.45.0); «llevame» is a Navigate.
     is PhoneCommand.Dial, is PhoneCommand.SavePlace, is PhoneCommand.Stopwatch, is PhoneCommand.Route -> false
@@ -150,7 +154,8 @@ object CompoundChainPolicy {
       ModeKind.DND -> "No molestar"
       ModeKind.SILENT -> "Silencio"
       ModeKind.MEDIA_VOLUME -> "Volumen ${command.percent} %"
-    } + (command.deadlineMillis?.let { " hasta las " + clock(it) } ?: " ${duration(command.seconds)}")
+    } + (command.until?.let { " hasta que " + UntilText.condition(it) } ?: command.deadlineMillis?.let { " hasta las " + clock(it) }
+      ?: " ${duration(command.seconds)}")
     PhoneCommand.EndMode -> "Fin del modo temporal"
     is PhoneCommand.Volume -> when (command.operation) {
       VolumeOp.SET -> "Volumen ${command.percent} %"
@@ -179,7 +184,7 @@ object CompoundChainPolicy {
       MediaOp.RESUME_LAST -> "Lo que escuchabas"
     }
     is PhoneCommand.Scene -> (if (command.end) "Fin de " else "") + SceneText.title(command.name) +
-      (if (command.seconds > 0) " ${duration(command.seconds)}" else "")
+      (command.until?.let { " hasta que " + UntilText.condition(it) } ?: if (command.seconds > 0) " ${duration(command.seconds)}" else "")
     is PhoneCommand.OpenApp -> command.name.replaceFirstChar { it.titlecase(Locale.ROOT) }
     else -> summary(command)
   }

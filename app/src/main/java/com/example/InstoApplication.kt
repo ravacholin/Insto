@@ -40,6 +40,8 @@ open class InstoApplication:Application() {
   // 1.45.0: the scenes' names for the grammar and the default travel mode, read once off the main thread.
   BackgroundScope.scope.launch {
    runCatching { com.example.phone.SceneStore(this@InstoApplication).warm() }
+   // 1.48.0: the routines saved with «guardá eso como…» answer by their name.
+   runCatching { com.example.phone.RoutineVoice.publish(com.example.phone.PanelHistory.routines(this@InstoApplication).read()) }
    runCatching { com.example.phone.RouteSettings(this@InstoApplication).warm() }
   }
   // Sugerencias proactivas (1.46.0): its alarm armed again (its own worker); disarmed when both switches are off.

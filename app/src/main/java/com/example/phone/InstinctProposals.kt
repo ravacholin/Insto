@@ -167,6 +167,8 @@ object InstinctProposalValidator {
       ?: return ProposalCheck.Invalid(order, if (isQuestion) ProposalCheck.Reason.UNSAFE else ProposalCheck.Reason.NOT_LOCAL)
     if (isQuestion && !WorkflowRunner.isWeatherQuery(command))
       return ProposalCheck.Invalid(order, ProposalCheck.Reason.UNSAFE)
+    // 1.48.0: Instinct cannot start a mode that ends «hasta que…»; only the person, from the panel.
+    if (UntilParser.carries(command)) return ProposalCheck.Invalid(order, ProposalCheck.Reason.FORBIDDEN)
     val reviewed = SemanticCommandGuard.review(InterpretationRequest(order, now = now), InterpretationResult.Direct(command))
     if (reviewed !is InterpretationResult.Direct || reviewed.command != command)
       return ProposalCheck.Invalid(order, ProposalCheck.Reason.SEMANTIC)

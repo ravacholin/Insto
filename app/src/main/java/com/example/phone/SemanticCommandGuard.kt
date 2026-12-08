@@ -254,7 +254,8 @@ object SemanticCommandGuard {
 
   private fun durationOf(command: PhoneCommand, now: Calendar): Int? = when (command) {
     is PhoneCommand.Timer -> command.seconds
-    is PhoneCommand.TemporaryMode -> command.seconds.takeIf { command.deadlineMillis == null }
+    // 1.48.0: «hasta que…» carries its cap, not a duration the person said.
+    is PhoneCommand.TemporaryMode -> command.seconds.takeIf { command.deadlineMillis == null && command.until == null }
     is PhoneCommand.CalendarEvent -> ((command.endMillis - command.beginMillis) / 1000).toInt()
     else -> null
   }
@@ -271,7 +272,7 @@ object SemanticCommandGuard {
 
   private fun clockOf(command: PhoneCommand, now: Calendar): Pair<Int, Int>? = when (command) {
     is PhoneCommand.Alarm -> command.hour to command.minute
-    is PhoneCommand.TemporaryMode -> command.deadlineMillis?.let { local(it, now) }
+    is PhoneCommand.TemporaryMode -> command.deadlineMillis?.takeIf { command.until == null }?.let { local(it, now) }
       ?.let { it.get(Calendar.HOUR_OF_DAY) to it.get(Calendar.MINUTE) }
     is PhoneCommand.CalendarEvent -> local(command.beginMillis, now).let { it.get(Calendar.HOUR_OF_DAY) to it.get(Calendar.MINUTE) }
     else -> null
@@ -279,7 +280,7 @@ object SemanticCommandGuard {
 
   private fun dateOf(command: PhoneCommand, now: Calendar): String? = when (command) {
     is PhoneCommand.Alarm -> command.date
-    is PhoneCommand.TemporaryMode -> command.deadlineMillis?.let { CalendarSelection.iso(local(it, now)) }
+    is PhoneCommand.TemporaryMode -> command.deadlineMillis?.takeIf { command.until == null }?.let { CalendarSelection.iso(local(it, now)) }
     is PhoneCommand.CalendarEvent -> CalendarSelection.iso(local(command.beginMillis, now))
     else -> null
   }
