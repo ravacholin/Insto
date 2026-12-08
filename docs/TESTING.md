@@ -20,6 +20,7 @@ Un solo punto de entrada, `scripts/test.sh`. Elegí el conjunto más chico que c
 | `scripts/test.sh advisory` | el nivel informativo de CI: flujos con Robolectric y reglas de código | ~5 min |
 | `scripts/test.sh core` | `scripts/test-phone-core.py`: el núcleo sin Android SDK (ya no está en CI) | ~1 min (compila) |
 | `bash scripts/test-test-sh.sh` | las pruebas de `scripts/test.sh` mismo, con dobles de `curl` y Gradle (sin red) | ~2 s |
+| `bash scripts/test-bootstrap-dev.sh` | las pruebas de `scripts/bootstrap-dev.sh`, con dobles (sin red) | ~2 s |
 
 `changed` toma cada `Foo.kt` cambiado en `app/src/main` y corre `*Foo*Test`; los tests cambiados corren tal cual.
 Un archivo sin prueba propia no es un error. Si no cambió Kotlin pero sí el build (`app/`, `gradle/`, archivos
@@ -27,6 +28,10 @@ Un archivo sin prueba propia no es un error. Si no cambió Kotlin pero sí el bu
 
 En local alcanza con las pruebas del cambio: la validación completa la hace CI en cada PR (la puerta bloqueante es la
 misma invocación que `scripts/test.sh ci`). Ver [`../AGENTS.md`](../AGENTS.md).
+
+Para preparar un entorno una sola vez (distribución de Gradle, SDK, dependencias e imágenes de Robolectric) y que
+las corridas siguientes no descarguen nada: `scripts/bootstrap-dev.sh`, ver
+[`CLOUD-ENVIRONMENTS.md`](CLOUD-ENVIRONMENTS.md). Si el entorno está frío, `scripts/test.sh` lo avisa.
 
 Por debajo son propiedades de Gradle (`-PinstoTests=jvm|robolectric|blocking|advisory|all`); usalas a través de
 `scripts/test.sh`, que agrega el SDK, la clave debug y los repositorios. Una clase es «Robolectric» si su archivo

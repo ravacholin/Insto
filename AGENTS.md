@@ -28,6 +28,10 @@ corre `lintDebug`, las pruebas de lógica (`-PinstoTests=blocking`) y los cheque
 
 - `scripts/test.sh` necesita Java 21 y el Android SDK (`platforms;android-36.1`, `build-tools;36.0.0`) en
   `local.properties`, `ANDROID_HOME` o `/root/android-sdk`. Si falta, instalalo antes de correr pruebas.
+- `scripts/bootstrap-dev.sh` prepara todo eso una vez (distribución de Gradle, SDK, dependencias; `--robolectric`
+  suma las imágenes) y no descarga nada si ya está hecho. Si `scripts/test.sh` avisa que el entorno está frío,
+  corrélo. Va en el script de preparación de la plataforma, no en hooks de inicio de sesión:
+  [`docs/CLOUD-ENVIRONMENTS.md`](docs/CLOUD-ENVIRONMENTS.md).
 - Maven Central responde 403/429 en la nube: ahí `scripts/test.sh` resuelve Central por el espejo de Google sin
   consultar nada. `INSTO_MAVEN_MIRROR=1|0` fuerza o desactiva el espejo; fuera de la nube la decisión se toma una vez
   y queda en `.gradle/insto-maven-repos`.
