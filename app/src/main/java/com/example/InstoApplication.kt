@@ -54,6 +54,7 @@ open class InstoApplication:Application() {
   BackgroundScope.scope.launch { runCatching { com.example.phone.InstinctCatalogPublisher.changed(this@InstoApplication) } }
   // «Callar alarma con la voz» (1.25.0): an alarm volume left lowered by a process that died is restored.
   runCatching {com.example.alarmvoice.AlarmVolumeDucker.restoreLeftover(this)}
+  runCatching {com.example.clock.TimerAlarmVolume.restore(this)}
  }
  /**
   * Memory pressure: the shared Vosk model (~40 MB native) is closed if nothing is using it. A lease in use (a ringing
