@@ -29,7 +29,8 @@ object WordFlightMatch {
   )
 
   private val word = Regex("[\\p{L}\\p{N}]+")
-  private val writtenTime = Regex("(?<![\\d:])(\\d{1,2})[:.](\\d{2})(?![\\d:])")
+  // «[.:]», never «[:.]»: Android's ICU reads «[:» as the start of a POSIX class («[:alpha:]») and throws at class load.
+  private val writtenTime = Regex("(?<![\\d:])(\\d{1,2})[.:](\\d{2})(?![\\d:])")
   private val writtenDuration = Regex("(?<![\\p{L}\\p{N}])(\\d+)\\s*(h|hs|min|s|seg)(?![\\p{L}\\p{N}])")
 
   private data class Token(val start: Int, val end: Int, val norm: String)
