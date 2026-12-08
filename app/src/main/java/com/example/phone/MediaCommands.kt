@@ -22,6 +22,11 @@ internal object MediaCommandParser {
   private val back = Regex("^(?:atrasa|atrasale|retrocede|rebobina|volve|atrasar|retroceder)(?: $WHAT)?(?: para atras)? (${CommandDuration.PATTERN})$")
   private val status = Regex("^(?:que (?:esta sonando|suena|estoy escuchando|cancion (?:es esta|esta sonando|suena|es)|tema (?:es este|esta sonando|suena))|" +
     "quien canta(?: esto| esta cancion)?|que es esto que suena)$")
+  /**
+   * 1.50.0: «reanudá Spotify», «seguí con la música en YouTube»: the named app's session continues (PLAY on it), never
+   * another app's and never a new title.
+   */
+  private val playApp = Regex("^(?:reanuda|segui|continua|retoma)(?: con)?(?: (?:la musica|la reproduccion|el tema|la cancion)(?: de| en)?)? (spotify|youtube)$")
   // «Seguí con lo que estaba escuchando» continues the current session (PLAY), so it is not a resume of the last app.
   private val resume = Regex("^(?:pone|volve a poner|retoma|pone de nuevo) lo que (?:estaba|estuve|estabamos) escuchando$")
 
@@ -37,6 +42,10 @@ internal object MediaCommandParser {
     if (pause.matches(text)) return media(MediaOp.PAUSE)
     if (stop.matches(text)) return media(MediaOp.STOP)
     if (play.matches(text)) return media(MediaOp.PLAY)
+    playApp.matchEntire(text)?.let { m ->
+      val app = MediaApp.entries.first { it.label.equals(m.groupValues[1], ignoreCase = true) }
+      return PhoneRoute.Local(PhoneCommand.Media(MediaOp.PLAY, app.packageName))
+    }
     if (next.matches(text)) return media(MediaOp.NEXT)
     if (previous.matches(text)) return media(MediaOp.PREVIOUS)
     forward.matchEntire(text)?.let { return seek(MediaOp.SEEK_FORWARD, it.groupValues[1]) }

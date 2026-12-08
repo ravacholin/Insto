@@ -191,6 +191,13 @@ internal class PanelActionResults(
   /** 1.45.0: the live media card (what plays, its buttons) and a scene's card (its steps, countdown and fix). */
   private fun decorate(command: PhoneCommand, result: PhoneActionResult, observation: Observation, card: ActionResultCard): ActionResultCard =
     when (command) {
+      // 1.50.0: a confirmed playback shows the live media card of the app that plays it.
+      is PhoneCommand.MusicSearch -> {
+        val pkg = com.example.phone.MediaNow.packageOf(result.executionData)
+        val media = pkg?.takeIf { observation.verdict == OutcomeVerdict.VERIFIED }
+          ?.let { runCatching { com.example.phone.MediaNow.snapshot(app, it) }.getOrNull() }
+        if (media == null) card else card.copy(media = media)
+      }
       is PhoneCommand.Media -> {
         val pkg = com.example.phone.MediaNow.packageOf(result.executionData)
         val media = pkg?.let { runCatching { com.example.phone.MediaNow.snapshot(app, it) }.getOrNull() }

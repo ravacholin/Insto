@@ -7,6 +7,7 @@ object ActionResources {
 
   class Reservation internal constructor(internal val command: PhoneCommand, private val keys: Set<String>) : AutoCloseable {
     private var started = false
+    internal fun keysHeld(): Set<String> = keys
     private var closed = false
 
     internal fun start(command: PhoneCommand): Boolean = synchronized(lock) {
@@ -19,14 +20,27 @@ object ActionResources {
       synchronized(lock) {
         if (closed) return
         closed = true
-        keys.forEach { owners.remove(it) }
+        // A reservation that yielded ([yieldsTo]) may close late: it never releases what another one holds now.
+        keys.forEach { if (owners[it] === this) owners.remove(it) }
       }
     }
+
+    /**
+     * 1.50.0: a playback request already sent only waits to be checked; a newer media order takes its place instead of
+     * being refused as busy («Reproducí Billordo» and then «Pausá Spotify»). Its follow-up stops ([MediaPlaybackGate]).
+     */
+    internal fun yieldsTo(next: PhoneCommand): Boolean = started && command is PhoneCommand.MusicSearch &&
+      (next is PhoneCommand.MusicSearch || next is PhoneCommand.Media && next.operation != MediaOp.STATUS)
   }
 
   internal fun acquire(command: PhoneCommand): Reservation? = synchronized(lock) {
     val keys = resources(command)
-    if (keys.any(owners::containsKey)) return@synchronized null
+    val holders = keys.mapNotNull(owners::get).toSet()
+    if (holders.any { !it.yieldsTo(command) }) return@synchronized null
+    if (holders.isNotEmpty()) {
+      MediaPlaybackGate.supersede("otra orden multimedia")
+      holders.forEach { holder -> holder.keysHeld().forEach { if (owners[it] === holder) owners.remove(it) } }
+    }
     Reservation(command, keys).also { reservation -> keys.forEach { owners[it] = reservation } }
   }
 

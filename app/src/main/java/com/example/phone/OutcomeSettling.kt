@@ -28,6 +28,9 @@ object OutcomeSettling {
       // A media app may take the order through an intent (a handoff) and still report it through its session.
       is PhoneCommand.Media -> if ((ran || result.outcome == PhoneActionOutcome.HANDOFF) &&
         command.operation in setOf(MediaOp.PLAY, MediaOp.PAUSE, MediaOp.STOP)) MEDIA_MILLIS else 0
+      // 1.50.0: a playback request sent to an app waits for its session ([MediaPlaybackCoordinator.follow]).
+      is PhoneCommand.MusicSearch -> if (result.outcome == PhoneActionOutcome.HANDOFF &&
+        PlaybackDispatch.of(result.executionData)?.awaits == true) MediaPlaybackCoordinator.PLAYBACK_MILLIS else 0
       is PhoneCommand.Platform -> if (ran && command.action in setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF,
           PlatformAction.VIBRATE_ON, PlatformAction.DND_ON, PlatformAction.DND_OFF)) PLATFORM_MILLIS else 0
       else -> 0

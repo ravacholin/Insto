@@ -94,14 +94,8 @@ internal class EverydayCommandParser(private val now: () -> Calendar) {
     match("(?:busca|encontra|mostra)\\s+en\\s+(youtube|spotify)\\s+(.+)")?.let {
       return platformSearch(it.groupValues[1], r.capture(it, 2))
     }
-    match("(?:reproduci|pone)\\s+(.+?)\\s+en\\s+(youtube|spotify)[.!?]*")?.let {
-      if (r.text.startsWith("pone ") && Regex("^(?:el |la )?(?:volumen|brillo|sonido|modo)\\b").containsMatchIn(it.groupValues[1]))
-        return PhoneRoute.Unsupported("Ese ajuste no se puede aplicar a una sola aplicación.")
-      val app = MediaApp.entries.first { app -> app.label.equals(it.groupValues[2], ignoreCase = true) }
-      val query = r.capture(it, 1).removeSurrounding("\"").removeSurrounding("“", "”").removeSurrounding("«", "»").trim()
-      if (query.length !in 1..2000) return PhoneRoute.Unsupported("Indicá un título válido para reproducir en ${app.label}.")
-      return local(PhoneCommand.MusicSearch(query, app))
-    }
+    // 1.50.0: orders to play (an artist, a track, an album, a playlist), never a search.
+    MusicRequestParser.parse(r)?.let { return it }
     match("(?:busca|encontra|mostra)\\s+en\\s+(?:google\\s+)?maps\\s+(.+)")?.let {
       return local(PhoneCommand.MapSearch(r.capture(it, 1)))
     }
@@ -122,9 +116,6 @@ internal class EverydayCommandParser(private val now: () -> Calendar) {
     }
     match("abri\\s+(?:la\\s+)?camara(?:\\s+(para grabar|en modo video|de video))?[.!?]*")?.let {
       return local(PhoneCommand.Camera(it.groupValues[1].isNotEmpty()))
-    }
-    match("(?:pone|reproduci)\\s+(?:la\\s+)?(?:musica(?: de)?|cancion|playlist)\\s+(.+)")?.let {
-      return local(PhoneCommand.MusicSearch(r.capture(it, 1)))
     }
     CalendarRequestParser(now).parse(r)?.let { return it }
     val incomplete = listOf(

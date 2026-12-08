@@ -36,7 +36,10 @@ class MediaControllerAdapter(private val context: Context) {
       MediaResolution.Choose -> return PhoneActionResult("¿Qué aplicación querés controlar?", appOptions = sessions.map {
         AppOption(appLabel(it.packageName), it.packageName)
       }.distinctBy { it.packageName }, outcome = PhoneActionOutcome.NEEDS_INPUT)
-      MediaResolution.Missing -> return if (command.operation == MediaOp.PLAY) resumeLast(sessions)
+      // An app named («reanudá Spotify») is never resumed through another app's session or the last app used.
+      MediaResolution.Missing -> return if (command.operation == MediaOp.PLAY && command.packageName != null)
+        PhoneActionResult("No encontré una reproducción de ${appLabel(command.packageName)} para reanudar.", outcome = PhoneActionOutcome.REJECTED)
+        else if (command.operation == MediaOp.PLAY) resumeLast(sessions)
         else PhoneActionResult("No encontré una sesión multimedia compatible activa. Abrí tu aplicación de música y volvé a intentar.", outcome = PhoneActionOutcome.REJECTED)
       MediaResolution.Ambiguous -> return PhoneActionResult("Hay varias sesiones de una misma app. Seleccioná la reproducción desde esa app antes de continuar.", outcome = PhoneActionOutcome.REJECTED)
       MediaResolution.Unsupported -> return PhoneActionResult("Esa sesión no permite esta operación.", outcome = PhoneActionOutcome.REJECTED)
@@ -109,14 +112,6 @@ class MediaControllerAdapter(private val context: Context) {
       PhoneActionResult("$what: se lo pasé a la app que suena. $WITHOUT_ACCESS", outcome = PhoneActionOutcome.HANDOFF)
     } catch (_: Exception) {
       null
-    }
-  }
-
-  internal fun playFromSearch(app: MediaApp, query: String): PhoneActionResult? {
-    val session = activeSessions()?.filter { it.packageName == app.packageName }?.singleOrNull() ?: return null
-    if ((session.playbackState?.actions ?: 0L) and PlaybackState.ACTION_PLAY_FROM_SEARCH == 0L) return null
-    return dispatch("Pedido de reproducción enviado a ${app.label}.", app.packageName) {
-      session.transportControls.playFromSearch(query, null)
     }
   }
 
@@ -211,6 +206,8 @@ object MediaNow {
 
   /** A button of the live card: previous, play or pause, next. False when the session is gone. */
   fun control(context: Context, packageName: String, op: MediaOp): Boolean = runCatching {
+    // A tap on the card is a new media order: a playback request still being checked stops acting.
+    MediaPlaybackGate.supersede("control de la tarjeta")
     val controller = sessions(context)?.firstOrNull { it.packageName == packageName } ?: return false
     val controls = controller.transportControls
     when (op) {

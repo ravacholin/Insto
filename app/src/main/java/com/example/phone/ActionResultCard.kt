@@ -133,7 +133,10 @@ object ResultCardText {
     return when (verdict) {
       OutcomeVerdict.NOT_ACHIEVED -> ActionResultCard(verdict, title(verdict), summary.ifBlank { clean },
         reason = detail.trim().takeIf { it.isNotEmpty() && it != summary } ?: clean.takeIf { it.isNotEmpty() } ?: "sin motivo conocido")
-      else -> ActionResultCard(verdict, title(verdict), clean.ifBlank { summary }, undoUntil = undoUntil)
+      // 1.50.0: a playback request says what was observed («Reproduciendo…», «Envié la solicitud…, pero…»), not «pedí».
+      else -> ActionResultCard(verdict, title(verdict),
+        detail.trim().takeIf { command is PhoneCommand.MusicSearch && it.isNotEmpty() && it != ActionOutcomeRules.HANDED_OFF }
+          ?: clean.ifBlank { summary }, undoUntil = undoUntil)
     }
   }
 

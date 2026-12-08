@@ -297,8 +297,9 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
       }
       parsed("music", IntentCategory.MEDIA, "Solicitar la reproducción por título en una aplicación compatible",
         "reproducir De música ligera en Spotify", "reproducir De música ligera en YouTube", "music", "¿Qué querés escuchar?",
-        listOf(p("query"), p("app", "SPOTIFY/YOUTUBE", false)), "MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH o MediaSession",
-        result = "Se solicita reproducción y, si la app elegida no admite el pedido, se abre su búsqueda",
+        listOf(p("query"), p("app", "SPOTIFY/YOUTUBE", false)),
+        "MediaSession.TransportControls.playFromSearch o MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH",
+        result = "Se pide la reproducción y se comprueba en la sesión multimedia qué suena; si la app no admite el pedido, se abre su búsqueda sin presentarla como reproducción",
         decisionDescription = "Reproducir canción, artista o lista con la app indicada, si la hay. Ej.: «Poné algo de los Beatles».") { it is PhoneCommand.MusicSearch }
       parsed("navigate",IntentCategory.NAVIGATION,"Iniciar ruta al destino con modo de viaje admitido","llevame a Córdoba","navegá a Córdoba","navigate","¿A dónde querés ir?",listOf(p("destination"),p("mode","DRIVING/WALKING/BICYCLING/TRANSIT",false)),"Maps directions",result="Ruta entregada a Maps",
         decisionDescription = "Iniciar una ruta al destino indicado y conservar el modo de viaje si se especifica.") { it is PhoneCommand.Navigate }

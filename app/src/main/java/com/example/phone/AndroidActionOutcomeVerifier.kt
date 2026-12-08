@@ -61,6 +61,8 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
           !TemporaryModePolicy.expired(lease, System.currentTimeMillis()) && current == lease.applied)
     }
     is PhoneCommand.Media -> DeviceReading(playing = playing(command.packageName))
+    // 1.50.0: what the sessions play, to judge a playback request ([PlaybackVerification]).
+    is PhoneCommand.MusicSearch -> DeviceReading(playback = AndroidMediaPlaybackPort(context).read())
     else -> null
   }
 
@@ -93,6 +95,10 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
   override fun verify(command: PhoneCommand, before: DeviceReading?, result: PhoneActionResult): Observation {
     val first = reread(command, before, result)
     if (Looper.myLooper() == Looper.getMainLooper()) return first
+    // A playback request has its own follow-up (one other mechanism at most): Instinct's worker thread waits for it.
+    if (playback(command, result)) return kotlinx.coroutines.runBlocking {
+      MediaPlaybackCoordinator.android(context).follow(command as PhoneCommand.MusicSearch, result)
+    }
     return OutcomeSettling.settleBlocking(first, OutcomeSettling.timeoutMillis(command, result), watch(command)) {
       reread(command, before, result)
     }
@@ -100,9 +106,14 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
 
   /** The panel's wait: suspends (off the main thread) until [first] settles; cancelling stops listening. */
   suspend fun settle(command: PhoneCommand, before: DeviceReading?, result: PhoneActionResult, first: Observation): Observation =
-    OutcomeSettling.settle(first, OutcomeSettling.timeoutMillis(command, result), watch(command)) {
+    if (playback(command, result)) MediaPlaybackCoordinator.android(context).follow(command as PhoneCommand.MusicSearch, result)
+    else OutcomeSettling.settle(first, OutcomeSettling.timeoutMillis(command, result), watch(command)) {
       reread(command, before, result)
     }
+
+  /** A playback request that was sent and can still be confirmed by its session. */
+  private fun playback(command: PhoneCommand, result: PhoneActionResult): Boolean = command is PhoneCommand.MusicSearch &&
+    result.outcome == PhoneActionOutcome.HANDOFF && PlaybackDispatch.of(result.executionData)?.awaits == true
 
   /** One more reading of the real state, judged; never runs anything. For a check that cannot wait any longer. */
   fun reread(command: PhoneCommand, before: DeviceReading?, result: PhoneActionResult): Observation {
@@ -116,6 +127,7 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
     when (command) {
       is PhoneCommand.Torch -> TorchState.listen(context, onChange)
       is PhoneCommand.Media -> watchMedia(command.packageName, onChange)
+      is PhoneCommand.MusicSearch -> watchMedia(command.app?.packageName, onChange)
       is PhoneCommand.Platform -> watchBroadcasts(onChange)
       is PhoneCommand.TemporaryMode -> if (command.kind == ModeKind.MEDIA_VOLUME) null else watchBroadcasts(onChange)
       else -> null
@@ -135,13 +147,18 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
     return AutoCloseable { runCatching { context.unregisterReceiver(receiver) } }
   }
 
-  /** The active session's playback callback, and the list of sessions (the app may start its session late). */
-  private fun watchMedia(packageName: String?, onChange: () -> Unit): AutoCloseable? = runCatching {
+  /**
+   * The active session's playback and track callbacks, and the list of sessions (the app may start its session late).
+   * Also the playback coordinator's signal ([AndroidMediaPlaybackPort.watch]).
+   */
+  internal fun watchMedia(packageName: String?, onChange: () -> Unit): AutoCloseable? = runCatching {
     val manager = context.getSystemService(MediaSessionManager::class.java) ?: return null
     val component = ComponentName(context, MediaAccessService::class.java)
     val handler = Handler(signalThread.looper)
     val callback = object : MediaController.Callback() {
       override fun onPlaybackStateChanged(state: PlaybackState?) = onChange()
+      override fun onMetadataChanged(metadata: android.media.MediaMetadata?) = onChange()
+      override fun onSessionDestroyed() = onChange()
     }
     val lock = Any()
     val watched = mutableMapOf<MediaSession.Token, MediaController>()

@@ -221,7 +221,7 @@ object SemanticCommandGuard {
     is PhoneCommand.CalendarEvent -> listOfNotNull(command.title, command.description)
     is PhoneCommand.YouTubeSearch -> listOf(command.query)
     is PhoneCommand.SpotifySearch -> listOf(command.query)
-    is PhoneCommand.MusicSearch -> listOf(command.query)
+    is PhoneCommand.MusicSearch -> listOfNotNull(command.query, command.artist, command.title, command.album)
     is PhoneCommand.MapSearch -> listOf(command.query)
     is PhoneCommand.Navigate -> listOf(command.destination)
     is PhoneCommand.Dial -> listOf(command.target)
@@ -234,7 +234,7 @@ object SemanticCommandGuard {
   private fun groundedPayloads(command: PhoneCommand): List<String> = when (command) {
     is PhoneCommand.YouTubeSearch -> listOf(command.query)
     is PhoneCommand.SpotifySearch -> listOf(command.query)
-    is PhoneCommand.MusicSearch -> listOf(command.query)
+    is PhoneCommand.MusicSearch -> listOfNotNull(command.query, command.artist, command.title, command.album)
     is PhoneCommand.MapSearch -> listOf(command.query)
     is PhoneCommand.Navigate -> listOf(command.destination)
     is PhoneCommand.OpenApp -> listOf(command.name)

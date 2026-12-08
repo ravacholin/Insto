@@ -21,7 +21,9 @@ object PhoneCommandCodec {
    is PhoneCommand.Camera -> obj("camera", "video" to c.video)
    is PhoneCommand.YouTubeSearch -> obj("youtube", "query" to c.query)
    is PhoneCommand.SpotifySearch -> obj("spotify", "query" to c.query)
-   is PhoneCommand.MusicSearch -> obj("music", "query" to c.query, "app" to c.app?.name)
+   // Only what differs from AUTO is written: an AUTO request keeps the shape stored before 1.50.0.
+   is PhoneCommand.MusicSearch -> obj("music", "query" to c.query, "app" to c.app?.name,
+    "kind" to c.kind.takeIf { it != MusicKind.AUTO }?.name, "artist" to c.artist, "title" to c.title, "album" to c.album)
    is PhoneCommand.Stopwatch -> obj("stopwatch", "operation" to c.operation.name)
    is PhoneCommand.ClockList -> obj("clock_list", "alarms" to c.alarms)
    is PhoneCommand.Settings -> obj("settings", "kind" to c.kind)
@@ -156,8 +158,18 @@ object PhoneCommandCodec {
    "youtube" -> { fields("query"); PhoneCommand.YouTubeSearch(str("query")) }
    "spotify" -> { fields("query"); PhoneCommand.SpotifySearch(str("query")) }
    "music" -> {
-    fields("query", "app")
-    PhoneCommand.MusicSearch(str("query"), if (o.has("app")) MediaApp.valueOf(str("app")) else null)
+    fields("query", "app", "kind", "artist", "title", "album")
+    fun optional(k: String) = if (o.has(k)) str(k) else null
+    val kind = MusicKind.valueOf(str("kind", MusicKind.AUTO.name))
+    val artist = optional("artist"); val title = optional("title"); val album = optional("album")
+    // Each kind carries the field it names, and nothing it cannot use.
+    require(when (kind) {
+     MusicKind.AUTO, MusicKind.PLAYLIST -> artist == null && title == null && album == null
+     MusicKind.ARTIST -> artist != null && title == null && album == null
+     MusicKind.TRACK -> title != null
+     MusicKind.ALBUM -> album != null && title == null
+    }) { "Campos de música inconsistentes" }
+    PhoneCommand.MusicSearch(str("query"), if (o.has("app")) MediaApp.valueOf(str("app")) else null, kind, artist, title, album)
    }
    "stopwatch" -> { fields("operation"); PhoneCommand.Stopwatch(StopwatchOp.valueOf(str("operation"))) }
    "clock_list" -> { fields("alarms"); PhoneCommand.ClockList(bool("alarms")) }
@@ -269,7 +281,8 @@ object PhoneCommandCodec {
   is PhoneCommand.Camera -> if(command.video) "Abrir cámara de video" else "Abrir cámara de fotos"
   is PhoneCommand.YouTubeSearch -> "Buscar en YouTube: ${command.query}"
   is PhoneCommand.SpotifySearch -> "Buscar en Spotify: ${command.query}"
-  is PhoneCommand.MusicSearch -> command.app?.let { "Reproducir ${command.query} en ${it.label}" } ?: "Buscar música: ${command.query}"
+  // A playback request, never «buscar»: a search is SpotifySearch or YouTubeSearch.
+  is PhoneCommand.MusicSearch -> "Reproducir ${MusicRequestText.what(command)}" + (command.app?.let { " en ${it.label}" } ?: "")
   is PhoneCommand.Settings -> "Abrir ajustes de ${command.kind}"
   PhoneCommand.EndMode -> "Terminar modo temporal y restaurar ahora"
   is PhoneCommand.Scene -> if (command.end) "Terminar ${SceneText.title(command.name)} y restaurar"
