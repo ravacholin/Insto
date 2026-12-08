@@ -84,4 +84,5 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
       Text("Volver a sugerir todo")
     }
   }
+  ContextSettingsSection()
 }

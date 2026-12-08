@@ -44,6 +44,9 @@ object BackupInventory {
     f("ambient-state.json", Class.HISTORY, null,
       "Ambient: claves de acciones, horas, etiquetas de circunstancia y respuestas a sugerencias, en noBackupFilesDir; nunca sale del teléfono"),
     Item("ambient", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null, "copia del interruptor «Sugerencias según tus hábitos» para no leer DataStore"),
+    f("context-memory.json", Class.HISTORY, null,
+      "Context: direcciones, eventos, fechas y enlaces conservados (nunca el texto ni la imagen), en noBackupFilesDir; nunca sale del teléfono"),
+    Item("context", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores de Context: entender, leer con Gemini y recordar"),
     Item("media_last", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null, "última app de música que sonó, para «poné lo que estaba escuchando»"),
     // Assistant
     Item("ping_assist_prefs", Kind.DATASTORE, Class.CONFIG, BackupCategory.ASSISTANT, "preferencias del asistente (nombre histórico)"),

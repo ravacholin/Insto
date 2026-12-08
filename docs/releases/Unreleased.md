@@ -1,3 +1,45 @@
+# Insto 1.47.0
+
+Versión Android 65. Insto Ambient e Insto Context: Insto entiende mejor las circunstancias y a qué te referís, sin
+nuevas etapas en los comandos explícitos ni IA para Ambient. Detalle técnico y presupuestos en
+[`docs/AMBIENT-CONTEXT.md`](../AMBIENT-CONTEXT.md).
+
+## Insto Ambient
+
+- **Las sugerencias aprenden en qué circunstancias** usás cada acción: hora, días hábiles o fin de semana,
+  auriculares, música, casa o trabajo (si Lugares los conoce) y eventos por empezar. Estadística local y explicable:
+  mantené apretado un chip para ver por qué aparece.
+- **Desde el primer uso:** antes de una clase, «Silenciar hasta las …»; antes de una reunión, «No molestar hasta las
+  …»; al conectar auriculares, «Seguir escuchando» o la app que solés usar con ellos.
+- **«Ahora no»** (12 horas) junto a «No sugerir esto»; lo que descartás seguido deja de aparecer y vuelve si cambia
+  tu rutina. Lo que hacés desde una sugerencia no cuenta como hábito. **Reiniciar aprendizaje** en Ajustes.
+- Nunca dos sugerencias que hacen lo mismo, nada ya activo ni sin permiso; se revalidan al tocarlas. Nunca ejecuta
+  nada sola.
+
+## Insto Context
+
+- **«Entender con Insto»** en el menú Compartir (texto e imágenes), separado de «Insto», que sigue mandando a
+  Instinct. Reconoce direcciones, teléfonos, enlaces y eventos, primero en el teléfono.
+- **Chips discretos** bajo lo compartido: «Cómo llegar», «Agendar», «Guardar contacto», «Abrir»; mantenelos
+  apretados para conservar, descartar o corregir.
+- **Referencias:** «llevame ahí», «agendá lo que dice acá», «guardá ese contacto», «llamá a ese número», «recordame
+  llevar los documentos» (una hora antes del evento a la vista), «llevame al lugar que te mostré ayer». Si hay dos
+  posibles, pregunta cuál. Todo pasa por la confirmación de siempre.
+- **Gemini** solo para imágenes o textos que el teléfono no entiende, con «Leer con Gemini» (en Ajustes o tocado para
+  ese contenido); nunca con datos sensibles y nunca dos veces lo mismo.
+- **Memoria:** con «Recordar por 7 días», direcciones, eventos, fechas y enlaces; «Conservar» guarda hasta que lo
+  borres. Nunca el texto ni la imagen, ni en copias ni en registros. Ajustes › Insto Context para verla, corregirla o
+  borrarla.
+
+## Centro de salud
+
+- Contadores de Ambient y Context y una línea por día con aceptación y descarte de sugerencias, referencias
+  resueltas y lecturas con IA reutilizadas. Sin nombres, claves ni textos.
+
+## Pruebas
+
+- JVM livianas: `AmbientModelTest`, `ContextEntitiesTest`, `ContextExtractionClientTest`.
+
 # Insto 1.46.0
 
 Versión Android 64. Tres funciones nuevas que reutilizan lo que ya estaba: escenas con su `SceneLease`, los lugares y su detección (`PlaceTriggers`), `RouteService` con su caché, `WhatsAppDispatcher` con la verificación de envío, la memoria de contactos y apodos, los pedidos encadenados, el pronóstico de hoy con su fuente de respaldo, la tarjeta de resultado, los chips de hábitos, el Centro de salud y el catálogo «¿Qué podés hacer?». Misma estética; unidades métricas.

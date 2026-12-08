@@ -167,4 +167,13 @@ class AmbientModelTest {
     assertTrue(HabitSuggestions.suggest(emptyList(), habitsNow(at(7, 9, 40), state = snoozed,
       event = HabitSuggestions.Event("Reunión", at(7, 10), at(7, 11)))).isEmpty())
   }
+
+  @Test fun `the health center shows aggregate effectiveness only`() {
+    val day = com.example.phone.LocalCounterDays.Day("2026-12-07", mapOf(com.example.phone.LocalCounters.Key.HABIT_SHOWN to 10L,
+      com.example.phone.LocalCounters.Key.AMBIENT_ACCEPTED to 3L, com.example.phone.LocalCounters.Key.AMBIENT_SNOOZED to 1L,
+      com.example.phone.LocalCounters.Key.AMBIENT_BLOCKED to 1L, com.example.phone.LocalCounters.Key.CONTEXT_AI to 1L,
+      com.example.phone.LocalCounters.Key.CONTEXT_AI_REUSED to 1L))
+    assertEquals(listOf("Sugerencias: 30 % aceptadas, 20 % descartadas", "Lecturas con IA reutilizadas: 50 %"),
+      com.example.phone.LocalCounterDays.effectiveness(day))
+  }
 }

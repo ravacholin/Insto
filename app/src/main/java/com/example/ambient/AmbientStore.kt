@@ -105,6 +105,7 @@ object AmbientStore {
     BackgroundScope.scope.launch {
       runCatching {
         val key = HabitSuggestions.key(command)
+        if (fromContext[key]?.let { at - it in 0..AmbientModel.SUGGESTED_WINDOW_MILLIS } == true) return@runCatching
         val origin = accepted[key]?.takeIf { at - it in 0..AmbientModel.SUGGESTED_WINDOW_MILLIS }
           ?.let { AmbientModel.Origin.SUGGESTED } ?: AmbientModel.Origin.SPONTANEOUS
         val circumstances = AmbientSignals.full(app, at)
@@ -113,6 +114,14 @@ object AmbientStore {
           else LocalCounters.Key.AMBIENT_FROM_SUGGESTION)
       }
     }
+  }
+
+  /** Proposals from Insto Context (key → when): what the person showed is not a habit, nothing of it is learned. */
+  private val fromContext = ConcurrentHashMap<String, Long>()
+
+  /** Context proposed [command]: its execution in the next minutes is not learned. */
+  fun fromContext(command: PhoneCommand) {
+    runCatching { fromContext[HabitSuggestions.key(command)] = clock() }
   }
 
   /** A chip was used. */

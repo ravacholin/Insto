@@ -169,4 +169,5 @@
     <string name="screenshot_remove">Quitar captura de pantalla</string>
     <string name="screenshot_unavailable">Captura de pantalla no disponible</string>
     <string name="screenshot_prepare_failed">No se pudo preparar la captura. Probá de nuevo.</string>
+    <string name="understand_share_label">Entender con Insto</string>
 </resources>

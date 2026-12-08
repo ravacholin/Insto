@@ -385,6 +385,8 @@ fun AssistOverlayScreen(
             }
           }
 
+          ContextUnderstanding(state, extras, enabled = !busy)
+
           if (setupItems.isNotEmpty() || state.proposalsWaiting > 0 || autoSendNotice != null) {
             NoticesStrip(
               setupItems = setupItems,

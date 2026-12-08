@@ -179,6 +179,22 @@ object LocalCounterDays {
   }
 
   /** HTTP exchanges of the mailbox per poll, or null without polls. */
+  /**
+   * Ambient and Context in a few aggregate lines (1.47.0): acceptance and dismissal of suggestions, references
+   * resolved, extractions reused instead of a new AI call. Only when there is something to divide.
+   */
+  fun effectiveness(day: Day): List<String> = buildList {
+    fun n(key: LocalCounters.Key) = day.counts[key] ?: 0L
+    fun pct(a: Long, b: Long) = "${(a * 100 / b)} %"
+    val shown = n(LocalCounters.Key.HABIT_SHOWN)
+    if (shown > 0) add("Sugerencias: ${pct(n(LocalCounters.Key.AMBIENT_ACCEPTED), shown)} aceptadas, " +
+      "${pct(n(LocalCounters.Key.AMBIENT_SNOOZED) + n(LocalCounters.Key.AMBIENT_BLOCKED), shown)} descartadas")
+    val references = n(LocalCounters.Key.CONTEXT_RESOLVED) + n(LocalCounters.Key.CONTEXT_AMBIGUOUS) + n(LocalCounters.Key.CONTEXT_UNRESOLVED)
+    if (references > 0) add("Referencias: ${pct(n(LocalCounters.Key.CONTEXT_RESOLVED), references)} resueltas")
+    val extractions = n(LocalCounters.Key.CONTEXT_AI) + n(LocalCounters.Key.CONTEXT_AI_REUSED)
+    if (extractions > 0) add("Lecturas con IA reutilizadas: ${pct(n(LocalCounters.Key.CONTEXT_AI_REUSED), extractions)}")
+  }
+
   fun exchangesPerPoll(day: Day): Double? {
     val polls = LocalCounters.Key.polls.sumOf { day.counts[it] ?: 0L }
     if (polls == 0L) return null

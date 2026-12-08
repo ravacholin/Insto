@@ -48,8 +48,10 @@ internal class HabitSuggestionsPanel(
     val muted = muted()
     job?.cancel()
     job = scope.launch {
-      AmbientStore.setEnabled(app, habitsOn)
-      val chip = withContext(Dispatchers.IO) { runCatching { ProactiveScheduler.chip(app, now) }.getOrNull() }
+      val chip = withContext(Dispatchers.IO) {
+        AmbientStore.setEnabled(app, habitsOn)
+        runCatching { ProactiveScheduler.chip(app, now) }.getOrNull()
+      }
       val habits = if (!habitsOn) emptyList() else withContext(Dispatchers.IO) {
         val quick = runCatching { AmbientSignals.quick(app, now) }.getOrNull()
         val cacheKey = "${HabitSuggestions.slot(now)}|${quick?.signature().orEmpty()}|${AmbientStore.generation}"

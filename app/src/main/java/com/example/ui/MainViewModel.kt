@@ -230,10 +230,17 @@ data class FloatingAssistantState(
   val nowExpanded: Boolean = false,
   /** Ejemplos con tus datos (1.44.0): the example chips, built from this phone's data ([LiveExamples]). */
   val examples: List<String> = emptyList(),
+  /** Insto Context (1.47.0): what Insto understood from what was shown, as chips ([ContextPanel]). */
+  val contextChips: List<ContextChip> = emptyList(),
+  /** An image shared with «Entender con Insto» is on the panel (only in memory). */
+  val contextImage: Boolean = false,
+  val contextReading: Boolean = false,
+  /** One discreet line: what Insto used, or why it could not read. */
+  val contextNote: String? = null,
 ) {
   val canSelectScreenshot: Boolean
     get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
-      attachment == null && sourceContext == null && !needsConfirmation && !workflowActive &&
+      attachment == null && sourceContext == null && !contextImage && !needsConfirmation && !workflowActive &&
       appOptions.isEmpty() && contactOptions.isEmpty()
 }
 
@@ -658,6 +665,12 @@ class MainViewModel @JvmOverloads constructor(
   private val habits by lazy {
     HabitSuggestionsPanel(getApplication(), viewModelScope, enabled = { floatingPrefs?.habitSuggestions != false },
       muted = { floatingPrefs?.habitSuggestionsMuted.orEmpty() }, show = { floatingState.value = floatingState.value.copy(habits = it) })
+  }
+  /** Insto Context (1.47.0): [ContextPanel]. */
+  private val contextPanel by lazy {
+    ContextPanel(getApplication(), viewModelScope, { floatingState.value }, { floatingState.value = it },
+      geminiReady = { GeminiSettings(getApplication()).isEnabled() },
+      extractor = com.example.context.ContextExtractionClient({ GeminiSettings(getApplication()).readKey() }))
   }
   @Suppress("unused") private val answerReader = AnswerReader(viewModelScope, floatingState, answerSpeech,
     speakableCard = { actionResults.speakable(it.id) || chains.owns(it) }, briefing = com.example.phone.DayBriefing::isBriefing,
@@ -1918,6 +1931,16 @@ class MainViewModel @JvmOverloads constructor(
     workflow.invalidatePreview(); syncWorkflow()
     floatingState.value = floatingState.value.copy(needsConfirmation=false,appOptions=emptyList(),contactOptions=emptyList(),repeatOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false,needsWeatherLocation=false)
     operationalContext.beginTurn(local)
+    // Insto Context (1.47.0): only a request with a reference marker («ahí», «ese número») or the answer to its
+    // question is read here, in memory; anything else keeps its path. An explicit value never reaches it.
+    if (searchQuery == null && weatherAlias == null) {
+      contextPanel.choose(text)?.let { return applyContextResolution(it, text) }
+      contextPanel.resolve(text)?.let { return applyContextResolution(it, text) }
+      if (local !is PhoneRoute.Local && contextPanel.imageInView()) {
+        retainDecisionRequest("Con una imagen puedo llevarte a una dirección, agendar un evento, guardar un contacto o abrir un enlace que aparezca en ella.")
+        return true
+      }
+    }
     if (searchQuery != null) {
       openChatGptSearch(searchQuery, onDispatched)
       return true
@@ -2439,6 +2462,7 @@ class MainViewModel @JvmOverloads constructor(
     vocabularyHints.refresh(viewModelScope, prefs)
     floatingPrefs = prefs
     habits.refresh()
+    contextPanel.warm()
     val contact = prefs.pinnedContact
     floatingContact = contact
     // Loading routing preferences during a send must not erase the active text/recording state.
@@ -2489,6 +2513,68 @@ class MainViewModel @JvmOverloads constructor(
       text = if (context != null) "" else floatingState.value.text,
       error = error, status = null, needsConfirmation = false, contactOptions = emptyList(), appOptions = emptyList(), repeatOptions = emptyList(),
       needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false)
+    // Insto Context (1.47.0) reads it alongside; removed, what it showed is no longer in view.
+    if (floatingState.value.sourceContext === context) { if (context != null) contextPanel.receiveText(context) else contextPanel.clear() }
+  }
+
+  /** «Entender con Insto» with an image (1.47.0): checked and reduced already; Context reads it if allowed. */
+  fun setFloatingImage(read: com.example.context.SharedContentIntents.Read) {
+    when (read) {
+      is com.example.context.SharedContentIntents.Read.Image -> {
+        if (!contextPanel.enabled()) {
+          setFloatingContext(null, "Activá Context en Ajustes › Voz e IA para que entienda imágenes.")
+          return
+        }
+        setFloatingContext(null)
+        if (floatingState.value.error != null) return
+        contextPanel.receiveImage(read.image)
+      }
+      is com.example.context.SharedContentIntents.Read.Refused -> {
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CONTEXT_REJECTED)
+        setFloatingContext(null, read.message)
+      }
+      is com.example.context.SharedContentIntents.Read.Text -> setFloatingContext(read.context)
+    }
+  }
+
+  fun tapContextChip(chip: ContextChip) {
+    if (chip.action != ContextChip.Action.READ_AI) structuredBusy()?.let {
+      floatingState.value = floatingState.value.copy(status = it); return
+    }
+    val resolution = contextPanel.tap(chip) ?: return
+    applyContextResolution(resolution, chip.label)
+  }
+
+  fun keepContextChip(chip: ContextChip) = contextPanel.keep(chip)
+  fun discardContextChip(chip: ContextChip) = contextPanel.discard(chip)
+  fun correctContextChip(chip: ContextChip, value: String) = contextPanel.correct(chip, value)
+
+  /**
+   * A reference resolved by Context goes through the usual review: a command is a plan to confirm; a contact or a
+   * link opens its own app to complete; a question waits for a choice; nothing to point to is said, never guessed.
+   */
+  private fun applyContextResolution(resolution: com.example.context.ReferenceResolver.Resolution, text: String): Boolean = when (resolution) {
+    is com.example.context.ReferenceResolver.Resolution.Command -> {
+      contextPanel.used(resolution.entity, resolution.command)
+      applyInterpretation(InterpretationResult.Plan(listOf(resolution.command)), text)
+      true
+    }
+    is com.example.context.ReferenceResolver.Resolution.Handoff -> {
+      val message = contextPanel.handoff(resolution)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = message, error = null)
+      true
+    }
+    is com.example.context.ReferenceResolver.Resolution.Ambiguous -> {
+      contextPanel.ask(resolution)
+      retainLocalAudio = true
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", status = resolution.prompt, error = null)
+      true
+    }
+    is com.example.context.ReferenceResolver.Resolution.Missing -> {
+      contextPanel.unresolved()
+      retainDecisionRequest(resolution.message)
+      true
+    }
   }
 
   fun startFloatingListening(onDispatched: () -> Unit) = startFloatingListening(onDispatched, followUp = false)
@@ -2792,6 +2878,8 @@ class MainViewModel @JvmOverloads constructor(
     nowPanel.forget()
     followUps.dismissed()
     answerSpeech.stop()
+    contextPanel.detach()
+    floatingState.value = floatingState.value.copy(contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null)
     floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     actionResults.forget()
   }
