@@ -52,8 +52,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 internal const val ALARM_VOICE_EXPLANATION =
-  "Cuando suena una alarma o termina un temporizador del Reloj, Insto abre una pantalla sobre el bloqueo y escucha " +
-    "unos segundos. Si decís una de tus palabras, apaga la alarma con su botón «Detener» (nunca «Posponer»). " +
+  "Cuando suena una alarma o termina un temporizador de Insto o del Reloj, Insto muestra una pantalla de aviso y escucha " +
+    "unos segundos. Si decís una de tus palabras, hace lo mismo que tocar «Detener». " +
     "El reconocimiento es 100 % en el teléfono: no se graba ni se envía audio a ningún lado. De las notificaciones " +
     "del Reloj solo se leen el paquete, la categoría y los títulos de los botones; el contenido de otras " +
     "notificaciones no se lee."
