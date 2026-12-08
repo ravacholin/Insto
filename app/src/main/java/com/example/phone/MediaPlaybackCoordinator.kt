@@ -78,7 +78,10 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
 
     fun sent(mechanism: PlaybackMechanism): PhoneActionResult {
       trace.stage("mecanismo", mechanism.code)
-      return PhoneActionResult("Le pedí a $app que reproduzca $what.", outcome = PhoneActionOutcome.HANDOFF,
+      // Spotify without the account only shows its search: said now, not only after the check.
+      val unlinked = if (target == MediaApp.SPOTIFY.packageName && mechanism != PlaybackMechanism.LINK)
+        " Spotify solo va a mostrar la búsqueda: para que reproduzca, conectá tu cuenta en Ajustes › Spotify." else ""
+      return PhoneActionResult("Le pedí a $app que reproduzca $what.$unlinked", outcome = PhoneActionOutcome.HANDOFF,
         launchedAppPackage = target.takeIf { mechanism == PlaybackMechanism.INTENT || mechanism == PlaybackMechanism.LINK },
         executionData = dispatch(mechanism).data())
     }

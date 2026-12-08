@@ -17,6 +17,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import android.content.Intent
+import android.provider.Settings
+import com.example.phone.InstinctReadiness
 import com.example.phone.SpotifyAccount
 import com.example.phone.SpotifyLogin
 import com.example.phone.SpotifyPkce
@@ -74,4 +77,12 @@ internal fun SpotifySettingsSection() {
     else -> when (linked) { true -> "Cuenta conectada."; false -> "Sin conectar."; null -> "…" }
   })
   message?.let { SettingsDescription(it) }
+  // Optional: without it Spotify still plays; Insto only cannot confirm it.
+  SettingsGroupHeader("Confirmar que suena")
+  val access = remember(login, linked) { InstinctReadiness.granted(context, InstinctReadiness.Capability.NOTIFICATION_LISTENER) }
+  SettingsDescription(if (access) "Insto puede confirmar qué está sonando." else
+    "Opcional: con el acceso a notificaciones de «Insto · control multimedia», Insto confirma que el tema está sonando.")
+  if (!access) OutlinedButton(onClick = {
+    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+  }) { Text("Activar acceso a notificaciones") }
 }
