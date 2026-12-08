@@ -23,9 +23,15 @@ class InfoActionsTest {
     assertEquals(InfoAction.Run("Actualizar", feels, refreshWeather = true), temperature[0])
     assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN), (temperature[1] as InfoAction.Run).command)
     val rain = InfoActions.weather(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN))
+    assertEquals(listOf("Actualizar", "Por hora", "Temperatura"), rain.map { it.label })
     assertTrue((rain[0] as InfoAction.Run).refreshWeather)
-    assertFalse((rain[1] as InfoAction.Run).refreshWeather)
-    assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE), (rain[1] as InfoAction.Run).command)
+    // 1.50.0: the classic rain card offers the hour-by-hour table.
+    assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "hourly"), (rain[1] as InfoAction.Run).command)
+    assertFalse((rain[2] as InfoAction.Run).refreshWeather)
+    assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE), (rain[2] as InfoAction.Run).command)
+    // The hourly cards do not offer themselves again; the warning card only refreshes.
+    assertEquals(listOf("Actualizar", "Temperatura"), InfoActions.weather(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "start")).map { it.label })
+    assertEquals(listOf("Actualizar"), InfoActions.weather(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "alerts")).map { it.label })
     assertTrue(InfoActions.weather(PhoneCommand.Platform(PlatformAction.BATTERY)).isEmpty())
   }
 

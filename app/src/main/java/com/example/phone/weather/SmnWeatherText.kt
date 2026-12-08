@@ -47,27 +47,50 @@ object SmnWeatherText {
   const val rainFailure = temperatureFailure
 
   private const val FALLBACK = "Según Open-Meteo (el SMN no está respondiendo)"
+  /** 1.50.0: abroad Open-Meteo is the main source and the SMN is not mentioned. */
+  private const val PRIMARY = "Según Open-Meteo"
+  private fun opening(primary: Boolean) = if (primary) PRIMARY else FALLBACK
+  /** The hour of an Open-Meteo datum in the place's own zone. */
+  private fun omClock(weather: FallbackWeather, millis: Long) = PlaceClock(weather.utcOffsetSeconds).clock(millis)
 
-  fun fallbackTemperature(weather: FallbackWeather, feelsLikeOnly: Boolean, place: String): String {
-    val at = clock(weather.observedAtMillis)
+  const val openMeteoFailure = "Open-Meteo no respondió ahora. Probá de nuevo en unos minutos."
+  fun noCoordinates(place: String) = "No tengo las coordenadas de $place para consultar el pronóstico por hora."
+
+  /**
+   * Open-Meteo's thunderstorm hours (WMO 95–99) in the next 12 hours: «Según Open-Meteo, hay chances de tormenta
+   * alrededor de las 18.» and true, or «Open-Meteo no prevé tormentas…» and false. Null without hourly codes.
+   */
+  fun stormHours(weather: FallbackWeather, now: Long): Pair<String, Boolean>? {
+    val ahead = HourlyRain.window(weather.hours, now, now + 12 * 3_600_000L).filter { it.code != null }
+    if (ahead.isEmpty()) return null
+    val storm = ahead.firstOrNull { it.code!! in 95..99 }
+      ?: return "Open-Meteo no prevé tormentas en las próximas 12 horas (es un modelo, no un aviso)." to false
+    return "Según Open-Meteo, hay chances de tormenta ${HourlyRain.around(storm, true, now, PlaceClock(weather.utcOffsetSeconds))}." to true
+  }
+
+  fun fallbackTemperature(weather: FallbackWeather, feelsLikeOnly: Boolean, place: String, primary: Boolean = false): String {
+    val at = omClock(weather, weather.observedAtMillis)
     val feels = weather.feelsLikeCelsius
+    val opening = opening(primary)
     if (feelsLikeOnly && feels != null)
-      return "$FALLBACK, la sensación térmica en $place es de ${number(feels)} grados (dato de las $at)."
-    val measured = "$FALLBACK, en $place hay ${number(weather.temperatureCelsius)} grados (dato de las $at)."
+      return "$opening, la sensación térmica en $place es de ${number(feels)} grados (dato de las $at)."
+    val measured = "$opening, en $place hay ${number(weather.temperatureCelsius)} grados (dato de las $at)."
     return if (feels != null) "$measured La sensación térmica es de ${number(feels)}." else measured
   }
 
-  fun fallbackRain(weather: FallbackWeather, place: String): String {
+  fun fallbackRain(weather: FallbackWeather, place: String, primary: Boolean = false): String {
     val hours = weather.rain
-    if (hours.isEmpty()) return "$FALLBACK, no hay probabilidad de lluvia publicada para $place en las próximas horas."
+    val prefix = opening(primary)
+    fun clock(millis: Long) = omClock(weather, millis)
+    if (hours.isEmpty()) return "$prefix, no hay probabilidad de lluvia publicada para $place en las próximas horas."
     val values = hours.map { it.second }
     val min = values.min()
     val max = values.max()
     val span = "entre las ${clock(hours.first().first)} y las ${clock(hours.last().first)}"
-    if (max == 0) return "$FALLBACK, en $place $span la probabilidad de lluvia es de un cero por ciento."
+    if (max == 0) return "$prefix, en $place $span la probabilidad de lluvia es de un cero por ciento."
     val peak = clock(hours.first { it.second == max }.first)
     val range = if (min == max) "es de ${percent(max)} por ciento" else "va de ${percent(min)} a ${percent(max)} por ciento"
-    return "$FALLBACK, en $place $span la probabilidad de lluvia $range; la más alta es a las $peak."
+    return "$prefix, en $place $span la probabilidad de lluvia $range; la más alta es a las $peak."
   }
   fun staleForecast(location: String) =
     "El pronóstico del SMN para $location no se actualizó en las últimas 24 horas; no lo informo."
@@ -181,13 +204,13 @@ object SmnWeatherText {
     }
   }
 
-  fun fallbackTemperatureAnswer(weather: FallbackWeather, feelsLikeOnly: Boolean, place: String): InfoAnswer {
-    val spoken = fallbackTemperature(weather, feelsLikeOnly, place) +
+  fun fallbackTemperatureAnswer(weather: FallbackWeather, feelsLikeOnly: Boolean, place: String, primary: Boolean = false): InfoAnswer {
+    val spoken = fallbackTemperature(weather, feelsLikeOnly, place, primary) +
       (weather.description?.let { " Estado del tiempo: $it." } ?: "")
     val sky = weather.description?.let { InfoAnswer.Row("Estado del tiempo", it) }
     val condition = weatherCondition(weather.description)
     val night = Daylight.isNight(weather.observedAtMillis)
-    val source = "Open-Meteo (el SMN no está respondiendo) · dato de las ${clock(weather.observedAtMillis)}"
+    val source = (if (primary) "Open-Meteo" else "Open-Meteo (el SMN no está respondiendo)") + " · dato de las ${omClock(weather, weather.observedAtMillis)}"
     val temperature = InfoAnswer.celsius(number(weather.temperatureCelsius))
     val feels = weather.feelsLikeCelsius?.let { InfoAnswer.celsius(number(it)) }
     return if (feelsLikeOnly && feels != null)
@@ -215,9 +238,10 @@ object SmnWeatherText {
       rows, source, spoken)
   }
 
-  fun fallbackRainAnswer(weather: FallbackWeather, place: String): InfoAnswer {
-    val spoken = fallbackRain(weather, place)
-    val source = "Open-Meteo (el SMN no está respondiendo) · $place"
+  fun fallbackRainAnswer(weather: FallbackWeather, place: String, primary: Boolean = false): InfoAnswer {
+    val spoken = fallbackRain(weather, place, primary)
+    val source = (if (primary) "Open-Meteo" else "Open-Meteo (el SMN no está respondiendo)") + " · $place"
+    fun clock(millis: Long) = omClock(weather, millis)
     val hours = weather.rain
     if (hours.isEmpty()) return InfoAnswer(InfoAnswer.Kind.RAIN, "Probabilidad de lluvia",
       rows = listOf(InfoAnswer.Row(null, spoken)), source = source, spoken = spoken)
@@ -264,14 +288,14 @@ object SmnWeatherText {
   fun forecastSource(day: DayForecast): String = when (day.source) {
     WeatherSource.SMN -> "SMN · pronóstico para ${day.place}"
     WeatherSource.SMN_MODEL -> "Modelo del SMN (puede diferir del pronóstico oficial)" + (day.station?.let { " · estación $it" } ?: "")
-    WeatherSource.OPEN_METEO -> "Open-Meteo (el SMN no está respondiendo)"
+    WeatherSource.OPEN_METEO -> if (day.primary) "Open-Meteo" else "Open-Meteo (el SMN no está respondiendo)"
     else -> day.source.label
   }
 
   private fun opening(day: DayForecast) = when (day.source) {
     WeatherSource.SMN -> "Según el SMN"
     WeatherSource.SMN_MODEL -> "Según el modelo numérico del SMN (puede diferir del pronóstico oficial)"
-    WeatherSource.OPEN_METEO -> "Según Open-Meteo (el SMN no está respondiendo)"
+    WeatherSource.OPEN_METEO -> if (day.primary) PRIMARY else FALLBACK
     else -> "Según ${day.source.label}"
   }
 

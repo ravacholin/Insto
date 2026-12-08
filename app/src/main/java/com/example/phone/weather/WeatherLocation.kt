@@ -97,3 +97,18 @@ internal fun travelDeadline(value: String?, now: java.util.Calendar): Long? {
     set(java.util.Calendar.MILLISECOND, 0)
   }.timeInMillis
 }
+
+/**
+ * 1.50.0: whether the phone is in Argentina, for choosing the main source. Coarse on purpose: near an SMN station it
+ * is Argentina, outside the bounding box it is not, and in between Open-Meteo's own zone for the point decides.
+ */
+internal object WeatherRegion {
+  /** Within this of a station in the SMN's catalog the place is treated as Argentina (border towns included). */
+  const val NEAR_STATION_KM = 60.0
+
+  fun inBox(point: WeatherPoint): Boolean = point.latitude in -55.2..-21.7 && point.longitude in -73.7..-53.5
+
+  /** Open-Meteo's IANA zone for a point in Argentina: «America/Argentina/…» or one of its older aliases. */
+  fun argentineZone(zone: String): Boolean = zone.startsWith("America/Argentina/") ||
+    zone in setOf("America/Buenos_Aires", "America/Catamarca", "America/Cordoba", "America/Jujuy", "America/Mendoza", "America/Rosario")
+}

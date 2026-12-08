@@ -48,7 +48,7 @@ class WeatherIntentTest {
 
   @Test fun otroDiaOPasadoSeExplicaSinCambiarLaConsulta() {
     for (text in listOf("qué temperatura hubo ayer", "va a llover el sábado", "probabilidad de lluvia mañana", "probabilidad de lluvia para el fin de semana", "¿cuál es la temperatura máxima de hoy?",
-      "temperatura mínima", "va a llover esta noche", "¿llovió ayer?")) {
+      "temperatura mínima", "¿llovió ayer?")) {
       val route = parser.parse(text)
       assertTrue("$text -> $route", route is PhoneRoute.Unsupported && !route.recoverable && route.message.contains("SMN"))
     }
@@ -76,6 +76,33 @@ class WeatherIntentTest {
     // Rain today keeps its six-hour window.
     assertEquals(rain, parser.parse("¿va a llover hoy?"))
     assertEquals(WeatherIntentParser.FORECAST_SCOPE, (parser.parse("¿qué tiempo hace el sábado?") as PhoneRoute.Unsupported).message)
+  }
+
+  @Test fun lluviaHoraPorHoraYAlertasSonLocales() {
+    fun rain(argument: String, place: String? = null) =
+      PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, argument, content = place))
+    for ((text, expected) in listOf(
+      "¿A qué hora empieza a llover?" to rain("start"), "¿cuándo empieza a llover en Rosario?" to rain("start", "rosario"),
+      "¿Cuándo para de llover?" to rain("stop"), "¿hasta qué hora llueve?" to rain("stop"),
+      "¿Va a llover en las próximas dos horas?" to rain("next:2"), "¿llueve en la próxima hora?" to rain("next:1"),
+      "¿Llueve esta tarde?" to rain("afternoon"), "¿va a llover esta noche?" to rain("night"),
+      "¿Llueve mañana a la mañana?" to rain("tomorrow_morning"), "¿Cuánto va a llover?" to rain("amount"),
+      "¿Puedo tender la ropa?" to rain("laundry"), "Mostrame el pronóstico por hora" to rain("hourly"),
+      "¿Hay alerta?" to rain("alerts"), "¿hay alguna alerta meteorológica en Córdoba?" to rain("alerts", "cordoba"),
+      "¿Hay tormentas?" to rain("storms"),
+    )) {
+      assertEquals(text, expected, parser.parse(text))
+      val command = (expected.command as PhoneCommand.Platform)
+      assertEquals(text, command, PhoneCommandCodec.decode(PhoneCommandCodec.encode(command)))
+    }
+    // The classic questions keep their meaning.
+    assertEquals(rain, parser.parse("¿va a llover hoy?"))
+    assertEquals(PhoneRoute.Local(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW, "basavilbaso")),
+      parser.parse("¿Cómo va a estar mañana en Basavilbaso?"))
+    for (text in listOf("¿cómo va a estar mañana la reunión?", "tendé la ropa", "alerta de ideas", "hay ropa para lavar")) {
+      val command = ((parser.parse(text) as? PhoneRoute.Local)?.command as? PhoneCommand.Platform)?.action
+      assertFalse(text, command == PlatformAction.WEATHER_RAIN || command == PlatformAction.WEATHER_FORECAST)
+    }
   }
 
   @Test fun mananaSueltoNoEsUnaConsultaDelClima() {

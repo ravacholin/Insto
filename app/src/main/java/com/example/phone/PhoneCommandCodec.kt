@@ -88,10 +88,12 @@ object PhoneCommandCodec {
       PlatformAction.NOTIFICATION_OPEN, PlatformAction.NOTIFICATION_DISMISS,
     )
     if (action == PlatformAction.WEATHER_TEMPERATURE) require(argument == null || argument == WeatherIntentParser.FEELS_LIKE)
+    // 1.50.0: rain hour by hour and the SMN warnings travel as the rain query's argument.
+    if (action == PlatformAction.WEATHER_RAIN) require(WeatherIntentParser.validRainArgument(argument))
     if (action == PlatformAction.WEATHER_FORECAST) require(argument == WeatherIntentParser.TODAY || argument == WeatherIntentParser.TOMORROW)
     val optionalTargets = setOf(
-      PlatformAction.WEATHER_TEMPERATURE, PlatformAction.FILE_OPEN, PlatformAction.FILE_SEARCH, PlatformAction.FILE_SHARE,
-      PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE,
+      PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN, PlatformAction.FILE_OPEN, PlatformAction.FILE_SEARCH,
+      PlatformAction.FILE_SHARE, PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE,
     )
     require(if (action in optionalTargets) true else (argument != null) == (action in targetActions))
     val requiredContent = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.TEXT_SHARE, PlatformAction.FILE_RENAME)

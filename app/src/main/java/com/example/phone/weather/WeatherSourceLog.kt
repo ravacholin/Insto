@@ -38,11 +38,34 @@ object WeatherSourceLog {
   fun totals(days: List<LocalCounterDays.Day>): Map<WeatherSource, Long> =
     sources.associateWith { source -> days.sumOf { it.counts[counter(source)] ?: 0L } }
 
+  /** 1.50.0: the hourly rain questions and the warnings are recorded apart from the classic rain question. */
+  fun action(query: com.example.phone.PhoneCommand.Platform): String = when (HourlyAsk.of(query.argument).takeIf {
+    query.action == com.example.phone.PlatformAction.WEATHER_RAIN
+  }) {
+    null -> query.action.name
+    HourlyAsk.Alerts, HourlyAsk.Storms -> "WEATHER_ALERTS"
+    else -> "WEATHER_RAIN_HOURLY"
+  }
+
   private fun query(action: String) = when (action) {
     "WEATHER_TEMPERATURE" -> "Temperatura"
     "WEATHER_RAIN" -> "Lluvia"
+    "WEATHER_RAIN_HOURLY" -> "Lluvia por hora"
+    "WEATHER_ALERTS" -> "Alertas"
     "WEATHER_FORECAST" -> "Pronóstico"
     else -> "Clima"
+  }
+
+  enum class Status(val label: String) { OPERATIONAL("Operativo"), DEGRADED("Degradado"), DOWN("No operativo") }
+
+  /**
+   * The weather's state for the Centro de salud, from the last answer: a backup answering after the SMN failed is
+   * degraded, not down; no source answering is down. Open-Meteo as the main source (abroad, hourly rain) is operational.
+   */
+  fun status(last: Last): Status = when {
+    last.source == WeatherSource.NONE -> Status.DOWN
+    last.error != null || last.source == WeatherSource.SAVED -> Status.DEGRADED
+    else -> Status.OPERATIONAL
   }
 
   /** «Pronóstico · Modelo del SMN · falla previa: TIMEOUT». */

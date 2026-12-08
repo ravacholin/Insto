@@ -1,3 +1,61 @@
+# Insto 1.50.0
+
+Versión Android 69. Clima: lluvia hora por hora, avisos del SMN, viajes y ráfagas. Sin proveedores, servicios,
+cachés ni pedidos de ubicación nuevos: se amplió la consulta de Open-Meteo que ya existía. Todo se resuelve en el
+teléfono, sin IA. Misma estética: ninguna pantalla nueva, las tarjetas de siempre.
+
+## Lluvia hora por hora
+
+- **Preguntas nuevas, locales:** «¿a qué hora empieza a llover?», «¿cuándo para de llover?», «¿va a llover en las
+  próximas dos horas?», «¿llueve esta tarde / esta noche / mañana a la mañana?», «¿cuánto va a llover?», «¿puedo
+  tender la ropa?» y «mostrame el pronóstico por hora». Todas aceptan «en Rosario».
+- **De dónde sale:** la misma request de respaldo a Open-Meteo, ahora con 48 horas de probabilidad, milímetros,
+  código del tiempo, viento y ráfagas; caché de 30 minutos con la misma clave por punto.
+- **Cómo lo dice:** probabilidad (%), cantidad (mm) e intensidad por separado; inicio y fin aproximados
+  («alrededor de las 16», «entre las 15 y las 17»); «según Open-Meteo», y la fuente aclara que es un modelo. Un
+  valor ausente nunca es cero.
+- **¿Puedo tender la ropa?** Regla fija sobre las próximas 6 horas (probabilidad, milímetros y ráfagas), con el
+  porqué: «Mejor no: en las próximas 6 horas la probabilidad de lluvia llega a 60 % y se esperan 1,2 mm.»
+- **En las tarjetas de siempre:** la respuesta de lluvia (que sigue siendo del SMN si su pronóstico está fresco)
+  y la de pronóstico suman «Por hora · Lluvia probable desde ~16 h · 4 mm · según Open-Meteo»; «¿Cómo viene el
+  día?» también. La tarjeta de lluvia ofrece «Por hora».
+
+## Avisos del SMN
+
+- «¿Hay alerta?» y «¿hay tormentas?» consultan los avisos a muy corto plazo del SMN
+  (`ssl.smn.gob.ar/feeds/avisocorto_GeoRSS.xml`, sin token) y ven si el lugar cae dentro del polígono.
+- El feed no trae vencimiento: un aviso se muestra solo durante las 2 horas siguientes a su emisión (el SMN les da
+  de 2 a 3). Uno vencido no se muestra nunca. Caché de 10 minutos.
+- Si el SMN no responde: «No pude consultar las alertas del SMN.», nunca «no hay alertas». Open-Meteo puede sumar
+  sus horas de tormenta como modelo, pero nunca contradice un aviso.
+- Un aviso vigente aparece primero en la respuesta de lluvia y de pronóstico y en «¿Cómo viene el día?».
+- Las alertas amarillas, naranjas y rojas por zona todavía no: ningún endpoint se pudo verificar (ver
+  `docs/WEATHER-SMN.md`), y la respuesta lo aclara.
+
+## Viajes y zona horaria
+
+- Open-Meteo con `timezone=auto`: las horas se leen y se muestran en la zona del lugar.
+- Con el teléfono fuera de Argentina, Open-Meteo es la fuente principal: no se intenta ni se menciona el SMN. En
+  Argentina todo sigue igual.
+- «¿Cómo va a estar mañana en Basavilbaso?» ahora se entiende; como cualquier localidad nombrada, no cambia la
+  ubicación habitual.
+
+## Viento
+
+- Ráfagas desde 50 km/h (`HourlyRain.gustKmh`) en el período del pronóstico: una línea «Ráfagas de hasta 62 km/h
+  alrededor de las 17».
+
+## Centro de salud
+
+- «Fuentes del clima» muestra el estado: Operativo, Degradado (respondió un respaldo después de una falla del SMN)
+  o No operativo (no respondió nadie). Las preguntas horarias y las alertas se registran aparte.
+
+## Pruebas
+
+- `HourlyRainTest` (JVM): parser horario (mm, probabilidad, nulos, zona horaria), inicio y fin, la regla de la ropa,
+  avisos vencidos con el feed real del 08/12/2026, y el SMN caído con Open-Meteo respondiendo.
+- `WeatherIntentTest`: las frases nuevas y que las de siempre no cambian.
+
 # Insto 1.49.1
 
 Versión Android 68. Arreglo de la «Luz de voz» de 1.49.0, que no se llegaba a ver. Misma estética.

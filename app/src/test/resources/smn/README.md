@@ -28,3 +28,10 @@
 6 de diciembre en memoria; el archivo no cambia.
 
 Ningún fixture contiene tokens.
+
+- `avisocorto-20261208.xml`: respuesta **real** de
+  `https://ssl.smn.gob.ar/feeds/avisocorto_GeoRSS.xml`, descargada el 08/12/2026 cerca de las
+  11:55 (hora de Buenos Aires) con una petición GET normal (HTTP 200, `text/xml`, sin token).
+  Cinco avisos a muy corto plazo en Formosa, Chaco y Salta emitidos entre las 10:46 y las
+  11:53, cada uno con `dc:date` y `georss:polygon`. El feed no publica vencimiento.
+  `SmnAlertsTest` lo usa.

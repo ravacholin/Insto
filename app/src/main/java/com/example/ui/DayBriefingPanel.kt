@@ -58,7 +58,8 @@ internal class DayBriefingPanel(
   }
 
   private fun build(day: BriefingDay, sources: DayBriefing.Sources, weather: SmnWeatherReply?): InfoAnswer =
-    DayBriefing.build(day, System.currentTimeMillis(), TimeZone.getDefault(), sources.copy(weather = line(weather)))
+    DayBriefing.build(day, System.currentTimeMillis(), TimeZone.getDefault(),
+      sources.copy(weather = line(weather), weatherNotes = weather?.takeIf { it.answered }?.notes.orEmpty()))
 
   private fun line(reply: SmnWeatherReply?): String? {
     if (reply == null || !reply.answered) return null

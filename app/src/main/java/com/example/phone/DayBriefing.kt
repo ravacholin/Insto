@@ -60,6 +60,8 @@ object DayBriefing {
   data class Sources(
     /** One line of the SMN's forecast or reading; null when there is none (yet). */
     val weather: String? = null,
+    /** 1.50.0: an SMN warning in force, the rain hour by hour, gusts; each a short line naming its source. */
+    val weatherNotes: List<String> = emptyList(),
     /** All events from the start of today to the end of tomorrow; [Agenda.NoAccess] without the permission. */
     val agenda: Agenda = Agenda.Events(emptyList()),
     val nextAlarm: Long? = null,
@@ -80,6 +82,10 @@ object DayBriefing {
     sources.weather?.trim()?.takeIf { it.isNotEmpty() }?.let {
       rows += InfoAnswer.Row("Clima", it, action = InfoAction.Run("Ver pronóstico", forecast))
       spoken += it.trimEnd('.') + "."
+      sources.weatherNotes.forEach { note ->
+        rows += InfoAnswer.Row(null, note)
+        spoken += note.replace("~", "").trimEnd('.') + "."
+      }
     }
 
     when (val agenda = sources.agenda) {
