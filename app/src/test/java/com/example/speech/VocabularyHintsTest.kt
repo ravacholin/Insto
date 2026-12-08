@@ -70,7 +70,8 @@ class VocabularyHintsTest {
     val apps = listOf("Ajustes", "Archivos", "Banco Galicia", "Calculadora", "Calendario", "Cámara", "Chrome", "Clima",
       "Contactos", "Cuenta DNI", "Drive", "Duolingo", "Facebook", "Fotos", "Gmail", "Google", "Grabadora", "Instagram",
       "Keep", "Mapas", "Mensajes", "Mercado Libre", "Mercado Pago", "Moovit", "Netflix", "Notion", "PedidosYa", "Rappi",
-      "Reloj", "Slack", "Strava", "SUBE", "Teléfono", "Telegram", "Uber", "Ualá", "Waze", "Zoom")
+      "Reloj", "Slack", "Strava", "SUBE", "Teléfono", "Telegram", "Uber", "Ualá", "Waze", "Zoom", "Spotify", "YouTube",
+      "WhatsApp", "Discord", "Outlook", "Teams", "Booking", "Airbnb", "Cabify", "Brubank", "Naranja X", "Personal")
     val prompt = VocabularyHints.build(places = listOf("Casa", "Trabajo"), learnedPhrases = listOf("apagá la linterna"),
       apps = apps, custom = listOf("Jésica", "Cosme"))!!
     // Cut by the 600 characters, as before, not by the tokens: the next app would not have fitted anyway.

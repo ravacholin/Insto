@@ -30,10 +30,13 @@ class ConversationalNegationTest {
       assertNotNull(text, RequestSafetyPolicy.rejection(text))
     }
     // Neither rectifications nor refusals: «no molestes», an elliptic «no» or a question are interpreted as written.
-    for (text in listOf("No molestes", "Dale, no, luz del pasillo no", "No, ¿qué hora es?")) {
+    for (text in listOf("No molestes", "No, ¿qué hora es?")) {
       assertNull(text, RequestSafetyPolicy.rectification(text))
       assertNull(text, RequestSafetyPolicy.rejection(text))
     }
+    // «Dale, no, luz del pasillo no» takes back what it names: nothing runs (IntentCoverageTest, learned_negation).
+    assertNull(RequestSafetyPolicy.rectification("Dale, no, luz del pasillo no"))
+    assertEquals(RejectionReason.CANCELLED, RequestSafetyPolicy.refusal("Dale, no, luz del pasillo no")?.reason)
     // «no» must be a word of its own.
     assertNull(RequestSafetyPolicy.rectification("Nosotros, prendé la linterna"))
   }
