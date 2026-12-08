@@ -109,7 +109,6 @@ internal object HealthFixes {
     id in accessibility -> HealthFix.Panel(PanelFix.Accessibility)
     id == "notifications.listener" || id == "notifications.media" -> HealthFix.Android(id, "Activar acceso a notificaciones")
     id == "system.battery" -> HealthFix.Android(id, "Quitar la optimización de batería")
-    id == "system.overlay" -> HealthFix.Android(id, "Permitir superposición")
     id == "assistant.role" -> HealthFix.Android(id, "Elegir asistente")
     id == "notifications.fullscreen" -> HealthFix.Android(id, "Permitir pantalla completa")
     code == HealthCode.LIMITED -> section(id)?.let { HealthFix.Section(it, "Revisar en Ajustes") }

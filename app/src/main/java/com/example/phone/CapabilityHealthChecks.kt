@@ -125,7 +125,6 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
         else -> permission(true)
       }
     })
-    add("system.overlay", "Superposición en pantalla") { permission(Settings.canDrawOverlays(app)) }
     add("temporary_mode", "Modos temporales") { status(HealthCode.DECLARATION) }
     add("system.foreground", "Servicios en primer plano") { permission(granted(Manifest.permission.FOREGROUND_SERVICE)) }
     add("system.locked", "Ejecución con pantalla bloqueada") {
@@ -407,7 +406,6 @@ internal fun healthSettings(app: Context, id: String): Intent {
   return readiness?.let { InstinctReadiness.settingsIntent(app, it) } ?: when {
     id == "assistant.role" -> Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
     id == "network" -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
-    id == "system.overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)
     id == "notifications.fullscreen" && Build.VERSION.SDK_INT >= 34 -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg)
     id.startsWith("ai.") -> Intent(app, com.example.speech.GroqSettingsActivity::class.java)
     else -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
