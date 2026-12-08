@@ -74,10 +74,11 @@ private class SettingsEntry(
   val key: String,
   val title: String,
   val status: String?,
-  /** Extra words the search matches, besides the title and the status. */
-  val keywords: String,
   val content: @Composable ColumnScope.() -> Unit,
-)
+) {
+  /** 1.53.0: the words the search matches come from [com.example.ui.SettingsIndex] only (one source, two uses). */
+  val keywords: String get() = com.example.ui.SettingsIndex.section(key)?.keywords.orEmpty()
+}
 
 /** How long a row opened from a search result stays outlined. */
 private const val HIGHLIGHT_MILLIS = 1_500L
@@ -153,10 +154,12 @@ internal fun AssistantSettingsScreen(
 
   var confirmClearLogs by rememberSaveable { mutableStateOf(false) }
   // «?clima»: opened by voice with a search typed (1.40.0); otherwise the row to open.
-  var expanded by rememberSaveable { mutableStateOf(initialEntry?.takeUnless { it.startsWith("?") }) }
+  // 1.53.0: the Centro de salud is its own screen; «health» (the badge of Inicio, a fix, the voice) opens it at once.
+  var healthOpen by rememberSaveable { mutableStateOf(initialEntry == SettingsKeys.HEALTH) }
+  var expanded by rememberSaveable { mutableStateOf(initialEntry?.takeUnless { it.startsWith("?") || it == SettingsKeys.HEALTH }) }
   var query by rememberSaveable { mutableStateOf(initialEntry?.takeIf { it.startsWith("?") }?.drop(1).orEmpty()) }
   // The row a search result opened: scrolled into view and outlined for a moment (1.40.0).
-  var highlighted by remember { mutableStateOf(initialEntry?.takeUnless { it.startsWith("?") || it.isEmpty() }) }
+  var highlighted by remember { mutableStateOf(initialEntry?.takeUnless { it.startsWith("?") || it.isEmpty() || it == SettingsKeys.HEALTH }) }
   var highlightedSetting by remember { mutableStateOf<String?>(null) }
   val reducedMotion = com.example.ui.theme.rememberReducedMotion()
   val scroll = rememberScrollState()
@@ -166,7 +169,11 @@ internal fun AssistantSettingsScreen(
   // The tapped header stays where it was on screen while the section above folds: its distance from the top of the
   // viewport is kept by scrolling by what it moved, for as long as the fold lasts.
   var anchor by remember { mutableStateOf<Pair<String, Int>?>(null) }
-  val toggle: (String) -> Unit = { key ->
+  val toggle: (String) -> Unit = toggle@{ key ->
+    if (key == SettingsKeys.HEALTH) {
+      healthOpen = true
+      return@toggle
+    }
     animateRows = true
     anchor = rowPositions[key]?.let { key to it - scroll.value }
     expanded = if (expanded == key) null else key
@@ -208,8 +215,7 @@ internal fun AssistantSettingsScreen(
   val groups = listOf(
     SettingsGroup("Activación", listOf(
       SettingsEntry(SettingsKeys.ASSISTANT, "Asistente predeterminado",
-        if (system.isDefaultAssistant) "Asistente: Insto activo" else "Asistente: sin elegir",
-        "android gesto asistente digital panel flotante") {
+        if (system.isDefaultAssistant) "Asistente: Insto activo" else "Asistente: sin elegir") {
         SettingsDescription(
           if (system.isDefaultAssistant) "Insto está activo como asistente de Android."
           else "Elegí Insto en Android para abrir el panel flotante y hablar o escribir.",
@@ -220,12 +226,10 @@ internal fun AssistantSettingsScreen(
         }
       },
       SettingsEntry("panel", "Panel",
-        if (prefs.confirmHold) "Mantener para confirmar: activo" else "Mantener para confirmar: desactivado",
-        "panel confirmar mantener apretado llamadas mensajes borrados") {
+        if (prefs.confirmHold) "Mantener para confirmar: activo" else "Mantener para confirmar: desactivado") {
         PanelSettingsSection(prefs)
       },
-      SettingsEntry("screen", screenTitle, screenStatus,
-        "pantalla captura imagen apps excluidas") {
+      SettingsEntry("screen", screenTitle, screenStatus) {
         ScreenshotSettingsSection()
       },
       SettingsEntry(SettingsKeys.ACCESSIBILITY, "Accesibilidad",
@@ -233,8 +237,7 @@ internal fun AssistantSettingsScreen(
           system.isAutoSendEnabled && system.needsAccessibilityReactivation -> "Accesibilidad: reactivala para capturar la pantalla"
           system.isAutoSendEnabled -> "Accesibilidad: activa"
           else -> "Accesibilidad: inactiva"
-        },
-        "servicio envío automático whatsapp cronómetro") {
+        }) {
         SettingsDescription(
           if (system.isAutoSendEnabled) "Activo. Controla los atajos de volumen, el botón flotante y el envío automático."
           else "Activá «Insto · accesibilidad» en Android para usar los atajos de volumen, el botón flotante y el envío automático.",
@@ -251,7 +254,7 @@ internal fun AssistantSettingsScreen(
         AutoSendDiagnostics(prefs.preferredFlavor)
       },
       // 1.52.0: Live Updates de Android 16 (docs/LIVE-UPDATES.md).
-      SettingsEntry("statusbar", "En la barra de estado", if (liveUpdatesOn) "Temporizadores, cronómetro, modos y escenas con fin" else "Apagado", "barra de estado chip pantalla de bloqueo siempre encendida live updates temporizador cronómetro") {
+      SettingsEntry("statusbar", "En la barra de estado", if (liveUpdatesOn) "Temporizadores, cronómetro, modos y escenas con fin" else "Apagado") {
         StatusBarSettingsSection()
       },
     )),
@@ -260,92 +263,77 @@ internal fun AssistantSettingsScreen(
         providers?.let {
           "Groq: ${keyLabel(it.groq)} · Gemini: " +
             if (it.gemini == StoredKey.Status.PRESENT) (if (it.geminiEnabled) "activo" else "desactivado") else keyLabel(it.gemini)
-        } ?: "Groq y Gemini",
-        "groq gemini clave api transcripción proveedores vocabulario palabras propias") {
+        } ?: "Groq y Gemini") {
         SettingsDescription("Configurá Groq para transcribir audio y Gemini para interpretar pedidos.")
         OutlinedButton(onClick = onOpenProviderSettings) { Text("Abrir ajustes de voz e IA") }
         HorizontalDivider()
         CustomVocabularySection()
       },
-      SettingsEntry("weather", "SMN y clima", "Localidad habitual y alias de consultas del clima",
-        "temperatura sensación térmica lluvia pronóstico localidad habitual ubicación modo viaje") {
+      SettingsEntry("weather", "SMN y clima", "Localidad habitual y alias de consultas del clima") {
         WeatherHomeSection()
         HorizontalDivider()
         SettingsGroupHeader("Alias")
         RoutingAliasesSection(weather = true)
       },
       SettingsEntry("phrases", "Frases aprendidas",
-        learned?.let { if (!it.enabled) "Desactivadas" else "${it.entries.size} frases" } ?: "…",
-        "atajos palabras enseñar") {
+        learned?.let { if (!it.enabled) "Desactivadas" else "${it.entries.size} frases" } ?: "…") {
         SettingsDescription("Atajos con tus palabras: elegí qué hace Insto cuando decís una frase. Podés agregarlas, editarlas y borrarlas.")
         OutlinedButton(onClick = onOpenLearnedPhrases) { Text("Editar frases") }
       },
       SettingsEntry("answers", "Respuestas y sugerencias",
-        "Voz: ${prefs.answerSpeech.label.lowercase()} · Sugerencias: " + if (prefs.habitSuggestions) "activas" else "desactivadas",
-        "leer voz alta respuestas auriculares hábitos sugerencias") {
+        "Voz: ${prefs.answerSpeech.label.lowercase()} · Sugerencias: " + if (prefs.habitSuggestions) "activas" else "desactivadas") {
         AnswerHabitSettingsSection(prefs)
       },
-      SettingsEntry("places", "Lugares", "Casa y trabajo, con su wifi", "casa trabajo wifi ubicación llegar salir") {
+      SettingsEntry("places", "Lugares", "Casa y trabajo, con su wifi") {
         PlacesSettingsSection()
       },
-      SettingsEntry("scenes", "Escenas", "Modo clase, modo rodaje: varios ajustes con una frase",
-        "escenas modo clase rodaje no molestar brillo timbre pasos") {
+      SettingsEntry("scenes", "Escenas", "Modo clase, modo rodaje: varios ajustes con una frase") {
         ScenesSettingsSection()
       },
-      SettingsEntry("routines", "Rutinas", "Las que guardaste diciendo «guardá eso como…»",
-        "rutinas guardar eso como modo cine pasos renombrar borrar") {
+      SettingsEntry("routines", "Rutinas", "Las que guardaste diciendo «guardá eso como…»") {
         RoutinesSettingsSection()
       },
-      SettingsEntry("routes", "Cómo llegar", "Cuánto tardás y «llevame», con Google Routes",
-        "cuanto tardo llevame ruta colectivo auto caminando bici maps google routes clave") {
+      SettingsEntry("routes", "Cómo llegar", "Cuánto tardás y «llevame», con Google Routes") {
         RouteSettingsSection()
       },
-      SettingsEntry("spotify", "Spotify", "Cuenta, reproducción y diagnóstico",
-        "spotify musica reproducir cuenta conectar client id") {
+      SettingsEntry("spotify", "Spotify", "Cuenta, reproducción y diagnóstico") {
         SpotifySettingsSection()
       },
-      SettingsEntry("proactive", "Sugerencias proactivas", "Escenas sugeridas y aviso de lluvia, solo con notificaciones",
-        "sugerencias proactivas escenas sugerir aviso lluvia paraguas notificacion") {
+      SettingsEntry("proactive", "Sugerencias proactivas", "Escenas sugeridas y aviso de lluvia, solo con notificaciones") {
         ProactiveSettingsSection()
       },
-      SettingsEntry("reminders", "Recordatorios", "Avisos cuando pasa algo en el teléfono",
-        "recordame avisame cuando desbloquee auriculares cargador wifi batería") {
+      SettingsEntry("reminders", "Recordatorios", "Avisos cuando pasa algo en el teléfono") {
         UserRemindersSettingsSection()
       },
-      SettingsEntry("notes", "Notas y listas", "Listas con casillas y notas sueltas",
-        "notas listas súper compras anotar tachar") {
+      SettingsEntry("notes", "Notas y listas", "Listas con casillas y notas sueltas") {
         NotesSettingsSection()
       },
-      SettingsEntry("contacts", "Contactos", "Apodos y contactos elegidos",
-        "contactos apodos mamá papá elegido recordar") {
+      SettingsEntry("contacts", "Contactos", "Apodos y contactos elegidos") {
         ContactMemorySettingsSection()
       },
-      SettingsEntry("shortcuts", "Accesos directos", "Atajos de apps de Android", "apps atajos shortcuts") {
+      SettingsEntry("shortcuts", "Accesos directos", "Atajos de apps de Android") {
         AppShortcutSettings()
       },
-      SettingsEntry("alarmvoice", "Callar alarma con la voz",
-        if (alarmVoiceEnabled) "Callar alarma: activo" else "Callar alarma: desactivado",
-        "alarma despertador reloj voz") {
+      SettingsEntry("alarmvoice", "Alarmas y temporizadores por voz",
+        if (alarmVoiceEnabled) "Callar o posponer con la voz: activo" else "Callar o posponer con la voz: desactivado") {
         AlarmVoiceSettingsSection()
       },
     )),
     SettingsGroup("Instinct", listOf(
-      SettingsEntry("direct_instinct", "Envío directo a Instinct", "Palabras de activación", "fidelo audio texto palabras clave") {
+      SettingsEntry("direct_instinct", "Envío directo a Instinct", "Palabras de activación") {
         RoutingAliasesSection(weather = false)
       },
       SettingsEntry(SettingsKeys.PROPOSALS, "Propuestas de Instinct",
-        if (proposalsEnabled) "Órdenes de Instinct: activadas" else "Órdenes de Instinct: desactivadas",
-        "órdenes insto autonomía bitácora respuestas") {
+        if (proposalsEnabled) "Órdenes de Instinct: activadas" else "Órdenes de Instinct: desactivadas") {
         InstinctProposalSettingsSection(prefs.pinnedContact, prefs.preferredFlavor)
       },
-      SettingsEntry("omniremote", "Omniremote", "Control de dispositivos de la casa", "control remoto tv dispositivos") {
+      SettingsEntry("omniremote", "Omniremote", "Control de dispositivos de la casa") {
         OmniremoteSettingsSection()
       },
     )),
     SettingsGroup("Conducción y sonido", listOf(
       SettingsEntry("driving", "Modo auto y Bluetooth",
-        if (prefs.contextRule.switchToVoiceInCarOrBluetooth) "Voz en el auto: activa" else "Voz en el auto: desactivada",
-        "conducir auto bluetooth maps waze contacto") {
+        if (prefs.contextRule.switchToVoiceInCarOrBluetooth) "Voz en el auto: activa" else "Voz en el auto: desactivada") {
         SettingsSwitch("Modo de voz en el auto o con Bluetooth", prefs.contextRule.switchToVoiceInCarOrBluetooth,
           onToggleCarBtAutoVoice, "Da prioridad a la grabación de voz cuando detecta el modo auto o audio Bluetooth.")
         HorizontalDivider()
@@ -362,14 +350,12 @@ internal fun AssistantSettingsScreen(
           "Vuelve a la navegación después de enviar una nota de voz. Requiere el servicio de Accesibilidad.")
       },
       SettingsEntry("night", "Horario nocturno",
-        if (prefs.contextRule.nightWindowEnabled) "Voz de 21:00 a 07:00: activa" else "Voz de noche: desactivada",
-        "noche horarios") {
+        if (prefs.contextRule.nightWindowEnabled) "Voz de 21:00 a 07:00: activa" else "Voz de noche: desactivada") {
         SettingsSwitch("Modo de voz nocturno", prefs.contextRule.nightWindowEnabled, onToggleNightWindow,
           "Da prioridad a la grabación de voz de 21:00 a 07:00.")
       },
       SettingsEntry("feedback", "Sonido y vibración",
-        if (prefs.eyesFreeAudioCues) "Avisos sonoros: activos" else "Avisos sonoros: desactivados",
-        "sonido vibración avisos señales") {
+        if (prefs.eyesFreeAudioCues) "Avisos sonoros: activos" else "Avisos sonoros: desactivados") {
         SettingsSwitch("Avisos al grabar y enviar", prefs.eyesFreeAudioCues, onToggleEyesFreeCues,
           "Reproduce señales distintas al empezar a grabar, al enviar y si ocurre un error.")
         OutlinedButton(onClick = onTestAudioCue, modifier = Modifier.testTag("test_audio_cue_button")) {
@@ -379,16 +365,15 @@ internal fun AssistantSettingsScreen(
     )),
     SettingsGroup("Mantenimiento", buildList {
       add(SettingsEntry(SettingsKeys.HEALTH, "Centro de salud",
-        if (healthIssues > 0) "Salud: $healthIssues ${if (healthIssues == 1) "aviso" else "avisos"}" else "Salud: sin avisos",
-        "diagnóstico problemas recuperación") {
-        CapabilityHealthSettings()
+        if (healthIssues > 0) "$healthIssues ${if (healthIssues == 1) "cosa" else "cosas"} para revisar" else "Todo en orden") {
+        SettingsDescription("Comprueba permisos, servicios y proveedores, y arregla lo que puede.")
+        OutlinedButton(onClick = { healthOpen = true }) { Text("Abrir Centro de salud") }
       })
-      add(SettingsEntry("backup", "Copia de seguridad y restauración", "Exportar o importar la configuración",
-        "backup exportar importar restaurar") {
+      add(SettingsEntry("backup", "Copia de seguridad y restauración", "Exportar o importar la configuración") {
         BackupRestoreSettings(onImported = onConfigurationImported)
       })
       if (prefs.recentLogs.isNotEmpty()) add(SettingsEntry("activity", "Actividad reciente",
-        "${prefs.recentLogs.size} registros", "historial registro envíos") {
+        "${prefs.recentLogs.size} registros") {
         prefs.recentLogs.take(5).forEach { log ->
           val timeText = remember(log.timestampMillis) {
             SimpleDateFormat("d MMM, HH:mm", Locale.getDefault()).format(Date(log.timestampMillis))
@@ -405,6 +390,8 @@ internal fun AssistantSettingsScreen(
     }),
   )
 
+  // 1.53.0: a section whose feature has a notice in the Centro de salud says so on its row.
+  val attention = rememberHealthAttention()
   val needle = normalized(query.trim())
   val hits = remember(needle) { com.example.ui.SettingsIndex.search(query) }
   LaunchedEffect(highlighted) {
@@ -423,6 +410,16 @@ internal fun AssistantSettingsScreen(
   }
   // A search with a single match opens it.
   val onlyMatch = visibleGroups.flatMap { it.entries }.singleOrNull()?.key?.takeIf { needle.isNotEmpty() }
+
+  if (healthOpen) {
+    HealthCenterScreen(onBack = { healthOpen = false }, onOpenSection = { key ->
+      healthOpen = false
+      animateRows = false
+      expanded = key
+      highlighted = key
+    })
+    return
+  }
 
   Column(Modifier.fillMaxSize().graphicsLayer {
     translationX = backShift.value * size.width / 5f
@@ -459,9 +456,12 @@ internal fun AssistantSettingsScreen(
             TextButton(onClick = {
               query = ""
               animateRows = false
-              expanded = hit.section.key
-              highlightedSetting = hit.setting?.title
-              highlighted = hit.section.key
+              if (hit.section.key == SettingsKeys.HEALTH) healthOpen = true
+              else {
+                expanded = hit.section.key
+                highlightedSetting = hit.setting?.title
+                highlighted = hit.section.key
+              }
             }, modifier = Modifier.fillMaxWidth().testTag("settings_hit_${hit.section.key}")) {
               Column(Modifier.fillMaxWidth()) {
                 Text(hit.setting?.title ?: hit.section.title, style = MaterialTheme.typography.bodyLarge)
@@ -484,7 +484,11 @@ internal fun AssistantSettingsScreen(
               expanded == entry.key || onlyMatch == entry.key,
               { toggle(entry.key) },
               animate = animateRows && needle.isEmpty(),
-              status = if (highlighted == entry.key && highlightedSetting != null) "Buscaste: $highlightedSetting" else entry.status,
+              status = when {
+                highlighted == entry.key && highlightedSetting != null -> "Buscaste: $highlightedSetting"
+                entry.key in attention -> "Requiere atención · ${entry.status.orEmpty()}".removeSuffix(" · ")
+                else -> entry.status
+              },
               modifier = Modifier.testTag("settings_row_${entry.key}")
                 .onGloballyPositioned {
                   val y = it.positionInParent().y.toInt()

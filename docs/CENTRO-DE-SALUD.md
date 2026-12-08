@@ -1,0 +1,102 @@
+# Centro de salud
+
+Desde la 1.53.0, el Centro de salud es una pantalla propia. Se abre desde Ajustes › Mantenimiento, desde la insignia
+de Inicio, desde un error del panel (`PanelFix.OpenSettings("health")`) o con la voz («abrí los ajustes de salud»).
+Las órdenes de voz de `CapabilityHealthCommand` («¿Está funcionando todo?», «Intentá solucionar los problemas»)
+responden sin abrirla.
+
+## Qué muestra
+
+1. **Resumen**: «Todo en orden» o «N cosas para revisar», más los contadores (verificadas, disponibles, sin
+   comprobar, apagadas por vos) y la hora de la última comprobación. Botones: **Arreglar lo que se pueda**,
+   **Diagnóstico completo** y **Probar IA**.
+2. **Para revisar**: los avisos vigentes agrupados por área (`HealthArea`). Cada uno tiene su botón de arreglo y
+   «Comprobar».
+3. **Desactivadas por vos** (plegado): funciones apagadas en Ajustes. No son avisos.
+4. **Funciones** (plegado, por área): todo lo que funciona o todavía no se comprobó. Una fila «con limitaciones» que
+   tiene arreglo (por ejemplo, la ubicación todo el tiempo) muestra su botón ahí.
+5. **Límites del teléfono** (plegado): lo que este teléfono no ofrece.
+6. **Métricas y registros** (plegado): estabilidad, datos guardados, puntualidad, Live Updates, pedidos que no
+   entendió, uso de IA, contadores del router y de acuses, latencias, contadores locales, fuentes del clima,
+   especulación, reglas en prueba, historial de incidentes y exportación del informe técnico sanitizado.
+
+## Áreas
+
+| Área | Ejemplos de comprobaciones |
+|---|---|
+| Activación y permisos | asistente predeterminado, accesibilidad, notificaciones, No molestar, cámara, ubicación, batería, superposición |
+| Voz y micrófono | micrófono, reconocimiento de Android, síntesis de voz, modelo de voz local (Vosk) |
+| Inteligencia artificial | Gemini, clave de Groq, router local, frases aprendidas |
+| WhatsApp y pantalla | WhatsApp instalado, contacto de Instinct, envío automático, captura de pantalla |
+| Instinct | canal, buzón firmado, sondeo y su programación, timbre, catálogo, planes y rutinas |
+| Reloj, alarmas y temporizadores | temporizadores y alarmas de Insto, reloj de Android, callar la alarma con la voz |
+| Calendario | lectura, escritura y cada operación de eventos |
+| Ajustes del teléfono | volumen, linterna, silencio, vibración, No molestar, modos temporales |
+| Apps, música y servicios | abrir apps y enlaces, accesos directos, YouTube, Spotify, Google Routes |
+| Dispositivos de la casa | Omniremote y sus dispositivos |
+
+`HealthCatalog` (`phone/HealthCatalog.kt`) decide el área y la etiqueta en castellano de cada capacidad de Instinct.
+`HealthCatalogTest` comprueba que ninguna se muestre con su id interno.
+
+## Arreglos
+
+`HealthFixes.fixFor(id, code)` (`ui/HealthFixes.kt`) elige el botón. Es una función pura y la prueba
+`HealthFixesTest`:
+
+| Situación | Botón |
+|---|---|
+| Permiso de ejecución (micrófono, contactos, calendario, cámara, ubicación, notificaciones en Android 13+) | «Permitir …»: el diálogo de Android ahí mismo. Si Android ya no lo muestra, se abre la página de permisos de Insto |
+| Acceso especial | La pantalla exacta: No molestar, alarmas exactas, accesibilidad, acceso a notificaciones, batería, superposición, pantalla completa, asistente |
+| Clave de proveedor | La de Gemini o la de Groq, según el aviso |
+| Sin conexión | Ajustes de red de Android |
+| Falla pasajera con reparación registrada | «Reparar» |
+| Desactivada por vos o configuración de Insto | La sección de Ajustes donde se activa o se configura |
+
+Cuando la persona vuelve de otra pantalla, se comprueban otra vez las filas afectadas.
+
+### Arreglar lo que se pueda
+
+`CapabilityHealthRuntime.repairAll()`:
+
+1. Comprueba todo lo que es solo lectura.
+2. Devuelve el volumen de la alarma si una detención por voz lo dejó bajo y ya no hay escucha.
+3. Corre cada reparación registrada, con el presupuesto del motor: solo para fallas pasajeras, como máximo dos
+   intentos, con espera creciente entre uno y otro. Las reparaciones son:
+   - `clock.insto`: vuelve a poner la alarma de un temporizador de Insto que Android perdió.
+   - `notifications.listener`: vuelve a enlazar el lector de notificaciones.
+   - `instinct.poll_job`: rearma el sondeo del buzón.
+   - `instinct.catalog`: republica el catálogo.
+4. Vuelve a comprobar y dice cuántas cosas reparó y cuántas necesitan a la persona.
+
+Nunca abre pantallas ni concede nada por su cuenta. Tampoco toca los planificadores con efectos laterales:
+`InstinctScheduler.rearm` marcaría como inciertas órdenes en curso, así que solo corre al arrancar.
+
+## «Desactivada por vos»
+
+`HealthCode.DISABLED` → `HealthState.OFF`. No es un problema (`isProblem == false`), no cuenta en la insignia de
+Inicio ni en los avisos de voz, y en el protocolo de Instinct viaja como estado `OFF` (adición compatible). Lo usa el
+helper `optional(enabled)` en las funciones opcionales:
+
+- callar la alarma con la voz;
+- Instinct (canal, buzón, timbre, relé, catálogo, planes, rutinas);
+- Gemini e interpretación con IA;
+- captura de pantalla;
+- frases y patrones aprendidos;
+- ubicación en segundo plano sin lugares guardados;
+- Google Routes y Spotify sin cuenta.
+
+## Ajustes
+
+- Las filas de Ajustes cuya función tiene un aviso muestran «Requiere atención» (`rememberHealthAttention()` y
+  `HealthFixes.section`).
+- Las palabras de búsqueda de cada sección salen solo de `SettingsIndex`. `SettingsIndexTest` comprueba que la
+  pantalla no las repita.
+
+## Ids renombrados o quitados
+
+`HealthStore.RENAMED` lee la evidencia guardada con un id viejo bajo el nuevo:
+
+- `voice.vosk_diagnostics` → `voice.local_transcription` (1.35);
+- `vosk.installed` → `vosk.files` (1.53).
+
+Si el id nuevo también está guardado, se queda el registro nuevo.

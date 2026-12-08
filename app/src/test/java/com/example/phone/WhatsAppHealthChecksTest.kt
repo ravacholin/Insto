@@ -7,6 +7,7 @@ import com.example.data.AssistantPreferencesRepository
 import com.example.testsupport.awaitCachedPreferences
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -42,9 +43,11 @@ class WhatsAppHealthChecksTest {
     assertEquals(HealthCode.PREFLIGHT, code("whatsapp.contact"))
   }
 
-  @Test fun `turning the automatic capture off reads as configuration, not as a fault`() {
+  // 1.53.0: «Desactivada por vos», neither a fault nor a notice.
+  @Test fun `turning the automatic capture off reads as turned off, not as a fault`() {
     ScreenshotSettings(app).setEnabled(false)
-    assertEquals(HealthCode.CONFIG, code("screen.capture"))
+    assertEquals(HealthCode.DISABLED, code("screen.capture"))
+    assertFalse(HealthCode.DISABLED.state.isProblem)
   }
 
   @Config(sdk = [28])

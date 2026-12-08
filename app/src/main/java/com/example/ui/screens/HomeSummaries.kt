@@ -70,3 +70,25 @@ internal fun rememberHealthIssueCount(): Int {
     }.getOrDefault(0)
   }
 }
+
+/**
+ * 1.53.0: the sections of Ajustes ([com.example.ui.SettingsIndex] keys) where a notice of the Centro de salud is
+ * fixed, without running any check. Their rows say «Requiere atención».
+ */
+@Composable
+internal fun rememberHealthAttention(): Set<String> {
+  val context = LocalContext.current
+  val runtime = remember(context) { runCatching { CapabilityHealthRuntime.start(context) }.getOrNull() } ?: return emptySet()
+  val engine = runtime.engine
+  val snapshot by engine.snapshots.collectAsStateWithLifecycle()
+  LaunchedEffect(engine) { runCatching { engine.load() } }
+  return remember(snapshot) {
+    runCatching {
+      val now = System.currentTimeMillis()
+      val rows = engine.checks.values.map { snapshot.diagnostics[it.id]?.at(now) ?: engine.result(it.id) }
+      HealthOverview(rows).issues.mapNotNullTo(mutableSetOf()) { issue ->
+        com.example.ui.HealthFixes.section(issue.capabilities.first().id)
+      }
+    }.getOrDefault(emptySet())
+  }
+}

@@ -73,6 +73,9 @@ class InstinctMailboxSettings(context: Context) {
     InstinctMailbox.rearm(app)
   }
 
+  /** 1.53.0: the person turned Instinct's orders or the mailbox off (a choice, not a fault for the Centro de salud). */
+  fun switchedOff(): Boolean = !InstinctProposalSettings(app).isEnabled() || !enabled()
+
   /** Why the mailbox cannot poll now, in Spanish; null when it can. */
   fun blocker(): String? = when {
     !InstinctProposalSettings(app).isEnabled() -> "«Recibir órdenes de Instinct» está apagado."

@@ -194,6 +194,13 @@ object LocalClockController {
     if (rings) TimerRingingService.update(context)
   }.also { changed(context) }
 
+  /**
+   * 1.53.0, Centro de salud: whether every running timer still has its alarm in Android (lost after a force stop or
+   * an update that cleared them). Reads only; [rearm] repairs it.
+   */
+  fun allArmed(context: Context): Boolean = LocalClockStore(context).timers().filter { it.state == LocalTimerState.RUNNING }
+    .all { pendingIntent(context, it.id, PendingIntent.FLAG_NO_CREATE) != null }
+
   /** Arms [timer]'s alarm; false when Android only allows an inexact one. */
   private fun arm(context: Context, timer: LocalTimer, now: ClockNow): Boolean {
     val manager = context.getSystemService(AlarmManager::class.java) ?: return false
