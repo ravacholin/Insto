@@ -232,7 +232,7 @@ internal object PlaceTriggers {
   fun sync(context: Context, rules: List<ContextRule>) {
     val app = context.applicationContext
     val manager = app.getSystemService(LocationManager::class.java) ?: return
-    val wanted = (rules.flatMap { it.spec.conditions }.mapNotNull(PlaceRules::place).toSet() + extraPlaces)
+    val wanted = (rules.flatMap { it.spec.conditions }.mapNotNull(PlaceRules::place).toSet() + extraPlaces + UntilWatch.places(app))
       .filter { source(app, it) != WIFI || wifi(app, it) == null }.toSet()
     for (place in Place.entries) {
       val pending = proximityIntent(app, place)

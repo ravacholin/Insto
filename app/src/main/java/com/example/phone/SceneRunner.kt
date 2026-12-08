@@ -28,19 +28,22 @@ data class SceneLease(
   val previous: SceneState = SceneState(),
   val applied: SceneState = SceneState(),
   val steps: List<SceneStepResult> = emptyList(),
+  /** «Hasta que…» (1.48.0): the condition that ends it; then [endsAt] is its cap. It goes with the lease. */
+  val until: UntilCondition? = null,
 ) {
   val failed: List<SceneStepResult> get() = steps.filter { !it.ok }
 
   fun encode(): String = JSONObject().put("name", name).put("startedAt", startedAt).put("endsAt", endsAt)
     .put("previous", previous.json()).put("applied", applied.json())
-    .put("steps", JSONArray().apply { steps.forEach { put(it.json()) } }).toString()
+    .put("steps", JSONArray().apply { steps.forEach { put(it.json()) } }).apply { until?.let { put("until", it.json()) } }.toString()
 
   companion object {
     fun decode(text: String?): SceneLease? = runCatching {
       val o = JSONObject(text!!)
       SceneLease(o.getString("name"), o.getLong("startedAt"), o.optLong("endsAt"),
         SceneState.of(o.optJSONObject("previous")), SceneState.of(o.optJSONObject("applied")),
-        o.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { SceneStepResult.of(a.optJSONObject(it)) } }.orEmpty())
+        o.optJSONArray("steps")?.let { a -> (0 until a.length()).mapNotNull { SceneStepResult.of(a.optJSONObject(it)) } }.orEmpty(),
+        UntilCondition.read(o.optJSONObject("until")))
     }.getOrNull()
   }
 }
@@ -78,6 +81,29 @@ data class SceneStepResult(val index: Int, val label: String, val ok: Boolean, v
     fun of(o: JSONObject?): SceneStepResult? = o?.let {
       runCatching { SceneStepResult(it.getInt("index"), it.getString("label"), it.getBoolean("ok"), it.optString("error").takeIf(String::isNotBlank)) }.getOrNull()
     }
+  }
+}
+
+/**
+ * The lease a scene starts with (1.48.0), pure. Another scene that was on is replaced whole (the rule since 1.45.0): its
+ * photo goes back first and its condition goes with it. The same scene again only retries what failed: it keeps its end
+ * and condition, unless the new request says a duration (then no condition) or a condition of its own.
+ */
+object SceneLeases {
+  fun next(current: SceneLease?, name: String, now: Long, seconds: Int, until: UntilCondition?, photo: () -> SceneState): SceneLease {
+    val again = current != null && SceneParser.key(current.name) == SceneParser.key(name)
+    val endsAt = when {
+      until != null -> UntilRules.capAt(until, now)
+      seconds > 0 -> now + seconds * 1000L
+      again -> current!!.endsAt
+      else -> 0L
+    }
+    val condition = when {
+      until != null -> until
+      again && seconds == 0 -> current!!.until
+      else -> null
+    }
+    return if (again) current!!.copy(endsAt = endsAt, until = condition) else SceneLease(name, now, endsAt, photo(), until = condition)
   }
 }
 
@@ -146,12 +172,25 @@ class SceneRunner(context: Context) {
         confirmation = command, outcome = PhoneActionOutcome.NEEDS_INPUT)
     }
     val now = System.currentTimeMillis()
+    // «Hasta que…» (1.48.0): the event chosen and the condition checked before anything changes.
+    val until = command.until?.let { asked ->
+      when (val binding = UntilWatch.bind(app, asked, now)) {
+        is UntilRules.Binding.Bound -> binding.until
+        is UntilRules.Binding.Choose -> return@synchronized PhoneActionResult(UntilText.SEVERAL, outcome = PhoneActionOutcome.REJECTED)
+        is UntilRules.Binding.Rejected -> return@synchronized PhoneActionResult(binding.message, outcome = PhoneActionOutcome.REJECTED)
+      }
+    }
+    if (until != null) UntilWatch.startProblem(app, until, now)?.let {
+      return@synchronized PhoneActionResult(it, outcome = PhoneActionOutcome.REJECTED)
+    }
     val current = active()
     val again = current != null && SceneParser.key(current.name) == SceneParser.key(scene.name)
     // Another scene was on: its photo goes back first, so the new one takes a clean photo.
-    if (current != null && !again) restore(current)
-    val endsAt = if (command.seconds > 0) now + command.seconds * 1000L else if (again) current!!.endsAt else 0L
-    val base = if (again) current!!.copy(endsAt = endsAt) else SceneLease(scene.name, now, endsAt, photo())
+    if (current != null && !again) {
+      if (current.until != null) UntilWatch.endedByHand()
+      restore(current)
+    }
+    val base = SceneLeases.next(current?.takeIf { again }, scene.name, now, command.seconds, until, ::photo)
     // Write-ahead: the way back is on disk before anything changes.
     write(base)
     val only = if (again) base.failed.map { it.index }.toSet() else null
@@ -169,7 +208,8 @@ class SceneRunner(context: Context) {
     }
     val lease = base.copy(applied = applied, steps = results.sortedBy { it.index })
     write(lease)
-    if (lease.endsAt > 0) schedule(lease.endsAt) else cancel()
+    if (lease.endsAt > 0) schedule(alarmAt(lease, now)) else cancel()
+    lease.until?.let { UntilWatch.started(app, it) }
     val ok = lease.steps.count { it.ok }
     val line = SceneRestore.line(lease.steps)
     if (ok == 0) {
@@ -178,8 +218,12 @@ class SceneRunner(context: Context) {
       return@synchronized PhoneActionResult("No pude aplicar $title: $line.", outcome = PhoneActionOutcome.REJECTED,
         executionData = SceneRestore.data(lease))
     }
-    PhoneActionResult("$title: $line", verifiedLocally = true, executionData = SceneRestore.data(lease))
+    PhoneActionResult("$title: $line" + (lease.until?.let { " " + UntilText.card(title, it, lease.endsAt) } ?: ""),
+      verifiedLocally = true, executionData = SceneRestore.data(lease))
   }
+
+  /** When the scene's alarm wakes next: its end, or before it the next moment its condition is worth reading. */
+  private fun alarmAt(lease: SceneLease, now: Long): Long = lease.until?.let { UntilWatch.alarmAt(app, lease.endsAt, it, now) } ?: lease.endsAt
 
   /** «Terminá modo clase», «Deshacer», its time. [name] null: whatever scene is on. */
   fun end(name: String?): PhoneActionResult = synchronized(LOCK) {
@@ -187,6 +231,7 @@ class SceneRunner(context: Context) {
     if (lease == null || (name != null && SceneParser.key(name) != SceneParser.key(lease.name)))
       return@synchronized PhoneActionResult("${name?.let(SceneText::title) ?: "Ninguna escena"} no está activo.",
         outcome = PhoneActionOutcome.REJECTED)
+    if (lease.until != null) UntilWatch.endedByHand()
     val back = restore(lease)
     // Ended by hand or undone (1.46.0): not suggested again for 3 hours.
     ProactiveScheduler.sceneEnded(app, lease.name)
@@ -199,7 +244,14 @@ class SceneRunner(context: Context) {
     synchronized(LOCK) {
       val lease = active() ?: return
       if (lease.endsAt <= 0) return
-      if (lease.endsAt <= now) restore(lease) else schedule(lease.endsAt)
+      // «Hasta que…» (1.48.0): its condition or its cap, whichever comes first; what is still as the scene left it goes back.
+      when (val ending = UntilWatch.ending(app, lease.until, lease.endsAt, now)) {
+        UntilRules.Ending.WAIT -> schedule(alarmAt(lease, now))
+        else -> {
+          restore(lease)
+          lease.until?.let { UntilWatch.ended(app, it, ending, now) }
+        }
+      }
     }
   }
 
@@ -323,6 +375,7 @@ class SceneRunner(context: Context) {
     }
     write(null)
     cancel()
+    if (lease.until != null) UntilWatch.refresh(app)
     return back
   }
 

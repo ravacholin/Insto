@@ -33,7 +33,9 @@ sealed interface PhoneCommand {
    * A named scene of Ajustes → Escenas (1.45.0), by its name as the person said it: started for [seconds] (0: until it
    * is ended) or, with [end], ended and its snapshot restored.
    */
-  data class Scene(val name: String, val seconds: Int = 0, val end: Boolean = false) : PhoneCommand
+  data class Scene(val name: String, val seconds: Int = 0, val end: Boolean = false,
+    /** «Modo clase hasta que termine la clase» (1.48.0): ends on a condition, with a cap ([UntilRules]). */
+    val until: UntilCondition? = null) : PhoneCommand
   /**
    * «¿Cuánto tardo a X?» (1.45.0): time and distance to [destination] by [mode] (null: the default of Ajustes). A
    * choice among several matches carries [rememberAs], the words that asked, so the choice is remembered.
@@ -60,7 +62,12 @@ sealed interface PhoneCommand {
     val message: String? = null,
     val then: List<PhoneCommand> = emptyList(),
   ) : PhoneCommand
-  data class TemporaryMode(val kind: ModeKind, val seconds: Int, val percent: Int = 0, val approximate: Boolean = false, val deadlineMillis: Long? = null) : PhoneCommand
+  /**
+   * [until] (1.48.0): «no molestar hasta que llegue a casa». It ends on that condition or at its cap ([UntilRules]),
+   * whichever comes first; [seconds] then is the cap of a place or the headphones and [deadlineMillis] the cap of an event.
+   */
+  data class TemporaryMode(val kind: ModeKind, val seconds: Int, val percent: Int = 0, val approximate: Boolean = false, val deadlineMillis: Long? = null,
+    val until: UntilCondition? = null) : PhoneCommand
   data object EndMode : PhoneCommand
   data class Navigate(val destination: String, val mode: TravelMode = TravelMode.DRIVING) : PhoneCommand
   data class MapSearch(val query: String) : PhoneCommand

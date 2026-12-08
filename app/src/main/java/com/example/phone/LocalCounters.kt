@@ -127,6 +127,11 @@ object LocalCounters {
     CONTEXT_ACTION("context.action", "Context: acciones propuestas desde lo compartido"),
     CONTEXT_KEPT("context.kept", "Context: datos conservados en la memoria"),
     CONTEXT_FORGOTTEN("context.forgotten", "Context: datos borrados o vencidos de la memoria"),
+    // 1.48.0 «Hasta que…» y «Guardá eso como…»: counts only, never names, places or texts.
+    UNTIL_CONDITION("until.condition", "Hasta que: modos terminados por su condición"),
+    UNTIL_CAP("until.cap", "Hasta que: modos terminados por el tope"),
+    UNTIL_MANUAL("until.manual", "Hasta que: modos terminados a mano"),
+    ROUTINE_DEMONSTRATED("routine.demonstrated", "Rutinas guardadas con «guardá eso como…»"),
     ;
 
     companion object {

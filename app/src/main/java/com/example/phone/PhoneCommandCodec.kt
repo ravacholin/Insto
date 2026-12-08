@@ -27,11 +27,11 @@ object PhoneCommandCodec {
    is PhoneCommand.Settings -> obj("settings", "kind" to c.kind)
    is PhoneCommand.SavePlace -> obj("save_place", "alias" to c.alias, "address" to c.address)
    is PhoneCommand.Media -> obj("media", "operation" to c.operation.name, "packageName" to c.packageName, "seconds" to c.seconds.takeIf { it > 0 })
-   is PhoneCommand.Scene -> obj("scene", "name" to c.name, "seconds" to c.seconds.takeIf { it > 0 }, "end" to c.end.takeIf { it })
+   is PhoneCommand.Scene -> obj("scene", "name" to c.name, "seconds" to c.seconds.takeIf { it > 0 }, "end" to c.end.takeIf { it }, "until" to c.until?.json())
    is PhoneCommand.Route -> obj("route", "destination" to c.destination, "mode" to c.mode?.name, "rememberAs" to c.rememberAs)
    // Only what was said: the card's choices (number, edited text, chained steps) live in memory and are never stored.
    is PhoneCommand.Arrival -> obj("arrival", "contact" to c.contact, "destination" to c.destination, "mode" to c.mode?.name)
-   is PhoneCommand.TemporaryMode -> obj("temporary_mode", "kind" to c.kind.name, "seconds" to c.seconds, "percent" to c.percent, "approximate" to c.approximate, "deadlineMillis" to c.deadlineMillis)
+   is PhoneCommand.TemporaryMode -> obj("temporary_mode", "kind" to c.kind.name, "seconds" to c.seconds, "percent" to c.percent, "approximate" to c.approximate, "deadlineMillis" to c.deadlineMillis, "until" to c.until?.json())
    PhoneCommand.EndMode -> obj("end_mode")
   }
  }
@@ -183,11 +183,13 @@ object PhoneCommandCodec {
     PhoneCommand.Media(op, pkg, seconds)
    }
    "scene" -> {
-    fields("name", "seconds", "end")
+    fields("name", "seconds", "end", "until")
     val end = bool("end", false)
     val seconds = integer("seconds", 0..86400, 0)
     require(!end || seconds == 0)
-    PhoneCommand.Scene(str("name").also { require(it.length <= 60) }, seconds, end)
+    val until = if (o.has("until")) UntilCondition.of(o.getJSONObject("until")) else null
+    require(until == null || !end && seconds == 0)
+    PhoneCommand.Scene(str("name").also { require(it.length <= 60) }, seconds, end, until)
    }
    "route" -> {
     fields("destination", "mode", "rememberAs")
@@ -202,11 +204,12 @@ object PhoneCommandCodec {
       if (o.has("mode")) TravelMode.valueOf(str("mode")) else null)
    }
    "temporary_mode" -> {
-    fields("kind", "seconds", "percent", "approximate", "deadlineMillis")
+    fields("kind", "seconds", "percent", "approximate", "deadlineMillis", "until")
     val kind = ModeKind.valueOf(str("kind"))
     require(kind != ModeKind.MEDIA_VOLUME || o.has("percent"))
     PhoneCommand.TemporaryMode(kind, integer("seconds", 1..86400), integer("percent", 0..100, 0), bool("approximate", false),
-      if (o.has("deadlineMillis")) num("deadlineMillis").also { require(it > 0) } else null)
+      if (o.has("deadlineMillis")) num("deadlineMillis").also { require(it > 0) } else null,
+      if (o.has("until")) UntilCondition.of(o.getJSONObject("until")) else null)
    }
    "end_mode" -> { fields(); PhoneCommand.EndMode }
    else -> throw IllegalArgumentException("Capacidad no admitida")
@@ -250,7 +253,7 @@ object PhoneCommandCodec {
     val app = command.packageName?.let { pkg -> MediaApp.entries.firstOrNull { it.packageName == pkg }?.label ?: pkg }
     "Multimedia: $operation" + (app?.let { " en $it" } ?: "")
   }
-  is PhoneCommand.TemporaryMode -> "${when(command.kind) {ModeKind.MEDIA_VOLUME -> "Volumen multimedia al ${command.percent}%"; ModeKind.SILENT -> "Silenciar llamadas y notificaciones"; ModeKind.DND -> "No molestar"}} ${command.deadlineMillis?.let {
+  is PhoneCommand.TemporaryMode -> "${when(command.kind) {ModeKind.MEDIA_VOLUME -> "Volumen multimedia al ${command.percent}%"; ModeKind.SILENT -> "Silenciar llamadas y notificaciones"; ModeKind.DND -> "No molestar"}} ${command.until?.let { "hasta que ${UntilText.condition(it)}" } ?: command.deadlineMillis?.let {
     "hasta " + java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(it))
   } ?: "durante ${command.seconds / 60} min"} · restauración ${if(command.approximate) "aproximada" else "programada"}"
   is PhoneCommand.OpenApp -> "Abrir ${command.name}"
@@ -270,7 +273,8 @@ object PhoneCommandCodec {
   is PhoneCommand.Settings -> "Abrir ajustes de ${command.kind}"
   PhoneCommand.EndMode -> "Terminar modo temporal y restaurar ahora"
   is PhoneCommand.Scene -> if (command.end) "Terminar ${SceneText.title(command.name)} y restaurar"
-    else SceneText.title(command.name) + (if (command.seconds > 0) " por ${CompoundChainPolicy.duration(command.seconds)}" else "")
+    else SceneText.title(command.name) + (command.until?.let { " hasta que ${UntilText.condition(it)}" }
+      ?: if (command.seconds > 0) " por ${CompoundChainPolicy.duration(command.seconds)}" else "")
   is PhoneCommand.Route -> "Cuánto tardo a ${command.destination}" + (command.mode?.let { " · ${RouteText.mode(it)}" } ?: "")
   is PhoneCommand.Arrival -> "Avisarle a ${command.shown ?: RouteText.place(command.contact)} cuándo llego" +
     (command.destination?.let { " · a $it" } ?: "") + (command.mode?.let { " · ${RouteText.mode(it)}" } ?: "")

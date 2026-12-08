@@ -237,6 +237,8 @@ data class FloatingAssistantState(
   val contextReading: Boolean = false,
   /** One discreet line: what Insto used, or why it could not read. */
   val contextNote: String? = null,
+  /** «Guardá eso como…» (1.48.0): the routine to confirm, step by step ([RoutinePanel]). */
+  val routineDraft: RoutineDraft? = null,
 ) {
   val canSelectScreenshot: Boolean
     get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
@@ -441,8 +443,44 @@ class MainViewModel @JvmOverloads constructor(
         ?.let { PhoneRoute.Local(it) to true } ?: (phoneParser.parse(text) to false)
       override fun refuse(message: String) = endRepeat(message)
       override fun arrival(command: PhoneCommand.Arrival) = info.queryArrival(command)
+      override suspend fun demonstrated(name: String): List<PhoneCommand>? = demonstratedSteps(name)
     })
   }
+  /** «Guardá eso como…» (1.48.0): [RoutinePanel]. */
+  private val routinePanel: RoutinePanel by lazy {
+    RoutinePanel(getApplication(), viewModelScope, object : RoutinePanel.Host {
+      override val generation: Long get() = floatingGeneration
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override fun transition(to: com.example.session.SessionState) = sessions.transition(floatingGeneration, to)
+      override fun meaning(text: String) = phoneParser.parse(text)
+      override suspend fun learned(text: String) = learnedPhrases.lookup(InterpretationRequest(text)) != null
+    })
+  }
+  /** «Hasta que termine la clase» (1.48.0): which event, before the mode runs ([UntilPanel]). */
+  private val untilPanel: UntilPanel by lazy {
+    UntilPanel(getApplication(), viewModelScope, object : UntilPanel.Host {
+      override val generation: Long get() = floatingGeneration
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override fun run(command: PhoneCommand) = runPhoneCommand(command)
+      override fun refuse(message: String) = endRepeat(message)
+    })
+  }
+
+  /** The steps of a routine saved with «guardá eso como…» (1.48.0); null for any other routine or none. */
+  private suspend fun demonstratedSteps(name: String): List<PhoneCommand>? = withContext(Dispatchers.IO) {
+    val key = com.example.phone.RoutineDemonstration.key(name)
+    com.example.phone.RoutineDemonstration.demonstrated(PanelHistory.routines(getApplication()))
+      .firstOrNull { com.example.phone.RoutineDemonstration.key(it.name) == key }?.commands
+  }
+
+  fun renameRoutineDraft(name: String) = routinePanel.rename(name)
+  fun toggleRoutineDraftStep(index: Int) = routinePanel.toggle(index)
+  fun saveRoutineDraft() = routinePanel.save()
+  fun cancelRoutineDraft() = routinePanel.cancel()
   /** Notas y listas (1.40.0): [NotesPanel], on the phone only. */
   private val notesPanel: NotesPanel by lazy {
     NotesPanel(getApplication(), viewModelScope, object : NotesPanel.Host {
@@ -835,6 +873,8 @@ class MainViewModel @JvmOverloads constructor(
     correctable.clear()
     dropReminder()
     chains.drop()
+    routinePanel.drop()
+    untilPanel.drop()
     dropUnlock()
     val hadWorkflow = activeWorkflow() != null
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona canceló el pedido; no se ejecutó."); proposals.proposalCommand = null
@@ -1101,6 +1141,7 @@ class MainViewModel @JvmOverloads constructor(
     pendingReminder?.let { draft -> resolveReminder(draft, accept); return }
     if (chains.resolve(accept)) return
     if (notesPanel.resolveClear(accept)) return
+    if (routinePanel.resolveDelete(accept)) return
     val current = floatingGeneration
     if (checkingConfirmation == current) return
     val source = confirmationSource?.takeIf { it.first == current }?.second
@@ -1252,6 +1293,8 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean = false, learning: InterpretationRequest? = null) {
+    // «Hasta que termine la clase» (1.48.0): the event is chosen first (chips when two fit).
+    if (untilPanel.intercept(command)) return
     if (command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command)) {
       queryFloatingWeather(command)
       return
@@ -1278,7 +1321,9 @@ class MainViewModel @JvmOverloads constructor(
           retainDecisionRequest("No se pudo leer la configuración de rutinas. No se ejecutó ningún paso.")
           return@launch
         }
-        if (routine != null) previewWorkflow(routine.commands)
+        // 1.48.0: a routine saved with «guardá eso como…» runs like a chained request (its card and «Deshacer»).
+        if (routine?.origin == com.example.phone.RoutineOrigin.USER_DEMONSTRATED) chains.runSteps(routine.commands)
+        else if (routine != null) previewWorkflow(routine.commands)
         else retainDecisionRequest("No encontré esa rutina configurada. Podés consultar tus rutinas o importar plantillas revisadas.")
       }
       return
@@ -1755,6 +1800,8 @@ class MainViewModel @JvmOverloads constructor(
         is com.example.phone.FollowUp.Request -> return routeFloatingRequest(next.text, onDispatched, voice)
         null -> Unit
       }
+      // «Guardá eso como modo cine», «borrá la rutina modo cine» (1.48.0): the whole phrase, on the phone.
+      if (routinePanel.handle(text)) return true
       // «¿Qué podés hacer?» and «¿qué tengo puesto?» (1.44.0): the whole phrase only, on the phone.
       if (openCatalogByVoice(text)) return true
       if (NowStrip.parseVoice(text)) { nowPanel.answer(); return true }
@@ -1932,6 +1979,7 @@ class MainViewModel @JvmOverloads constructor(
     semanticDraft = null; conversation.clear(); clarification = null; clarificationRequest = null
     confirmation=null; cameraCommand=null; contactsCommand=null; notificationsCommand=null; appChoiceCommand=null; contactChoiceCommand=null; calendarQuery=null
     workflow.invalidatePreview(); syncWorkflow()
+    routinePanel.drop(); untilPanel.drop()
     floatingState.value = floatingState.value.copy(needsConfirmation=false,appOptions=emptyList(),contactOptions=emptyList(),repeatOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false,needsWeatherLocation=false)
     operationalContext.beginTurn(local)
     // Insto Context (1.47.0): only a request with a reference marker («ahí», «ese número») or the answer to its
@@ -2053,6 +2101,8 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun loadRepeatOption(option: RepeatOption) {
     if (option !in floatingState.value.repeatOptions) return
+    // 1.48.0: the chips of «hasta que termine…» choose the event.
+    if (untilPanel.choose(option)) return
     val generation = floatingGeneration
     val app = getApplication<Application>()
     floatingState.value = floatingState.value.copy(repeatOptions = emptyList(), mode = FloatingMode.SENDING)

@@ -51,6 +51,7 @@ class UserCapabilityCatalogTest {
     UserCapabilityCatalog.Path.NOW -> NowStrip.parseVoice(example)
     UserCapabilityCatalog.Path.SCENE -> SceneParser.parse(PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(example)),
       listOf(SceneParser.Entry("clase", setOf("clase")))) is PhoneRoute.Local
+    UserCapabilityCatalog.Path.ROUTINE -> com.example.phone.RoutineVoice.request(example) is com.example.phone.RoutineVoiceRequest.Save
     UserCapabilityCatalog.Path.AI, UserCapabilityCatalog.Path.INSTINCT -> error("excluded")
   }
 

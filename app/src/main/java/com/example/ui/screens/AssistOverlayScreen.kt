@@ -509,6 +509,10 @@ fun AssistOverlayScreen(
             OutlinedButton(onClick = onCancelUnlock, shape = MaterialTheme.shapes.small,
               modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_cancel_unlock")) { Text(stringResource(R.string.overlay_cancel)) }
           }
+          // «Guardá eso como…» (1.48.0): the routine to confirm, step by step.
+          state.routineDraft?.let { draft ->
+            com.example.ui.components.RoutineDraftCard(draft, extras.routine, enabled = idleControls)
+          }
           state.repeatOptions.forEachIndexed { index, option ->
             OptionRow("${index + 1}. ${option.label}", enabled = idleControls, index = index) { onChooseRepeat(option) }
           }
@@ -968,6 +972,7 @@ internal fun assistPhase(state: FloatingAssistantState): AssistPhase? {
     transcriptKnown = state.transcript != null,
     typedText = state.text.isNotBlank(),
     awaitingChoice = !busy && !capture && (state.needsConfirmation || state.appOptions.isNotEmpty() || state.repeatOptions.isNotEmpty() ||
+      state.routineDraft != null ||
       state.contactOptions.isNotEmpty() || state.workflowCanContinue),
     // Done only when it happened or was handed over; «No pude confirmarlo» is not «Listo».
     completed = !busy && !capture && state.resultCard?.verdict.let {

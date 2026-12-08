@@ -30,7 +30,8 @@ class ConversationSession(private val now: () -> Calendar = { Calendar.getInstan
       return ConversationResult.Prompt("Todavía hay datos pendientes. Completá o corregí el pedido antes de confirmarlo.")
     val unquoted = PhoneCommandParser.normalize(maskQuotes(text))
     val conditionText = RequestSafetyPolicy.withoutArrivalWhen(PhoneCommandParser.canonicalRequest(unquoted), unquoted)
-    if (Regex("\\b(?:si|cuando|hasta que|a menos que)\\b").containsMatchIn(conditionText) && looksLikeRequest(normalized)) {
+    if (Regex("\\b(?:si|cuando|hasta que|a menos que)\\b").containsMatchIn(conditionText) && looksLikeRequest(normalized) &&
+      !UntilParser.accepts(conditionText)) {
       return ConversationResult.Prompt("Todavía no ejecuto condiciones. Pedime los pasos para hacer ahora.", RejectionReason.BLOCKING_CONDITION)
     }
     val parts = splitSteps(text)

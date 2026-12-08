@@ -60,8 +60,12 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     // 1.45.0: media, scenes and «¿cuánto tardo a X?», whole phrases read before the rest of the grammar.
     // 1.46.0: «avisale a X que llego», before the messages of the rest of the grammar.
     ArrivalMessageParser.parse(s)?.let { return it }
+    // 1.48.0: «[modo o escena] hasta que [condición conocida]», the only «hasta que» the grammar reads.
+    UntilParser.parse(s, UntilParser.modeReader(::parse))?.let { return it }
     MediaCommandParser.parse(s)?.let { return it }
     SceneParser.parse(s)?.let { return it }
+    // 1.48.0: a routine saved with «guardá eso como…», by its name.
+    RoutineVoice.parse(s)?.let { return it }
     RouteParser.parse(s)?.let { return it }
     val registry = LocalIntentRegistry.default
     val phrase = registry.matchPhrase(s)
