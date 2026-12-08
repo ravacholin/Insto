@@ -9,6 +9,8 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
@@ -44,6 +46,10 @@ class TimerRingingService : Service() {
   private val handler = Handler(Looper.getMainLooper())
   private val timeout = Runnable { stop() }
   private var session: RingSession? = null
+  /** 1.54.0: the audio focus of the ring (an [AudioFocusRequest] from API 26), held from a new session to its end. */
+  private var focus: Any? = null
+  /** A loss of focus never silences the ring: a timer that ended keeps sounding until it is stopped. */
+  private val focusListener = AudioManager.OnAudioFocusChangeListener { }
 
   internal inner class RingSession(val id: Long) {
     val voiceState = MutableStateFlow(AlarmVoiceUiState())
@@ -96,8 +102,13 @@ class TimerRingingService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 
-  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
+    // 1.54.0: the wake lock taken when the timer ended is released once this start is handled (in foreground, ringing).
+    try { handle(intent) } finally { TimerWakeLock.release() }
+
+  private fun handle(intent: Intent?): Int {
     // Android requires startForeground soon after every start, even one that only stops.
+    // It also replaces the fallback notification, which has the same id.
     val ringing = LocalClockController.ringing(this)
     startForeground(NOTIFICATION_ID, notification(this, ringing))
     when (intent?.action) {
@@ -109,12 +120,46 @@ class TimerRingingService : Service() {
     if (newSession) {
       session = RingSession(sessionIds.incrementAndGet()).also { activeSession = it }
       TimerAlarmVolume.ensureAudible(this)
+      requestFocus()
     }
     ring()
     handler.removeCallbacks(timeout)
     handler.postDelayed(timeout, TIMEOUT)
-    if (newSession) session?.let(::startVoice)
+    if (newSession) {
+      session?.let(::startVoice)
+      // 1.54.0: a ringing screen opened before the service (fallback notification) picks up the voice session.
+      sendBroadcast(Intent(CHANGED).setPackage(packageName))
+    }
     return START_NOT_STICKY
+  }
+
+  /**
+   * 1.54.0: music (Spotify…) pauses while the timer rings, and does not cover the sound nor the voice recognition. It
+   * comes back by itself when the focus is abandoned in [endSession].
+   */
+  private fun requestFocus() {
+    val audio = getSystemService(AudioManager::class.java) ?: return
+    runCatching {
+      if (Build.VERSION.SDK_INT >= 26) {
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(ALARM_AUDIO)
+          .setOnAudioFocusChangeListener(focusListener, handler).build()
+        focus = request
+        audio.requestAudioFocus(request)
+      } else {
+        focus = focusListener
+        @Suppress("DEPRECATION") audio.requestAudioFocus(focusListener, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+      }
+    }.onFailure { Log.w(TAG, "No se pudo pedir el foco de audio del temporizador", it) }
+  }
+
+  private fun abandonFocus() {
+    val held = focus ?: return
+    focus = null
+    val audio = getSystemService(AudioManager::class.java) ?: return
+    runCatching {
+      if (Build.VERSION.SDK_INT >= 26) (held as? AudioFocusRequest)?.let(audio::abandonAudioFocusRequest)
+      else @Suppress("DEPRECATION") audio.abandonAudioFocus(focusListener)
+    }
   }
 
   private fun startVoice(ring: RingSession) {
@@ -218,6 +263,7 @@ class TimerRingingService : Service() {
   }
 
   private fun endSession() {
+    abandonFocus()
     session?.cancelVolumeChanges()
     if (session != null && activeSession === session) {
       activeSession = null
@@ -230,6 +276,7 @@ class TimerRingingService : Service() {
     private const val TAG = "TimerRingingService"
     private const val NOTIFICATION_ID = 51
     private const val CHANNEL = "insto_timer_ring"
+    private const val FALLBACK_CHANNEL = "insto_timer_ring_fallback"
     internal const val STOP = "com.example.clock.TIMER_STOP"
     internal const val SNOOZE = "com.example.clock.TIMER_SNOOZE"
     /** Told to the ringing screen so it closes when the ringing ends elsewhere. */
@@ -240,14 +287,47 @@ class TimerRingingService : Service() {
       .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     private val PATTERN = longArrayOf(0, 600, 400)
 
-    /** Starts ringing when a timer rings, or stops when none does any more. */
-    fun update(context: Context) {
+    /**
+     * Starts ringing when a timer rings, or stops when none does any more. 1.54.0: false when a timer rings and Android
+     * refused to start the service; the caller then posts [fallback].
+     */
+    fun update(context: Context): Boolean {
       val app = context.applicationContext
-      if (LocalClockController.ringing(app).isEmpty()) {
+      return if (LocalClockController.ringing(app).isEmpty()) {
         // Only a running service receives this; nothing is started just to stop.
         if (activeSession != null) LocalClockController.startService(app, Intent(app, TimerRingingService::class.java).setAction(STOP))
+        // Without a service, a fallback notification may be what is left of the ring.
+        else runCatching { app.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_ID) }
         app.sendBroadcast(Intent(CHANGED).setPackage(app.packageName))
+        true
       } else LocalClockController.startService(app, Intent(app, TimerRingingService::class.java))
+    }
+
+    /**
+     * 1.54.0: the ring when the service could not start. A notification of its own channel that sounds the alarm
+     * (insistent, until it is answered or [TIMEOUT]) and vibrates, opens [TimerRingingActivity] over the lock screen
+     * (which then starts the service) and has the same «Detener» and «+1 min». Same id as the service's: never two.
+     */
+    internal fun fallback(context: Context) {
+      val app = context.applicationContext
+      val ringing = LocalClockController.ringing(app)
+      if (ringing.isEmpty()) return
+      runCatching {
+        val manager = app.getSystemService(NotificationManager::class.java) ?: return
+        val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+          ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+          NotificationChannel(FALLBACK_CHANNEL, "Insto · temporizador (respaldo)", NotificationManager.IMPORTANCE_HIGH).apply {
+            setSound(sound, ALARM_AUDIO)
+            enableVibration(true)
+            vibrationPattern = PATTERN
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+          })
+        val builder = builder(app, FALLBACK_CHANNEL, ringing).setTimeoutAfter(TIMEOUT)
+        if (Build.VERSION.SDK_INT < 26) @Suppress("DEPRECATION") builder.setSound(sound, AudioManager.STREAM_ALARM).setVibrate(PATTERN)
+        val notification = builder.build().apply { flags = flags or Notification.FLAG_INSISTENT }
+        manager.notify(NOTIFICATION_ID, notification)
+      }.onFailure { Log.w(TAG, "No se pudo publicar el aviso de respaldo del temporizador", it) }
     }
 
     private val sessionIds = AtomicLong()
@@ -272,18 +352,22 @@ class TimerRingingService : Service() {
           setSound(null, null)
           enableVibration(false)
         })
+      return builder(context, CHANNEL, ringing).build()
+    }
+
+    /** The ring's notification, of the service or of the fallback: the same title, screen and actions. */
+    private fun builder(context: Context, channel: String, ringing: List<LocalTimer>): NotificationCompat.Builder {
       val screen = PendingIntent.getActivity(context, 0, screenIntent(context),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
       val title = ringing.singleOrNull()?.let { "Terminó el temporizador ${it.label.ifBlank { null }?.let { l -> "«$l»" } ?: "de ${ClockSpeech.duration(it.durationMs)}"}" }
         ?: if (ringing.isEmpty()) "Temporizador de Insto" else "Terminaron ${ringing.size} temporizadores"
-      return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(com.example.R.drawable.ic_insto_live)
+      return NotificationCompat.Builder(context, channel).setSmallIcon(com.example.R.drawable.ic_insto_live)
         .setContentTitle(title).setContentText("Tocá Detener o sumá un minuto.")
         .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true)
         .setContentIntent(screen).setFullScreenIntent(screen, true)
         .addAction(0, "Detener", action(context, STOP))
         .addAction(0, "+1 min", action(context, SNOOZE))
-        .build()
     }
   }
 }

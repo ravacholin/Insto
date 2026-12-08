@@ -23,23 +23,24 @@ class PhoneActionExecutor(
 ) {
   /**
    * [temporaryEdit]: a voice correction of the active temporary mode (1.38.1). The mode is changed in place on that
-   * lease, never ended nor started again.
+   * lease, never ended nor started again. [timerEdit]: a voice correction of an Insto timer (1.54.0); the previous
+   * timer is replaced by the corrected one.
    */
   fun execute(command: PhoneCommand, confirmed: Boolean = false, executionId: String? = null, foreground: Boolean = false, healthSession: Long? = null, reservation: ActionResources.Reservation? = null, canLaunch: () -> Boolean = { true },
-    temporaryEdit: TemporaryModeEdit? = null): PhoneActionResult {
+    temporaryEdit: TemporaryModeEdit? = null, timerEdit: TimerEdit? = null): PhoneActionResult {
     val admitted = reservation ?: ActionResources.acquire(command) ?: return ActionResources.busy()
     try {
       if (!admitted.start(command) || !canLaunch()) return ActionResources.busy()
-      return executeAdmitted(command, confirmed, executionId, foreground, healthSession, canLaunch, temporaryEdit)
+      return executeAdmitted(command, confirmed, executionId, foreground, healthSession, canLaunch, temporaryEdit, timerEdit)
     } finally {
       if (reservation == null) admitted.close()
     }
   }
 
   private fun executeAdmitted(command: PhoneCommand, confirmed: Boolean, executionId: String?, foreground: Boolean,
-    healthSession: Long?, canLaunch: () -> Boolean, temporaryEdit: TemporaryModeEdit?): PhoneActionResult {
+    healthSession: Long?, canLaunch: () -> Boolean, temporaryEdit: TemporaryModeEdit?, timerEdit: TimerEdit?): PhoneActionResult {
     val started = android.os.SystemClock.elapsedRealtime()
-    val result = executeAction(command, confirmed, executionId, foreground, canLaunch, temporaryEdit)
+    val result = executeAction(command, confirmed, executionId, foreground, canLaunch, temporaryEdit, timerEdit)
     CapabilityHealthRuntime.current()?.let { health ->
       health.commandResult(command, result, android.os.SystemClock.elapsedRealtime() - started,
         healthSession?.let(health::localRef) ?: executionId?.let { sha256("instinct:$it").take(20) })
@@ -48,7 +49,7 @@ class PhoneActionExecutor(
   }
 
   private fun executeAction(command: PhoneCommand, confirmed: Boolean, executionId: String?, foreground: Boolean,
-    canLaunch: () -> Boolean, temporaryEdit: TemporaryModeEdit? = null): PhoneActionResult {
+    canLaunch: () -> Boolean, temporaryEdit: TemporaryModeEdit? = null, timerEdit: TimerEdit? = null): PhoneActionResult {
     // 1.20.0: only what needs a screen waits for the phone to be unlocked; settings and reads run locked.
     if (!LockScreenPolicy.runsLocked(command) && context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true)
       return PhoneActionResult(LOCKED, outcome = PhoneActionOutcome.REJECTED, healthCode = HealthCode.UNLOCK.name)
@@ -82,7 +83,9 @@ class PhoneActionExecutor(
         is PhoneCommand.Dial, is PhoneCommand.CalendarEvent, is PhoneCommand.Camera,
         is PhoneCommand.YouTubeSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch -> EverydayActionExecutor(context).execute(command, canLaunch)
         // 1.51.0: timers and the stopwatch are Insto's own; only alarms still go to the Reloj.
-        is PhoneCommand.Timer -> com.example.clock.LocalClockController.startTimer(context, command.seconds, command.label)
+        is PhoneCommand.Timer -> if (timerEdit != null)
+          com.example.clock.LocalClockController.replaceTimer(context, timerEdit.timerId, command.seconds, command.label)
+          else com.example.clock.LocalClockController.startTimer(context, command.seconds, command.label)
         is PhoneCommand.TimerControl -> com.example.clock.LocalClockController.control(context, command)
         is PhoneCommand.ClockList -> if (!command.alarms) com.example.clock.LocalClockController.list(context) else {
           val intent = checkNotNull(clockIntent(command))

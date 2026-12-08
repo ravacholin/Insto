@@ -62,7 +62,10 @@ Cuando la persona vuelve de otra pantalla, se comprueban otra vez las filas afec
 2. Devuelve el volumen de la alarma si una detención por voz lo dejó bajo y ya no hay escucha.
 3. Corre cada reparación registrada, con el presupuesto del motor: solo para fallas pasajeras, como máximo dos
    intentos, con espera creciente entre uno y otro. Las reparaciones son:
-   - `clock.insto`: vuelve a poner la alarma de un temporizador de Insto que Android perdió.
+   - `clock.insto`: vuelve a poner la alarma de un temporizador de Insto que Android perdió. Desde 1.54.0, un
+     temporizador en marcha cuyo fin ya pasó también cuenta como no armado (Android conserva el `PendingIntent` después
+     de disparar la alarma), y la misma reparación corre sola al arrancar la app si hay temporizadores en marcha o
+     sonando.
    - `notifications.listener`: vuelve a enlazar el lector de notificaciones.
    - `instinct.poll_job`: rearma el sondeo del buzón.
    - `instinct.catalog`: republica el catálogo.

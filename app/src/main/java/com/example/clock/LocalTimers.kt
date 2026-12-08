@@ -105,6 +105,25 @@ object LocalTimers {
     else Change.Done(timers, t.copy(state = LocalTimerState.RINGING, endsAtWall = now.wall))
   }
 
+  /**
+   * 1.54.0, «no, de 15» after «poné un timer de 10»: the timer [previousId] goes (running, paused or ringing) and
+   * [newId] starts with [seconds] and [label]. With [previousId] gone or null, only the new one starts. Nothing changes
+   * when the new one is rejected.
+   */
+  fun replace(timers: List<LocalTimer>, previousId: String?, newId: String, seconds: Int, label: String, now: ClockNow): Change =
+    start(timers.filterNot { previousId != null && it.id == previousId }, newId, seconds, label, now)
+
+  /** 1.54.0: whether starting the app has anything to repair: a timer running or ringing. */
+  fun needsRearm(timers: List<LocalTimer>): Boolean =
+    timers.any { it.state == LocalTimerState.RUNNING || it.state == LocalTimerState.RINGING }
+
+  /**
+   * 1.54.0: a running timer whose end has passed. Its alarm already went off (Android keeps the PendingIntent), or it
+   * never did; either way it is not armed any more.
+   */
+  fun pastDue(timer: LocalTimer, now: ClockNow): Boolean =
+    timer.state == LocalTimerState.RUNNING && timer.remaining(now) <= 0L
+
   fun cancel(timers: List<LocalTimer>, id: String): Change {
     val timer = timers.firstOrNull { it.id == id } ?: return Change.Rejected(GONE)
     return Change.Done(timers.filterNot { it.id == id }, timer)

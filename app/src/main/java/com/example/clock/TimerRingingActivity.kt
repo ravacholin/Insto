@@ -100,7 +100,7 @@ class TimerRingingActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
-    refresh()
+    refresh(recover = true)
     voiceSession.value = TimerRingingService.activeSession?.takeIf { settings.isEnabled() }
   }
 
@@ -120,10 +120,19 @@ class TimerRingingActivity : ComponentActivity() {
     }
   }
 
-  private fun refresh() {
+  /**
+   * [recover] (1.54.0, on resume): a timer rings but its service is not running (Android refused it from the
+   * background; this screen came from the fallback notification). With the screen visible Android allows it, so the
+   * looping sound and the voice come back now.
+   */
+  private fun refresh(recover: Boolean = false) {
     thread(name = "insto-temporizador-pantalla") {
       val ringing = LocalClockController.ringing(applicationContext)
+      if (recover && ringing.isNotEmpty() && TimerRingingService.activeSession == null)
+        LocalClockController.startService(applicationContext, Intent(applicationContext, TimerRingingService::class.java))
       runOnUiThread {
+        // The service tells CHANGED when its session starts: the voice state shows up here.
+        if (voiceSession.value == null) voiceSession.value = TimerRingingService.activeSession?.takeIf { settings.isEnabled() }
         if (ringing.isEmpty()) finish()
         else title.value = ringing.singleOrNull()?.let { t ->
           t.label.ifBlank { null }?.let { "Terminó «$it»" } ?: "Terminó el temporizador de ${ClockSpeech.duration(t.durationMs)}"

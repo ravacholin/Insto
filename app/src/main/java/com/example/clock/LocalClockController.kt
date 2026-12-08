@@ -14,6 +14,7 @@ import com.example.phone.PhoneActionOutcome
 import com.example.phone.PhoneActionResult
 import com.example.phone.PhoneCommand
 import com.example.phone.StopwatchOp
+import com.example.phone.SwallowedFailures
 import com.example.phone.TimerOp
 import java.util.UUID
 
@@ -42,13 +43,43 @@ object LocalClockController {
       is LocalTimers.Change.Done -> {
         store.saveTimers(change.timers)
         val exact = arm(context, change.timer, now)
-        val name = change.timer.label.ifBlank { null }?.let { "«$it» " } ?: ""
-        done("Temporizador ${name}de ${ClockSpeech.duration(change.timer.durationMs)} en marcha." + inexact(exact))
+        // 1.54.0: the id goes back with the result, so a voice correction («no, de 15») replaces this timer.
+        done(started(change.timer) + inexact(exact)).copy(timerId = change.timer.id)
       }
     }
   }.also {
     changed(context)
     if (it.verifiedLocally) AlarmVoiceStopService.refreshTimerStandby(context)
+  }
+
+  /**
+   * 1.54.0, a voice correction of a timer: «poné un timer de 10 minutos» → «no, de 15». The timer [previousId] is
+   * cancelled (stopped, if it was ringing) and the corrected one starts, in one step under the lock; with [previousId]
+   * gone, only the new one starts and the result says so ([PhoneActionResult.previousTimerGone]).
+   */
+  fun replaceTimer(context: Context, previousId: String?, seconds: Int, label: String): PhoneActionResult = synchronized(lock) {
+    val store = LocalClockStore(context)
+    val now = now(context)
+    val timers = store.timers()
+    val previous = previousId?.let { id -> timers.firstOrNull { it.id == id } }
+    when (val change = LocalTimers.replace(timers, previous?.id, UUID.randomUUID().toString(), seconds, label, now)) {
+      is LocalTimers.Change.Rejected -> rejected(change.message)
+      is LocalTimers.Change.Done -> {
+        store.saveTimers(change.timers)
+        previous?.let { disarm(context, it.id) }
+        val exact = arm(context, change.timer, now)
+        if (previous?.state == LocalTimerState.RINGING) TimerRingingService.update(context)
+        done(started(change.timer) + inexact(exact)).copy(timerId = change.timer.id, previousTimerGone = previous == null)
+      }
+    }
+  }.also {
+    changed(context)
+    if (it.verifiedLocally) AlarmVoiceStopService.refreshTimerStandby(context)
+  }
+
+  private fun started(timer: LocalTimer): String {
+    val name = timer.label.ifBlank { null }?.let { "«$it» " } ?: ""
+    return "Temporizador ${name}de ${ClockSpeech.duration(timer.durationMs)} en marcha."
   }
 
   fun control(context: Context, command: PhoneCommand.TimerControl): PhoneActionResult = synchronized(lock) {
@@ -139,7 +170,7 @@ object LocalClockController {
     val timers = store.timers()
     val timer = timers.firstOrNull { it.id == id && it.state == LocalTimerState.RUNNING } ?: return
     when (val change = LocalTimers.ring(timers, id, now)) {
-      is LocalTimers.Change.Done -> { store.saveTimers(change.timers); TimerRingingService.update(context) }
+      is LocalTimers.Change.Done -> { store.saveTimers(change.timers); ringNow(context) }
       // Delivered early (an inexact alarm): wait for the real end.
       is LocalTimers.Change.Rejected -> { arm(context, timer, now) }
     }
@@ -191,15 +222,45 @@ object LocalClockController {
       timers = if (late > LATE_LIMIT || change == null) timers.filterNot { it.id == timer.id } else { rings = true; change.timers }
     }
     store.saveTimers(timers)
-    if (rings) TimerRingingService.update(context)
+    if (rings) ringNow(context)
   }.also { changed(context) }
+
+  /**
+   * 1.54.0: at the start of a process (Application.onCreate), off the main thread. A process that died while a timer
+   * rang, or a force stop (which drops the app's alarms), is repaired here and not only at the next boot. Only when a
+   * timer runs or rings; the store is read without touching anything to decide. A process started by a timer's own
+   * alarm is safe: [fire] and [rearm] share [lock], and whichever comes second finds the timer already ringing.
+   */
+  fun rearmOnStart(context: Context) {
+    if (LocalTimers.needsRearm(timers(context))) rearm(context)
+  }
+
+  /**
+   * Rings now: a wake lock until [TimerRingingService.onStartCommand], or, when Android refuses to start the service
+   * from the background (an inexact alarm, a process started for something else), the fallback notification, which
+   * sounds and opens [TimerRingingActivity] by itself.
+   */
+  private fun ringNow(context: Context) {
+    TimerWakeLock.acquire(context)
+    if (!TimerRingingService.update(context)) {
+      TimerWakeLock.release()
+      TimerRingingService.fallback(context)
+    }
+  }
 
   /**
    * 1.53.0, Centro de salud: whether every running timer still has its alarm in Android (lost after a force stop or
    * an update that cleared them). Reads only; [rearm] repairs it.
+   *
+   * 1.54.0: a running timer whose end already passed is not armed, although Android keeps its PendingIntent after the
+   * alarm went off. FLAG_ONE_SHOT would drop it by itself, but it is part of the PendingIntent's identity: the alarms
+   * armed by an earlier version could no longer be found to cancel them. The time check is enough.
    */
-  fun allArmed(context: Context): Boolean = LocalClockStore(context).timers().filter { it.state == LocalTimerState.RUNNING }
-    .all { pendingIntent(context, it.id, PendingIntent.FLAG_NO_CREATE) != null }
+  fun allArmed(context: Context): Boolean {
+    val now = now(context)
+    return LocalClockStore(context).timers().filter { it.state == LocalTimerState.RUNNING }
+      .all { !LocalTimers.pastDue(it, now) && pendingIntent(context, it.id, PendingIntent.FLAG_NO_CREATE) != null }
+  }
 
   /** Arms [timer]'s alarm; false when Android only allows an inexact one. */
   private fun arm(context: Context, timer: LocalTimer, now: ClockNow): Boolean {
@@ -250,7 +311,12 @@ object LocalClockController {
   private fun done(message: String) = PhoneActionResult(message, verifiedLocally = true)
   private fun rejected(message: String) = PhoneActionResult(message, outcome = PhoneActionOutcome.REJECTED)
 
-  internal fun startService(context: Context, intent: Intent) {
+  /**
+   * Whether Android accepted the start. 1.54.0: a refusal (from the background, Android 12 or later, without the
+   * exemption of an exact alarm) is noted in the Centro de salud; the caller decides on a fallback.
+   */
+  internal fun startService(context: Context, intent: Intent): Boolean =
     runCatching { ContextCompat.startForegroundService(context, intent) }
-  }
+      .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+      .isSuccess
 }
