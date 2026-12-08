@@ -31,8 +31,10 @@ clave de imágenes para que el conjunto informativo pueda agregar los SDK que us
 
 ## Verificación local sin el workflow
 
-Con el Android SDK (`platforms;android-36.1`, `build-tools;36.0.0`) en `local.properties`, la misma clave de firma
-debug efímera que crea el workflow y Java 21:
+No hace falta antes de cada push: el PR ya corre la validación completa, y en local alcanza con las pruebas del cambio
+(ver [`../AGENTS.md`](../AGENTS.md)). Para reproducir un job de CI cuando se pide, con el Android SDK
+(`platforms;android-36.1`, `build-tools;36.0.0`) en `local.properties`, la misma clave de firma debug efímera que crea
+el workflow y Java 21:
 
 ```sh
 scripts/test.sh ci         # la puerta bloqueante: checks, pruebas de lógica, assembleDebug y lintDebug

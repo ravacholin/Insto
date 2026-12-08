@@ -10,23 +10,27 @@ Un solo punto de entrada, `scripts/test.sh`. Elegí el conjunto más chico que c
 
 | Comando | Qué corre | Tiempo aprox. (ya compilado) |
 | --- | --- | --- |
-| `scripts/test.sh` (= `changed`) | las pruebas de los archivos cambiados respecto de `origin/main` | segundos |
+| `scripts/test.sh` (= `changed`) | las pruebas de los archivos cambiados respecto de `origin/main`; nada si solo cambió documentación | segundos |
 | `scripts/test.sh jvm` | solo las pruebas JVM, sin Robolectric | ~20 s |
 | `scripts/test.sh robolectric` | solo las pruebas Robolectric | ~50 s |
 | `scripts/test.sh all` | toda la suite de pruebas unitarias | ~1,5 min |
-| `scripts/test.sh ci` | **la puerta bloqueante de GitHub**: checks, pruebas de lógica, APK debug y lint | ~3 min |
+| `scripts/test.sh ci` | la puerta bloqueante de GitHub (checks, pruebas de lógica, APK debug y lint), solo si se pide | ~3 min |
 | `scripts/test.sh InstinctDoorbellFlowTest '*Gemini*'` | las clases que coinciden | según la clase |
 | `scripts/test.sh isolated` | cada clase en su propio proceso: detecta pruebas que dependen de otra clase | ~6 min |
 | `scripts/test.sh advisory` | el nivel informativo de CI: flujos con Robolectric y reglas de código | ~5 min |
 | `scripts/test.sh core` | `scripts/test-phone-core.py`: el núcleo sin Android SDK (ya no está en CI) | ~1 min (compila) |
+| `bash scripts/test-test-sh.sh` | las pruebas de `scripts/test.sh` mismo, con dobles de `curl` y Gradle (sin red) | ~2 s |
 
 `changed` toma cada `Foo.kt` cambiado en `app/src/main` y corre `*Foo*Test`; los tests cambiados corren tal cual.
-Un archivo sin prueba propia no es un error. **Antes de cada push, `scripts/test.sh ci` tiene que pasar**: es la
-misma invocación que el workflow, así que si pasa acá, pasa en GitHub (ver [`../CLAUDE.md`](../CLAUDE.md)).
+Un archivo sin prueba propia no es un error. Si no cambió Kotlin pero sí el build (`app/`, `gradle/`, archivos
+`*.gradle.kts`), corre las pruebas JVM; si solo cambió documentación u otros archivos, no compila nada.
 
-Por debajo son propiedades de Gradle, que también se pueden usar directo:
-`./gradlew testDebugUnitTest -PinstoTests=jvm|robolectric|all`. Una clase es «Robolectric» si su archivo menciona
-`RobolectricTestRunner` o `AndroidJUnit4`; la lista se calcula sola en `app/build.gradle.kts`.
+En local alcanza con las pruebas del cambio: la validación completa la hace CI en cada PR (la puerta bloqueante es la
+misma invocación que `scripts/test.sh ci`). Ver [`../AGENTS.md`](../AGENTS.md).
+
+Por debajo son propiedades de Gradle (`-PinstoTests=jvm|robolectric|blocking|advisory|all`); usalas a través de
+`scripts/test.sh`, que agrega el SDK, la clave debug y los repositorios. Una clase es «Robolectric» si su archivo
+menciona `RobolectricTestRunner` o `AndroidJUnit4`; la lista se calcula sola en `app/build.gradle.kts`.
 
 El conjunto bloqueante agrega dos clases Android a las pruebas de lógica: `LocalTranscriptionFallbackFlowTest`
 y `PanelHistoryFlowTest`. Cubren el respaldo activado y desactivado, el comando local confirmado una sola vez,
@@ -37,9 +41,14 @@ siendo informativo.
 
 - **Descargas bloqueadas.** Robolectric baja en el momento de la prueba un jar de Android por nivel de SDK
   (100–220 MB cada uno) desde Maven Central. En sesiones en la nube y detrás de algunos proxies Central responde
-  403/429, y entonces fallaban *todas* las pruebas Robolectric, siempre. `scripts/test.sh` detecta esa respuesta (o
-  `INSTO_MAVEN_MIRROR=1`) y usa el espejo de Maven Central de Google mediante
-  `scripts/gradle/central-mirror.init.gradle.kts`, tanto para Gradle como para Robolectric. `test-phone-core.py`
+  403/429, y entonces fallaban *todas* las pruebas Robolectric, siempre. En la nube (`CLAUDE_CODE_REMOTE`) o con
+  `INSTO_MAVEN_MIRROR=1`, `scripts/test.sh` usa el espejo de Maven Central de Google sin consultar Central;
+  `INSTO_MAVEN_MIRROR=0` lo desactiva. En otras máquinas consulta Central una sola vez y guarda la decisión en
+  `.gradle/insto-maven-repos`, para que todas las corridas usen los mismos repositorios (Gradle guarda los metadatos
+  por repositorio; alternar vuelve a resolver todo). Con `--offline` no consulta nada.
+  `scripts/gradle/central-mirror.init.gradle.kts` reemplaza Maven Central por el espejo en el mismo lugar de cada
+  lista de repositorios, tanto para Gradle como para Robolectric; Google Maven y el portal de plugins quedan como
+  están. Android Studio y CI no lo usan. `test-phone-core.py`
   reintenta con espera, alterna con el mismo espejo y reutiliza los jars del caché de Gradle.
 - **CI descargaba ~750 MB por corrida.** Esos jars quedan en `~/.m2`, fuera del caché de `setup-gradle`. Ahora el
   workflow los cachea (`Cache Robolectric Android images`).
