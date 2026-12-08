@@ -7,7 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 
 internal class EverydayActionExecutor(private val context: Context) {
-  fun execute(command: PhoneCommand): PhoneActionResult {
+  fun execute(command: PhoneCommand, canLaunch: () -> Boolean = { true }): PhoneActionResult {
     val places = SavedPlacesRepository(context)
     if (command is PhoneCommand.SavePlace) {
       places.save(command.alias, command.address)
@@ -60,7 +60,7 @@ internal class EverydayActionExecutor(private val context: Context) {
     }
     if (resolved is PhoneCommand.Navigate) navigate(resolved)?.let { return it }
     // 1.50.0: a playback request is sent once and checked afterwards; sending it is never reported as playing.
-    if (resolved is PhoneCommand.MusicSearch) return playback(resolved)
+    if (resolved is PhoneCommand.MusicSearch) return MediaPlaybackCoordinator.android(context, canLaunch).start(resolved)
     val spec = NativeIntentSpec.forCommand(resolved) ?: return PhoneActionResult("No pude preparar ese pedido del teléfono.", outcome = PhoneActionOutcome.REJECTED)
     val intent = Intent(spec.action).apply {
       setDataAndType(spec.dataUri?.let(Uri::parse), spec.mimeType)
@@ -87,8 +87,6 @@ internal class EverydayActionExecutor(private val context: Context) {
     }
     return PhoneActionResult(message, outcome = PhoneActionOutcome.HANDOFF)
   }
-
-  private fun playback(command: PhoneCommand.MusicSearch): PhoneActionResult = MediaPlaybackCoordinator.android(context).start(command)
 
   /**
    * «Llevame» (1.45.0): navigation already started in Maps; without Maps, the generic `geo:` for any map app. Public

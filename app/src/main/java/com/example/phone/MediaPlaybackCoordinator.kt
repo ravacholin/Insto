@@ -1,5 +1,7 @@
 package com.example.phone
 
+import android.app.ActivityManager
+import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -11,6 +13,8 @@ import com.example.BackgroundScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -247,12 +251,13 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
      */
     const val PLAYBACK_MILLIS = 7_500L
 
-    fun android(context: Context) = MediaPlaybackCoordinator(AndroidMediaPlaybackPort(context.applicationContext))
+    fun android(context: Context, canLaunch: () -> Boolean = { true }) =
+      MediaPlaybackCoordinator(AndroidMediaPlaybackPort(context.applicationContext, canLaunch))
   }
 }
 
 /** The real [MediaPlaybackPort]: media sessions (with notification access), the package manager and the activities. */
-internal class AndroidMediaPlaybackPort(private val context: Context) : MediaPlaybackPort {
+internal class AndroidMediaPlaybackPort(private val context: Context, private val canLaunch: () -> Boolean = { true }) : MediaPlaybackPort {
   override fun read(): PlaybackReading {
     val sessions = MediaNow.sessions(context) ?: return PlaybackReading.NO_ACCESS
     return PlaybackReading(true, sessions.filter { it.packageName != context.packageName }.map { controller ->
@@ -307,7 +312,16 @@ internal class AndroidMediaPlaybackPort(private val context: Context) : MediaPla
 
   override fun now(): Long = SystemClock.elapsedRealtime()
 
-  override suspend fun spotify(command: PhoneCommand): Observation = SpotifyAccount(context).execute(command)
+  override suspend fun spotify(command: PhoneCommand): Observation = SpotifyAccount(context).execute(command, ::launchSpotify)
+
+  private suspend fun launchSpotify(): Boolean = withContext(Dispatchers.Main.immediate) {
+    val process = ActivityManager.RunningAppProcessInfo()
+    ActivityManager.getMyMemoryState(process)
+    if (!canLaunch() || process.importance != ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
+      context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return@withContext false
+    val launcher = context.packageManager.getLaunchIntentForPackage(MediaApp.SPOTIFY.packageName) ?: return@withContext false
+    runCatching { context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+  }
 
   override fun log(line: String) {
     runCatching { android.util.Log.i("InstoPlayback", line) }

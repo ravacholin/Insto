@@ -1,5 +1,8 @@
 package com.example.phone
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.Interceptor
 import okhttp3.Protocol
@@ -26,7 +29,7 @@ class SpotifyWebApiTest {
     var grant: SpotifyGrant? = SpotifyGrant(client, refresh, SpotifyGrant.scopes(granted))
     val attempts = mutableListOf<JSONObject>()
     val requests = mutableListOf<Request>()
-    var device = """{"devices":[{"id":"speaker-A","is_active":true,"is_restricted":false,"type":"Smartphone"}]}"""
+    @Volatile var device = """{"devices":[{"id":"speaker-A","is_active":true,"is_restricted":false,"type":"Smartphone"}]}"""
     var currentTrack = item
     var playing = true
     var playingBefore = false
@@ -221,6 +224,90 @@ class SpotifyWebApiTest {
     assertNull(write.url.queryParameter("device_id"))
     assertEquals("/v1/me/player/play", write.url.encodedPath)
     assertFalse(h.attempts.toString().contains("speaker-A"))
+  }
+
+  @Test fun playTargetsTheOnlyAvailableInactiveDeviceWithoutLaunchingSpotify() = runBlocking {
+    val h = Harness()
+    h.device = h.device.replace("\"is_active\":true", "\"is_active\":false")
+    var launched = false
+    val result = h.service.execute(wanted) { launched = true; true }
+    assertEquals(OutcomeVerdict.VERIFIED, result.verdict)
+    assertFalse(launched)
+    assertEquals("speaker-A", h.requests.single { it.method == "PUT" }.url.queryParameter("device_id"))
+  }
+
+  @Test fun coldStartWaitsForConnectAndContinuesWithTheOriginalTrack() = runBlocking {
+    val h = Harness()
+    val available = h.device.replace("\"is_active\":true", "\"is_active\":false")
+    h.device = """{"devices":[]}"""
+    var launches = 0
+    val result = h.service.execute(wanted) {
+      launches++
+      launch { kotlinx.coroutines.delay(500); h.device = available }
+      true
+    }
+    assertEquals(1, launches)
+    assertEquals(OutcomeVerdict.VERIFIED, result.verdict)
+    assertTrue(h.paths().count { it == "GET /v1/me/player/devices" } > 2)
+    assertEquals("speaker-A", h.requests.single { it.method == "PUT" }.url.queryParameter("device_id"))
+    assertEquals(item, JSONObject(h.putBody()).getJSONArray("uris").getString(0))
+    assertEquals("device_available", h.attempts.last().getString("player_launch"))
+  }
+
+  @Test fun aDefinitivelyRejectedStaleDeviceCanRecoverOnceThroughTheLauncher() = runBlocking {
+    var writes = 0
+    val h = Harness { request ->
+      if (request.url.encodedPath == "/v1/me/player/play" && ++writes == 1)
+        reply(request, 404, """{"error":{"message":"Player command failed: No active device found","reason":"NO_ACTIVE_DEVICE"}}""")
+      else null
+    }
+    val available = h.device
+    h.device = available.replace("\"is_active\":true", "\"is_active\":false")
+    var launches = 0
+    val result = h.service.execute(wanted) {
+      launches++
+      h.device = available
+      true
+    }
+    assertEquals(OutcomeVerdict.VERIFIED, result.verdict)
+    assertEquals(1, launches)
+    assertEquals(2, writes)
+    val playRequests = h.requests.filter { it.method == "PUT" }
+    assertEquals("speaker-A", playRequests[0].url.queryParameter("device_id"))
+    assertNull(playRequests[1].url.queryParameter("device_id"))
+  }
+
+  @Test fun cancellationDuringColdStartCannotSendALatePlayRequest() = runBlocking {
+    val h = Harness()
+    h.device = """{"devices":[]}"""
+    val launched = CompletableDeferred<Unit>()
+    val job = launch { h.service.execute(wanted) { launched.complete(Unit); true } }
+    launched.await()
+    job.cancelAndJoin()
+    assertTrue(h.requests.none { it.method == "PUT" })
+    assertEquals("cancelled", h.attempts.last().getString("result"))
+  }
+
+  @Test fun anActiveDeviceThatAppearsBeforeTheWriteTakesPriority() = runBlocking {
+    var probes = 0
+    val h = Harness { request ->
+      if (request.url.encodedPath != "/v1/me/player/devices") null else {
+        probes++
+        reply(request, 200, """{"devices":[{"id":"speaker-A","is_active":${probes > 1},"is_restricted":false}]}""")
+      }
+    }
+    assertEquals(OutcomeVerdict.VERIFIED, h.service.execute(wanted).verdict)
+    assertNull(h.requests.single { it.method == "PUT" }.url.queryParameter("device_id"))
+  }
+
+  @Test fun pauseAndOnDemandDiagnosticsDoNotStartAnInactiveDevice() = runBlocking {
+    val h = Harness()
+    h.device = h.device.replace("\"is_active\":true", "\"is_active\":false")
+    val pause = PhoneCommand.Media(MediaOp.PAUSE, MediaApp.SPOTIFY.packageName)
+    val result = h.service.execute(pause) { error("Pause must not open Spotify") }
+    assertEquals(OutcomeVerdict.NOT_ACHIEVED, result.verdict)
+    assertEquals(SpotifyDeviceStatus.READY, h.service.diagnose(true, true).device)
+    assertTrue(h.requests.none { it.method == "PUT" })
   }
 
   @Test fun missingOrRestrictedDevicesCannotReceiveAWrite() = runBlocking {

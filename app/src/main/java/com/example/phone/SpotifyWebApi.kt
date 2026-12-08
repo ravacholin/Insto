@@ -29,10 +29,12 @@ internal class SpotifyWebApi(
     request(attempt, SpotifyStage.CATALOG, "GET", url, token)
       ?: throw SpotifyApiException(SpotifyFailure(SpotifyProblem.RESPONSE, SpotifyStage.CATALOG, url.encodedPath, attempt.http))
 
-  suspend fun playback(attempt: SpotifyAttempt, token: String, item: SpotifyLink?, play: Boolean) {
+  suspend fun playback(attempt: SpotifyAttempt, token: String, item: SpotifyLink?, play: Boolean, deviceId: String? = null) {
     val path = if (play) "v1/me/player/play" else "v1/me/player/pause"
-    // Omitting device_id delegates targeting to Spotify's currently active device, even if it changed after the probe.
-    val url = api.newBuilder().addPathSegments(path).build()
+    // Without an explicit destination, Spotify targets the active device.
+    val url = api.newBuilder().addPathSegments(path).apply {
+      deviceId?.let { addQueryParameter("device_id", it) }
+    }.build()
     val json = JSONObject()
     item?.let {
       if (it.uri.startsWith("spotify:track:")) json.put("uris", JSONArray(listOf(it.uri)))
@@ -83,7 +85,7 @@ internal class SpotifyWebApi(
       } else null
       throw SpotifyApiException(SpotifyErrorResponse.read(stage, path, response, retryAt, excluded + listOfNotNull(token)))
     }
-    if (method == "PUT" || response.code == 204 && stage in setOf(SpotifyStage.DEVICES, SpotifyStage.VERIFY)) return null
+    if (method == "PUT" || response.code == 204 && stage in setOf(SpotifyStage.DEVICES, SpotifyStage.START_DEVICE, SpotifyStage.VERIFY)) return null
     return try {
       JSONObject(response.body.toString(Charsets.UTF_8))
     } catch (_: org.json.JSONException) {
@@ -119,13 +121,16 @@ internal class SpotifyDevice(val id: String, val active: Boolean, val restricted
 }
 
 internal enum class SpotifyDeviceStatus(val label: String) {
-  AVAILABLE("dispositivo activo compatible"), NONE("sin dispositivo activo"), RESTRICTED("control remoto restringido");
+  AVAILABLE("dispositivo activo compatible"), READY("dispositivo disponible para iniciar"),
+  NONE("sin dispositivo disponible"), AMBIGUOUS("varios dispositivos disponibles sin uno activo"),
+  RESTRICTED("control remoto restringido");
 }
 
 internal fun spotifyDeviceStatus(device: SpotifyDevice?): SpotifyDeviceStatus = when {
   device == null -> SpotifyDeviceStatus.NONE
   device.restricted || device.id.isBlank() -> SpotifyDeviceStatus.RESTRICTED
-  else -> SpotifyDeviceStatus.AVAILABLE
+  device.active -> SpotifyDeviceStatus.AVAILABLE
+  else -> SpotifyDeviceStatus.READY
 }
 
 internal fun spotifyPlaybackMatches(state: JSONObject?, device: SpotifyDevice, item: SpotifyLink?, play: Boolean): Boolean {
