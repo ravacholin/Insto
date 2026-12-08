@@ -1,3 +1,23 @@
+# Insto 1.52.1
+
+Versión Android 73. Arreglo de 1.52.0: en teléfonos donde Android no promueve las actualizaciones en vivo de Insto
+(`canPostPromotedNotifications()` en false), no se publicaba nada y el temporizador solo se veía con Insto abierto.
+
+- Sin promoción, Insto publica igual la notificación en curso (cuenta regresiva, «Pausar», «+1 min», «Cancelar»):
+  sin chip, pero visible en el panel y la pantalla de bloqueo.
+- «Abrir ajustes de Android» no hacía nada si el teléfono no tiene la pantalla de actualizaciones en vivo: ahora cae
+  a los ajustes de notificaciones de Insto y, si tampoco están, a la info de la app.
+- Centro de salud: «Live Updates: sin chip; se ven como notificación común» en lugar de «bloqueadas por Android».
+
+## Pruebas
+
+- `LiveUpdatePlanTest` actualizada (estado sin promoción).
+
+## Pendiente de verificar en un teléfono
+
+- Con un temporizador puesto y Insto cerrado, que aparezca la notificación con la cuenta regresiva.
+- Que el botón de Ajustes abra alguna pantalla de Android.
+
 # Insto 1.52.0
 
 Versión Android 72. Live Updates de Android 16: lo temporal que Insto deja corriendo se ve sin abrir la app, como

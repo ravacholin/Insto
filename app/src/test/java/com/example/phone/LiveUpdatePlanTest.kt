@@ -123,7 +123,7 @@ class LiveUpdatePlanTest {
   @Test fun statusLine() {
     assertEquals(LiveUpdatePlan.Status.UNAVAILABLE, LiveUpdatePlan.status(35, true, true, true))
     assertEquals(LiveUpdatePlan.Status.OFF, LiveUpdatePlan.status(36, false, true, true))
-    assertEquals(LiveUpdatePlan.Status.BLOCKED, LiveUpdatePlan.status(36, true, false, true))
+    assertEquals(LiveUpdatePlan.Status.NOT_PROMOTED, LiveUpdatePlan.status(36, true, false, true))
     assertEquals(LiveUpdatePlan.Status.BLOCKED, LiveUpdatePlan.status(36, true, true, false))
     assertEquals("Live Updates: activas", LiveUpdatePlan.status(36, true, true, true).text)
   }
