@@ -44,6 +44,9 @@ internal fun MissedRequestsSection(onTeach: (MissedRequests.Entry) -> Unit, onMe
   val store = remember(context) { MissedRequestStore.of(context) }
   val state by store.updates.collectAsStateWithLifecycle()
   var confirmClear by remember { mutableStateOf(false) }
+  // 1.54.0: «Era…» en un pedido de música: el nombre que se oyó y el que era, como alias de Spotify.
+  var naming by remember { mutableStateOf<String?>(null) }
+  var named by remember { mutableStateOf("") }
   LaunchedEffect(store) {
     // Opening the list marks what is there as seen: the home indicator counts only what comes later.
     withContext(Dispatchers.IO) {
@@ -91,6 +94,8 @@ internal fun MissedRequestsSection(onTeach: (MissedRequests.Entry) -> Unit, onMe
           SettingsDescription(detail.joinToString(" · "))
           Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { onTeach(entry) }) { Text("Enseñar") }
+            val heard = remember(entry.text) { com.example.phone.MusicLearning.heardIn(entry.text) }
+            if (heard != null) TextButton(onClick = { naming = heard; named = "" }) { Text("Era…") }
             TextButton(onClick = {
               change("No se va a guardar más «${entry.text}».") { MissedRequests.ignore(it, entry.canonical) }
             }) { Text("Ignorar") }
@@ -108,6 +113,33 @@ internal fun MissedRequestsSection(onTeach: (MissedRequests.Entry) -> Unit, onMe
       }) { Text("Exportar") }
       TextButton(onClick = { confirmClear = true }) { Text("Borrar todo", color = MaterialTheme.colorScheme.error) }
     }
+  }
+
+  naming?.let { heard ->
+    AlertDialog(
+      onDismissRequest = { naming = null },
+      title = { Text("¿Qué nombre era «$heard»?") },
+      text = {
+        androidx.compose.material3.OutlinedTextField(named, { named = it.take(120) }, singleLine = true,
+          label = { Text("Artista, tema, álbum o playlist") }, modifier = Modifier.testTag("missed_music_name"))
+      },
+      confirmButton = {
+        TextButton(onClick = {
+          val canonical = named.trim()
+          naming = null
+          scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+              runCatching {
+                com.example.phone.MusicAliasStore(context).learn(
+                  com.example.phone.MusicAlias(heard, canonical, at = System.currentTimeMillis()))
+              }.isSuccess
+            }
+            onMessage(if (saved) "La próxima vez, «$heard» es «$canonical»." else "No pude guardar el nombre.")
+          }
+        }, enabled = named.isNotBlank()) { Text("Guardar") }
+      },
+      dismissButton = { TextButton(onClick = { naming = null }) { Text("Cancelar") } },
+    )
   }
 
   if (confirmClear) AlertDialog(

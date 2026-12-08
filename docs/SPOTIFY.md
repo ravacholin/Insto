@@ -19,3 +19,22 @@ El repositorio oficial de ejemplos permite contrastar el intercambio PKCE y el c
 - El control por Web API requiere Premium en la cuenta que reproduce y un dispositivo de Spotify Connect que admita control remoto. En modo de desarrollo Spotify también aplica condiciones al dueño de la app y a las cuentas autorizadas. Insto da prioridad al dispositivo activo. Si hay un solo dispositivo disponible e inactivo, puede iniciar la reproducción indicando su ID. Si hace falta, pide a Android abrir Spotify y acota la espera por un reproductor. Si Android impide abrirlo o Spotify sigue sin anunciar un destino compatible, Insto informa el error y permite reintentar. La verificación usa el estado del reproductor. Nunca invoca el endpoint de transferencia. Un HTTP 204 confirma la recepción de la orden. Para confirmar el resultado, Insto requiere que coincidan el dispositivo y, en pedidos por nombre, la URI de la pista o el contexto de reproducción. [Inicio y reanudación](https://developer.spotify.com/documentation/web-api/reference/start-a-users-playback) · [Pausa](https://developer.spotify.com/documentation/web-api/reference/pause-a-users-playback) · [Dispositivos](https://developer.spotify.com/documentation/web-api/reference/get-a-users-available-devices) · [Estado](https://developer.spotify.com/documentation/web-api/reference/get-information-about-the-users-current-playback) · [Transferencia](https://developer.spotify.com/documentation/web-api/reference/transfer-a-users-playback)
 - App Remote es una alternativa oficial para controlar la app Android instalada. Requiere el SDK, la configuración de aplicación Android en Spotify, la autorización específica de App Remote y una conexión inicial a Spotify. Puede recibir eventos del reproductor. Spotify documenta que reproducir una pista concreta por URI con App Remote requiere Premium y recomienda consultar la capacidad de reproducción a demanda. Para resolver nombres Insto todavía necesita una fuente de URIs. Incorporarlo requeriría validar el registro y las firmas de Insto, la cuenta y sus permisos en un teléfono. Esta implementación usa la Web API. [Spotify Android SDK](https://github.com/spotify/android-sdk) · [App Remote](https://github.com/spotify/android-sdk/tree/master/app-remote-lib)
 - Los diagnósticos incluyen los últimos doce intentos y el último error, sin texto de la orden ni identificadores de usuario o dispositivo. Solo se conservan frases y motivos reconocidos de Spotify y UUID de correlación de las cabeceras de solicitud admitidas. Una respuesta desconocida conserva etapa, endpoint y código HTTP.
+
+## Nombres de música (1.54.0)
+
+- **Catálogo personal** (`music-catalog.json`, en `noBackupFilesDir`): top artists de corto y mediano plazo, artistas
+  seguidos, artistas de las reproducciones recientes y de los álbumes guardados, y nombres de las playlists propias, cada
+  uno con nombre, id, uri y un peso de 0 a 1. Lo arma `MusicCatalogBuilder`; lo pide `MusicCatalogRefresh` en segundo
+  plano (al abrir el panel, Ajustes › Spotify o después de un pedido de música), como mucho una vez cada 24 h y, tras un
+  fallo, no antes de una hora. Un 429 deja puesto el enfriamiento de `SpotifyWebApi`. Sin los cuatro permisos nuevos no
+  se pide nada.
+- **Resolución** (`MusicNameResolver`, puro): alias primero (`music-aliases.json`), después el catálogo. La similitud
+  (`MusicSimilarity`) es 0,8 × Jaro-Winkler sobre la clave fonética (`MusicPhonetics`) + 0,2 × Jaccard de palabras,
+  más 0,05 × peso. Umbrales en `MusicThresholds`: 0,90 / 0,75; dos opciones a menos de 0,05 son una duda.
+- **Búsqueda** (`SpotifyLookup`): artistas con similitud + popularidad/100 × 0,15; temas con artista solo si el artista
+  suena ≥ 0,8, y un reintento con `track:"…" artist:"…"`; pedidos sin tipo con « de »: hasta tres cortes
+  (`MusicSplits`). Si nada supera 0,75, el comportamiento anterior.
+- **Duda** (`MusicChoicePolicy`, `MusicChoices`): «¿Cuál?» en el panel, etapa `CHOICE` del diagnóstico, 8 s de espera.
+- **Diagnóstico**: `spotify-health.json` guarda además `music_resolutions` (las últimas diez: lo oído, lo corregido,
+  la puntuación y lo elegido) para el Centro de salud. `report()` las quita: no salen en el informe exportado.
+

@@ -20,6 +20,7 @@ object VocabularyHints {
   }
 
   private const val MAX_LENGTH = 600
+  const val MUSIC_TERMS = 12
   private const val INTRO = "Podés escuchar pedidos con estas palabras y nombres. "
   private val fixed = listOf(
     "Instinct", "WhatsApp", "Spotify", "YouTube", "linterna", "cronómetro", "temporizador",
@@ -38,8 +39,13 @@ object VocabularyHints {
     fixedTerms: List<String> = fixed,
     /** «Recordar cómo se escribe» (1.44.0): the person's own words, before the apps, so they never fall off. */
     custom: List<String> = emptyList(),
+    /**
+     * 1.54.0: los artistas de más peso del catálogo musical personal (a lo sumo [MUSIC_TERMS]), después de los términos
+     * propios y antes de las apps: si no entran, se caen primero las apps.
+     */
+    music: List<String> = emptyList(),
   ): String? {
-    val terms = sequenceOf(fixedTerms, custom, routines, places, learnedPhrases, apps,
+    val terms = sequenceOf(fixedTerms, custom, music.take(MUSIC_TERMS), routines, places, learnedPhrases, apps,
       if (includeContacts) contacts else emptyList()).flatten()
     val seen = mutableSetOf<String>()
     val prompt = StringBuilder(INTRO)

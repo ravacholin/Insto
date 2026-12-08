@@ -85,7 +85,9 @@ class SpotifyCatalogTest {
 
   @Test fun scopesAreRequestedExplicitlyWithPkce() {
     val url = SpotifyPkce.authorizeUrl("0123456789abcdef0123456789abcdef", "ch", "st").toHttpUrl()
-    assertEquals(setOf("playlist-read-private", "user-read-playback-state", "user-modify-playback-state"),
+    // 1.54.0: también el catálogo musical personal (top, seguidos, recientes y biblioteca).
+    assertEquals(setOf("playlist-read-private", "user-read-playback-state", "user-modify-playback-state",
+      "user-top-read", "user-follow-read", "user-read-recently-played", "user-library-read"),
       SpotifyGrant.scopes(url.queryParameter("scope").orEmpty()))
   }
 }

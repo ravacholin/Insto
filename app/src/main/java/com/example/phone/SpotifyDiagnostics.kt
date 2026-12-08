@@ -9,6 +9,8 @@ import org.json.JSONObject
 internal enum class SpotifyStage(val label: String, val budget: Long) {
   AUTH("autorización", 8_000), CATALOG("catálogo", 12_000), DEVICES("dispositivo", 6_000),
   START_DEVICE("arranque del reproductor", 9_000), PLAY("inicio", 6_000), VERIFY("verificación", 5_000),
+  /** 1.54.0: «¿Cuál?» en el panel, hasta [MusicChoices.WAIT_MILLIS]. */
+  CHOICE("elección", 9_000),
 }
 
 internal enum class SpotifyProblem(val label: String) {
@@ -129,7 +131,10 @@ internal object SpotifyErrorResponse {
   }
 }
 
-/** One play, control, authorization or on-demand check. No search terms, account or device identifiers. */
+/**
+ * One play, control, authorization or on-demand check. No search terms, account or device identifiers: what was heard
+ * goes apart, in [SpotifyDiagnostics.music].
+ */
 internal class SpotifyAttempt(private val operation: String) {
   val at = System.currentTimeMillis()
   private val started = System.nanoTime()
@@ -184,8 +189,31 @@ internal class SpotifyDiagnostics(private val file: File) {
     changes.value++
   }
 
+  /** Lo exportable: sin la fecha de autorización ni los nombres oídos ([musicResolutions]), que no salen del teléfono. */
   fun report(): JSONObject = synchronized(lock) {
-    read().also { it.remove("authorization_since") }
+    read().also { it.remove("authorization_since"); it.remove(MUSIC) }
+  }
+
+  /**
+   * 1.54.0: qué oyó Insto en un pedido de música, qué corrigió, la puntuación y lo elegido ([MusicTrace]). Solo para el
+   * Centro de salud de este teléfono: a lo sumo [MAX_MUSIC], nunca en el informe exportado.
+   */
+  fun music(trace: JSONObject) {
+    synchronized(lock) {
+      runCatching {
+        val state = read()
+        val rows = listOf(trace) + musicRows(state)
+        state.put(MUSIC, JSONArray(rows.take(MAX_MUSIC)))
+        write(state)
+      }
+    }
+  }
+
+  fun musicResolutions(): List<JSONObject> = synchronized(lock) { musicRows(read()) }
+
+  private fun musicRows(state: JSONObject): List<JSONObject> {
+    val rows = state.optJSONArray(MUSIC) ?: return emptyList()
+    return (0 until rows.length()).mapNotNull(rows::optJSONObject)
   }
 
   fun lastError(): JSONObject? = synchronized(lock) { read().optJSONObject("last_error") }
@@ -234,6 +262,8 @@ internal class SpotifyDiagnostics(private val file: File) {
 
   companion object {
     private const val MAX_BYTES = 64_000L
+    private const val MUSIC = "music_resolutions"
+    const val MAX_MUSIC = 10
     val changes = MutableStateFlow(0L)
   }
 }

@@ -29,6 +29,8 @@ object ActionCorrectionPolicy {
       // A mode that ends at a fixed time is edited from the history; by voice only its duration changes.
       is PhoneCommand.TemporaryMode -> command.deadlineMillis == null
       is PhoneCommand.CalendarEvent -> true
+      // 1.54.0: «no, mejor Radiohead» después de un pedido de música: otro nombre, y lo oído antes se aprende como alias.
+      is PhoneCommand.MusicSearch -> true
       else -> false
     }
   }
@@ -155,6 +157,7 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
         else level(body, last.percent)?.takeIf { it != last.percent }?.let { last.copy(percent = it) }
       is PhoneCommand.TemporaryMode -> mode(body, marked, last, zone)
       is PhoneCommand.CalendarEvent -> event(body, marked, last, zone)
+      is PhoneCommand.MusicSearch -> music(text, body, marked, last)
       else -> null
     } ?: return null
     if (edited == last) return null
@@ -171,6 +174,23 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
     if (!marked && !prepositionalClock.containsMatchIn(body)) return null
     val (hour, minute) = clock(clockValue.matchEntire(body)?.groupValues?.get(1) ?: return null, last.hour) ?: return null
     return edit(last, mapOf("time" to "%02d:%02d".format(Locale.ROOT, hour, minute)), zone)
+  }
+
+  private val notAName = Regex("^(?:a|al|para|por|durante|en|que|y|pero|lo|le|eso|esto|nada|otra|otro|mas|menos|" +
+    "volumen|pausa|pone|poneme|reproduci|escucha|subi|baja|apaga|prende|abri|cerra|llama|manda|busca|pasa|segui|frena|" +
+    "saca|cambia|deja|dejalo|cancela|cancelalo|olvidate|basta|listo|gracias|ok|chau|siguiente|anterior)(?: |$)|^\\d")
+
+  /**
+   * «No, mejor Radiohead», «no, quise decir Los Redondos»: el nombre de la última orden de música cambia por el dicho,
+   * con su escritura original. Solo con la marca de corrección y un nombre corto que no empieza como otra orden.
+   */
+  private fun music(text: String, body: String, marked: Boolean, last: PhoneCommand.MusicSearch): PhoneCommand? {
+    if (!marked || notAName.containsMatchIn(body) || body.split(' ').size > 8) return null
+    val folded = FoldedRequest.of(text)
+    val at = folded.text.lastIndexOf(body)
+    val name = (if (at >= 0) folded.capture(at until at + body.length) else body).trim().trimEnd('.', '!').trim()
+    if (name.isEmpty() || MusicSimilarity.exact(name, MusicNameResolver.heardName(last))) return null
+    return MusicNameResolver.withName(last, name)
   }
 
   private fun timer(body: String, marked: Boolean, last: PhoneCommand.Timer, elapsedMillis: Long): PhoneCommand? {
@@ -306,6 +326,8 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
         else "Modo temporal cambiado: ${previous.percent} % → ${command.percent} %"
       previous is PhoneCommand.CalendarEvent && command is PhoneCommand.CalendarEvent ->
         "Evento cambiado: ${moment(previous.beginMillis, zone)} → ${moment(command.beginMillis, zone)}"
+      previous is PhoneCommand.MusicSearch && command is PhoneCommand.MusicSearch ->
+        "Corregido: «${MusicNameResolver.heardName(previous)}» → «${MusicNameResolver.heardName(command)}»"
       else -> "Acción corregida"
     }
 

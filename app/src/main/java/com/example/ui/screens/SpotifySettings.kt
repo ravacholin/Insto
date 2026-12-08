@@ -15,10 +15,15 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.phone.MusicAlias
+import com.example.phone.MusicAliasStore
+import com.example.phone.MusicCatalogRefresh
+import com.example.phone.MusicCatalogStore
 import com.example.phone.SpotifyAccount
 import com.example.phone.SpotifyConnectionCheck
 import com.example.phone.SpotifyDeviceStatus
@@ -43,6 +48,9 @@ private data class SpotifySettingsStatus(
   val expired: Boolean,
   val confirmed: Boolean,
   val lastError: JSONObject?,
+  /** 1.54.0: autorizada antes del catálogo musical: reproducir sigue igual, pero Insto no aprende los artistas. */
+  val missingCatalog: Boolean = false,
+  val catalogArtists: Int = 0,
 )
 
 @Composable
@@ -53,16 +61,24 @@ internal fun SpotifySettingsSection() {
   val scope = rememberCoroutineScope()
   val login by SpotifyLogin.state.collectAsState()
   val revision by SpotifyDiagnostics.changes.collectAsState()
+  val catalogRevision by MusicCatalogRefresh.changes.collectAsState()
+  val aliasRevision by MusicAliasStore.changes.collectAsState()
+  var aliases by remember { mutableStateOf<List<MusicAlias>>(emptyList()) }
+  LaunchedEffect(aliasRevision) {
+    aliases = withContext(Dispatchers.IO) { runCatching { MusicAliasStore(context).read() }.getOrDefault(emptyList()) }
+  }
+  LaunchedEffect(Unit) { MusicCatalogRefresh.request(context) }
   var status by remember { mutableStateOf<SpotifySettingsStatus?>(null) }
   var clientId by remember { mutableStateOf("") }
   var checking by remember { mutableStateOf(false) }
   var check by remember { mutableStateOf<SpotifyConnectionCheck?>(null) }
   var message by remember { mutableStateOf<String?>(null) }
-  LaunchedEffect(login, revision) {
+  LaunchedEffect(login, revision, catalogRevision) {
     status = withContext(Dispatchers.IO) {
       SpotifySettingsStatus(account.clientId(), account.linked(), account.missingPlaybackScopes(),
         account.hasUnreadableGrant() || diagnostics.currentAuthorizationExpired(), diagnostics.latestPlaybackConfirmed(),
-        diagnostics.lastError())
+        diagnostics.lastError(), account.missingCatalogScopes(),
+        runCatching { MusicCatalogStore(context).read().artists.size }.getOrDefault(0))
     }
     if (clientId.isEmpty()) clientId = status?.clientId.orEmpty()
   }
@@ -82,11 +98,14 @@ internal fun SpotifySettingsSection() {
     expired -> "Reconectar"
     linked != true -> "Conectar"
     needsScopes -> "Autorizar reproducción"
+    status?.missingCatalog == true -> "Reconectar"
     else -> null
   }
   if (linked == true && needsScopes)
     SettingsDescription("La autorización anterior permite leer playlists. Para reproducir, Insto necesita permiso " +
       "para controlar el reproductor y consultar el dispositivo y lo que está sonando. Podés autorizar esos permisos en Spotify.")
+  if (linked == true && !needsScopes && !expired && status?.missingCatalog == true)
+    SettingsDescription("Reconectá para que Insto aprenda tus artistas.")
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     if (authorizationLabel != null) OutlinedButton(onClick = {
       val id = clientId
@@ -152,6 +171,19 @@ internal fun SpotifySettingsSection() {
     listOfNotNull(result.catalogError, result.error).distinct().forEach { SettingsDescription(it.description()) }
     if (result.catalog && !confirmed)
       SettingsDescription("Probá un pedido de reproducción para confirmar que Spotify lo ejecuta.")
+  }
+  SettingsGroupHeader("Nombres aprendidos")
+  status?.catalogArtists?.takeIf { it > 0 }?.let {
+    SettingsDescription("Insto reconoce $it artistas de tu cuenta. Se actualiza en segundo plano, una vez por día.")
+  }
+  if (aliases.isEmpty()) SettingsDescription("Sin alias. Cuando elijas entre opciones o corrijas un nombre, aparece acá.")
+  aliases.forEach { alias ->
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().testTag("spotify_alias")) {
+      Text("«${alias.heard}» → ${alias.canonical}" + alias.artist?.let { " · $it" }.orEmpty(), Modifier.weight(1f))
+      TextButton(onClick = {
+        scope.launch { withContext(Dispatchers.IO) { runCatching { MusicAliasStore(context).remove(alias.heard) } } }
+      }) { Text("Borrar") }
+    }
   }
   SettingsGroupHeader("Último error")
   val error = status?.lastError

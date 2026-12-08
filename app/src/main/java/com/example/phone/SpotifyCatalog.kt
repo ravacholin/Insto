@@ -35,7 +35,13 @@ internal object SpotifyPkce {
   const val MODIFY_PLAYBACK = "user-modify-playback-state"
   /** Read the person's private playlists when resolving a named playlist. */
   const val PLAYLISTS = "playlist-read-private"
-  const val SCOPES = "$PLAYLISTS $READ_PLAYBACK $MODIFY_PLAYBACK"
+  /** 1.54.0: el catálogo musical personal ([MusicCatalogStore]), para reconocer los nombres que la persona escucha. */
+  const val TOP_READ = "user-top-read"
+  const val FOLLOW_READ = "user-follow-read"
+  const val RECENTLY_PLAYED = "user-read-recently-played"
+  const val LIBRARY_READ = "user-library-read"
+  val CATALOG_SCOPES = setOf(TOP_READ, FOLLOW_READ, RECENTLY_PLAYED, LIBRARY_READ)
+  const val SCOPES = "$PLAYLISTS $READ_PLAYBACK $MODIFY_PLAYBACK $TOP_READ $FOLLOW_READ $RECENTLY_PLAYED $LIBRARY_READ"
 
   fun verifier(random: SecureRandom = SecureRandom()): String = base64url(ByteArray(48).also(random::nextBytes))
   fun challenge(verifier: String): String = base64url(MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)))
@@ -76,17 +82,39 @@ internal object SpotifyPkce {
     values.entries.joinToString("&") { (k, v) -> URLEncoder.encode(k, "UTF-8") + "=" + URLEncoder.encode(v, "UTF-8") }
 }
 
-/** Resolve names to canonical Spotify URIs accepted by the Player API. */
-internal class SpotifyLookup(private val readPrivatePlaylists: Boolean = true, private val fetch: suspend (HttpUrl) -> JSONObject) {
+/**
+ * Lo que una búsqueda dejó: los resultados puntuados contra lo oído ([ranked], para [MusicChoicePolicy]) y, cuando
+ * ninguno convence, lo que habría elegido Insto antes de 1.54.0 ([fallback]).
+ */
+internal data class MusicLookup(val ranked: List<MusicCandidate> = emptyList(), val fallback: SpotifyLink? = null) {
+  fun best(): SpotifyLink? = MusicChoicePolicy.rank(ranked).firstOrNull { it.score >= MusicThresholds.DOUBT }?.link ?: fallback
+
+  operator fun plus(other: MusicLookup) = MusicLookup(ranked + other.ranked, fallback ?: other.fallback)
+}
+
+/**
+ * Resolve names to canonical Spotify URIs accepted by the Player API. Desde 1.54.0 tolera nombres apenas mal
+ * transcriptos: puntúa cada resultado con [MusicSimilarity] (más popularidad y peso en el catálogo personal) en lugar de
+ * exigir el nombre exacto.
+ */
+internal class SpotifyLookup(
+  private val readPrivatePlaylists: Boolean = true,
+  private val catalog: MusicCatalog = MusicCatalog.EMPTY,
+  private val fetch: suspend (HttpUrl) -> JSONObject,
+) {
+  constructor(readPrivatePlaylists: Boolean, fetch: suspend (HttpUrl) -> JSONObject) : this(readPrivatePlaylists, MusicCatalog.EMPTY, fetch)
+
   private val api = "https://api.spotify.com/v1/".toHttpUrl()
 
   private data class Artist(val id: String, val name: String)
-  private data class Track(val uri: String, val name: String, val artists: List<Artist>)
+  private data class Track(val uri: String, val name: String, val artists: List<Artist>, val popularity: Int)
 
-  suspend fun find(command: PhoneCommand.MusicSearch): SpotifyLink? = when (command.kind) {
+  suspend fun find(command: PhoneCommand.MusicSearch): SpotifyLink? = lookup(command).best()
+
+  suspend fun lookup(command: PhoneCommand.MusicSearch): MusicLookup = when (command.kind) {
     MusicKind.TRACK -> track(command.title ?: command.query, command.artist)
-    MusicKind.ALBUM -> album(command.album ?: command.query, command.artist)
-    MusicKind.PLAYLIST -> playlist(command.query)
+    MusicKind.ALBUM -> MusicLookup(fallback = album(command.album ?: command.query, command.artist))
+    MusicKind.PLAYLIST -> MusicLookup(fallback = playlist(command.query))
     MusicKind.ARTIST -> artist(command.artist ?: command.query)
     MusicKind.AUTO -> auto(command.query)
   }
@@ -105,55 +133,108 @@ internal class SpotifyLookup(private val readPrivatePlaylists: Boolean = true, p
     a.optString("id").takeIf { it.isNotBlank() }?.let { Artist(it, a.optString("name")) }
   }
   private fun tracks(o: JSONObject) = o.items("tracks").mapNotNull { t ->
-    t.optString("uri").takeIf { it.startsWith("spotify:track:") }?.let { Track(it, t.optString("name"), artists(t)) }
+    t.optString("uri").takeIf { it.startsWith("spotify:track:") }?.let { Track(it, t.optString("name"), artists(t), t.optInt("popularity")) }
   }
-  private fun same(a: String?, b: String?) = a != null && b != null && PlaybackMatcher.fold(a).trim() == PlaybackMatcher.fold(b).trim()
   private fun link(track: Track) = SpotifyLink(track.uri, track.name, track.artists.firstOrNull()?.name)
+  private fun popularity(value: Int) = value.coerceIn(0, 100) / 100.0 * POPULARITY
+  private fun known(artist: Artist?) = MusicNameResolver.WEIGHT_BONUS * catalog.weightOfArtist(artist?.id, artist?.name)
+  private fun artistScore(t: List<Artist>, said: String) = t.maxOfOrNull { MusicSimilarity.score(said, it.name) } ?: 0.0
 
-  private suspend fun track(title: String, artist: String?): SpotifyLink? {
+  /**
+   * Un tema: con artista, solo los temas de un artista que suena como el pedido (≥ [ARTIST_MATCH]); si no hay ninguno,
+   * una vez más con filtros de campo. Sin artista, el título puntuado y, si nada convence, el primero (como antes).
+   */
+  private suspend fun track(title: String, artist: String?, retry: Boolean = true): MusicLookup {
+    fun scored(found: List<Track>): List<MusicCandidate> = found.mapNotNull { t ->
+      val titleScore = MusicNames.titleScore(title, t.name)
+      if (artist == null) return@mapNotNull MusicCandidate(link(t), titleScore + popularity(t.popularity) + known(t.artists.firstOrNull()),
+        MusicSimilarity.exact(MusicNames.base(t.name), title) || MusicSimilarity.exact(t.name, title))
+      val byArtist = artistScore(t.artists, artist).takeIf { it >= ARTIST_MATCH } ?: return@mapNotNull null
+      MusicCandidate(link(t), 0.65 * titleScore + 0.35 * byArtist + popularity(t.popularity) + known(t.artists.firstOrNull()),
+        (MusicSimilarity.exact(MusicNames.base(t.name), title) || MusicSimilarity.exact(t.name, title)) &&
+          t.artists.any { MusicSimilarity.exact(it.name, artist) })
+    }
     val found = tracks(search(listOfNotNull(title, artist).joinToString(" "), "track"))
-    val chosen = found.firstOrNull { t -> artist == null || t.artists.any { same(it.name, artist) } }
-    return chosen?.let(::link)
+    if (artist == null) return MusicLookup(scored(found), found.firstOrNull()?.let(::link))
+    scored(found).takeIf { it.isNotEmpty() || !retry }?.let { return MusicLookup(it) }
+    return MusicLookup(scored(tracks(search("track:\"${quoteless(title)}\" artist:\"${quoteless(artist)}\"", "track"))))
   }
 
-  private suspend fun artist(name: String): SpotifyLink? =
-    search(name, "artist").items("artists")
-      .firstOrNull { same(it.optString("name"), name) }
-      ?.let(::artistLink)
+  private fun quoteless(text: String) = text.replace("\"", " ").trim()
+
+  /** Un artista: los diez primeros, puntuados con la similitud más la popularidad; el mejor si supera 0,75. */
+  private suspend fun artist(name: String): MusicLookup = MusicLookup(
+    search(name, "artist").items("artists").mapNotNull { a -> artistCandidate(a, name) })
+
+  private fun artistCandidate(a: JSONObject, said: String): MusicCandidate? {
+    val link = artistLink(a) ?: return null
+    val score = MusicSimilarity.score(said, a.optString("name")) + popularity(a.optInt("popularity")) +
+      known(Artist(a.optString("id"), a.optString("name")))
+    return MusicCandidate(link, score, MusicSimilarity.exact(a.optString("name"), said))
+  }
 
   private fun artistLink(artist: JSONObject): SpotifyLink? {
     val id = artist.optString("id").takeIf { it.matches(Regex("[a-zA-Z0-9]+")) } ?: return null
     return SpotifyLink("spotify:artist:$id", artist.optString("name"))
   }
 
-  /** A name that is exactly an artist's is that artist; otherwise the best track for the words. */
-  private suspend fun auto(query: String): SpotifyLink? {
+  /**
+   * Un nombre suelto: el artista que suena como lo pedido, o el tema. Con « de » ambiguo («Muchacha ojos de papel de
+   * Spinetta»), además, hasta [MAX_CUTS] cortes título | artista (primero los de un artista del catálogo personal), y
+   * gana el mejor puntuado. Si nada convence, como antes: el artista exacto o el primer tema.
+   */
+  private suspend fun auto(query: String): MusicLookup {
+    val cuts = MusicSplits.prioritized(query, catalog.artists.map { it.name }, MAX_CUTS)
+    val preferred = cuts.filter { cut -> catalog.artists.any { MusicSimilarity.score(cut.artist, it.name) >= MusicThresholds.DOUBT } }
+    var best = MusicLookup()
+    for (cut in preferred) best += track(cut.title, cut.artist, retry = false)
+    if (best.ranked.any { it.score >= MusicThresholds.SILENT }) return best
     val result = search(query, "artist,track")
-    result.items("artists").firstOrNull { same(it.optString("name"), query) }?.let { a ->
-      return artistLink(a)
-    }
-    return tracks(result).firstOrNull()?.let(::link)
+    val artists = result.items("artists")
+    val found = tracks(result)
+    val base = MusicLookup(
+      artists.mapNotNull { artistCandidate(it, query) } + found.map { t ->
+        val score = maxOf(MusicNames.titleScore(query, t.name),
+          MusicSimilarity.score(query, MusicNames.base(t.name) + " " + t.artists.firstOrNull()?.name.orEmpty()))
+        MusicCandidate(link(t), score + popularity(t.popularity) + known(t.artists.firstOrNull()), MusicSimilarity.exact(t.name, query))
+      },
+      artists.firstOrNull { MusicSimilarity.exact(it.optString("name"), query) }?.let(::artistLink) ?: found.firstOrNull()?.let(::link),
+    )
+    best += base
+    if (best.ranked.any { it.score >= MusicThresholds.SILENT }) return best
+    for (cut in cuts - preferred.toSet()) best += track(cut.title, cut.artist, retry = false)
+    return best
   }
 
   private suspend fun album(name: String, artist: String?): SpotifyLink? {
     val found = search(listOfNotNull(name, artist).joinToString(" "), "album").items("albums")
       .filter { it.optString("uri").startsWith("spotify:album:") }
-    val chosen = found.firstOrNull { a -> artist == null || artists(a).any { same(it.name, artist) } } ?: return null
+    val chosen = found.firstOrNull { a -> artist == null || artistScore(artists(a), artist) >= ARTIST_MATCH } ?: return null
     return SpotifyLink(chosen.optString("uri"), chosen.optString("name"), artists(chosen).firstOrNull()?.name)
   }
 
-  /** The person's own playlist first; Spotify's search otherwise. */
+  /** The person's own playlist first (the exact name, then the one that sounds like it); Spotify's search otherwise. */
   private suspend fun playlist(name: String): SpotifyLink? {
     val own = if (readPrivatePlaylists)
       fetch(api.newBuilder().addPathSegments("me/playlists").addQueryParameter("limit", "50").build())
         .getJSONArray("items").objects()
     else emptyList()
     val fold = PlaybackMatcher.fold(name)
-    val chosen = own.firstOrNull { same(it.optString("name"), name) }
+    val chosen = own.firstOrNull { MusicSimilarity.exact(it.optString("name"), name) }
+      ?: own.map { it to MusicSimilarity.score(name, it.optString("name")) }.filter { it.second >= MusicThresholds.SILENT }
+        .maxByOrNull { it.second }?.first
       ?: own.firstOrNull { PlaybackMatcher.fold(it.optString("name")).contains(fold) }
       ?: search(name, "playlist").items("playlists").firstOrNull()
     val uri = chosen?.optString("uri")?.takeIf { it.startsWith("spotify:playlist:") } ?: return null
     return SpotifyLink(uri, chosen.optString("name"))
+  }
+
+  companion object {
+    /** Popularidad 100 suma esto. */
+    const val POPULARITY = 0.15
+    /** Un tema o un álbum cuenta como del artista pedido desde esta similitud. */
+    const val ARTIST_MATCH = 0.8
+    const val MAX_CUTS = 3
   }
 }
 
