@@ -79,6 +79,7 @@ import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -853,6 +854,28 @@ private fun SuggestionsRow(
   }
 }
 
+/**
+ * «¿Cuál?» (1.53.0): las opciones de Spotify cuando la mejor quedó en duda, con los chips del panel. Tocar una la
+ * reproduce y la guarda como alias de lo oído; sin toque, a los 8 s suena la mejor ([com.example.phone.MusicChoices]).
+ */
+@Composable
+private fun MusicChoiceRow() {
+  val pending by com.example.phone.MusicChoices.pending.collectAsState()
+  val choice = pending ?: return
+  val cascade = com.example.ui.theme.rememberCascade("music-choice:${choice.id}")
+  Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().testTag("overlay_music_choice")) {
+    Text("¿Cuál?", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
+      modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+      itemsIndexed(choice.options, key = { index, _ -> "${choice.id}:$index" }) { index, option ->
+        val label = listOfNotNull(option.title.takeIf { it.isNotBlank() }, option.artist?.takeIf { it.isNotBlank() }).joinToString(" · ")
+        SuggestionChip(onClick = { com.example.phone.MusicChoices.choose(choice.id, index) }, label = { Text(label) },
+          shape = MaterialTheme.shapes.small, modifier = Modifier.cascadeIn(cascade, index, distance = 8.dp))
+      }
+    }
+  }
+}
+
 /** The chip that opens «Qué puede hacer Insto» (1.44.0). */
 private const val CATALOG_CHIP = "¿Qué podés hacer?"
 
@@ -1114,6 +1137,8 @@ private fun StatusSpace(
         modifier = Modifier.dither(rememberDissolve(this, shown.card.isUndo, sdk, reducedMotion, closing))) {
         val spotifyProblem = com.example.phone.SpotifyProblem.of(shown.card.fixError)
         val retry = onRetry?.takeIf { spotifyProblem == null }
+        // «¿Cuál?» (1.53.0): Spotify dudó entre dos o tres; el pedido espera un toque (u 8 s) antes de reproducir.
+        MusicChoiceRow()
         ResultCard(
           card = shown.card,
           primaryLabel = if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && retry != null)

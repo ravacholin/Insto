@@ -144,10 +144,29 @@ internal data class SpotifyConnectionCheck(
   }
 }
 
+/**
+ * Lo que la resolución de nombres de música (1.53.0) necesita fuera de lo puro: el catálogo personal y los alias
+ * guardados, aprender un alias, anotar el rastro en el Centro de salud y preguntar «¿Cuál?» en el panel. Sin nada de
+ * eso (pruebas, cuenta sin catálogo), todo sigue como antes.
+ */
+internal interface SpotifyMusicMemory {
+  fun catalog(): MusicCatalog = MusicCatalog.EMPTY
+  fun aliases(): List<MusicAlias> = emptyList()
+  fun learn(alias: MusicAlias) {}
+  fun trace(trace: MusicTrace) {}
+  /** El índice elegido entre [options], o null si nadie eligió a tiempo. */
+  suspend fun choose(options: List<MusicCandidate>): Int? = null
+
+  companion object {
+    val NONE = object : SpotifyMusicMemory {}
+  }
+}
+
 /** Runs the same token, catalog and player paths for both real commands and on-demand diagnostics. */
 internal class SpotifyService(
   private val api: SpotifyWebApi,
   private val tokens: SpotifyTokens,
+  private val memory: SpotifyMusicMemory = SpotifyMusicMemory.NONE,
   private val record: (SpotifyAttempt) -> Unit,
 ) {
   suspend fun diagnose(configured: Boolean, stored: Boolean): SpotifyConnectionCheck {
@@ -205,10 +224,7 @@ internal class SpotifyService(
     val session = tokens.session(attempt)
     try {
       val active = Authorized(session, attempt, tokens.token(session, attempt))
-      val item = if (music == null) null else attempt.measure(SpotifyStage.CATALOG) {
-        SpotifyLookup(SpotifyPkce.PLAYLISTS in active.token.scopes) { catalog(active, it) }.find(music)
-          ?: fail(SpotifyProblem.NOT_FOUND, SpotifyStage.CATALOG, attempt)
-      }
+      val item = if (music == null) null else resolve(active, music)
       requireScopes(active.token)
       var device = findDevice(active, play, launchPlayer)
       val already = if (device.active) attempt.measure(SpotifyStage.DEVICES) {
@@ -269,6 +285,109 @@ internal class SpotifyService(
         detail = detail)
     } finally {
       record(attempt)
+    }
+  }
+
+  /**
+   * 1.53.0: alias y catálogo personal ([MusicNameResolver]), la búsqueda tolerante ([SpotifyLookup]) y, si la mejor
+   * opción es una duda, «¿Cuál?» en el panel ([SpotifyMusicMemory.choose]) fuera del tiempo de la búsqueda. Lo que se
+   * eligió tocando se guarda como alias; también lo que llega después de una corrección ([MusicLearning]).
+   */
+  private suspend fun resolve(active: Authorized, music: PhoneCommand.MusicSearch): SpotifyLink {
+    val attempt = active.attempt
+    val catalog = runCatching { memory.catalog() }.getOrDefault(MusicCatalog.EMPTY)
+    val aliases = runCatching { memory.aliases() }.getOrDefault(emptyList())
+    val resolution = MusicNameResolver.resolve(music, catalog, aliases)
+    val heard = MusicNameResolver.heardName(music)
+    val trace = MusicTrace(MusicRequestText.what(music)).apply { corrections = resolution.corrections }
+    try {
+      val chosen: SpotifyLink = resolution.direct?.also {
+        trace.decision = "alias"
+        trace.score = 1.0
+      } ?: run {
+        val lookup = attempt.measure(SpotifyStage.CATALOG) {
+          val search = SpotifyLookup(SpotifyPkce.PLAYLISTS in active.token.scopes, catalog) { catalog(active, it) }
+          var found = search.lookup(resolution.command)
+          // La sugerencia del catálogo que quedó en duda se busca también y nunca gana en silencio.
+          resolution.doubt?.let { alternative ->
+            found += MusicLookup(search.lookup(alternative).ranked.map {
+              it.copy(score = minOf(it.score * resolution.doubtScore, MusicThresholds.SILENT - 0.01), exact = false)
+            })
+          }
+          found
+        }
+        when (val decision = MusicChoicePolicy.decide(lookup.ranked)) {
+          is MusicChoicePolicy.Decision.Play -> {
+            trace.decision = if (resolution.corrections.isEmpty()) "reproducir" else "corregido"
+            trace.score = decision.candidate.score
+            decision.candidate.link
+          }
+          is MusicChoicePolicy.Decision.Ask -> {
+            val index = attempt.measure(SpotifyStage.CHOICE) { runCatching { memory.choose(decision.options) }.getOrNull() }
+            val picked = decision.options[index?.takeIf { it in decision.options.indices } ?: 0]
+            trace.score = picked.score
+            if (index != null) {
+              trace.decision = "elegido"
+              runCatching { memory.learn(MusicAlias(heard, picked.link.title.orEmpty(), picked.link.uri, picked.link.artist, System.currentTimeMillis())) }
+            } else trace.decision = "duda sin respuesta"
+            picked.link
+          }
+          MusicChoicePolicy.Decision.Undecided -> {
+            trace.decision = "comportamiento anterior"
+            lookup.fallback ?: run {
+              trace.decision = "sin resultado"
+              fail(SpotifyProblem.NOT_FOUND, SpotifyStage.CATALOG, attempt)
+            }
+          }
+        }
+      }
+      trace.chosen = chosen
+      // «No, mejor …» o la frase oída corregida: lo que se había oído pasa a nombrar lo que se eligió ahora.
+      MusicLearning.take(heard)?.let { before ->
+        runCatching { memory.learn(MusicAlias(before, chosen.title.orEmpty(), chosen.uri, chosen.artist, System.currentTimeMillis())) }
+      }
+      return chosen
+    } finally {
+      runCatching { memory.trace(trace) }
+    }
+  }
+
+  /**
+   * 1.53.0: el catálogo musical personal, en segundo plano ([MusicCatalogRefresh]). Null sin los permisos, o si Spotify
+   * no respondió (un 429 deja el enfriamiento de [SpotifyWebApi] puesto y no se insiste).
+   */
+  suspend fun refreshCatalog(now: Long): MusicCatalog? {
+    val attempt = SpotifyAttempt("catalog_refresh")
+    val session = tokens.session(attempt)
+    var fetched = false
+    try {
+      val token = tokens.token(session, attempt)
+      if (!token.scopes.containsAll(SpotifyPkce.CATALOG_SCOPES)) return null
+      fetched = true
+      val active = Authorized(session, attempt, token)
+      val base = "https://api.spotify.com/v1/".toHttpUrl()
+      suspend fun get(path: String, vararg query: Pair<String, String>): JSONObject = attempt.measure(SpotifyStage.CATALOG) {
+        catalog(active, base.newBuilder().addPathSegments(path).apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build())
+      }
+      val builder = MusicCatalogBuilder()
+        .topArtists(get("me/top/artists", "time_range" to "short_term", "limit" to "50"), 3.0)
+        .topArtists(get("me/top/artists", "time_range" to "medium_term", "limit" to "50"), 2.0)
+        .followed(get("me/following", "type" to "artist", "limit" to "50"))
+        .recent(get("me/player/recently-played", "limit" to "50"))
+        .savedAlbums(get("me/albums", "limit" to "50"))
+      if (SpotifyPkce.PLAYLISTS in active.token.scopes) builder.playlists(get("me/playlists", "limit" to "50"))
+      attempt.result = "refreshed"
+      return builder.build(now)
+    } catch (e: CancellationException) {
+      attempt.result = "cancelled"
+      throw e
+    } catch (e: SpotifyApiException) {
+      attempt.failure = e.failure
+      attempt.result = "failed"
+      fetched = true
+      return null
+    } finally {
+      if (fetched) record(attempt)
     }
   }
 
@@ -386,7 +505,15 @@ internal class SpotifyAccount(context: Context) {
   private val tokens = synchronized(Companion) {
     sharedTokens ?: SpotifyTokens(::read, ::save, SystemClock::elapsedRealtime, api).also { sharedTokens = it }
   }
-  private val service = SpotifyService(api, tokens, ::record)
+  private val music = object : SpotifyMusicMemory {
+    override fun catalog() = MusicCatalogStore(app).read()
+    override fun aliases() = MusicAliasStore(app).read()
+    override fun learn(alias: MusicAlias) { MusicAliasStore(app).learn(alias) }
+    override fun trace(trace: MusicTrace) = diagnostics.music(trace.json())
+    override suspend fun choose(options: List<MusicCandidate>): Int? =
+      MusicChoices.ask(options.map { MusicChoices.Option(it.link.title.orEmpty(), it.link.artist) })
+  }
+  private val service = SpotifyService(api, tokens, music, ::record)
 
   private fun read(): Pair<SpotifyGrant?, Boolean> {
     val stored = keys.read()
@@ -403,6 +530,8 @@ internal class SpotifyAccount(context: Context) {
   fun missingPlaybackScopes(): Boolean = tokens.credentials().first?.scopes?.let {
     SpotifyPkce.READ_PLAYBACK !in it || SpotifyPkce.MODIFY_PLAYBACK !in it
   } == true
+  /** 1.53.0: una autorización anterior sin los permisos del catálogo musical; reproducir sigue igual. */
+  fun missingCatalogScopes(): Boolean = tokens.credentials().first?.scopes?.containsAll(SpotifyPkce.CATALOG_SCOPES) == false
   fun hasUnreadableGrant(): Boolean = tokens.credentials().let { (grant, stored) -> stored && grant == null }
 
   fun connect(client: String, answer: JSONObject) {
@@ -417,12 +546,18 @@ internal class SpotifyAccount(context: Context) {
       prefs.edit().putString("client_id", client).apply()
       diagnostics.authorizationChanged()
     }
+    MusicCatalogRefresh.request(app, force = true)
   }
 
-  fun disconnect() = tokens.replace { keys.clear(); diagnostics.authorizationChanged() }
+  fun disconnect() = tokens.replace {
+    keys.clear()
+    diagnostics.authorizationChanged()
+    runCatching { MusicCatalogStore(app).clear() }
+  }
   fun record(attempt: SpotifyAttempt) = diagnostics.record(attempt)
-  suspend fun execute(command: PhoneCommand, launchPlayer: suspend () -> Boolean) =
-    service.execute(command, launchPlayer)
+  suspend fun execute(command: PhoneCommand, launchPlayer: suspend () -> Boolean): Observation =
+    service.execute(command, launchPlayer).also { if (command is PhoneCommand.MusicSearch) MusicCatalogRefresh.request(app) }
+  suspend fun refreshCatalog(now: Long) = service.refreshCatalog(now)
   suspend fun diagnose() = service.diagnose(clientId() != null, tokens.credentials().second)
 
   companion object {

@@ -386,6 +386,13 @@ class MainViewModel @JvmOverloads constructor(
         floatingPrefs?.let { prefs -> vocabularyHints.refresh(viewModelScope, prefs) }
       }
     }
+    // 1.53.0: un catálogo musical recién refrescado cambia los artistas del prompt.
+    viewModelScope.launch {
+      com.example.phone.MusicCatalogRefresh.changes.drop(1).collect {
+        vocabularyHints.invalidate()
+        floatingPrefs?.let { prefs -> vocabularyHints.refresh(viewModelScope, prefs) }
+      }
+    }
   }
 
   private var floatingReturnPackage: String? = null
@@ -669,6 +676,8 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
       status = HEARD_EDIT_STATUS, error = null, instinctChoice = null, needsConfirmation = false, confirmHold = false, followUp = false)
     com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.PHRASE_TAP_CORRECTED)
+    // 1.53.0: si era un pedido de música, el nombre oído espera el corregido para aprenderlo como alias.
+    com.example.phone.MusicLearning.heardIn(text)?.let { com.example.phone.MusicLearning.expect(it) }
     return true
   }
 
@@ -1662,12 +1671,14 @@ class MainViewModel @JvmOverloads constructor(
           val app = getApplication<Application>()
           val report: (Observation) -> Unit = { observation -> InstinctProposalCenter.report(app, proposal, result, observation) }
           report
-        }, correction = correction)))
+        } ?: missedMusic(command, routedRequestText), correction = correction)))
     if (!inWorkflow) contactMemory.offered(result.rechoose, if (result.rechoose != null) result.pendingCommand ?: command else null)
     // «Otra vez» never repeats a message, a call, a step of a plan nor anything of Instinct's: what came last is noted.
     if (result.confirmation == null && result.outcome != PhoneActionOutcome.NEEDS_INPUT && (inWorkflow || instinctRoutine ||
         command == proposals.proposalCommand || !com.example.phone.ActionRepeatPolicy.repeatable(command)))
       com.example.phone.ActionRepeatMemory.markOther()
+    // 1.53.0: una corrección de nombre de música espera solo al próximo pedido de música; cualquier otro la descarta.
+    if (command !is PhoneCommand.MusicSearch) com.example.phone.MusicLearning.clear()
     if (!inWorkflow && command != proposals.proposalCommand && !instinctRoutine && result.confirmation == null &&
       com.example.phone.ActionCorrectionPolicy.correctable(command, result.outcome))
       correctable.remember(command, PanelHistory.lastIssued?.takeIf { it.command == command }?.id, result.modeLease?.id)
@@ -2026,6 +2037,10 @@ class MainViewModel @JvmOverloads constructor(
     operationalContext.beginTurn(PhoneRoute.Local(correction.command))
     routedRequestText = text
     pendingCorrection = correction
+    // «No, mejor Radiohead»: lo que se había oído se guarda como alias de lo que encuentre el pedido corregido.
+    (correction.previous as? PhoneCommand.MusicSearch)?.let {
+      com.example.phone.MusicLearning.expect(com.example.phone.MusicNameResolver.heardName(it))
+    }
     PanelHistory.linkNext(correction.command, historyId)
     GeminiDiagnostics.routerResult(InterpretationResult.Direct(correction.command))
     return applyInterpretation(InterpretationResult.Direct(correction.command), text, alreadyRecorded = true)
@@ -2433,6 +2448,18 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** «Lo que no entendí» ([MissedRequestsRecorder.noteMissed]). */
+  /**
+   * 1.53.0: un pedido de música que Spotify no encontró va a «Lo que no entendí» (si está activado), para enseñar el
+   * nombre correcto desde ahí ([com.example.phone.MusicAliasStore]).
+   */
+  private fun missedMusic(command: PhoneCommand, text: String?): ((Observation) -> Unit)? {
+    if (command !is PhoneCommand.MusicSearch || text.isNullOrBlank()) return null
+    return { observation ->
+      if (com.example.phone.SpotifyProblem.of(observation.detail) == com.example.phone.SpotifyProblem.NOT_FOUND)
+        noteMissed(text, com.example.phone.MissedRequests.Ending.UNSUPPORTED, RejectionReason.UNAVAILABLE)
+    }
+  }
+
   private fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null) =
     missed.noteMissed(text, ending, reason, proposal)
 

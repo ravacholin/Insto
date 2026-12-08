@@ -116,6 +116,7 @@ internal fun CapabilityHealthSettings() {
   StabilitySection()
   SavedDataSection()
   PunctualitySection()
+  MusicResolutionsSection()
 
   HorizontalDivider()
   TextButton(onClick = { filter = if (filter == HealthState.UNKNOWN) null else HealthState.UNKNOWN }) {

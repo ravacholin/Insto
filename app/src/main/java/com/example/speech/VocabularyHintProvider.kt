@@ -4,6 +4,8 @@ import android.content.Context
 import com.example.data.AssistantPreferences
 import com.example.data.LearnedPhraseStore
 import com.example.phone.ConfiguredRoutineStore
+import com.example.phone.MusicCatalogRefresh
+import com.example.phone.MusicCatalogStore
 import com.example.phone.SavedPlacesRepository
 import com.example.phone.launcherApps
 import java.io.File
@@ -61,7 +63,10 @@ internal class VocabularyHintProvider(
         } else emptyList()
         val apps = runCatching { launcherApps(context).map { it.label }.sorted() }.getOrDefault(emptyList())
         val custom = runCatching { CustomVocabularyStore.of(context).load().promptTerms }.getOrDefault(emptyList())
-        VocabularyHints.build(routines, places, phrases, apps, options.contacts, options.includeContacts, custom = custom)
+        val music = runCatching { MusicCatalogStore(context).read().topArtists(VocabularyHints.MUSIC_TERMS) }.getOrDefault(emptyList())
+        // El catálogo se refresca aparte, en segundo plano; este prompt usa lo que ya está guardado.
+        MusicCatalogRefresh.request(context)
+        VocabularyHints.build(routines, places, phrases, apps, options.contacts, options.includeContacts, custom = custom, music = music)
       }
     }
   }

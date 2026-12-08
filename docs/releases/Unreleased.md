@@ -1,3 +1,39 @@
+# Insto 1.53.0
+
+Versión Android 75. Insto reconoce mejor los nombres de música en los pedidos de Spotify: artistas, temas, álbumes y
+playlists apenas mal transcriptos ya no terminan en «Spotify no encontró el contenido pedido».
+
+- **Catálogo musical personal.** Con los permisos nuevos (`user-top-read`, `user-follow-read`,
+  `user-read-recently-played`, `user-library-read`), Insto guarda en el teléfono tus artistas más escuchados (corto y
+  mediano plazo), los que seguís, los de lo escuchado hace poco y de tus álbumes guardados, y los nombres de tus
+  playlists, con un peso. Se actualiza en segundo plano, como mucho una vez por día, respetando los 429 de Spotify. Con
+  una autorización anterior todo sigue igual y Ajustes › Spotify pide «Reconectá para que Insto aprenda tus artistas».
+- **Corrección de lo oído.** Antes de buscar, el nombre oído se compara con los alias aprendidos y con el catálogo
+  usando una clave fonética rioplatense (b/v, c/s/z, ll/y, h muda, y el inglés a la criolla: «radio jed» → Radiohead).
+  ≥ 0,90 se corrige solo; entre 0,75 y 0,90 es una duda; menos, no se toca. Un nombre exacto nunca se corrige.
+- **Búsqueda tolerante.** Artistas, temas y álbumes se puntúan por similitud (más popularidad y peso en el catálogo)
+  en lugar de exigir el nombre exacto. Un tema con artista reintenta una vez con filtros de campo. «Muchacha ojos de
+  papel de Spinetta» prueba hasta tres cortes título | artista.
+- **«¿Cuál?».** Si la mejor opción quedó en duda, o las dos primeras casi empatan, el panel muestra 2 o 3 chips. Tocar
+  uno lo reproduce y lo guarda como alias; sin respuesta en 8 s suena la mejor.
+- **Aprendizaje.** Los alias salen de esa elección, de «no, mejor Radiohead» después de un pedido de música, de tocar
+  la frase oída para corregirla y de «Era…» en «Lo que no entendí» (donde ahora también quedan los pedidos de música que
+  Spotify no encontró). Se ven y se borran en Ajustes › Spotify › Nombres aprendidos.
+- **Prompt de Whisper.** Suma los 12 artistas de más peso después de tus palabras y antes de las apps, sin pasar los
+  600 caracteres ni los 224 tokens.
+- **Centro de salud.** «Nombres de música»: qué oyó, qué corrigió, la puntuación y lo elegido en los últimos pedidos.
+  Solo en el teléfono; no entra en el informe exportado.
+
+## Pruebas
+
+- `MusicNameResolverTest` (nueva): clave fonética, similitud, cortes « de », umbrales, alias, corrección por voz y
+  armado del catálogo. `SpotifyCatalogTest` actualizada con los permisos nuevos.
+
+## Pendiente de verificar en un teléfono
+
+- Reconectar Spotify y ver el número de artistas en Ajustes › Spotify › Nombres aprendidos.
+- «Poné radio jed en Spotify», una duda con chips y el alias guardado al tocar uno.
+
 # Insto 1.52.2
 
 Versión Android 74. Los temporizadores muestran la cuenta regresiva y sus controles en el panel de
