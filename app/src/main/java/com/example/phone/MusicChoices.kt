@@ -58,7 +58,8 @@ internal object MusicChoices {
 internal object MusicLearning {
   const val TTL_MILLIS = 3 * 60_000L
 
-  private data class Expect(val heard: String, val at: Long)
+  /** [rejected]: la uri que sonó y no era («No era esto»), "" si no se sabe; null si la corrección no fue un rechazo. */
+  private data class Expect(val heard: String, val at: Long, val rejected: String? = null)
   @Volatile private var expect: Expect? = null
 
   fun expect(heard: String, now: Long = System.nanoTime() / 1_000_000) {
@@ -66,6 +67,29 @@ internal object MusicLearning {
   }
 
   fun clear() { expect = null }
+
+  private data class Played(val key: String, val uri: String)
+  @Volatile private var lastPlayed: Played? = null
+
+  /** Lo último que sonó por nombre, para «No era esto» ([reject]). */
+  fun played(heard: String, uri: String) { lastPlayed = Played(MusicAliases.keyOf(heard), uri) }
+
+  /**
+   * «No era esto» en la tarjeta de Spotify: lo que sonó para [heard] no era. El nombre vuelve al campo; si se manda
+   * otro, se aprende como alias ([take]); si se manda el mismo, se ofrecen las otras opciones ([rejected]).
+   */
+  fun reject(heard: String, now: Long = System.nanoTime() / 1_000_000) {
+    val played = lastPlayed?.takeIf { it.key == MusicAliases.keyOf(heard) }
+    expect = Expect(heard.trim(), now, played?.uri ?: "")
+  }
+
+  /** La uri rechazada si [current] es el mismo nombre de un «No era esto» vigente (se consume); si no, null. */
+  @Synchronized fun rejected(current: String, now: Long = System.nanoTime() / 1_000_000): String? {
+    val e = expect ?: return null
+    if (e.rejected == null || now - e.at > TTL_MILLIS || MusicAliases.keyOf(e.heard) != MusicAliases.keyOf(current)) return null
+    expect = null
+    return e.rejected
+  }
 
   /** Lo oído antes de la corrección, una sola vez y si no venció; null si no hay o es lo mismo que [current]. */
   @Synchronized fun take(current: String, now: Long = System.nanoTime() / 1_000_000): String? {

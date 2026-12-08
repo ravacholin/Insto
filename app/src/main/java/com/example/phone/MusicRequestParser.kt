@@ -120,4 +120,19 @@ internal object MusicRequestText {
     MusicKind.ALBUM -> "el álbum «${command.album ?: command.query}»" + command.artist?.let { " de $it" }.orEmpty()
     MusicKind.PLAYLIST -> "la playlist «${command.query}»"
   }
+
+  /**
+   * El pedido de [command] otra vez como frase (1.54.0, «No era esto»): vuelve al campo para corregir el nombre, y
+   * [MusicRequestParser] la lee como el mismo pedido. El título va entre comillas, que admiten su propio «de».
+   */
+  fun phrase(command: PhoneCommand.MusicSearch): String {
+    val by = command.artist?.let { " de $it" }.orEmpty()
+    return when (command.kind) {
+      MusicKind.AUTO -> "Reproducí ${command.query} en Spotify"
+      MusicKind.ARTIST -> "Quiero escuchar a ${command.artist ?: command.query} en Spotify"
+      MusicKind.TRACK -> "Reproducí la canción «${command.title ?: command.query}»${if (command.title != null) by else ""} en Spotify"
+      MusicKind.ALBUM -> "Reproducí el álbum «${command.album ?: command.query}»${if (command.album != null) by else ""} en Spotify"
+      MusicKind.PLAYLIST -> "Reproducí la playlist «${command.query}» en Spotify"
+    }
+  }
 }

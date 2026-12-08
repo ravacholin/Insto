@@ -87,7 +87,7 @@ internal object SpotifyPkce {
  * ninguno convence, lo que habría elegido Insto antes de 1.54.0 ([fallback]).
  */
 internal data class MusicLookup(val ranked: List<MusicCandidate> = emptyList(), val fallback: SpotifyLink? = null) {
-  fun best(): SpotifyLink? = MusicChoicePolicy.rank(ranked).firstOrNull { it.score >= MusicThresholds.DOUBT }?.link ?: fallback
+  fun best(): SpotifyLink? = MusicChoicePolicy.rank(ranked).firstOrNull { it.similarity >= MusicThresholds.DOUBT }?.link ?: fallback
 
   operator fun plus(other: MusicLookup) = MusicLookup(ranked + other.ranked, fallback ?: other.fallback)
 }
@@ -148,11 +148,12 @@ internal class SpotifyLookup(
     fun scored(found: List<Track>): List<MusicCandidate> = found.mapNotNull { t ->
       val titleScore = MusicNames.titleScore(title, t.name)
       if (artist == null) return@mapNotNull MusicCandidate(link(t), titleScore + popularity(t.popularity) + known(t.artists.firstOrNull()),
-        MusicSimilarity.exact(MusicNames.base(t.name), title) || MusicSimilarity.exact(t.name, title))
+        MusicSimilarity.exact(MusicNames.base(t.name), title) || MusicSimilarity.exact(t.name, title), titleScore)
       val byArtist = artistScore(t.artists, artist).takeIf { it >= ARTIST_MATCH } ?: return@mapNotNull null
-      MusicCandidate(link(t), 0.65 * titleScore + 0.35 * byArtist + popularity(t.popularity) + known(t.artists.firstOrNull()),
+      val similarity = 0.65 * titleScore + 0.35 * byArtist
+      MusicCandidate(link(t), similarity + popularity(t.popularity) + known(t.artists.firstOrNull()),
         (MusicSimilarity.exact(MusicNames.base(t.name), title) || MusicSimilarity.exact(t.name, title)) &&
-          t.artists.any { MusicSimilarity.exact(it.name, artist) })
+          t.artists.any { MusicSimilarity.exact(it.name, artist) }, similarity)
     }
     val found = tracks(search(listOfNotNull(title, artist).joinToString(" "), "track"))
     if (artist == null) return MusicLookup(scored(found), found.firstOrNull()?.let(::link))
@@ -168,9 +169,9 @@ internal class SpotifyLookup(
 
   private fun artistCandidate(a: JSONObject, said: String): MusicCandidate? {
     val link = artistLink(a) ?: return null
-    val score = MusicSimilarity.score(said, a.optString("name")) + popularity(a.optInt("popularity")) +
-      known(Artist(a.optString("id"), a.optString("name")))
-    return MusicCandidate(link, score, MusicSimilarity.exact(a.optString("name"), said))
+    val similarity = MusicSimilarity.score(said, a.optString("name"))
+    val score = similarity + popularity(a.optInt("popularity")) + known(Artist(a.optString("id"), a.optString("name")))
+    return MusicCandidate(link, score, MusicSimilarity.exact(a.optString("name"), said), similarity)
   }
 
   private fun artistLink(artist: JSONObject): SpotifyLink? {
@@ -188,7 +189,7 @@ internal class SpotifyLookup(
     val preferred = cuts.filter { cut -> catalog.artists.any { MusicSimilarity.score(cut.artist, it.name) >= MusicThresholds.DOUBT } }
     var best = MusicLookup()
     for (cut in preferred) best += track(cut.title, cut.artist, retry = false)
-    if (best.ranked.any { it.score >= MusicThresholds.SILENT }) return best
+    if (best.ranked.any { it.similarity >= MusicThresholds.SILENT }) return best
     val result = search(query, "artist,track")
     val artists = result.items("artists")
     val found = tracks(result)
@@ -196,12 +197,12 @@ internal class SpotifyLookup(
       artists.mapNotNull { artistCandidate(it, query) } + found.map { t ->
         val score = maxOf(MusicNames.titleScore(query, t.name),
           MusicSimilarity.score(query, MusicNames.base(t.name) + " " + t.artists.firstOrNull()?.name.orEmpty()))
-        MusicCandidate(link(t), score + popularity(t.popularity) + known(t.artists.firstOrNull()), MusicSimilarity.exact(t.name, query))
+        MusicCandidate(link(t), score + popularity(t.popularity) + known(t.artists.firstOrNull()), MusicSimilarity.exact(t.name, query), score)
       },
       artists.firstOrNull { MusicSimilarity.exact(it.optString("name"), query) }?.let(::artistLink) ?: found.firstOrNull()?.let(::link),
     )
     best += base
-    if (best.ranked.any { it.score >= MusicThresholds.SILENT }) return best
+    if (best.ranked.any { it.similarity >= MusicThresholds.SILENT }) return best
     for (cut in cuts - preferred.toSet()) best += track(cut.title, cut.artist, retry = false)
     return best
   }

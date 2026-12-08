@@ -252,6 +252,7 @@ data class FloatingAssistantState(
 
 /** «Corregí el texto y envialo.»: the line after a touch on the phrase heard (1.44.0). */
 internal const val HEARD_EDIT_STATUS = "Corregí el texto y envialo."
+internal const val MUSIC_REJECT_STATUS = "Corregí el nombre y envialo. Si lo mandás igual, te muestro otras opciones."
 
 /** One action from the history offered for «lo de ayer»; [id] is its history row, read again when chosen. */
 data class RepeatOption(val id: String, val label: String)
@@ -655,6 +656,18 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /**
+   * A card's text back in the field («Otro…», «No era esto»). For a music request (1.54.0) what played was not it: a
+   * corrected name is learned as an alias, and the same name again offers the other options.
+   */
+  private fun prefillRejected(text: String) {
+    prefillFloatingText(text)
+    val heard = com.example.phone.MusicLearning.heardIn(text) ?: return
+    com.example.phone.MusicLearning.reject(heard)
+    if (floatingState.value.mode == FloatingMode.TYPING)
+      floatingState.value = floatingState.value.copy(status = MUSIC_REJECT_STATUS, resultCard = null)
+  }
+
+  /**
    * Tocar la frase escuchada (1.44.0): the phrase goes back to the field to be corrected. Whatever waited for an answer
    * (a confirmation, options, a draft) is dropped; nothing that already ran is undone. Not while listening, recording
    * or running an action. False when it did nothing.
@@ -950,6 +963,7 @@ class MainViewModel @JvmOverloads constructor(
       override fun runStructured(command: PhoneCommand, refreshWeather: Boolean) = this@MainViewModel.runStructured(command, refreshWeather)
       override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
       override fun recordLatency(stage: VoiceLatencyStage, millis: Long) = recordAssistantLatency(stage, millis)
+      override fun prefill(text: String) = this@MainViewModel.prefillRejected(text)
     })
   private var calendarQuery: Pair<PhoneCommand.Platform, Long>?
     get() = info.calendarQuery

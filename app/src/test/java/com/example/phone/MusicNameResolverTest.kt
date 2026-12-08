@@ -189,4 +189,46 @@ class MusicNameResolverTest {
     assertTrue(!MusicCatalogRefresh.due(catalog.copy(refreshedAt = 1_000, triedAt = 1_000), 1_000 + 3_600_000))
     assertTrue(MusicCatalogRefresh.due(catalog.copy(refreshedAt = 1_000, triedAt = 1_000), 1_000 + MusicCatalogRefresh.INTERVAL_MILLIS))
   }
+
+  @Test fun popularityNeverMakesAWeakNamePlaySilently() {
+    // La popularidad sube la puntuación, pero el nombre se parece poco: se pregunta, no se reproduce.
+    val boosted = MusicCandidate(SpotifyLink("spotify:artist:a", "Parecido", null), 0.95, false, similarity = 0.80)
+    val other = MusicCandidate(SpotifyLink("spotify:artist:b", "Otro", null), 0.70, false, similarity = 0.78)
+    val decision = MusicChoicePolicy.decide(listOf(boosted, other))
+    assertTrue(decision is MusicChoicePolicy.Decision.Ask)
+    assertEquals(listOf("Parecido", "Otro"), (decision as MusicChoicePolicy.Decision.Ask).options.map { it.link.title })
+    val far = MusicCandidate(SpotifyLink("spotify:artist:c", "Lejos", null), 0.99, false, similarity = 0.5)
+    assertEquals(listOf("Parecido", "Otro"), MusicChoicePolicy.options(listOf(far, boosted, other)).map { it.link.title })
+  }
+
+  @Test fun noEraEstoRebuildsTheSameRequest() {
+    val commands = listOf(
+      PhoneCommand.MusicSearch("Radiohead", MediaApp.SPOTIFY, MusicKind.ARTIST, artist = "Radiohead"),
+      PhoneCommand.MusicSearch("Muchacha ojos de papel Almendra", MediaApp.SPOTIFY, MusicKind.TRACK,
+        artist = "Almendra", title = "Muchacha ojos de papel"),
+      PhoneCommand.MusicSearch("Artaud", MediaApp.SPOTIFY, MusicKind.ALBUM, album = "Artaud"),
+      PhoneCommand.MusicSearch("Domingo", MediaApp.SPOTIFY, MusicKind.PLAYLIST),
+      PhoneCommand.MusicSearch("radio jed", MediaApp.SPOTIFY),
+    )
+    for (command in commands) {
+      val phrase = MusicRequestText.phrase(command)
+      assertEquals(phrase, MusicNameResolver.heardName(command), MusicLearning.heardIn(phrase))
+    }
+  }
+
+  @Test fun theSameNameAfterNoEraEstoOffersTheOthers() {
+    MusicLearning.clear()
+    try {
+      MusicLearning.played("radio jed", "spotify:artist:mal")
+      MusicLearning.reject("Radio jed", now = 1_000)
+      assertNull(MusicLearning.rejected("otra cosa", now = 2_000))
+      assertEquals("spotify:artist:mal", MusicLearning.rejected("radio jed", now = 2_000))
+      assertNull(MusicLearning.rejected("radio jed", now = 3_000))
+      // Otro nombre después de «No era esto»: se aprende como alias del que se oyó.
+      MusicLearning.reject("radio jed", now = 1_000)
+      assertEquals("radio jed", MusicLearning.take("Radiohead", now = 2_000))
+    } finally {
+      MusicLearning.clear()
+    }
+  }
 }

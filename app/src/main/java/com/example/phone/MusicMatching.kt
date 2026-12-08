@@ -172,8 +172,12 @@ internal object MusicSplits {
   }
 }
 
-/** Un resultado de Spotify puntuado contra lo oído. */
-internal data class MusicCandidate(val link: SpotifyLink, val score: Double, val exact: Boolean) {
+/**
+ * Un resultado de Spotify puntuado contra lo oído. [score] ordena (parecido + popularidad + peso en el catálogo);
+ * [similarity] es solo cuánto se parece el nombre, y es lo que deciden los umbrales: la popularidad nunca hace sonar
+ * en silencio algo que apenas se parece a lo pedido.
+ */
+internal data class MusicCandidate(val link: SpotifyLink, val score: Double, val exact: Boolean, val similarity: Double = score) {
   /** Dos versiones del mismo tema del mismo artista (remaster, en vivo) son una sola opción. */
   val key: String get() = MusicPhonetics.key(MusicNames.base(link.title.orEmpty())) + "|" + MusicPhonetics.key(link.artist.orEmpty())
 }
@@ -202,19 +206,24 @@ internal object MusicChoicePolicy {
     candidates.sortedByDescending { it.score }.distinctBy { it.key }
 
   /**
-   * Reproduce la mejor si supera [MusicThresholds.SILENT] y la segunda no está a menos de [MusicThresholds.CLOSE];
-   * entre [MusicThresholds.DOUBT] y [MusicThresholds.SILENT], o con dos casi iguales, pregunta con 2 o 3 opciones. Un
-   * nombre exacto que es el único exacto nunca es una duda. Con una sola opción, no hay nada que elegir.
+   * Reproduce la mejor si su nombre se parece ≥ [MusicThresholds.SILENT] y la segunda no está a menos de
+   * [MusicThresholds.CLOSE]; entre [MusicThresholds.DOUBT] y [MusicThresholds.SILENT], o con dos casi iguales, pregunta
+   * con 2 o 3 opciones. Un nombre exacto que es el único exacto nunca es una duda. Con una sola opción, no hay nada que
+   * elegir. Los umbrales miran [MusicCandidate.similarity], no la popularidad.
    */
   fun decide(candidates: List<MusicCandidate>): Decision {
     val ranked = rank(candidates)
     val best = ranked.firstOrNull() ?: return Decision.Undecided
-    if (best.score < MusicThresholds.DOUBT) return Decision.Undecided
-    val second = ranked.getOrNull(1)?.takeIf { it.score >= MusicThresholds.DOUBT }
+    if (best.similarity < MusicThresholds.DOUBT) return Decision.Undecided
+    val second = ranked.getOrNull(1)?.takeIf { it.similarity >= MusicThresholds.DOUBT }
     if (best.exact && second?.exact != true) return Decision.Play(best)
     val close = second != null && best.score - second.score < MusicThresholds.CLOSE
-    if (best.score >= MusicThresholds.SILENT && !close) return Decision.Play(best)
-    val options = ranked.take(3).filter { it.score >= MusicThresholds.DOUBT - 0.15 }
+    if (best.similarity >= MusicThresholds.SILENT && !close) return Decision.Play(best)
+    val options = options(ranked)
     return if (options.size < 2) Decision.Play(best) else Decision.Ask(options)
   }
+
+  /** Hasta 3 opciones para «¿Cuál?», de las que se parecen al menos un poco a lo pedido. */
+  fun options(candidates: List<MusicCandidate>): List<MusicCandidate> =
+    rank(candidates).filter { it.similarity >= MusicThresholds.DOUBT - 0.15 }.take(3)
 }
