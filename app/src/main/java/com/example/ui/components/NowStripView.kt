@@ -89,7 +89,7 @@ fun NowStripView(
 ) {
   var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
   val shown = NowStrip.live(items, now).let { if (single) it.take(1) else it }
-  val ticking = shown.any { it.kind == NowStrip.Kind.TIMER }
+  val ticking = shown.any { it.kind == NowStrip.Kind.TIMER && it.paused == null || it.kind == NowStrip.Kind.STOPWATCH && it.since != null }
   LaunchedEffect(ticking) {
     while (ticking) {
       now = System.currentTimeMillis()
@@ -134,6 +134,9 @@ fun NowStripView(
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
           segment.countdownUntil?.let { until ->
             RollingDigits(NowStrip.remaining(until, now), MaterialTheme.typography.labelLarge, colors.onSurface)
+          }
+          segment.countupFrom?.let { since ->
+            RollingDigits(com.example.clock.ClockSpeech.clock(now - since, up = true), MaterialTheme.typography.labelLarge, colors.onSurface)
           }
         }
         Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
@@ -193,13 +196,14 @@ private fun NowRow(item: NowStrip.Item, now: Long, enabled: Boolean, onAct: (Now
   }.testTag("now_row"), verticalAlignment = Alignment.CenterVertically) {
     Text(NowStrip.rowText(item, now), style = MaterialTheme.typography.bodyMedium, maxLines = 2,
       overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-    if (item.kind == NowStrip.Kind.TIMER) {
-      RollingDigits(NowStrip.remaining(item.until, now), MaterialTheme.typography.bodyMedium, colors.onSurfaceVariant,
+    if (item.kind == NowStrip.Kind.TIMER || item.kind == NowStrip.Kind.STOPWATCH) {
+      RollingDigits(NowStrip.time(item, now), MaterialTheme.typography.bodyMedium, colors.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 8.dp))
     }
     TextButton(onClick = { onAct(item) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
       Text(when (item.kind) {
         NowStrip.Kind.TIMER -> "Cancelar"
+        NowStrip.Kind.STOPWATCH -> if (item.since != null) "Pausar" else "Seguir"
         NowStrip.Kind.MODE, NowStrip.Kind.SCENE -> "Terminar ahora"
         NowStrip.Kind.PENDING -> "Enviar ahora"
         NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> "Pausar"

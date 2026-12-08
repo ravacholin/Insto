@@ -9,9 +9,7 @@ data class PhoneActionResult(
   val needsCamera: Boolean = false,
   val needsContacts: Boolean = false,
   val needsNotifications: Boolean = false,
-  val needsClockAccessibility: Boolean = false,
   val accessSettingsAction: String? = null,
-  val stopwatchAutomation: StopwatchOp? = null,
   val contactOptions: List<ContactOption> = emptyList(),
   /** The command a chosen contact completes, when it differs from the one executed (a split WhatsApp request). */
   val pendingCommand: PhoneCommand? = null,
@@ -32,5 +30,5 @@ data class PhoneActionResult(
   internal val healthCode: String? = null,
   val modeLease: ModeLease? = null,
 ) {
-  val retainRequest: Boolean get() = outcome == PhoneActionOutcome.NEEDS_INPUT || outcome == PhoneActionOutcome.REJECTED || outcome == PhoneActionOutcome.UNCERTAIN || stopwatchAutomation != null || needsCamera || needsContacts || needsNotifications || contactOptions.isNotEmpty()
+  val retainRequest: Boolean get() = outcome == PhoneActionOutcome.NEEDS_INPUT || outcome == PhoneActionOutcome.REJECTED || outcome == PhoneActionOutcome.UNCERTAIN || needsCamera || needsContacts || needsNotifications || contactOptions.isNotEmpty()
 }

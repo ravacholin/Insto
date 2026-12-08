@@ -3,7 +3,6 @@ package com.example.ui
 import android.app.Application
 import com.example.phone.LocalCounters
 import com.example.phone.PhoneCommand
-import com.example.phone.PlatformAction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -60,7 +59,8 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
   fun act(item: NowStrip.Item) {
     LocalCounters.add(LocalCounters.Key.NOW_STRIP_ACTION)
     when (item.kind) {
-      NowStrip.Kind.TIMER -> run(PhoneCommand.Platform(PlatformAction.TIMER_DISMISS))
+      NowStrip.Kind.TIMER -> run(PhoneCommand.TimerControl(com.example.phone.TimerOp.CANCEL, id = item.detail.orEmpty()))
+      NowStrip.Kind.STOPWATCH -> run(PhoneCommand.Stopwatch(if (item.since != null) com.example.phone.StopwatchOp.PAUSE else com.example.phone.StopwatchOp.RESUME))
       NowStrip.Kind.MODE -> run(PhoneCommand.EndMode)
       NowStrip.Kind.SCENE -> item.detail?.let { run(PhoneCommand.Scene(it, end = true)) }
       NowStrip.Kind.PENDING -> item.detail?.let { host.runPending(it) }

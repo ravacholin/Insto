@@ -108,6 +108,9 @@ object BackupInventory {
       "caché: JPEG de una captura enviada a Instinct, hasta que WhatsApp la confirma o vence el plazo de entrega"),
     Item("insto_floating_pill", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null,
       "lado y altura de la pill flotante, relativos a la pantalla de este teléfono"),
+    // 1.51.0: Insto's own timers and stopwatch.
+    Item("insto_local_clock", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null,
+      "temporizadores y cronómetro de Insto en curso; los vencidos hace más de 15 minutos se descartan al reiniciar"),
     // «Callar alarma con la voz» (1.25.0): nothing travels in a backup; it needs this phone's model and permissions.
     f("alarm-voice-enabled", Class.DEVICE_BOUND, null, "«Callar alarma con la voz»: se activa a mano en cada teléfono, con su modelo"),
     f("alarm-voice.properties", Class.DEVICE_BOUND, null, "palabras, ventana de escucha, volumen y modo diagnóstico de la función"),

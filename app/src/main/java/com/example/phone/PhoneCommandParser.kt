@@ -40,6 +40,7 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     if (parameter == null || number(parameter) == null) return PhoneRoute.Instinct
     return when (context) {
       "timer" -> parse("temporizador de $text")
+      "timer_add" -> parse("sumale $text al timer")
       "alarm" -> parse("alarma $text")
       "volume" -> parse("pone volumen al $text")
       else -> direct
@@ -79,6 +80,8 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
     if (RequestSafetyPolicy.hasJoinedActions(request.text))
       return PhoneRoute.Unsupported("Pedime una acción por vez para interpretar todos sus detalles.")
     val command = request.withCommandHead()
+    // 1.51.0: pausing, resuming, adding to, cancelling or asking about Insto's own timers.
+    TimerControlParser.parse(s)?.let { return it }
     if (PhoneCommandParserPatterns.r4.matches(s)) return PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.RESET))
     val clockSyntax = if (numericDot.containsMatchIn(text)) canonicalRequest(normalizeForClock(text)) else s
     ExtendedCommandParser.parse(clockSyntax, calendarNow)?.let { return it }

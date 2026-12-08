@@ -27,7 +27,7 @@ object NowRuler {
   private const val QUARTER = 15 * 60_000L
 
   private fun drawable(item: NowStrip.Item) =
-    item.kind == NowStrip.Kind.TIMER || item.kind == NowStrip.Kind.MODE || item.kind == NowStrip.Kind.SCENE
+    item.kind == NowStrip.Kind.TIMER && item.paused == null || item.kind == NowStrip.Kind.MODE || item.kind == NowStrip.Kind.SCENE
 
   /** The farthest end of what is drawable, rounded up to 30 minutes, 1 to 12 hours; null with nothing drawable. */
   fun horizon(items: List<NowStrip.Item>, now: Long): Long? {

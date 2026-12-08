@@ -71,13 +71,14 @@ internal class PlatformActionExecutor(private val context: Context) {
       PlatformAction.CONTACT_PHONES -> contactPhones(command.argument!!)
       PlatformAction.NOTIFICATION_LIST,PlatformAction.NOTIFICATION_OPEN,PlatformAction.NOTIFICATION_DISMISS -> notifications(command)
       PlatformAction.APP_SETTINGS -> appSettings(command.argument!!)
+      // 1.51.0: Insto's own timers (a request stored before still arrives as this action).
+      PlatformAction.TIMER_DISMISS -> com.example.clock.LocalClockController.dismiss(context)
       else -> {
         val intent=when(command.action) {
           PlatformAction.ALARM_DISMISS -> Intent(AlarmClock.ACTION_DISMISS_ALARM)
             .putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE,AlarmClock.ALARM_SEARCH_MODE_LABEL)
             .putExtra(AlarmClock.EXTRA_MESSAGE,command.argument!!).putExtra(AlarmClock.EXTRA_SKIP_UI,false)
           PlatformAction.ALARM_SNOOZE -> Intent(AlarmClock.ACTION_SNOOZE_ALARM)
-          PlatformAction.TIMER_DISMISS -> Intent(AlarmClock.ACTION_DISMISS_TIMER).putExtra(AlarmClock.EXTRA_SKIP_UI,false)
           PlatformAction.CALENDAR_AGENDA -> Intent.makeMainSelectorActivity(Intent.ACTION_MAIN,Intent.CATEGORY_APP_CALENDAR)
           PlatformAction.DIALER_OPEN -> Intent(Intent.ACTION_DIAL)
           PlatformAction.CONTACT_SEARCH -> Intent(Intent.ACTION_SEARCH).setType(ContactsContract.Contacts.CONTENT_TYPE)
@@ -98,7 +99,6 @@ internal class PlatformActionExecutor(private val context: Context) {
         handoff(intent,when(command.action) {
           PlatformAction.ALARM_DISMISS -> "Solicitud para descartar la alarma «${command.argument}» entregada al Reloj. Revisá allí la selección."
           PlatformAction.ALARM_SNOOZE -> "Solicitud para posponer la alarma que suena entregada al Reloj."
-          PlatformAction.TIMER_DISMISS -> "Solicitud para descartar el temporizador entregada al Reloj. Revisá allí la selección."
           PlatformAction.FILES_BROWSE -> "Administrador de archivos abierto. Elegí allí el archivo y la operación."
           PlatformAction.RECORDER_OPEN -> "Grabadora abierta. Iniciá y controlá la grabación en esa aplicación."
           PlatformAction.CALENDAR_AGENDA -> "Calendario abierto. Revisá allí tu agenda."

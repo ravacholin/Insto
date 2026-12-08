@@ -62,7 +62,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private val mainHandler = Handler(Looper.getMainLooper())
   private var autoSendPoll: Runnable? = null
   private var pollingRequestId = -1L
-  private var clockAutomation: com.example.phone.ClockStopwatchAutomation? = null
   private var textAttempt: TextSendAttempt? = null
   private var shareAttempt: ShareSendAttempt? = null
 
@@ -432,8 +431,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   override fun onInterrupt() {
-    clockAutomation?.interrupt()
-    clockAutomation = null
     autoSendPoll?.let { mainHandler.removeCallbacks(it) }
     volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
     volumeHoldRunnable = null
@@ -442,8 +439,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   override fun onDestroy() {
-    clockAutomation?.interrupt()
-    clockAutomation = null
     autoSendPoll?.let { mainHandler.removeCallbacks(it) }
     // A volume key still held when the service stops must not open the assistant afterwards.
     volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -1311,24 +1306,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
         return true
       }
       return open(null)
-    }
-
-    fun requestStopwatch(operation: com.example.phone.StopwatchOp, onResult: (com.example.phone.PhoneActionResult) -> Unit): () -> Unit {
-      val service = connectedInstance
-      if (service == null) {
-        onResult(com.example.phone.PhoneActionResult("Activá Accesibilidad de Insto y reintentá el cronómetro.",
-          needsClockAccessibility = true, outcome = com.example.phone.PhoneActionOutcome.REJECTED))
-        return {}
-      }
-      service.clockAutomation?.interrupt()
-      val automation = com.example.phone.ClockStopwatchAutomation(service, operation) { result ->
-        service.clockAutomation = null
-        onResult(result)
-      }
-      service.clockAutomation = automation
-      // Post so the caller has stored its cancellation handle before a result can arrive.
-      service.mainHandler.post { automation.start() }
-      return { automation.cancelBeforeEffect() }
     }
 
     fun requestTextSend(pkg: String, request: Long) {

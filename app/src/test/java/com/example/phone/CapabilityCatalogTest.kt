@@ -28,7 +28,7 @@ class CapabilityCatalogTest {
       routine_list routine_run settings settings_bluetooth settings_internet settings_open settings_wifi
       shortcut_run silent_off silent_on spotify stopwatch_pause stopwatch_reset stopwatch_resume
       stopwatch_show stopwatch_start temporary_mode temporary_mode_end text_share timer timer_dismiss
-      timer_pause timer_resume timer_update timers_show torch_off torch_on unsupported vibrate_on
+      timer_pause timer_resume timer_status timer_update timers_show torch_off torch_on unsupported vibrate_on
       volume_down volume_set volume_up wifi_off wifi_on workflow youtube
     """.trim().split(Regex("\\s+")).toSet()
     val actualIds = criteria.keys().asSequence().toSet()

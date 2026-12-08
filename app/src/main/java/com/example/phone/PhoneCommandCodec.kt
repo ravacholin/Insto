@@ -25,6 +25,8 @@ object PhoneCommandCodec {
    is PhoneCommand.MusicSearch -> obj("music", "query" to c.query, "app" to c.app?.name,
     "kind" to c.kind.takeIf { it != MusicKind.AUTO }?.name, "artist" to c.artist, "title" to c.title, "album" to c.album)
    is PhoneCommand.Stopwatch -> obj("stopwatch", "operation" to c.operation.name)
+   is PhoneCommand.TimerControl -> obj("timer_control", "operation" to c.operation.name, "label" to c.label.ifEmpty { null },
+    "seconds" to c.seconds.takeIf { it > 0 }, "id" to c.id.ifEmpty { null })
    is PhoneCommand.ClockList -> obj("clock_list", "alarms" to c.alarms)
    is PhoneCommand.Settings -> obj("settings", "kind" to c.kind)
    is PhoneCommand.SavePlace -> obj("save_place", "alias" to c.alias, "address" to c.address)
@@ -174,6 +176,13 @@ object PhoneCommandCodec {
     PhoneCommand.MusicSearch(str("query"), if (o.has("app")) MediaApp.valueOf(str("app")) else null, kind, artist, title, album)
    }
    "stopwatch" -> { fields("operation"); PhoneCommand.Stopwatch(StopwatchOp.valueOf(str("operation"))) }
+   "timer_control" -> {
+    fields("operation", "label", "seconds", "id")
+    val operation = TimerOp.valueOf(str("operation"))
+    val seconds = if (o.has("seconds")) integer("seconds", 1..com.example.clock.LocalTimers.MAX_SECONDS) else 0
+    require((operation == TimerOp.ADD) == (seconds > 0))
+    PhoneCommand.TimerControl(operation, str("label", ""), seconds, if (o.has("id")) str("id") else "")
+   }
    "clock_list" -> { fields("alarms"); PhoneCommand.ClockList(bool("alarms")) }
    "settings" -> {
     fields("kind")
@@ -276,6 +285,10 @@ object PhoneCommandCodec {
   is PhoneCommand.Torch -> if(command.enabled) "Encender linterna" else "Apagar linterna"
   is PhoneCommand.Alarm -> "Alarma: %02d:%02d".format(command.hour,command.minute) + (command.date?.let {" · $it"} ?: "") + if(command.days.isNotEmpty()) " · ${command.days.joinToString {listOf("", "domingo", "lunes", "martes", "miércoles", "jueves", "viernes", "sábado").getOrElse(it){"día inválido"}}}" else ""
   is PhoneCommand.ClockList -> if(command.alarms) "Mostrar alarmas" else "Mostrar temporizadores"
+  is PhoneCommand.TimerControl -> "Temporizador: ${when (command.operation) {
+    TimerOp.PAUSE -> "pausar"; TimerOp.RESUME -> "reanudar"; TimerOp.CANCEL -> "cancelar"; TimerOp.STATUS -> "consultar"
+    TimerOp.ADD -> "sumar ${com.example.clock.ClockSpeech.duration(command.seconds * 1000L)}"
+  }}" + (command.label.ifBlank { null }?.let { " · $it" } ?: "")
   is PhoneCommand.Stopwatch -> "Cronómetro: ${when(command.operation){StopwatchOp.START->"iniciar";StopwatchOp.PAUSE->"pausar";StopwatchOp.RESUME->"continuar";StopwatchOp.RESET->"reiniciar";StopwatchOp.STATUS->"mostrar"}}"
   is PhoneCommand.MapSearch -> "Buscar en Maps: ${command.query}"
   is PhoneCommand.SavePlace -> "Guardar ${command.alias}: ${command.address}"

@@ -140,7 +140,6 @@ data class FloatingAssistantState(
   val needsCalendarRead: Boolean = false,
   val needsWeatherLocation: Boolean = false,
   val needsNotifications: Boolean = false,
-  val needsClockAccessibility: Boolean = false,
   val geminiConfigured: Boolean = false,
   val geminiEnabled: Boolean = false,
   val contactOptions: List<ContactOption> = emptyList(),
@@ -389,7 +388,6 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  private var cancelClockAutomation: (() -> Unit)? = null
   private var floatingReturnPackage: String? = null
   private var floatingPrefs: AssistantPreferences? = null
 
@@ -892,7 +890,6 @@ class MainViewModel @JvmOverloads constructor(
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona canceló el pedido; no se ejecutó."); proposals.proposalCommand = null
     sessions.cancel(); floatingJob?.cancel(); cancelEarlyInterpretation()
     cancelWeatherRequest()
-    cancelClockAutomation?.invoke(); cancelClockAutomation = null
     workflow.cancel(); conversation.clear(); clarification=null; clarificationRequest=null; semanticDraft = null; pendingQuery = null; approvedQueryText = null
     confirmation = null; cameraCommand = null; contactsCommand = null; notificationsCommand = null; calendarQuery = null
     floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, confirmHold = false, instinctChoice = null, instinctChecking = false,
@@ -1389,31 +1386,13 @@ class MainViewModel @JvmOverloads constructor(
       settleWorkflowStep(ticket, result, reservation, confirmed, learning)
       return
     }
-    val automation = result.stopwatchAutomation
-    if (automation == null) executions.complete(ticket, result)
+    executions.complete(ticket, result)
     if (learning != null && result.confirmation == command) learningPreview = learning
     try {
-      applyPhoneActionResult(command, confirmed, result, learning, reservation.takeIf { automation == null })
+      applyPhoneActionResult(command, confirmed, result, learning, reservation)
     } catch (error: Throwable) {
       reservation.close()
       throw error
-    }
-    if (automation != null) {
-      val historyTicket = if (activeWorkflow() == null && proposals.proposalCommand == null) PanelHistory.ticket(command) else null
-      val app = getApplication<Application>()
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
-      cancelClockAutomation = PingAutoSendAccessibilityService.requestStopwatch(automation) { completed ->
-        reservation.close()
-        if (historyTicket != null && completed.outcome != PhoneActionOutcome.NEEDS_INPUT) {
-          executionScope.launch {
-            PanelHistory.record(app, historyTicket, ActionOutcomeRules.judge(command, null, null, completed))
-          }
-        }
-        if (executions.complete(ticket, completed) && session == floatingGeneration) {
-          cancelClockAutomation = null
-          applyPhoneActionResult(command, confirmed, completed, learning, recordedBeforeDispatch = historyTicket != null)
-        }
-      }
     }
   }
 
@@ -1617,7 +1596,7 @@ class MainViewModel @JvmOverloads constructor(
       retainDecisionRequest("No se pudo guardar el resultado. Revisá la app antes de continuar; no se repetirá el paso.")
       syncWorkflow(); return
     }
-    if (learning != null && result.stopwatchAutomation == null) learnedPhrases.saveConfirmed(learning, command, result)
+    if (learning != null) learnedPhrases.saveConfirmed(learning, command, result)
     if (localRequest != null && result.confirmation == null &&
       (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF))
       com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_EXECUTED)
@@ -1668,7 +1647,6 @@ class MainViewModel @JvmOverloads constructor(
       error = if (result.outcome == PhoneActionOutcome.REJECTED) result.message else null,
       status = if (result.outcome == PhoneActionOutcome.REJECTED) null else result.message, needsWhatsAppAccessibility = false, needsConfirmation = result.confirmation != null,
       confirmHold = holdFor(listOfNotNull(result.confirmation)),
-      needsClockAccessibility = result.needsClockAccessibility,
       accessSettingsAction = result.accessSettingsAction,
       appOptions = result.appOptions, needsCamera = result.needsCamera, needsGroqKey = false,
       needsContacts = result.needsContacts, needsNotifications = result.needsNotifications, contactOptions = result.contactOptions,
@@ -1697,7 +1675,6 @@ class MainViewModel @JvmOverloads constructor(
     val heldForUnlock = !inWorkflow && command != proposals.proposalCommand && !instinctRoutine &&
       com.example.phone.UnlockThenResume.lockedOnly(result)
     sessions.transition(floatingGeneration, when {
-      result.stopwatchAutomation != null -> com.example.session.SessionState.EXECUTING
       inWorkflow && workflow.snapshot?.finished != true -> com.example.session.SessionState.AWAITING_CONFIRMATION
       result.confirmation != null -> com.example.session.SessionState.AWAITING_CONFIRMATION
       result.outcome == PhoneActionOutcome.NEEDS_INPUT || result.needsCamera || result.needsContacts ||
@@ -2925,8 +2902,6 @@ class MainViewModel @JvmOverloads constructor(
     learningPreview = null
     patternExample = null
     sessions.cancel()
-    cancelClockAutomation?.invoke()
-    cancelClockAutomation = null
     transcribingAudio = false
     decidingRequest = false
     floatingSession.discardCapture()

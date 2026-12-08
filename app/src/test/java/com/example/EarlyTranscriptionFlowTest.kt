@@ -94,7 +94,7 @@ class EarlyTranscriptionFlowTest {
       setup.cut(1000)
       setup.vm.sendFloatingAudio { fail("Native request") }; advanceUntilIdle()
       assertEquals("Only the copy went to Groq", listOf("copy"), uploads)
-      assertEquals(stopwatch, shadowOf(app).nextStartedActivity.action)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(app).running)
       assertFalse("The request deletes its copy", setup.copy.exists())
       val latency = setup.vm.floatingAssistant.value.voiceLatency!!
       assertTrue("Waited after the cut: ${latency.transcriptionMs}", latency.transcriptionMs!! in 1..200)
@@ -122,7 +122,7 @@ class EarlyTranscriptionFlowTest {
       setup.cut(2400)
       setup.vm.sendFloatingAudio {}; advanceUntilIdle()
       assertEquals(listOf("copy", "final"), uploads)
-      assertEquals(stopwatch, shadowOf(app).nextStartedActivity.action)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(app).running)
       assertEquals(1L, counts()[LocalCounters.Key.SPECULATION_DISCARDED])
       assertNull(counts()[LocalCounters.Key.SPECULATION_USED])
     } finally { setup.close(); resetMainForTest() }
@@ -160,7 +160,7 @@ class EarlyTranscriptionFlowTest {
         setup.cut(1000)
         setup.vm.sendFloatingAudio {}; advanceUntilIdle()
         assertEquals(listOf("copy", "final"), uploads)
-        assertEquals(stopwatch, shadowOf(app).nextStartedActivity.action)
+        assertTrue(com.example.clock.LocalClockController.stopwatch(app).running)
         assertNull("Never shown", setup.vm.floatingAssistant.value.error)
         assertEquals("Only the real transcription reaches the Centro de salud", listOf(HealthCode.VERIFIED), setup.health)
         assertEquals(1L, counts()[LocalCounters.Key.SPECULATION_FAILED])

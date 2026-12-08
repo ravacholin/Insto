@@ -145,8 +145,7 @@ internal class ChainExecution(
       val raw = executor.execute(command, confirmed, executionId = ticket?.id, healthSession = session, reservation = reservation)
       // A step that asks for something (a confirmation, a choice, a permission) cannot be answered inside a chain.
       val result = if (raw.outcome == PhoneActionOutcome.NEEDS_INPUT || raw.confirmation != null || raw.needsCamera ||
-        raw.needsContacts || raw.needsNotifications || raw.appOptions.isNotEmpty() || raw.contactOptions.isNotEmpty() ||
-        raw.stopwatchAutomation != null)
+        raw.needsContacts || raw.needsNotifications || raw.appOptions.isNotEmpty() || raw.contactOptions.isNotEmpty())
         PhoneActionResult(NEEDS_MORE.format(CompoundChainPolicy.label(command)), outcome = PhoneActionOutcome.REJECTED)
         else raw
       val first = runCatching { verifier.reread(command, before, result) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }

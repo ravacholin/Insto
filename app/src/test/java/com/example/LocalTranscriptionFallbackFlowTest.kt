@@ -132,7 +132,9 @@ class LocalTranscriptionFallbackFlowTest {
       run.send(this)
       assertEquals("Groq is not even called", 0, groqCalls)
       assertEquals(1, run.local.calls)
-      assertEquals(stopwatch, shadowOf(app).nextStartedActivity.action)
+      // 1.51.0: the stopwatch is Insto's own, so nothing opens and it is already running.
+      assertNull(shadowOf(app).nextStartedActivity)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(app).running)
       assertFalse(run.dispatched)
       assertTrue("No provider failure to report", run.health.isEmpty())
       val counts = LocalCounters.peek()

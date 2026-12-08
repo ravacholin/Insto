@@ -78,7 +78,7 @@ object InstinctAck {
 
   /** The result did not happen and goes back to the user: a confirmation, input, a choice or a permission. */
   fun needsUser(result: PhoneActionResult): Boolean =
-    result.confirmation != null || result.outcome == PhoneActionOutcome.NEEDS_INPUT || result.stopwatchAutomation != null ||
+    result.confirmation != null || result.outcome == PhoneActionOutcome.NEEDS_INPUT ||
       result.appOptions.isNotEmpty() || result.contactOptions.isNotEmpty() || result.needsCamera ||
       result.needsNotifications || result.needsContacts
 

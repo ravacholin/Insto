@@ -247,6 +247,8 @@ object InstinctGatePreview {
   /** Commands that open another app's screen. From the background Android only allows that while Insto is exempt. */
   fun opensActivity(command: PhoneCommand): Boolean = when (command) {
     is PhoneCommand.Volume, is PhoneCommand.Torch, is PhoneCommand.Media, is PhoneCommand.TemporaryMode -> false
+    // 1.51.0: timers and the stopwatch are Insto's own; nothing opens.
+    is PhoneCommand.Timer, is PhoneCommand.TimerControl, is PhoneCommand.Stopwatch -> false
     is PhoneCommand.Platform -> command.action == PlatformAction.INSTINCT_CAPABILITY && !LockScreenPolicy.runsLocked(command)
     else -> true
   }
@@ -304,7 +306,7 @@ object LockScreenPolicy {
 
   fun runsLocked(command: PhoneCommand): Boolean = when (command) {
     is PhoneCommand.Volume, is PhoneCommand.Torch, is PhoneCommand.Media, is PhoneCommand.TemporaryMode, PhoneCommand.EndMode,
-    is PhoneCommand.Scene -> true
+    is PhoneCommand.Scene, is PhoneCommand.Timer -> true
     is PhoneCommand.Platform -> command.action in lockSafe || command.action == PlatformAction.INSTINCT_CAPABILITY &&
       InstinctCapabilities.specs[command.argument]?.runsLocked == true
     else -> false

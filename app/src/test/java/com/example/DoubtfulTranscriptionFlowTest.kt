@@ -125,7 +125,7 @@ class DoubtfulTranscriptionFlowTest {
     try {
       assertEquals(0, run.fallbacks)
       assertEquals(listOf(HealthCode.VERIFIED), run.health)
-      assertEquals("com.android.deskclock.action.START_STOPWATCH", shadowOf(app).nextStartedActivity.action)
+      assertTrue(com.example.clock.LocalClockController.stopwatch(app).running)
       assertNull(run.vm.floatingAssistant.value.error)
       assertNull(LocalCounters.peek()[LocalCounters.Key.TRANSCRIPTION_DOUBTFUL])
     } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }

@@ -502,10 +502,6 @@ class AssistActivity : ComponentActivity() {
                 .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             },
-            onConfigureClockAccessibility = {
-              viewModel.pauseFloatingAssistant()
-              com.example.ui.AccessibilitySetup.open(this)
-            },
             onConfigureContact = {
               viewModel.pauseFloatingAssistant()
               startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PROMPT_CONTACT_SETUP, true))
@@ -585,8 +581,9 @@ class AssistActivity : ComponentActivity() {
     val detail = incoming.getStringExtra(EXTRA_NOW_DETAIL)
     incoming.removeExtra(EXTRA_NOW_DETAIL)
     if (kind != com.example.ui.NowStrip.Kind.TIMER && kind != com.example.ui.NowStrip.Kind.MODE &&
-      kind != com.example.ui.NowStrip.Kind.SCENE) return false
-    viewModel.runNowItem(com.example.ui.NowStrip.Item("home:$kind", kind, "", Long.MAX_VALUE, detail)) { finishPanel() }
+      kind != com.example.ui.NowStrip.Kind.SCENE && kind != com.example.ui.NowStrip.Kind.STOPWATCH) return false
+    val item = com.example.ui.NowStrip.Item("home:$kind", kind, "", Long.MAX_VALUE, detail)
+    viewModel.runNowItem(if (kind == com.example.ui.NowStrip.Kind.STOPWATCH) item.copy(detail = null, since = 0L.takeIf { detail == "running" }) else item) { finishPanel() }
     return true
   }
 

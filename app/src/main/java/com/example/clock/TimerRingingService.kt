@@ -1,0 +1,161 @@
+package com.example.clock
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
+
+/**
+ * Rings while an Insto timer has ended (1.51.0): the alarm sound in a loop and vibration, a notification that opens
+ * [TimerRingingActivity] over the lock screen, and «Detener» / «+1 min». It stops by itself after [TIMEOUT].
+ */
+class TimerRingingService : Service() {
+  private var player: MediaPlayer? = null
+  private var vibrating = false
+  private val handler = Handler(Looper.getMainLooper())
+  private val timeout = Runnable { stop() }
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    // Android requires startForeground soon after every start, even one that only stops.
+    startForeground(NOTIFICATION_ID, notification(this, LocalClockController.ringing(this)))
+    when (intent?.action) {
+      STOP -> { LocalClockController.stopRinging(this); stop(); return START_NOT_STICKY }
+      SNOOZE -> { LocalClockController.snoozeRinging(this); stop(); return START_NOT_STICKY }
+    }
+    if (LocalClockController.ringing(this).isEmpty()) { stop(); return START_NOT_STICKY }
+    active = true
+    ring()
+    handler.removeCallbacks(timeout)
+    handler.postDelayed(timeout, TIMEOUT)
+    return START_NOT_STICKY
+  }
+
+  private fun ring() {
+    if (player == null) player = runCatching {
+      val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+      MediaPlayer().apply {
+        setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
+        setDataSource(this@TimerRingingService, checkNotNull(uri))
+        isLooping = true
+        prepare()
+        start()
+      }
+    }.getOrNull()
+    if (!vibrating) vibrator()?.let { vibrator ->
+      vibrating = true
+      runCatching {
+        if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createWaveform(PATTERN, 0))
+        else @Suppress("DEPRECATION") vibrator.vibrate(PATTERN, 0)
+      }
+    }
+  }
+
+  private fun vibrator(): Vibrator? = if (Build.VERSION.SDK_INT >= 31)
+    getSystemService(VibratorManager::class.java)?.defaultVibrator
+    else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
+
+  /** Silence; timers that were still ringing when it timed out are left as ended (dropped). */
+  private fun stop() {
+    if (LocalClockController.ringing(this).isNotEmpty()) LocalClockController.stopRinging(this)
+    handler.removeCallbacks(timeout)
+    player?.let { runCatching { it.stop() }; it.release() }
+    player = null
+    if (vibrating) runCatching { vibrator()?.cancel() }
+    vibrating = false
+    active = false
+    stopForeground(STOP_FOREGROUND_REMOVE)
+    stopSelf()
+    sendBroadcast(Intent(CHANGED).setPackage(packageName))
+  }
+
+  override fun onDestroy() {
+    active = false
+    handler.removeCallbacks(timeout)
+    player?.let { runCatching { it.stop() }; it.release() }
+    if (vibrating) runCatching { vibrator()?.cancel() }
+    super.onDestroy()
+  }
+
+  companion object {
+    private const val NOTIFICATION_ID = 51
+    private const val CHANNEL = "insto_timer_ring"
+    internal const val STOP = "com.example.clock.TIMER_STOP"
+    internal const val SNOOZE = "com.example.clock.TIMER_SNOOZE"
+    /** Told to the ringing screen so it closes when the ringing ends elsewhere. */
+    internal const val CHANGED = "com.example.clock.TIMER_RING_CHANGED"
+    private const val TIMEOUT = 10 * 60_000L
+    private val PATTERN = longArrayOf(0, 600, 400)
+
+    /** Starts ringing when a timer rings, or stops when none does any more. */
+    fun update(context: Context) {
+      val app = context.applicationContext
+      if (LocalClockController.ringing(app).isEmpty()) {
+        // Only a running service receives this; nothing is started just to stop.
+        if (active) LocalClockController.startService(app, Intent(app, TimerRingingService::class.java).setAction(STOP))
+        app.sendBroadcast(Intent(CHANGED).setPackage(app.packageName))
+      } else LocalClockController.startService(app, Intent(app, TimerRingingService::class.java))
+    }
+
+    /** Whether the service is ringing in this process. */
+    @Volatile private var active = false
+
+    fun action(context: Context, action: String): PendingIntent {
+      val intent = Intent(context, TimerRingingService::class.java).setAction(action)
+      return if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(context, action.hashCode(), intent,
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        else PendingIntent.getService(context, action.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    }
+
+    internal fun notification(context: Context, ringing: List<LocalTimer>): Notification {
+      val manager = context.getSystemService(NotificationManager::class.java)
+      if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+        NotificationChannel(CHANNEL, "Insto · temporizadores que suenan", NotificationManager.IMPORTANCE_HIGH).apply {
+          // The service plays the sound itself, in a loop.
+          setSound(null, null)
+          enableVibration(false)
+        })
+      val screen = PendingIntent.getActivity(context, 0, Intent(context, TimerRingingActivity::class.java)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+      val title = ringing.singleOrNull()?.let { "Terminó el temporizador ${it.label.ifBlank { null }?.let { l -> "«$l»" } ?: "de ${ClockSpeech.duration(it.durationMs)}"}" }
+        ?: if (ringing.isEmpty()) "Temporizador de Insto" else "Terminaron ${ringing.size} temporizadores"
+      return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+        .setContentTitle(title).setContentText("Tocá Detener o sumá un minuto.")
+        .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
+        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true)
+        .setContentIntent(screen).setFullScreenIntent(screen, true)
+        .addAction(0, "Detener", action(context, STOP))
+        .addAction(0, "+1 min", action(context, SNOOZE))
+        .build()
+    }
+  }
+}
+
+/** Alarms of [LocalClockController], and the moments their alarms must be armed again. */
+class LocalClockReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent) {
+    val pending = goAsync()
+    Thread({
+      try { runCatching { LocalClockController.receive(context.applicationContext, intent) } }
+      finally { pending.finish() }
+    }, "insto-temporizador").start()
+  }
+}

@@ -24,6 +24,8 @@ object PanelHistoryPolicy {
     is PhoneCommand.Scene, is PhoneCommand.Route -> true
     // A place's address, a number to call: personal, and nothing a quick repeat needs.
     is PhoneCommand.SavePlace, is PhoneCommand.Dial -> false
+    // 1.51.0: pausing or cancelling a timer acts on one that may no longer exist; nothing to repeat.
+    is PhoneCommand.TimerControl -> false
     // «Avisale a X que llego» (1.46.0) is a draft: what is sent is the message, never repeated without its card.
     is PhoneCommand.Arrival -> false
     is PhoneCommand.Platform -> when (command.action) {

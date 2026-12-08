@@ -54,4 +54,19 @@ class NowStripTest {
     assertTrue(NowStrip.parseVoice("¿Cuánto le falta al timer?"))
     assertFalse(NowStrip.parseVoice("¿Qué tengo mañana?"))
   }
+
+  @Test fun `a paused timer and the stopwatch show their frozen or running time`() {
+    val items = NowStrip.build(listOf(DayBriefing.Running("Temporizador «pasta»", Long.MAX_VALUE, timer = true, id = "a", paused = 200_000L)),
+      emptyList(), emptyList(), now) + NowStrip.stopwatch(running = true, elapsed = 65_000L, now = now)
+    assertEquals("Ahora · Timer pausado 3:20 · Cronómetro 1:05", NowStrip.line(items, now, utc))
+    assertEquals("Ahora · Timer pausado 3:20 · Cronómetro 1:15", NowStrip.line(items, now + 10_000L, utc))
+    assertEquals("timer:a", items.first().id)
+    assertEquals("a", items.first().detail)
+    assertEquals("Temporizador «pasta», pausado con 3 minutos 20 segundos. El cronómetro lleva 1 minuto 5 segundos.",
+      NowStrip.spoken(items, now, utc))
+    val paused = NowStrip.stopwatch(running = false, elapsed = 65_000L, now = now)
+    assertEquals("Ahora · Cronómetro pausado 1:05", NowStrip.line(listOf(paused), now + 60_000L, utc))
+    // Nothing frozen goes on the ruler.
+    assertNull(NowRuler.horizon(items, now))
+  }
 }

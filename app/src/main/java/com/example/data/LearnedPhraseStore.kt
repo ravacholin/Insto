@@ -280,7 +280,7 @@ class LearnedPhraseStore internal constructor(
   internal suspend fun learn(request: InterpretationRequest, command: PhoneCommand, confirmed: Boolean, result: PhoneActionResult) {
     val phrase = key(request) ?: return
     if (!confirmed || !allows(command) || result.retainRequest || result.confirmation != null ||
-      result.appOptions.isNotEmpty() || result.needsClockAccessibility || result.accessSettingsAction != null) return
+      result.appOptions.isNotEmpty() || result.accessSettingsAction != null) return
     val saved = when (command) {
       is PhoneCommand.OpenApp -> command.copy(packageName = result.launchedAppPackage ?: return)
       else -> command

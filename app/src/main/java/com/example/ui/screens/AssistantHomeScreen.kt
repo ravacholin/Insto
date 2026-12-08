@@ -550,9 +550,14 @@ private fun HomeNowStrip(single: Boolean, modifier: Modifier = Modifier) {
     onAct = { item ->
       com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.NOW_STRIP_ACTION)
       when (item.kind) {
-        com.example.ui.NowStrip.Kind.TIMER, com.example.ui.NowStrip.Kind.MODE ->
+        com.example.ui.NowStrip.Kind.MODE ->
           panel { putExtra(AssistActivity.EXTRA_NOW_ACTION, item.kind.name) }
-        com.example.ui.NowStrip.Kind.SCENE -> panel {
+        // 1.51.0: the stopwatch says whether it runs, so the panel pauses or resumes it.
+        com.example.ui.NowStrip.Kind.STOPWATCH -> panel {
+          putExtra(AssistActivity.EXTRA_NOW_ACTION, item.kind.name)
+          putExtra(AssistActivity.EXTRA_NOW_DETAIL, if (item.since != null) "running" else "paused")
+        }
+        com.example.ui.NowStrip.Kind.TIMER, com.example.ui.NowStrip.Kind.SCENE -> panel {
           putExtra(AssistActivity.EXTRA_NOW_ACTION, item.kind.name)
           putExtra(AssistActivity.EXTRA_NOW_DETAIL, item.detail)
         }

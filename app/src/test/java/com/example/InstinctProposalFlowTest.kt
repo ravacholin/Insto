@@ -160,8 +160,9 @@ class InstinctProposalFlowTest {
 
   @Test fun `opening another app from the background needs accessibility, otherwise it waits for Confirmar`() {
     enable()
-    installNativeHandler(app, android.provider.AlarmClock.ACTION_SET_TIMER)
-    post(CountingSbn("com.whatsapp", whatsApp("#insto poner un temporizador de 3 minutos\nmi clave es secreto123\n#insto llamar a Ana")))
+    // 1.51.0: a timer is Insto's own and opens nothing; an alarm still opens the Reloj.
+    installNativeHandler(app, android.provider.AlarmClock.ACTION_SET_ALARM)
+    post(CountingSbn("com.whatsapp", whatsApp("#insto poner una alarma a las 23:59\nmi clave es secreto123\n#insto llamar a Ana")))
     assertNull(shadowOf(app).nextStartedActivity)
     val confirm = posted().single { it.channelId == InstinctProposalCenter.CHANNEL_ID }
     assertEquals(listOf("Confirmar", "Descartar"), confirm.actions.map { it.title.toString() })
@@ -173,18 +174,16 @@ class InstinctProposalFlowTest {
     // database, which may contain «Instinct»: they are not Insto's logs.
     val everything = logs + ShadowLog.getLogs().filterNot { it.tag.orEmpty().startsWith("SQLite") }.map { it.msg ?: "" }
     assertTrue(logs.isNotEmpty())
-    for (secret in listOf("secreto123", "temporizador", "Ana", "Instinct", "#insto"))
+    for (secret in listOf("secreto123", "alarma", "Ana", "Instinct", "#insto"))
       assertTrue("$secret leaked: $everything", everything.none { secret in it })
   }
 
-  @Test fun `with accessibility connected a timer is created without a touch`() {
+  @Test fun `a timer is created in Insto without a touch, even without accessibility`() {
     enable()
-    InstinctProposalCenter.accessibilityConnected = { true }
-    installNativeHandler(app, android.provider.AlarmClock.ACTION_SET_TIMER)
+    InstinctProposalCenter.accessibilityConnected = { false }
     post(CountingSbn("com.whatsapp", whatsApp("#insto poner un temporizador de 4 minutos")))
-    val intent = shadowOf(app).nextStartedActivity
-    assertEquals(android.provider.AlarmClock.ACTION_SET_TIMER, intent.action)
-    assertEquals(240, intent.getIntExtra(android.provider.AlarmClock.EXTRA_LENGTH, 0))
+    assertNull(shadowOf(app).nextStartedActivity)
+    assertEquals(listOf(240_000L), com.example.clock.LocalClockController.timers(app).map { it.durationMs })
     assertTrue(titles().single().startsWith("Instinct hizo: "))
   }
 
@@ -193,7 +192,8 @@ class InstinctProposalFlowTest {
     // 1.20.0: locked, what opens a screen waits (the volume would run).
     InstinctProposalCenter.keyguardLocked = { true }
     InstinctProposalCenter.accessibilityConnected = { true }
-    deliver(PhoneCommand.Timer(60))
+    // 1.51.0: a timer is Insto's own and runs locked; an alarm opens the Reloj, so it waits.
+    deliver(PhoneCommand.Alarm(23, 59))
     assertEquals(InstinctProposalCenter.CHANNEL_ID, posted().last().channelId)
     InstinctProposalCenter.keyguardLocked = { false }
     InstinctProposalCenter.accessibilityConnected = { false }
