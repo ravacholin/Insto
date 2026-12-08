@@ -101,7 +101,8 @@ class AlarmVoiceStopService : Service() {
     runningState.value = true
     worker = thread(name = "alarm-voice-listen") {
       try { listen(session) } finally {
-        AlarmVolumeDucker.restore(this)
+        if (session.timer == null) AlarmVolumeDucker.restore(this)
+        else session.timer.setListeningVolume(null)
         AlarmVoiceEngine.release()
         main.post {
           if (instance !== this && instance?.worker != null) return@post
@@ -201,8 +202,6 @@ class AlarmVoiceStopService : Service() {
       session.finish(if (reason == "fin del aviso") "${session.ringing} ya no está sonando." else "Dejé de escuchar.")
       return
     }
-    if (!test && settings.duckEnabled()) AlarmVolumeDucker.duck(this, settings.duckPercent())
-
     val rate = SAMPLE_RATE
     val minBuffer = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
     val frame = ShortArray(rate / 10) // 100 ms
@@ -218,6 +217,11 @@ class AlarmVoiceStopService : Service() {
       if (AcousticEchoCanceler.isAvailable()) AcousticEchoCanceler.create(record.audioSessionId)?.let { it.enabled = true; effects += it }
       if (NoiseSuppressor.isAvailable()) NoiseSuppressor.create(record.audioSessionId)?.let { it.enabled = true; effects += it }
       record.startRecording()
+      if (!test && settings.duckEnabled()) {
+        val percent = settings.duckPercent()
+        if (session.timer == null) AlarmVolumeDucker.duck(this, percent)
+        else session.timer.setListeningVolume(percent)
+      }
       health?.report("system.foreground", com.example.phone.HealthCode.VERIFIED)
       var captured = false
       AlarmVoiceLog.add(this, "Escuchando ${windowMs / 1000} s" + (if (test) " (prueba)" else "") +
@@ -277,7 +281,6 @@ class AlarmVoiceStopService : Service() {
       runCatching { record?.release() }
       effects.forEach { runCatching { it.release() } }
       runCatching { recognizer?.close() }
-      AlarmVolumeDucker.restore(this)
       AlarmVoiceLog.add(this, "Fin de la escucha: $outcome")
       session.finish(when {
         outcome.startsWith("temporizador detenido") -> "Temporizador detenido."

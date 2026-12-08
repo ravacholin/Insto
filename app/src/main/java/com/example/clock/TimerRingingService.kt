@@ -15,10 +15,15 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.example.R
 import com.example.alarmvoice.AlarmVoiceSettings
 import com.example.alarmvoice.AlarmVoiceStopService
 import com.example.alarmvoice.AlarmVoiceUiState
@@ -26,6 +31,7 @@ import com.example.assist.AssistantRoleHelper
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.sqrt
 import kotlinx.coroutines.flow.MutableStateFlow
 
 /**
@@ -42,8 +48,36 @@ class TimerRingingService : Service() {
   internal inner class RingSession(val id: Long) {
     val voiceState = MutableStateFlow(AlarmVoiceUiState())
     var listeningStarted = false
+    private var fullVolumeUntil = 0L
+    private var gain = 1f
+    private val applyGain = Runnable {
+      if (isCurrent()) runCatching { player?.setVolume(gain, gain) }
+    }
 
     fun isCurrent() = activeSession === this
+
+    fun soundStarted() {
+      fullVolumeUntil = SystemClock.uptimeMillis() + FIRST_ALERT_MS
+      scheduleGain()
+    }
+
+    /** The recognition worker can lower this player independently of the system alarm volume. */
+    fun setListeningVolume(percent: Int?) {
+      handler.post {
+        if (!isCurrent()) return@post
+        gain = percent?.let { sqrt(it.coerceIn(10, 100) / 100f) } ?: 1f
+        scheduleGain()
+      }
+    }
+
+    private fun scheduleGain() {
+      handler.removeCallbacks(applyGain)
+      if (gain >= 1f) applyGain.run() else handler.postAtTime(applyGain, fullVolumeUntil)
+    }
+
+    fun cancelVolumeChanges() {
+      handler.removeCallbacks(applyGain)
+    }
 
     /** Called by the voice worker. Only the ring it listened to can be stopped. */
     fun dismiss(): Boolean {
@@ -72,7 +106,10 @@ class TimerRingingService : Service() {
     }
     if (ringing.isEmpty()) { stop(); return START_NOT_STICKY }
     val newSession = session == null
-    if (newSession) session = RingSession(sessionIds.incrementAndGet()).also { activeSession = it }
+    if (newSession) {
+      session = RingSession(sessionIds.incrementAndGet()).also { activeSession = it }
+      TimerAlarmVolume.ensureAudible(this)
+    }
     ring()
     handler.removeCallbacks(timeout)
     handler.postDelayed(timeout, TIMEOUT)
@@ -92,23 +129,63 @@ class TimerRingingService : Service() {
     }, 1_200L)
   }
 
-  private fun ring() {
-    if (player == null) player = runCatching {
-      val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM) ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-      MediaPlayer().apply {
-        setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
-          .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build())
-        setDataSource(this@TimerRingingService, checkNotNull(uri))
+  private fun playAlarm(bundled: Boolean = true) {
+    val next = runCatching { MediaPlayer() }.getOrElse {
+      Log.w(TAG, "No se pudo crear el reproductor del temporizador", it)
+      return
+    }
+    val started = runCatching {
+      next.apply {
+        setAudioAttributes(ALARM_AUDIO)
+        setWakeMode(this@TimerRingingService, PowerManager.PARTIAL_WAKE_LOCK)
+        if (bundled) {
+          checkNotNull(resources.openRawResourceFd(R.raw.insto_timer_alarm)).use { setDataSource(it) }
+        } else {
+          val uri = RingtoneManager.getActualDefaultRingtoneUri(this@TimerRingingService, RingtoneManager.TYPE_ALARM)
+          setDataSource(this@TimerRingingService, checkNotNull(uri))
+        }
+        setOnErrorListener { failed, what, extra ->
+          if (player === failed) {
+            Log.w(TAG, "Error de reproducción del temporizador ($what, $extra)")
+            releasePlayer()
+            if (bundled && session != null) playAlarm(bundled = false)
+          }
+          true
+        }
         isLooping = true
         prepare()
         start()
       }
-    }.getOrNull()
+    }.onFailure { Log.w(TAG, "No se pudo reproducir el sonido del temporizador", it) }.isSuccess
+    if (started) {
+      player = next
+      session?.soundStarted()
+    } else {
+      next.release()
+      if (bundled) playAlarm(bundled = false)
+    }
+  }
+
+  private fun releasePlayer() {
+    val current = player
+    player = null
+    current?.release()
+  }
+
+  private fun ring() {
+    if (player == null) playAlarm()
     if (!vibrating) vibrator()?.let { vibrator ->
       vibrating = true
       runCatching {
-        if (Build.VERSION.SDK_INT >= 26) vibrator.vibrate(VibrationEffect.createWaveform(PATTERN, 0))
-        else @Suppress("DEPRECATION") vibrator.vibrate(PATTERN, 0)
+        when {
+          Build.VERSION.SDK_INT >= 33 -> vibrator.vibrate(
+            VibrationEffect.createWaveform(PATTERN, 0),
+            VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM),
+          )
+          Build.VERSION.SDK_INT >= 26 -> @Suppress("DEPRECATION")
+            vibrator.vibrate(VibrationEffect.createWaveform(PATTERN, 0), ALARM_AUDIO)
+          else -> @Suppress("DEPRECATION") vibrator.vibrate(PATTERN, 0, ALARM_AUDIO)
+        }
       }
     }
   }
@@ -121,8 +198,7 @@ class TimerRingingService : Service() {
   private fun stop() {
     if (LocalClockController.ringing(this).isNotEmpty()) LocalClockController.stopRinging(this)
     handler.removeCallbacks(timeout)
-    player?.let { runCatching { it.stop() }; it.release() }
-    player = null
+    releasePlayer()
     if (vibrating) runCatching { vibrator()?.cancel() }
     vibrating = false
     endSession()
@@ -134,19 +210,24 @@ class TimerRingingService : Service() {
   }
 
   override fun onDestroy() {
-    endSession()
     handler.removeCallbacks(timeout)
-    player?.let { runCatching { it.stop() }; it.release() }
+    releasePlayer()
+    endSession()
     if (vibrating) runCatching { vibrator()?.cancel() }
     super.onDestroy()
   }
 
   private fun endSession() {
-    if (activeSession === session) activeSession = null
+    session?.cancelVolumeChanges()
+    if (session != null && activeSession === session) {
+      activeSession = null
+      TimerAlarmVolume.restore(this)
+    }
     session = null
   }
 
   companion object {
+    private const val TAG = "TimerRingingService"
     private const val NOTIFICATION_ID = 51
     private const val CHANNEL = "insto_timer_ring"
     internal const val STOP = "com.example.clock.TIMER_STOP"
@@ -154,6 +235,9 @@ class TimerRingingService : Service() {
     /** Told to the ringing screen so it closes when the ringing ends elsewhere. */
     internal const val CHANGED = "com.example.clock.TIMER_RING_CHANGED"
     private const val TIMEOUT = 10 * 60_000L
+    private const val FIRST_ALERT_MS = 1_200L
+    private val ALARM_AUDIO = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+      .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
     private val PATTERN = longArrayOf(0, 600, 400)
 
     /** Starts ringing when a timer rings, or stops when none does any more. */
