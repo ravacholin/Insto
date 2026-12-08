@@ -20,6 +20,11 @@ temporizadores de Insto suenan siempre, pausan la música y se corrigen por voz 
 - **Aprendizaje.** Los alias salen de esa elección, de «no, mejor Radiohead» después de un pedido de música, de tocar
   la frase oída para corregirla y de «Era…» en «Lo que no entendí» (donde ahora también quedan los pedidos de música que
   Spotify no encontró). Se ven y se borran en Ajustes › Spotify › Nombres aprendidos.
+- **«No era esto».** La tarjeta de Spotify ofrece «No era esto»: el pedido vuelve al campo. Si corregís el nombre, se
+  aprende como alias; si lo mandás igual, Insto no repite lo que sonó, ignora el alias que lo eligió y muestra las otras
+  opciones. Las decisiones miran cuánto se parece el nombre, no la popularidad: un nombre apenas parecido ya no suena
+  solo, y si varias opciones se parecen un poco, se pregunta en lugar de adivinar. «Otro…» de la tarjeta de llegada
+  también vuelve a llevar el texto al campo.
 - **Prompt de Whisper.** Suma los 12 artistas de más peso después de tus palabras y antes de las apps, sin pasar los
   600 caracteres ni los 224 tokens.
 - **Centro de salud.** «Nombres de música»: qué oyó, qué corrigió, la puntuación y lo elegido en los últimos pedidos.

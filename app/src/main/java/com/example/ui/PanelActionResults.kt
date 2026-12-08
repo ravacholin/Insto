@@ -183,6 +183,9 @@ internal class PanelActionResults(
             val retry = if (command is PhoneCommand.MusicSearch) command.copy(app = com.example.phone.MediaApp.SPOTIFY) else command
             add(com.example.phone.InfoAction.Run("Reintentar", retry))
           }
+          // 1.54.0: lo que sonó no era: el pedido vuelve al campo para corregir el nombre o pedir otra opción.
+          if (command is PhoneCommand.MusicSearch && observation.verdict != OutcomeVerdict.NOT_ACHIEVED)
+            add(com.example.phone.InfoAction.Prefill("No era esto", com.example.phone.MusicRequestText.phrase(command)))
         },
         fixError = observation.detail.takeIf { failed },
       )
