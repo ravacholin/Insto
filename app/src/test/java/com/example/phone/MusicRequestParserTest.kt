@@ -23,6 +23,8 @@ class MusicRequestParserTest {
     assertEquals(PhoneCommand.MusicSearch("Billordo", MediaApp.SPOTIFY, MusicKind.ARTIST, artist = "Billordo"),
       local("Quiero escuchar a Billordo en Spotify"))
     assertEquals(PhoneCommand.MusicSearch("Billordo"), local("Poneme algo de Billordo"))
+    for (other in listOf("Poné algo de Netflix", "Poné algo de comer", "Poneme algo de tomar"))
+      assertFalse(other, parser.parse(other) is PhoneRoute.Local)
     assertEquals(PhoneCommand.MusicSearch("Billordo"), local("Escuchar música de Billordo"))
     assertEquals(PhoneCommand.MusicSearch("Billordo", kind = MusicKind.ARTIST, artist = "Billordo"), local("Quiero escuchar a Billordo"))
     assertEquals(PhoneCommand.MusicSearch("Billordo", kind = MusicKind.ARTIST, artist = "Billordo"), local("Poné música del artista Billordo"))
