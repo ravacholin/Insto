@@ -48,11 +48,22 @@ class TimerAlarmVolumeTest {
     assertEquals(userVolume, audio.getStreamVolume(stream))
   }
 
-  @Test fun normalAlarmVolumeIsUsedAsConfigured() {
+  @Test fun aLowAlarmVolumeIsRaisedForTheRingAndThenPutBack() {
     audio.setStreamVolume(stream, 1, 0)
     TimerAlarmVolume.ensureAudible(app)
+
+    assertEquals(TimerAlarmVolume.floor(audio.getStreamMaxVolume(stream)), audio.getStreamVolume(stream))
+
     TimerAlarmVolume.restore(app)
 
     assertEquals(1, audio.getStreamVolume(stream))
+  }
+
+  @Test fun aLoudAlarmVolumeIsUsedAsConfigured() {
+    val max = audio.getStreamMaxVolume(stream)
+    audio.setStreamVolume(stream, max, 0)
+    TimerAlarmVolume.ensureAudible(app)
+
+    assertEquals(max, audio.getStreamVolume(stream))
   }
 }
