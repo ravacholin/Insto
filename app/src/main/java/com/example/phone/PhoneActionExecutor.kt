@@ -59,7 +59,10 @@ class PhoneActionExecutor(
         is PhoneCommand.Platform -> if (command.action == PlatformAction.INSTINCT_CAPABILITY)
           InstinctDeviceCapabilities.execute(context, command, executionId, foreground, canLaunch)
         else PlatformActionExecutor(context).execute(command, confirmed, canLaunch)
-        is PhoneCommand.Media -> MediaControllerAdapter(context).execute(command,
+        // 1.50.0: any media order makes a playback request still being checked stale: it no longer acts.
+        is PhoneCommand.Media -> MediaControllerAdapter(context).also {
+          if (command.operation != MediaOp.STATUS) MediaPlaybackGate.supersede("orden ${command.operation.name.lowercase()}")
+        }.execute(command,
           if (command.packageName == null) preferredMediaPackage() else null)
         is PhoneCommand.TemporaryMode -> if (temporaryEdit != null)
           TemporaryModeManager(context).edit(temporaryEdit.leaseId, temporaryEdit.previous, command, confirmed)

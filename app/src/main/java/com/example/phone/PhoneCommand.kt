@@ -11,6 +11,8 @@ enum class MediaApp(val label: String, val packageName: String) {
   SPOTIFY("Spotify", "com.spotify.music"),
   YOUTUBE("YouTube", "com.google.android.youtube"),
 }
+/** What a playback request names, as far as the words make it reliable; [AUTO] when they do not. */
+enum class MusicKind { AUTO, ARTIST, TRACK, ALBUM, PLAYLIST }
 enum class ModeKind { MEDIA_VOLUME, SILENT, DND }
 enum class VolumeOp { UP, DOWN, SET }
 enum class PlatformAction {
@@ -77,7 +79,20 @@ sealed interface PhoneCommand {
   data class Camera(val video: Boolean = false) : PhoneCommand
   data class YouTubeSearch(val query: String) : PhoneCommand
   data class SpotifySearch(val query: String) : PhoneCommand
-  data class MusicSearch(val query: String, val app: MediaApp? = null) : PhoneCommand
+  /**
+   * A request to play something (not to search it). [kind] is set only when the words said it reliably («el álbum X»,
+   * «mi playlist X», «escuchar a X»); otherwise [MusicKind.AUTO]. [artist], [title] and [album] are the person's own
+   * words, split only where the request marked the boundary; [query] always carries the whole text to look for. Old
+   * stored commands (query and app only) read as AUTO.
+   */
+  data class MusicSearch(
+    val query: String,
+    val app: MediaApp? = null,
+    val kind: MusicKind = MusicKind.AUTO,
+    val artist: String? = null,
+    val title: String? = null,
+    val album: String? = null,
+  ) : PhoneCommand
   data class Timer(val seconds: Int, val label: String = "") : PhoneCommand
   data class Alarm(val hour: Int, val minute: Int, val days: List<Int> = emptyList(), val label: String = "", val date: String? = null) : PhoneCommand
   data class ClockList(val alarms: Boolean) : PhoneCommand

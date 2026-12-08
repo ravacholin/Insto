@@ -39,6 +39,8 @@ data class DeviceReading(
   /** A temporary mode exists. */
   val temporaryActive: Boolean? = null,
   val audioRoute: String? = null,
+  /** 1.50.0: what the media sessions play, for a playback request. */
+  val playback: PlaybackReading? = null,
 ) {
   companion object {
     const val RINGER_SILENT = 0
@@ -74,6 +76,9 @@ object ActionOutcomeRules {
       // session is the exception: when it already reports the requested playback, that is observed.
       PhoneActionOutcome.HANDOFF -> return if (command is PhoneCommand.Media) media(command, before, after)
         .takeIf { it.verdict == OutcomeVerdict.VERIFIED } ?: Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = HANDED_OFF)
+        // 1.50.0: a playback request is judged on what its app's session plays, never on the handoff alone.
+        else if (command is PhoneCommand.MusicSearch) PlaybackDispatch.of(result.executionData)?.takeIf { it.awaits }
+          ?.let { PlaybackVerification.judge(command, it, after?.playback) } ?: Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = HANDED_OFF)
         else Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = HANDED_OFF)
       PhoneActionOutcome.COMPLETED -> {
         if (result.verifiedLocally && command !is PhoneCommand.TemporaryMode) return Observation(OutcomeVerdict.VERIFIED, detail = "resultado local comprobado")

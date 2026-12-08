@@ -65,7 +65,8 @@ class EverydayActionExecutorTest {
     installHandler("com.spotify.music", Intent.ACTION_VIEW, "https")
     val command = (PhoneCommandParser().parse("Reproducir Miles Davis en Spotify") as PhoneRoute.Local).command
     val result = PhoneActionExecutor(app).execute(command)
-    assertEquals(PhoneActionOutcome.HANDOFF, result.outcome)
+    // 1.50.0: the search is offered, never presented as playback.
+    assertEquals(PhoneActionOutcome.REJECTED, result.outcome)
     assertTrue(result.message, result.message.contains("búsqueda"))
     val launched = shadowOf(app).nextStartedActivity
     assertEquals("com.spotify.music", launched.`package`)

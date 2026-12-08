@@ -25,7 +25,7 @@ class EverydayCommandParserTest {
     assertEquals(PhoneCommand.MapSearch("café & té"), local("buscá en Maps café & té"))
     assertEquals(PhoneCommand.YouTubeSearch("¿Qué es ELE?"), local("buscá ¿Qué es ELE? en YouTube"))
     assertEquals(PhoneCommand.MusicSearch("Soda Stereo"), local("Poné música de Soda Stereo"))
-    assertEquals(PhoneCommand.MusicSearch("De Música Ligera"), local("reproducí la canción De Música Ligera"))
+    assertEquals(PhoneCommand.MusicSearch("De Música Ligera", kind = MusicKind.TRACK, title = "De Música Ligera"), local("reproducí la canción De Música Ligera"))
   }
   @Test fun explicitSearchesPreserveThePlatformQueryAndSpokenPunctuation() {
     assertEquals(PhoneCommand.YouTubeSearch("rebord"), local("buscar rebord en YouTube"))

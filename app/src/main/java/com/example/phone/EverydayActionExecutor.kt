@@ -1,7 +1,6 @@
 package com.example.phone
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -60,6 +59,8 @@ internal class EverydayActionExecutor(private val context: Context) {
       else -> command
     }
     if (resolved is PhoneCommand.Navigate) navigate(resolved)?.let { return it }
+    // 1.50.0: a playback request is sent once and checked afterwards; sending it is never reported as playing.
+    if (resolved is PhoneCommand.MusicSearch) return playback(resolved)
     val spec = NativeIntentSpec.forCommand(resolved) ?: return PhoneActionResult("No pude preparar ese pedido del teléfono.", outcome = PhoneActionOutcome.REJECTED)
     val intent = Intent(spec.action).apply {
       setDataAndType(spec.dataUri?.let(Uri::parse), spec.mimeType)
@@ -67,28 +68,6 @@ internal class EverydayActionExecutor(private val context: Context) {
       spec.longExtras.forEach { (key, value) -> putExtra(key, value) }
       setPackage(spec.preferredPackage)
       addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    }
-    if (resolved is PhoneCommand.MusicSearch && resolved.app != null) {
-      val app = resolved.app
-      if (intent.resolveActivity(context.packageManager) != null) {
-        try {
-          context.startActivity(intent)
-          return PhoneActionResult("Pedido de reproducción enviado a ${app.label}.", outcome = PhoneActionOutcome.HANDOFF)
-        } catch (_: ActivityNotFoundException) {
-          // The playback activity stopped being available.
-        } catch (_: SecurityException) {
-          // The playback activity is not accessible to this app.
-        }
-      }
-      MediaControllerAdapter(context).playFromSearch(app, resolved.query)?.let { return it }
-      val search = when (app) {
-        MediaApp.SPOTIFY -> PhoneCommand.SpotifySearch(resolved.query)
-        MediaApp.YOUTUBE -> PhoneCommand.YouTubeSearch(resolved.query)
-      }
-      val result = execute(search)
-      return if (result.outcome == PhoneActionOutcome.HANDOFF) {
-        result.copy(message = "Abrí la búsqueda en ${app.label}. Elegí qué reproducir.")
-      } else result
     }
     if (spec.preferredPackage != null && intent.resolveActivity(context.packageManager) == null) {
       intent.setPackage(null) // Same search URL in a browser when the requested app is unavailable.
@@ -103,12 +82,13 @@ internal class EverydayActionExecutor(private val context: Context) {
       is PhoneCommand.Camera -> if (resolved.video) "Cámara abierta en modo video." else "Cámara abierta para sacar una foto."
       is PhoneCommand.YouTubeSearch -> "Búsqueda abierta en YouTube."
       is PhoneCommand.SpotifySearch -> "Búsqueda abierta en Spotify."
-      is PhoneCommand.MusicSearch -> "Pedido de música enviado a la aplicación compatible."
       is PhoneCommand.Navigate -> "Ruta solicitada en Maps."
       else -> "Búsqueda abierta en Maps."
     }
     return PhoneActionResult(message, outcome = PhoneActionOutcome.HANDOFF)
   }
+
+  private fun playback(command: PhoneCommand.MusicSearch): PhoneActionResult = MediaPlaybackCoordinator.android(context).start(command)
 
   /**
    * «Llevame» (1.45.0): navigation already started in Maps; without Maps, the generic `geo:` for any map app. Public
