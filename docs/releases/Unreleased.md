@@ -1,7 +1,8 @@
 # Insto 1.54.0
 
 Versión Android 76. Insto reconoce mejor los nombres de música en los pedidos de Spotify: artistas, temas, álbumes y
-playlists apenas mal transcriptos ya no terminan en «Spotify no encontró el contenido pedido».
+playlists apenas mal transcriptos ya no terminan en «Spotify no encontró el contenido pedido». Además, los
+temporizadores de Insto suenan siempre, pausan la música y se corrigen por voz sin dejar el anterior corriendo.
 
 - **Catálogo musical personal.** Con los permisos nuevos (`user-top-read`, `user-follow-read`,
   `user-read-recently-played`, `user-library-read`), Insto guarda en el teléfono tus artistas más escuchados (corto y
@@ -24,15 +25,43 @@ playlists apenas mal transcriptos ya no terminan en «Spotify no encontró el co
 - **Centro de salud.** «Nombres de música»: qué oyó, qué corrigió, la puntuación y lo elegido en los últimos pedidos.
   Solo en el teléfono; no entra en el informe exportado.
 
+### Temporizadores de Insto más firmes
+
+Un temporizador de Insto suena siempre, aunque Android no dé alarmas exactas. Detalle en
+[`docs/LIVE-UPDATES.md`](../LIVE-UPDATES.md#el-temporizador-que-suena-1540).
+
+- **Alarmas exactas sin pedir permiso.** Insto declara `USE_EXACT_ALARM`: desde Android 13 las alarmas exactas
+  quedan concedidas al instalar, y el aviso «Android no me deja usar alarmas exactas…» ya no aparece.
+- **Respaldo si el servicio no arranca.** Si Android no deja arrancar el sonido desde segundo plano, aparece una
+  notificación de alarma propia («Insto · temporizador (respaldo)») que suena, vibra, abre la pantalla del
+  temporizador y tiene «Detener» y «+1 min». Al abrir esa pantalla vuelven el sonido en loop y la escucha por voz.
+- **El teléfono no se vuelve a dormir** entre la alarma y el sonido: un wakelock de 10 s como mucho cubre ese hueco.
+- **Revisión al abrir la app.** Si el proceso murió mientras sonaba, o forzaste la detención de Insto con un
+  temporizador corriendo, al volver a abrirla el temporizador queda armado otra vez (o suena, si ya venció hace
+  menos de 15 minutos). El Centro de salud ya no da por armado un temporizador cuyo fin pasó.
+- **La música se pausa mientras suena.** Spotify y otras apps se pausan al sonar el temporizador y vuelven solas al
+  detenerlo; tampoco ensucian la escucha por voz.
+- **«No, de 15» reemplaza el temporizador.** Después de «poné un timer de 10 minutos», «no, de 15» cancela el de 10
+  (aunque esté sonando) y pone uno de 15 con la misma etiqueta: queda uno solo. Si el de 10 ya no estaba, la tarjeta
+  lo dice. Las alarmas del Reloj siguen como antes.
+
 ## Pruebas
 
 - `MusicNameResolverTest` (nueva): clave fonética, similitud, cortes « de », umbrales, alias, corrección por voz y
   armado del catálogo. `SpotifyCatalogTest` actualizada con los permisos nuevos.
+- `LocalTimersTest`: reemplazo de un temporizador (corriendo, sonando, ausente, rechazado), qué temporizadores pide
+  revisar el arranque y el fin ya pasado. `ActionCorrectionTest`: «no, de 15», corrección en el lugar del
+  temporizador (sin nota) y alarmas que siguen en `NEW_CLOCK`.
 
 ## Pendiente de verificar en un teléfono
 
 - Reconectar Spotify y ver el número de artistas en Ajustes › Spotify › Nombres aprendidos.
 - «Poné radio jed en Spotify», una duda con chips y el alias guardado al tocar uno.
+- Temporizador de 1 minuto con la pantalla apagada y el teléfono quieto: suena a tiempo.
+- Temporizador mientras suena música en Spotify: la música se pausa al sonar y vuelve al detenerlo.
+- «Poné un timer de 10 minutos» y después «no, de 15»: queda un solo temporizador, de 15.
+- Forzar la detención de Insto con un temporizador corriendo y volver a abrirla: el temporizador vuelve a quedar
+  armado y el Centro de salud lo refleja bien.
 
 # Insto 1.53.0
 

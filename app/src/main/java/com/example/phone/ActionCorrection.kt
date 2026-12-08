@@ -37,16 +37,19 @@ object ActionCorrectionPolicy {
 
   /** How a correction runs on the phone. */
   enum class Mode {
-    /** The system lets the value change in place (volume, brightness, temporary mode). */
+    /**
+     * The value changes in place: volume, brightness, temporary mode and (1.54.0) Insto's own timers, whose previous
+     * timer is cancelled by its id when the corrected one starts ([ActionCorrection.timerEdit]).
+     */
     IN_PLACE,
-    /** The Clock cannot be edited reliably: a new one is created and the previous one is left as it is. */
+    /** The Reloj's alarms cannot be edited reliably: a new one is created and the previous one is left as it is. */
     NEW_CLOCK,
     /** The calendar opens the corrected event for review, as the editor does. */
     CALENDAR_REVIEW,
   }
 
   fun mode(command: PhoneCommand): Mode = when (command) {
-    is PhoneCommand.Alarm, is PhoneCommand.Timer -> Mode.NEW_CLOCK
+    is PhoneCommand.Alarm -> Mode.NEW_CLOCK
     is PhoneCommand.CalendarEvent -> Mode.CALENDAR_REVIEW
     else -> Mode.IN_PLACE
   }
@@ -57,11 +60,13 @@ data class ActionCorrection(
   val previous: PhoneCommand,
   val command: PhoneCommand,
   val summary: String,
-  /** What the card adds: the previous alarm or timer still exists, the calendar asks for review. */
+  /** What the card adds: the previous alarm still exists in the Reloj, the calendar asks for review. */
   val note: String?,
   val mode: ActionCorrectionPolicy.Mode,
   /** The temporary mode's lease the corrected action created: it is changed in place (1.38.1). */
   val leaseId: String? = null,
+  /** 1.54.0: the Insto timer the corrected action started: it is replaced by the corrected one. */
+  val timerId: String? = null,
 ) {
   /** How a correction of the temporary mode runs: on its lease, or rejected when that lease is unknown. */
   fun temporaryEdit(): TemporaryModeEdit? {
@@ -69,7 +74,16 @@ data class ActionCorrection(
     if (command !is PhoneCommand.TemporaryMode || mode != ActionCorrectionPolicy.Mode.IN_PLACE) return null
     return TemporaryModeEdit(leaseId, before)
   }
+
+  /** 1.54.0: how a correction of a timer runs: the timer [timerId] goes and the corrected one starts. */
+  fun timerEdit(): TimerEdit? {
+    if (previous !is PhoneCommand.Timer || command !is PhoneCommand.Timer || mode != ActionCorrectionPolicy.Mode.IN_PLACE) return null
+    return TimerEdit(timerId)
+  }
 }
+
+/** 1.54.0: a voice correction of an Insto timer: the timer to replace, null when it is unknown. */
+data class TimerEdit(val timerId: String?)
 
 /** A voice correction of the active temporary mode: the lease to change and the command it was created with. */
 data class TemporaryModeEdit(val leaseId: String?, val previous: PhoneCommand.TemporaryMode)
@@ -84,13 +98,17 @@ class CorrectableAction(
   private val ttlMillis: Long = ActionCorrectionPolicy.TTL_MILLIS,
 ) {
   /** [historyId]: the history row of the action, to link the correction to it; null when it has none. */
-  data class Entry(val command: PhoneCommand, val at: Long, val historyId: String?, val leaseId: String? = null)
+  data class Entry(val command: PhoneCommand, val at: Long, val historyId: String?, val leaseId: String? = null,
+    val timerId: String? = null)
 
   private var entry: Entry? = null
 
-  /** [leaseId]: the temporary mode's lease the action created, so a correction changes that one. */
-  @Synchronized fun remember(command: PhoneCommand, historyId: String?, leaseId: String? = null) {
-    entry = Entry(command, clock(), historyId, leaseId)
+  /**
+   * [leaseId]: the temporary mode's lease the action created, so a correction changes that one. [timerId] (1.54.0):
+   * the Insto timer it started, so a correction replaces that one.
+   */
+  @Synchronized fun remember(command: PhoneCommand, historyId: String?, leaseId: String? = null, timerId: String? = null) {
+    entry = Entry(command, clock(), historyId, leaseId, timerId)
   }
 
   @Synchronized fun current(): Entry? {
@@ -201,7 +219,9 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
       return timerOf(last, remaining + shift)
     }
     if (!marked) return null
-    return timerOf(last, duration(body) ?: bareAmount(body, last.seconds) ?: return null)
+    // «No, de 15», «que sea de 20 minutos» (1.54.0): the «de» of the timer's length.
+    val length = body.removePrefix("de ")
+    return timerOf(last, duration(length) ?: bareAmount(length, last.seconds) ?: return null)
   }
 
   private fun timerOf(last: PhoneCommand.Timer, seconds: Int): PhoneCommand? =
@@ -331,13 +351,19 @@ class ActionCorrectionParser(private val now: () -> Calendar = { Calendar.getIns
       else -> "Acción corregida"
     }
 
-    /** What the card says besides the change: the Clock keeps the previous one, the calendar asks for review. */
+    /**
+     * What the card says besides the change: the Reloj keeps the previous alarm, the calendar asks for review. A timer
+     * is Insto's own (1.54.0): the corrected one replaces it, so nothing is left to say ([timerGone] when it was gone).
+     */
     fun note(previous: PhoneCommand): String? = when (previous) {
       is PhoneCommand.Alarm -> "La de las ${clock(previous.hour, previous.minute)} sigue: borrala desde el Reloj."
-      is PhoneCommand.Timer -> "El de ${duration(previous.seconds)} sigue: decime «cancelá el timer de ${com.example.clock.ClockSpeech.duration(previous.seconds * 1000L)}» si no lo querés."
       is PhoneCommand.CalendarEvent -> "Revisalo y guardalo en el calendario. Si guardaste el anterior, borralo desde ahí."
       else -> null
     }
+
+    /** 1.54.0: the timer a correction was going to replace had already ended or been cancelled. */
+    fun timerGone(previous: PhoneCommand.Timer): String =
+      "El de ${com.example.clock.ClockSpeech.duration(previous.seconds * 1000L)} ya no estaba, así que este es uno nuevo."
 
     fun clock(hour: Int, minute: Int): String = "%d:%02d".format(Locale.ROOT, hour, minute)
 

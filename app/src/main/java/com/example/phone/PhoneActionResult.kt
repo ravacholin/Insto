@@ -29,6 +29,10 @@ data class PhoneActionResult(
   val executionData: String? = null,
   internal val healthCode: String? = null,
   val modeLease: ModeLease? = null,
+  /** 1.54.0: the Insto timer this action started, so a voice correction («no, de 15») replaces that one. */
+  val timerId: String? = null,
+  /** 1.54.0: a timer correction whose previous timer no longer existed: only the new one started. */
+  val previousTimerGone: Boolean = false,
 ) {
   val retainRequest: Boolean get() = outcome == PhoneActionOutcome.NEEDS_INPUT || outcome == PhoneActionOutcome.REJECTED || outcome == PhoneActionOutcome.UNCERTAIN || needsCamera || needsContacts || needsNotifications || contactOptions.isNotEmpty()
 }

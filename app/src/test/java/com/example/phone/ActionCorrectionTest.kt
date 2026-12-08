@@ -39,10 +39,28 @@ class ActionCorrectionTest {
     val timer = PhoneCommand.Timer(600)
     assertEquals(PhoneCommand.Timer(900), corrected("que sean quince", timer))
     assertEquals(PhoneCommand.Timer(900), corrected("mejor quince minutos", timer))
+    assertEquals(PhoneCommand.Timer(900), corrected("no, de 15", timer))
+    assertEquals(PhoneCommand.Timer(1200), corrected("que sea de 20 minutos", timer))
     assertEquals("five more on the 9:30 left", PhoneCommand.Timer(870), corrected("sumale cinco minutos", timer, elapsed = 30_000))
     assertEquals(PhoneCommand.Timer(480), corrected("sacale dos minutos", timer))
     assertNull("nothing left", corrected("restale diez minutos", timer, elapsed = 60_000))
     assertNull("a bare number is not a correction", corrected("quince", timer))
+  }
+
+  @Test fun `an Insto timer is replaced in place, an alarm still makes a new one`() {
+    val timer = PhoneCommand.Timer(600, label = "pasta")
+    val correction = parser.parse("no, de 15", timer, 0, zone)!!.copy(timerId = "t-10")
+    assertEquals(PhoneCommand.Timer(900, label = "pasta"), correction.command)
+    assertEquals(ActionCorrectionPolicy.Mode.IN_PLACE, correction.mode)
+    assertEquals("Temporizador cambiado: 10 min → 15 min", correction.summary)
+    assertNull("nothing is left running", correction.note)
+    assertEquals(TimerEdit("t-10"), correction.timerEdit())
+    assertNull(correction.temporaryEdit())
+    assertEquals("El de 10 minutos ya no estaba, así que este es uno nuevo.", ActionCorrectionParser.timerGone(timer))
+
+    val alarm = parser.parse("no, mejor a las 7:30", PhoneCommand.Alarm(7, 0), 0, zone)!!
+    assertEquals(ActionCorrectionPolicy.Mode.NEW_CLOCK, alarm.mode)
+    assertNull(alarm.timerEdit())
   }
 
   @Test fun `volume and brightness change in place`() {
@@ -117,7 +135,8 @@ class ActionCorrectionTest {
     last.newRequest(isCorrection = false)
     assertNull("another request ends it", last.current())
 
-    last.remember(PhoneCommand.Timer(600), null)
+    last.remember(PhoneCommand.Timer(600), null, timerId = "t-10")
+    assertEquals("the timer it started", "t-10", last.current()!!.timerId)
     last.clear()
     assertNull("cancelling or closing ends it", last.current())
   }

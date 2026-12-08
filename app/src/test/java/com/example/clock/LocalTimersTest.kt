@@ -1,6 +1,7 @@
 package com.example.clock
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -78,5 +79,32 @@ class LocalTimersTest {
 
     val ringing = done(LocalTimers.ring(timers, "c", later(120_000L))).timers
     assertEquals("c", (LocalTimers.select(ringing) as LocalTimers.Selection.One).timer.id)
+  }
+
+  @Test fun `a correction replaces the previous timer, ringing or not, and keeps it when the new one is refused`() {
+    val first = done(LocalTimers.start(emptyList(), "a", 600, "pasta", t0)).timers
+    val replaced = done(LocalTimers.replace(first, "a", "b", 900, "pasta", later(5_000L)))
+    assertEquals(listOf("b"), replaced.timers.map { it.id })
+    assertEquals(900_000L, replaced.timer.remaining(later(5_000L)))
+
+    val ringing = done(LocalTimers.ring(first, "a", later(600_000L))).timers
+    assertEquals(listOf("c"), done(LocalTimers.replace(ringing, "a", "c", 60, "", later(600_000L))).timers.map { it.id })
+
+    assertEquals("gone: only the new one", listOf("a", "d"), done(LocalTimers.replace(first, "x", "d", 60, "", t0)).timers.map { it.id })
+    assertEquals(listOf("a", "e"), done(LocalTimers.replace(first, null, "e", 60, "", t0)).timers.map { it.id })
+    assertTrue(LocalTimers.replace(first, "a", "f", 0, "", t0) is LocalTimers.Change.Rejected)
+  }
+
+  @Test fun `starting the app repairs only running or ringing timers, and a timer past its end is not armed`() {
+    val running = done(LocalTimers.start(emptyList(), "a", 60, "", t0))
+    assertTrue(LocalTimers.needsRearm(running.timers))
+    val paused = done(LocalTimers.pause(running.timers, "a", later(1_000L))).timers
+    assertFalse(LocalTimers.needsRearm(paused))
+    assertFalse(LocalTimers.needsRearm(emptyList()))
+    assertTrue(LocalTimers.needsRearm(done(LocalTimers.ring(running.timers, "a", later(60_000L))).timers))
+
+    assertFalse(LocalTimers.pastDue(running.timer, later(59_000L)))
+    assertTrue("its alarm already went off", LocalTimers.pastDue(running.timer, later(60_000L)))
+    assertFalse("paused", LocalTimers.pastDue(paused.single(), later(120_000L)))
   }
 }

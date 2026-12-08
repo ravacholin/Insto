@@ -15,6 +15,10 @@
     <!-- Exact alarms (temporary modes, deferred orders). Without declaring it, «Alarms & reminders» shows the switch
          greyed out and the person cannot grant it. -->
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <!-- 1.54.0: Insto's timers ring like the Reloj's. From Android 13 it is granted at install and cannot be revoked, so
+         canScheduleExactAlarms() is true without asking; only an exact alarm may start the ringing service from the
+         background. Insto is not distributed through Play, whose policy limits it to alarm and calendar apps. -->
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.WRITE_SETTINGS" />

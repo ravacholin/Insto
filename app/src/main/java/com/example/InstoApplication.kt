@@ -55,6 +55,9 @@ open class InstoApplication:Application() {
   // «Callar alarma con la voz» (1.25.0): an alarm volume left lowered by a process that died is restored.
   runCatching {com.example.alarmvoice.AlarmVolumeDucker.restoreLeftover(this)}
   runCatching {com.example.clock.TimerAlarmVolume.restore(this)}
+  // 1.54.0: a timer that rang when the process died, or whose alarm a force stop dropped, is armed (or rings) again
+  // now, off the main thread, and not only at the next boot or update. Nothing runs when no timer runs or rings.
+  BackgroundScope.scope.launch { runCatching { com.example.clock.LocalClockController.rearmOnStart(this@InstoApplication) } }
  }
  /**
   * Memory pressure: the shared Vosk model (~40 MB native) is closed if nothing is using it. A lease in use (a ringing

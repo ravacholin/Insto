@@ -188,7 +188,8 @@ internal class PanelActionResults(
       )
     } else decorate(command, result, observation, card)
     return if (correction == null || observation.verdict == OutcomeVerdict.NOT_ACHIEVED) decorated
-      else decorated.copy(line = correction.summary, note = correction.note)
+      else decorated.copy(line = correction.summary, note = correction.note ?: (correction.previous as? PhoneCommand.Timer)
+        ?.takeIf { result.previousTimerGone }?.let(com.example.phone.ActionCorrectionParser::timerGone))
   }
 
   /**

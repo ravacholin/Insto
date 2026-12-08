@@ -1384,7 +1384,7 @@ class MainViewModel @JvmOverloads constructor(
       actionResults.probe(command)
       val started = monotonicClock()
       phoneExecutor.execute(command, confirmed, healthSession = session, reservation = reservation,
-        temporaryEdit = temporaryEditFor(command)).also {
+        temporaryEdit = temporaryEditFor(command), timerEdit = timerEditFor(command)).also {
         recordAssistantLatency(VoiceLatencyStage.DISPATCH, monotonicClock() - started)
       }
     } catch (error: Throwable) {
@@ -1443,6 +1443,7 @@ class MainViewModel @JvmOverloads constructor(
     fun current() = session == floatingGeneration && !floatingPaused
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
     val temporaryEdit = temporaryEditFor(command)
+    val timerEdit = timerEditFor(command)
     val running = executionScope.async {
       if (!current()) return@async null
       val reserved = ActionResources.acquire(command) ?: return@async ActionResources.busy()
@@ -1457,7 +1458,8 @@ class MainViewModel @JvmOverloads constructor(
         val started = monotonicClock()
         val id = journalTicket?.id ?: if (omniremote) UUID.randomUUID().toString() else null
         val result = phoneExecutor.execute(command, confirmed, executionId = id, foreground = omniremote,
-          healthSession = session, reservation = reserved, canLaunch = ::current, temporaryEdit = temporaryEdit)
+          healthSession = session, reservation = reserved, canLaunch = ::current, temporaryEdit = temporaryEdit,
+          timerEdit = timerEdit)
         recordAssistantLatency(VoiceLatencyStage.DISPATCH, monotonicClock() - started)
         if (journalTicket != null) {
           if (writeAhead) PanelHistory.finishDispatch(app, journalTicket, result)
@@ -1681,7 +1683,8 @@ class MainViewModel @JvmOverloads constructor(
     if (command !is PhoneCommand.MusicSearch) com.example.phone.MusicLearning.clear()
     if (!inWorkflow && command != proposals.proposalCommand && !instinctRoutine && result.confirmation == null &&
       com.example.phone.ActionCorrectionPolicy.correctable(command, result.outcome))
-      correctable.remember(command, PanelHistory.lastIssued?.takeIf { it.command == command }?.id, result.modeLease?.id)
+      correctable.remember(command, PanelHistory.lastIssued?.takeIf { it.command == command }?.id, result.modeLease?.id,
+        result.timerId)
     // Stopped only by the lock screen: the same interpreted command runs again once unlocked, with the same checks.
     val heldForUnlock = !inWorkflow && command != proposals.proposalCommand && !instinctRoutine &&
       com.example.phone.UnlockThenResume.lockedOnly(result)
@@ -1791,7 +1794,7 @@ class MainViewModel @JvmOverloads constructor(
     val voiceCorrection = lastAction?.let { actionCorrections.parse(text, it.command, correctable.elapsed() ?: 0) }
     correctable.newRequest(isCorrection = voiceCorrection != null)
     if (voiceCorrection != null && lastAction != null)
-      return runCorrection(voiceCorrection.copy(leaseId = lastAction.leaseId), lastAction.historyId, text)
+      return runCorrection(voiceCorrection.copy(leaseId = lastAction.leaseId, timerId = lastAction.timerId), lastAction.historyId, text)
     // «Otra vez», «lo mismo que ayer»: only the whole phrase, read locally (never Gemini); always shown to confirm.
     if (!pendingAction && activeWorkflow() == null && floatingState.value.sourceContext == null) {
       com.example.phone.ActionRepeatParser.parse(text)?.let { request -> offerRepeat(request); return true }
@@ -2027,6 +2030,10 @@ class MainViewModel @JvmOverloads constructor(
    */
   private fun temporaryEditFor(command: PhoneCommand): com.example.phone.TemporaryModeEdit? =
     pendingCorrection?.takeIf { it.command == command }?.temporaryEdit()
+
+  /** 1.54.0: a voice correction of an Insto timer replaces the timer the corrected action started. */
+  private fun timerEditFor(command: PhoneCommand): com.example.phone.TimerEdit? =
+    pendingCorrection?.takeIf { it.command == command }?.timerEdit()
 
   private fun runCorrection(correction: com.example.phone.ActionCorrection, historyId: String?, text: String): Boolean {
     learningPreview = null

@@ -41,12 +41,34 @@ Los demás se cuentan en el cuerpo («+2 en curso») y siguen disponibles en «A
 - **Temporizador que suena:** `TimerRingingService` muestra sus controles. El aviso en curso pasa al siguiente
   temporizador disponible. Con «+1 min», el temporizador que sonaba vuelve a estar en curso.
 
+## El temporizador que suena (1.54.0)
+
+- **Alarmas exactas.** Insto declara `USE_EXACT_ALARM` (además de `SCHEDULE_EXACT_ALARM`): desde Android 13
+  `canScheduleExactAlarms()` da `true` sin pedir nada. Solo una alarma exacta puede arrancar `TimerRingingService`
+  desde segundo plano en Android 12 o posterior.
+- **Respaldo.** Si Android igual no deja arrancar el servicio (`LocalClockController.startService` devuelve `false`
+  y lo anota en el Centro de salud, «Programación de alarmas»), se publica una notificación de respaldo con el
+  **mismo ID 51**: categoría «Insto · temporizador (respaldo)», importancia alta, sonido de alarma por defecto
+  (`USAGE_ALARM`, insistente hasta 10 minutos) y vibración, pantalla completa a `TimerRingingActivity`, el mismo
+  título y los mismos «Detener» y «+1 min». Al abrirse, `TimerRingingActivity` arranca el servicio si falta, y su
+  `startForeground` reemplaza el respaldo: nunca hay dos.
+- **Wakelock.** Entre la alarma y `TimerRingingService.onStartCommand` se toma un `PARTIAL_WAKE_LOCK`
+  («insto:temporizador», 10 s como mucho, `TimerWakeLock`), que se suelta cuando el servicio ya está en primer plano
+  y sonando.
+- **Arranque de la app.** `InstoApplication.onCreate` llama, fuera del hilo principal, a
+  `LocalClockController.rearmOnStart`: si hay temporizadores en marcha o sonando, `rearm()` los vuelve a armar o los
+  hace sonar (un proceso que murió mientras sonaba, una detención forzada). `fire()` y `rearm()` comparten el `lock`:
+  el que llega segundo encuentra el temporizador ya sonando y no hace nada.
+- **Foco de audio.** Cada sesión nueva pide `AUDIOFOCUS_GAIN_TRANSIENT` con atributos de alarma; la música se pausa
+  y vuelve sola al soltarlo en `endSession()`. Perder el foco no detiene el sonido.
+
 ## Cuándo se actualiza
 
 Sin sondeo. Se llama a `LiveUpdates.refresh` cuando cambia una fuente: cada guardado de `LocalClockController`
 (fuera de su `lock`), `TimerRingingService.stop()`, cada escritura del modo temporal y de la escena (empezar,
 corregir, terminar, vencer, reiniciar), el arranque y la actualización de la app (`LocalClockReceiver`, que ya
-recibe `BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`), el regreso a Insto y los interruptores de Ajustes.
+recibe `BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`), el arranque del proceso con temporizadores en marcha (1.54.0), el
+regreso a Insto y los interruptores de Ajustes.
 
 ## Botones y toque
 
