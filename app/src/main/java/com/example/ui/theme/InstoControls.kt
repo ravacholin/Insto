@@ -1,6 +1,27 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.stateDescription
+import com.example.ui.playHapticNow
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -378,3 +399,107 @@ internal class MinimumTouchSizeNode(var minimum: Dp) : Modifier.Node(), LayoutMo
     }
   }
 }
+
+/**
+ * «Mantener para confirmar» (1.49.0): the main button of a risky confirmation. It starts outlined (dark, its label and
+ * border in Paper); held down, a Paper fill crosses it left to right in [HOLD_TO_CONFIRM_MILLIS], linear (it is a meter,
+ * not an entrance), the label of the part already filled in Ink, and once full it looks like the primary button and
+ * confirms. A tick at a third and at two thirds, and the success touch when full ([PhaseHaptic]); let go before and
+ * the fill goes back in [InstoMotion.Short] with [InstoMotion.Exit] and nothing happens (the first time, the hint under
+ * it shakes a little). With reduced motion it still asks to hold, only without the way back. TalkBack: a button whose
+ * click confirms at once, described as «Mantené apretado para confirmar»; the hint adds no node. The progress is read
+ * only while drawing.
+ */
+@Composable
+fun HoldToConfirmButton(
+  label: String,
+  onConfirm: () -> Unit,
+  modifier: Modifier = Modifier,
+  shape: Shape = ButtonDefaults.shape,
+) {
+  val colors = androidx.compose.material3.MaterialTheme.colorScheme
+  val view = androidx.compose.ui.platform.LocalView.current
+  val reduced = rememberReducedMotion()
+  val scope = androidx.compose.runtime.rememberCoroutineScope()
+  val progress = remember { androidx.compose.animation.core.Animatable(0f) }
+  val interaction = remember { MutableInteractionSource() }
+  val confirm = androidx.compose.runtime.rememberUpdatedState(onConfirm)
+  val confirmed = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+  var shake by remember { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+  androidx.compose.foundation.layout.Column(modifier, verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+    androidx.compose.foundation.layout.Box(
+      androidx.compose.ui.Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .pressSink(interaction)
+        .indication(interaction, InstoIndication(shape))
+        .clip(shape)
+        .background(colors.surface)
+        .border(1.dp, colors.primary, shape)
+        .clearAndSetSemantics {
+          role = androidx.compose.ui.semantics.Role.Button
+          contentDescription = label
+          stateDescription = HOLD_TO_CONFIRM_STATE
+          onClick(label = label) {
+            if (confirmed.compareAndSet(false, true)) confirm.value()
+            true
+          }
+        }
+        .pointerInput(Unit) {
+          awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false)
+            if (confirmed.get()) return@awaitEachGesture
+            val press = androidx.compose.foundation.interaction.PressInteraction.Press(down.position)
+            interaction.tryEmit(press)
+            var ticks = (progress.value * 3).toInt().coerceAtMost(2)
+            val fill = scope.launch {
+              val left = ((1f - progress.value) * HOLD_TO_CONFIRM_MILLIS).toInt()
+              progress.animateTo(1f, androidx.compose.animation.core.tween(left, easing = androidx.compose.animation.core.LinearEasing)) {
+                val step = (value * 3).toInt().coerceAtMost(2)
+                while (ticks < step) { ticks++; view.playHapticNow(com.example.ui.PhaseHaptic.TICK) }
+              }
+              if (confirmed.compareAndSet(false, true)) {
+                view.playHapticNow(com.example.ui.PhaseHaptic.DOUBLE)
+                confirm.value()
+              }
+            }
+            val up = waitForUpOrCancellation()
+            interaction.tryEmit(if (up != null) androidx.compose.foundation.interaction.PressInteraction.Release(press)
+              else androidx.compose.foundation.interaction.PressInteraction.Cancel(press))
+            if (!fill.isCompleted && !confirmed.get()) {
+              fill.cancel()
+              if (shake == null) shake = 1
+              scope.launch {
+                if (reduced) progress.snapTo(0f)
+                else progress.animateTo(0f, androidx.compose.animation.core.tween(InstoMotion.Short, easing = InstoMotion.Exit))
+              }
+            }
+          }
+        },
+      contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+      val text = androidx.compose.material3.MaterialTheme.typography.labelLarge
+      val padding = ButtonDefaults.ContentPadding
+      androidx.compose.material3.Text(label, style = text, color = colors.primary, maxLines = 1, modifier = androidx.compose.ui.Modifier.padding(padding))
+      // The same label again in Ink, only over the part already filled.
+      androidx.compose.foundation.layout.Box(
+        androidx.compose.ui.Modifier.matchParentSize().drawWithContent {
+          val filled = size.width * progress.value
+          if (filled <= 0f) return@drawWithContent
+          clipRect(right = filled) {
+            drawRect(colors.primary)
+            this@drawWithContent.drawContent()
+          }
+        },
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+      ) {
+        androidx.compose.material3.Text(label, style = text, color = colors.onPrimary, maxLines = 1, modifier = androidx.compose.ui.Modifier.padding(padding))
+      }
+    }
+    androidx.compose.material3.Text(HOLD_TO_CONFIRM_HINT, style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+      color = colors.onSurfaceVariant, modifier = androidx.compose.ui.Modifier.shakeOn(shake, amplitude = 3.dp).clearAndSetSemantics {})
+  }
+}
+
+/** How long the main button of a risky confirmation is held (1.49.0). */
+const val HOLD_TO_CONFIRM_MILLIS = 650
+const val HOLD_TO_CONFIRM_HINT = "Mantené apretado"
+const val HOLD_TO_CONFIRM_STATE = "Mantené apretado para confirmar"

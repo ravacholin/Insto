@@ -43,6 +43,22 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.NowStrip
+import com.example.ui.NowRuler
+import com.example.ui.theme.Ash
+import com.example.ui.theme.Paper
+import com.example.ui.theme.Slate
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.drawText
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.RollingDigits
 import com.example.ui.theme.TextButton
@@ -88,6 +104,10 @@ fun NowStripView(
   // One stable sentence for TalkBack: the timer without its seconds, so a tick changes nothing it hears.
   val spokenLine = "Ahora: " + segments.joinToString(", ") { it.text }
   var discarding by remember { mutableStateOf<NowStrip.Item?>(null) }
+  // «Regla del tiempo» (1.49.0): not in the car, not with reduced motion, and only with something drawable.
+  val ruled = !single && !reduced && NowRuler.horizon(shown, now) != null
+  // A touch on the ruler: the row it points at flashes once (its id and a counter, so the same row can flash again).
+  var flash by remember { mutableStateOf<Pair<String, Int>?>(null) }
   Surface(
     shape = MaterialTheme.shapes.medium, color = colors.surface, contentColor = colors.onSurface,
     border = BorderStroke(1.dp, colors.outlineVariant),
@@ -120,6 +140,10 @@ fun NowStripView(
           Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = colors.onSurfaceVariant)
         }
       }
+      if (ruled) NowRulerView(shown, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp)) { id ->
+        if (!expanded) actions.onToggle()
+        flash = id to ((flash?.second ?: 0) + 1)
+      }
       AnimatedVisibility(
         expanded,
         enter = if (reduced) EnterTransition.None else
@@ -130,7 +154,7 @@ fun NowStripView(
             fadeOut(tween(InstoMotion.Short, easing = InstoMotion.Exit)),
       ) {
         Column(Modifier.padding(start = 12.dp, end = 4.dp, bottom = 4.dp)) {
-          shown.forEach { item -> NowRow(item, now, enabled, actions.onAct) { discarding = item } }
+          shown.forEach { item -> NowRow(item, now, enabled, actions.onAct, flash?.takeIf { it.first == item.id }?.second) { discarding = item } }
         }
       }
     }
@@ -151,9 +175,22 @@ fun NowStripView(
 }
 
 @Composable
-private fun NowRow(item: NowStrip.Item, now: Long, enabled: Boolean, onAct: (NowStrip.Item) -> Unit, onDiscard: () -> Unit) {
+private fun NowRow(item: NowStrip.Item, now: Long, enabled: Boolean, onAct: (NowStrip.Item) -> Unit, flashKey: Int?,
+  onDiscard: () -> Unit) {
   val colors = MaterialTheme.colorScheme
-  Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("now_row"), verticalAlignment = Alignment.CenterVertically) {
+  // 1.49.0: pointed at from the ruler, the row's outline flashes once in Paper, like a result card's success.
+  val flash = remember { androidx.compose.animation.core.Animatable(0f) }
+  LaunchedEffect(flashKey) {
+    if (flashKey == null) return@LaunchedEffect
+    flash.snapTo(1f)
+    flash.animateTo(0f, tween(ROW_FLASH_MILLIS, easing = InstoMotion.Emphasized))
+  }
+  Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).drawWithContent {
+    drawContent()
+    val alpha = flash.value
+    if (alpha > 0f) drawRoundRect(colors.onSurface.copy(alpha = alpha), style = Stroke(1.dp.toPx()),
+      cornerRadius = CornerRadius(2.dp.toPx()))
+  }.testTag("now_row"), verticalAlignment = Alignment.CenterVertically) {
     Text(NowStrip.rowText(item, now), style = MaterialTheme.typography.bodyMedium, maxLines = 2,
       overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     if (item.kind == NowStrip.Kind.TIMER) {
@@ -170,6 +207,81 @@ private fun NowRow(item: NowStrip.Item, now: Long, enabled: Boolean, onAct: (Now
     }
     if (item.kind == NowStrip.Kind.PENDING) {
       TextButton(onClick = onDiscard, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Descartar") }
+    }
+  }
+}
+
+/** The flash of a row pointed at from the ruler, as long as a result card's (1.49.0). */
+private const val ROW_FLASH_MILLIS = 600
+
+/**
+ * «Regla del tiempo» (1.49.0): 28 dp under the line. A 1 dp base with a tick every 15 minutes (Slate) and every hour
+ * (Ash, taller), «ahora» at the left and the hour every 1, 2 or 3 hours; over it what is running ([NowRuler]). It
+ * redraws once a second from its own clock, read only while drawing, so no row recomposes; a new scale comes in over
+ * [InstoMotion.Medium]. A touch near a mark (24 dp) opens the strip and flashes that row. Decorative for TalkBack.
+ */
+@Composable
+private fun NowRulerView(items: List<NowStrip.Item>, modifier: Modifier = Modifier, onPoint: (String) -> Unit) {
+  val colors = MaterialTheme.colorScheme
+  val clock = remember { mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(Unit) {
+    while (true) {
+      clock.longValue = System.currentTimeMillis()
+      delay(1_000L - clock.longValue % 1_000L)
+    }
+  }
+  val target by remember(items) { androidx.compose.runtime.derivedStateOf { NowRuler.horizon(items, clock.longValue) ?: NowRuler.MIN_HORIZON } }
+  val horizon = androidx.compose.animation.core.animateFloatAsState(target.toFloat(),
+    tween(InstoMotion.Medium, easing = InstoMotion.Emphasized), label = "now_ruler_scale")
+  val measurer = androidx.compose.ui.text.rememberTextMeasurer()
+  val label = MaterialTheme.typography.labelSmall.copy(color = Ash)
+  val point by androidx.compose.runtime.rememberUpdatedState(onPoint)
+  Canvas(modifier.fillMaxWidth().height(28.dp).clearAndSetSemantics {}.pointerInput(items) {
+    detectTapGestures { tap ->
+      val ruler = NowRuler.build(items, System.currentTimeMillis(), horizonMillis = horizon.value.toLong()) ?: return@detectTapGestures
+      NowRuler.nearest(ruler, tap.x / size.width, 24.dp.toPx() / size.width)?.let { point(it.id) }
+    }
+  }) {
+    val ruler = NowRuler.build(items, clock.longValue, horizonMillis = horizon.value.toLong()) ?: return@Canvas
+    val base = 16.dp.toPx()
+    val w = size.width
+    drawRect(colors.outlineVariant, topLeft = Offset(0f, base), size = Size(w, 1.dp.toPx()))
+    val now = measurer.measure("ahora", label)
+    drawText(now, topLeft = Offset(0f, base + 2.dp.toPx()))
+    val clear = now.size.width + 8.dp.toPx()
+    ruler.ticks.forEach { tick ->
+      val x = tick.x * w
+      val tall = if (tick.hour) 6.dp.toPx() else 3.dp.toPx()
+      drawRect(if (tick.hour) Ash else Slate, topLeft = Offset(x, base - tall), size = Size(1.dp.toPx(), tall))
+      tick.label?.let { text ->
+        val laid = measurer.measure(text, label)
+        val left = (x - laid.size.width / 2f).coerceAtMost(w - laid.size.width)
+        if (left > clear) drawText(laid, topLeft = Offset(left, base + 2.dp.toPx()))
+      }
+    }
+    val line = 2.dp.toPx()
+    val dash = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx()))
+    ruler.marks.forEach { mark ->
+      val end = mark.endX * w
+      when (mark.kind) {
+        NowRuler.Kind.TIMER -> {
+          // A 12 dp notch with a 4 dp head: the cursor of a timer.
+          drawRect(Paper, topLeft = Offset(end - 0.5.dp.toPx(), base - 12.dp.toPx()), size = Size(1.dp.toPx(), 12.dp.toPx()))
+          drawRect(Paper, topLeft = Offset(end - 2.dp.toPx(), base - 16.dp.toPx()), size = Size(4.dp.toPx(), 4.dp.toPx()))
+        }
+        NowRuler.Kind.SPAN, NowRuler.Kind.OPEN -> {
+          drawLine(Paper, Offset(0f, base), Offset(end, base), strokeWidth = line, pathEffect = if (mark.dashed) dash else null)
+          if (mark.kind == NowRuler.Kind.SPAN && !mark.arrow) {
+            drawRect(Paper, topLeft = Offset(end - 0.5.dp.toPx(), base - 6.dp.toPx()), size = Size(1.dp.toPx(), 6.dp.toPx()))
+          }
+        }
+      }
+      if (mark.arrow) {
+        // Past the edge: a 4 dp arrowhead.
+        val tip = w
+        val a = 4.dp.toPx()
+        drawPath(Path().apply { moveTo(tip, base); lineTo(tip - a, base - a); lineTo(tip - a, base + a); close() }, Paper)
+      }
     }
   }
 }

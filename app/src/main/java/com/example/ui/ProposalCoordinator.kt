@@ -36,6 +36,8 @@ internal class ProposalCoordinator(private val app: Application, private val hos
     /** Prepares [commands] as a workflow and, when it still needs it, confirms and starts it. */
     fun startConfirmedWorkflow(commands: List<PhoneCommand>)
     fun retainDecisionRequest(message: String)
+    /** «Mantener para confirmar» (1.49.0) is on in Ajustes. */
+    fun confirmHoldEnabled(): Boolean = true
   }
 
   /** Instinct's proposal shown as the pending confirmation; executes only through [InstinctProposalCenter.claim]. */
@@ -75,7 +77,7 @@ internal class ProposalCoordinator(private val app: Application, private val hos
     val shown = activeProposal?.takeIf { host.confirmation == it.command }
     if (shown != null) {
       activeProposal = null; host.confirmation = null
-      host.state = host.state.copy(needsConfirmation = false, status = null)
+      host.state = host.state.copy(needsConfirmation = false, confirmHold = false, status = null)
     }
     (listOfNotNull(shown) + waitingProposals).forEach { InstinctProposalCenter.handBack(app, it) }
     waitingProposals.clear()
@@ -168,7 +170,10 @@ internal class ProposalCoordinator(private val app: Application, private val hos
     activeProposal = proposal
     host.confirmation = proposal.command
     InstinctProposalCenter.report(app, proposal.id, AckEntry(AckKind.WAITING, proposal.order, gate.reason))
-    host.state = host.state.copy(needsConfirmation = true, queryPreview = false, error = null,
+    // 1.49.0: held when the proposal (a routine: any of its steps) leaves the phone or cannot be undone.
+    val hold = host.confirmHoldEnabled() && com.example.phone.ConfirmHoldPolicy.requiresHold(
+      runCatching { InstinctProposalCenter.steps(app, proposal.command) }.getOrNull() ?: listOf(proposal.command))
+    host.state = host.state.copy(needsConfirmation = true, confirmHold = hold, queryPreview = false, error = null,
       proposalsWaiting = waitingProposals.size,
       status = "Instinct propone: ${proposal.summary}. $blocker Confirmá o decí dale para hacerlo; si no, cancelala.")
   }

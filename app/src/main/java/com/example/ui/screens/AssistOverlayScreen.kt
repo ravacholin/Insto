@@ -134,6 +134,11 @@ import com.example.ui.components.PhaseGlyph
 import com.example.ui.theme.RollingDigits
 import com.example.ui.components.ResultCard
 import com.example.ui.components.AnswerCard
+import com.example.ui.components.wordFlightLayer
+import com.example.ui.theme.voiceLight
+import com.example.ui.theme.dither
+import com.example.ui.theme.voiceLightOrigin
+import com.example.ui.components.wordFlightViewport
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -344,9 +349,18 @@ fun AssistOverlayScreen(
       shadowElevation = 0.dp,
       onClick = {},
     ) {
+      // 1.49.0: the words of the phrase that fly to the result card, drawn over the whole panel. Not with reduced motion.
+      val wordFlight = remember(reducedMotion) { if (reducedMotion) null else com.example.ui.components.WordFlight() }
+      val flightMeasurer = androidx.compose.ui.text.rememberTextMeasurer()
+      // «Luz de voz» (1.49.0): a faint light under the microphone follows the voice; a still grain over the panel.
+      val lightAnchor = remember(reducedMotion) { if (reducedMotion) null else com.example.ui.theme.VoiceLightAnchor() }
+      val floatingLevel = LocalFloatingLevel.current
+      val voiceLight = com.example.ui.theme.rememberVoiceLight(capturing = listening || recording, reduced = reducedMotion,
+        level = { floatingLevel?.value ?: state.amplitude })
+      androidx.compose.runtime.CompositionLocalProvider(com.example.ui.components.LocalWordFlight provides wordFlight) {
       Column(
         // The panel changes size on the house curve (1.42.0), like everything that comes in.
-        Modifier.heightIn(max = 640.dp)
+        Modifier.voiceLight(voiceLight, lightAnchor).wordFlightLayer(wordFlight, flightMeasurer).heightIn(max = 640.dp)
           .animateContentSize(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
@@ -359,7 +373,8 @@ fun AssistOverlayScreen(
         // Everything transient sits here, above the fixed input row. Its edges fade while there is more (1.42.0).
         val contentScroll = rememberScrollState()
         Column(
-          Modifier.weight(1f, fill = false).block(1).scrollFade(contentScroll).verticalScroll(contentScroll),
+          Modifier.weight(1f, fill = false).block(1).scrollFade(contentScroll).wordFlightViewport(wordFlight)
+            .verticalScroll(contentScroll),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
           state.sourceContext?.let { reference ->
@@ -485,7 +500,11 @@ fun AssistOverlayScreen(
           if (state.needsConfirmation && idleControls) {
             Row(Modifier.revealIn(0), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
               // A reminder that cannot work yet (1.38.0) offers only «Cancelar»; the reason and its fix are above.
-              if (!state.reminderBlocked) Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
+              // 1.49.0: a risky confirmation (a call, a message, a deletion…) asks to hold instead of a tap.
+              if (!state.reminderBlocked && state.confirmHold && !state.reminderPreview && !state.queryPreview) {
+                com.example.ui.theme.HoldToConfirmButton(stringResource(R.string.overlay_confirm), onConfirm = { onConfirm(true) },
+                  shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).testTag("overlay_confirm_hold"))
+              } else if (!state.reminderBlocked) Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
                 modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
                 Text(stringResource(when {
                   state.reminderPreview -> R.string.overlay_save_reminder
@@ -569,6 +588,7 @@ fun AssistOverlayScreen(
           onClose = onDismissOverlay,
           onTouchCard = onTouchCard,
           extras = extras,
+          closing = { motion?.closing == true },
         )
 
         if (textFocused && (listening || recording)) {
@@ -627,7 +647,9 @@ fun AssistOverlayScreen(
           onScreenshot = onScreenshot,
           onMicrophone = { focus.clearFocus(); keyboard?.hide(); onMicrophone() },
           onSend = onSend,
+          micAnchor = lightAnchor,
         )
+      }
       }
     }
     // Closing (1.42.0): the panel takes no more touches while it leaves.
@@ -1015,9 +1037,13 @@ private fun StatusSpace(
   onClose: () -> Unit = {},
   onTouchCard: () -> Unit = {},
   extras: com.example.ui.PanelExtrasCallbacks = com.example.ui.PanelExtrasCallbacks(),
+  /** 1.49.0: the panel is leaving; then the card does not dissolve (the panel's exit is the card's). */
+  closing: () -> Boolean = { false },
 ) {
   val colors = MaterialTheme.colorScheme
   val busy = state.mode == FloatingMode.SENDING
+  val reducedMotion = rememberReducedMotion()
+  val sdk = android.os.Build.VERSION.SDK_INT
   // One sampler for the whole status area: the wave keeps its history when the line above it changes.
   val waveClock = rememberWaveClock(
     capturing = state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING,
@@ -1059,11 +1085,20 @@ private fun StatusSpace(
       }
     },
     // Like a departures board: the new line comes up from below, the old one leaves upwards.
+    // 1.49.0: a result card that leaves with the panel open dissolves in a dither instead ([StatusDissolve]); it stays
+    // until its own dissolve ends (finite: [StatusDissolve.OUT_MILLIS]) and what comes in waits until it is halfway.
+    // An undo's card builds itself up with the same dither, so it starts at once and draws itself in.
     transitionSpec = {
-      (slideInVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) { it / 2 } +
-        fadeIn(tween(InstoMotion.Medium))) togetherWith
-        (slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it / 3 } +
-          fadeOut(tween(InstoMotion.Short))) using PanelSizeTransform(clip = false)
+      val dissolve = com.example.ui.StatusDissolve.dissolvesOut(initialState is StatusContent.Result, closing(), sdk, reducedMotion)
+      val assemble = com.example.ui.StatusDissolve.assemblesIn((targetState as? StatusContent.Result)?.card?.isUndo == true,
+        initialState is StatusContent.Result, closing(), sdk, reducedMotion)
+      val delay = if (dissolve) com.example.ui.StatusDissolve.IN_DELAY_MILLIS else 0
+      val enter = if (assemble) EnterTransition.None else
+        slideInVertically(tween(InstoMotion.Medium, delayMillis = delay, easing = InstoMotion.Emphasized)) { it / 2 } +
+          fadeIn(tween(InstoMotion.Medium, delayMillis = delay))
+      val exit = if (dissolve) ExitTransition.KeepUntilTransitionsFinished else
+        slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it / 3 } + fadeOut(tween(InstoMotion.Short))
+      enter togetherWith exit using PanelSizeTransform(clip = false)
     },
     contentKey = {
       when (it) {
@@ -1079,7 +1114,8 @@ private fun StatusSpace(
     label = "overlay_status",
   ) { shown ->
     when (shown) {
-      is StatusContent.Result -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      is StatusContent.Result -> Column(verticalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier.dither(rememberDissolve(this, shown.card.isUndo, sdk, reducedMotion, closing))) {
         ResultCard(
           card = shown.card,
           primaryLabel = if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null)
@@ -1162,6 +1198,45 @@ private fun StatusSpace(
         }
         if (shown.wave) Waveform(state, waveClock)
       }
+    }
+  }
+}
+
+/**
+ * The dither of a result card in the status area (1.49.0): its dissolve on the way out, read from its own
+ * [AnimatedVisibilityScope.transition] ([StatusDissolve.OUT_MILLIS], Exit) and, for an undo's card that comes in, its
+ * build-up ([StatusDissolve.IN_MILLIS], Emphasized, after [StatusDissolve.IN_DELAY_MILLIS]). Null when it never
+ * dissolves (before Android 13, reduced motion): today's transition.
+ */
+@Composable
+private fun rememberDissolve(
+  scope: androidx.compose.animation.AnimatedVisibilityScope,
+  undo: Boolean,
+  sdk: Int,
+  reduced: Boolean,
+  closing: () -> Boolean,
+): androidx.compose.runtime.State<Float>? {
+  if (sdk < com.example.ui.StatusDissolve.MIN_SDK || reduced) return null
+  val transition = scope.transition
+  // Entering (not the area's first content) as an undo's card: built up with the dither.
+  val assemble = remember {
+    undo && transition.currentState == androidx.compose.animation.EnterExitState.PreEnter &&
+      com.example.ui.StatusDissolve.assemblesIn(true, true, closing(), sdk, reduced)
+  }
+  return transition.animateFloat(
+    transitionSpec = {
+      if (targetState == androidx.compose.animation.EnterExitState.PostExit)
+        tween(com.example.ui.StatusDissolve.OUT_MILLIS, easing = InstoMotion.Exit)
+      else tween(com.example.ui.StatusDissolve.IN_MILLIS, delayMillis = com.example.ui.StatusDissolve.IN_DELAY_MILLIS,
+        easing = InstoMotion.Emphasized)
+    },
+    label = "result_dither",
+  ) { state ->
+    when (state) {
+      androidx.compose.animation.EnterExitState.PreEnter -> if (assemble) 1f else 0f
+      androidx.compose.animation.EnterExitState.Visible -> 0f
+      // Closing: the panel's exit carries the card, which stays whole.
+      androidx.compose.animation.EnterExitState.PostExit -> if (closing()) 0f else 1f
     }
   }
 }
@@ -1291,6 +1366,8 @@ private fun InputRow(
   onMicrophone: () -> Unit,
   onSend: () -> Unit,
   modifier: Modifier = Modifier,
+  /** 1.49.0: the microphone, wherever it is, is where the voice light rises from. */
+  micAnchor: com.example.ui.theme.VoiceLightAnchor? = null,
 ) {
   val micEnabled = !busy && !recording && !listening && state.attachment == null
   // The microphone becomes «Enviar» once there is written text.
@@ -1304,7 +1381,7 @@ private fun InputRow(
       Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         FilledIconButton(
           onClick = onMicrophone, enabled = micEnabled, shape = MaterialTheme.shapes.large,
-          modifier = Modifier.size(112.dp).testTag("overlay_microphone"),
+          modifier = Modifier.size(112.dp).voiceLightOrigin(micAnchor).testTag("overlay_microphone"),
         ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone), modifier = Modifier.size(52.dp)) }
       }
     }
@@ -1336,10 +1413,11 @@ private fun InputRow(
       if (showMic && !bigMic && role != PrimaryRole.TALK) {
         FilledTonalIconButton(
           onClick = onMicrophone, enabled = micEnabled,
-          modifier = Modifier.size(48.dp).testTag("overlay_microphone"),
+          modifier = Modifier.size(48.dp).voiceLightOrigin(micAnchor).testTag("overlay_microphone"),
         ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone)) }
       }
-      if (role == PrimaryRole.TALK) PrimaryButton(role, enabled = micEnabled, busy = false, reducedMotion, onMicrophone)
+      if (role == PrimaryRole.TALK) PrimaryButton(role, enabled = micEnabled, busy = false, reducedMotion, onMicrophone,
+        modifier = Modifier.voiceLightOrigin(micAnchor))
       else PrimaryButton(role, enabled = canSend && !busy, busy = busy, reducedMotion, onSend)
     }
   }

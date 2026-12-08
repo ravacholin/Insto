@@ -54,6 +54,7 @@ class AssistantPreferencesRepository(private val context: Context) {
     val FOLLOW_UP_LISTENING = stringPreferencesKey("follow_up_listening")
     val HABIT_SUGGESTIONS = booleanPreferencesKey("habit_suggestions")
     val HABIT_SUGGESTIONS_MUTED = stringPreferencesKey("habit_suggestions_muted")
+    val CONFIRM_HOLD = booleanPreferencesKey("confirm_hold")
     val RECENT_LOGS = stringPreferencesKey("recent_logs_json")
   }
 
@@ -179,6 +180,10 @@ class AssistantPreferencesRepository(private val context: Context) {
     context.assistantDataStore.edit { it[Keys.FOLLOW_UP_LISTENING] = mode.name }
   }
 
+  suspend fun setConfirmHold(enabled: Boolean) {
+    context.assistantDataStore.edit { it[Keys.CONFIRM_HOLD] = enabled }
+  }
+
   suspend fun setHabitSuggestions(enabled: Boolean) {
     context.assistantDataStore.edit { it[Keys.HABIT_SUGGESTIONS] = enabled }
     // Insto Ambient (1.47.0) follows the same switch: off, it stops learning at once.
@@ -269,6 +274,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       "early_transcription" to BackupType.BOOLEAN, "local_transcription_fallback" to BackupType.BOOLEAN,
       "answer_speech" to BackupType.STRING, "habit_suggestions" to BackupType.BOOLEAN,
       "habit_suggestions_muted" to BackupType.STRING, "follow_up_listening" to BackupType.STRING,
+      "confirm_hold" to BackupType.BOOLEAN,
     )
   }
 
@@ -360,6 +366,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       followUpListening = com.example.phone.FollowUpMode.of(prefs[Keys.FOLLOW_UP_LISTENING]),
       habitSuggestions = prefs[Keys.HABIT_SUGGESTIONS] ?: true,
       habitSuggestionsMuted = com.example.phone.HabitSuggestions.decodeMuted(prefs[Keys.HABIT_SUGGESTIONS_MUTED]),
+      confirmHold = prefs[Keys.CONFIRM_HOLD] ?: true,
     )
   }
 

@@ -218,6 +218,11 @@ internal fun AssistantSettingsScreen(
           Text(if (system.isDefaultAssistant) "Cambiar asistente" else "Elegir asistente")
         }
       },
+      SettingsEntry("panel", "Panel",
+        if (prefs.confirmHold) "Mantener para confirmar: activo" else "Mantener para confirmar: desactivado",
+        "panel confirmar mantener apretado llamadas mensajes borrados") {
+        PanelSettingsSection(prefs)
+      },
       SettingsEntry("screen", screenTitle, screenStatus,
         "pantalla captura imagen apps excluidas") {
         ScreenshotSettingsSection()
