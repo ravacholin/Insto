@@ -4,6 +4,7 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
+import android.os.Build
 import androidx.test.core.app.ApplicationProvider
 import com.example.clock.LocalClockController
 import org.junit.Assert.assertEquals
@@ -18,13 +19,13 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [35, 36])
+@Config(application = Application::class, sdk = [24, 35, 36])
 class LiveUpdateNotificationTest {
   private val app = ApplicationProvider.getApplicationContext<Application>()
   private val manager get() = app.getSystemService(NotificationManager::class.java)
 
   @Test fun ordinaryNotificationFollowsTheTimerOnAndroidWithoutPromotion() {
-    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    if (Build.VERSION.SDK_INT >= 33) shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     LocalClockController.startTimer(app, 120, "Pasta")
     LocalClockController.startTimer(app, 240, "Arroz")
     val first = LocalClockController.timers(app).first { it.label == "Pasta" }.id
@@ -53,7 +54,9 @@ class LiveUpdateNotificationTest {
     assertNull(published())
   }
 
-  @Test fun grantingNotificationPermissionPublishesAnExistingTimer() {
+  @Test
+  @Config(sdk = [35, 36])
+  fun grantingNotificationPermissionPublishesAnExistingTimer() {
     shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
     LocalClockController.startTimer(app, 120, "Pasta")
     assertNull(published())

@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.provider.Settings
+import androidx.core.os.HandlerCompat
 import com.example.clock.LocalClockController
 import com.example.ui.NowStrip
 import com.example.ui.NowStripSources
@@ -146,7 +147,7 @@ object LiveUpdates {
     val app = context.applicationContext
     runCatching {
       handler.removeCallbacksAndMessages(token)
-      handler.postDelayed({ publishNow(app) }, token, DELAY_MS)
+      HandlerCompat.postDelayed(handler, { publishNow(app) }, token, DELAY_MS)
     }
   }
 
