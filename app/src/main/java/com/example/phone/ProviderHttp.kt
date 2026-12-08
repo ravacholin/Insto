@@ -191,7 +191,7 @@ internal object ProviderHttp {
   private fun OkHttpClient.with(transport: Interceptor?): OkHttpClient =
     if (transport == null) this else newBuilder().addInterceptor(transport).build()
 
-  /** Response of a bounded GET. Header names are lower case; only the first value of each is kept. */
+  /** Response of a bounded exchange. Header names are lower case; only the first value of each is kept. */
   class BoundedResponse(val code: Int, val headers: Map<String, String>, val body: ByteArray)
 
   class ResponseTooLarge : IOException("Respuesta demasiado grande")
@@ -209,14 +209,33 @@ internal object ProviderHttp {
     transport: Interceptor? = null,
   ): BoundedResponse {
     val limits = Limits(connectMillis, connectMillis, readMillis, (connectMillis + readMillis).toLong())
-    val request = Request.Builder().url(url).get()
+    return bounded("GET", url, headers, null, limits, maxBytes, transport)
+  }
+
+  /** A bounded exchange for an API that needs status, headers and a small response on every HTTP outcome. */
+  suspend fun bounded(
+    method: String,
+    url: String,
+    headers: Map<String, String>,
+    body: RequestBody?,
+    limits: Limits,
+    maxBytes: Int,
+    transport: Interceptor? = null,
+    retainErrorStatus: Boolean = false,
+  ): BoundedResponse {
+    val request = Request.Builder().url(url).method(method, body)
       .tag(Limits::class.java, limits)
       .apply { headers.forEach { (name, value) -> header(name, value) } }
       .build()
     return execute(dataClient.with(transport), request, limits) { response ->
-      val declared = response.body?.contentLength() ?: -1L
-      if (declared > maxBytes) throw ResponseTooLarge()
-      val body = response.body?.byteStream()?.use { it.readBounded(maxBytes) { ResponseTooLarge() } } ?: byteArrayOf()
+      val body = try {
+        val declared = response.body?.contentLength() ?: -1L
+        if (declared > maxBytes) throw ResponseTooLarge()
+        response.body?.byteStream()?.use { it.readBounded(maxBytes) { ResponseTooLarge() } } ?: byteArrayOf()
+      } catch (e: IOException) {
+        if (!retainErrorStatus || response.isSuccessful) throw e
+        byteArrayOf()
+      }
       val names = response.headers.names().associate { name -> name.lowercase(java.util.Locale.ROOT) to response.headers[name].orEmpty() }
       BoundedResponse(response.code, names, body)
     }
@@ -294,12 +313,17 @@ internal object ProviderHttp {
   /**
    * The wait a `Retry-After` header asks for, in milliseconds, read only on 429 and 503 (elsewhere it is not a quota
    * or overload signal). Accepts delta-seconds and an HTTP date; null when absent, invalid or already past. Capped
-   * at [MAX_RETRY_AFTER_MILLIS] so a broken header can never park a circuit for hours.
+   * at [maximum], which defaults to [MAX_RETRY_AFTER_MILLIS].
    */
-  fun retryAfterMillis(code: Int, value: String?, nowMillis: Long = System.currentTimeMillis()): Long? {
+  fun retryAfterMillis(
+    code: Int,
+    value: String?,
+    nowMillis: Long = System.currentTimeMillis(),
+    maximum: Long = MAX_RETRY_AFTER_MILLIS,
+  ): Long? {
     if (code != 429 && code != 503) return null
     val text = value?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-    val millis = text.toLongOrNull()?.takeIf { it >= 0 }?.let { minOf(it, MAX_RETRY_AFTER_MILLIS / 1000) * 1000 }
+    val millis = text.toLongOrNull()?.takeIf { it >= 0 }?.let { minOf(it, maximum / 1000) * 1000 }
       ?: runCatching {
         // minSdk 24: no java.time. The IMF-fixdate of RFC 9110, always in GMT.
         java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US)
@@ -307,7 +331,7 @@ internal object ProviderHttp {
           .parse(text)!!.time - nowMillis
       }.getOrNull()
       ?: return null
-    return millis.takeIf { it > 0 }?.coerceAtMost(MAX_RETRY_AFTER_MILLIS)
+    return millis.takeIf { it > 0 }?.coerceAtMost(maximum)
   }
 
   const val MAX_RETRY_AFTER_MILLIS = 15 * 60_000L

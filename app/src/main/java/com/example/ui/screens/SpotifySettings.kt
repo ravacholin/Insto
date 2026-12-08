@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,72 +19,155 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import android.content.Intent
-import android.provider.Settings
-import com.example.phone.InstinctReadiness
 import com.example.phone.SpotifyAccount
+import com.example.phone.SpotifyConnectionCheck
+import com.example.phone.SpotifyDeviceStatus
+import com.example.phone.SpotifyDiagnostics
 import com.example.phone.SpotifyLogin
 import com.example.phone.SpotifyPkce
+import com.example.phone.SpotifyProblem
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsGroupHeader
 import com.example.ui.theme.OutlinedButton
 import com.example.ui.theme.TextButton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import org.json.JSONObject
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Ajustes › Spotify (1.50.1): the person's own Spotify app, so that «reproducí Billordo en Spotify» plays. */
+private data class SpotifySettingsStatus(
+  val clientId: String?,
+  val linked: Boolean,
+  val missingScopes: Boolean,
+  val expired: Boolean,
+  val confirmed: Boolean,
+  val lastError: JSONObject?,
+)
+
 @Composable
 internal fun SpotifySettingsSection() {
   val context = LocalContext.current.applicationContext
   val account = remember(context) { SpotifyAccount(context) }
+  val diagnostics = remember(context) { SpotifyDiagnostics(context) }
   val scope = rememberCoroutineScope()
   val login by SpotifyLogin.state.collectAsState()
-  var linked by remember { mutableStateOf<Boolean?>(null) }
+  val revision by SpotifyDiagnostics.changes.collectAsState()
+  var status by remember { mutableStateOf<SpotifySettingsStatus?>(null) }
   var clientId by remember { mutableStateOf("") }
+  var checking by remember { mutableStateOf(false) }
+  var check by remember { mutableStateOf<SpotifyConnectionCheck?>(null) }
   var message by remember { mutableStateOf<String?>(null) }
-  LaunchedEffect(login) {
-    val (isLinked, saved) = withContext(Dispatchers.IO) { account.linked() to account.clientId() }
-    linked = isLinked
-    if (clientId.isEmpty()) clientId = saved.orEmpty()
-  }
-  SettingsDescription("Spotify no reproduce lo que le piden otras apps por nombre: solo abre su búsqueda. Con tu cuenta " +
-    "conectada, Insto le pregunta a Spotify qué es lo que pediste («Billordo») y le abre ese tema, que Spotify sí reproduce. " +
-    "La cuenta se usa solo para buscar y leer tus playlists; Insto no ve tu contraseña.")
-  SettingsGroupHeader("Cómo conectarla (una sola vez)")
-  SettingsDescription("1. Entrá a developer.spotify.com/dashboard con tu cuenta de Spotify (sirve «Continuar con Facebook») " +
-    "y tocá «Create app».\n2. En «Redirect URIs» poné exactamente ${SpotifyPkce.REDIRECT} y marcá «Web API».\n" +
-    "3. Copiá el «Client ID» de la app, pegalo acá y tocá «Conectar».\nSpotify exige que la cuenta dueña de esa app sea Premium.")
-  OutlinedTextField(clientId, { clientId = it.trim().take(64) }, Modifier.fillMaxWidth().testTag("spotify_client_id"), singleLine = true,
-    label = { Text("Client ID") })
-  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-    OutlinedButton(onClick = {
-      val id = clientId
-      scope.launch { message = withContext(Dispatchers.IO) { SpotifyLogin.start(context, id) } }
-    },
-      enabled = SpotifyPkce.validClientId(clientId) && login != SpotifyLogin.State.Waiting) {
-      Text(if (linked == true) "Volver a conectar" else "Conectar")
+  LaunchedEffect(login, revision) {
+    status = withContext(Dispatchers.IO) {
+      SpotifySettingsStatus(account.clientId(), account.linked(), account.missingPlaybackScopes(),
+        account.hasUnreadableGrant() || diagnostics.currentAuthorizationExpired(), diagnostics.latestPlaybackConfirmed(),
+        diagnostics.lastError())
     }
-    if (linked == true) TextButton(onClick = {
-      scope.launch {
-        withContext(Dispatchers.IO) { SpotifyLogin.disconnect(context) }
-        linked = false
-        message = "Cuenta desconectada."
-      }
-    }) { Text("Desconectar") }
+    if (clientId.isEmpty()) clientId = status?.clientId.orEmpty()
   }
-  SettingsDescription(when (val state = login) {
-    SpotifyLogin.State.Waiting -> "Esperando que autorices a Insto en la página de Spotify…"
-    is SpotifyLogin.State.Failed -> state.message
-    else -> when (linked) { true -> "Cuenta conectada."; false -> "Sin conectar."; null -> "…" }
-  })
+  val linked = status?.linked
+  SettingsDescription("Insto usa Spotify Connect en el dispositivo activo de tu cuenta. Para escuchar en otro, " +
+    "elegilo primero desde Spotify. Spotify requiere Premium para iniciar, reanudar o pausar por Web API.")
+  SettingsGroupHeader("Conectar cuenta")
+  SettingsDescription("En developer.spotify.com/dashboard, abrí o creá tu app de Spotify con Web API y registrá " +
+    "${SpotifyPkce.REDIRECT} como Redirect URI. Copiá el Client ID acá.")
+  OutlinedTextField(clientId, { clientId = it.trim().take(64) }, Modifier.fillMaxWidth().testTag("spotify_client_id"),
+    singleLine = true, label = { Text("Client ID") })
+  val expired = check?.let { it.error?.problem == SpotifyProblem.EXPIRED } ?: (status?.expired == true)
+  val needsScopes = status?.missingScopes == true || check?.error?.problem == SpotifyProblem.SCOPES
+  val waiting = login == SpotifyLogin.State.Waiting
+  val authorizationLabel = when {
+    linked == true && clientId != status?.clientId -> "Autorizar otro Client ID"
+    expired -> "Reconectar"
+    linked != true -> "Conectar"
+    needsScopes -> "Autorizar reproducción"
+    else -> null
+  }
+  if (linked == true && needsScopes)
+    SettingsDescription("La autorización anterior permite leer playlists. Para reproducir, Insto necesita permiso " +
+      "para controlar el reproductor y consultar el dispositivo y lo que está sonando. Podés autorizar esos permisos en Spotify.")
+  Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (authorizationLabel != null) OutlinedButton(onClick = {
+      val id = clientId
+      check = null
+      scope.launch { message = withContext(Dispatchers.IO) { SpotifyLogin.start(context, id) } }
+    }, enabled = SpotifyPkce.validClientId(clientId) && !waiting && !checking && linked != null) { Text(authorizationLabel) }
+    if (waiting) TextButton(onClick = { scope.launch { withContext(Dispatchers.IO) { SpotifyLogin.cancel() } } }) { Text("Cancelar") }
+    else if (linked == true) TextButton(onClick = {
+      scope.launch {
+        val removed = withContext(Dispatchers.IO) { runCatching { SpotifyLogin.disconnect(context) }.isSuccess }
+        if (removed) {
+          check = null
+          message = "Cuenta desconectada."
+        } else message = "No se pudo quitar la autorización guardada."
+      }
+    }, enabled = !checking) { Text("Desconectar") }
+  }
+  when (val state = login) {
+    SpotifyLogin.State.Waiting -> SettingsDescription("Esperando la autorización en Spotify…")
+    is SpotifyLogin.State.Failed -> SettingsDescription(state.message)
+    else -> Unit
+  }
   message?.let { SettingsDescription(it) }
-  // Optional: without it Spotify still plays; Insto only cannot confirm it.
-  SettingsGroupHeader("Confirmar que suena")
-  val access = remember(login, linked) { InstinctReadiness.granted(context, InstinctReadiness.Capability.NOTIFICATION_LISTENER) }
-  SettingsDescription(if (access) "Insto puede confirmar qué está sonando." else
-    "Opcional: con el acceso a notificaciones de «Insto · control multimedia», Insto confirma que el tema está sonando.")
-  if (!access) OutlinedButton(onClick = {
-    context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-  }) { Text("Activar acceso a notificaciones") }
+
+  SettingsGroupHeader("Estado de la conexión")
+  val confirmed = status?.confirmed == true
+  Text(when {
+    checking -> "Comprobando…"
+    check?.state == "API operativa" && confirmed && check?.device == SpotifyDeviceStatus.AVAILABLE ->
+      "Reproducción operativa en el último pedido comprobado"
+    check != null -> check!!.state
+    expired -> "Autorización vencida"
+    linked == true && login == SpotifyLogin.State.Linked -> "Autenticado · API sin probar"
+    linked == true -> "Autorización guardada"
+    else -> "Sin configurar"
+  })
+  OutlinedButton(onClick = {
+    checking = true
+    scope.launch {
+      try {
+        message = null
+        check = withContext(Dispatchers.IO) { account.diagnose() }
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        message = "No pude completar la prueba de conexión."
+      } finally {
+        checking = false
+      }
+    }
+  }, enabled = !checking && !waiting) { Text("Probar conexión") }
+  check?.let { result ->
+    fun state(value: Boolean?) = when (value) { true -> "sí"; false -> "no"; null -> "sin comprobar" }
+    SettingsDescription(
+      "Client ID guardado: ${state(result.configured)}\n" +
+      "Autorización almacenada: ${state(result.stored)}\n" +
+      "Renovación del token: ${if (result.renewed) "correcta" else "sin confirmar"}\n" +
+      "Acceso efectivo a la API: ${if (result.api) "confirmado" else "sin confirmar"}\n" +
+      "Búsqueda de catálogo: ${if (result.catalog) "correcta" else "sin confirmar"}\n" +
+      "Permiso de lectura del reproductor: ${state(result.readPlayback)}\n" +
+      "Permiso de control del reproductor: ${state(result.modifyPlayback)}\n" +
+      "Dispositivo: ${result.device?.label ?: "sin comprobar"}")
+    listOfNotNull(result.catalogError, result.error).distinct().forEach { SettingsDescription(it.description()) }
+    if (result.catalog && !confirmed)
+      SettingsDescription("Probá un pedido de reproducción para confirmar que Spotify lo ejecuta.")
+  }
+  SettingsGroupHeader("Último error")
+  val error = status?.lastError
+  if (error == null) SettingsDescription("Sin errores registrados.")
+  else {
+    val failure = error.optJSONObject("failure")
+    val problem = SpotifyProblem.entries.firstOrNull { it.name == failure?.optString("category") }
+    val summary = listOfNotNull(problem?.label, failure?.optString("endpoint")?.takeIf(String::isNotBlank),
+      failure?.optInt("http")?.takeIf { it > 0 }?.let { "HTTP $it" },
+      failure?.optString("message")?.takeIf(String::isNotBlank),
+      failure?.optString("reason")?.takeIf(String::isNotBlank))
+    val at = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(error.optLong("at")))
+    SettingsDescription((listOf(at) + summary).joinToString(" · "))
+    TextButton(onClick = {
+      context.getSystemService(ClipboardManager::class.java)
+        ?.setPrimaryClip(ClipData.newPlainText("Diagnóstico de Spotify", error.toString(2)))
+    }) { Text("Copiar diagnóstico") }
+  }
 }

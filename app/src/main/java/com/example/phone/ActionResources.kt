@@ -29,7 +29,8 @@ object ActionResources {
      * 1.50.0: a playback request already sent only waits to be checked; a newer media order takes its place instead of
      * being refused as busy («Reproducí Billordo» and then «Pausá Spotify»). Its follow-up stops ([MediaPlaybackGate]).
      */
-    internal fun yieldsTo(next: PhoneCommand): Boolean = started && command is PhoneCommand.MusicSearch &&
+    internal fun yieldsTo(next: PhoneCommand): Boolean = started &&
+      (command is PhoneCommand.MusicSearch || command is PhoneCommand.Media && command.usesSpotifyPlayer()) &&
       (next is PhoneCommand.MusicSearch || next is PhoneCommand.Media && next.operation != MediaOp.STATUS)
   }
 

@@ -146,7 +146,8 @@ internal class PanelActionResults(
       val observation = settled.await()
       val shown = card()
       if (PanelResultGuard.applies(request, generation(), id, shown)) {
-        show(finalCard(id, command, result, probe, observation, correction).copy(actions = shown!!.actions))
+        val completed = finalCard(id, command, result, probe, observation, correction)
+        show(completed.copy(actions = completed.actions + shown!!.actions))
       }
     }
     return ResultCardText.checking(command, correction?.summary ?: result.message, id)
@@ -167,7 +168,25 @@ internal class PanelActionResults(
     val until = reversal?.let { SystemClock.elapsedRealtime() + ResultUndoPolicy.WINDOW_MILLIS }
     if (reversal != null) pendingUndo = PendingUndo(command, reversal, id)
     val card = ResultCardText.of(observation.verdict, command, result.message, observation.detail, until).copy(id = id)
-    val decorated = decorate(command, result, observation, card)
+    val spotify = com.example.phone.PlaybackDispatch.of(result.executionData)?.mechanism ==
+      com.example.phone.PlaybackMechanism.SPOTIFY_API
+    val decorated = if (spotify) {
+      val failed = observation.verdict != OutcomeVerdict.VERIFIED
+      val spotifyCard = if (observation.verdict == OutcomeVerdict.NOT_ACHIEVED) card
+        else card.copy(title = if (failed) "Resultado sin confirmar" else card.title, line = observation.detail)
+      spotifyCard.copy(
+        actions = buildList {
+          if (failed && command is PhoneCommand.MusicSearch && observation.verdict != OutcomeVerdict.INDETERMINATE)
+            add(com.example.phone.InfoAction.Run("Abrir búsqueda en Spotify", PhoneCommand.SpotifySearch(command.query)))
+          if (observation.verdict == OutcomeVerdict.NOT_ACHIEVED &&
+            com.example.phone.SpotifyProblem.of(observation.detail)?.canRetry == true) {
+            val retry = if (command is PhoneCommand.MusicSearch) command.copy(app = com.example.phone.MediaApp.SPOTIFY) else command
+            add(com.example.phone.InfoAction.Run("Reintentar", retry))
+          }
+        },
+        fixError = observation.detail.takeIf { failed },
+      )
+    } else decorate(command, result, observation, card)
     return if (correction == null || observation.verdict == OutcomeVerdict.NOT_ACHIEVED) decorated
       else decorated.copy(line = correction.summary, note = correction.note)
   }
@@ -178,6 +197,8 @@ internal class PanelActionResults(
    */
   private fun runAgainst(command: PhoneCommand, result: PhoneActionResult, observation: Observation): PanelReversal? {
     if (observation.verdict == OutcomeVerdict.NOT_ACHIEVED) return null
+    if (com.example.phone.PlaybackDispatch.of(result.executionData)?.mechanism == com.example.phone.PlaybackMechanism.SPOTIFY_API)
+      return null
     return when (command) {
       is PhoneCommand.Media -> com.example.phone.MediaCommandParser.opposite(command.operation)?.let { op ->
         PanelReversal.Run(PhoneCommand.Media(op, com.example.phone.MediaNow.packageOf(result.executionData) ?: command.packageName))

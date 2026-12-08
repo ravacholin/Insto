@@ -147,11 +147,7 @@ enum class PlaybackMechanism(val code: String) {
   INTENT("intent"),
   /** No mechanism can start playback: the app's search was opened, never presented as playback. */
   SEARCH("busqueda"),
-  /**
-   * 1.50.1: Spotify with the person's account. The Web API says which item was asked and its own link is opened
-   * (`spotify:track:…`), which Spotify plays; the lookup runs after the answer, in the background ([PlaybackLinks]).
-   */
-  LINK("enlace"),
+  SPOTIFY_API("spotify_api"),
   NONE("ninguno"),
 }
 
@@ -167,9 +163,6 @@ enum class PlaybackFailure(val code: String) {
   UNVERIFIABLE("no_verificable"),
   CANCELLED("cancelada"),
   DISPATCH("despacho_fallido"),
-  LINK_NOT_FOUND("sin_resultado"),
-  LINK_ACCOUNT("cuenta"),
-  LINK_FAILED("consulta_fallida"),
 }
 
 /** How the intent resolves: to the app asked, to a chooser (several apps, none asked) or nowhere. */
@@ -183,8 +176,6 @@ sealed interface PlaybackPlan {
   data class Already(val session: SessionView) : PlaybackPlan
   data class Session(val session: SessionView) : PlaybackPlan
   data object Intent : PlaybackPlan
-  /** Spotify with the account connected: its own link, found through the Web API. */
-  data object Link : PlaybackPlan
   /** No playback mechanism: the app's search instead, with the reason. */
   data class Search(val reason: PlaybackFailure) : PlaybackPlan
   data class Refuse(val reason: PlaybackFailure) : PlaybackPlan
@@ -196,14 +187,11 @@ object MediaPlaybackPlanner {
    * most direct way and leaves the screen as it is; the intent otherwise, which also starts a closed app. What already
    * plays and matches is never sent again (a track is not restarted). [installed] null: no app was named.
    */
-  fun choose(command: PhoneCommand.MusicSearch, reading: PlaybackReading, installed: Boolean?, intent: IntentResolution,
-    linked: Boolean = false): PlaybackPlan {
+  fun choose(command: PhoneCommand.MusicSearch, reading: PlaybackReading, installed: Boolean?, intent: IntentResolution): PlaybackPlan {
     if (installed == false) return PlaybackPlan.Refuse(PlaybackFailure.NOT_INSTALLED)
     val target = command.app?.packageName ?: (intent as? IntentResolution.App)?.packageName
     val own = if (target == null) emptyList() else reading.of(target)
     own.firstOrNull { it.playing && PlaybackMatcher.match(command, it) == PlaybackMatcher.Match.MATCH }?.let { return PlaybackPlan.Already(it) }
-    // Spotify takes neither `playFromSearch` nor the intent from Insto (it only shows its search): its link, when it can.
-    if (linked && target == MediaApp.SPOTIFY.packageName) return PlaybackPlan.Link
     (own.firstOrNull { it.canPlayFromSearch && it.playing } ?: own.firstOrNull { it.canPlayFromSearch })?.let { return PlaybackPlan.Session(it) }
     if (intent != IntentResolution.None) return PlaybackPlan.Intent
     if (command.app == null) return PlaybackPlan.Refuse(PlaybackFailure.INTENT_UNRESOLVED)
@@ -231,7 +219,7 @@ data class PlaybackDispatch(
 ) {
   /** Whether there is anything to wait for: a mechanism sent that a session may confirm. */
   val awaits: Boolean get() = mechanism == PlaybackMechanism.SESSION || mechanism == PlaybackMechanism.INTENT ||
-    mechanism == PlaybackMechanism.LINK
+    mechanism == PlaybackMechanism.SPOTIFY_API
 
   fun json(): JSONObject = JSONObject().put("id", id).put("target", target ?: JSONObject.NULL).put("mechanism", mechanism.code)
     .put("access", access).put("intent", intent).put("installed", installed ?: JSONObject.NULL)
@@ -342,24 +330,6 @@ object PlaybackVerification {
     command.app?.label ?: MediaApp.entries.firstOrNull { it.packageName == (session?.packageName ?: dispatch?.target) }?.label
       ?: "la app de música"
 
-  /** The lookup did not end in a link Spotify opened: what failed, and the search that was shown instead. */
-  fun linkFallback(command: PhoneCommand.MusicSearch, step: LinkStep.Fallback): Judged {
-    val what = MusicRequestText.what(command)
-    val (failure, reason) = when (val lookup = step.lookup) {
-      LinkLookup.NotFound -> PlaybackFailure.LINK_NOT_FOUND to "No encontré $what en Spotify."
-      LinkLookup.Expired, LinkLookup.Unlinked -> PlaybackFailure.LINK_ACCOUNT to
-        "La conexión con tu cuenta de Spotify venció o se quitó: volvé a conectarla en Ajustes › Spotify."
-      is LinkLookup.Found -> PlaybackFailure.DISPATCH to "Encontré $what, pero Android no me dejó abrirlo en Spotify."
-      is LinkLookup.Failed -> PlaybackFailure.LINK_FAILED to when (lookup.code) {
-        "acceso_denegado" -> "Spotify rechazó la consulta: revisá que tu cuenta figure en «User Management» de tu app de Spotify y que la cuenta dueña sea Premium."
-        "cuota" -> "Spotify limitó las consultas por un rato; probá en unos minutos."
-        else -> "No pude consultar a Spotify (sin conexión o sin respuesta)."
-      }
-    }
-    val shown = if (step.searchShown) " Te abrí la búsqueda de ${command.query}; desde ahí Spotify no reproduce solo." else ""
-    return Judged(Observation(OutcomeVerdict.NOT_ACHIEVED, detail = reason + shown), failure)
-  }
-
   /** A wait cut short by a newer media order: Insto stops; what was already handed to the app cannot be taken back. */
   fun cancelled(command: PhoneCommand.MusicSearch, dispatch: PlaybackDispatch): Observation = Observation(OutcomeVerdict.INDETERMINATE,
     detail = "Dejé de seguir el pedido a ${appName(command, dispatch)} porque llegó otra orden multimedia; lo ya enviado no se puede retirar.")
@@ -415,23 +385,18 @@ class PlaybackTrace(private val clock: () -> Long) {
   fun line(): String = stages.joinToString(" ") + " total=${clock() - started}ms"
 }
 
-/** How a [PlaybackMechanism.LINK] request ended in the background. */
-sealed interface LinkStep {
-  data class Opened(val link: SpotifyLink) : LinkStep
-  /** No link opened: the lookup's answer, and whether the intent showed Spotify's search instead. */
-  data class Fallback(val lookup: LinkLookup, val searchShown: Boolean) : LinkStep
-  /** A newer media order arrived first: nothing was opened. */
-  data object Cancelled : LinkStep
-}
+/** Recent asynchronous Spotify results, consumed by the existing outcome verifier. */
+internal object SpotifyPlaybackResults {
+  private val pending = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.CompletableDeferred<Observation?>>()
 
-/** The link lookups of this process, by dispatch id, for the follow-up to wait on. Only the last few are kept. */
-object PlaybackLinks {
-  private val pending = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.CompletableDeferred<LinkStep>>()
-
-  fun open(id: Long): kotlinx.coroutines.CompletableDeferred<LinkStep> = kotlinx.coroutines.CompletableDeferred<LinkStep>().also { step ->
+  fun open(id: Long) = kotlinx.coroutines.CompletableDeferred<Observation?>().also { step ->
     pending[id] = step
     pending.keys.filter { it < id - 8 }.forEach { pending.remove(it) }
   }
 
-  fun of(id: Long): kotlinx.coroutines.CompletableDeferred<LinkStep>? = pending[id]
+  fun of(id: Long) = pending[id]
 }
+
+
+internal fun PhoneCommand.Media.usesSpotifyPlayer(): Boolean =
+  packageName == MediaApp.SPOTIFY.packageName && operation in setOf(MediaOp.PLAY, MediaOp.PAUSE, MediaOp.STOP)

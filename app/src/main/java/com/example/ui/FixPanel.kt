@@ -43,6 +43,10 @@ internal class FixPanel(private val app: Application, clock: () -> Long, private
   /** The person touched the fix. Returns whether the activity has something to open or ask (false: done here). */
   fun tapped(fix: PanelFix): Boolean {
     LocalCounters.add(LocalCounters.Key.FIX_TAPPED)
+    if (fix is PanelFix.OpenSettings && fix.key == "spotify") {
+      resume.drop()
+      return true
+    }
     val request = host.failedRequest()
     when (fix) {
       PanelFix.Retry -> { resume.drop(); request?.let(host::resend); return false }

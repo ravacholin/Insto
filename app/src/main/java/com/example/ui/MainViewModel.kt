@@ -1427,11 +1427,14 @@ class MainViewModel @JvmOverloads constructor(
         val began = monotonicClock()
         val observation = verifier.settle(command, null, result, verifier.reread(command, null, result))
         recordAssistantLatency(VoiceLatencyStage.VERIFY, monotonicClock() - began)
+        val spotify = com.example.phone.PlaybackDispatch.of(result.executionData)?.mechanism ==
+          com.example.phone.PlaybackMechanism.SPOTIFY_API
         when (observation.verdict) {
-          OutcomeVerdict.VERIFIED -> result.copy(outcome = PhoneActionOutcome.COMPLETED, verifiedLocally = true)
+          OutcomeVerdict.VERIFIED -> result.copy(message = if (spotify) observation.detail else result.message,
+            outcome = PhoneActionOutcome.COMPLETED, verifiedLocally = true)
           OutcomeVerdict.NOT_ACHIEVED -> result.copy(message = observation.detail, outcome = PhoneActionOutcome.REJECTED)
           OutcomeVerdict.INDETERMINATE -> result.copy(message = observation.detail, outcome = PhoneActionOutcome.UNCERTAIN)
-          OutcomeVerdict.NOT_OBSERVABLE -> result
+          OutcomeVerdict.NOT_OBSERVABLE -> if (spotify) result.copy(message = observation.detail, outcome = PhoneActionOutcome.UNCERTAIN) else result
         }
       }
     }
@@ -1669,8 +1672,10 @@ class MainViewModel @JvmOverloads constructor(
       accessSettingsAction = result.accessSettingsAction,
       appOptions = result.appOptions, needsCamera = result.needsCamera, needsGroqKey = false,
       needsContacts = result.needsContacts, needsNotifications = result.needsNotifications, contactOptions = result.contactOptions,
+      // Spotify Web API has no foreground handoff. Keep its result card and recovery actions until dismissed.
       phoneActionCompletion = result.message.takeIf {
-        !inWorkflow && (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF)
+        !inWorkflow && (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF) &&
+          com.example.phone.PlaybackDispatch.of(result.executionData)?.mechanism != com.example.phone.PlaybackMechanism.SPOTIFY_API
       },
       resultCard = if (inWorkflow) null else notesPanel.decorate(actionResults.cardFor(command, result,
         // Instinct's proposals are in the journal already: the panel's history keeps the person's own actions.

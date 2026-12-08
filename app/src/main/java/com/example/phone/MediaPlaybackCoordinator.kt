@@ -10,6 +10,7 @@ import android.os.SystemClock
 import com.example.BackgroundScope
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -35,12 +36,8 @@ interface MediaPlaybackPort {
   fun now(): Long
   /** One line of diagnosis, without user text. */
   fun log(line: String)
-  /** Whether the person connected their Spotify account (Ajustes › Spotify). */
-  fun linked(): Boolean = false
-  /** Which Spotify item [command] names (Web API). Never throws, except to cancel the caller. */
-  suspend fun lookup(command: PhoneCommand.MusicSearch): LinkLookup = LinkLookup.Unlinked
-  /** Opens [uri] (`spotify:…`) in [packageName]; false when Android refused it. */
-  fun openLink(uri: String, packageName: String): Boolean = false
+  suspend fun spotify(command: PhoneCommand): Observation =
+    Observation(OutcomeVerdict.NOT_ACHIEVED, detail = SpotifyProblem.UNLINKED.label)
 }
 
 /**
@@ -53,6 +50,8 @@ interface MediaPlaybackPort {
  */
 class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val scope: CoroutineScope = BackgroundScope.scope) {
   fun start(command: PhoneCommand.MusicSearch): PhoneActionResult {
+    val id = MediaPlaybackGate.begin()
+    if (command.app == MediaApp.SPOTIFY) return spotify(command, id)
     val trace = PlaybackTrace(port::now)
     val spec = NativeIntentSpec.forCommand(command)
       ?: return PhoneActionResult("No pude preparar ese pedido de música.", outcome = PhoneActionOutcome.REJECTED)
@@ -65,10 +64,8 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
     trace.stage("estado", "acceso:${reading.access} sesiones:${own.size}/${reading.sessions.size} " +
       "desde_busqueda:${own.any { it.canPlayFromSearch }} estado:${reading.best(target)?.state ?: "-"}")
     trace.stage("resolucion", "${code(intent)} instalada:${installed ?: "-"}")
-    val linked = target == MediaApp.SPOTIFY.packageName && installed != false && runCatching { port.linked() }.getOrDefault(false)
-    trace.stage("cuenta", if (target == MediaApp.SPOTIFY.packageName) linked else "-")
-    val plan = MediaPlaybackPlanner.choose(command, reading, installed, intent, linked)
-    val id = MediaPlaybackGate.begin()
+    if (target == MediaApp.SPOTIFY.packageName) return spotify(command, id)
+    val plan = MediaPlaybackPlanner.choose(command, reading, installed, intent)
     val baseline = reading.best(target)
     fun dispatch(mechanism: PlaybackMechanism, searchOpened: Boolean = false) = PlaybackDispatch(id, target, mechanism, reading.access,
       code(intent), installed, baseline?.state, baseline?.track.orEmpty(), own.size, own.any { it.canPlayFromSearch }, port.now(), searchOpened)
@@ -78,11 +75,8 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
 
     fun sent(mechanism: PlaybackMechanism): PhoneActionResult {
       trace.stage("mecanismo", mechanism.code)
-      // Spotify without the account only shows its search: said now, not only after the check.
-      val unlinked = if (target == MediaApp.SPOTIFY.packageName && mechanism != PlaybackMechanism.LINK)
-        " Spotify solo va a mostrar la búsqueda: para que reproduzca, conectá tu cuenta en Ajustes › Spotify." else ""
-      return PhoneActionResult("Le pedí a $app que reproduzca $what.$unlinked", outcome = PhoneActionOutcome.HANDOFF,
-        launchedAppPackage = target.takeIf { mechanism == PlaybackMechanism.INTENT || mechanism == PlaybackMechanism.LINK },
+      return PhoneActionResult("Le pedí a $app que reproduzca $what.", outcome = PhoneActionOutcome.HANDOFF,
+        launchedAppPackage = target.takeIf { mechanism == PlaybackMechanism.INTENT },
         executionData = dispatch(mechanism).data())
     }
     fun search(reason: PlaybackFailure): PhoneActionResult {
@@ -100,38 +94,6 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
     fun viaSession(): PhoneActionResult? = if (target != null && own.any { it.canPlayFromSearch } &&
       runCatching { port.playFromSearch(target, command.query, extras) }.getOrDefault(false)) sent(PlaybackMechanism.SESSION) else null
 
-    /**
-     * The lookup needs the network, and this runs on the caller's thread (often the main one): it goes on in [scope]
-     * and opens the link only if no newer media order arrived meanwhile. Anything but a link opened ends in the intent,
-     * which at least shows Spotify's search; [follow] reads which one it was.
-     */
-    fun viaLink(): PhoneActionResult {
-      val step = PlaybackLinks.open(id)
-      val app = target!!
-      scope.launch {
-        val lookup = try {
-          withTimeoutOrNull(LOOKUP_MILLIS) { port.lookup(command) } ?: LinkLookup.Failed("tiempo")
-        } catch (e: CancellationException) {
-          step.complete(LinkStep.Cancelled)
-          throw e
-        } catch (_: Exception) {
-          LinkLookup.Failed("respuesta")
-        }
-        val ended = when {
-          !MediaPlaybackGate.current(id) -> LinkStep.Cancelled
-          lookup is LinkLookup.Found && runCatching { port.openLink(lookup.link.uri, app) }.getOrDefault(false) -> LinkStep.Opened(lookup.link)
-          else -> LinkStep.Fallback(lookup, MediaPlaybackGate.current(id) && runCatching { port.startIntent(spec) }.getOrDefault(false))
-        }
-        step.complete(ended)
-        port.log("playback#$id enlace: ${linkCode(lookup)} -> " + when (ended) {
-          is LinkStep.Opened -> "abierto"
-          is LinkStep.Fallback -> "busqueda:${ended.searchShown}"
-          LinkStep.Cancelled -> "cancelado"
-        })
-      }
-      return sent(PlaybackMechanism.LINK)
-    }
-
     val result = when (plan) {
       is PlaybackPlan.Already -> {
         trace.stage("mecanismo", PlaybackMechanism.ALREADY.code)
@@ -140,12 +102,43 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
       }
       is PlaybackPlan.Session -> viaSession() ?: viaIntent() ?: search(PlaybackFailure.DISPATCH)
       PlaybackPlan.Intent -> viaIntent() ?: viaSession() ?: search(PlaybackFailure.DISPATCH)
-      PlaybackPlan.Link -> viaLink()
       is PlaybackPlan.Search -> search(plan.reason)
       is PlaybackPlan.Refuse -> refuse(plan.reason, app, trace)
     }
     port.log("playback#$id envío: ${trace.line()} -> ${result.outcome.name.lowercase()}")
     return result
+  }
+
+  internal fun spotify(command: PhoneCommand, id: Long = MediaPlaybackGate.begin()): PhoneActionResult {
+    val dispatch = PlaybackDispatch(id, MediaApp.SPOTIFY.packageName, PlaybackMechanism.SPOTIFY_API, false,
+      "none", null, null, "", 0, false, port.now())
+    val pending = SpotifyPlaybackResults.open(id)
+    val job = scope.launch(start = CoroutineStart.LAZY) {
+      if (!MediaPlaybackGate.current(id)) return@launch
+      val result = try {
+        port.spotify(command)
+      } catch (e: CancellationException) {
+        throw e
+      } catch (_: Exception) {
+        Observation(OutcomeVerdict.NOT_ACHIEVED, detail = SpotifyProblem.RESPONSE.label)
+      }
+      if (MediaPlaybackGate.current(id)) pending.complete(result)
+    }
+    val handle = MediaPlaybackGate.listen { if (!MediaPlaybackGate.current(id)) job.cancel() }
+    job.invokeOnCompletion {
+      handle.close()
+      pending.complete(null)
+    }
+    if (MediaPlaybackGate.current(id)) job.start() else job.cancel()
+    return PhoneActionResult("Consultando a Spotify…", outcome = PhoneActionOutcome.HANDOFF, executionData = dispatch.data())
+  }
+
+  internal suspend fun followSpotify(result: PhoneActionResult): Observation {
+    val dispatch = checkNotNull(PlaybackDispatch.of(result.executionData))
+    val observed = SpotifyPlaybackResults.of(dispatch.id)?.await()
+    if (observed != null && MediaPlaybackGate.current(dispatch.id)) return observed
+    return Observation(OutcomeVerdict.INDETERMINATE,
+      detail = "El pedido a Spotify se interrumpió. Si ya había sido enviado, Spotify puede haberlo recibido.")
   }
 
   private fun refuse(reason: PlaybackFailure, app: String, trace: PlaybackTrace): PhoneActionResult {
@@ -165,36 +158,9 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
       ?: return ActionOutcomeRules.judge(command, null, null, result)
     val trace = PlaybackTrace(port::now)
     fun read() = runCatching { port.read() }.getOrNull()
-    var link: SpotifyLink? = null
-    if (dispatch.mechanism == PlaybackMechanism.LINK) {
-      val step = PlaybackLinks.of(dispatch.id)?.let { pending ->
-        withTimeoutOrNull((dispatch.at + budgetMillis - port.now()).coerceAtLeast(1L)) { pending.await() }
-      }
-      trace.stage("enlace", when (step) {
-        is LinkStep.Opened -> "abierto"
-        is LinkStep.Fallback -> linkCode(step.lookup)
-        LinkStep.Cancelled -> "cancelado"
-        null -> "sin_respuesta"
-      })
-      when (step) {
-        LinkStep.Cancelled -> return cancelled(command, dispatch, trace)
-        is LinkStep.Fallback -> return finish(dispatch, PlaybackVerification.linkFallback(command, step), trace)
-        null -> return finish(dispatch, PlaybackVerification.Judged(Observation(OutcomeVerdict.NOT_OBSERVABLE,
-          detail = "Le pedí a Spotify que reproduzca ${MusicRequestText.what(command)}, pero no supe si encontró qué abrir."),
-          PlaybackFailure.UNVERIFIABLE), trace)
-        is LinkStep.Opened -> link = step.link
-      }
-    }
-    // What plays should be what was opened: the track found, when it was one.
-    val asked = link?.asCommand(command) ?: command
-    if (!dispatch.awaits || !dispatch.access) {
-      if (!dispatch.awaits) return ActionOutcomeRules.judge(command, null, null, result)
-      val unread = link?.let { found ->
-        PlaybackVerification.Judged(Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = "Abrí ${opened(command, found)} en Spotify; " +
-          "para confirmar que suena necesito el acceso a notificaciones de «Insto · control multimedia»."), PlaybackFailure.NO_ACCESS)
-      }
-      return finish(dispatch, unread ?: hint(dispatch, PlaybackVerification.evaluate(command, dispatch, read())), trace)
-    }
+    if (dispatch.mechanism == PlaybackMechanism.SPOTIFY_API) return followSpotify(result)
+    if (!dispatch.awaits) return ActionOutcomeRules.judge(command, null, null, result)
+    if (!dispatch.access) return finish(dispatch, PlaybackVerification.evaluate(command, dispatch, read()), trace)
     val signals = Channel<Unit>(Channel.CONFLATED)
     val handle = runCatching { port.watch(dispatch.target) { signals.trySend(Unit) } }.getOrNull()
     val gate = MediaPlaybackGate.listen { signals.trySend(Unit) }
@@ -214,7 +180,7 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
         }
         val state = reading?.best(dispatch.target)?.state
         if (state != lastState) { trace.stage("estado", state ?: "-"); lastState = state }
-        val judged = PlaybackVerification.evaluate(asked, dispatch, reading)
+        val judged = PlaybackVerification.evaluate(command, dispatch, reading)
         if (judged.observation.verdict == OutcomeVerdict.VERIFIED) return finish(dispatch, judged, trace)
         val elapsed = now - dispatch.at
         if (elapsed >= budgetMillis) break
@@ -237,9 +203,9 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
         withTimeoutOrNull(wait) { signals.receive() }
       }
       if (!MediaPlaybackGate.current(dispatch.id)) return cancelled(command, dispatch, trace)
-      var judged = PlaybackVerification.evaluate(asked, dispatch, read())
+      var judged = PlaybackVerification.evaluate(command, dispatch, read())
       // Sent through the session only, nothing opened on screen and nothing played: the app's search, once.
-      val uiShown = dispatch.mechanism == PlaybackMechanism.INTENT || dispatch.mechanism == PlaybackMechanism.LINK ||
+      val uiShown = dispatch.mechanism == PlaybackMechanism.INTENT ||
         recovered && dispatch.mechanism == PlaybackMechanism.SESSION
       val app = command.app
       if (judged.failure == PlaybackFailure.NOT_STARTED && !uiShown && app != null && MediaPlaybackGate.current(dispatch.id)) {
@@ -248,7 +214,7 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
         if (opened) judged = judged.copy(observation = judged.observation.copy(
           detail = "${judged.observation.detail.trimEnd('.')}. Te abrí la búsqueda de ${command.query} en ${app.label}."))
       }
-      return finish(dispatch, hint(dispatch, judged), trace)
+      return finish(dispatch, judged, trace)
     } finally {
       runCatching { handle?.close() }
       gate.close()
@@ -268,31 +234,6 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
     return judged.observation
   }
 
-  /** «Billordo» as it was found: «Tema» de Billordo, or the album or playlist. */
-  private fun opened(command: PhoneCommand.MusicSearch, link: SpotifyLink): String = when {
-    link.uri.startsWith("spotify:track:") && !link.title.isNullOrBlank() -> "«${link.title}»" + link.artist?.let { " de $it" }.orEmpty()
-    else -> MusicRequestText.what(command)
-  }
-
-  /**
-   * Spotify asked without the account, and it did not play: it does not take these orders from other apps (it only
-   * shows its search), so the verdict says how to make it play.
-   */
-  private fun hint(dispatch: PlaybackDispatch, judged: PlaybackVerification.Judged): PlaybackVerification.Judged {
-    if (dispatch.target != MediaApp.SPOTIFY.packageName || dispatch.mechanism == PlaybackMechanism.LINK ||
-      judged.observation.verdict == OutcomeVerdict.VERIFIED) return judged
-    return judged.copy(observation = judged.observation.copy(detail = "${judged.observation.detail.trimEnd('.')}. " +
-      "Spotify no reproduce lo que le piden otras apps: para que lo haga, conectá tu cuenta en Ajustes › Spotify."))
-  }
-
-  private fun linkCode(lookup: LinkLookup): String = when (lookup) {
-    is LinkLookup.Found -> "encontrado"
-    LinkLookup.NotFound -> "sin_resultado"
-    LinkLookup.Unlinked -> "sin_cuenta"
-    LinkLookup.Expired -> "cuenta_vencida"
-    is LinkLookup.Failed -> lookup.code
-  }
-
   private fun code(intent: IntentResolution): String = when (intent) {
     is IntentResolution.App -> "app"
     IntentResolution.Chooser -> "selector"
@@ -305,9 +246,6 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
      * publish its session; a longer wait would only delay a verdict nobody is waiting for any more.
      */
     const val PLAYBACK_MILLIS = 7_500L
-
-    /** The Web API lookup (one or two searches): what remains of [PLAYBACK_MILLIS] is for Spotify to start. */
-    const val LOOKUP_MILLIS = 3_500L
 
     fun android(context: Context) = MediaPlaybackCoordinator(AndroidMediaPlaybackPort(context.applicationContext))
   }
@@ -369,18 +307,7 @@ internal class AndroidMediaPlaybackPort(private val context: Context) : MediaPla
 
   override fun now(): Long = SystemClock.elapsedRealtime()
 
-  override fun linked(): Boolean = SpotifyAccount(context).linked()
-
-  override suspend fun lookup(command: PhoneCommand.MusicSearch): LinkLookup = SpotifyAccount(context).lookup(command)
-
-  override fun openLink(uri: String, packageName: String): Boolean = try {
-    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)).setPackage(packageName).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    true
-  } catch (_: ActivityNotFoundException) {
-    false
-  } catch (_: SecurityException) {
-    false
-  }
+  override suspend fun spotify(command: PhoneCommand): Observation = SpotifyAccount(context).execute(command)
 
   override fun log(line: String) {
     runCatching { android.util.Log.i("InstoPlayback", line) }

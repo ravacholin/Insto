@@ -78,7 +78,8 @@ internal fun CapabilityHealthSettings() {
       val saved = withContext(Dispatchers.IO) {
         runCatching {
           context.contentResolver.openOutputStream(uri)?.bufferedWriter()?.use {
-            it.write(engine.snapshots.value.sanitizedReport(System.currentTimeMillis(), engine.checks.keys, runtime.performance()))
+            val report = com.example.phone.SpotifyDiagnostics(context).report()
+            it.write(engine.snapshots.value.sanitizedReport(System.currentTimeMillis(), engine.checks.keys, runtime.performance(), report))
           } != null
         }.getOrDefault(false)
       }

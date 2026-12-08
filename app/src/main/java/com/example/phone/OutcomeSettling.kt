@@ -21,6 +21,9 @@ object OutcomeSettling {
   /** How long a result of [command] may take to show; 0 when the first reading already is all there is. */
   fun timeoutMillis(command: PhoneCommand, result: PhoneActionResult): Long {
     if (result.verifiedLocally) return 0
+    if (result.outcome == PhoneActionOutcome.HANDOFF &&
+      PlaybackDispatch.of(result.executionData)?.mechanism == PlaybackMechanism.SPOTIFY_API)
+      return SpotifyStage.entries.sumOf { it.budget }
     val ran = result.outcome == PhoneActionOutcome.COMPLETED
     return when (command) {
       is PhoneCommand.Torch -> if (ran) TORCH_MILLIS else 0

@@ -1116,11 +1116,13 @@ private fun StatusSpace(
     when (shown) {
       is StatusContent.Result -> Column(verticalArrangement = Arrangement.spacedBy(6.dp),
         modifier = Modifier.dither(rememberDissolve(this, shown.card.isUndo, sdk, reducedMotion, closing))) {
+        val spotifyProblem = com.example.phone.SpotifyProblem.of(shown.card.fixError)
+        val retry = onRetry?.takeIf { spotifyProblem == null }
         ResultCard(
           card = shown.card,
-          primaryLabel = if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null)
+          primaryLabel = if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && retry != null)
             com.example.phone.ResultCardText.RETRY else com.example.phone.ResultCardText.CLOSE,
-          onPrimary = { if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && onRetry != null) onRetry() else onClose() },
+          onPrimary = { if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && retry != null) retry() else onClose() },
           onUndo = onUndo,
           onAction = onInfoAction,
           onFix = extras.onFix,
