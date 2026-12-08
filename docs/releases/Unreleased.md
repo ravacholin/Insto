@@ -1,3 +1,49 @@
+# Insto 1.52.0
+
+Versión Android 72. Live Updates de Android 16: lo temporal que Insto deja corriendo se ve sin abrir la app, como
+chip en la barra de estado, en la pantalla de bloqueo y en la pantalla siempre encendida. Misma estética: un glifo
+monocromo nuevo, ningún color nuevo. Detalle en [`docs/LIVE-UPDATES.md`](../LIVE-UPDATES.md).
+
+## En la barra de estado
+
+- Entran solo los temporizadores (corriendo o pausados), el cronómetro, y los modos y escenas con fin. Los pedidos
+  pendientes, los recordatorios y las escenas abiertas no entran ni se cuentan.
+- Una sola notificación a la vez: lo que termina primero. Sin nada con fin, el cronómetro corriendo; después un
+  temporizador pausado y el cronómetro pausado. El resto, en una línea: «+2 en curso».
+- Temporizador corriendo: cuenta regresiva del sistema, «Pausar», «+1 min» y «Cancelar». Pausado: el tiempo quieto,
+  «Seguir» y «Cancelar». Cuando suena, manda la notificación de siempre; con «+1 min» vuelve el chip.
+- Cronómetro: cuenta hacia arriba con «Pausar»; pausado, «Seguir» y «Poner en cero» (sin pregunta: es un botón).
+- Modo y escena con fin: cuenta regresiva o «hasta casa», y «Terminar». El modo usa su propia notificación (la del
+  servicio, ID 43), promovida mientras es el protagonista: nunca dos para el mismo modo.
+- Se actualiza cuando cambia una fuente (relojes, modo, escena, arranque, actualización, ajustes); sin sondeo. Lo que
+  tiene fin se borra solo al vencer.
+- Tocarla abre el Inicio, con la franja «Ahora». No usa el extra `EXTRA_NOW_ACTION` del panel, porque ese extra
+  ejecuta la acción del ítem (cancelar, terminar) en lugar de mostrarlo.
+- En Android 15 o anterior no cambia nada.
+
+## Ajustes y salud
+
+- Ajustes › Activación › En la barra de estado: interruptor general y uno para el cronómetro (los dos encendidos).
+  Si Android bloquea las actualizaciones en vivo, una línea con el botón a sus ajustes; si faltan las notificaciones,
+  el pedido de permiso. Viajan en la copia de Android (`live_updates`).
+- Centro de salud: «Live Updates: activas / bloqueadas por Android / apagadas / no disponibles en esta versión de
+  Android».
+- El glifo nuevo reemplaza también el ícono de la notificación del temporizador que suena; nada más de esa
+  notificación cambia.
+
+## Pruebas
+
+- `LiveUpdatePlanTest` (bloqueante, JVM): qué se promueve, qué no entra, «+N en curso», textos del chip, `blind`,
+  acciones por estado e interruptores apagados.
+
+## Pendiente de verificar en un teléfono
+
+- Que el chip aparezca en la barra de estado con un temporizador, el cronómetro, un modo y una escena.
+- Que la pantalla de bloqueo y la siempre encendida (AOD) lo muestren.
+- Que no se duplique con el modo temporal (una sola notificación, la del servicio) ni con el temporizador que suena.
+- Que los botones respondan con el teléfono bloqueado y que «+1 min» desde la notificación que suena devuelva el chip.
+- Que la notificación cumpla lo que pide Android (`hasPromotableCharacteristics`, aviso en el log de debug si no).
+
 # Insto 1.51.0
 
 Versión Android 71. Temporizadores y cronómetro propios de Insto: ya no se delegan en el Reloj. Las alarmas siguen

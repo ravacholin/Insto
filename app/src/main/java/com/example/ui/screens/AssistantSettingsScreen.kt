@@ -191,6 +191,7 @@ internal fun AssistantSettingsScreen(
   }
   val learned by remember { com.example.data.LearnedPhraseStore(context).uiSettings }.collectAsStateWithLifecycle(initialValue = null)
   val proposalsEnabled = remember(expanded, providerRevision) { com.example.phone.InstinctProposalSettings(context).isEnabled() }
+  val liveUpdatesOn = remember(expanded, providerRevision) { com.example.phone.LiveUpdateSettings(context).read().enabled }
   val alarmVoiceEnabled = remember(expanded, providerRevision) { com.example.alarmvoice.AlarmVoiceSettings(context).isEnabled() }
   val screenshotsEnabled = remember(expanded, providerRevision) { com.example.assist.ScreenshotSettings(context).enabled() }
   val screenTitle = androidx.compose.ui.res.stringResource(com.example.R.string.settings_screen_title)
@@ -248,6 +249,10 @@ internal fun AssistantSettingsScreen(
         }
         HorizontalDivider()
         AutoSendDiagnostics(prefs.preferredFlavor)
+      },
+      // 1.52.0: Live Updates de Android 16 (docs/LIVE-UPDATES.md).
+      SettingsEntry("statusbar", "En la barra de estado", if (liveUpdatesOn) "Temporizadores, cronómetro, modos y escenas con fin" else "Apagado", "barra de estado chip pantalla de bloqueo siempre encendida live updates temporizador cronómetro") {
+        StatusBarSettingsSection()
       },
     )),
     SettingsGroup("Voz e IA", listOf(

@@ -26,7 +26,9 @@ object NowStrip {
     /** 1.51.0: a paused timer's or stopwatch's frozen time, in milliseconds ([until] is then [OPEN_ENDED]). */
     val paused: Long? = null,
     /** 1.51.0: a running stopwatch counts up from this instant (wall clock). */
-    val since: Long? = null)
+    val since: Long? = null,
+    /** 1.52.0: [condition] in a few letters for the status bar chip: «hasta casa». */
+    val conditionShort: String? = null)
 
   /** A live reminder of the person, as the sources read it. */
   data class Reminder(val id: String, val title: String, val expiresAt: Long, val place: Boolean)

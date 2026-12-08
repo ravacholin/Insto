@@ -23,7 +23,9 @@ class TemporaryModeService:Service() {
  private val observer=object:ContentObserver(Handler(Looper.getMainLooper())) {override fun onChange(selfChange:Boolean){runCatching{manager.observeManualChange()}}}
  override fun onCreate(){
   super.onCreate()
-  startForeground(NOTIFICATION_ID,notification(this,runCatching{manager.read()}.getOrNull()))
+  startForeground(NOTIFICATION_ID,LiveUpdates.modeNotification(this,runCatching{manager.read()}.getOrNull()))
+  // 1.52.0: with the service up, the Live Update decides whether its notice is the promoted one.
+  LiveUpdates.refresh(this)
   androidx.core.content.ContextCompat.registerReceiver(this,changeReceiver,android.content.IntentFilter().apply {
     addAction("android.media.VOLUME_CHANGED_ACTION");addAction(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION)
   },androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)

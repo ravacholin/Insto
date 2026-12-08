@@ -160,6 +160,14 @@ object UntilText {
     UntilKind.HEADPHONES_OFF -> "te saques los auriculares"
   }
 
+  /** 1.52.0: the condition in the status bar chip, a few letters: «hasta casa», «hasta salir», «auriculares». */
+  fun chip(until: UntilCondition): String = when (until.kind) {
+    UntilKind.EVENT_END -> "hasta el fin"
+    UntilKind.ARRIVE -> "hasta ${until.placeOf().alias}"
+    UntilKind.LEAVE -> "hasta salir"
+    UntilKind.HEADPHONES_OFF -> "auriculares"
+  }
+
   /** «(o 4 h como máximo, 18:40)». */
   fun cap(until: UntilCondition, capAt: Long, zone: TimeZone = TimeZone.getDefault()): String =
     if (until.kind == UntilKind.EVENT_END) "(o 15 min después como máximo, ${clock(capAt, zone)})"

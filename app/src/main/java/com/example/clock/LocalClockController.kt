@@ -45,7 +45,7 @@ object LocalClockController {
         done("Temporizador ${name}de ${ClockSpeech.duration(change.timer.durationMs)} en marcha." + inexact(exact))
       }
     }
-  }
+  }.also { changed(context) }
 
   fun control(context: Context, command: PhoneCommand.TimerControl): PhoneActionResult = synchronized(lock) {
     val store = LocalClockStore(context)
@@ -84,7 +84,7 @@ object LocalClockController {
       TimerOp.CANCEL -> if (timer.state == LocalTimerState.RINGING) "Temporizador $name detenido." else "Temporizador $name cancelado."
       TimerOp.STATUS -> error("handled above")
     })
-  }
+  }.also { changed(context) }
 
   /** «Descartá el timer» (TIMER_DISMISS): the ringing one, or the only one; with several, asks which. */
   fun dismiss(context: Context): PhoneActionResult = control(context, PhoneCommand.TimerControl(TimerOp.CANCEL))
@@ -122,10 +122,10 @@ object LocalClockController {
         else -> "El cronómetro está pausado en $shown."
       })
     }
-  }
+  }.also { changed(context) }
 
   /** The alarm of timer [id] went off. */
-  internal fun fire(context: Context, id: String): Unit = synchronized(lock) {
+  internal fun fire(context: Context, id: String): Unit = synchronized<Unit>(lock) {
     val store = LocalClockStore(context)
     val now = now(context)
     val timers = store.timers()
@@ -135,16 +135,16 @@ object LocalClockController {
       // Delivered early (an inexact alarm): wait for the real end.
       is LocalTimers.Change.Rejected -> { arm(context, timer, now) }
     }
-  }
+  }.also { changed(context) }
 
   /** «Detener» while ringing: every ringing timer goes. */
-  internal fun stopRinging(context: Context): Unit = synchronized(lock) {
+  internal fun stopRinging(context: Context): Unit = synchronized<Unit>(lock) {
     val store = LocalClockStore(context)
     store.saveTimers(store.timers().filterNot { it.state == LocalTimerState.RINGING })
-  }
+  }.also { changed(context) }
 
   /** «+1 min» while ringing: every ringing timer starts again with one more minute. */
-  internal fun snoozeRinging(context: Context, ms: Long = 60_000L): Unit = synchronized(lock) {
+  internal fun snoozeRinging(context: Context, ms: Long = 60_000L): Unit = synchronized<Unit>(lock) {
     val store = LocalClockStore(context)
     val now = now(context)
     var timers = store.timers()
@@ -154,12 +154,12 @@ object LocalClockController {
       arm(context, change.timer, now)
     }
     store.saveTimers(timers)
-  }
+  }.also { changed(context) }
 
   internal fun ringing(context: Context): List<LocalTimer> = timers(context).filter { it.state == LocalTimerState.RINGING }
 
   /** After a reboot, an update or a change of the exact-alarm permission: every running timer gets its alarm again. */
-  fun rearm(context: Context): Unit = synchronized(lock) {
+  fun rearm(context: Context): Unit = synchronized<Unit>(lock) {
     val store = LocalClockStore(context)
     val now = now(context)
     var timers = store.timers()
@@ -178,7 +178,7 @@ object LocalClockController {
     }
     store.saveTimers(timers)
     if (rings) TimerRingingService.update(context)
-  }
+  }.also { changed(context) }
 
   /** Arms [timer]'s alarm; false when Android only allows an inexact one. */
   private fun arm(context: Context, timer: LocalTimer, now: ClockNow): Boolean {
@@ -209,9 +209,19 @@ object LocalClockController {
     when (intent.action) {
       FIRE -> intent.data?.schemeSpecificPart?.let { fire(context, it) }
       Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED, Intent.ACTION_TIME_CHANGED,
-      AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> rearm(context)
+      AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED -> {
+        rearm(context)
+        // 1.52.0: a boot or an update: published now, on this receiver's thread, before its process may end.
+        com.example.phone.LiveUpdates.publishNow(context)
+      }
     }
   }
+
+  /**
+   * 1.52.0: after a save, outside [lock] (the strip's sources read the clocks again): the Live Update follows. An early
+   * `return` inside the lock (a status, a refusal) changed nothing and skips it.
+   */
+  private fun changed(context: Context) = com.example.phone.LiveUpdates.refresh(context)
 
   private fun inexact(exact: Boolean) =
     if (exact) "" else " Android no me deja usar alarmas exactas, así que puede sonar con unos minutos de demora; activalas en Ajustes."
