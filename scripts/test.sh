@@ -10,11 +10,14 @@
 #   scripts/test.sh isolated     every test class in its own JVM: finds tests that depend on another class's leftovers
 #   scripts/test.sh core         Android-free tests without the Android SDK (scripts/test-phone-core.py)
 #   scripts/test.sh <Pattern>…   only matching test classes, e.g. InstinctDoorbellFlowTest '*Gemini*'
+#   scripts/test.sh gradle <…>   Gradle itself, with the SDK, key and repositories of the tests (scripts/bootstrap-dev.sh)
 #
 # Extra Gradle flags can go in GRADLE_ARGS, e.g. GRADLE_ARGS=--offline scripts/test.sh jvm
 # Repositories: INSTO_MAVEN_MIRROR=1 resolves Maven Central through Google's mirror, INSTO_MAVEN_MIRROR=0 through
 # Central. Unset: the mirror in cloud sessions (CLAUDE_CODE_REMOTE); elsewhere one check of Central, saved in
 # .gradle/insto-maven-repos and reused (delete that file to check again). --offline never checks.
+# A cold environment (no Gradle distribution, SDK packages missing, or not prepared by scripts/bootstrap-dev.sh for
+# the current build scripts) gets a warning; with --offline, an error before Gradle starts.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,33 +27,8 @@ if [[ "$mode" == -h || "$mode" == --help ]]; then
   exit 0
 fi
 
-# Maven Central answers 403/429 to cloud sessions and some proxies, and a 429 fails the build instead of falling
-# through to another repository. Mirror mode resolves Central through Google's mirror of it (and Robolectric's
-# Android jars too). The choice must stay the same between runs: Gradle keeps metadata per repository, so switching
-# repositories resolves everything again. A 200 for one POM does not prove the whole resolution works either, which
-# is why cloud sessions never check.
-policy_file=.gradle/insto-maven-repos
-repo_policy() {
-  case "${INSTO_MAVEN_MIRROR:-}" in
-    1) echo mirror; return ;;
-    0) echo central; return ;;
-  esac
-  if [[ -n "${CLAUDE_CODE_REMOTE:-}" ]]; then echo mirror; return; fi
-  if [[ -f "$policy_file" ]]; then
-    local saved
-    saved=$(<"$policy_file")
-    if [[ "$saved" == mirror || "$saved" == central ]]; then echo "$saved"; return; fi
-  fi
-  # Offline: no request at all, and nothing saved (the next online run decides).
-  if [[ " ${GRADLE_ARGS:-} " == *" --offline "* ]]; then echo central; return; fi
-  local status policy=central
-  status=$(curl -s -o /dev/null -m 10 -w '%{http_code}' https://repo.maven.apache.org/maven2/junit/junit/4.13.2/junit-4.13.2.pom || true)
-  [[ "$status" == 200 ]] || policy=mirror
-  mkdir -p "$(dirname "$policy_file")"
-  echo "$policy" > "$policy_file"
-  echo "Maven Central answered ${status:-nothing}: using $policy (saved in $policy_file)." >&2
-  echo "$policy"
-}
+# The SDK, the debug key, the repositories and the warm/cold check: scripts/dev-env.sh, shared with the bootstrap.
+source scripts/dev-env.sh
 
 # Gradle runs only: the Android SDK, the debug key and the repositories are set up once, on first use.
 gradle_flags=()
@@ -58,21 +36,23 @@ prepared=
 prepare_gradle() {
   [[ -n "$prepared" ]] && return
   prepared=1
-  # The Android SDK: local.properties, ANDROID_HOME, or the cloud environment's /root/android-sdk.
-  if [[ ! -f local.properties && -z "${ANDROID_HOME:-}" && -d /root/android-sdk/platforms ]]; then
-    export ANDROID_HOME=/root/android-sdk
-  fi
-  # The same ephemeral debug signing key the workflow creates (gitignored).
-  if [[ ! -f debug.keystore ]]; then
-    keytool -genkeypair -noprompt -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey \
-      -dname 'CN=Android Debug,O=Android,C=US' -keyalg RSA -keysize 2048 -validity 10000 >/dev/null 2>&1
-  fi
-  local policy
-  policy=$(repo_policy)
+  insto_use_default_sdk
+  insto_ensure_debug_keystore
+  local policy cold
+  policy=$(insto_repo_policy)
   if [[ "$policy" == mirror ]]; then
     echo "Resolving Maven Central through Google's mirror (scripts/gradle/central-mirror.init.gradle.kts)." >&2
     gradle_flags=(-I scripts/gradle/central-mirror.init.gradle.kts)
   fi
+  [[ "$mode" == gradle ]] && return  # scripts/bootstrap-dev.sh is what warms the environment
+  cold=$(insto_cold_reason "$policy")
+  [[ -z "$cold" ]] && return
+  # Offline, a cold environment can only fail, after a long configuration: say why now instead.
+  if [[ " ${GRADLE_ARGS:-} " == *" --offline "* ]]; then
+    echo "The environment is cold: $cold. --offline would fail; run scripts/bootstrap-dev.sh first." >&2
+    exit 3
+  fi
+  echo "The environment is cold: $cold. This run downloads what it lacks; scripts/bootstrap-dev.sh prepares it once." >&2
 }
 
 run_gradle() { prepare_gradle; ./gradlew ${GRADLE_ARGS:-} "${gradle_flags[@]}" "$@"; }
@@ -119,6 +99,7 @@ case "$mode" in
   isolated) GRADLE_ARGS="${GRADLE_ARGS:-} -I scripts/gradle/isolate-test-classes.init.gradle.kts --no-configuration-cache" gradle --rerun ;;
   robolectric) gradle -PinstoTests=robolectric ;;
   core) python3 scripts/test-phone-core.py ;;
+  gradle) shift; run_gradle "$@" ;;
   changed)
     files=$(changed_files)
     mapfile -t patterns < <(changed_patterns <<<"$files")
