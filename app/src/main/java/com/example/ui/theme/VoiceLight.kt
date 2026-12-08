@@ -20,6 +20,7 @@ import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.InfiniteAnimationPolicy
+import androidx.compose.ui.unit.dp
 import kotlin.math.exp
 
 /**
@@ -34,6 +35,20 @@ object VoiceLevel {
   const val FALL_MILLIS = 260f
   /** Below this the light is off. */
   const val FLOOR = 0.002f
+
+  /**
+   * The recorder's level never goes under 0.08 ([com.example.audio.VoiceRecorderManager.sampleNormalizedAmplitude]):
+   * below this it is room noise, and the light stays off.
+   */
+  const val NOISE_FLOOR = 0.1f
+  /** A normal voice gives about 0.15–0.45: this gain brings it near the top, so the light reaches its alpha. */
+  const val GAIN = 3f
+
+  /**
+   * The microphone's level as the light's (1.49.1): the room's noise off, a normal voice near 1. Without it a voice
+   * lit the panel at a few hundredths of alpha, which nobody could see.
+   */
+  fun voice(raw: Float): Float = ((raw - NOISE_FLOOR) / (1f - NOISE_FLOOR) * GAIN).coerceIn(0f, 1f)
 
   fun follow(current: Float, target: Float, elapsedMillis: Long): Float {
     val goal = target.coerceIn(0f, 1f)
@@ -73,7 +88,7 @@ fun rememberVoiceLight(capturing: Boolean, reduced: Boolean, level: () -> Float)
     val loop: suspend () -> Unit = {
       while (true) {
         val now = withFrameMillis { it }
-        val next = VoiceLevel.follow(light.value, read(), if (last < 0) 0L else now - last)
+        val next = VoiceLevel.follow(light.value, VoiceLevel.voice(read()), if (last < 0) 0L else now - last)
         last = now
         if (next != light.value) light.snapTo(next)
       }
@@ -109,13 +124,17 @@ private fun Modifier.voiceLight33(light: State<Float>, anchor: VoiceLightAnchor)
     }.getOrNull() ?: (size.width / 2f)
     runCatching {
       shader.setFloatUniform("size", size.width, size.height)
-      shader.setFloatUniform("origin", origin, size.height)
+      // 1.49.1: the centre a little above the bottom edge, so the field and the buttons do not hide the light.
+      shader.setFloatUniform("origin", origin, size.height - LIGHT_LIFT.toPx())
       shader.setFloatUniform("level", light.value)
       shader.setFloatUniform("grain", 1f)
       drawRect(brush)
     }
   }
 }
+
+/** How far above the panel's bottom edge the light's centre sits (1.49.1). */
+private val LIGHT_LIFT = 64.dp
 
 /** The light's peak alpha (also in [VOICE_LIGHT_AGSL]). */
 private const val LIGHT_ALPHA = 0.12f

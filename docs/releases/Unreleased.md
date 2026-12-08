@@ -1,3 +1,20 @@
+# Insto 1.49.1
+
+Versión Android 68. Arreglo de la «Luz de voz» de 1.49.0, que no se llegaba a ver. Misma estética.
+
+## «Luz de voz»
+
+- **Ahora se ve al hablar.** La luz seguía el nivel del micrófono tal cual, y una voz normal da entre 0,15 y 0,45 de
+  ese nivel: la luz quedaba en unas centésimas de alfa, invisible sobre el fondo del panel. Ahora el ruido del ambiente
+  (hasta 0,1) no la enciende y una voz normal la lleva cerca de su máximo, que sigue siendo 0,12: un susurro.
+- **Un poco más arriba.** El centro de la luz sube 64 dp desde el borde inferior, así el campo de texto y los botones
+  no la tapan.
+- Sigue siendo solo de Android 13 en adelante y no aparece con las animaciones del sistema desactivadas.
+
+## Pruebas
+
+- `VoiceLevelTest`: el ruido no la enciende, una voz normal sí, y llega al tope con una voz firme.
+
 # Insto 1.49.0
 
 Versión Android 67. Cinco mejoras visuales, sin tocar el reconocimiento, la ejecución, la verificación ni el historial.
