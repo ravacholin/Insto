@@ -79,7 +79,8 @@ class SemanticGuardCorpusTest {
       listOf(listOf(PhoneCommand.Platform(PlatformAction.BRIGHTNESS, percent = 70)))),
     Case("No prendas la linterna", null, listOf(listOf(PhoneCommand.Torch(true)))),
     Case("No quiero que prendas la linterna", null, listOf(listOf(PhoneCommand.Torch(true)))),
-    Case("No molestes", null, listOf(listOf(PhoneCommand.Platform(PlatformAction.DND_ON)))),
+    // «No (me) molestes» asks for Do Not Disturb: a negation is grammar, not a refusal (NegationRegressionTest).
+    Case("No molestes", listOf(PhoneCommand.Platform(PlatformAction.DND_ON))),
     Case("No envíes ese mensaje", null,
       listOf(listOf(PhoneCommand.Platform(PlatformAction.MESSAGE_SEND, number, content = "ese mensaje")))),
     Case("Poné un temporizador de cinco minutos y apagá la linterna",

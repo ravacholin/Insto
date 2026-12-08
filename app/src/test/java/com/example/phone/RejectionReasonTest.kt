@@ -31,14 +31,13 @@ class RejectionReasonTest {
     assertEquals(RejectionReason.UNSAFE_OR_HYPOTHETICAL, hypothesis.reason)
     assertEquals("El pedido parece una cita o una hipótesis. Indicá qué querés hacer ahora.", hypothesis.message)
 
-    val negation = rejected("no prendas la linterna")
+    // A prohibition is not a hypothesis: it is understood, and nothing runs (docs/NEGACIONES.md).
+    val prohibition = rejected("no prendas la linterna")
+    assertEquals(RejectionReason.PROHIBITED, prohibition.reason)
+    assertEquals(RequestSafetyPolicy.PROHIBITED, prohibition.message)
     val condition = rejected("prendé la linterna cuando llegue")
-    assertEquals(RejectionReason.UNSAFE_OR_HYPOTHETICAL, negation.reason)
     assertEquals(RejectionReason.BLOCKING_CONDITION, condition.reason)
-    // One message for both, as before; only the type tells them apart.
-    val message = "El pedido contiene una negación o condición. No se ejecutó ni se envió; indicá qué querés hacer ahora."
-    assertEquals(message, negation.message)
-    assertEquals(message, condition.message)
+    assertEquals("El pedido contiene una condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.", condition.message)
 
     val route = rejected("llevame a Retiro sin peajes")
     assertEquals(RejectionReason.UNAVAILABLE, route.reason)
@@ -52,7 +51,7 @@ class RejectionReasonTest {
     // The path a model choice takes: the registry refuses the text and the reason survives into Unsupported.
     val route = LocalIntentRegistry.default.resolve("torch_on", "no prendas la linterna")
     assertTrue(route.toString(), route is PhoneRoute.Unsupported)
-    assertEquals(RejectionReason.UNSAFE_OR_HYPOTHETICAL, (route as PhoneRoute.Unsupported).reason)
+    assertEquals(RejectionReason.PROHIBITED, (route as PhoneRoute.Unsupported).reason)
   }
 
   @Test fun pendingRequestIsABlockingCondition() = runTest {
@@ -87,6 +86,6 @@ class RejectionReasonTest {
   @Test fun cancellationWithoutPendingRequestIsAWithdrawal() = runTest {
     val result = rejected("cancelá", local = PhoneRoute.Cancel)
     assertEquals("Pedido cancelado.", result.message)
-    assertEquals(RejectionReason.UNSAFE_OR_HYPOTHETICAL, result.reason)
+    assertEquals(RejectionReason.CANCELLED, result.reason)
   }
 }

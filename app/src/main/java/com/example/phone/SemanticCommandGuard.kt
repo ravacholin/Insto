@@ -68,12 +68,15 @@ object SemanticCommandGuard {
     val forbidden = RequestSafetyPolicy.prohibitedOrders(text).mapNotNull { order ->
       (PhoneCommandParser { now }.parse(order) as? PhoneRoute.Local)?.command
     }
-    if (commands.any { command -> forbidden.any { sameAction(it, command) } })
+    if (commands.any { command -> forbidden.any { sameAction(it, command) } } ||
+      RequestSafetyPolicy.forbidsStopping(text) && commands.any(::stopsSomething))
       return Verdict.Rejected("Pediste que no se hiciera esa acción. No se ejecutó.", RejectionReason.PROHIBITED)
 
-    if (commands.size < steps.size)
+    // A prohibited clause («No abras Spotify, abrí YouTube») is not a step: nothing has to represent it.
+    val orderedSteps = steps.filterNot(RequestSafetyPolicy::isProhibition)
+    if (commands.size < orderedSteps.size)
       return Verdict.Rejected("La interpretación omitió pasos del pedido. No se ejecutó ninguno; indicá cada acción.")
-    val pairs = if (commands.size == steps.size) steps.zip(commands) else steps.map { step -> step to null }
+    val pairs = if (commands.size == orderedSteps.size) orderedSteps.zip(commands) else orderedSteps.map { step -> step to null }
     for ((step, paired) in pairs) {
       val stepSyntax = PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(RequestSafetyPolicy.withoutQuotedText(step)))
       val candidates = paired?.let(::listOf) ?: commands
@@ -284,6 +287,10 @@ object SemanticCommandGuard {
     is PhoneCommand.CalendarEvent -> CalendarSelection.iso(local(command.beginMillis, now))
     else -> null
   }
+
+  private fun stopsSomething(command: PhoneCommand): Boolean =
+    command is PhoneCommand.Stopwatch && command.operation in setOf(StopwatchOp.PAUSE, StopwatchOp.RESET) ||
+      command is PhoneCommand.Media && command.operation in setOf(MediaOp.PAUSE, MediaOp.STOP)
 
   private fun sameAction(forbidden: PhoneCommand, proposed: PhoneCommand): Boolean = forbidden == proposed ||
     forbidden is PhoneCommand.OpenApp && proposed is PhoneCommand.OpenApp &&

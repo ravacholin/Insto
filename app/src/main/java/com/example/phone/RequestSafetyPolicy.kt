@@ -195,7 +195,7 @@ object RequestSafetyPolicy {
   private val clauseBreak = Regex("\\s*(?:[,;]|[.!…:]+(?=\\s|$))\\s*|\\s+(?:y|e|pero|sino)\\s+(?=(?:no|nunca|jam[aá]s|tampoco|ni)\\b)",
     RegexOption.IGNORE_CASE)
   private val prohibitionLead = Regex("^(?:(?:che|dale|bueno|eh|ah|uy|ok|okey|a ver|pero|y|e|sino)\\s+)*" +
-    "(?:no|nunca|jamas|tampoco|ni)(?: mas)?(?: se te ocurra| quiero que| hace falta que)?((?: (?:me|te|se|le|les|lo|la|los|las|nos))*) ([a-z]+)\\b")
+    "(?:quiero que )?(?:no|nunca|jamas|tampoco|ni)(?: mas)?(?: se te ocurra| quiero que| hace falta que)?((?: (?:me|te|se|le|les|lo|la|los|las|nos))*) ([a-z]+)\\b")
   private val negatedLead = Regex("^(?:no|nunca|jamas|tampoco|ni)\\b")
   private val filler = Regex("^(?:(?:no|che|dale|bueno|eh|ah|uy|ok|okey|a ver|mejor|pero)\\s*)*$")
   private val retraction = Regex("^(?:(?:mejor|che|bueno|eh|ah|uy)\\s+)*no(?:\\s+no)*$")
@@ -215,6 +215,12 @@ object RequestSafetyPolicy {
 
   private fun syntax(clause: String) = PhoneCommandParser.normalize(withoutQuotedText(clause))
 
+  // Subjunctives the command grammar has no verb for, but that forbid an action it can take: «no sigas contando el
+  // tiempo» (the stopwatch), «no tires una alarma» (a learned phrase).
+  private val prohibitionOnlyVerbs = mapOf("sigas" to "segui", "siga" to "segui", "tires" to "tira", "tire" to "tira")
+
+  private fun prohibitedVerb(word: String): String? = PhoneCommandParser.canonicalVerb(word) ?: prohibitionOnlyVerbs[word]
+
   /** «No abras WhatsApp», «Ni se te ocurra prender la linterna»: an explicit prohibition of a command verb. */
   internal fun isProhibition(clause: String): Boolean {
     if ('?' in clause || '¿' in clause) return false
@@ -223,7 +229,7 @@ object RequestSafetyPolicy {
     val verb = match.groupValues[2]
     // «No dejes de avisarme» asks to do it.
     if (verb.startsWith("dej") && s.substring(match.range.last + 1).trimStart().startsWith("de ")) return false
-    return PhoneCommandParser.canonicalVerb(verb) != null
+    return prohibitedVerb(verb) != null
   }
 
   /** «No encuentro WhatsApp», «No hay luz»: a negated clause that is neither an order nor a prohibition. */
@@ -245,7 +251,7 @@ object RequestSafetyPolicy {
     return parts.any { part ->
       if (!isProhibition(part)) return@any false
       val match = prohibitionLead.find(syntax(part))!!
-      val verb = PhoneCommandParser.canonicalVerb(match.groupValues[2])
+      val verb = prohibitedVerb(match.groupValues[2])
       Regex("\\b(?:lo|la|los|las)\\b").containsMatchIn(match.groupValues[1]) && (verb in genericVerbs || verb == orderVerb)
     }
   }
@@ -255,8 +261,12 @@ object RequestSafetyPolicy {
     if ('?' in text || '¿' in text) return false
     val parts = clauses(text)
     val last = parts.lastOrNull()?.let(::syntax) ?: return false
-    return retraction.matches(last) ||
-      parts.size == 1 && last.endsWith(" no") && !negatedLead.containsMatchIn(last) && startsAction(last.removeSuffix(" no"))
+    if (retraction.matches(last)) return true
+    if (!last.endsWith(" no") || negatedLead.containsMatchIn(last)) return false
+    // «Dale, no, luz del pasillo no»: before it only interjections and a bare «no», which already takes it back.
+    val before = parts.dropLast(1).map(::syntax)
+    return before.all(filler::matches) &&
+      (startsAction(last.removeSuffix(" no")) || before.any { retraction.matches(it) })
   }
 
   /** Every clause prohibits an action or is a bare «no» or interjection: nothing is asked to be done. */
@@ -297,8 +307,22 @@ object RequestSafetyPolicy {
     if (!restricted || kept.isEmpty()) return null
     val order = kept.joinToString(", ")
     val body = syntax(order).replaceFirst(Regex("^(?:mejor|en realidad|quise decir|digo)\\s+"), "")
-    return order.takeIf { startsAction(body) || anaphoricOrder.containsMatchIn(body) }
+    return order.takeIf { startsAction(body) || anaphoricOrder.containsMatchIn(body) || encliticOrder(body) }
   }
+
+  private val enclitic = Regex("^([a-z]+?)(?:me|te|se|lo|la|los|las|le|les|nos)+$")
+
+  /** «bajalo», «abrilo»: a command verb with its object attached, which points back at the clause it follows. */
+  private fun encliticOrder(body: String): Boolean {
+    val head = PhoneCommandParser.leadingWord.find(body)?.groupValues?.get(1) ?: return false
+    val stem = enclitic.matchEntire(head)?.groupValues?.get(1) ?: return false
+    return PhoneCommandParser.canonicalVerb(stem) != null
+  }
+
+  private val keepGoing = Regex("^(?:(?:che|dale|bueno|eh|ah|uy|ok|okey|a ver|pero|y)\\s+)*(?:quiero que )?no dejes de ")
+
+  /** «No dejes de contar el tiempo»: it asks to keep going, so no command may stop or pause what it names. */
+  internal fun forbidsStopping(text: String): Boolean = clauses(text).any { keepGoing.containsMatchIn(syntax(it)) }
 
   /** The orders [text] forbids, written as affirmative orders («no abras Spotify» → «abras Spotify»). */
   internal fun prohibitedOrders(text: String): List<String> = clauses(text).filter(::isProhibition).map { clause ->
