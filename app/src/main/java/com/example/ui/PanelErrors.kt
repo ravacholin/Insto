@@ -82,6 +82,8 @@ object PanelErrors {
     "No pude abrir las frases aprendidas." to PanelFix.OpenSettings("phrases"),
     "No tengo una escena llamada" to PanelFix.OpenSettings("scenes"),
     "Configurá la clave de Google Routes" to PanelFix.OpenSettings("routes"),
+    "conectá tu cuenta en Ajustes › Spotify" to PanelFix.OpenSettings("spotify"),
+    "volvé a conectarla en Ajustes › Spotify" to PanelFix.OpenSettings("spotify"),
     // No fix possible: shown as before.
     "Desbloqueá el teléfono" to null,
     "Groq alcanzó su cuota" to null,

@@ -386,7 +386,8 @@ class MediaPlaybackTest {
     val result = MediaPlaybackCoordinator(port).start(billordo)
     assertEquals(PhoneActionOutcome.HANDOFF, result.outcome)
     assertFalse(result.verifiedLocally)
-    assertEquals("Le pedí a Spotify que reproduzca Billordo.", result.message)
+    assertEquals("Le pedí a Spotify que reproduzca Billordo. Spotify solo va a mostrar la búsqueda: para que reproduzca, " +
+      "conectá tu cuenta en Ajustes › Spotify.", result.message)
     // Right after sending: nothing plays yet.
     assertFalse(ActionOutcomeRules.judge(billordo, null, DeviceReading(playback = port.read()), result).verdict == OutcomeVerdict.VERIFIED)
     val dispatch = PlaybackDispatch.of(result.executionData)!!
