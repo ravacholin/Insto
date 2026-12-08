@@ -40,7 +40,7 @@ internal class ReminderPanel(
       sessions.transition(generation, com.example.session.SessionState.AWAITING_CONFIRMATION)
       floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null,
         status = draft.confirmation(System.currentTimeMillis()),
-        error = blocker?.let { "${draft.confirmation(System.currentTimeMillis())} $it" }, needsConfirmation = true,
+        error = blocker?.let { "${draft.confirmation(System.currentTimeMillis())} $it" }, needsConfirmation = true, confirmHold = false,
         reminderPreview = true, reminderBlocked = blocker != null)
     }
   }
@@ -69,7 +69,7 @@ internal class ReminderPanel(
   fun dropReminder() {
     if (pendingReminder == null && !floatingState.value.reminderPreview) return
     pendingReminder = null
-    floatingState.value = floatingState.value.copy(needsConfirmation = false, reminderPreview = false, reminderBlocked = false)
+    floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, reminderPreview = false, reminderBlocked = false)
   }
 
   /** «¿Qué recordatorios tengo?», «borrá el recordatorio de la ropa»: answered on the panel, read off the main thread. */

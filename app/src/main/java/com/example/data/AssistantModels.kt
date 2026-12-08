@@ -134,4 +134,6 @@ data class AssistantPreferences(
   val habitSuggestionsMuted: Set<String> = emptySet(),
   /** «Seguir escuchando después de responder» (1.40.0). */
   val followUpListening: com.example.phone.FollowUpMode = com.example.phone.FollowUpMode.PRIVATE,
+  /** «Mantener para confirmar llamadas, mensajes y borrados» (1.49.0): [com.example.phone.ConfirmHoldPolicy]. */
+  val confirmHold: Boolean = true,
 )

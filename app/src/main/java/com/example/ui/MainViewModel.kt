@@ -145,6 +145,11 @@ data class FloatingAssistantState(
   val geminiEnabled: Boolean = false,
   val contactOptions: List<ContactOption> = emptyList(),
   val needsConfirmation: Boolean = false,
+  /**
+   * «Mantener para confirmar» (1.49.0): this confirmation is risky ([com.example.phone.ConfirmHoldPolicy]) and the
+   * switch is on, so its button asks to hold. Set with [needsConfirmation] and cleared wherever it is.
+   */
+  val confirmHold: Boolean = false,
   val needsWhatsAppAccessibility: Boolean = false,
   val appOptions: List<AppOption> = emptyList(),
   val phoneActionCompletion: String? = null,
@@ -387,6 +392,10 @@ class MainViewModel @JvmOverloads constructor(
   private var cancelClockAutomation: (() -> Unit)? = null
   private var floatingReturnPackage: String? = null
   private var floatingPrefs: AssistantPreferences? = null
+
+  /** «Mantener para confirmar» (1.49.0): the switch of Ajustes (on until the preferences are read) and the policy. */
+  private fun holdFor(commands: List<PhoneCommand>): Boolean =
+    floatingPrefs?.confirmHold != false && com.example.phone.ConfirmHoldPolicy.requiresHold(commands)
   private var floatingContact: com.example.data.PinnedContact? = null
   private var pendingFloatingAudio: RecordedAudio? by floatingSession::pendingAudio
   private var pendingTranscript: String? by floatingSession::pendingTranscript
@@ -443,6 +452,7 @@ class MainViewModel @JvmOverloads constructor(
         ?.let { PhoneRoute.Local(it) to true } ?: (phoneParser.parse(text) to false)
       override fun refuse(message: String) = endRepeat(message)
       override fun arrival(command: PhoneCommand.Arrival) = info.queryArrival(command)
+      override fun confirmHoldEnabled() = floatingPrefs?.confirmHold != false
       override suspend fun demonstrated(name: String): List<PhoneCommand>? = demonstratedSteps(name)
     })
   }
@@ -509,7 +519,7 @@ class MainViewModel @JvmOverloads constructor(
       override fun dropConfirmation() {
         confirmation = null
         confirmationSource = null
-        floatingState.value = floatingState.value.copy(needsConfirmation = false)
+        floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
       }
     })
   }
@@ -659,7 +669,7 @@ class MainViewModel @JvmOverloads constructor(
     pendingFloatingAudio = null
     pendingTranscript = null
     floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
-      status = HEARD_EDIT_STATUS, error = null, instinctChoice = null, needsConfirmation = false, followUp = false)
+      status = HEARD_EDIT_STATUS, error = null, instinctChoice = null, needsConfirmation = false, confirmHold = false, followUp = false)
     com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.PHRASE_TAP_CORRECTED)
     return true
   }
@@ -785,6 +795,7 @@ class MainViewModel @JvmOverloads constructor(
       }
     }
     override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
+    override fun confirmHoldEnabled() = floatingPrefs?.confirmHold != false
   })
   private data class QueryPreview(val text: String, val generation: Long)
   private var pendingQuery: QueryPreview? = null
@@ -808,6 +819,7 @@ class MainViewModel @JvmOverloads constructor(
       workflowLines = snapshot?.steps?.mapIndexed { index, item -> "${index + 1}. ${shortcutEngine.summary(item.command)}${CapabilityRequirements.missing(getApplication(),item.command).takeIf {it.isNotEmpty()}?.joinToString(prefix=" · ",separator=" · ") ?: ""} · ${when(item.status){StepStatus.PENDING->"pendiente";StepStatus.EXECUTING->"en curso";StepStatus.COMPLETED->"completado";StepStatus.HANDED_OFF->"entregado · revisá la app";StepStatus.WAITING_INPUT->"requiere tu respuesta";StepStatus.FAILED->"falló";StepStatus.UNCERTAIN->"resultado incierto · revisá antes de seguir";StepStatus.CANCELLED->"cancelado"}}" } ?: emptyList(),
       workflowActive = active != null,
       needsConfirmation = active?.confirmed == false || confirmation != null,
+      confirmHold = if (active?.confirmed == false) holdFor(active.steps.map { it.command }) else holdFor(listOfNotNull(confirmation)),
       workflowCanContinue = step?.status in listOf(StepStatus.HANDED_OFF, StepStatus.UNCERTAIN) || active?.confirmed == true && step?.status == StepStatus.PENDING,
       workflowCanRetry = step?.status in listOf(StepStatus.FAILED, StepStatus.WAITING_INPUT),
     )
@@ -883,7 +895,7 @@ class MainViewModel @JvmOverloads constructor(
     cancelClockAutomation?.invoke(); cancelClockAutomation = null
     workflow.cancel(); conversation.clear(); clarification=null; clarificationRequest=null; semanticDraft = null; pendingQuery = null; approvedQueryText = null
     confirmation = null; cameraCommand = null; contactsCommand = null; notificationsCommand = null; calendarQuery = null
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, instinctChoice = null, instinctChecking = false,
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, confirmHold = false, instinctChoice = null, instinctChecking = false,
       appOptions = emptyList(), contactOptions = emptyList(), repeatOptions = emptyList(), needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false, needsWeatherLocation = false,
       status = if (hadWorkflow) "Se detuvieron los pasos pendientes. Los ya realizados no se revierten." else "Pedido cancelado.", error = null)
     syncWorkflow()
@@ -1045,7 +1057,7 @@ class MainViewModel @JvmOverloads constructor(
     localRequest = null; offlinePipeline = false
     routedRequestText = ""
     floatingState.value = floatingState.value.copy(answer = null, error = null, status = null, instinctChoice = null,
-      instinctChecking = false, instinctEarly = false, instinctLocalAction = null, needsConfirmation = false, transcript = null,
+      instinctChecking = false, instinctEarly = false, instinctLocalAction = null, needsConfirmation = false, confirmHold = false, transcript = null,
       recent = null)
     return true
   }
@@ -1062,7 +1074,7 @@ class MainViewModel @JvmOverloads constructor(
     confirmation = command
     reviewedReplay = command
     repeatParent = null
-    floatingState.value = floatingState.value.copy(needsConfirmation = true, mode = FloatingMode.IDLE,
+    floatingState.value = floatingState.value.copy(needsConfirmation = true, confirmHold = holdFor(listOf(command)), mode = FloatingMode.IDLE,
       status = "$note: ${runCatching { shortcutEngine.summary(command) }.getOrDefault(PanelHistoryPolicy.name(command))}.")
     return true
   }
@@ -1161,7 +1173,7 @@ class MainViewModel @JvmOverloads constructor(
         if (activeWorkflow()?.confirmed == false) cancelWorkflowState()
         confirmation = null
         reviewedReplay = null
-        floatingState.value = floatingState.value.copy(needsConfirmation = false)
+        floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
         if (current == floatingGeneration) sessions.transition(current, com.example.session.SessionState.CANCELLED)
         retainDecisionRequest("La acción original ya no está disponible. Volvé a elegirla.")
       }
@@ -1172,7 +1184,7 @@ class MainViewModel @JvmOverloads constructor(
     clearScreenshot()
     pendingQuery?.let { query ->
       pendingQuery = null
-      floatingState.value = floatingState.value.copy(needsConfirmation = false, queryPreview = false)
+      floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, queryPreview = false)
       if (!accept || query.generation != floatingGeneration) {
         floatingState.value = floatingState.value.copy(status = "Consulta cancelada.")
         return
@@ -1191,7 +1203,7 @@ class MainViewModel @JvmOverloads constructor(
       proposals.activeProposal = null
       if (confirmation == proposal.command) {
         confirmation = null
-        floatingState.value = floatingState.value.copy(needsConfirmation = false)
+        floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
         if (accept) proposals.executeInstinctProposal(proposal.id)
         else {
           InstinctProposalCenter.discard(getApplication(), proposal.id)
@@ -1226,7 +1238,7 @@ class MainViewModel @JvmOverloads constructor(
       // Validated again now, not only when the history loaded: its date and time may have passed meanwhile.
       val replay = PanelHistoryPolicy.replay(command, System.currentTimeMillis())
       if (replay is PanelHistoryPolicy.Replay.Stale) {
-        floatingState.value = floatingState.value.copy(needsConfirmation = false, status = null, error = replay.reason)
+        floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, status = null, error = replay.reason)
         sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
         return
       }
@@ -1236,7 +1248,7 @@ class MainViewModel @JvmOverloads constructor(
     // The confirmation of a local transcription checks the text only: the command's own confirmations still follow.
     val localCheck = localCheckCommand == command
     localCheckCommand = null
-    floatingState.value = floatingState.value.copy(needsConfirmation = false)
+    floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
     if (!accept && learning != null)
       noteMissed(learning.text, com.example.phone.MissedRequests.Ending.PROPOSAL_DISCARDED, null, proposal = PhoneCommandCodec.summary(command))
     // A repeated agenda query is answered on the panel, as from the history ([runBegun]).
@@ -1652,6 +1664,7 @@ class MainViewModel @JvmOverloads constructor(
       text = if (result.retainRequest) floatingState.value.text else "",
       error = if (result.outcome == PhoneActionOutcome.REJECTED) result.message else null,
       status = if (result.outcome == PhoneActionOutcome.REJECTED) null else result.message, needsWhatsAppAccessibility = false, needsConfirmation = result.confirmation != null,
+      confirmHold = holdFor(listOfNotNull(result.confirmation)),
       needsClockAccessibility = result.needsClockAccessibility,
       accessSettingsAction = result.accessSettingsAction,
       appOptions = result.appOptions, needsCamera = result.needsCamera, needsGroqKey = false,
@@ -1751,7 +1764,7 @@ class MainViewModel @JvmOverloads constructor(
         confirmFloatingAction(normalized !in listOf("no", "cancelar"), onDispatched); return true
       }
       pendingQuery = null
-      floatingState.value = floatingState.value.copy(queryPreview = false, needsConfirmation = false)
+      floatingState.value = floatingState.value.copy(queryPreview = false, needsConfirmation = false, confirmHold = false)
     }
     pendingReminder?.let { draft ->
       if (normalized in listOf("si", "dale", "guardar", "guarda", "guardalo", "confirmar", "confirmo", "ok")) { resolveReminder(draft, true); return true }
@@ -1980,7 +1993,7 @@ class MainViewModel @JvmOverloads constructor(
     confirmation=null; cameraCommand=null; contactsCommand=null; notificationsCommand=null; appChoiceCommand=null; contactChoiceCommand=null; calendarQuery=null
     workflow.invalidatePreview(); syncWorkflow()
     routinePanel.drop(); untilPanel.drop()
-    floatingState.value = floatingState.value.copy(needsConfirmation=false,appOptions=emptyList(),contactOptions=emptyList(),repeatOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false,needsWeatherLocation=false)
+    floatingState.value = floatingState.value.copy(needsConfirmation=false, confirmHold = false,appOptions=emptyList(),contactOptions=emptyList(),repeatOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false,needsWeatherLocation=false)
     operationalContext.beginTurn(local)
     // Insto Context (1.47.0): only a request with a reference marker («ahí», «ese número») or the answer to its
     // question is read here, in memory; anything else keeps its path. An explicit value never reaches it.
@@ -2088,7 +2101,8 @@ class MainViewModel @JvmOverloads constructor(
     val app = getApplication<Application>()
     val stillCurrent: suspend () -> Boolean = { withContext(Dispatchers.IO) { runCatching { PanelHistory.entry(app, entry.id)?.command == command }.getOrDefault(false) } }
     confirmationSource = floatingGeneration to stillCurrent
-    floatingState.value = floatingState.value.copy(needsConfirmation = true, mode = FloatingMode.IDLE, text = "", error = null,
+    floatingState.value = floatingState.value.copy(needsConfirmation = true, confirmHold = holdFor(listOf(command)),
+      mode = FloatingMode.IDLE, text = "", error = null,
       repeatOptions = emptyList(), status = com.example.phone.ActionRepeatPolicy.prompt(
         runCatching { shortcutEngine.summary(command) }.getOrDefault(PanelHistoryPolicy.name(command))))
   }
@@ -2297,7 +2311,7 @@ class MainViewModel @JvmOverloads constructor(
         floatingState.value = floatingState.value.copy(
           mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
           status = "Groq propone enviar esta consulta a Instinct. Confirmá para enviar.",
-          needsConfirmation = true, queryPreview = true, error = null)
+          needsConfirmation = true, confirmHold = false, queryPreview = true, error = null)
       }
       is InterpretationResult.Direct -> {
         semanticDraft = null; conversation.clear(); clarification = null; clarificationRequest = null
@@ -2378,7 +2392,7 @@ class MainViewModel @JvmOverloads constructor(
     val heard = localRequest?.text?.let { " Entendí «$it»." } ?: ""
     floatingState.value = floatingState.value.copy(
       mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
-      needsConfirmation = true, error = null,
+      needsConfirmation = true, confirmHold = holdFor(listOf(command)), error = null,
       status = "Reconocimiento local, sin Groq.$heard ${PhoneCommandCodec.summary(command)}. " +
         "Confirmá si es correcto, o editá o reintentá el pedido.")
   }
@@ -2387,7 +2401,8 @@ class MainViewModel @JvmOverloads constructor(
     retryLocalCommand = null; retryLocalText = null
     confirmation = command
     sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = true, error = null,
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = true,
+      confirmHold = holdFor(listOf(command)), error = null,
       status = "El intento anterior pudo haberse realizado: ${PhoneCommandCodec.summary(command)}. " +
         "Revisalo antes de repetir. Confirmá solo si querés hacerlo de nuevo.")
   }
@@ -2564,7 +2579,7 @@ class MainViewModel @JvmOverloads constructor(
     cameraCommand = null; contactsCommand = null; notificationsCommand = null; appChoiceCommand = null; contactChoiceCommand = null
     floatingState.value = floatingState.value.copy(sourceContext = context, attachment = if (context != null || error != null) null else floatingState.value.attachment,
       text = if (context != null) "" else floatingState.value.text,
-      error = error, status = null, needsConfirmation = false, contactOptions = emptyList(), appOptions = emptyList(), repeatOptions = emptyList(),
+      error = error, status = null, needsConfirmation = false, confirmHold = false, contactOptions = emptyList(), appOptions = emptyList(), repeatOptions = emptyList(),
       needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false)
     // Insto Context (1.47.0) reads it alongside; removed, what it showed is no longer in view.
     if (floatingState.value.sourceContext === context) { if (context != null) contextPanel.receiveText(context) else contextPanel.clear() }
@@ -2735,7 +2750,7 @@ class MainViewModel @JvmOverloads constructor(
     invalidatePreviewForEditing()
     if (pendingQuery != null) {
       pendingQuery = null; approvedQueryText = null
-      floatingState.value = floatingState.value.copy(queryPreview = false, needsConfirmation = false)
+      floatingState.value = floatingState.value.copy(queryPreview = false, needsConfirmation = false, confirmHold = false)
     }
     sessions.begin(com.example.session.SessionState.CAPTURING)
     clearResultCard()
@@ -2752,7 +2767,7 @@ class MainViewModel @JvmOverloads constructor(
     if (text != floatingState.value.text) invalidatePreviewForEditing()
     if (pendingQuery != null && text != pendingQuery?.text) {
       pendingQuery = null; approvedQueryText = null
-      floatingState.value = floatingState.value.copy(needsConfirmation = false, queryPreview = false)
+      floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, queryPreview = false)
     }
     if (floatingState.value.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return
     if (floatingState.value.mode != FloatingMode.TYPING) enterFloatingTextMode()
@@ -2762,7 +2777,7 @@ class MainViewModel @JvmOverloads constructor(
   private fun invalidatePreviewForEditing() {
     if ((learnedCommandConfirmation || learningPreview != null) && activeWorkflow() == null && confirmation != null) {
       confirmation = null
-      floatingState.value = floatingState.value.copy(needsConfirmation = false)
+      floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
     }
     learnedCommandConfirmation = false
     learningPreview = null
@@ -2772,7 +2787,7 @@ class MainViewModel @JvmOverloads constructor(
       floatingState.value = floatingState.value.copy(error = "No se pudo guardar la edición. El plan anterior no se ejecutará.")
     }
     syncWorkflow()
-    floatingState.value = floatingState.value.copy(needsConfirmation = false)
+    floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
   }
 
   fun selectFloatingAttachment(uri: android.net.Uri) = screenshots.selectFloatingAttachment(uri)
@@ -2933,7 +2948,7 @@ class MainViewModel @JvmOverloads constructor(
     answerSpeech.stop()
     contextPanel.detach()
     floatingState.value = floatingState.value.copy(contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null)
-    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
+    floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, confirmHold = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     actionResults.forget()
   }
 
@@ -3147,7 +3162,7 @@ class MainViewModel @JvmOverloads constructor(
     retainLocalAudio = true
     floatingState.value = floatingState.value.copy(mode = if (hasAudio) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
       instinctChoice = transcript, transcript = if (hasAudio) transcript else null, error = null,
-      needsConfirmation = false, queryPreview = false, instinctChecking = checking, instinctEarly = checking,
+      needsConfirmation = false, confirmHold = false, queryPreview = false, instinctChecking = checking, instinctEarly = checking,
       instinctLocalAction = null, instinctReason = reason, instinctHasAudio = hasAudio,
       status = when {
         reason != null -> if (hasAudio) INSTINCT_UNRECOGNIZED_AUDIO_STATUS else INSTINCT_UNRECOGNIZED_TEXT_STATUS

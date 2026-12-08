@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
@@ -83,6 +84,18 @@ fun HeardPhrase(
   // Read only while drawing.
   var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
   val revealed = { clock.value >= 1f }
+  // 1.49.0: where the phrase is, for the words that fly to the result card ([WordFlight]); only registered.
+  val flight = LocalWordFlight.current
+  if (flight != null) androidx.compose.runtime.DisposableEffect(flight, phrase) {
+    flight.phrase = phrase
+    onDispose {
+      if (flight.phrase == phrase) {
+        flight.phrase = null
+        flight.phraseText.layout = null
+        flight.phraseText.coords = null
+      }
+    }
+  }
   // The house's touch (LocalIndication, [com.example.ui.theme.InstoIndication]) on tap; the long press finds its word
   // where the finger went down, seen without taking the touch.
   var down by remember { mutableStateOf(Offset.Zero) }
@@ -116,11 +129,23 @@ fun HeardPhrase(
   }
   Text(
     quoted, color = color, style = style, maxLines = 3, overflow = TextOverflow.Ellipsis,
-    onTextLayout = { layout = it },
-    modifier = modifier.then(touch).then(dotted).drawWithContent {
+    onTextLayout = { layout = it; flight?.phraseText?.layout = it },
+    modifier = modifier.then(touch).then(dotted)
+      .then(if (flight == null) Modifier else Modifier.onGloballyPositioned { flight.phraseText.coords = it })
+      .drawWithContent {
       val ms = clock.value * totalMs
       if (ms >= totalMs) {
-        drawContent()
+        // 1.49.0: a word that flew to the card stays at [WordFlight.USED_ALPHA]: it was used.
+        val dims = flight?.dimmed(phrase).orEmpty()
+        val whole = layout?.takeIf { it.layoutInput.text.text == quoted }
+        if (dims.isEmpty() || whole == null) {
+          drawContent()
+          return@drawWithContent
+        }
+        clipPath(WordFlight.paths(whole, dims.map { it.first }, shift = 1), ClipOp.Difference) { this@drawWithContent.drawContent() }
+        dims.forEach { (range, alpha) ->
+          clipPath(WordFlight.paths(whole, listOf(range), shift = 1)) { drawText(whole, color, Offset.Zero, alpha = alpha) }
+        }
         return@drawWithContent
       }
       val shown = layout?.takeIf { it.layoutInput.text.text == quoted } ?: return@drawWithContent

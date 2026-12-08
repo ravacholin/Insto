@@ -174,7 +174,7 @@ internal class NotesPanel(
   private fun dropClear() {
     if (pendingClear == null) return
     pendingClear = null
-    host.state = host.state.copy(needsConfirmation = false)
+    host.state = host.state.copy(needsConfirmation = false, confirmHold = false)
   }
 
   /** A touch on an item's box. */
@@ -247,7 +247,7 @@ internal class NotesPanel(
         }
         pendingClear = key to generation
         host.transition(SessionState.AWAITING_CONFIRMATION)
-        host.state = host.state.copy(mode = FloatingMode.IDLE, notes = null, needsConfirmation = true, text = "", transcript = null,
+        host.state = host.state.copy(mode = FloatingMode.IDLE, notes = null, needsConfirmation = true, confirmHold = false, text = "", transcript = null,
           status = "¿Vacío ${NotesLists.phrase(list.name)}? Tiene ${list.items.size} ${if (list.items.size == 1) "ítem" else "ítems"}.")
         return@launch
       }

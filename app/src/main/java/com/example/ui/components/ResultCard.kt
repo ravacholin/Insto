@@ -34,6 +34,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.translate
@@ -114,6 +117,21 @@ fun ResultCard(
     flash.snapTo(1f)
     flash.animateTo(0f, tween(FLASH_MILLIS, easing = InstoMotion.Emphasized))
   }
+  // «La frase se convierte en la acción» (1.49.0): the words of the phrase this card shares fly to its title and line,
+  // once per card id (neither «Comprobando…» → «Hecho», a recomposition nor a rotation flies them again). Not for a
+  // failure, an undo or the media card, and never with reduced motion. The card only says where its texts are.
+  val flight = com.example.ui.components.LocalWordFlight.current
+  if (flight != null) {
+    androidx.compose.runtime.DisposableEffect(flight, card.id) { onDispose { flight.forget(card.id) } }
+    var flown by androidx.compose.runtime.saveable.rememberSaveable("flight:${card.id}") { mutableStateOf(false) }
+    LaunchedEffect(card.id) {
+      if (flown || reduced || failed || card.isUndo || card.media != null) return@LaunchedEffect
+      flown = true
+      flight.fly(card.id, card.title, card.line)
+    }
+  }
+  val titleText = flight?.card(card.id, line = false)
+  val lineText = flight?.card(card.id, line = true)
   val shape = MaterialTheme.shapes.medium
   Surface(
     shape = shape,
@@ -145,8 +163,10 @@ fun ResultCard(
           // «Comprobando…» is discreet: the secondary color until Android reports the new state.
           Text(media?.let(::mediaTitle) ?: card.title, style = MaterialTheme.typography.titleSmall,
             color = if (failed) colors.error else if (card.verifying) colors.onSurfaceVariant else colors.onSurface,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
-          Text(media?.line ?: card.line, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            maxLines = 1, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { titleText?.layout = it }, modifier = Modifier.flightTarget(flight, card.id, titleText, line = false))
+          Text(media?.line ?: card.line, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { lineText?.layout = it }, modifier = Modifier.flightTarget(flight, card.id, lineText, line = true))
           // The reason's slot is always there, empty or not: the card never changes height.
           Text((card.reason ?: card.note ?: countdown).orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -203,6 +223,18 @@ fun ResultCard(
     }
   }
 }
+
+/**
+ * A text of the card a word flies to (1.49.0): it says where it is and, while the word is on its way, hides the range
+ * it lands on, which appears at once when the word arrives. Read while drawing.
+ */
+private fun Modifier.flightTarget(flight: WordFlight?, cardId: Long, placed: WordFlight.Placed?, line: Boolean): Modifier =
+  if (flight == null || placed == null) this else this.onGloballyPositioned { placed.coords = it }.drawWithContent {
+    val hidden = flight.hidden(cardId, line)
+    val layout = placed.layout
+    if (hidden.isEmpty() || layout == null) drawContent()
+    else clipPath(WordFlight.paths(layout, hidden), ClipOp.Difference) { this@drawWithContent.drawContent() }
+  }
 
 private val CARD_HEIGHT = 148.dp
 private const val FLASH_MILLIS = 600

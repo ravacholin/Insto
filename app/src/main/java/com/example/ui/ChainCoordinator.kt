@@ -38,6 +38,8 @@ internal class ChainCoordinator(
     fun arrival(command: PhoneCommand.Arrival)
     /** «Modo cine y pausá la música» (1.48.0): the steps of a routine saved with «guardá eso como…»; null for any other. */
     suspend fun demonstrated(name: String): List<PhoneCommand>?
+    /** «Mantener para confirmar» (1.49.0) is on in Ajustes. */
+    fun confirmHoldEnabled(): Boolean = true
   }
 
   private class Pending(val commands: List<PhoneCommand>, val repeatOf: String?, val generation: Long)
@@ -97,6 +99,8 @@ internal class ChainCoordinator(
     host.transition(SessionState.AWAITING_CONFIRMATION)
     val steps = CompoundChainPolicy.preview(commands)
     host.state = host.state.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null, needsConfirmation = true,
+      // 1.49.0: held when any step leaves the phone or cannot be undone.
+      confirmHold = host.confirmHoldEnabled() && com.example.phone.ConfirmHoldPolicy.requiresHold(commands),
       repeatOptions = emptyList(), status = if (repeat) ActionRepeatPolicy.prompt(steps) else "¿Hago esto? $steps")
   }
 
@@ -125,14 +129,14 @@ internal class ChainCoordinator(
   fun drop() {
     if (pending == null) return
     pending = null
-    host.state = host.state.copy(needsConfirmation = false)
+    host.state = host.state.copy(needsConfirmation = false, confirmHold = false)
   }
 
   private fun start(commands: List<PhoneCommand>, confirmed: Boolean, repeatOf: String?) {
     val session = host.generation
     if (!host.canExecute() || !host.transition(SessionState.EXECUTING)) return
     host.state = host.state.copy(mode = FloatingMode.SENDING, text = "", transcript = null, error = null, status = null,
-      needsConfirmation = false)
+      needsConfirmation = false, confirmHold = false)
     LocalCounters.add(LocalCounters.Key.CHAIN_LOCAL)
     execution.run(commands, confirmed, session, repeatOf) { outcome ->
       host.transition(if (outcome.failed != null) SessionState.FAILED else SessionState.COMPLETED)

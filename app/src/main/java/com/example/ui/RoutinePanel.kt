@@ -161,7 +161,8 @@ internal class RoutinePanel(
       if (found == null) { finish("No tengo una rutina «$name» que hayas guardado. No borré nada."); return@launch }
       pendingDelete = found to generation
       host.transition(SessionState.AWAITING_CONFIRMATION)
-      host.state = host.state.copy(mode = FloatingMode.IDLE, needsConfirmation = true, error = null,
+      // Deleting a saved routine keeps the tap (1.49.0): nothing leaves the phone.
+      host.state = host.state.copy(mode = FloatingMode.IDLE, needsConfirmation = true, confirmHold = false, error = null,
         status = "¿Borro la rutina «${found.name}» (${steps(found.commands.size)})?")
     }
   }
@@ -170,7 +171,7 @@ internal class RoutinePanel(
   fun resolveDelete(accept: Boolean): Boolean {
     val (routine, generation) = pendingDelete ?: return false
     pendingDelete = null
-    host.state = host.state.copy(needsConfirmation = false)
+    host.state = host.state.copy(needsConfirmation = false, confirmHold = false)
     if (!accept || generation != host.generation) {
       host.transition(SessionState.CANCELLED)
       host.state = host.state.copy(mode = FloatingMode.IDLE, status = "No borré nada.", error = null)

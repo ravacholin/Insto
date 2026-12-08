@@ -79,6 +79,7 @@ object BackupInventory {
     k("answer_speech", Class.CONFIG, BackupCategory.ASSISTANT, "«Leer respuestas en voz alta»"),
     k("habit_suggestions", Class.CONFIG, BackupCategory.ASSISTANT, "«Sugerencias según tus hábitos»"),
     k("follow_up_listening", Class.CONFIG, BackupCategory.ASSISTANT, "«Seguir escuchando después de responder» (1.40.0)"),
+    k("confirm_hold", Class.CONFIG, BackupCategory.ASSISTANT, "«Mantener para confirmar llamadas, mensajes y borrados» (1.49.0)"),
     k("habit_suggestions_muted", Class.CONFIG, BackupCategory.ASSISTANT,
       "«No sugerir esto»: solo las claves de lo silenciado; las sugerencias se calculan en el teléfono y no viajan"),
     k("mic_prompted_once", Class.TRANSIENT, null, "si ya se pidió el micrófono en este teléfono"),

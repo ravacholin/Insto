@@ -17,6 +17,7 @@ object SettingsIndex {
 
   val sections: List<Section> = listOf(
     Section("assistant", "Asistente predeterminado", "Activación", "asistente predeterminado boton inicio mantener apretado rol"),
+    Section("panel", "Panel", "Activación", "panel confirmar mantener apretado llamadas mensajes borrados"),
     Section("screen", "Lo que hay en pantalla", "Activación", "captura pantalla screenshot leer pantalla"),
     Section("accessibility", "Accesibilidad", "Activación", "accesibilidad reloj alarma servicio permisos"),
     Section("providers", "Reconocimiento e interpretación", "Voz e IA", "groq gemini clave api transcripcion proveedores ia vocabulario"),
@@ -47,6 +48,7 @@ object SettingsIndex {
   val settings: List<Setting> = listOf(
     Setting("assistant", "Usar Insto como asistente", "predeterminado"),
     Setting("screen", "Leer la pantalla", "captura"),
+    Setting("panel", "Mantener para confirmar llamadas, mensajes y borrados", "confirmacion apretar sostener seguridad"),
     Setting("accessibility", "Servicio de accesibilidad", "reloj alarma timer"),
     Setting("providers", "Clave de Groq", "transcripcion"),
     Setting("providers", "Clave de Gemini", "interpretacion"),

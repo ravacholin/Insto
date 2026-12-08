@@ -86,3 +86,15 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
   }
   ContextSettingsSection()
 }
+
+/** Ajustes › Panel (1.49.0): «Mantener para confirmar». */
+@Composable
+internal fun PanelSettingsSection(prefs: AssistantPreferences) {
+  val context = LocalContext.current
+  val repository = remember { AssistantPreferencesRepository(context.applicationContext) }
+  val scope = rememberCoroutineScope()
+  SettingsSwitch("Mantener para confirmar llamadas, mensajes y borrados", prefs.confirmHold,
+    onCheckedChange = { value -> scope.launch { runCatching { repository.setConfirmHold(value) } } },
+    description = "Lo que sale del teléfono o no se puede deshacer (una llamada, un mensaje, borrar o mover un archivo, " +
+      "borrar un evento) se confirma manteniendo apretado el botón. Apagado, alcanza con tocarlo.")
+}

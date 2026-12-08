@@ -183,6 +183,7 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
     "answer_speech" to choices(com.example.speech.AnswerSpeechMode.entries.toTypedArray()),
     "habit_suggestions" to Type.Flag, "habit_suggestions_muted" to Type.HabitKeys,
     "follow_up_listening" to choices(com.example.phone.FollowUpMode.entries.toTypedArray()),
+    "confirm_hold" to Type.Flag,
   )
   val names: Set<String> get() = schema.keys
 

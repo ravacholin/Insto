@@ -1,3 +1,79 @@
+# Insto 1.49.0
+
+Versión Android 67. Cinco mejoras visuales, sin tocar el reconocimiento, la ejecución, la verificación ni el historial.
+Lo único nuevo fuera de la UI es un campo de estado y una política pura para «Mantener para confirmar». Todo usa la
+curva y las duraciones de siempre (`InstoMotion`), se lee al dibujar (ningún efecto recompone el panel en cada cuadro)
+y desaparece con las animaciones del sistema apagadas. Los efectos con shaders (AGSL) son de Android 13 en adelante;
+antes se ve exactamente lo de 1.48.0. Misma estética: blanco, negro y grises; `Signal` sigue siendo solo para grabar y
+para errores.
+
+## «La frase se convierte en la acción»
+
+- **Las palabras vuelan a la tarjeta.** Cuando aparece la tarjeta de resultado, hasta 3 palabras de la frase citada que
+  también están en la tarjeta se desprenden y vuelan a su lugar en el título o la línea: «poné un timer de **diez
+  minutos**» → «10 min», «mandale a **Juli**» → «Juli», «a las **siete y media**» → «7:30».
+- **Qué empareja** (`WordFlightMatch`): palabras iguales de 3 letras o más que no sean de relleno (sin acentos ni
+  mayúsculas), duraciones dichas y escritas con los mismos segundos, y horas. Como mucho 3, la primera de cada una.
+- **Cómo se ve:** cada palabra viaja en un arco apenas curvo, cambia de tamaño entre el estilo de la frase y el de la
+  tarjeta, y escalona 45 ms con la siguiente. En la tarjeta el lugar de destino queda vacío hasta que llega; en la
+  frase, la palabra queda atenuada: ya se usó. Tocar la frase para corregirla funciona igual.
+- **Sin tocar el layout:** la frase y la tarjeta solo dicen dónde está su texto; el panel dibuja el vuelo encima de
+  todo y sigue a la tarjeta aunque todavía esté entrando.
+- **Cuándo no vuela:** sin frase dicha (pedido escrito), si la tarjeta es de falla, de «Deshacer» o de medios, si la
+  palabra no está a la vista, si algo no está medido. Una sola vez por tarjeta: ni «Comprobando…» → «Hecho» ni una
+  rotación lo repiten.
+
+## «Luz de voz»
+
+- Mientras el panel escucha o graba, desde el borde inferior, bajo el micrófono, sube una luz blanca tenue que sigue la
+  voz (sube rápido, baja lento, se apaga en silencio). Siempre blanca, también al grabar; alfa máxima 0,12.
+- Encima, un grano fino y quieto de película en todo el panel (alfa máxima 0,03), que no se anima: en reposo no cuesta
+  cuadros.
+
+## «Mantener para confirmar»
+
+- **En las confirmaciones riesgosas** (llamar, marcar, mandar un mensaje, «avisale a X que llego», borrar o mover un
+  archivo, borrar un evento, descartar una notificación; un pedido encadenado, una rutina o una propuesta de Instinct si
+  algún paso lo es) «Confirmar» se mantiene apretado: un relleno blanco lo cruza en 650 ms, el texto cubierto se invierte
+  y, lleno, confirma. Toques a un tercio y a dos tercios, y el de éxito al llenarse.
+- **Si se suelta antes** el relleno vuelve y no pasa nada; la primera vez, «Mantené apretado» tiembla un poco.
+- **Nunca** para guardar un recordatorio, mandar una consulta ni lo que ya tiene «Deshacer». «Cancelar» no cambia.
+- **TalkBack:** el botón se confirma con un toque doble, sin mantener; se describe como «Mantené apretado para
+  confirmar».
+- **Ajustes › Panel:** «Mantener para confirmar llamadas, mensajes y borrados», activado por defecto. Apagado, todo es
+  como en 1.48.0. Está en el buscador y viaja en la copia de seguridad.
+- **Estado:** `FloatingAssistantState.confirmHold`, puesto junto con `needsConfirmation` a partir del comando
+  (`ConfirmHoldPolicy`) y limpiado en cada lugar donde `needsConfirmation` vuelve a `false`. Confirmar llama al mismo
+  `onConfirm(true)`.
+
+## «Regla del tiempo»
+
+- Debajo de la línea de la franja «Ahora», una regla de 28 dp: «ahora» a la izquierda, marcas cada 15 minutos y cada
+  hora, y la hora redonda cada 1, 2 o 3 horas según la escala.
+- **Encima, lo que corre:** un timer es una muesca con su cabezal; un modo o una escena con fin, un tramo hasta su fin;
+  «hasta que…», el tramo punteado hasta el tope; una escena sin fin, hasta el borde con una flecha. Los recordatorios
+  y los pendientes no van: su hora es un vencimiento, no algo que pasa.
+- **Escala:** el fin más lejano, redondeado a 30 minutos, entre 1 y 12 horas; lo que queda más allá, en el borde con una
+  flecha. Un cambio de escala se anima.
+- **Toque:** cerca de una marca abre la franja y hace destellar esa fila una vez. La regla no cancela nada por sí sola.
+- En el panel y en el Inicio; no en el auto ni con Bluetooth, ni con las animaciones apagadas. Para TalkBack es
+  decorativa: lo accesible siguen siendo la línea y las filas.
+
+## «Disolución en tramado»
+
+- Cuando la tarjeta de resultado sale con el panel abierto (la reemplaza «Deshacer», el panel vuelve a escuchar, viene
+  otra cosa) se desintegra en un tramado de 1 bit, de arriba a la izquierda hacia abajo a la derecha, en 320 ms. Al
+  deshacer, la tarjeta nueva se recompone con el mismo tramado al revés, desde la mitad de la salida de la vieja.
+- Solo la tarjeta de resultado. Errores, respuestas, notas e información quedan como estaban; al cerrar el panel, la
+  tarjeta se va con él.
+
+## Pruebas
+
+- JVM livianas: `WordFlightMatchTest` (palabras, duraciones, horas, relleno, tope de 3), `VoiceLevelTest` (subida,
+  bajada y apagado), `ConfirmHoldPolicyTest` y `ConfirmHoldSettingTest` (qué es riesgoso, el ajuste y su búsqueda),
+  `NowRulerTest` (1 h y 12 h, escena sin fin, «hasta que…», sin recordatorios ni pendientes, medianoche) y
+  `StatusDissolveTest` (cuándo se disuelve y cuándo se recompone).
+
 # Insto 1.48.0
 
 Versión Android 66. Dos funciones que reutilizan lo que ya estaba, sin módulos ni almacenes nuevos: el historial del
