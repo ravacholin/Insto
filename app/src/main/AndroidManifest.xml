@@ -251,6 +251,20 @@
             </intent-filter>
         </activity>
 
+        <!-- Insto Context (1.47.0): «Entender con Insto», apart from «Insto», which forwards to Instinct. -->
+        <activity-alias
+            android:name=".assist.UnderstandShareAlias"
+            android:exported="true"
+            android:label="@string/understand_share_label"
+            android:targetActivity=".assist.AssistActivity">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
+            </intent-filter>
+        </activity-alias>
+
         <activity
             android:name=".assist.TileTrampolineActivity"
             android:excludeFromRecents="true"

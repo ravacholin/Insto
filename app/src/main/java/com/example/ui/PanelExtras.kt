@@ -35,4 +35,9 @@ data class PanelExtrasCallbacks(
   val onFixShown: (String) -> Unit = {},
   /** «¿Qué podés hacer?»: the catalog. */
   val onOpenCatalog: () -> Unit = {},
+  /** Insto Context (1.47.0): a chip of what Insto understood, and its long press (keep, discard, correct). */
+  val onContextChip: (ContextChip) -> Unit = {},
+  val onContextKeep: (ContextChip) -> Unit = {},
+  val onContextDiscard: (ContextChip) -> Unit = {},
+  val onContextCorrect: (ContextChip, String) -> Unit = { _, _ -> },
 )

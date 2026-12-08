@@ -64,8 +64,8 @@ class StructuredCommandClient(
   }
 
   companion object {
-    private const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
-    private const val FALLBACK_MODEL = "gemini-3.1-flash-lite"
+    internal const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
+    internal const val FALLBACK_MODEL = "gemini-3.1-flash-lite"
     private val modelError = Regex(
       """(?:\b${Regex.escape(PRIMARY_MODEL)}\b|^\s*(?:the\s+)?model\b)["']?\s+""" +
         """(?:(?:is|was)\s+)?(?:not\s+(?:found|supported|available)|does\s+not\s+exist)\b""" +

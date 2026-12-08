@@ -93,6 +93,8 @@ internal fun LocalCountersSection() {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
       Text(day.day, style = MaterialTheme.typography.titleSmall)
       LocalCounters.Key.entries.forEach { key -> day.counts[key]?.let { Text("${key.label}: $it") } }
+      // Insto Ambient y Context (1.47.0): effectiveness as aggregate ratios, never keys, names or contents.
+      LocalCounterDays.effectiveness(day).forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
       LocalCounterDays.exchangesPerPoll(day)?.let {
         Text("Intercambios HTTP por sondeo: ${"%.1f".format(java.util.Locale("es", "AR"), it)}",
           style = MaterialTheme.typography.bodySmall)

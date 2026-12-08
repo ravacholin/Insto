@@ -454,7 +454,9 @@ class AssistActivity : ComponentActivity() {
                 }
               },
               fixCanWait = viewModel::fixCanWait, onFixShown = viewModel::fixShown,
-              onOpenCatalog = { openCatalog("") }),
+              onOpenCatalog = { openCatalog("") },
+              onContextChip = viewModel::tapContextChip, onContextKeep = viewModel::keepContextChip,
+              onContextDiscard = viewModel::discardContextChip, onContextCorrect = viewModel::correctContextChip),
             hasAudioPermission = hasMic,
             autoSendEnabled = autoSendEnabled,
             autoFocusText = autoFocusText,
@@ -534,6 +536,7 @@ class AssistActivity : ComponentActivity() {
             onTouchCard = viewModel::stopAnswerSpeech,
             onHabit = viewModel::chooseHabit,
             onMuteHabit = viewModel::muteHabit,
+            onSnoozeHabit = viewModel::snoozeHabit,
             onRunPending = { id -> viewModel.runPendingRequest(id) { finishPanel() } },
             onDiscardPending = viewModel::discardPendingRequest,
             motion = panelMotion,
@@ -732,7 +735,18 @@ class AssistActivity : ComponentActivity() {
   }
 
   private fun receiveSharedText(incoming: Intent?) {
-    if (incoming == null || !SharedTextIntents.supports(incoming)) return
+    if (incoming == null) return
+    // «Entender con Insto» (1.47.0): an image is checked and reduced off the main thread, then read by Context.
+    if (com.example.context.SharedContentIntents.isImage(incoming)) {
+      lifecycleScope.launch {
+        val read = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+          com.example.context.SharedContentIntents.readImage(incoming, contentResolver)
+        }
+        viewModel.setFloatingImage(read)
+      }
+      return
+    }
+    if (!SharedTextIntents.supports(incoming)) return
     runCatching { SharedTextIntents.read(incoming) }
       .onSuccess { viewModel.setFloatingContext(it) }
       .onFailure { viewModel.setFloatingContext(null, it.message ?: "No se pudo leer el texto compartido.") }

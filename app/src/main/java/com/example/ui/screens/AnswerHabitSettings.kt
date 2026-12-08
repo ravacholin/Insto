@@ -4,6 +4,8 @@ import androidx.compose.material3.HorizontalDivider
 import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.platform.LocalContext
@@ -57,7 +59,24 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
   HorizontalDivider()
   SettingsSwitch("Sugerencias según tus hábitos", prefs.habitSuggestions,
     onCheckedChange = { value -> scope.launch { runCatching { repository.setHabitSuggestions(value) } } },
-    description = "Hasta 3 atajos según lo que solés pedir a esta hora. Se calculan en el teléfono y no salen de él.")
+    description = "Insto Ambient: hasta 3 atajos según lo que solés pedir a esta hora y en estas circunstancias (auriculares, " +
+      "casa o trabajo, un evento por empezar). Aprende en el teléfono, no sale de él ni va en las copias, y nunca ejecuta nada solo. " +
+      "Mantené apretado un atajo para ver por qué aparece, «Ahora no» o «No sugerir esto».")
+  if (prefs.habitSuggestions) {
+    var learned by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf<Int?>(null) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+      learned = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.ambient.AmbientStore.learnedCount(context) }
+    }
+    learned?.takeIf { it > 0 }?.let { count ->
+      SettingsDescription("Aprendió de $count " + if (count == 1) "acción." else "acciones.")
+      OutlinedButton(onClick = {
+        scope.launch {
+          kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.ambient.AmbientStore.reset(context) }
+          learned = 0
+        }
+      }) { Text("Reiniciar aprendizaje") }
+    }
+  }
   if (prefs.habitSuggestionsMuted.isNotEmpty()) {
     SettingsDescription("Silenciaste ${prefs.habitSuggestionsMuted.size} " +
       if (prefs.habitSuggestionsMuted.size == 1) "sugerencia." else "sugerencias.")
@@ -65,4 +84,5 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
       Text("Volver a sugerir todo")
     }
   }
+  ContextSettingsSection()
 }

@@ -222,8 +222,14 @@ object PanelHistory {
         result = ResultCardText.title(observation.verdict),
         attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED },
         messageId = ticket.messageId, at = ticket.at, parent = ticket.parent)?.let { revision++ } != null
-    }
+    }.also { written -> if (written) learn(context, ticket, observation) }
   }.getOrDefault(false)
+
+  /** Insto Ambient (1.47.0) learns a finished action: keys and coarse circumstances only, in the background. */
+  private fun learn(context: Context, ticket: Ticket, observation: Observation) {
+    val finished = observation.verdict == OutcomeVerdict.VERIFIED || observation.verdict == OutcomeVerdict.NOT_OBSERVABLE
+    runCatching { com.example.ambient.AmbientStore.recorded(context, ticket.id, ticket.command, ticket.at, finished) }
+  }
 
   /** What a later check of [ticket]'s execution observed: its own row only, if it still exists. Never throws. */
   fun settle(context: Context, ticket: Ticket, observation: Observation): Boolean = runCatching {
@@ -232,7 +238,7 @@ object PanelHistory {
       InstinctExecutions.journal(context.applicationContext).settlePanel(ticket.id, ActionOutcomeRules.state(observation),
         ResultCardText.title(observation.verdict), observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED })
         .also { if (it) revision++ }
-    }
+    }.also { written -> if (written) learn(context, ticket, observation) }
   }.getOrDefault(false)
 
   /** Records a finished panel action in one write; nothing for commands the history does not keep. Never throws. */
