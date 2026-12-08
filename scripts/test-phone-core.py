@@ -35,6 +35,12 @@ ARTIFACTS = {
 
 
 MIRRORS = ("https://repo.maven.apache.org/maven2/", "https://maven-central.storage-download.googleapis.com/maven2/")
+# Bounded: one try per mirror plus one retry of a transient failure, each request with a timeout, and at most
+# RECOVERY_BUDGET seconds of waiting in all. A secondary tool: it does not try harder than Gradle.
+TIMEOUT = 60
+ATTEMPTS = 3
+RECOVERY_BUDGET = 120
+TRANSIENT = (404, 429, 500, 502, 503, 504)  # a 404 from one mirror is a CDN edge that has not synced yet
 
 
 def from_gradle_cache(artifact):
@@ -45,39 +51,81 @@ def from_gradle_cache(artifact):
     return next((path for path in (root / group / module / version).glob("*/" + file_name)), None)
 
 
+def cache_path(artifact):
+    """Named after the coordinates and version (the Maven path), so a jar of another version is never reused."""
+    return CACHE / artifact
+
+
+def write_atomically(path, write):
+    """Writes through a temporary file in the same directory and renames it: no partial jar, and concurrent runs
+    each publish a whole file."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=path.name + ".", suffix=".part")
+    try:
+        with os.fdopen(handle, "wb") as out:
+            write(out)
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def retry_after(error):
+    value = error.headers.get("Retry-After") if error.headers else None
+    return int(value) if value and value.strip().isdigit() else None
+
+
+def fetch(artifact, urlopen=urllib.request.urlopen, sleep=time.sleep):
+    """The jar's bytes. 403 moves to the other mirror at once; 429 waits Retry-After (or 5 s) if it fits the budget."""
+    waited, failures = 0, []
+    for attempt in range(ATTEMPTS):
+        url = MIRRORS[attempt % len(MIRRORS)] + artifact
+        wait = 0
+        try:
+            with urlopen(url, timeout=TIMEOUT) as response:
+                return response.read()
+        except urllib.error.HTTPError as error:
+            failures.append(f"{url}: HTTP {error.code}")
+            if error.code == 403:
+                continue  # forbidden: waiting does not help; the other mirror may answer
+            if error.code not in TRANSIENT:
+                break
+            if error.code == 429:
+                wait = retry_after(error) or 5
+        except (urllib.error.URLError, TimeoutError, OSError) as error:
+            failures.append(f"{url}: {getattr(error, 'reason', error)}")
+            wait = 2
+        if attempt + 1 < ATTEMPTS and wait:
+            if waited + wait > RECOVERY_BUDGET:
+                failures.append(f"a wait of {wait} s exceeds the recovery budget of {RECOVERY_BUDGET} s")
+                break
+            sleep(wait)
+            waited += wait
+    raise RuntimeError(f"could not download {artifact} ({'; '.join(failures)}). "
+                       "This is the network, not the code: leave the check to Gradle or CI.")
+
+
 def download(item):
-    name, artifact = item
-    path = CACHE / (name + ".jar")
+    _, artifact = item
+    path = cache_path(artifact)
     if path.exists():
         return str(path)
     cached = from_gradle_cache(artifact)
     if cached is not None:
-        shutil.copyfile(cached, path)
+        write_atomically(path, lambda out: out.write(cached.read_bytes()))
         return str(path)
-    partial = path.with_suffix(".part")
-    # Maven Central and proxies answer 429/5xx under load: retry with backoff instead of failing the whole run.
-    for attempt in range(6):
-        # Alternates with Google's mirror of Maven Central, which answers when Central rate-limits this network.
-        base = MIRRORS[attempt % len(MIRRORS)]
-        try:
-            urllib.request.urlretrieve(base + artifact, partial)
-            break
-        except urllib.error.HTTPError as error:
-            # A 404 from one mirror (a CDN edge that has not synced yet) is retried on the other one.
-            if error.code not in (404, 429, 500, 502, 503, 504) or attempt == 5:
-                raise urllib.error.HTTPError(error.url, error.code, f"{error.msg} ({base + artifact})", error.hdrs, error.fp)
-        except urllib.error.URLError:
-            if attempt == 5:
-                raise
-        time.sleep(2 ** attempt)
-    partial.replace(path)
+    data = fetch(artifact)
+    write_atomically(path, lambda out: out.write(data))
     return str(path)
 
 
 def main():
     CACHE.mkdir(parents=True, exist_ok=True)
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        jars = list(pool.map(download, ARTIFACTS.items()))
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            jars = list(pool.map(download, ARTIFACTS.items()))
+    except RuntimeError as error:
+        sys.exit(f"test-phone-core: {error}")
     classpath = os.pathsep.join(jars)
     source = ROOT / "app/src/main/java/com/example/phone"
     # Explicit boundary: pure command/registry policies and file-based routines,
