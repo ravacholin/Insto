@@ -21,7 +21,7 @@ internal fun HealthDiagnostic.wire(): Map<String, Any> = buildMap {
 }
 
 /** The export has no user-controlled labels, provider payloads, stack traces, order text or target IDs. */
-internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, performance: Map<String, Any> = emptyMap()): String {
+internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, performance: Map<String, Any> = emptyMap(), spotify: JSONObject? = null): String {
   val records = diagnostics.values.filter { it.id in allowed && !it.id.startsWith("omniremote.device.") }
     .sortedBy { it.id }
   val history = reportedIncidents.filter { it.id in allowed && !it.id.startsWith("omniremote.device.") }
@@ -53,6 +53,7 @@ internal fun HealthSnapshot.sanitizedReport(now: Long, allowed: Set<String>, per
     }))
     .put("recent_correlated_ai_incidents", incidentGroups(history.filter { it.id.startsWith("ai.") && it.executionRef != null }).size)
     .put("performance", JSONObject(performance).takeIf { performance.isNotEmpty() })
+    .put("spotify", spotify)
     .put("incidents", JSONArray(history.map { row ->
       JSONObject().put("id", row.id).put("code", row.code.name).put("at", row.at)
         .put("stage", row.stage?.name).put("interpretation_ref", row.executionRef?.takeIf { row.id.startsWith("ai.") }).put("recovered", row.recovery).put("occurrences", row.occurrences)

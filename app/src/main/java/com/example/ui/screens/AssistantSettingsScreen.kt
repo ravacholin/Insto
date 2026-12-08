@@ -295,7 +295,7 @@ internal fun AssistantSettingsScreen(
         "cuanto tardo llevame ruta colectivo auto caminando bici maps google routes clave") {
         RouteSettingsSection()
       },
-      SettingsEntry("spotify", "Spotify", "Tu cuenta, para que «reproducí Billordo en Spotify» suene",
+      SettingsEntry("spotify", "Spotify", "Cuenta, reproducción y diagnóstico",
         "spotify musica reproducir cuenta conectar client id") {
         SpotifySettingsSection()
       },

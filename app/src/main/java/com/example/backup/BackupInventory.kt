@@ -159,6 +159,7 @@ object BackupInventory {
     f("instinct-state-last.json", Class.TRANSIENT, null, "último estado publicado"),
     f("instinct-routine-workflow.json", Class.TRANSIENT, null, "rutina en curso"),
     f("capability-health.json", Class.TRANSIENT, null, "evidencia operativa local, sin datos personales"),
+    f("spotify-health.json", Class.TRANSIENT, null, "intentos recientes y errores sanitizados de Spotify, fuera de las copias de seguridad"),
     f("capability-health-boot", Class.TRANSIENT, null, "generación local del arranque"),
     f("instinct-readiness-needed.json", Class.TRANSIENT, null, "permisos que una orden necesitó en este teléfono"),
     f("instinct-reactivation.json", Class.TRANSIENT, null, "pedido de reactivación después de restaurar"),

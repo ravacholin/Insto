@@ -13,27 +13,25 @@ import org.junit.Test
 
 /**
  * Playback requests (1.50.0) through a double of Android ([MediaPlaybackPort]) on virtual time: what is sent, when
- * another mechanism is tried, and the verdict. Simulated sessions: this proves Insto's logic, never Spotify's behavior.
+ * another mechanism is tried, and the verdict. Simulated sessions: this proves Insto's logic, never YouTube's behavior.
  */
 class MediaPlaybackTest {
-  private val spotify = MediaApp.SPOTIFY.packageName
-  /** Spotify without the account: what does not play says how to make it play (1.50.1). */
-  private val HINT = " Spotify no reproduce lo que le piden otras apps: para que lo haga, conectá tu cuenta en Ajustes › Spotify."
   private val youtube = MediaApp.YOUTUBE.packageName
-  private val billordo = PhoneCommand.MusicSearch("Billordo", MediaApp.SPOTIFY)
-  private val billordoArtist = PhoneCommand.MusicSearch("Billordo", MediaApp.SPOTIFY, MusicKind.ARTIST, artist = "Billordo")
+  private val spotify = MediaApp.SPOTIFY.packageName
+  private val billordo = PhoneCommand.MusicSearch("Billordo", MediaApp.YOUTUBE)
+  private val billordoArtist = PhoneCommand.MusicSearch("Billordo", MediaApp.YOUTUBE, MusicKind.ARTIST, artist = "Billordo")
 
   private fun session(pkg: String, state: Int?, title: String? = null, artist: String? = null, search: Boolean = true) =
     SessionView(pkg, state, if (search) PlaybackStates.ACTION_PLAY_FROM_SEARCH else 0L, title, artist)
 
-  private fun spotify(state: Int?, title: String? = null, artist: String? = null, search: Boolean = true) =
-    session(spotify, state, title, artist, search)
+  private fun youtube(state: Int?, title: String? = null, artist: String? = null, search: Boolean = true) =
+    session(youtube, state, title, artist, search)
 
   private class FakePort(private val clock: () -> Long) : MediaPlaybackPort {
     var access = true
     val sessions = mutableListOf<SessionView>()
-    val installedApps = mutableSetOf(MediaApp.SPOTIFY.packageName, MediaApp.YOUTUBE.packageName)
-    var resolution: IntentResolution = IntentResolution.App(MediaApp.SPOTIFY.packageName)
+    val installedApps = mutableSetOf(MediaApp.YOUTUBE.packageName, MediaApp.SPOTIFY.packageName)
+    var resolution: IntentResolution = IntentResolution.App(MediaApp.YOUTUBE.packageName)
     var intentStarts = true
     var canListen = true
     val intents = mutableListOf<NativeIntentSpec>()
@@ -43,10 +41,8 @@ class MediaPlaybackTest {
     var openWatches = 0
     var onIntent: FakePort.() -> Unit = {}
     var onFromSearch: FakePort.() -> Unit = {}
-    var account = false
-    var answer: suspend () -> LinkLookup = { LinkLookup.NotFound }
-    val links = mutableListOf<String>()
-    var onLink: FakePort.() -> Unit = {}
+    var spotifyCalls = 0
+    var answer: suspend () -> Observation = { Observation(OutcomeVerdict.NOT_ACHIEVED, detail = SpotifyProblem.DENIED.label) }
     private val listeners = mutableListOf<() -> Unit>()
 
     fun update(block: MutableList<SessionView>.() -> Unit) {
@@ -77,9 +73,10 @@ class MediaPlaybackTest {
     }
     override fun now() = clock()
     override fun log(line: String) { logs += line }
-    override fun linked() = account
-    override suspend fun lookup(command: PhoneCommand.MusicSearch) = answer()
-    override fun openLink(uri: String, packageName: String): Boolean { links += uri; onLink(); return true }
+    override suspend fun spotify(command: PhoneCommand): Observation {
+      spotifyCalls++
+      return answer()
+    }
   }
 
   private fun TestScope.port() = FakePort { testScheduler.currentTime }
@@ -98,35 +95,35 @@ class MediaPlaybackTest {
     backgroundScope.launch { delay(after); port.update(block) }
   }
 
-  // 1. Spotify closed: the intent starts it, it publishes its session and plays.
-  @Test fun closedSpotifyIsStartedByTheIntentAndThePlaybackIsConfirmed() = runTest {
+  // 1. YouTube closed: the intent starts it, it publishes its session and plays.
+  @Test fun closedYouTubeIsStartedByTheIntentAndThePlaybackIsConfirmed() = runTest {
     val port = port()
-    port.onIntent = { later(2_000, this) { add(spotify(PlaybackStates.PLAYING, "Tema uno", "Billordo")) } }
+    port.onIntent = { later(2_000, this) { add(youtube(PlaybackStates.PLAYING, "Tema uno", "Billordo")) } }
     val (result, observation) = play(port)
     assertEquals(PhoneActionOutcome.HANDOFF, result.outcome)
     assertEquals(1, port.intents.size)
     assertEquals(OutcomeVerdict.VERIFIED, observation.verdict)
-    assertEquals("Reproduciendo «Tema uno» de Billordo en Spotify.", observation.detail)
+    assertEquals("Reproduciendo «Tema uno» de Billordo en YouTube.", observation.detail)
     assertTrue("ended as soon as it was confirmed", testScheduler.currentTime < 3_000)
     assertEquals(0, port.openWatches)
   }
 
-  // 2. Spotify open without a media session: sent, nothing to verify, nothing else tried.
+  // 2. YouTube open without a media session: sent, nothing to verify, nothing else tried.
   @Test fun anAppThatNeverPublishesASessionIsReportedAsUnverifiable() = runTest {
     val port = port()
     val (_, observation) = play(port)
     assertEquals(OutcomeVerdict.NOT_OBSERVABLE, observation.verdict)
-    assertEquals("Envié la solicitud a Spotify, pero no pude verificar la reproducción." + HINT, observation.detail)
+    assertEquals("Envié la solicitud a YouTube, pero no pude verificar la reproducción.", observation.detail)
     assertEquals(1, port.intents.size)
     assertTrue(port.fromSearch.isEmpty() && port.searches.isEmpty())
     assertTrue(testScheduler.currentTime <= MediaPlaybackCoordinator.PLAYBACK_MILLIS + OutcomeSettling.POLL_MILLIS)
   }
 
-  // 3 and 9. Spotify open and paused with a session that declares playFromSearch: the session, no screen opened.
+  // 3 and 9. YouTube open and paused with a session that declares playFromSearch: the session, no screen opened.
   @Test fun aPausedCompatibleSessionGetsTheOrderDirectlyWithoutOpeningTheApp() = runTest {
     val port = port()
-    port.update { add(spotify(PlaybackStates.PAUSED, "Otro tema", "Otra banda")) }
-    port.onFromSearch = { later(800, this) { set(0, spotify(PlaybackStates.PLAYING, "Tema dos", "Billordo")) } }
+    port.update { add(youtube(PlaybackStates.PAUSED, "Otro tema", "Otra banda")) }
+    port.onFromSearch = { later(800, this) { set(0, youtube(PlaybackStates.PLAYING, "Tema dos", "Billordo")) } }
     val (result, observation) = play(port, billordoArtist)
     assertEquals(OutcomeVerdict.VERIFIED, observation.verdict)
     assertEquals(ExecutionAttribution.CAUSED, observation.attribution)
@@ -139,35 +136,35 @@ class MediaPlaybackTest {
     assertEquals("Billordo", extras[MediaPlaybackExtras.QUERY])
   }
 
-  // 4. Spotify playing another artist: the session changes to the one asked.
-  @Test fun spotifyPlayingAnotherArtistSwitchesAndIsConfirmed() = runTest {
+  // 4. YouTube playing another artist: the session changes to the one asked.
+  @Test fun youtubePlayingAnotherArtistSwitchesAndIsConfirmed() = runTest {
     val port = port()
-    port.update { add(spotify(PlaybackStates.PLAYING, "Mariposa tecknicolor", "Fito Páez")) }
-    port.onFromSearch = { later(1_200, this) { set(0, spotify(PlaybackStates.PLAYING, "Canción de Billordo", "Billordo")) } }
+    port.update { add(youtube(PlaybackStates.PLAYING, "Mariposa tecknicolor", "Fito Páez")) }
+    port.onFromSearch = { later(1_200, this) { set(0, youtube(PlaybackStates.PLAYING, "Canción de Billordo", "Billordo")) } }
     val (_, observation) = play(port)
     assertEquals(OutcomeVerdict.VERIFIED, observation.verdict)
     assertEquals(1, port.fromSearch.size)
   }
 
-  // 5. Spotify already playing the artist asked: nothing is sent, nothing restarts.
+  // 5. YouTube already playing the artist asked: nothing is sent, nothing restarts.
   @Test fun whatAlreadyPlaysIsNotSentAgain() = runTest {
     val port = port()
-    port.update { add(spotify(PlaybackStates.PLAYING, "Tema tres", "Billordo")) }
+    port.update { add(youtube(PlaybackStates.PLAYING, "Tema tres", "Billordo")) }
     val (result, observation) = play(port, billordoArtist)
     assertEquals(PhoneActionOutcome.COMPLETED, result.outcome)
     assertTrue(result.verifiedLocally)
     assertEquals(OutcomeVerdict.VERIFIED, observation.verdict)
     assertTrue(port.intents.isEmpty() && port.fromSearch.isEmpty() && port.searches.isEmpty())
-    assertEquals("Ya está sonando «Tema tres» de Billordo en Spotify.", result.message)
+    assertEquals("Ya está sonando «Tema tres» de Billordo en YouTube.", result.message)
   }
 
   // 6. The app takes the intent and plays it.
   @Test fun theIntentIsUsedWhenTheSessionCannotSearchAndItPlays() = runTest {
     val port = port()
-    port.update { add(spotify(PlaybackStates.PAUSED, search = false)) }
-    port.onIntent = { later(1_500, this) { set(0, spotify(PlaybackStates.PLAYING, "Tema uno", "Billordo", search = false)) } }
+    port.update { add(youtube(PlaybackStates.PAUSED, search = false)) }
+    port.onIntent = { later(1_500, this) { set(0, youtube(PlaybackStates.PLAYING, "Tema uno", "Billordo", search = false)) } }
     val (result, observation) = play(port)
-    assertEquals(spotify, result.launchedAppPackage)
+    assertEquals(youtube, result.launchedAppPackage)
     assertEquals(OutcomeVerdict.VERIFIED, observation.verdict)
     assertEquals(1, port.intents.size)
     assertTrue(port.fromSearch.isEmpty())
@@ -176,24 +173,24 @@ class MediaPlaybackTest {
   // 7. The app takes the intent, shows the results and stays paused: not started, and no second search screen.
   @Test fun anAcceptedIntentThatNeverPlaysIsNotStarted() = runTest {
     val port = port()
-    port.onIntent = { later(1_000, this) { add(spotify(PlaybackStates.PAUSED, search = false)) } }
+    port.onIntent = { later(1_000, this) { add(youtube(PlaybackStates.PAUSED, search = false)) } }
     val (result, observation) = play(port)
     assertEquals(PhoneActionOutcome.HANDOFF, result.outcome)
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
-    assertEquals("Spotify no inició la reproducción." + HINT, observation.detail)
+    assertEquals("YouTube no inició la reproducción.", observation.detail)
     assertEquals(1, port.intents.size)
-    assertTrue("the intent already showed Spotify", port.searches.isEmpty())
+    assertTrue("the intent already showed YouTube", port.searches.isEmpty())
   }
 
-  // 8. Spotify does not resolve the intent and has no session: its search, never presented as playback.
+  // 8. YouTube does not resolve the intent and has no session: its search, never presented as playback.
   @Test fun anUnresolvedIntentOpensTheSearchAndReportsTheFailure() = runTest {
     val port = port()
     port.resolution = IntentResolution.None
     val (result, observation) = play(port)
     assertEquals(PhoneActionOutcome.REJECTED, result.outcome)
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
-    assertEquals(listOf(MediaApp.SPOTIFY to "Billordo"), port.searches)
-    assertEquals("Spotify no admite esta orden de reproducción directa. Te abrí la búsqueda de Billordo.", result.message)
+    assertEquals(listOf(MediaApp.YOUTUBE to "Billordo"), port.searches)
+    assertEquals("YouTube no admite esta orden de reproducción directa. Te abrí la búsqueda de Billordo.", result.message)
     assertTrue(port.intents.isEmpty())
     assertEquals(PlaybackMechanism.SEARCH, PlaybackDispatch.of(result.executionData)!!.mechanism)
   }
@@ -202,7 +199,7 @@ class MediaPlaybackTest {
   @Test fun aSessionWithoutPlayFromSearchAndNoIntentFallsBackToTheSearch() = runTest {
     val port = port()
     port.resolution = IntentResolution.None
-    port.update { add(spotify(PlaybackStates.PAUSED, search = false)) }
+    port.update { add(youtube(PlaybackStates.PAUSED, search = false)) }
     val plan = MediaPlaybackPlanner.choose(billordo, port.read(), true, IntentResolution.None)
     assertEquals(PlaybackPlan.Search(PlaybackFailure.UNSUPPORTED), plan)
     val (result, _) = play(port)
@@ -214,8 +211,8 @@ class MediaPlaybackTest {
   // 11. A session that appears late (cold start) and does not play by itself: one playFromSearch on it.
   @Test fun aLateSessionGetsOneOrderAfterItsGraceAndThenPlays() = runTest {
     val port = port()
-    port.onIntent = { later(3_000, this) { add(spotify(PlaybackStates.PAUSED)) } }
-    port.onFromSearch = { later(700, this) { set(0, spotify(PlaybackStates.PLAYING, "Tema uno", "Billordo")) } }
+    port.onIntent = { later(3_000, this) { add(youtube(PlaybackStates.PAUSED)) } }
+    port.onFromSearch = { later(700, this) { set(0, youtube(PlaybackStates.PLAYING, "Tema uno", "Billordo")) } }
     val (_, observation) = play(port)
     assertEquals(OutcomeVerdict.VERIFIED, observation.verdict)
     assertEquals(1, port.intents.size)
@@ -228,8 +225,8 @@ class MediaPlaybackTest {
   @Test fun aPlaybackThatStartsLateIsNeverInterruptedByARecovery() = runTest {
     val port = port()
     port.onIntent = {
-      later(1_000, this) { add(spotify(PlaybackStates.PAUSED)) }
-      later(2_400, this) { set(0, spotify(PlaybackStates.PLAYING, "Tema uno", "Billordo")) }
+      later(1_000, this) { add(youtube(PlaybackStates.PAUSED)) }
+      later(2_400, this) { set(0, youtube(PlaybackStates.PLAYING, "Tema uno", "Billordo")) }
     }
     val (_, observation) = play(port)
     assertEquals(OutcomeVerdict.VERIFIED, observation.verdict)
@@ -239,8 +236,8 @@ class MediaPlaybackTest {
   // 12 (bis). Playback starting while the recovery is being sent ends the wait, without a second recovery.
   @Test fun aPlaybackThatStartsDuringTheRecoveryIsConfirmedOnce() = runTest {
     val port = port()
-    port.onIntent = { later(500, this) { add(spotify(PlaybackStates.PAUSED)) } }
-    port.onFromSearch = { sessions[0] = spotify(PlaybackStates.PLAYING, "Tema uno", "Billordo") }
+    port.onIntent = { later(500, this) { add(youtube(PlaybackStates.PAUSED)) } }
+    port.onFromSearch = { sessions[0] = youtube(PlaybackStates.PLAYING, "Tema uno", "Billordo") }
     val (_, observation) = play(port)
     assertEquals(OutcomeVerdict.VERIFIED, observation.verdict)
     assertEquals(1, port.fromSearch.size)
@@ -250,8 +247,8 @@ class MediaPlaybackTest {
   // 13. Buffering until the end: playing is not confirmed, and nothing interrupts the load.
   @Test fun bufferingIsATransitionNotAFailureAndIsNeverInterrupted() = runTest {
     val port = port()
-    port.update { add(spotify(PlaybackStates.PAUSED)) }
-    port.onFromSearch = { later(300, this) { set(0, spotify(PlaybackStates.BUFFERING, "Tema uno", "Billordo")) } }
+    port.update { add(youtube(PlaybackStates.PAUSED)) }
+    port.onFromSearch = { later(300, this) { set(0, youtube(PlaybackStates.BUFFERING, "Tema uno", "Billordo")) } }
     val (_, observation) = play(port)
     assertEquals(OutcomeVerdict.INDETERMINATE, observation.verdict)
     assertTrue(observation.detail, "cargando" in observation.detail)
@@ -262,7 +259,7 @@ class MediaPlaybackTest {
   // 14. Playing without metadata: active playback whose content cannot be confirmed.
   @Test fun playbackWithoutMetadataIsNotConfirmed() = runTest {
     val port = port()
-    port.onIntent = { later(1_000, this) { add(spotify(PlaybackStates.PLAYING)) } }
+    port.onIntent = { later(1_000, this) { add(youtube(PlaybackStates.PLAYING)) } }
     val (_, observation) = play(port)
     assertEquals(OutcomeVerdict.INDETERMINATE, observation.verdict)
     assertTrue(observation.detail, "no informa qué suena" in observation.detail)
@@ -271,27 +268,27 @@ class MediaPlaybackTest {
   // 15. It plays something else than the artist asked.
   @Test fun anotherArtistPlayingIsWrongContentNotSuccess() = runTest {
     val port = port()
-    port.update { add(spotify(PlaybackStates.PAUSED)) }
-    port.onFromSearch = { later(500, this) { set(0, spotify(PlaybackStates.PLAYING, "Persiana americana", "Soda Stereo")) } }
+    port.update { add(youtube(PlaybackStates.PAUSED)) }
+    port.onFromSearch = { later(500, this) { set(0, youtube(PlaybackStates.PLAYING, "Persiana americana", "Soda Stereo")) } }
     val (_, observation) = play(port, billordoArtist)
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
-    assertEquals("Spotify está reproduciendo otra cosa: «Persiana americana» de Soda Stereo." + HINT, observation.detail)
+    assertEquals("YouTube está reproduciendo otra cosa: «Persiana americana» de Soda Stereo.", observation.detail)
     assertTrue(port.logs.any { "contenido_distinto" in it })
   }
 
-  // 16 and 17. Several sessions, YouTube playing what was asked: only Spotify's session counts and is touched.
-  @Test fun youtubePlayingIsNeverControlledNorTakenAsSpotifysPlayback() = runTest {
+  // 16 and 17. Several sessions, Spotify playing what was asked: only YouTube's session counts and is touched.
+  @Test fun spotifyPlayingIsNeverControlledNorTakenAsYouTubesPlayback() = runTest {
     val port = port()
     port.update {
-      add(session(youtube, PlaybackStates.PLAYING, "Billordo en vivo", "Billordo"))
-      add(spotify(PlaybackStates.PAUSED))
+      add(session(spotify, PlaybackStates.PLAYING, "Billordo en vivo", "Billordo"))
+      add(youtube(PlaybackStates.PAUSED))
     }
     val (_, observation) = play(port)
-    assertTrue(port.fromSearch.all { it.first == spotify })
+    assertTrue(port.fromSearch.all { it.first == youtube })
     assertEquals(1, port.fromSearch.size)
-    assertTrue(port.intents.all { it.preferredPackage == spotify })
+    assertTrue(port.intents.all { it.preferredPackage == youtube })
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
-    assertEquals("Spotify no inició la reproducción." + HINT, observation.detail)
+    assertEquals("YouTube no inició la reproducción.", observation.detail)
   }
 
   // 18. Without notification access: the intent goes, the verdict says why it cannot be checked, at once.
@@ -302,19 +299,18 @@ class MediaPlaybackTest {
     assertEquals(PhoneActionOutcome.HANDOFF, result.outcome)
     assertEquals(1, port.intents.size)
     assertEquals(OutcomeVerdict.NOT_OBSERVABLE, observation.verdict)
-    assertEquals("Envié la solicitud a Spotify, pero necesito acceso a las sesiones multimedia para verificar la reproducción. " +
-      "Spotify no reproduce lo que le piden otras apps: para que lo haga, conectá tu cuenta en Ajustes › Spotify.", observation.detail)
+    assertEquals("Envié la solicitud a YouTube, pero necesito acceso a las sesiones multimedia para verificar la reproducción.", observation.detail)
     assertEquals(0L, testScheduler.currentTime)
   }
 
-  // 19. Spotify not installed: refused, and never YouTube instead.
-  @Test fun spotifyNotInstalledIsRefusedWithoutSwitchingApps() = runTest {
+  // 19. YouTube not installed: refused, and never Spotify instead.
+  @Test fun youtubeNotInstalledIsRefusedWithoutSwitchingApps() = runTest {
     val port = port()
-    port.installedApps.remove(spotify)
+    port.installedApps.remove(youtube)
     port.resolution = IntentResolution.None
     val (result, observation) = play(port)
     assertEquals(PhoneActionOutcome.REJECTED, result.outcome)
-    assertEquals("La app Spotify no está instalada en este teléfono.", result.message)
+    assertEquals("La app YouTube no está instalada en este teléfono.", result.message)
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
     assertTrue(port.intents.isEmpty() && port.fromSearch.isEmpty() && port.searches.isEmpty())
   }
@@ -322,17 +318,17 @@ class MediaPlaybackTest {
   // 20. Offline: the session reports an error; no other mechanism is tried over it.
   @Test fun anAppThatReportsAnErrorFailsWithoutRecovery() = runTest {
     val port = port()
-    port.onIntent = { later(1_000, this) { add(spotify(PlaybackStates.ERROR)) } }
+    port.onIntent = { later(1_000, this) { add(youtube(PlaybackStates.ERROR)) } }
     val (_, observation) = play(port)
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
     assertTrue(observation.detail, "error" in observation.detail)
     assertTrue(port.fromSearch.isEmpty())
   }
 
-  // 21. «Reproducí Billordo» and then «Pausá Spotify»: the follow-up stops, nothing more is sent.
+  // 21. «Reproducí Billordo» and then «Pausá YouTube»: the follow-up stops, nothing more is sent.
   @Test fun aPauseCancelsThePendingFollowUpAndItsRecovery() = runTest {
     val port = port()
-    port.onIntent = { later(1_000, this) { add(spotify(PlaybackStates.PAUSED)) } }
+    port.onIntent = { later(1_000, this) { add(youtube(PlaybackStates.PAUSED)) } }
     backgroundScope.launch { delay(1_200); MediaPlaybackGate.supersede("orden pause") }
     val (_, observation) = play(port)
     assertEquals(OutcomeVerdict.INDETERMINATE, observation.verdict)
@@ -348,10 +344,10 @@ class MediaPlaybackTest {
     val port = port()
     val coordinator = MediaPlaybackCoordinator(port)
     val first = coordinator.start(billordo)
-    val cerati = PhoneCommand.MusicSearch("Cerati", MediaApp.SPOTIFY)
+    val cerati = PhoneCommand.MusicSearch("Cerati", MediaApp.YOUTUBE)
     val second = coordinator.start(cerati)
     assertEquals(OutcomeVerdict.INDETERMINATE, coordinator.follow(billordo, first).verdict)
-    port.update { add(spotify(PlaybackStates.PLAYING, "Crimen", "Gustavo Cerati")) }
+    port.update { add(youtube(PlaybackStates.PLAYING, "Crimen", "Gustavo Cerati")) }
     assertEquals(OutcomeVerdict.VERIFIED, coordinator.follow(cerati, second).verdict)
     assertEquals(2, port.intents.size)
   }
@@ -360,11 +356,11 @@ class MediaPlaybackTest {
   @Test fun aTimeoutWithoutPlaybackEndsInTimeAndOffersTheSearchOnce() = runTest {
     val port = port()
     port.resolution = IntentResolution.None
-    port.update { add(spotify(PlaybackStates.PAUSED)) }
+    port.update { add(youtube(PlaybackStates.PAUSED)) }
     val (result, observation) = play(port)
     assertEquals(PhoneActionOutcome.HANDOFF, result.outcome)
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
-    assertEquals("Spotify no inició la reproducción. Te abrí la búsqueda de Billordo en Spotify." + HINT, observation.detail)
+    assertEquals("YouTube no inició la reproducción. Te abrí la búsqueda de Billordo en YouTube.", observation.detail)
     assertEquals(1, port.searches.size)
     assertEquals(1, port.fromSearch.size)
     assertTrue(testScheduler.currentTime <= MediaPlaybackCoordinator.PLAYBACK_MILLIS)
@@ -374,26 +370,25 @@ class MediaPlaybackTest {
   @Test fun withoutSignalsTheStateIsPolledWithinTheBudget() = runTest {
     val port = port()
     port.canListen = false
-    port.onIntent = { later(2_000, this) { add(spotify(PlaybackStates.PLAYING, "Tema uno", "Billordo")) } }
+    port.onIntent = { later(2_000, this) { add(youtube(PlaybackStates.PLAYING, "Tema uno", "Billordo")) } }
     val (_, observation) = play(port)
     assertEquals(OutcomeVerdict.VERIFIED, observation.verdict)
     assertTrue(testScheduler.currentTime < 2_000 + OutcomeSettling.POLL_MILLIS + 1)
   }
 
-  // 29. Spotify «playing» is not a success by itself, and a handoff is never «done».
+  // 29. YouTube «playing» is not a success by itself, and a handoff is never «done».
   @Test fun noFalseConfirmations() = runTest {
     val port = port()
     val result = MediaPlaybackCoordinator(port).start(billordo)
     assertEquals(PhoneActionOutcome.HANDOFF, result.outcome)
     assertFalse(result.verifiedLocally)
-    assertEquals("Le pedí a Spotify que reproduzca Billordo. Spotify solo va a mostrar la búsqueda: para que reproduzca, " +
-      "conectá tu cuenta en Ajustes › Spotify.", result.message)
+    assertEquals("Le pedí a YouTube que reproduzca Billordo.", result.message)
     // Right after sending: nothing plays yet.
     assertFalse(ActionOutcomeRules.judge(billordo, null, DeviceReading(playback = port.read()), result).verdict == OutcomeVerdict.VERIFIED)
     val dispatch = PlaybackDispatch.of(result.executionData)!!
-    val other = PlaybackReading(true, listOf(spotify(PlaybackStates.PLAYING, "Persiana americana", "Soda Stereo")))
+    val other = PlaybackReading(true, listOf(youtube(PlaybackStates.PLAYING, "Persiana americana", "Soda Stereo")))
     assertFalse(PlaybackVerification.judge(billordo, dispatch, other).verdict == OutcomeVerdict.VERIFIED)
-    assertFalse(PlaybackVerification.judge(billordo, dispatch, PlaybackReading(true, listOf(spotify(PlaybackStates.PLAYING)))).verdict == OutcomeVerdict.VERIFIED)
+    assertFalse(PlaybackVerification.judge(billordo, dispatch, PlaybackReading(true, listOf(youtube(PlaybackStates.PLAYING)))).verdict == OutcomeVerdict.VERIFIED)
     assertFalse(PlaybackVerification.judge(billordo, dispatch, null).verdict == OutcomeVerdict.VERIFIED)
     assertEquals(MediaPlaybackCoordinator.PLAYBACK_MILLIS, OutcomeSettling.timeoutMillis(billordo, result))
   }
@@ -402,23 +397,23 @@ class MediaPlaybackTest {
   @Test fun noDuplicatedOrdersWhateverTheSignals() = runTest {
     val port = port()
     port.onIntent = {
-      later(500, this) { add(spotify(PlaybackStates.PAUSED)) }
+      later(500, this) { add(youtube(PlaybackStates.PAUSED)) }
       for (at in 600L..7_000L step 300L) later(at, this) { /* the app reports again and again, nothing changes */ }
     }
     val (_, observation) = play(port)
     assertEquals(1, port.intents.size)
     assertEquals(1, port.fromSearch.size)
-    assertTrue("the intent already showed Spotify", port.searches.isEmpty())
+    assertTrue("the intent already showed YouTube", port.searches.isEmpty())
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
   }
 
   @Test fun theDiagnosisNamesEachStageWithoutUserText() = runTest {
     val port = port()
-    port.onIntent = { later(3_000, this) { add(spotify(PlaybackStates.PAUSED)) } }
-    port.onFromSearch = { later(500, this) { set(0, spotify(PlaybackStates.PLAYING, "Tema uno", "Billordo")) } }
+    port.onIntent = { later(3_000, this) { add(youtube(PlaybackStates.PAUSED)) } }
+    port.onFromSearch = { later(500, this) { set(0, youtube(PlaybackStates.PLAYING, "Tema uno", "Billordo")) } }
     play(port)
     val sent = port.logs.first()
-    for (stage in listOf("pedido=auto/spotify", "estado=acceso:true", "resolucion=app", "mecanismo=intent")) assertTrue(sent, stage in sent)
+    for (stage in listOf("pedido=auto/youtube", "estado=acceso:true", "resolucion=app", "mecanismo=intent")) assertTrue(sent, stage in sent)
     val checked = port.logs.last()
     for (stage in listOf("observacion=callbacks", "sesion=aparecio", "recuperacion=session", "veredicto=verified", "-> confirmada")) {
       assertTrue(checked, stage in checked)
@@ -427,25 +422,25 @@ class MediaPlaybackTest {
   }
 
   @Test fun theRequestedAppsDispatchSurvivesItsExecutionData() {
-    val dispatch = PlaybackDispatch(7, spotify, PlaybackMechanism.INTENT, true, "app", true, PlaybackStates.PAUSED, "x|y", 1, true, 42)
+    val dispatch = PlaybackDispatch(7, youtube, PlaybackMechanism.INTENT, true, "app", true, PlaybackStates.PAUSED, "x|y", 1, true, 42)
     assertEquals(dispatch, PlaybackDispatch.of(dispatch.data()))
-    assertEquals(spotify, MediaNow.packageOf(dispatch.data()))
-    assertNull(PlaybackDispatch.of("{\"media\":\"$spotify\"}"))
+    assertEquals(youtube, MediaNow.packageOf(dispatch.data()))
+    assertNull(PlaybackDispatch.of("{\"media\":\"$youtube\"}"))
     assertNull(PlaybackDispatch.of(null))
   }
 
   @Test fun recoveryIsAtMostOneAndNeverOverPlaybackOrAnotherApp() {
-    val dispatch = PlaybackDispatch(1, spotify, PlaybackMechanism.INTENT, true, "app", true, null, "", 0, false, 0)
-    val paused = PlaybackReading(true, listOf(spotify(PlaybackStates.PAUSED)))
+    val dispatch = PlaybackDispatch(1, youtube, PlaybackMechanism.INTENT, true, "app", true, null, "", 0, false, 0)
+    val paused = PlaybackReading(true, listOf(youtube(PlaybackStates.PAUSED)))
     assertNull(PlaybackRecoveryPolicy.next(dispatch, paused, 2_000, 2_000, false, true))
     assertEquals(PlaybackRecovery.SESSION, PlaybackRecoveryPolicy.next(dispatch, paused, 2_600, 2_000, false, true))
     assertNull(PlaybackRecoveryPolicy.next(dispatch, paused, 2_600, 1_000, false, true))
     assertNull(PlaybackRecoveryPolicy.next(dispatch, paused, 5_000, 4_000, true, true))
     for (state in listOf(PlaybackStates.PLAYING, PlaybackStates.BUFFERING, PlaybackStates.CONNECTING, PlaybackStates.ERROR)) {
-      assertNull(PlaybackRecoveryPolicy.next(dispatch, PlaybackReading(true, listOf(spotify(state))), 5_000, 4_000, false, true))
+      assertNull(PlaybackRecoveryPolicy.next(dispatch, PlaybackReading(true, listOf(youtube(state))), 5_000, 4_000, false, true))
     }
-    val youtubeOnly = PlaybackReading(true, listOf(session(youtube, PlaybackStates.PAUSED)))
-    assertNull(PlaybackRecoveryPolicy.next(dispatch, youtubeOnly, 5_000, 4_000, false, true))
+    val spotifyOnly = PlaybackReading(true, listOf(session(spotify, PlaybackStates.PAUSED)))
+    assertNull(PlaybackRecoveryPolicy.next(dispatch, spotifyOnly, 5_000, 4_000, false, true))
     val viaSession = dispatch.copy(mechanism = PlaybackMechanism.SESSION)
     assertEquals(PlaybackRecovery.INTENT, PlaybackRecoveryPolicy.next(viaSession, paused, 2_600, 2_600, false, true))
     assertNull(PlaybackRecoveryPolicy.next(viaSession, paused, 2_600, 2_600, false, false))
@@ -453,7 +448,7 @@ class MediaPlaybackTest {
 
   @Test fun matchingIsAboutWhatWasAskedNotAnExactTitle() {
     fun match(command: PhoneCommand.MusicSearch, title: String?, artist: String?) =
-      PlaybackMatcher.match(command, spotify(PlaybackStates.PLAYING, title, artist))
+      PlaybackMatcher.match(command, youtube(PlaybackStates.PLAYING, title, artist))
     // An artist asked, a song reported: the artist's name is enough.
     assertEquals(PlaybackMatcher.Match.MATCH, match(billordoArtist, "Cualquier canción", "Billordo"))
     assertEquals(PlaybackMatcher.Match.MATCH, match(PhoneCommand.MusicSearch("los Beatles"), "Let It Be - Remastered 2009", "The Beatles"))
@@ -466,19 +461,19 @@ class MediaPlaybackTest {
   }
 
   @Test fun aGenreOrAPlaylistCannotBeConfirmedFromATrackButIsNotCalledWrong() {
-    val dispatch = PlaybackDispatch(1, spotify, PlaybackMechanism.INTENT, true, "app", true, null, "", 0, false, 0)
-    val playing = PlaybackReading(true, listOf(spotify(PlaybackStates.PLAYING, "So What", "Miles Davis")))
-    assertEquals(OutcomeVerdict.INDETERMINATE, PlaybackVerification.judge(PhoneCommand.MusicSearch("jazz", MediaApp.SPOTIFY), dispatch, playing).verdict)
+    val dispatch = PlaybackDispatch(1, youtube, PlaybackMechanism.INTENT, true, "app", true, null, "", 0, false, 0)
+    val playing = PlaybackReading(true, listOf(youtube(PlaybackStates.PLAYING, "So What", "Miles Davis")))
+    assertEquals(OutcomeVerdict.INDETERMINATE, PlaybackVerification.judge(PhoneCommand.MusicSearch("jazz", MediaApp.YOUTUBE), dispatch, playing).verdict)
     assertEquals(OutcomeVerdict.INDETERMINATE,
-      PlaybackVerification.judge(PhoneCommand.MusicSearch("Domingo", MediaApp.SPOTIFY, MusicKind.PLAYLIST), dispatch, playing).verdict)
+      PlaybackVerification.judge(PhoneCommand.MusicSearch("Domingo", MediaApp.YOUTUBE, MusicKind.PLAYLIST), dispatch, playing).verdict)
   }
 
   @Test fun theSameTrackAsBeforeMeansTheOrderWasNotTaken() {
-    val before = spotify(PlaybackStates.PLAYING, "Persiana americana", "Soda Stereo")
-    val dispatch = PlaybackDispatch(1, spotify, PlaybackMechanism.SESSION, true, "app", true, PlaybackStates.PLAYING, before.track, 1, true, 0)
-    val observation = PlaybackVerification.judge(PhoneCommand.MusicSearch("jazz", MediaApp.SPOTIFY), dispatch, PlaybackReading(true, listOf(before)))
+    val before = youtube(PlaybackStates.PLAYING, "Persiana americana", "Soda Stereo")
+    val dispatch = PlaybackDispatch(1, youtube, PlaybackMechanism.SESSION, true, "app", true, PlaybackStates.PLAYING, before.track, 1, true, 0)
+    val observation = PlaybackVerification.judge(PhoneCommand.MusicSearch("jazz", MediaApp.YOUTUBE), dispatch, PlaybackReading(true, listOf(before)))
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
-    assertEquals("Spotify siguió con «Persiana americana» de Soda Stereo; no cambió a jazz.", observation.detail)
+    assertEquals("YouTube siguió con «Persiana americana» de Soda Stereo; no cambió a jazz.", observation.detail)
   }
 
   @Test fun aChooserOrNoAppIsFollowedOnWhateverStartsPlaying() = runTest {
@@ -508,7 +503,7 @@ class MediaPlaybackTest {
       assertTrue(playing.start(billordo))
       assertNull("a scene still waits", ActionResources.acquire(PhoneCommand.Scene("Cine")))
       checkNotNull(ActionResources.acquire(PhoneCommand.Media(MediaOp.STATUS)), { "a question does not need media" }).close()
-      val pause = PhoneCommand.Media(MediaOp.PAUSE, spotify)
+      val pause = PhoneCommand.Media(MediaOp.PAUSE, youtube)
       val paused = checkNotNull(ActionResources.acquire(pause))
       assertFalse(MediaPlaybackGate.current(gate))
       // The yielded reservation closes late and must not release the pause's.
@@ -530,69 +525,48 @@ class MediaPlaybackTest {
     }
   }
 
-  // 1.50.1: Spotify with the account. Simulated: the real Spotify is what the manual check on the phone proves.
-  private val tema = SpotifyLink("spotify:track:t1", "Tema uno", "Billordo")
-
-  @Test fun withTheAccountSpotifyGetsTheLinkOfWhatWasFoundAndItIsConfirmed() = runTest {
+  @Test fun spotifyFailureStaysInInstoWithNoImplicitSearchOrLaunch() = runTest {
     val port = port()
-    port.account = true
-    port.answer = { delay(600); LinkLookup.Found(tema) }
-    port.onLink = { later(2_000, this) { add(spotify(PlaybackStates.PLAYING, "Tema uno", "Billordo")) } }
-    val (result, observation) = play(port)
-    assertEquals("Le pedí a Spotify que reproduzca Billordo.", result.message)
-    assertEquals(PhoneActionOutcome.HANDOFF, result.outcome)
-    assertEquals(listOf("spotify:track:t1"), port.links)
-    assertTrue("neither the intent nor the session", port.intents.isEmpty() && port.fromSearch.isEmpty())
-    assertEquals(OutcomeVerdict.VERIFIED, observation.verdict)
-    assertEquals("Reproduciendo «Tema uno» de Billordo en Spotify.", observation.detail)
-    assertTrue(testScheduler.currentTime < 3_000)
+    val result = play(port, billordo.copy(app = MediaApp.SPOTIFY))
+    assertEquals(PlaybackMechanism.SPOTIFY_API, PlaybackDispatch.of(result.first.executionData)?.mechanism)
+    assertNull(result.first.launchedAppPackage)
+    assertEquals(OutcomeVerdict.NOT_ACHIEVED, result.second.verdict)
+    assertEquals(SpotifyProblem.DENIED.label, result.second.detail)
+    assertTrue(port.searches.isEmpty() && port.intents.isEmpty() && port.fromSearch.isEmpty())
+    assertEquals(1, port.spotifyCalls)
   }
 
-  @Test fun withTheAccountAndWithoutNotificationAccessTheOpenedTrackIsNamedButNotConfirmed() = runTest {
+  @Test fun aNewMediaOrderCancelsSpotifyBeforeItCanSendAPlayCommand() = runTest {
     val port = port()
-    port.account = true
-    port.access = false
-    port.answer = { LinkLookup.Found(tema) }
-    val (_, observation) = play(port)
-    assertEquals(OutcomeVerdict.NOT_OBSERVABLE, observation.verdict)
-    assertTrue(observation.detail, observation.detail.startsWith("Abrí «Tema uno» de Billordo en Spotify;"))
+    var reachedPlayer = false
+    port.answer = {
+      delay(5_000)
+      reachedPlayer = true
+      Observation(OutcomeVerdict.VERIFIED)
+    }
+    backgroundScope.launch { delay(500); MediaPlaybackGate.supersede("orden pausa") }
+    val (result, observation) = play(port, billordo.copy(app = MediaApp.SPOTIFY))
+    assertNull(result.launchedAppPackage)
+    assertEquals(OutcomeVerdict.INDETERMINATE, observation.verdict)
+    assertFalse(reachedPlayer)
+    assertTrue(port.intents.isEmpty())
   }
 
-  @Test fun nothingFoundShowsTheSearchAndIsNotASuccess() = runTest {
+  @Test fun youtubeKeepsTheNativeDispatchWithoutCallingSpotify() = runTest {
     val port = port()
-    port.account = true
-    val (_, observation) = play(port)
-    assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
-    assertTrue(observation.detail, observation.detail.startsWith("No encontré Billordo en Spotify. Te abrí la búsqueda"))
-    assertEquals(1, port.intents.size)
-    assertTrue(port.links.isEmpty())
-  }
-
-  @Test fun anExpiredAccountSaysHowToReconnect() = runTest {
-    val port = port()
-    port.account = true
-    port.answer = { LinkLookup.Expired }
-    val (_, observation) = play(port)
-    assertEquals(OutcomeVerdict.NOT_ACHIEVED, observation.verdict)
-    assertTrue(observation.detail, "volvé a conectarla en Ajustes › Spotify" in observation.detail)
-  }
-
-  @Test fun aNewerOrderDuringTheLookupOpensNothing() = runTest {
-    val port = port()
-    port.account = true
-    port.answer = { delay(1_000); LinkLookup.Found(tema) }
-    backgroundScope.launch { delay(300); MediaPlaybackGate.supersede("orden pausa") }
-    val (_, observation) = play(port)
-    assertTrue(port.links.isEmpty() && port.intents.isEmpty())
-    assertTrue(observation.detail, observation.detail.startsWith("Dejé de seguir"))
-  }
-
-  @Test fun youtubeNeverUsesTheSpotifyAccount() = runTest {
-    val port = port()
-    port.account = true
-    port.resolution = IntentResolution.App(youtube)
-    play(port, PhoneCommand.MusicSearch("Billordo", MediaApp.YOUTUBE))
-    assertTrue(port.links.isEmpty())
+    play(port)
+    assertEquals(0, port.spotifyCalls)
     assertEquals(1, port.intents.size)
   }
+  @Test fun aPendingSpotifyControlYieldsToANewerPlaybackOrder() {
+    val pause = PhoneCommand.Media(MediaOp.PAUSE, MediaApp.SPOTIFY.packageName)
+    val older = checkNotNull(ActionResources.acquire(pause))
+    older.use {
+      assertTrue(older.start(pause))
+      val id = MediaPlaybackGate.begin()
+      val newer = checkNotNull(ActionResources.acquire(billordo))
+      newer.use { assertFalse(MediaPlaybackGate.current(id)) }
+    }
+  }
+
 }

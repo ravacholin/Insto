@@ -49,6 +49,7 @@ class GroqKeyStore internal constructor(
 
   init { require(provider in setOf("groq", "gemini", "routes", "spotify")) }
   private val file = File(directory, "$provider-key.enc")
+  private val maxLength = if (provider == "spotify") 4096 else 512
   private val alias = "insto.$provider.personal.v1"
 
   fun read(): StoredKey = synchronized(LOCK) {
@@ -75,7 +76,7 @@ class GroqKeyStore internal constructor(
 
   fun save(value: String) = synchronized(LOCK) {
     val text = value.trim()
-    require(text.isNotEmpty() && text.length <= 512 && text.none { it.isWhitespace() })
+    require(text.isNotEmpty() && text.length <= maxLength && text.none { it.isWhitespace() })
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, secret(alias))
     val bytes = cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8))

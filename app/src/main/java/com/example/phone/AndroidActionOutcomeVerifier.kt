@@ -96,6 +96,7 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
     val first = reread(command, before, result)
     if (Looper.myLooper() == Looper.getMainLooper()) return first
     // A playback request has its own follow-up (one other mechanism at most): Instinct's worker thread waits for it.
+    if (spotify(result)) return kotlinx.coroutines.runBlocking { MediaPlaybackCoordinator.android(context).followSpotify(result) }
     if (playback(command, result)) return kotlinx.coroutines.runBlocking {
       MediaPlaybackCoordinator.android(context).follow(command as PhoneCommand.MusicSearch, result)
     }
@@ -106,10 +107,14 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
 
   /** The panel's wait: suspends (off the main thread) until [first] settles; cancelling stops listening. */
   suspend fun settle(command: PhoneCommand, before: DeviceReading?, result: PhoneActionResult, first: Observation): Observation =
-    if (playback(command, result)) MediaPlaybackCoordinator.android(context).follow(command as PhoneCommand.MusicSearch, result)
+    if (spotify(result)) MediaPlaybackCoordinator.android(context).followSpotify(result)
+    else if (playback(command, result)) MediaPlaybackCoordinator.android(context).follow(command as PhoneCommand.MusicSearch, result)
     else OutcomeSettling.settle(first, OutcomeSettling.timeoutMillis(command, result), watch(command)) {
       reread(command, before, result)
     }
+
+  private fun spotify(result: PhoneActionResult) = result.outcome == PhoneActionOutcome.HANDOFF &&
+    PlaybackDispatch.of(result.executionData)?.mechanism == PlaybackMechanism.SPOTIFY_API
 
   /** A playback request that was sent and can still be confirmed by its session. */
   private fun playback(command: PhoneCommand, result: PhoneActionResult): Boolean = command is PhoneCommand.MusicSearch &&

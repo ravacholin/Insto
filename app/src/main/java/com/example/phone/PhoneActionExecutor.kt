@@ -60,10 +60,14 @@ class PhoneActionExecutor(
           InstinctDeviceCapabilities.execute(context, command, executionId, foreground, canLaunch)
         else PlatformActionExecutor(context).execute(command, confirmed, canLaunch)
         // 1.50.0: any media order makes a playback request still being checked stale: it no longer acts.
-        is PhoneCommand.Media -> MediaControllerAdapter(context).also {
-          if (command.operation != MediaOp.STATUS) MediaPlaybackGate.supersede("orden ${command.operation.name.lowercase()}")
-        }.execute(command,
-          if (command.packageName == null) preferredMediaPackage() else null)
+        is PhoneCommand.Media -> {
+          if (command.usesSpotifyPlayer())
+            MediaPlaybackCoordinator.android(context).spotify(command)
+          else {
+            if (command.operation != MediaOp.STATUS) MediaPlaybackGate.supersede("orden ${command.operation.name.lowercase()}")
+            MediaControllerAdapter(context).execute(command, if (command.packageName == null) preferredMediaPackage() else null)
+          }
+        }
         is PhoneCommand.TemporaryMode -> if (temporaryEdit != null)
           TemporaryModeManager(context).edit(temporaryEdit.leaseId, temporaryEdit.previous, command, confirmed)
           else TemporaryModeManager(context).execute(command, confirmed)

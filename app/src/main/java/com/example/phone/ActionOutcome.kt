@@ -74,7 +74,9 @@ object ActionOutcomeRules {
       PhoneActionOutcome.NEEDS_INPUT -> return Observation(OutcomeVerdict.NOT_ACHIEVED, detail = result.message)
       // Another app accepted it: whether the alarm, the search or the app really did it is not known here. A media
       // session is the exception: when it already reports the requested playback, that is observed.
-      PhoneActionOutcome.HANDOFF -> return if (command is PhoneCommand.Media) media(command, before, after)
+      PhoneActionOutcome.HANDOFF -> return if (PlaybackDispatch.of(result.executionData)?.mechanism == PlaybackMechanism.SPOTIFY_API)
+        Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = result.message)
+        else if (command is PhoneCommand.Media) media(command, before, after)
         .takeIf { it.verdict == OutcomeVerdict.VERIFIED } ?: Observation(OutcomeVerdict.NOT_OBSERVABLE, detail = HANDED_OFF)
         // 1.50.0: a playback request is judged on what its app's session plays, never on the handoff alone.
         else if (command is PhoneCommand.MusicSearch) PlaybackDispatch.of(result.executionData)?.takeIf { it.awaits }

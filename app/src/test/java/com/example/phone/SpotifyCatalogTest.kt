@@ -36,29 +36,28 @@ class SpotifyCatalogTest {
   private fun track(id: String, name: String, artistId: String, artist: String) =
     """{"uri":"spotify:track:$id","name":"$name","artists":[{"id":"$artistId","name":"$artist"}]}"""
 
-  /** Canned answers by path, `type` and `q`; anything else is an empty result. */
-  private fun lookup(vararg answers: Pair<String, String>, forbidden: Set<String> = emptySet()) = SpotifyLookup { url: HttpUrl ->
-    val key = url.encodedPath.removePrefix("/v1/") + listOfNotNull(url.queryParameter("type"), url.queryParameter("q")).joinToString("|", "?")
-    if (key in forbidden) throw SpotifyApiException("acceso_denegado", 403)
-    JSONObject(answers.toMap()[key] ?: "{}")
-  }
+  private fun lookup(vararg answers: Pair<String, String>, readPrivatePlaylists: Boolean = true) =
+    SpotifyLookup(readPrivatePlaylists) { url: HttpUrl ->
+      val key = url.encodedPath.removePrefix("/v1/") +
+        listOfNotNull(url.queryParameter("type"), url.queryParameter("q")).joinToString("|", "?")
+      assertNull(url.queryParameter("market"))
+      JSONObject(checkNotNull(answers.toMap()[key]) { key })
+    }
 
-  @Test fun anArtistPlaysOneOfTheirOwnTracks() = runBlocking {
-    val api = lookup(
-      "search?artist|Billordo" to """{"artists":{"items":[{"id":"a2","name":"Billordo Tributo"},{"id":"a1","name":"Billordo"}]}}""",
-      "search?track|artist:Billordo" to """{"tracks":{"items":[${track("t2", "Homenaje", "a2", "Billordo Tributo")},${track("t1", "Tema uno", "a1", "Billordo")}]}}""",
-    )
+  @Test fun anArtistResolvesToAPlaybackContext() = runBlocking {
+    val api = lookup("search?artist|Billordo" to
+      """{"artists":{"items":[{"id":"a2","name":"Billordo Tributo"},{"id":"a1","name":"Billordo"}]}}""")
     val found = api.find(PhoneCommand.MusicSearch("Billordo", MediaApp.SPOTIFY, MusicKind.ARTIST, artist = "Billordo"))
-    assertEquals(SpotifyLink("spotify:track:t1", "Tema uno", "Billordo"), found)
+    assertEquals(SpotifyLink("spotify:artist:a1", "Billordo"), found)
   }
 
   @Test fun aBareNameIsTheArtistWhenItIsExactlyOneAndTheBestTrackOtherwise() = runBlocking {
     val api = lookup(
       "search?artist,track|Billordo" to """{"artists":{"items":[{"id":"a1","name":"Billordo"}]},"tracks":{"items":[]}}""",
-      "search?track|artist:Billordo" to """{"tracks":{"items":[${track("t1", "Tema uno", "a1", "Billordo")}]}}""",
       "search?artist,track|Muchacha ojos de papel" to """{"artists":{"items":[{"id":"x","name":"Muchachas"}]},"tracks":{"items":[${track("m1", "Muchacha (Ojos de Papel)", "al", "Almendra")}]}}""",
+      "search?artist,track|nada que ver" to """{"artists":{"items":[]},"tracks":{"items":[]}}""",
     )
-    assertEquals("spotify:track:t1", api.find(PhoneCommand.MusicSearch("Billordo", MediaApp.SPOTIFY))?.uri)
+    assertEquals("spotify:artist:a1", api.find(PhoneCommand.MusicSearch("Billordo", MediaApp.SPOTIFY))?.uri)
     assertEquals(SpotifyLink("spotify:track:m1", "Muchacha (Ojos de Papel)", "Almendra"),
       api.find(PhoneCommand.MusicSearch("Muchacha ojos de papel", MediaApp.SPOTIFY)))
     assertNull(api.find(PhoneCommand.MusicSearch("nada que ver", MediaApp.SPOTIFY)))
@@ -71,24 +70,22 @@ class SpotifyCatalogTest {
     assertEquals("spotify:track:c2", found?.uri)
   }
 
-  @Test fun albumsAndPlaylistsOpenWithPlay() = runBlocking {
+  @Test fun albumsAndPlaylistsResolveToCanonicalContexts() = runBlocking {
     val api = lookup(
       "search?album|Artaud" to """{"albums":{"items":[{"uri":"spotify:album:al1","name":"Artaud","artists":[{"id":"p","name":"Pescado Rabioso"}]}]}}""",
       "me/playlists?" to """{"items":[{"name":"Domingo tranquilo","uri":"spotify:playlist:p1"},{"name":"Domingo","uri":"spotify:playlist:p2"}]}""",
     )
-    assertEquals("spotify:album:al1:play", api.find(PhoneCommand.MusicSearch("Artaud", null, MusicKind.ALBUM, album = "Artaud"))?.uri)
-    assertEquals("spotify:playlist:p2:play", api.find(PhoneCommand.MusicSearch("Domingo", null, MusicKind.PLAYLIST))?.uri)
+    assertEquals("spotify:album:al1", api.find(PhoneCommand.MusicSearch("Artaud", null, MusicKind.ALBUM, album = "Artaud"))?.uri)
+    assertEquals("spotify:playlist:p2", api.find(PhoneCommand.MusicSearch("Domingo", null, MusicKind.PLAYLIST))?.uri)
     // Without the playlists permission, Spotify's search; a null item in its answer is skipped.
     val searched = lookup("search?playlist|Domingo" to """{"playlists":{"items":[null,{"name":"Domingo","uri":"spotify:playlist:s1"}]}}""",
-      forbidden = setOf("me/playlists?"))
-    assertEquals("spotify:playlist:s1:play", searched.find(PhoneCommand.MusicSearch("Domingo", null, MusicKind.PLAYLIST))?.uri)
+      readPrivatePlaylists = false)
+    assertEquals("spotify:playlist:s1", searched.find(PhoneCommand.MusicSearch("Domingo", null, MusicKind.PLAYLIST))?.uri)
   }
 
-  @Test fun theOpenedTrackIsWhatTheSessionShouldReport() {
-    val asked = PhoneCommand.MusicSearch("Billordo", MediaApp.SPOTIFY)
-    val track = SpotifyLink("spotify:track:t1", "Tema uno", "Billordo").asCommand(asked)
-    assertEquals(MusicKind.TRACK, track.kind)
-    assertEquals("Tema uno", track.title)
-    assertEquals(asked, SpotifyLink("spotify:album:a:play", "Artaud", null).asCommand(asked))
+  @Test fun scopesAreRequestedExplicitlyWithPkce() {
+    val url = SpotifyPkce.authorizeUrl("0123456789abcdef0123456789abcdef", "ch", "st").toHttpUrl()
+    assertEquals(setOf("playlist-read-private", "user-read-playback-state", "user-modify-playback-state"),
+      SpotifyGrant.scopes(url.queryParameter("scope").orEmpty()))
   }
 }

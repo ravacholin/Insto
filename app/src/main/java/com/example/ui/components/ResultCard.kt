@@ -94,6 +94,7 @@ fun ResultCard(
   val fix = card.fixError?.let(com.example.ui.PanelErrors::fixFor)
   val media = live
   val failed = card.verdict == OutcomeVerdict.NOT_ACHIEVED
+  val spotifyFailure = com.example.phone.SpotifyProblem.of(card.fixError) != null
   val reduced = rememberReducedMotion()
   var undoOpen by remember(card) { mutableStateOf(ResultUndoPolicy.open(card, SystemClock.elapsedRealtime())) }
   val left = remember(card) { Animatable(1f) }
@@ -138,7 +139,7 @@ fun ResultCard(
     color = colors.surface,
     contentColor = colors.onSurface,
     border = BorderStroke(1.dp, if (failed) colors.error else colors.outline),
-    modifier = modifier.fillMaxWidth().height(CARD_HEIGHT).testTag("overlay_result").drawWithContent {
+    modifier = modifier.fillMaxWidth().then(if (spotifyFailure) Modifier.heightIn(min = CARD_HEIGHT) else Modifier.height(CARD_HEIGHT)).testTag("overlay_result").drawWithContent {
       drawContent()
       val alpha = flash.value
       if (alpha <= 0f) return@drawWithContent
@@ -169,10 +170,10 @@ fun ResultCard(
             onTextLayout = { lineText?.layout = it }, modifier = Modifier.flightTarget(flight, card.id, lineText, line = true))
           // The reason's slot is always there, empty or not: the card never changes height.
           Text((card.reason ?: card.note ?: countdown).orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
-            maxLines = 1, overflow = TextOverflow.Ellipsis)
+            maxLines = if (spotifyFailure) 5 else 1, overflow = TextOverflow.Ellipsis)
         }
       }
-      Spacer(Modifier.weight(1f))
+      if (spotifyFailure) Spacer(Modifier.height(6.dp)) else Spacer(Modifier.weight(1f))
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.cascadeIn(cascade, 1)) {
         OutlinedButton(onClick = onPrimary, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 40.dp)
@@ -206,7 +207,7 @@ fun ResultCard(
         }
         // No disabled «Deshacer»: when it cannot be undone, there is no button at all.
         // Follow-ups on the device just used (Omniremote): never together with «Deshacer», at most two.
-        if (!(undoOpen && !card.isUndo) && media == null && fix == null) card.actions.take(2).forEach { action ->
+        if (!spotifyFailure && !(undoOpen && !card.isUndo) && media == null && fix == null) card.actions.take(2).forEach { action ->
           TextButton(onClick = { onAction(action) }, modifier = Modifier.testTag("overlay_result_action")) {
             Text(action.label, maxLines = 1, overflow = TextOverflow.Ellipsis)
           }
@@ -219,6 +220,9 @@ fun ResultCard(
             drawRect(colors.onSurface, size = Size(size.width * left.value, size.height))
           })
         }
+      }
+      if (spotifyFailure) card.actions.take(2).forEach { action ->
+        TextButton(onClick = { onAction(action) }, modifier = Modifier.testTag("overlay_result_action")) { Text(action.label) }
       }
     }
   }

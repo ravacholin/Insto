@@ -25,7 +25,7 @@ sealed interface PanelFix {
   /** Something passing (a timeout, an interruption): the same request again. */
   data object Retry : PanelFix
   /** A section of Insto's Ajustes ([com.example.ui.screens.SettingsKeys] or a [SettingsIndex] key). */
-  data class OpenSettings(val key: String) : PanelFix
+  data class OpenSettings(val key: String, val label: String = "Abrir Ajustes") : PanelFix
 
   enum class Provider(val label: String) { GROQ("Groq"), GEMINI("Gemini") }
 }
@@ -97,6 +97,15 @@ object PanelErrors {
 
   /** The fix for [text], or null when it has none (or is not known). */
   fun fixFor(text: String): PanelFix? {
+    com.example.phone.SpotifyProblem.of(text)?.let { problem ->
+      return when (problem) {
+        com.example.phone.SpotifyProblem.EXPIRED -> PanelFix.OpenSettings("spotify", "Reconectar")
+        com.example.phone.SpotifyProblem.SCOPES -> PanelFix.OpenSettings("spotify", "Autorizar reproducción")
+        com.example.phone.SpotifyProblem.NETWORK, com.example.phone.SpotifyProblem.TIMEOUT,
+        com.example.phone.SpotifyProblem.SERVER, com.example.phone.SpotifyProblem.NOT_FOUND -> null
+        else -> PanelFix.OpenSettings("spotify", "Diagnóstico de Spotify")
+      }
+    }
     known.firstOrNull { (start, _) -> text.startsWith(start) }?.let { return it.second }
     // A reminder that cannot work yet: «Te aviso … Falta el permiso …» (ReminderPanel), the blocker after the summary.
     return known.firstOrNull { (start, fix) -> fix != null && start.length >= 20 && text.contains(start) }?.second
@@ -115,7 +124,7 @@ object PanelErrors {
     PanelFix.LocationAlways -> "Permitir la ubicación todo el tiempo"
     PanelFix.Network -> if (canWait) "Mandarlo cuando haya conexión" else "Reintentar"
     PanelFix.Retry -> "Reintentar"
-    is PanelFix.OpenSettings -> "Abrir Ajustes"
+    is PanelFix.OpenSettings -> fix.label
   }
 
   /** Whether the fix takes the person to another screen of Android (or of Insto) and back. */
