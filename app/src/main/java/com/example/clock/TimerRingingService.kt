@@ -84,6 +84,8 @@ class TimerRingingService : Service() {
     stopForeground(STOP_FOREGROUND_REMOVE)
     stopSelf()
     sendBroadcast(Intent(CHANGED).setPackage(packageName))
+    // 1.52.0: a timer that «+1 min» put back to run shows its Live Update again.
+    com.example.phone.LiveUpdates.refresh(this)
   }
 
   override fun onDestroy() {
@@ -137,7 +139,7 @@ class TimerRingingService : Service() {
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
       val title = ringing.singleOrNull()?.let { "Terminó el temporizador ${it.label.ifBlank { null }?.let { l -> "«$l»" } ?: "de ${ClockSpeech.duration(it.durationMs)}"}" }
         ?: if (ringing.isEmpty()) "Temporizador de Insto" else "Terminaron ${ringing.size} temporizadores"
-      return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+      return NotificationCompat.Builder(context, CHANNEL).setSmallIcon(com.example.R.drawable.ic_insto_live)
         .setContentTitle(title).setContentText("Tocá Detener o sumá un minuto.")
         .setCategory(NotificationCompat.CATEGORY_ALARM).setPriority(NotificationCompat.PRIORITY_MAX)
         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC).setOngoing(true)

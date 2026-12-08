@@ -51,7 +51,7 @@ internal object NowStripSources {
 
   private fun condition(app: Context, item: NowStrip.Item, until: com.example.phone.UntilCondition, now: Long): NowStrip.Item {
     val watched = runCatching { com.example.phone.UntilWatch.watchable(app, until, now) }.getOrDefault(true)
-    return item.copy(condition = com.example.phone.UntilText.condition(until),
+    return item.copy(condition = com.example.phone.UntilText.condition(until), conditionShort = com.example.phone.UntilText.chip(until),
       blind = if (watched) null else com.example.phone.UntilText.blind(until, item.until))
   }
 

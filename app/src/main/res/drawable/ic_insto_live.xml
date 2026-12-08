@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 1.52.0: Insto's small notification glyph, in the language of PhaseGlyph: a thin ring, one hand, the point it turns
+     on. Monochrome (Android draws it in the status bar's own tint). Used by the Live Update and the ringing timer. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M12,3.25a8.75,8.75 0,1 1,0 17.5a8.75,8.75 0,1 1,0 -17.5z"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:fillColor="#00000000" />
+    <path
+        android:pathData="M12,12L12,6.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.5"
+        android:strokeLineCap="square" />
+    <path
+        android:pathData="M12,12m-1.25,0a1.25,1.25 0,1 1,2.5 0a1.25,1.25 0,1 1,-2.5 0"
+        android:fillColor="#FFFFFFFF" />
+</vector>

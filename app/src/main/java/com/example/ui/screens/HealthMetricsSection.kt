@@ -124,6 +124,17 @@ internal fun MissedRequestsHealthRow() {
   )
 }
 
+/** Centro de salud (1.52.0): whether the Live Updates are on, blocked by Android, off or not in this Android. */
+@Composable
+internal fun LiveUpdatesHealthRow() {
+  val context = LocalContext.current
+  var status by remember { mutableStateOf<com.example.phone.LiveUpdatePlan.Status?>(null) }
+  LaunchedEffect(Unit) {
+    status = withContext(Dispatchers.IO) { runCatching { com.example.phone.LiveUpdates.status(context) }.getOrNull() }
+  }
+  Text((status ?: return).text, style = MaterialTheme.typography.bodyMedium)
+}
+
 /** Centro de salud: how many requests of the last 7 days needed the model, and their share. Numbers only. */
 @Composable
 internal fun AiShareHealthRow() {

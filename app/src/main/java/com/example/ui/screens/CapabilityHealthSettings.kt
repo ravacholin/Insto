@@ -202,6 +202,7 @@ internal fun CapabilityHealthSettings() {
   LocalCountersSection()
   MissedRequestsHealthRow()
   AiShareHealthRow()
+  LiveUpdatesHealthRow()
   ShadowRulesHealthSection()
   WeatherSourcesSection()
   SpeculationSection()

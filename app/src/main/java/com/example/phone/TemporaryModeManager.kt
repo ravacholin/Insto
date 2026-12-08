@@ -32,6 +32,8 @@ class TemporaryModeManager(private val context: Context) {
    UntilCondition.read(o.optJSONObject("until")))
  }
  private fun write(lease:ModeLease?) {
+  // 1.52.0: the Live Update follows the mode (start, correction, end, expiry, boot).
+  LiveUpdates.refresh(context)
   if(lease==null){file.delete();return}
   val o=JSONObject().put("id",lease.id).put("kind",lease.kind.name).put("original",lease.original).put("applied",lease.applied).put("expiresAt",lease.expiresAt).put("owned",lease.owned).put("exact",lease.exact).apply { lease.until?.let { put("until",it.json()) } }
   val stream=file.startWrite()
@@ -140,7 +142,7 @@ class TemporaryModeManager(private val context: Context) {
  private fun refreshNotice(lease:ModeLease) {
   if(Build.VERSION.SDK_INT>=33 && context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED) return
   if(notifications.activeNotifications.none { it.id==TemporaryModeService.NOTIFICATION_ID }) return
-  notifications.notify(TemporaryModeService.NOTIFICATION_ID,TemporaryModeService.notification(context,lease))
+  notifications.notify(TemporaryModeService.NOTIFICATION_ID,LiveUpdates.modeNotification(context,lease))
  }
  private fun clock(at:Long)=java.text.SimpleDateFormat("H:mm",java.util.Locale.ROOT).format(java.util.Date(at))
  private fun schedule(lease:ModeLease,exact:Boolean){
