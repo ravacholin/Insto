@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
- * Centro de salud → «Nombres de música» (1.53.0): los últimos pedidos a Spotify, qué oyó Insto, qué corrigió, con qué
+ * Centro de salud → «Nombres de música» (1.54.0): los últimos pedidos a Spotify, qué oyó Insto, qué corrigió, con qué
  * puntuación y qué eligió. Solo en este teléfono; no va en el informe exportado.
  */
 @Composable

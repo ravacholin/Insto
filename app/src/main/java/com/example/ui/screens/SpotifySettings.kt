@@ -48,7 +48,7 @@ private data class SpotifySettingsStatus(
   val expired: Boolean,
   val confirmed: Boolean,
   val lastError: JSONObject?,
-  /** 1.53.0: autorizada antes del catálogo musical: reproducir sigue igual, pero Insto no aprende los artistas. */
+  /** 1.54.0: autorizada antes del catálogo musical: reproducir sigue igual, pero Insto no aprende los artistas. */
   val missingCatalog: Boolean = false,
   val catalogArtists: Int = 0,
 )

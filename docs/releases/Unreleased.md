@@ -1,6 +1,6 @@
-# Insto 1.53.0
+# Insto 1.54.0
 
-Versión Android 75. Insto reconoce mejor los nombres de música en los pedidos de Spotify: artistas, temas, álbumes y
+Versión Android 76. Insto reconoce mejor los nombres de música en los pedidos de Spotify: artistas, temas, álbumes y
 playlists apenas mal transcriptos ya no terminan en «Spotify no encontró el contenido pedido».
 
 - **Catálogo musical personal.** Con los permisos nuevos (`user-top-read`, `user-follow-read`,
@@ -33,6 +33,42 @@ playlists apenas mal transcriptos ya no terminan en «Spotify no encontró el co
 
 - Reconectar Spotify y ver el número de artistas en Ajustes › Spotify › Nombres aprendidos.
 - «Poné radio jed en Spotify», una duda con chips y el alias guardado al tocar uno.
+
+# Insto 1.53.0
+
+Versión Android 75. El Centro de salud pasa a ser una pantalla propia que, además de diagnosticar, arregla. Detalle en
+[`docs/CENTRO-DE-SALUD.md`](../CENTRO-DE-SALUD.md).
+
+- Se abre desde Ajustes › Mantenimiento, desde la insignia de Inicio y con «abrí los ajustes de salud». Arriba, un
+  resumen («Todo en orden» o «N cosas para revisar») y **«Arreglar lo que se pueda»**: comprueba todo, corre las
+  reparaciones seguras (reprogramar los temporizadores de Insto, reconectar el lector de notificaciones, rearmar el
+  sondeo del buzón, republicar el catálogo, devolver el volumen de la alarma) y vuelve a comprobar.
+- Cada aviso, agrupado por área, tiene **su botón**: pide el permiso ahí mismo (micrófono, contactos, calendario,
+  cámara, ubicación, notificaciones), abre la pantalla exacta de Android (No molestar, alarmas exactas,
+  accesibilidad, batería…), la clave del proveedor que corresponde (Gemini o Groq) o la sección de Ajustes. Al
+  volver, la fila se comprueba de nuevo.
+- **«Desactivadas por vos»**: lo que apagaste a propósito (callar alarma, Instinct, Gemini, captura, frases
+  aprendidas…) ya no cuenta como aviso ni en la insignia.
+- Comprobaciones nuevas: acceso a No molestar, cámara, ubicación y ubicación en segundo plano, clave de Google
+  Routes, cuenta de Spotify, y temporizadores y alarmas de Insto (con reparación si Android perdió la alarma).
+- Las capacidades de Instinct se muestran con su nombre («Temporizadores de Insto», «Activar No molestar») y no con
+  el id interno. Las cuatro filas de la clave de Groq son un solo aviso. Se quitó «Modelo Vosk instalado», que
+  repetía «Modelo de voz local».
+- Métricas y registros (estabilidad, puntualidad, latencias, reglas en prueba, incidentes, exportar informe) quedan
+  plegados al final.
+- Ajustes: las filas cuya función tiene un aviso dicen «Requiere atención». La búsqueda toma sus palabras de un solo
+  lugar; «Volver a Maps o Waze» se encuentra en «Modo auto y Bluetooth», donde está el interruptor.
+
+## Pruebas
+
+- Nuevas: `HealthCatalogTest`, `HealthFixesTest`. Ampliada: `SettingsIndexTest`. Actualizada:
+  `WhatsAppHealthChecksTest` (la captura apagada es «Desactivada por vos»).
+
+## Pendiente de verificar en un teléfono
+
+- Negar el micrófono o la cámara y darlo desde el botón del aviso; volver y ver la fila actualizada.
+- Con un temporizador de Insto en marcha, «Arreglar lo que se pueda» no lo duplica ni lo hace sonar.
+- La insignia de Inicio y el resumen del Centro de salud muestran el mismo número.
 
 # Insto 1.52.2
 

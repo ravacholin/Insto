@@ -855,7 +855,7 @@ private fun SuggestionsRow(
 }
 
 /**
- * «¿Cuál?» (1.53.0): las opciones de Spotify cuando la mejor quedó en duda, con los chips del panel. Tocar una la
+ * «¿Cuál?» (1.54.0): las opciones de Spotify cuando la mejor quedó en duda, con los chips del panel. Tocar una la
  * reproduce y la guarda como alias de lo oído; sin toque, a los 8 s suena la mejor ([com.example.phone.MusicChoices]).
  */
 @Composable
@@ -1137,7 +1137,7 @@ private fun StatusSpace(
         modifier = Modifier.dither(rememberDissolve(this, shown.card.isUndo, sdk, reducedMotion, closing))) {
         val spotifyProblem = com.example.phone.SpotifyProblem.of(shown.card.fixError)
         val retry = onRetry?.takeIf { spotifyProblem == null }
-        // «¿Cuál?» (1.53.0): Spotify dudó entre dos o tres; el pedido espera un toque (u 8 s) antes de reproducir.
+        // «¿Cuál?» (1.54.0): Spotify dudó entre dos o tres; el pedido espera un toque (u 8 s) antes de reproducir.
         MusicChoiceRow()
         ResultCard(
           card = shown.card,

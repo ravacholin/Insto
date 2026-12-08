@@ -26,7 +26,7 @@ internal data class MusicResolution(
 )
 
 /**
- * Corrección post-transcripción (1.53.0), solo para pedidos de música: después de [MusicRequestParser] y antes de
+ * Corrección post-transcripción (1.54.0), solo para pedidos de música: después de [MusicRequestParser] y antes de
  * [SpotifyLookup]. Compara el artista, el título o la búsqueda oída primero con los alias aprendidos y después con el
  * catálogo personal ([MusicCatalog]), con [MusicSimilarity] más un bonus por peso. ≥ 0,90 reemplaza en silencio; entre
  * 0,75 y 0,90 es una duda; por debajo no toca nada. Nunca corrige un nombre que ya coincide exacto con el catálogo.

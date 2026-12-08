@@ -12,7 +12,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * «¿Cuál?» (1.53.0): cuando la mejor opción de Spotify es una duda, el pedido espera a que la persona toque una de 2 o
+ * «¿Cuál?» (1.54.0): cuando la mejor opción de Spotify es una duda, el pedido espera a que la persona toque una de 2 o
  * 3 opciones en el panel ([pending]); si en [WAIT_MILLIS] no hay respuesta, sigue con la mejor. En memoria: una sola
  * pregunta a la vez; una nueva reemplaza a la anterior (que sigue con su mejor opción).
  */
@@ -51,7 +51,7 @@ internal object MusicChoices {
 }
 
 /**
- * Una corrección que todavía no tiene destino (1.53.0): la persona corrigió por voz la última acción de música o tocó
+ * Una corrección que todavía no tiene destino (1.54.0): la persona corrigió por voz la última acción de música o tocó
  * la frase oída para reescribirla. Lo que se había oído queda acá unos minutos; cuando el pedido corregido encuentra
  * qué reproducir, se guarda como alias. En memoria, nunca en disco.
  */

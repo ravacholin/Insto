@@ -20,7 +20,7 @@ El repositorio oficial de ejemplos permite contrastar el intercambio PKCE y el c
 - App Remote es una alternativa oficial para controlar la app Android instalada. Requiere el SDK, la configuración de aplicación Android en Spotify, la autorización específica de App Remote y una conexión inicial a Spotify. Puede recibir eventos del reproductor. Spotify documenta que reproducir una pista concreta por URI con App Remote requiere Premium y recomienda consultar la capacidad de reproducción a demanda. Para resolver nombres Insto todavía necesita una fuente de URIs. Incorporarlo requeriría validar el registro y las firmas de Insto, la cuenta y sus permisos en un teléfono. Esta implementación usa la Web API. [Spotify Android SDK](https://github.com/spotify/android-sdk) · [App Remote](https://github.com/spotify/android-sdk/tree/master/app-remote-lib)
 - Los diagnósticos incluyen los últimos doce intentos y el último error, sin texto de la orden ni identificadores de usuario o dispositivo. Solo se conservan frases y motivos reconocidos de Spotify y UUID de correlación de las cabeceras de solicitud admitidas. Una respuesta desconocida conserva etapa, endpoint y código HTTP.
 
-## Nombres de música (1.53.0)
+## Nombres de música (1.54.0)
 
 - **Catálogo personal** (`music-catalog.json`, en `noBackupFilesDir`): top artists de corto y mediano plazo, artistas
   seguidos, artistas de las reproducciones recientes y de los álbumes guardados, y nombres de las playlists propias, cada

@@ -40,7 +40,7 @@ object VocabularyHints {
     /** «Recordar cómo se escribe» (1.44.0): the person's own words, before the apps, so they never fall off. */
     custom: List<String> = emptyList(),
     /**
-     * 1.53.0: los artistas de más peso del catálogo musical personal (a lo sumo [MUSIC_TERMS]), después de los términos
+     * 1.54.0: los artistas de más peso del catálogo musical personal (a lo sumo [MUSIC_TERMS]), después de los términos
      * propios y antes de las apps: si no entran, se caen primero las apps.
      */
     music: List<String> = emptyList(),

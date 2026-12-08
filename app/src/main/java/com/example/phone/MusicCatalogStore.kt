@@ -6,7 +6,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * El catálogo musical personal (1.53.0): artistas y playlists de la cuenta de Spotify, con un peso por frecuencia y
+ * El catálogo musical personal (1.54.0): artistas y playlists de la cuenta de Spotify, con un peso por frecuencia y
  * ranking. Sirve para corregir nombres mal transcriptos ([MusicNameResolver]) y para el prompt de Whisper. Se guarda
  * solo en este teléfono (`noBackupFilesDir`), se vuelve a pedir como mucho una vez cada 24 h y nunca en el camino de
  * un pedido.

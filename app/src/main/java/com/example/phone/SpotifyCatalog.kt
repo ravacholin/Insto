@@ -35,7 +35,7 @@ internal object SpotifyPkce {
   const val MODIFY_PLAYBACK = "user-modify-playback-state"
   /** Read the person's private playlists when resolving a named playlist. */
   const val PLAYLISTS = "playlist-read-private"
-  /** 1.53.0: el catálogo musical personal ([MusicCatalogStore]), para reconocer los nombres que la persona escucha. */
+  /** 1.54.0: el catálogo musical personal ([MusicCatalogStore]), para reconocer los nombres que la persona escucha. */
   const val TOP_READ = "user-top-read"
   const val FOLLOW_READ = "user-follow-read"
   const val RECENTLY_PLAYED = "user-read-recently-played"
@@ -84,7 +84,7 @@ internal object SpotifyPkce {
 
 /**
  * Lo que una búsqueda dejó: los resultados puntuados contra lo oído ([ranked], para [MusicChoicePolicy]) y, cuando
- * ninguno convence, lo que habría elegido Insto antes de 1.53.0 ([fallback]).
+ * ninguno convence, lo que habría elegido Insto antes de 1.54.0 ([fallback]).
  */
 internal data class MusicLookup(val ranked: List<MusicCandidate> = emptyList(), val fallback: SpotifyLink? = null) {
   fun best(): SpotifyLink? = MusicChoicePolicy.rank(ranked).firstOrNull { it.score >= MusicThresholds.DOUBT }?.link ?: fallback
@@ -93,7 +93,7 @@ internal data class MusicLookup(val ranked: List<MusicCandidate> = emptyList(), 
 }
 
 /**
- * Resolve names to canonical Spotify URIs accepted by the Player API. Desde 1.53.0 tolera nombres apenas mal
+ * Resolve names to canonical Spotify URIs accepted by the Player API. Desde 1.54.0 tolera nombres apenas mal
  * transcriptos: puntúa cada resultado con [MusicSimilarity] (más popularidad y peso en el catálogo personal) en lugar de
  * exigir el nombre exacto.
  */

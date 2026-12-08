@@ -166,7 +166,7 @@ object BackupInventory {
     f("capability-health.json", Class.TRANSIENT, null, "evidencia operativa local, sin datos personales"),
     f("spotify-health.json", Class.TRANSIENT, null, "intentos recientes y errores sanitizados de Spotify, fuera de las copias de seguridad"),
     f("timer-alarm-temporary-volume", Class.TRANSIENT, null, "volumen de alarma subido mientras suena un temporizador, para devolverlo"),
-    // 1.53.0
+    // 1.54.0
     f("music-catalog.json", Class.TRANSIENT, null, "catálogo musical personal de Spotify (artistas y playlists con su peso); se vuelve a pedir cada 24 h"),
     f("music-aliases.json", Class.NOT_EXPORTABLE, null, "alias de nombres de música aprendidos en este teléfono; se ven y borran en Ajustes › Spotify"),
     f("capability-health-boot", Class.TRANSIENT, null, "generación local del arranque"),

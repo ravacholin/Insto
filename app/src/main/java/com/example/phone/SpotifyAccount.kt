@@ -145,7 +145,7 @@ internal data class SpotifyConnectionCheck(
 }
 
 /**
- * Lo que la resolución de nombres de música (1.53.0) necesita fuera de lo puro: el catálogo personal y los alias
+ * Lo que la resolución de nombres de música (1.54.0) necesita fuera de lo puro: el catálogo personal y los alias
  * guardados, aprender un alias, anotar el rastro en el Centro de salud y preguntar «¿Cuál?» en el panel. Sin nada de
  * eso (pruebas, cuenta sin catálogo), todo sigue como antes.
  */
@@ -289,7 +289,7 @@ internal class SpotifyService(
   }
 
   /**
-   * 1.53.0: alias y catálogo personal ([MusicNameResolver]), la búsqueda tolerante ([SpotifyLookup]) y, si la mejor
+   * 1.54.0: alias y catálogo personal ([MusicNameResolver]), la búsqueda tolerante ([SpotifyLookup]) y, si la mejor
    * opción es una duda, «¿Cuál?» en el panel ([SpotifyMusicMemory.choose]) fuera del tiempo de la búsqueda. Lo que se
    * eligió tocando se guarda como alias; también lo que llega después de una corrección ([MusicLearning]).
    */
@@ -353,7 +353,7 @@ internal class SpotifyService(
   }
 
   /**
-   * 1.53.0: el catálogo musical personal, en segundo plano ([MusicCatalogRefresh]). Null sin los permisos, o si Spotify
+   * 1.54.0: el catálogo musical personal, en segundo plano ([MusicCatalogRefresh]). Null sin los permisos, o si Spotify
    * no respondió (un 429 deja el enfriamiento de [SpotifyWebApi] puesto y no se insiste).
    */
   suspend fun refreshCatalog(now: Long): MusicCatalog? {
@@ -530,7 +530,7 @@ internal class SpotifyAccount(context: Context) {
   fun missingPlaybackScopes(): Boolean = tokens.credentials().first?.scopes?.let {
     SpotifyPkce.READ_PLAYBACK !in it || SpotifyPkce.MODIFY_PLAYBACK !in it
   } == true
-  /** 1.53.0: una autorización anterior sin los permisos del catálogo musical; reproducir sigue igual. */
+  /** 1.54.0: una autorización anterior sin los permisos del catálogo musical; reproducir sigue igual. */
   fun missingCatalogScopes(): Boolean = tokens.credentials().first?.scopes?.containsAll(SpotifyPkce.CATALOG_SCOPES) == false
   fun hasUnreadableGrant(): Boolean = tokens.credentials().let { (grant, stored) -> stored && grant == null }
 

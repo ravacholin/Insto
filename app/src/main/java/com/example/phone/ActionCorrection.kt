@@ -29,7 +29,7 @@ object ActionCorrectionPolicy {
       // A mode that ends at a fixed time is edited from the history; by voice only its duration changes.
       is PhoneCommand.TemporaryMode -> command.deadlineMillis == null
       is PhoneCommand.CalendarEvent -> true
-      // 1.53.0: «no, mejor Radiohead» después de un pedido de música: otro nombre, y lo oído antes se aprende como alias.
+      // 1.54.0: «no, mejor Radiohead» después de un pedido de música: otro nombre, y lo oído antes se aprende como alias.
       is PhoneCommand.MusicSearch -> true
       else -> false
     }

@@ -386,7 +386,7 @@ class MainViewModel @JvmOverloads constructor(
         floatingPrefs?.let { prefs -> vocabularyHints.refresh(viewModelScope, prefs) }
       }
     }
-    // 1.53.0: un catálogo musical recién refrescado cambia los artistas del prompt.
+    // 1.54.0: un catálogo musical recién refrescado cambia los artistas del prompt.
     viewModelScope.launch {
       com.example.phone.MusicCatalogRefresh.changes.drop(1).collect {
         vocabularyHints.invalidate()
@@ -676,7 +676,7 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
       status = HEARD_EDIT_STATUS, error = null, instinctChoice = null, needsConfirmation = false, confirmHold = false, followUp = false)
     com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.PHRASE_TAP_CORRECTED)
-    // 1.53.0: si era un pedido de música, el nombre oído espera el corregido para aprenderlo como alias.
+    // 1.54.0: si era un pedido de música, el nombre oído espera el corregido para aprenderlo como alias.
     com.example.phone.MusicLearning.heardIn(text)?.let { com.example.phone.MusicLearning.expect(it) }
     return true
   }
@@ -1677,7 +1677,7 @@ class MainViewModel @JvmOverloads constructor(
     if (result.confirmation == null && result.outcome != PhoneActionOutcome.NEEDS_INPUT && (inWorkflow || instinctRoutine ||
         command == proposals.proposalCommand || !com.example.phone.ActionRepeatPolicy.repeatable(command)))
       com.example.phone.ActionRepeatMemory.markOther()
-    // 1.53.0: una corrección de nombre de música espera solo al próximo pedido de música; cualquier otro la descarta.
+    // 1.54.0: una corrección de nombre de música espera solo al próximo pedido de música; cualquier otro la descarta.
     if (command !is PhoneCommand.MusicSearch) com.example.phone.MusicLearning.clear()
     if (!inWorkflow && command != proposals.proposalCommand && !instinctRoutine && result.confirmation == null &&
       com.example.phone.ActionCorrectionPolicy.correctable(command, result.outcome))
@@ -2449,7 +2449,7 @@ class MainViewModel @JvmOverloads constructor(
 
   /** «Lo que no entendí» ([MissedRequestsRecorder.noteMissed]). */
   /**
-   * 1.53.0: un pedido de música que Spotify no encontró va a «Lo que no entendí» (si está activado), para enseñar el
+   * 1.54.0: un pedido de música que Spotify no encontró va a «Lo que no entendí» (si está activado), para enseñar el
    * nombre correcto desde ahí ([com.example.phone.MusicAliasStore]).
    */
   private fun missedMusic(command: PhoneCommand, text: String?): ((Observation) -> Unit)? {

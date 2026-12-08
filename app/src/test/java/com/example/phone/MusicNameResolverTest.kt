@@ -5,7 +5,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Nombres de música oídos (1.53.0): clave fonética, similitud, cortes « de », umbrales, alias y resolución. Puro. */
+/** Nombres de música oídos (1.54.0): clave fonética, similitud, cortes « de », umbrales, alias y resolución. Puro. */
 class MusicNameResolverTest {
   private fun artist(name: String, weight: Double = 0.0) =
     MusicCatalogEntry(name, name.lowercase().filter(Char::isLetter), "spotify:artist:${name.lowercase().filter(Char::isLetter)}",

@@ -6,7 +6,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Nombres de música oídos (1.53.0), la parte pura: una clave fonética para el castellano rioplatense, con algunas reglas
+ * Nombres de música oídos (1.54.0), la parte pura: una clave fonética para el castellano rioplatense, con algunas reglas
  * para el inglés pronunciado a la criolla, y una similitud que combina Jaro-Winkler sobre esa clave con Jaccard de
  * palabras. Nada acá toca Android, la red ni un modelo.
  *
@@ -132,7 +132,7 @@ internal object MusicSimilarity {
     a != null && b != null && MusicPhonetics.fold(a).isNotEmpty() && MusicPhonetics.fold(a) == MusicPhonetics.fold(b)
 }
 
-/** Los umbrales de 1.53.0: reemplazar en silencio, dudar (preguntar «¿Cuál?») o no tocar. */
+/** Los umbrales de 1.54.0: reemplazar en silencio, dudar (preguntar «¿Cuál?») o no tocar. */
 internal object MusicThresholds {
   const val SILENT = 0.90
   const val DOUBT = 0.75

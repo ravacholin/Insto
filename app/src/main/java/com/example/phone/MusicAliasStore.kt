@@ -7,7 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Un alias aprendido (1.53.0): «lo oído → nombre canónico + uri». [uri] vacío cuando se enseñó solo el nombre (desde
+ * Un alias aprendido (1.54.0): «lo oído → nombre canónico + uri». [uri] vacío cuando se enseñó solo el nombre (desde
  * «Lo que no entendí»): entonces se busca el nombre canónico en Spotify.
  */
 internal data class MusicAlias(

@@ -9,7 +9,7 @@ import org.json.JSONObject
 internal enum class SpotifyStage(val label: String, val budget: Long) {
   AUTH("autorización", 8_000), CATALOG("catálogo", 12_000), DEVICES("dispositivo", 6_000),
   START_DEVICE("arranque del reproductor", 9_000), PLAY("inicio", 6_000), VERIFY("verificación", 5_000),
-  /** 1.53.0: «¿Cuál?» en el panel, hasta [MusicChoices.WAIT_MILLIS]. */
+  /** 1.54.0: «¿Cuál?» en el panel, hasta [MusicChoices.WAIT_MILLIS]. */
   CHOICE("elección", 9_000),
 }
 
@@ -195,7 +195,7 @@ internal class SpotifyDiagnostics(private val file: File) {
   }
 
   /**
-   * 1.53.0: qué oyó Insto en un pedido de música, qué corrigió, la puntuación y lo elegido ([MusicTrace]). Solo para el
+   * 1.54.0: qué oyó Insto en un pedido de música, qué corrigió, la puntuación y lo elegido ([MusicTrace]). Solo para el
    * Centro de salud de este teléfono: a lo sumo [MAX_MUSIC], nunca en el informe exportado.
    */
   fun music(trace: JSONObject) {

@@ -44,7 +44,7 @@ internal fun MissedRequestsSection(onTeach: (MissedRequests.Entry) -> Unit, onMe
   val store = remember(context) { MissedRequestStore.of(context) }
   val state by store.updates.collectAsStateWithLifecycle()
   var confirmClear by remember { mutableStateOf(false) }
-  // 1.53.0: «Era…» en un pedido de música: el nombre que se oyó y el que era, como alias de Spotify.
+  // 1.54.0: «Era…» en un pedido de música: el nombre que se oyó y el que era, como alias de Spotify.
   var naming by remember { mutableStateOf<String?>(null) }
   var named by remember { mutableStateOf("") }
   LaunchedEffect(store) {
