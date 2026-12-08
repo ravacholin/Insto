@@ -551,6 +551,7 @@ class AssistActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    com.example.alarmvoice.AlarmVoiceStopService.refreshTimerStandby(this)
     com.example.phone.AndroidShortcutEngine.of(this).visible(this)
     viewModel.resumeFloatingAssistant()
     autoSendEnabled = PingAutoSendAccessibilityService.isEnabled(this)

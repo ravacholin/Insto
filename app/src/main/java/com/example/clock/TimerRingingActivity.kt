@@ -103,7 +103,6 @@ class TimerRingingActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
-    if (isFinishing) voiceSession.value?.let { AlarmVoiceStopService.requestTimerStop(it.id) }
     unregisterReceiver(changed)
     super.onDestroy()
   }
@@ -112,7 +111,7 @@ class TimerRingingActivity : ComponentActivity() {
     val session = voiceSession.value ?: return
     if (isFinishing || !session.isCurrent() || session.listeningStarted || !settings.isEnabled()) return
     if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-      AlarmVoiceStopService.startForTimer(this, session)
+      AlarmVoiceStopService.startForTimer(this, session, screenVisible = true)
     } else if (!askedForMic) {
       askedForMic = true
       micPermission.launch(Manifest.permission.RECORD_AUDIO)

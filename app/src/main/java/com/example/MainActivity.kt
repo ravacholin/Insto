@@ -54,6 +54,7 @@ class MainActivity : ComponentActivity() {
 
   override fun onResume() {
     super.onResume()
+    com.example.alarmvoice.AlarmVoiceStopService.refreshTimerStandby(this)
     AppForegroundCoordinator.onAppOpened(this)
   }
 

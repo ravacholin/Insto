@@ -2,6 +2,8 @@ package com.example.alarmvoice
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -20,7 +22,10 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.example.assist.AssistantRoleHelper
 import com.example.audio.EyesFreeFeedbackManager
+import com.example.clock.LocalClockController
+import com.example.clock.LocalTimerState
 import com.example.clock.TimerRingingService
 import org.vosk.Recognizer
 import java.util.concurrent.atomic.AtomicReference
@@ -29,13 +34,14 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Listens for the configured words while an alarm rings, foreground service of type microphone. Started only from
- * the alarm or timer screen while it is visible: Android does not allow opening the microphone from the background.
+ * Listens for the configured words while an alarm rings. Local timers can promote the microphone foreground service
+ * while Insto is visible, then open the microphone only when a timer actually rings.
  * Audio is read into memory, handed to Vosk on the phone and dropped; nothing is recorded, saved or sent.
  */
 class AlarmVoiceStopService : Service() {
   private val main = Handler(Looper.getMainLooper())
   private var worker: Thread? = null
+  @Volatile private var foreground = false
 
   private class ListeningSession(val id: Long, val test: Boolean, val timer: TimerRingingService.RingSession?) {
     val ui = timer?.voiceState ?: AlarmVoiceCoordinator.state
@@ -50,10 +56,19 @@ class AlarmVoiceStopService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  override fun onCreate() {
+    super.onCreate()
+    instance = this
+  }
+
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (intent?.action == ACTION_PREPARE_TIMERS) {
+      if (TimerRingingService.activeSession?.let(::startTimer) != true) settle()
+      return START_NOT_STICKY
+    }
     if (intent?.action == ACTION_STOP) {
       requestStop("dejé de escuchar")
-      if (worker == null) stopSelf()
+      if (worker == null) settle()
       return START_NOT_STICKY
     }
     if (worker != null) return START_NOT_STICKY
@@ -61,24 +76,27 @@ class AlarmVoiceStopService : Service() {
     val test = intent?.getBooleanExtra(AlarmVoiceCoordinator.EXTRA_TEST, false) == true
     val timerId = intent?.getLongExtra(EXTRA_TIMER_RING_ID, -1L) ?: -1L
     val timer = TimerRingingService.activeSession?.takeIf { it.id == timerId }
-    if (timerId >= 0 && (timer == null || timer.listeningStarted || !AlarmVoiceSettings(this).isEnabled())) {
-      stopSelf()
-      return START_NOT_STICKY
+    if (timerId >= 0) {
+      if (timer == null || !startTimer(timer)) settle()
+    } else {
+      if (!startListening(ListeningSession(id, test, null))) settle()
     }
-    val session = ListeningSession(id, test, timer)
-    timer?.listeningStarted = true
-    val started = runCatching {
-      AlarmVoiceCoordinator.ensureChannels(this)
-      val type = if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
-      ServiceCompat.startForeground(this, AlarmVoiceCoordinator.NOTIFICATION_LISTENING, listeningNotification(timerId >= 0), type)
-    }
-    if (started.isFailure) {
-      AlarmVoiceLog.add(this, "Android no dejó iniciar la escucha: ${started.exceptionOrNull()?.javaClass?.simpleName}")
+    return START_NOT_STICKY
+  }
+
+  private fun startTimer(timer: TimerRingingService.RingSession): Boolean {
+    if (worker != null || timer.listeningStarted || !timer.isCurrent() || !AlarmVoiceSettings(this).isEnabled() ||
+      checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return false
+    return startListening(ListeningSession(-1L, false, timer))
+  }
+
+  private fun startListening(session: ListeningSession): Boolean {
+    if (!showForeground(listeningNotification(session.timer != null))) {
       session.finish("No se pudo abrir el micrófono.")
-      stopSelf()
-      return START_NOT_STICKY
+      return false
     }
-    listeningTimerId = timerId
+    session.timer?.listeningStarted = true
+    listeningTimerId = session.timer?.id ?: -1L
     stopReason.set(null)
     runningState.value = true
     worker = thread(name = "alarm-voice-listen") {
@@ -86,18 +104,52 @@ class AlarmVoiceStopService : Service() {
         AlarmVolumeDucker.restore(this)
         AlarmVoiceEngine.release()
         main.post {
+          if (instance !== this && instance?.worker != null) return@post
           listeningTimerId = -1L
           worker = null
-          runCatching { ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE) }
-          stopSelf()
           runningState.value = false
+          settle()
         }
       }
     }
-    return START_NOT_STICKY
+    return true
   }
 
+  private fun settle() {
+    if (instance !== this || worker != null) return
+    // An alarm or recognition test may have been using the microphone when the local timer rang.
+    if (foreground && TimerRingingService.activeSession?.let(::startTimer) == true) return
+    if (needsTimerStandby(this) && showForeground(standbyNotification())) return
+    foreground = false
+    ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+    stopSelf()
+  }
+
+  private fun showForeground(notification: Notification): Boolean = runCatching<Unit> {
+    if (foreground) {
+      if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+        getSystemService(NotificationManager::class.java)?.notify(AlarmVoiceCoordinator.NOTIFICATION_LISTENING, notification)
+      }
+    } else {
+      AlarmVoiceCoordinator.ensureChannels(this)
+      val type = if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+      ServiceCompat.startForeground(this, AlarmVoiceCoordinator.NOTIFICATION_LISTENING, notification, type)
+      foreground = true
+    }
+  }.onFailure { AlarmVoiceLog.add(this, "Android no dejó preparar la escucha: ${it.javaClass.simpleName}") }.isSuccess
+
+  private fun standbyNotification() = NotificationCompat.Builder(this, AlarmVoiceCoordinator.CHANNEL_LISTENING)
+    .setSmallIcon(com.example.R.drawable.ic_mic_pulse)
+    .setContentTitle("Parada por voz preparada")
+    .setContentText("El micrófono se abrirá cuando suene un temporizador.")
+    .setOngoing(true)
+    .setSilent(true)
+    .setCategory(NotificationCompat.CATEGORY_SERVICE)
+    .build()
+
   override fun onDestroy() {
+    if (instance === this) instance = null
+    foreground = false
     requestStop("servicio destruido")
     // The worker restores it too; this covers a worker that never ran.
     if (worker == null) AlarmVolumeDucker.restore(this)
@@ -265,12 +317,19 @@ class AlarmVoiceStopService : Service() {
   companion object {
     const val SAMPLE_RATE = 16_000
     const val ACTION_STOP = "com.example.alarmvoice.STOP_LISTENING"
+    private const val ACTION_PREPARE_TIMERS = "com.example.alarmvoice.PREPARE_TIMERS"
     private const val EXTRA_TIMER_RING_ID = "com.example.alarmvoice.TIMER_RING_ID"
     private val runningState = MutableStateFlow(false)
     internal val running = runningState.asStateFlow()
     val isRunning get() = runningState.value
     private val stopReason = AtomicReference<String?>(null)
     @Volatile private var listeningTimerId = -1L
+    @Volatile private var instance: AlarmVoiceStopService? = null
+
+    private fun needsTimerStandby(context: Context): Boolean =
+      AlarmVoiceSettings(context).isEnabled() &&
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED &&
+        LocalClockController.timers(context).any { it.state == LocalTimerState.RUNNING }
 
     /** Stops the listening loop, if any, with [reason] for the log. Never touches the alarm. */
     fun requestStop(reason: String) { if (isRunning) stopReason.compareAndSet(null, reason) }
@@ -279,13 +338,24 @@ class AlarmVoiceStopService : Service() {
       if (listeningTimerId < 0) requestStop(reason)
     }
 
-    internal fun requestTimerStop(id: Long) {
-      if (listeningTimerId == id) requestStop("fin del aviso")
+    internal fun refreshTimerStandby(context: Context, mayStart: Boolean = true) {
+      val current = instance?.takeIf { it.foreground }
+      if (current != null) {
+        current.main.post { current.settle() }
+      } else if (mayStart && needsTimerStandby(context)) {
+        startService(context, Intent(context, AlarmVoiceStopService::class.java).setAction(ACTION_PREPARE_TIMERS))
+      }
     }
 
-    internal fun startForTimer(context: Context, timer: TimerRingingService.RingSession) {
-      if (isRunning || timer.listeningStarted || !timer.isCurrent()) return
-      if (!startService(context, Intent(context, AlarmVoiceStopService::class.java).putExtra(EXTRA_TIMER_RING_ID, timer.id))) {
+    /** Called on the main thread, first by the ring service and again if Android opens the ringing screen. */
+    internal fun startForTimer(context: Context, timer: TimerRingingService.RingSession, screenVisible: Boolean = false) {
+      if (timer.listeningStarted || !timer.isCurrent() || !AlarmVoiceSettings(context).isEnabled() ||
+        context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return
+      val current = instance?.takeIf { it.foreground }
+      if (current != null) {
+        current.startTimer(timer)
+      } else if ((screenVisible || Build.VERSION.SDK_INT < 30 || AssistantRoleHelper.isDefaultAssistant(context)) &&
+        !startService(context, Intent(context, AlarmVoiceStopService::class.java).putExtra(EXTRA_TIMER_RING_ID, timer.id))) {
         timer.voiceState.value = AlarmVoiceUiState(status = "No se pudo abrir el micrófono.", finished = true)
       }
     }
