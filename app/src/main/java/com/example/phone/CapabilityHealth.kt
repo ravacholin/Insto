@@ -33,7 +33,9 @@ internal enum class HealthState(val label: String, val available: Boolean? = fal
   INVALID_CREDENTIALS("Credenciales rechazadas"), PROVIDER_UNREACHABLE("Proveedor inaccesible"),
   QUOTA_EXHAUSTED("Cuota agotada"), VERSION_MISMATCH("Versión incompatible"),
   UNSUPPORTED("No compatible"), SYSTEM_RESTRICTED("Restricción del sistema"),
-  USER_REQUIRED("Requiere intervención"), NOT_OPERATIONAL("No operativa"), UNKNOWN("Sin comprobación vigente", null);
+  USER_REQUIRED("Requiere intervención"), NOT_OPERATIONAL("No operativa"), UNKNOWN("Sin comprobación vigente", null),
+  /** 1.53.0: a feature the person turned off. Not a problem: it does not count as a notice. */
+  OFF("Desactivada por vos", null);
 
   val isProblem get() = available == false && this != UNSUPPORTED
 }
@@ -51,9 +53,11 @@ internal enum class HealthCode(
   LIMITED(HealthState.LIMITED, "El entorno limita esta función.", "Revisá las condiciones de la función."),
   PERMISSION(HealthState.PERMISSION_MISSING, "Android indica que falta un permiso.", "Concedé el acceso en Ajustes."),
   CONFIG(HealthState.INCOMPLETE, "Falta habilitar o configurar la función.", "Revisá la configuración de Insto."),
+  DISABLED(HealthState.OFF, "La función está apagada en Ajustes. Podés activarla cuando la quieras usar."),
   CREDENTIAL_MISSING(HealthState.INCOMPLETE, "Faltan credenciales.", "Revisá la configuración del proveedor."),
   CREDENTIAL_UNREADABLE(HealthState.USER_REQUIRED, "Insto no pudo leer las credenciales guardadas.", "Volvé a ingresarlas en Ajustes."),
   CREDENTIAL_REJECTED(HealthState.INVALID_CREDENTIALS, "El proveedor rechazó las credenciales.", "Revisá la clave y sus accesos."),
+  SCOPES(HealthState.USER_REQUIRED, "La cuenta no autorizó el control de la reproducción.", "Volvé a conectarla en Ajustes."),
   OFFLINE(HealthState.PROVIDER_UNREACHABLE, "Android no informa una conexión a Internet validada.", "Revisá la conexión.", transient = true),
   JOB_MISSING(HealthState.DEGRADED, "Android no tiene programado el trabajo de sincronización.", transient = true),
   NETWORK(HealthState.PROVIDER_UNREACHABLE, "Falló la comunicación con el proveedor.", "Revisá la conexión.", confirmed = false, transient = true),
@@ -175,6 +179,7 @@ internal data class HealthIssue(val id: String, val capabilities: List<HealthDia
   val code get() = capabilities.first().observation.code
 
   val label: String? get() {
+    if (id == "ai.groq.key") return "Clave de Groq"
     if (id != "calendar.permissions") return null
     val ids = capabilities.map(HealthDiagnostic::id)
     val readMissing = "calendar.read" in ids || "calendar_query" in ids
@@ -191,13 +196,25 @@ internal class HealthOverview(rows: Collection<HealthDiagnostic>) {
   val available = rows.count { it.state == HealthState.AVAILABLE }
   val pendingOrLimited = rows.count { it.state == HealthState.UNKNOWN || it.state == HealthState.LIMITED }
   val limits = rows.filter { it.state == HealthState.UNSUPPORTED }
-  val issues = rows.filter { it.state.isProblem }.groupBy { row ->
-    if (row.observation.code == HealthCode.PERMISSION && row.id in calendarPermissionIds) "calendar.permissions" else row.id
+  /** 1.53.0: turned off by the person; shown apart and never counted as a notice. */
+  val off = rows.filter { it.state == HealthState.OFF }
+  val issues = rows.filter { it.state.isProblem && it.id !in hidden }.groupBy { row ->
+    when {
+      row.observation.code == HealthCode.PERMISSION && row.id in calendarPermissionIds -> "calendar.permissions"
+      // The four Groq rows read the same key: one notice, one fix.
+      row.id in groqKeyIds && row.observation.code in credentialCodes -> "ai.groq.key"
+      else -> row.id
+    }
   }.map { (id, capabilities) -> HealthIssue(id, capabilities) }
 
-  private companion object {
-    val calendarPermissionIds = setOf("calendar.read", "calendar.write", "calendar_query", "calendar_create",
+  companion object {
+    /** Kept for the protocol and the engine's history, never shown nor counted (the badge and the screen agree). */
+    val hidden = setOf("ai.groq")
+    private val calendarPermissionIds = setOf("calendar.read", "calendar.write", "calendar_query", "calendar_create",
       "calendar_update", "calendar_cancel")
+    val groqKeyIds = setOf("ai.groq_verify", "ai.groq_extraction", "ai.transcription", "ai.fallback")
+    private val credentialCodes = setOf(HealthCode.CREDENTIAL_MISSING, HealthCode.CREDENTIAL_UNREADABLE,
+      HealthCode.CREDENTIAL_REJECTED, HealthCode.OFFLINE)
   }
 }
 
@@ -208,10 +225,13 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
     val root = JSONObject(file.readText())
     val records = root.getJSONArray("records")
     val incidents = root.getJSONArray("incidents")
+    // A renamed id whose new id is also stored keeps the newer record: the old one is dropped.
+    val stored = (0 until records.length()).mapNotNull { records.optJSONObject(it)?.optString("id") }.toSet()
+    fun legacy(id: String): String? = RENAMED[id].let { renamed -> if (renamed == null) id else renamed.takeIf { it !in stored } }
     HealthSnapshot(
       (0 until records.length()).mapNotNull { index -> runCatching {
         val row = records.getJSONObject(index)
-        val id = legacy(row.getString("id")).takeIf { it in ids || DEVICE.matches(it) } ?: return@runCatching null
+        val id = legacy(row.getString("id"))?.takeIf { it in ids || DEVICE.matches(it) } ?: return@runCatching null
         val samples = row.getJSONArray("samples")
         id to HealthDiagnostic(id, HealthObservation(HealthCode.valueOf(row.getString("code")),
           HealthEvidence.valueOf(row.getString("evidence")), row.booleanOrNull("configured"), row.booleanOrNull("authorized")),
@@ -223,15 +243,13 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
       }.getOrNull() }.toMap(),
       (0 until incidents.length()).toList().takeLast(64).mapNotNull { index -> runCatching {
         val row = incidents.getJSONObject(index)
-        val id = legacy(row.getString("id")).takeIf { it in ids || DEVICE.matches(it) } ?: return@runCatching null
+        val id = (RENAMED[row.getString("id")] ?: row.getString("id")).takeIf { it in ids || DEVICE.matches(it) }
+          ?: return@runCatching null
         HealthIncident(id, HealthCode.valueOf(row.getString("code")), row.getLong("at"),
           row.optString("stage").takeIf(String::isNotEmpty)?.let(HealthStage::valueOf), row.booleanOrNull("recovery"),
           row.optString("execution").takeIf(REFERENCE::matches), row.optLong("occurrences", 1))
       }.getOrNull() }.filter(HealthIncident::reportable))
   }.getOrDefault(HealthSnapshot())
-
-  /** Ids renamed since they were stored: the old evidence keeps counting under the new id. */
-  private fun legacy(id: String): String = RENAMED[id] ?: id
 
   fun save(snapshot: HealthSnapshot) {
     val records = JSONArray(snapshot.diagnostics.values.map { row ->
@@ -252,7 +270,8 @@ internal class HealthStore(private val file: File, private val beforeCommit: () 
 
   private companion object {
     val DEVICE = Regex("omniremote\\.device\\.[0-9a-f]{20}(?:\\.read)?")
-    val RENAMED = mapOf("voice.vosk_diagnostics" to "voice.local_transcription")
+    // 1.53.0: «vosk.installed» read the same files as «vosk.files».
+    val RENAMED = mapOf("voice.vosk_diagnostics" to "voice.local_transcription", "vosk.installed" to "vosk.files")
     val REFERENCE = Regex("[0-9a-f]{20}")
   }
 

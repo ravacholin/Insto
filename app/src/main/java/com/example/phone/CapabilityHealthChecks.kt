@@ -102,6 +102,29 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
     readiness("system.battery", InstinctReadiness.Capability.BATTERY)
     readiness("system.exact_alarms", InstinctReadiness.Capability.EXACT_ALARMS)
     readiness("system.accessibility", InstinctReadiness.Capability.ACCESSIBILITY)
+    // 1.53.0: in InstinctReadiness since 1.20, but never checked here.
+    readiness("system.dnd", InstinctReadiness.Capability.DND_ACCESS)
+    readiness("camera.permission", InstinctReadiness.Capability.CAMERA)
+    add("location", "Ubicación (lugares, clima y rutas)") {
+      permission(granted(Manifest.permission.ACCESS_FINE_LOCATION) || granted(Manifest.permission.ACCESS_COARSE_LOCATION))
+    }
+    add("location.background", "Ubicación en segundo plano (llegar y salir)") {
+      when {
+        SavedPlacesRepository(app).aliases().isEmpty() -> optional(false)
+        !PlaceTriggers.locationGranted(app) -> permission(false)
+        !PlaceTriggers.backgroundGranted(app) -> status(HealthCode.LIMITED, authorized = false)
+        else -> permission(true)
+      }
+    }
+    add(HealthCheck("clock.insto", "Temporizadores y alarmas de Insto", recovery = {
+      com.example.clock.LocalClockController.rearm(app)
+    }) {
+      when {
+        !InstinctReadiness.granted(app, InstinctReadiness.Capability.EXACT_ALARMS) -> permission(false)
+        !com.example.clock.LocalClockController.allArmed(app) -> status(HealthCode.JOB_MISSING, authorized = true)
+        else -> permission(true)
+      }
+    })
     add("system.overlay", "Superposición en pantalla") { permission(Settings.canDrawOverlays(app)) }
     add("temporary_mode", "Modos temporales") { status(HealthCode.DECLARATION) }
     add("system.foreground", "Servicios en primer plano") { permission(granted(Manifest.permission.FOREGROUND_SERVICE)) }
@@ -141,8 +164,8 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
       status(if (app.getSystemService(AudioManager::class.java) != null) HealthCode.PREFLIGHT else HealthCode.UNSUPPORTED)
     }
     val model = AlarmVoiceModel(app)
-    add("vosk.installed", "Modelo Vosk instalado") { configured(model.isInstalled()) }
-    add("vosk.files", "Archivos del modelo Vosk") {
+    // 1.53.0: «vosk.installed» read the same files; its stored evidence counts under this id.
+    add("vosk.files", "Modelo de voz local (Vosk)") {
       status(if (model.hasRequiredFiles()) HealthCode.PREFLIGHT else HealthCode.MODEL_FILES)
     }
     add("vosk.load", "Carga de Vosk") {
@@ -163,14 +186,14 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
     val alarm = AlarmVoiceSettings(app)
     add("alarm.listening", "Escucha durante alarmas") {
       when {
-        !alarm.isEnabled() -> configured(false)
+        !alarm.isEnabled() -> optional(false)
         !granted(Manifest.permission.RECORD_AUDIO) -> permission(false)
         !model.hasRequiredFiles() -> status(HealthCode.MODEL_FILES)
         else -> configured(true)
       }
     }
     add("alarm.stop_voice", "Detener alarmas con la voz") {
-      status(if (alarm.isEnabled()) HealthCode.DECLARATION else HealthCode.CONFIG, configured = alarm.isEnabled())
+      if (alarm.isEnabled()) status(HealthCode.DECLARATION, configured = true) else optional(false)
     }
   }
 
@@ -186,22 +209,39 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
 
 internal class AiHealthChecks(private val app: Context) : CapabilityHealthContributor {
   override fun checks() = listOf(
-    HealthCheck("ai.gemini", "Gemini Decisions") {
+    HealthCheck("ai.gemini", "Gemini · interpretación") {
       val settings = GeminiSettings(app)
-      if (settings.enabledFlag()) credentials(settings.keyStatus()) else configured(false)
+      if (settings.enabledFlag()) credentials(settings.keyStatus()) else optional(false)
     },
     HealthCheck("ai.groq", "Groq · historial combinado") { status(HealthCode.DECLARATION) },
     HealthCheck("ai.groq_verify", "Groq · verificación") { credentials(GroqKeyStore(app).read().status) },
     HealthCheck("ai.groq_extraction", "Groq · extracción") { credentials(GroqKeyStore(app).read().status) },
     HealthCheck("ai.transcription", "Transcripción remota") { credentials(GroqKeyStore(app).read().status) },
-    HealthCheck("ai.llm", "Interpretación con LLM") {
+    HealthCheck("ai.llm", "Interpretación con IA") {
       val settings = GeminiSettings(app)
-      if (settings.enabledFlag()) credentials(settings.keyStatus()) else configured(false)
+      if (settings.enabledFlag()) credentials(settings.keyStatus()) else optional(false)
     },
     HealthCheck("ai.breaker", "Circuito de Gemini") { status(HealthCode.DECLARATION) },
     HealthCheck("ai.fallback", "Fallback remoto") { credentials(GroqKeyStore(app).read().status) },
-    HealthCheck("ai.learned_phrases", "Frases aprendidas") { configured(com.example.data.LearnedPhraseStore(app).healthEnabled()) },
-    HealthCheck("ai.learned_patterns", "Patrones aprendidos") { configured(com.example.data.LearnedPhraseStore(app).healthEnabled()) },
+    HealthCheck("ai.learned_phrases", "Frases aprendidas") { optional(com.example.data.LearnedPhraseStore(app).healthEnabled()) },
+    HealthCheck("ai.learned_patterns", "Patrones aprendidos") { optional(com.example.data.LearnedPhraseStore(app).healthEnabled()) },
+    // 1.53.0: «Cómo llegar» (Google Routes) and Spotify keep their own keys; read locally, without a call.
+    HealthCheck("routes.key", "Google Routes · cómo llegar") {
+      when (GroqKeyStore(app, "routes").read().status) {
+        StoredKey.Status.MISSING -> optional(false)
+        StoredKey.Status.UNREADABLE -> status(HealthCode.CREDENTIAL_UNREADABLE, configured = false)
+        StoredKey.Status.PRESENT -> status(if (app.internetValidated()) HealthCode.PREFLIGHT else HealthCode.OFFLINE, configured = true)
+      }
+    },
+    HealthCheck("spotify.account", "Cuenta de Spotify") {
+      val account = SpotifyAccount(app)
+      when {
+        account.hasUnreadableGrant() -> status(HealthCode.CREDENTIAL_UNREADABLE, configured = false)
+        !account.linked() -> optional(false)
+        account.missingPlaybackScopes() -> status(HealthCode.SCOPES, configured = true)
+        else -> status(HealthCode.PREFLIGHT, configured = true)
+      }
+    },
     HealthCheck("ai.router", "Router local", ttlMillis = 60 * 60_000L) {
       val local = PhoneCommandParser().parse("poné el volumen al treinta")
       status(if (local == PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.SET, 30))) HealthCode.VERIFIED
@@ -241,7 +281,7 @@ internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealth
       val accessibility = com.example.assist.PingAutoSendAccessibilityService
       when {
         Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> status(HealthCode.UNSUPPORTED)
-        !com.example.assist.ScreenshotSettings(app).enabled() -> configured(false)
+        !com.example.assist.ScreenshotSettings(app).enabled() -> optional(false)
         !accessibility.isEnabled(app) -> permission(false)
         !accessibility.isConnected() -> status(HealthCode.PROVIDER_DOWN, authorized = true)
         accessibility.needsReactivationForImages() -> status(HealthCode.SYSTEM, authorized = false)
@@ -254,31 +294,37 @@ internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealth
 
 internal class InstinctHealthChecks(private val app: Context) : CapabilityHealthContributor {
   override fun checks(): List<HealthCheck> = buildList {
+    // 1.53.0: with Instinct's orders or the mailbox turned off, its checks say so instead of «Configuración incompleta».
+    fun mailbox(ready: () -> HealthObservation): HealthObservation = InstinctMailboxSettings(app).let {
+      when {
+        it.switchedOff() -> optional(false)
+        it.blocker() != null -> configured(false)
+        else -> ready()
+      }
+    }
     add(HealthCheck("instinct.channel", "Comunicación con Instinct") {
-      configured(InstinctProposalSettings(app).isEnabled())
+      optional(InstinctProposalSettings(app).isEnabled())
     })
-    add(HealthCheck("instinct.mailbox", "Buzón firmado") { configured(InstinctMailboxSettings(app).blocker() == null) })
-    add(HealthCheck("instinct.signature", "Validación de firmas") {
-      status(if (InstinctMailboxSettings(app).blocker() == null) HealthCode.PREFLIGHT else HealthCode.CONFIG)
-    })
+    add(HealthCheck("instinct.mailbox", "Buzón firmado") { mailbox { configured(true) } })
+    add(HealthCheck("instinct.signature", "Validación de firmas") { mailbox { status(HealthCode.PREFLIGHT) } })
     add(HealthCheck("instinct.poll", "Entrega por sondeo") {
-      if (InstinctMailboxSettings(app).blocker() != null) configured(false)
+      if (InstinctMailboxSettings(app).blocker() != null) mailbox { configured(false) }
       else if (InstinctMailbox.status(app)?.failure != null)
         status(instinctMailboxHealth(InstinctMailbox.status(app)?.failure), evidence = HealthEvidence.TRANSPORT)
       else configured(true)
     })
     add(HealthCheck("instinct.poll_job", "Programación de la sincronización", recovery = { InstinctMailbox.rearm(app) }) {
       when {
-        InstinctMailboxSettings(app).blocker() != null -> configured(false)
+        InstinctMailboxSettings(app).blocker() != null -> mailbox { configured(false) }
         InstinctMailbox.scheduled(app) -> status(HealthCode.VERIFIED)
         else -> status(HealthCode.JOB_MISSING)
       }
     })
     add(HealthCheck("instinct.push", "Entrega por push") {
-      configured(InstinctDoorbell.active(app))
+      optional(InstinctDoorbell.active(app))
     })
     add(HealthCheck("instinct.relay", "Relé de Instinct") {
-      configured(InstinctDoorbell.settings(app).state().relayConfirmed)
+      if (!InstinctDoorbell.active(app)) optional(false) else configured(InstinctDoorbell.settings(app).state().relayConfirmed)
     })
     add(HealthCheck("instinct.journal", "Diario de ejecución") {
       InstinctExecutions.journal(app).recent(1)
@@ -287,7 +333,7 @@ internal class InstinctHealthChecks(private val app: Context) : CapabilityHealth
     add(HealthCheck("instinct.publication", "Publicación de acuses de Instinct") { status(HealthCode.DECLARATION) })
     add(HealthCheck("instinct.execution", "Ejecución local de Instinct") { status(HealthCode.DECLARATION) })
     add(HealthCheck("instinct.plans", "Planes autónomos") {
-      if (!InstinctProposalSettings(app).isEnabled()) configured(false)
+      if (!InstinctProposalSettings(app).isEnabled()) optional(false)
       else {
         InstinctExecutions.existingJournal(app)?.plans(active = true, limit = 1)
         configured(true)
@@ -298,13 +344,14 @@ internal class InstinctHealthChecks(private val app: Context) : CapabilityHealth
       status(HealthCode.PREFLIGHT)
     })
     add(HealthCheck("instinct.routines", "Rutinas programadas") {
-      configured(InstinctRoutineGrants(app).access().enabledNames().isNotEmpty())
+      optional(InstinctRoutineGrants(app).access().enabledNames().isNotEmpty())
     })
     add(HealthCheck("instinct.catalog", "Publicación del catálogo", recovery = {
       val result = runInterruptible { InstinctCatalogPublisher.publish(app) }
       check(result is InstinctCatalogPublisher.Outcome.Published || result == InstinctCatalogPublisher.Outcome.Unchanged)
     }) {
-      if (!InstinctCatalogPublisher.active(app)) configured(false)
+      if (!InstinctProposalSettings(app).isEnabled()) optional(false)
+      else if (!InstinctCatalogPublisher.active(app)) configured(false)
       else if (InstinctCatalogPublisher.last(app).failure != null) status(HealthCode.PROVIDER_DOWN)
       else if (InstinctCatalogPublisher.last(app).at?.let { System.currentTimeMillis() - it in 0..900_000L } == true)
         status(HealthCode.VERIFIED, configured = true, evidence = HealthEvidence.TRANSPORT)
@@ -321,14 +368,7 @@ internal class InstinctHealthChecks(private val app: Context) : CapabilityHealth
     })
     InstinctCapabilities.specs.values.filter { it.adapter != InstinctCapabilities.Adapter.OMNIREMOTE &&
       it.id !in setOf("open_app", ShortcutResolver.CAPABILITY) }.forEach { spec ->
-      val label = when (spec.id) {
-        "calendar_query" -> "Consultar eventos"
-        "calendar_create" -> "Crear eventos"
-        "calendar_update" -> "Modificar eventos"
-        "calendar_cancel" -> "Cancelar eventos"
-        else -> spec.id
-      }
-      add(HealthCheck(spec.id, label) {
+      add(HealthCheck(spec.id, HealthCatalog.label(spec.id) ?: spec.id) {
         when {
           spec.permissions.any { !InstinctDeviceCapabilities.granted(app, it) } -> permission(false)
           InstinctDeviceCapabilities.blockers(app, spec) != null -> status(HealthCode.LIMITED)
@@ -344,6 +384,8 @@ internal fun status(code: HealthCode, configured: Boolean? = null, authorized: B
   evidence: HealthEvidence = HealthEvidence.PREFLIGHT) = HealthObservation(code, evidence, configured, authorized)
 
 internal fun configured(value: Boolean) = status(if (value) HealthCode.PREFLIGHT else HealthCode.CONFIG, configured = value)
+/** 1.53.0: an optional feature; off is the person's choice, not a fault. */
+internal fun optional(value: Boolean) = status(if (value) HealthCode.PREFLIGHT else HealthCode.DISABLED, configured = value)
 internal fun permission(value: Boolean) = status(if (value) HealthCode.PREFLIGHT else HealthCode.PERMISSION, authorized = value)
 
 internal fun Context.internetValidated(): Boolean {
@@ -358,11 +400,13 @@ internal fun healthSettings(app: Context, id: String): Intent {
     "system.exact_alarms" -> InstinctReadiness.Capability.EXACT_ALARMS
     "system.accessibility", "whatsapp.autosend", "screen.capture" -> InstinctReadiness.Capability.ACCESSIBILITY
     "system.battery" -> InstinctReadiness.Capability.BATTERY
+    "system.dnd" -> InstinctReadiness.Capability.DND_ACCESS
     else -> null
   }
   val pkg = Uri.fromParts("package", app.packageName, null)
   return readiness?.let { InstinctReadiness.settingsIntent(app, it) } ?: when {
     id == "assistant.role" -> Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)
+    id == "network" -> Intent(Settings.ACTION_WIRELESS_SETTINGS)
     id == "system.overlay" -> Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg)
     id == "notifications.fullscreen" && Build.VERSION.SDK_INT >= 34 -> Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg)
     id.startsWith("ai.") -> Intent(app, com.example.speech.GroqSettingsActivity::class.java)

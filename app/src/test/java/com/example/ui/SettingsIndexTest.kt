@@ -39,4 +39,17 @@ class SettingsIndexTest {
     assertNull(SettingsIndex.parseVoice("configurá una alarma a las 7"))
     assertNull(SettingsIndex.parseVoice("abrí los ajustes del wifi", androidSettings = true))
   }
+
+  /** 1.53.0: the words the search matches live in the index only; the screen does not repeat them. */
+  @Test fun theScreenTakesItsKeywordsFromTheIndex() {
+    val text = source()
+    assertTrue(text.contains("SettingsIndex.section(key)?.keywords"))
+    assertTrue(Regex("SettingsEntry\\([^{]*,\\s*\"[a-z ñáéíóú]+\"\\)\\s*\\{").find(text) == null)
+  }
+
+  @Test fun eachSettingIsFoundWhereItsControlLives() {
+    assertEquals("driving", SettingsIndex.search("boomerang").first().section.key)
+    assertEquals("health", SettingsIndex.search("arreglar").first().section.key)
+    assertEquals("health", SettingsIndex.parseVoice("abrí los ajustes de salud")?.sectionKey)
+  }
 }

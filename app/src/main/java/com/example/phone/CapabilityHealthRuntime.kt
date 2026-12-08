@@ -37,10 +37,12 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       val ids = when (path) {
         "gemini-enabled", "gemini-key.enc" -> setOf("ai.gemini", "ai.llm", "ai.breaker")
         "groq-key.enc" -> setOf("ai.groq_verify", "ai.groq_extraction", "ai.transcription", "ai.fallback")
-        "alarm-voice-enabled", "alarm-voice.properties" -> setOf("alarm.listening", "alarm.stop_voice", "vosk.files", "vosk.load", "vosk.installed")
+        "alarm-voice-enabled", "alarm-voice.properties" -> setOf("alarm.listening", "alarm.stop_voice", "vosk.files", "vosk.load")
         "instinct-proposals-enabled", "instinct-mailbox-enabled", "instinct-mailbox-key", "instinct-doorbell-enabled",
         "instinct-log-url", "instinct-log-token" ->
           engine.checks.keys.filter { it.startsWith("instinct.") }.toSet()
+        "routes-key.enc" -> setOf("routes.key")
+        "spotify-key.enc" -> setOf("spotify.account")
         else -> return
       }
       invalidate(ids)
@@ -183,6 +185,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       id == ShortcutResolver.CAPABILITY -> setOf(id)
       id == "microphone" -> setOf("microphone.permission")
       id == "instinct.poll" -> setOf("instinct.poll_job")
+      id in clockCapabilities -> setOf("clock.insto")
       else -> emptySet()
     }
     if (related.isEmpty() && engine.checks[id]?.recovery == null) return
@@ -192,6 +195,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       related.forEach { engine.check(it) }
       val recovery = when {
         "instinct.poll_job" in related -> "instinct.poll_job"
+        "clock.insto" in related -> "clock.insto"
         else -> id
       }
       engine.recover(recovery)
@@ -207,16 +211,15 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     fun overview(checks: Collection<HealthCheck>) = HealthOverview(checks.map { engine.result(it.id) })
     fun summary(): String {
       val health = overview(engine.checks.values)
-      return "Hay ${health.verified} funciones verificadas, ${health.available} disponibles para probar, " +
-        "${health.issues.size} avisos, ${health.pendingOrLimited} pendientes o limitadas y ${health.limits.size} sin soporte."
+      if (health.issues.isEmpty()) return "Todo en orden: ${health.verified} funciones verificadas y ${health.available} disponibles." +
+        if (health.off.isEmpty()) "" else " Tenés ${health.off.size} apagadas por elección."
+      return "Hay ${health.issues.size} ${if (health.issues.size == 1) "cosa" else "cosas"} para revisar, " +
+        "${health.verified} funciones verificadas y ${health.available} disponibles. Podés verlas en el Centro de salud."
     }
     return when (command) {
       CapabilityHealthCommand.STATUS -> summary()
       CapabilityHealthCommand.FULL -> { engine.checkAll(); summary() }
-      CapabilityHealthCommand.RECOVER -> {
-        val count = recover()
-        if (count == 0) "No hay recuperaciones seguras confirmadas. Revisá el Centro de salud." else "Confirmé $count recuperaciones."
-      }
+      CapabilityHealthCommand.RECOVER -> repairAll().sentence
       CapabilityHealthCommand.UNAVAILABLE -> {
         val checks = engine.checks
         val health = overview(checks.values.sortedBy { it.label })
@@ -236,6 +239,31 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   }
 
   suspend fun recover(): Int = engine.checks.values.filter { it.recovery != null }.count { engine.recover(it.id) == true }
+
+  /** What «Arreglar lo que se pueda» did: verified repairs and the notices left, which need the person. */
+  data class Repair(val repaired: Int, val remaining: Int) {
+    val sentence: String get() = when {
+      repaired == 0 && remaining == 0 -> "Todo en orden: no hacía falta reparar nada."
+      remaining == 0 -> "Reparé ${count(repaired)}. Ya no quedan avisos."
+      repaired == 0 -> "No había nada que pudiera reparar solo. Quedan ${count(remaining)} que necesitan" +
+        if (remaining == 1) " tu intervención." else " tu intervención; cada una tiene su botón."
+      else -> "Reparé ${count(repaired)}. Quedan ${count(remaining)} que necesitan tu intervención."
+    }
+    private fun count(n: Int) = if (n == 1) "1 cosa" else "$n cosas"
+  }
+
+  /**
+   * 1.53.0, «Arreglar lo que se pueda»: a fresh read of every safe check, then every registered safe repair (each
+   * with the engine's budget and backoff), then a fresh read again. Plus the alarm volume a voice stop left lowered.
+   * Never opens a screen nor grants anything: what needs the person stays as a notice with its own button.
+   */
+  suspend fun repairAll(): Repair {
+    engine.checkAll(refresh = true)
+    runCatching { com.example.alarmvoice.AlarmVolumeDucker.restoreLeftover(app) }
+    val repaired = recover()
+    val rows = engine.checkAll(refresh = true)
+    return Repair(repaired, HealthOverview(rows.values).issues.size)
+  }
 
   fun localRef(session: Long): String = sha256("$process:$session").take(20)
 
@@ -384,6 +412,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   companion object {
     const val FILE = "capability-health.json"
     const val BOOT_FILE = "capability-health-boot"
+    private val clockCapabilities = setOf("insto_timer", "insto_alarm")
     private val publicOperations = setOf("ai.router", "ai.llm", "instinct.channel", "instinct.mailbox", "instinct.push", "instinct.sync")
     private val observedSettings = setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF,
       PlatformAction.VIBRATE_ON, PlatformAction.DND_ON, PlatformAction.DND_OFF)
