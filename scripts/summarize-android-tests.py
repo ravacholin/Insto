@@ -6,11 +6,14 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
-def summarize(outcome, log, reports):
+def summarize(outcome, log, reports, newer_than=None):
     failures = []
     executed = 0
     unreadable = 0
     for report in sorted(reports.glob("TEST-*.xml")):
+        # Reports older than this run (a task that did not run leaves the previous ones) are not this run's results.
+        if newer_than is not None and report.stat().st_mtime < newer_than:
+            continue
         try:
             cases = ET.parse(report).getroot().iter("testcase")
             for case in cases:
@@ -59,6 +62,7 @@ def summarize(outcome, log, reports):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--require-results", action="store_true")
+    parser.add_argument("--newer-than", type=Path, help="only reports written after this file (the run's start)")
     parser.add_argument("title")
     parser.add_argument("outcome")
     parser.add_argument("log", type=Path)
@@ -66,6 +70,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
     print(f"## {args.title}")
     log = args.log.read_text(errors="replace") if args.log.is_file() else ""
-    passed = summarize(args.outcome, log, args.reports)
+    newer_than = args.newer_than.stat().st_mtime if args.newer_than else None
+    passed = summarize(args.outcome, log, args.reports, newer_than)
     if args.require_results and args.outcome == "success" and not passed:
         raise SystemExit(1)

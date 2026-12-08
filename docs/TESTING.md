@@ -21,10 +21,42 @@ Un solo punto de entrada, `scripts/test.sh`. Elegí el conjunto más chico que c
 | `scripts/test.sh core` | `scripts/test-phone-core.py`: el núcleo sin Android SDK (ya no está en CI) | ~1 min (compila) |
 | `bash scripts/test-test-sh.sh` | las pruebas de `scripts/test.sh` mismo, con dobles de `curl` y Gradle (sin red) | ~2 s |
 | `bash scripts/test-bootstrap-dev.sh` | las pruebas de `scripts/bootstrap-dev.sh`, con dobles (sin red) | ~2 s |
+| `python3 -I scripts/test-phone-core-download.py` | las descargas de `test-phone-core.py`, con una red falsa | <1 s |
+| `python3 -I scripts/test-summarize-android-tests.py` | que el resumen no tome reportes viejos como nuevos | <1 s |
 
-`changed` toma cada `Foo.kt` cambiado en `app/src/main` y corre `*Foo*Test`; los tests cambiados corren tal cual.
-Un archivo sin prueba propia no es un error. Si no cambió Kotlin pero sí el build (`app/`, `gradle/`, archivos
-`*.gradle.kts`), corre las pruebas JVM; si solo cambió documentación u otros archivos, no compila nada.
+`changed` mira los archivos cambiados desde la base con `origin/main` (commits, staged, sin agregar, nuevos,
+borrados y los dos lados de un renombre) y corre lo que pide cada tipo:
+
+| Cambió | Corre |
+| --- | --- |
+| solo documentación (`*.md`, `docs/`) | nada (no arranca Gradle) |
+| Kotlin de `app/src/main` o `app/src/test` | `*Foo*Test` por cada `Foo.kt`; un test, él mismo; un ayudante de test, los tests que lo nombran |
+| recursos, Manifest, assets, AIDL, `app/build.gradle.kts`, el `.aar` | compila la app (sin pruebas) y `lintDebug`: no son inocuos aunque no haya Kotlin |
+| `gradle/libs.versions.toml` | pruebas JVM y `lintDebug` |
+| build (`*.gradle.kts`, `gradle/wrapper`, `scripts/gradle/`, `gradle.properties`) | pruebas JVM |
+| copias del catálogo (`docs/instinct-catalog*`) | las tres pruebas que las comparan |
+| recursos de pruebas | las pruebas que nombran el archivo |
+| Bash / Python de `scripts/` | sus pruebas propias si las tienen, y la sintaxis |
+| Apps Script de la bitácora / relé | `node scripts/test-bitacora-gs.js` / `npm test` del relé |
+| workflows, `androidTest` | nada local: lo dice y lo deja a CI |
+
+Si cambian varios tipos, se suman en una sola corrida de Gradle. La elección por nombre **no garantiza
+cobertura**: es una aproximación rápida; CI corre la puerta completa. Al terminar, `test.sh` dice cuántas pruebas
+corrieron en esta corrida (no cuenta reportes viejos), si estaban al día (`UP-TO-DATE`) o salieron del caché
+(`FROM-CACHE`), o «compiled, but no specific tests ran» si ninguna coincidió: eso no es «pruebas OK».
+Sin `origin/main` (clon superficial) compara con `HEAD~1` y lo avisa; `INSTO_CHANGED_BASE=<commit>` fija la base.
+Si `origin/main` quedó viejo, la selección crece (nunca se achica) y lo avisa: `git fetch origin main` la ajusta.
+
+### Cuando Gradle falla
+
+`test.sh` clasifica la falla por el log: **código** (compilación, lint, pruebas), **infraestructura** (red, 403/429,
+5xx, distribución de Gradle, SDK, dependencia o plugin inexistente), **memoria** o **desconocida**. Solo una falla de
+infraestructura transitoria (429, 5xx, error de red) se reintenta, **una** vez, con una espera que entre en
+`INSTO_RECOVERY_BUDGET` (120 s; `Retry-After` si aparece). La misma causa reintentada hace menos de 10 minutos no se
+vuelve a reintentar. Un 403, una dependencia inexistente o un SDK incompleto no se reintentan. Al agotarse, imprime la
+causa y lo pendiente para CI. Código, memoria y desconocido: se informan y nada más (desconocido no se toma como red).
+El código de salida siempre es el de Gradle. Gradle ya reintenta cada pedido unas pocas veces en segundos; con el
+reintento del script, el agente no agrega otro.
 
 En local alcanza con las pruebas del cambio: la validación completa la hace CI en cada PR (la puerta bloqueante es la
 misma invocación que `scripts/test.sh ci`). Ver [`../AGENTS.md`](../AGENTS.md).

@@ -13,6 +13,7 @@ corre `lintDebug`, las pruebas de lógica (`-PinstoTests=blocking`) y los cheque
 1. Usá siempre `scripts/test.sh`, no `./gradlew` directo: prepara el SDK, la clave debug y los repositorios.
 2. En local corré **solo** las pruebas del cambio: `scripts/test.sh` (= `changed`) o `scripts/test.sh MiClaseTest`.
    Si el cambio es solo documentación, no compiles Android (`changed` ya no corre nada en ese caso).
+   «compiled, but no specific tests ran» no es «pruebas OK»: decilo así en el PR.
 3. **No** corras `ci`, `all`, `advisory`, `isolated` ni `robolectric` salvo que el usuario lo pida. La validación
    completa es la de CI, no un paso previo a cada push.
 4. No repitas una compilación o una prueba que ya pasó sobre el mismo código.
@@ -37,8 +38,9 @@ corre `lintDebug`, las pruebas de lógica (`-PinstoTests=blocking`) y los cheque
   y queda en `.gradle/insto-maven-repos`.
 - No corras `clean` de rutina, ni `--refresh-dependencies` sin una causa demostrada. No borres cachés ni reinstales el
   SDK para resolver errores genéricos.
-- Ante un error externo (red, 403/429, descarga), diagnosticá la causa y reintentá **una** vez. Si sigue, anotá lo
-  pendiente en el PR y dejá la verificación a CI.
+- Ante un error externo, `scripts/test.sh` ya reintenta **una** vez (solo 429, 5xx o red, dentro de ~120 s) y, si
+  sigue, imprime la causa y lo pendiente: no reintentes vos, anotá lo pendiente en el PR y dejá la verificación a CI.
+  Un error de código (compilación, lint, pruebas) se arregla en el código: no cambies repositorios ni cachés.
 - No declares verificaciones que no hiciste: decí qué corriste y qué no.
 
 ## Fallas que ya pasaron
