@@ -36,4 +36,15 @@ class VoiceLevelTest {
     assertEquals(0.4f, VoiceLevel.follow(0.4f, 1f, 0), 0f)
     assertEquals(0f, VoiceLevel.follow(0f, -3f, 16), 0f)
   }
+
+  @Test fun aNormalVoiceLightsItAndTheRoomDoesNot() {
+    // The recorder's floor (0.08) and room noise: off.
+    assertEquals(0f, VoiceLevel.voice(0.08f), 0f)
+    assertEquals(0f, VoiceLevel.voice(0.1f), 0f)
+    // A normal voice, 0.15 to 0.45: clearly on, near the top for a firm one.
+    assertTrue(VoiceLevel.voice(0.15f) > 0.15f)
+    assertTrue(VoiceLevel.voice(0.3f) > 0.6f)
+    assertEquals(1f, VoiceLevel.voice(0.45f), 0f)
+    assertEquals(1f, VoiceLevel.voice(1f), 0f)
+  }
 }
