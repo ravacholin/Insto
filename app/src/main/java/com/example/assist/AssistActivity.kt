@@ -233,7 +233,7 @@ class AssistActivity : ComponentActivity() {
         val gemini = remember { com.example.phone.GeminiSettings(this@AssistActivity) }
         // Car or Bluetooth audio: simple panel with a big microphone. Read once per panel; routing is unchanged.
         val preferencesCache = remember { AssistantPreferencesCache.of(this@AssistActivity) }
-        var openKeyboardWithAssistant by remember { mutableStateOf<Boolean?>(null) }
+        var openKeyboardWithAssistant by remember { mutableStateOf(preferencesCache.current?.openKeyboardWithAssistant) }
         var carMode by remember {
           mutableStateOf(preferencesCache.current
             ?.let { ContextRoutingEngine.resolveRoute(this@AssistActivity, it).isCarOrBluetoothActive } == true)

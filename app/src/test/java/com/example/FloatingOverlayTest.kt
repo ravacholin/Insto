@@ -72,6 +72,20 @@ class FloatingOverlayTest {
     composeRule.onNodeWithTag("overlay_send_button").assertIsNotEnabled()
   }
 
+  @Test fun `autofocus does not switch listening to typing`() {
+    var manualFocus = false
+    val eligible = mutableStateOf(false)
+    composeRule.setContent {
+      PingAssistTheme {
+        AssistOverlayScreen(FloatingAssistantState(mode = FloatingMode.LISTENING), true, true,
+          { manualFocus = true }, {}, {}, {}, {}, autoFocusText = eligible.value)
+      }
+    }
+    composeRule.runOnIdle { eligible.value = true }
+    composeRule.onNodeWithTag("overlay_text_input").assertIsEnabled()
+    composeRule.runOnIdle { assertFalse(manualFocus) }
+  }
+
   @Test fun `text focus cancels voice before any characters are entered`() {
     var focused = false
     composeRule.setContent {

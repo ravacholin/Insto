@@ -228,6 +228,7 @@ fun AssistOverlayScreen(
   val focus = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
   val windowInfo = LocalWindowInfo.current
+  val imeView = LocalView.current
   val textFocusRequester = remember { FocusRequester() }
   val textInteractions = remember { MutableInteractionSource() }
   val notifyTextFocus by rememberUpdatedState(onTextFocus)
@@ -238,11 +239,38 @@ fun AssistOverlayScreen(
   LaunchedEffect(autoFocusText, textEnabled, windowInfo) {
     if (!autoFocusText || autoFocusConsumed || !textEnabled) return@LaunchedEffect
     snapshotFlow { windowInfo.isWindowFocused }.first { it }
-    if (autoFocusConsumed) return@LaunchedEffect
-    autoFocusConsumed = true
+    fun imeVisible(): Boolean = androidx.core.view.ViewCompat.getRootWindowInsets(imeView)
+      ?.isVisible(androidx.core.view.WindowInsetsCompat.Type.ime()) == true
     requestingAutoFocus = true
     try {
-      if (textFocusRequester.requestFocus(FocusDirection.Enter)) keyboard?.show()
+      // A focused window is not proof that the text input connection or IME is ready.
+      // Retry only during this opening, stopping on actual visibility or user intervention.
+      repeat(3) { attempt ->
+        if (autoFocusConsumed || motion?.closing == true || !windowInfo.isWindowFocused) return@LaunchedEffect
+        androidx.compose.runtime.withFrameNanos { }
+        if (autoFocusConsumed || motion?.closing == true || !windowInfo.isWindowFocused) return@LaunchedEffect
+        if (!textFocused) textFocusRequester.requestFocus()
+        androidx.compose.runtime.withFrameNanos { }
+        if (autoFocusConsumed || motion?.closing == true || !windowInfo.isWindowFocused) return@LaunchedEffect
+        if (textFocused) {
+          if (imeVisible()) {
+            autoFocusConsumed = true
+            return@LaunchedEffect
+          }
+          keyboard?.show()
+          if (attempt > 0) androidx.core.view.ViewCompat.getWindowInsetsController(imeView)
+            ?.show(androidx.core.view.WindowInsetsCompat.Type.ime())
+        }
+        repeat(8) {
+          if (autoFocusConsumed || motion?.closing == true || !windowInfo.isWindowFocused) return@LaunchedEffect
+          if (imeVisible()) {
+            autoFocusConsumed = true
+            return@LaunchedEffect
+          }
+          kotlinx.coroutines.delay(40)
+        }
+      }
+      autoFocusConsumed = true
     } finally {
       requestingAutoFocus = false
     }
@@ -260,13 +288,17 @@ fun AssistOverlayScreen(
   }
   LaunchedEffect(textInteractions) {
     textInteractions.interactions.collect {
+      if (it is PressInteraction.Press) autoFocusConsumed = true
       if (it is PressInteraction.Release) notifyTextFocus()
     }
   }
   // What a tap outside would throw away: written text, a recording in progress, a saved audio or an attachment.
   val hasDraft = state.text.isNotBlank() || recording || state.mode == FloatingMode.AUDIO_READY ||
     state.attachment != null
-  val dismissFromOutside = { if (hasDraft) confirmDiscard = true else onDismissOverlay() }
+  val dismissFromOutside = {
+    autoFocusConsumed = true
+    if (hasDraft) confirmDiscard = true else onDismissOverlay()
+  }
 
   // One readable phase for the whole panel (display only), and one touch per phase change: a tick when listening
   // starts, a double one when it ends well, a long one on an error. The view's haptics honour the system setting.
@@ -361,7 +393,7 @@ fun AssistOverlayScreen(
           .animateContentSize(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onOpenSettings, onDismissOverlay,
+        OverlayHeader(state, busy, keyboardHide = { autoFocusConsumed = true; keyboard?.hide() }, onInstinct, onOpenSettings, onDismissOverlay,
           modifier = Modifier.block(0))
         // The divider doubles as the activity line: while Insto works, a white segment sweeps across it.
         ScanLine(active = busy, base = colors.outlineVariant, modifier = Modifier.testTag("overlay_scan_line"),
@@ -596,16 +628,16 @@ fun AssistOverlayScreen(
         // 1.42.0: Insto's own field (Material's outlined field, built the same way) whose outline traces itself on focus.
         run {
           com.example.ui.components.TracedTextField(
-            value = state.text, onValueChange = onTextChange,
+            value = state.text, onValueChange = { autoFocusConsumed = true; onTextChange(it) },
             modifier = Modifier.fillMaxWidth().block(2).testTag("overlay_text_input")
               .focusRequester(textFocusRequester)
               .onFocusChanged {
                 val gainedFocus = it.isFocused && !textFocused
                 textFocused = it.isFocused
-                if (gainedFocus) {
-                  autoFocusConsumed = true
-                  if (!requestingAutoFocus) onTextFocus()
-                }
+                if (gainedFocus && !requestingAutoFocus) {
+                   autoFocusConsumed = true
+                   onTextFocus()
+                 }
               },
             interactionSource = textInteractions,
             label = if (state.screenshotSelected) ({ Text(stringResource(R.string.screenshot_instruction)) }) else null,
@@ -640,10 +672,10 @@ fun AssistOverlayScreen(
           canSend = canSend,
           simpleMode = simpleMode,
           reducedMotion = reducedMotion,
-          onAttach = { focus.clearFocus(); keyboard?.hide(); onAttach() },
-          onScreenshot = onScreenshot,
-          onMicrophone = { focus.clearFocus(); keyboard?.hide(); onMicrophone() },
-          onSend = onSend,
+          onAttach = { autoFocusConsumed = true; focus.clearFocus(); keyboard?.hide(); onAttach() },
+          onScreenshot = { autoFocusConsumed = true; onScreenshot() },
+          onMicrophone = { autoFocusConsumed = true; focus.clearFocus(); keyboard?.hide(); onMicrophone() },
+          onSend = { autoFocusConsumed = true; onSend() },
           micAnchor = lightAnchor,
         )
       }
