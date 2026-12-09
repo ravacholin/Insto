@@ -977,7 +977,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
     val sizePx = dp(52f)
     val view =
-      ImageView(this).apply {
+      PillView(this).apply {
         setImageResource(R.drawable.ic_mic_pulse)
         scaleType = ImageView.ScaleType.CENTER_INSIDE
         val pad = (sizePx * 0.24f).toInt()
@@ -1105,7 +1105,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   private fun attachPillTouchListener(
-    view: ImageView,
+    view: PillView,
     params: WindowManager.LayoutParams,
     wm: WindowManager,
     sizePx: Int,
@@ -1375,4 +1375,12 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       return false
     }
   }
+}
+
+/**
+ * The floating pill: an [ImageView] whose touch listener ends a tap in [performClick], so accessibility services see
+ * the same click (1.58.0, lint ClickableViewAccessibility). Looks and behaves as before.
+ */
+private class PillView(context: android.content.Context) : ImageView(context) {
+  override fun performClick(): Boolean = super.performClick()
 }
