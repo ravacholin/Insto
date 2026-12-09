@@ -129,7 +129,19 @@ object LocalClockController {
 
   fun list(context: Context): PhoneActionResult = synchronized(lock) { done(ClockSpeech.timers(LocalClockStore(context).timers(), now(context))) }
 
-  fun stopwatch(context: Context, operation: StopwatchOp, confirmed: Boolean): PhoneActionResult = synchronized(lock) {
+  /**
+   * 1.59.2: on a start or a resume, the stopwatch's notification is published at once and checked; if Android does not
+   * show it, the reply says why ([com.example.phone.LiveUpdates.stopwatchProblem]), outside [lock].
+   */
+  fun stopwatch(context: Context, operation: StopwatchOp, confirmed: Boolean): PhoneActionResult {
+    val result = changeStopwatch(context, operation, confirmed)
+    if ((operation != StopwatchOp.START && operation != StopwatchOp.RESUME) || !result.verifiedLocally) return result
+    val problem = runCatching { com.example.phone.LiveUpdates.stopwatchProblem(context) }
+      .getOrElse { "Pero no pude comprobar su notificación (${it::class.java.simpleName}: ${it.message?.take(160)})." }
+    return if (problem == null) result else result.copy(message = result.message + " " + problem)
+  }
+
+  private fun changeStopwatch(context: Context, operation: StopwatchOp, confirmed: Boolean): PhoneActionResult = synchronized(lock) {
     val store = LocalClockStore(context)
     val current = store.stopwatch()
     val now = now(context)
@@ -140,7 +152,7 @@ object LocalClockController {
         else -> {
           store.saveStopwatch(current.start(now))
           val started = if (current.idle) "Cronómetro en marcha." else "Cronómetro en marcha otra vez, desde $shown."
-          done(listOfNotNull(started, hiddenStopwatch(context)).joinToString(" "))
+          done(started)
         }
       }
       StopwatchOp.PAUSE -> if (!current.running) rejected(if (current.idle) "El cronómetro no está corriendo." else "El cronómetro ya está pausado en $shown.")
@@ -304,12 +316,6 @@ object LocalClockController {
    * `return` inside the lock (a status, a refusal) changed nothing and skips it.
    */
   private fun changed(context: Context) = com.example.phone.LiveUpdates.refresh(context)
-
-  /** Why the stopwatch will not show in the notifications, or null; a failure to read it says nothing. */
-  private fun hiddenStopwatch(context: Context): String? = runCatching {
-    val settings = com.example.phone.LiveUpdateSettings(context).read()
-    com.example.phone.LiveUpdatePlan.stopwatchHidden(com.example.phone.LiveUpdates.status(context, settings.enabled), settings)
-  }.getOrNull()
 
   private fun inexact(exact: Boolean) =
     if (exact) "" else " Android no me deja usar alarmas exactas, así que puede sonar con unos minutos de demora; activalas en Ajustes."
