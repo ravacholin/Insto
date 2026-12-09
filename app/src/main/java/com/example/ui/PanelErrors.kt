@@ -102,7 +102,8 @@ object PanelErrors {
         com.example.phone.SpotifyProblem.EXPIRED -> PanelFix.OpenSettings("spotify", "Reconectar")
         com.example.phone.SpotifyProblem.SCOPES -> PanelFix.OpenSettings("spotify", "Autorizar reproducción")
         com.example.phone.SpotifyProblem.NETWORK, com.example.phone.SpotifyProblem.TIMEOUT,
-        com.example.phone.SpotifyProblem.SERVER, com.example.phone.SpotifyProblem.NOT_FOUND -> null
+        com.example.phone.SpotifyProblem.SERVER, com.example.phone.SpotifyProblem.NOT_FOUND,
+        com.example.phone.SpotifyProblem.UNCHOSEN -> null
         else -> PanelFix.OpenSettings("spotify", "Diagnóstico de Spotify")
       }
     }

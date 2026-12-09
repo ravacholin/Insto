@@ -12,12 +12,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * «¿Cuál?» (1.54.0): cuando la mejor opción de Spotify es una duda, el pedido espera a que la persona toque una de 2 o
- * 3 opciones en el panel ([pending]); si en [WAIT_MILLIS] no hay respuesta, sigue con la mejor. En memoria: una sola
- * pregunta a la vez; una nueva reemplaza a la anterior (que sigue con su mejor opción).
+ * «¿Cuál?» (1.54.0): cuando la mejor opción de Spotify es una duda, el pedido espera a que la persona toque una de 1 a
+ * 3 opciones en el panel ([pending]). Desde 1.57.0, sin respuesta en [WAIT_MILLIS], con «Ninguna» o con una pregunta
+ * nueva que la reemplaza, no suena nada: nunca se reproduce la primera opción por descarte. En memoria: una sola
+ * pregunta a la vez.
  */
 internal object MusicChoices {
-  const val WAIT_MILLIS = 8_000L
+  const val WAIT_MILLIS = 12_000L
 
   data class Option(val title: String, val artist: String?)
   data class Pending(val id: Long, val options: List<Option>)
@@ -48,6 +49,11 @@ internal object MusicChoices {
   fun choose(id: Long, index: Int) = synchronized(this) {
     if (state.value?.id == id) answer?.complete(index)
   }
+
+  /** «Ninguna»: la persona descartó las opciones; no suena nada. */
+  fun dismiss(id: Long) = synchronized(this) {
+    if (state.value?.id == id) answer?.complete(null)
+  }
 }
 
 /**
@@ -68,19 +74,22 @@ internal object MusicLearning {
 
   fun clear() { expect = null }
 
-  private data class Played(val key: String, val uri: String)
+  private data class Played(val key: String, val link: SpotifyLink)
   @Volatile private var lastPlayed: Played? = null
 
   /** Lo último que sonó por nombre, para «No era esto» ([reject]). */
-  fun played(heard: String, uri: String) { lastPlayed = Played(MusicAliases.keyOf(heard), uri) }
+  fun played(heard: String, link: SpotifyLink) { lastPlayed = Played(MusicAliases.keyOf(heard), link) }
+  fun played(heard: String, uri: String) = played(heard, SpotifyLink(uri, null))
 
   /**
    * «No era esto» en la tarjeta de Spotify: lo que sonó para [heard] no era. El nombre vuelve al campo; si se manda
-   * otro, se aprende como alias ([take]); si se manda el mismo, se ofrecen las otras opciones ([rejected]).
+   * otro, se aprende como alias ([take]); si se manda el mismo, se ofrecen las otras opciones ([rejected]). Devuelve lo
+   * que había sonado (si se sabe), para guardarlo como candidato rechazado (1.57.0).
    */
-  fun reject(heard: String, now: Long = System.nanoTime() / 1_000_000) {
+  fun reject(heard: String, now: Long = System.nanoTime() / 1_000_000): SpotifyLink? {
     val played = lastPlayed?.takeIf { it.key == MusicAliases.keyOf(heard) }
-    expect = Expect(heard.trim(), now, played?.uri ?: "")
+    expect = Expect(heard.trim(), now, played?.link?.uri ?: "")
+    return played?.link
   }
 
   /** La uri rechazada si [current] es el mismo nombre de un «No era esto» vigente (se consume); si no, null. */
@@ -107,12 +116,46 @@ internal object MusicLearning {
   }
 }
 
-/** Lo que una resolución dejó, para el Centro de salud: qué oyó, qué se corrigió, la puntuación y lo elegido. */
+/**
+ * Lo que una resolución dejó, para el Centro de salud: qué oyó, qué se corrigió, la puntuación y lo elegido. Desde
+ * 1.57.0 también el tipo pedido, las opciones locales, la similitud fonética y la escrita de lo elegido, la diferencia
+ * con la segunda opción, de dónde salió, si hubo recuperación (búsquedas de más, variantes), segunda escucha (modelo,
+ * resultado) y el tiempo de cada etapa. Nada de audio ni de claves; lo oído queda en el teléfono (no sale en el informe).
+ */
 internal class MusicTrace(private val heard: String) {
   var corrections: List<MusicCorrection> = emptyList()
   var decision = "pendiente"
   var score: Double? = null
   var chosen: SpotifyLink? = null
+  var kind: MusicKind? = null
+  var local = 0
+  var rejected = 0
+  var textual: Double? = null
+  var gap: Double? = null
+  var origin: MusicOrigin? = null
+  var alias = false
+  /** La decisión de la búsqueda habitual, antes de cualquier recuperación. */
+  var firstDecision: String? = null
+  var recovery = false
+  var extraSearches = 0
+  var variants = 0
+  /** La segunda escucha: «sin audio», «igual», «distinta», «sin nombre», «timeout», «error», «cuota»… */
+  var rehear: String? = null
+  var rehearModel: String? = null
+  var reheard: String? = null
+  val stages = linkedMapOf<String, Long>()
+  /** Por qué terminó así: el motivo corto de reproducir, preguntar o no encontrar. */
+  var reason: String? = null
+  /** Lo oído antes, cuando este pedido corrige otro («No, mejor …», «No era esto» y otro nombre). */
+  var correctedFrom: String? = null
+
+  fun chose(candidate: MusicCandidate, ranked: List<MusicCandidate>) {
+    chosen = candidate.link
+    score = candidate.similarity
+    textual = candidate.textual
+    origin = candidate.origin
+    gap = ranked.firstOrNull { it.link.uri != candidate.link.uri && it.key != candidate.key }?.let { candidate.similarity - it.similarity }
+  }
 
   fun json(at: Long = System.currentTimeMillis()): JSONObject = JSONObject().put("at", at).put("heard", heard)
     .put("corrections", JSONArray(corrections.map {
@@ -121,6 +164,12 @@ internal class MusicTrace(private val heard: String) {
     }))
     .put("decision", decision).put("score", score?.let(::round))
     .put("chosen", chosen?.let { listOfNotNull(it.title, it.artist).joinToString(" · ") })
+    .put("kind", kind?.name?.lowercase()).put("local", local).put("rejected", rejected)
+    .put("textual", textual?.let(::round)).put("gap", gap?.let(::round)).put("origin", origin?.name?.lowercase())
+    .put("alias", alias).put("first_decision", firstDecision).put("recovery", recovery)
+    .put("extra_searches", extraSearches).put("variants", variants)
+    .put("rehear", rehear).put("rehear_model", rehearModel).put("reheard", reheard)
+    .put("stages_ms", JSONObject(stages as Map<*, *>)).put("reason", reason).put("corrected_from", correctedFrom)
 
   private fun round(value: Double) = Math.round(value * 1000) / 1000.0
 }
@@ -132,6 +181,8 @@ internal class MusicTrace(private val heard: String) {
 internal object MusicCatalogRefresh {
   const val INTERVAL_MILLIS = 24 * 3_600_000L
   const val RETRY_MILLIS = 3_600_000L
+  /** 1.57.0: «Actualizar» en Ajustes no pide el catálogo más de una vez en este lapso. */
+  const val MANUAL_MILLIS = 10 * 60_000L
   private val running = AtomicBoolean(false)
   val changes = MutableStateFlow(0L)
 
@@ -151,9 +202,11 @@ internal object MusicCatalogRefresh {
         if (!account.linked() || account.missingCatalogScopes()) return@launch
         val store = MusicCatalogStore(app)
         val now = System.currentTimeMillis()
-        if (!force && !due(store.read(), now)) return@launch
+        val previous = store.read()
+        if (!force && !due(previous, now)) return@launch
+        if (force && previous.triedAt in (now - MANUAL_MILLIS + 1)..now) return@launch
         store.tried(now)
-        val fresh = account.refreshCatalog(now) ?: return@launch
+        val fresh = account.refreshCatalog(now, previous) ?: return@launch
         store.write(fresh)
         changes.value++
       } catch (_: Exception) {

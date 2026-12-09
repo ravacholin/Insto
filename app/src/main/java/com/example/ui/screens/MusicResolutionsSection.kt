@@ -39,7 +39,10 @@ internal fun MusicResolutionsSection() {
   Column(Modifier.fillMaxWidth().testTag("health_music"), verticalArrangement = Arrangement.spacedBy(3.dp)) {
     Text("Nombres de música", style = MaterialTheme.typography.titleSmall)
     val corrected = rows.count { (it.optJSONArray("corrections")?.length() ?: 0) > 0 || it.optString("decision") == "elegido" }
-    Text("Últimos ${rows.size} pedidos a Spotify · $corrected con corrección o elección")
+    val recovered = rows.count { it.optBoolean("recovery") }
+    val reheard = rows.count { it.optString("rehear").let { r -> r == "distinta" || r == "igual" } }
+    Text("Últimos ${rows.size} pedidos a Spotify · $corrected con corrección o elección" +
+      (if (recovered > 0) " · $recovered con recuperación" else "") + (if (reheard > 0) " · $reheard con segunda escucha" else ""))
     TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar detalle" else "Ver detalle") }
     if (open) rows.forEach { row -> Text(line(row), style = MaterialTheme.typography.bodySmall) }
   }
@@ -58,7 +61,25 @@ private fun line(row: JSONObject): String {
     row.optString("decision"),
     row.opt("score")?.takeIf { it != JSONObject.NULL }?.let { "puntuación ${score(it)}" },
     row.optString("chosen").takeIf { it.isNotBlank() && !row.isNull("chosen") }?.let { "eligió $it" },
+    // 1.57.0: el tipo, de dónde salió, la distancia con la segunda, la recuperación, la segunda escucha y los tiempos.
+    text(row, "kind")?.let { "tipo $it" },
+    text(row, "origin")?.let { "origen $it" },
+    row.opt("textual")?.takeIf { it != JSONObject.NULL }?.let { "escritura ${score(it)}" },
+    row.opt("gap")?.takeIf { it != JSONObject.NULL }?.let { "distancia ${score(it)}" },
+    row.optInt("local").takeIf { it > 0 }?.let { "$it del catálogo" },
+    row.optBoolean("alias").takeIf { it }?.let { "con alias" },
+    row.optInt("rejected").takeIf { it > 0 }?.let { "$it rechazado(s)" },
+    text(row, "first_decision")?.takeIf { row.optBoolean("recovery") }?.let { "antes: $it" },
+    row.optInt("extra_searches").takeIf { it > 0 }?.let { "$it búsqueda(s) extra" },
+    text(row, "rehear")?.let { r -> "segunda escucha $r" + (text(row, "rehear_model")?.let { " ($it)" } ?: "") +
+      (text(row, "reheard")?.let { " «$it»" } ?: "") },
+    text(row, "corrected_from")?.let { "corrección de «$it»" },
+    text(row, "reason"),
+    row.optJSONObject("stages_ms")?.let { o -> o.keys().asSequence().joinToString(", ") { "$it ${o.optLong(it)} ms" } }
+      ?.takeIf { it.isNotEmpty() },
   ).joinToString(" · ")
 }
 
 private fun score(value: Any?): String = (value as? Number)?.let { "%.2f".format(java.util.Locale.forLanguageTag("es-AR"), it.toDouble()) } ?: "—"
+
+private fun text(row: JSONObject, key: String): String? = row.optString(key).takeIf { it.isNotBlank() && !row.isNull(key) }

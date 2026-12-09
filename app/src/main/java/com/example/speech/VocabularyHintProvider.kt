@@ -63,7 +63,12 @@ internal class VocabularyHintProvider(
         } else emptyList()
         val apps = runCatching { launcherApps(context).map { it.label }.sorted() }.getOrDefault(emptyList())
         val custom = runCatching { CustomVocabularyStore.of(context).load().promptTerms }.getOrDefault(emptyList())
-        val music = runCatching { MusicCatalogStore(context).read().topArtists(VocabularyHints.MUSIC_TERMS) }.getOrDefault(emptyList())
+        // 1.57.0: primero los nombres canónicos que la persona confirmó (nunca lo mal oído), después sus artistas más
+        // escuchados; siempre dentro del mismo cupo musical, que no desplaza rutinas, contactos, apps ni lugares.
+        val music = runCatching {
+          VocabularyHints.musicTerms(com.example.phone.MusicAliases.canonicals(com.example.phone.MusicAliasStore(context).read(),
+            VocabularyHints.MUSIC_TERMS), MusicCatalogStore(context).read().topArtists(VocabularyHints.MUSIC_TERMS))
+        }.getOrDefault(emptyList())
         // El catálogo se refresca aparte, en segundo plano; este prompt usa lo que ya está guardado.
         MusicCatalogRefresh.request(context)
         VocabularyHints.build(routines, places, phrases, apps, options.contacts, options.includeContacts, custom = custom, music = music)

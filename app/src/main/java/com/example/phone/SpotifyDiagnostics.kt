@@ -14,7 +14,7 @@ internal enum class SpotifyStage(val label: String, val budget: Long) {
    */
   START_DEVICE("arranque del reproductor", 20_000), PLAY("inicio", 6_000), VERIFY("verificación", 12_000),
   /** 1.54.0: «¿Cuál?» en el panel, hasta [MusicChoices.WAIT_MILLIS]. */
-  CHOICE("elección", 9_000),
+  CHOICE("elección", 13_000),
 }
 
 internal enum class SpotifyProblem(val label: String) {
@@ -32,6 +32,8 @@ internal enum class SpotifyProblem(val label: String) {
   RESPONSE("Spotify devolvió una respuesta inválida."),
   REQUEST("Spotify rechazó la solicitud."),
   NOT_FOUND("Spotify no encontró el contenido pedido."),
+  /** 1.57.0: «¿Cuál?» sin respuesta o con «Ninguna»: no se reproduce la primera opción por descarte. */
+  UNCHOSEN("No elegiste ninguna opción, así que no reproduje nada."),
   NO_DEVICE("Spotify todavía no ofrece un reproductor disponible. Si acaba de abrirse, probá «Reintentar»."),
   AMBIGUOUS_DEVICE("Hay varios reproductores de Spotify disponibles. Elegí dónde escuchar desde Spotify Connect."),
   RESTRICTED("Spotify no permite controlar el dispositivo activo a distancia."),

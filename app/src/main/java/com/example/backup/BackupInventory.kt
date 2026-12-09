@@ -168,8 +168,8 @@ object BackupInventory {
     f("timer-alarm-temporary-volume", Class.TRANSIENT, null, "volumen de alarma subido mientras suena un temporizador, para devolverlo"),
     f("timer-alarm-temporary-interruptions", Class.TRANSIENT, null, "filtro de No molestar cambiado mientras suena un temporizador, para devolverlo"),
     // 1.54.0
-    f("music-catalog.json", Class.TRANSIENT, null, "catálogo musical personal de Spotify (artistas y playlists con su peso); se vuelve a pedir cada 24 h"),
-    f("music-aliases.json", Class.NOT_EXPORTABLE, null, "alias de nombres de música aprendidos en este teléfono; se ven y borran en Ajustes › Spotify"),
+    f("music-catalog.json", Class.TRANSIENT, null, "catálogo musical personal de Spotify (artistas, temas, álbumes y playlists con su peso); se vuelve a pedir cada 24 h"),
+    f("music-aliases.json", Class.NOT_EXPORTABLE, null, "nombres de música aprendidos, deducidos y rechazados en este teléfono; se ven y borran en Ajustes › Spotify"),
     f("capability-health-boot", Class.TRANSIENT, null, "generación local del arranque"),
     f("instinct-readiness-needed.json", Class.TRANSIENT, null, "permisos que una orden necesitó en este teléfono"),
     f("instinct-reactivation.json", Class.TRANSIENT, null, "pedido de reactivación después de restaurar"),
@@ -204,6 +204,8 @@ object BackupInventory {
     f("punctuality.json", Class.HISTORY, null, "atraso de los disparos programados: solo duraciones"),
     f("pending-requests.json", Class.TRANSIENT, null, "pedidos en espera de Internet (vencen a las 6 horas)"),
     Item("pending-requests", Kind.DIRECTORY, Class.TRANSIENT, null, "audios de los pedidos en espera"),
+    Item("music-rehear", Kind.DIRECTORY, Class.TRANSIENT, null,
+      "caché: el audio de un pedido de música, solo hasta su segunda escucha (a lo sumo 90 s)"),
   )
 
   fun named(name: String): Item? = items.firstOrNull { it.name == name }
