@@ -139,6 +139,22 @@ object LiveUpdatePlan {
     else -> Status.STANDARD
   }
 
+  /**
+   * 1.59.1: why a stopwatch that just started will not show in the notifications, said with «Cronómetro en marcha»;
+   * null when it can show. Before, a blocked notification was dropped in silence and Insto only confirmed the start.
+   */
+  fun stopwatchHidden(status: Status, settings: Settings): String? {
+    val where = "Ajustes › Activación › En la barra de estado"
+    val why = when {
+      status == Status.OFF -> "los avisos en curso están apagados; encendelos en $where."
+      status == Status.APP_BLOCKED -> "Android bloqueó las notificaciones de Insto; habilitalas en $where."
+      status == Status.CHANNEL_BLOCKED -> "la categoría «Insto · en curso» está bloqueada; habilitala en $where."
+      !settings.stopwatch -> "el interruptor «Cronómetro» está apagado en $where."
+      else -> return null
+    }
+    return "No lo vas a ver en las notificaciones: $why"
+  }
+
   private fun line(vararg parts: String?): String? = parts.filterNotNull().joinToString(" · ").ifEmpty { null }
 
   private fun clock(at: Long, zone: TimeZone) = Calendar.getInstance(zone).apply { timeInMillis = at }
