@@ -36,6 +36,27 @@ class WorkflowRunnerTest {
     recovered.retry()
     assertNull(recovered.next())
   }
+  @Test fun aFailureWhoseEffectIsUnverifiedIsUncertainAndNeverRetried() {
+    // 1.59.0 (Assurance, point 1): REJECTED + effectUnverified used to be FAILED, which «Reintentar» accepted.
+    val r = WorkflowRunner()
+    r.prepare(listOf(PhoneCommand.Platform(PlatformAction.MESSAGE_SEND, "Ana", content = "hola"), PhoneCommand.Torch(true))); r.confirm()
+    r.next()
+    r.accept(PhoneActionResult("No pude comprobar el envío.", outcome = PhoneActionOutcome.REJECTED, effectUnverified = true))
+    assertEquals(StepStatus.UNCERTAIN, r.snapshot!!.steps.first().status)
+    assertFalse(r.retry())
+    assertNull(r.next())
+    r.acknowledgeUncertain()
+    assertTrue(r.next() is PhoneCommand.Torch)
+  }
+  @Test fun retryRespectsTheDispatchRecord() {
+    val r = WorkflowRunner()
+    r.prepare(listOf(PhoneCommand.Timer(60))); r.confirm(); r.next()
+    r.accept(PhoneActionResult("falló", outcome = PhoneActionOutcome.REJECTED))
+    assertFalse("the ledger says it may have happened", r.retry { false })
+    assertNull(r.next())
+    assertTrue(r.retry { true })
+    assertTrue(r.next() is PhoneCommand.Timer)
+  }
   @Test fun finishedPlanOnDiskIsNotRestored() {
     var saved: WorkflowSnapshot? = null
     val r = WorkflowRunner(save = { saved = it })

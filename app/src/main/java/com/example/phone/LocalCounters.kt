@@ -138,6 +138,21 @@ object LocalCounters {
     UNTIL_CONDITION("until.condition", "Hasta que: modos terminados por su condición"),
     UNTIL_CAP("until.cap", "Hasta que: modos terminados por el tope"),
     UNTIL_MANUAL("until.manual", "Hasta que: modos terminados a mano"),
+    // 1.59.0 Insto Assurance (docs/ASSURANCE.md): how actions ended and what the recovery did. Counts only.
+    ASSURANCE_VERIFIED("assurance.verified", "Acciones: efecto verificado"),
+    ASSURANCE_DELEGATED("assurance.delegated", "Acciones: delegadas o no observables"),
+    ASSURANCE_UNCERTAIN("assurance.uncertain", "Acciones: inciertas"),
+    ASSURANCE_FAILED("assurance.failed", "Acciones: fallo confirmado"),
+    ASSURANCE_RETRY_RECOVERED("assurance.retry_recovered", "Acciones: recuperadas con un reintento automático"),
+    ASSURANCE_RETRY_EXHAUSTED("assurance.retry_exhausted", "Acciones: reintento automático agotado"),
+    ASSURANCE_RETRY_AVOIDED("assurance.retry_avoided", "Acciones: reintentos evitados por riesgo de duplicar"),
+    ASSURANCE_LATE_RESULT("assurance.late_result", "Acciones: resultados tardíos que no tocaron otro pedido"),
+    ASSURANCE_PERSISTENCE_FAILED("assurance.persistence_failed", "Acciones: fallos al guardar antes o después del despacho"),
+    ASSURANCE_VERIFY_SLOW("assurance.verify_slow", "Acciones: verificaciones de más de 2 s"),
+    // 1.59.0 Insto Lab (docs/LAB.md). Counts only, never the texts.
+    LAB_CASE_SAVED("lab.case_saved", "Laboratorio: casos guardados"),
+    LAB_SIMULATED("lab.simulated", "Laboratorio: simulaciones sin efectos"),
+    LAB_REGRESSION("lab.regression", "Laboratorio: regresiones detectadas"),
     ROUTINE_DEMONSTRATED("routine.demonstrated", "Rutinas guardadas con «guardá eso como…»"),
     ;
 

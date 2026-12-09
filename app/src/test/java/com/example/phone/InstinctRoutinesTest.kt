@@ -91,6 +91,16 @@ class InstinctRoutinesTest {
     return report to executed
   }
 
+  @Test fun `a failure whose effect is unverified stops the routine as uncertain, never as an error`() {
+    // 1.59.0 (Assurance): the same criterion as the panel and the chain; Instinct hears «#insto-incierto».
+    val (report, executed) = run(listOf(PhoneActionResult("ok"),
+      PhoneActionResult("No pude comprobar el cambio.", outcome = PhoneActionOutcome.REJECTED, effectUnverified = true)))
+    assertEquals(2, executed.size)
+    assertTrue(report.uncertain)
+    assertEquals(AckKind.UNCERTAIN, report.kind)
+    assertEquals(listOf(StepStatus.COMPLETED, StepStatus.UNCERTAIN, StepStatus.CANCELLED), report.statuses)
+  }
+
   @Test fun `a complete run reports every step`() {
     val (report, executed) = run(List(3) { PhoneActionResult("ok") })
     assertEquals(estudio.commands, executed)

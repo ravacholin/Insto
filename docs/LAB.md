@@ -1,0 +1,94 @@
+# Insto Lab
+
+Desde la 1.59.0. Convierte errores reales de interpretación y ejecución en casos reproducibles y en pruebas de
+regresión. Está en **Centro de salud › Laboratorio**. Código: `app/src/main/java/com/example/lab/`; pantalla:
+`ui/screens/LabSection.kt`.
+
+## Captura
+
+- **«Caso»** en «Lo que no entendí» (Frases aprendidas), en «Guardar desde el historial» del Laboratorio y desde
+  «Probar una frase» («Era correcto» / «Estaba mal»).
+- **Captura automática**: apagada por defecto. Encendida, guarda los pedidos que «Lo que no entendí» admite (mismo filtro
+  de privacidad: nada compartido, dictado, citado ni enviado a Instinct).
+- Tipos (`LabKind`): no comprendida, transcripción incorrecta, intención equivocada, rechazada por validación, enviada a
+  Instinct sin necesidad, fallida, incierta, mal ejecutada, corrección manual y resultado correcto a proteger. Una
+  corrección de transcripción cambia la frase que se reproduce (`correctedText`), nunca la intención; un caso de
+  ejecución (fallida, incierta, mal ejecutada) se reproduce comparando la interpretación, y la pantalla lo aclara.
+
+El Lab lee de `MissedRequestStore` y `PanelHistory`; no tiene bitácora propia. Guarda solo los casos elegidos, en
+`lab-cases.json` (noBackupFilesDir, escritura atómica de `DurableFiles`, máximo 200, retención de 30, 90 o 365 días;
+lo vencido se borra en la próxima lectura). Nunca guarda credenciales, claves, tokens, audio, capturas ni
+notificaciones. El texto original, solo con «Guardar la frase original» encendido.
+
+## Simulación segura
+
+`LabSimulator` pasa la frase por la interpretación real (`PhoneCommandParser`, `HybridPhoneRouter`, `GeminiCoordinator`
+con `SemanticCommandGuard`, la regla de confirmación, el chequeo de planes de `WorkflowRunner` y la política de
+verificación de Assurance) y **se detiene antes de ejecutar**. Recibe solo los `fun interface` de los proveedores y un
+reloj: ni `Context`, ni `PhoneActionExecutor`, accesibilidad, Spotify, Omniremote, Instinct, frases o patrones
+aprendidos, hábitos ni memorias. `LabIsolationTest` falla si el paquete o la pantalla empiezan a usarlos.
+
+- **Determinista** (por defecto): sin red. Si el caso trae respuestas simuladas (`providers`), se usan; si no, ninguna
+  IA: lo que necesitaría un modelo termina sin él.
+- **Interpretación real**: «Usar IA real» abre un diálogo que nombra Gemini (Decisions y extracción) y Groq
+  (verificación y respaldo) y avisa que consume cuota. Vale mientras la pantalla está abierta. Solo interpreta: una
+  interpretación correcta no prueba que el teléfono lo ejecute bien.
+
+## Comparación y estados
+
+Se compara la decisión semántica (`LabDecision`: acción local, con confirmación, consulta, Instinct, rechazo,
+aclaración, falla de proveedor) y los comandos normalizados por `PhoneCommandCodec` (orden de campos indistinto), nunca
+el texto de la tarjeta. Estados: pendiente, reproducido, no reproducido, corregido, regresión, sin resultado esperado.
+**Corregido** pide dos reproducciones seguidas que coincidan: una sola no alcanza. Un caso corregido o protegido que
+vuelve a fallar es **regresión**. Cada corrida guarda versión, modo, etapas y latencia.
+
+## Formato del JSON exportado
+
+Una lista con la forma de `app/src/test/resources/gemini-es-corpus.json`, más un objeto `lab` opcional:
+
+```json
+[
+  {
+    "group": "local",
+    "text": "prendé la linterna",
+    "expected": [{"type": "torch", "enabled": true}],
+    "lab": {
+      "version": 1,
+      "id": "a1b2c3d4e5f60718",
+      "insto": "1.59.0",
+      "kind": "WRONG_INTENT",
+      "origin": "VOICE",
+      "decision": "LOCAL",
+      "observed": {"decision": "INSTINCT", "commands": []},
+      "observedResult": "verificada: Linterna",
+      "heard": "prende la lin terna",
+      "now": 1794916800000,
+      "providers": {"choice": "torch_on", "score": 0.99, "extraction": [{"type": "torch", "enabled": true}], "verified": true},
+      "reasons": ["NOT_UNDERSTOOD"],
+      "status": "REPRODUCED",
+      "lastRun": {"insto": "1.59.0", "matched": false}
+    }
+  }
+]
+```
+
+- `group`: `local` (acción o consulta), `query` (Instinct) o `negative` (rechazo o aclaración), como el corpus.
+- `expected`: los comandos esperados con `PhoneCommandCodec`; falta cuando lo esperado no es una acción.
+- `lab.decision`: la decisión esperada (`LabDecision`); sin ella, se deduce del `group`.
+- `lab.now`: el reloj fijo de la reproducción (milisegundos; por defecto el de `GeminiCorpusTest.now()`).
+- `lab.providers`: respuestas simuladas de Decisions (`choice`, `score`), de la extracción (`extraction`) y de la
+  verificación (`verified`). Sin este campo, la reproducción no usa ninguna IA.
+- `lab.version`: versión del formato. Una entrada de una versión más nueva se ignora sola; una dañada también.
+
+La anonimización (encendida por defecto en la vista previa) reemplaza contactos, números de teléfono y lugares por
+«Contacto N», «1100000000» y «Lugar N», igual en el texto y en los comandos, para que el caso siga reproduciéndose.
+
+## Agregar un caso como prueba
+
+1. Laboratorio › el caso › **Exportar** (o **Exportar** todos), revisar la vista previa y compartir.
+2. Pasar el JSON a Codex o Claude Code con el pedido de arreglo.
+3. El arreglo agrega la entrada a `app/src/test/resources/lab-cases.json`, con su `expected` y `lab.decision`
+   correctos. `LabCasesTest` (JVM, bloqueante, sin Robolectric) reproduce cada entrada sin efectos y falla si alguna ya
+   no se cumple. No hace falta escribir una prueba nueva.
+
+Para correrla en local: `scripts/test.sh LabCasesTest`.

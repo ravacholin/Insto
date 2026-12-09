@@ -50,6 +50,13 @@ object BackupInventory {
     f("ambient-state.json", Class.HISTORY, null,
       "Ambient: claves de acciones, horas, etiquetas de circunstancia y respuestas a sugerencias, en noBackupFilesDir; nunca sale del teléfono"),
     Item("ambient", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null, "copia del interruptor «Sugerencias según tus hábitos» para no leer DataStore"),
+    // 1.58.0 (clasificados en 1.59.0; BackupInventoryTest los pedía).
+    f("holidays-status.json", Class.TRANSIENT, null, "feriados: última descarga, su año y el último fallo; se vuelve a generar"),
+    Item("voice_capture_focus", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null,
+      "interruptor «Pausar el audio mientras escucho» y estado de la red de seguridad del foco de audio"),
+    // 1.59.0: Insto Lab (docs/LAB.md).
+    f("lab-cases.json", Class.HISTORY, null,
+      "Laboratorio: casos de prueba elegidos por la persona, en noBackupFilesDir; solo sale del teléfono si los exporta"),
     f("context-memory.json", Class.HISTORY, null,
       "Context: direcciones, eventos, fechas y enlaces conservados (nunca el texto ni la imagen), en noBackupFilesDir; nunca sale del teléfono"),
     Item("context", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores de Context: entender, leer con Gemini y recordar"),

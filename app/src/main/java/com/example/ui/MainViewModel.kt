@@ -378,7 +378,9 @@ class MainViewModel @JvmOverloads constructor(
   /** The result card, its check off the main thread and its «Deshacer» ([PanelActionResults]). */
   private val actionResults = PanelActionResults(application, viewModelScope, generation = { floatingGeneration },
     card = { floatingState.value.resultCard }, show = { floatingState.value = floatingState.value.copy(resultCard = it) },
-    io = audioDispatcher, history = executionScope, recordLatency = ::recordAssistantLatency)
+    io = audioDispatcher, history = executionScope, recordLatency = ::recordAssistantLatency,
+    redispatch = { command, reservation -> phoneExecutor.execute(command, reservation = reservation) },
+    lastDispatch = { executions.lastState(it) })
   /** Recent actions and quick actions ([RecentActionsController]); running one goes through [runStructured]. */
   private val recentActions = RecentActionsController(application, viewModelScope, audioDispatcher,
     show = { floatingState.value = floatingState.value.copy(recent = it?.copy(blocked = structuredBlock())) })
@@ -924,7 +926,9 @@ class MainViewModel @JvmOverloads constructor(
 
   fun retryFloatingWorkflow() {
     if (activeWorkflow() == null) return
-    workflow.retry(); advanceWorkflow()
+    // 1.59.0: a step whose last dispatch is uncertain is never sent again from here.
+    if (!workflow.retry { !executions.needsReconfirmation(it) }) { syncWorkflow(); return }
+    advanceWorkflow()
   }
 
   /** The person cancelled (a button, «cancelar», «no lo hagas»). */
@@ -1682,6 +1686,7 @@ class MainViewModel @JvmOverloads constructor(
     val inWorkflow = activeWorkflow() != null
     if (inWorkflow) reservation?.close()
     if (inWorkflow) try {workflow.accept(result)} catch (_: Exception) {
+      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ASSURANCE_PERSISTENCE_FAILED)
       workflow.markUncertainInMemory()
       retainDecisionRequest("No se pudo guardar el resultado. Revisá la app antes de continuar; no se repetirá el paso.")
       syncWorkflow(); return

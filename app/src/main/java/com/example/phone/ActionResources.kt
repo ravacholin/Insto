@@ -45,7 +45,8 @@ object ActionResources {
     Reservation(command, keys).also { reservation -> keys.forEach { owners[it] = reservation } }
   }
 
-  internal fun busy() = PhoneActionResult("Ese ajuste tiene otra acción en curso. Esperá a que termine.", outcome = PhoneActionOutcome.REJECTED)
+  internal const val BUSY_MESSAGE = "Ese ajuste tiene otra acción en curso. Esperá a que termine."
+  internal fun busy() = PhoneActionResult(BUSY_MESSAGE, outcome = PhoneActionOutcome.REJECTED)
 
   private fun resources(command: PhoneCommand): Set<String> = when (command) {
     is PhoneCommand.Volume -> setOf("volume")

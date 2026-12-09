@@ -2,6 +2,7 @@ package com.example.ui
 
 import android.app.Application
 import android.os.SystemClock
+import com.example.phone.ActionAssurance
 import com.example.phone.ActionResources
 import com.example.phone.ActionResultCard
 import com.example.phone.AndroidActionOutcomeVerifier
@@ -100,12 +101,8 @@ internal class ChainExecution(
       if (index == 0) first = ticket?.id
       val (result, observation, reversal) = step(command, confirmed, session, ticket)
       runner.accept(result)
-      val mark = when {
-        result.outcome == PhoneActionOutcome.REJECTED || observation.verdict == OutcomeVerdict.NOT_ACHIEVED -> CompoundChainPolicy.Mark.FAILED
-        observation.verdict == OutcomeVerdict.VERIFIED -> CompoundChainPolicy.Mark.DONE
-        observation.verdict == OutcomeVerdict.NOT_OBSERVABLE -> CompoundChainPolicy.Mark.HANDED
-        else -> CompoundChainPolicy.Mark.UNCERTAIN
-      }
+      // 1.59.0: the same criterion as the workflow and Instinct ([ActionAssurance]): a possibly applied effect is «?».
+      val mark = ActionAssurance.chainMark(result, observation)
       steps += Step(command, mark, observation.detail.ifBlank { result.message }, ticket?.id)
       reversal?.let { reversals += command to it }
       when (mark) {
@@ -139,6 +136,7 @@ internal class ChainExecution(
         InstinctUndoActions.captureFrom(command, before) ?: InstinctUndoActions.capture(app, command) else null
       val writeAhead = ticket != null && PanelHistory.needsWriteAhead(command)
       if (writeAhead && !withContext(Dispatchers.IO) { PanelHistory.begin(app, ticket!!) }) {
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ASSURANCE_PERSISTENCE_FAILED)
         val refused = PhoneActionResult("No se pudo guardar la ejecución. No la hice.", outcome = PhoneActionOutcome.REJECTED)
         return@use Triple(refused, Observation(OutcomeVerdict.NOT_ACHIEVED, detail = refused.message), null)
       }
@@ -153,13 +151,14 @@ internal class ChainExecution(
         result.outcome == PhoneActionOutcome.REJECTED) first
         else withContext(Dispatchers.IO) { runCatching { verifier.settle(command, before, result, first) }.getOrDefault(first) }
       val judged = if (result.outcome == PhoneActionOutcome.REJECTED)
-        Observation(OutcomeVerdict.NOT_ACHIEVED, detail = result.message) else observation
+        Observation(ActionAssurance.verdict(result, observation), detail = result.message) else observation
       if (ticket != null) withContext(Dispatchers.IO) {
         // Asked for something (never answered inside a chain): no row, as a single action that waits leaves none.
         if (raw.outcome == PhoneActionOutcome.NEEDS_INPUT) { if (writeAhead) PanelHistory.delete(app, listOf(ticket.id)) }
         else if (writeAhead) PanelHistory.settle(app, ticket, judged)
         else PanelHistory.record(app, ticket, judged)
       }
+      ActionAssurance.count(judged.verdict)
       val kind = ResultUndoPolicy.kind(command, result.executionData)
       val reversal: PanelReversal? = when {
         !ResultUndoPolicy.offered(kind, judged.verdict) -> null
