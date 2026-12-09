@@ -7,7 +7,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[28])
+@Config(sdk = [33])
 class WorkflowStoreTest {
  @Test fun persistedInFlightStepIsRecoveredAsUncertain() {
   val app=ApplicationProvider.getApplicationContext<Application>()

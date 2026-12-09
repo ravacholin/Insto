@@ -49,6 +49,8 @@ object UserCapabilityCatalog {
     SCENE,
     /** 1.48.0: «guardá eso como…», read by [com.example.phone.RoutineVoice.request]. */
     ROUTINE,
+    /** 1.58.0: a holiday question, read by [com.example.phone.HolidayQuestion.parse]. */
+    HOLIDAYS,
     /** Goes to the model: excluded from the parser test. */
     AI,
     /** Goes to Instinct: excluded from the parser test. */
@@ -115,12 +117,17 @@ object UserCapabilityCatalog {
       Capability("Volumen", listOf("Poné el volumen al cincuenta por ciento", "Subí el volumen"), accepts = { it is PhoneCommand.Volume }),
       Capability("Música para el momento", listOf("Poné algo tranquilo para concentrarme"), Requirement.AI_KEY, Path.AI),
     )),
-    Category("agenda", "Agenda", "agenda calendario eventos reunion reuniones turno dia", listOf(
+    Category("agenda", "Agenda", "agenda calendario eventos reunion reuniones turno dia feriado feriados finde largo", listOf(
       Capability("Consultar la agenda", listOf("¿Qué tengo mañana?", "¿Qué tengo hoy?"), Requirement.CALENDAR,
         accepts = platform(PlatformAction.CALENDAR_QUERY, PlatformAction.CALENDAR_AGENDA)),
       Capability("Agendar", listOf("Agendá reunión mañana a las 17:00 durante una hora"), Requirement.CALENDAR,
         accepts = { it is PhoneCommand.CalendarEvent }),
       Capability("Resumen del día", listOf("¿Cómo viene el día?", "¿Cómo viene mañana?"), path = Path.BRIEFING),
+      // 1.58.0: the list of ArgentinaDatos, kept on the phone.
+      Capability("Feriados", listOf("¿Cuándo es el próximo feriado?", "¿Mañana es feriado?", "¿El lunes es feriado?"),
+        Requirement.NETWORK, Path.HOLIDAYS),
+      Capability("Fines de semana largos", listOf("¿Cuál es el próximo fin de semana largo?", "¿Cuántos feriados quedan este año?"),
+        Requirement.NETWORK, Path.HOLIDAYS),
     )),
     Category("weather", "Clima", "clima tiempo lluvia llueve temperatura pronostico smn", listOf(
       Capability("Temperatura y lluvia", listOf("¿Qué temperatura hace?", "¿Llueve mañana?"), Requirement.NETWORK,

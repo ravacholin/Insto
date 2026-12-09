@@ -102,6 +102,13 @@ object LocalCounters {
     PROACTIVE_RAIN_ACCEPTED("proactive.rain_accepted", "Aviso de lluvia: pronóstico abierto"),
     PROACTIVE_RAIN_DISMISSED("proactive.rain_dismissed", "Aviso de lluvia: descartados"),
     PROACTIVE_RAIN_NO_DATA("proactive.rain_no_data", "Aviso de lluvia: sin datos"),
+    // 1.58.0: the one retry after a forecast without data, when the network returns or 15 minutes later.
+    PROACTIVE_RAIN_RETRY("proactive.rain_retry", "Aviso de lluvia: reintentos sin datos"),
+    // 1.58.0: the audio focus of a capture given back by the safety net (an exit that did not give it back).
+    AUDIO_FOCUS_SAFETY_NET("audio_focus.safety_net", "Foco de audio: liberado por la red de seguridad"),
+    // 1.58.0: the evening notice before a holiday with an alarm set.
+    HOLIDAY_NOTICE_SHOWN("holiday.notice_shown", "Feriados: avisos de la víspera mostrados"),
+    HOLIDAY_NOTICE_DISMISSED("holiday.notice_dismissed", "Feriados: avisos descartados"),
     ARRIVAL_DRAFTED("arrival.drafted", "Avisar llegada: borradores"),
     ARRIVAL_SENT("arrival.sent", "Avisar llegada: mensajes enviados"),
     // 1.47.0 Ambient (docs/AMBIENT-CONTEXT.md): counts only, never keys, names or texts.

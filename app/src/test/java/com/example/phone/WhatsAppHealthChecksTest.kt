@@ -50,7 +50,7 @@ class WhatsAppHealthChecksTest {
     assertFalse(HealthCode.DISABLED.state.isProblem)
   }
 
-  @Config(sdk = [28])
+  @Config(sdk = [33])
   @Test fun `before Android 11 the capture is a device limit`() {
     assertEquals(HealthCode.UNSUPPORTED, code("screen.capture"))
   }

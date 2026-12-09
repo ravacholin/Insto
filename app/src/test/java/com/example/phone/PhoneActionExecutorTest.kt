@@ -10,7 +10,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class PhoneActionExecutorTest {
   @Test fun timersRunInInstoAndAreControlledByName() {
     val app = ApplicationProvider.getApplicationContext<Application>()

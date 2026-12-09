@@ -29,7 +29,7 @@ import org.robolectric.annotation.Config
 /** The floating surface answers SMN queries locally: no Gemini, no Instinct, no activity. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingWeatherTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
 

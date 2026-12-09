@@ -10,7 +10,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -120,7 +119,7 @@ internal object InstinctQuestionNotifications {
       if (result != null) completed(app, row.executionId, result)
     }
     if (live.isEmpty() || !InstinctProposalCenter.canNotify(app, CHANNEL)) return
-    if (Build.VERSION.SDK_INT >= 26 && manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return
+    if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return
     val showOnLockScreen = InstinctAutonomySettings(app).showQuestionsOnLockScreen()
     val locked = app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true ||
       app.getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
@@ -184,7 +183,7 @@ internal object InstinctQuestionNotifications {
     val pending = PendingIntent.getBroadcast(app, 0, Intent(app, InstinctProposalReceiver::class.java).setAction(TICK),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     if (at == null) manager.cancel(pending)
-    else if (Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()) {
+    else if (manager.canScheduleExactAlarms()) {
       try {
         manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending)
       } catch (_: SecurityException) {

@@ -293,7 +293,7 @@ class SceneRunner(context: Context) {
         }
         is SceneStep.Brightness -> {
           if (!Settings.System.canWrite(app)) return failed(WRITE_SETTINGS)
-          val value = BrightnessCurve.setting(step.percent, perceptual = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P)
+          val value = BrightnessCurve.setting(step.percent, perceptual = true)
           val resolver = app.contentResolver
           Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL)
           Settings.System.putInt(resolver, Settings.System.SCREEN_BRIGHTNESS, value)
@@ -386,7 +386,7 @@ class SceneRunner(context: Context) {
 
   private fun schedule(at: Long) {
     val alarms = app.getSystemService(AlarmManager::class.java) ?: return
-    val exact = android.os.Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+    val exact = alarms.canScheduleExactAlarms()
     runCatching {
       if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending())
       else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending())

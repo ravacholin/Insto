@@ -73,7 +73,7 @@ class AssistantPreferencesCacheTest {
 }
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class AssistantPreferencesCacheRepositoryTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
 

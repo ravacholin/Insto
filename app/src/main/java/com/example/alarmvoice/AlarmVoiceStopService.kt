@@ -16,7 +16,6 @@ import android.media.MediaRecorder
 import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.AudioEffect
 import android.media.audiofx.NoiseSuppressor
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -128,12 +127,12 @@ class AlarmVoiceStopService : Service() {
 
   private fun showForeground(notification: Notification): Boolean = runCatching<Unit> {
     if (foreground) {
-      if (Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
+      if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) {
         getSystemService(NotificationManager::class.java)?.notify(AlarmVoiceCoordinator.NOTIFICATION_LISTENING, notification)
       }
     } else {
       AlarmVoiceCoordinator.ensureChannels(this)
-      val type = if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0
+      val type = ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
       ServiceCompat.startForeground(this, AlarmVoiceCoordinator.NOTIFICATION_LISTENING, notification, type)
       foreground = true
     }
@@ -315,7 +314,9 @@ class AlarmVoiceStopService : Service() {
         lastSecond = remaining
         ui.value = AlarmVoiceUiState(status = "Empiezo a escuchar en…", remainingSeconds = remaining)
       }
-      Thread.sleep(100)
+      // 1.58.0: once per second, when the number changes; a stop request or the alarm going away wakes it at once.
+      val untilNextSecond = ((deadline - now - 1) % 1000L) + 1
+      synchronized(wakeSignal) { if (stopReason.get() == null) wakeSignal.wait(untilNextSecond) }
     }
   }
 
@@ -335,6 +336,7 @@ class AlarmVoiceStopService : Service() {
     internal val running = runningState.asStateFlow()
     val isRunning get() = runningState.value
     private val stopReason = AtomicReference<String?>(null)
+    private val wakeSignal = Object()
     @Volatile private var listeningTimerId = -1L
     @Volatile private var instance: AlarmVoiceStopService? = null
 
@@ -344,7 +346,10 @@ class AlarmVoiceStopService : Service() {
         LocalClockController.timers(context).any { it.state == LocalTimerState.RUNNING }
 
     /** Stops the listening loop, if any, with [reason] for the log. Never touches the alarm. */
-    fun requestStop(reason: String) { if (isRunning) stopReason.compareAndSet(null, reason) }
+    fun requestStop(reason: String) { if (isRunning && stopReason.compareAndSet(null, reason)) wake() }
+
+    /** Wakes the wait before listening (a stop request, or the alarm's state changed) so it checks at once. */
+    internal fun wake() = synchronized(wakeSignal) { wakeSignal.notifyAll() }
 
     internal fun requestAlarmStop(reason: String) {
       if (listeningTimerId < 0) requestStop(reason)
@@ -366,7 +371,7 @@ class AlarmVoiceStopService : Service() {
       val current = instance?.takeIf { it.foreground }
       if (current != null) {
         current.startTimer(timer)
-      } else if ((screenVisible || Build.VERSION.SDK_INT < 30 || AssistantRoleHelper.isDefaultAssistant(context)) &&
+      } else if ((screenVisible || AssistantRoleHelper.isDefaultAssistant(context)) &&
         !startService(context, Intent(context, AlarmVoiceStopService::class.java).putExtra(EXTRA_TIMER_RING_ID, timer.id))) {
         timer.voiceState.value = AlarmVoiceUiState(status = "No se pudo abrir el micrófono.", finished = true)
       }

@@ -2,12 +2,11 @@
     <string name="app_name">Insto</string>
     <string name="accessibility_service_label">Insto · accesibilidad</string>
     <string name="accessibility_service_description">Asistente de Insto para enviar mensajes y audios por WhatsApp, activar el panel con la burbuja o las teclas de volumen y controlar el cronómetro de Reloj de Google cuando lo pedís. Si está activada la captura automática, guarda temporalmente una imagen de la pantalla al abrir el panel. Solo se comparte cuando elegís adjuntarla y enviarla a Instinct.</string>
+    <string name="widget_choose_contact">Elegir contacto</string>
     <string name="widget_description">Insto: tocá para abrir tu contacto de WhatsApp o tocá el micrófono para grabar y enviar un audio.</string>
     <string name="qs_tile_label">Insto</string>
     <string name="direct_voice_label">Insto · voz</string>
-    <string name="shortcut_open_chat_short">Abrir chat</string>
     <string name="shortcut_open_chat_long">Abrir el chat de WhatsApp</string>
-    <string name="shortcut_voice_short">Insto · voz</string>
     <string name="shortcut_voice_long">Grabar y enviar un audio</string>
 
     <!-- Home -->

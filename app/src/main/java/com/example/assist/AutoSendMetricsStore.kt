@@ -2,7 +2,6 @@ package com.example.assist
 
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.util.AtomicFile
 import java.io.File
 import java.util.concurrent.Executors
@@ -69,10 +68,8 @@ class AutoSendMetricsStore(context: Context) {
     private val writer = Executors.newSingleThreadExecutor { Thread(it, "insto-autosend-metrics").apply { isDaemon = true } }
 
     fun versionCode(context: Context, packageName: String): Long? = runCatching {
-      val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
-        context.packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
-      else @Suppress("DEPRECATION") context.packageManager.getPackageInfo(packageName, 0)
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) info.longVersionCode else @Suppress("DEPRECATION") info.versionCode.toLong()
+      val info = context.packageManager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
+      info.longVersionCode
     }.getOrNull()
 
     fun versionName(context: Context, packageName: String): String? = runCatching {

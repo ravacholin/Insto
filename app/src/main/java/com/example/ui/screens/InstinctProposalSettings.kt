@@ -3,7 +3,6 @@ package com.example.ui.screens
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -85,10 +84,9 @@ fun InstinctProposalSettingsSection(contact: PinnedContact?, flavor: WhatsAppFla
     SettingsSwitch("Recibir órdenes de Instinct", enabled, { value ->
       if (value) explain = true else { settings.setEnabled(false); revision++ }
     }, when {
-      !InstinctProposalSettings.supported -> "Requiere Android 9 o posterior para excluir los grupos."
       contact == null -> "Configurá primero el contacto de Instinct."
       else -> "Lee solo los mensajes de «${contact.displayName}»."
-    }, enabled = InstinctProposalSettings.supported && (contact != null || enabled))
+    }, enabled = contact != null || enabled)
     InstinctReactivationCard(revision) { revision++ }
     if (enabled) {
       if (!listenerEnabled) {
@@ -135,8 +133,7 @@ fun InstinctProposalSettingsSection(contact: PinnedContact?, flavor: WhatsAppFla
           explain = false
           settings.setEnabled(true)
           revision++
-          if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+          if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             postPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
           if (!NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName))
             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
@@ -170,7 +167,7 @@ private fun InstinctReadinessSection(revision: Int, onChange: () -> Unit) {
     OutlinedButton(onClick = {
       when {
         c == com.example.phone.InstinctReadiness.Capability.CAMERA -> camera.launch(Manifest.permission.CAMERA)
-        c == com.example.phone.InstinctReadiness.Capability.NOTIFICATIONS && Build.VERSION.SDK_INT >= 33 ->
+        c == com.example.phone.InstinctReadiness.Capability.NOTIFICATIONS ->
           notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
         else -> com.example.phone.InstinctReadiness.settingsIntent(context, c)?.let { runCatching { context.startActivity(it) } }
       }

@@ -10,7 +10,6 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.net.Uri
-import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
@@ -36,7 +35,6 @@ internal object InstinctLocalClock {
   private fun boot(context: Context) = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, -1)
 
   fun notificationsEnabled(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT < 26) return true
     val manager = context.getSystemService(NotificationManager::class.java) ?: return false
     return manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
   }
@@ -150,7 +148,6 @@ internal object InstinctLocalClock {
   }
 
   private fun makeChannel(context: Context) {
-    if (Build.VERSION.SDK_INT < 26) return
     val manager = context.getSystemService(NotificationManager::class.java)
     manager.createNotificationChannel(NotificationChannel(CHANNEL, "Insto · alarmas y temporizadores", NotificationManager.IMPORTANCE_HIGH)
       .apply { setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),

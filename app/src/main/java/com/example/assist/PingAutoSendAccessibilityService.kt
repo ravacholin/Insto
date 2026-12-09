@@ -14,7 +14,6 @@ import android.graphics.drawable.GradientDrawable
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -120,7 +119,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     audioDeviceCallback = callback
     audioManager?.registerAudioDeviceCallback(callback, mainHandler)
     screenshotPermission = canTakeScreenshot()
-    connectedInstance = this
+    connectedRef = java.lang.ref.WeakReference(this)
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -438,12 +437,26 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     AutoSendCoordinator.disarm()
   }
 
+  /**
+   * The system unbinds before destroying, but may destroy without [onDestroy] reaching the end (or unbind without a
+   * later destroy): both drop the static handle and the pill's windows, so neither keeps the service alive.
+   */
+  override fun onUnbind(intent: Intent?): Boolean {
+    releaseConnection()
+    removeFloatingPill(animate = false)
+    return super.onUnbind(intent)
+  }
+
+  private fun releaseConnection() {
+    if (connectedRef?.get().let { it == null || it === this }) connectedRef = null
+  }
+
   override fun onDestroy() {
     autoSendPoll?.let { mainHandler.removeCallbacks(it) }
     // A volume key still held when the service stops must not open the assistant afterwards.
     volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
     volumeHoldRunnable = null
-    if (connectedInstance === this) connectedInstance = null
+    releaseConnection()
     val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     audioDeviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
     fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
@@ -758,7 +771,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private fun openFloatingAssistant(record: Boolean = false): Boolean =
     launchPanel(this, if (record) AssistActivity.ACTION_RECORD_AUDIO else Intent.ACTION_ASSIST)
 
-  @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
   private fun captureBeforePanel(id: String, transparentWindow: Boolean, open: (android.graphics.Bitmap?) -> Unit) {
     val windowVersion = captureWindowVersion
     var candidate: android.graphics.Bitmap? = null
@@ -824,9 +836,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     }
   }
 
-  /** Whether the bound service was granted «canTakeScreenshot»; null before Android 11. */
+  /** Whether the bound service was granted «canTakeScreenshot»; null while the service info is not there. */
   private fun canTakeScreenshot(): Boolean? {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
     val info = serviceInfo ?: return null
     return info.capabilities and android.accessibilityservice.AccessibilityServiceInfo.CAPABILITY_CAN_TAKE_SCREENSHOT != 0
   }
@@ -910,7 +921,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   private fun screenBounds(): Rect {
     val wm = windowManager
-    if (wm != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+    if (wm != null) {
       return Rect(wm.currentWindowMetrics.bounds)
     }
     val metrics = resources.displayMetrics
@@ -920,7 +931,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   /** Top and bottom space taken by the status and navigation bars, so the pill never sits under them. */
   private fun systemBarInsets(): Pair<Int, Int> {
     val wm = windowManager
-    if (wm != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+    if (wm != null) {
       val insets = wm.currentWindowMetrics.windowInsets.getInsetsIgnoringVisibility(
         android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout()
       )
@@ -1016,8 +1027,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   private fun animationsEnabled(): Boolean =
-    android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
-      android.animation.ValueAnimator.areAnimatorsEnabled()
+    android.animation.ValueAnimator.areAnimatorsEnabled()
 
   /** While the pill records it breathes, so it reads as live even at a glance. */
   private fun startPillPulse(view: View) {
@@ -1249,7 +1259,13 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     private val AUDIO_CONTROL_IDS = listOf("audio", "waveform", "seekbar", "play_button", "play_btn")
     private val AUDIO_CONTROL_LABELS = setOf("reproducir", "play", "pausar", "pause", "reproducir audio", "play audio")
     private const val EVENT_DEBOUNCE_MS = 60L
-    @Volatile private var connectedInstance: PingAutoSendAccessibilityService? = null
+    /** Weak (1.58.0): a service the system destroyed without [onDestroy] or [onUnbind] cannot stay retained here. */
+    @Volatile private var connectedRef: java.lang.ref.WeakReference<PingAutoSendAccessibilityService>? = null
+    private val connectedInstance: PingAutoSendAccessibilityService? get() = connectedRef?.get()
+
+    /** The connected service, for tests that drive it. */
+    @androidx.annotation.VisibleForTesting
+    internal fun connectedForTest(): PingAutoSendAccessibilityService? = connectedInstance
 
     fun isConnected(): Boolean = connectedInstance != null
 
@@ -1299,7 +1315,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
         }
       }
       val service = connectedInstance
-      if (capture && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && service?.screenshotPermission == true &&
+      if (capture && service?.screenshotPermission == true &&
         service.checkingScreenshot == null && ScreenCapture.waiting(id) && !ScreenCapture.panelVisible &&
         ScreenCapture.unlocked(context)) {
         service.captureBeforePanel(id, transparentWindow) { open(it) }

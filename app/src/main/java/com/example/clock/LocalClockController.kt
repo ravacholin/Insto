@@ -5,7 +5,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.SystemClock
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -269,7 +268,7 @@ object LocalClockController {
     val sameBoot = timer.boot >= 0 && timer.boot == now.boot
     val type = if (sameBoot) AlarmManager.ELAPSED_REALTIME_WAKEUP else AlarmManager.RTC_WAKEUP
     val at = if (sameBoot) timer.endsAtElapsed else timer.endsAtWall
-    val exact = Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()
+    val exact = manager.canScheduleExactAlarms()
     return runCatching {
       if (exact) manager.setExactAndAllowWhileIdle(type, at, intent) else manager.setAndAllowWhileIdle(type, at, intent)
       exact

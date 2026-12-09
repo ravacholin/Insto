@@ -15,7 +15,6 @@ import android.media.session.MediaController
 import android.media.session.MediaSession
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
-import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -67,7 +66,7 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
   }
 
   private fun volumeRoute(audio: AudioManager): String? {
-    if (Build.VERSION.SDK_INT < 33 || audio.isVolumeFixed) return null
+    if (audio.isVolumeFixed) return null
     return runCatching {
       val outputs = audio.getAudioDevicesForAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).build())
       val speaker = outputs.singleOrNull()?.takeIf { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }

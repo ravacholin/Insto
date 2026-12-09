@@ -7,7 +7,6 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.media.AudioManager
-import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -92,9 +91,7 @@ class TimerRingingActivity : ComponentActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     volumeControlStream = AudioManager.STREAM_ALARM
-    if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true) }
-    else @Suppress("DEPRECATION") window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
-      WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON)
+    setShowWhenLocked(true); setTurnScreenOn(true)
     window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
     ContextCompat.registerReceiver(this, changed, IntentFilter(TimerRingingService.CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
     lifecycleScope.launch {

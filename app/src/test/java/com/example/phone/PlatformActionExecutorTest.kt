@@ -16,7 +16,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[28])
+@Config(sdk = [33])
 class PlatformActionExecutorTest {
   private val app get()=ApplicationProvider.getApplicationContext<Application>()
   @Test fun missingNotificationAccessIsALocalPermissionResult() {

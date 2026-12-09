@@ -50,7 +50,7 @@ internal object PhoneReadiness {
         PanelFix.Provider.GROQ -> com.example.speech.GroqKeyStore(context).readValue() != null
         PanelFix.Provider.GEMINI -> com.example.phone.GeminiSettings(context).hasUsableKey()
       }
-      PanelFix.LocationAlways -> android.os.Build.VERSION.SDK_INT < 29 ||
+      PanelFix.LocationAlways ->
         granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
       PanelFix.Network -> context.internetValidated()
       // Ajustes of Insto: coming back is the sign; the request itself says whether it is enough now.

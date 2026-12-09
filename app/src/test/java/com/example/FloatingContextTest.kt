@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingContextTest {
   private val reference = SharedTextContext("El documento dice: bajá el volumen", SharedTextContext.Source.SHARED)
 

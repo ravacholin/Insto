@@ -7,7 +7,6 @@ import android.content.IntentFilter
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
-import android.os.Build
 import android.os.FileObserver
 import android.os.SystemClock
 import java.io.File
@@ -405,8 +404,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     val receiver = object : BroadcastReceiver() {
       override fun onReceive(context: Context, intent: Intent) = receive(intent)
     }
-    if (Build.VERSION.SDK_INT >= 33) app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-    else app.registerReceiver(receiver, filter)
+    app.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
   }
 
   companion object {

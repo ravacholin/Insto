@@ -5,8 +5,6 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
-import android.provider.Settings
 
 /** Read-only preflight hints; actual permissions and capabilities are rechecked at dispatch. */
 object CapabilityRequirements {
@@ -22,12 +20,11 @@ object CapabilityRequirements {
    }
    if(command is PhoneCommand.Media) {
     val component=ComponentName(context,MediaAccessService::class.java)
-    val access=if(Build.VERSION.SDK_INT>=27) context.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(component)
-     else Settings.Secure.getString(context.contentResolver,"enabled_notification_listeners")?.split(':')?.contains(component.flattenToString())==true
+    val access=context.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(component)
     if(!access)add("acceso multimedia pendiente")
    }
    if(command is PhoneCommand.TemporaryMode) {
-    if(Build.VERSION.SDK_INT>=33 && denied(Manifest.permission.POST_NOTIFICATIONS))add("permiso de notificaciones pendiente")
+    if(denied(Manifest.permission.POST_NOTIFICATIONS))add("permiso de notificaciones pendiente")
     if(command.kind!=ModeKind.MEDIA_VOLUME && !context.getSystemService(NotificationManager::class.java).isNotificationPolicyAccessGranted)add("acceso a No molestar pendiente")
    }
   }

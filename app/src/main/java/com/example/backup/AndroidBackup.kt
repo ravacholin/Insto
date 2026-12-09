@@ -5,7 +5,6 @@ import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.PackageManager
-import android.os.Build
 import android.provider.Settings
 import com.example.assist.PingAutoSendAccessibilityService
 import com.example.data.AssistantPreferencesRepository
@@ -121,8 +120,7 @@ object AndroidBackup {
   fun manager(context: Context, phrases: LearnedPhraseStore = LearnedPhraseStore(context)): ConfigurationBackupManager {
     val app = context.applicationContext
     val info = runCatching { app.packageManager.getPackageInfo(app.packageName, 0) }.getOrNull()
-    @Suppress("DEPRECATION")
-    val code = info?.let { if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) it.longVersionCode else it.versionCode.toLong() } ?: 0
+    val code = info?.longVersionCode ?: 0
     return ConfigurationBackupManager(
       sections = listOf(
         CredentialsSection(StoreCredentialAccess(app)),
@@ -165,12 +163,10 @@ object AndroidBackup {
     }
     if (app.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED)
       items += "Dale permiso de micrófono a Insto la próxima vez que grabes."
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      val roles = app.getSystemService(android.app.role.RoleManager::class.java)
-      if (roles?.isRoleAvailable(android.app.role.RoleManager.ROLE_ASSISTANT) == true &&
-        !roles.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT))
-        items += "Si querés abrir Insto con el gesto del asistente, elegilo como asistente digital en Ajustes."
-    }
+    val roles = app.getSystemService(android.app.role.RoleManager::class.java)
+    if (roles?.isRoleAvailable(android.app.role.RoleManager.ROLE_ASSISTANT) == true &&
+      !roles.isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT))
+      items += "Si querés abrir Insto con el gesto del asistente, elegilo como asistente digital en Ajustes."
     val listeners = Settings.Secure.getString(app.contentResolver, "enabled_notification_listeners").orEmpty()
     if (!listeners.contains(ComponentName(app, com.example.phone.MediaAccessService::class.java).flattenToString()))
       items += "Para controlar la música de otras apps, activá el acceso a notificaciones de Insto."

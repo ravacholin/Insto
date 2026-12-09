@@ -50,7 +50,7 @@ import org.robolectric.annotation.Config
 /** «Transcripción de respaldo» through the panel: the same pipeline, nothing remote without Internet, confirmations. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class LocalTranscriptionFallbackFlowTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
   private val stopwatch = "com.android.deskclock.action.START_STOPWATCH"

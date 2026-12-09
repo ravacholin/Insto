@@ -17,7 +17,7 @@ import org.robolectric.annotation.Config
 
 /** WhatsApp messages to a contact by name: parsed locally, resolved in the contacts and confirmed before sending. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class WhatsAppContactMessageTest {
   private val parser = PhoneCommandParser()
   private val app get() = ApplicationProvider.getApplicationContext<Application>()

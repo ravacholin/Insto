@@ -31,7 +31,7 @@ import org.robolectric.annotation.LooperMode
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 @LooperMode(LooperMode.Mode.PAUSED)
 class NativePhoneActionLifecycleTest {
   @Before @After fun resetApplicationFactory() { resetApplicationViewModelFactory() }

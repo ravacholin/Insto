@@ -5,7 +5,6 @@ import android.content.Context
 import android.content.res.Configuration
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.os.Build
 import com.example.data.AssistantActivationMode
 import com.example.data.AssistantPreferences
 import com.example.data.PinnedContact
@@ -90,9 +89,8 @@ object ContextRoutingEngine {
           AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
           AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> true
           else ->
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-              (device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
-                device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER)
+            device.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+              device.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
         }
       } ?: return null
 

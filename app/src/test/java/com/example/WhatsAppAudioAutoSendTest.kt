@@ -23,7 +23,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class WhatsAppAudioAutoSendTest {
   @Before fun attachFileProviderToCurrentApplication() {
     // FileProvider caches roots by authority, while Robolectric gives each test a new cacheDir.
@@ -72,8 +72,7 @@ class WhatsAppAudioAutoSendTest {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val disconnect = ConnectedAccessibility.start(app)
     try {
-      val field = PingAutoSendAccessibilityService::class.java.getDeclaredField("connectedInstance").apply { isAccessible = true }
-      val service = field.get(null) as PingAutoSendAccessibilityService
+      val service = PingAutoSendAccessibilityService.connectedForTest()!!
       // `record: Boolean = false` compiles to one method that takes the Boolean; Kotlin defaults add no overload.
       val method = service.javaClass.getDeclaredMethod("openFloatingAssistant", Boolean::class.javaPrimitiveType)
         .apply { isAccessible = true }

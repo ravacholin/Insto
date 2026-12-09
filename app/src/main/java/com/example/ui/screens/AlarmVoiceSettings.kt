@@ -85,7 +85,7 @@ fun AlarmVoiceSettingsSection() {
     if (!settings.setEnabled(true)) { askDownload = true; return }
     revision++
     if (!hasMic(context)) mic.launch(Manifest.permission.RECORD_AUDIO)
-    else if (Build.VERSION.SDK_INT >= 33 && !AlarmVoiceCoordinator.canPostNotifications(context))
+    else if (!AlarmVoiceCoordinator.canPostNotifications(context))
       notifications.launch(Manifest.permission.POST_NOTIFICATIONS)
   }
 
@@ -107,7 +107,7 @@ fun AlarmVoiceSettingsSection() {
     Requirements(revision, installed, download.running, prefs?.localTranscriptionFallbackEnabled == true,
       onDownload = { startDownload(enableAfter = false) },
       onMic = { mic.launch(Manifest.permission.RECORD_AUDIO) },
-      onNotifications = { if (Build.VERSION.SDK_INT >= 33) notifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
+      onNotifications = { notifications.launch(Manifest.permission.POST_NOTIFICATIONS) },
       onAssistant = { runCatching { assistantRole.launch(AssistantRoleHelper.buildSetDefaultAssistantIntent(context)) } },
       onChanged = { revision++ })
 

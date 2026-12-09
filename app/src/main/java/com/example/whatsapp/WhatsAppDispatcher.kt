@@ -5,7 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
+import androidx.core.net.toUri
 import androidx.core.content.FileProvider
 import com.example.assist.ArmedActionMode
 import com.example.assist.AutoSendCoordinator
@@ -111,7 +111,7 @@ object WhatsAppDispatcher {
         PhoneNumberUtils.toWhatsAppChatUrl(phoneNumber)
       } ?: return null
 
-    return Intent(Intent.ACTION_VIEW, Uri.parse(uriString)).apply {
+    return Intent(Intent.ACTION_VIEW, uriString.toUri()).apply {
       if (targetPkg != null) {
         setPackage(targetPkg)
       }
@@ -232,7 +232,7 @@ object WhatsAppDispatcher {
         val webUrl = PhoneNumberUtils.toWhatsAppChatUrl(phoneNumber)
         if (webUrl != null) {
           val fallback =
-            Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).apply {
+            Intent(Intent.ACTION_VIEW, webUrl.toUri()).apply {
               if (targetPkg != null) setPackage(targetPkg)
               addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
@@ -242,7 +242,7 @@ object WhatsAppDispatcher {
             }
             .getOrElse {
               val browserFallback =
-                Intent(Intent.ACTION_VIEW, Uri.parse(webUrl)).apply {
+                Intent(Intent.ACTION_VIEW, webUrl.toUri()).apply {
                   addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 }
               runCatching {
@@ -425,11 +425,7 @@ object WhatsAppDispatcher {
 
   private fun isPackageInstalled(pm: PackageManager, packageName: String): Boolean {
     return runCatching {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-          pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
-        } else {
-          @Suppress("DEPRECATION") pm.getPackageInfo(packageName, 0)
-        }
+        pm.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(0))
         true
       }
       .getOrDefault(false)

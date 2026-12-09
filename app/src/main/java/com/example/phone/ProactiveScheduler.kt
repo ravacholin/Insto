@@ -12,12 +12,12 @@ import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.os.Build
 import android.provider.CalendarContract
 import androidx.core.app.NotificationCompat
 import java.io.File
 import java.util.Calendar
 import java.util.concurrent.Executors
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -32,6 +32,13 @@ class ProactiveSettings(context: Context) {
   fun rainOn(): Boolean = prefs.getBoolean("rain", false)
   fun setScenes(on: Boolean) = prefs.edit().putBoolean("scenes", on).apply()
   fun setRain(on: Boolean) = prefs.edit().putBoolean("rain", on).apply()
+  /** 1.58.0: the evening notice before a holiday with an alarm set, on by default, and its time (21:00). */
+  fun holidaysOn(): Boolean = prefs.getBoolean("holidays", true)
+  fun setHolidays(on: Boolean) = prefs.edit().putBoolean("holidays", on).apply()
+  fun holidayMinute(): Int = prefs.getInt("holidays.minute", Holidays.DEFAULT_NOTICE_MINUTE).coerceIn(0, 24 * 60 - 1)
+  fun setHolidayMinute(minute: Int) = prefs.edit().putInt("holidays.minute", minute.coerceIn(0, 24 * 60 - 1)).apply()
+  /** Anything that needs the proactive alarm. */
+  fun anyOn(): Boolean = scenesOn() || rainOn() || holidaysOn()
 
   fun rain(): RainSettings = RainSettings(
     prefs.getInt("rain.alert", 7 * 60 + 30).coerceIn(0, 24 * 60 - 1),
@@ -60,14 +67,17 @@ object ProactiveScheduler {
   const val ACTION_NETWORK = "com.example.phone.PROACTIVE_NETWORK"
   const val ACTION_DISMISS_SCENE = "com.example.phone.PROACTIVE_DISMISS_SCENE"
   const val ACTION_DISMISS_RAIN = "com.example.phone.PROACTIVE_DISMISS_RAIN"
+  const val ACTION_DISMISS_HOLIDAY = "com.example.phone.PROACTIVE_DISMISS_HOLIDAY"
   const val EXTRA_SCENE = "scene"
   const val EXTRA_ENDS_AT = "endsAt"
   const val EXTRA_MINUTES = "minutes"
   const val STATE_FILE = "proactive-state.json"
   const val SCENE_CHANNEL = "insto_proactive_scenes"
   const val RAIN_CHANNEL = "insto_proactive_rain"
+  const val HOLIDAY_CHANNEL = "insto_proactive_holidays"
   const val SCENE_NOTIFICATION = 46_001
   const val RAIN_NOTIFICATION = 46_002
+  const val HOLIDAY_NOTIFICATION = 46_003
   /** The real time; tests replace it. */
   internal var clock: () -> Long = System::currentTimeMillis
 
@@ -78,7 +88,7 @@ object ProactiveScheduler {
   /** Something changed (a network, a proximity alert, the app opened, a setting): evaluate on the worker. */
   fun signal(context: Context) {
     val app = context.applicationContext
-    if (!ProactiveSettings(app).let { it.scenesOn() || it.rainOn() }) { worker.execute { runCatching { disarm(app) } }; return }
+    if (!ProactiveSettings(app).anyOn()) { worker.execute { runCatching { disarm(app) } }; return }
     worker.execute { runCatching { evaluate(app) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) } }
   }
 
@@ -151,7 +161,9 @@ object ProactiveScheduler {
     val now = clock()
     val wakes = ArrayList<Long>()
     if (settings.scenesOn()) scenes(app, now)?.let(wakes::add) else { syncPlaces(app, emptySet()); watchNetwork(app, false) }
-    if (settings.rainOn()) rain(app, settings.rain(), now)?.let(wakes::add)
+    if (settings.rainOn()) rain(app, settings.rain(), now)?.let(wakes::add) else watchRainNetwork(app, false)
+    if (settings.holidaysOn()) runCatching { holiday(app, settings.holidayMinute(), now) }
+      .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()?.let(wakes::add)
     arm(app, wakes.filter { it > now }.minOrNull())
   }
 
@@ -200,38 +212,122 @@ object ProactiveScheduler {
     return rows.filter(SceneSuggestionRules::own)
   }
 
+  /**
+   * The evening before a holiday or a non-working day (1.58.0): «Mañana es feriado (…) y tenés una alarma a las 7:00»,
+   * when the next alarm Android knows ([AlarmManager.getNextAlarmClock]) falls tomorrow. Never changes the alarm; at
+   * most one notice per holiday, marked before it is posted. The list is refreshed here once a week.
+   */
+  private fun holiday(app: Context, noticeMinute: Int, now: Long): Long {
+    val zone = java.time.ZoneId.systemDefault()
+    val local = java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(now), zone)
+    val snapshot = HolidayStore.read(app)
+    // The weekly download runs apart and evaluates again when it ends; it never holds this worker.
+    if (HolidayStore.dueInBackground(app, now)) com.example.BackgroundScope.scope.launch {
+      // Each request has its own limits in [ProviderHttp]; a failure is recorded, so it is not tried again for hours.
+      runCatching { HolidayStore.refresh(app, now = now) }
+      if (!HolidayStore.dueInBackground(app, clock())) signal(app)
+    }
+    val alarm = runCatching { app.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime }.getOrNull()
+      ?.let { java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), zone) }
+    val notice = Holidays.notice(snapshot.list, local, noticeMinute, alarm, state(app).holidayNotified)
+    if (notice != null) {
+      update(app) { it.copy(holidayNotified = notice.key) }
+      notifyHoliday(app, notice)
+      count(app, LocalCounters.Key.HOLIDAY_NOTICE_SHOWN)
+    }
+    return Holidays.nextNoticeCheck(local, noticeMinute).atZone(zone).toInstant().toEpochMilli()
+  }
+
+  fun holidayDismissed(context: Context) {
+    count(context.applicationContext, LocalCounters.Key.HOLIDAY_NOTICE_DISMISSED)
+    runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(HOLIDAY_NOTIFICATION) }
+  }
+
+  /** One rain attempt at a time in this process: two evaluations never ask (or notify) twice. */
+  private val rainInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
+  @Volatile private var rainNetworkWatched = false
+
+  /**
+   * Today's rain notice. 1.58.0: the day is marked only once there is an answer (sent or dry), when the alert's window
+   * passed, or after the one retry without data, never before asking. A first attempt without data retries once, when
+   * the network returns or [RainAlertRules.RETRY_MILLIS] later, whichever comes first, still inside the window.
+   */
   private fun rain(app: Context, settings: RainSettings, now: Long): Long? {
     val day = ProactiveState.day(now)
     val calendar = Calendar.getInstance().apply { timeInMillis = now }
-    val handled = state(app).rainDay == day
+    val before = state(app)
+    val handled = before.rainDay == day
+    val next = RainAlertRules.next(settings, now)
     when (RainAlertRules.due(settings, calendar.get(Calendar.DAY_OF_WEEK), ProactiveState.minuteOfDay(now),
       calendar.get(Calendar.SECOND), handled)) {
       RainAlertRules.Due.NOW -> {
-        // At most one notice a day: marked before asking, so a later forecast never sends another.
-        update(app) { it.copy(rainDay = day) }
-        val forecast = forecast(app)
-        when (val outcome = RainAlertRules.decide(forecast, settings)) {
-          is RainAlertRules.Outcome.Warn -> { notifyRain(app, outcome.text); count(app, LocalCounters.Key.PROACTIVE_RAIN_SHOWN) }
-          RainAlertRules.Outcome.NoData -> count(app, LocalCounters.Key.PROACTIVE_RAIN_NO_DATA)
-          RainAlertRules.Outcome.Dry -> Unit
+        val retry = before.rainRetryPending(day)
+        if (retry && !RainAlertRules.retryNow(before.rainRetryAt, before.rainRetryOffline, online(app), now)) {
+          return listOfNotNull(next, before.rainRetryAt).minOrNull()
+        }
+        if (!rainInFlight.compareAndSet(false, true)) return listOfNotNull(next, now + RainAlertRules.RETRY_MILLIS).minOrNull()
+        try {
+          if (retry) count(app, LocalCounters.Key.PROACTIVE_RAIN_RETRY)
+          val outcome = RainAlertRules.decide(forecast(app), settings)
+          val attempt = RainAlertRules.afterAttempt(outcome, wasRetry = retry, now = now)
+          val offline = !online(app)
+          // Marked before the notice is posted: a crash in between loses one notice, never sends two.
+          update(app) {
+            if (attempt.markDay) it.copy(rainDay = day, rainRetryDay = "", rainRetryAt = 0L, rainRetryOffline = false)
+            else it.copy(rainRetryDay = day, rainRetryAt = attempt.retryAt ?: 0L, rainRetryOffline = offline)
+          }
+          when (outcome) {
+            is RainAlertRules.Outcome.Warn -> { notifyRain(app, outcome.text); count(app, LocalCounters.Key.PROACTIVE_RAIN_SHOWN) }
+            RainAlertRules.Outcome.NoData -> count(app, LocalCounters.Key.PROACTIVE_RAIN_NO_DATA)
+            RainAlertRules.Outcome.Dry -> Unit
+          }
+          watchRainNetwork(app, !attempt.markDay && offline)
+          return listOfNotNull(next, attempt.retryAt).minOrNull()
+        } finally {
+          rainInFlight.set(false)
         }
       }
-      // Off or in Doze until the span «afuera» began: that day is skipped.
-      RainAlertRules.Due.LATE_SKIP -> update(app) { it.copy(rainDay = day) }
-      else -> Unit
+      // Off or in Doze until the span «afuera» began (or the retry fell after it): that day is skipped.
+      RainAlertRules.Due.LATE_SKIP -> {
+        update(app) { it.copy(rainDay = day, rainRetryDay = "", rainRetryAt = 0L, rainRetryOffline = false) }
+        watchRainNetwork(app, false)
+      }
+      else -> if (rainNetworkWatched && !before.rainRetryPending(day)) watchRainNetwork(app, false)
     }
-    return RainAlertRules.next(settings, now)
+    return next
   }
 
-  /** Today's forecast by the existing path (SMN, then its backup); null when no source answered. */
+  /** Today's forecast by the existing path (SMN, then its backup); null when no source answered within its budget. */
   private fun forecast(app: Context): RainAlertRules.Forecast? = runCatching {
     runBlocking {
-      withTimeoutOrNull(60_000) {
+      withTimeoutOrNull(RainAlertRules.FORECAST_BUDGET_MILLIS) {
         com.example.phone.weather.DeviceWeatherQueries.of(app)
           .answer(PhoneCommand.Platform(PlatformAction.WEATHER_FORECAST, argument = com.example.phone.weather.ForecastDay.TODAY.argument))
       }
     }?.forecast?.let(RainAlertRules.Forecast::of)
   }.getOrNull()
+
+  /** A validated network right now. */
+  private fun online(app: Context): Boolean = runCatching {
+    val manager = app.getSystemService(ConnectivityManager::class.java) ?: return@runCatching false
+    manager.getNetworkCapabilities(manager.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+  }.getOrDefault(false)
+
+  private fun rainNetworkIntent(app: Context): PendingIntent = PendingIntent.getBroadcast(app, 4603,
+    Intent(app, ProactiveReceiver::class.java).setAction(ACTION_NETWORK),
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
+
+  /** While a retry waits for the network (1.58.0): any network with Internet wakes the evaluation, even with Insto closed. */
+  private fun watchRainNetwork(app: Context, wanted: Boolean) {
+    val manager = app.getSystemService(ConnectivityManager::class.java) ?: return
+    if (wanted == rainNetworkWatched) return
+    runCatching {
+      if (wanted) manager.registerNetworkCallback(NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build(),
+        rainNetworkIntent(app))
+      else manager.unregisterNetworkCallback(rainNetworkIntent(app))
+      rainNetworkWatched = wanted
+    }
+  }
 
   // ---- Places ------------------------------------------------------------------------------------------------------
 
@@ -243,7 +339,7 @@ object ProactiveScheduler {
 
   private fun networkIntent(app: Context): PendingIntent = PendingIntent.getBroadcast(app, 4602,
     Intent(app, ProactiveReceiver::class.java).setAction(ACTION_NETWORK),
-    PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
 
   /** A wifi place: connecting and disconnecting wake the evaluation, even with Insto closed. */
   private fun watchNetwork(app: Context, wanted: Boolean) {
@@ -265,7 +361,7 @@ object ProactiveScheduler {
   private fun arm(app: Context, at: Long?) {
     val alarms = app.getSystemService(AlarmManager::class.java) ?: return
     if (at == null) { runCatching { alarms.cancel(tick(app)) }; return }
-    val exact = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+    val exact = alarms.canScheduleExactAlarms()
     runCatching {
       if (exact) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, tick(app))
       else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, tick(app))
@@ -276,12 +372,12 @@ object ProactiveScheduler {
     arm(app, null)
     syncPlaces(app, emptySet())
     watchNetwork(app, false)
+    watchRainNetwork(app, false)
   }
 
   // ---- Notifications -----------------------------------------------------------------------------------------------
 
   private fun channels(manager: NotificationManager) {
-    if (Build.VERSION.SDK_INT < 26) return
     manager.createNotificationChannel(NotificationChannel(SCENE_CHANNEL, "Insto · escenas sugeridas", NotificationManager.IMPORTANCE_DEFAULT).apply {
       description = "Propone activar una escena al llegar a un lugar o al empezar un evento. Nunca la activa sola."
     })
@@ -290,9 +386,14 @@ object ProactiveScheduler {
       setSound(null, null)
       enableVibration(false)
     })
+    manager.createNotificationChannel(NotificationChannel(HOLIDAY_CHANNEL, "Insto · feriados", NotificationManager.IMPORTANCE_LOW).apply {
+      description = "La noche anterior a un feriado, si tenés una alarma para ese día. Nunca cambia la alarma."
+      setSound(null, null)
+      enableVibration(false)
+    })
   }
 
-  private fun allowed(app: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
+  private fun allowed(app: Context): Boolean =
     app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
   private fun notifyScene(app: Context, suggestion: SceneSuggestionRules.Suggestion) {
@@ -341,6 +442,27 @@ object ProactiveScheduler {
       .build()
     runCatching { manager.notify(RAIN_NOTIFICATION, notification) }
   }
+
+  private fun notifyHoliday(app: Context, notice: Holidays.Notice) {
+    val manager = app.getSystemService(NotificationManager::class.java) ?: return
+    if (!allowed(app)) return
+    channels(manager)
+    val clock = PendingIntent.getActivity(app, 4631, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val dismiss = PendingIntent.getBroadcast(app, 4632, Intent(app, ProactiveReceiver::class.java).setAction(ACTION_DISMISS_HOLIDAY),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val notification = NotificationCompat.Builder(app, HOLIDAY_CHANNEL)
+      .setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setContentTitle(if (notice.holiday.kind.holiday) "Mañana es feriado" else "Mañana es día no laborable")
+      .setContentText(notice.text)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(notice.text))
+      .setPriority(NotificationCompat.PRIORITY_LOW).setSilent(true)
+      .setContentIntent(clock).setDeleteIntent(dismiss).setAutoCancel(true)
+      .addAction(0, "Abrir Reloj", clock)
+      .addAction(0, "Ahora no", dismiss)
+      .build()
+    runCatching { manager.notify(HOLIDAY_NOTIFICATION, notification) }
+  }
 }
 
 /** The proactive alarm, its network callback, «Ahora no» and the moments its alarm must be armed again. */
@@ -348,6 +470,13 @@ class ProactiveReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val app = context.applicationContext
     val pending = goAsync()
+    // 1.58.0: the broadcast ends within its budget, far from Android's limit, even if the work is still running. The work
+    // marks nothing before it has data, so ending early (or the process being stopped) loses no day.
+    val finished = java.util.concurrent.atomic.AtomicBoolean(false)
+    val finish = { if (finished.compareAndSet(false, true)) runCatching { pending.finish() } }
+    val handler = android.os.Handler(android.os.Looper.getMainLooper())
+    val watchdog = Runnable { finish() }
+    handler.postDelayed(watchdog, RainAlertRules.RECEIVER_BUDGET_MILLIS)
     Thread {
       try {
         runCatching {
@@ -357,11 +486,13 @@ class ProactiveReceiver : BroadcastReceiver() {
               LocalCounters.add(LocalCounters.Key.PROACTIVE_RAIN_DISMISSED)
               LocalCountersStore(app).flush()
             }
-            else -> if (ProactiveSettings(app).let { it.scenesOn() || it.rainOn() }) ProactiveScheduler.evaluate(app)
+            ProactiveScheduler.ACTION_DISMISS_HOLIDAY -> ProactiveScheduler.holidayDismissed(app)
+            else -> if (ProactiveSettings(app).anyOn()) ProactiveScheduler.evaluate(app)
           }
         }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
       } finally {
-        pending.finish()
+        handler.removeCallbacks(watchdog)
+        finish()
       }
     }.start()
   }

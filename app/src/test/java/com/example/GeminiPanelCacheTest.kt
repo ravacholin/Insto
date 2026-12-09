@@ -15,7 +15,7 @@ import org.robolectric.annotation.Config
 
 /** The panel shows the same Gemini state whether the process cache was computed yet or not. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class GeminiPanelCacheTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
 

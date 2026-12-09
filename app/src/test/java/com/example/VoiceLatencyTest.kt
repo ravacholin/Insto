@@ -21,7 +21,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class VoiceLatencyTest {
   @Test fun tracksSilenceFinalizationTranscriptionAndInterpretationSeparately() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))

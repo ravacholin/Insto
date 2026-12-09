@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingLearnedPhrasesTest {
   private val phrase = "Un poco menos de sonido"
   private val command = PhoneCommand.Volume(VolumeOp.DOWN)

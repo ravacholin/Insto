@@ -2,7 +2,6 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.content.Context
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -51,6 +50,8 @@ internal fun ProactiveSettingsSection() {
   var scenesOn by remember { mutableStateOf(settings.scenesOn()) }
   var rainOn by remember { mutableStateOf(settings.rainOn()) }
   var rain by remember { mutableStateOf(settings.rain()) }
+  var holidaysOn by remember { mutableStateOf(settings.holidaysOn()) }
+  var holidayMinute by remember { mutableIntStateOf(settings.holidayMinute()) }
   var revision by remember { mutableIntStateOf(0) }
   // A permission asked in place: when it comes back, the next one missing is asked, until none is left.
   var asking by remember { mutableStateOf<List<PanelFix>>(emptyList()) }
@@ -120,6 +121,25 @@ internal fun ProactiveSettingsSection() {
     SettingsDescription("Un aviso por día como mucho. Si el teléfono estaba apagado a esa hora, avisa al prenderse solo " +
       "si todavía no empezó la franja «afuera».")
   }
+  HorizontalDivider()
+  // 1.58.0: the evening before a holiday with an alarm set; on by default.
+  SettingsSwitch("Feriados", holidaysOn, { on ->
+    holidaysOn = on
+    settings.setHolidays(on)
+    changed()
+    if (on) start(missing(context, scenes = false))
+  }, "La noche anterior a un feriado o día no laborable, si tenés una alarma para ese día: «Mañana es feriado y tenés una " +
+    "alarma a las 7:00». Nunca cambia la alarma. Lista de ArgentinaDatos, actualizada una vez por semana.")
+  if (holidaysOn) {
+    Fixes(remember(revision) { missing(context, scenes = false) }, ::ask)
+    SettingsGroupHeader("Hora del aviso de feriados")
+    ClockField(holidayMinute, "Hora (por ejemplo, 21:00)", "proactive_holiday_time") {
+      holidayMinute = it
+      settings.setHolidayMinute(it)
+      changed()
+    }
+    SettingsDescription("Un aviso por feriado como mucho.")
+  }
 }
 
 /** The fixes still missing, each a one-tap button with the panel's own labels. */
@@ -151,7 +171,7 @@ internal fun parseClock(text: String): Int? {
 /** Only what is missing: notifications always; for scenes, the calendar and the location their triggers use. */
 private fun missing(context: Context, scenes: Boolean): List<PanelFix> {
   val fixes = ArrayList<PanelFix>()
-  if (Build.VERSION.SDK_INT >= 33) fixes += PanelFix.Permission(Manifest.permission.POST_NOTIFICATIONS, "notificaciones")
+  fixes += PanelFix.Permission(Manifest.permission.POST_NOTIFICATIONS, "notificaciones")
   if (scenes) {
     val defined = runCatching { SceneStore(context).read() }.getOrDefault(emptyList())
     if (defined.any { it.suggest.keywords.isNotEmpty() }) fixes += PanelFix.Permission(PanelErrors.CALENDAR, "calendario")

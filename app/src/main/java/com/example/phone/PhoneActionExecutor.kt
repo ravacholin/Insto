@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
-import android.os.Build
 import android.provider.AlarmClock
 import android.provider.Settings
 import java.util.Calendar
@@ -131,7 +130,7 @@ class PhoneActionExecutor(
           val action = when (command.kind) {
             "wifi" -> Settings.ACTION_WIFI_SETTINGS
             "bluetooth" -> Settings.ACTION_BLUETOOTH_SETTINGS
-            "internet", "conectividad" -> if (Build.VERSION.SDK_INT >= 29) Settings.Panel.ACTION_INTERNET_CONNECTIVITY else Settings.ACTION_WIRELESS_SETTINGS
+            "internet", "conectividad" -> Settings.Panel.ACTION_INTERNET_CONNECTIVITY
             else -> Settings.ACTION_SETTINGS
           }
           launch(Intent(action))

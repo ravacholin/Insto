@@ -1,5 +1,6 @@
 package com.example.phone
 
+import kotlinx.coroutines.launch
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -9,7 +10,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -34,7 +34,7 @@ class InstinctProposalSettings(context: Context) {
   private val ackChannel = File(app.noBackupFilesDir, "instinct-proposals-ack-channel")
 
   /** Read on every posted notification: one small file, before anything of the notification is touched. */
-  fun isEnabled(): Boolean = Build.VERSION.SDK_INT >= MIN_SDK && DurableFiles.readSetting(enabled, false, DurableFiles::flag)
+  fun isEnabled(): Boolean = DurableFiles.readSetting(enabled, false, DurableFiles::flag)
 
   fun setEnabled(value: Boolean) {
     if (value) { DurableFiles.writeSetting(enabled, "true"); InstinctContextScheduler.signal(app); InstinctStatePublisher.rearm(app); InstinctMailbox.rearm(app); InstinctCatalogPublisher.changed(app) }
@@ -71,12 +71,6 @@ class InstinctProposalSettings(context: Context) {
     DurableFiles.writeSetting(ackChannel, value.name.takeIf { value != InstinctAckChannel.WHATSAPP })
     InstinctCatalogPublisher.changed(app)
   }
-
-  companion object {
-    /** [Notification.EXTRA_IS_GROUP_CONVERSATION] exists from Android 9; without it a group cannot be excluded. */
-    const val MIN_SDK = Build.VERSION_CODES.P
-    val supported: Boolean get() = Build.VERSION.SDK_INT >= MIN_SDK
-  }
 }
 
 /** Reads a WhatsApp notification's extras lazily, in the order the filters ask. Nothing is copied or kept. */
@@ -89,7 +83,7 @@ internal class ExtrasProposalNotification(
     @Suppress("DEPRECATION") extras().getParcelableArray(Notification.EXTRA_MESSAGES)?.lastOrNull() as? Bundle
   }.getOrNull()
 
-  override fun isGroup(): Boolean = Build.VERSION.SDK_INT < InstinctProposalSettings.MIN_SDK ||
+  override fun isGroup(): Boolean =
     extras().getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
 
   override fun title(): String? = extras().getCharSequence(Notification.EXTRA_TITLE)?.toString()
@@ -97,7 +91,7 @@ internal class ExtrasProposalNotification(
   override fun latestMessage(): ProposalNotification.LatestMessage? {
     val message = latestBundle() ?: return null
     @Suppress("DEPRECATION")
-    val person = if (Build.VERSION.SDK_INT >= 28) message.getParcelable<android.app.Person>(KEY_SENDER_PERSON)?.name else null
+    val person = message.getParcelable<android.app.Person>(KEY_SENDER_PERSON)?.name
     return ProposalNotification.LatestMessage((person ?: message.getCharSequence(KEY_SENDER))?.toString(),
       message.getLong(KEY_TIME).takeIf { it > 0L })
   }
@@ -126,7 +120,7 @@ class InstinctReplyHandle internal constructor(private val action: Notification.
     val inputs = action.remoteInputs ?: return false
     val intent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
     android.app.RemoteInput.addResultsToIntent(inputs, intent, Bundle().apply { putCharSequence(resultKey, text) })
-    if (Build.VERSION.SDK_INT >= 28) android.app.RemoteInput.setResultsSource(intent, android.app.RemoteInput.SOURCE_FREE_FORM_INPUT)
+    android.app.RemoteInput.setResultsSource(intent, android.app.RemoteInput.SOURCE_FREE_FORM_INPUT)
     return try { action.actionIntent.send(context, 0, intent); true } catch (_: PendingIntent.CanceledException) { false }
   }
 
@@ -397,8 +391,17 @@ object InstinctProposalCenter {
     if (Looper.myLooper() == Looper.getMainLooper() || !InstinctProposalSettings(context).isEnabled()) return null
     val cache = AssistantPreferencesCache.of(context)
     // A bounded wait on this worker thread (never the main one): DataStore usually answers in tens of milliseconds.
-    val deadline = System.nanoTime() + millis * 1_000_000
-    while (cache.current == null && System.nanoTime() < deadline) runCatching { Thread.sleep(25) }
+    // 1.58.0: woken by the cache's first value itself, with the same cap, instead of looking every 25 ms.
+    if (cache.current == null) {
+      val loaded = java.util.concurrent.CountDownLatch(1)
+      val job = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.Default).launch {
+        cache.awaitCurrent()
+        loaded.countDown()
+      }
+      try { loaded.await(millis, java.util.concurrent.TimeUnit.MILLISECONDS) }
+      catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+      finally { job.cancel() }
+    }
     return fingerprint(context)
   }
   internal var PREFS_WAIT_MILLIS = 3_000L
@@ -1236,10 +1239,9 @@ object InstinctProposalCenter {
 
   internal fun canNotify(context: Context, channel: String = CHANNEL_ID): Boolean {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return false
-    if (Build.VERSION.SDK_INT >= 33 &&
-      context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
+    if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
     if (!manager.areNotificationsEnabled()) return false
-    if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+    manager.createNotificationChannel(
       if (channel == InstinctQuestionNotifications.CHANNEL) NotificationChannel(channel, "Insto · preguntas", NotificationManager.IMPORTANCE_HIGH)
       else if (channel == ACTIONS_CHANNEL_ID) NotificationChannel(ACTIONS_CHANNEL_ID, "Insto · acciones de Instinct", NotificationManager.IMPORTANCE_DEFAULT).apply {
         description = "Avisos de lo que Insto hizo cuando Instinct se lo pidió."
@@ -1252,7 +1254,7 @@ object InstinctProposalCenter {
   }
 
   internal fun builder(context: Context, channel: String = CHANNEL_ID): Notification.Builder =
-    if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, channel) else @Suppress("DEPRECATION") Notification.Builder(context)
+    Notification.Builder(context, channel)
 
   private fun notify(context: Context, proposal: ProposalBook.Proposal, reason: String? = null) {
     if (!canNotify(context)) return
@@ -1278,7 +1280,7 @@ object InstinctProposalCenter {
       .setPriority(@Suppress("DEPRECATION") Notification.PRIORITY_HIGH)
       .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
       .setOnlyAlertOnce(true).setAutoCancel(true)
-      .apply { if (Build.VERSION.SDK_INT >= 26) setTimeoutAfter(remaining) }
+      .setTimeoutAfter(remaining)
       .addAction(Notification.Action.Builder(null, "Confirmar", confirm).build())
       .addAction(Notification.Action.Builder(null, "Descartar", discard).build())
       .build()
@@ -1304,7 +1306,7 @@ object InstinctProposalCenter {
               .putExtra(EXTRA_UNDO_ID, undo.id).putExtra(EXTRA_UNDO_TOKEN, undo.token),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
           addAction(Notification.Action.Builder(null, "Deshacer", intent).build())
-          if (Build.VERSION.SDK_INT >= 26) setTimeoutAfter(ProposalBook.TTL_MILLIS)
+          setTimeoutAfter(ProposalBook.TTL_MILLIS)
         }
       }.build()
     runCatching { context.getSystemService(NotificationManager::class.java).notify(NOTIFICATION_BASE + proposal.id.toInt(), notification) }
@@ -1379,7 +1381,7 @@ object InstinctProposalCenter {
       .setContentText("No se ejecutó nada.")
       .setPriority(@Suppress("DEPRECATION") Notification.PRIORITY_LOW)
       .setOnlyAlertOnce(true).setAutoCancel(true)
-      .apply { if (Build.VERSION.SDK_INT >= 26) setTimeoutAfter(ProposalBook.TTL_MILLIS) }
+      .setTimeoutAfter(ProposalBook.TTL_MILLIS)
       .build()
     runCatching { context.getSystemService(NotificationManager::class.java).notify(NOT_UNDERSTOOD_ID, notification) }
   }

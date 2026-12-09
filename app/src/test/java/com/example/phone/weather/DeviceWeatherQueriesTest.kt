@@ -15,7 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class DeviceWeatherQueriesTest {
   private val app = ApplicationProvider.getApplicationContext<Context>()
   private val clock = Clock(smnTime(2026, 11, 20, 12, 40))

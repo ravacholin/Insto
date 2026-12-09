@@ -81,10 +81,8 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
     })
     readiness("notifications.media", InstinctReadiness.Capability.NOTIFICATION_LISTENER)
     val listener = ComponentName(app, NotificationAccessService::class.java)
-    fun listenerGranted() = if (Build.VERSION.SDK_INT >= 27) {
+    fun listenerGranted() =
       app.getSystemService(NotificationManager::class.java)?.isNotificationListenerAccessGranted(listener) == true
-    } else Settings.Secure.getString(app.contentResolver, "enabled_notification_listeners").orEmpty()
-      .split(':').any { ComponentName.unflattenFromString(it) == listener }
     add(HealthCheck("notifications.listener", "Lectura de notificaciones", recovery = {
       check(listenerGranted())
       NotificationListenerService.requestRebind(listener)
@@ -280,7 +278,6 @@ internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealth
     HealthCheck("screen.capture", "Captura de pantalla para Instinct") {
       val accessibility = com.example.assist.PingAutoSendAccessibilityService
       when {
-        Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> status(HealthCode.UNSUPPORTED)
         !com.example.assist.ScreenshotSettings(app).enabled() -> optional(false)
         !accessibility.isEnabled(app) -> permission(false)
         !accessibility.isConnected() -> status(HealthCode.PROVIDER_DOWN, authorized = true)

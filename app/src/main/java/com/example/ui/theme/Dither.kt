@@ -2,8 +2,6 @@ package com.example.ui.theme
 
 import android.graphics.RenderEffect
 import android.graphics.RuntimeShader
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.runtime.State
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -14,16 +12,15 @@ import androidx.compose.ui.unit.dp
 
 /**
  * «Disolución en tramado» (1.49.0): [progress] 0 is the content whole, 1 gone, through a 1-bit ordered (Bayer) dither
- * whose cells go out from the top left to the bottom right while they grow from 1 px to [MAX_CELL]. Android 13 and
- * later; before that, or if the shader does not compile, nothing changes. The shader is made once; each frame only
+ * whose cells go out from the top left to the bottom right while they grow from 1 px to [MAX_CELL]. If the shader
+ * does not compile, nothing changes. The shader is made once; each frame only
  * sets its uniforms and makes a new render effect (cheap). At 0, no render effect at all: nothing is paid at rest.
  */
 fun Modifier.dither(progress: State<Float>?): Modifier {
-  if (progress == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
+  if (progress == null) return this
   return dither33(progress)
 }
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private fun Modifier.dither33(progress: State<Float>): Modifier = composed {
   val shader = remember { runCatching { RuntimeShader(DITHER_AGSL) }.getOrNull() } ?: return@composed Modifier
   Modifier.graphicsLayer {

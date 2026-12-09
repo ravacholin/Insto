@@ -33,7 +33,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingPhoneRoutingTest {
   @Before fun installClock() {
     val app = ApplicationProvider.getApplicationContext<Application>()

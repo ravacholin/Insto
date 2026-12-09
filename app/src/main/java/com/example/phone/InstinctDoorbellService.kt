@@ -683,8 +683,7 @@ object InstinctDoorbell {
     val job = when {
       kind == KIND_INFORM || kind == KIND_TAKE -> builder().setBackoffCriteria(BACKOFF_MILLIS, JobInfo.BACKOFF_POLICY_EXPONENTIAL).build()
       delayMillis != null -> builder().setMinimumLatency(delayMillis).build()
-      Build.VERSION.SDK_INT >= 31 -> builder().setExpedited(true).build()
-      else -> builder().build()
+      else -> builder().setExpedited(true).build()
     }
     // An expedited job over its quota is refused: a common one then.
     if (runCatching { scheduler.schedule(job) }.getOrDefault(JobScheduler.RESULT_FAILURE) != JobScheduler.RESULT_SUCCESS && delayMillis == null)

@@ -26,10 +26,10 @@ android {
 
   defaultConfig {
     applicationId = "com.aistudio.pingassist.qvrtkm"
-    minSdk = 24
+    minSdk = 33
     targetSdk = 36
-    versionCode = 79
-    versionName = "1.57.0"
+    versionCode = 80
+    versionName = "1.58.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

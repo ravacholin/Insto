@@ -3,7 +3,6 @@ package com.example.clock
 import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioManager
-import android.os.Build
 import android.util.Log
 import com.example.phone.DurableFiles
 import java.io.File
@@ -55,7 +54,7 @@ internal object TimerAlarmVolume {
       if (audio.isVolumeFixed) return
       val max = audio.getStreamMaxVolume(STREAM)
       val current = audio.getStreamVolume(STREAM)
-      val muted = Build.VERSION.SDK_INT >= 23 && audio.isStreamMute(STREAM)
+      val muted = audio.isStreamMute(STREAM)
       if (muted) runCatching { audio.adjustStreamVolume(STREAM, AudioManager.ADJUST_UNMUTE, 0) }
       val target = raisedVolume(current, max, muted) ?: return
       // Record the override before changing it, so the next process can undo an interrupted ring.
@@ -70,7 +69,7 @@ internal object TimerAlarmVolume {
     runCatching {
       val manager = context.getSystemService(NotificationManager::class.java) ?: return
       val filter = manager.currentInterruptionFilter
-      val categories = if (Build.VERSION.SDK_INT >= 28) manager.notificationPolicy?.priorityCategories else null
+      val categories = manager.notificationPolicy?.priorityCategories
       if (!blocksAlarms(filter, categories)) return
       if (!manager.isNotificationPolicyAccessGranted) {
         Log.w(TAG, "«No molestar» silencia las alarmas e Insto no tiene acceso para dejarlas pasar")

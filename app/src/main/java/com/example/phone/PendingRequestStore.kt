@@ -11,7 +11,6 @@ import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
-import android.os.Build
 import java.io.File
 import java.util.UUID
 import org.json.JSONArray
@@ -209,7 +208,7 @@ object PendingRequestNotice {
   private fun show(app: Context, notice: PendingRequests.Notice): Boolean {
     if (!InstinctProposalCenter.canNotify(app, InstinctProposalCenter.NOTICE_CHANNEL_ID)) return false
     val manager = app.getSystemService(NotificationManager::class.java) ?: return false
-    if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+    manager.createNotificationChannel(
       NotificationChannel(CHANNEL_ID, "Insto · pedidos en espera", NotificationManager.IMPORTANCE_LOW).apply {
         description = "Aviso silencioso cuando vuelve Internet y hay un pedido que quedó sin hacer."
         setSound(null, null)
@@ -230,7 +229,6 @@ object PendingRequestNotice {
       .setContentTitle(text).setOnlyAlertOnce(true).setAutoCancel(true).setContentIntent(open)
       .addAction(Notification.Action.Builder(null, "Hacer ahora", run).build())
       .addAction(Notification.Action.Builder(null, "Descartar", discard).build())
-      .apply { if (Build.VERSION.SDK_INT < 26) @Suppress("DEPRECATION") setPriority(Notification.PRIORITY_LOW) }
       .build()
     return runCatching { manager.notify(NOTIFICATION_ID, notification) }.isSuccess
   }

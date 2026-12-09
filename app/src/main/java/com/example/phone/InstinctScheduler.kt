@@ -6,7 +6,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import java.io.File
 import java.util.Calendar
 import java.util.UUID
@@ -394,7 +393,7 @@ object InstinctScheduler {
   private fun setAlarm(context: Context, order: ScheduledOrder, arm: Boolean) {
     val manager = context.getSystemService(AlarmManager::class.java) ?: return
     if (!arm) { manager.cancel(pendingIntent(context, order)); return }
-    val exact = Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()
+    val exact = manager.canScheduleExactAlarms()
     val intent = pendingIntent(context, order, exact)
     runCatching {
       if (exact) manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, order.fireAt, intent)

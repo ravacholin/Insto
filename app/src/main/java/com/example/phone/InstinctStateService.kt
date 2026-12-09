@@ -319,7 +319,6 @@ internal class InstinctStateWatcher(private val context: Context) {
   }
   private var stopPlayback: (() -> Unit)? = null
 
-  @androidx.annotation.RequiresApi(26)
   private fun watchPlayback(audio: AudioManager): () -> Unit {
     val callback = object : AudioManager.AudioPlaybackCallback() {
       override fun onPlaybackConfigChanged(configs: MutableList<android.media.AudioPlaybackConfiguration>?) {
@@ -345,8 +344,7 @@ internal class InstinctStateWatcher(private val context: Context) {
       addAction(Intent.ACTION_BATTERY_CHANGED)
     }
     runCatching {
-      if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-      else context.registerReceiver(receiver, filter)
+      context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
     }
     runCatching {
       val packageFilter = IntentFilter().apply {
@@ -355,15 +353,14 @@ internal class InstinctStateWatcher(private val context: Context) {
         addAction(Intent.ACTION_PACKAGE_CHANGED)
         addDataScheme("package")
       }
-      if (android.os.Build.VERSION.SDK_INT >= 33) context.registerReceiver(packages, packageFilter, Context.RECEIVER_NOT_EXPORTED)
-      else context.registerReceiver(packages, packageFilter)
+      context.registerReceiver(packages, packageFilter, Context.RECEIVER_NOT_EXPORTED)
     }
     runCatching {
       val audio = context.getSystemService(AudioManager::class.java)
       headphones.clear()
       audio?.getDevices(AudioManager.GET_DEVICES_OUTPUTS)?.filter { InstinctAudioDevices.headphones(it.type) }?.forEach { headphones += it.id }
       audio?.registerAudioDeviceCallback(devices, handler)
-      if (android.os.Build.VERSION.SDK_INT >= 26 && audio != null) stopPlayback = watchPlayback(audio)
+      if (audio != null) stopPlayback = watchPlayback(audio)
     }
     runCatching { context.getSystemService(android.net.ConnectivityManager::class.java)?.registerDefaultNetworkCallback(network) }
     watchCalendar()

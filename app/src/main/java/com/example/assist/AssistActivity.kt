@@ -320,7 +320,7 @@ class AssistActivity : ComponentActivity() {
           viewModel.onFloatingNotificationsPermission(granted)
         }
         LaunchedEffect(state.needsNotifications) {
-          if (state.needsNotifications && android.os.Build.VERSION.SDK_INT >= 33) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+          if (state.needsNotifications) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
         val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
           viewModel.onFloatingContactsPermission(granted)
@@ -685,7 +685,6 @@ class AssistActivity : ComponentActivity() {
     if (!viewModel.claimUnlockRequest(operation)) return
     val keyguard = getSystemService(android.app.KeyguardManager::class.java)
     if (keyguard == null || !keyguard.isKeyguardLocked) { viewModel.onUnlockResult(operation, true); return }
-    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) { viewModel.onUnlockResult(operation, false); return }
     keyguard.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
       override fun onDismissSucceeded() = viewModel.onUnlockResult(operation, true)
       override fun onDismissCancelled() = viewModel.onUnlockResult(operation, false)
@@ -698,28 +697,23 @@ class AssistActivity : ComponentActivity() {
     incoming?.removeExtra(EXTRA_SCREEN_INVOCATION)
   }
 
-  // A light blur behind the panel where the system allows it (Android 12+, 1.41.0). The listener answers at once with
+  // A light blur behind the panel where the system allows it (1.41.0). The listener answers at once with
   // the current state and again when the system turns cross-window blur off (battery saver, for one); without blur
   // only the panel's veil stays.
   private val blurListener = java.util.function.Consumer<Boolean> { enabled -> applyBlur(enabled) }
 
   override fun onAttachedToWindow() {
     super.onAttachedToWindow()
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-      // Never let the blur keep the panel from opening (an emulator or a test window without the service).
-      runCatching { windowManager.addCrossWindowBlurEnabledListener(blurListener) }
-    }
+    // Never let the blur keep the panel from opening (an emulator or a test window without the service).
+    runCatching { windowManager.addCrossWindowBlurEnabledListener(blurListener) }
   }
 
   override fun onDetachedFromWindow() {
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S) {
-      runCatching { windowManager.removeCrossWindowBlurEnabledListener(blurListener) }
-    }
+    runCatching { windowManager.removeCrossWindowBlurEnabledListener(blurListener) }
     super.onDetachedFromWindow()
   }
 
   private fun applyBlur(enabled: Boolean) {
-    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S) return
     if (enabled) {
       window.attributes = window.attributes.apply { blurBehindRadius = BLUR_BEHIND_RADIUS_PX }
       window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)

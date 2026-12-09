@@ -40,7 +40,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingAvailabilityRegressionTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
   @Before fun attachProvider() { Robolectric.buildContentProvider(FileProvider::class.java).create() }

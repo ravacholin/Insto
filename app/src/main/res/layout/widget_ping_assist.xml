@@ -23,7 +23,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Insto"
+            android:text="@string/app_name"
             android:textColor="#8A8A8A"
             android:fontFamily="monospace"
             android:letterSpacing="0.12"
@@ -36,7 +36,7 @@
             android:layout_height="wrap_content"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Elegir contacto"
+            android:text="@string/widget_choose_contact"
             android:textColor="#FFFFFF"
             android:textSize="15sp"
             android:textStyle="bold" />

@@ -8,7 +8,6 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.database.ContentObserver
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -44,9 +43,9 @@ class TemporaryModeService:Service() {
   /** The ongoing notice, with the end time when the lease is known (a voice correction updates it). */
   fun notification(context:Context,lease:ModeLease?):Notification {
    val nm=context.getSystemService(NotificationManager::class.java)
-   if(Build.VERSION.SDK_INT>=26)nm.createNotificationChannel(NotificationChannel("temporary-mode","Insto · modo temporal",NotificationManager.IMPORTANCE_LOW))
+   nm.createNotificationChannel(NotificationChannel("temporary-mode","Insto · modo temporal",NotificationManager.IMPORTANCE_LOW))
    val end=PendingIntent.getService(context,0,Intent(context,TemporaryModeService::class.java).setAction("END"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-   val builder=if(Build.VERSION.SDK_INT>=26)Notification.Builder(context,"temporary-mode") else @Suppress("DEPRECATION") Notification.Builder(context)
+   val builder=Notification.Builder(context,"temporary-mode")
    val restore=lease?.let { "Restauración a las ${java.text.SimpleDateFormat("H:mm",java.util.Locale.ROOT).format(java.util.Date(it.expiresAt))}" }
     ?: "Restauración programada"
    return builder.setSmallIcon(android.R.drawable.ic_lock_silent_mode).setContentTitle("Modo temporal de Insto activo")

@@ -278,6 +278,29 @@ object RainAlertRules {
 
   /** «7:30». */
   fun clock(minuteOfDay: Int) = "%d:%02d".format(Locale.ROOT, minuteOfDay / 60, minuteOfDay % 60)
+
+  /** 1.58.0: after a forecast without data, one retry this much later at the latest (or sooner, when the network returns). */
+  const val RETRY_MILLIS = 15 * 60_000L
+  /** The forecast's own budget, well inside the receiver's ([RECEIVER_BUDGET_MILLIS]). */
+  const val FORECAST_BUDGET_MILLIS = 15_000L
+  /** All the work of one broadcast ends before this, far from Android's limit for a background receiver. */
+  const val RECEIVER_BUDGET_MILLIS = 20_000L
+
+  /**
+   * What an attempt leaves (1.58.0). [markDay]: today's notice is handled (sent, dry, or no data after the one retry);
+   * [retryAt]: when to try again, only after a first attempt without data.
+   */
+  data class Attempt(val markDay: Boolean, val retryAt: Long?)
+
+  /** The day is marked only once there is an answer, or when the one retry also had none. Never before asking. */
+  fun afterAttempt(outcome: Outcome, wasRetry: Boolean, now: Long): Attempt = when (outcome) {
+    is Outcome.Warn, Outcome.Dry -> Attempt(markDay = true, retryAt = null)
+    Outcome.NoData -> if (wasRetry) Attempt(markDay = true, retryAt = null) else Attempt(markDay = false, retryAt = now + RETRY_MILLIS)
+  }
+
+  /** A pending retry runs once its time came, or sooner when the first attempt was offline and the network is back. */
+  fun retryNow(retryAt: Long, offlineAtFailure: Boolean, online: Boolean, now: Long): Boolean =
+    now >= retryAt || offlineAtFailure && online
 }
 
 /**
@@ -297,7 +320,17 @@ data class ProactiveState(
   val current: Current? = null,
   /** The day whose rain notice was sent or skipped. */
   val rainDay: String = "",
+  /** 1.58.0: the day of a first attempt without data, and when its one retry is due (0: none pending). */
+  val rainRetryDay: String = "",
+  val rainRetryAt: Long = 0L,
+  /** Whether that first attempt had no network: then the network's return brings the retry forward. */
+  val rainRetryOffline: Boolean = false,
+  /** 1.58.0: the holiday (its date) whose evening notice was already posted: at most one per holiday. */
+  val holidayNotified: String = "",
 ) {
+  /** Today's retry, still pending. */
+  fun rainRetryPending(today: String): Boolean = rainRetryDay == today && rainRetryAt > 0L
+
   /** The suggestion on screen: [scene], with [endsAt] (the event's end) or [defaultMinutes], valid until [validUntil]. */
   data class Current(val scene: String, val endsAt: Long?, val defaultMinutes: Int, val validUntil: Long)
 
@@ -330,6 +363,8 @@ data class ProactiveState(
   fun encode(): String = JSONObject().put("v", 1).put("day", day).put("sceneShown", sceneShown)
     .put("suggested", JSONArray(suggested.toList())).put("dismissed", JSONArray(dismissed.toList()))
     .put("endedAt", JSONObject(endedAt)).put("presence", JSONObject(presence)).put("rainDay", rainDay)
+    .put("rainRetryDay", rainRetryDay).put("rainRetryAt", rainRetryAt).put("rainRetryOffline", rainRetryOffline)
+    .put("holidayNotified", holidayNotified)
     .apply {
       current?.let { put("current", JSONObject().put("scene", it.scene).put("defaultMinutes", it.defaultMinutes)
         .put("validUntil", it.validUntil).apply { it.endsAt?.let { end -> put("endsAt", end) } }) }
@@ -346,7 +381,8 @@ data class ProactiveState(
         Current(it.optString("scene"), if (it.has("endsAt")) it.optLong("endsAt") else null, it.optInt("defaultMinutes"), it.optLong("validUntil"))
       }?.takeIf { it.scene.isNotBlank() }
       return ProactiveState(o.optString("day"), o.optInt("sceneShown"), strings("suggested"), strings("dismissed"),
-        longs("endedAt"), longs("presence"), current, o.optString("rainDay"))
+        longs("endedAt"), longs("presence"), current, o.optString("rainDay"), o.optString("rainRetryDay"),
+        o.optLong("rainRetryAt"), o.optBoolean("rainRetryOffline"), o.optString("holidayNotified"))
     }
 
     /** «2026-12-07» in [zone]. */

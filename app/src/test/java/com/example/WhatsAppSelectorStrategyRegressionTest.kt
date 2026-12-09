@@ -25,7 +25,7 @@ import org.robolectric.util.ReflectionHelpers
 
 /** The service with the ordered selector strategies: exact labels without IDs, ambiguity, events and metrics. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 @LooperMode(LooperMode.Mode.PAUSED)
 class WhatsAppSelectorStrategyRegressionTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
@@ -59,8 +59,7 @@ class WhatsAppSelectorStrategyRegressionTest {
     *sends.map { node(pkg, desc = "Enviar", clickable = true, bounds = it) }.toTypedArray(),
   )
 
-  private fun service() = ReflectionHelpers.getStaticField<PingAutoSendAccessibilityService>(
-    PingAutoSendAccessibilityService::class.java, "connectedInstance")
+  private fun service() = PingAutoSendAccessibilityService.connectedForTest()!!
 
   private fun armText(pkg: String): Long {
     AutoSendCoordinator.arm(pkg, recipientName = "Instinct", recipientPhone = "+447700900123", expectedText = draft)

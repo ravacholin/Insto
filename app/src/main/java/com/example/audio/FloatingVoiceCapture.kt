@@ -47,6 +47,8 @@ class FloatingVoiceCapture internal constructor(
   private val newDetector: () -> SpeechDetector,
   private val newWriter: (File) -> FrameWriter,
   private val clock: () -> Long,
+  /** 1.58.0: true before the microphone opens, false when the capture ends ([VoiceCaptureAudioFocus]). */
+  private val audioFocus: (Boolean) -> Unit = {},
 ) : FloatingAudioCapture {
   constructor(context: Context) : this(
     directory = { File(context.cacheDir, "voice_notes") },
@@ -57,6 +59,11 @@ class FloatingVoiceCapture internal constructor(
       override fun close() = writer.close()
     } } },
     clock = SystemClock::elapsedRealtime,
+    audioFocus = { take ->
+      VoiceCaptureAudioFocus.install(context)
+      if (take) VoiceCaptureAudioFocus.acquire(VoiceCaptureAudioFocus.Owner.CAPTURE)
+      else VoiceCaptureAudioFocus.release(VoiceCaptureAudioFocus.Owner.CAPTURE)
+    },
   )
 
   data class Snapshot(
@@ -98,6 +105,8 @@ class FloatingVoiceCapture internal constructor(
   override fun start(): Result<Unit> = runCatching {
     cancel()
     lastSnapshot = Snapshot()
+    // Other audio pauses before the microphone opens; a denied focus still records.
+    audioFocus(true)
     val session = Session(openInput(), speculationListener, initialListen ?: VoiceSessionPolicy.INITIAL_LISTEN_MS)
     active = session
     val detector = newDetector()
@@ -122,7 +131,7 @@ class FloatingVoiceCapture internal constructor(
       detector.close()
       throw failure
     }
-  }.onFailure { cancel() }
+  }.onFailure { cancel(); audioFocus(false) }
 
   private fun capture(session: Session, detector: SpeechDetector) {
     val policy = VoiceSessionPolicy(session.initialListenMs)
@@ -212,6 +221,7 @@ class FloatingVoiceCapture internal constructor(
   /** Blocking finalization: the ViewModel must call this on Dispatchers.IO. */
   override fun finish(): RecordedAudio? {
     val session = detach() ?: return null
+    audioFocus(false)
     session.keepPending = true
     stopInput(session)
     awaitRelease(session)
@@ -224,6 +234,7 @@ class FloatingVoiceCapture internal constructor(
 
   override fun cancel() {
     val session = detach() ?: return
+    audioFocus(false)
     session.cancelled = true
     stopInput(session) // Stop the microphone immediately; discard the file off Main.
     thread(name = "InstinctVoiceDiscard") {
@@ -331,7 +342,7 @@ class FloatingVoiceCapture internal constructor(
         override fun read(buffer: ShortArray, offset: Int, size: Int) =
           device.read(buffer, offset, size, AudioRecord.READ_BLOCKING)
         override val silenced: Boolean get() =
-          android.os.Build.VERSION.SDK_INT >= 29 && device.activeRecordingConfiguration?.isClientSilenced == true
+          device.activeRecordingConfiguration?.isClientSilenced == true
         override fun stop() = device.stop()
         override fun release() = device.release()
       }

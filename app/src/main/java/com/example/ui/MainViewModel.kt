@@ -7,7 +7,7 @@ import android.content.Intent
 import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Handler
 import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
@@ -384,6 +384,19 @@ class MainViewModel @JvmOverloads constructor(
     show = { floatingState.value = floatingState.value.copy(recent = it?.copy(blocked = structuredBlock())) })
 
   init {
+    // 1.58.0 ([com.example.audio.VoiceCaptureAudioFocus]): the focus taken by a capture lasts the whole interaction.
+    // Back at rest (or with audio kept) the panel lets go; a spoken answer or a follow-up listening within the grace
+    // keeps it. Typing instead of speaking gives it back at once.
+    viewModelScope.launch {
+      floatingState.collect { state ->
+        when (state.mode) {
+          FloatingMode.IDLE, FloatingMode.AUDIO_READY ->
+            com.example.audio.VoiceCaptureAudioFocus.release(com.example.audio.VoiceCaptureAudioFocus.Owner.INTERACTION)
+          FloatingMode.TYPING -> com.example.audio.VoiceCaptureAudioFocus.releaseAll()
+          else -> Unit
+        }
+      }
+    }
     // The rules the person activated in the Centro de salud (1.40.0), read once off the main thread.
     viewModelScope.launch(audioDispatcher) { runCatching { com.example.phone.ActivatedRules.load(getApplication()) } }
     // The history's buttons follow the same rule [runStructured] applies ([structuredBlock]): never enabled while the
@@ -754,6 +767,11 @@ class MainViewModel @JvmOverloads constructor(
   /** «¿Cómo viene el día?» (1.39.0): one card built on the phone ([DayBriefingPanel]). */
   private val briefings by lazy {
     DayBriefingPanel(getApplication(), viewModelScope, weather, { floatingGeneration }, { floatingState.value },
+      { floatingState.value = it }, { sessions.transition(floatingGeneration, it) })
+  }
+  /** «¿Cuándo es el próximo feriado?» (1.58.0): one card built on the phone ([HolidayPanel]). */
+  private val holidays by lazy {
+    HolidayPanel(getApplication(), viewModelScope, { floatingGeneration }, { floatingState.value },
       { floatingState.value = it }, { sessions.transition(floatingGeneration, it) })
   }
   /** «Sugerencias según tus hábitos» (1.39.0): [HabitSuggestionsPanel]. */
@@ -1877,6 +1895,8 @@ class MainViewModel @JvmOverloads constructor(
       if (NowStrip.parseVoice(text)) { nowPanel.answer(); return true }
       // «¿Cómo viene el día?» (1.39.0): the whole phrase only; «¿qué tengo hoy?» stays the agenda query.
       com.example.phone.DayBriefingParser.parse(text)?.let { briefings.answer(it); return true }
+      // Feriados (1.58.0): the whole phrase only, answered from the cached list of ArgentinaDatos.
+      com.example.phone.HolidayQuestion.parse(text)?.let { holidays.answer(it); return true }
       // Notas y listas (1.40.0): on the phone only, never a model, Instinct, the log nor the mailbox.
       // «Abrí los ajustes del clima», «configurá los lugares» (1.40.0): Insto's own Ajustes, on the phone.
       if (openSettingsByVoice(text)) return true
@@ -2290,7 +2310,7 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun openChatGptSearch(query: String, onDispatched: () -> Unit) {
     if (offlinePipeline) { needsInternet(); return }
-    val url = Uri.parse("https://chatgpt.com/").buildUpon()
+    val url = "https://chatgpt.com/".toUri().buildUpon()
       .appendQueryParameter("q", query)
       .appendQueryParameter("hints", "search")
       .build()
@@ -2503,8 +2523,7 @@ class MainViewModel @JvmOverloads constructor(
     val app = getApplication<Application>()
     val proposal = InstinctProposalCenter.book.pending().firstOrNull { it.id == id && it.token == token }
     if (proposal != null && app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true &&
-      !com.example.phone.LockScreenPolicy.runsLocked(proposal.command) &&
-      android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+      !com.example.phone.LockScreenPolicy.runsLocked(proposal.command)) {
       sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
       holdForUnlock("Desbloqueá el teléfono para revisar la propuesta de Instinct.",
         cancelled = { InstinctProposalCenter.handBack(app, proposal) }) {
@@ -2837,6 +2856,7 @@ class MainViewModel @JvmOverloads constructor(
     decidingRequest = false
     transcribingAudio = false
     floatingSession.discardCapture()
+    com.example.audio.VoiceCaptureAudioFocus.releaseAll()
     actionResults.forget()
     floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null, instinctChoice = null, instinctChecking = false)
   }
@@ -3022,6 +3042,7 @@ class MainViewModel @JvmOverloads constructor(
     nowPanel.forget()
     followUps.dismissed()
     answerSpeech.stop()
+    com.example.audio.VoiceCaptureAudioFocus.releaseAll()
     contextPanel.detach()
     floatingState.value = floatingState.value.copy(contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null)
     floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, confirmHold = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
@@ -3036,6 +3057,8 @@ class MainViewModel @JvmOverloads constructor(
     if (!attachingScreenshot) clearScreenshot()
     floatingJob?.cancel()
     floatingJob = null
+    // The capture's audio focus stays while the request is interpreted and answered (released at rest).
+    com.example.audio.VoiceCaptureAudioFocus.extend(com.example.audio.VoiceCaptureAudioFocus.Owner.INTERACTION)
     // A speculation of this capture may replace the final upload; a retry of retained audio, or a voice request for
     // a screenshot, never uses one.
     val speculation = if (pendingFloatingAudio == null && !attachingScreenshot) floatingSession.takeSpeculation(floatingGeneration)
