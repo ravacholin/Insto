@@ -86,6 +86,17 @@ class LiveUpdateNotificationTest {
     assertNotNull(published())
   }
 
+  @Test fun startingTheStopwatchChecksThatAndroidShowsIt() {
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    assertEquals("Cronómetro en marcha.", LocalClockController.stopwatch(app, StopwatchOp.START, confirmed = false).message)
+    assertNotNull(manager.activeNotifications.singleOrNull { it.id == LiveUpdates.STOPWATCH_NOTIFICATION_ID })
+    LocalClockController.stopwatch(app, StopwatchOp.RESET, confirmed = true)
+
+    shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val blocked = LocalClockController.stopwatch(app, StopwatchOp.START, confirmed = false).message
+    assertTrue(blocked, blocked.startsWith("Cronómetro en marcha. No lo vas a ver en las notificaciones"))
+  }
+
   private fun control(operation: TimerOp, id: String, seconds: Int = 0) {
     LocalClockController.control(app, PhoneCommand.TimerControl(operation, seconds = seconds, id = id))
   }
