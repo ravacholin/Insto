@@ -130,14 +130,14 @@ object LocalClockController {
   fun list(context: Context): PhoneActionResult = synchronized(lock) { done(ClockSpeech.timers(LocalClockStore(context).timers(), now(context))) }
 
   /**
-   * 1.59.2: on a start or a resume, the stopwatch's notification is published at once and checked; if Android does not
-   * show it, the reply says why ([com.example.phone.LiveUpdates.stopwatchProblem]), outside [lock].
+   * 1.59.2: on a start or a resume, the stopwatch's notification is published at once, outside [lock]; when it cannot
+   * show (notifications blocked, a switch off), the reply says why ([com.example.phone.LiveUpdates.stopwatchProblem]).
    */
   fun stopwatch(context: Context, operation: StopwatchOp, confirmed: Boolean): PhoneActionResult {
     val result = changeStopwatch(context, operation, confirmed)
     if ((operation != StopwatchOp.START && operation != StopwatchOp.RESUME) || !result.verifiedLocally) return result
     val problem = runCatching { com.example.phone.LiveUpdates.stopwatchProblem(context) }
-      .getOrElse { "Pero no pude comprobar su notificación (${it::class.java.simpleName}: ${it.message?.take(160)})." }
+      .getOrElse { "No pude publicar su notificación (${it::class.java.simpleName}: ${it.message?.take(160)})." }
     return if (problem == null) result else result.copy(message = result.message + " " + problem)
   }
 

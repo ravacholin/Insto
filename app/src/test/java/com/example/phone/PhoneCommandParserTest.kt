@@ -44,6 +44,8 @@ class PhoneCommandParserTest {
   }
   @Test fun localActions() {
     assertEquals(PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.START)), parser.parse("iniciá el cronómetro"))
+    for (text in listOf("poné el cronómetro en cero", "poné a cero el cronómetro", "reiniciá el cronómetro", "resetea el cronómetro"))
+      assertEquals(text, PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.RESET)), parser.parse(text))
     assertEquals(PhoneRoute.Local(PhoneCommand.Torch(true)), parser.parse("prendé la linterna"))
     assertEquals(PhoneRoute.Local(PhoneCommand.Volume(VolumeOp.SET, 50)), parser.parse("poné el volumen al cincuenta por ciento"))
     assertEquals(PhoneRoute.Local(PhoneCommand.OpenApp("spotify")), parser.parse("abrí Spotify"))
