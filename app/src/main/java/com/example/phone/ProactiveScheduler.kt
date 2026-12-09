@@ -38,8 +38,11 @@ class ProactiveSettings(context: Context) {
   fun setHolidays(on: Boolean) = prefs.edit { putBoolean("holidays", on) }
   fun holidayMinute(): Int = prefs.getInt("holidays.minute", Holidays.DEFAULT_NOTICE_MINUTE).coerceIn(0, 24 * 60 - 1)
   fun setHolidayMinute(minute: Int) = prefs.edit { putInt("holidays.minute", minute.coerceIn(0, 24 * 60 - 1)) }
+  /** 1.61.0: the reverse notice, the evening before a working day without an alarm; off by default, at the same time. */
+  fun workdayAlarmOn(): Boolean = prefs.getBoolean("holidays.workday", false)
+  fun setWorkdayAlarm(on: Boolean) = prefs.edit { putBoolean("holidays.workday", on) }
   /** Anything that needs the proactive alarm. */
-  fun anyOn(): Boolean = scenesOn() || rainOn() || holidaysOn()
+  fun anyOn(): Boolean = scenesOn() || rainOn() || holidaysOn() || workdayAlarmOn()
 
   fun rain(): RainSettings = RainSettings(
     prefs.getInt("rain.alert", 7 * 60 + 30).coerceIn(0, 24 * 60 - 1),
@@ -69,6 +72,7 @@ object ProactiveScheduler {
   const val ACTION_DISMISS_SCENE = "com.example.phone.PROACTIVE_DISMISS_SCENE"
   const val ACTION_DISMISS_RAIN = "com.example.phone.PROACTIVE_DISMISS_RAIN"
   const val ACTION_DISMISS_HOLIDAY = "com.example.phone.PROACTIVE_DISMISS_HOLIDAY"
+  const val ACTION_DISMISS_WORKDAY = "com.example.phone.PROACTIVE_DISMISS_WORKDAY"
   const val EXTRA_SCENE = "scene"
   const val EXTRA_ENDS_AT = "endsAt"
   const val EXTRA_MINUTES = "minutes"
@@ -79,6 +83,7 @@ object ProactiveScheduler {
   const val SCENE_NOTIFICATION = 46_001
   const val RAIN_NOTIFICATION = 46_002
   const val HOLIDAY_NOTIFICATION = 46_003
+  const val WORKDAY_NOTIFICATION = 46_004
   /** The real time; tests replace it. */
   internal var clock: () -> Long = System::currentTimeMillis
 
@@ -163,7 +168,8 @@ object ProactiveScheduler {
     val wakes = ArrayList<Long>()
     if (settings.scenesOn()) scenes(app, now)?.let(wakes::add) else { syncPlaces(app, emptySet()); watchNetwork(app, false) }
     if (settings.rainOn()) rain(app, settings.rain(), now)?.let(wakes::add) else watchRainNetwork(app, false)
-    if (settings.holidaysOn()) runCatching { holiday(app, settings.holidayMinute(), now) }
+    if (settings.holidaysOn() || settings.workdayAlarmOn())
+      runCatching { holiday(app, settings.holidaysOn(), settings.workdayAlarmOn(), settings.holidayMinute(), now) }
       .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()?.let(wakes::add)
     arm(app, wakes.filter { it > now }.minOrNull())
   }
@@ -216,9 +222,10 @@ object ProactiveScheduler {
   /**
    * The evening before a holiday or a non-working day (1.58.0): «Mañana es feriado (…) y tenés una alarma a las 7:00»,
    * when the next alarm Android knows ([AlarmManager.getNextAlarmClock]) falls tomorrow. Never changes the alarm; at
-   * most one notice per holiday, marked before it is posted. The list is refreshed here once a week.
+   * most one notice per holiday, marked before it is posted. The list is refreshed here once a week. 1.61.0: with
+   * [workday], also the reverse, «Mañana es día laborable y no tenés ninguna alarma puesta» ([Holidays.missingAlarm]).
    */
-  private fun holiday(app: Context, noticeMinute: Int, now: Long): Long {
+  private fun holiday(app: Context, holidays: Boolean, workday: Boolean, noticeMinute: Int, now: Long): Long {
     val zone = java.time.ZoneId.systemDefault()
     val local = java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(now), zone)
     val snapshot = HolidayStore.read(app)
@@ -230,11 +237,18 @@ object ProactiveScheduler {
     }
     val alarm = runCatching { app.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime }.getOrNull()
       ?.let { java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), zone) }
-    val notice = Holidays.notice(snapshot.list, local, noticeMinute, alarm, state(app).holidayNotified)
+    val before = state(app)
+    val notice = if (holidays) Holidays.notice(snapshot.list, local, noticeMinute, alarm, before.holidayNotified) else null
     if (notice != null) {
       update(app) { it.copy(holidayNotified = notice.key) }
       notifyHoliday(app, notice)
       count(app, LocalCounters.Key.HOLIDAY_NOTICE_SHOWN)
+    }
+    val missing = if (workday) Holidays.missingAlarm(snapshot.list, snapshot.years, local, noticeMinute, alarm, before.workdayNotified) else null
+    if (missing != null) {
+      update(app) { it.copy(workdayNotified = missing.key) }
+      notifyWorkday(app, missing)
+      count(app, LocalCounters.Key.WORKDAY_ALARM_SHOWN)
     }
     return Holidays.nextNoticeCheck(local, noticeMinute).atZone(zone).toInstant().toEpochMilli()
   }
@@ -242,6 +256,11 @@ object ProactiveScheduler {
   fun holidayDismissed(context: Context) {
     count(context.applicationContext, LocalCounters.Key.HOLIDAY_NOTICE_DISMISSED)
     runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(HOLIDAY_NOTIFICATION) }
+  }
+
+  fun workdayDismissed(context: Context) {
+    count(context.applicationContext, LocalCounters.Key.WORKDAY_ALARM_DISMISSED)
+    runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(WORKDAY_NOTIFICATION) }
   }
 
   /** One rain attempt at a time in this process: two evaluations never ask (or notify) twice. */
@@ -388,7 +407,8 @@ object ProactiveScheduler {
       enableVibration(false)
     })
     manager.createNotificationChannel(NotificationChannel(HOLIDAY_CHANNEL, "Insto · feriados", NotificationManager.IMPORTANCE_LOW).apply {
-      description = "La noche anterior a un feriado, si tenés una alarma para ese día. Nunca cambia la alarma."
+      description = "La noche anterior a un feriado, si tenés una alarma para ese día, o a un día laborable sin alarma. " +
+        "Nunca cambia la alarma."
       setSound(null, null)
       enableVibration(false)
     })
@@ -464,6 +484,27 @@ object ProactiveScheduler {
       .build()
     runCatching { manager.notify(HOLIDAY_NOTIFICATION, notification) }
   }
+
+  private fun notifyWorkday(app: Context, notice: Holidays.MissingAlarm) {
+    val manager = app.getSystemService(NotificationManager::class.java) ?: return
+    if (!allowed(app)) return
+    channels(manager)
+    val clock = PendingIntent.getActivity(app, 4641, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val dismiss = PendingIntent.getBroadcast(app, 4642, Intent(app, ProactiveReceiver::class.java).setAction(ACTION_DISMISS_WORKDAY),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val notification = NotificationCompat.Builder(app, HOLIDAY_CHANNEL)
+      .setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setContentTitle("Mañana es día laborable")
+      .setContentText(notice.text)
+      .setStyle(NotificationCompat.BigTextStyle().bigText(notice.text))
+      .setPriority(NotificationCompat.PRIORITY_LOW).setSilent(true)
+      .setContentIntent(clock).setDeleteIntent(dismiss).setAutoCancel(true)
+      .addAction(0, "Abrir Reloj", clock)
+      .addAction(0, "Ahora no", dismiss)
+      .build()
+    runCatching { manager.notify(WORKDAY_NOTIFICATION, notification) }
+  }
 }
 
 /** The proactive alarm, its network callback, «Ahora no» and the moments its alarm must be armed again. */
@@ -488,6 +529,7 @@ class ProactiveReceiver : BroadcastReceiver() {
               LocalCountersStore(app).flush()
             }
             ProactiveScheduler.ACTION_DISMISS_HOLIDAY -> ProactiveScheduler.holidayDismissed(app)
+            ProactiveScheduler.ACTION_DISMISS_WORKDAY -> ProactiveScheduler.workdayDismissed(app)
             else -> if (ProactiveSettings(app).anyOn()) ProactiveScheduler.evaluate(app)
           }
         }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }

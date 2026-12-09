@@ -95,6 +95,35 @@ class HolidaysTest {
     assertEquals("Mañana es día no laborable (Feriado con fines turísticos) y tenés una alarma a las 6:30", bridge!!.text)
   }
 
+  @Test fun missingAlarmTheEveningBeforeAWorkingDay() {
+    val years = setOf(2026)
+    // Monday night, Tuesday 10 November is a working day.
+    val evening = LocalDateTime.of(2026, 11, 9, 21, 0)
+    val notice = Holidays.missingAlarm(list, years, evening, Holidays.DEFAULT_NOTICE_MINUTE, null, "")
+    assertNotNull(notice)
+    assertEquals("Mañana (martes 10 de noviembre) es día laborable y no tenés ninguna alarma puesta.", notice!!.text)
+    // The next alarm after tomorrow also counts as none for tomorrow.
+    assertNotNull(Holidays.missingAlarm(list, years, evening, 21 * 60, LocalDateTime.of(2026, 11, 11, 7, 0), ""))
+    // An alarm tomorrow, or later today (tomorrow's is unknown then): nothing.
+    assertNull(Holidays.missingAlarm(list, years, evening, 21 * 60, LocalDateTime.of(2026, 11, 10, 7, 0), ""))
+    assertNull(Holidays.missingAlarm(list, years, evening, 21 * 60, LocalDateTime.of(2026, 11, 9, 23, 30), ""))
+    // Once per day, and not before the time.
+    assertNull(Holidays.missingAlarm(list, years, evening, 21 * 60, null, notice.key))
+    assertNull(Holidays.missingAlarm(list, years, evening.minusMinutes(1), 21 * 60, null, ""))
+    // Tomorrow is a holiday, a bridge, a Saturday or a Sunday: not a working day.
+    assertNull(Holidays.missingAlarm(list, years, LocalDateTime.of(2026, 11, 22, 21, 0), 21 * 60, null, ""))
+    assertNull(Holidays.missingAlarm(list, years, LocalDateTime.of(2026, 7, 9, 21, 0), 21 * 60, null, ""))
+    assertNull(Holidays.missingAlarm(list, years, LocalDateTime.of(2026, 11, 13, 21, 0), 21 * 60, null, ""))
+    assertNull(Holidays.missingAlarm(list, years, LocalDateTime.of(2026, 11, 14, 21, 0), 21 * 60, null, ""))
+    // Sunday night before a working Monday: yes.
+    assertNotNull(Holidays.missingAlarm(list, years, LocalDateTime.of(2026, 11, 15, 21, 0), 21 * 60, null, ""))
+    // Without the list of tomorrow's year, tomorrow could be a holiday: nothing.
+    assertNull(Holidays.missingAlarm(list, emptySet(), evening, 21 * 60, null, ""))
+    assertNull(Holidays.missingAlarm(list, years, LocalDateTime.of(2026, 12, 31, 21, 0), 21 * 60, null, ""))
+    // The state keeps the day notified.
+    assertEquals("2026-11-10", ProactiveState.decode(ProactiveState(workdayNotified = notice.key).encode()).workdayNotified)
+  }
+
   @Test fun nextCheckIsTodayOrTomorrowAtTheNoticeTime() {
     assertEquals(LocalDateTime.of(2026, 11, 22, 21, 0), Holidays.nextNoticeCheck(LocalDateTime.of(2026, 11, 22, 9, 0), 21 * 60))
     assertEquals(LocalDateTime.of(2026, 11, 23, 21, 0), Holidays.nextNoticeCheck(LocalDateTime.of(2026, 11, 22, 21, 0), 21 * 60))
@@ -110,6 +139,9 @@ class HolidaysTest {
 
   @Test fun questionsAreTheWholePhraseOnly() {
     assertEquals(HolidayQuestion.Next, HolidayQuestion.parse("¿Cuándo es el próximo feriado?"))
+    listOf("¿Cuál es el próximo feriado?", "¿Cuándo hay feriado?", "¿Cuándo es el siguiente feriado?", "¿Qué feriado viene?",
+      "¿Cuánto falta para el próximo feriado?", "¿Cuántos días faltan para el próximo feriado?", "Che, ¿cuándo toca feriado?",
+      "próximo feriado").forEach { assertEquals(it, HolidayQuestion.Next, HolidayQuestion.parse(it)) }
     assertEquals(HolidayQuestion.Day(1), HolidayQuestion.parse("¿Mañana es feriado?"))
     assertEquals(HolidayQuestion.Day(0), HolidayQuestion.parse("es feriado hoy"))
     assertEquals(HolidayQuestion.Weekday(DayOfWeek.MONDAY), HolidayQuestion.parse("¿El lunes es feriado?"))

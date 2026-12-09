@@ -1,3 +1,16 @@
+# Insto 1.61.0
+
+Versión Android 91. El aviso de feriados hace también lo contrario: avisa la noche anterior a un día laborable si no
+tenés ninguna alarma.
+
+- **Ajustes → Sugerencias proactivas → Día laborable sin alarma**, apagado de fábrica, a la hora del aviso de feriados
+  (21:00 de fábrica): «Mañana (martes 10 de noviembre) es día laborable y no tenés ninguna alarma puesta», con
+  «Abrir Reloj» y «Ahora no». Un aviso por día como mucho; nunca pone la alarma.
+- Día laborable: de lunes a viernes, sin feriado, puente ni día no laborable en la lista de ArgentinaDatos. Sin la lista
+  del año de mañana no avisa. Si la próxima alarma es más tarde hoy, tampoco: no se sabe si hay otra para mañana.
+- «¿Cuándo es el próximo feriado?» entiende más formas: «¿cuándo hay feriado?», «¿cuál es el siguiente feriado?»,
+  «¿qué feriado viene?», «¿cuánto falta para el próximo feriado?». Ver [LOCAL-INTENTS.md](../LOCAL-INTENTS.md).
+
 # Insto 1.60.6
 
 Versión Android 90. Tocar la notificación de un temporizador o del cronómetro abre una hoja encima de la app en la que

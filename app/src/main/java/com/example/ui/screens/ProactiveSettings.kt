@@ -52,6 +52,7 @@ internal fun ProactiveSettingsSection() {
   var rain by remember { mutableStateOf(settings.rain()) }
   var holidaysOn by remember { mutableStateOf(settings.holidaysOn()) }
   var holidayMinute by remember { mutableIntStateOf(settings.holidayMinute()) }
+  var workdayOn by remember { mutableStateOf(settings.workdayAlarmOn()) }
   var revision by remember { mutableIntStateOf(0) }
   // A permission asked in place: when it comes back, the next one missing is asked, until none is left.
   var asking by remember { mutableStateOf<List<PanelFix>>(emptyList()) }
@@ -130,7 +131,15 @@ internal fun ProactiveSettingsSection() {
     if (on) start(missing(context, scenes = false))
   }, "La noche anterior a un feriado o día no laborable, si tenés una alarma para ese día: «Mañana es feriado y tenés una " +
     "alarma a las 7:00». Nunca cambia la alarma. Lista de ArgentinaDatos, actualizada una vez por semana.")
-  if (holidaysOn) {
+  // 1.61.0: the reverse, the evening before a working day without an alarm; off by default, at the same time.
+  SettingsSwitch("Día laborable sin alarma", workdayOn, { on ->
+    workdayOn = on
+    settings.setWorkdayAlarm(on)
+    changed()
+    if (on) start(missing(context, scenes = false))
+  }, "La noche anterior a un día laborable (de lunes a viernes, sin feriado ni día no laborable), si no tenés ninguna " +
+    "alarma para ese día: «Mañana es día laborable y no tenés ninguna alarma puesta». Nunca pone la alarma.")
+  if (holidaysOn || workdayOn) {
     Fixes(remember(revision) { missing(context, scenes = false) }, ::ask)
     SettingsGroupHeader("Hora del aviso de feriados")
     ClockField(holidayMinute, "Hora (por ejemplo, 21:00)", "proactive_holiday_time") {
@@ -138,7 +147,7 @@ internal fun ProactiveSettingsSection() {
       settings.setHolidayMinute(it)
       changed()
     }
-    SettingsDescription("Un aviso por feriado como mucho.")
+    SettingsDescription("Un aviso por día como mucho. Vale también para el aviso de día laborable sin alarma.")
   }
 }
 
