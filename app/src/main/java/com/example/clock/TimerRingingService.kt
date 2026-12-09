@@ -238,7 +238,7 @@ class TimerRingingService : Service() {
     stopForeground(STOP_FOREGROUND_REMOVE)
     stopSelf()
     sendBroadcast(Intent(CHANGED).setPackage(packageName))
-    // 1.52.0: a timer that «+1 min» put back to run shows its Live Update again.
+    // 1.52.0: a timer that «+1 min» put back to run shows its ongoing notification again.
     com.example.phone.LiveUpdates.refresh(this)
   }
 

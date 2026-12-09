@@ -143,7 +143,7 @@ object UntilRules {
     listOfNotNull(capAt, eventEnd, placeCheck).filter { it > now }.minOrNull() ?: capAt
 }
 
-/** The words of «hasta que…» on the card, the «Ahora» strip and the chips. */
+/** The words of «hasta que…» on the card, the «Ahora» strip, the mode's notice and the event chips. */
 object UntilText {
   const val NO_EVENT = "No veo ningún evento ahora."
   const val NO_CALENDAR = "Para terminar con un evento, permití que Insto lea el calendario."
@@ -158,14 +158,6 @@ object UntilText {
     UntilKind.ARRIVE -> "llegues ${until.placeOf().at}"
     UntilKind.LEAVE -> "salgas ${until.placeOf().from}"
     UntilKind.HEADPHONES_OFF -> "te saques los auriculares"
-  }
-
-  /** 1.52.0: the condition in the status bar chip, a few letters: «hasta casa», «hasta salir», «auriculares». */
-  fun chip(until: UntilCondition): String = when (until.kind) {
-    UntilKind.EVENT_END -> "hasta el fin"
-    UntilKind.ARRIVE -> "hasta ${until.placeOf().alias}"
-    UntilKind.LEAVE -> "hasta salir"
-    UntilKind.HEADPHONES_OFF -> "auriculares"
   }
 
   /** «(o 4 h como máximo, 18:40)». */

@@ -22,8 +22,8 @@ class TemporaryModeService:Service() {
  private val observer=object:ContentObserver(Handler(Looper.getMainLooper())) {override fun onChange(selfChange:Boolean){runCatching{manager.observeManualChange()}}}
  override fun onCreate(){
   super.onCreate()
-  startForeground(NOTIFICATION_ID,LiveUpdates.modeNotification(this,runCatching{manager.read()}.getOrNull()))
-  // 1.52.0: with the service up, the Live Update decides whether its notice is the promoted one.
+  startForeground(NOTIFICATION_ID,notification(this,runCatching{manager.read()}.getOrNull()))
+  // 1.52.0: with the service up, the ongoing notifications count the mode in «+N en curso».
   LiveUpdates.refresh(this)
   androidx.core.content.ContextCompat.registerReceiver(this,changeReceiver,android.content.IntentFilter().apply {
     addAction("android.media.VOLUME_CHANGED_ACTION");addAction(android.media.AudioManager.RINGER_MODE_CHANGED_ACTION)
@@ -40,16 +40,23 @@ class TemporaryModeService:Service() {
  override fun onBind(intent:Intent?):IBinder?=null
  companion object {
   const val NOTIFICATION_ID=43
-  /** The ongoing notice, with the end time when the lease is known (a voice correction updates it). */
+  /**
+   * The mode's only ongoing notice, with the end time when the lease is known (a voice correction updates it) and, for
+   * «hasta que…», the condition (1.60.0: before, only the status bar chip of Android 16.1 said it).
+   */
+  fun text(lease:ModeLease?,zone:java.util.TimeZone=java.util.TimeZone.getDefault()):String {
+   val restore=lease?.let { "Restauración a las ${UntilText.clock(it.expiresAt,zone)}" } ?: "Restauración programada"
+   val until=lease?.until?.let { "Hasta que ${UntilText.condition(it)} · " } ?: ""
+   return "$until$restore · tocar Terminar para restaurar ahora"
+  }
   fun notification(context:Context,lease:ModeLease?):Notification {
    val nm=context.getSystemService(NotificationManager::class.java)
    nm.createNotificationChannel(NotificationChannel("temporary-mode","Insto · modo temporal",NotificationManager.IMPORTANCE_LOW))
    val end=PendingIntent.getService(context,0,Intent(context,TemporaryModeService::class.java).setAction("END"),PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
    val builder=Notification.Builder(context,"temporary-mode")
-   val restore=lease?.let { "Restauración a las ${java.text.SimpleDateFormat("H:mm",java.util.Locale.ROOT).format(java.util.Date(it.expiresAt))}" }
-    ?: "Restauración programada"
+   val text=text(lease)
    return builder.setSmallIcon(android.R.drawable.ic_lock_silent_mode).setContentTitle("Modo temporal de Insto activo")
-    .setContentText("$restore · tocar Terminar para restaurar ahora").setOngoing(true)
+    .setContentText(text).setStyle(Notification.BigTextStyle().bigText(text)).setOngoing(true)
     .addAction(Notification.Action.Builder(null,"Terminar",end).build()).build()
   }
  }

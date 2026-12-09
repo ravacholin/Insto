@@ -23,14 +23,14 @@ class LiveUpdateNotificationTest {
   private val app = ApplicationProvider.getApplicationContext<Application>()
   private val manager get() = app.getSystemService(NotificationManager::class.java)
 
-  @Test fun ordinaryNotificationFollowsTheTimerOnAndroidWithoutPromotion() {
+  @Test fun theOngoingNotificationFollowsTheTimer() {
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     LocalClockController.startTimer(app, 120, "Pasta")
     LocalClockController.startTimer(app, 240, "Arroz")
     val first = LocalClockController.timers(app).first { it.label == "Pasta" }.id
 
     val running = checkNotNull(published())
-    assertEquals(LiveUpdatePlan.Status.STANDARD, LiveUpdates.status(app))
+    assertEquals(LiveUpdatePlan.Status.OK, LiveUpdates.status(app))
     assertTrue(running.flags and Notification.FLAG_ONGOING_EVENT != 0)
     assertTrue(running.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
     assertTrue(running.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
@@ -95,6 +95,15 @@ class LiveUpdateNotificationTest {
     shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
     val blocked = LocalClockController.stopwatch(app, StopwatchOp.START, confirmed = false).message
     assertTrue(blocked, blocked.startsWith("Cronómetro en marcha. No lo vas a ver en las notificaciones"))
+  }
+
+  @Test fun startingATimerWithNotificationsBlockedSaysWhy() {
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val shown = LocalClockController.startTimer(app, 120, "Pasta").message
+    assertFalse(shown, shown.contains("No lo vas a ver"))
+    shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    val blocked = LocalClockController.startTimer(app, 240, "Arroz").message
+    assertTrue(blocked, blocked.contains("No lo vas a ver en las notificaciones: Android bloqueó las notificaciones de Insto"))
   }
 
   private fun control(operation: TimerOp, id: String, seconds: Int = 0) {

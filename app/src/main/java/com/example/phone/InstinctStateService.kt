@@ -274,7 +274,11 @@ internal class InstinctStateWatcher(private val context: Context) {
       when (intent.action) {
         AudioManager.RINGER_MODE_CHANGED_ACTION -> InstinctPlanEngine.settingChanged(context, setOf(PlanSetting.RINGER, PlanSetting.DND))
         NotificationManager.ACTION_INTERRUPTION_FILTER_CHANGED -> InstinctPlanEngine.settingChanged(context, setOf(PlanSetting.DND))
-        Intent.ACTION_USER_PRESENT -> InstinctScheduler.onPhoneEvent(context, PhoneEvent.UNLOCK)
+        Intent.ACTION_USER_PRESENT -> {
+          InstinctScheduler.onPhoneEvent(context, PhoneEvent.UNLOCK)
+          // 1.60.0: on unlocking, the ongoing notifications are read again (cheap: collapsed on their own thread).
+          LiveUpdates.refresh(context)
+        }
         AudioManager.ACTION_HEADSET_PLUG -> when (intent.getIntExtra("state", -1)) {
           1 -> InstinctScheduler.onPhoneEvent(context, PhoneEvent.HEADPHONES_ON)
           0 -> InstinctScheduler.onPhoneEvent(context, PhoneEvent.HEADPHONES_OFF)

@@ -49,7 +49,7 @@ object LocalClockController {
   }.also {
     changed(context)
     if (it.verifiedLocally) AlarmVoiceStopService.refreshTimerStandby(context)
-  }
+  }.let { visible(context, it) }
 
   /**
    * 1.54.0, a voice correction of a timer: «poné un timer de 10 minutos» → «no, de 15». The timer [previousId] is
@@ -74,6 +74,17 @@ object LocalClockController {
   }.also {
     changed(context)
     if (it.verifiedLocally) AlarmVoiceStopService.refreshTimerStandby(context)
+  }.let { visible(context, it) }
+
+  /**
+   * 1.60.0: a timer that starts or goes on says, in the same reply, why it will not show in the notifications (Insto's
+   * notifications or their category blocked, the switch off), as the stopwatch does; the reply is unchanged when it
+   * shows. Outside [lock]; it reads the settings, never the active notifications.
+   */
+  private fun visible(context: Context, result: PhoneActionResult): PhoneActionResult {
+    if (!result.verifiedLocally) return result
+    val problem = runCatching { com.example.phone.LiveUpdates.timerProblem(context) }.getOrNull() ?: return result
+    return result.copy(message = result.message + " " + problem)
   }
 
   private fun started(timer: LocalTimer): String {
@@ -122,7 +133,7 @@ object LocalClockController {
     changed(context)
     AlarmVoiceStopService.refreshTimerStandby(context,
       mayStart = command.operation == TimerOp.RESUME || command.operation == TimerOp.ADD)
-  }
+  }.let { if (command.operation == TimerOp.RESUME) visible(context, it) else it }
 
   /** «Descartá el timer» (TIMER_DISMISS): the ringing one, or the only one; with several, asks which. */
   fun dismiss(context: Context): PhoneActionResult = control(context, PhoneCommand.TimerControl(TimerOp.CANCEL))
@@ -244,7 +255,11 @@ object LocalClockController {
    * alarm is safe: [fire] and [rearm] share [lock], and whichever comes second finds the timer already ringing.
    */
   fun rearmOnStart(context: Context) {
-    if (LocalTimers.needsRearm(timers(context))) rearm(context)
+    val timers = timers(context)
+    // 1.60.0: [rearm] publishes the ongoing notifications itself; with only paused timers or the stopwatch, they are
+    // published here once, so the list and the bar are up to date without waiting for the next event.
+    if (LocalTimers.needsRearm(timers)) rearm(context)
+    else if (timers.isNotEmpty() || !stopwatch(context).idle) changed(context)
   }
 
   /**
@@ -312,7 +327,7 @@ object LocalClockController {
   }
 
   /**
-   * 1.52.0: after a save, outside [lock] (the strip's sources read the clocks again): the Live Update follows. An early
+   * 1.52.0: after a save, outside [lock] (the strip's sources read the clocks again): the ongoing notifications follow. An early
    * `return` inside the lock (a status, a refusal) changed nothing and skips it.
    */
   private fun changed(context: Context) = com.example.phone.LiveUpdates.refresh(context)

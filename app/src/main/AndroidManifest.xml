@@ -30,8 +30,6 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- 1.52.0: Live Updates de Android 16 (docs/LIVE-UPDATES.md). -->
-    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <!-- «Callar alarma con la voz» (1.25.0): listening while an alarm rings, and its full-screen offer. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />

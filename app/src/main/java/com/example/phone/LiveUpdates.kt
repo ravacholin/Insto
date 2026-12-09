@@ -22,8 +22,8 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * One ongoing notification for the timers, stopwatch and timed modes or scenes from «Ahora» ([NowStripSources]).
- * Android can also promote the notification to a status bar chip. See docs/LIVE-UPDATES.md.
+ * The ongoing notifications for the timers, the stopwatch and the scenes with an end from «Ahora» ([NowStripSources]):
+ * ordinary notifications, the same on every Android version Insto supports. See docs/NOTIFICACIONES-EN-CURSO.md.
  *
  * Pure: from the strip's items, the moment and the switches, what to show. [LiveUpdatePublisher] posts it.
  */
@@ -35,15 +35,14 @@ object LiveUpdatePlan {
   }
 
   /**
-   * The notification. [chip] is the chip's fixed text; null when the system's chronometer draws it, counting down to
-   * [countdownTo] or up from [countupFrom], with no polling. [timeoutAt]: it goes by itself then (the next event, the
-   * timer's alarm or the end of the mode, publishes again). [more]: the other things in course, in the body.
+   * The notification. The system's chronometer counts down to [countdownTo] or up from [countupFrom], with no polling;
+   * with neither, the body says the frozen time. [timeoutAt]: it goes by itself then (the next event, the timer's alarm
+   * or the end of the scene, publishes again). [more]: the other things in course, in the body.
    */
   data class Shown(
     val item: NowStrip.Item,
     val title: String,
     val body: String?,
-    val chip: String?,
     val countdownTo: Long?,
     val countupFrom: Long?,
     val actions: List<Action>,
@@ -75,7 +74,10 @@ object LiveUpdatePlan {
     return (now + PROGRESS_REFRESH_MS).takeIf { it < shown.item.until }
   }
 
-  /** Only temporary things: a timer, the stopwatch (if its switch is on), a mode or a scene with an end. */
+  /**
+   * Only temporary things: a timer, the stopwatch (if its switch is on), a mode or a scene with an end. A mode counts in
+   * «+N en curso» but is never shown here: its own notice ([TemporaryModeService], ID 43) says it, with «Terminar».
+   */
   fun eligible(item: NowStrip.Item, now: Long, settings: Settings): Boolean = when (item.kind) {
     NowStrip.Kind.TIMER -> item.paused != null || item.until in (now + 1) until NowStrip.OPEN_ENDED
     NowStrip.Kind.STOPWATCH -> settings.stopwatch && (item.paused != null || item.since != null)
@@ -83,12 +85,15 @@ object LiveUpdatePlan {
     NowStrip.Kind.PENDING, NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> false
   }
 
-  /** Timers take priority: first the nearest end, then the paused timer with the least time left. */
+  /**
+   * Timers take priority: first the nearest end, then the paused timer with the least time left; then the scene that ends
+   * first, then the stopwatch. Never a mode: it has its own notice, and two notifications for one mode would be one too many.
+   */
   fun protagonist(items: List<NowStrip.Item>): NowStrip.Item? {
     val timers = items.filter { it.kind == NowStrip.Kind.TIMER }
     return timers.filter { it.paused == null }.minByOrNull { it.until }
       ?: timers.minByOrNull { it.paused ?: Long.MAX_VALUE }
-      ?: items.filter { it.kind == NowStrip.Kind.MODE || it.kind == NowStrip.Kind.SCENE }.minByOrNull { it.until }
+      ?: items.filter { it.kind == NowStrip.Kind.SCENE }.minByOrNull { it.until }
       ?: items.firstOrNull { it.kind == NowStrip.Kind.STOPWATCH && it.since != null && it.paused == null }
       ?: items.firstOrNull { it.kind == NowStrip.Kind.STOPWATCH }
   }
@@ -104,40 +109,45 @@ object LiveUpdatePlan {
     return when (item.kind) {
       NowStrip.Kind.TIMER -> Shown(item, item.label,
         body = line(if (paused) "Pausado · $frozen restantes" else "Termina a las ${clock(item.until, zone)}", summary),
-        chip = frozen,
         countdownTo = item.until.takeUnless { paused }, countupFrom = null,
         actions = if (paused) listOf(Action.RESUME, Action.CANCEL) else listOf(Action.PAUSE, Action.ADD_MINUTE, Action.CANCEL),
         more = more, timeoutAt = item.until.takeUnless { paused }, progress = progress(item, now))
       NowStrip.Kind.STOPWATCH -> Shown(item, "Cronómetro",
         // 1.59.1: always a line of text, also while it runs.
         body = line(frozen?.let { "Pausado · $it" } ?: "En marcha", summary),
-        chip = frozen,
         countdownTo = null, countupFrom = item.since.takeUnless { paused },
         actions = if (paused) listOf(Action.RESUME, Action.RESET) else listOf(Action.PAUSE),
         more = more, timeoutAt = null)
       else -> Shown(item, item.label,
         body = line(item.blind ?: item.condition?.let { "Hasta que $it o hasta las ${clock(item.until, zone)}" }
           ?: "Hasta las ${clock(item.until, zone)}", summary),
-        chip = item.conditionShort ?: item.condition?.let { "hasta que $it" },
         countdownTo = item.until.takeIf { item.condition == null }, countupFrom = null,
         actions = listOf(Action.END), more = more, timeoutAt = item.until)
     }
   }
 
   enum class Status(val text: String) {
-    PROMOTION_AVAILABLE("Avisos en curso: chip disponible"),
-    STANDARD("Avisos en curso: notificación común"),
+    OK("Avisos en curso: activos"),
     APP_BLOCKED("Avisos en curso: notificaciones de Insto bloqueadas"),
     CHANNEL_BLOCKED("Avisos en curso: categoría «Insto · en curso» bloqueada"),
     OFF("Avisos en curso: apagados"),
   }
 
-  fun status(enabled: Boolean, canNotify: Boolean, channelBlocked: Boolean, canPromote: Boolean): Status = when {
+  fun status(enabled: Boolean, canNotify: Boolean, channelBlocked: Boolean): Status = when {
     !enabled -> Status.OFF
     !canNotify -> Status.APP_BLOCKED
     channelBlocked -> Status.CHANNEL_BLOCKED
-    canPromote -> Status.PROMOTION_AVAILABLE
-    else -> Status.STANDARD
+    else -> Status.OK
+  }
+
+  /** Where the switches are, as Ajustes and the search show it. */
+  const val WHERE = "Ajustes › Notificaciones en curso"
+
+  /** 1.60.0, Centro de salud: the fix in one line when they cannot show; null when they show (or are off on purpose). */
+  fun fix(status: Status): String? = when (status) {
+    Status.APP_BLOCKED -> "Habilitá las notificaciones de Insto en $WHERE."
+    Status.CHANNEL_BLOCKED -> "Habilitá la categoría «Insto · en curso» en $WHERE."
+    Status.OK, Status.OFF -> null
   }
 
   /**
@@ -145,13 +155,21 @@ object LiveUpdatePlan {
    * null when it can show. Before, a blocked notification was dropped in silence and Insto only confirmed the start.
    */
   fun stopwatchHidden(status: Status, settings: Settings): String? {
-    val where = "Ajustes › Activación › En la barra de estado"
-    val why = when {
-      status == Status.OFF -> "los avisos en curso están apagados; encendelos en $where."
-      status == Status.APP_BLOCKED -> "Android bloqueó las notificaciones de Insto; habilitalas en $where."
-      status == Status.CHANNEL_BLOCKED -> "la categoría «Insto · en curso» está bloqueada; habilitala en $where."
-      !settings.stopwatch -> "el interruptor «Cronómetro» está apagado en $where."
-      else -> return null
+    if (status == Status.OK && !settings.stopwatch)
+      return "No lo vas a ver en las notificaciones: el interruptor «Cronómetro en las notificaciones» está apagado en $WHERE."
+    return timerHidden(status)
+  }
+
+  /**
+   * 1.60.0: the same for a timer that starts or goes on: why it will not show in the notifications, from the switches
+   * and what Android says of Insto's notifications; null when it can show. It never reads the active notifications.
+   */
+  fun timerHidden(status: Status): String? {
+    val why = when (status) {
+      Status.OFF -> "los avisos en curso están apagados; encendelos en $WHERE."
+      Status.APP_BLOCKED -> "Android bloqueó las notificaciones de Insto; habilitalas en $WHERE."
+      Status.CHANNEL_BLOCKED -> "la categoría «Insto · en curso» está bloqueada; habilitala en $WHERE."
+      Status.OK -> return null
     }
     return "No lo vas a ver en las notificaciones: $why"
   }
@@ -162,7 +180,7 @@ object LiveUpdatePlan {
     .let { "%d:%02d".format(Locale.ROOT, it.get(Calendar.HOUR_OF_DAY), it.get(Calendar.MINUTE)) }
 }
 
-/** The two switches of Ajustes › En la barra de estado. Both on by default; they travel in Android's backup. */
+/** The two switches of Ajustes › Notificaciones en curso. Both on by default; they travel in Android's backup. */
 class LiveUpdateSettings(context: Context) {
   private val app = context.applicationContext
   private val prefs = app.getSharedPreferences("live_updates", Context.MODE_PRIVATE)
@@ -173,11 +191,11 @@ class LiveUpdateSettings(context: Context) {
 }
 
 /**
- * When a source changes (a timer, the stopwatch, a mode, a scene, a boot, the switches), the Live Update is read again
- * and posted, updated or cancelled. Off the main thread, and calls close together collapse into one. Never polled.
+ * When a source changes (a timer, the stopwatch, a mode, a scene, a boot, the switches), the ongoing notifications are
+ * read again and posted, updated or cancelled. Off the main thread, and calls close together collapse into one. Never polled.
  */
 object LiveUpdates {
-  /** The Live Update's own notification; a mode that is the protagonist uses its service's instead. */
+  /** The timers' and scenes' ongoing notification. A mode is never in it: it has its own ([TemporaryModeService]). */
   const val NOTIFICATION_ID = 52
   /**
    * 1.59.1: the stopwatch has its own notification, beside the timers', modes' and scenes' one. Before, it shared ID 52
@@ -228,23 +246,14 @@ object LiveUpdates {
       .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
   }
 
-  fun supportsPromotion(): Boolean = Build.VERSION.SDK_INT >= 36 &&
-    Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1
-
-  private fun canPromote(context: Context): Boolean = Build.VERSION.SDK_INT >= 36 && supportsPromotion() &&
-    runCatching {
-      context.getSystemService(NotificationManager::class.java)?.canPostPromotedNotifications() == true
-    }.getOrDefault(false)
-
   /**
-   * Android's page for this app's Live Updates; where the phone lacks it, the app's notification settings, and last the
-   * app's info. Returns false only when none opened.
+   * 1.60.0: why a timer that just started or went on will not show in the notifications; null when it can. Reads only
+   * the switches and Android's settings, never the active notifications. The save itself already published.
    */
-  fun openPromotionSettings(context: Context): Boolean =
-    (Build.VERSION.SDK_INT >= 36 && supportsPromotion() && openSettings(context,
-      Intent(Settings.ACTION_APP_NOTIFICATION_PROMOTION_SETTINGS)
-        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))) ||
-      openNotificationSettings(context)
+  fun timerProblem(context: Context): String? {
+    val app = context.applicationContext
+    return LiveUpdatePlan.timerHidden(status(app))
+  }
 
   fun openNotificationSettings(context: Context, channel: Boolean = false): Boolean {
     val pkg = context.packageName
@@ -270,71 +279,52 @@ object LiveUpdates {
     channelBlocked =
       context.getSystemService(NotificationManager::class.java)
         ?.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE,
-    canPromote = canPromote(context),
   )
-
-  /**
-   * The mode's ongoing notice ([TemporaryModeService], ID 43): the promoted one when the mode is the protagonist, its
-   * own otherwise. Never two notifications for the same mode.
-   */
-  fun modeNotification(context: Context, lease: ModeLease?): Notification {
-    if (lease != null) runCatching { LiveUpdatePublisher.modeNotification(context) }.getOrNull()?.let { return it }
-    return TemporaryModeService.notification(context, lease)
-  }
 }
 
 internal object LiveUpdatePublisher {
-  /** The last plan posted for the mode, so its service builds the same one when Android asks again. */
-  @Volatile private var modeShown: LiveUpdatePlan.Shown? = null
-
   @Synchronized fun publish(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     val settings = LiveUpdateSettings(context).read()
     val now = System.currentTimeMillis()
     val status = LiveUpdates.status(context, settings.enabled)
-    val canPromote = status == LiveUpdatePlan.Status.PROMOTION_AVAILABLE
-    val items = if (canPromote || status == LiveUpdatePlan.Status.STANDARD) NowStripSources.read(context, now) else emptyList()
+    val items = if (status == LiveUpdatePlan.Status.OK) NowStripSources.read(context, now) else emptyList()
     // 1.59.1: the stopwatch first and on its own, so a failure in the other notification never hides it.
     val stopwatch = items.filter { it.kind == NowStrip.Kind.STOPWATCH }
     runCatching {
       val watch = LiveUpdatePlan.plan(stopwatch, now, settings)
       if (watch == null) manager.cancel(LiveUpdates.STOPWATCH_NOTIFICATION_ID)
-      else manager.notify(LiveUpdates.STOPWATCH_NOTIFICATION_ID, build(context, watch, now, timeout = false, requestPromotion = canPromote))
+      else manager.notify(LiveUpdates.STOPWATCH_NOTIFICATION_ID, build(context, watch, now, timeout = false))
     }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+    // A mode counts in «+N en curso» but never shows here (LiveUpdatePlan.protagonist): only a mode, and this one goes.
     val shown = if (items.isEmpty()) null else LiveUpdatePlan.plan(items - stopwatch.toSet(), now, settings)
-    val previousMode = modeShown
-    val mode = shown?.takeIf { canPromote && it.item.kind == NowStrip.Kind.MODE }
-    modeShown = mode
 
-    if (shown == null || shown.item.kind == NowStrip.Kind.MODE) manager.cancel(LiveUpdates.NOTIFICATION_ID)
-    else manager.notify(LiveUpdates.NOTIFICATION_ID, build(context, shown, now, timeout = true, requestPromotion = canPromote))
+    if (shown == null) manager.cancel(LiveUpdates.NOTIFICATION_ID)
+    else manager.notify(LiveUpdates.NOTIFICATION_ID, build(context, shown, now, timeout = true))
     // 1.55.0: the bar of a running timer moves once a minute; pause, «+1 min», cancel and the end post it themselves.
     if (Build.VERSION.SDK_INT >= 36) LiveUpdatePlan.nextProgressRefresh(shown, now)?.let { LiveUpdates.refreshAt(context, it) }
-
-    if ((mode != null || previousMode != null) && manager.activeNotifications.any { it.id == TemporaryModeService.NOTIFICATION_ID }) {
-      val lease = runCatching { TemporaryModeManager(context).read() }.getOrNull()
-      if (lease != null) manager.notify(TemporaryModeService.NOTIFICATION_ID, LiveUpdates.modeNotification(context, lease))
-    }
   }
 
-  fun modeNotification(context: Context): Notification? = modeShown?.let {
-    build(context, it, System.currentTimeMillis(), timeout = false, requestPromotion = true)
-  }
+  private const val CHANNEL_NAME = "Insto · en curso"
+  private const val CHANNEL_DESCRIPTION = "Temporizadores, cronómetro y escenas con fin"
 
+  /**
+   * Created once; afterwards only its name and description are brought up to date (Android keeps the importance, the
+   * sound and whatever the person changed). Same id as always, so no setting is lost.
+   */
   private fun channel(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java)
-    if (manager.getNotificationChannel(LiveUpdates.CHANNEL) != null) return
-    manager.createNotificationChannel(NotificationChannel(LiveUpdates.CHANNEL, "Insto · en curso", NotificationManager.IMPORTANCE_DEFAULT).apply {
+    val existing = manager.getNotificationChannel(LiveUpdates.CHANNEL)
+    if (existing != null && existing.name?.toString() == CHANNEL_NAME && existing.description == CHANNEL_DESCRIPTION) return
+    manager.createNotificationChannel(NotificationChannel(LiveUpdates.CHANNEL, CHANNEL_NAME, NotificationManager.IMPORTANCE_DEFAULT).apply {
       setSound(null, null)
       enableVibration(false)
       setShowBadge(false)
-      description = "Temporizadores, cronómetro, modos y escenas con fin"
+      description = CHANNEL_DESCRIPTION
     })
   }
 
-  private fun build(
-    context: Context, shown: LiveUpdatePlan.Shown, now: Long, timeout: Boolean, requestPromotion: Boolean,
-  ): Notification {
+  private fun build(context: Context, shown: LiveUpdatePlan.Shown, now: Long, timeout: Boolean): Notification {
     channel(context)
     val open = PendingIntent.getActivity(context, 0, Intent(context, com.example.MainActivity::class.java)
       .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -361,22 +351,16 @@ internal object LiveUpdatePublisher {
     shown.actions.forEach { action ->
       builder.addAction(Notification.Action.Builder(null, action.label, LiveUpdateReceiver.intent(context, shown.item, action)).build())
     }
-    // 1.55.0: Android 16 draws a timer's bar from 0 to its whole duration; the chronometer and the chip stay as they are.
+    // 1.55.0: Android 16 draws a timer's bar from 0 to its whole duration; the chronometer stays as it is. If the bar
+    // fails, the notification goes without it, never not at all.
     val bar: Notification.Style? = if (Build.VERSION.SDK_INT >= 36) shown.progress?.let { p ->
       runCatching { progressStyle(p) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()
     } else null
-    if (bar != null) builder.setStyle(bar)
-    if (requestPromotion && Build.VERSION.SDK_INT >= 36 &&
-      Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
-      // Notification.Builder mutates the notification it builds. Keep an independent ordinary copy.
-      val standard = builder.build().clone()
-      return runCatching {
-        builder.setRequestPromotedOngoing(true)
-        shown.chip?.let(builder::setShortCriticalText)
-        // The chip comes first: if the bar kept the notification from being promoted, it goes without the bar.
-        builder.build().takeIf { it.hasPromotableCharacteristics() }
-          ?: bar?.let { builder.setStyle(null); builder.build().takeIf { it.hasPromotableCharacteristics() } }
-      }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull() ?: standard
+    if (bar != null) {
+      val withBar = runCatching { builder.setStyle(bar).build() }
+        .onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()
+      if (withBar != null) return withBar
+      builder.setStyle(null)
     }
     return builder.build()
   }
@@ -396,7 +380,7 @@ private fun progressStyle(progress: LiveUpdatePlan.Progress): Notification.Progr
     .setProgress(elapsed)
 }
 
-/** The buttons of the Live Update: the same paths as the panel and the ringing timer's buttons. Not exported. */
+/** The buttons of the ongoing notifications: the same paths as the panel and the ringing timer's buttons. Not exported. */
 class LiveUpdateReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val action = intent.getStringExtra(EXTRA_ACTION)?.let { runCatching { LiveUpdatePlan.Action.valueOf(it) }.getOrNull() } ?: return
@@ -428,7 +412,7 @@ class LiveUpdateReceiver : BroadcastReceiver() {
         LiveUpdatePlan.Action.RESET -> StopwatchOp.RESET
         else -> return
       }, confirmed = true)
-      // The same «Terminar» as the mode's own notice.
+      // The same «Terminar» as the mode's own notice (kept for buttons posted by an earlier version).
       NowStrip.Kind.MODE -> if (action == LiveUpdatePlan.Action.END) TemporaryModeManager(context).end(force = true)
       NowStrip.Kind.SCENE -> if (action == LiveUpdatePlan.Action.END && detail.isNotBlank()) SceneRunner(context).end(detail)
       else -> Unit
