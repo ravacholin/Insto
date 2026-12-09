@@ -14,6 +14,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.provider.CalendarContract
 import androidx.core.app.NotificationCompat
+import androidx.core.content.edit
 import java.io.File
 import java.util.Calendar
 import java.util.concurrent.Executors
@@ -34,9 +35,9 @@ class ProactiveSettings(context: Context) {
   fun setRain(on: Boolean) = prefs.edit().putBoolean("rain", on).apply()
   /** 1.58.0: the evening notice before a holiday with an alarm set, on by default, and its time (21:00). */
   fun holidaysOn(): Boolean = prefs.getBoolean("holidays", true)
-  fun setHolidays(on: Boolean) = prefs.edit().putBoolean("holidays", on).apply()
+  fun setHolidays(on: Boolean) = prefs.edit { putBoolean("holidays", on) }
   fun holidayMinute(): Int = prefs.getInt("holidays.minute", Holidays.DEFAULT_NOTICE_MINUTE).coerceIn(0, 24 * 60 - 1)
-  fun setHolidayMinute(minute: Int) = prefs.edit().putInt("holidays.minute", minute.coerceIn(0, 24 * 60 - 1)).apply()
+  fun setHolidayMinute(minute: Int) = prefs.edit { putInt("holidays.minute", minute.coerceIn(0, 24 * 60 - 1)) }
   /** Anything that needs the proactive alarm. */
   fun anyOn(): Boolean = scenesOn() || rainOn() || holidaysOn()
 
