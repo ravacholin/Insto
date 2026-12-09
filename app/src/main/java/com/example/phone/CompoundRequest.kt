@@ -170,8 +170,7 @@ object CompoundChainPolicy {
       PlatformAction.SILENT_ON -> "Silencio"
       PlatformAction.SILENT_OFF -> "Sonido"
       PlatformAction.VIBRATE_ON -> "Vibrar"
-      PlatformAction.BRIGHTNESS -> "Brillo ${command.percent ?: 0} %"
-      else -> summary(command)
+      else -> platformLabel(command) ?: summary(command)
     }
     is PhoneCommand.Media -> when (command.operation) {
       MediaOp.PLAY -> "Música"
@@ -188,6 +187,38 @@ object CompoundChainPolicy {
       (command.until?.let { " hasta que " + UntilText.condition(it) } ?: if (command.seconds > 0) " ${duration(command.seconds)}" else "")
     is PhoneCommand.OpenApp -> command.name.replaceFirstChar { it.titlecase(Locale.ROOT) }
     else -> summary(command)
+  }
+
+  /**
+   * The short name of a [PhoneCommand.Platform] action that has one (one to three words), or null: the caller then
+   * falls back to the catalogue's summary, which is a description, not a label.
+   */
+  fun platformLabel(command: PhoneCommand.Platform): String? = when (command.action) {
+    PlatformAction.DND_ON -> "No molestar"
+    PlatformAction.DND_OFF -> "Sin No molestar"
+    PlatformAction.SILENT_ON -> "Silencio"
+    PlatformAction.SILENT_OFF -> "Sonido"
+    PlatformAction.VIBRATE_ON -> "Vibrar"
+    PlatformAction.BRIGHTNESS -> "Brillo ${command.percent ?: 0} %"
+    PlatformAction.BATTERY -> "Batería"
+    PlatformAction.CALENDAR_AGENDA -> "Agenda"
+    PlatformAction.WEATHER_FORECAST -> when (command.argument) {
+      "today" -> "Pronóstico de hoy"
+      "tomorrow" -> "Pronóstico de mañana"
+      else -> "Pronóstico"
+    }
+    PlatformAction.WEATHER_TEMPERATURE -> if (command.argument == "feels_like") "Sensación térmica" else "Temperatura"
+    PlatformAction.WEATHER_RAIN -> when (command.argument) {
+      "start" -> "Cuándo llueve"
+      "stop" -> "Cuándo para"
+      "amount" -> "Cuánto llueve"
+      "laundry" -> "Tender la ropa"
+      "hourly" -> "Lluvia por hora"
+      "alerts" -> "Alertas"
+      "storms" -> "Tormentas"
+      else -> if (command.argument?.startsWith("tomorrow") == true) "Lluvia de mañana" else "Lluvia"
+    }
+    else -> null
   }
 
   private fun summary(command: PhoneCommand): String =

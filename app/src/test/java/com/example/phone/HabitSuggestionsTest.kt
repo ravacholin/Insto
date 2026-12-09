@@ -85,4 +85,38 @@ class HabitSuggestionsTest {
     assertFalse(HabitSuggestions.validMuted("texto libre"))
     assertEquals(HabitSuggestions.slot(at(7, 7, 1)), HabitSuggestions.slot(at(7, 7, 14)))
   }
+  private val forecastSummary = "Consultar el pronóstico de hoy o de mañana para la localidad en uso o una nombrada"
+
+  @Test fun `a forecast habit gets its short label, not the catalogue's description`() {
+    for ((day, label) in listOf("today" to "Pronóstico de hoy", "tomorrow" to "Pronóstico de mañana")) {
+      val command = PhoneCommand.Platform(PlatformAction.WEATHER_FORECAST, day)
+      val entries = weekdayMornings.map { PanelHistory.Entry("e${n++}", command, forecastSummary, it, OutcomeVerdict.VERIFIED) }
+      assertEquals(listOf(label), HabitSuggestions.suggest(entries, now(at(7, 7, 30))).map { it.label })
+    }
+    assertEquals("Pronóstico", HabitSuggestions.label(PhoneCommand.Platform(PlatformAction.WEATHER_FORECAST), forecastSummary))
+  }
+
+  @Test fun `every eligible weather, battery and agenda action has a label of one to three words`() {
+    listOf(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE), PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE, "feels_like"),
+      PhoneCommand.Platform(PlatformAction.WEATHER_RAIN), PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "laundry"),
+      PhoneCommand.Platform(PlatformAction.WEATHER_RAIN, "tomorrow_morning"), PhoneCommand.Platform(PlatformAction.BATTERY),
+      PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA)).forEach { command ->
+      val label = HabitSuggestions.label(command, forecastSummary)
+      assertTrue("$command: $label", label.split(' ').size in 1..3 && !label.endsWith("…"))
+    }
+  }
+
+  @Test fun `no label cuts a word in half, and a long summary ends in an ellipsis`() {
+    val summaries = listOf(forecastSummary, "Abrir la aplicación de notas con la lista del supermercado",
+      "Reproducir la radio preferida en el parlante del living", "Una sola palabraextremadamentelargaquenoentraenningunchip y más")
+    for (summary in summaries) {
+      val label = HabitSuggestions.label(PhoneCommand.OpenApp("notas"), summary)
+      assertTrue(label, label.endsWith("…"))
+      val head = label.removeSuffix("…")
+      assertTrue(label, summary.startsWith(head) && summary[head.length] in " ,;:.")
+      assertTrue(label, head.length <= HabitSuggestions.LABEL_CHARS || ' ' !in head)
+    }
+    assertEquals("Consultar el pronóstico de hoy…", HabitSuggestions.shorten(forecastSummary))
+    assertEquals("Abrir notas", HabitSuggestions.shorten("  Abrir   notas "))
+  }
 }

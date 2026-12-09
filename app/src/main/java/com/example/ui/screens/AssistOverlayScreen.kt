@@ -960,8 +960,9 @@ private fun HabitChip(
       modifier = Modifier.heightIn(min = 32.dp).testTag("overlay_habit")
         .combinedClickable(onClick = { onHabit(habit) }, onLongClick = { menu = true }, onLongClickLabel = muteLabel),
     ) {
-      Text(habit.label, style = MaterialTheme.typography.labelLarge,
-        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
+      // One line, never the whole panel's width: a long label ends in «…».
+      Text(habit.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 12.dp, vertical = 7.dp))
     }
     androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
       habit.reason?.let { reason ->

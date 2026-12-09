@@ -274,11 +274,38 @@ object HabitSuggestions {
     else -> "cmd:" + digest(runCatching { PhoneCommandCodec.encode(command).toString() }.getOrDefault(command.toString()))
   }
 
-  private fun label(command: PhoneCommand, summary: String): String = when (command) {
+  /**
+   * A chip's label: the action's short name ([CompoundChainPolicy.label]); the journal's summary only as a last resort,
+   * shortened at a word boundary ([shorten]), never in the middle of a word.
+   */
+  internal fun label(command: PhoneCommand, summary: String): String = when (command) {
     is PhoneCommand.Alarm, is PhoneCommand.Timer, is PhoneCommand.TemporaryMode, is PhoneCommand.Volume, is PhoneCommand.Torch ->
       CompoundChainPolicy.label(command)
-    else -> summary.trim().take(40).ifBlank { CompoundChainPolicy.label(command) }
+    is PhoneCommand.Platform -> CompoundChainPolicy.platformLabel(command)
+      ?: shorten(summary).ifBlank { CompoundChainPolicy.label(command) }
+    else -> shorten(summary).ifBlank { CompoundChainPolicy.label(command) }
   }
+
+  const val LABEL_CHARS = 32
+
+  /**
+   * [text] in at most about [LABEL_CHARS] characters, cut at the last word boundary before them and ended in «…». A
+   * single word longer than that is kept whole (the chip ellipsizes it), never cut.
+   */
+  internal fun shorten(text: String): String {
+    val clean = text.trim().replace(Regex("\\s+"), " ")
+    if (clean.length <= LABEL_CHARS) return clean
+    val cut = clean.lastIndexOf(' ', LABEL_CHARS)
+    val head = if (cut > 0) clean.substring(0, cut) else clean.substringBefore(' ')
+    if (head == clean) return clean
+    // «…de hoy o» reads worse than «…de hoy»: a dangling article or connector goes too.
+    var words = head.trimEnd(' ', ',', ';', ':', '.', '-', '—', '(').split(' ')
+    while (words.size > 1 && words.last().lowercase(Locale.ROOT) in danglingWords) words = words.dropLast(1)
+    return words.joinToString(" ").trimEnd(',', ';', ':', '.', '-', '—', '(') + "…"
+  }
+
+  private val danglingWords = setOf("a", "al", "con", "de", "del", "el", "en", "la", "las", "lo", "los", "o", "para", "por",
+    "que", "u", "un", "una", "y", "e")
 
   // «No sugerir esto» as stored: keys joined by «|».
   fun decodeMuted(stored: String?): Set<String> =
