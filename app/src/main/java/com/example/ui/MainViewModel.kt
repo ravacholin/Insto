@@ -3401,113 +3401,45 @@ class MainViewModel @JvmOverloads constructor(
    */
   // Pedidos en espera (1.43.0). Never run by themselves: only «Hacer ahora» runs one, through the usual pipeline.
 
-  /** The stored copy of the request on screen, once kept; [PERSISTING] while its copy is being written. */
-  private var persistedPendingId: String? = null
   internal var pendingRequestStore: (Application) -> com.example.phone.PendingRequestStore =
     { com.example.phone.PendingRequestStore.of(it) }
-
-  private fun persistPendingRequest(reason: String) {
-    if (persistedPendingId != null) return
-    val audio = pendingFloatingAudio
-    val text = floatingState.value.text.takeIf { audio == null && it.isNotBlank() }
-    if (audio == null && text == null) return
-    val app = getApplication<Application>()
-    persistedPendingId = PERSISTING
-    viewModelScope.launch {
-      val saved = withContext(audioDispatcher) {
-        runCatching { pendingRequestStore(app).add(audio?.file, audio?.mimeType, text, reason) }.getOrNull()
-      }
-      if (persistedPendingId == PERSISTING) persistedPendingId = saved?.id
-      if (saved != null) withContext(audioDispatcher) { runCatching { com.example.phone.PendingRequestNotice.watch(app) } }
-    }
+  /** Pedidos en espera (1.43.0): [PendingRequestsPanel]. */
+  private val pendingRequests: PendingRequestsPanel by lazy {
+    PendingRequestsPanel(getApplication(), viewModelScope, audioDispatcher, object : PendingRequestsPanel.Host {
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override var pendingAudio: RecordedAudio?
+        get() = pendingFloatingAudio
+        set(value) { pendingFloatingAudio = value }
+      override var pendingTranscript: String?
+        get() = this@MainViewModel.pendingTranscript
+        set(value) { this@MainViewModel.pendingTranscript = value }
+      override fun store() = pendingRequestStore(getApplication())
+      override fun online() = networkAvailable()
+      override fun busy() = transcribingAudio || decidingRequest || confirmation != null || activeWorkflow() != null
+      override fun refreshNow() = nowPanel.refresh()
+      override fun sendAudio(onDispatched: () -> Unit) = sendFloatingAudio(onDispatched)
+      override fun sendText(onDispatched: () -> Unit) = sendFloatingText(onDispatched)
+    })
   }
+  private var persistedPendingId: String?
+    get() = pendingRequests.persistedId
+    set(value) { pendingRequests.persistedId = value }
+
+  private fun persistPendingRequest(reason: String) = pendingRequests.persist(reason)
 
   /** The kept request is being done again with Internet in the panel: its stored copy goes. */
-  private fun resolvePersistedPending() {
-    val id = persistedPendingId ?: return
-    // Without Internet it stays stored (a new retention will not store it twice); a copy still being written stays too.
-    if (id == PERSISTING || !networkAvailable()) return
-    persistedPendingId = null
-    val app = getApplication<Application>()
-    viewModelScope.launch { withContext(audioDispatcher) { runCatching { pendingRequestStore(app).remove(id) } } }
-  }
+  private fun resolvePersistedPending() = pendingRequests.resolvePersisted()
 
   /** The row in the panel, without the request already on screen. Also makes sure the network is watched. */
-  private fun refreshPendingRequests() {
-    val app = getApplication<Application>()
-    val shown = persistedPendingId
-    viewModelScope.launch {
-      val notice = withContext(audioDispatcher) {
-        runCatching {
-          val now = System.currentTimeMillis()
-          val list = pendingRequestStore(app).list().filterNot { it.id == shown }
-          com.example.phone.PendingRequestNotice.watch(app)
-          com.example.phone.PendingRequests.notice(list, now)
-        }.getOrNull()
-      }
-      nowPanel.refresh()
-      floatingState.value = floatingState.value.copy(pendingRequest = notice?.let {
-        PendingRequestRow(it.firstId, com.example.phone.PendingRequests.sentence(it, com.example.phone.PendingRequestNotice::clock))
-      })
-    }
-  }
+  private fun refreshPendingRequests() = pendingRequests.refresh()
 
   /** «Hacer ahora»: a tap of the person. The request runs again as if said now: transcription, then the router. */
-  fun runPendingRequest(id: String, onDispatched: () -> Unit) {
-    val state = floatingState.value
-    if (state.mode == FloatingMode.SENDING || state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING ||
-      pendingFloatingAudio != null || transcribingAudio || decidingRequest || confirmation != null || activeWorkflow() != null) {
-      floatingState.value = state.copy(error = "Terminá el pedido en curso antes de hacer el que quedó en espera.")
-      return
-    }
-    val app = getApplication<Application>()
-    viewModelScope.launch {
-      val prepared = withContext(audioDispatcher) {
-        runCatching {
-          val store = pendingRequestStore(app)
-          val request = com.example.phone.PendingRequests.toRun(store.list(), id, System.currentTimeMillis(), confirmedByTap = true)
-            ?: return@runCatching null
-          // The panel deletes its audio when done: it works on a copy, and the stored request leaves now.
-          val audio = store.audioOf(request)?.let { source ->
-            java.io.File(java.io.File(app.cacheDir, "voice_notes").apply { mkdirs() }, "pendiente-" + source.name).also { source.copyTo(it, overwrite = true) }
-          }
-          if (request.audio != null && audio == null) null else request.also { store.remove(id) } to audio
-        }.getOrNull().also {
-          com.example.phone.PendingRequestNotice.cancel(app)
-          runCatching { com.example.phone.PendingRequestNotice.watch(app) }
-        }
-      }
-      refreshPendingRequests()
-      if (prepared == null) {
-        floatingState.value = floatingState.value.copy(error = "Ese pedido ya no está disponible.")
-        return@launch
-      }
-      val (request, audio) = prepared
-      persistedPendingId = null
-      if (audio != null) {
-        pendingTranscript = null
-        pendingFloatingAudio = RecordedAudio(audio, request.mimeType ?: "audio/mp4")
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, error = null, status = null)
-        sendFloatingAudio(onDispatched)
-      } else {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = request.text.orEmpty(), error = null, status = null)
-        sendFloatingText(onDispatched)
-      }
-    }
-  }
+  fun runPendingRequest(id: String, onDispatched: () -> Unit) = pendingRequests.run(id, onDispatched)
 
   /** «Descartar»: the request and its audio are deleted; nothing runs. */
-  fun discardPendingRequest(id: String) {
-    val app = getApplication<Application>()
-    viewModelScope.launch {
-      withContext(audioDispatcher) {
-        runCatching { pendingRequestStore(app).remove(id) }
-        com.example.phone.PendingRequestNotice.cancel(app)
-        runCatching { com.example.phone.PendingRequestNotice.watch(app) }
-      }
-      refreshPendingRequests()
-    }
-  }
+  fun discardPendingRequest(id: String) = pendingRequests.discard(id)
 
   private fun needsInternet() {
     com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_NEEDS_INTERNET)
@@ -3940,7 +3872,6 @@ class MainViewModel @JvmOverloads constructor(
   init { live.add(this) }
 
   companion object {
-    private const val PERSISTING = "…"
     /** The sent message's card stays on screen this long before the chained steps start. */
     private const val ARRIVAL_THEN_DELAY_MILLIS = 1_200L
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
