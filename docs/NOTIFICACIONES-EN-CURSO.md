@@ -130,3 +130,8 @@ Insto y los interruptores de Ajustes. Desde la 1.60.0 también:
 - **Al iniciar un temporizador o el cronómetro** (y al reanudarlos), si no se va a ver, la respuesta lo dice con una
   frase corta y dónde habilitarlo (`LiveUpdatePlan.timerHidden` / `stopwatchHidden`). Si se ve, la respuesta no
   cambia. Nunca se leen las notificaciones activas para comprobarlo: Android las publica con retraso.
+
+
+### Diagnóstico independiente del cronómetro
+
+El ID 53 se construye directamente desde el estado persistido del reloj, antes de leer las demás fuentes de Ahora. Iniciar, pausar, seguir y poner en cero actualizan ese ID inmediatamente, sin esperar el refresco general. La cuenta ascendente usa el cronómetro nativo y no tiene vencimiento. El Centro de salud distingue el estado local de una lectura puntual de las notificaciones activas; esta última no prueba que SystemUI la dibuje. Si el acceso a notificaciones ya está habilitado, los contadores registran únicamente la publicación y retirada de la propia ID 53 (sin contenido de terceros). El motivo numérico de retirada queda también en logcat (InstoStopwatch). No se pide un permiso adicional. Validar en Android 16 físico antes de cerrar la incidencia: cronómetro solo, simultáneo con temporizador, pausa/reanudación/reset, pantalla bloqueada, actualización y vuelta a la app. Si figura activa pero no se dibuja, investigar agrupación/ranking de SystemUI; si no figura activa, comparar intentos, callbacks y retiradas. No asumir que un notify sin excepción prueba visibilidad.
