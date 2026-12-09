@@ -1,3 +1,15 @@
+# Insto 1.60.6
+
+Versión Android 90. Tocar la notificación de un temporizador o del cronómetro abre una hoja encima de la app en la que
+estabas, en vez de los ajustes.
+
+- La hoja muestra lo que tocaste: el tiempo grande en vivo, el hilo de lo que queda y sus controles (Pausar / Seguir,
+  +1 min y Cancelar; en el cronómetro, Pausar / Seguir y Poner en cero), que hacen exactamente lo mismo que los botones
+  de la notificación. Lo demás que corre aparece abajo; tocarlo lo pasa al foco.
+- Se cierra con atrás, deslizando hacia abajo o tocando afuera, y volvés a donde estabas. Si lo que tocaste ya terminó,
+  lo dice; si el temporizador suena con la hoja abierta, la hoja se cierra y manda la pantalla de alarma.
+- Escenas y modos abren lo mismo que antes. Ver [NOTIFICACIONES-EN-CURSO.md](../NOTIFICACIONES-EN-CURSO.md).
+
 # Insto 1.60.5
 
 Versión Android 89. El cronómetro no tiene consultas: toda orden de cronómetro lo inicia.

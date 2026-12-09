@@ -357,10 +357,12 @@ internal object LiveUpdatePublisher {
     actionIntent: (NowStrip.Item, LiveUpdatePlan.Action) -> PendingIntent = { item, action -> LiveUpdateReceiver.intent(context, item, action) },
   ): Notification {
     channel(context)
-    val open = PendingIntent.getActivity(context, 0, Intent(context, com.example.MainActivity::class.java)
-      .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
-      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    // 1.60.6: a timer's or the stopwatch's opens the clock sheet over the app the person was in, on that item.
+    val open = if (com.example.clock.ClockSheet.opens(shown.item.kind)) com.example.clock.ClockSheetActivity.intent(context, shown.item)
+      else PendingIntent.getActivity(context, 0, Intent(context, com.example.MainActivity::class.java)
+        .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val builder = Notification.Builder(context, LiveUpdates.CHANNEL)
     builder.setSmallIcon(com.example.R.drawable.ic_insto_live)
       .setContentTitle(shown.title)
@@ -409,6 +411,34 @@ private fun progressStyle(progress: LiveUpdatePlan.Progress): Notification.Progr
     .setProgress(elapsed)
 }
 
+/**
+ * 1.60.6: what a button of the ongoing notifications does, the same from the notification ([LiveUpdateReceiver]) and
+ * from the clock sheet ([com.example.clock.ClockSheetActivity]). Off the main thread; the caller then publishes
+ * ([LiveUpdates.publishNow]). Null when the action does not apply to that kind.
+ */
+object LiveUpdateActions {
+  fun act(context: Context, kind: NowStrip.Kind, action: LiveUpdatePlan.Action, detail: String): PhoneActionResult? = when (kind) {
+    NowStrip.Kind.TIMER -> if (detail.isBlank()) null else when (action) {
+      LiveUpdatePlan.Action.PAUSE -> PhoneCommand.TimerControl(TimerOp.PAUSE, id = detail)
+      LiveUpdatePlan.Action.RESUME -> PhoneCommand.TimerControl(TimerOp.RESUME, id = detail)
+      LiveUpdatePlan.Action.ADD_MINUTE -> PhoneCommand.TimerControl(TimerOp.ADD, seconds = 60, id = detail)
+      LiveUpdatePlan.Action.CANCEL -> PhoneCommand.TimerControl(TimerOp.CANCEL, id = detail)
+      else -> null
+    }?.let { LocalClockController.control(context, it) }
+    // «Poner en cero» is an explicit button: no question.
+    NowStrip.Kind.STOPWATCH -> when (action) {
+      LiveUpdatePlan.Action.PAUSE -> StopwatchOp.PAUSE
+      LiveUpdatePlan.Action.RESUME -> StopwatchOp.RESUME
+      LiveUpdatePlan.Action.RESET -> StopwatchOp.RESET
+      else -> null
+    }?.let { LocalClockController.stopwatch(context, it, confirmed = true) }
+    // The same «Terminar» as the mode's own notice (kept for buttons posted by an earlier version).
+    NowStrip.Kind.MODE -> if (action == LiveUpdatePlan.Action.END) TemporaryModeManager(context).end(force = true) else null
+    NowStrip.Kind.SCENE -> if (action == LiveUpdatePlan.Action.END && detail.isNotBlank()) SceneRunner(context).end(detail) else null
+    else -> null
+  }
+}
+
 /** The buttons of the ongoing notifications: the same paths as the panel and the ringing timer's buttons. Not exported. */
 class LiveUpdateReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
@@ -419,33 +449,10 @@ class LiveUpdateReceiver : BroadcastReceiver() {
     val pending = goAsync()
     Thread({
       try {
-        runCatching { act(app, kind, action, detail) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+        runCatching { LiveUpdateActions.act(app, kind, action, detail) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
         LiveUpdates.publishNow(app)
       } finally { pending.finish() }
     }, "insto-live-update").start()
-  }
-
-  private fun act(context: Context, kind: NowStrip.Kind, action: LiveUpdatePlan.Action, detail: String) {
-    when (kind) {
-      NowStrip.Kind.TIMER -> if (detail.isNotBlank()) LocalClockController.control(context, when (action) {
-        LiveUpdatePlan.Action.PAUSE -> PhoneCommand.TimerControl(TimerOp.PAUSE, id = detail)
-        LiveUpdatePlan.Action.RESUME -> PhoneCommand.TimerControl(TimerOp.RESUME, id = detail)
-        LiveUpdatePlan.Action.ADD_MINUTE -> PhoneCommand.TimerControl(TimerOp.ADD, seconds = 60, id = detail)
-        LiveUpdatePlan.Action.CANCEL -> PhoneCommand.TimerControl(TimerOp.CANCEL, id = detail)
-        else -> return
-      })
-      // «Poner en cero» is an explicit button: no question.
-      NowStrip.Kind.STOPWATCH -> LocalClockController.stopwatch(context, when (action) {
-        LiveUpdatePlan.Action.PAUSE -> StopwatchOp.PAUSE
-        LiveUpdatePlan.Action.RESUME -> StopwatchOp.RESUME
-        LiveUpdatePlan.Action.RESET -> StopwatchOp.RESET
-        else -> return
-      }, confirmed = true)
-      // The same «Terminar» as the mode's own notice (kept for buttons posted by an earlier version).
-      NowStrip.Kind.MODE -> if (action == LiveUpdatePlan.Action.END) TemporaryModeManager(context).end(force = true)
-      NowStrip.Kind.SCENE -> if (action == LiveUpdatePlan.Action.END && detail.isNotBlank()) SceneRunner(context).end(detail)
-      else -> Unit
-    }
   }
 
   companion object {

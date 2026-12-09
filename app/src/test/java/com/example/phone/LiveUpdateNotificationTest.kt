@@ -107,6 +107,24 @@ class LiveUpdateNotificationTest {
     assertTrue(blocked, blocked.contains("No lo vas a ver en las notificaciones: Android bloqueó las notificaciones de Insto"))
   }
 
+  /** 1.60.6: a timer's and the stopwatch's touch opens the clock sheet, one intent per item; a scene's, as before. */
+  @Test fun touchingATimerOrTheStopwatchOpensTheClockSheet() {
+    val now = System.currentTimeMillis()
+    val settings = LiveUpdatePlan.Settings()
+    fun opened(item: com.example.ui.NowStrip.Item): android.content.Intent {
+      val shown = checkNotNull(LiveUpdatePlan.plan(listOf(item), now, settings))
+      return shadowOf(LiveUpdatePublisher.build(app, shown, now).contentIntent).savedIntent
+    }
+    val pasta = opened(com.example.ui.NowStrip.Item("timer:a", com.example.ui.NowStrip.Kind.TIMER, "Pasta", now + 60_000L, detail = "a"))
+    val arroz = opened(com.example.ui.NowStrip.Item("timer:b", com.example.ui.NowStrip.Kind.TIMER, "Arroz", now + 90_000L, detail = "b"))
+    val watch = opened(com.example.ui.NowStrip.stopwatch(running = true, elapsed = 5_000L, now = now))
+    val scene = opened(com.example.ui.NowStrip.Item("scene:1", com.example.ui.NowStrip.Kind.SCENE, "Cine", now + 60_000L, detail = "cine"))
+
+    listOf(pasta, arroz, watch).forEach { assertEquals(com.example.clock.ClockSheetActivity::class.java.name, it.component?.className) }
+    assertEquals(3, setOf(pasta.data, arroz.data, watch.data).size)
+    assertEquals(com.example.MainActivity::class.java.name, scene.component?.className)
+  }
+
   private fun control(operation: TimerOp, id: String, seconds: Int = 0) {
     LocalClockController.control(app, PhoneCommand.TimerControl(operation, seconds = seconds, id = id))
   }
