@@ -146,14 +146,10 @@ object LocalClockController {
    */
   fun stopwatch(context: Context, operation: StopwatchOp, confirmed: Boolean): PhoneActionResult {
     val result = changeStopwatch(context, operation, confirmed)
-    if (operation == StopwatchOp.STATUS || !result.verifiedLocally) return result
+    if ((operation != StopwatchOp.START && operation != StopwatchOp.RESUME) || !result.verifiedLocally) return result
     val problem = runCatching { com.example.phone.LiveUpdates.stopwatchProblem(context) }
-      .getOrElse {
-        SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it)
-        return result.copy(message = result.message + " No pude actualizar su notificación (${it::class.java.simpleName}).")
-      }
-    return if (problem == null || (operation != StopwatchOp.START && operation != StopwatchOp.RESUME)) result
-      else result.copy(message = result.message + " " + problem)
+      .getOrElse { "No pude publicar su notificación (${it::class.java.simpleName}: ${it.message?.take(160)})." }
+    return if (problem == null) result else result.copy(message = result.message + " " + problem)
   }
 
   private fun changeStopwatch(context: Context, operation: StopwatchOp, confirmed: Boolean): PhoneActionResult = synchronized(lock) {
@@ -188,7 +184,7 @@ object LocalClockController {
         else -> "El cronómetro está pausado en $shown."
       })
     }
-  }
+  }.also { changed(context) }
 
   /** The alarm of timer [id] went off. */
   internal fun fire(context: Context, id: String): Unit = synchronized<Unit>(lock) {

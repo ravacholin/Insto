@@ -33,10 +33,6 @@ class NotificationAccessService : NotificationListenerService() {
   internal fun calendarPermissionChanged() { state.watchCalendar() }
 
   override fun onNotificationPosted(sbn: StatusBarNotification?) {
-    // Own notification only: never read another app's text, extras or actions for this diagnostic.
-    if (sbn?.packageName == packageName && sbn.id == LiveUpdates.STOPWATCH_NOTIFICATION_ID) {
-      LocalCounters.add(LocalCounters.Key.STOPWATCH_NOTIFY_POSTED)
-    }
     // «Callar alarma con la voz» (1.25.0): its own branch, before the proposals' early return and independent of it.
     // With its switch off nothing runs; on, only the package is read first, and only a known clock's category,
     // structural flags and action titles after that.
@@ -51,19 +47,6 @@ class NotificationAccessService : NotificationListenerService() {
         InstinctReplyHandle.from(sbn.notification)
       }
     }
-  }
-
-  override fun onNotificationRemoved(sbn: StatusBarNotification?, rankingMap: RankingMap?, reason: Int) {
-    if (sbn?.packageName == packageName && sbn.id == LiveUpdates.STOPWATCH_NOTIFICATION_ID) {
-      LocalCounters.add(when (reason) {
-        REASON_APP_CANCEL, REASON_APP_CANCEL_ALL -> LocalCounters.Key.STOPWATCH_NOTIFY_APP_REMOVED
-        REASON_CANCEL, REASON_CANCEL_ALL -> LocalCounters.Key.STOPWATCH_NOTIFY_USER_REMOVED
-        else -> LocalCounters.Key.STOPWATCH_NOTIFY_OTHER_REMOVED
-      })
-      android.util.Log.i("InstoStopwatch", "Android removed own stopwatch notification; reason=$reason")
-    }
-    // Preserve the existing alarm coordinator path.
-    onNotificationRemoved(sbn)
   }
 
   override fun onNotificationRemoved(sbn: StatusBarNotification?) {

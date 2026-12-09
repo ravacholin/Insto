@@ -129,15 +129,12 @@ internal fun MissedRequestsHealthRow() {
 internal fun LiveUpdatesHealthRow() {
   val context = LocalContext.current
   var status by remember { mutableStateOf<com.example.phone.LiveUpdatePlan.Status?>(null) }
-  var stopwatch by remember { mutableStateOf<String?>(null) }
   LaunchedEffect(Unit) {
     status = withContext(Dispatchers.IO) { runCatching { com.example.phone.LiveUpdates.status(context) }.getOrNull() }
-    stopwatch = withContext(Dispatchers.IO) { runCatching { com.example.phone.LiveUpdates.stopwatchSnapshot(context) }.getOrNull() }
   }
   val current = status ?: return
   Text(current.text, style = MaterialTheme.typography.bodyMedium)
   com.example.phone.LiveUpdatePlan.fix(current)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-  stopwatch?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
 /** Centro de salud: how many requests of the last 7 days needed the model, and their share. Numbers only. */
