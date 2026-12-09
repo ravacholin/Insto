@@ -53,7 +53,16 @@ class ShareToInstinctActivity : ComponentActivity() {
     val contact = prefs.pinnedContact
       ?: return DispatchResult.Error("Configurá el contacto de Instinct en Insto y volvé a compartir.")
     // 1.58.0: only what a share carries survives; a URI of Insto's own (or not content://) is never forwarded.
-    val shared = sanitized(intent)
+    val shared = IntentSanitizer.Builder()
+      .allowAction(Intent.ACTION_SEND)
+      .allowType { true }
+      .allowAnyComponent()
+      .allowExtra(Intent.EXTRA_TEXT, CharSequence::class.java)
+      .allowExtraStream(::allowed)
+      // A single item, as before: its URI is checked below only when it is the file to send (not a text's preview).
+      .allowClipData { clip -> clip.itemCount == 1 }
+      .build()
+      .sanitizeByFiltering(intent)
     val clipItem = shared.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)
     val text = (shared.getCharSequenceExtra(Intent.EXTRA_TEXT) ?: clipItem?.text)?.toString().orEmpty()
     // Text shares may attach a thumbnail in ClipData for the Android Sharesheet preview.
@@ -85,17 +94,6 @@ class ShareToInstinctActivity : ComponentActivity() {
   private fun allowed(uri: Uri): Boolean = ShareUriPolicy.allowed(uri.scheme, uri.authority, packageName, ownAuthorities)
 
   /** A copy with only the action, type, text, clip and allowed stream of a share: nothing else reaches WhatsApp. */
-  private fun sanitized(incoming: Intent): Intent = IntentSanitizer.Builder()
-    .allowAction(Intent.ACTION_SEND)
-    .allowType { true }
-    .allowAnyComponent()
-    .allowExtra(Intent.EXTRA_TEXT, CharSequence::class.java)
-    .allowExtraStream(::allowed)
-    // A single item, as before: its URI is checked below only when it is the file to send (not a text's preview).
-    .allowClipData { clip -> clip.itemCount == 1 }
-    .build()
-    .sanitizeByFiltering(incoming)
-
   /** Whether the share, as it came, carried a file: the same reading as before the sanitizer. */
   private fun carriesStream(incoming: Intent): Boolean {
     val clipItem = incoming.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)
