@@ -1,3 +1,15 @@
+# Insto 1.60.4
+
+Versión Android 88 (sobre la 1.60.3, que volvió al estado de la 1.60.0). La notificación del cronómetro: mismo camino que la del temporizador y diagnóstico en el teléfono.
+
+- El cronómetro se publica solo por `LiveUpdates.refresh` y con el mismo armado que el temporizador; ya no se publica
+  dos veces seguidas. No está demostrado que esto lo arregle.
+- Cada publicación de la notificación del cronómetro queda registrada (plan, resultado de `notify()`, cancelación) y
+  a los 2,5 s se mira si Android la tiene activa. Si no, la respuesta de «iniciá el cronómetro» lo dice.
+- Centro de salud › Métricas y registros: fila «Notificación del cronómetro» y botón «Probar variantes», que prueba
+  una por una las diferencias con la notificación del temporizador. Ver
+  [NOTIFICACIONES-EN-CURSO.md](../NOTIFICACIONES-EN-CURSO.md).
+
 # Insto 1.60.0
 
 Versión Android 84. Se retira el chip de la barra de estado (exigía Android 16.1). Temporizadores, cronómetro y

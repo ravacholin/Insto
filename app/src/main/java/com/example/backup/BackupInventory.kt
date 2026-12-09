@@ -43,6 +43,8 @@ object BackupInventory {
     // 1.46.0: sugerencias proactivas y «avisale a X que llego».
     // 1.52.0: «Notificaciones en curso» (before 1.60.0, «En la barra de estado»).
     Item("live_updates", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores de las notificaciones en curso: general y cronómetro"),
+    Item("live_updates_diag", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null,
+      "diagnóstico de la notificación del cronómetro: última publicación y lectura de las activas (Centro de salud)"),
     Item("proactive", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores y horarios de las sugerencias proactivas"),
     f("proactive-state.json", Class.DEVICE_BOUND, null, "qué se sugirió, descartó y contó hoy; dónde está el teléfono desde cuándo"),
     f("arrival-destinations.json", Class.DEVICE_BOUND, null, "último destino usado con cada contacto para avisar la llegada"),

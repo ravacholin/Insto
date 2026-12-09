@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.Looper
 import android.provider.Settings
 import androidx.core.os.HandlerCompat
 import com.example.clock.LocalClockController
@@ -228,16 +229,25 @@ object LiveUpdates {
   }
 
   /**
-   * 1.59.2: publishes the stopwatch's notification now and says why it will not show, when the reason is known
-   * (notifications blocked, a switch off); null otherwise. It does not read the active notifications back: Android posts
-   * them asynchronously, and on a moto g max with Android 16 an immediate check said «not shown» while it was showing.
+   * 1.60.4: why the stopwatch that just started or went on will not show in the notifications. First the known reasons
+   * (notifications blocked, a switch off). Otherwise it publishes nothing itself: the save already called [refresh], the
+   * same path as a timer's. Off the main thread it waits for that publication and for Android's active notifications
+   * [StopwatchNotificationDiagnostics.CHECK_AFTER_MS] later (never at once: Android posts them asynchronously), and says
+   * so if the 53 is not there; null when it is, on the main thread or when it took too long.
    */
   fun stopwatchProblem(context: Context): String? {
+    val since = System.currentTimeMillis()
     val app = context.applicationContext
     val settings = LiveUpdateSettings(app).read()
     LiveUpdatePlan.stopwatchHidden(status(app, settings.enabled), settings)?.let { return it }
-    publishNow(app)
-    return null
+    if (Looper.myLooper() == Looper.getMainLooper()) return null
+    return StopwatchNotificationProbe.awaitReply(since, DELAY_MS + StopwatchNotificationDiagnostics.CHECK_AFTER_MS + 1_350L)
+  }
+
+  /** 1.60.4: [block] in [delayMs], on this thread and apart from [refresh]'s token, so no refresh drops it. Best effort. */
+  internal fun later(context: Context, delayMs: Long, block: (Context) -> Unit) {
+    val app = context.applicationContext
+    runCatching { handler.postDelayed({ block(app) }, delayMs) }
   }
 
   /** At once, on this (background) thread: for receivers whose process may end right after. */
@@ -291,16 +301,30 @@ internal object LiveUpdatePublisher {
     val items = if (status == LiveUpdatePlan.Status.OK) NowStripSources.read(context, now) else emptyList()
     // 1.59.1: the stopwatch first and on its own, so a failure in the other notification never hides it.
     val stopwatch = items.filter { it.kind == NowStrip.Kind.STOPWATCH }
+    // 1.60.4: each pass is recorded for the Centro de salud («Notificación del cronómetro»), with its plan, notify()'s
+    // outcome and a read of the active notifications 2.5 s after a publication.
+    var plan = "sin calcular"
+    var notified: String? = null
+    var cancelled = false
     runCatching {
       val watch = LiveUpdatePlan.plan(stopwatch, now, settings)
-      if (watch == null) manager.cancel(LiveUpdates.STOPWATCH_NOTIFICATION_ID)
-      else manager.notify(LiveUpdates.STOPWATCH_NOTIFICATION_ID, build(context, watch, now, timeout = false))
+      plan = watch?.let { StopwatchNotificationDiagnostics.describe(it) }
+        ?: StopwatchNotificationDiagnostics.whyNoPlan(status, settings, stopwatch, now) ?: "sin plan"
+      if (watch == null) { cancelled = true; manager.cancel(LiveUpdates.STOPWATCH_NOTIFICATION_ID) }
+      else {
+        val notification = runCatching { build(context, watch, now) }
+          .getOrElse { plan += " · falló al armarla: ${StopwatchNotificationDiagnostics.notifyResult(it)}"; throw it }
+        val error = runCatching { manager.notify(LiveUpdates.STOPWATCH_NOTIFICATION_ID, notification) }.exceptionOrNull()
+        notified = StopwatchNotificationDiagnostics.notifyResult(error)
+        error?.let { throw it }
+      }
     }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+    StopwatchNotificationProbe.record(context, StopwatchNotificationDiagnostics.Pass(now, Thread.currentThread().name, plan, notified, cancelled))
     // A mode counts in «+N en curso» but never shows here (LiveUpdatePlan.protagonist): only a mode, and this one goes.
     val shown = if (items.isEmpty()) null else LiveUpdatePlan.plan(items - stopwatch.toSet(), now, settings)
 
     if (shown == null) manager.cancel(LiveUpdates.NOTIFICATION_ID)
-    else manager.notify(LiveUpdates.NOTIFICATION_ID, build(context, shown, now, timeout = true))
+    else manager.notify(LiveUpdates.NOTIFICATION_ID, build(context, shown, now))
     // 1.55.0: the bar of a running timer moves once a minute; pause, «+1 min», cancel and the end post it themselves.
     if (Build.VERSION.SDK_INT >= 36) LiveUpdatePlan.nextProgressRefresh(shown, now)?.let { LiveUpdates.refreshAt(context, it) }
   }
@@ -324,7 +348,14 @@ internal object LiveUpdatePublisher {
     })
   }
 
-  private fun build(context: Context, shown: LiveUpdatePlan.Shown, now: Long, timeout: Boolean): Notification {
+  /**
+   * The same for the timers, the scenes and (1.60.4) the stopwatch: what differs comes from the plan alone. [actionIntent]:
+   * the buttons' intents; «Probar variantes» gives some that do nothing.
+   */
+  internal fun build(
+    context: Context, shown: LiveUpdatePlan.Shown, now: Long,
+    actionIntent: (NowStrip.Item, LiveUpdatePlan.Action) -> PendingIntent = { item, action -> LiveUpdateReceiver.intent(context, item, action) },
+  ): Notification {
     channel(context)
     val open = PendingIntent.getActivity(context, 0, Intent(context, com.example.MainActivity::class.java)
       .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
@@ -345,11 +376,9 @@ internal object LiveUpdatePublisher {
       shown.countupFrom != null -> builder.setWhen(shown.countupFrom).setShowWhen(true).setUsesChronometer(true)
       else -> builder.setShowWhen(false)
     }
-    if (timeout) {
-      shown.timeoutAt?.let { builder.setTimeoutAfter((it - now).coerceAtLeast(1_000L)) }
-    }
+    shown.timeoutAt?.let { builder.setTimeoutAfter((it - now).coerceAtLeast(1_000L)) }
     shown.actions.forEach { action ->
-      builder.addAction(Notification.Action.Builder(null, action.label, LiveUpdateReceiver.intent(context, shown.item, action)).build())
+      builder.addAction(Notification.Action.Builder(null, action.label, actionIntent(shown.item, action)).build())
     }
     // 1.55.0: Android 16 draws a timer's bar from 0 to its whole duration; the chronometer stays as it is. If the bar
     // fails, the notification goes without it, never not at all.
@@ -424,6 +453,14 @@ class LiveUpdateReceiver : BroadcastReceiver() {
     private const val EXTRA_ACTION = "action"
     private const val EXTRA_KIND = "kind"
     private const val EXTRA_DETAIL = "detail"
+
+    /**
+     * 1.60.4, «Probar variantes»: a button that does nothing (no extras: [onReceive] drops it), one per test ID and action.
+     */
+    fun testIntent(context: Context, id: Int, action: LiveUpdatePlan.Action): PendingIntent =
+      PendingIntent.getBroadcast(context, 0, Intent(context, LiveUpdateReceiver::class.java).setAction("$ACTION.TEST")
+        .setData(Uri.fromParts("insto-live-test", "$id/${action.name}", null)),
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     /** Immutable, with the item in its data, so two timers never share a button. */
     fun intent(context: Context, item: NowStrip.Item, action: LiveUpdatePlan.Action): PendingIntent =

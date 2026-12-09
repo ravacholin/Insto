@@ -86,10 +86,11 @@ class LiveUpdateNotificationTest {
     assertNotNull(published())
   }
 
-  @Test fun startingTheStopwatchChecksThatAndroidShowsIt() {
+  @Test fun startingTheStopwatchSaysWhyItWillNotShow() {
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    // 1.60.4: published by refresh only, as a timer; on the main thread the reply does not wait for the check.
     assertEquals("Cronómetro en marcha.", LocalClockController.stopwatch(app, StopwatchOp.START, confirmed = false).message)
-    assertNotNull(manager.activeNotifications.singleOrNull { it.id == LiveUpdates.STOPWATCH_NOTIFICATION_ID })
+    assertNotNull(stopwatch())
     LocalClockController.stopwatch(app, StopwatchOp.RESET, confirmed = true)
 
     shadowOf(app).denyPermissions(Manifest.permission.POST_NOTIFICATIONS)

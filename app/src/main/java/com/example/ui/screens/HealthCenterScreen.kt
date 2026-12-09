@@ -265,6 +265,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           MusicResolutionsSection()
           HorizontalDivider()
           LiveUpdatesHealthRow()
+          StopwatchNotificationHealthRow()
           MissedRequestsHealthRow()
           AiShareHealthRow()
           HolidaysHealthRow()
