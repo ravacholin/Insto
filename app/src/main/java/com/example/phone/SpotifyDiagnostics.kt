@@ -8,7 +8,11 @@ import org.json.JSONObject
 
 internal enum class SpotifyStage(val label: String, val budget: Long) {
   AUTH("autorización", 8_000), CATALOG("catálogo", 12_000), DEVICES("dispositivo", 6_000),
-  START_DEVICE("arranque del reproductor", 9_000), PLAY("inicio", 6_000), VERIFY("verificación", 5_000),
+  /**
+   * 1.56.0: the start-up wait is bounded by [SpotifyTiming.STARTUP_MILLIS] on the service's clock, HTTP included; this
+   * is only the safety net above it. The same for the check ([SpotifyTiming.VERIFY_COLD_MILLIS]).
+   */
+  START_DEVICE("arranque del reproductor", 20_000), PLAY("inicio", 6_000), VERIFY("verificación", 12_000),
   /** 1.54.0: «¿Cuál?» en el panel, hasta [MusicChoices.WAIT_MILLIS]. */
   CHOICE("elección", 9_000),
 }
@@ -32,9 +36,17 @@ internal enum class SpotifyProblem(val label: String) {
   AMBIGUOUS_DEVICE("Hay varios reproductores de Spotify disponibles. Elegí dónde escuchar desde Spotify Connect."),
   RESTRICTED("Spotify no permite controlar el dispositivo activo a distancia."),
   UNKNOWN_WRITE("Insto no pudo confirmar si Spotify recibió el pedido."),
-  UNCONFIRMED("Spotify aceptó el pedido. Insto no pudo confirmar el resultado.");
+  UNCONFIRMED("Spotify aceptó el pedido. Insto no pudo confirmar el resultado."),
+  /** 1.56.0: Android did not let Insto open Spotify from where the request ran (panel closed, background). */
+  LAUNCH_BLOCKED("Android no dejó que Insto abriera Spotify desde acá. Abrí Spotify y tocá «Reintentar»."),
+  LOCKED("Desbloqueá el teléfono para que Insto pueda abrir Spotify y tocá «Reintentar»."),
+  NOT_INSTALLED("Spotify no está instalado en este teléfono."),
+  /** Only devices that are not this phone (a computer, a TV, a speaker), none playing: Insto does not pick one. */
+  OTHER_DEVICE("Spotify solo ofrece otros dispositivos, no este teléfono. Abrí Spotify acá o elegí dónde escuchar desde Spotify Connect."),
+  /** Something else started playing while Insto was recovering: it is not interrupted. */
+  SUPERSEDED("Spotify empezó a reproducir otra cosa mientras Insto esperaba; no la interrumpí.");
 
-  val canRetry get() = this in setOf(NETWORK, TIMEOUT, SERVER, NO_DEVICE, RESTRICTED)
+  val canRetry get() = this in setOf(NETWORK, TIMEOUT, SERVER, NO_DEVICE, RESTRICTED, LAUNCH_BLOCKED, LOCKED, OTHER_DEVICE)
 
   companion object {
     fun of(detail: String?) = entries.firstOrNull { detail?.startsWith(it.label) == true }
@@ -133,21 +145,57 @@ internal object SpotifyErrorResponse {
 
 /**
  * One play, control, authorization or on-demand check. No search terms, account or device identifiers: what was heard
- * goes apart, in [SpotifyDiagnostics.music].
+ * goes apart, in [SpotifyDiagnostics.music]. 1.56.0: the start-up (warm, inactive device, cold), the stage reached and
+ * the stage of the failure ([SpotifyPhase]), how long Spotify took to open, to announce a player, to accept and to
+ * play, how many times Insto looked for a player, and each automatic recovery with its reason.
+ *
+ * Written by one coroutine at a time; the device look-up that runs beside the music resolution has its own attempt,
+ * merged afterwards ([absorbProbe]). The stage table is still guarded, so a late write can never corrupt it.
  */
 internal class SpotifyAttempt(private val operation: String) {
   val at = System.currentTimeMillis()
   private val started = System.nanoTime()
   private val stages = linkedMapOf<SpotifyStage, Long>()
-  var auth = "unchecked"
-  var failure: SpotifyFailure? = null
-  var result = "pending"
-  var verification = "not_attempted"
-  var http: Int? = null
-  var endpoint: String? = null
-  var requestStage: SpotifyStage? = null
-  var playerLaunch: String? = null
-  var connection: SpotifyConnectionCheck? = null
+  private val recoveries = mutableListOf<String>()
+  @Volatile var auth = "unchecked"
+  @Volatile var failure: SpotifyFailure? = null
+  @Volatile var result = "pending"
+  @Volatile var verification = "not_attempted"
+  @Volatile var http: Int? = null
+  @Volatile var endpoint: String? = null
+  @Volatile var requestStage: SpotifyStage? = null
+  @Volatile var playerLaunch: String? = null
+  @Volatile var connection: SpotifyConnectionCheck? = null
+  /** warm (active device), inactive (a listed device started by id), cold (Spotify opened), none. */
+  @Volatile var startup: String? = null
+  @Volatile var phase: SpotifyPhase? = null
+  @Volatile var failedPhase: SpotifyPhase? = null
+  @Volatile var launch: String? = null
+  /** Milliseconds from the start of the request, on the service's monotonic clock. */
+  @Volatile var resolvedMs: Long? = null
+  @Volatile var launchMs: Long? = null
+  @Volatile var deviceMs: Long? = null
+  @Volatile var acceptedMs: Long? = null
+  @Volatile var confirmedMs: Long? = null
+  @Volatile var probeMs: Long? = null
+  @Volatile var devicePolls = 0
+  @Volatile var deviceChanged = false
+  @Volatile var writes = 0
+
+  fun reach(next: SpotifyPhase) {
+    val current = phase
+    if (current == null || next.ordinal > current.ordinal) phase = next
+  }
+
+  fun recovered(reason: String) = synchronized(recoveries) { recoveries += reason }
+
+  fun recoveries(): List<String> = synchronized(recoveries) { recoveries.toList() }
+
+  /** The device look-up that ran beside the music resolution: its time and its polls, not its request fields. */
+  fun absorbProbe(probe: SpotifyAttempt, millis: Long) {
+    probeMs = millis
+    if (auth == "cached" && probe.auth == "renewed") auth = probe.auth
+  }
 
   suspend fun <T> measure(stage: SpotifyStage, block: suspend () -> T): T {
     val start = System.nanoTime()
@@ -159,18 +207,27 @@ internal class SpotifyAttempt(private val operation: String) {
       throw SpotifyApiException(SpotifyFailure(SpotifyProblem.RESPONSE, stage, endpoint.takeIf { requestStage == stage }, http.takeIf { requestStage == stage }))
     } finally {
       val elapsed = (System.nanoTime() - start) / 1_000_000
-      stages[stage] = (stages.remove(stage) ?: 0) + elapsed
+      synchronized(stages) { stages[stage] = (stages.remove(stage) ?: 0) + elapsed }
     }
   }
 
   private class StageResult<T>(val value: T)
 
-  fun json(): JSONObject = JSONObject().put("at", at).put("operation", operation).put("mechanism", "web_api")
-    .put("authorization", auth).put("result", result).put("verification", verification)
-    .put("last_stage", stages.keys.lastOrNull()?.name).put("http", http).put("endpoint", endpoint)
-    .put("duration_ms", (System.nanoTime() - started) / 1_000_000)
-    .put("stage_ms", JSONObject(stages.mapKeys { it.key.name })).put("failure", failure?.json())
-    .put("connection", connection?.json()).put("player_launch", playerLaunch)
+  fun json(): JSONObject {
+    val table = synchronized(stages) { LinkedHashMap(stages) }
+    return JSONObject().put("at", at).put("operation", operation).put("mechanism", "web_api")
+      .put("authorization", auth).put("result", result).put("verification", verification)
+      .put("last_stage", table.keys.lastOrNull()?.name).put("http", http).put("endpoint", endpoint)
+      .put("duration_ms", (System.nanoTime() - started) / 1_000_000)
+      .put("stage_ms", JSONObject(table.mapKeys { it.key.name })).put("failure", failure?.json())
+      .put("connection", connection?.json()).put("player_launch", playerLaunch)
+      .put("startup", startup).put("phase", phase?.name).put("failed_phase", failedPhase?.name).put("launch", launch)
+      .put("resolved_ms", resolvedMs).put("probe_ms", probeMs).put("launch_ms", launchMs).put("device_ms", deviceMs)
+      .put("accepted_ms", acceptedMs).put("confirmed_ms", confirmedMs)
+      .put("device_polls", devicePolls.takeIf { it > 0 }).put("writes", writes.takeIf { it > 0 })
+      .put("device_changed", deviceChanged.takeIf { it })
+      .put("recoveries", recoveries().takeIf { it.isNotEmpty() }?.let(::JSONArray))
+  }
 }
 
 /** Uses the same atomic writer as the health report. Diagnostic data stays outside Android backups. */

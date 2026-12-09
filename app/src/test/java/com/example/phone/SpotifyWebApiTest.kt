@@ -34,10 +34,13 @@ class SpotifyWebApiTest {
     var playing = true
     var playingBefore = false
     var contextUri: String? = null
-    var now = 0L
+    @Volatile var now = 0L
+    @Volatile var written = false
+    @Volatile var onRequest: () -> Unit = {}
     val api = SpotifyWebApi(Interceptor { chain ->
       val request = chain.request()
       synchronized(requests) { requests += request }
+      onRequest()
       override?.invoke(request) ?: when (request.url.encodedPath) {
         "/api/token" -> {
           val form = Buffer().also { request.body!!.writeTo(it) }.readUtf8()
@@ -52,9 +55,8 @@ class SpotifyWebApiTest {
           reply(request, 200, """{"tracks":{"items":[{"uri":"$item","name":"Tema uno"}]}}""")
         }
         "/v1/me/player/devices" -> reply(request, 200, device)
-        "/v1/me/player/play", "/v1/me/player/pause" -> reply(request, 204)
-        "/v1/me/player" -> reply(request, 200, JSONObject().put("is_playing",
-          if (requests.lastOrNull { it.method == "PUT" } == null) playingBefore else playing)
+        "/v1/me/player/play", "/v1/me/player/pause" -> { written = true; reply(request, 204) }
+        "/v1/me/player" -> reply(request, 200, JSONObject().put("is_playing", if (!written) playingBefore else playing)
           .put("device", JSONObject().put("id", "speaker-A"))
           .put("item", JSONObject().put("uri", currentTrack))
           .put("context", contextUri?.let { JSONObject().put("uri", it) }).toString())
@@ -62,9 +64,12 @@ class SpotifyWebApiTest {
       }
     })
     val tokens = SpotifyTokens({ grant to (grant != null) }, { grant = it }, { now }, api)
-    val service = SpotifyService(api, tokens) { attempts += it.json() }
+    // 1.56.0: waits run on this clock, never really sleeping.
+    val service = SpotifyService(api, tokens, clock = { now }, sleep = { now += it; kotlinx.coroutines.yield() }) { attempts += it.json() }
 
     fun paths() = requests.map { "${it.method} ${it.url.encodedPath}" }
+    /** Without the Spotify Connect look-up that runs beside the music resolution. */
+    fun calls() = paths().filterNot { it == "GET /v1/me/player/devices" }
     fun failure() = attempts.last().getJSONObject("failure")
     fun putBody() = Buffer().also { requests.single { it.method == "PUT" }.body!!.writeTo(it) }.readUtf8()
   }
@@ -86,7 +91,8 @@ class SpotifyWebApiTest {
     val result = h.service.execute(wanted)
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, result.verdict)
     assertTrue(result.detail.contains("HTTP 403"))
-    assertEquals(listOf("POST /api/token", "GET /v1/search"), h.paths())
+    assertEquals(listOf("POST /api/token", "GET /v1/search"), h.calls())
+    assertTrue(h.requests.none { it.method == "PUT" })
     val failure = h.failure()
     assertEquals("DENIED", failure.getString("category"))
     assertEquals("Forbidden", failure.getString("message"))
@@ -149,7 +155,8 @@ class SpotifyWebApiTest {
     val h = Harness(granted = SpotifyPkce.PLAYLISTS)
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, h.service.execute(wanted).verdict)
     assertEquals("SCOPES", h.failure().getString("category"))
-    assertEquals(listOf("POST /api/token", "GET /v1/search"), h.paths())
+    // 1.56.0: the permissions are checked before searching, asking «¿Cuál?» or opening Spotify.
+    assertEquals(listOf("POST /api/token"), h.paths())
     val check = h.service.diagnose(configured = true, stored = true)
     assertTrue(check.renewed && check.catalog)
     assertEquals(false, check.readPlayback)
@@ -178,7 +185,7 @@ class SpotifyWebApiTest {
     assertTrue(retryAt > System.currentTimeMillis() + 1_198_000)
     h.service.execute(wanted)
     assertEquals(retryAt, h.failure().getLong("retry_after_until"))
-    assertEquals(listOf("POST /api/token", "GET /v1/search"), h.paths())
+    assertEquals(listOf("POST /api/token", "GET /v1/search"), h.calls())
   }
 
   @Test fun networkFailureHasStageAndNoProviderPayload() = runBlocking {
@@ -209,8 +216,9 @@ class SpotifyWebApiTest {
   @Test fun trackPlaybackIsVerifiedOnTheDeviceWithTheRequestedUri() = runBlocking {
     val h = Harness()
     assertEquals(OutcomeVerdict.VERIFIED, h.service.execute(wanted).verdict)
-    assertEquals(listOf("POST /api/token", "GET /v1/search", "GET /v1/me/player/devices", "GET /v1/me/player",
-      "PUT /v1/me/player/play", "GET /v1/me/player"), h.paths())
+    // The device look-up runs beside the search (1.56.0): one listing, whichever answers first.
+    assertEquals(listOf("POST /api/token", "GET /v1/me/player/devices", "GET /v1/search").sorted(), h.paths().take(3).sorted())
+    assertEquals(listOf("GET /v1/me/player", "PUT /v1/me/player/play", "GET /v1/me/player"), h.paths().drop(3))
     assertEquals(item, JSONObject(h.putBody()).getJSONArray("uris").getString(0))
     assertEquals("confirmed", h.attempts.last().getString("verification"))
   }
@@ -241,9 +249,11 @@ class SpotifyWebApiTest {
     val available = h.device.replace("\"is_active\":true", "\"is_active\":false")
     h.device = """{"devices":[]}"""
     var launches = 0
+    var appearAt = Long.MAX_VALUE
+    h.onRequest = { if (h.now >= appearAt) h.device = available }
     val result = h.service.execute(wanted) {
       launches++
-      launch { kotlinx.coroutines.delay(500); h.device = available }
+      appearAt = h.now + 500
       true
     }
     assertEquals(1, launches)
@@ -339,6 +349,7 @@ class SpotifyWebApiTest {
     assertEquals(OutcomeVerdict.VERIFIED, h.service.execute(PhoneCommand.Media(MediaOp.PAUSE, MediaApp.SPOTIFY.packageName)).verdict)
     assertEquals(listOf("PUT /v1/me/player/pause"), h.paths().filter { it.startsWith("PUT") })
     h.requests.clear()
+    h.written = false
     h.playingBefore = false
     h.playing = true
     assertEquals(OutcomeVerdict.VERIFIED, h.service.execute(PhoneCommand.Media(MediaOp.PLAY, MediaApp.SPOTIFY.packageName)).verdict)

@@ -385,16 +385,32 @@ class PlaybackTrace(private val clock: () -> Long) {
   fun line(): String = stages.joinToString(" ") + " total=${clock() - started}ms"
 }
 
-/** Recent asynchronous Spotify results, consumed by the existing outcome verifier. */
+/**
+ * Recent asynchronous Spotify results, consumed by the existing outcome verifier, and (1.56.0) the intermediate state
+ * of each one for its card. At most the last few requests are kept; a finished request's state is dropped.
+ */
 internal object SpotifyPlaybackResults {
+  private const val KEPT = 8
   private val pending = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.CompletableDeferred<Observation?>>()
+  private val steps = java.util.concurrent.ConcurrentHashMap<Long, kotlinx.coroutines.flow.MutableStateFlow<String?>>()
 
   fun open(id: Long) = kotlinx.coroutines.CompletableDeferred<Observation?>().also { step ->
     pending[id] = step
-    pending.keys.filter { it < id - 8 }.forEach { pending.remove(it) }
+    steps[id] = kotlinx.coroutines.flow.MutableStateFlow(null)
+    pending.keys.filter { it < id - KEPT }.forEach { pending.remove(it) }
+    steps.keys.filter { it < id - KEPT }.forEach { steps.remove(it) }
+    step.invokeOnCompletion { steps.remove(id) }
   }
 
   fun of(id: Long) = pending[id]
+
+  fun progress(id: Long, text: String) { steps[id]?.value = text }
+
+  /** The intermediate states of [id] while it runs; null when it is not known (finished or too old). */
+  fun progressOf(id: Long): kotlinx.coroutines.flow.StateFlow<String?>? = steps[id]
+
+  /** For tests: how many requests are still held. */
+  fun held(): Int = pending.count { !it.value.isCompleted }
 }
 
 

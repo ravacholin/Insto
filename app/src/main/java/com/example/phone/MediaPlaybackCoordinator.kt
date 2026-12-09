@@ -40,7 +40,8 @@ interface MediaPlaybackPort {
   fun now(): Long
   /** One line of diagnosis, without user text. */
   fun log(line: String)
-  suspend fun spotify(command: PhoneCommand): Observation =
+  /** 1.56.0: [progress] gets the card's intermediate states (searching, preparing, waiting for Spotify, recovering). */
+  suspend fun spotify(command: PhoneCommand, progress: (String) -> Unit = {}): Observation =
     Observation(OutcomeVerdict.NOT_ACHIEVED, detail = SpotifyProblem.UNLINKED.label)
 }
 
@@ -120,7 +121,7 @@ class MediaPlaybackCoordinator(private val port: MediaPlaybackPort, private val 
     val job = scope.launch(start = CoroutineStart.LAZY) {
       if (!MediaPlaybackGate.current(id)) return@launch
       val result = try {
-        port.spotify(command)
+        port.spotify(command) { step -> if (MediaPlaybackGate.current(id)) SpotifyPlaybackResults.progress(id, step) }
       } catch (e: CancellationException) {
         throw e
       } catch (_: Exception) {
@@ -312,16 +313,8 @@ internal class AndroidMediaPlaybackPort(private val context: Context, private va
 
   override fun now(): Long = SystemClock.elapsedRealtime()
 
-  override suspend fun spotify(command: PhoneCommand): Observation = SpotifyAccount(context).execute(command, ::launchSpotify)
-
-  private suspend fun launchSpotify(): Boolean = withContext(Dispatchers.Main.immediate) {
-    val process = ActivityManager.RunningAppProcessInfo()
-    ActivityManager.getMyMemoryState(process)
-    if (!canLaunch() || process.importance != ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND ||
-      context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return@withContext false
-    val launcher = context.packageManager.getLaunchIntentForPackage(MediaApp.SPOTIFY.packageName) ?: return@withContext false
-    runCatching { context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-  }
+  override suspend fun spotify(command: PhoneCommand, progress: (String) -> Unit): Observation =
+    SpotifyAccount(context).execute(command, AndroidSpotifyHost(context, canLaunch, progress))
 
   override fun log(line: String) {
     runCatching { android.util.Log.i("InstoPlayback", line) }
@@ -333,4 +326,48 @@ internal class AndroidMediaPlaybackPort(private val context: Context, private va
     setPackage(spec.preferredPackage)
     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
   }
+}
+
+/**
+ * What the Spotify request needs from Android (1.56.0). Opening Spotify follows Android's rules for starting another
+ * app's screen: only while Insto is the app on screen (its panel), with the phone unlocked and the request still
+ * current; each refusal has its own reason, so the result says what to do. No accessibility, no service, no overlay
+ * trick. Android accepting the launch is never taken as «Spotify is ready».
+ */
+internal class AndroidSpotifyHost(
+  private val context: Context,
+  private val canLaunch: () -> Boolean,
+  private val onProgress: (String) -> Unit,
+) : SpotifyPlayerHost {
+  override suspend fun launch(): SpotifyLaunch = withContext(Dispatchers.Main.immediate) {
+    val launcher = context.packageManager.getLaunchIntentForPackage(MediaApp.SPOTIFY.packageName)
+      ?: return@withContext SpotifyLaunch.NOT_INSTALLED
+    if (!canLaunch()) return@withContext SpotifyLaunch.CANCELLED
+    if (context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true) return@withContext SpotifyLaunch.LOCKED
+    val process = ActivityManager.RunningAppProcessInfo()
+    ActivityManager.getMyMemoryState(process)
+    if (process.importance != ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND) return@withContext SpotifyLaunch.BACKGROUND
+    try {
+      context.startActivity(launcher.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+      SpotifyLaunch.STARTED
+    } catch (_: ActivityNotFoundException) {
+      SpotifyLaunch.NOT_INSTALLED
+    } catch (_: SecurityException) {
+      SpotifyLaunch.REFUSED
+    } catch (_: RuntimeException) {
+      SpotifyLaunch.REFUSED
+    }
+  }
+
+  /** The names Spotify usually gives this phone in Spotify Connect: the user's device name and the model. */
+  override fun localNames(): Set<String> = setOfNotNull(
+    runCatching { android.provider.Settings.Global.getString(context.contentResolver, "device_name") }.getOrNull(),
+    android.os.Build.MODEL,
+  ).filter { it.isNotBlank() }.toSet()
+
+  /** Spotify's local session callbacks (with notification access); null without them: the wait uses plain pauses. */
+  override fun watch(onChange: () -> Unit): AutoCloseable? =
+    AndroidActionOutcomeVerifier(context).watchMedia(MediaApp.SPOTIFY.packageName, onChange)
+
+  override fun progress(step: SpotifyProgress) = onProgress(step.text)
 }

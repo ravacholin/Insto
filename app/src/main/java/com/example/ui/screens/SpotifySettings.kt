@@ -194,7 +194,11 @@ internal fun SpotifySettingsSection() {
     val summary = listOfNotNull(problem?.label, failure?.optString("endpoint")?.takeIf(String::isNotBlank),
       failure?.optInt("http")?.takeIf { it > 0 }?.let { "HTTP $it" },
       failure?.optString("message")?.takeIf(String::isNotBlank),
-      failure?.optString("reason")?.takeIf(String::isNotBlank))
+      failure?.optString("reason")?.takeIf(String::isNotBlank),
+      // 1.56.0: dónde se cortó el pedido y cómo arrancó el reproductor.
+      com.example.phone.SpotifyPhase.of(error.optString("failed_phase"))?.let { "falló en: ${it.label}" },
+      error.optString("startup").takeIf(String::isNotBlank)?.let { "arranque: $it" },
+      error.optString("launch").takeIf { it.isNotBlank() && it != "started" }?.let { "apertura: $it" })
     val at = java.text.DateFormat.getDateTimeInstance().format(java.util.Date(error.optLong("at")))
     SettingsDescription((listOf(at) + summary).joinToString(" · "))
     TextButton(onClick = {
