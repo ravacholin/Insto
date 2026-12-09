@@ -121,8 +121,17 @@ Insto y los interruptores de Ajustes. Desde la 1.60.0 también:
 - Escena: «Terminar» (`SceneRunner.end(nombre)`). Modo: «Terminar» en su propia notificación
   (`TemporaryModeManager.end(force = true)`).
 - Los `PendingIntent` son inmutables y llevan la acción y el ID del ítem en el `data`, para que no se pisen.
-- Tocar la notificación abre el Inicio de Insto, donde está la franja «Ahora». No se usa `EXTRA_NOW_ACTION`: en el
-  panel ese extra ejecuta la acción del ítem (cancela el temporizador, termina el modo).
+- 1.60.6: tocar la notificación de un temporizador o del cronómetro abre la hoja del reloj (`ClockSheetActivity`)
+  encima de la app en la que estaba la persona, enfocada en lo que tocó: el tiempo grande en vivo, el hilo de lo que
+  queda y los mismos controles que la notificación (`LiveUpdateActions.act`, compartida con `LiveUpdateReceiver`;
+  después de cada acción, `LiveUpdates.publishNow`). Lo demás que corre va abajo en filas compactas; tocar una la pasa
+  al foco. Se cierra con atrás, deslizando hacia abajo o tocando el velo, y la persona vuelve a donde estaba (tarea
+  propia, fuera de recientes). No se muestra sobre la pantalla bloqueada. Sigue el almacén del reloj cuando cambia
+  desde afuera y `TimerRingingService.CHANGED`; si el temporizador enfocado suena, se cierra y manda la pantalla de
+  alarma. Si lo tocado ya no está: «Ese temporizador ya terminó» sobre lo demás, o un instante y se cierra.
+  Cada ítem tiene su propio `PendingIntent` (data `insto-clock-sheet:<KIND>/<id>` y request code propio).
+- Escenas y modos siguen abriendo el Inicio de Insto, donde está la franja «Ahora». No se usa `EXTRA_NOW_ACTION`: en
+  el panel ese extra ejecuta la acción del ítem (cancela el temporizador, termina el modo).
 
 ## Ajustes y diagnóstico
 

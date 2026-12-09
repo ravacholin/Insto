@@ -152,6 +152,16 @@
             android:taskAffinity="${applicationId}.timer"
             android:theme="@style/Theme.MyApplication"
             android:turnScreenOn="true" />
+        <!-- 1.60.6: the clock sheet, from the ongoing notification of a timer or of the stopwatch. Its own task, out of
+             the recents: closed, the person is back in the app they were in. Not over the lock screen. -->
+        <activity
+            android:name=".clock.ClockSheetActivity"
+            android:enableOnBackInvokedCallback="true"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.clocksheet"
+            android:theme="@style/Theme.PingAssist.Translucent" />
         <receiver android:name=".phone.InstinctClockReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />

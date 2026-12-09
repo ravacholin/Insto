@@ -55,6 +55,19 @@ internal object NowStripSources {
       blind = if (watched) null else com.example.phone.UntilText.blind(until, item.until))
   }
 
+  /**
+   * 1.60.6: only Insto's timers (running or paused, not ringing) and the stopwatch (unless in zero), as the strip shows
+   * them: what the clock sheet ([com.example.clock.ClockSheetActivity]) lists. Timers first, by their end.
+   */
+  fun clocks(context: Context, now: Long = System.currentTimeMillis()): List<NowStrip.Item> {
+    val app = context.applicationContext
+    val clockNow = com.example.clock.LocalClockController.now(app)
+    val timers = NowStrip.build(DayBriefing.timers(com.example.clock.LocalClockController.timers(app), clockNow), emptyList(), emptyList(), now)
+    val stopwatch = com.example.clock.LocalClockController.stopwatch(app)
+      .takeIf { !it.idle }?.let { NowStrip.stopwatch(it.running, it.elapsed(clockNow), now) }
+    return timers.filter { it.kind == NowStrip.Kind.TIMER } + listOfNotNull(stopwatch)
+  }
+
   /** 1.55.0: one Insto timer as the strip shows it (running or paused); null when it is gone or ringing. */
   fun timer(context: Context, id: String, now: Long = System.currentTimeMillis()): NowStrip.Item? = runCatching {
     val app = context.applicationContext
