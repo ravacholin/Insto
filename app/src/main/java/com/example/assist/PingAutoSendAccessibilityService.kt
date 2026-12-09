@@ -75,7 +75,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   // Floating pill overlay state
   private var windowManager: WindowManager? = null
-  private var pillView: ImageView? = null
+  private var pillView: PillView? = null
   private var pillParams: WindowManager.LayoutParams? = null
   private var pillHoldRunnable: Runnable? = null
   private var isPillRecording = false
