@@ -109,7 +109,8 @@ object LiveUpdatePlan {
         actions = if (paused) listOf(Action.RESUME, Action.CANCEL) else listOf(Action.PAUSE, Action.ADD_MINUTE, Action.CANCEL),
         more = more, timeoutAt = item.until.takeUnless { paused }, progress = progress(item, now))
       NowStrip.Kind.STOPWATCH -> Shown(item, "Cronómetro",
-        body = line(frozen?.let { "Pausado · $it" }, summary),
+        // 1.59.1: always a line of text, also while it runs.
+        body = line(frozen?.let { "Pausado · $it" } ?: "En marcha", summary),
         chip = frozen,
         countdownTo = null, countupFrom = item.since.takeUnless { paused },
         actions = if (paused) listOf(Action.RESUME, Action.RESET) else listOf(Action.PAUSE),
@@ -178,6 +179,11 @@ class LiveUpdateSettings(context: Context) {
 object LiveUpdates {
   /** The Live Update's own notification; a mode that is the protagonist uses its service's instead. */
   const val NOTIFICATION_ID = 52
+  /**
+   * 1.59.1: the stopwatch has its own notification, beside the timers', modes' and scenes' one. Before, it shared ID 52
+   * and was shown only when nothing else was; on a moto g with Android 16 it never appeared at all.
+   */
+  const val STOPWATCH_NOTIFICATION_ID = 53
   const val CHANNEL = "insto_live"
   private const val DELAY_MS = 150L
   private val token = Any()
@@ -274,8 +280,15 @@ internal object LiveUpdatePublisher {
     val now = System.currentTimeMillis()
     val status = LiveUpdates.status(context, settings.enabled)
     val canPromote = status == LiveUpdatePlan.Status.PROMOTION_AVAILABLE
-    val shown = if (canPromote || status == LiveUpdatePlan.Status.STANDARD)
-      LiveUpdatePlan.plan(NowStripSources.read(context, now), now, settings) else null
+    val items = if (canPromote || status == LiveUpdatePlan.Status.STANDARD) NowStripSources.read(context, now) else emptyList()
+    // 1.59.1: the stopwatch first and on its own, so a failure in the other notification never hides it.
+    val stopwatch = items.filter { it.kind == NowStrip.Kind.STOPWATCH }
+    runCatching {
+      val watch = LiveUpdatePlan.plan(stopwatch, now, settings)
+      if (watch == null) manager.cancel(LiveUpdates.STOPWATCH_NOTIFICATION_ID)
+      else manager.notify(LiveUpdates.STOPWATCH_NOTIFICATION_ID, build(context, watch, now, timeout = false, requestPromotion = canPromote))
+    }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+    val shown = if (items.isEmpty()) null else LiveUpdatePlan.plan(items - stopwatch.toSet(), now, settings)
     val previousMode = modeShown
     val mode = shown?.takeIf { canPromote && it.item.kind == NowStrip.Kind.MODE }
     modeShown = mode

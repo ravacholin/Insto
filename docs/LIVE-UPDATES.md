@@ -52,8 +52,13 @@ compatibles de Android. Desde Android 16.1, el sistema también puede mostrar es
 | Modo temporal con fin | Recordatorios por lugar o por estado |
 | Escena con fin | Escena abierta (sin fin) |
 
+**Cronómetro aparte (1.59.1).** El cronómetro tiene su propia notificación (ID 53), al lado de la del temporizador,
+modo o escena (ID 52), con el texto «En marcha» o «Pausado · 12:03». Se publica primero y en su propio intento: una
+falla en la otra no lo oculta. Antes compartía el ID 52, solo aparecía si no había otra cosa y en un moto g con
+Android 16 no aparecía nunca. El interruptor «Cronómetro» lo sigue apagando.
+
 Se muestra primero el temporizador que vence antes. Si todos están en pausa, se muestra el que tiene menos tiempo
-restante. Cuando no hay temporizadores, se elige el modo o la escena con el fin más próximo y luego el cronómetro.
+restante. Cuando no hay temporizadores, se elige el modo o la escena con el fin más próximo.
 Los demás se cuentan en el cuerpo («+2 en curso») y siguen disponibles en «Ahora».
 
 ## Sin duplicados

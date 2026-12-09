@@ -50,7 +50,8 @@ object SwallowedFailures {
 
   /** Notes one swallowed [error] of [area]. Never throws and never blocks the caller on disk. */
   fun note(area: Area, error: Throwable? = null, now: Long = System.currentTimeMillis()) {
-    val name = error?.let { it::class.java.name }
+    // 1.59.1: a missing method or field says which one (code, never data): «NoSuchMethodError» alone does not say what.
+    val name = error?.let { e -> e::class.java.name + ((e as? LinkageError)?.message?.let { ": " + it.take(160) } ?: "") }
     runCatching {
       synchronized(lock) {
         val all = memory ?: HashMap()

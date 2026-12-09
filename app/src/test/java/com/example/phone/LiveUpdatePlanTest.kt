@@ -87,6 +87,7 @@ class LiveUpdatePlanTest {
     assertEquals(now - 5 * min, shown.countupFrom)
     assertNull(shown.chip)
     assertNull(shown.timeoutAt)
+    assertEquals("En marcha", shown.body)
     assertEquals(listOf(Action.PAUSE), shown.actions)
     val frozen = plan(stopped)!!
     assertEquals("12:03", frozen.chip)
