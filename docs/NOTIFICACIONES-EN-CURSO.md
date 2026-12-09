@@ -61,6 +61,12 @@ Hasta la 1.59.2, Insto además pedía a Android 16.1 que mostrara la notificaci�
 la escena (ID 52), con el texto «En marcha» o «Pausado · 12:03». Se publica primero y en su propio intento: una falla
 en la otra no lo oculta. El interruptor «Cronómetro en las notificaciones» lo apaga.
 
+**Mismo camino que el temporizador (1.60.1).** Hasta la 1.60.0 el cronómetro se publicaba dos veces seguidas: en el
+acto, desde `LiveUpdates.stopwatchProblem`, y otra vez 150 ms después por `refresh`. Ahora solo lo publica `refresh`,
+como al temporizador, y `stopwatchProblem` solo calcula el aviso (interruptor, bloqueo, y lo que diga el diagnóstico).
+`LiveUpdatePublisher.build` es el mismo para las dos: lo que cambia sale solo del plan (cuenta hacia arriba, sin
+vencimiento, sin barra, una acción). No se sabe todavía si esto lo arregla: ver «Diagnóstico del cronómetro».
+
 Se muestra primero el temporizador que vence antes. Si todos están en pausa, se muestra el que tiene menos tiempo
 restante. Cuando no hay temporizadores, se elige la escena con el fin más próximo. Los demás (modos incluidos) se
 cuentan en el cuerpo («+2 en curso») y siguen disponibles en «Ahora».
@@ -129,4 +135,47 @@ Insto y los interruptores de Ajustes. Desde la 1.60.0 también:
   si está bloqueado, el arreglo en una línea («Habilitá … en Ajustes › Notificaciones en curso.»).
 - **Al iniciar un temporizador o el cronómetro** (y al reanudarlos), si no se va a ver, la respuesta lo dice con una
   frase corta y dónde habilitarlo (`LiveUpdatePlan.timerHidden` / `stopwatchHidden`). Si se ve, la respuesta no
-  cambia. Nunca se leen las notificaciones activas para comprobarlo: Android las publica con retraso.
+  cambia. Para el temporizador nunca se leen las notificaciones activas; para el cronómetro, sí, pero a los 2,5 s
+  (ver abajo), nunca en el acto.
+
+## Diagnóstico del cronómetro (1.60.1)
+
+En un moto g con Android 16 la notificación del cronómetro (53) no aparece nunca, mientras la del temporizador (52)
+anda. En la JVM (Robolectric) la 53 se publica, así que hace falta evidencia del teléfono. En la 1.59.1 una lectura de
+las activas en el acto ya decía que la 53 no estaba; la 1.59.2 la borró suponiendo un falso positivo, sin prueba. Desde
+la 1.60.1 se mide en vez de suponer:
+
+- **Registro de cada pasada.** Cada `LiveUpdatePublisher.publish` anota, para la 53: hora, hilo, el plan (o por qué
+  no hay: avisos apagados o bloqueados, no hay cronómetro en «Ahora», interruptor apagado), el resultado de
+  `notify()` («ok» o la excepción con clase y mensaje) y si la pasada la canceló
+  (`StopwatchNotificationDiagnostics`, puro y probado; `StopwatchNotificationProbe` guarda en `live_updates_diag`).
+- **Lectura a los 2,5 s.** Después de cada publicación, en el hilo de `LiveUpdates` y con otro token (un `refresh` no
+  la borra), se lee `NotificationManager.activeNotifications`: si la 53 está, con sus flags (con nombre), categoría,
+  canal y grupo (o el grupo automático de Android); si no, se anota igual. Siempre con las otras IDs activas de Insto,
+  la importancia de la categoría y si la app tiene las notificaciones habilitadas.
+- **Respuesta.** Al iniciar o reanudar el cronómetro fuera del hilo principal, la respuesta espera esa lectura (unos
+  2,7 s; 4 s como mucho). Si la 53 no está, lo dice («Ojo: Android no tiene su notificación activa a los 2,5 s…») y
+  manda al Centro de salud. Si `notify()` falló, dice el error. Desde el hilo principal no espera.
+- **Centro de salud › Métricas y registros › «Notificación del cronómetro».** La última publicación con su resultado,
+  la última pasada si fue otra (por ejemplo, una cancelación) y la lectura de las activas de esa publicación.
+- **«Probar variantes».** Publica, una por vez y con IDs de prueba (9530 en adelante), la notificación del cronómetro
+  cambiando una sola diferencia con la del temporizador, lee a los 2,5 s si quedó activa, la cancela y sigue. Al final
+  cancela todas las de prueba. Los botones de las de prueba no hacen nada.
+
+  | Variante | Qué cambia |
+  | --- | --- |
+  | Igual que la del cronómetro | Nada salvo el ID; publicada dos veces con 150 ms, como hasta la 1.60.0 |
+  | 1 | Publicada una sola vez |
+  | 2 | Con `setTimeoutAfter` (10 min) |
+  | 3 | Cuenta hacia abajo (`setWhen` en el futuro + `setChronometerCountDown`) |
+  | 4 | Con `Notification.ProgressStyle` (solo Android 16; antes, «no aplica») |
+  | 5 | Con 3 acciones |
+  | 5 | Publicada justo después de otra en la misma pasada (como la 52 después de la 53) |
+  | Control | La de un temporizador, como la 52 |
+
+  Lectura: si la copia «igual» queda activa y la 53 real no, Android acepta esa forma y lo que falla es la 53 o su
+  publicación real (mirar «Última publicación»); si solo quedan activas algunas variantes, esa diferencia es la causa;
+  si no queda ninguna, ni la del temporizador, el problema no es la forma de la notificación.
+
+**Estado.** La causa no está demostrada: sin el teléfono no se puede saber. La 1.60.1 iguala el camino de publicación
+y deja la evidencia en el Centro de salud. Cuando se vea en el teléfono, se corrige la causa y se anota acá.

@@ -141,8 +141,9 @@ object LocalClockController {
   fun list(context: Context): PhoneActionResult = synchronized(lock) { done(ClockSpeech.timers(LocalClockStore(context).timers(), now(context))) }
 
   /**
-   * 1.59.2: on a start or a resume, the stopwatch's notification is published at once, outside [lock]; when it cannot
-   * show (notifications blocked, a switch off), the reply says why ([com.example.phone.LiveUpdates.stopwatchProblem]).
+   * On a start or a resume, when its notification cannot show, the reply says why
+   * ([com.example.phone.LiveUpdates.stopwatchProblem]). 1.60.1: the notification is published only by the save's
+   * [changed], the same path as a timer's; nothing publishes it at once any more.
    */
   fun stopwatch(context: Context, operation: StopwatchOp, confirmed: Boolean): PhoneActionResult {
     val result = changeStopwatch(context, operation, confirmed)
