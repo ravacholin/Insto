@@ -229,7 +229,7 @@ object LiveUpdates {
   }
 
   /**
-   * 1.60.1: why the stopwatch that just started or went on will not show in the notifications. First the known reasons
+   * 1.60.4: why the stopwatch that just started or went on will not show in the notifications. First the known reasons
    * (notifications blocked, a switch off). Otherwise it publishes nothing itself: the save already called [refresh], the
    * same path as a timer's. Off the main thread it waits for that publication and for Android's active notifications
    * [StopwatchNotificationDiagnostics.CHECK_AFTER_MS] later (never at once: Android posts them asynchronously), and says
@@ -244,7 +244,7 @@ object LiveUpdates {
     return StopwatchNotificationProbe.awaitReply(since, DELAY_MS + StopwatchNotificationDiagnostics.CHECK_AFTER_MS + 1_350L)
   }
 
-  /** 1.60.1: [block] in [delayMs], on this thread and apart from [refresh]'s token, so no refresh drops it. Best effort. */
+  /** 1.60.4: [block] in [delayMs], on this thread and apart from [refresh]'s token, so no refresh drops it. Best effort. */
   internal fun later(context: Context, delayMs: Long, block: (Context) -> Unit) {
     val app = context.applicationContext
     runCatching { handler.postDelayed({ block(app) }, delayMs) }
@@ -301,7 +301,7 @@ internal object LiveUpdatePublisher {
     val items = if (status == LiveUpdatePlan.Status.OK) NowStripSources.read(context, now) else emptyList()
     // 1.59.1: the stopwatch first and on its own, so a failure in the other notification never hides it.
     val stopwatch = items.filter { it.kind == NowStrip.Kind.STOPWATCH }
-    // 1.60.1: each pass is recorded for the Centro de salud («Notificación del cronómetro»), with its plan, notify()'s
+    // 1.60.4: each pass is recorded for the Centro de salud («Notificación del cronómetro»), with its plan, notify()'s
     // outcome and a read of the active notifications 2.5 s after a publication.
     var plan = "sin calcular"
     var notified: String? = null
@@ -349,7 +349,7 @@ internal object LiveUpdatePublisher {
   }
 
   /**
-   * The same for the timers, the scenes and (1.60.1) the stopwatch: what differs comes from the plan alone. [actionIntent]:
+   * The same for the timers, the scenes and (1.60.4) the stopwatch: what differs comes from the plan alone. [actionIntent]:
    * the buttons' intents; «Probar variantes» gives some that do nothing.
    */
   internal fun build(
@@ -455,7 +455,7 @@ class LiveUpdateReceiver : BroadcastReceiver() {
     private const val EXTRA_DETAIL = "detail"
 
     /**
-     * 1.60.1, «Probar variantes»: a button that does nothing (no extras: [onReceive] drops it), one per test ID and action.
+     * 1.60.4, «Probar variantes»: a button that does nothing (no extras: [onReceive] drops it), one per test ID and action.
      */
     fun testIntent(context: Context, id: Int, action: LiveUpdatePlan.Action): PendingIntent =
       PendingIntent.getBroadcast(context, 0, Intent(context, LiveUpdateReceiver::class.java).setAction("$ACTION.TEST")

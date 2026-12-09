@@ -1,6 +1,6 @@
-# Insto 1.60.1
+# Insto 1.60.4
 
-Versión Android 85. La notificación del cronómetro: mismo camino que la del temporizador y diagnóstico en el teléfono.
+Versión Android 88 (sobre la 1.60.3, que volvió al estado de la 1.60.0). La notificación del cronómetro: mismo camino que la del temporizador y diagnóstico en el teléfono.
 
 - El cronómetro se publica solo por `LiveUpdates.refresh` y con el mismo armado que el temporizador; ya no se publica
   dos veces seguidas. No está demostrado que esto lo arregle.

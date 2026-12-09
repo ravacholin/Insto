@@ -61,7 +61,7 @@ Hasta la 1.59.2, Insto además pedía a Android 16.1 que mostrara la notificaci�
 la escena (ID 52), con el texto «En marcha» o «Pausado · 12:03». Se publica primero y en su propio intento: una falla
 en la otra no lo oculta. El interruptor «Cronómetro en las notificaciones» lo apaga.
 
-**Mismo camino que el temporizador (1.60.1).** Hasta la 1.60.0 el cronómetro se publicaba dos veces seguidas: en el
+**Mismo camino que el temporizador (1.60.4).** Hasta la 1.60.0 el cronómetro se publicaba dos veces seguidas: en el
 acto, desde `LiveUpdates.stopwatchProblem`, y otra vez 150 ms después por `refresh`. Ahora solo lo publica `refresh`,
 como al temporizador, y `stopwatchProblem` solo calcula el aviso (interruptor, bloqueo, y lo que diga el diagnóstico).
 `LiveUpdatePublisher.build` es el mismo para las dos: lo que cambia sale solo del plan (cuenta hacia arriba, sin
@@ -138,12 +138,12 @@ Insto y los interruptores de Ajustes. Desde la 1.60.0 también:
   cambia. Para el temporizador nunca se leen las notificaciones activas; para el cronómetro, sí, pero a los 2,5 s
   (ver abajo), nunca en el acto.
 
-## Diagnóstico del cronómetro (1.60.1)
+## Diagnóstico del cronómetro (1.60.4)
 
 En un moto g con Android 16 la notificación del cronómetro (53) no aparece nunca, mientras la del temporizador (52)
 anda. En la JVM (Robolectric) la 53 se publica, así que hace falta evidencia del teléfono. En la 1.59.1 una lectura de
 las activas en el acto ya decía que la 53 no estaba; la 1.59.2 la borró suponiendo un falso positivo, sin prueba. Desde
-la 1.60.1 se mide en vez de suponer:
+la 1.60.4 se mide en vez de suponer:
 
 - **Registro de cada pasada.** Cada `LiveUpdatePublisher.publish` anota, para la 53: hora, hilo, el plan (o por qué
   no hay: avisos apagados o bloqueados, no hay cronómetro en «Ahora», interruptor apagado), el resultado de
@@ -177,5 +177,5 @@ la 1.60.1 se mide en vez de suponer:
   publicación real (mirar «Última publicación»); si solo quedan activas algunas variantes, esa diferencia es la causa;
   si no queda ninguna, ni la del temporizador, el problema no es la forma de la notificación.
 
-**Estado.** La causa no está demostrada: sin el teléfono no se puede saber. La 1.60.1 iguala el camino de publicación
+**Estado.** La causa no está demostrada: sin el teléfono no se puede saber. La 1.60.4 iguala el camino de publicación
 y deja la evidencia en el Centro de salud. Cuando se vea en el teléfono, se corrige la causa y se anota acá.

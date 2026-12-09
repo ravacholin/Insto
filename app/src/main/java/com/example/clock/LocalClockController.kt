@@ -142,7 +142,7 @@ object LocalClockController {
 
   /**
    * On a start or a resume, when its notification cannot show, the reply says why
-   * ([com.example.phone.LiveUpdates.stopwatchProblem]). 1.60.1: the notification is published only by the save's
+   * ([com.example.phone.LiveUpdates.stopwatchProblem]). 1.60.4: the notification is published only by the save's
    * [changed], the same path as a timer's; nothing publishes it at once any more.
    */
   fun stopwatch(context: Context, operation: StopwatchOp, confirmed: Boolean): PhoneActionResult {

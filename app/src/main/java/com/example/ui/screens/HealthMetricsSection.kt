@@ -139,7 +139,7 @@ internal fun LiveUpdatesHealthRow() {
 }
 
 /**
- * 1.60.1, «Notificación del cronómetro»: the last publication of the stopwatch's notification (ID 53), notify()'s outcome
+ * 1.60.4, «Notificación del cronómetro»: the last publication of the stopwatch's notification (ID 53), notify()'s outcome
  * and whether Android had it active 2.5 s later; «Probar variantes» posts test copies, one difference at a time.
  */
 @Composable

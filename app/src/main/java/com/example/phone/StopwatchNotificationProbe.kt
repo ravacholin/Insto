@@ -12,7 +12,7 @@ import com.example.phone.StopwatchNotificationDiagnostics.Pass
 import com.example.phone.StopwatchNotificationDiagnostics.Variant
 
 /**
- * 1.60.1: records each pass of [LiveUpdatePublisher.publish] for the stopwatch's notification (ID 53), reads Android's
+ * 1.60.4: records each pass of [LiveUpdatePublisher.publish] for the stopwatch's notification (ID 53), reads Android's
  * active notifications [StopwatchNotificationDiagnostics.CHECK_AFTER_MS] after each publication (never at once: Android
  * posts them asynchronously) and runs «Probar variantes». Kept in `live_updates_diag`; never in the backup's way.
  */

@@ -6,7 +6,7 @@ import java.util.Locale
 import java.util.TimeZone
 
 /**
- * 1.60.1: evidence, on the phone, of what happens to the stopwatch's notification (ID 53). Pure: the records, their
+ * 1.60.4: evidence, on the phone, of what happens to the stopwatch's notification (ID 53). Pure: the records, their
  * Spanish text and the variants of «Probar variantes». [StopwatchNotificationProbe] records and reads Android.
  * See docs/NOTIFICACIONES-EN-CURSO.md, «Diagnóstico del cronómetro».
  */
