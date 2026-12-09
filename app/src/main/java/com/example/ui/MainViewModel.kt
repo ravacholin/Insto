@@ -303,6 +303,22 @@ class MainViewModel @JvmOverloads constructor(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
     settings = { livePreferences().let { com.example.speech.GroqTranscriptionSettings.of(it.groqWhisperModel, it.groqLanguageAuto) } },
   )
+  /**
+   * 1.57.0: la segunda escucha de un pedido de música que quedó sin resolver: el mismo Groq, modelo, idioma y circuito,
+   * solo con un prompt musical. Null cuando una prueba reemplazó al transcriptor (no se sube nada de verdad).
+   */
+  private val musicRehearer: com.example.phone.MusicRehearer? = if (audioTranscriber != null) null else
+    com.example.speech.MusicRehearTranscriber(
+      { GroqKeyStore(application).readValue() },
+      { livePreferences().let { com.example.speech.GroqTranscriptionSettings.of(it.groqWhisperModel, it.groqLanguageAuto) } },
+      transcriptionBreaker,
+    ).let { groq ->
+      com.example.phone.MusicRehearer { file, prompt ->
+        val started = monotonicClock()
+        val result = groq.transcribe(file, prompt)
+        com.example.phone.MusicRehearing(result.text, result.model, monotonicClock() - started, result.failure)
+      }
+    }
   /** The local recognizer used when Groq fails («Transcripción de respaldo»). A seam for tests. */
   internal var localTranscriber: com.example.speech.LocalTranscriber = com.example.speech.VoskLocalTranscriber(application)
   /** Validated Internet now. A seam for tests. */
@@ -387,9 +403,10 @@ class MainViewModel @JvmOverloads constructor(
         floatingPrefs?.let { prefs -> vocabularyHints.refresh(viewModelScope, prefs) }
       }
     }
-    // 1.54.0: un catálogo musical recién refrescado cambia los artistas del prompt.
+    // 1.54.0: un catálogo musical recién refrescado cambia los artistas del prompt; 1.57.0: también un alias confirmado.
     viewModelScope.launch {
-      com.example.phone.MusicCatalogRefresh.changes.drop(1).collect {
+      kotlinx.coroutines.flow.merge(com.example.phone.MusicCatalogRefresh.changes.drop(1),
+        com.example.phone.MusicAliasStore.changes.drop(1)).collect {
         vocabularyHints.invalidate()
         floatingPrefs?.let { prefs -> vocabularyHints.refresh(viewModelScope, prefs) }
       }
@@ -662,7 +679,17 @@ class MainViewModel @JvmOverloads constructor(
   private fun prefillRejected(text: String) {
     prefillFloatingText(text)
     val heard = com.example.phone.MusicLearning.heardIn(text) ?: return
-    com.example.phone.MusicLearning.reject(heard)
+    val played = com.example.phone.MusicLearning.reject(heard)
+    // 1.57.0: lo que sonó queda como candidato rechazado para ese nombre; los demás alias del nombre siguen valiendo.
+    if (played != null) {
+      val app = getApplication<Application>()
+      viewModelScope.launch(Dispatchers.IO) {
+        runCatching {
+          if (com.example.phone.MusicRecognitionSettings.read(app).learning)
+            com.example.phone.MusicAliasStore(app).reject(heard, played, System.currentTimeMillis())
+        }
+      }
+    }
     if (floatingState.value.mode == FloatingMode.TYPING)
       floatingState.value = floatingState.value.copy(status = MUSIC_REJECT_STATUS, resultCard = null)
   }
@@ -1324,6 +1351,25 @@ class MainViewModel @JvmOverloads constructor(
       pending.copy(argument = number) else PhoneCommand.Dial(option.number))
   }
 
+  /**
+   * 1.57.0: un pedido de música hablado presta su audio original a la resolución de Spotify, que puede escucharlo una
+   * segunda vez si el nombre no se resolvió ([com.example.phone.MusicAudio]). Un enlace duro (o una copia) en la caché
+   * privada, atado a este pedido y esta sesión; cualquier otro pedido lo retira. Un pedido escrito no presta nada.
+   */
+  private fun lendMusicAudio(session: Long, command: PhoneCommand) {
+    val music = command as? PhoneCommand.MusicSearch
+    val audio = pendingFloatingAudio?.file
+    val rehearer = musicRehearer
+    val app = getApplication<Application>()
+    if (music == null || audio == null || rehearer == null || !com.example.phone.MusicRecognitionSettings.read(app).rehear) {
+      com.example.phone.MusicAudio.revoke()
+      return
+    }
+    com.example.phone.MusicAudio.offer(session, music, audio, java.io.File(app.cacheDir, "music-rehear"), rehearer) { from, to ->
+      runCatching { android.system.Os.link(from.absolutePath, to.absolutePath); true }.getOrDefault(false)
+    }
+  }
+
   private fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean = false, learning: InterpretationRequest? = null) {
     // «Hasta que termine la clase» (1.48.0): the event is chosen first (chips when two fit).
     if (untilPanel.intercept(command)) return
@@ -1364,6 +1410,7 @@ class MainViewModel @JvmOverloads constructor(
     // A cancelled or finished request never executes, whatever answer or callback arrives for it.
     if (!sessions.canExecute(session)) return
     val ticket = executions.admit(session, command) ?: return
+    lendMusicAudio(session, command)
     if (!sessions.transition(session, com.example.session.SessionState.EXECUTING)) {
       executions.complete(ticket, PhoneActionOutcome.NEEDS_INPUT)
       return
@@ -2686,6 +2733,7 @@ class MainViewModel @JvmOverloads constructor(
     if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
     followUpDispatched = onDispatched
     if (!followUp) followUps.manual()
+    com.example.phone.MusicAudio.revoke()
     floatingCapture.setInitialListen(if (followUp) com.example.phone.FollowUpPolicy.LISTEN_MILLIS else null)
     dropUnlock()
     cancelEarlyInterpretation()

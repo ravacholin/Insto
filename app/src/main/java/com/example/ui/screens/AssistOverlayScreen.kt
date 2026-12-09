@@ -856,7 +856,8 @@ private fun SuggestionsRow(
 
 /**
  * «¿Cuál?» (1.54.0): las opciones de Spotify cuando la mejor quedó en duda, con los chips del panel. Tocar una la
- * reproduce y la guarda como alias de lo oído; sin toque, a los 8 s suena la mejor ([com.example.phone.MusicChoices]).
+ * reproduce y la guarda como alias de lo oído. Desde 1.57.0, con una sola opción pregunta «¿Es esto?», «Ninguna» la
+ * descarta y sin toque no suena nada ([com.example.phone.MusicChoices]).
  */
 @Composable
 private fun MusicChoiceRow() {
@@ -864,13 +865,17 @@ private fun MusicChoiceRow() {
   val choice = pending ?: return
   val cascade = com.example.ui.theme.rememberCascade("music-choice:${choice.id}")
   Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().testTag("overlay_music_choice")) {
-    Text("¿Cuál?", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
+    Text(if (choice.options.size == 1) "¿Es esto?" else "¿Cuál?", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
       itemsIndexed(choice.options, key = { index, _ -> "${choice.id}:$index" }) { index, option ->
         val label = listOfNotNull(option.title.takeIf { it.isNotBlank() }, option.artist?.takeIf { it.isNotBlank() }).joinToString(" · ")
         SuggestionChip(onClick = { com.example.phone.MusicChoices.choose(choice.id, index) }, label = { Text(label) },
           shape = MaterialTheme.shapes.small, modifier = Modifier.cascadeIn(cascade, index, distance = 8.dp))
+      }
+      item(key = "${choice.id}:none") {
+        SuggestionChip(onClick = { com.example.phone.MusicChoices.dismiss(choice.id) }, label = { Text("Ninguna") },
+          shape = MaterialTheme.shapes.small, modifier = Modifier.cascadeIn(cascade, choice.options.size, distance = 8.dp))
       }
     }
   }

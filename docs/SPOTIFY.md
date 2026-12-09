@@ -39,6 +39,148 @@ El repositorio oficial de ejemplos permite contrastar el intercambio PKCE y el c
   la puntuación y lo elegido) para el Centro de salud. `report()` las quita: no salen en el informe exportado.
 
 
+Desde 1.57.0, lo que sigue reemplaza parte de esta sección: el peso ya no suma a la similitud, la popularidad (que
+Spotify dejó de mandar en febrero de 2026) no cuenta, no hay «comportamiento anterior» por debajo de 0,75 y la duda
+espera 12 s sin reproducir nada al vencer.
+
+## Reconocimiento musical especializado (1.57.0)
+
+Objetivo: que Insto reconozca mejor los nombres musicales mal transcriptos, aprenda de las correcciones y reproduzca
+menos cosas equivocadas, sin cambiar la transcripción general ni el camino rápido.
+
+### Diagnóstico inicial (lo que había en 1.56.0)
+
+- El catálogo guardaba solo artistas y playlists; temas y álbumes no se resolvían contra lo personal.
+- `MusicChoicePolicy.decide` con una sola opción en duda la reproducía; «¿Cuál?» sin respuesta en 8 s reproducía la
+  primera; con nada ≥ 0,75 sonaba `lookup.fallback`, el primer resultado de Spotify aunque no se pareciera.
+- El peso personal sumaba hasta 0,05 a la similitud: podía convertir una duda en un reemplazo.
+- Los alias no tenían tipo: un alias aprendido de un tema podía cambiar un pedido de artista. «No era esto» borraba
+  todos los alias del nombre (`forget`) y el rechazo vivía solo en memoria 3 minutos.
+- Un título exacto con un artista que apenas se parecía podía sonar en silencio.
+- La clave fonética era una sola: rioplatense. No cubría el inglés dicho por hispanohablantes («jed», «de pródiyi»,
+  «eisi disi»), siglas, ni palabras pegadas o separadas.
+
+### Arquitectura (componentes reutilizados y nuevos)
+
+Se reutilizan `SpotifyService`, `SpotifyLookup`, `MusicNameResolver`, `MusicChoicePolicy`, `MusicChoices`,
+`MusicLearning`, `MusicCatalogRefresh`, `VocabularyHintProvider`, `GroqTranscriber`,
+`TranscriptionCircuitBreaker.shared` y `DurableFiles`. No hay servicios, workers, sondeos ni proveedores nuevos.
+
+- **Catálogo** (`MusicCatalogStore.kt`, formato 2): artistas, temas, álbumes y playlists. Cada entrada: nombre, tipo,
+  id, uri, artistas, álbum (en un tema), peso 0..1 por tipo, procedencia (`TOP`, `FOLLOWED`, `RECENT`, `SAVED`,
+  `PLAYLIST`, `CONFIRMED`), reproducciones y última fecha. Fuentes: `me/top/artists` (corto y mediano plazo),
+  `me/top/tracks`, `me/following`, `me/player/recently-played`, `me/tracks`, `me/albums`, `me/playlists`, y lo que
+  Insto reprodujo y la persona confirmó (eligió o corrigió). Mismos permisos que 1.54.0: no se pide ninguno nuevo.
+  Límites por tipo: 250 artistas, 200 temas, 100 álbumes, 100 playlists (los temas nunca desplazan artistas). Cada
+  fuente se pide y se degrada por separado: un 403/404 o una respuesta rara conserva lo anterior de esa fuente; un 429
+  corta el resto (enfriamiento de `SpotifyWebApi`) y conserva lo anterior; una autorización vencida corta todo. Lo
+  confirmado desde Insto siempre se conserva. Lee el formato 1 sin perder nada; escritura atómica; un archivo dañado se
+  aparta y se sigue con el anterior. Las claves fonéticas no se guardan: se calculan en memoria con caché LRU.
+  «Actualizar catálogo» en Ajustes no pide más de una vez cada 10 minutos. Nunca se sincroniza en el camino del pedido.
+- **Fonética** (`MusicMatching.kt`): se mantienen Jaro-Winkler y Jaccard. Cada nombre tiene formas alternativas
+  acotadas: rioplatense, inglés, inglés dicho por hispanohablantes, alemán/nórdico a la criolla (eu → oi, sch, ø, ß),
+  ll → l, siglas deletreadas con letras inglesas o castellanas («eisi disi» → AC/DC); lo oído, además, con «c» dura y
+  sin «de»/«di» inicial («de pródiyi» → The Prodigy). Distancia de edición fonética ponderada (vocales y pares
+  cercanos b/p, d/t, g/k, s/z, y/j, l/r, m/n, i/y cuestan menos). Similitud por forma: 0,8 × (½ JW + ½ edición) + 0,2 ×
+  Jaccard; las formas alternativas valen 0,98. Penaliza nombres cortos (claves ≤ 4 letras) y limita a 0,88 un parecido
+  no exacto con claves ≤ 5 letras («Crip» no es «Creep» en silencio). La similitud fonética, la escrita, el peso
+  personal y la popularidad se guardan por separado (`MusicCandidate`); solo la similitud decide.
+- **Decisión** (`MusicChoicePolicy`): un nombre exacto y único suena; uno ≥ 0,90 suena solo si la segunda opción queda
+  a 0,10 o más (`FUZZY_GAP`); si no, se pregunta con 1 a 3 opciones («¿Es esto?» con una). Debajo de 0,75 no se
+  decide. Título exacto y artista que no se parece: nunca más que una duda (`MusicScoring.pair`). Versiones distintas
+  (en vivo, acústico, remix) son opciones distintas; las remasterizaciones son la misma.
+- **Alias** (`MusicAliasStore.kt`, formato 2): lo oído, el nombre canónico, la uri, el artista, el tipo, el estado
+  (`CONFIRMED`, `INFERRED`, `REJECTED`), confirmaciones y rechazos. Solo se usan los confirmados y del mismo tipo de
+  entidad. Una inferencia (la recuperación acertó sin preguntar) es una pista y nunca se confirma sola. «No era esto»
+  marca rechazada solo esa entidad para ese nombre (los demás alias quedan) y lo rechazado no vuelve por ningún camino
+  (alias, catálogo, reintento, búsqueda). La preferencia de escucha no es un alias: es el peso del catálogo.
+- **Vocabulario de Whisper**: los nombres canónicos confirmados (nunca lo mal oído) y después los artistas más
+  escuchados, dentro del mismo cupo de 12 y de 180 caracteres, en el mismo lugar del prompt general. Un cambio de
+  alias invalida el prompt (`VocabularyHintProvider`).
+- **Historial que no impone**: si el catálogo corrigió el nombre en silencio, lo pedido de verdad se busca también, en
+  paralelo, y todas las opciones se juzgan contra lo oído: «Bilardo» suena Bilardo aunque se escuche mucho a Billordo.
+
+### Recuperación progresiva
+
+1. **Camino rápido, sin cambios**: alias confirmado con uri o entrada exacta y única del catálogo → sin buscar;
+   si no, la búsqueda de siempre. Las opciones del catálogo entran sin costar pedidos. Una decisión clara no hace nada
+   más.
+2. **Local**: hasta 2 variantes de escritura (`MusicVariants`: «jed» → head, «de» → the, palabras juntas, «c» dura)
+   contra el catálogo.
+3. **Segunda escucha** (ver abajo).
+4. **Remota**: hasta 3 búsquedas más (lo oído la segunda vez, las variantes, el título sin el artista, un corte
+   título/artista), deduplicadas por texto normalizado y tipo en `SpotifyLookup`, con la misma autorización y el mismo
+   enfriamiento. Cada resultado se juzga contra lo oído, nunca contra la variante.
+
+Un solo presupuesto (`MusicRecoveryBudget`): 9 s, 3 búsquedas, una segunda escucha; ninguna etapa reintenta. Un 429 o un
+error de red cortan la recuperación y queda lo que había. Sin una opción confiable: pregunta; si no hay opciones o no se
+elige, no suena nada (`NOT_FOUND`, `UNCHOSEN`).
+
+**Asistencia de IA (etapa 4 del pedido): no implementada.** La recuperación determinística y la segunda escucha van
+primero, no hay evidencia todavía de que no alcancen, y no suma dependencias. Si se agrega, solo con un proveedor que
+Insto ya tiene, como generador de candidatos validados contra entidades reales, y desactivable.
+
+### Segunda escucha
+
+- Solo para un pedido de música **hablado** que quedó sin resolver con confianza, con la recuperación y la segunda
+  escucha activadas, una vez por pedido. Nunca para un pedido escrito, sin audio, con el audio de otra sesión o cuando
+  la decisión ya es clara.
+- Al admitir el pedido, el panel presta el audio original (`MusicAudio.offer`): un enlace duro (o una copia) en
+  `cacheDir/music-rehear`, atado a ese pedido. Se borra al usarse, al terminar la resolución, al empezar otra escucha,
+  con otro pedido o a los 90 s. `SpotifyAccount` no conoce el micrófono ni la UI: recibe un `MusicRehearer`.
+- `MusicRehearTranscriber` usa el mismo `GroqTranscriber` (clave, modelo e idioma de la persona; mismos campos) con un
+  prompt musical corto (`MusicRehearPrompt`: «Pedido de música en Spotify. Nombres posibles: …», hasta 8 nombres reales
+  y 110 tokens estimados, sin lo mal oído) y el mismo circuito de Groq (`TranscriptionCircuitBreaker.shared`): con el
+  circuito abierto o sin clave no sube nada; una cuota agotada lo abre como siempre. No escribe en los diagnósticos de
+  la transcripción general. Tiempo máximo: 6 s dentro del presupuesto.
+- De la segunda hipótesis se toma solo el nombre (y el artista de un tema o álbum); tipo y acción quedan los de la
+  primera. Cada opción se juzga con las dos escuchas: la segunda suma como mucho 0,3 sobre lo que la primera ya
+  respaldaba (`MusicJudge`), así un nombre del prompt que Whisper repite sin haberlo oído no gana solo. Una segunda
+  escucha peor, vacía o fallida deja el resultado anterior.
+- **Modelo**: la segunda escucha usa el modelo y el idioma que la persona eligió (por defecto Large V3 Turbo y
+  castellano). Large V3 y la detección automática de idioma quedan para comparar con `compare-whisper.py --music`
+  (configuraciones M4–M7); no se adoptan sin evidencia acústica. El modelo general no cambia.
+
+### Ajustes, diagnóstico y privacidad
+
+- Ajustes › Spotify › **Reconocimiento musical**: «Reconocimiento especializado», «Segunda escucha automática»,
+  «Aprender nombres corregidos» (todos activados; apagarlos vuelve al comportamiento de esa parte sin llamadas de más),
+  cuántos artistas, temas, álbumes y playlists reconoce, «Actualizar catálogo» y los nombres aprendidos con su estado
+  (deducido, rechazado) y «Borrar» por entrada.
+- Centro de salud › **Nombres de música**: lo oído, el tipo, las opciones del catálogo, la similitud fonética y la
+  escrita, la distancia con la segunda, el origen (búsqueda, catálogo, alias, recuperación, segunda escucha), si usó un
+  alias, la decisión antes de recuperar, búsquedas extra, segunda escucha (resultado, modelo, lo oído), corrección
+  posterior, el motivo y los milisegundos por etapa. Solo en el teléfono: `report()` lo sigue quitando del informe. Nunca
+  tokens, claves ni audio.
+
+### Latencia y consumo
+
+- Pedido claro (la mayoría): las mismas consultas que 1.56.0 (`SpotifyPlaybackReliabilityTest`: 6 en caliente).
+- Corrección silenciosa del catálogo: una búsqueda más, en paralelo.
+- Pedido dudoso con recuperación: hasta 3 búsquedas y una transcripción de Groq más (audio de pocos segundos; Groq
+  factura un mínimo de 10 s por pedido), dentro de 9 s. Sin audio, solo las búsquedas.
+- Duda: hasta 12 s esperando la elección (fuera del presupuesto de reproducción, como antes).
+
+### Pruebas y evaluación
+
+- JVM: `MusicMemoryTest` (catálogo y alias), `MusicRecoveryTest` (variantes, prompt, presupuesto, audio prestado,
+  segunda hipótesis), `MusicResolutionSafetyTest` (lo que suena y lo que no contra una Web API simulada),
+  `MusicNameResolverTest`, `MusicRecognitionBenchmarkTest`.
+- `MusicRecognitionBenchmarkTest` compara, **solo con texto**, 63 casos (`music-recognition-cases.json`) con el motor
+  de 1.56.0 y el de 1.57.0 y escribe `app/build/reports/music-benchmark.json`. Al escribir esto: 1.56.0 acierta 36,
+  pregunta bien 10, reproduce mal 7; 1.57.0 acierta 39, pregunta bien 14, reproduce mal 0. Es evidencia de la lógica,
+  no del reconocimiento acústico.
+- **Validación acústica: pendiente.** Procedimiento reproducible: grabá los pedidos de
+  `scripts/voice/music-cases.example.json` (55 casos; m4a o wav, en `audios/musica/`), copiá en «references» lo que
+  Insto ofrecería (resultados de búsqueda y catálogo, sin lo mal oído), y corré
+  `GROQ_API_KEY=… scripts/voice/compare-whisper.py casos.json --music --out musica.json`. Compará `name_ok` y
+  `name_similarity` de M1 (primera escucha) con M4 (segunda escucha) y M5–M7 (Large V3, idioma automático), y la
+  latencia y el costo. En el teléfono: decí 10 nombres difíciles con la segunda escucha encendida y apagada y mirá el
+  Centro de salud.
+- Límites: Spotify puede restringir endpoints del catálogo por modo de la app (cada fuente se degrada sola); la búsqueda
+  devuelve como mucho 10 por tipo; la popularidad ya no llega; Groq factura 10 s mínimos por transcripción y su cuota
+  puede cortar la segunda escucha (el pedido sigue con lo que tenía).
+
 ## Fiabilidad de la reproducción (1.56.0)
 
 Antes de 1.56.0, con Spotify cerrado, «Reproducí Billordo en Spotify» abría Spotify y no sonaba nada; la misma orden,

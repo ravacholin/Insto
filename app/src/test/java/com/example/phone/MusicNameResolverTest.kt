@@ -79,9 +79,9 @@ class MusicNameResolverTest {
     // La mejor en duda: pregunta con hasta 3.
     val doubt = MusicChoicePolicy.decide(listOf(candidate("A", 0.85), candidate("B", 0.7), candidate("C", 0.65), candidate("D", 0.62)))
     assertEquals(listOf("A", "B", "C"), (doubt as MusicChoicePolicy.Decision.Ask).options.map { it.link.title })
-    // Un único nombre exacto nunca es una duda; con una sola opción no hay nada que elegir.
+    // Un único nombre exacto nunca es una duda. 1.57.0: una sola opción dudosa también se pregunta («¿Es esto?»).
     assertTrue(MusicChoicePolicy.decide(listOf(candidate("Exacto", 0.92, exact = true), candidate("Casi", 0.91))) is MusicChoicePolicy.Decision.Play)
-    assertTrue(MusicChoicePolicy.decide(listOf(candidate("Sola", 0.8))) is MusicChoicePolicy.Decision.Play)
+    assertEquals(listOf("Sola"), (MusicChoicePolicy.decide(listOf(candidate("Sola", 0.8))) as MusicChoicePolicy.Decision.Ask).options.map { it.link.title })
     assertEquals(MusicChoicePolicy.Decision.Undecided, MusicChoicePolicy.decide(listOf(candidate("Lejos", 0.6))))
     assertEquals(MusicChoicePolicy.Decision.Undecided, MusicChoicePolicy.decide(emptyList()))
     // Versiones del mismo tema y artista son una sola opción.
@@ -91,7 +91,7 @@ class MusicNameResolverTest {
   }
 
   @Test fun theCatalogCorrectsSilentlyDoubtsOrLeavesTheNameAlone() {
-    val catalog = MusicCatalog(listOf(artist("Radiohead", 1.0), artist("Humo"), artist("Sumo 41"),
+    val catalog = MusicCatalog(listOf(artist("Radiohead", 1.0), artist("Humo"), artist("Sumo 41"), artist("Luis Alberto Spinetta"),
       MusicCatalogEntry("Domingo tranquilo", "p1", "spotify:playlist:p1", MusicCatalogEntry.Kind.PLAYLIST, 0.5)))
     val radio = MusicNameResolver.resolve(PhoneCommand.MusicSearch("radio jed", MediaApp.SPOTIFY), catalog, emptyList())
     assertEquals("Radiohead", radio.command.query)
@@ -103,10 +103,14 @@ class MusicNameResolverTest {
     assertEquals(PhoneCommand.MusicSearch("Creep Radiohead", null, MusicKind.TRACK, artist = "Radiohead", title = "Creep"), track.command)
 
     // Entre 0,75 y 0,90: no se toca, se ofrece como duda.
+    val spinetta = MusicNameResolver.resolve(PhoneCommand.MusicSearch("Espineta", null, MusicKind.ARTIST, artist = "Espineta"), catalog, emptyList())
+    assertEquals("Espineta", spinetta.command.artist)
+    assertEquals("Luis Alberto Spinetta", spinetta.doubt?.artist)
+    assertTrue(spinetta.doubtScore in MusicThresholds.DOUBT..MusicThresholds.SILENT)
+    // 1.57.0: un nombre corto que se parece a otro corto («Sumo», «Humo») ya no alcanza ni para la duda.
     val sumo = MusicNameResolver.resolve(PhoneCommand.MusicSearch("Sumo", null, MusicKind.ARTIST, artist = "Sumo"), catalog, emptyList())
     assertEquals("Sumo", sumo.command.artist)
-    assertEquals("Humo", sumo.doubt?.artist)
-    assertTrue(sumo.doubtScore in MusicThresholds.DOUBT..MusicThresholds.SILENT)
+    assertNull(sumo.doubt)
 
     // Lo que coincide exacto con el catálogo nunca se corrige.
     val exact = MusicNameResolver.resolve(PhoneCommand.MusicSearch("humo", null, MusicKind.ARTIST, artist = "humo"), catalog, emptyList())

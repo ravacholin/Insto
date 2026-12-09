@@ -156,10 +156,21 @@ internal data class SpotifyConnectionCheck(
 internal interface SpotifyMusicMemory {
   fun catalog(): MusicCatalog = MusicCatalog.EMPTY
   fun aliases(): List<MusicAlias> = emptyList()
+  /** Un alias confirmado: la persona eligió o corrigió. */
   fun learn(alias: MusicAlias) {}
-  fun forget(heard: String) {}
+  /** 1.57.0: una inferencia (la recuperación acertó sin preguntar); nunca pasa a confirmada sola. */
+  fun infer(alias: MusicAlias) {}
+  /** 1.57.0: lo que sonó para [heard] y la persona rechazó; los demás alias del nombre quedan. */
+  fun reject(heard: String, link: SpotifyLink) {}
+  /** 1.57.0: algo que la persona pidió y confirmó desde Insto, para el catálogo personal. */
+  fun confirmed(link: SpotifyLink) {}
+  fun settings(): MusicRecognitionSettings = MusicRecognitionSettings.DEFAULT
+  /** 1.57.0: la segunda escucha del audio original de [command], si lo hay; null sin audio. */
+  suspend fun rehear(command: PhoneCommand.MusicSearch, prompt: String, timeoutMillis: Long): MusicRehearing? = null
+  /** 1.57.0: la resolución de [command] terminó; el audio prestado que quedó sin usar se borra. */
+  fun release(command: PhoneCommand.MusicSearch) {}
   fun trace(trace: MusicTrace) {}
-  /** El índice elegido entre [options], o null si nadie eligió a tiempo. */
+  /** El índice elegido entre [options], o null si nadie eligió a tiempo o tocó «Ninguna». */
   suspend fun choose(options: List<MusicCandidate>): Int? = null
 
   companion object {
@@ -478,35 +489,71 @@ internal class SpotifyService(
 
   /**
    * 1.54.0: alias y catálogo personal ([MusicNameResolver]), la búsqueda tolerante ([SpotifyLookup]) y, si la mejor
-   * opción es una duda, «¿Cuál?» en el panel ([SpotifyMusicMemory.choose]) fuera del tiempo de la búsqueda. Lo que se
-   * eligió tocando se guarda como alias; también lo que llega después de una corrección ([MusicLearning]).
+   * opción es una duda, «¿Cuál?» en el panel ([SpotifyMusicMemory.choose]) fuera del tiempo de la búsqueda.
+   *
+   * 1.57.0: el camino habitual no cambia (las mismas búsquedas); las opciones del catálogo personal entran sin costar un
+   * pedido. Si nada convence y la recuperación está activa ([MusicRecognitionSettings.recovery]), un solo presupuesto
+   * ([MusicRecoveryBudget]) para: una segunda escucha del audio original de este mismo pedido con un prompt musical
+   * corto ([SpotifyMusicMemory.rehear]) y unas pocas búsquedas más (lo oído la segunda vez, variantes de escritura,
+   * título y artista por separado), siempre juzgadas contra lo oído de verdad ([MusicJudge]). Lo que la persona rechazó
+   * no vuelve por ningún camino. Sin una opción confiable se pregunta; sin respuesta, con «Ninguna» o sin opciones, no
+   * suena nada ([SpotifyProblem.UNCHOSEN], [SpotifyProblem.NOT_FOUND]).
    */
   private suspend fun resolve(active: Authorized, music: PhoneCommand.MusicSearch, run: Run): SpotifyLink {
     val attempt = active.attempt
     val heard = MusicNameResolver.heardName(music)
+    val settings = runCatching { memory.settings() }.getOrDefault(MusicRecognitionSettings.DEFAULT)
     // «No era esto» y el mismo nombre otra vez: no se repite lo que sonó; ni el alias que lo eligió ni la duda en silencio.
-    val rejected = MusicLearning.rejected(heard)
-    if (rejected != null) runCatching { memory.forget(heard) }
+    val rejectedNow = MusicLearning.rejected(heard)
+    val aliases = runCatching { memory.aliases() }.getOrDefault(emptyList())
+    val rejected = (MusicAliases.rejectedUris(aliases, heard) + setOfNotNull(rejectedNow?.takeIf { it.isNotBlank() }))
     // 1.56.0: «Reintentar» (o la misma frase) después de un pedido que no pudo sonar: exactamente el mismo contenido.
-    val retry = if (rejected == null) SpotifyRetryMemory.take(music) else null.also { SpotifyRetryMemory.clear() }
+    val retry = if (rejectedNow == null) SpotifyRetryMemory.take(music)?.takeIf { it.uri !in rejected }
+      else null.also { SpotifyRetryMemory.clear() }
     if (retry != null) {
-      runCatching { memory.trace(MusicTrace(MusicRequestText.what(music)).apply { decision = "reintento"; score = 1.0; chosen = retry }) }
-      MusicLearning.played(heard, retry.uri)
+      runCatching { memory.trace(MusicTrace(MusicRequestText.what(music)).apply { decision = "reintento"; score = 1.0; chosen = retry; reason = "reintento" }) }
+      MusicLearning.played(heard, retry)
+      runCatching { memory.release(music) }
       return retry
     }
     val catalog = runCatching { memory.catalog() }.getOrDefault(MusicCatalog.EMPTY)
-    val aliases = runCatching { memory.aliases() }.getOrDefault(emptyList())
-      .let { list -> if (rejected != null) MusicAliases.remove(list, heard) else list }
-    val resolution = MusicNameResolver.resolve(music, catalog, aliases)
-    val trace = MusicTrace(MusicRequestText.what(music)).apply { corrections = resolution.corrections }
+    val resolution = MusicNameResolver.resolve(music, catalog, aliases, rejected)
+    val trace = MusicTrace(MusicRequestText.what(music)).apply {
+      corrections = resolution.corrections
+      kind = music.kind
+      local = resolution.local.size
+      this.rejected = rejected.size
+      alias = resolution.corrections.any { it.source == MusicCorrection.Source.ALIAS }
+    }
+    val started = clock()
+    var learned: MusicCandidate? = null
+    var asked = false
     try {
-      val chosen: SpotifyLink = resolution.direct?.also {
-        trace.decision = "alias"
+      val direct = resolution.direct?.takeIf { it.uri !in rejected && rejectedNow == null }
+      val chosen: SpotifyLink = direct?.also {
+        val fromAlias = resolution.directSource == MusicCorrection.Source.ALIAS
+        trace.decision = if (fromAlias) "alias" else "catálogo"
         trace.score = 1.0
+        trace.origin = if (fromAlias) MusicOrigin.ALIAS else MusicOrigin.CATALOG
+        trace.alias = fromAlias
+        trace.reason = if (fromAlias) "alias confirmado con su contenido" else "único nombre exacto del catálogo"
       } ?: run {
         run.progress(SpotifyProgress.SEARCHING)
-        val lookup = attempt.measure(SpotifyStage.CATALOG) {
-          val search = SpotifyLookup(SpotifyPkce.PLAYLISTS in active.token.scopes, catalog) { catalog(active, it) }
+        val search = SpotifyLookup(SpotifyPkce.PLAYLISTS in active.token.scopes, catalog) { catalog(active, it) }
+        // 1.57.0: si el catálogo corrigió el nombre en silencio, lo pedido de verdad también se busca (al mismo tiempo,
+        // sin sumar espera) y todo se juzga contra lo oído: el historial nunca impone un artista conocido sobre otro
+        // que existe con el nombre pedido («Bilardo» no es «Billordo» aunque se escuche mucho a Billordo).
+        val catalogFix = resolution.corrections.any { it.source == MusicCorrection.Source.CATALOG }
+        var original: List<MusicCandidate> = emptyList()
+        val lookup = attempt.measure(SpotifyStage.CATALOG) { coroutineScope {
+          val heardSearch = if (!catalogFix) null else async {
+            try {
+              SpotifyLookup(SpotifyPkce.PLAYLISTS in active.token.scopes, catalog) { catalog(active, it) }.lookup(music)
+            } catch (e: SpotifyApiException) {
+              if (e.failure.problem in setOf(SpotifyProblem.EXPIRED, SpotifyProblem.UNLINKED)) throw e
+              MusicLookup()
+            }
+          }
           var found = search.lookup(resolution.command)
           // La sugerencia del catálogo que quedó en duda se busca también y nunca gana en silencio.
           resolution.doubt?.let { alternative ->
@@ -515,66 +562,223 @@ internal class SpotifyService(
                 similarity = minOf(it.similarity * resolution.doubtScore, MusicThresholds.SILENT - 0.01))
             })
           }
+          heardSearch?.await()?.let { original = it.ranked; trace.extraSearches += it.searches }
           found
+        } }
+        trace.stages["busqueda"] = clock() - started
+        val usual = search.searches
+        var pool = (lookup.ranked + original + resolution.local).filter { it.link.uri !in rejected }
+        if (catalogFix) pool = pool.map { MusicJudge.against(music, it) }
+        var decision = MusicChoicePolicy.decide(pool)
+        trace.firstDecision = decisionName(decision)
+        if (decision !is MusicChoicePolicy.Decision.Play && settings.recovery) {
+          pool = recover(music, resolution, catalog, aliases, rejected, pool, search, settings, trace)
+          decision = MusicChoicePolicy.decide(pool)
         }
-        suspend fun ask(options: List<MusicCandidate>): SpotifyLink {
-          val index = attempt.measure(SpotifyStage.CHOICE) { runCatching { memory.choose(options) }.getOrNull() }
-          val picked = options[index?.takeIf { it in options.indices } ?: 0]
-          trace.score = picked.similarity
-          if (index != null) {
-            trace.decision = "elegido"
-            runCatching { memory.learn(MusicAlias(heard, picked.link.title.orEmpty(), picked.link.uri, picked.link.artist, System.currentTimeMillis())) }
-          } else trace.decision = "duda sin respuesta"
-          return picked.link
-        }
-        if (rejected != null) {
-          // Lo que sonó la vez anterior no vuelve a ofrecerse; las demás opciones, siempre a elegir.
-          val others = MusicChoicePolicy.options(lookup.ranked.filter { it.link.uri != rejected })
-          when {
-            others.size >= 2 -> return@run ask(others)
-            others.size == 1 -> {
-              trace.decision = "otra opción"
-              trace.score = others.single().similarity
-              return@run others.single().link
-            }
-          }
-        }
-        when (val decision = MusicChoicePolicy.decide(lookup.ranked)) {
+        trace.extraSearches += search.searches - usual
+        // Después de «No era esto» con el mismo nombre, lo que quede se pregunta: nunca otra cosa en silencio.
+        if (rejectedNow != null && decision is MusicChoicePolicy.Decision.Play)
+          decision = MusicChoicePolicy.Decision.Ask(MusicChoicePolicy.options(pool).ifEmpty { listOf(decision.candidate) })
+        when (decision) {
           is MusicChoicePolicy.Decision.Play -> {
-            trace.decision = if (resolution.corrections.isEmpty()) "reproducir" else "corregido"
-            trace.score = decision.candidate.similarity
-            decision.candidate.link
+            val best = decision.candidate
+            trace.chose(best, MusicChoicePolicy.rank(pool))
+            trace.decision = when {
+              best.origin == MusicOrigin.REHEARD || best.origin == MusicOrigin.RECOVERY -> "recuperado"
+              resolution.corrections.isEmpty() -> "reproducir"
+              else -> "corregido"
+            }
+            trace.reason = if (best.exact) "nombre exacto sin otro igual" else "parecido alto y lejos de la segunda"
+            if (best.origin == MusicOrigin.REHEARD || best.origin == MusicOrigin.RECOVERY) learned = best
+            best.link
           }
-          is MusicChoicePolicy.Decision.Ask -> ask(decision.options)
+          is MusicChoicePolicy.Decision.Ask -> {
+            asked = true
+            ask(decision.options, pool, trace, attempt).also { learned = it }.link
+          }
           MusicChoicePolicy.Decision.Undecided -> {
-            // Nada se parece lo suficiente: con varias opciones algo parecidas, se pregunta en vez de adivinar.
-            val options = MusicChoicePolicy.options(lookup.ranked)
-            if (options.size >= 2) return@run ask(options)
-            trace.decision = "comportamiento anterior"
-            lookup.fallback ?: run {
+            val options = MusicChoicePolicy.options(pool)
+            if (options.isNotEmpty()) {
+              asked = true
+              ask(options, pool, trace, attempt).also { learned = it }.link
+            } else {
               trace.decision = "sin resultado"
+              trace.reason = "nada se parece lo suficiente"
               fail(SpotifyProblem.NOT_FOUND, SpotifyStage.CATALOG, attempt)
             }
           }
         }
       }
       trace.chosen = chosen
-      MusicLearning.played(heard, chosen.uri)
-      // «No, mejor …» o la frase oída corregida: lo que se había oído pasa a nombrar lo que se eligió ahora.
-      MusicLearning.take(heard)?.let { before ->
-        runCatching { memory.learn(MusicAlias(before, chosen.title.orEmpty(), chosen.uri, chosen.artist, System.currentTimeMillis())) }
-      }
+      MusicLearning.played(heard, chosen)
+      if (settings.learning) {
+        // «No, mejor …» o la frase oída corregida: lo que se había oído pasa a nombrar lo que se eligió ahora.
+        val before = MusicLearning.take(heard)
+        trace.correctedFrom = before
+        val now = System.currentTimeMillis()
+        fun alias(from: String) = MusicAlias(from, chosen.title.orEmpty(), chosen.uri, chosen.artist, now, kindOf(chosen.uri))
+        before?.let { runCatching { memory.learn(alias(it)) } }
+        // Elegido tocando: confirmado. Recuperado sin preguntar: solo una inferencia, que nunca se confirma sola.
+        if (learned != null && before == null) runCatching {
+          if (asked) memory.learn(alias(heard)) else if (!MusicSimilarity.exact(heard, chosen.title)) memory.infer(alias(heard))
+        }
+        if (asked || before != null) runCatching { memory.confirmed(chosen) }
+      } else MusicLearning.take(heard)
       return chosen
     } finally {
+      trace.stages["total"] = clock() - started
+      runCatching { memory.release(music) }
       runCatching { memory.trace(trace) }
     }
+  }
+
+  private fun kindOf(uri: String): MusicKind? = when (MusicCatalogEntry.kindOf(uri)) {
+    MusicCatalogEntry.Kind.ARTIST -> MusicKind.ARTIST
+    MusicCatalogEntry.Kind.TRACK -> MusicKind.TRACK
+    MusicCatalogEntry.Kind.ALBUM -> MusicKind.ALBUM
+    MusicCatalogEntry.Kind.PLAYLIST -> MusicKind.PLAYLIST
+    null -> null
+  }
+
+  private fun decisionName(decision: MusicChoicePolicy.Decision) = when (decision) {
+    is MusicChoicePolicy.Decision.Play -> "reproducir"
+    is MusicChoicePolicy.Decision.Ask -> "preguntar"
+    MusicChoicePolicy.Decision.Undecided -> "sin decidir"
+  }
+
+  /** «¿Cuál?»: lo tocado; sin respuesta o con «Ninguna», no suena nada ([SpotifyProblem.UNCHOSEN]). */
+  private suspend fun ask(options: List<MusicCandidate>, pool: List<MusicCandidate>, trace: MusicTrace, attempt: SpotifyAttempt): MusicCandidate {
+    val start = clock()
+    val index = try {
+      attempt.measure(SpotifyStage.CHOICE) { runCatching { memory.choose(options) }.getOrNull() }
+    } finally {
+      trace.stages["eleccion"] = clock() - start
+    }
+    val picked = index?.takeIf { it in options.indices }?.let(options::get)
+    if (picked == null) {
+      trace.decision = "duda sin respuesta"
+      trace.score = options.firstOrNull()?.similarity
+      trace.reason = "sin elección: no se reproduce la primera por descarte"
+      fail(SpotifyProblem.UNCHOSEN, SpotifyStage.CHOICE, attempt)
+    }
+    trace.chose(picked, MusicChoicePolicy.rank(pool))
+    trace.decision = "elegido"
+    trace.reason = if (options.size == 1) "confirmado por la persona" else "elegido entre ${options.size} opciones"
+    return picked
+  }
+
+  /**
+   * La recuperación progresiva (1.57.0), dentro de un solo [MusicRecoveryBudget]: (1) sin red, las variantes de lo
+   * oído contra el catálogo personal; (2) la segunda escucha, una sola, si hay audio de este pedido y la habilita
+   * [MusicRecognitionSettings.rehear]; (3) unas pocas búsquedas más, deduplicadas por [SpotifyLookup]. Cada opción nueva
+   * se juzga contra lo oído (y la segunda escucha solo suma un poco, [MusicJudge.supported]). Un 429 o un error de red
+   * cortan la recuperación y queda lo que ya había; una autorización vencida sigue su camino habitual.
+   */
+  private suspend fun recover(
+    music: PhoneCommand.MusicSearch,
+    resolution: MusicResolution,
+    catalog: MusicCatalog,
+    aliases: List<MusicAlias>,
+    rejected: Set<String>,
+    found: List<MusicCandidate>,
+    search: SpotifyLookup,
+    settings: MusicRecognitionSettings,
+    trace: MusicTrace,
+  ): List<MusicCandidate> {
+    trace.recovery = true
+    val budget = MusicRecoveryBudget(clock)
+    val heard = MusicNameResolver.heardName(music)
+    var pool = found
+    var second: PhoneCommand.MusicSearch? = null
+    fun judged(list: List<MusicCandidate>, origin: MusicOrigin) = list.filter { it.link.uri !in rejected }.map {
+      val c = MusicJudge.supported(music, second, it)
+      if (c.origin == MusicOrigin.REHEARD) c else c.copy(origin = if (it.origin == MusicOrigin.SEARCH) origin else it.origin)
+    }
+
+    // (1) Local: el catálogo con las variantes de lo oído.
+    val variants = MusicVariants.of(heard)
+    trace.variants = variants.size
+    for (variant in variants) {
+      val command = MusicNameResolver.withName(resolution.command, variant)
+      pool = pool + judged(MusicNameResolver.localCandidates(command, catalog), MusicOrigin.RECOVERY)
+    }
+    trace.stages["local"] = budget.elapsed()
+    if (MusicChoicePolicy.decide(pool) is MusicChoicePolicy.Decision.Play) return pool
+
+    // (2) La segunda escucha del audio original de este pedido.
+    if (settings.rehear && budget.canRehear()) {
+      budget.reheard()
+      val references = (MusicChoicePolicy.rank(pool).take(5).map {
+        MusicRehearPrompt.Reference(listOfNotNull(it.link.title, it.link.artist?.takeIf { _ -> music.kind == MusicKind.TRACK || music.kind == MusicKind.ALBUM }).joinToString(" - "),
+          it.similarity, personal = it.personal)
+      } + MusicNameResolver.localCandidates(music, catalog).map { MusicRehearPrompt.Reference(it.link.title.orEmpty(), it.similarity, personal = it.personal) } +
+        aliases.filter { it.usable && it.status == MusicAlias.Status.CONFIRMED }.mapNotNull { a ->
+          MusicSimilarity.score(heard, a.heard).takeIf { it >= MusicThresholds.DOUBT - 0.15 }?.let { MusicRehearPrompt.Reference(a.canonical, it, confirmed = true) }
+        })
+      val prompt = MusicRehearPrompt.build(references)
+      val start = clock()
+      val result = if (prompt == null) null else runCatching {
+        memory.rehear(music, prompt, minOf(MusicRecoveryBudget.REHEAR_MILLIS, budget.remaining() - MusicRecoveryBudget.MIN_STEP_MILLIS))
+      }.getOrElse { if (it is CancellationException) throw it else MusicRehearing(null, null, 0, "error") }
+      trace.stages["segunda_escucha"] = clock() - start
+      trace.rehearModel = result?.model
+      second = MusicSecondHearing.command(music, result?.text)
+      trace.rehear = when {
+        prompt == null -> "sin referencias"
+        result == null -> "sin audio"
+        result.failure != null -> result.failure
+        second == null && result.text.isNullOrBlank() -> "vacía"
+        second == null -> "igual"
+        else -> "distinta"
+      }
+      second?.let { trace.reheard = MusicNameResolver.heardName(it) }
+      // Lo que ya estaba se juzga otra vez con las dos escuchas; y el catálogo con lo oído la segunda vez.
+      if (second != null) {
+        pool = judged(pool, MusicOrigin.RECOVERY) +
+          judged(MusicNameResolver.localCandidates(second!!, catalog), MusicOrigin.REHEARD)
+        if (MusicChoicePolicy.decide(pool) is MusicChoicePolicy.Decision.Play) return pool
+      }
+    }
+
+    // (3) Unas pocas búsquedas más: lo oído la segunda vez, las variantes, el título y el artista por separado.
+    val queries = buildList {
+      second?.let(::add)
+      variants.forEach { add(MusicNameResolver.withName(resolution.command, it)) }
+      if ((music.kind == MusicKind.TRACK || music.kind == MusicKind.ALBUM) && music.artist != null)
+        add(music.copy(artist = null, query = heard))
+      if (music.kind == MusicKind.AUTO) MusicSplits.prioritized(music.query, catalog.artists.map { it.name }, 1).forEach {
+        add(music.copy(kind = MusicKind.TRACK, title = it.title, artist = it.artist, query = "${it.title} ${it.artist}"))
+      }
+    }.distinctBy { MusicPhonetics.fold(it.kind.name + " " + it.query + " " + it.artist.orEmpty()) }
+      .filter { it.query != resolution.command.query || it.kind != resolution.command.kind }
+    val start = clock()
+    for (query in queries) {
+      if (!budget.canSearch()) break
+      budget.searched()
+      val more = try {
+        withTimeoutOrNull(budget.remaining()) { search.lookup(query) } ?: break
+      } catch (e: SpotifyApiException) {
+        if (e.failure.problem in setOf(SpotifyProblem.EXPIRED, SpotifyProblem.UNLINKED)) throw e
+        break
+      }
+      pool = pool + judged(more.ranked, if (query == second) MusicOrigin.REHEARD else MusicOrigin.RECOVERY)
+      if (MusicChoicePolicy.decide(pool) is MusicChoicePolicy.Decision.Play) break
+    }
+    trace.stages["busquedas_extra"] = clock() - start
+    return pool
   }
 
   /**
    * 1.54.0: el catálogo musical personal, en segundo plano ([MusicCatalogRefresh]). Null sin los permisos, o si Spotify
    * no respondió (un 429 deja el enfriamiento de [SpotifyWebApi] puesto y no se insiste).
+   *
+   * 1.57.0: cada fuente se pide y se degrada por separado. Una que Spotify rechaza (403, 404, una respuesta rara) no
+   * corta las demás: lo suyo se conserva de [previous]. Un 429 corta el resto (el enfriamiento ya está puesto) y conserva
+   * lo anterior de lo que faltó; una autorización vencida corta todo. Lo confirmado desde Insto siempre se conserva.
+   * Con todas las fuentes fallidas, null: el catálogo anterior queda como estaba. [skipped] dice qué fuentes fallaron.
    */
-  suspend fun refreshCatalog(now: Long): MusicCatalog? {
+  suspend fun refreshCatalog(now: Long, previous: MusicCatalog = MusicCatalog.EMPTY,
+    skipped: (Set<MusicCatalogEntry.Source>) -> Unit = {}): MusicCatalog? {
     val attempt = SpotifyAttempt("catalog_refresh")
     val session = tokens.session(attempt)
     var fetched = false
@@ -584,18 +788,46 @@ internal class SpotifyService(
       fetched = true
       val active = Authorized(session, attempt, token)
       val base = "https://api.spotify.com/v1/".toHttpUrl()
-      suspend fun get(path: String, vararg query: Pair<String, String>): JSONObject = attempt.measure(SpotifyStage.CATALOG) {
-        catalog(active, base.newBuilder().addPathSegments(path).apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build())
-      }
       val builder = MusicCatalogBuilder()
-        .topArtists(get("me/top/artists", "time_range" to "short_term", "limit" to "50"), 3.0)
-        .topArtists(get("me/top/artists", "time_range" to "medium_term", "limit" to "50"), 2.0)
-        .followed(get("me/following", "type" to "artist", "limit" to "50"))
-        .recent(get("me/player/recently-played", "limit" to "50"))
-        .savedAlbums(get("me/albums", "limit" to "50"))
-      if (SpotifyPkce.PLAYLISTS in active.token.scopes) builder.playlists(get("me/playlists", "limit" to "50"))
-      attempt.result = "refreshed"
-      return builder.build(now)
+      val failed = mutableSetOf<MusicCatalogEntry.Source>()
+      var ok = 0
+      var limited = false
+      suspend fun source(kind: MusicCatalogEntry.Source, path: String, vararg query: Pair<String, String>, use: (JSONObject) -> Unit) {
+        if (limited) { failed += kind; return }
+        try {
+          val answer = attempt.measure(SpotifyStage.CATALOG) {
+            catalog(active, base.newBuilder().addPathSegments(path).apply { query.forEach { (k, v) -> addQueryParameter(k, v) } }.build())
+          }
+          use(answer)
+          ok++
+        } catch (e: CancellationException) {
+          throw e
+        } catch (e: SpotifyApiException) {
+          if (e.failure.problem in setOf(SpotifyProblem.EXPIRED, SpotifyProblem.UNLINKED)) throw e
+          if (e.failure.problem == SpotifyProblem.RATE) limited = true
+          attempt.failure = e.failure
+          failed += kind
+        } catch (_: org.json.JSONException) {
+          failed += kind
+        }
+      }
+      source(MusicCatalogEntry.Source.TOP, "me/top/artists", "time_range" to "short_term", "limit" to "50") { builder.topArtists(it, 3.0) }
+      source(MusicCatalogEntry.Source.TOP, "me/top/artists", "time_range" to "medium_term", "limit" to "50") { builder.topArtists(it, 2.0) }
+      source(MusicCatalogEntry.Source.TOP, "me/top/tracks", "time_range" to "short_term", "limit" to "50") { builder.topTracks(it, 2.0) }
+      source(MusicCatalogEntry.Source.FOLLOWED, "me/following", "type" to "artist", "limit" to "50") { builder.followed(it) }
+      source(MusicCatalogEntry.Source.RECENT, "me/player/recently-played", "limit" to "50") { builder.recent(it) }
+      source(MusicCatalogEntry.Source.SAVED, "me/tracks", "limit" to "50") { builder.savedTracks(it) }
+      source(MusicCatalogEntry.Source.SAVED, "me/albums", "limit" to "50") { builder.savedAlbums(it) }
+      if (SpotifyPkce.PLAYLISTS in active.token.scopes)
+        source(MusicCatalogEntry.Source.PLAYLIST, "me/playlists", "limit" to "50") { builder.playlists(it) }
+      runCatching { skipped(failed) }
+      if (ok == 0) {
+        attempt.result = "failed"
+        return null
+      }
+      attempt.result = if (failed.isEmpty()) "refreshed" else "partial"
+      if (failed.isEmpty()) attempt.failure = null
+      return builder.carry(previous, failed).build(now)
     } catch (e: CancellationException) {
       attempt.result = "cancelled"
       throw e
@@ -824,7 +1056,13 @@ internal class SpotifyAccount(context: Context) {
     override fun catalog() = MusicCatalogStore(app).read()
     override fun aliases() = MusicAliasStore(app).read()
     override fun learn(alias: MusicAlias) { MusicAliasStore(app).learn(alias) }
-    override fun forget(heard: String) { MusicAliasStore(app).remove(heard) }
+    override fun infer(alias: MusicAlias) { MusicAliasStore(app).infer(alias) }
+    override fun reject(heard: String, link: SpotifyLink) { MusicAliasStore(app).reject(heard, link, System.currentTimeMillis()) }
+    override fun confirmed(link: SpotifyLink) { MusicCatalogStore(app).confirm(link, System.currentTimeMillis()) }
+    override fun settings() = MusicRecognitionSettings.read(app)
+    override suspend fun rehear(command: PhoneCommand.MusicSearch, prompt: String, timeoutMillis: Long) =
+      MusicAudio.rehear(command, prompt, timeoutMillis)
+    override fun release(command: PhoneCommand.MusicSearch) = MusicAudio.release(command)
     override fun trace(trace: MusicTrace) = diagnostics.music(trace.json())
     override suspend fun choose(options: List<MusicCandidate>): Int? =
       MusicChoices.ask(options.map { MusicChoices.Option(it.link.title.orEmpty(), it.link.artist) })
@@ -873,7 +1111,7 @@ internal class SpotifyAccount(context: Context) {
   fun record(attempt: SpotifyAttempt) = diagnostics.record(attempt)
   suspend fun execute(command: PhoneCommand, host: SpotifyPlayerHost): Observation =
     service.execute(command, host).also { if (command is PhoneCommand.MusicSearch) MusicCatalogRefresh.request(app) }
-  suspend fun refreshCatalog(now: Long) = service.refreshCatalog(now)
+  suspend fun refreshCatalog(now: Long, previous: MusicCatalog = MusicCatalog.EMPTY) = service.refreshCatalog(now, previous)
   suspend fun diagnose() = service.diagnose(clientId() != null, tokens.credentials().second)
 
   companion object {

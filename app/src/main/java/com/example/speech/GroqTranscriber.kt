@@ -26,7 +26,16 @@ class GroqTranscriber(
   private val prompt: () -> String? = { null },
   /** Model and language, read for each request (Ajustes → Voz e IA → Transcripción). */
   private val settings: () -> GroqTranscriptionSettings = { GroqTranscriptionSettings() },
+  /**
+   * 1.57.0: false only for the music second hearing ([MusicRehearTranscriber]), which must not count as a general
+   * transcription in the diagnostics. The request is the same either way.
+   */
+  private val diagnostics: Boolean = true,
 ) : AudioTranscriber {
+  private inline fun diag(block: TranscriptionDiagnostics.() -> Unit) {
+    if (diagnostics) TranscriptionDiagnostics.safely(block)
+  }
+
   override suspend fun transcribe(file: File): String {
     val token = key()?.trim()?.takeIf { it.isNotEmpty() }
       ?: throw TranscriptionException("Configurá tu clave de Groq para interpretar el audio.", true, HealthCode.CREDENTIAL_MISSING,
@@ -48,7 +57,7 @@ class GroqTranscriber(
         ProviderHttp.postReadingHeaders(TRANSCRIPTIONS_URL, mapOf("Authorization" to "Bearer $token"), body,
           ProviderHttp.Limits.UPLOAD, transport) { code, header, input ->
           ProviderHttp.classifyStatus(code)?.let { kind ->
-            TranscriptionDiagnostics.safely { failed(model, hint, "HTTP $code") }
+            diag { failed(model, hint, "HTTP $code") }
             val body = if (code == 429) try {
               input().use { it.readBounded(16_384) { ProviderHttp.ResponseTooLarge() }.toString(Charsets.UTF_8) }
             } catch (_: ProviderHttp.ResponseTooLarge) { null } else null
@@ -62,17 +71,17 @@ class GroqTranscriber(
           // Diagnostics only: a failure reading them is no reason to lose a valid transcription.
           val quality = runCatching { TranscriptionDiagnostics.Quality.of(response, segments) }.getOrNull()
           if (text.isBlank()) {
-            TranscriptionDiagnostics.safely { answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.EMPTY) }
+            diag { answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.EMPTY) }
             throw TranscriptionException("No se reconoció un pedido. El audio se conserva.", false,
               HealthCode.INTERPRETATION, ProviderHttp.FailureKind.INVALID_RESPONSE)
           }
           // verbose_json: every segment doubtful (silence with an unlikely text, or a repetition) means Whisper
           // probably invented it. Missing segments or fields accept the text, as with plain json.
           if (TranscriptionConfidence.rejects(segments)) {
-            TranscriptionDiagnostics.safely { answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.DOUBTFUL) }
+            diag { answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.DOUBTFUL) }
             throw TranscriptionException.doubtful()
           }
-          TranscriptionDiagnostics.safely {
+          diag {
             answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.OK)
             accepted(file, model)
           }
@@ -91,12 +100,12 @@ class GroqTranscriber(
         }
         // A cancellation that surfaced as an I/O error (the call was cancelled) is not a Groq failure.
         if (kind != ProviderHttp.FailureKind.CANCELLED && currentCoroutineContext().isActive) {
-          TranscriptionDiagnostics.safely { failed(model, hint, kind.name) }
+          diag { failed(model, hint, kind.name) }
         }
         throw TranscriptionException("No se pudo transcribir. Revisá la conexión y reintentá; el audio se conserva.", false, code, kind)
       }
     } } catch (timeout: TimeoutCancellationException) {
-      TranscriptionDiagnostics.safely { failed(model, hint, ProviderHttp.FailureKind.TIMEOUT.name) }
+      diag { failed(model, hint, ProviderHttp.FailureKind.TIMEOUT.name) }
       throw timeout
     }
   }

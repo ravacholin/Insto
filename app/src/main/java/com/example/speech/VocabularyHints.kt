@@ -21,6 +21,27 @@ object VocabularyHints {
 
   private const val MAX_LENGTH = 600
   const val MUSIC_TERMS = 12
+  /** 1.57.0: lo más que ocupan los nombres musicales en el prompt general, para que nunca desplacen mucho lo demás. */
+  const val MUSIC_CHARS = 180
+
+  /**
+   * 1.57.0: los nombres musicales del prompt general: primero los canónicos confirmados por la persona, después los
+   * artistas más escuchados; sin repetidos, a lo sumo [MUSIC_TERMS] y [MUSIC_CHARS] caracteres en total.
+   */
+  fun musicTerms(confirmed: List<String>, top: List<String>): List<String> {
+    val out = mutableListOf<String>()
+    val seen = mutableSetOf<String>()
+    var chars = 0
+    for (raw in confirmed + top) {
+      val term = unsafeWhitespace.replace(raw, " ").trim()
+      if (term.isEmpty() || !seen.add(PhoneCommandParser.normalize(term))) continue
+      if (chars + term.length + 2 > MUSIC_CHARS) continue
+      out += term
+      chars += term.length + 2
+      if (out.size == MUSIC_TERMS) break
+    }
+    return out
+  }
   private const val INTRO = "Podés escuchar pedidos con estas palabras y nombres. "
   private val fixed = listOf(
     "Instinct", "WhatsApp", "Spotify", "YouTube", "linterna", "cronómetro", "temporizador",

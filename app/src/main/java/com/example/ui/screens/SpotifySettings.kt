@@ -23,7 +23,9 @@ import androidx.compose.ui.unit.dp
 import com.example.phone.MusicAlias
 import com.example.phone.MusicAliasStore
 import com.example.phone.MusicCatalogRefresh
+import com.example.phone.MusicCatalogEntry
 import com.example.phone.MusicCatalogStore
+import com.example.phone.MusicRecognitionSettings
 import com.example.phone.SpotifyAccount
 import com.example.phone.SpotifyConnectionCheck
 import com.example.phone.SpotifyDeviceStatus
@@ -33,6 +35,7 @@ import com.example.phone.SpotifyPkce
 import com.example.phone.SpotifyProblem
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsGroupHeader
+import com.example.ui.components.SettingsSwitch
 import com.example.ui.theme.OutlinedButton
 import com.example.ui.theme.TextButton
 import kotlinx.coroutines.CancellationException
@@ -50,7 +53,8 @@ private data class SpotifySettingsStatus(
   val lastError: JSONObject?,
   /** 1.54.0: autorizada antes del catálogo musical: reproducir sigue igual, pero Insto no aprende los artistas. */
   val missingCatalog: Boolean = false,
-  val catalogArtists: Int = 0,
+  /** 1.57.0: cuántas entradas del catálogo personal hay de cada tipo. */
+  val catalog: Map<MusicCatalogEntry.Kind, Int> = emptyMap(),
 )
 
 @Composable
@@ -68,6 +72,7 @@ internal fun SpotifySettingsSection() {
     aliases = withContext(Dispatchers.IO) { runCatching { MusicAliasStore(context).read() }.getOrDefault(emptyList()) }
   }
   LaunchedEffect(Unit) { MusicCatalogRefresh.request(context) }
+  var recognition by remember { mutableStateOf(MusicRecognitionSettings.read(context)) }
   var status by remember { mutableStateOf<SpotifySettingsStatus?>(null) }
   var clientId by remember { mutableStateOf("") }
   var checking by remember { mutableStateOf(false) }
@@ -78,7 +83,7 @@ internal fun SpotifySettingsSection() {
       SpotifySettingsStatus(account.clientId(), account.linked(), account.missingPlaybackScopes(),
         account.hasUnreadableGrant() || diagnostics.currentAuthorizationExpired(), diagnostics.latestPlaybackConfirmed(),
         diagnostics.lastError(), account.missingCatalogScopes(),
-        runCatching { MusicCatalogStore(context).read().artists.size }.getOrDefault(0))
+        runCatching { MusicCatalogStore(context).read().counts() }.getOrDefault(emptyMap()))
     }
     if (clientId.isEmpty()) clientId = status?.clientId.orEmpty()
   }
@@ -172,16 +177,38 @@ internal fun SpotifySettingsSection() {
     if (result.catalog && !confirmed)
       SettingsDescription("Probá un pedido de reproducción para confirmar que Spotify lo ejecuta.")
   }
-  SettingsGroupHeader("Nombres aprendidos")
-  status?.catalogArtists?.takeIf { it > 0 }?.let {
-    SettingsDescription("Insto reconoce $it artistas de tu cuenta. Se actualiza en segundo plano, una vez por día.")
+  SettingsGroupHeader("Reconocimiento musical")
+  SettingsSwitch("Reconocimiento especializado", recognition.recovery, {
+    recognition = recognition.copy(recovery = it); MusicRecognitionSettings.write(context, recognition)
+  }, "Si un nombre no se entiende, prueba otras formas de escribirlo y unas pocas búsquedas más.")
+  SettingsSwitch("Segunda escucha automática", recognition.rehear, {
+    recognition = recognition.copy(rehear = it); MusicRecognitionSettings.write(context, recognition)
+  }, "Vuelve a transcribir el audio del mismo pedido con nombres musicales posibles. Solo cuando hace falta.",
+    enabled = recognition.recovery)
+  SettingsSwitch("Aprender nombres corregidos", recognition.learning, {
+    recognition = recognition.copy(learning = it); MusicRecognitionSettings.write(context, recognition)
+  }, "Recuerda lo que elegís o corregís y lo que rechazás con «No era esto».")
+  status?.catalog?.takeIf { it.values.any { n -> n > 0 } }?.let { counts ->
+    val parts = listOfNotNull(
+      counts[MusicCatalogEntry.Kind.ARTIST]?.takeIf { it > 0 }?.let { "$it artistas" },
+      counts[MusicCatalogEntry.Kind.TRACK]?.takeIf { it > 0 }?.let { "$it temas" },
+      counts[MusicCatalogEntry.Kind.ALBUM]?.takeIf { it > 0 }?.let { "$it álbumes" },
+      counts[MusicCatalogEntry.Kind.PLAYLIST]?.takeIf { it > 0 }?.let { "$it playlists" })
+    SettingsDescription("Insto reconoce ${parts.joinToString(", ")} de tu cuenta. Se actualiza en segundo plano, una vez por día.")
   }
-  if (aliases.isEmpty()) SettingsDescription("Sin alias. Cuando elijas entre opciones o corrijas un nombre, aparece acá.")
+  if (linked == true) TextButton(onClick = { MusicCatalogRefresh.request(context, force = true) }) { Text("Actualizar catálogo") }
+  if (aliases.isEmpty()) SettingsDescription("Sin nombres aprendidos. Cuando elijas entre opciones o corrijas un nombre, aparece acá.")
   aliases.forEach { alias ->
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().testTag("spotify_alias")) {
-      Text("«${alias.heard}» → ${alias.canonical}" + alias.artist?.let { " · $it" }.orEmpty(), Modifier.weight(1f))
+      val mark = when (alias.status) {
+        MusicAlias.Status.CONFIRMED -> ""
+        MusicAlias.Status.INFERRED -> " (deducido)"
+        MusicAlias.Status.REJECTED -> " (rechazado)"
+      }
+      val arrow = if (alias.status == MusicAlias.Status.REJECTED) "≠" else "→"
+      Text("«${alias.heard}» $arrow ${alias.canonical}" + alias.artist?.let { " · $it" }.orEmpty() + mark, Modifier.weight(1f))
       TextButton(onClick = {
-        scope.launch { withContext(Dispatchers.IO) { runCatching { MusicAliasStore(context).remove(alias.heard) } } }
+        scope.launch { withContext(Dispatchers.IO) { runCatching { MusicAliasStore(context).removeOne(alias.identity) } } }
       }) { Text("Borrar") }
     }
   }

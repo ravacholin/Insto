@@ -14,11 +14,32 @@ exactly like VocabularyHints.build: intro, fixed names, the person's dictionary,
 apps (and pinned contacts only if listed), at most 600 characters and 224 estimated tokens. The «expanded» prompt
 puts the suggestions right after the person's dictionary, where #177 put them. Only the standard library is used.
 
+Music names (1.57.0, docs/SPOTIFY.md «Reconocimiento musical especializado»), with --music, on recordings of Spotify
+requests. Seven configurations, the same audio each:
+  M1 turbo,    general prompt,          language es   (the first hearing, as Insto sends it)
+  M2 large-v3, general prompt,          language es
+  M3 turbo,    general prompt + music,  language es   (the music names of 1.57.0 in the general prompt)
+  M4 turbo,    music prompt,            language es   (the second hearing, as Insto sends it)
+  M5 large-v3, music prompt,            language es
+  M6 turbo,    music prompt,            automatic language
+  M7 large-v3, music prompt,            automatic language
+The music prompt is built like MusicRehearPrompt: «Pedido de música en Spotify. Nombres posibles: », the case's
+«references» (real names only, never the misheard form), at most 8 names and 110 estimated tokens. The general prompt
++ music adds the case's «references» as music terms (at most 12 and 180 characters). Scored per answer: the expected
+name present (exact, folded), the best similarity of any word window with it, WER, latency and cost. These results
+are acoustic evidence; the textual benchmark of the Kotlin tests (MusicRecognitionBenchmarkTest) is not.
+
 Usage:
   scripts/voice/compare-whisper.py --self-test
   scripts/voice/compare-whisper.py CASES.json --dry-run [--vocabulary VOCAB.json]
   GROQ_API_KEY=... scripts/voice/compare-whisper.py CASES.json [--vocabulary VOCAB.json] [--configs ABCD]
       [--noise-db -20] [--out report.json]
+  GROQ_API_KEY=... scripts/voice/compare-whisper.py MUSIC.json --music [--configs M1M4M5] [--vocabulary VOCAB.json]
+      [--out music-report.json]
+
+MUSIC.json (see scripts/voice/music-cases.example.json): a list of
+  {"file": "...", "expected": "Poné Radiohead en Spotify", "name": "Radiohead", "kind": "artist",
+   "references": ["Radiohead", "Radio Futura"], "tags": ["inglés"]}
 
 CASES.json (see scripts/voice/whisper-cases.example.json): a list of
   {"file": "path relative to CASES.json", "expected": "texto correcto", "tags": ["corta"],
@@ -54,6 +75,18 @@ import wave
 URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 CONFIGS = {"A": ("whisper-large-v3-turbo", False), "B": ("whisper-large-v3", False),
            "C": ("whisper-large-v3-turbo", True), "D": ("whisper-large-v3", True)}
+# --music: (model, prompt kind, language). Prompt kinds: general, general+music, music.
+MUSIC_CONFIGS = {
+    "M1": ("whisper-large-v3-turbo", "general", "es"), "M2": ("whisper-large-v3", "general", "es"),
+    "M3": ("whisper-large-v3-turbo", "general+music", "es"), "M4": ("whisper-large-v3-turbo", "music", "es"),
+    "M5": ("whisper-large-v3", "music", "es"), "M6": ("whisper-large-v3-turbo", "music", None),
+    "M7": ("whisper-large-v3", "music", None),
+}
+MUSIC_INTRO = "Pedido de música en Spotify. Nombres posibles: "
+MUSIC_NAMES = 8
+MUSIC_TOKENS = 110
+MUSIC_TERMS = 12
+MUSIC_CHARS = 180
 # Groq's speech-to-text page, checked 2026-12-07: USD per audio hour, and the 10 s minimum billed per request.
 PRICE_PER_HOUR = {"whisper-large-v3": 0.111, "whisper-large-v3-turbo": 0.04}
 MIN_BILLED_SECONDS = 10.0
@@ -138,9 +171,91 @@ def build_prompt(custom=(), routines=(), places=(), phrases=(), apps=(), contact
     return prompt if len(prompt) > len(INTRO) else None
 
 
-def request_fields(model, prompt):
-    """The form fields, in GroqTranscriber's order (the file goes last)."""
-    fields = [("model", model), ("language", "es"), ("response_format", "verbose_json"), ("temperature", "0")]
+def music_prompt(references):
+    """MusicRehearPrompt.build: the intro and real names in order, without repeats, within 8 names and 110 tokens."""
+    prompt, seen, added = MUSIC_INTRO, set(), 0
+    for raw in references:
+        term = _UNSAFE.sub(" ", raw).strip()[:60]
+        key = fold(term)
+        if not key or key in seen:
+            continue
+        nxt = prompt + (", " if added else "") + term
+        if estimate_tokens(nxt + ".") > MUSIC_TOKENS:
+            break
+        seen.add(key)
+        prompt, added = nxt, added + 1
+        if added == MUSIC_NAMES:
+            break
+    return prompt + "." if added else None
+
+
+def music_terms(references):
+    """VocabularyHints.musicTerms: at most 12 names and 180 characters."""
+    out, seen, chars = [], set(), 0
+    for raw in references:
+        term = _UNSAFE.sub(" ", raw).strip()
+        if not term or fold(term) in seen or chars + len(term) + 2 > MUSIC_CHARS:
+            continue
+        seen.add(fold(term))
+        out.append(term)
+        chars += len(term) + 2
+        if len(out) == MUSIC_TERMS:
+            break
+    return out
+
+
+def general_with_music(vocabulary, references):
+    """VocabularyHints.build with the music terms after the person's dictionary, where Insto puts them."""
+    vocabulary = dict(vocabulary)
+    vocabulary["custom"] = list(vocabulary.get("custom", [])) + music_terms(references)
+    return build_prompt(**vocabulary)
+
+
+def similarity(a, b):
+    """A plain ratio (difflib) on folded text: a report number, not Insto's MusicSimilarity."""
+    import difflib
+    return difflib.SequenceMatcher(None, fold(a), fold(b)).ratio()
+
+
+def name_score(name, text):
+    """The expected name present (folded words) and the best similarity of a window of as many words."""
+    target, said = words(name), words(text)
+    present = bool(target) and any(said[i:i + len(target)] == target for i in range(len(said) - len(target) + 1))
+    n = max(1, len(target))
+    windows = [" ".join(said[i:i + n]) for i in range(max(1, len(said) - n + 1))] or [""]
+    best = max(similarity(" ".join(target), w) for w in windows) if target else 0.0
+    return {"name_ok": present, "name_similarity": round(best, 3)}
+
+
+def summarize_music(rows):
+    summary = {}
+    for config in sorted({r["config"] for r in rows}):
+        mine = [r for r in rows if r["config"] == config]
+        ok = [r for r in mine if "error" not in r]
+        model, kind, language = MUSIC_CONFIGS[config]
+        billed = sum(max(MIN_BILLED_SECONDS, r.get("seconds") or 0) for r in mine)
+        latencies = sorted(r["millis"] for r in ok)
+
+        def mean(key):
+            values = [float(r["score"][key]) for r in ok if key in r["score"]]
+            return round(sum(values) / len(values), 3) if values else None
+        summary[config] = {
+            "model": model, "prompt": kind, "language": language or "auto", "requests": len(mine),
+            "api_errors": len(mine) - len(ok), "name_ok": mean("name_ok"),
+            "name_ok_all": round(sum(1 for r in mine if r["score"].get("name_ok")) / len(mine), 3) if mine else None,
+            "name_similarity": mean("name_similarity"), "wer": mean("wer"),
+            "latency_p50_ms": latencies[len(latencies) // 2] if latencies else None,
+            "latency_max_ms": latencies[-1] if latencies else None,
+            "billed_audio_seconds": round(billed, 1),
+            "estimated_usd": round(billed / 3600 * PRICE_PER_HOUR[model], 5),
+        }
+    return summary
+
+
+def request_fields(model, prompt, language="es"):
+    """The form fields, in GroqTranscriber's order (the file goes last). language None: automatic detection."""
+    fields = [("model", model)] + ([("language", language)] if language else []) + \
+        [("response_format", "verbose_json"), ("temperature", "0")]
     if prompt and prompt.strip():
         fields.append(("prompt", prompt))
     return fields
@@ -300,10 +415,10 @@ def duration_seconds(path, data):
     return None
 
 
-def transcribe(key, model, prompt, name, data):
+def transcribe(key, model, prompt, name, data, language="es"):
     boundary = uuid.uuid4().hex
     body = io.BytesIO()
-    for field, value in request_fields(model, prompt):
+    for field, value in request_fields(model, prompt, language):
         body.write(f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"\r\n\r\n'.encode())
         body.write(value.encode("utf-8") + b"\r\n")
     body.write(f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
@@ -423,6 +538,23 @@ def self_test():
     a = summarize(rows)["A"]
     assert a["requests"] == 2 and a["api_errors"] == 1 and a["billed_audio_seconds"] == 20.0 and a["wer"] == 0.5
     assert a["intent_ok"] == 1.0 and a["intent_ok_all"] == 0.5
+    # --music
+    assert music_prompt(["Radiohead", "radiohead", "Radio Futura"]) == MUSIC_INTRO + "Radiohead, Radio Futura."
+    assert music_prompt([]) is None
+    many = music_prompt([f"Nombre de banda bastante largo {i}" for i in range(40)])
+    assert estimate_tokens(many) <= MUSIC_TOKENS and many.count(",") < MUSIC_NAMES
+    assert len(music_terms([f"Banda {i}" for i in range(40)])) == MUSIC_TERMS
+    assert sum(len(t) + 2 for t in music_terms([f"Una banda de nombre largo {i}" for i in range(40)])) <= MUSIC_CHARS
+    assert "Radiohead" in general_with_music({}, ["Radiohead"])
+    assert [f for f, _ in request_fields("whisper-large-v3", "x", None)] == ["model", "response_format", "temperature", "prompt"]
+    assert name_score("Radiohead", "Poné Radiohead en Spotify")["name_ok"]
+    miss = name_score("Radiohead", "Poné radio jed en Spotify")
+    assert not miss["name_ok"] and 0.5 < miss["name_similarity"] < 1
+    assert name_score("Sigur Rós", "poné sigur ros")["name_ok"]
+    music_rows = [{"config": "M4", "score": {"name_ok": True, "name_similarity": 1.0, "wer": 0.0}, "millis": 400, "seconds": 2.0},
+                  {"config": "M4", "error": "HTTP 429", "score": {}, "millis": 50, "seconds": 2.0}]
+    m4 = summarize_music(music_rows)["M4"]
+    assert m4["name_ok"] == 1.0 and m4["name_ok_all"] == 0.5 and m4["api_errors"] == 1 and m4["prompt"] == "music"
     print("self-test ok")
 
 
@@ -434,12 +566,15 @@ def main():
     parser.add_argument("--noise-db", type=float)
     parser.add_argument("--dry-run", action="store_true", help="show the plan, the prompts and the quota; no request")
     parser.add_argument("--self-test", action="store_true")
+    parser.add_argument("--music", action="store_true", help="music names: the M1–M7 configurations")
     parser.add_argument("--out")
     args = parser.parse_args()
     if args.self_test:
         return self_test()
     if not args.cases:
         parser.error("CASES.json is required")
+    if args.music:
+        return music_main(args)
     configs = [c for c in args.configs.upper() if c in CONFIGS]
     vocabulary = {}
     if args.vocabulary:
@@ -474,6 +609,58 @@ def main():
             rows.append(row)
             print(f"{config} {case['file']}: {row.get('error') or row['text']!r} {row['score']} {row['millis']} ms")
     summary = summarize(rows)
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+    if args.out:
+        with open(args.out, "w", encoding="utf-8") as f:
+            json.dump({"summary": summary, "rows": rows}, f, ensure_ascii=False, indent=2)
+
+
+def music_main(args):
+    wanted = re.findall(r"M\d", args.configs.upper()) or list(MUSIC_CONFIGS)
+    configs = [c for c in wanted if c in MUSIC_CONFIGS]
+    vocabulary = {}
+    if args.vocabulary:
+        with open(args.vocabulary, encoding="utf-8") as f:
+            vocabulary = {k: v for k, v in json.load(f).items()
+                          if k in ("custom", "routines", "places", "phrases", "apps", "contacts")}
+    cases = load_cases(args.cases, None)
+    seconds = [duration_seconds(c["path"], c["data"]) for c in cases]
+    billed = sum(max(MIN_BILLED_SECONDS, s or 0) for s in seconds) * len(configs)
+    print(f"{len(cases)} audios × {len(configs)} configuraciones = {len(cases) * len(configs)} pedidos; "
+          f"≥ {billed:.0f} s de audio facturado")
+
+    def prompt_for(case, kind):
+        references = case.get("references", [])
+        if kind == "music":
+            return music_prompt(references)
+        if kind == "general+music":
+            return general_with_music(vocabulary, references)
+        return build_prompt(**vocabulary)
+    if args.dry_run:
+        for case in cases[:3]:
+            for kind in ("general", "general+music", "music"):
+                p = prompt_for(case, kind)
+                print(f"{case['file']} {kind}: {len(p or '')} caracteres (≈{estimate_tokens(p or '')} tokens): {p!r}")
+        return
+    key = os.environ.get("GROQ_API_KEY", "").strip()
+    if not key:
+        sys.exit("Falta GROQ_API_KEY.")
+    rows = []
+    for case, secs in zip(cases, seconds):
+        for config in configs:
+            model, kind, language = MUSIC_CONFIGS[config]
+            answer = transcribe(key, model, prompt_for(case, kind), os.path.basename(case["path"]), case["data"], language)
+            row = {"config": config, "file": case["file"], "tags": case.get("tags", []), "kind": case.get("kind"),
+                   "millis": answer["millis"], "seconds": answer.get("duration") or secs}
+            if "error" in answer:
+                row.update(error=answer["error"], score={})
+            else:
+                result = name_score(case.get("name", ""), answer["text"])
+                result["wer"] = round(wer(case.get("expected", ""), answer["text"]), 3)
+                row.update(text=answer["text"], score=result)
+            rows.append(row)
+            print(f"{config} {case['file']}: {row.get('error') or row['text']!r} {row['score']} {row['millis']} ms")
+    summary = summarize_music(rows)
     print(json.dumps(summary, ensure_ascii=False, indent=2))
     if args.out:
         with open(args.out, "w", encoding="utf-8") as f:

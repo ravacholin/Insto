@@ -52,7 +52,7 @@ class SpotifyWebApiTest {
           assertEquals("Bearer $token", request.header("Authorization"))
           assertNull(request.url.queryParameter("market"))
           assertTrue(request.url.queryParameter("limit")!!.toInt() <= 10)
-          reply(request, 200, """{"tracks":{"items":[{"uri":"$item","name":"Tema uno"}]}}""")
+          reply(request, 200, """{"tracks":{"items":[{"uri":"$item","name":"Billordo"}]}}""")
         }
         "/v1/me/player/devices" -> reply(request, 200, device)
         "/v1/me/player/play", "/v1/me/player/pause" -> { written = true; reply(request, 204) }

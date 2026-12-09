@@ -1,3 +1,27 @@
+# Insto 1.57.0
+
+Versión Android 79. Reconocimiento musical especializado para Spotify: Insto entiende mejor los nombres de artistas,
+bandas, temas, álbumes y playlists que Whisper transcribe mal («Radio jed», «Eisi disi», «Masiv atak»), aprende de lo
+que elegís y corregís, y reproduce menos cosas equivocadas. La transcripción general y el camino rápido no cambian.
+
+- **Catálogo personal más completo.** Además de artistas y playlists, tus temas y álbumes (más escuchados, recientes,
+  guardados) y lo que pediste y confirmaste desde Insto, con límites por tipo. Cada fuente se actualiza y falla por
+  separado; no se piden permisos nuevos.
+- **Fonética más amplia.** Formas en inglés, inglés dicho en castellano, nombres alemanes y nórdicos, siglas
+  deletreadas y palabras pegadas o separadas, con una distancia fonética ponderada. Los nombres cortos necesitan más
+  parecido para sonar solos.
+- **Más seguro.** Nada suena por descarte: una pregunta sin respuesta, «Ninguna» o un parecido bajo no reproducen. Con
+  una sola opción dudosa pregunta «¿Es esto?». Un título exacto de otro artista se pregunta. Tu historial nunca reemplaza
+  un artista que existe con el nombre que pediste.
+- **Aprende sin inventar.** Lo que elegís o corregís queda como nombre confirmado y entra al vocabulario de Whisper (solo
+  la forma correcta). «No era esto» rechaza solo eso, sin borrar lo demás. Lo deducido solo queda como pista.
+- **Recuperación y segunda escucha.** Si un pedido hablado queda en duda, Insto prueba otras formas de escribir el
+  nombre, hasta 3 búsquedas más y una segunda transcripción del mismo audio con nombres musicales posibles, en hasta
+  9 s. El audio se borra al terminar.
+- **Ajustes › Spotify › Reconocimiento musical**: activar o no cada parte, ver y actualizar el catálogo, borrar nombres
+  aprendidos. El Centro de salud muestra cómo se resolvió cada nombre. Detalle y validación pendiente en
+  `docs/SPOTIFY.md`.
+
 # Insto 1.56.0
 
 Versión Android 78. Spotify Playback Reliability: con Spotify cerrado, «Reproducí Billordo en Spotify» suena con una
