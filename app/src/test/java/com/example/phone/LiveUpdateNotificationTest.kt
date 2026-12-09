@@ -65,6 +65,22 @@ class LiveUpdateNotificationTest {
     assertNotNull(published())
   }
 
+  @Test fun theStopwatchHasItsOwnOngoingNotification() {
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    LocalClockController.stopwatch(app, StopwatchOp.START, confirmed = false)
+
+    val running = checkNotNull(published())
+    assertTrue(running.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    assertFalse(running.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+    assertEquals(listOf("Pausar"), running.actions.map { it.title.toString() })
+
+    LocalClockController.stopwatch(app, StopwatchOp.PAUSE, confirmed = false)
+    assertEquals(listOf("Seguir", "Poner en cero"), checkNotNull(published()).actions.map { it.title.toString() })
+
+    LocalClockController.stopwatch(app, StopwatchOp.RESET, confirmed = true)
+    assertNull(published())
+  }
+
   private fun control(operation: TimerOp, id: String, seconds: Int = 0) {
     LocalClockController.control(app, PhoneCommand.TimerControl(operation, seconds = seconds, id = id))
   }
