@@ -106,6 +106,34 @@ class LiveUpdateNotificationTest {
     assertTrue(blocked, blocked.contains("No lo vas a ver en las notificaciones: Android bloqueó las notificaciones de Insto"))
   }
 
+  @Test fun directStopwatchCommandsPublishWithoutSharedRefresh() {
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    fun active() = manager.activeNotifications.singleOrNull { it.id == LiveUpdates.STOPWATCH_NOTIFICATION_ID }?.notification
+    LocalClockController.stopwatch(app, StopwatchOp.START, confirmed = false)
+    assertTrue(checkNotNull(active()).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(2))
+    LocalClockController.stopwatch(app, StopwatchOp.PAUSE, confirmed = false)
+    assertFalse(checkNotNull(active()).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    LocalClockController.stopwatch(app, StopwatchOp.RESUME, confirmed = false)
+    assertTrue(checkNotNull(active()).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    LocalClockController.stopwatch(app, StopwatchOp.RESET, confirmed = true)
+    assertNull(active())
+  }
+
+  @Test fun stopwatchSwitchDoesNotCancelTimer() {
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    LocalClockController.startTimer(app, 120, "Pasta")
+    assertNotNull(published())
+    LocalClockController.stopwatch(app, StopwatchOp.START, confirmed = false)
+    val settings = LiveUpdateSettings(app)
+    settings.setStopwatch(false)
+    assertNull(stopwatch())
+    assertNotNull(published())
+    settings.setStopwatch(true)
+    assertNotNull(stopwatch())
+    LocalClockController.stopwatch(app, StopwatchOp.RESET, confirmed = true)
+  }
+
   private fun control(operation: TimerOp, id: String, seconds: Int = 0) {
     LocalClockController.control(app, PhoneCommand.TimerControl(operation, seconds = seconds, id = id))
   }

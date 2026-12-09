@@ -17,7 +17,7 @@ import com.example.phone.UserReminders
  * source changes; never polled.
  */
 internal object NowStripSources {
-  fun read(context: Context, now: Long = System.currentTimeMillis()): List<NowStrip.Item> {
+  fun read(context: Context, now: Long = System.currentTimeMillis(), includeStopwatch: Boolean = true): List<NowStrip.Item> {
     val app = context.applicationContext
     val modeLease = runCatching { TemporaryModeManager(app).read() }.getOrNull()
     val mode = modeLease?.let { it.kind to it.expiresAt }
@@ -25,8 +25,9 @@ internal object NowStripSources {
     val clockNow = runCatching { com.example.clock.LocalClockController.now(app) }.getOrNull()
     val timers = runCatching { DayBriefing.timers(com.example.clock.LocalClockController.timers(app), clockNow!!) }.getOrDefault(emptyList())
     val running = DayBriefing.running(timers, mode, now)
-    val stopwatch = runCatching { com.example.clock.LocalClockController.stopwatch(app) }.getOrNull()
-      ?.takeIf { !it.idle }?.let { NowStrip.stopwatch(it.running, it.elapsed(clockNow!!), now) }
+    val stopwatch = if (!includeStopwatch || clockNow == null) null else
+      runCatching { com.example.clock.LocalClockController.stopwatch(app) }.getOrNull()
+        ?.takeIf { !it.idle }?.let { NowStrip.stopwatch(it.running, it.elapsed(clockNow), now) }
     val pending = runCatching { PendingRequestStore.of(app).list() }.getOrDefault(emptyList())
     val reminders = runCatching {
       UserReminders.rules(app).filter { it.enabled && !it.completed && it.expiresAt > now }.map { rule ->
