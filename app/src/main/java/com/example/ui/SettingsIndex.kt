@@ -161,7 +161,13 @@ object SettingsIndex {
       s to words.count { w -> hay.any { it.startsWith(w) || w.startsWith(it) && it.length >= 4 } }
     }.filter { it.second > 0 }
     val best = scored.maxOfOrNull { it.second } ?: return null
-    return scored.filter { it.second == best }.singleOrNull()?.first
+    val top = scored.filter { it.second == best }.map { it.first }
+    top.singleOrNull()?.let { return it }
+    // A tie («las escenas» is a keyword of two sections): the one whose own title names it, if only one does.
+    return top.singleOrNull { s ->
+      val title = normalized(s.title).split(' ')
+      words.all { w -> title.any { it.startsWith(w) || w.startsWith(it) && it.length >= 4 } }
+    }
   }
 
   private val stopWords = setOf("los", "las", "del", "con", "para", "mis", "que")
