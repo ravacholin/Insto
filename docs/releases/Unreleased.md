@@ -1,3 +1,28 @@
+# Insto 1.56.0
+
+Versión Android 78. Spotify Playback Reliability: con Spotify cerrado, «Reproducí Billordo en Spotify» suena con una
+sola orden. Insto abre Spotify, espera a que anuncie el reproductor (hasta 15 s, con pausas crecientes y sin consultar
+de más), se recupera sola si Spotify todavía no aceptaba la orden y comprueba que suene lo pedido.
+
+- **Arranque adaptativo.** Distingue reproductor activo, teléfono inactivo y arranque en frío. En caliente no espera
+  nada de más; en frío mide con reloj monotónico, incluye la latencia de cada consulta y termina en cuanto aparece el
+  reproductor. Un solo presupuesto de 30 s desde que se identificó el contenido.
+- **Recuperación acotada.** Un 404 «sin reproductor» o un dispositivo que se fue antes de escribir se recuperan una vez,
+  con la misma URI, sin volver a buscar. Una escritura incierta (timeout, corte, 5xx) se comprueba leyendo, nunca se
+  reenvía. Si algo empezó a sonar mientras tanto, no se interrumpe. Una orden nueva cancela todo.
+- **Destino seguro.** El dispositivo activo sigue mandando; sin uno activo, solo el que es este teléfono (pista de un
+  éxito anterior, su nombre en Spotify Connect, o el único teléfono que nada contradice). Nunca una computadora, un
+  televisor u otro teléfono en silencio.
+- **Más rápido en caliente.** La lista de dispositivos se lee mientras se resuelve la música; los permisos se comprueban
+  antes de buscar.
+- **Motivos claros.** «Spotify no está instalado», «Desbloqueá el teléfono…», «Android no dejó que Insto abriera
+  Spotify desde acá…», «Spotify solo ofrece otros dispositivos…». «Reintentar» reproduce exactamente lo mismo.
+- **Estados en la tarjeta.** «Buscando en Spotify…», «Preparando el reproductor…», «Esperando que Spotify esté
+  disponible…», «Recuperando la reproducción…», solo cuando aportan.
+- **Diagnóstico.** Arranque, etapa alcanzada y etapa del fallo, tiempos (apertura, reproductor, aceptación,
+  confirmación), consultas y recuperaciones, sin IDs ni nombres. Detalle y protocolo de prueba en el teléfono en
+  `docs/SPOTIFY.md`.
+
 # Insto 1.55.0
 
 Versión Android 77. Los temporizadores y el cronómetro de Insto se entienden de un vistazo: la pantalla que suena

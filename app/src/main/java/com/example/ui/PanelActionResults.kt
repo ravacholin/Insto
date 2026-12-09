@@ -143,7 +143,20 @@ internal class PanelActionResults(
     settled.invokeOnCompletion { reservation?.close() }
     val request = generation()
     checking = scope.launch {
-      val observation = settled.await()
+      // 1.56.0: Spotify's intermediate states replace the card's line while it is still this request's checking card.
+      val steps = com.example.phone.PlaybackDispatch.of(result.executionData)
+        ?.takeIf { it.mechanism == com.example.phone.PlaybackMechanism.SPOTIFY_API }
+        ?.let { com.example.phone.SpotifyPlaybackResults.progressOf(it.id) }
+      val progress = steps?.let { flow ->
+        launch {
+          flow.collect { text ->
+            val shown = card()
+            if (text != null && PanelResultGuard.applies(request, generation(), id, shown) && shown!!.verifying &&
+              shown.line != text) show(shown.copy(line = text))
+          }
+        }
+      }
+      val observation = try { settled.await() } finally { progress?.cancel() }
       val shown = card()
       if (PanelResultGuard.applies(request, generation(), id, shown)) {
         val completed = finalCard(id, command, result, probe, observation, correction)

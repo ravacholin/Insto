@@ -112,11 +112,23 @@ internal class SpotifyCooldown {
   }
 }
 
-internal class SpotifyDevice(val id: String, val active: Boolean, val restricted: Boolean) {
+/**
+ * One Spotify Connect device. [type] and [name] only help tell this phone from other devices ([SpotifyTargets]); like
+ * the id, they never go into a diagnosis.
+ */
+internal class SpotifyDevice(
+  val id: String,
+  val active: Boolean,
+  val restricted: Boolean,
+  val type: String = "",
+  val name: String = "",
+) {
   companion object {
     fun read(value: JSONObject) = SpotifyDevice(
       if (value.isNull("id")) "" else value.getString("id"),
-      value.getBoolean("is_active"), value.getBoolean("is_restricted"))
+      value.getBoolean("is_active"), value.getBoolean("is_restricted"),
+      if (value.isNull("type")) "" else value.optString("type"),
+      if (value.isNull("name")) "" else value.optString("name"))
   }
 }
 

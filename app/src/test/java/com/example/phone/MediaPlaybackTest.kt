@@ -3,6 +3,8 @@ package com.example.phone
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -43,6 +45,8 @@ class MediaPlaybackTest {
     var onFromSearch: FakePort.() -> Unit = {}
     var spotifyCalls = 0
     var answer: suspend () -> Observation = { Observation(OutcomeVerdict.NOT_ACHIEVED, detail = SpotifyProblem.DENIED.label) }
+    var spotifyProgress: (String) -> Unit = {}
+    val spotifyCommands = mutableListOf<PhoneCommand>()
     private val listeners = mutableListOf<() -> Unit>()
 
     fun update(block: MutableList<SessionView>.() -> Unit) {
@@ -73,8 +77,10 @@ class MediaPlaybackTest {
     }
     override fun now() = clock()
     override fun log(line: String) { logs += line }
-    override suspend fun spotify(command: PhoneCommand): Observation {
+    override suspend fun spotify(command: PhoneCommand, progress: (String) -> Unit): Observation {
       spotifyCalls++
+      spotifyCommands += command
+      spotifyProgress = progress
       return answer()
     }
   }
@@ -569,4 +575,52 @@ class MediaPlaybackTest {
     }
   }
 
+
+  // 22. A pause while a Spotify play waits for its player: the play stops at once (nothing late is sent), the pause runs.
+  @Test fun aPauseDuringAPendingSpotifyPlayCancelsItAndRuns() = runTest {
+    val port = port()
+    var latePlay = false
+    port.answer = {
+      if (port.spotifyCalls == 1) {
+        delay(12_000)
+        latePlay = true
+        Observation(OutcomeVerdict.VERIFIED)
+      } else Observation(OutcomeVerdict.VERIFIED, detail = "Spotify en pausa.")
+    }
+    val coordinator = MediaPlaybackCoordinator(port, backgroundScope)
+    val play = coordinator.spotify(billordo.copy(app = MediaApp.SPOTIFY))
+    runCurrent()
+    advanceTimeBy(2_000)
+    val pause = coordinator.spotify(PhoneCommand.Media(MediaOp.PAUSE, MediaApp.SPOTIFY.packageName))
+    val paused = coordinator.followSpotify(pause)
+    val interrupted = coordinator.followSpotify(play)
+    advanceTimeBy(20_000)
+    assertEquals(OutcomeVerdict.VERIFIED, paused.verdict)
+    assertEquals(OutcomeVerdict.INDETERMINATE, interrupted.verdict)
+    assertFalse(latePlay)
+    assertEquals(2, port.spotifyCalls)
+    assertEquals(0, SpotifyPlaybackResults.held())
+  }
+
+  // 40. The panel closes when Spotify opens: its wait is cancelled, the request is not. The history gets the result.
+  @Test fun closingThePanelNeverStopsThePendingSpotifyRequest() = runTest {
+    val port = port()
+    port.answer = {
+      port.spotifyProgress(SpotifyProgress.PREPARING.text)
+      delay(9_000)
+      Observation(OutcomeVerdict.VERIFIED, detail = "Reproduciendo «Billordo» en Spotify.")
+    }
+    val coordinator = MediaPlaybackCoordinator(port, backgroundScope)
+    val result = coordinator.spotify(billordo.copy(app = MediaApp.SPOTIFY))
+    val id = checkNotNull(PlaybackDispatch.of(result.executionData)).id
+    runCurrent()
+    assertEquals(SpotifyProgress.PREPARING.text, SpotifyPlaybackResults.progressOf(id)?.value)
+    val panel = backgroundScope.launch { coordinator.followSpotify(result) }
+    advanceTimeBy(1_000)
+    panel.cancel()
+    val history = coordinator.followSpotify(result)
+    assertEquals(OutcomeVerdict.VERIFIED, history.verdict)
+    assertNull(SpotifyPlaybackResults.progressOf(id))
+    assertEquals(0, SpotifyPlaybackResults.held())
+  }
 }
