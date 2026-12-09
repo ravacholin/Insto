@@ -363,7 +363,7 @@ private object PhoneCommandParserPatterns {
   val r1 = Regex("^(?:(?:como|que|por que|conta)\\b|(?:me )?expli)")
   val r2 = Regex("^(?:(?:a|para) las? )?([a-z0-9]+)")
   val r3 = Regex("^(no |nunca |si |(?:me )?expli|conta|instinct)")
-  val r4 = Regex("^(?:borra|limpia|pone en cero) (?:el )?(?:tiempo del )?cronometro(?: para empezar de cero)?$")
+  val r4 = Regex("^(?:(?:borra|limpia|pone en cero|pone a cero|resetea|reinicia) (?:el )?(?:tiempo del )?cronometro(?: para empezar de cero)?|(?:pone|deja|volve a poner) (?:el )?cronometro (?:en|a) cero)$")
   val r5 = Regex("^(que |como |por que )")
   val r6 = Regex("^(?:mostra|ver|abrir|abri|muestra) (?:las |los |mis )?(alarmas|timers|temporizadores)$")
   val r7 = Regex("^(?:(inicia|iniciar|arranca|arrancar|pone|pon|pausa|pausar|para|parar|detene|continua|continuar|reanuda|reinicia|reiniciar|resetea|ver|mostra|consulta|abri|abre|abrir) (?:el |un )?)?cronometro$")

@@ -210,29 +210,16 @@ object LiveUpdates {
   }
 
   /**
-   * 1.59.2: publishes the stopwatch now and checks that Android keeps it. Null when it is showing; otherwise the step that
-   * failed, in plain words, said with «Cronómetro en marcha». Off the main thread it waits up to [wait] ms for Android,
-   * which posts notifications asynchronously.
+   * 1.59.2: publishes the stopwatch's notification now and says why it will not show, when the reason is known
+   * (notifications blocked, a switch off); null otherwise. It does not read the active notifications back: Android posts
+   * them asynchronously, and on a moto g max with Android 16 an immediate check said «not shown» while it was showing.
    */
-  fun stopwatchProblem(context: Context, wait: Long = 1_500L): String? {
+  fun stopwatchProblem(context: Context): String? {
     val app = context.applicationContext
     val settings = LiveUpdateSettings(app).read()
     LiveUpdatePlan.stopwatchHidden(status(app, settings.enabled), settings)?.let { return it }
     publishNow(app)
-    val manager = app.getSystemService(NotificationManager::class.java) ?: return null
-    val main = android.os.Looper.myLooper() == android.os.Looper.getMainLooper()
-    val until = System.currentTimeMillis() + if (main) 0L else wait
-    while (true) {
-      val active = manager.activeNotifications
-      if (active.any { it.id == STOPWATCH_NOTIFICATION_ID }) return null
-      if (System.currentTimeMillis() >= until) {
-        val channel = manager.getNotificationChannel(CHANNEL)
-        return "Pero Android no muestra su notificación. Diagnóstico: paso «${LiveUpdatePublisher.stopwatchStep}», " +
-          "categoría con importancia ${channel?.importance ?: "sin crear"}, activas ${active.map { it.id }.sorted()}, " +
-          "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})."
-      }
-      Thread.sleep(100)
-    }
+    return null
   }
 
   /** At once, on this (background) thread: for receivers whose process may end right after. */
@@ -299,8 +286,6 @@ object LiveUpdates {
 internal object LiveUpdatePublisher {
   /** The last plan posted for the mode, so its service builds the same one when Android asks again. */
   @Volatile private var modeShown: LiveUpdatePlan.Shown? = null
-  /** 1.59.2: what the last publication of the stopwatch did, for [LiveUpdates.stopwatchProblem]. */
-  @Volatile internal var stopwatchStep: String = "nunca se publicó"
 
   @Synchronized fun publish(context: Context) {
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
@@ -313,18 +298,9 @@ internal object LiveUpdatePublisher {
     val stopwatch = items.filter { it.kind == NowStrip.Kind.STOPWATCH }
     runCatching {
       val watch = LiveUpdatePlan.plan(stopwatch, now, settings)
-      stopwatchStep = when {
-        status != LiveUpdatePlan.Status.STANDARD && !canPromote -> "estado ${status.name}"
-        stopwatch.isEmpty() -> "sin cronómetro en «Ahora»"
-        watch == null -> "el plan no lo muestra (interruptor ${settings.stopwatch})"
-        else -> "publicado"
-      }
       if (watch == null) manager.cancel(LiveUpdates.STOPWATCH_NOTIFICATION_ID)
       else manager.notify(LiveUpdates.STOPWATCH_NOTIFICATION_ID, build(context, watch, now, timeout = false, requestPromotion = canPromote))
-    }.onFailure {
-      stopwatchStep = "falló: ${it::class.java.simpleName}: ${it.message?.take(160)}"
-      SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it)
-    }
+    }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
     val shown = if (items.isEmpty()) null else LiveUpdatePlan.plan(items - stopwatch.toSet(), now, settings)
     val previousMode = modeShown
     val mode = shown?.takeIf { canPromote && it.item.kind == NowStrip.Kind.MODE }
