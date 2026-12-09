@@ -245,6 +245,7 @@ class AlarmVoiceStopService : Service() {
         // the CPU until the deadline. Stop listening instead.
         if (n < 0) { outcome = "error del micrófono ($n)"; break }
         if (n == 0) continue
+        session.timer?.let { timer -> timer.level = peakLevel(frame, n) }
         if (!captured && (0 until n).any { frame[it] != 0.toShort() }) {
           captured = true
           if (!test) health?.report("alarm.listening", com.example.phone.HealthCode.VERIFIED)
@@ -281,6 +282,7 @@ class AlarmVoiceStopService : Service() {
       runCatching { record?.release() }
       effects.forEach { runCatching { it.release() } }
       runCatching { recognizer?.close() }
+      session.timer?.level = 0f
       AlarmVoiceLog.add(this, "Fin de la escucha: $outcome")
       session.finish(when {
         outcome.startsWith("temporizador detenido") -> "Temporizador detenido."
@@ -315,6 +317,13 @@ class AlarmVoiceStopService : Service() {
       }
       Thread.sleep(100)
     }
+  }
+
+  /** 1.55.0: the frame's peak as the wave draws it, 0..1, on the scale of the panel's recorder. */
+  private fun peakLevel(frame: ShortArray, n: Int): Float {
+    var peak = 0
+    for (i in 0 until n) { val v = kotlin.math.abs(frame[i].toInt()); if (v > peak) peak = v }
+    return (peak / 22_000f).coerceIn(0f, 1f)
   }
 
   companion object {

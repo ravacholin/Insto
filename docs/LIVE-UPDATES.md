@@ -22,6 +22,27 @@ compatibles de Android. Desde Android 16.1, el sistema también puede mostrar es
   para los temporizadores). Desde Android 8, `setTimeoutAfter` retira el aviso al vencer. El evento de vencimiento
   actualiza la notificación en todas las versiones.
 
+## La barra del temporizador (1.55.0)
+
+- En Android 16 (`SDK_INT >= 36`), un temporizador en curso o pausado suma `Notification.ProgressStyle`: un solo
+  segmento tan largo como la duración total (en segundos) y el progreso en lo transcurrido. El cronómetro del sistema
+  y el chip siguen igual: la barra es un agregado. Antes de Android 16 no cambia nada.
+- Dato: `NowStrip.Item.totalMs`, opcional, que `DayBriefing.timers` completa desde `LocalTimer.durationMs`
+  (nunca menor que lo restante). `LiveUpdatePlan.progress` lo convierte en `Progress(totalMs, elapsedMs)`.
+- **«+1 min».** Con el temporizador corriendo o pausado, `LocalTimers.add` suma el minuto a `durationMs` y a lo
+  restante a la vez: lo transcurrido no cambia y la barra no salta hacia atrás. El «+1 min» de la pantalla que suena
+  (`snoozeRinging`) no toca `durationMs`: vuelve a correr con un minuto, así que la barra reaparece con la duración
+  original y le queda el último minuto.
+- **Un solo segmento.** El almacén guarda la duración con los minutos ya sumados, no cuántos «+1 min» hubo; un
+  segmento por minuto agregado necesitaría guardar ese dato nuevo, y esta versión no toca el almacenamiento.
+- **Promoción primero.** La barra se pone antes de pedir la promoción. Si con ella la notificación no cumple
+  `hasPromotableCharacteristics()`, se vuelve a construir sin la barra; si tampoco, queda la notificación común.
+- **Actualización.** Sin sondeo por segundo: la barra se mueve con los eventos de siempre (pausa, «+1 min»,
+  cancelación, fin) y, mientras el temporizador corre, se publica otra vez una vez por minuto
+  (`LiveUpdates.refreshAt`, en el mismo hilo y con el mismo token que `refresh`, así que cualquier evento la
+  reemplaza). En el último minuto no se reprograma: el vencimiento publica. Si el proceso muere, la barra queda donde
+  estaba hasta el siguiente evento.
+
 ## Qué entra y qué no
 
 | Entra | No entra |
@@ -64,7 +85,7 @@ Los demás se cuentan en el cuerpo («+2 en curso») y siguen disponibles en «A
 
 ## Cuándo se actualiza
 
-Sin sondeo. Se llama a `LiveUpdates.refresh` cuando cambia una fuente: cada guardado de `LocalClockController`
+Sin sondeo (salvo la barra del temporizador, una vez por minuto en Android 16). Se llama a `LiveUpdates.refresh` cuando cambia una fuente: cada guardado de `LocalClockController`
 (fuera de su `lock`), `TimerRingingService.stop()`, cada escritura del modo temporal y de la escena (empezar,
 corregir, terminar, vencer, reiniciar), el arranque y la actualización de la app (`LocalClockReceiver`, que ya
 recibe `BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`), el arranque del proceso con temporizadores en marcha (1.54.0), el

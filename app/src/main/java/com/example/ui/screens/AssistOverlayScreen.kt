@@ -1267,85 +1267,20 @@ private fun rememberDissolve(
 /** The live microphone level ([com.example.ui.MainViewModel.floatingAmplitude]); null falls back to the state's. */
 val LocalFloatingLevel = androidx.compose.runtime.staticCompositionLocalOf<androidx.compose.runtime.State<Float>?> { null }
 
-/**
- * The voice wave's clock (1.42.0): the last [LevelHistory.CAPACITY] levels and the frame time, which only the drawing
- * reads, so a new sample redraws the wave without recomposing anything.
- */
-private class WaveClock {
-  val history = LevelHistory()
-  /** When the newest level was taken; -1 before the first. */
-  var sampledAt = -1L
-  val frame = androidx.compose.runtime.mutableLongStateOf(0L)
-
-  /** How far the wave has run towards the next sample, 0..1. */
-  fun fraction(now: Long): Float =
-    if (sampledAt < 0) 0f else ((now - sampledAt).toFloat() / LevelHistory.SAMPLE_MILLIS).coerceIn(0f, 1f)
-}
-
-/**
- * Samples the microphone level every [LevelHistory.SAMPLE_MILLIS] while the panel listens or records, starting from a
- * flat line each time listening starts. Nothing with reduced motion (the bars stay still on the current level).
- */
+/** The panel's wave clock: [com.example.ui.components.rememberVoiceWaveClock] on the live microphone level. */
 @Composable
-private fun rememberWaveClock(capturing: Boolean, reduced: Boolean, fallback: () -> Float): WaveClock? {
-  if (reduced) return null
-  val clock = remember { WaveClock() }
+private fun rememberWaveClock(capturing: Boolean, reduced: Boolean, fallback: () -> Float): com.example.ui.components.VoiceWaveClock? {
   val level = LocalFloatingLevel.current
-  val read by rememberUpdatedState { level?.value ?: fallback() }
-  LaunchedEffect(capturing) {
-    if (!capturing) return@LaunchedEffect
-    clock.history.reset()
-    clock.sampledAt = -1L
-    val loop: suspend () -> Unit = {
-      while (true) androidx.compose.runtime.withFrameMillis { now ->
-        if (clock.sampledAt < 0 || now - clock.sampledAt >= LevelHistory.SAMPLE_MILLIS) {
-          clock.history.push(read())
-          // Keeps the cadence; after a long pause (a stalled frame) it starts again from now.
-          clock.sampledAt = if (clock.sampledAt < 0 || now - clock.sampledAt > 2 * LevelHistory.SAMPLE_MILLIS) now
-            else clock.sampledAt + LevelHistory.SAMPLE_MILLIS
-        }
-        clock.frame.longValue = now
-      }
-    }
-    // Endless like the scan line's sweep: declared so, for Compose's tests not to wait on it.
-    val policy = coroutineContext[androidx.compose.ui.platform.InfiniteAnimationPolicy]
-    if (policy != null) policy.onInfiniteOperation(loop) else loop()
-  }
-  return clock
+  return com.example.ui.components.rememberVoiceWaveClock(capturing, reduced) { level?.value ?: fallback() }
 }
 
 @Composable
-private fun Waveform(state: FloatingAssistantState, clock: WaveClock?) {
+private fun Waveform(state: FloatingAssistantState, clock: com.example.ui.components.VoiceWaveClock?) {
   val level = LocalFloatingLevel.current
   val accent = if (state.mode == FloatingMode.RECORDING) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
   Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
     if (state.mode == FloatingMode.RECORDING) RecordingMark(accent)
-    Canvas(Modifier.weight(1f).height(26.dp).clipToBounds()) {
-      if (clock != null) {
-        // The recent past runs right to left (1.42.0): the newest level comes in past the right edge and slides in,
-        // the oldest leaves past the left one. The offset between samples follows the frame time, so it never jumps.
-        val count = clock.history.capacity
-        val step = size.width / (count - 1)
-        val shift = clock.fraction(clock.frame.longValue)
-        val stroke = 2.dp.toPx()
-        for (i in 0 until count) {
-          val x = (i + 0.5f - shift) * step
-          val half = 2f + size.height * 0.45f * clock.history[i].coerceIn(0f, 1f)
-          drawLine(accent, Offset(x, size.height / 2 - half), Offset(x, size.height / 2 + half),
-            strokeWidth = stroke, cap = StrokeCap.Butt)
-        }
-        return@Canvas
-      }
-      // Reduced motion: still bars on the current level, as before.
-      repeat(32) { i ->
-        val shape = 0.25f + 0.75f * kotlin.math.abs(kotlin.math.sin(i * 1.7f))
-        // Read while drawing: a new level redraws the bars without recomposing the panel.
-        val half = 2f + size.height * 0.45f * (level?.value ?: state.amplitude) * shape
-        val x = size.width * (i + 0.5f) / 32f
-        drawLine(accent, Offset(x, size.height / 2 - half),
-          Offset(x, size.height / 2 + half), strokeWidth = 2.dp.toPx(), cap = StrokeCap.Butt)
-      }
-    }
+    com.example.ui.components.VoiceWave(clock, { level?.value ?: state.amplitude }, accent, Modifier.weight(1f).height(26.dp))
     // The digits roll as they change (1.40.1); one node for TalkBack, never a live region.
     RollingDigits(if (state.mode == FloatingMode.RECORDING) "%d:%02d".format(state.elapsedMs / 60000, state.elapsedMs / 1000 % 60)
       else "${(4 - state.elapsedMs / 1000).coerceAtLeast(0)} s",

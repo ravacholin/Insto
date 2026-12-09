@@ -233,6 +233,11 @@ internal class PanelActionResults(
         line = result.message.substringAfter(": ", result.message),
         endsAt = com.example.phone.SceneRestore.endsAt(result.executionData)?.takeIf { it > 0 },
         fixError = com.example.phone.SceneRestore.fix(result.executionData))
+      // 1.55.0: the timer's card follows it: its time and its thread ([com.example.ui.components.TimerDigits]).
+      is PhoneCommand.Timer -> result.timerId?.takeIf { observation.verdict != OutcomeVerdict.NOT_ACHIEVED }
+        ?.let { card.copy(timerId = it) } ?: card
+      is PhoneCommand.TimerControl -> command.id.takeIf { it.isNotBlank() && command.operation != com.example.phone.TimerOp.CANCEL &&
+        observation.verdict != OutcomeVerdict.NOT_ACHIEVED }?.let { card.copy(timerId = it) } ?: card
       else -> card
     }
 

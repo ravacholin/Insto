@@ -55,6 +55,14 @@ internal object NowStripSources {
       blind = if (watched) null else com.example.phone.UntilText.blind(until, item.until))
   }
 
+  /** 1.55.0: one Insto timer as the strip shows it (running or paused); null when it is gone or ringing. */
+  fun timer(context: Context, id: String, now: Long = System.currentTimeMillis()): NowStrip.Item? = runCatching {
+    val app = context.applicationContext
+    val clockNow = com.example.clock.LocalClockController.now(app)
+    val running = DayBriefing.timers(com.example.clock.LocalClockController.timers(app).filter { it.id == id }, clockNow)
+    NowStrip.build(running, emptyList(), emptyList(), now).firstOrNull { it.kind == NowStrip.Kind.TIMER }
+  }.getOrNull()
+
   /** «Pausar» a reminder from the strip: the same change as Ajustes → Recordatorios. */
   fun pauseReminder(context: Context, id: String): String =
     runCatching { InstinctContextScheduler.change(context.applicationContext, id, false, RuleOrigin.USER).detail }

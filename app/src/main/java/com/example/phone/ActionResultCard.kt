@@ -35,6 +35,8 @@ data class ActionResultCard(
   val endsAt: Long? = null,
   /** 1.45.0: the error of a step that failed (a scene's), whose one-touch fix the card offers. */
   val fixError: String? = null,
+  /** 1.55.0: the Insto timer the card is about (started, paused, resumed or lengthened), for its live time and thread. */
+  val timerId: String? = null,
 )
 
 /** What a «Deshacer» puts back. Only what is really reversible; never a message, a call or an app opened. */
