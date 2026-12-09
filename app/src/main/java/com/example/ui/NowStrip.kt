@@ -27,8 +27,6 @@ object NowStrip {
     val paused: Long? = null,
     /** 1.51.0: a running stopwatch counts up from this instant (wall clock). */
     val since: Long? = null,
-    /** 1.52.0: [condition] in a few letters for the status bar chip: «hasta casa». */
-    val conditionShort: String? = null,
     /**
      * 1.55.0: a timer's whole duration in milliseconds, «+1 min» included (the store adds it to the duration as it adds
      * it to what is left, so what has run never goes back). Null when unknown: then no thread and no bar is drawn.

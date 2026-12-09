@@ -94,8 +94,8 @@ object UserCapabilityCatalog {
         accepts = { it is PhoneCommand.TimerControl }),
       Capability("Cronómetro", listOf("Iniciá el cronómetro", "¿Cuánto lleva el cronómetro?"), accepts = { it is PhoneCommand.Stopwatch }),
       Capability("Lo que dejé corriendo", listOf("¿Qué tengo puesto?", "¿Qué está corriendo?"), path = Path.NOW),
-      // 1.52.0: the same things, as a chip in the status bar and on the lock screen (Android 16).
-      Capability("En la barra de estado", listOf("Abrí los ajustes de la barra de estado"), path = Path.SETTINGS),
+      // 1.52.0; 1.60.0: the same things, as ongoing notifications with their buttons.
+      Capability("Notificaciones en curso", listOf("Abrí los ajustes de las notificaciones en curso"), path = Path.SETTINGS),
     )),
     Category("messages", "Mensajes y llamadas", "mensajes mensaje whatsapp llamadas llamar llamada telefono marcador", listOf(
       Capability("Llamadas", listOf("Llamá a Ana", "Llamá a mamá"), Requirement.CONTACTS,

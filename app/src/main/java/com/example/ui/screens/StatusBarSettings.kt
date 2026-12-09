@@ -22,6 +22,7 @@ import com.example.phone.LiveUpdates
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsSwitch
 import com.example.ui.theme.OutlinedButton
+/** Ajustes › Notificaciones en curso (internal id «statusbar», kept so links and the search do not move). */
 @Composable
 internal fun StatusBarSettingsSection() {
   val context = LocalContext.current
@@ -39,7 +40,7 @@ internal fun StatusBarSettingsSection() {
     SettingsSwitch("Mostrar notificaciones en curso", current.enabled, { on ->
       settings.setEnabled(on); revision++
     }, "El temporizador que vence primero aparece con su cuenta y sus controles.")
-    SettingsSwitch("Cronómetro", current.stopwatch, { on ->
+    SettingsSwitch("Cronómetro en las notificaciones", current.stopwatch, { on ->
       settings.setStopwatch(on); revision++
     }, "Mostrar el cronómetro en su propia notificación, con «Pausar», «Seguir» y «Poner en cero».", enabled = current.enabled)
     when (status) {
@@ -58,13 +59,7 @@ internal fun StatusBarSettingsSection() {
           Text("Abrir ajustes de la categoría")
         }
       }
-      Status.STANDARD -> {
-        SettingsDescription("La cuenta y los controles se muestran en el panel de notificaciones.")
-        if (LiveUpdates.supportsPromotion()) {
-          OutlinedButton(onClick = { LiveUpdates.openPromotionSettings(context) }) { Text("Ajustes del chip") }
-        }
-      }
-      Status.PROMOTION_AVAILABLE -> SettingsDescription("Android también puede mostrar la cuenta en la barra de estado.")
+      Status.OK -> SettingsDescription("La cuenta y los controles se muestran en el panel de notificaciones.")
       Status.OFF -> Unit
     }
   }

@@ -39,6 +39,15 @@ class LiveUpdatePlanTest {
     assertEquals(Kind.SCENE, plan(scene(3 * min), mode(30 * min))!!.item.kind)
   }
 
+  @Test fun aModeNeverEntersTheNotificationButCountsInTheSummary() {
+    // Its own notice (ID 43) says it, with «Terminar»: alone, nothing is shown here.
+    assertNull(plan(mode(3 * min)))
+    val scene = plan(mode(3 * min), scene(30 * min))!!
+    assertEquals(Kind.SCENE, scene.item.kind)
+    assertEquals("Hasta las 15:30 · +1 en curso", scene.body)
+    assertEquals("Termina a las 15:05 · +1 en curso", plan(timer("pasta", 5 * min), mode(3 * min))!!.body)
+  }
+
   @Test fun thePausedTimerWithTheLeastTimeLeftWinsWithoutARunningTimer() {
     assertEquals("timer:b", plan(paused("a", 1 * min), timer("b", 50 * min))!!.item.id)
     assertEquals(Kind.TIMER, plan(running, timer("b", 50 * min))!!.item.kind)
@@ -65,17 +74,16 @@ class LiveUpdatePlanTest {
   @Test fun aRunningTimerCountsDownWithTheSystemsChronometer() {
     val shown = plan(timer("pasta", 5 * min))!!
     assertEquals("Temporizador «pasta»", shown.title)
-    assertNull(shown.chip)
     assertEquals(now + 5 * min, shown.countdownTo)
     assertEquals(now + 5 * min, shown.timeoutAt)
     assertEquals(listOf(Action.PAUSE, Action.ADD_MINUTE, Action.CANCEL), shown.actions)
     assertEquals("Temporizador de 10 minutos", plan(timer("x", 5 * min, "Temporizador de 10 minutos"))!!.title)
   }
 
-  @Test fun aPausedTimerShowsItsFrozenTime() {
+  @Test fun aPausedTimerShowsWhatIsLeftInTheBody() {
     val shown = plan(paused("pasta", 4 * min + 12_000))!!
-    assertEquals("4:12", shown.chip)
     assertEquals("Pausado · 4:12 restantes", shown.body)
+    assertNull(shown.countupFrom)
     assertNull(shown.countdownTo)
     assertNull(shown.timeoutAt)
     assertEquals(listOf(Action.RESUME, Action.CANCEL), shown.actions)
@@ -85,31 +93,27 @@ class LiveUpdatePlanTest {
     val shown = plan(running)!!
     assertEquals("Cronómetro", shown.title)
     assertEquals(now - 5 * min, shown.countupFrom)
-    assertNull(shown.chip)
     assertNull(shown.timeoutAt)
     assertEquals("En marcha", shown.body)
     assertEquals(listOf(Action.PAUSE), shown.actions)
     val frozen = plan(stopped)!!
-    assertEquals("12:03", frozen.chip)
+    assertNull(frozen.countupFrom)
     assertEquals("Pausado · 12:03", frozen.body)
     assertEquals(listOf(Action.RESUME, Action.RESET), frozen.actions)
   }
 
-  @Test fun aModeCountsDownOrSaysItsCondition() {
-    val plain = plan(mode(30 * min))!!
-    assertEquals("No molestar", plain.title)
+  @Test fun aSceneCountsDownOrSaysItsCondition() {
+    val plain = plan(scene(30 * min))!!
+    assertEquals("Modo clase", plain.title)
     assertEquals(now + 30 * min, plain.countdownTo)
     assertEquals("Hasta las 15:30", plain.body)
     assertEquals(listOf(Action.END), plain.actions)
-    val home = mode(4 * 60 * min).copy(condition = "llegues a casa", conditionShort = "hasta casa")
+    val home = scene(4 * 60 * min).copy(condition = "llegues a casa")
     val shown = plan(home)!!
-    assertEquals("hasta casa", shown.chip)
     assertNull(shown.countdownTo)
     assertEquals("Hasta que llegues a casa o hasta las 19:00", shown.body)
     val blind = plan(home.copy(blind = "No puedo ver cuándo llegás; termina 19:00."))!!
     assertEquals("No puedo ver cuándo llegás; termina 19:00.", blind.body)
-    assertEquals("hasta casa", blind.chip)
-    assertEquals(listOf(Action.END), plan(scene(10 * min))!!.actions)
   }
 
   @Test fun switchesOffPublishNothing() {
@@ -123,21 +127,24 @@ class LiveUpdatePlanTest {
     assertNull(plan(timer("pasta", -1_000)))
   }
 
-  @Test fun notificationAccessAndPromotionAreIndependent() {
-    assertEquals(Status.OFF, LiveUpdatePlan.status(enabled = false, canNotify = true, channelBlocked = false, canPromote = true))
-    assertEquals(Status.APP_BLOCKED, LiveUpdatePlan.status(enabled = true, canNotify = false, channelBlocked = true, canPromote = true))
-    assertEquals(Status.CHANNEL_BLOCKED, LiveUpdatePlan.status(enabled = true, canNotify = true, channelBlocked = true, canPromote = true))
-    assertEquals(Status.STANDARD, LiveUpdatePlan.status(enabled = true, canNotify = true, channelBlocked = false, canPromote = false))
-    assertEquals(Status.PROMOTION_AVAILABLE, LiveUpdatePlan.status(enabled = true, canNotify = true, channelBlocked = false, canPromote = true))
+  @Test fun theStatusComesFromTheSwitchAndAndroidsSettingsOnly() {
+    assertEquals(Status.OFF, LiveUpdatePlan.status(enabled = false, canNotify = true, channelBlocked = false))
+    assertEquals(Status.APP_BLOCKED, LiveUpdatePlan.status(enabled = true, canNotify = false, channelBlocked = true))
+    assertEquals(Status.CHANNEL_BLOCKED, LiveUpdatePlan.status(enabled = true, canNotify = true, channelBlocked = true))
+    assertEquals(Status.OK, LiveUpdatePlan.status(enabled = true, canNotify = true, channelBlocked = false))
+    assertEquals("Avisos en curso: activos", Status.OK.text)
+    assertNull(LiveUpdatePlan.fix(Status.OK))
+    assertNull(LiveUpdatePlan.fix(Status.OFF))
+    assertEquals("Habilitá las notificaciones de Insto en Ajustes › Notificaciones en curso.", LiveUpdatePlan.fix(Status.APP_BLOCKED))
+    assertTrue(LiveUpdatePlan.fix(Status.CHANNEL_BLOCKED)!!.endsWith("en Ajustes › Notificaciones en curso."))
   }
 
   @Test fun aTimerWithItsWholeDurationGetsABar() {
     val item = timer("pasta", 3 * min).copy(totalMs = 10 * min)
     val shown = LiveUpdatePlan.plan(listOf(item), now, on, zone)!!
     assertEquals(LiveUpdatePlan.Progress(10 * min, 7 * min), shown.progress)
-    // The chronometer and the chip stay as they were.
+    // The chronometer stays as it was.
     assertEquals(now + 3 * min, shown.countdownTo)
-    assertNull(shown.chip)
     assertEquals(now + LiveUpdatePlan.PROGRESS_REFRESH_MS, LiveUpdatePlan.nextProgressRefresh(shown, now))
     // «+1 min» lengthens the whole and what is left alike: what has run does not go back.
     val longer = LiveUpdatePlan.plan(listOf(item.copy(until = item.until + min, totalMs = 11 * min)), now, on, zone)!!
@@ -152,14 +159,31 @@ class LiveUpdatePlanTest {
     // Less than a minute left: the alarm's own event posts next.
     val last = LiveUpdatePlan.plan(listOf(timer("pasta", 30_000L).copy(totalMs = 10 * min)), now, on, zone)!!
     assertNull(LiveUpdatePlan.nextProgressRefresh(last, now))
-    assertNull(LiveUpdatePlan.plan(listOf(mode(30 * min)), now, on, zone)!!.progress)
+    assertNull(LiveUpdatePlan.plan(listOf(scene(30 * min)), now, on, zone)!!.progress)
   }
   @Test fun aStartedStopwatchSaysWhyItWillNotShow() {
-    assertNull(LiveUpdatePlan.stopwatchHidden(Status.STANDARD, on))
-    assertNull(LiveUpdatePlan.stopwatchHidden(Status.PROMOTION_AVAILABLE, on))
+    assertNull(LiveUpdatePlan.stopwatchHidden(Status.OK, on))
     for (status in listOf(Status.OFF, Status.APP_BLOCKED, Status.CHANNEL_BLOCKED))
       assertTrue(LiveUpdatePlan.stopwatchHidden(status, on)!!.startsWith("No lo vas a ver en las notificaciones"))
     assertTrue(LiveUpdatePlan.stopwatchHidden(Status.APP_BLOCKED, on)!!.contains("bloqueó las notificaciones"))
-    assertTrue(LiveUpdatePlan.stopwatchHidden(Status.STANDARD, LiveUpdatePlan.Settings(stopwatch = false))!!.contains("«Cronómetro»"))
+    assertEquals("No lo vas a ver en las notificaciones: el interruptor «Cronómetro en las notificaciones» está apagado " +
+      "en Ajustes › Notificaciones en curso.", LiveUpdatePlan.stopwatchHidden(Status.OK, LiveUpdatePlan.Settings(stopwatch = false)))
+  }
+
+  @Test fun aStartedTimerSaysWhyItWillNotShowOnlyWhenItWillNot() {
+    assertNull(LiveUpdatePlan.timerHidden(Status.OK))
+    assertEquals("No lo vas a ver en las notificaciones: los avisos en curso están apagados; encendelos en " +
+      "Ajustes › Notificaciones en curso.", LiveUpdatePlan.timerHidden(Status.OFF))
+    assertEquals("No lo vas a ver en las notificaciones: Android bloqueó las notificaciones de Insto; habilitalas en " +
+      "Ajustes › Notificaciones en curso.", LiveUpdatePlan.timerHidden(Status.APP_BLOCKED))
+    assertTrue(LiveUpdatePlan.timerHidden(Status.CHANNEL_BLOCKED)!!.contains("la categoría «Insto · en curso» está bloqueada"))
+  }
+
+  @Test fun theModesOwnNoticeSaysItsEndAndCondition() {
+    val lease = ModeLease("1", ModeKind.DND, 0, 0, now + 30 * min, owned = true)
+    assertEquals("Restauración a las 15:30 · tocar Terminar para restaurar ahora", TemporaryModeService.text(lease, zone))
+    assertEquals("Restauración programada · tocar Terminar para restaurar ahora", TemporaryModeService.text(null, zone))
+    assertEquals("Hasta que llegues a casa · Restauración a las 15:30 · tocar Terminar para restaurar ahora",
+      TemporaryModeService.text(lease.copy(until = UntilCondition(UntilKind.ARRIVE, "casa")), zone))
   }
 }

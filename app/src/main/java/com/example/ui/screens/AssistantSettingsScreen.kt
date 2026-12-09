@@ -253,8 +253,8 @@ internal fun AssistantSettingsScreen(
         HorizontalDivider()
         AutoSendDiagnostics(prefs.preferredFlavor)
       },
-      // 1.52.0: Live Updates de Android 16 (docs/LIVE-UPDATES.md).
-      SettingsEntry("statusbar", "En la barra de estado", if (liveUpdatesOn) "Temporizadores, cronómetro, modos y escenas con fin" else "Apagado") {
+      // 1.52.0; 1.60.0: notificaciones en curso comunes (docs/NOTIFICACIONES-EN-CURSO.md).
+      SettingsEntry("statusbar", "Notificaciones en curso", if (liveUpdatesOn) "Temporizadores, cronómetro y escenas con fin" else "Apagado") {
         StatusBarSettingsSection()
       },
     )),

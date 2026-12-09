@@ -124,7 +124,7 @@ internal fun MissedRequestsHealthRow() {
   )
 }
 
-/** Notification access and availability of the status bar chip. */
+/** Whether the ongoing notifications can show and, when Android blocks them, the fix in one line. */
 @Composable
 internal fun LiveUpdatesHealthRow() {
   val context = LocalContext.current
@@ -132,7 +132,9 @@ internal fun LiveUpdatesHealthRow() {
   LaunchedEffect(Unit) {
     status = withContext(Dispatchers.IO) { runCatching { com.example.phone.LiveUpdates.status(context) }.getOrNull() }
   }
-  Text((status ?: return).text, style = MaterialTheme.typography.bodyMedium)
+  val current = status ?: return
+  Text(current.text, style = MaterialTheme.typography.bodyMedium)
+  com.example.phone.LiveUpdatePlan.fix(current)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
 /** Centro de salud: how many requests of the last 7 days needed the model, and their share. Numbers only. */

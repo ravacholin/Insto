@@ -1,32 +1,36 @@
-# Notificaciones en curso y Live Updates
+# Notificaciones en curso
 
-Insto muestra la cuenta y los botones del temporizador en el panel de notificaciones en todas sus versiones
-compatibles de Android. Desde Android 16.1, el sistema también puede mostrar esa misma notificación como
-**chip en la barra de estado**. La visibilidad en la pantalla de bloqueo depende de los ajustes del teléfono.
+Insto muestra los temporizadores, el cronómetro y las escenas con fin en el panel de notificaciones, con su cuenta y sus
+botones, igual en todas las versiones de Android que soporta (desde Android 13). Son notificaciones en curso comunes:
+no dependen de ningún permiso especial ni de la versión de Android, salvo la barra del temporizador (Android 16,
+opcional). La visibilidad en la pantalla de bloqueo depende de los ajustes del teléfono.
+
+Hasta la 1.59.2, Insto además pedía a Android 16.1 que mostrara la notificación como chip en la barra de estado. Desde la
+1.60.0 eso no existe: exigía Android 16.1 y sus caminos alternativos solo sumaban fragilidad.
 
 ## Cómo funciona
 
-- `phone/LiveUpdates.kt`:
+- `phone/LiveUpdates.kt` (el nombre del archivo y de las clases quedó de la 1.52.0):
   - `LiveUpdatePlan` (puro, probado en `LiveUpdatePlanTest`): de los ítems de «Ahora», el momento y los ajustes,
-    decide el protagonista, el título, el cuerpo, el chip, las acciones, el resumen «+N en curso» y cuándo vence.
+    decide el protagonista, el título, el cuerpo, las acciones, el resumen «+N en curso» y cuándo vence.
   - `LiveUpdates.refresh(context)`: un hilo propio, con las llamadas seguidas colapsadas (150 ms). `publishNow` lo
     hace en el momento, para receivers cuyo proceso puede terminar enseguida (vencimiento, arranque, actualización
     y botones).
   - `LiveUpdatePublisher`: publica, actualiza o cancela. `LiveUpdateReceiver` (no exportado) atiende los botones.
-- Fuente única: `NowStripSources.read(context)`. El Live Update es otra vista de los mismos ítems de «Ahora»; no lee
-  los almacenes por su cuenta. El único dato nuevo es `NowStrip.Item.conditionShort` («hasta casa»).
-- Notificación en curso y silenciosa, ID 52 y categoría «Insto · en curso» (`insto_live`, desde Android 8).
-  En Android 16.1 o posterior y cuando el sistema lo permita, Insto llama a `setRequestPromotedOngoing(true)`
-  y usa `setShortCriticalText` para el texto fijo del chip. La notificación común está disponible si la promoción falla.
+- Fuente única: `NowStripSources.read(context)`. La notificación es otra vista de los mismos ítems de «Ahora»; no lee
+  los almacenes por su cuenta.
+- Notificación en curso y silenciosa, ID 52, categoría «Insto · en curso» (`insto_live`). Si la categoría ya existe,
+  Insto solo actualiza su nombre y su descripción: Android conserva la importancia y lo que la persona cambió.
 - El tiempo lo cuenta el cronómetro del sistema (`setWhen` + `setUsesChronometer`, con `setChronometerCountDown`
-  para los temporizadores). Desde Android 8, `setTimeoutAfter` retira el aviso al vencer. El evento de vencimiento
-  actualiza la notificación en todas las versiones.
+  para los temporizadores). `setTimeoutAfter` retira el aviso al vencer. El evento de vencimiento actualiza la
+  notificación.
+- En pausa no corre el cronómetro: el cuerpo dice el tiempo congelado («Pausado · 4:12 restantes», «Pausado · 12:03»).
 
 ## La barra del temporizador (1.55.0)
 
 - En Android 16 (`SDK_INT >= 36`), un temporizador en curso o pausado suma `Notification.ProgressStyle`: un solo
   segmento tan largo como la duración total (en segundos) y el progreso en lo transcurrido. El cronómetro del sistema
-  y el chip siguen igual: la barra es un agregado. Antes de Android 16 no cambia nada.
+  sigue igual: la barra es un agregado. Antes de Android 16 no cambia nada.
 - Dato: `NowStrip.Item.totalMs`, opcional, que `DayBriefing.timers` completa desde `LocalTimer.durationMs`
   (nunca menor que lo restante). `LiveUpdatePlan.progress` lo convierte en `Progress(totalMs, elapsedMs)`.
 - **«+1 min».** Con el temporizador corriendo o pausado, `LocalTimers.add` suma el minuto a `durationMs` y a lo
@@ -35,13 +39,13 @@ compatibles de Android. Desde Android 16.1, el sistema también puede mostrar es
   original y le queda el último minuto.
 - **Un solo segmento.** El almacén guarda la duración con los minutos ya sumados, no cuántos «+1 min» hubo; un
   segmento por minuto agregado necesitaría guardar ese dato nuevo, y esta versión no toca el almacenamiento.
-- **Promoción primero.** La barra se pone antes de pedir la promoción. Si con ella la notificación no cumple
-  `hasPromotableCharacteristics()`, se vuelve a construir sin la barra; si tampoco, queda la notificación común.
+- **Nunca impide la notificación.** La barra se arma y se construye dentro de `runCatching`: si falla, la
+  notificación sale sin barra.
 - **Actualización.** Sin sondeo por segundo: la barra se mueve con los eventos de siempre (pausa, «+1 min»,
   cancelación, fin) y, mientras el temporizador corre, se publica otra vez una vez por minuto
   (`LiveUpdates.refreshAt`, en el mismo hilo y con el mismo token que `refresh`, así que cualquier evento la
-  reemplaza). En el último minuto no se reprograma: el vencimiento publica. Si el proceso muere, la barra queda donde
-  estaba hasta el siguiente evento.
+  reemplaza). En el último minuto no se reprograma: el vencimiento publica. Si el proceso muere, al reconstruirse
+  (1.60.0) se publica una vez y la barra queda al día.
 
 ## Qué entra y qué no
 
@@ -49,21 +53,23 @@ compatibles de Android. Desde Android 16.1, el sistema también puede mostrar es
 | --- | --- |
 | Temporizador corriendo o pausado | Temporizador que suena (manda `TimerRingingService`, ID 51) |
 | Cronómetro corriendo o pausado (si su interruptor está encendido) | Pedidos pendientes |
-| Modo temporal con fin | Recordatorios por lugar o por estado |
-| Escena con fin | Escena abierta (sin fin) |
+| Escena con fin | Recordatorios por lugar o por estado |
+| | Escena abierta (sin fin) |
+| | Modo temporal: tiene su propia notificación (ID 43); solo cuenta en «+N en curso» |
 
-**Cronómetro aparte (1.59.1).** El cronómetro tiene su propia notificación (ID 53), al lado de la del temporizador,
-modo o escena (ID 52), con el texto «En marcha» o «Pausado · 12:03». Se publica primero y en su propio intento: una
-falla en la otra no lo oculta. Antes compartía el ID 52, solo aparecía si no había otra cosa y en un moto g con
-Android 16 no aparecía nunca. El interruptor «Cronómetro» lo sigue apagando.
+**Cronómetro aparte (1.59.1).** El cronómetro tiene su propia notificación (ID 53), al lado de la del temporizador o
+la escena (ID 52), con el texto «En marcha» o «Pausado · 12:03». Se publica primero y en su propio intento: una falla
+en la otra no lo oculta. El interruptor «Cronómetro en las notificaciones» lo apaga.
 
 Se muestra primero el temporizador que vence antes. Si todos están en pausa, se muestra el que tiene menos tiempo
-restante. Cuando no hay temporizadores, se elige el modo o la escena con el fin más próximo.
-Los demás se cuentan en el cuerpo («+2 en curso») y siguen disponibles en «Ahora».
+restante. Cuando no hay temporizadores, se elige la escena con el fin más próximo. Los demás (modos incluidos) se
+cuentan en el cuerpo («+2 en curso») y siguen disponibles en «Ahora».
 
 ## Sin duplicados
 
-- **Modo temporal:** si le toca el chip, usa el mismo ID 43 de `TemporaryModeService`.
+- **Modo temporal:** una sola notificación, la de `TemporaryModeService` (ID 43), con «Terminar», la hora de
+  restauración y, si termina «hasta que…», la condición. Nunca entra en la 52: si el modo es lo único en curso, la 52
+  se cancela.
 - **Temporizador que suena:** `TimerRingingService` muestra sus controles. El aviso en curso pasa al siguiente
   temporizador disponible. Con «+1 min», el temporizador que sonaba vuelve a estar en curso.
 
@@ -90,27 +96,37 @@ Los demás se cuentan en el cuerpo («+2 en curso») y siguen disponibles en «A
 
 ## Cuándo se actualiza
 
-Sin sondeo (salvo la barra del temporizador, una vez por minuto en Android 16). Se llama a `LiveUpdates.refresh` cuando cambia una fuente: cada guardado de `LocalClockController`
-(fuera de su `lock`), `TimerRingingService.stop()`, cada escritura del modo temporal y de la escena (empezar,
-corregir, terminar, vencer, reiniciar), el arranque y la actualización de la app (`LocalClockReceiver`, que ya
-recibe `BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`), el arranque del proceso con temporizadores en marcha (1.54.0), el
-regreso a Insto y los interruptores de Ajustes.
+Sin sondeo (salvo la barra del temporizador, una vez por minuto en Android 16). Se llama a `LiveUpdates.refresh`
+cuando cambia una fuente: cada guardado de `LocalClockController` (fuera de su `lock`), `TimerRingingService.stop()`,
+cada escritura del modo temporal y de la escena (empezar, corregir, terminar, vencer, reiniciar), el arranque y la
+actualización de la app (`LocalClockReceiver`, que ya recibe `BOOT_COMPLETED` y `MY_PACKAGE_REPLACED`), el regreso a
+Insto y los interruptores de Ajustes. Desde la 1.60.0 también:
+
+- **Al reconstruir el proceso** (`rearmOnStart`): con temporizadores en marcha publica `rearm()`; con solo
+  temporizadores en pausa o el cronómetro, se publica una vez igual.
+- **Al desbloquear el teléfono** (`USER_PRESENT`), si el receiver de `InstinctStateService` está activo. Es barato:
+  la llamada se colapsa en el hilo propio.
 
 ## Botones y toque
 
 - Temporizador: «Pausar», «+1 min», «Cancelar». En pausa se ve el tiempo restante con «Seguir» y «Cancelar».
   Todas las acciones pasan por `LocalClockController.control`.
 - Cronómetro: «Pausar» / «Seguir», «Poner en cero» (sin confirmación: es un botón explícito).
-- Modo: «Terminar», como el botón de su notificación (`TemporaryModeManager.end(force = true)`). Escena:
-  `SceneRunner.end(nombre)`.
+- Escena: «Terminar» (`SceneRunner.end(nombre)`). Modo: «Terminar» en su propia notificación
+  (`TemporaryModeManager.end(force = true)`).
 - Los `PendingIntent` son inmutables y llevan la acción y el ID del ítem en el `data`, para que no se pisen.
 - Tocar la notificación abre el Inicio de Insto, donde está la franja «Ahora». No se usa `EXTRA_NOW_ACTION`: en el
   panel ese extra ejecuta la acción del ítem (cancela el temporizador, termina el modo).
 
 ## Ajustes y diagnóstico
 
-- Ajustes › Activación › En la barra de estado tiene un interruptor general y uno para el cronómetro.
-- Ajustes y Centro de salud indican si Android bloquea las notificaciones de Insto o la categoría «Insto · en curso».
-  Desde Ajustes se puede pedir permiso o abrir los ajustes de la app o de la categoría según corresponda.
-- Cuando el aviso está habilitado, el Centro de salud indica si Android puede mostrar el chip o si corresponde
-  una notificación común. Al volver de Ajustes, Insto actualiza el aviso con los permisos vigentes.
+- Ajustes › Notificaciones en curso (id interno `statusbar`) tiene «Mostrar notificaciones en curso» y «Cronómetro en
+  las notificaciones». Las claves en `live_updates` no cambiaron.
+- Ajustes indica si Android bloquea las notificaciones de Insto o la categoría «Insto · en curso», con botones para
+  pedir el permiso o abrir los ajustes de la app o de la categoría. Al volver de Ajustes, Insto actualiza la
+  notificación con los permisos vigentes.
+- Centro de salud: «Avisos en curso: activos / apagados / notificaciones de Insto bloqueadas / categoría bloqueada» y,
+  si está bloqueado, el arreglo en una línea («Habilitá … en Ajustes › Notificaciones en curso.»).
+- **Al iniciar un temporizador o el cronómetro** (y al reanudarlos), si no se va a ver, la respuesta lo dice con una
+  frase corta y dónde habilitarlo (`LiveUpdatePlan.timerHidden` / `stopwatchHidden`). Si se ve, la respuesta no
+  cambia. Nunca se leen las notificaciones activas para comprobarlo: Android las publica con retraso.

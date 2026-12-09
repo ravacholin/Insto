@@ -1,3 +1,16 @@
+# Insto 1.60.0
+
+Versión Android 84. Se retira el chip de la barra de estado (exigía Android 16.1). Temporizadores, cronómetro y
+escenas siguen en las notificaciones con sus botones y la barra de progreso; el modo temporal usa solo su propia
+notificación. Ajustes › «En la barra de estado» pasa a llamarse «Notificaciones en curso».
+
+- Al iniciar o reanudar un temporizador, si no se va a ver en las notificaciones (bloqueadas, categoría bloqueada o
+  interruptor apagado), la respuesta dice por qué y dónde habilitarlo, como ya hacía el cronómetro.
+- La notificación del modo temporal dice la condición «hasta que…». Una escena con fin se ve aunque haya un modo.
+- Al volver a abrir Insto tras cerrarse y al desbloquear el teléfono, la notificación y su barra quedan al día.
+- Centro de salud: «Avisos en curso: activos» o, si están bloqueados, el arreglo en una línea.
+  Ver [NOTIFICACIONES-EN-CURSO.md](../NOTIFICACIONES-EN-CURSO.md).
+
 # Insto 1.59.0
 
 Versión Android 81. Insto Assurance: el resultado de cada acción dice la verdad y la recuperación nunca duplica efectos.
@@ -159,7 +172,7 @@ temporizadores de Insto suenan siempre, pausan la música y se corrigen por voz 
 ### Temporizadores de Insto más firmes
 
 Un temporizador de Insto suena siempre, aunque Android no dé alarmas exactas. Detalle en
-[`docs/LIVE-UPDATES.md`](../LIVE-UPDATES.md#el-temporizador-que-suena-1540).
+[`docs/NOTIFICACIONES-EN-CURSO.md`](../NOTIFICACIONES-EN-CURSO.md#el-temporizador-que-suena-1540).
 
 - **Alarmas exactas sin pedir permiso.** Insto declara `USE_EXACT_ALARM`: desde Android 13 las alarmas exactas
   quedan concedidas al instalar, y el aviso «Android no me deja usar alarmas exactas…» ya no aparece.
@@ -264,7 +277,7 @@ Versión Android 73. Arreglo de 1.52.0: en teléfonos donde Android no promueve 
 
 Versión Android 72. Live Updates de Android 16: lo temporal que Insto deja corriendo se ve sin abrir la app, como
 chip en la barra de estado, en la pantalla de bloqueo y en la pantalla siempre encendida. Misma estética: un glifo
-monocromo nuevo, ningún color nuevo. Detalle en [`docs/LIVE-UPDATES.md`](../LIVE-UPDATES.md).
+monocromo nuevo, ningún color nuevo. Detalle en [`docs/NOTIFICACIONES-EN-CURSO.md`](../NOTIFICACIONES-EN-CURSO.md).
 
 ## En la barra de estado
 

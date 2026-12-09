@@ -143,7 +143,7 @@ class SceneRunner(context: Context) {
   }
 
   private fun write(lease: SceneLease?) {
-    // 1.52.0: the Live Update follows the scene (start, end, expiry); it reads after the lock, collapsed.
+    // 1.52.0: the ongoing notification follows the scene (start, end, expiry); it reads after the lock, collapsed.
     LiveUpdates.refresh(app)
     if (lease == null) { file.delete(); return }
     val out = file.startWrite()

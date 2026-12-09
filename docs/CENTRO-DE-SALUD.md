@@ -18,10 +18,11 @@ responden sin abrirla.
 5. **Límites del teléfono** (plegado): lo que este teléfono no ofrece.
 6. **Laboratorio** (plegado, 1.59.0): probar una frase sin efectos, casos guardados, reproducción y exportación. Ver
    [LAB.md](LAB.md).
-7. **Métricas y registros** (plegado): estabilidad, datos guardados, puntualidad, Live Updates, pedidos que no
-   entendió, uso de IA, contadores del router y de acuses, latencias, contadores locales, fuentes del clima,
-   especulación, reglas en prueba, historial de incidentes y exportación del informe técnico sanitizado. Desde la
-   1.59.0, los contadores «Acciones: …» de [ASSURANCE.md](ASSURANCE.md) y «Laboratorio: …».
+7. **Métricas y registros** (plegado): estabilidad, datos guardados, puntualidad, notificaciones en curso (el estado
+   y, si están bloqueadas, el arreglo en una línea), pedidos que no entendió, uso de IA, contadores del router y de
+   acuses, latencias, contadores locales, fuentes del clima, especulación, reglas en prueba, historial de incidentes y
+   exportación del informe técnico sanitizado. Desde la 1.59.0, los contadores «Acciones: …» de
+   [ASSURANCE.md](ASSURANCE.md) y «Laboratorio: …».
 
 ## Áreas
 
