@@ -49,7 +49,31 @@ object LiveUpdatePlan {
     val actions: List<Action>,
     val more: Int,
     val timeoutAt: Long?,
+    /** 1.55.0: a timer's bar on Android 16 (Notification.ProgressStyle); null for anything else or an unknown total. */
+    val progress: Progress? = null,
   )
+
+  /** 1.55.0: how much of a timer has run, [elapsedMs] of [totalMs] («+1 min» lengthens both, so it never goes back). */
+  data class Progress(val totalMs: Long, val elapsedMs: Long)
+
+  /** While a running timer's bar is shown, it is posted again once a minute; never polled faster. */
+  const val PROGRESS_REFRESH_MS = 60_000L
+
+  /**
+   * 1.55.0: how much of a timer has run at [now]; frozen when paused. Null without a known total or past its end (the
+   * alarm's own event takes over).
+   */
+  fun progress(item: NowStrip.Item, now: Long): Progress? {
+    val total = item.totalMs?.takeIf { it > 0L && item.kind == NowStrip.Kind.TIMER } ?: return null
+    val remaining = item.paused ?: (item.until - now).takeIf { it > 0L } ?: return null
+    return Progress(total, (total - remaining).coerceIn(0L, total))
+  }
+
+  /** When to post again only for the bar: a minute from now while a running timer shows one; null otherwise. */
+  fun nextProgressRefresh(shown: Shown?, now: Long): Long? {
+    if (shown?.progress == null || shown.item.kind != NowStrip.Kind.TIMER || shown.item.paused != null) return null
+    return (now + PROGRESS_REFRESH_MS).takeIf { it < shown.item.until }
+  }
 
   /** Only temporary things: a timer, the stopwatch (if its switch is on), a mode or a scene with an end. */
   fun eligible(item: NowStrip.Item, now: Long, settings: Settings): Boolean = when (item.kind) {
@@ -83,7 +107,7 @@ object LiveUpdatePlan {
         chip = frozen,
         countdownTo = item.until.takeUnless { paused }, countupFrom = null,
         actions = if (paused) listOf(Action.RESUME, Action.CANCEL) else listOf(Action.PAUSE, Action.ADD_MINUTE, Action.CANCEL),
-        more = more, timeoutAt = item.until.takeUnless { paused })
+        more = more, timeoutAt = item.until.takeUnless { paused }, progress = progress(item, now))
       NowStrip.Kind.STOPWATCH -> Shown(item, "Cronómetro",
         body = line(frozen?.let { "Pausado · $it" }, summary),
         chip = frozen,
@@ -148,6 +172,18 @@ object LiveUpdates {
     runCatching {
       handler.removeCallbacksAndMessages(token)
       HandlerCompat.postDelayed(handler, { publishNow(app) }, token, DELAY_MS)
+    }
+  }
+
+  /**
+   * 1.55.0: post again at [at] only to move a timer's bar, on the same handler and token as [refresh], so any event
+   * before then replaces it. Best effort: if the process goes, the next event posts the bar where it is.
+   */
+  internal fun refreshAt(context: Context, at: Long) {
+    val app = context.applicationContext
+    runCatching {
+      handler.removeCallbacksAndMessages(token)
+      HandlerCompat.postDelayed(handler, { publishNow(app) }, token, (at - System.currentTimeMillis()).coerceAtLeast(DELAY_MS))
     }
   }
 
@@ -232,6 +268,8 @@ internal object LiveUpdatePublisher {
 
     if (shown == null || shown.item.kind == NowStrip.Kind.MODE) manager.cancel(LiveUpdates.NOTIFICATION_ID)
     else manager.notify(LiveUpdates.NOTIFICATION_ID, build(context, shown, now, timeout = true, requestPromotion = canPromote))
+    // 1.55.0: the bar of a running timer moves once a minute; pause, «+1 min», cancel and the end post it themselves.
+    if (Build.VERSION.SDK_INT >= 36) LiveUpdatePlan.nextProgressRefresh(shown, now)?.let { LiveUpdates.refreshAt(context, it) }
 
     if ((mode != null || previousMode != null) && manager.activeNotifications.any { it.id == TemporaryModeService.NOTIFICATION_ID }) {
       val lease = runCatching { TemporaryModeManager(context).read() }.getOrNull()
@@ -285,6 +323,11 @@ internal object LiveUpdatePublisher {
     shown.actions.forEach { action ->
       builder.addAction(Notification.Action.Builder(null, action.label, LiveUpdateReceiver.intent(context, shown.item, action)).build())
     }
+    // 1.55.0: Android 16 draws a timer's bar from 0 to its whole duration; the chronometer and the chip stay as they are.
+    val bar: Notification.Style? = if (Build.VERSION.SDK_INT >= 36) shown.progress?.let { p ->
+      runCatching { progressStyle(p) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull()
+    } else null
+    if (bar != null) builder.setStyle(bar)
     if (requestPromotion && Build.VERSION.SDK_INT >= 36 &&
       Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
       // Notification.Builder mutates the notification it builds. Keep an independent ordinary copy.
@@ -292,11 +335,27 @@ internal object LiveUpdatePublisher {
       return runCatching {
         builder.setRequestPromotedOngoing(true)
         shown.chip?.let(builder::setShortCriticalText)
+        // The chip comes first: if the bar kept the notification from being promoted, it goes without the bar.
         builder.build().takeIf { it.hasPromotableCharacteristics() }
+          ?: bar?.let { builder.setStyle(null); builder.build().takeIf { it.hasPromotableCharacteristics() } }
       }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }.getOrNull() ?: standard
     }
     return builder.build()
   }
+}
+
+/**
+ * 1.55.0: one segment as long as the whole timer, in seconds, and the progress at what has run. The segments have no
+ * color of their own: the notification's. One bar, not one segment per «+1 min»: the store keeps the whole duration with
+ * the minutes already added in, not how many there were.
+ */
+@androidx.annotation.RequiresApi(36)
+private fun progressStyle(progress: LiveUpdatePlan.Progress): Notification.ProgressStyle {
+  val total = (progress.totalMs / 1000L).coerceIn(1L, Int.MAX_VALUE.toLong()).toInt()
+  val elapsed = (progress.elapsedMs / 1000L).toInt().coerceIn(0, total)
+  return Notification.ProgressStyle()
+    .setProgressSegments(listOf(Notification.ProgressStyle.Segment(total)))
+    .setProgress(elapsed)
 }
 
 /** The buttons of the Live Update: the same paths as the panel and the ringing timer's buttons. Not exported. */

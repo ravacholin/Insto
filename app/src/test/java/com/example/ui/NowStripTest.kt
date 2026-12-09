@@ -69,4 +69,28 @@ class NowStripTest {
     // Nothing frozen goes on the ruler.
     assertNull(NowRuler.horizon(items, now))
   }
+
+  @Test fun `a timer's whole duration gives what is left and its last ten seconds`() {
+    val items = NowStrip.build(listOf(DayBriefing.Running("Timer", now + 60_000L, timer = true, id = "a", total = 240_000L)),
+      emptyList(), emptyList(), now)
+    val timer = items.single()
+    assertEquals(240_000L, timer.totalMs)
+    assertEquals(0.25f, NowStrip.left(timer, now)!!, 0.0001f)
+    assertFalse(NowStrip.final(timer, now))
+    assertTrue(NowStrip.final(timer, now + 50_000L))
+    val paused = timer.copy(until = NowStrip.OPEN_ENDED, paused = 120_000L)
+    assertEquals(0.5f, NowStrip.left(paused, now + 999_000L)!!, 0.0001f)
+    assertFalse(NowStrip.final(paused, now))
+    assertNull(NowStrip.left(timer.copy(totalMs = null), now))
+  }
+
+  @Test fun `a timer's row stays for its flash at zero and the clock wakes for it`() {
+    val timer = NowStrip.Item("timer:a", NowStrip.Kind.TIMER, "Timer", now + 400L)
+    assertEquals(now + 400L, NowStrip.nextTick(listOf(timer), now, 600L))
+    assertEquals(listOf(timer), NowStrip.rows(listOf(timer), now + 500L, 600L))
+    assertEquals(now + 1_000L, NowStrip.nextTick(listOf(timer), now + 500L, 600L))
+    assertEquals(emptyList<NowStrip.Item>(), NowStrip.rows(listOf(timer), now + 1_000L, 600L))
+    // With reduced motion it goes at zero, as before.
+    assertEquals(emptyList<NowStrip.Item>(), NowStrip.rows(listOf(timer), now + 500L, 0L))
+  }
 }

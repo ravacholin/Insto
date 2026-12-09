@@ -91,6 +91,23 @@ fun ResultCard(
     while (true) { wallNow = System.currentTimeMillis(); delay(15_000) }
   }
   val countdown = card.endsAt?.let { com.example.phone.SceneText.remaining(it, wallNow) }
+  // 1.55.0: a timer's card reads its timer once, off the main thread, and then counts by itself: its time rolls, its
+  // thread shortens (read while drawing) and its last ten seconds turn Paper, like the strip's row. A change made from
+  // the panel brings a new card.
+  var timer by remember(card.id) { mutableStateOf<com.example.ui.NowStrip.Item?>(null) }
+  LaunchedEffect(card.id, card.timerId) {
+    val id = card.timerId ?: return@LaunchedEffect
+    timer = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.ui.NowStripSources.timer(context, id) }
+  }
+  val timerClock = remember(card.id) { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
+  val shownTimer = timer?.takeIf { card.media == null }
+  val timerTicking = shownTimer != null && shownTimer.paused == null
+  LaunchedEffect(card.id, timerTicking) {
+    while (timerTicking) {
+      timerClock.longValue = System.currentTimeMillis()
+      delay(1_000L - timerClock.longValue % 1_000L)
+    }
+  }
   val fix = card.fixError?.let(com.example.ui.PanelErrors::fixFor)
   val media = live
   val failed = card.verdict == OutcomeVerdict.NOT_ACHIEVED
@@ -152,7 +169,7 @@ fun ResultCard(
     // The verdict, then the buttons, one after the other (1.42.0); once per card: neither «Comprobando…» → «Hecho» nor
     // a recomposition plays it again.
     val cascade = rememberCascade("result:${card.id}")
-    Column(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+    Column(Modifier.timerThread(shownTimer) { timerClock.longValue }.padding(horizontal = 12.dp, vertical = 10.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.cascadeIn(cascade, 0).fillMaxWidth().clearAndSetSemantics {
           liveRegion = LiveRegionMode.Polite
@@ -171,6 +188,10 @@ fun ResultCard(
           // The reason's slot is always there, empty or not: the card never changes height.
           Text((card.reason ?: card.note ?: countdown).orEmpty(), style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
             maxLines = if (spotifyFailure) 5 else 1, overflow = TextOverflow.Ellipsis)
+        }
+        // Outside the row's one sentence for TalkBack, which already says what the card says: decorative, like the strip.
+        shownTimer?.let { item ->
+          TimerDigits(item, timerClock.longValue, MaterialTheme.typography.titleSmall, colors.onSurfaceVariant)
         }
       }
       if (spotifyFailure) Spacer(Modifier.height(6.dp)) else Spacer(Modifier.weight(1f))

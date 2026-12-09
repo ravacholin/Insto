@@ -63,6 +63,7 @@ import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.RollingDigits
 import com.example.ui.theme.TextButton
 import com.example.ui.theme.rememberReducedMotion
+import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.delay
 
 /** What the strip's rows can do; the panel and the Inicio give their own. */
@@ -87,19 +88,23 @@ fun NowStripView(
   single: Boolean = false,
   enabled: Boolean = true,
 ) {
-  var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  val clock = remember { mutableLongStateOf(System.currentTimeMillis()) }
+  var now by clock
+  val reduced = rememberReducedMotion()
+  // 1.55.0: a timer's row stays for its flash at zero, then goes as before. Not with reduced motion.
+  val linger = if (reduced) 0L else ROW_FLASH_MILLIS.toLong()
   val shown = NowStrip.live(items, now).let { if (single) it.take(1) else it }
-  val ticking = shown.any { it.kind == NowStrip.Kind.TIMER && it.paused == null || it.kind == NowStrip.Kind.STOPWATCH && it.since != null }
-  LaunchedEffect(ticking) {
+  val rows = NowStrip.rows(items, now, linger).let { if (single) it.take(1) else it }
+  val ticking = rows.any { it.kind == NowStrip.Kind.TIMER && it.paused == null || it.kind == NowStrip.Kind.STOPWATCH && it.since != null }
+  LaunchedEffect(ticking, rows) {
     while (ticking) {
       now = System.currentTimeMillis()
-      delay(1_000L - now % 1_000L)
+      delay((NowStrip.nextTick(rows, now, linger) - now).coerceAtLeast(1L))
     }
     now = System.currentTimeMillis()
   }
   if (shown.isEmpty()) return
   val colors = MaterialTheme.colorScheme
-  val reduced = rememberReducedMotion()
   val segments = NowStrip.segments(shown, now)
   // One stable sentence for TalkBack: the timer without its seconds, so a tick changes nothing it hears.
   val spokenLine = "Ahora: " + segments.joinToString(", ") { it.text }
@@ -157,7 +162,11 @@ fun NowStripView(
             fadeOut(tween(InstoMotion.Short, easing = InstoMotion.Exit)),
       ) {
         Column(Modifier.padding(start = 12.dp, end = 4.dp, bottom = 4.dp)) {
-          shown.forEach { item -> NowRow(item, now, enabled, actions.onAct, flash?.takeIf { it.first == item.id }?.second) { discarding = item } }
+          rows.forEach { item ->
+            androidx.compose.runtime.key(item.id) {
+              NowRow(item, now, { clock.longValue }, enabled, actions.onAct, flash?.takeIf { it.first == item.id }?.second) { discarding = item }
+            }
+          }
         }
       }
     }
@@ -178,8 +187,8 @@ fun NowStripView(
 }
 
 @Composable
-private fun NowRow(item: NowStrip.Item, now: Long, enabled: Boolean, onAct: (NowStrip.Item) -> Unit, flashKey: Int?,
-  onDiscard: () -> Unit) {
+private fun NowRow(item: NowStrip.Item, now: Long, clock: () -> Long, enabled: Boolean, onAct: (NowStrip.Item) -> Unit,
+  flashKey: Int?, onDiscard: () -> Unit) {
   val colors = MaterialTheme.colorScheme
   // 1.49.0: pointed at from the ruler, the row's outline flashes once in Paper, like a result card's success.
   val flash = remember { androidx.compose.animation.core.Animatable(0f) }
@@ -188,7 +197,14 @@ private fun NowRow(item: NowStrip.Item, now: Long, enabled: Boolean, onAct: (Now
     flash.snapTo(1f)
     flash.animateTo(0f, tween(ROW_FLASH_MILLIS, easing = InstoMotion.Emphasized))
   }
-  Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).drawWithContent {
+  // 1.55.0: a running timer that reaches zero flashes the same way, once, before its row goes.
+  val ended = item.kind == NowStrip.Kind.TIMER && item.paused == null && item.until <= now
+  LaunchedEffect(ended) {
+    if (!ended) return@LaunchedEffect
+    flash.snapTo(1f)
+    flash.animateTo(0f, tween(ROW_FLASH_MILLIS, easing = InstoMotion.Emphasized))
+  }
+  Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).timerThread(item, clock).drawWithContent {
     drawContent()
     val alpha = flash.value
     if (alpha > 0f) drawRoundRect(colors.onSurface.copy(alpha = alpha), style = Stroke(1.dp.toPx()),
@@ -197,8 +213,7 @@ private fun NowRow(item: NowStrip.Item, now: Long, enabled: Boolean, onAct: (Now
     Text(NowStrip.rowText(item, now), style = MaterialTheme.typography.bodyMedium, maxLines = 2,
       overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     if (item.kind == NowStrip.Kind.TIMER || item.kind == NowStrip.Kind.STOPWATCH) {
-      RollingDigits(NowStrip.time(item, now), MaterialTheme.typography.bodyMedium, colors.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 8.dp))
+      TimerDigits(item, now, MaterialTheme.typography.bodyMedium, colors.onSurfaceVariant, Modifier.padding(horizontal = 8.dp))
     }
     TextButton(onClick = { onAct(item) }, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) {
       Text(when (item.kind) {
@@ -215,26 +230,47 @@ private fun NowRow(item: NowStrip.Item, now: Long, enabled: Boolean, onAct: (Now
   }
 }
 
+/** 1.55.0: up to this scale the ruler's notch moves every frame. */
+private const val SMOOTH_HORIZON = 15 * 60_000L
+
 /** The flash of a row pointed at from the ruler, as long as a result card's (1.49.0). */
 private const val ROW_FLASH_MILLIS = 600
 
 /**
  * «Regla del tiempo» (1.49.0): 28 dp under the line. A 1 dp base with a tick every 15 minutes (Slate) and every hour
- * (Ash, taller), «ahora» at the left and the hour every 1, 2 or 3 hours; over it what is running ([NowRuler]). It
- * redraws once a second from its own clock, read only while drawing, so no row recomposes; a new scale comes in over
+ * (Ash, taller), «ahora» at the left and the hour every 1, 2 or 3 hours; over it what is running ([NowRuler]). 1.55.0:
+ * a short timer zooms it to 5, 15 or 30 minutes, labeled in minutes from now. It redraws once a second (every frame on
+ * a scale of 15 minutes or less, while visible) from its own clock, read only while drawing, so no row recomposes; a new scale comes in over
  * [InstoMotion.Medium]. A touch near a mark (24 dp) opens the strip and flashes that row. Decorative for TalkBack.
  */
 @Composable
 private fun NowRulerView(items: List<NowStrip.Item>, modifier: Modifier = Modifier, onPoint: (String) -> Unit) {
   val colors = MaterialTheme.colorScheme
   val clock = remember { mutableLongStateOf(System.currentTimeMillis()) }
-  LaunchedEffect(Unit) {
-    while (true) {
+  // The scale shown, so a smaller one waits for its margin ([NowRuler.HYSTERESIS]).
+  val shownScale = remember { longArrayOf(0L) }
+  val target by remember(items) {
+    androidx.compose.runtime.derivedStateOf {
+      (NowRuler.horizon(items, clock.longValue, shownScale[0].takeIf { it > 0L }) ?: NowRuler.HOUR_HORIZON).also { shownScale[0] = it }
+    }
+  }
+  // 1.55.0: on a scale of 15 minutes or less a second is a visible jump of the notch: it is redrawn every frame, only
+  // while the screen is started. Otherwise, once a second. (The ruler is not drawn with reduced motion.)
+  val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+  val started by lifecycle.currentStateAsState()
+  val smooth = target <= SMOOTH_HORIZON && started.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+  LaunchedEffect(smooth) {
+    if (smooth) {
+      val loop: suspend () -> Unit = {
+        while (true) androidx.compose.runtime.withFrameMillis { clock.longValue = System.currentTimeMillis() }
+      }
+      val policy = coroutineContext[androidx.compose.ui.platform.InfiniteAnimationPolicy]
+      if (policy != null) policy.onInfiniteOperation(loop) else loop()
+    } else while (true) {
       clock.longValue = System.currentTimeMillis()
       delay(1_000L - clock.longValue % 1_000L)
     }
   }
-  val target by remember(items) { androidx.compose.runtime.derivedStateOf { NowRuler.horizon(items, clock.longValue) ?: NowRuler.MIN_HORIZON } }
   val horizon = androidx.compose.animation.core.animateFloatAsState(target.toFloat(),
     tween(InstoMotion.Medium, easing = InstoMotion.Emphasized), label = "now_ruler_scale")
   val measurer = androidx.compose.ui.text.rememberTextMeasurer()

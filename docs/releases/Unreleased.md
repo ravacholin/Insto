@@ -1,3 +1,24 @@
+# Insto 1.55.0
+
+Versión Android 77. Los temporizadores y el cronómetro de Insto se entienden de un vistazo: la pantalla que suena
+muestra cuánto hace que terminó, la franja «Ahora» dibuja lo que queda de cada temporizador, la regla del tiempo se
+acerca sola en los temporizadores cortos y, en Android 16, la notificación suma una barra de progreso. Solo cambia la
+capa visual: alarmas, sonido, wakelock y almacenamiento siguen igual.
+
+- **La pantalla que suena.** Arriba, chico, qué terminó; en el centro, «+0:07», el tiempo desde que terminó el primero
+  que suena, rodando en JetBrains Mono; el fondo respira con la vibración (1 Hz, como mucho 8 % de blanco sobre negro).
+  Con la voz para callar activa, la onda de voz en vivo. «Detener», grande y abajo; «+1 min», secundario. TalkBack oye
+  «Terminó a las 18:40», nunca los segundos.
+- **Barra en la notificación (Android 16).** Un temporizador muestra cuánto pasó de su duración total. Se mueve con
+  cada evento y una vez por minuto; si impidiera el chip, se quita.
+- **Regla con zoom.** Escalas de 5, 15 y 30 minutos con marcas en minutos desde ahora («5′», «10′»). La escala baja sola
+  al acercarse el fin, con margen para no ir y volver; en 15 minutos o menos la marca se mueve de forma continua.
+- **El hilo.** Debajo de cada temporizador en curso, en la franja y en su tarjeta de resultado, una línea de 1 dp que
+  se acorta con lo que queda; quieta y gris en pausa. En los últimos 10 segundos los dígitos pasan a blanco y, al
+  llegar a cero, la fila destella una vez antes de irse.
+- **Pausa a la vista.** Los dígitos de un temporizador o un cronómetro en pausa respiran entre 100 % y 40 % de
+  opacidad (60 % fijo con movimiento reducido).
+
 # Insto 1.54.0
 
 Versión Android 76. Insto reconoce mejor los nombres de música en los pedidos de Spotify: artistas, temas, álbumes y

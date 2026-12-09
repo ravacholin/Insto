@@ -52,7 +52,9 @@ object DayBriefing {
   /** Something Insto left running: a timer, or a temporary mode until [until]. */
   data class Running(val label: String, val until: Long, val timer: Boolean,
     /** 1.51.0: the Insto timer it is, for its «Cancelar»; [paused] is what is left of a paused one ([until] is then open). */
-    val id: String? = null, val paused: Long? = null)
+    val id: String? = null, val paused: Long? = null,
+    /** 1.55.0: a timer's whole duration, «+1 min» included; null when unknown. */
+    val total: Long? = null)
 
   sealed interface Agenda {
     data object NoAccess : Agenda
@@ -177,8 +179,10 @@ object DayBriefing {
   fun timers(timers: List<com.example.clock.LocalTimer>, now: com.example.clock.ClockNow): List<Running> = timers.mapNotNull { t ->
     val label = t.label.ifBlank { null }?.let { "Temporizador «$it»" } ?: CompoundChainPolicy.label(PhoneCommand.Timer((t.durationMs / 1000).toInt()))
     when (t.state) {
-      com.example.clock.LocalTimerState.RUNNING -> Running(label, t.wallEnd(now), timer = true, id = t.id)
-      com.example.clock.LocalTimerState.PAUSED -> Running(label, Long.MAX_VALUE, timer = true, id = t.id, paused = t.remainingMs)
+      com.example.clock.LocalTimerState.RUNNING -> Running(label, t.wallEnd(now), timer = true, id = t.id,
+        total = t.durationMs.coerceAtLeast(t.remaining(now)))
+      com.example.clock.LocalTimerState.PAUSED -> Running(label, Long.MAX_VALUE, timer = true, id = t.id, paused = t.remainingMs,
+        total = t.durationMs.coerceAtLeast(t.remainingMs))
       com.example.clock.LocalTimerState.RINGING -> null
     }
   }

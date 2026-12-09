@@ -53,6 +53,8 @@ class TimerRingingService : Service() {
 
   internal inner class RingSession(val id: Long) {
     val voiceState = MutableStateFlow(AlarmVoiceUiState())
+    /** 1.55.0: the microphone's level while the voice listens, 0..1, for the ringing screen's wave only. */
+    @Volatile var level = 0f
     var listeningStarted = false
     private var fullVolumeUntil = 0L
     private var gain = 1f

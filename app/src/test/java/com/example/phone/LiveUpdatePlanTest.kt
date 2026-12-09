@@ -128,4 +128,28 @@ class LiveUpdatePlanTest {
     assertEquals(Status.STANDARD, LiveUpdatePlan.status(enabled = true, canNotify = true, channelBlocked = false, canPromote = false))
     assertEquals(Status.PROMOTION_AVAILABLE, LiveUpdatePlan.status(enabled = true, canNotify = true, channelBlocked = false, canPromote = true))
   }
+
+  @Test fun aTimerWithItsWholeDurationGetsABar() {
+    val item = timer("pasta", 3 * min).copy(totalMs = 10 * min)
+    val shown = LiveUpdatePlan.plan(listOf(item), now, on, zone)!!
+    assertEquals(LiveUpdatePlan.Progress(10 * min, 7 * min), shown.progress)
+    // The chronometer and the chip stay as they were.
+    assertEquals(now + 3 * min, shown.countdownTo)
+    assertNull(shown.chip)
+    assertEquals(now + LiveUpdatePlan.PROGRESS_REFRESH_MS, LiveUpdatePlan.nextProgressRefresh(shown, now))
+    // «+1 min» lengthens the whole and what is left alike: what has run does not go back.
+    val longer = LiveUpdatePlan.plan(listOf(item.copy(until = item.until + min, totalMs = 11 * min)), now, on, zone)!!
+    assertEquals(7 * min, longer.progress!!.elapsedMs)
+  }
+
+  @Test fun aBarStaysStillWhilePausedAndIsAbsentWithoutATotal() {
+    val frozen = LiveUpdatePlan.plan(listOf(paused("pasta", 4 * min).copy(totalMs = 10 * min)), now, on, zone)!!
+    assertEquals(LiveUpdatePlan.Progress(10 * min, 6 * min), frozen.progress)
+    assertNull(LiveUpdatePlan.nextProgressRefresh(frozen, now))
+    assertNull(LiveUpdatePlan.plan(listOf(timer("pasta", 3 * min)), now, on, zone)!!.progress)
+    // Less than a minute left: the alarm's own event posts next.
+    val last = LiveUpdatePlan.plan(listOf(timer("pasta", 30_000L).copy(totalMs = 10 * min)), now, on, zone)!!
+    assertNull(LiveUpdatePlan.nextProgressRefresh(last, now))
+    assertNull(LiveUpdatePlan.plan(listOf(mode(30 * min)), now, on, zone)!!.progress)
+  }
 }

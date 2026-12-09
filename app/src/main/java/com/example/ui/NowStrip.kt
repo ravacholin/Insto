@@ -28,7 +28,12 @@ object NowStrip {
     /** 1.51.0: a running stopwatch counts up from this instant (wall clock). */
     val since: Long? = null,
     /** 1.52.0: [condition] in a few letters for the status bar chip: «hasta casa». */
-    val conditionShort: String? = null)
+    val conditionShort: String? = null,
+    /**
+     * 1.55.0: a timer's whole duration in milliseconds, «+1 min» included (the store adds it to the duration as it adds
+     * it to what is left, so what has run never goes back). Null when unknown: then no thread and no bar is drawn.
+     */
+    val totalMs: Long? = null)
 
   /** A live reminder of the person, as the sources read it. */
   data class Reminder(val id: String, val title: String, val expiresAt: Long, val place: Boolean)
@@ -47,7 +52,8 @@ object NowStrip {
   ): List<Item> {
     val items = ArrayList<Item>()
     running.filter { it.until > now }.forEachIndexed { i, r ->
-      items += if (r.timer) Item(r.id?.let { "timer:$it" } ?: "timer:$i:${r.until}", Kind.TIMER, r.label, r.until, detail = r.id, paused = r.paused)
+      items += if (r.timer) Item(r.id?.let { "timer:$it" } ?: "timer:$i:${r.until}", Kind.TIMER, r.label, r.until, detail = r.id, paused = r.paused,
+        totalMs = r.total)
         else Item("mode:${r.until}", Kind.MODE, r.label, r.until)
     }
     PendingRequests.live(pending, now).forEach { p ->
@@ -69,6 +75,42 @@ object NowStrip {
     item.paused != null -> com.example.clock.ClockSpeech.clock(item.paused, up = item.kind == Kind.STOPWATCH)
     item.kind == Kind.STOPWATCH -> com.example.clock.ClockSpeech.clock(now - (item.since ?: now), up = true)
     else -> remaining(item.until, now)
+  }
+
+  /**
+   * 1.55.0: what is left of a timer as a fraction of its whole, 0..1 (frozen when paused); null for anything else or
+   * without [Item.totalMs]. The thread under a timer's row and the result card draw it.
+   */
+  fun left(item: Item, now: Long): Float? {
+    val total = item.totalMs?.takeIf { it > 0L && item.kind == Kind.TIMER } ?: return null
+    val remaining = item.paused ?: (item.until - now)
+    return (remaining.toFloat() / total).coerceIn(0f, 1f)
+  }
+
+  /** 1.55.0: the last [FINAL_MILLIS] of a running timer, when its digits turn Paper. */
+  fun final(item: Item, now: Long): Boolean =
+    item.kind == Kind.TIMER && item.paused == null && item.until - now in 0..FINAL_MILLIS
+
+  const val FINAL_MILLIS = 10_000L
+
+  /**
+   * 1.55.0: the strip's rows: what is [live], plus a running timer that ended less than [linger] ago, so its row can
+   * flash once at zero before it goes. [linger] 0 (reduced motion): only what is live.
+   */
+  fun rows(items: List<Item>, now: Long, linger: Long): List<Item> = items.filter {
+    it.until > now || linger > 0 && it.kind == Kind.TIMER && it.paused == null && now - it.until < linger
+  }
+
+  /**
+   * 1.55.0: when the strip's clock ticks next: the next whole second or, sooner, a running timer's end (its flash) or
+   * the end of its [linger] (the row goes).
+   */
+  fun nextTick(items: List<Item>, now: Long, linger: Long): Long {
+    var next = now + 1_000L - now % 1_000L
+    items.filter { it.kind == Kind.TIMER && it.paused == null && it.until != OPEN_ENDED }.forEach { t ->
+      listOf(t.until, t.until + linger).filter { it > now }.minOrNull()?.let { if (it < next) next = it }
+    }
+    return next
   }
 
   /** The items still running at [now] (a timer that ended goes without waiting for the sources). */
