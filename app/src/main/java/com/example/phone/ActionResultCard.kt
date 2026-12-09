@@ -138,9 +138,16 @@ object ResultCardText {
       // 1.50.0: a playback request says what was observed («Reproduciendo…», «Envié la solicitud…, pero…»), not «pedí».
       else -> ActionResultCard(verdict, title(verdict),
         detail.trim().takeIf { command is PhoneCommand.MusicSearch && it.isNotEmpty() && it != ActionOutcomeRules.HANDED_OFF }
-          ?: clean.ifBlank { summary }, undoUntil = undoUntil)
+          ?: verifiedLine(verdict, command) ?: clean.ifBlank { summary }, undoUntil = undoUntil,
+        // 1.59.0: what an unconfirmed result means for that capability («revisalo antes de volver a intentarlo»).
+        note = ActionAssurance.unconfirmedNote(command, verdict))
     }
   }
+
+  /** 1.59.0: an observed absolute level says the level («Volumen multimedia al 40 %»), not «ajustado». */
+  private fun verifiedLine(verdict: OutcomeVerdict, command: PhoneCommand): String? =
+    if (verdict == OutcomeVerdict.VERIFIED && command is PhoneCommand.Volume && command.operation == VolumeOp.SET)
+      "Volumen multimedia al ${command.percent.coerceIn(0, 100)} %" else null
 
   const val CHECKING = "Comprobando…"
 

@@ -56,6 +56,13 @@ internal class PanelActionResults(
   private val verifier: AndroidActionOutcomeVerifier = AndroidActionOutcomeVerifier(app),
   private val awaitVerification: suspend (PhoneCommand, DeviceReading?, PhoneActionResult, Observation) -> Observation = verifier::settle,
   private val recordLatency: (VoiceLatencyStage, Long) -> Unit = { _, _ -> },
+  /**
+   * 1.59.0: sends the same command again, on the main thread, for the one automatic recovery of an idempotent action
+   * ([ActionAssurance.recovery]); null: no automatic recovery.
+   */
+  private val redispatch: ((PhoneCommand, ActionResources.Reservation?) -> PhoneActionResult)? = null,
+  /** The dispatch record's last state for a command ([com.example.session.ActionExecutionLedger.lastState]). */
+  private val lastDispatch: (PhoneCommand) -> com.example.session.DispatchState? = { null },
 ) {
   private class Probe(val command: PhoneCommand, val before: DeviceReading?, val capture: InstinctUndoActions.Capture?)
   private class PendingUndo(val command: PhoneCommand, val reversal: PanelReversal, val cardId: Long)
@@ -115,19 +122,23 @@ internal class PanelActionResults(
     val ticket = if (record) PanelHistory.ticket(command) else null
     val verificationStarted = SystemClock.elapsedRealtime()
     val first = runCatching { verifier.reread(command, probe?.before, result) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }
-    if (OutcomeSettling.conclusive(first) || OutcomeSettling.timeoutMillis(command, result) <= 0) {
+    if (OutcomeSettling.conclusive(first) || OutcomeSettling.timeoutMillis(command, result) <= 0 && !mayRecover(command, result, first)) {
       reservation?.close()
       recordLatency(VoiceLatencyStage.VERIFY, SystemClock.elapsedRealtime() - verificationStarted)
+      com.example.phone.ActionAssurance.count(first.verdict)
       if (ticket != null || afterVerification != null) history.launch {
         ticket?.let { PanelHistory.record(app, it, first) }
         afterVerification?.invoke(first)
       }
       return finalCard(id, command, result, probe, first, correction)
     }
+    val request = generation()
     val settled = history.async {
       val observation = try {
         ticket?.let { PanelHistory.record(app, it, Observation(OutcomeVerdict.INDETERMINATE, detail = first.detail)) }
-        withContext(io) { awaitVerification(command, probe?.before, result, first) }
+        val waited = withContext(io) { awaitVerification(command, probe?.before, result, first) }
+        // Inside the same reservation: no other order on this resource can start between the try and its retry.
+        recover(command, probe?.before, result, waited, request, reservation)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
@@ -135,13 +146,14 @@ internal class PanelActionResults(
       } finally {
         reservation?.close()
       }
-      recordLatency(VoiceLatencyStage.VERIFY, SystemClock.elapsedRealtime() - verificationStarted)
+      val took = SystemClock.elapsedRealtime() - verificationStarted
+      recordLatency(VoiceLatencyStage.VERIFY, took)
+      com.example.phone.ActionAssurance.count(observation.verdict, took)
       ticket?.let { PanelHistory.settle(app, it, observation) }
       afterVerification?.invoke(observation)
       observation
     }
     settled.invokeOnCompletion { reservation?.close() }
-    val request = generation()
     checking = scope.launch {
       // 1.56.0: Spotify's intermediate states replace the card's line while it is still this request's checking card.
       val steps = com.example.phone.PlaybackDispatch.of(result.executionData)
@@ -161,9 +173,45 @@ internal class PanelActionResults(
       if (PanelResultGuard.applies(request, generation(), id, shown)) {
         val completed = finalCard(id, command, result, probe, observation, correction)
         show(completed.copy(actions = completed.actions + shown!!.actions))
-      }
+      } else com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ASSURANCE_LATE_RESULT)
     }
     return ResultCardText.checking(command, correction?.summary ?: result.message, id)
+  }
+
+  /** Whether an automatic recovery could follow [first] (decided for real in [recover], with fresh readings). */
+  private fun mayRecover(command: PhoneCommand, result: PhoneActionResult, first: Observation): Boolean =
+    redispatch != null && first.verdict == OutcomeVerdict.NOT_ACHIEVED && result.outcome == PhoneActionOutcome.COMPLETED &&
+      com.example.phone.OutcomeSettling.policy(command).retry == com.example.phone.OutcomeSettling.Retry.AUTOMATIC_ONCE
+
+  /**
+   * 1.59.0, recovery (#212's rule, generalised): one more send of the same command with the same target, only for an
+   * idempotent action that observably did not take (the state did not move at all), and only while it is still the
+   * current request. Never for anything that may already have happened. Its result is checked like the first.
+   */
+  private suspend fun recover(command: PhoneCommand, before: DeviceReading?, result: PhoneActionResult, observation: Observation,
+    request: Long, reservation: ActionResources.Reservation?): Observation {
+    val send = redispatch ?: return observation
+    if (!mayRecover(command, result, observation)) {
+      if (observation.verdict != OutcomeVerdict.VERIFIED && com.example.phone.ActionAssurance.recovery(command, result, observation, 0,
+          lastDispatch(command), true, false).let { it is com.example.phone.ActionAssurance.Recovery.None && it.avoidedDuplicate })
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ASSURANCE_RETRY_AVOIDED)
+      return observation
+    }
+    val now = withContext(io) { runCatching { verifier.read(command) }.getOrNull() }
+    val decision = com.example.phone.ActionAssurance.recovery(command, result, observation, attempts = 0,
+      lastState = lastDispatch(command), current = generation() == request,
+      untouched = com.example.phone.ActionAssurance.untouched(command, before, now))
+    if (decision !is com.example.phone.ActionAssurance.Recovery.RetryOnce) return observation
+    val again = withContext(Dispatchers.Main) {
+      // Read on the main thread, where a new request changes it: a newer order cancels the pending recovery.
+      if (generation() != request) null else runCatching { send(command, reservation) }.getOrNull()
+    } ?: return observation
+    val retried = runCatching { verifier.reread(command, before, again) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }
+    val settled = if (com.example.phone.OutcomeSettling.conclusive(retried) || com.example.phone.OutcomeSettling.timeoutMillis(command, again) <= 0)
+      retried else withContext(io) { awaitVerification(command, before, again, retried) }
+    com.example.phone.LocalCounters.add(if (settled.verdict == OutcomeVerdict.VERIFIED)
+      com.example.phone.LocalCounters.Key.ASSURANCE_RETRY_RECOVERED else com.example.phone.LocalCounters.Key.ASSURANCE_RETRY_EXHAUSTED)
+    return settled
   }
 
   private fun finalCard(id: Long, command: PhoneCommand, result: PhoneActionResult, probe: Probe?, observation: Observation,

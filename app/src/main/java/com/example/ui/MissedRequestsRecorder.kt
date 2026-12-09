@@ -34,6 +34,16 @@ internal class MissedRequestsRecorder(
           com.example.phone.MissedRequests.record(current, text, ending, reason, System.currentTimeMillis(), proposal, origin)
         }
       }
+      // 1.59.0 Insto Lab: automatic capture, off by default; the same privacy filter ([admits]) already applied.
+      runCatching {
+        val lab = com.example.lab.LabStore.of(app)
+        if (lab.read().autoCapture) {
+          val now = System.currentTimeMillis()
+          lab.save(com.example.lab.LabCapture.fromMissed(com.example.phone.MissedRequests.Entry(text,
+            com.example.phone.MissedRequests.canonical(text), now, ending, reason, proposal),
+            com.example.lab.LabStore.version(), now, com.example.lab.LabStore.newId()))
+        }
+      }
     }
   }
 

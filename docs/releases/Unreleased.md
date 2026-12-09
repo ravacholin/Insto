@@ -1,3 +1,29 @@
+# Insto 1.59.0
+
+Versión Android 81. Insto Assurance: el resultado de cada acción dice la verdad y la recuperación nunca duplica efectos.
+Insto Lab: los errores reales se convierten en casos reproducibles y en pruebas de regresión.
+
+- **Un solo criterio de éxito.** La orden suelta, el pedido encadenado, el workflow del panel y las rutinas de Instinct
+  leen el resultado con la misma regla (`ActionAssurance`): una falla cuyo efecto no se pudo verificar es incierta,
+  nunca fallida. En la cadena se marca «?» en vez de «✗», en el workflow «Reintentar» ya no la reenvía y en las rutinas
+  Instinct recibe `#insto-incierto` en vez de `#insto-error`. «Reintentar» del workflow también respeta el registro de
+  despachos: lo que quedó incierto no se repite. Ver [ASSURANCE.md](../ASSURANCE.md).
+- **Políticas por capacidad.** Cada capacidad declara qué la confirma, si es observable, cuánto se espera, si se puede
+  reintentar o deshacer y si el último paso es tuyo (`OutcomeSettling.policy`).
+- **Recuperación acotada.** El volumen absoluto, la linterna, los modos de sonido y No molestar se reintentan solos una
+  vez si la lectura muestra que nada cambió y no hiciste otro pedido. Mensajes, llamadas, alarmas, temporizadores,
+  eventos y Omniremote nunca se reintentan solos.
+- **Tarjetas más claras.** «Volumen multimedia al 40 %», «No pude verificar si se creó el evento. Revisalo antes de
+  volver a intentarlo», «La app se abrió; eso no confirma nada más». La estética no cambia.
+- **Centro de salud.** Contadores nuevos: acciones verificadas, delegadas, inciertas y fallidas, recuperaciones,
+  reintentos agotados o evitados por riesgo de duplicar, resultados tardíos, fallos al guardar y verificaciones lentas.
+- **Laboratorio.** En el Centro de salud: probar una frase sin efectos (determinista por defecto, IA real solo si la
+  autorizás), guardar casos desde «Lo que no entendí», el historial o la prueba, definir lo esperado, reproducir uno o
+  todos, ver diferencias y exportar en JSON compatible con el corpus de pruebas, con anonimización y vista previa. Los
+  casos quedan en el teléfono (máximo 200, retención de 30, 90 o 365 días). Ver [LAB.md](../LAB.md).
+- **Inventario de backup.** Se clasificaron `holidays-status.json` y `voice_capture_focus` (1.58.0), además de
+  `lab-cases.json`.
+
 # Insto 1.58.0
 
 Versión Android 80. Feriados de Argentina en el panel y un aviso la noche anterior si tenés una alarma, el audio que se

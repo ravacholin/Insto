@@ -99,6 +99,19 @@ internal fun MissedRequestsSection(onTeach: (MissedRequests.Entry) -> Unit, onMe
             TextButton(onClick = {
               change("No se va a guardar más «${entry.text}».") { MissedRequests.ignore(it, entry.canonical) }
             }) { Text("Ignorar") }
+            // 1.59.0 Insto Lab: the request as a reproducible case (Centro de salud › Laboratorio).
+            TextButton(onClick = {
+              scope.launch {
+                val saved = withContext(Dispatchers.IO) {
+                  runCatching {
+                    val lab = com.example.lab.LabStore.of(context)
+                    lab.save(com.example.lab.LabCapture.fromMissed(entry, com.example.lab.LabStore.version(),
+                      System.currentTimeMillis(), com.example.lab.LabStore.newId()))
+                  }.getOrDefault(false)
+                }
+                onMessage(if (saved) "Guardado como caso de prueba en el Laboratorio." else "No pude guardar el caso.")
+              }
+            }) { Text("Caso") }
           }
         }
       }

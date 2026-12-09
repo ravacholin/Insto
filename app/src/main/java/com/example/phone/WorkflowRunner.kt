@@ -40,23 +40,27 @@ class WorkflowRunner(initial: WorkflowSnapshot? = null, private val save: (Workf
     val s = snapshot ?: return
     if (s.finished) return
     val step = s.steps[s.cursor]
-    val status = when {
-      result.outcome == PhoneActionOutcome.NEEDS_INPUT -> StepStatus.WAITING_INPUT
-      result.outcome == PhoneActionOutcome.UNCERTAIN -> StepStatus.UNCERTAIN
-      result.outcome == PhoneActionOutcome.REJECTED -> StepStatus.FAILED
-      result.outcome == PhoneActionOutcome.HANDOFF -> StepStatus.HANDED_OFF
-      else -> StepStatus.COMPLETED
-    }
+    // 1.59.0: one criterion for every path ([ActionAssurance]): a failure whose effect is unverified is UNCERTAIN, so
+    // «Reintentar» (which only takes FAILED or WAITING_INPUT) can never send it again.
+    val status = ActionAssurance.stepStatus(result)
     replace(step.copy(status = status, message = result.message), advance = status == StepStatus.COMPLETED)
   }
   fun resumeHandoff() {
     val s = snapshot ?: return
     if (!s.finished && s.steps[s.cursor].status == StepStatus.HANDED_OFF) update(s.copy(cursor = s.cursor + 1))
   }
-  fun retry() {
-    val s = snapshot ?: return
-    if (!s.finished && s.steps[s.cursor].status in listOf(StepStatus.FAILED, StepStatus.WAITING_INPUT))
-      replace(s.steps[s.cursor].copy(status = StepStatus.PENDING))
+  /**
+   * «Reintentar» on a failed or waiting step. [mayRepeat] is the dispatch record's word ([com.example.session.ActionExecutionLedger]):
+   * a command whose last dispatch is uncertain is not sent again here, whatever the step says. False when nothing
+   * changed.
+   */
+  fun retry(mayRepeat: (PhoneCommand) -> Boolean = { true }): Boolean {
+    val s = snapshot ?: return false
+    if (s.finished) return false
+    val step = s.steps[s.cursor]
+    if (step.status !in listOf(StepStatus.FAILED, StepStatus.WAITING_INPUT) || !mayRepeat(step.command)) return false
+    replace(step.copy(status = StepStatus.PENDING))
+    return true
   }
   /** Explicitly acknowledge an uncertain effect; never replay it. */
   fun acknowledgeUncertain() {

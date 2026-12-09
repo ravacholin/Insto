@@ -254,7 +254,10 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           overview.limits.forEach { Text(label(it.id), style = MaterialTheme.typography.bodyMedium) }
         }
 
-        // 5. Metrics and registers.
+        // 5. Insto Lab (1.59.0): errors as reproducible cases, replayed without effects (docs/LAB.md).
+        Folded("Laboratorio", "health_lab") { LabSection { note = it } }
+
+        // 6. Metrics and registers.
         Folded("Métricas y registros", "health_metrics") {
           StabilitySection()
           SavedDataSection()

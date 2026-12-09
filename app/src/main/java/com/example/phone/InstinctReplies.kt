@@ -69,12 +69,7 @@ object InstinctAck {
    * The kind for an executed order. Anything that did not happen and needs the user (a confirmation, a choice, a
    * permission) is [AckKind.WAITING]; an uncertain effect is never reported as done nor as failed.
    */
-  fun kindOf(result: PhoneActionResult): AckKind = when {
-    result.outcome == PhoneActionOutcome.UNCERTAIN -> AckKind.UNCERTAIN
-    result.outcome == PhoneActionOutcome.REJECTED -> AckKind.ERROR
-    needsUser(result) -> AckKind.WAITING
-    else -> AckKind.OK
-  }
+  fun kindOf(result: PhoneActionResult): AckKind = ActionAssurance.ackKind(result, needsUser(result))
 
   /** The result did not happen and goes back to the user: a confirmation, input, a choice or a permission. */
   fun needsUser(result: PhoneActionResult): Boolean =

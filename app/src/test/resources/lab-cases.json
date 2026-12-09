@@ -1,0 +1,39 @@
+[
+  {
+    "group": "local",
+    "text": "prendé la linterna",
+    "expected": [{"type": "torch", "enabled": true}],
+    "lab": {"version": 1, "id": "semilla-linterna", "kind": "PROTECT", "origin": "VOICE", "decision": "LOCAL", "now": 1794916800000}
+  },
+  {
+    "group": "local",
+    "text": "poné el volumen al veinte por ciento",
+    "expected": [{"type": "volume", "operation": "SET", "percent": 20}],
+    "lab": {"version": 1, "id": "semilla-volumen", "kind": "PROTECT", "origin": "VOICE", "decision": "LOCAL", "now": 1794916800000}
+  },
+  {
+    "group": "local",
+    "text": "alarma a las siete de la mañana",
+    "expected": [{"type": "alarm", "hour": 7, "minute": 0}],
+    "lab": {"version": 1, "id": "semilla-alarma-pasada", "kind": "PROTECT", "origin": "VOICE", "decision": "CONFIRMATION",
+      "now": 1794916800000, "observedResult": "Una alarma para una hora que ya pasó hoy pide confirmación."}
+  },
+  {
+    "group": "query",
+    "text": "contame una historia",
+    "lab": {"version": 1, "id": "semilla-instinct", "kind": "PROTECT", "origin": "TEXT", "decision": "INSTINCT", "now": 1794916800000}
+  },
+  {
+    "group": "negative",
+    "text": "no prendas la linterna",
+    "lab": {"version": 1, "id": "semilla-negacion", "kind": "PROTECT", "origin": "VOICE", "decision": "REJECTED", "now": 1794916800000,
+      "providers": {"choice": "unsupported", "score": 0.99, "verified": false}}
+  },
+  {
+    "group": "local",
+    "text": "necesito luz acá",
+    "expected": [{"type": "torch", "enabled": true}],
+    "lab": {"version": 1, "id": "semilla-parafrasis", "kind": "PROTECT", "origin": "VOICE", "decision": "LOCAL", "now": 1794916800000,
+      "providers": {"choice": "torch_on", "score": 0.99, "extraction": [{"type": "torch", "enabled": true}], "verified": true}}
+  }
+]
