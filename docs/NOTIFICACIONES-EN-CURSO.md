@@ -177,5 +177,9 @@ la 1.60.4 se mide en vez de suponer:
   publicación real (mirar «Última publicación»); si solo quedan activas algunas variantes, esa diferencia es la causa;
   si no queda ninguna, ni la del temporizador, el problema no es la forma de la notificación.
 
-**Estado.** La causa no está demostrada: sin el teléfono no se puede saber. La 1.60.4 iguala el camino de publicación
-y deja la evidencia en el Centro de salud. Cuando se vea en el teléfono, se corrige la causa y se anota acá.
+**Lo que mostró el teléfono (1.60.5).** En el moto g todas las variantes quedaron activas, incluida la copia idéntica
+con otro ID: Android acepta la notificación del cronómetro. El registro decía «Todavía no se publicó» y cada pasada
+«sin plan: no hay cronómetro en «Ahora»»; la orden respondía «El cronómetro está en cero». La orden de iniciar llegaba
+como consulta y el cronómetro nunca arrancaba. Desde la 1.60.5 el cronómetro no tiene consultas: toda orden que no sea
+pausar, seguir o poner en cero (con tiempo) lo inicia (`StopwatchCommands`), venga por la gramática, la IA o una frase
+aprendida.

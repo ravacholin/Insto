@@ -146,8 +146,11 @@ object LocalClockController {
    * [changed], the same path as a timer's; nothing publishes it at once any more.
    */
   fun stopwatch(context: Context, operation: StopwatchOp, confirmed: Boolean): PhoneActionResult {
-    val result = changeStopwatch(context, operation, confirmed)
-    if ((operation != StopwatchOp.START && operation != StopwatchOp.RESUME) || !result.verifiedLocally) return result
+    // 1.60.5: the stopwatch has no queries. «Ver», «mostrar», «abrí el cronómetro», whatever path it came by (grammar,
+    // AI, a learned phrase), starts it; so does «ponelo en cero» when it already is ([StopwatchCommands]).
+    val effective = StopwatchCommands.effective(operation, stopwatch(context))
+    val result = changeStopwatch(context, effective, confirmed)
+    if ((effective != StopwatchOp.START && effective != StopwatchOp.RESUME) || !result.verifiedLocally) return result
     val problem = runCatching { com.example.phone.LiveUpdates.stopwatchProblem(context) }
       .getOrElse { "No pude publicar su notificación (${it::class.java.simpleName}: ${it.message?.take(160)})." }
     return if (problem == null) result else result.copy(message = result.message + " " + problem)
@@ -179,11 +182,7 @@ object LocalClockController {
           outcome = PhoneActionOutcome.NEEDS_INPUT)
         else -> { store.saveStopwatch(current.reset()); done("Cronómetro en cero.") }
       }
-      StopwatchOp.STATUS -> done(when {
-        current.idle -> "El cronómetro está en cero."
-        current.running -> "El cronómetro lleva $shown."
-        else -> "El cronómetro está pausado en $shown."
-      })
+      StopwatchOp.STATUS -> done("El cronómetro lleva $shown.")
     }
   }.also { changed(context) }
 

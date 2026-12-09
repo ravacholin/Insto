@@ -5,9 +5,11 @@ import org.junit.Test
 
 class PhoneCommandParserTest {
   private val parser = PhoneCommandParser()
-  @Test fun openingTheStopwatchIsAClockRequestNotAnAppName() {
-    listOf("abrí el cronómetro", "abre el cronómetro", "abrir el cronómetro").forEach {
-      assertEquals(PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.STATUS)), parser.parse(it))
+  @Test fun openingTheStopwatchStartsItAndIsNotAnAppName() {
+    // 1.60.5: the stopwatch has no queries.
+    listOf("abrí el cronómetro", "abre el cronómetro", "abrir el cronómetro", "cronómetro", "ver el cronómetro",
+      "iniciá el cronómetro", "Iniciá el cronómetro.", "arrancá el cronómetro", "poné el cronómetro").forEach {
+      assertEquals(it, PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.START)), parser.parse(it))
     }
   }
   @Test fun durations() {

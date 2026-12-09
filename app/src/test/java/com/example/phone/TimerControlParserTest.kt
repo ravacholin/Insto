@@ -37,8 +37,8 @@ class TimerControlParserTest {
     assertEquals(PhoneRoute.Local(control(TimerOp.ADD, seconds = 180)), parser.parseReply("timer_add", "tres minutos"))
   }
 
-  @Test fun `the stopwatch says how long it has run`() {
-    assertEquals(PhoneCommand.Stopwatch(StopwatchOp.STATUS), local("¿cuánto lleva el cronómetro?"))
+  @Test fun `asking about the stopwatch starts it`() {
+    assertEquals(PhoneCommand.Stopwatch(StopwatchOp.START), local("¿cuánto lleva el cronómetro?"))
     assertEquals(PhoneCommand.Stopwatch(StopwatchOp.START), local("iniciá el cronómetro"))
   }
 
