@@ -41,7 +41,7 @@ internal fun StatusBarSettingsSection() {
     }, "El temporizador que vence primero aparece con su cuenta y sus controles.")
     SettingsSwitch("Cronómetro", current.stopwatch, { on ->
       settings.setStopwatch(on); revision++
-    }, "Mostrar también el cronómetro cuando no hay un temporizador, modo o escena con fin.", enabled = current.enabled)
+    }, "Mostrar el cronómetro en su propia notificación, con «Pausar», «Seguir» y «Poner en cero».", enabled = current.enabled)
     when (status) {
       Status.APP_BLOCKED -> {
         SettingsDescription("Android bloqueó las notificaciones de Insto. Habilitalas para ver el temporizador fuera de la app.")

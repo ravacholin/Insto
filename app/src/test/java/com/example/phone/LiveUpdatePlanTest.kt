@@ -7,6 +7,7 @@ import com.example.ui.NowStrip.Kind
 import java.util.TimeZone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LiveUpdatePlanTest {
@@ -86,6 +87,7 @@ class LiveUpdatePlanTest {
     assertEquals(now - 5 * min, shown.countupFrom)
     assertNull(shown.chip)
     assertNull(shown.timeoutAt)
+    assertEquals("En marcha", shown.body)
     assertEquals(listOf(Action.PAUSE), shown.actions)
     val frozen = plan(stopped)!!
     assertEquals("12:03", frozen.chip)
@@ -151,5 +153,13 @@ class LiveUpdatePlanTest {
     val last = LiveUpdatePlan.plan(listOf(timer("pasta", 30_000L).copy(totalMs = 10 * min)), now, on, zone)!!
     assertNull(LiveUpdatePlan.nextProgressRefresh(last, now))
     assertNull(LiveUpdatePlan.plan(listOf(mode(30 * min)), now, on, zone)!!.progress)
+  }
+  @Test fun aStartedStopwatchSaysWhyItWillNotShow() {
+    assertNull(LiveUpdatePlan.stopwatchHidden(Status.STANDARD, on))
+    assertNull(LiveUpdatePlan.stopwatchHidden(Status.PROMOTION_AVAILABLE, on))
+    for (status in listOf(Status.OFF, Status.APP_BLOCKED, Status.CHANNEL_BLOCKED))
+      assertTrue(LiveUpdatePlan.stopwatchHidden(status, on)!!.startsWith("No lo vas a ver en las notificaciones"))
+    assertTrue(LiveUpdatePlan.stopwatchHidden(Status.APP_BLOCKED, on)!!.contains("bloqueó las notificaciones"))
+    assertTrue(LiveUpdatePlan.stopwatchHidden(Status.STANDARD, LiveUpdatePlan.Settings(stopwatch = false))!!.contains("«Cronómetro»"))
   }
 }

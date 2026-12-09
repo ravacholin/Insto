@@ -139,7 +139,8 @@ object LocalClockController {
         current.running -> done("El cronómetro ya está corriendo: lleva $shown.")
         else -> {
           store.saveStopwatch(current.start(now))
-          done(if (current.idle) "Cronómetro en marcha." else "Cronómetro en marcha otra vez, desde $shown.")
+          val started = if (current.idle) "Cronómetro en marcha." else "Cronómetro en marcha otra vez, desde $shown."
+          done(listOfNotNull(started, hiddenStopwatch(context)).joinToString(" "))
         }
       }
       StopwatchOp.PAUSE -> if (!current.running) rejected(if (current.idle) "El cronómetro no está corriendo." else "El cronómetro ya está pausado en $shown.")
@@ -303,6 +304,12 @@ object LocalClockController {
    * `return` inside the lock (a status, a refusal) changed nothing and skips it.
    */
   private fun changed(context: Context) = com.example.phone.LiveUpdates.refresh(context)
+
+  /** Why the stopwatch will not show in the notifications, or null; a failure to read it says nothing. */
+  private fun hiddenStopwatch(context: Context): String? = runCatching {
+    val settings = com.example.phone.LiveUpdateSettings(context).read()
+    com.example.phone.LiveUpdatePlan.stopwatchHidden(com.example.phone.LiveUpdates.status(context, settings.enabled), settings)
+  }.getOrNull()
 
   private fun inexact(exact: Boolean) =
     if (exact) "" else " Android no me deja usar alarmas exactas, así que puede sonar con unos minutos de demora; activalas en Ajustes."
