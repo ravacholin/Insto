@@ -74,8 +74,8 @@ class LiveUpdateNotificationTest {
     assertNotNull(published())
     val running = checkNotNull(stopwatch())
     assertEquals("En marcha", running.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
-    assertTrue(running.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
-    assertFalse(running.extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN))
+    assertFalse(running.extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    assertNotNull(running.contentView)
     assertEquals(listOf("Pausar"), running.actions.map { it.title.toString() })
 
     LocalClockController.stopwatch(app, StopwatchOp.PAUSE, confirmed = false)
@@ -110,12 +110,14 @@ class LiveUpdateNotificationTest {
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     fun active() = manager.activeNotifications.singleOrNull { it.id == LiveUpdates.STOPWATCH_NOTIFICATION_ID }?.notification
     LocalClockController.stopwatch(app, StopwatchOp.START, confirmed = false)
-    assertTrue(checkNotNull(active()).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    assertNotNull(checkNotNull(active()).contentView)
+    assertFalse(checkNotNull(active()).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
     org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(2))
     LocalClockController.stopwatch(app, StopwatchOp.PAUSE, confirmed = false)
     assertFalse(checkNotNull(active()).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
     LocalClockController.stopwatch(app, StopwatchOp.RESUME, confirmed = false)
-    assertTrue(checkNotNull(active()).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
+    assertNotNull(checkNotNull(active()).contentView)
+    assertFalse(checkNotNull(active()).extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER))
     LocalClockController.stopwatch(app, StopwatchOp.RESET, confirmed = true)
     assertNull(active())
   }
@@ -132,6 +134,36 @@ class LiveUpdateNotificationTest {
     settings.setStopwatch(true)
     assertNotNull(stopwatch())
     LocalClockController.stopwatch(app, StopwatchOp.RESET, confirmed = true)
+  }
+
+  @Test fun replacementUsesNewIdentityAndRemovesOldNotification() {
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+    LocalClockController.stopwatch(app, StopwatchOp.START, confirmed = false)
+    val watch = checkNotNull(stopwatch())
+    manager.notify(LiveUpdates.STOPWATCH_NOTIFICATION_ID, watch)
+    LiveUpdates.publishNow(app)
+    val active = manager.activeNotifications.filter { it.id == LiveUpdates.STOPWATCH_NOTIFICATION_ID }
+    assertEquals(1, active.size)
+    assertEquals(LiveUpdates.STOPWATCH_TAG, active.single().tag)
+    LocalClockController.stopwatch(app, StopwatchOp.RESET, confirmed = true)
+    assertNull(stopwatch())
+  }
+
+  @Test fun customViewUsesMonotonicBaseAndFrozenText() {
+    val now = System.currentTimeMillis()
+    val base = android.os.SystemClock.elapsedRealtime() - 12_000L
+    val running = checkNotNull(LiveUpdatePlan.plan(listOf(com.example.ui.NowStrip.stopwatch(true, 12_000L, now)), now, LiveUpdatePlan.Settings()))
+    val root = LiveUpdatePublisher.stopwatchViews(app, running, base).apply(app, android.widget.FrameLayout(app))
+    val chrono = root.findViewById<android.widget.Chronometer>(com.example.R.id.insto_stopwatch_count)
+    assertEquals(base, chrono.base)
+    assertEquals(android.view.View.VISIBLE, chrono.visibility)
+    assertEquals(android.view.View.GONE, root.findViewById<android.view.View>(com.example.R.id.insto_stopwatch_frozen).visibility)
+    val paused = checkNotNull(LiveUpdatePlan.plan(listOf(com.example.ui.NowStrip.stopwatch(false, 12_000L, now)), now, LiveUpdatePlan.Settings()))
+    val stopped = LiveUpdatePublisher.stopwatchViews(app, paused, base).apply(app, android.widget.FrameLayout(app))
+    assertEquals(android.view.View.GONE, stopped.findViewById<android.view.View>(com.example.R.id.insto_stopwatch_count).visibility)
+    val frozen = stopped.findViewById<android.widget.TextView>(com.example.R.id.insto_stopwatch_frozen)
+    assertEquals(android.view.View.VISIBLE, frozen.visibility)
+    assertEquals(paused.body, frozen.text.toString())
   }
 
   private fun control(operation: TimerOp, id: String, seconds: Int = 0) {
