@@ -202,6 +202,8 @@ object LiveUpdates {
    * and was shown only when nothing else was; on a moto g with Android 16 it never appeared at all.
    */
   const val STOPWATCH_NOTIFICATION_ID = 53
+  // New identity for the replacement notification; cancel the old untagged ID on migration.
+  internal const val STOPWATCH_TAG = "insto.stopwatch.clock"
   const val CHANNEL = "insto_live"
   private const val DELAY_MS = 150L
   private val token = Any()
@@ -262,7 +264,7 @@ object LiveUpdates {
     val enabled = LiveUpdateSettings(context).read().stopwatch
     val active = runCatching {
       context.getSystemService(NotificationManager::class.java)?.activeNotifications
-        ?.any { it.id == STOPWATCH_NOTIFICATION_ID }
+        ?.any { it.id == STOPWATCH_NOTIFICATION_ID && it.tag == STOPWATCH_TAG }
     }.getOrNull()
     val clock = when { state.idle -> "en cero"; state.running -> "en marcha"; else -> "pausado" }
     val notification = when (active) { true -> "activa en Android"; false -> "no activa en esta lectura"; null -> "sin lectura" }
@@ -321,18 +323,29 @@ internal object LiveUpdatePublisher {
     val manager = requireNotNull(context.getSystemService(NotificationManager::class.java))
     val settings = LiveUpdateSettings(context).read()
     try {
-      val item = if (LiveUpdates.status(context, settings.enabled) == LiveUpdatePlan.Status.OK && settings.stopwatch) {
-        val state = LocalClockController.stopwatch(context)
-        val clock = LocalClockController.now(context)
-        if (state.idle) null else NowStrip.stopwatch(state.running, state.elapsed(clock), clock.wall)
-      } else null
-      val now = System.currentTimeMillis()
-      val watch = LiveUpdatePlan.plan(listOfNotNull(item), now, settings)
-      if (watch == null) {
-        manager.cancel(LiveUpdates.STOPWATCH_NOTIFICATION_ID)
+      val enabled = LiveUpdates.status(context, settings.enabled) == LiveUpdatePlan.Status.OK && settings.stopwatch
+      val state = LocalClockController.stopwatch(context)
+      val clock = LocalClockController.now(context)
+      // The old untagged 53 must never coexist with the new notification.
+      manager.cancel(LiveUpdates.STOPWATCH_NOTIFICATION_ID)
+      if (!enabled || state.idle) {
+        manager.cancel(LiveUpdates.STOPWATCH_TAG, LiveUpdates.STOPWATCH_NOTIFICATION_ID)
       } else {
+        val elapsed = state.elapsed(clock)
+        val item = NowStrip.stopwatch(state.running, elapsed, clock.wall)
+        val watch = checkNotNull(LiveUpdatePlan.plan(listOf(item), clock.wall, settings))
         LocalCounters.add(LocalCounters.Key.STOPWATCH_NOTIFY_ATTEMPT)
-        manager.notify(LiveUpdates.STOPWATCH_NOTIFICATION_ID, build(context, watch, now, timeout = false))
+        // Use a real Chronometer view, as Android's DeskClock does, not the header's timestamp template.
+        // A builder/notify exception falls back to the standard notification, under the same new identity.
+        val custom = runCatching {
+          manager.notify(LiveUpdates.STOPWATCH_TAG, LiveUpdates.STOPWATCH_NOTIFICATION_ID,
+            buildStopwatch(context, watch, clock.elapsed - elapsed))
+        }
+        if (custom.isFailure) {
+          custom.exceptionOrNull()?.let { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+          manager.notify(LiveUpdates.STOPWATCH_TAG, LiveUpdates.STOPWATCH_NOTIFICATION_ID,
+            build(context, watch, clock.wall, timeout = false))
+        }
         LocalCounters.add(LocalCounters.Key.STOPWATCH_NOTIFY_RETURNED)
       }
     } catch (error: Exception) {
@@ -361,6 +374,43 @@ internal object LiveUpdatePublisher {
       setShowBadge(false)
       description = CHANNEL_DESCRIPTION
     })
+  }
+
+  /** A separate presentation for the stopwatch. SystemUI owns the tick; no process, timer or polling is needed. */
+  internal fun stopwatchViews(context: Context, shown: LiveUpdatePlan.Shown, elapsedBase: Long): android.widget.RemoteViews =
+    android.widget.RemoteViews(context.packageName, com.example.R.layout.insto_stopwatch_notification).apply {
+      val running = shown.countupFrom != null
+      setViewVisibility(com.example.R.id.insto_stopwatch_count, if (running) android.view.View.VISIBLE else android.view.View.GONE)
+      setViewVisibility(com.example.R.id.insto_stopwatch_frozen, if (running) android.view.View.GONE else android.view.View.VISIBLE)
+      setChronometer(com.example.R.id.insto_stopwatch_count, elapsedBase, null, running)
+      setChronometerCountDown(com.example.R.id.insto_stopwatch_count, false)
+      if (!running) setTextViewText(com.example.R.id.insto_stopwatch_frozen, shown.body.orEmpty())
+    }
+
+  private fun buildStopwatch(context: Context, shown: LiveUpdatePlan.Shown, elapsedBase: Long): Notification {
+    channel(context)
+    val open = PendingIntent.getActivity(context, 0, Intent(context, com.example.MainActivity::class.java)
+      .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
+      PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    val builder = Notification.Builder(context, LiveUpdates.CHANNEL)
+      .setSmallIcon(com.example.R.drawable.ic_insto_live)
+      .setContentTitle(shown.title)
+      .setContentText(shown.body.orEmpty())
+      .setContentIntent(open)
+      .setOngoing(true)
+      .setOnlyAlertOnce(true)
+      .setVisibility(Notification.VISIBILITY_PUBLIC)
+      .setCategory(Notification.CATEGORY_STOPWATCH)
+      .setShowWhen(false)
+      .setUsesChronometer(false)
+      .setStyle(Notification.DecoratedCustomViewStyle())
+      .setCustomContentView(stopwatchViews(context, shown, elapsedBase))
+      .setCustomBigContentView(stopwatchViews(context, shown, elapsedBase))
+    shown.actions.forEach { action ->
+      builder.addAction(Notification.Action.Builder(null, action.label, LiveUpdateReceiver.intent(context, shown.item, action)).build())
+    }
+    return builder.build()
   }
 
   private fun build(context: Context, shown: LiveUpdatePlan.Shown, now: Long, timeout: Boolean): Notification {
