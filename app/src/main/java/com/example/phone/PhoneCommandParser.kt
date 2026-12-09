@@ -112,7 +112,7 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
       "pausa", "pausar", "para", "parar", "detene" -> StopwatchOp.PAUSE
       "continua", "continuar", "reanuda" -> StopwatchOp.RESUME
       "reinicia", "reiniciar", "resetea" -> StopwatchOp.RESET
-      "ver", "mostra", "consulta", "abri", "abre", "abrir", "" -> StopwatchOp.STATUS
+      // 1.60.5: no queries: «cronómetro», «abrí el cronómetro» or «ver el cronómetro» start it.
       else -> StopwatchOp.START
     }))
     val torch = PhoneCommandParserPatterns.r8.matchEntire(s)

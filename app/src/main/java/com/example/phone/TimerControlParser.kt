@@ -33,7 +33,9 @@ internal object TimerControlParser {
   private val notAName = Regex("\\b(?:cuando|si|hasta|despues|antes|luego|mientras|apenas|y (?:despues|luego|tambien|pone|manda|abri|llama))\\b")
 
   fun parse(s: String): PhoneRoute? {
-    stopwatch.matchEntire(s)?.let { return PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.STATUS)) }
+    // 1.60.5: the stopwatch has no queries: «¿cuánto lleva el cronómetro?» starts it if it is in zero, and if it runs the
+    // reply says how long.
+    stopwatch.matchEntire(s)?.let { return PhoneRoute.Local(PhoneCommand.Stopwatch(StopwatchOp.START)) }
     pause.matchEntire(s)?.let { m -> return control(TimerOp.PAUSE, m.groupValues[1]) }
     resume.matchEntire(s)?.let { m -> return control(TimerOp.RESUME, m.groupValues[1]) }
     cancel.matchEntire(s)?.let { m -> return control(TimerOp.CANCEL, m.groupValues[1]) }

@@ -1,3 +1,15 @@
+# Insto 1.60.5
+
+Versión Android 89. El cronómetro no tiene consultas: toda orden de cronómetro lo inicia.
+
+- «Cronómetro», «abrí / ver / mostrame el cronómetro», «¿cuánto lleva el cronómetro?» lo inician, igual que
+  «iniciá el cronómetro». Si ya corre, la respuesta dice cuánto lleva. Vale venga la orden por la gramática, por la IA
+  o por una frase aprendida (`StopwatchCommands`, aplicado en `LocalClockController.stopwatch`).
+- «Ponelo en cero» con el cronómetro ya en cero lo inicia. Pausar, seguir y poner en cero (con tiempo) no cambian.
+- Por qué: en un moto g «iniciá el cronómetro» llegaba como consulta («El cronómetro está en cero») y el cronómetro no
+  arrancaba, así que su notificación no tenía qué mostrar. El diagnóstico de la 1.60.4 lo mostró: la 53 nunca se
+  publicó y todas las variantes de prueba, incluida la copia idéntica, quedaron activas.
+
 # Insto 1.60.4
 
 Versión Android 88 (sobre la 1.60.3, que volvió al estado de la 1.60.0). La notificación del cronómetro: mismo camino que la del temporizador y diagnóstico en el teléfono.
