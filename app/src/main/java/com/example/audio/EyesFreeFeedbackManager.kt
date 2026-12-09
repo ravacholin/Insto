@@ -5,11 +5,9 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.ToneGenerator
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.VibrationEffect
-import android.os.Vibrator
 import android.os.VibratorManager
 
 /**
@@ -45,7 +43,8 @@ object EyesFreeFeedbackManager {
     val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     var focusRequest: AudioFocusRequest? = null
 
-    if (audioManager != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+    // 1.58.0: during a capture the session holds the focus; a cue neither takes nor gives it back.
+    if (audioManager != null && !VoiceCaptureAudioFocus.active()) {
       val attrs =
         AudioAttributes.Builder()
           .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
@@ -63,10 +62,7 @@ object EyesFreeFeedbackManager {
     mainHandler.postDelayed(
       {
         generator?.let { runCatching { it.release() } }
-        if (audioManager != null &&
-          focusRequest != null &&
-          Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-        ) {
+        if (audioManager != null && focusRequest != null) {
           runCatching { audioManager.abandonAudioFocusRequest(focusRequest) }
         }
       },
@@ -77,22 +73,11 @@ object EyesFreeFeedbackManager {
   private fun vibratePattern(context: Context, timings: LongArray) {
     runCatching {
       val vibrator =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-          val manager =
-            context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-          manager?.defaultVibrator
-        } else {
-          @Suppress("DEPRECATION")
-          context.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        } ?: return
+        (context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager)?.defaultVibrator ?: return
 
       if (!vibrator.hasVibrator()) return
 
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-        vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
-      } else {
-        @Suppress("DEPRECATION") vibrator.vibrate(timings, -1)
-      }
+      vibrator.vibrate(VibrationEffect.createWaveform(timings, -1))
     }
   }
 }

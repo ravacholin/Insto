@@ -32,9 +32,6 @@ class NoBlockingCallsInProductionTest {
    * Looper or runs on its own executor); a new file that sleeps must show the same and be added here.
    */
   private val sleepAllowlist = setOf(
-    "java/com/example/alarmvoice/AlarmVoiceStopService.kt",
-    "java/com/example/alarmvoice/AlarmVoiceCoordinator.kt",
-    "java/com/example/phone/InstinctProposalCenter.kt",
     "java/com/example/phone/OmniremoteLocalProvider.kt",
     "java/com/example/phone/InstinctDoorbellService.kt",
   )

@@ -1,8 +1,6 @@
 package com.example.ui.theme
 
 import android.graphics.RuntimeShader
-import android.os.Build
-import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
@@ -102,16 +100,15 @@ fun rememberVoiceLight(capturing: Boolean, reduced: Boolean, level: () -> Float)
 /**
  * «Luz de voz» (1.49.0): behind the panel's content, a faint white light, a wide flat ellipse rising from the bottom
  * edge under the microphone, follows the voice; on top, a still film grain over the whole panel. Paper only, at most
- * [LIGHT_ALPHA] and [GRAIN_ALPHA]: a whisper. Android 13 and later (AGSL); before that, or if the shader does not
- * compile, nothing is drawn. The shader is made once; each frame only sets its uniforms. The grain does not move, so
+ * [LIGHT_ALPHA] and [GRAIN_ALPHA]: a whisper. AGSL; if the shader does not compile, nothing is
+ * drawn. The shader is made once; each frame only sets its uniforms. The grain does not move, so
  * at rest nothing redraws.
  */
 fun Modifier.voiceLight(light: State<Float>?, anchor: VoiceLightAnchor?): Modifier {
-  if (light == null || anchor == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
+  if (light == null || anchor == null) return this
   return voiceLight33(light, anchor)
 }
 
-@RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private fun Modifier.voiceLight33(light: State<Float>, anchor: VoiceLightAnchor): Modifier = composed {
   // Made once per panel; a shader that does not compile leaves the panel as it was.
   val shader = remember { runCatching { RuntimeShader(VOICE_LIGHT_AGSL) }.getOrNull() } ?: return@composed Modifier

@@ -18,7 +18,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk=[28])
+@Config(sdk = [33])
 class FloatingWorkflowTest {
  private fun router(choice:String)=HybridPhoneRouter({true},DecisionClassifier {SemanticDecision(choice,.99,.99,.99,.99)})
  @Test fun newFreeSequenceDoesNotCreateOrExecuteLocalWorkflow() = runTest {

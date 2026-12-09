@@ -213,12 +213,10 @@ object LiveUpdates {
 
   fun openNotificationSettings(context: Context, channel: Boolean = false): Boolean {
     val pkg = context.packageName
-    if (Build.VERSION.SDK_INT >= 26) {
-      if (channel && openSettings(context, Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-          .putExtra(Settings.EXTRA_APP_PACKAGE, pkg).putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL))) return true
-      if (openSettings(context, Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-          .putExtra(Settings.EXTRA_APP_PACKAGE, pkg))) return true
-    }
+    if (channel && openSettings(context, Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, pkg).putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL))) return true
+    if (openSettings(context, Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, pkg))) return true
     return openSettings(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", pkg, null)))
   }
 
@@ -227,14 +225,14 @@ object LiveUpdates {
     true
   }.getOrDefault(false)
 
-  fun needsNotificationPermission(context: Context): Boolean = Build.VERSION.SDK_INT >= 33 &&
+  fun needsNotificationPermission(context: Context): Boolean =
     context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
 
   fun status(context: Context, enabled: Boolean = LiveUpdateSettings(context).read().enabled): LiveUpdatePlan.Status = LiveUpdatePlan.status(
     enabled = enabled,
     canNotify = !needsNotificationPermission(context) &&
       context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true,
-    channelBlocked = Build.VERSION.SDK_INT >= 26 &&
+    channelBlocked =
       context.getSystemService(NotificationManager::class.java)
         ?.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE,
     canPromote = canPromote(context),
@@ -282,7 +280,6 @@ internal object LiveUpdatePublisher {
   }
 
   private fun channel(context: Context) {
-    if (Build.VERSION.SDK_INT < 26) return
     val manager = context.getSystemService(NotificationManager::class.java)
     if (manager.getNotificationChannel(LiveUpdates.CHANNEL) != null) return
     manager.createNotificationChannel(NotificationChannel(LiveUpdates.CHANNEL, "Insto · en curso", NotificationManager.IMPORTANCE_DEFAULT).apply {
@@ -301,8 +298,7 @@ internal object LiveUpdatePublisher {
       .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
       .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-    val builder = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(context, LiveUpdates.CHANNEL)
-      else @Suppress("DEPRECATION") Notification.Builder(context)
+    val builder = Notification.Builder(context, LiveUpdates.CHANNEL)
     builder.setSmallIcon(com.example.R.drawable.ic_insto_live)
       .setContentTitle(shown.title)
       .setContentIntent(open)
@@ -317,7 +313,7 @@ internal object LiveUpdatePublisher {
       shown.countupFrom != null -> builder.setWhen(shown.countupFrom).setShowWhen(true).setUsesChronometer(true)
       else -> builder.setShowWhen(false)
     }
-    if (timeout && Build.VERSION.SDK_INT >= 26) {
+    if (timeout) {
       shown.timeoutAt?.let { builder.setTimeoutAfter((it - now).coerceAtLeast(1_000L)) }
     }
     shown.actions.forEach { action ->

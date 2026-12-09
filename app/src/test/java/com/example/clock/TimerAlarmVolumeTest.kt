@@ -12,7 +12,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(application = Application::class, sdk = [28])
+@Config(application = Application::class, sdk = [33])
 class TimerAlarmVolumeTest {
   private val app = ApplicationProvider.getApplicationContext<Application>()
   private val audio = checkNotNull(app.getSystemService(AudioManager::class.java))

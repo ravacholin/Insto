@@ -197,3 +197,14 @@ internal fun ShadowRulesHealthSection() {
     }
   }
 }
+
+/** Centro de salud (1.58.0): the holiday list's last update, its source and the last failure. */
+@Composable
+internal fun HolidaysHealthRow() {
+  val context = LocalContext.current
+  var line by remember { mutableStateOf<String?>(null) }
+  LaunchedEffect(Unit) {
+    line = withContext(Dispatchers.IO) { runCatching { com.example.phone.HolidayStore.healthLine(context) }.getOrNull() }
+  }
+  Text(line ?: return, style = MaterialTheme.typography.bodyMedium)
+}

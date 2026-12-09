@@ -5,7 +5,6 @@ import com.example.ui.theme.scrollFade
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.os.Build
 import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -75,8 +74,7 @@ internal fun AppShortcutSettings() {
     ShortcutAccess.GRANTED -> "Android concede a Insto el permiso de acceso a los shortcuts."
     ShortcutAccess.LOCKED -> "Desbloqueá el teléfono para consultar los accesos directos."
     ShortcutAccess.ERROR -> "Android no pudo leer el catálogo. Tocá Actualizar para reintentar."
-    ShortcutAccess.DENIED -> if (Build.VERSION.SDK_INT < 25) "Los shortcuts requieren Android 7.1 o posterior."
-      else "Android no concede el permiso. Revisá que Insto esté seleccionado como asistente digital."
+    ShortcutAccess.DENIED -> "Android no concede el permiso. Revisá que Insto esté seleccionado como asistente digital."
   })
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     OutlinedButton(enabled = !refreshing, onClick = {
@@ -89,7 +87,7 @@ internal fun AppShortcutSettings() {
         finally { refreshing = false }
       }
     }) { Text(if (refreshing) "Actualizando…" else "Actualizar catálogo") }
-    if (catalog.access == ShortcutAccess.DENIED && Build.VERSION.SDK_INT >= 25) {
+    if (catalog.access == ShortcutAccess.DENIED) {
       TextButton(onClick = {
         runCatching { context.startActivity(Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)) }
           .onFailure { feedback = "No pude abrir los ajustes del asistente desde este teléfono." }

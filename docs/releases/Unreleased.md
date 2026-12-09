@@ -1,3 +1,33 @@
+# Insto 1.58.0
+
+Versión Android 80. Feriados de Argentina en el panel y un aviso la noche anterior si tenés una alarma, el audio que se
+pausa mientras Insto escucha, y una tanda de arreglos de confiabilidad: el aviso de lluvia ya no pierde el día por un
+pronóstico sin datos, el arranque deja el hilo principal libre y la app pasa a Android 13 como mínimo.
+
+- **Feriados.** «¿Cuándo es el próximo feriado?», «¿mañana es feriado?», «¿el lunes es feriado?», «¿cuántos feriados
+  quedan este año?» y «¿cuál es el próximo fin de semana largo?» se responden en el teléfono, sin IA, con una tarjeta
+  que se lee en voz alta si está activado. Distingue feriados inamovibles y trasladables de los días no laborables
+  (puentes). La lista es la de ArgentinaDatos: se guarda en el teléfono, se actualiza una vez por semana y, sin
+  conexión, Insto responde con lo guardado y avisa que puede estar incompleta.
+- **Aviso de feriado.** La noche anterior a un feriado o día no laborable, si tu próxima alarma es para ese día:
+  «Mañana es feriado (…) y tenés una alarma a las 7:00», con «Abrir Reloj» y «Ahora no». Nunca cambia la alarma y avisa
+  una vez por feriado. En **Ajustes › Sugerencias proactivas › Feriados**, encendido, a las 21:00 o a la hora que elijas.
+  El Centro de salud muestra la última actualización, la fuente y el último fallo.
+- **Pausar el audio mientras escucho.** La música o un video se pausan mientras Insto escucha, y siguen pausados durante
+  la respuesta leída y la escucha de seguimiento, sin cortes entre una y otra; al terminar vuelven. Si Android no da el
+  foco, graba igual. Se apaga en **Ajustes › Respuestas y sugerencias**; apagado, la respuesta leída solo baja el
+  volumen, como antes. Las alarmas y los temporizadores siguen con su propio audio. El Centro de salud cuenta las veces
+  que la red de seguridad tuvo que devolver el foco.
+- **Aviso de lluvia más confiable.** Un pronóstico sin datos ya no consume el aviso del día: Insto reintenta una vez,
+  cuando vuelve la red o 15 minutos después, dentro de la franja. Sigue habiendo un aviso por día como mucho. El Centro
+  de salud cuenta los reintentos aparte.
+- **Arranque más liviano.** Al abrir la app, solo el registro de fallos queda en el hilo principal; el resto se prepara
+  en segundo plano, restaurando primero los volúmenes de alarma y temporizador y después las alarmas propias.
+- **Compartir con Insto.** Insto solo acepta archivos compartidos por otra app con permiso de lectura; nunca archivos
+  propios ni direcciones que no sean de contenido. El mensaje de error no cambia.
+- **Android 13 o posterior.** Se quitó el código para versiones anteriores. Esperas internas que miraban cada pocos
+  milisegundos ahora esperan una señal, y se corrigieron avisos del análisis estático sin cambiar la apariencia.
+
 # Insto 1.57.0
 
 Versión Android 79. Reconocimiento musical especializado para Spotify: Insto entiende mejor los nombres de artistas,

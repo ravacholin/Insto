@@ -6,7 +6,6 @@ import android.app.AlarmManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.os.Build
 import java.util.Calendar
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentHashMap
@@ -1082,7 +1081,7 @@ object InstinctPlanEngine {
     fun pending(exact: Boolean) = PendingIntent.getBroadcast(app, 0, Intent(app, InstinctScheduleReceiver::class.java).setAction(ACTION_TICK)
       .also { if (at != null) Punctuality.tag(it, at, exact) }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     if (at == null) { manager.cancel(pending(false)); return }
-    if (Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()) {
+    if (manager.canScheduleExactAlarms()) {
       try { manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(true)); return }
       catch (_: SecurityException) { /* The permission can change after the check. */ }
     }

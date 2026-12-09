@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 /** Rectifications reach the phone through the normal flow; prohibitions and cancellations never run anything. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingRectificationTest {
   private val app get() = ApplicationProvider.getApplicationContext<Application>()
   private val audio get() = app.getSystemService(AudioManager::class.java)

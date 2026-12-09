@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import java.io.File
@@ -47,10 +46,10 @@ object InstinctReadiness {
 
   fun granted(context: Context, capability: Capability): Boolean = runCatching {
     when (capability) {
-      Capability.NOTIFICATIONS -> Build.VERSION.SDK_INT < 33 ||
+      Capability.NOTIFICATIONS ->
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
       Capability.DND_ACCESS -> context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true
-      Capability.EXACT_ALARMS -> Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
+      Capability.EXACT_ALARMS -> context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
       Capability.BATTERY -> context.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(context.packageName) == true
       Capability.NOTIFICATION_LISTENER -> Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
         .contains(ComponentName(context, MediaAccessService::class.java).flattenToString())
@@ -66,10 +65,10 @@ object InstinctReadiness {
   fun settingsIntent(context: Context, capability: Capability): Intent? {
     val pkg = Uri.fromParts("package", context.packageName, null)
     return when (capability) {
-      Capability.NOTIFICATIONS -> if (Build.VERSION.SDK_INT >= 26) Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName) else Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
+      Capability.NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+        .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
       Capability.DND_ACCESS -> Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)
-      Capability.EXACT_ALARMS -> if (Build.VERSION.SDK_INT >= 31) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg) else null
+      Capability.EXACT_ALARMS -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)
       // The list, not the direct request: Play policies allow the direct one only to some apps.
       Capability.BATTERY -> Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
       Capability.NOTIFICATION_LISTENER -> Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)

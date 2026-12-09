@@ -63,7 +63,7 @@ internal class PlatformActionExecutor(private val context: Context) {
           val resolver=context.contentResolver
           val ok=Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS_MODE,Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL) &&
             Settings.System.putInt(resolver,Settings.System.SCREEN_BRIGHTNESS,
-              BrightnessCurve.setting(command.percent!!,perceptual=android.os.Build.VERSION.SDK_INT>=android.os.Build.VERSION_CODES.P))
+              BrightnessCurve.setting(command.percent!!,perceptual=true))
           if(ok) PhoneActionResult("Brillo ajustado al ${command.percent}%.") else rejected("Android no permitió ajustar el brillo.")
         }
       }

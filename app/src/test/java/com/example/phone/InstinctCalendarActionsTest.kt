@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowContentResolver
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class InstinctCalendarActionsTest {
   private val provider = CalendarProvider()
   private val actions get() = InstinctCalendarActions(ApplicationProvider.getApplicationContext<Application>().contentResolver)

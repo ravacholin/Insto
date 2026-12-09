@@ -16,7 +16,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingContextActivityTest {
   @Before @After fun resetApplicationFactory() { resetApplicationViewModelFactory() }
 

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
     <!-- Espejo de ui/theme/Color.kt para vistas sin Compose (botón flotante del servicio de accesibilidad). -->
     <color name="insto_accent">#FFFFFFFF</color>
     <color name="insto_signal">#FFFF3B30</color>

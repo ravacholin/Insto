@@ -25,7 +25,7 @@ import org.robolectric.annotation.Config
  * remains pending.
  */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class BackupRestoreFlowTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
   private val password = "una contraseña larga".toCharArray()

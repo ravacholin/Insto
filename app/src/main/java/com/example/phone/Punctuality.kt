@@ -6,7 +6,6 @@ import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import java.io.File
@@ -136,10 +135,10 @@ object Punctuality {
   fun restrictions(context: Context): Restrictions {
     val app = context.applicationContext
     return Restrictions(
-      backgroundRestricted = if (Build.VERSION.SDK_INT >= 28) runCatching { app.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted }.getOrNull() else null,
-      standbyBucket = if (Build.VERSION.SDK_INT >= 28) runCatching { app.getSystemService(UsageStatsManager::class.java)?.appStandbyBucket }.getOrNull() else null,
+      backgroundRestricted = runCatching { app.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted }.getOrNull(),
+      standbyBucket = runCatching { app.getSystemService(UsageStatsManager::class.java)?.appStandbyBucket }.getOrNull(),
       ignoringBatteryOptimizations = runCatching { app.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(app.packageName) }.getOrNull(),
-      canScheduleExactAlarms = if (Build.VERSION.SDK_INT >= 31) runCatching { app.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() }.getOrNull() else null,
+      canScheduleExactAlarms = runCatching { app.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() }.getOrNull(),
     )
   }
 
@@ -147,7 +146,7 @@ object Punctuality {
   fun settingsIntent(context: Context, action: Action): Intent {
     val pkg = Uri.fromParts("package", context.packageName, null)
     val intent = when (action) {
-      Action.EXACT_ALARMS -> if (Build.VERSION.SDK_INT >= 31) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg) else null
+      Action.EXACT_ALARMS -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg)
       Action.BATTERY -> Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
     } ?: Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)
     return intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

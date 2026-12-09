@@ -9,7 +9,6 @@ import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.LocationManager
 import android.net.wifi.WifiManager
-import android.os.Build
 import java.io.File
 import java.util.Locale
 import org.json.JSONObject
@@ -168,11 +167,11 @@ internal object PlaceTriggers {
   fun locationGranted(context: Context) =
     context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
 
-  fun backgroundGranted(context: Context) = Build.VERSION.SDK_INT < 29 ||
+  fun backgroundGranted(context: Context) =
     context.checkSelfPermission(Manifest.permission.ACCESS_BACKGROUND_LOCATION) == PackageManager.PERMISSION_GRANTED
 
   fun locationOn(context: Context) = runCatching {
-    context.getSystemService(LocationManager::class.java)?.let { if (Build.VERSION.SDK_INT >= 28) it.isLocationEnabled else true }
+    context.getSystemService(LocationManager::class.java)?.isLocationEnabled
   }.getOrNull() == true
 
   @Suppress("DEPRECATION")
@@ -253,7 +252,7 @@ internal object PlaceTriggers {
     // Mutable: the system adds whether the phone entered or left the radius.
     PendingIntent.getBroadcast(context, 7100 + place.code, Intent(context, PlaceProximityReceiver::class.java)
       .setAction(ACTION_PROXIMITY).putExtra(EXTRA_PLACE, place.alias),
-      PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
 
   /** The address's point, geocoded once and cached until the address changes. */
   private fun geocode(context: Context, place: Place): Pair<Double, Double>? {

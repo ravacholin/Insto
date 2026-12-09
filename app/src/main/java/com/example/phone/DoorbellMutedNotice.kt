@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 
 /**
@@ -23,7 +22,7 @@ object DoorbellMutedNotice {
     val app = context.applicationContext
     if (!InstinctProposalCenter.canNotify(app, InstinctProposalCenter.NOTICE_CHANNEL_ID)) return
     val manager = app.getSystemService(NotificationManager::class.java) ?: return
-    if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+    manager.createNotificationChannel(
       NotificationChannel(CHANNEL_ID, "Insto · timbre mudo", NotificationManager.IMPORTANCE_LOW).apply {
         description = "Aviso silencioso cuando el timbre de Instinct deja de llegar."
         setSound(null, null)
@@ -36,7 +35,6 @@ object DoorbellMutedNotice {
       .setContentTitle(InstinctDoorbellText.MUTED_TITLE).setContentText(InstinctDoorbellText.MUTED_BODY)
       .setStyle(Notification.BigTextStyle().bigText(InstinctDoorbellText.MUTED_BODY))
       .setOnlyAlertOnce(true).setContentIntent(open).setAutoCancel(true)
-      .apply { if (Build.VERSION.SDK_INT < 26) @Suppress("DEPRECATION") setPriority(Notification.PRIORITY_LOW) }
       .build()
     runCatching { manager.notify(NOTIFICATION_ID, notification) }
   }

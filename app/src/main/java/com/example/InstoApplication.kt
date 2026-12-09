@@ -30,10 +30,26 @@ open class InstoApplication:Application() {
    android.os.StrictMode.setVmPolicy(android.os.StrictMode.VmPolicy.Builder()
     .detectLeakedClosableObjects().detectLeakedSqlLiteObjects().penaltyLog().build())
   }
-  runCatching { com.example.phone.CapabilityHealthRuntime.start(this) }
-  // Centro de salud: local counters (accessibility events, mailbox polls) reach disk once a minute.
-  runCatching { com.example.phone.LocalCountersStore.start(this) }
-  com.example.assist.ScreenshotFiles.cleanOnStart(this)
+  // 1.58.0: nothing below reads or writes the disk on the main thread, in any process (pushes, alarms and jobs start one
+  // too). One background sequence keeps the order that matters: the Centro de salud and its counters first, the
+  // temporary mode's check of the gap (its own lock makes anything of the mode that comes first do it first), and the
+  // alarm volumes restored before the timers are armed again.
+  BackgroundScope.scope.launch {
+   val app = this@InstoApplication
+   runCatching { com.example.phone.CapabilityHealthRuntime.start(app) }
+   // Centro de salud: local counters (accessibility events, mailbox polls) reach disk once a minute.
+   runCatching { com.example.phone.LocalCountersStore.start(app) }
+   // A gap between processes may contain manual changes that no observer could see: a value that differs from the one
+   // Insto applied is one, and is kept; an unchanged value is still Insto's to restore (1.20.0).
+   runCatching { TemporaryModeManager(app).markUnobserved() }
+   // «Callar alarma con la voz» (1.25.0): an alarm volume left lowered by a process that died is restored.
+   runCatching { com.example.alarmvoice.AlarmVolumeDucker.restoreLeftover(app) }
+   runCatching { com.example.clock.TimerAlarmVolume.restore(app) }
+   // 1.54.0: a timer that rang when the process died, or whose alarm a force stop dropped, is armed (or rings) again
+   // now, and not only at the next boot or update. Nothing runs when no timer runs or rings.
+   runCatching { com.example.clock.LocalClockController.rearmOnStart(app) }
+  }
+  BackgroundScope.scope.launch { runCatching { com.example.assist.ScreenshotFiles.cleanOnStart(this@InstoApplication) } }
   // Opening the panel asks whether Gemini has a usable key and is on; both are computed here once, off the main
   // thread, so the panel does not decrypt the key with the Keystore on every opening.
   BackgroundScope.scope.launch { runCatching { com.example.phone.GeminiSettings(this@InstoApplication).warmCache() } }
@@ -44,20 +60,12 @@ open class InstoApplication:Application() {
    runCatching { com.example.phone.RoutineVoice.publish(com.example.phone.PanelHistory.routines(this@InstoApplication).read()) }
    runCatching { com.example.phone.RouteSettings(this@InstoApplication).warm() }
   }
-  // Sugerencias proactivas (1.46.0): its alarm armed again (its own worker); disarmed when both switches are off.
-  runCatching { com.example.phone.ProactiveScheduler.signal(this) }
+  // Sugerencias proactivas (1.46.0): its alarm armed again (its own worker); disarmed when both switches are off. Its
+  // switches are preferences on disk: read off the main thread too (1.58.0).
+  BackgroundScope.scope.launch { runCatching { com.example.phone.ProactiveScheduler.signal(this@InstoApplication) } }
   preferencesCache // Starts loading now, before any screen, tile or widget asks for it.
-  // A gap between processes may contain manual changes that no observer could see: a value that differs from the one
-  // Insto applied is one, and is kept; an unchanged value is still Insto's to restore (1.20.0).
-  runCatching {TemporaryModeManager(this).markUnobserved()}
   // The first start after an update publishes the catalog if its hash changed (1.18.0); the job decides, off this thread.
   BackgroundScope.scope.launch { runCatching { com.example.phone.InstinctCatalogPublisher.changed(this@InstoApplication) } }
-  // «Callar alarma con la voz» (1.25.0): an alarm volume left lowered by a process that died is restored.
-  runCatching {com.example.alarmvoice.AlarmVolumeDucker.restoreLeftover(this)}
-  runCatching {com.example.clock.TimerAlarmVolume.restore(this)}
-  // 1.54.0: a timer that rang when the process died, or whose alarm a force stop dropped, is armed (or rings) again
-  // now, off the main thread, and not only at the next boot or update. Nothing runs when no timer runs or rings.
-  BackgroundScope.scope.launch { runCatching { com.example.clock.LocalClockController.rearmOnStart(this@InstoApplication) } }
  }
  /**
   * Memory pressure: the shared Vosk model (~40 MB native) is closed if nothing is using it. A lease in use (a ringing

@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.os.BatteryManager
-import android.os.Build
 import com.example.phone.CalendarSelection
 import com.example.phone.DeviceCalendar
 import com.example.phone.HabitSuggestions
@@ -77,7 +76,7 @@ object AmbientSignals {
   }.getOrDefault(false)
 
   private fun headphones(audio: AudioManager): Boolean = audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { device ->
-    device.type in headphoneTypes || Build.VERSION.SDK_INT >= 31 && device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
+    device.type in headphoneTypes || device.type == AudioDeviceInfo.TYPE_BLE_HEADSET
   }
 
   private val headphoneTypes = setOf(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,

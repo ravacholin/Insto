@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
-import android.os.Build
 import org.json.JSONObject
 
 /** Grants are tied to this phone's provider IDs and are intentionally absent from portable backups. */
@@ -56,10 +55,9 @@ internal object InstinctDeviceCapabilities {
   )
 
   fun granted(context: Context, permission: String): Boolean = when (permission) {
-    Manifest.permission.SCHEDULE_EXACT_ALARM -> Build.VERSION.SDK_INT < 31 ||
+    Manifest.permission.SCHEDULE_EXACT_ALARM ->
       context.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() == true
-    Manifest.permission.POST_NOTIFICATIONS -> (Build.VERSION.SDK_INT < 33 ||
-      context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) &&
+    Manifest.permission.POST_NOTIFICATIONS -> context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED &&
       context.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
     Manifest.permission.ACCESS_NOTIFICATION_POLICY ->
       context.getSystemService(NotificationManager::class.java)?.isNotificationPolicyAccessGranted == true

@@ -1101,3 +1101,16 @@ Se resuelven en el teléfono, antes de Gemini y sin sumar entradas al catálogo;
 
 - **«¿Qué podés hacer?»** (`UserCapabilityCatalog.parseVoice`): «¿qué podés hacer?», «¿qué sabés hacer?», «ayuda» y «¿qué puedo pedirte?» abren la pantalla «Qué puede hacer Insto». «¿Qué podés hacer con las alarmas?», «… con las listas» o «… sobre el clima» la abren en esa categoría, si la palabra nombra una sola. Con «Leer respuestas en voz alta», lee los nombres de las categorías o tres ejemplos. «Ayudame a estudiar…» no coincide y sigue su camino. Cada ejemplo del catálogo pasa por su parser local en `UserCapabilityCatalogTest`.
 - **«¿Qué tengo puesto?»** (`NowStrip.parseVoice`): «¿qué tengo puesto?», «¿qué está corriendo?», «¿qué dejé activo?» y «¿cuánto le falta al timer?» despliegan la franja «Ahora» del panel y leen hasta tres cosas (timers, modo temporal, pedidos en espera, recordatorios por lugar o estado). Sin nada andando: «No dejé nada corriendo.».
+
+## Feriados (1.58.0)
+
+Se resuelven en el teléfono, antes de Gemini y sin sumar entradas al catálogo; solo la frase completa (`HolidayQuestion.parse`):
+
+- **«¿Cuándo es el próximo feriado?»**, «¿cuál es el próximo feriado?»: el primero desde hoy, con su tipo (inamovible o trasladable) y, si antes cae un día no laborable, ese día aparte.
+- **«¿Mañana es feriado?»**, «¿hoy es feriado?», «¿pasado mañana es feriado?», **«¿el lunes es feriado?»** (el próximo lunes, sin contar hoy): sí, no, o «no es feriado, pero es día no laborable».
+- **«¿Cuántos feriados quedan este año?»**: los feriados que quedan después de hoy, y los días no laborables aparte; la tarjeta los lista.
+- **«¿Cuál es el próximo fin de semana largo?»**, «¿cuándo es el próximo finde largo?»: tres o más días seguidos entre fin de semana, feriados y días no laborables; si cuenta un día no laborable, lo dice.
+
+La lista es la de ArgentinaDatos (`https://api.argentinadatos.com/v1/feriados/{año}`), pedida por el cliente HTTP único de la app (`ProviderHttp`) y guardada en el teléfono (`HolidayStore`: este año y el próximo, con escritura atómica). Se actualiza como mucho una vez por semana y enseguida cuando cambia el año. Sin conexión, responde con lo guardado y dice que la lista puede estar incompleta. La respuesta es una tarjeta del panel y se lee en voz alta si «Leer respuestas en voz alta» lo permite. «Inamovible» y «trasladable» son feriados; un «puente» o un «día no laborable» se nombra como tal, nunca como feriado.
+
+El aviso de la víspera («Mañana es feriado (…) y tenés una alarma a las 7:00», con «Abrir Reloj» y «Ahora no») está en **Ajustes → Sugerencias proactivas → Feriados**, encendido de fábrica, a las 21:00 o a la hora elegida. Solo aparece si la próxima alarma que conoce Android cae mañana; nunca cambia la alarma y avisa una sola vez por feriado. El Centro de salud muestra la última actualización, la fuente y el último fallo.

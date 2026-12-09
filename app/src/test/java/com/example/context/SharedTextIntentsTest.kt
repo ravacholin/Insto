@@ -8,7 +8,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class SharedTextIntentsTest {
   @Test fun readsSelectedTextWithoutRequiringWriteAccess() {
     val intent = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain")

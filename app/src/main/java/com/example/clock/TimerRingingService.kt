@@ -13,7 +13,6 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
 import android.media.RingtoneManager
-import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -142,15 +141,10 @@ class TimerRingingService : Service() {
   private fun requestFocus() {
     val audio = getSystemService(AudioManager::class.java) ?: return
     runCatching {
-      if (Build.VERSION.SDK_INT >= 26) {
-        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(ALARM_AUDIO)
-          .setOnAudioFocusChangeListener(focusListener, handler).build()
-        focus = request
-        audio.requestAudioFocus(request)
-      } else {
-        focus = focusListener
-        @Suppress("DEPRECATION") audio.requestAudioFocus(focusListener, AudioManager.STREAM_ALARM, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-      }
+      val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT).setAudioAttributes(ALARM_AUDIO)
+        .setOnAudioFocusChangeListener(focusListener, handler).build()
+      focus = request
+      audio.requestAudioFocus(request)
     }.onFailure { Log.w(TAG, "No se pudo pedir el foco de audio del temporizador", it) }
   }
 
@@ -159,8 +153,7 @@ class TimerRingingService : Service() {
     focus = null
     val audio = getSystemService(AudioManager::class.java) ?: return
     runCatching {
-      if (Build.VERSION.SDK_INT >= 26) (held as? AudioFocusRequest)?.let(audio::abandonAudioFocusRequest)
-      else @Suppress("DEPRECATION") audio.abandonAudioFocus(focusListener)
+      (held as? AudioFocusRequest)?.let(audio::abandonAudioFocusRequest)
     }
   }
 
@@ -224,22 +217,15 @@ class TimerRingingService : Service() {
     if (!vibrating) vibrator()?.let { vibrator ->
       vibrating = true
       runCatching {
-        when {
-          Build.VERSION.SDK_INT >= 33 -> vibrator.vibrate(
-            VibrationEffect.createWaveform(PATTERN, 0),
-            VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM),
-          )
-          Build.VERSION.SDK_INT >= 26 -> @Suppress("DEPRECATION")
-            vibrator.vibrate(VibrationEffect.createWaveform(PATTERN, 0), ALARM_AUDIO)
-          else -> @Suppress("DEPRECATION") vibrator.vibrate(PATTERN, 0, ALARM_AUDIO)
-        }
+        vibrator.vibrate(
+          VibrationEffect.createWaveform(PATTERN, 0),
+          VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM),
+        )
       }
     }
   }
 
-  private fun vibrator(): Vibrator? = if (Build.VERSION.SDK_INT >= 31)
-    getSystemService(VibratorManager::class.java)?.defaultVibrator
-    else @Suppress("DEPRECATION") getSystemService(Vibrator::class.java)
+  private fun vibrator(): Vibrator? = getSystemService(VibratorManager::class.java)?.defaultVibrator
 
   /** Silence; timers that were still ringing when it timed out are left as ended (dropped). */
   private fun stop() {
@@ -318,7 +304,7 @@ class TimerRingingService : Service() {
         val manager = app.getSystemService(NotificationManager::class.java) ?: return
         val sound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
           ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+        manager.createNotificationChannel(
           NotificationChannel(FALLBACK_CHANNEL, "Insto · temporizador (respaldo)", NotificationManager.IMPORTANCE_HIGH).apply {
             setSound(sound, ALARM_AUDIO)
             enableVibration(true)
@@ -326,7 +312,6 @@ class TimerRingingService : Service() {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
           })
         val builder = builder(app, FALLBACK_CHANNEL, ringing).setTimeoutAfter(TIMEOUT)
-        if (Build.VERSION.SDK_INT < 26) @Suppress("DEPRECATION") builder.setSound(sound, AudioManager.STREAM_ALARM).setVibrate(PATTERN)
         val notification = builder.build().apply { flags = flags or Notification.FLAG_INSISTENT }
         manager.notify(NOTIFICATION_ID, notification)
       }.onFailure { Log.w(TAG, "No se pudo publicar el aviso de respaldo del temporizador", it) }
@@ -338,9 +323,8 @@ class TimerRingingService : Service() {
 
     fun action(context: Context, action: String): PendingIntent {
       val intent = Intent(context, TimerRingingService::class.java).setAction(action)
-      return if (Build.VERSION.SDK_INT >= 26) PendingIntent.getForegroundService(context, action.hashCode(), intent,
+      return PendingIntent.getForegroundService(context, action.hashCode(), intent,
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        else PendingIntent.getService(context, action.hashCode(), intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
     private fun screenIntent(context: Context) = Intent(context, TimerRingingActivity::class.java)
@@ -348,7 +332,7 @@ class TimerRingingService : Service() {
 
     internal fun notification(context: Context, ringing: List<LocalTimer>): Notification {
       val manager = context.getSystemService(NotificationManager::class.java)
-      if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+      manager.createNotificationChannel(
         NotificationChannel(CHANNEL, "Insto · temporizadores que suenan", NotificationManager.IMPORTANCE_HIGH).apply {
           // The service plays the sound itself, in a loop.
           setSound(null, null)

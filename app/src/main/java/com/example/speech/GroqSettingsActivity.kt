@@ -2,7 +2,7 @@ package com.example.speech
 
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -207,8 +207,8 @@ class GroqSettingsActivity : ComponentActivity() {
                           .onFailure { message = "No se pudo borrar la clave de Gemini." }
                       }) { Text("Borrar clave de Gemini", color = MaterialTheme.colorScheme.error) }
                     }
-                    TextButton(onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/api-keys"))) } }) { Text("Obtener clave de Gemini") }
-                    TextButton(onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/docs/pricing#gemini-decision"))) } }) { Text("Cuotas, precios y uso de datos de Gemini") }
+                    TextButton(onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, "https://aistudio.google.com/api-keys".toUri())) } }) { Text("Obtener clave de Gemini") }
+                    TextButton(onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, "https://aistudio.google.com/docs/pricing#gemini-decision".toUri())) } }) { Text("Cuotas, precios y uso de datos de Gemini") }
                   }
                   PROVIDER_GROQ -> {
                     SettingsSection("Clave de Groq") {
@@ -239,7 +239,7 @@ class GroqSettingsActivity : ComponentActivity() {
                         runCatching { store.clear() }.onSuccess { configured = false; groqUnreadable = false; value = ""; message = "Clave borrada." }
                           .onFailure { message = "No se pudo borrar la clave." }
                       }) { Text("Borrar clave de Groq", color = MaterialTheme.colorScheme.error) }
-                      TextButton(onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://console.groq.com/keys"))) } }) { Text("Abrir Groq para obtener una clave") }
+                      TextButton(onClick = { runCatching { startActivity(Intent(Intent.ACTION_VIEW, "https://console.groq.com/keys".toUri())) } }) { Text("Abrir Groq para obtener una clave") }
                     }
                     GroqTranscriptionSettingsSection(assistantPrefs, preferences, onMessage = { message = it })
                     SettingsSection("Panel del asistente") {

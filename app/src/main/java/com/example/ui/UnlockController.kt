@@ -28,8 +28,6 @@ internal class UnlockController(
   private class UnlockResume(val resume: () -> Unit, val cancelled: () -> Unit = {})
 
   fun holdForUnlock(message: String, cancelled: () -> Unit = {}, resume: () -> Unit) {
-    // Android 7 has no way to ask: as before, the message stays and the person repeats the request.
-    if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O) return
     val operation = unlock.hold(floatingGeneration, message, UnlockResume(resume, cancelled))
     floatingState.value = floatingState.value.copy(unlockRequest = operation, status = com.example.phone.UnlockThenResume.PROMPT,
       error = null)

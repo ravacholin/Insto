@@ -20,7 +20,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingGeminiCoordinatorTest {
   @Test fun editingAnUnconfirmedPlanImmediatelyPreventsItsExecution() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))

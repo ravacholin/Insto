@@ -57,6 +57,23 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
   SettingsDescription("Aceptá seguimientos cortos como «¿y mañana?» o «mejor a las 8». Nunca después de un mensaje, una llamada, " +
     "algo de Instinct o un error, ni mientras suena una alarma. Tocá la pantalla para cortarlo.")
   HorizontalDivider()
+  // 1.58.0: audio focus while listening ([com.example.audio.VoiceCaptureAudioFocus]), on by default.
+  var pauseAudio by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }
+  androidx.compose.runtime.LaunchedEffect(Unit) {
+    pauseAudio = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+      com.example.audio.VoiceCaptureAudioFocus.enabled(context)
+    }
+  }
+  pauseAudio?.let { current ->
+    SettingsSwitch("Pausar el audio mientras escucho", current,
+      onCheckedChange = { value ->
+        pauseAudio = value
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) { com.example.audio.VoiceCaptureAudioFocus.setEnabled(context, value) }
+      },
+      description = "La música o un video se pausan mientras Insto escucha y responde, y siguen al terminar. Apagado, " +
+        "solo bajan el volumen mientras lee la respuesta.")
+  }
+  HorizontalDivider()
   SettingsSwitch("Sugerencias según tus hábitos", prefs.habitSuggestions,
     onCheckedChange = { value -> scope.launch { runCatching { repository.setHabitSuggestions(value) } } },
     description = "Insto Ambient: hasta 3 atajos según lo que solés pedir a esta hora y en estas circunstancias (auriculares, " +

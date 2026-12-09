@@ -2,7 +2,6 @@ package com.example.audio
 
 import android.content.Context
 import android.media.MediaRecorder
-import android.os.Build
 import java.io.File
 
 data class RecordedAudio(
@@ -35,6 +34,9 @@ class VoiceRecorderManager(private val context: Context) {
 
     val dir = File(context.cacheDir, "voice_notes").apply { mkdirs() }
     cleanupOldFiles(dir)
+    // 1.58.0: other audio pauses before the microphone opens; a denied focus still records.
+    VoiceCaptureAudioFocus.install(context)
+    VoiceCaptureAudioFocus.acquire(VoiceCaptureAudioFocus.Owner.CAPTURE)
 
     val profiles =
       listOf(
@@ -110,6 +112,7 @@ class VoiceRecorderManager(private val context: Context) {
     }
 
     stopAndCleanupInternal(deleteFile = true)
+    VoiceCaptureAudioFocus.release(VoiceCaptureAudioFocus.Owner.CAPTURE, lingerMillis = 0)
     return Result.failure(lastError ?: IllegalStateException("Unable to initialize MediaRecorder"))
   }
 
@@ -142,6 +145,7 @@ class VoiceRecorderManager(private val context: Context) {
     val mimeType = activeMimeType
     recorder = null
     activeOutputFile = null
+    VoiceCaptureAudioFocus.release(VoiceCaptureAudioFocus.Owner.CAPTURE)
 
     return runCatching {
         current.stop()
@@ -167,11 +171,7 @@ class VoiceRecorderManager(private val context: Context) {
   }
 
   private fun createMediaRecorder(): MediaRecorder {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-      MediaRecorder(context)
-    } else {
-      @Suppress("DEPRECATION") MediaRecorder()
-    }
+    return MediaRecorder(context)
   }
 
   private fun stopAndCleanupInternal(deleteFile: Boolean) {
@@ -179,6 +179,7 @@ class VoiceRecorderManager(private val context: Context) {
     val file = activeOutputFile
     recorder = null
     activeOutputFile = null
+    if (current != null) VoiceCaptureAudioFocus.release(VoiceCaptureAudioFocus.Owner.CAPTURE)
 
     if (current != null) {
       runCatching { current.stop() }

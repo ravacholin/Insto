@@ -65,8 +65,14 @@ object AlarmVoiceCoordinator {
   private val ids = AtomicLong(System.currentTimeMillis())
   private val handled = LinkedHashMap<String, Long>()
 
+  /** Signalled on every change of [active]: who waits for an alarm to go wakes then, not on a polling tick (1.58.0). */
+  private val activeSignal = Object()
   @Volatile var active: ActiveAlarm? = null
-    private set
+    private set(value) {
+      field = value
+      synchronized(activeSignal) { activeSignal.notifyAll() }
+      AlarmVoiceStopService.wake()
+    }
   @Volatile private var shownFor: Long = -1
   /** Set while Insto itself is dismissing, so the removal that follows is not logged as manual. */
   @Volatile private var dismissingKey: String? = null
@@ -92,7 +98,7 @@ object AlarmVoiceCoordinator {
       actionTitles = titles,
       hasFullScreenIntent = n.fullScreenIntent != null,
       insistent = n.flags and Notification.FLAG_INSISTENT != 0,
-      channelId = if (Build.VERSION.SDK_INT >= 26) n.channelId else null,
+      channelId = n.channelId,
     )
     val kind = AlarmNotificationDetector.classify(shape)
     val stopIndex = StopActionPicker.pick(titles)
@@ -186,7 +192,7 @@ object AlarmVoiceCoordinator {
   fun canUseFullScreenIntent(context: Context): Boolean =
     Build.VERSION.SDK_INT < 34 || context.getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() == true
 
-  fun canPostNotifications(context: Context): Boolean = Build.VERSION.SDK_INT < 33 ||
+  fun canPostNotifications(context: Context): Boolean =
     context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
   private fun postAlert(context: Context, alarm: ActiveAlarm) {
@@ -225,7 +231,6 @@ object AlarmVoiceCoordinator {
   }
 
   fun ensureChannels(context: Context) {
-    if (Build.VERSION.SDK_INT < 26) return
     val manager = context.getSystemService(NotificationManager::class.java) ?: return
     manager.createNotificationChannel(NotificationChannel(CHANNEL_ALERT, "Insto · callar alarma con la voz",
       NotificationManager.IMPORTANCE_HIGH).apply {
@@ -271,13 +276,17 @@ object AlarmVoiceCoordinator {
     return if (verified) label else "$label enviado, sin confirmación"
   }
 
+  /** Waits, up to [ms], for [alarm] to stop being [active]: woken by the change itself, with the same deadline. */
   private fun waitRemoved(alarm: ActiveAlarm, ms: Long): Boolean {
     val deadline = System.currentTimeMillis() + ms
-    while (System.currentTimeMillis() < deadline) {
-      if (active?.id != alarm.id) return true
-      Thread.sleep(100)
+    synchronized(activeSignal) {
+      while (active?.id == alarm.id) {
+        val left = deadline - System.currentTimeMillis()
+        if (left <= 0) return false
+        activeSignal.wait(left)
+      }
     }
-    return active?.id != alarm.id
+    return true
   }
 
   private fun fallbackIntent(context: Context, alarm: ActiveAlarm): Intent {
@@ -315,7 +324,7 @@ object AlarmVolumeDucker {
       val saved = com.example.phone.DurableFiles.readSetting<Int?>(file, null) { it.trim().toInt() }
       val original = saved ?: audio.getStreamVolume(AudioManager.STREAM_ALARM)
       if (saved == null) com.example.phone.DurableFiles.writeSetting(file, original.toString())
-      val min = if (Build.VERSION.SDK_INT >= 28) audio.getStreamMinVolume(AudioManager.STREAM_ALARM) else 1
+      val min = audio.getStreamMinVolume(AudioManager.STREAM_ALARM)
       audio.setStreamVolume(AudioManager.STREAM_ALARM, duckedVolume(original, percent, min), 0)
     }.onFailure { AlarmVoiceLog.add(context, "No pude bajar el volumen: ${it.javaClass.simpleName}") }
   }

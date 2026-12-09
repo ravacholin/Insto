@@ -9,7 +9,6 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import android.os.Build
 import android.os.SystemClock
 import java.io.File
 import java.util.Calendar
@@ -324,7 +323,7 @@ object InstinctNotices {
     val channel = if (quiet) QUIET_CHANNEL_ID else CHANNEL_ID
     if (!InstinctProposalCenter.canNotify(app, InstinctProposalCenter.ACTIONS_CHANNEL_ID)) return "Insto no puede mostrar notificaciones."
     val manager = app.getSystemService(NotificationManager::class.java) ?: return "Insto no puede mostrar notificaciones."
-    if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+    manager.createNotificationChannel(
       if (quiet) NotificationChannel(QUIET_CHANNEL_ID, "Insto · mensajes de Instinct (horas de silencio)", NotificationManager.IMPORTANCE_LOW).apply {
         description = "Lo que Instinct te avisa durante las horas de silencio, sin sonido."
       } else NotificationChannel(CHANNEL_ID, "Insto · mensajes de Instinct", NotificationManager.IMPORTANCE_DEFAULT).apply {

@@ -9,7 +9,6 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 
@@ -58,7 +57,7 @@ internal object UserReminders {
       !NotificationManagerCompat.getEnabledListenerPackages(app).contains(app.packageName))
       return "Falta el acceso a notificaciones de Insto: con él se entera de que desbloqueaste, enchufaste o te conectaste. " +
         "Activalo en Ajustes de Android → Notificaciones → Acceso a notificaciones → Insto."
-    if (spec.conditions.any { it.signal == ContextSignal.TIME } && Build.VERSION.SDK_INT >= 31 &&
+    if (spec.conditions.any { it.signal == ContextSignal.TIME } &&
       app.getSystemService(AlarmManager::class.java)?.canScheduleExactAlarms() != true)
       return "Falta el permiso de alarmas exactas. Activalo en Ajustes de Android → Apps → Insto → Alarmas y recordatorios."
     if (!InstinctContextScheduler.hasPermissions(app, spec))
@@ -68,7 +67,7 @@ internal object UserReminders {
   }
 
   private fun canNotify(app: Context): Boolean {
-    if (Build.VERSION.SDK_INT >= 33 && app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+    if (app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
       return false
     return app.getSystemService(NotificationManager::class.java)?.areNotificationsEnabled() == true
   }
@@ -154,7 +153,7 @@ internal object UserReminders {
   }
 
   private fun channel(manager: NotificationManager) {
-    if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+    manager.createNotificationChannel(
       NotificationChannel(CHANNEL, "Insto · recordatorios", NotificationManager.IMPORTANCE_HIGH).apply {
         description = "Los recordatorios que dictaste en el panel («recordame … cuando …»)."
       })

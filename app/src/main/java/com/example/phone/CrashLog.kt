@@ -160,7 +160,6 @@ object CrashLog {
    * after installing this version only notes where to start, so old exits are not shown as new.
    */
   fun collect(context: Context) {
-    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
     val app = context.applicationContext
     val manager = app.getSystemService(ActivityManager::class.java) ?: return
     val exits = runCatching { manager.getHistoricalProcessExitReasons(app.packageName, 0, 10) }.getOrNull() ?: return
@@ -178,7 +177,6 @@ object CrashLog {
     }
   }
 
-  @androidx.annotation.RequiresApi(Build.VERSION_CODES.R)
   private fun traceOf(exit: ApplicationExitInfo): String = runCatching {
     exit.traceInputStream?.use { stream ->
       // Enough of the dump to find the main thread and Insto's frames, without reading megabytes.

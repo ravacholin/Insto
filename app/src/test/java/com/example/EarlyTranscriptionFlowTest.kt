@@ -34,7 +34,7 @@ import org.robolectric.annotation.Config
 /** Part C, «Transcripción anticipada»: a transcription of a pause replaces the final upload only when it matches. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class EarlyTranscriptionFlowTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
   private val stopwatch = "com.android.deskclock.action.START_STOPWATCH"

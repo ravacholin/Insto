@@ -9,7 +9,6 @@ import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.os.BatteryManager
-import android.os.Build
 import java.util.Calendar
 
 /** Adapts Android state to the scheduler and journal. No periodic work or network connection. */
@@ -233,7 +232,7 @@ internal object InstinctContextScheduler {
     fun pending(exact: Boolean) = PendingIntent.getBroadcast(app, 0, Intent(app, InstinctScheduleReceiver::class.java).setAction(ACTION_TICK)
       .also { if (at != null) Punctuality.tag(it, at, exact) }, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     if (at == null) { manager.cancel(pending(false)); return }
-    if (Build.VERSION.SDK_INT < 31 || manager.canScheduleExactAlarms()) {
+    if (manager.canScheduleExactAlarms()) {
       try { manager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending(true)); return }
       catch (_: SecurityException) { /* Permission can change after the check. */ }
     }

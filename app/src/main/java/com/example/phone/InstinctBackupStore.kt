@@ -147,7 +147,6 @@ object InstinctReactivation {
       val settings = InstinctProposalSettings(app)
       proposals = when {
         settings.isEnabled() -> true
-        !InstinctProposalSettings.supported -> false.also { steps += Step("Recibir órdenes", false, "requiere Android 9 o posterior.") }
         InstinctProposalCenter.fingerprint(app) == null && com.example.data.AssistantPreferencesCache.of(app).current?.pinnedContact == null ->
           false.also { steps += Step("Recibir órdenes", false, "falta el contacto de Instinct: configuralo y volvé a reactivar.") }
         else -> { settings.setEnabled(true); true.also { steps += Step("Recibir órdenes", true, "encendido.") } }

@@ -17,7 +17,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class EverydayActionExecutorTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
   private fun installHandler(pkg: String, action: String, scheme: String? = null) {

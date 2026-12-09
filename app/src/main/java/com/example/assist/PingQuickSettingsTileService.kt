@@ -48,7 +48,7 @@ class PingQuickSettingsTileService : TileService() {
       // Not loaded yet: neither a contact nor a missing-contact prompt, since neither is known.
       tile.state = Tile.STATE_INACTIVE
       tile.label = "Insto"
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) tile.subtitle = null
+      tile.subtitle = null
       tile.updateTile()
       return
     }
@@ -57,22 +57,18 @@ class PingQuickSettingsTileService : TileService() {
     if (contact != null) {
       tile.state = Tile.STATE_ACTIVE
       tile.label = "Insto: ${contact.displayName}".take(20)
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        tile.subtitle =
-          route.activeContextLabel
-            ?: when (route.activationMode) {
-              AssistantActivationMode.TAP_CHAT_HOLD_AUDIO -> "Tocar: chat · Mantener: audio"
-              AssistantActivationMode.DYNAMIC_VOICE_OR_CHAT -> "Chat o audio"
-              AssistantActivationMode.INSTANT_RECORD_AUDIO -> "Grabar audio"
-              AssistantActivationMode.INSTANT_OPEN_CHAT -> "Abrir chat"
-            }
-      }
+      tile.subtitle =
+        route.activeContextLabel
+          ?: when (route.activationMode) {
+            AssistantActivationMode.TAP_CHAT_HOLD_AUDIO -> "Tocar: chat · Mantener: audio"
+            AssistantActivationMode.DYNAMIC_VOICE_OR_CHAT -> "Chat o audio"
+            AssistantActivationMode.INSTANT_RECORD_AUDIO -> "Grabar audio"
+            AssistantActivationMode.INSTANT_OPEN_CHAT -> "Abrir chat"
+          }
     } else {
       tile.state = Tile.STATE_INACTIVE
       tile.label = "Insto"
-      if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-        tile.subtitle = "Elegir contacto"
-      }
+      tile.subtitle = "Elegir contacto"
     }
     tile.updateTile()
   }

@@ -264,6 +264,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           LiveUpdatesHealthRow()
           MissedRequestsHealthRow()
           AiShareHealthRow()
+          HolidaysHealthRow()
           rows.entries.firstOrNull { it.key.id == "ai.router" }?.value?.let { row ->
             Text("Router local: ${row.resolvedInterpretations} interpretaciones resueltas · ${row.semanticRejections} " +
               "rechazos por contenido · ${row.technicalFailures} fallos técnicos", style = MaterialTheme.typography.bodySmall)

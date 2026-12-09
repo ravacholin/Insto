@@ -5,8 +5,8 @@ import android.app.NotificationManager
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
+import com.example.audio.VoiceCaptureAudioFocus
 import android.media.AudioManager
-import android.os.Build
 import android.os.PowerManager
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -233,8 +233,11 @@ class AnswerSpeech(
       val audio = context.getSystemService(AudioManager::class.java)
       val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
-      val focus = if (Build.VERSION.SDK_INT >= 26) AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
-        .setAudioAttributes(attributes).build() else null
+      val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+        .setAudioAttributes(attributes).build()
+      // 1.58.0: an answer to a capture keeps the capture's exclusive focus (other audio stays paused through the
+      // follow-up listening) instead of asking for its own MAY_DUCK focus.
+      val shared = !health && VoiceCaptureAudioFocus.extend(VoiceCaptureAudioFocus.Owner.ANSWER)
       var code = HealthCode.UNSUPPORTED
       var spoke = false
       try {
@@ -255,8 +258,7 @@ class AnswerSpeech(
             override fun onError(utteranceId: String?) { if (utteranceId == id) finished.trySend(false) }
           })
           code = HealthCode.NO_RESULT
-          if (Build.VERSION.SDK_INT >= 26) audio?.requestAudioFocus(focus!!)
-          else @Suppress("DEPRECATION") audio?.requestAudioFocus(null, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+          if (!shared) audio?.requestAudioFocus(focus)
           if (tts.speak(speech, TextToSpeech.QUEUE_FLUSH, null, id) != TextToSpeech.SUCCESS) return@withTimeoutOrNull false
           spoke = true
           finished.receive()
@@ -268,8 +270,8 @@ class AnswerSpeech(
       } finally {
         tts.stop()
         tts.shutdown()
-        if (Build.VERSION.SDK_INT >= 26) focus?.let { audio?.abandonAudioFocusRequest(it) }
-        else @Suppress("DEPRECATION") audio?.abandonAudioFocus(null)
+        if (shared) VoiceCaptureAudioFocus.release(VoiceCaptureAudioFocus.Owner.ANSWER)
+        else audio?.abandonAudioFocusRequest(focus)
         initialized.close()
         finished.close()
       }

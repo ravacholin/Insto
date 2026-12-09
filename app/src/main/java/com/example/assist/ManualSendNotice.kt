@@ -7,7 +7,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import androidx.core.net.toUri
-import android.os.Build
 import com.example.phone.InstinctProposalCenter
 import com.example.whatsapp.PhoneNumberUtils
 
@@ -33,7 +32,7 @@ object ManualSendNotice {
   private fun notify(app: Context, pkg: String, phone: String?, text: String): Boolean {
     if (!InstinctProposalCenter.canNotify(app, InstinctProposalCenter.NOTICE_CHANNEL_ID)) return false
     val manager = app.getSystemService(NotificationManager::class.java) ?: return false
-    if (Build.VERSION.SDK_INT >= 26) manager.createNotificationChannel(
+    manager.createNotificationChannel(
       NotificationChannel(CHANNEL_ID, "Insto · envíos sin confirmar", NotificationManager.IMPORTANCE_LOW).apply {
         description = "Aviso silencioso cuando Insto no pudo confirmar un envío automático por WhatsApp."
         setSound(null, null)
@@ -54,7 +53,6 @@ object ManualSendNotice {
           setContentIntent(open)
           addAction(Notification.Action.Builder(null, "Abrir chat", open).build())
         }
-        if (Build.VERSION.SDK_INT < 26) @Suppress("DEPRECATION") setPriority(Notification.PRIORITY_LOW)
       }.build()
     manager.notify(NOTIFICATION_ID, notification)
     chatDigits = digits

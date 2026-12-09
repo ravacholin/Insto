@@ -5,7 +5,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.service.voice.VoiceInteractionService
@@ -35,7 +34,7 @@ class PingVoiceInteractionSession(context: Context) : VoiceInteractionSession(co
   private var showId = 0L
   override fun onCreate() {
     super.onCreate()
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) setUiEnabled(false)
+    setUiEnabled(false)
     setDisabledShowContext(SHOW_WITH_ASSIST or SHOW_WITH_SCREENSHOT)
   }
 
@@ -72,11 +71,9 @@ class PingVoiceInteractionSession(context: Context) : VoiceInteractionSession(co
 object AssistantRoleHelper {
 
   fun isDefaultAssistant(context: Context): Boolean {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      val roleManager = context.getSystemService(RoleManager::class.java)
-      if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
-        return roleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)
-      }
+    val roleManager = context.getSystemService(RoleManager::class.java)
+    if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+      return roleManager.isRoleHeld(RoleManager.ROLE_ASSISTANT)
     }
     val current =
       Settings.Secure.getString(context.contentResolver, "assistant") ?: return false
@@ -85,11 +82,9 @@ object AssistantRoleHelper {
   }
 
   fun buildSetDefaultAssistantIntent(context: Context): Intent {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-      val roleManager = context.getSystemService(RoleManager::class.java)
-      if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
-        return roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)
-      }
+    val roleManager = context.getSystemService(RoleManager::class.java)
+    if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_ASSISTANT)) {
+      return roleManager.createRequestRoleIntent(RoleManager.ROLE_ASSISTANT)
     }
     return Intent(Settings.ACTION_VOICE_INPUT_SETTINGS)
   }

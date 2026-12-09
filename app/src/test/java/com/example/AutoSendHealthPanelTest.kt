@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 
 /** The panel's indicator and the manual path. Neither arms automatic sending. */
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class AutoSendHealthPanelTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
 

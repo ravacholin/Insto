@@ -27,7 +27,7 @@ import org.robolectric.annotation.Config
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingLocalLearningTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
   private var decisions = 0

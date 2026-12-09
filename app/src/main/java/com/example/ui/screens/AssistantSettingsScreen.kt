@@ -299,7 +299,7 @@ internal fun AssistantSettingsScreen(
       SettingsEntry("spotify", "Spotify", "Cuenta, reproducción y diagnóstico") {
         SpotifySettingsSection()
       },
-      SettingsEntry("proactive", "Sugerencias proactivas", "Escenas sugeridas y aviso de lluvia, solo con notificaciones") {
+      SettingsEntry("proactive", "Sugerencias proactivas", "Escenas sugeridas, aviso de lluvia y feriados, solo con notificaciones") {
         ProactiveSettingsSection()
       },
       SettingsEntry("reminders", "Recordatorios", "Avisos cuando pasa algo en el teléfono") {

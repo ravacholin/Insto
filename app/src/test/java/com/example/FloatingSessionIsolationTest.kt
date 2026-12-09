@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingSessionIsolationTest {
   private val app get() = ApplicationProvider.getApplicationContext<Application>()
   private val scheduler = TestCoroutineScheduler()

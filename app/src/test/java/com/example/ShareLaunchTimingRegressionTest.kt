@@ -12,7 +12,7 @@ import org.robolectric.shadows.ShadowSystemClock
 import java.time.Duration
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class ShareLaunchTimingRegressionTest {
   @After fun disarm() = AutoSendCoordinator.disarm()
 

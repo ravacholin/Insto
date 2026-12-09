@@ -36,7 +36,7 @@ import org.robolectric.annotation.Config
 /** Part B: a low-confidence transcription keeps the audio and never becomes a message to Instinct. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class DoubtfulTranscriptionFlowTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
 

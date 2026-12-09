@@ -30,7 +30,7 @@ import org.robolectric.Shadows.shadowOf
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 class FloatingHybridRoutingTest {
   @Before fun attachCurrentFileProviderRoots() {
     // FileProvider caches roots by authority, while Robolectric gives each test a new cacheDir.

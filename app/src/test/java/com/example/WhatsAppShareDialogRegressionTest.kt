@@ -20,7 +20,7 @@ import org.robolectric.annotation.LooperMode
 import org.robolectric.util.ReflectionHelpers
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [28])
+@Config(sdk = [33])
 @LooperMode(LooperMode.Mode.PAUSED)
 class WhatsAppShareDialogRegressionTest {
   private val pkg = "com.whatsapp"
@@ -42,8 +42,7 @@ class WhatsAppShareDialogRegressionTest {
   @Test fun nativeQuestionWithCustomButtonIdConfirmsOnceThenSendsTheAudioOnce() {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val disconnect = ConnectedAccessibility.start(app)
-    val service = ReflectionHelpers.getStaticField<PingAutoSendAccessibilityService>(
-      PingAutoSendAccessibilityService::class.java, "connectedInstance")
+    val service = PingAutoSendAccessibilityService.connectedForTest()!!
     val serviceShadow = shadowOf(service)
     try {
       serviceShadow.setRootInActiveWindow(screen(41, node("Previous screen")))
@@ -75,8 +74,7 @@ class WhatsAppShareDialogRegressionTest {
   @Test fun aDifferentRecipientNeverGetsAnAutomaticConfirmation() {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val disconnect = ConnectedAccessibility.start(app)
-    val service = ReflectionHelpers.getStaticField<PingAutoSendAccessibilityService>(
-      PingAutoSendAccessibilityService::class.java, "connectedInstance")
+    val service = PingAutoSendAccessibilityService.connectedForTest()!!
     try {
       shadowOf(service).setRootInActiveWindow(screen(41))
       AutoSendCoordinator.arm(pkg, recipientName = "Instinct", recipientPhone = "+447700900123",
