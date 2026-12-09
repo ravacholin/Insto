@@ -3504,96 +3504,35 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  fun openFloatingInstinct(onDispatched: () -> Unit) {
-    if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.screenshotSelected) return
-    clearScreenshot()
-    // Synchronous whenever preferences are loaded; during a cold start it waits without blocking.
-    viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-      val generation = floatingGeneration
-      val prefs = currentPrefs()
-      if (generation == floatingGeneration) openFloatingInstinct(prefs, onDispatched)
-    }
+  /** The panel's Instinct buttons: [InstinctChatPanel]. */
+  private val instinctChat: InstinctChatPanel by lazy {
+    InstinctChatPanel(getApplication(), viewModelScope, object : InstinctChatPanel.Host {
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override var pendingAudio: RecordedAudio?
+        get() = pendingFloatingAudio
+        set(value) { pendingFloatingAudio = value }
+      override var pendingTranscript: String?
+        get() = this@MainViewModel.pendingTranscript
+        set(value) { this@MainViewModel.pendingTranscript = value }
+      override val generation: Long get() = floatingGeneration
+      override suspend fun prefs() = currentPrefs()
+      override fun clearScreenshot() = this@MainViewModel.clearScreenshot()
+      override fun discardCapture() = floatingSession.discardCapture()
+      override fun stopCapture() = stopFloatingCapture(discard = true)
+      override fun dropSentRequest() = dropSentFloatingRequest()
+      override fun autoSendHealth(prefs: AssistantPreferences) = readAutoSendHealth(prefs)
+    })
   }
 
-  private fun openFloatingInstinct(prefs: AssistantPreferences, onDispatched: () -> Unit) {
-    val state = floatingState.value
-    if (state.mode == FloatingMode.SENDING) return
-    val app = getApplication<Application>()
-    val contact = prefs.pinnedContact
-    if (contact == null) {
-      floatingState.value = state.copy(error = "Configurá el contacto de Instinct para abrir WhatsApp.")
-      return
-    }
-    // After a voice request the text is its transcript: the button sends it instead of only opening the chat.
-    val text = floatingInstinctText(state)
-    val result = when {
-      text.isBlank() -> WhatsAppDispatcher.openWhatsAppChat(app, contact.phoneNumber, prefs.preferredFlavor)
-      PingAutoSendAccessibilityService.isEnabled(app) && PingAutoSendAccessibilityService.isConnected() ->
-        WhatsAppDispatcher.sendWhatsAppText(app, contact.phoneNumber, text, prefs.preferredFlavor,
-          isAutoSendServiceEnabled = true, recipientName = contact.displayName)
-      else -> WhatsAppDispatcher.openWhatsAppTextDraft(app, contact.phoneNumber, text, prefs.preferredFlavor)
-    }
-    if (result is DispatchResult.Error) {
-      floatingState.value = state.copy(error = result.message)
-      return
-    }
-    floatingSession.discardCapture()
-    if (text.isNotBlank()) dropSentFloatingRequest()
-    com.example.phone.ActionRepeatMemory.markOther()
-    floatingState.value = state.copy(mode = FloatingMode.SENDING, error = null)
-    onDispatched()
-  }
+  fun openFloatingInstinct(onDispatched: () -> Unit) = instinctChat.open(onDispatched)
 
   /**
    * The manual path when automatic sending needs review: opens the Instinct chat with the prepared text or audio and
    * never arms the accessibility service. After an uncertain send it only opens the chat, so nothing is sent twice.
    */
-  fun openFloatingInstinctManually(onDispatched: () -> Unit) {
-    if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.screenshotSelected) return
-    clearScreenshot()
-    viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-      val generation = floatingGeneration
-      val prefs = currentPrefs()
-      if (generation == floatingGeneration) openFloatingInstinctManually(prefs, onDispatched)
-    }
-  }
-
-  private fun openFloatingInstinctManually(prefs: AssistantPreferences, onDispatched: () -> Unit) {
-    val state = floatingState.value
-    if (state.mode == FloatingMode.SENDING) return
-    val app = getApplication<Application>()
-    val contact = prefs.pinnedContact ?: run {
-      floatingState.value = state.copy(error = "Configurá el contacto de Instinct para abrir WhatsApp.")
-      return
-    }
-    val audio = pendingFloatingAudio
-    val text = floatingInstinctText(state)
-    // A tap that beats the background read of the health still honours an uncertain last send (same as before).
-    val reviewOnly = (state.autoSendHealth ?: readAutoSendHealth(prefs))?.lastUncertain == true
-    val result = when {
-      reviewOnly || text.isBlank() && audio == null ->
-        WhatsAppDispatcher.openWhatsAppChat(app, contact.phoneNumber, prefs.preferredFlavor)
-      text.isBlank() && audio != null -> WhatsAppDispatcher.sendWhatsAppAudio(app, contact.phoneNumber, audio.file,
-        prefs.preferredFlavor, isAutoSendServiceEnabled = false, mimeType = audio.mimeType)
-      else -> WhatsAppDispatcher.openWhatsAppTextDraft(app, contact.phoneNumber, text, prefs.preferredFlavor)
-    }
-    if (result is DispatchResult.Error) {
-      floatingState.value = state.copy(error = result.message)
-      return
-    }
-    if (reviewOnly) { onDispatched(); return } // The prepared request stays here; the user decides after checking.
-    stopFloatingCapture(discard = true)
-    if (result is DispatchResult.AudioDispatched) pendingFloatingAudio = null // WhatsApp owns the shared file now.
-    else if (text.isNotBlank()) dropSentFloatingRequest()
-    com.example.phone.ActionRepeatMemory.markOther()
-    pendingTranscript = null
-    floatingState.value = state.copy(mode = FloatingMode.SENDING, error = null)
-    onDispatched()
-  }
-
-  /** What the Instinct buttons send: the typed text or, after a voice request, its transcript. */
-  private fun floatingInstinctText(state: FloatingAssistantState): String =
-    state.text.ifBlank { state.transcript ?: pendingTranscript.orEmpty() }
+  fun openFloatingInstinctManually(onDispatched: () -> Unit) = instinctChat.openManually(onDispatched)
 
   /** The transcript was sent as text: its retained audio is no longer needed. */
   private fun dropSentFloatingRequest() {
