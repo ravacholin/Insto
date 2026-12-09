@@ -125,6 +125,32 @@ object Holidays {
     return Notice(holiday, nextAlarm.hour, nextAlarm.minute)
   }
 
+  /** The evening before a working day without an alarm (1.61.0): the reverse of [Notice]. */
+  data class MissingAlarm(val date: LocalDate) {
+    /** The date the notice is for: at most one per day. */
+    val key: String get() = date.toString()
+    val text: String get() = "Mañana (${day(date)}) es día laborable y no tenés ninguna alarma puesta."
+  }
+
+  /** Monday to Friday and not in the list, whatever its kind (a «puente» or a «día no laborable» is not a working day). */
+  fun workday(list: List<Holiday>, date: LocalDate): Boolean =
+    date.dayOfWeek != DayOfWeek.SATURDAY && date.dayOfWeek != DayOfWeek.SUNDAY && on(list, date).isEmpty()
+
+  /**
+   * The evening before a working day, from [noticeMinute] until midnight, when the phone knows no alarm for tomorrow:
+   * none at all, or the next one after tomorrow. Only when the list has tomorrow's year ([years]): without it, tomorrow
+   * could be a holiday. An alarm later today hides whether there is one tomorrow, so it says nothing then. Never twice
+   * for the same day ([lastNotified]).
+   */
+  fun missingAlarm(list: List<Holiday>, years: Set<Int>, now: LocalDateTime, noticeMinute: Int, nextAlarm: LocalDateTime?,
+    lastNotified: String): MissingAlarm? {
+    if (now.hour * 60 + now.minute < noticeMinute) return null
+    val tomorrow = now.toLocalDate().plusDays(1)
+    if (tomorrow.year !in years || !workday(list, tomorrow) || tomorrow.toString() == lastNotified) return null
+    if (nextAlarm != null && !nextAlarm.toLocalDate().isAfter(tomorrow)) return null
+    return MissingAlarm(tomorrow)
+  }
+
   /** When to look again: today's notice time if it has not come yet, otherwise tomorrow's. */
   fun nextNoticeCheck(now: LocalDateTime, noticeMinute: Int): LocalDateTime {
     val today = now.toLocalDate().atStartOfDay().plusMinutes(noticeMinute.toLong())
@@ -165,7 +191,10 @@ sealed interface HolidayQuestion {
 
   companion object {
     private val lead = "(?:che |decime |sabes |sabes si |me decis |me decis si )?"
-    private val next = Regex("^$lead(?:cuando|que dia) (?:es|cae|hay) (?:el )?proximo feriado$|^(?:cual es )?el proximo feriado$|^proximo feriado$")
+    private val next = Regex("^$lead(?:cuando|que dia) (?:es|cae|hay|toca) (?:el )?(?:proximo|siguiente) feriado$|" +
+      "^$lead(?:cuando|que dia) (?:es|cae|hay|toca) (?:un )?feriado$|^$lead(?:cual|que) es el (?:proximo|siguiente) feriado$|" +
+      "^$lead(?:cuanto|cuantos dias) (?:falta|faltan) (?:para )?(?:el )?(?:proximo|siguiente) feriado$|" +
+      "^$lead(?:que|cual) (?:es el )?feriado (?:viene|sigue)$|^(?:el )?(?:proximo|siguiente) feriado$")
     private val day = Regex("^$lead(?:(hoy|manana|pasado manana) es feriado|es feriado (hoy|manana|pasado manana))$")
     private val weekday = Regex("^$lead(?:el )?(lunes|martes|miercoles|jueves|viernes|sabado|domingo)(?: que viene)? es feriado$|" +
       "^${lead}es feriado el (lunes|martes|miercoles|jueves|viernes|sabado|domingo)(?: que viene)?$")

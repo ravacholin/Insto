@@ -327,6 +327,8 @@ data class ProactiveState(
   val rainRetryOffline: Boolean = false,
   /** 1.58.0: the holiday (its date) whose evening notice was already posted: at most one per holiday. */
   val holidayNotified: String = "",
+  /** 1.61.0: the working day (its date) whose «no tenés alarma» notice was already posted: at most one per day. */
+  val workdayNotified: String = "",
 ) {
   /** Today's retry, still pending. */
   fun rainRetryPending(today: String): Boolean = rainRetryDay == today && rainRetryAt > 0L
@@ -364,7 +366,7 @@ data class ProactiveState(
     .put("suggested", JSONArray(suggested.toList())).put("dismissed", JSONArray(dismissed.toList()))
     .put("endedAt", JSONObject(endedAt)).put("presence", JSONObject(presence)).put("rainDay", rainDay)
     .put("rainRetryDay", rainRetryDay).put("rainRetryAt", rainRetryAt).put("rainRetryOffline", rainRetryOffline)
-    .put("holidayNotified", holidayNotified)
+    .put("holidayNotified", holidayNotified).put("workdayNotified", workdayNotified)
     .apply {
       current?.let { put("current", JSONObject().put("scene", it.scene).put("defaultMinutes", it.defaultMinutes)
         .put("validUntil", it.validUntil).apply { it.endsAt?.let { end -> put("endsAt", end) } }) }
@@ -382,7 +384,8 @@ data class ProactiveState(
       }?.takeIf { it.scene.isNotBlank() }
       return ProactiveState(o.optString("day"), o.optInt("sceneShown"), strings("suggested"), strings("dismissed"),
         longs("endedAt"), longs("presence"), current, o.optString("rainDay"), o.optString("rainRetryDay"),
-        o.optLong("rainRetryAt"), o.optBoolean("rainRetryOffline"), o.optString("holidayNotified"))
+        o.optLong("rainRetryAt"), o.optBoolean("rainRetryOffline"), o.optString("holidayNotified"),
+        o.optString("workdayNotified"))
     }
 
     /** «2026-12-07» in [zone]. */
