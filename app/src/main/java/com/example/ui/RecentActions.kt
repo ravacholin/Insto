@@ -21,6 +21,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 /**
@@ -66,6 +68,8 @@ data class RecentActions(
     val fields: List<com.example.phone.CommandEditor.Field>,
     /** Its date already passed: it is edited, never repeated as it was. */
     val stale: Boolean,
+    val lastAt: Long = 0L,
+    val query: Boolean = false,
   ) {
     val count: Int get() = runs.size
     val ids: List<String> get() = runs.map { it.id }
@@ -186,7 +190,12 @@ internal object RecentActionsModel {
         canPin = PanelHistoryPolicy.pinnable(latest.command) && key !in pinned,
         pinnedRoutineId = pinned[key],
         fields = CommandEditor.fields(latest.command, zone),
-        stale = stale)
+        stale = stale,
+        lastAt = latest.at,
+        query = latest.command.let {
+          it is PhoneCommand.Platform && (com.example.phone.WorkflowRunner.isWeatherQuery(it) ||
+            it.action in setOf(PlatformAction.CALENDAR_AGENDA, PlatformAction.CALENDAR_QUERY, PlatformAction.BATTERY))
+        })
     }
     val days = groups.groupBy { (at, _) -> RecentActionsText.day(at, now, zone) }
       .map { (label, list) -> RecentActions.Day(label, list.map { it.second }) }
@@ -231,6 +240,10 @@ internal class RecentActionsController(
    */
   private var generation = 0L
   private var open = false
+  private val homeOwners = mutableSetOf<String>()
+  private val homeState = MutableStateFlow<RecentActions?>(null)
+  val home = homeState.asStateFlow()
+  private val visible get() = open || homeOwners.isNotEmpty()
   private var loading: Job? = null
   /** The last list shown, so a message or a refresh keeps it while the next load runs. */
   private var shown: RecentActions? = null
@@ -239,15 +252,15 @@ internal class RecentActionsController(
   private var lastValid: Snapshot? = null
 
   /** The open history's generation, or null while closed: a tap carries it across its suspensions. */
-  fun token(): Long? = generation.takeIf { open }
+  fun token(): Long? = generation.takeIf { visible }
 
   /** Whether [token] is still the history on screen (nothing closed or reopened it meanwhile). */
-  fun isCurrent(token: Long): Boolean = open && token == generation
+  fun isCurrent(token: Long): Boolean = visible && token == generation
 
   fun open(message: String? = null) {
     if (!open) {
+      if (!visible) generation++
       open = true
-      generation++
       lastValid?.takeIf { it.revision == Revision() }?.let { publish(it.recent.copy(message = message)) }
     }
     reload(message)
@@ -255,17 +268,40 @@ internal class RecentActionsController(
 
   /** A short message on the open history, without reloading it; nothing when it is closed. */
   fun note(message: String) {
-    if (!open) return
+    if (!visible) return
     shown?.let { publish(it.copy(message = message)) } ?: reload(message)
   }
 
+  fun homeVisible(owner: String, visible: Boolean) {
+    if (visible) {
+      if (homeOwners.add(owner) && homeOwners.size == 1) {
+        generation++
+        lastValid?.takeIf { it.revision == Revision() }?.let { publish(it.recent) }
+      }
+    } else if (homeOwners.remove(owner) && homeOwners.isEmpty()) {
+      generation++
+      homeState.value = null
+      if (open) reload() else clearShown()
+    }
+  }
+
+  fun refreshHome() {
+    if (homeOwners.isNotEmpty()) reload()
+  }
+
   fun close() {
+    if (open) {
+      open = false
+      generation++
+      if (homeOwners.isEmpty()) clearShown() else reload()
+    }
+    show(null)
+  }
+
+  private fun clearShown() {
     loading?.cancel()
     loading = null
-    open = false
-    generation++
     shown = null
-    show(null)
   }
 
   /** Loads again for the open history; the previous load, if any, is cancelled and its result ignored. */
@@ -300,7 +336,8 @@ internal class RecentActionsController(
 
   private fun publish(recent: RecentActions) {
     shown = recent
-    show(recent)
+    if (open) show(recent)
+    if (homeOwners.isNotEmpty()) homeState.value = recent
   }
 
   private fun load(): RecentActions =
@@ -337,11 +374,23 @@ internal class RecentActionsController(
   fun pin(id: String) = change {
     withContext(io) {
       val command = PanelHistory.entry(app, id)?.command ?: return@withContext "Esa acción ya no está en el historial."
-      when (val pin = PanelHistory.pin(app, command)) {
-        is PanelHistory.Pin.Pinned -> "Fijada como «${pin.name}»."
-        is PanelHistory.Pin.Refused -> pin.reason
-      }
+      pinMessage(PanelHistory.pin(app, command))
     }
+  }
+
+  fun pinRoutine(id: String) = change { withContext(io) { pinMessage(PanelHistory.pinRoutine(app, id)) } }
+
+  fun pinScene(id: String) = change {
+    withContext(io) {
+      val scene = com.example.phone.SceneStore(app).read().firstOrNull { it.id == id }
+        ?: return@withContext "Esa escena ya no existe."
+      pinMessage(PanelHistory.pin(app, PhoneCommand.Scene(scene.name)))
+    }
+  }
+
+  private fun pinMessage(pin: PanelHistory.Pin): String = when (pin) {
+    is PanelHistory.Pin.Pinned -> "Fijada como «${pin.name}»."
+    is PanelHistory.Pin.Refused -> pin.reason
   }
 
   fun unpin(id: String) = change {

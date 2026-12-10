@@ -1,6 +1,9 @@
 package com.example.phone
 
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -41,7 +44,7 @@ class ConfiguredRoutineStore(private val legacy: File) {
         val recovered = decodeState(backup)
         check(DurableFiles.setAside(file, error) != null) { "No se pudo apartar la configuración dañada" }
         writeAtomically(file, backup, "insto-routines-")
-        revision++
+        revisions.update { it + 1 }
         recovered
       }
     }
@@ -50,7 +53,7 @@ class ConfiguredRoutineStore(private val legacy: File) {
       val backup = previous.readText()
       val recovered = decodeState(backup)
       writeAtomically(file, backup, "insto-routines-")
-      revision++
+      revisions.update { it + 1 }
       return@synchronized recovered
     }
     val routines = if (legacy.exists()) decode(legacy.readText()) else emptyList()
@@ -82,7 +85,7 @@ class ConfiguredRoutineStore(private val legacy: File) {
     decodeState(data)
     // Commit the primary first. A failed or interrupted mirror never makes an uncommitted change visible.
     writeAtomically(file, data, "insto-routines-")
-    revision++
+    revisions.update { it + 1 }
     // 1.48.0: the names a saved routine answers to by voice follow every change (a save, an import, a restore).
     RoutineVoice.publish(snapshot.routines)
     runCatching { writeAtomically(previous, data, "insto-routines-") }
@@ -111,8 +114,9 @@ class ConfiguredRoutineStore(private val legacy: File) {
      * import and a restore never interleave their read and write, so none overwrites another's change.
      */
     val LOCK = Any()
-    @Volatile var revision = 0L
-      private set
+    private val revisions = MutableStateFlow(0L)
+    internal val updates = revisions.asStateFlow()
+    val revision: Long get() = revisions.value
     private const val MAX_ENCODED_LENGTH = 65536 + 50 * 50
 
     fun decode(text:String):List<ConfiguredRoutine> {

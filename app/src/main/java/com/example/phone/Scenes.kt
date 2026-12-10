@@ -3,6 +3,10 @@ package com.example.phone
 import android.content.Context
 import android.util.AtomicFile
 import java.io.File
+import java.io.FileNotFoundException
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import java.util.Locale
 import org.json.JSONArray
 import org.json.JSONObject
@@ -114,7 +118,13 @@ object SceneCodec {
   fun decode(text: String?): List<SceneDefinition> {
     if (text.isNullOrBlank()) return emptyList()
     val array = runCatching { JSONArray(text) }.getOrNull() ?: return emptyList()
-    return (0 until array.length()).mapNotNull { i ->
+    return decodeArray(array)
+  }
+
+  internal fun decodeStrict(text: String): List<SceneDefinition> = decodeArray(JSONArray(text))
+
+  private fun decodeArray(array: JSONArray): List<SceneDefinition> =
+    (0 until array.length()).mapNotNull { i ->
       val o = array.optJSONObject(i) ?: return@mapNotNull null
       val name = o.optString("name").trim().takeIf { it.isNotEmpty() && it.length <= 60 } ?: return@mapNotNull null
       val aliases = o.optJSONArray("aliases")?.let { a -> (0 until a.length()).map { a.optString(it).trim() } }.orEmpty()
@@ -129,7 +139,6 @@ object SceneCodec {
       SceneDefinition(o.optString("id").ifBlank { "scene-$i" }, name, aliases, steps.take(MAX_STEPS), suggest,
         o.optInt("defaultMinutes", 0).coerceIn(0, 1440))
     }.take(MAX_SCENES)
-  }
 
   fun step(step: SceneStep): JSONObject = when (step) {
     is SceneStep.Dnd -> JSONObject().put("type", "dnd").put("on", step.on).put("exceptions", step.exceptions)
@@ -222,8 +231,14 @@ class SceneStore(context: Context) {
   private val app = context.applicationContext
   private val file = AtomicFile(File(app.filesDir, "scenes.json"))
 
-  fun read(): List<SceneDefinition> = synchronized(LOCK) {
-    runCatching { SceneCodec.decode(file.readFully().toString(Charsets.UTF_8)) }.getOrDefault(emptyList())
+  fun read(): List<SceneDefinition> = runCatching { readStrict() }.getOrDefault(emptyList())
+
+  internal fun readStrict(): List<SceneDefinition> = synchronized(LOCK) {
+    try {
+      SceneCodec.decodeStrict(file.readFully().toString(Charsets.UTF_8))
+    } catch (_: FileNotFoundException) {
+      emptyList()
+    }
   }
 
   fun find(name: String): SceneDefinition? {
@@ -232,22 +247,38 @@ class SceneStore(context: Context) {
   }
 
   fun save(scenes: List<SceneDefinition>) {
-    synchronized(LOCK) {
-      val out = file.startWrite()
-      try {
-        out.write(SceneCodec.encode(scenes.take(SceneCodec.MAX_SCENES)).toByteArray(Charsets.UTF_8))
-        file.finishWrite(out)
-      } catch (e: Exception) {
-        file.failWrite(out)
-        throw e
-      }
-    }
-    publish(scenes)
+    synchronized(LOCK) { write(scenes) }
     runCatching { InstinctCatalogPublisher.changed(app) }
   }
 
+  /** Applied under the same lock as writes from Ajustes or restore. */
+  internal fun edit(id: String, change: (SceneDefinition) -> SceneDefinition?): Boolean {
+    synchronized(LOCK) {
+      val current = readStrict()
+      val original = current.firstOrNull { it.id == id } ?: return false
+      val next = change(original)
+      if (next != original) write(current.mapNotNull { if (it.id == id) next else it })
+    }
+    runCatching { InstinctCatalogPublisher.changed(app) }
+    return true
+  }
+
+  private fun write(scenes: List<SceneDefinition>) {
+    val saved = scenes.take(SceneCodec.MAX_SCENES)
+    val out = file.startWrite()
+    try {
+      out.write(SceneCodec.encode(saved).toByteArray(Charsets.UTF_8))
+      file.finishWrite(out)
+    } catch (e: Exception) {
+      file.failWrite(out)
+      throw e
+    }
+    publish(saved)
+    changes.update { it + 1 }
+  }
+
   /** Loads the grammar's names at start. */
-  fun warm() = publish(read())
+  fun warm() = synchronized(LOCK) { publish(read()) }
 
   private fun publish(scenes: List<SceneDefinition>) {
     SceneParser.entries = scenes.map(SceneParser::entry)
@@ -255,5 +286,7 @@ class SceneStore(context: Context) {
 
   companion object {
     private val LOCK = Any()
+    private val changes = MutableStateFlow(0L)
+    internal val updates = changes.asStateFlow()
   }
 }

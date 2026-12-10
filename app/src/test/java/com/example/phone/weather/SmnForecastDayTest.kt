@@ -3,7 +3,12 @@ package com.example.phone.weather
 import com.example.phone.InfoAnswer
 import java.math.BigDecimal
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
@@ -88,6 +93,28 @@ class SmnForecastDayTest {
   @Test fun ws1LentoPeroDentroDelPlazoTienePreferencia() = runBlocking {
     val (service, _) = service { url -> if (url.startsWith(API)) { delay(100); json(official) } else smn(url) }
     assertEquals(WeatherSource.SMN, service.forecastDay(place, ForecastDay.TODAY, catalog).source)
+  }
+
+  @Test fun overlappingReadersShareOneDownloadAndCancelIndependently() = runBlocking {
+    withTimeout(3_000) {
+      val started = CompletableDeferred<Unit>()
+      val canAnswer = CompletableDeferred<Unit>()
+      val (service, transport) = service { url ->
+        if (url.startsWith(API)) {
+          started.complete(Unit)
+          canAnswer.await()
+        }
+        smn(url)
+      }
+      val leaving = async { service.forecast(4864, refresh = false) }
+      started.await()
+      val staying = async(start = CoroutineStart.UNDISPATCHED) { service.forecast(4864, refresh = false) }
+      leaving.cancelAndJoin()
+      canAnswer.complete(Unit)
+      val reply = staying.await()
+      assertEquals(reply, service.forecast(4864, refresh = false))
+      assertEquals(1, transport.count(API))
+    }
   }
 
   @Test fun conWs1EnEnfriamientoNiSeLoPide() = runBlocking {

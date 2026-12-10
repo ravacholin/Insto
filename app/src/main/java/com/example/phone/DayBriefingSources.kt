@@ -26,7 +26,9 @@ internal object DayBriefingSources {
       val until = CalendarSelection.iso((today.clone() as Calendar).apply { add(Calendar.DAY_OF_MONTH, 2) })
       DayBriefing.Agenda.Events(DeviceCalendar(app.contentResolver, today).find(CalendarSelection(from = from, until = until))
         .map { DayBriefing.Event(it.id, it.title, it.begin, it.end, it.allDay) })
-    }.getOrDefault(DayBriefing.Agenda.NoAccess)
+    }.getOrElse { error ->
+      if (error is SecurityException) DayBriefing.Agenda.NoAccess else DayBriefing.Agenda.Unavailable
+    }
     val nextAlarm = runCatching { app.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime }.getOrNull()
     val mode = runCatching { TemporaryModeManager(app).read()?.let { it.kind to it.expiresAt } }.getOrNull()
     val timers = runCatching {

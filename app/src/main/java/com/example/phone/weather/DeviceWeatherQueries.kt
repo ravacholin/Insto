@@ -14,6 +14,9 @@ import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -37,6 +40,8 @@ internal class DeviceWeatherQueries(
   private val android = AndroidWeatherLocation(context)
   private val fixes = fixResolver ?: WeatherFixResolver(policy, clock, SystemClock::elapsedRealtime, android::permitted, android::last, android::current)
   private val modes = Mutex()
+  private val locationChanges = MutableStateFlow(0L)
+  val locationUpdates = locationChanges.asStateFlow()
   private val bundledStations by lazy {
     context.assets.open("smn-stations.tsv").bufferedReader().useLines { rows ->
       rows.filterNot { it.startsWith("#") }.map { row ->
@@ -83,7 +88,10 @@ internal class DeviceWeatherQueries(
         "end" -> current.endTravel()
         else -> current
       }
-      if (next != saved) store.update(next::writeTo)
+      if (next != saved) {
+        store.update(next::writeTo)
+        locationChanges.update { it + 1 }
+      }
       next
     }
     if (operation == "status") return@withContext status(state)
@@ -159,7 +167,10 @@ internal class DeviceWeatherQueries(
     modes.withLock {
       val saved = store.get(JSONObject::modeState)
       val next = saved.effective(clock()).select(mode)
-      if (next != saved) store.update(next::writeTo)
+      if (next != saved) {
+        store.update(next::writeTo)
+        locationChanges.update { it + 1 }
+      }
     }
   }
 

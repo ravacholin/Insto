@@ -131,7 +131,10 @@ object RoutineDemonstration {
 
   /** The demonstrated routines, for Ajustes and the voice grammar. */
   fun demonstrated(store: ConfiguredRoutineStore): List<ConfiguredRoutine> =
-    runCatching { store.read() }.getOrDefault(emptyList()).filter { it.origin == RoutineOrigin.USER_DEMONSTRATED }
+    runCatching { demonstratedStrict(store) }.getOrDefault(emptyList())
+
+  internal fun demonstratedStrict(store: ConfiguredRoutineStore): List<ConfiguredRoutine> =
+    store.read().filter { it.origin == RoutineOrigin.USER_DEMONSTRATED }
 }
 
 /** What «guardá eso como…» and «borrá la rutina…» ask for. */

@@ -810,9 +810,14 @@ class MainViewModel @JvmOverloads constructor(
       geminiReady = { GeminiSettings(getApplication()).isEnabled() },
       extractor = com.example.context.ContextExtractionClient({ GeminiSettings(getApplication()).readKey() }))
   }
+  internal data class LastInfoAnswer(val answer: com.example.phone.InfoAnswer, val shownAt: Long)
+  private val lastInfo = MutableStateFlow<LastInfoAnswer?>(null)
+  internal val lastInfoAnswer: StateFlow<LastInfoAnswer?> = lastInfo
+
   @Suppress("unused") private val answerReader = AnswerReader(viewModelScope, floatingState, answerSpeech,
     speakableCard = { actionResults.speakable(it.id) || chains.owns(it) }, briefing = com.example.phone.DayBriefing::isBriefing,
-    onSpoken = { followUps.afterSpoken() })
+    onSpoken = { followUps.afterSpoken() },
+    onInfoAnswer = { lastInfo.value = LastInfoAnswer(it, System.currentTimeMillis()) })
   private val phoneExecutor = PhoneActionExecutor(application, preferredMediaPackage = operationalContext::preferredMediaPackage)
   private val conversation = ConversationSession()
   private val groqInterpreter = com.example.phone.GroqIntentVerifier({ GroqKeyStore(application).readValue() })
@@ -1208,6 +1213,12 @@ class MainViewModel @JvmOverloads constructor(
 
   /** Recent actions and quick actions, from the panel's discreet button. */
   fun openRecentActions() = history.openRecentActions()
+
+  internal val inicioHistory get() = recentActions.home
+  internal fun inicioHistoryVisible(owner: String, visible: Boolean) = recentActions.homeVisible(owner, visible)
+  internal fun refreshInicioHistory() = recentActions.refreshHome()
+  internal fun pinInicioRoutine(id: String) = recentActions.pinRoutine(id)
+  internal fun pinInicioScene(id: String) = recentActions.pinScene(id)
 
   /** From the home screen («Acciones recientes»): the history, silently ([HistoryActions.openRecentActionsFromHome]). */
   fun openRecentActionsFromHome() = history.openRecentActionsFromHome()
