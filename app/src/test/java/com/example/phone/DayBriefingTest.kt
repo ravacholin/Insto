@@ -51,6 +51,15 @@ class DayBriefingTest {
   @Test fun `without the calendar permission it says so`() {
     val card = DayBriefing.build(BriefingDay.TODAY, at(7, 8), zone, DayBriefing.Sources(agenda = DayBriefing.Agenda.NoAccess))
     assertEquals(DayBriefing.NO_CALENDAR, card.rows.single().text)
+    assertTrue(card.rows.single().action != null)
+  }
+
+  @Test fun `the weather notes open the forecast like the weather line`() {
+    val card = DayBriefing.build(BriefingDay.TODAY, at(7, 8), zone, DayBriefing.Sources(
+      weather = "Máxima 28 °C", weatherNotes = listOf("Alerta amarilla por tormentas · SMN")))
+    assertEquals(2, card.rows.size)
+    assertEquals(card.rows.first().action, card.rows.last().action)
+    assertTrue(card.rows.last().action != null)
   }
 
   @Test fun `after 18 the rest of the day and tomorrow's first item`() {
