@@ -106,9 +106,10 @@ class PendingRequestStore internal constructor(private val dir: File, private va
     val id = UUID.randomUUID().toString()
     val name = audio?.let { id + "." + (it.extension.ifEmpty { "audio" }) }
     try {
+      val current = list()
       if (audio != null) { audioDir.mkdirs(); audio.copyTo(File(audioDir, name!!), overwrite = true) }
       val request = PendingRequests.Request(id, clock(), reason, name, mimeType, text?.takeIf { audio == null })
-      val (kept, _) = PendingRequests.add(list(), request, clock())
+      val (kept, _) = PendingRequests.add(current, request, clock())
       save(kept)
       sweep(kept)
       request
@@ -132,13 +133,13 @@ class PendingRequestStore internal constructor(private val dir: File, private va
     synchronized(DurableFiles.lockFor(file)) {
       val all = list()
       val request = PendingRequests.toRun(all, id, clock(), confirmedByTap = true) ?: return null
-      val copy = if (request.audio == null) null else {
-        val source = audioOf(request) ?: return null
+      val source = if (request.audio == null) null else audioOf(request) ?: return null
+      val copy = source?.let {
         workDir.mkdirs()
-        File(workDir, "pendiente-" + source.name)
+        File(workDir, "pendiente-" + it.name)
       }
       try {
-        if (copy != null) requireNotNull(audioOf(request)).copyTo(copy, overwrite = true)
+        if (source != null && copy != null) source.copyTo(copy, overwrite = true)
         val kept = all.filterNot { it.id == id }
         save(kept)
         sweep(kept)
