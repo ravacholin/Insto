@@ -1,36 +1,47 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.DropdownMenu
-import com.example.ui.theme.DropdownMenuItem
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.HorizontalDivider
@@ -41,39 +52,40 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import androidx.compose.runtime.State
 import androidx.compose.runtime.NonRestartableComposable
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -89,12 +101,17 @@ import com.example.ui.FloatingAssistantState
 import com.example.ui.FloatingMode
 import com.example.ui.MainViewModel
 import com.example.ui.NowStrip
+import com.example.ui.PhaseHaptic
 import com.example.ui.RecentActions
+import com.example.ui.components.MenuOption
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.TracedTextField
+import com.example.ui.playHapticNow
+import com.example.ui.theme.Ash
 import com.example.ui.theme.Cascade
+import com.example.ui.theme.HOLD_TO_CONFIRM_MILLIS
+import com.example.ui.theme.HOLD_TO_CONFIRM_STATE
 import com.example.ui.theme.cascadeIn
-import com.example.ui.theme.HoldToConfirmButton
 import com.example.ui.theme.InstoIndication
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.rememberCascade
@@ -122,8 +139,9 @@ internal object InicioSpacing {
 
 private val inicioIdleModes = setOf(FloatingMode.IDLE, FloatingMode.TYPING)
 
+/** 1.64.0: the first tab reads «Hoy»; the enum keeps its name, so test tags and requests do not change. */
 enum class InicioTab(val label: String) {
-  INICIO("Inicio"), NOTAS("Notas"), RUTINAS("Rutinas"), INSTINCT("Instinct"), APRENDER("Aprender")
+  INICIO("Hoy"), NOTAS("Notas"), RUTINAS("Rutinas"), INSTINCT("Instinct"), APRENDER("Aprender")
 }
 
 /**
@@ -133,6 +151,9 @@ enum class InicioTab(val label: String) {
  *
  * Painted from local data first (Ahora, Para decidir, Bitácora); the SMN and Instinct come after, off the main thread,
  * into places already laid out, so nothing moves.
+ *
+ * 1.64.0: HOY is the front page, the top bar shows the time, the tabs carry their pending numbers, each tab updates
+ * by pulling it down, and once HOY scrolls away a short line under the tabs keeps the day in view.
  */
 @Composable
 fun InicioScreen(
@@ -183,8 +204,11 @@ fun InicioScreen(
   val cascade = if (showSections) rememberCascade(settled) else Cascade.Still
   val signals = rememberInicioSignals(visible, resumed)
   val date = rememberInicioDate(visible, resumed, signals.time)
+  val clock = rememberMinuteClock(visible, resumed, signals.time)
+  val badges = remember { InicioBadges() }
+  val missed = rememberMissedCount(visible, resumed)
   val pendingHome by remember(assistant) { derivedStateOf { assistant.value.pendingRequest != null } }
-  val pendingInstinct by remember(assistant) { derivedStateOf { assistant.value.proposalsWaiting > 0 } }
+  val proposalsWaiting by remember(assistant) { derivedStateOf { assistant.value.proposalsWaiting } }
   val historyVisible = visible && (settled == InicioTab.INICIO.ordinal || settled == InicioTab.RUTINAS.ordinal)
   DisposableEffect(viewModel, ownerId, historyVisible) {
     viewModel.inicioHistoryVisible(ownerId, historyVisible)
@@ -196,6 +220,10 @@ fun InicioScreen(
       .collect { viewModel.refreshInicioHistory() }
   }
   val notes = rememberInicioNotes(visible && settled == InicioTab.NOTAS.ordinal && !(searching && query.isNotBlank()), resumed)
+  val showInHoy: (String) -> Unit = { key ->
+    destination = key
+    scope.launch { select(InicioTab.INICIO) }
+  }
 
   InicioAssistantSurface(
     viewModel = viewModel,
@@ -221,6 +249,7 @@ fun InicioScreen(
           onCollapse = onCollapse,
           motion = motion,
           reduced = reduced,
+          clock = clock,
         )
       }
     },
@@ -241,30 +270,52 @@ fun InicioScreen(
         }
       } else {
         Box(Modifier.inicioExpand(motion, reduced)) {
-          InicioTabs(pager, pendingHome, pendingInstinct) { tab ->
-            destination = null
-            scope.launch { select(tab) }
-          }
+          InicioWords(
+            labels = remember { InicioTab.entries.map { it.label } },
+            selected = pager.currentPage,
+            position = { if (reduced) pager.currentPage.toFloat() else pager.currentPage + pager.currentPageOffsetFraction },
+            tag = { "inicio_tab_${InicioTab.entries[it].name.lowercase()}" },
+            onSelect = { index ->
+              destination = null
+              scope.launch { select(InicioTab.entries[index]) }
+            },
+            modifier = Modifier.padding(vertical = 4.dp),
+            badges = { index ->
+              when (InicioTab.entries[index]) {
+                InicioTab.INICIO -> maxOf(badges.decisions, if (pendingHome) 1 else 0)
+                InicioTab.INSTINCT -> proposalsWaiting + badges.questions
+                InicioTab.APRENDER -> missed
+                else -> 0
+              }
+            },
+          )
         }
-        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().padding(top = 8.dp),
-          key = { InicioTab.entries[it].name }) { page ->
-          val tab = InicioTab.entries[page]
-          val selected = page == settled
-          val active = selected && visible
-          val rows = InicioRows()
-          when (tab) {
-            InicioTab.INICIO -> MainSection(rows, viewModel, assistant, active, resumed, date, signals, decisionsChanged,
-              changed = { decisionsChanged++ }, motion = motion, reduced = reduced, destination = destination)
-            InicioTab.NOTAS -> NotesSection(rows, notes)
-            InicioTab.RUTINAS -> RoutinesSection(rows, viewModel, assistant, active, resumed)
-            InicioTab.INSTINCT -> InstinctSection(rows, active, resumed, decisionsChanged,
-              onOpenSettings) { decisionsChanged++ }
-            InicioTab.APRENDER -> LearnSection(rows, viewModel, assistant, active, resumed)
+        Box(Modifier.fillMaxSize()) {
+          HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(),
+            key = { InicioTab.entries[it].name }) { page ->
+            val tab = InicioTab.entries[page]
+            val selected = page == settled
+            val active = selected && visible
+            val rows = InicioRows()
+            when (tab) {
+              InicioTab.INICIO -> MainSection(rows, viewModel, assistant, active, resumed, date, signals, decisionsChanged,
+                changed = { decisionsChanged++ }, motion = motion, reduced = reduced, destination = destination,
+                badges = badges)
+              InicioTab.NOTAS -> NotesSection(rows, notes)
+              InicioTab.RUTINAS -> RoutinesSection(rows, viewModel, assistant, active, resumed)
+              InicioTab.INSTINCT -> InstinctSection(rows, active, resumed, decisionsChanged, clock, badges,
+                onOpenSettings, showInHoy)
+              InicioTab.APRENDER -> LearnSection(rows, viewModel, assistant, active, resumed)
+            }
+            InicioRefreshPage(rows.refreshers) {
+              InicioList(rows, lists[page], if (active) cascade else Cascade.Still,
+                showSections = showSections, active = selected, target = destination, onReached = { reached ->
+                  if (destination == reached) destination = null
+                })
+            }
           }
-          InicioList(rows, lists[page], if (active) cascade else Cascade.Still,
-            showSections = showSections, active = selected, target = destination, onReached = { reached ->
-              if (destination == reached) destination = null
-            })
+          InicioCompactDay(lists[InicioTab.INICIO.ordinal], onHoy = { settled == InicioTab.INICIO.ordinal &&
+            pager.currentPage == InicioTab.INICIO.ordinal }, date = date, badges = badges, reduced = reduced)
         }
       }
     },
@@ -291,6 +342,18 @@ private fun InicioAssistantSurface(
     motion, layout, fullHeader = fullHeader, fullContent = fullContent)
 }
 
+/** «Lo que no entendí» still to review (Aprender's number): the store's own small file, read when Inicio is seen. */
+@Composable
+private fun rememberMissedCount(visible: Boolean, resumed: Int): Int {
+  val context = LocalContext.current.applicationContext
+  val store = remember(context) { com.example.phone.MissedRequestStore.of(context) }
+  LaunchedEffect(store, visible, resumed) {
+    if (visible) withContext(Dispatchers.IO) { runCatching { store.read() } }
+  }
+  val state by store.updates.collectAsStateWithLifecycle()
+  return state?.takeIf { it.enabled }?.fresh() ?: 0
+}
+
 @Composable
 private fun InicioTopBar(
   searching: Boolean,
@@ -303,6 +366,7 @@ private fun InicioTopBar(
   onCollapse: () -> Unit,
   motion: PanelMotion,
   reduced: Boolean,
+  clock: State<Long>,
 ) {
   val collapseNow by rememberUpdatedState(onCollapse)
   val scope = rememberCoroutineScope()
@@ -348,7 +412,7 @@ private fun InicioTopBar(
           modifier = Modifier.weight(1f).testTag("inicio_search_field"))
         IconButton(onClick = onCloseSearch) { Icon(Icons.Filled.Close, "Cerrar la búsqueda") }
       } else {
-        Text("Insto", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+        InicioClock(clock, Modifier.weight(1f))
         IconButton(onClick = onSearch, modifier = Modifier.testTag("inicio_search")) {
           Icon(Icons.Filled.Search, "Buscar", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -360,78 +424,48 @@ private fun InicioTopBar(
   }
 }
 
+/** The time in mono where «Insto» was (1.64.0); TalkBack reads «Insto, son las 18:05». Only this recomposes. */
 @Composable
-private fun InicioTabs(pager: PagerState, pendingHome: Boolean, pendingInstinct: Boolean, onSelect: (InicioTab) -> Unit) {
-  val colors = MaterialTheme.colorScheme
-  val reduced = rememberReducedMotion()
-  val scroll = rememberScrollState()
-  val density = LocalDensity.current
-  val bounds = remember { mutableStateMapOf<Int, Rect>() }
-  val measurer = rememberTextMeasurer()
-  val style = MaterialTheme.typography.labelLarge
-  LaunchedEffect(pager, scroll, reduced, density) {
-    snapshotFlow { bounds[pager.currentPage] to scroll.viewportSize }.collectLatest { (tab, viewport) ->
-      if (tab == null || viewport == 0) return@collectLatest
-      val inset = with(density) { 16.dp.toPx() }
-      val left = (tab.left - inset).toInt()
-      val right = (tab.right + inset).toInt()
-      val to = when {
-        left < scroll.value -> left
-        right > scroll.value + viewport -> right - viewport
-        else -> scroll.value
-      }.coerceIn(0, scroll.maxValue)
-      if (reduced) scroll.scrollTo(to)
-      else scroll.animateScrollTo(to, tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
-    }
-  }
-  Row(
-    Modifier.fillMaxWidth().padding(vertical = 4.dp)
-      .scrollFade(scroll, horizontal = true).horizontalScroll(scroll)
-      .drawBehind {
-        val position = if (reduced) pager.currentPage.toFloat() else pager.currentPage + pager.currentPageOffsetFraction
-        val start = position.toInt().coerceIn(InicioTab.entries.indices)
-        val first = bounds[start] ?: return@drawBehind
-        val next = bounds[start + 1] ?: first
-        val fraction = (position - start).coerceIn(0f, 1f)
-        val x = androidx.compose.ui.util.lerp(first.left, next.left, fraction)
-        val width = androidx.compose.ui.util.lerp(first.width, next.width, fraction)
-        val line = 1.dp.toPx()
-        drawRect(colors.onSurface, Offset(x, size.height - line), Size(width, line))
-      },
-    horizontalArrangement = Arrangement.spacedBy(14.dp),
-  ) {
-    InicioTab.entries.forEachIndexed { index, tab ->
-      val active = index == pager.currentPage
-      val pending = when (tab) {
-        InicioTab.INICIO -> pendingHome
-        InicioTab.INSTINCT -> pendingInstinct
-        else -> false
-      }
-      val width = remember(tab, style, measurer) {
-        measurer.measure(tab.label, style.copy(fontWeight = FontWeight.SemiBold), maxLines = 1).size.width
-      }
-      Box(
-        Modifier.width(with(density) { width.toDp() } + 12.dp).heightIn(min = 48.dp)
-          .onGloballyPositioned { coordinates ->
-            val at = coordinates.positionInParent().x
-            bounds[index] = Rect(at, 0f, at + coordinates.size.width, 0f)
-          }
-          .drawBehind {
-            if (pending) drawCircle(colors.onSurfaceVariant, radius = 2.dp.toPx(),
-              center = Offset(size.width - 2.dp.toPx(), size.height / 2))
-          }
-          .semantics {
-            selected = active
-            if (pending) stateDescription = "Tiene pendientes"
-          }
-          .clickable(interactionSource = remember { MutableInteractionSource() },
-            indication = remember { InstoIndication() }, role = Role.Tab) { onSelect(tab) }
-          .padding(vertical = 10.dp).testTag("inicio_tab_${tab.name.lowercase()}"),
-        contentAlignment = Alignment.Center,
-      ) {
-        Text(tab.label, style = style, maxLines = 1, softWrap = false,
-          fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-          color = if (active) colors.onSurface else colors.onSurfaceVariant)
+private fun InicioClock(clock: State<Long>, modifier: Modifier) {
+  val shown = InicioText.clock(clock.value, ZoneId.systemDefault())
+  Text(shown, style = MaterialTheme.typography.labelLarge.copy(fontFamily = com.example.ui.theme.JetBrainsMono),
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = modifier.testTag("inicio_clock")
+      .clearAndSetSemantics { contentDescription = InicioText.clockDescription(shown) })
+}
+
+/**
+ * 1.64.0: once HOY's front page leaves the view, a fixed line under the tabs keeps the day («Jue 10 · 28° · 2 en
+ * curso»); touching it goes back to the top. Only on Hoy. Its visibility is derived from the list's first item, so
+ * scrolling does not recompose anything until it crosses that edge.
+ */
+@Composable
+private fun InicioCompactDay(
+  list: LazyListState, onHoy: () -> Boolean, date: LocalDate, badges: InicioBadges, reduced: Boolean,
+) {
+  val scope = rememberCoroutineScope()
+  val away by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 0 } }
+  val shown = away && onHoy()
+  val density = androidx.compose.ui.platform.LocalDensity.current
+  val shift = with(density) { 8.dp.roundToPx() }
+  AnimatedVisibility(shown,
+    enter = if (reduced) EnterTransition.None else fadeIn(tween(InstoMotion.Short)) +
+      slideInVertically(tween(InstoMotion.Short, easing = InstoMotion.Emphasized)) { -shift },
+    exit = if (reduced) ExitTransition.None else fadeOut(tween(InstoMotion.Short)) +
+      slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -shift }) {
+    val colors = MaterialTheme.colorScheme
+    // 32 dp of line; the touch keeps the 48 dp minimum.
+    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+      .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
+        onClickLabel = "Volver arriba", role = Role.Button) {
+        scope.launch { if (reduced) list.scrollToItem(0) else list.animateScrollToItem(0) }
+      }.testTag("inicio_compact_day")) {
+      Box(Modifier.fillMaxWidth().height(32.dp).background(colors.background)
+        .drawBehind { drawRect(colors.outlineVariant, androidx.compose.ui.geometry.Offset(0f, size.height - 1.dp.toPx()),
+          androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx())) },
+        contentAlignment = Alignment.CenterStart) {
+        Text(InicioText.compactLine(date, badges.temperature, badges.running), style = MaterialTheme.typography.labelMedium,
+          color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
     }
   }
@@ -443,12 +477,18 @@ internal class InicioRows {
     val type: String, val content: @Composable () -> Unit,
   )
   val items = mutableListOf<Row>()
+  /** What pulling this tab down runs (1.64.0): the same refreshes its «Actualizar» buttons ran. */
+  val refreshers = mutableListOf<() -> Unit>()
 
   fun row(
     key: String, cascade: Boolean = true, gap: Boolean = true, aliases: List<String> = emptyList(),
     type: String = key.substringBefore(':'), content: @Composable () -> Unit,
   ) {
     items += Row(key, cascade, gap, aliases, type, content)
+  }
+
+  fun onRefresh(action: () -> Unit) {
+    refreshers += action
   }
 }
 
@@ -482,6 +522,8 @@ private fun InicioList(
   LazyColumn(
     Modifier.fillMaxSize().scrollFade(list),
     state = list,
+    // 1.64.0: the gap under the tabs belongs to the list, so the refresh line sits right under them.
+    contentPadding = PaddingValues(top = 8.dp),
   ) {
     itemsIndexed(rows.items, key = { _, row -> row.key }, contentType = { _, row -> row.type }) { index, row ->
       val reveal = remember(cascade, row.key, showSections) {
@@ -508,14 +550,14 @@ private fun Modifier.inicioExpand(motion: PanelMotion, reduced: Boolean): Modifi
     translationY = (1f - alpha) * 12.dp.toPx()
   }
 
-// ---- Inicio ----
+// ---- Hoy ----
 
 @Composable
 @NonRestartableComposable
 private fun MainSection(
   rows: InicioRows, viewModel: MainViewModel, assistant: State<FloatingAssistantState>, active: Boolean,
   resumed: Int, date: LocalDate, signals: InicioSignals, decisionsChanged: Int, changed: () -> Unit,
-  motion: PanelMotion, reduced: Boolean, destination: String?,
+  motion: PanelMotion, reduced: Boolean, destination: String?, badges: InicioBadges,
 ) {
   val day = rememberDay(active, resumed, date, signals)
   val history by viewModel.inicioHistory.collectAsStateWithLifecycle()
@@ -528,8 +570,10 @@ private fun MainSection(
   }
   val offered by remember(assistant) { derivedStateOf { assistant.value.proposalsWaiting } }
   val decisions = rememberDecisions(active, resumed, date, decisionsChanged, signals.alarm, offered, unverified)
+  val temperature = InicioText.temperature(day.current.reply?.display?.headline)
+  SideEffect { badges.temperature = temperature }
   rows.row("day", cascade = false, gap = false) {
-    Box(Modifier.inicioExpand(motion, reduced).padding(bottom = 16.dp)) { DayHeader(viewModel, day) }
+    Box(Modifier.inicioExpand(motion, reduced).padding(bottom = 16.dp)) { DayHeader(viewModel, day, date, temperature) }
   }
   val pending by remember(assistant) { derivedStateOf { assistant.value.pendingRequest } }
   LaunchedEffect(active) {
@@ -537,14 +581,18 @@ private fun MainSection(
   }
   val items by remember(assistant) { derivedStateOf { assistant.value.now } }
   val now = remember(items) { items.filter { it.kind != NowStrip.Kind.PENDING } }
-  rows.row("now") {
+  SideEffect { badges.running = now.size }
+  val status by viewModel.nowLoadState.collectAsStateWithLifecycle()
+  rows.onRefresh(viewModel::refreshNowStrip)
+  // 1.64.0: AHORA only when something is in progress, its place while loading, a line when it failed.
+  if (status != com.example.ui.NowPanel.LoadState.READY || now.isNotEmpty()) rows.row("now") {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      SectionHeading("AHORA", onRefresh = viewModel::refreshNowStrip)
-      val status by viewModel.nowLoadState.collectAsStateWithLifecycle()
+      SectionLabel("AHORA", InicioText.count(now.size) { "$it en curso" })
       when (status) {
-        com.example.ui.NowPanel.LoadState.LOADING -> SettingsDescription("Cargando actividad…")
+        com.example.ui.NowPanel.LoadState.LOADING ->
+          InicioPlaceholder(2, listOf(0.8f, 0.5f), MaterialTheme.typography.bodyMedium)
         com.example.ui.NowPanel.LoadState.UNAVAILABLE -> SettingsDescription("No se pudo actualizar la actividad.")
-        com.example.ui.NowPanel.LoadState.READY -> if (now.isEmpty()) SettingsDescription("Nada en curso.")
+        com.example.ui.NowPanel.LoadState.READY -> Unit
       }
       val idle by remember(assistant) { derivedStateOf { assistant.value.mode in inicioIdleModes } }
       com.example.ui.components.NowStripView(now, expanded = true, actions = com.example.ui.components.NowStripActions(
@@ -552,7 +600,7 @@ private fun MainSection(
         enabled = idle, flat = true)
     }
   }
-  DecisionRows(rows, viewModel, pending, decisions, changed)
+  DecisionRows(rows, viewModel, pending, decisions, changed, badges)
   val followUp by remember(assistant) {
     derivedStateOf { assistant.value.let { if (it.followUp) it.transcript ?: it.status.orEmpty() else null } }
   }
@@ -563,20 +611,6 @@ private fun MainSection(
   }
   LastAnswerRow(rows, viewModel, assistant)
   LogSection(rows, viewModel, assistant, history, active, destination)
-}
-
-@Composable
-internal fun SectionLabel(text: String) {
-  Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = Modifier.semantics { heading() })
-}
-
-@Composable
-internal fun SectionHeading(text: String, onRefresh: () -> Unit) {
-  Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-    Box(Modifier.weight(1f)) { SectionLabel(text) }
-    IconButton(onClick = onRefresh) { Icon(Icons.Filled.Refresh, "Actualizar ${text.lowercase()}") }
-  }
 }
 
 /** 1.63.0: a local midnight boundary, including short and long days. */
@@ -604,6 +638,9 @@ internal fun sceneKey(id: String) = "scene:$id"
 /**
  * What «Guardá eso como…» saved and the named scenes (1.63.0): run with one touch (held when a step is sensitive, as
  * the panel's confirmations), rename, delete. Running goes through the session, like saying its name.
+ *
+ * 1.64.0: the whole row runs; its options (rename, pin, delete) open in Inicio's sheet with a long press. Nothing is
+ * shown for what does not exist yet: how to create them is in Aprender › Para empezar.
  */
 @Composable
 @NonRestartableComposable
@@ -623,6 +660,7 @@ private fun RoutinesSection(
   var loadedScenes by remember { mutableStateOf(false) }
   var routineError by remember { mutableStateOf(false) }
   var sceneError by remember { mutableStateOf(false) }
+  var options by remember { mutableStateOf<Pair<String, List<MenuOption>>?>(null) }
   val home by viewModel.inicioHistory.collectAsStateWithLifecycle()
   LaunchedEffect(active, resumed, local) {
     if (!active) return@LaunchedEffect
@@ -644,6 +682,7 @@ private fun RoutinesSection(
       loadedScenes = true
     }
   }
+  rows.onRefresh { local++ }
   val idle by remember(assistant) { derivedStateOf { assistant.value.mode in inicioIdleModes } }
   fun io(done: String, change: () -> (() -> Boolean)?) {
     if (saving) return
@@ -674,31 +713,46 @@ private fun RoutinesSection(
     }
   }
   rows.row("routines_header") {
-    SectionHeading("RUTINAS Y ESCENAS", onRefresh = { local++ })
-    home?.message?.let { SettingsDescription(it) }
+    Column {
+      SectionLabel("RUTINAS Y ESCENAS")
+      home?.message?.let { SettingsDescription(it) }
+    }
   }
-  if (routineError || scenes.isEmpty() && !loadedScenes || !loadedRoutines || sceneError) rows.row("routines_status_load") {
+  val loaded = loadedRoutines && loadedScenes
+  if (routineError || sceneError) rows.row("routines_status_load") {
     SettingsDescription(when {
       routineError && sceneError -> "No se pudieron actualizar rutinas ni escenas."
       routineError -> "No se pudieron actualizar las rutinas."
-      sceneError -> "No se pudieron actualizar las escenas."
-      else -> "Cargando rutinas y escenas…"
+      else -> "No se pudieron actualizar las escenas."
     })
   }
-  if (loadedRoutines && !routineError && routines.isEmpty()) rows.row("routines_empty") {
-    SettingsDescription("Hacé algunas cosas con Insto y decí «guardá eso como modo cine».")
+  if (!loaded && !routineError && !sceneError) rows.row("routines_loading") {
+    InicioPlaceholder(4, listOf(0.5f, 0.8f, 0.45f, 0.7f), MaterialTheme.typography.titleMedium)
+  }
+  if (loaded && !routineError && !sceneError && routines.isEmpty() && scenes.isEmpty()) rows.row("routines_empty") {
+    SettingsDescription("Todavía no hay rutinas ni escenas.")
+  }
+  fun optionsFor(name: String, pinned: Boolean, onRename: () -> Unit, onPin: () -> Unit, onDelete: () -> Unit) {
+    options = name to listOf(
+      MenuOption("Renombrar", tag = "inicio_run_rename", onClick = onRename),
+      MenuOption(if (pinned) "Ya fijada" else "Fijar en Inicio", enabled = !pinned, tag = "inicio_run_pin", onClick = onPin),
+      MenuOption("Eliminar", danger = true, tag = "inicio_run_delete", onClick = onDelete),
+    )
   }
   routines.forEach { routine ->
     rows.row(routineKey(routine.id)) {
       val sensitive = routine.commands.any { com.example.phone.ConfirmHoldPolicy.requiresHold(it) }
+      val pinned = home?.quick.orEmpty().any { it.id == routine.id }
       NamedRun(
         name = routine.name,
         detail = routine.commands.joinToString(" · ") { com.example.phone.CompoundChainPolicy.label(it) },
         sensitive = sensitive, enabled = idle, renaming = renaming == routine.id,
         onRun = { viewModel.runStructured(PhoneCommand.Platform(PlatformAction.ROUTINE_RUN, argument = routine.name)) },
-        onRename = { renaming = routine.id },
-        onPin = { viewModel.pinInicioRoutine(routine.id) },
-        pinned = home?.quick.orEmpty().any { it.id == routine.id },
+        onOptions = {
+          optionsFor(routine.name, pinned, onRename = { renaming = routine.id },
+            onPin = { viewModel.pinInicioRoutine(routine.id) },
+            onDelete = { io("Borré «${routine.name}».") { changeInicioRoutine(context, routine.id, name = null) } })
+        },
         onRenamed = { name ->
           renaming = null
           val wanted = com.example.phone.RoutineDemonstration.clean(name)
@@ -706,23 +760,21 @@ private fun RoutinesSection(
             changeInicioRoutine(context, routine.id, name = wanted)
           }
         },
-        onDelete = { io("Borré «${routine.name}».") { changeInicioRoutine(context, routine.id, name = null) } },
       )
     }
   }
-  rows.row("scenes_header") { SectionLabel("ESCENAS") }
-  if (loadedScenes && !sceneError && scenes.isEmpty()) rows.row("scenes_empty") {
-    SettingsDescription("Todavía no hay escenas. Se arman en Ajustes › Escenas.")
-  }
+  if (scenes.isNotEmpty()) rows.row("scenes_header") { SectionLabel("ESCENAS") }
   scenes.forEach { scene ->
     rows.row(sceneKey(scene.id)) {
       NamedRun(
         name = scene.name, detail = "${scene.steps.size} pasos", sensitive = false, enabled = idle,
         renaming = renaming == scene.id,
         onRun = { viewModel.runStructured(PhoneCommand.Scene(scene.name)) },
-        onRename = { renaming = scene.id },
-        onPin = { viewModel.pinInicioScene(scene.id) },
-        pinned = false,
+        onOptions = {
+          optionsFor(scene.name, pinned = false, onRename = { renaming = scene.id },
+            onPin = { viewModel.pinInicioScene(scene.id) },
+            onDelete = { io("Borré «${scene.name}».") { changeInicioScene(context, scene.id, name = null) } })
+        },
         onRenamed = { name ->
           renaming = null
           val wanted = name.trim().take(60)
@@ -730,50 +782,112 @@ private fun RoutinesSection(
             changeInicioScene(context, scene.id, name = wanted)
           }
         },
-        onDelete = { io("Borré «${scene.name}».") {
-          changeInicioScene(context, scene.id, name = null)
-        } },
       )
     }
   }
   message?.takeIf { inverse == null }?.let { text -> rows.row("routines_status") { SettingsDescription(text) } }
+  options?.let { (title, list) -> InicioOptionsSheet(title, list) { options = null } }
 }
 
+/**
+ * One routine or scene (1.64.0): the whole row runs it. On the right a ▶ in mono; a sensitive one ([sensitive]) is held
+ * instead, with the same Paper fill as [com.example.ui.theme.HoldToConfirmButton] crossing the whole row, and its glyph
+ * reads «⏵ mantener». A long press opens [onOptions]; on a held row (where pressing is the confirmation) a short touch
+ * opens them. TalkBack: a button that runs at once (as the hold button does) plus an «Opciones» action. Disabled: 40 %
+ * and no touch. Renaming stays in place.
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NamedRun(
   name: String, detail: String, sensitive: Boolean, enabled: Boolean, renaming: Boolean,
-  onRun: () -> Unit, onRename: () -> Unit, onPin: () -> Unit, pinned: Boolean,
-  onRenamed: (String) -> Unit, onDelete: () -> Unit,
+  onRun: () -> Unit, onOptions: () -> Unit, onRenamed: (String) -> Unit,
 ) {
-  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-    if (renaming) {
-      var value by remember(name) { mutableStateOf(name) }
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        TracedTextField(value, { value = it }, Modifier.weight(1f), maxLines = 1)
-        TextButton(onClick = { onRenamed(value) }) { Text("Guardar") }
-      }
-    } else {
-      Text(name, style = MaterialTheme.typography.titleMedium)
-      Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 2, overflow = TextOverflow.Ellipsis)
+  if (renaming) {
+    var value by remember(name) { mutableStateOf(name) }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+      TracedTextField(value, { value = it }, Modifier.weight(1f), maxLines = 1)
+      TextButton(onClick = { onRenamed(value) }) { Text("Guardar") }
     }
-    var menu by remember { mutableStateOf(false) }
-    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
-      if (sensitive) HoldToConfirmButton("Ejecutar", onConfirm = { if (enabled) onRun() }, shape = MaterialTheme.shapes.small)
-      else com.example.ui.theme.OutlinedButton(onClick = onRun, enabled = enabled, shape = MaterialTheme.shapes.small,
-        modifier = Modifier.heightIn(min = 48.dp)) { Text("Ejecutar") }
-      Box {
-        IconButton(onClick = { menu = true }) {
-          Icon(Icons.Filled.MoreVert, "Opciones de $name")
-        }
-        DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-          DropdownMenuItem(text = { Text("Renombrar") }, onClick = { menu = false; onRename() })
-          DropdownMenuItem(text = { Text(if (pinned) "Ya fijada" else "Fijar en Inicio") }, enabled = !pinned,
-            onClick = { menu = false; onPin() })
-          DropdownMenuItem(text = { Text("Eliminar") }, onClick = { menu = false; onDelete() })
+    return
+  }
+  val colors = MaterialTheme.colorScheme
+  val view = LocalView.current
+  val reduced = rememberReducedMotion()
+  val scope = rememberCoroutineScope()
+  val interaction = remember { MutableInteractionSource() }
+  val progress = remember { Animatable(0f) }
+  val run by rememberUpdatedState(onRun)
+  val open by rememberUpdatedState(onOptions)
+  val options = listOf(CustomAccessibilityAction("Opciones de $name") { open(); true })
+  val touch = when {
+    !enabled -> Modifier.semantics { disabled() }
+    sensitive -> Modifier
+      .indication(interaction, InstoIndication())
+      .semantics {
+        role = Role.Button
+        stateDescription = HOLD_TO_CONFIRM_STATE
+        onClick(label = "Ejecutar $name") { run(); true }
+        customActions = options
+      }
+      .pointerInput(Unit) {
+        awaitEachGesture {
+          val down = awaitFirstDown(requireUnconsumed = false)
+          val press = PressInteraction.Press(down.position)
+          interaction.tryEmit(press)
+          var ticks = 0
+          var done = false
+          val fill = scope.launch {
+            progress.snapTo(0f)
+            progress.animateTo(1f, tween(HOLD_TO_CONFIRM_MILLIS, easing = LinearEasing)) {
+              val step = (value * 3).toInt().coerceAtMost(2)
+              while (ticks < step) { ticks++; view.playHapticNow(PhaseHaptic.TICK) }
+            }
+            done = true
+            view.playHapticNow(PhaseHaptic.DOUBLE)
+            run()
+          }
+          val up = waitForUpOrCancellation()
+          interaction.tryEmit(if (up != null) PressInteraction.Release(press) else PressInteraction.Cancel(press))
+          if (!done) {
+            val tapped = up != null && progress.value < 0.3f
+            fill.cancel()
+            if (tapped) open()
+          }
+          scope.launch {
+            if (reduced) progress.snapTo(0f)
+            else progress.animateTo(0f, tween(InstoMotion.Short, easing = InstoMotion.Exit))
+          }
         }
       }
+    else -> Modifier.combinedClickable(
+      interactionSource = interaction, indication = InstoIndication(), role = Role.Button,
+      onClickLabel = "Ejecutar $name", onLongClickLabel = "Opciones de $name", onLongClick = { open() },
+      onClick = { run() },
+    )
+  }
+  @Composable fun content(ink: Boolean) {
+    val strong = if (ink) colors.onPrimary else colors.onSurface
+    val soft = if (ink) colors.onPrimary else colors.onSurfaceVariant
+    Row(Modifier.fillMaxWidth().padding(vertical = InicioSpacing.compact), verticalAlignment = Alignment.CenterVertically) {
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(name, style = MaterialTheme.typography.titleMedium, color = strong)
+        Text(detail, style = MaterialTheme.typography.bodySmall, color = soft, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      }
+      Text(if (sensitive) "⏵ mantener" else "▶", style = MaterialTheme.typography.labelMedium, color = soft,
+        maxLines = 1, modifier = Modifier.padding(start = InicioSpacing.compact))
     }
+  }
+  Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).alpha(if (enabled) 1f else 0.4f).then(touch)
+    .testTag("inicio_run"), contentAlignment = Alignment.CenterStart) {
+    content(ink = false)
+    if (sensitive) Box(Modifier.matchParentSize().clearAndSetSemantics {}.drawWithContent {
+      val filled = size.width * progress.value
+      if (filled <= 0f) return@drawWithContent
+      clipRect(right = filled) {
+        drawRect(colors.primary)
+        this@drawWithContent.drawContent()
+      }
+    }, contentAlignment = Alignment.CenterStart) { content(ink = true) }
   }
 }
 
@@ -784,20 +898,25 @@ private data class InstinctView(
   val summary: InstinctSummary?,
   val questions: List<com.example.phone.InstinctQuestionNotifications.Open>,
   val orders: List<com.example.phone.ExecutionRecord>,
-  val doorbell: String,
+  val doorbellActive: Boolean,
+  /** The doorbell is switched on but cannot be used (no endpoint, the mailbox off): the only Signal here. */
+  val doorbellError: Boolean,
 )
 
 /**
- * Instinct (1.63.0): the doorbell's state, the questions waiting (answered here), the last orders of the mailbox with
- * their result, and the autonomy levels (a link to their setting). Nothing is sent by WhatsApp from here.
+ * Instinct (1.63.0): the doorbell's state, the last orders of the mailbox with their result, and the autonomy levels
+ * (a link to their setting). Nothing is sent by WhatsApp from here.
+ *
+ * 1.64.0: one mono status line on top (doorbell, orders, the last one) opens the autonomy levels; the questions are
+ * answered only in Hoy › Para decidir, and here a line leads there; order times are relative.
  */
 @Composable
 @NonRestartableComposable
 private fun InstinctSection(
-  rows: InicioRows, active: Boolean, resumed: Int, revision: Int, onOpenSettings: (String?) -> Unit, changed: () -> Unit,
+  rows: InicioRows, active: Boolean, resumed: Int, revision: Int, clock: State<Long>, badges: InicioBadges,
+  onOpenSettings: (String?) -> Unit, onShowInHoy: (String) -> Unit,
 ) {
   val context = LocalContext.current.applicationContext
-  val scope = rememberCoroutineScope()
   var view by remember { mutableStateOf<InstinctView?>(null) }
   var failed by remember { mutableStateOf(false) }
   var refresh by remember { mutableIntStateOf(0) }
@@ -806,13 +925,17 @@ private fun InstinctSection(
     com.example.phone.InstinctExecutionJournal.updates.collectLatest {
       val result = withContext(Dispatchers.IO) {
         runCatching {
+          val doorbell = com.example.phone.InstinctDoorbell
+          val usable = runCatching { doorbell.active(context) }.getOrDefault(false)
+          val switchedOn = runCatching { doorbell.settings(context).enabled() }.getOrDefault(false)
           InstinctView(
             loadInstinctSummary(context),
             com.example.phone.InstinctQuestionNotifications.openStrict(context),
             com.example.phone.InstinctExecutions.journal(context).recent(20)
               .filter { it.transport != com.example.phone.ExecutionTransport.PANEL && it.transport != com.example.phone.ExecutionTransport.UNDO }
               .take(10),
-            com.example.phone.InstinctDoorbell.status(context),
+            doorbellActive = usable,
+            doorbellError = switchedOn && !usable,
           )
         }
       }
@@ -820,35 +943,34 @@ private fun InstinctSection(
       failed = result.isFailure
     }
   }
-  rows.row("doorbell_header", gap = false) {
+  rows.onRefresh { refresh++ }
+  val shown = view
+  SideEffect { if (shown != null) badges.questions = shown.questions.size }
+  rows.row("instinct_status", gap = false) {
     Column {
-      SectionHeading("INSTINCT") { refresh++ }
+      if (shown == null && !failed) InicioPlaceholder(1, listOf(0.85f), MaterialTheme.typography.labelMedium,
+        Modifier.heightIn(min = 48.dp).padding(vertical = 16.dp))
+      else if (shown != null) InstinctStatusLine(shown, clock) { onOpenSettings(SettingsKeys.PROPOSALS) }
       if (failed) SettingsDescription("No se pudieron actualizar los datos de Instinct.")
     }
   }
-  val shown = view
   if (shown == null) {
-    if (!failed) rows.row("instinct_loading") { SettingsDescription("Cargando Instinct…") }
+    if (!failed) rows.row("instinct_loading") {
+      InicioPlaceholder(4, listOf(0.9f, 0.4f, 0.75f, 0.4f), MaterialTheme.typography.bodyMedium)
+    }
     return
   }
-  rows.row("instinct_doorbell", gap = false) { SectionLabel("TIMBRE") }
-  rows.row("doorbell_status") { Text(shown.doorbell, style = MaterialTheme.typography.bodyMedium) }
-  rows.row("doorbell_muted", gap = false) { DoorbellMutedCard() }
-  rows.row("questions_header") { SectionLabel("PREGUNTAS") }
-  if (shown.questions.isEmpty()) rows.row("questions_empty") { SettingsDescription("No hay preguntas sin responder.") }
-  shown.questions.forEach { open ->
-    rows.row("question:${open.id}") {
-      Column {
-        Text(open.question.text, style = MaterialTheme.typography.bodyLarge)
-        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-          fun act(block: () -> Unit) = scope.launch { withContext(Dispatchers.IO) { runCatching(block) }; changed() }
-          if (open.preview) TextButton(onClick = { act { com.example.phone.InstinctQuestionNotifications.approve(context, open.id) } }) { Text("Ver") }
-          else open.question.options.forEachIndexed { i, label ->
-            TextButton(onClick = { act { com.example.phone.InstinctQuestionNotifications.answer(context, open.id, i) } }) { Text(label) }
-          }
-          TextButton(onClick = { act { com.example.phone.InstinctQuestionNotifications.discard(context, open.id) } }) { Text("Descartar") }
-        }
-      }
+  rows.row("doorbell_muted", gap = false) { DoorbellMutedCard(Modifier.padding(bottom = InicioSpacing.section)) }
+  val questions = shown.questions
+  if (questions.isNotEmpty()) {
+    rows.row("questions_header", gap = false) {
+      SectionLabel("PREGUNTAS", InicioText.count(questions.size) { if (it == 1) "1 esperando" else "$it esperando" })
+    }
+    rows.row("questions_link") {
+      Text("${InicioText.questionsWaiting(questions.size)} · Ver en Hoy", style = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+          .clickable(role = Role.Button, onClickLabel = "Ver en Hoy") { onShowInHoy("decide:question:${questions.first().id}") }
+          .padding(vertical = 12.dp).testTag("inicio_questions_link"))
     }
   }
   rows.row("instinct_orders") { SectionLabel("ÚLTIMAS ÓRDENES") }
@@ -857,28 +979,34 @@ private fun InstinctSection(
     rows.row("order:${row.executionId}") {
       Column {
         Text(row.line.take(80), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        val time = remember(row.updatedAt) { orderTime(row.updatedAt) }
-        Text("$time · ${row.transport.code} · ${row.result ?: row.state.name.lowercase()}" + (row.reason?.let { " · $it" } ?: ""),
-          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+        val time = InicioText.relative(row.updatedAt, clock.value, ZoneId.systemDefault())
+        Text("$time · ${InicioText.transport(row.transport)} · ${row.result ?: row.state.name.lowercase()}" +
+          (row.reason?.let { " · $it" } ?: ""),
+          style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
           overflow = TextOverflow.Ellipsis)
       }
     }
   }
-  rows.row("autonomy_header") { SectionLabel("AUTONOMÍA") }
-  rows.row("autonomy_status") {
-    Text(if (shown.summary?.enabled == true) "Órdenes de Instinct: activadas" else "Órdenes de Instinct: desactivadas",
-      style = MaterialTheme.typography.bodyMedium)
-  }
-  rows.row("autonomy_link") {
-    TextButton(onClick = { onOpenSettings(SettingsKeys.PROPOSALS) }, modifier = Modifier.testTag("inicio_autonomy")) {
-      Text("Niveles de autonomía")
-    }
-  }
 }
 
-/** «10/12 18:30»: when a mailbox order last changed. */
-private fun orderTime(millis: Long): String =
-  java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.getDefault()).format(java.util.Date(millis))
+/** «● timbre activo · órdenes activadas · última hace 4 min»: touching it opens the autonomy levels. */
+@Composable
+private fun InstinctStatusLine(shown: InstinctView, clock: State<Long>, onOpen: () -> Unit) {
+  val colors = MaterialTheme.colorScheme
+  val line = InicioText.instinctStatus(shown.doorbellActive, shown.doorbellError, shown.summary?.enabled == true,
+    shown.orders.firstOrNull()?.updatedAt, clock.value, ZoneId.systemDefault())
+  Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    .clickable(role = Role.Button, onClickLabel = "Niveles de autonomía", onClick = onOpen)
+    .padding(vertical = 12.dp).testTag("inicio_autonomy"), verticalAlignment = Alignment.CenterVertically) {
+    Text("●", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(end = 8.dp).clearAndSetSemantics {},
+      color = when {
+        shown.doorbellError -> colors.error
+        shown.doorbellActive -> colors.onSurface
+        else -> Ash
+      })
+    Text(line, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+  }
+}
 
 // ---- Aprender ----
 
@@ -886,6 +1014,8 @@ private fun orderTime(millis: Long): String =
  * Aprender (1.63.0): «Lo que no entendí» (teach with one touch) and the catalog of «¿Qué podés hacer?», headed by the
  * examples built from this phone's data ([FloatingAssistantState.examples], the same as the pill's chips). An example
  * goes to the field, as typed; nothing runs by itself.
+ *
+ * 1.64.0: «Para empezar» on top, only while there are no routines or no scenes: how to make them (it was in Rutinas).
  */
 @Composable
 @NonRestartableComposable
@@ -895,8 +1025,28 @@ private fun LearnSection(
   val context = LocalContext.current
   var message by remember { mutableStateOf<String?>(null) }
   var missing by remember { mutableStateOf(emptySet<com.example.ui.UserCapabilityCatalog.Requirement>()) }
+  var starters by remember { mutableStateOf<Pair<Boolean, Boolean>?>(null) }
   LaunchedEffect(active, resumed) {
     if (active) missing = withContext(Dispatchers.IO) { com.example.ui.PhoneReadiness.missing(context) }
+  }
+  LaunchedEffect(active, resumed) {
+    if (!active) return@LaunchedEffect
+    val app = context.applicationContext
+    starters = withContext(Dispatchers.IO) {
+      runCatching {
+        com.example.phone.RoutineDemonstration.demonstratedStrict(PanelHistory.routines(app)).isEmpty() to
+          com.example.phone.SceneStore(app).readStrict().isEmpty()
+      }.getOrNull()
+    }
+  }
+  starters?.takeIf { it.first || it.second }?.let { (noRoutines, noScenes) ->
+    rows.row("starters_header", gap = false) { SectionLabel("PARA EMPEZAR") }
+    if (noRoutines) rows.row("starter_routines", gap = !noScenes) {
+      SettingsDescription("Rutinas: hacé algunas cosas con Insto y decí «guardá eso como modo cine».")
+    }
+    if (noScenes) rows.row("starter_scenes") {
+      SettingsDescription("Escenas: se arman en Ajustes › Escenas.")
+    }
   }
   rows.row("missed_header") { SectionLabel("LO QUE NO ENTENDÍ") }
   if (active) rows.row("missed_requests") {

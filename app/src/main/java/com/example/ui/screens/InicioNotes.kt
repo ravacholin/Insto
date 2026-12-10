@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -197,14 +198,19 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
   var editing by rememberSaveable { mutableStateOf<String?>(null) }
   var draft by rememberSaveable { mutableStateOf("") }
   var newItem by rememberSaveable { mutableStateOf("") }
+  rows.onRefresh(notes::refresh)
+  val total = notes.book?.let { it.lists.size + it.notes.size }
   rows.row("notes_header", gap = false) {
     Column {
-      SectionHeading("NOTAS Y LISTAS", notes::refresh)
+      SectionLabel("NOTAS Y LISTAS", InicioText.count(total) { "$it en total" },
+        Modifier.padding(bottom = InicioSpacing.compact))
       notes.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
   }
   val current = notes.book ?: run {
-    if (notes.error == null) rows.row("notes_loading") { SettingsDescription("Cargando notas…") }
+    if (notes.error == null) rows.row("notes_loading") {
+      InicioPlaceholder(5, listOf(0.4f, 0.8f, 0.65f, 0.75f, 0.5f), MaterialTheme.typography.bodyLarge)
+    }
     return
   }
   notes.undo?.let { undo ->

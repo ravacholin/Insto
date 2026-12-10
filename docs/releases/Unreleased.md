@@ -1,3 +1,40 @@
+# Insto 1.64.0
+
+Versión Android 94. Inicio usa toda la pantalla y deja de parecer una lista de ajustes. La estética es la misma:
+negra, en escala de grises y con el rojo solo para grabar y errores.
+
+Qué cambia para vos:
+
+- **HOY es la portada.** Arriba, grande, el día y la fecha («Jueves 10») y la temperatura actual. Debajo, el titular
+  del día y el clima de hoy y de mañana. Tocalo para ver el día completo, como antes.
+- **La hora en la barra de arriba**, donde decía «Insto». La primera pestaña se llama **Hoy**.
+- **Menos cosas vacías.** AHORA aparece solo si hay algo en curso. En Rutinas, si no tenés nada, una sola línea lo
+  dice. Cómo crear rutinas y escenas ahora está en **Aprender › Para empezar**.
+- **Números en los títulos y en las pestañas:** «PARA DECIDIR · 3», «BITÁCORA · 24 HOY». Las pestañas muestran cuántos
+  pendientes tienen.
+- **Para actualizar, tirá la lista hacia abajo.** Ya no hay botones de actualizar en cada sección. Una raya fina debajo
+  de las pestañas muestra que se está actualizando. Los botones del detalle de HOY siguen.
+- **Bitácora:** los filtros entran en una sola línea que se desliza.
+- **Rutinas y escenas:** tocá la fila para ejecutarla. Las que piden confirmación se mantienen apretadas hasta que se
+  llenan; en esas, un toque corto abre las opciones. Para renombrar, fijar o eliminar, mantené apretada la fila.
+- **Para decidir:** la acción principal se destaca. Las filas que se pueden deshacer (acciones sin comprobar, «mañana
+  no hay alarma») se descartan deslizándolas a la izquierda y te queda «Deshacer» durante 5 segundos.
+- **Instinct:** una línea arriba resume el timbre, las órdenes y la última orden, y abre los niveles de autonomía. Las
+  preguntas se responden en Hoy; en Instinct, una línea te lleva ahí. Las horas dicen «hace 4 min» o «ayer 18:30».
+- **Mientras carga** ves el lugar del texto en gris en vez de «Cargando…». No se mueve nada cuando llega.
+- **Las opciones** de rutinas y de la Bitácora se abren en una hoja desde abajo, con «Eliminar» en rojo.
+- **Al bajar en Hoy**, queda una línea fija con el día, la temperatura y lo que está en curso. Tocala para volver
+  arriba.
+
+Qué no cambia:
+
+- Lo que hace cada pedido y cada botón: todo pasa por el mismo lugar que antes.
+- La pill, el panel flotante y el cuadro para escribir o hablar se ven y funcionan igual.
+- La búsqueda, la posición de cada pestaña, el traspaso desde la pill y el gesto para volver.
+- Las preguntas y propuestas de Instinct no se descartan deslizando, porque no se pueden deshacer: siguen con su botón.
+
+[Detalle en la arquitectura de Inicio](../architecture/inicio.md#estética-y-ux).
+
 # Inicio 2.0
 
 - HOY muestra primero los datos disponibles. Agenda, clima de hoy y clima de mañana se actualizan por separado, con

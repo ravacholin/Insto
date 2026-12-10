@@ -1,0 +1,376 @@
+package com.example.ui.screens
+
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshState
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.dp
+import com.example.ui.components.MenuOption
+import com.example.ui.theme.Graphite
+import com.example.ui.theme.InstoIndication
+import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.Iron
+import com.example.ui.theme.Steel
+import com.example.ui.theme.rememberReducedMotion
+import com.example.ui.theme.scrollFade
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.launch
+
+/**
+ * What the tabs and the compact line need from the sections that read it (1.64.0): the sections write it after they
+ * compose, the tab row and the line under it read it. Nothing here is read again from disk.
+ */
+@Stable
+internal class InicioBadges {
+  /** Rows in «Para decidir» (Hoy's number). */
+  var decisions by mutableIntStateOf(0)
+  /** Instinct questions waiting, as Hoy or Instinct read them last. */
+  var questions by mutableIntStateOf(0)
+  /** The current temperature as HOY shows it («28°»), or null. */
+  var temperature by mutableStateOf<String?>(null)
+  /** What AHORA has in progress. */
+  var running by mutableIntStateOf(0)
+}
+
+/** A section's label in mono, with its optional count: «PARA DECIDIR · 3», read «Para decidir, 3 pendientes». */
+@Composable
+internal fun SectionLabel(text: String, count: InicioText.Count? = null, modifier: Modifier = Modifier) {
+  Text(InicioText.label(text, count), style = MaterialTheme.typography.labelMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = modifier.semantics {
+      heading()
+      if (count != null) contentDescription = InicioText.spokenLabel(text, count)
+    })
+}
+
+/**
+ * A place kept for text still on its way (1.64.0): [lines] static bars in Iron (the first one in Steel), each in a
+ * slot as tall as [style]'s line height, so the text that arrives takes the same room. [widths] are fractions of the
+ * width, used in turn. No shimmer. TalkBack reads «Cargando».
+ */
+@Composable
+internal fun InicioPlaceholder(
+  lines: Int, widths: List<Float>, style: TextStyle, modifier: Modifier = Modifier,
+) {
+  val slot = with(LocalDensity.current) { style.lineHeight.toDp() }
+  Column(modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Cargando" }) {
+    repeat(lines) { index ->
+      val color = if (index == 0) Steel else Iron
+      Box(Modifier.fillMaxWidth(widths[index % widths.size].coerceIn(0.05f, 1f)).height(slot).drawBehind {
+        val bar = size.height * 0.62f
+        drawRect(color, Offset(0f, (size.height - bar) / 2f), Size(size.width, bar))
+      })
+    }
+  }
+}
+
+/**
+ * [placeholder] until [ready], then [content]: the place goes with a short fade ([InstoMotion.Short]) while the text
+ * comes in at the same spot. With reduced motion, a direct change.
+ */
+@Composable
+internal fun InicioReveal(ready: Boolean, placeholder: @Composable () -> Unit, content: @Composable () -> Unit) {
+  if (rememberReducedMotion()) {
+    if (ready) content() else placeholder()
+    return
+  }
+  Crossfade(ready, animationSpec = tween(InstoMotion.Short), label = "inicio_reveal") { shown ->
+    if (shown) content() else placeholder()
+  }
+}
+
+/**
+ * Inicio's own menu (1.64.0): a flat sheet in Graphite with the clock sheet's corner, one 56 dp row per option in
+ * bodyLarge, the destructive one in Signal. Back, a swipe down or a touch outside closes it.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun InicioOptionsSheet(title: String, options: List<MenuOption>, onDismiss: () -> Unit) {
+  val colors = MaterialTheme.colorScheme
+  val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+  val scope = rememberCoroutineScope()
+  val reduced = rememberReducedMotion()
+  ModalBottomSheet(
+    onDismissRequest = onDismiss,
+    sheetState = state,
+    shape = MaterialTheme.shapes.extraLarge,
+    containerColor = Graphite,
+    contentColor = colors.onSurface,
+    tonalElevation = 0.dp,
+    dragHandle = {
+      Box(Modifier.padding(vertical = 12.dp).size(32.dp, 3.dp).background(colors.outline))
+    },
+  ) {
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp).testTag("inicio_options")) {
+      Text(title, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 2,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).semantics { heading() })
+      options.forEach { option ->
+        Text(option.label, style = MaterialTheme.typography.bodyLarge,
+          color = when {
+            !option.enabled -> colors.onSurfaceVariant.copy(alpha = 0.4f)
+            option.danger -> colors.error
+            else -> colors.onSurface
+          },
+          modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp)
+            .clickable(enabled = option.enabled, role = Role.Button) {
+              if (reduced) {
+                onDismiss()
+                option.onClick()
+              } else scope.launch { state.hide() }.invokeOnCompletion {
+                onDismiss()
+                option.onClick()
+              }
+            }
+            .padding(horizontal = 24.dp).wrapContentHeight(Alignment.CenterVertically)
+            .then(if (option.tag != null) Modifier.testTag(option.tag) else Modifier))
+      }
+    }
+  }
+}
+
+/**
+ * Words in a row with a 1 dp line under the selected one (1.64.0, the tabs and Bitácora's filters): each word is
+ * measured in SemiBold, with its [badges] number as a superscript, so the line keeps its width; the row scrolls to keep
+ * the selected one in view. [position] is read only while drawing (the pager's offset, or an animated index).
+ */
+@Composable
+internal fun InicioWords(
+  labels: List<String>,
+  selected: Int,
+  position: () -> Float,
+  tag: (Int) -> String,
+  onSelect: (Int) -> Unit,
+  modifier: Modifier = Modifier,
+  badges: (Int) -> Int = { 0 },
+  spacing: androidx.compose.ui.unit.Dp = 14.dp,
+) {
+  val colors = MaterialTheme.colorScheme
+  val reduced = rememberReducedMotion()
+  val scroll = rememberScrollState()
+  val density = LocalDensity.current
+  val bounds = remember { mutableStateMapOf<Int, Rect>() }
+  val measurer = rememberTextMeasurer()
+  val style = MaterialTheme.typography.labelLarge
+  val badgeStyle = MaterialTheme.typography.labelSmall
+  val current by rememberUpdatedState(selected)
+  LaunchedEffect(scroll, reduced, density) {
+    snapshotFlow { bounds[current] to scroll.viewportSize }.collectLatest { (word, viewport) ->
+      if (word == null || viewport == 0) return@collectLatest
+      val inset = with(density) { 16.dp.toPx() }
+      val left = (word.left - inset).toInt()
+      val right = (word.right + inset).toInt()
+      val to = when {
+        left < scroll.value -> left
+        right > scroll.value + viewport -> right - viewport
+        else -> scroll.value
+      }.coerceIn(0, scroll.maxValue)
+      if (reduced) scroll.scrollTo(to)
+      else scroll.animateScrollTo(to, tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
+    }
+  }
+  Row(
+    modifier.fillMaxWidth()
+      .scrollFade(scroll, horizontal = true).horizontalScroll(scroll)
+      .drawBehind {
+        val at = position()
+        val start = at.toInt().coerceIn(labels.indices)
+        val first = bounds[start] ?: return@drawBehind
+        val next = bounds[start + 1] ?: first
+        val fraction = (at - start).coerceIn(0f, 1f)
+        val x = androidx.compose.ui.util.lerp(first.left, next.left, fraction)
+        val width = androidx.compose.ui.util.lerp(first.width, next.width, fraction)
+        val line = 1.dp.toPx()
+        drawRect(colors.onSurface, Offset(x, size.height - line), Size(width, line))
+      },
+    horizontalArrangement = Arrangement.spacedBy(spacing),
+  ) {
+    labels.forEachIndexed { index, label ->
+      val active = index == selected
+      val badge = badges(index)
+      val width = remember(label, badge, style, badgeStyle, measurer) {
+        val word = measurer.measure(label, style.copy(fontWeight = FontWeight.SemiBold), maxLines = 1).size.width
+        val number = if (badge > 0) measurer.measure(badge.toString(), badgeStyle, maxLines = 1).size.width +
+          with(density) { 2.dp.roundToPx() } else 0
+        word + number
+      }
+      Box(
+        Modifier.width(with(density) { width.toDp() } + 12.dp).heightIn(min = 48.dp)
+          .onGloballyPositioned { coordinates ->
+            val x = coordinates.positionInParent().x
+            bounds[index] = Rect(x, 0f, x + coordinates.size.width, 0f)
+          }
+          .semantics {
+            this.selected = active
+            if (badge > 0) stateDescription = InicioText.pending(badge)
+          }
+          .clickable(interactionSource = remember { MutableInteractionSource() },
+            indication = remember { InstoIndication() }, role = Role.Tab) { onSelect(index) }
+          .padding(vertical = 10.dp).testTag(tag(index)),
+        contentAlignment = Alignment.Center,
+      ) {
+        Row(verticalAlignment = Alignment.Top) {
+          Text(label, style = style, maxLines = 1, softWrap = false,
+            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (active) colors.onSurface else colors.onSurfaceVariant)
+          if (badge > 0) Text(badge.toString(), style = badgeStyle, color = colors.onSurfaceVariant, maxLines = 1,
+            softWrap = false, modifier = Modifier.padding(start = 2.dp).clearAndSetSemantics {})
+        }
+      }
+    }
+  }
+}
+
+/** [InicioWords]'s line following [selected] with [InstoMotion.Medium], or at once with reduced motion. */
+@Composable
+internal fun animatedWordPosition(selected: Int): State<Float> {
+  val reduced = rememberReducedMotion()
+  return animateFloatAsState(selected.toFloat(),
+    if (reduced) tween(0) else tween(InstoMotion.Medium, easing = InstoMotion.Emphasized), label = "inicio_word")
+}
+
+/** How long the line sweeps after a pull: the refreshes start at once and land in their places on their own. */
+private const val REFRESH_SWEEP_MILLIS = 900L
+
+/**
+ * One tab's page with «tirar para actualizar» (1.64.0): pulling runs exactly [actions] (what that tab's «Actualizar»
+ * buttons ran before). The indicator is Insto's: a 1 dp line in onSurface, right under the tabs, that grows from the
+ * left while pulling and sweeps while it updates (still, full width, with reduced motion). TalkBack gets an
+ * «Actualizar» action on the page. A tab with nothing to update is a plain box.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun InicioRefreshPage(actions: List<() -> Unit>, content: @Composable () -> Unit) {
+  if (actions.isEmpty()) {
+    Box(Modifier.fillMaxSize()) { content() }
+    return
+  }
+  val scope = rememberCoroutineScope()
+  val state = rememberPullToRefreshState()
+  var refreshing by remember { mutableStateOf(false) }
+  val current by rememberUpdatedState(actions)
+  val refresh: () -> Unit = {
+    if (!refreshing) {
+      refreshing = true
+      current.forEach { it() }
+      scope.launch {
+        delay(REFRESH_SWEEP_MILLIS)
+        refreshing = false
+      }
+    }
+  }
+  PullToRefreshBox(
+    isRefreshing = refreshing,
+    onRefresh = refresh,
+    state = state,
+    modifier = Modifier.fillMaxSize().semantics {
+      customActions = listOf(CustomAccessibilityAction("Actualizar") { refresh(); true })
+    },
+    indicator = { InicioRefreshLine(state, refreshing, Modifier.align(Alignment.TopStart)) },
+  ) { content() }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun InicioRefreshLine(state: PullToRefreshState, refreshing: Boolean, modifier: Modifier) {
+  val color = MaterialTheme.colorScheme.onSurface
+  val reduced = rememberReducedMotion()
+  val sweep = if (refreshing && !reduced) {
+    rememberInfiniteTransition(label = "inicio_refresh")
+      .animateFloat(0f, 1f, infiniteRepeatable(tween(InstoMotion.Long * 2, easing = LinearEasing)), label = "sweep")
+  } else null
+  Canvas(modifier.fillMaxWidth().height(1.dp).testTag("inicio_refresh_line")) {
+    if (refreshing) {
+      val progress = sweep?.value
+      if (progress == null) drawRect(color)
+      else {
+        val length = size.width * 0.3f
+        drawRect(color, Offset((size.width + length) * progress - length, 0f), Size(length, size.height))
+      }
+    } else {
+      val pulled = state.distanceFraction.coerceIn(0f, 1f)
+      if (pulled > 0f) drawRect(color, size = Size(size.width * pulled, size.height))
+    }
+  }
+}
+
+/** The time, changed on each minute boundary (no ticking every second); only while [active]. */
+@Composable
+internal fun rememberMinuteClock(active: Boolean, resumed: Int, timeChanged: Int): State<Long> {
+  val now = remember { mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(active, resumed, timeChanged) {
+    if (!active) return@LaunchedEffect
+    while (true) {
+      val at = System.currentTimeMillis()
+      now.longValue = at
+      delay(60_000L - at % 60_000L)
+    }
+  }
+  return now
+}
