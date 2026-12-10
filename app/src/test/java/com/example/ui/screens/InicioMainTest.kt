@@ -4,6 +4,7 @@ import com.example.phone.DayBriefing
 import com.example.phone.InfoAction
 import com.example.phone.PhoneCommand
 import com.example.phone.PlatformAction
+import com.example.phone.WeatherIntentParser
 import com.example.ui.AssistPhase
 import com.example.ui.NowStrip
 import java.time.LocalDate
@@ -62,6 +63,14 @@ class InicioMainTest {
     assertEquals(InicioLinks.alarms, InicioAgenda.pointed(alarmX, date, zone, listOf(event), at(7), tolerance))
     assertEquals(InicioLinks.calendar, InicioAgenda.pointed(0.1f, date, zone, listOf(event), null, tolerance))
     assertEquals(InfoAction.Run("Abrir calendario", PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA)), InicioLinks.calendar)
+  }
+
+  @Test fun theWeatherOpensInstosOwnSmnCardsNotTheSmnApp() {
+    val links = listOf(InicioLinks.weather, InicioLinks.forecastToday, InicioLinks.forecastTomorrow)
+    links.forEach { assertTrue(it.toString(), (it as InfoAction.Run).command !is PhoneCommand.OpenApp) }
+    assertEquals(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE), (InicioLinks.weather as InfoAction.Run).command)
+    assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), (InicioLinks.forecastToday as InfoAction.Run).command)
+    assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW), (InicioLinks.forecastTomorrow as InfoAction.Run).command)
   }
 
   @Test fun instrumentsSayWhatTheyAreAndWhatTouchingThemOpens() {

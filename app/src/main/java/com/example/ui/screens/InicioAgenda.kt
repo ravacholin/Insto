@@ -5,6 +5,7 @@ import com.example.phone.InfoAction
 import com.example.phone.InfoActions
 import com.example.phone.PhoneCommand
 import com.example.phone.PlatformAction
+import com.example.phone.WeatherIntentParser
 import com.example.ui.NowStrip
 import java.time.Instant
 import java.time.LocalDate
@@ -25,9 +26,18 @@ internal object InicioLinks {
   /** The clock's alarms (Android's Reloj): the same order as «mostrá mis alarmas». */
   val alarms: InfoAction = InfoAction.Run("Ver alarmas", PhoneCommand.ClockList(true))
 
-  /** The SMN's app, as touching a weather card's datum does. */
-  val weather: InfoAction = InfoActions.weatherApp(PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE))
-    ?: InfoAction.Run("Abrir la app del SMN", PhoneCommand.OpenApp(InfoActions.SMN_APP))
+  /**
+   * The weather on Insto Main opens Insto's own SMN cards, never the SMN app straight away: the temperature opens the
+   * «¿qué temperatura hace?» card, each forecast line its day's forecast. The SMN app stays one touch away, on the
+   * card's datum ([InfoActions.weatherApp]).
+   */
+  val weather: InfoAction = InfoAction.Run("Ver el clima", PhoneCommand.Platform(PlatformAction.WEATHER_TEMPERATURE))
+
+  val forecastToday: InfoAction =
+    InfoAction.Run("Ver el pronóstico de hoy", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY))
+
+  val forecastTomorrow: InfoAction =
+    InfoAction.Run("Ver el pronóstico de mañana", WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))
 
   val reminders: InfoAction = InfoAction.ShowReminders("Ver recordatorios")
 
