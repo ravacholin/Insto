@@ -814,9 +814,9 @@ private fun OverlayHeader(
         modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_instinct_button"),
       ) {
         Icon(
-          painterResource(R.drawable.ic_chat_bubble),
+          painterResource(R.drawable.ic_insto_glyph),
           stringResource(if (state.text.isBlank()) R.string.overlay_open_instinct else R.string.overlay_send_to_instinct),
-          modifier = Modifier.size(18.dp),
+          modifier = Modifier.size(width = 28.dp, height = 14.dp),
         )
         Spacer(Modifier.width(6.dp))
         Text(state.contactName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)

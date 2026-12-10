@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item
-        android:width="66dp"
-        android:height="66dp"
-        android:drawable="@drawable/ic_ping_assist_foreground"
+        android:width="60dp"
+        android:height="30dp"
+        android:drawable="@drawable/ic_insto_glyph"
         android:gravity="center" />
 </layer-list>
