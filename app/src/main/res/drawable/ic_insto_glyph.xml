@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Insto's mark: a switch whose knob sits beside a voice waveform. Used by the launcher icon and the Instinct button. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="28dp"
+    android:height="14dp"
+    android:viewportWidth="60"
+    android:viewportHeight="30">
+    <!-- Switch outline -->
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="3"
+        android:pathData="M15,1.5 L45,1.5 A13.5,13.5 0 0 1 45,28.5 L15,28.5 A13.5,13.5 0 0 1 15,1.5 Z" />
+    <!-- Knob -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M15.7,15 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0" />
+    <!-- Waveform -->
+    <path
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="1.6"
+        android:pathData="M32,12 L32,18 M36.4,8.2 L36.4,21.8 M40.8,4.5 L40.8,25.5 M45.2,9 L45.2,21 M49.6,13 L49.6,17" />
+</vector>
