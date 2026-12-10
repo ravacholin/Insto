@@ -162,6 +162,14 @@ internal object InicioText {
     com.example.ui.RecentActions.Status.UNKNOWN -> "SIN VERIFICAR"
   }
 
+  /** 1.66.0: the Bitácora's own marks; the hand-off keeps its drawn arrow (null here). */
+  fun statusGlyph(status: com.example.ui.RecentActions.Status): String? = when (status) {
+    com.example.ui.RecentActions.Status.DONE -> "●"
+    com.example.ui.RecentActions.Status.HANDED_OFF -> null
+    com.example.ui.RecentActions.Status.FAILED -> "✕"
+    com.example.ui.RecentActions.Status.UNKNOWN -> "◌"
+  }
+
   /** A log row for TalkBack, in reading order (1.65.0): «Linterna encendida, 18:05, Hecho, 3 veces». */
   fun logRow(title: String, time: String, status: String, count: Int = 1, stale: Boolean = false, pinned: Boolean = false): String =
     listOfNotNull(title, time, status, count.takeIf { it > 1 }?.let { "$it veces" },
@@ -171,4 +179,17 @@ internal object InicioText {
   fun runsToggle(count: Int, expanded: Boolean): String = if (expanded) "− ocultar" else "+ $count ejecuciones"
 
   fun questionsWaiting(value: Int): String = if (value == 1) "1 pregunta esperando" else "$value preguntas esperando"
+
+  /** 1.66.0: «1 ACCIÓN», «3 ACCIONES», under a routine or scene in the library. */
+  fun actions(count: Int): String = if (count == 1) "1 ACCIÓN" else "$count ACCIONES"
+
+  /**
+   * 1.66.0: the library's columns: 3 from 600 dp, 2 on a phone, 1 on a narrow screen (under 340 dp) or with text over
+   * 130 %, so the names keep room to be read.
+   */
+  fun libraryColumns(widthDp: Int, fontScale: Float): Int = when {
+    widthDp < 340 || fontScale > 1.3f -> 1
+    widthDp >= 600 -> 3
+    else -> 2
+  }
 }

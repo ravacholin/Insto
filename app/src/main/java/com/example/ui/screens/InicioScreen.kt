@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -213,6 +214,8 @@ fun InicioScreen(
     scope.launch { select(InicioTab.INICIO) }
   }
 
+  val gutter = inicioGutterFor(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp)
+  androidx.compose.runtime.CompositionLocalProvider(LocalInicioGutter provides gutter) {
   InicioAssistantSurface(
     viewModel = viewModel,
     assistant = assistant,
@@ -225,7 +228,7 @@ fun InicioScreen(
     motion = motion,
     layout = PanelLayout.FULL,
     fullHeader = {
-      Box(Modifier.inicioExpand(motion, reduced).padding(horizontal = InicioSpacing.gutter)) {
+      Box(Modifier.inicioExpand(motion, reduced).padding(horizontal = LocalInicioGutter.current)) {
         InicioTopBar(
           searching = searching,
           query = query,
@@ -244,7 +247,7 @@ fun InicioScreen(
     fullContent = {
       if (searching && query.isNotBlank()) {
         Column(Modifier.fillMaxSize().scrollFade(searchScroll).verticalScroll(searchScroll)
-          .padding(horizontal = InicioSpacing.gutter)) {
+          .padding(horizontal = LocalInicioGutter.current)) {
           GlobalSearchResults(query, visible, onOpen = { hit ->
             searching = false; query = ""
             when (hit) {
@@ -258,28 +261,8 @@ fun InicioScreen(
           })
         }
       } else {
-        Box(Modifier.inicioExpand(motion, reduced).padding(horizontal = InicioSpacing.gutter)) {
-          InicioWords(
-            labels = remember { InicioTab.entries.map { it.label } },
-            selected = pager.currentPage,
-            position = { if (reduced) pager.currentPage.toFloat() else pager.currentPage + pager.currentPageOffsetFraction },
-            tag = { "inicio_tab_${InicioTab.entries[it].name.lowercase()}" },
-            onSelect = { index ->
-              destination = null
-              scope.launch { select(InicioTab.entries[index]) }
-            },
-            modifier = Modifier.padding(vertical = 4.dp),
-            badges = { index ->
-              when (InicioTab.entries[index]) {
-                InicioTab.INICIO -> maxOf(badges.decisions, if (pendingHome) 1 else 0)
-                InicioTab.INSTINCT -> proposalsWaiting + badges.questions
-                InicioTab.APRENDER -> missed
-                else -> 0
-              }
-            },
-          )
-        }
-        Box(Modifier.fillMaxSize()) {
+        // 1.66.0: the pages take the room; the sections' navigation goes to the bottom, over the composer.
+        Box(Modifier.weight(1f).fillMaxWidth()) {
           HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(),
             key = { InicioTab.entries[it].name }) { page ->
             val tab = InicioTab.entries[page]
@@ -306,9 +289,36 @@ fun InicioScreen(
           InicioCompactDay(lists[InicioTab.INICIO.ordinal], onHoy = { settled == InicioTab.INICIO.ordinal &&
             pager.currentPage == InicioTab.INICIO.ordinal }, date = date, badges = badges, reduced = reduced)
         }
+        // 1.66.0: Hoy, Notas, Rutinas, Instinct, Aprender at the thumb, typographic. While the keyboard is up they step
+        // aside, so the field keeps its place right over it.
+        val keyboard = androidx.compose.foundation.layout.WindowInsets.ime
+          .getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+        if (!keyboard) Box(Modifier.inicioExpand(motion, reduced)) {
+          InicioBottomNav(
+            labels = remember { InicioTab.entries.map { it.label } },
+            selected = pager.currentPage,
+            position = { if (reduced) pager.currentPage.toFloat() else pager.currentPage + pager.currentPageOffsetFraction },
+            tag = { "inicio_tab_${InicioTab.entries[it].name.lowercase()}" },
+            onSelect = { index ->
+              destination = null
+              scope.launch { select(InicioTab.entries[index]) }
+            },
+            compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 360 ||
+              androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.5f,
+            badges = { index ->
+              when (InicioTab.entries[index]) {
+                InicioTab.INICIO -> maxOf(badges.decisions, if (pendingHome) 1 else 0)
+                InicioTab.INSTINCT -> proposalsWaiting + badges.questions
+                InicioTab.APRENDER -> missed
+                else -> 0
+              }
+            },
+          )
+        }
       }
     },
   )
+  }
 }
 
 /** Keeps high-frequency assistant state reads inside the existing composer. */
@@ -469,7 +479,7 @@ private fun InicioCompactDay(
       Box(Modifier.fillMaxWidth().height(32.dp).background(colors.background)
         .drawBehind { drawRect(InicioInk.rule, androidx.compose.ui.geometry.Offset(0f, size.height - 1.dp.toPx()),
           androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx())) }
-        .padding(horizontal = InicioSpacing.gutter),
+        .padding(horizontal = LocalInicioGutter.current),
         contentAlignment = Alignment.CenterStart) {
         Text(InicioText.compactLine(date, badges.temperature, badges.running), style = MaterialTheme.typography.labelMedium,
           color = InicioInk.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -548,7 +558,7 @@ private fun InicioList(
     state = list,
     // 1.64.0: the gap under the tabs belongs to the list, so the refresh line sits right under them.
     // 1.65.0: the gutter too, so Inicio's text keeps 24 dp from the edge while the list scrolls to it.
-    contentPadding = PaddingValues(start = InicioSpacing.gutter, top = 8.dp, end = InicioSpacing.gutter,
+    contentPadding = PaddingValues(start = LocalInicioGutter.current, top = 8.dp, end = LocalInicioGutter.current,
       bottom = InicioSpacing.section),
   ) {
     itemsIndexed(rows.items, key = { _, row -> row.key }, contentType = { _, row -> row.type }) { index, row ->
@@ -608,7 +618,9 @@ private fun MainSection(
   val now = remember(items) { items.filter { it.kind != NowStrip.Kind.PENDING } }
   rows.row("day", cascade = false, gap = false) {
     // 1.65.0: the day's own rule and rain read what HOY and AHORA already have; nothing new is read for them.
-    Box(Modifier.inicioExpand(motion, reduced)) { DayHeader(viewModel, day, date, temperature, clock, now) }
+    Box(Modifier.inicioExpand(motion, reduced)) {
+      DayHeader(viewModel, day, date, temperature, clock, now, activity = now.isNotEmpty())
+    }
   }
   val pending by remember(assistant) { derivedStateOf { assistant.value.pendingRequest } }
   LaunchedEffect(active) {
@@ -628,9 +640,13 @@ private fun MainSection(
         com.example.ui.NowPanel.LoadState.READY -> Unit
       }
       val idle by remember(assistant) { derivedStateOf { assistant.value.mode in inicioIdleModes } }
-      com.example.ui.components.NowStripView(now, expanded = true, actions = com.example.ui.components.NowStripActions(
-        onToggle = {}, onAct = { item -> viewModel.runNowItem(item) {} }, onDiscard = viewModel::discardNowItem),
-        enabled = idle, flat = true)
+      val context = LocalContext.current
+      // 1.66.0: instruments; touching one opens it (the clock sheet for a timer or the stopwatch, the reminders).
+      InicioNowPanel(now, enabled = idle, onAct = { item -> viewModel.runNowItem(item) {} }, onOpen = { item ->
+        if (com.example.clock.ClockSheet.opens(item.kind)) runCatching {
+          com.example.clock.ClockSheetActivity.intent(context, item).send()
+        } else InicioLinks.forNow(item.kind)?.let(viewModel::runInicioAction)
+      })
     }
   }
   DecisionRows(rows, viewModel, pending, decisions, changed, badges)
@@ -772,50 +788,61 @@ private fun RoutinesSection(
       MenuOption("Eliminar", danger = true, tag = "inicio_run_delete", onClick = onDelete),
     )
   }
-  routines.forEach { routine ->
-    rows.row(routineKey(routine.id)) {
-      val sensitive = routine.commands.any { com.example.phone.ConfirmHoldPolicy.requiresHold(it) }
-      val pinned = home?.quick.orEmpty().any { it.id == routine.id }
-      NamedRun(
-        name = routine.name,
-        detail = routine.commands.joinToString(" · ") { com.example.phone.CompoundChainPolicy.label(it) },
-        sensitive = sensitive, enabled = idle, renaming = renaming == routine.id,
-        onRun = { viewModel.runStructured(PhoneCommand.Platform(PlatformAction.ROUTINE_RUN, argument = routine.name)) },
-        onOptions = {
-          optionsFor(routine.name, pinned, onRename = { renaming = routine.id },
-            onPin = { viewModel.pinInicioRoutine(routine.id) },
-            onDelete = { io("Borré «${routine.name}».") { changeInicioRoutine(context, routine.id, name = null) } })
-        },
-        onRenamed = { name ->
-          renaming = null
-          val wanted = com.example.phone.RoutineDemonstration.clean(name)
-          if (wanted.isNotBlank()) io("Ahora se llama «$wanted».") {
-            changeInicioRoutine(context, routine.id, name = wanted)
-          }
-        },
-      )
+  // 1.66.0: a library of typographic modules, in a grid that adapts to the width and the text size.
+  val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+  val fontScale = androidx.compose.ui.platform.LocalDensity.current.fontScale
+  val columns = InicioText.libraryColumns(configuration.screenWidthDp, fontScale)
+  @Composable fun routineModule(routine: com.example.phone.ConfiguredRoutine) {
+    val sensitive = routine.commands.any { com.example.phone.ConfirmHoldPolicy.requiresHold(it) }
+    val pinned = home?.quick.orEmpty().any { it.id == routine.id }
+    NamedRun(
+      name = routine.name,
+      detail = routine.commands.joinToString(" · ") { com.example.phone.CompoundChainPolicy.label(it) },
+      count = routine.commands.size,
+      sensitive = sensitive, enabled = idle, renaming = renaming == routine.id,
+      onRun = { viewModel.runStructured(PhoneCommand.Platform(PlatformAction.ROUTINE_RUN, argument = routine.name)) },
+      onOptions = {
+        optionsFor(routine.name, pinned, onRename = { renaming = routine.id },
+          onPin = { viewModel.pinInicioRoutine(routine.id) },
+          onDelete = { io("Borré «${routine.name}».") { changeInicioRoutine(context, routine.id, name = null) } })
+      },
+      onRenamed = { name ->
+        renaming = null
+        val wanted = com.example.phone.RoutineDemonstration.clean(name)
+        if (wanted.isNotBlank()) io("Ahora se llama «$wanted».") {
+          changeInicioRoutine(context, routine.id, name = wanted)
+        }
+      },
+    )
+  }
+  @Composable fun sceneModule(scene: com.example.phone.SceneDefinition) {
+    NamedRun(
+      name = scene.name, detail = "Escena", count = scene.steps.size, sensitive = false, enabled = idle,
+      renaming = renaming == scene.id,
+      onRun = { viewModel.runStructured(PhoneCommand.Scene(scene.name)) },
+      onOptions = {
+        optionsFor(scene.name, pinned = false, onRename = { renaming = scene.id },
+          onPin = { viewModel.pinInicioScene(scene.id) },
+          onDelete = { io("Borré «${scene.name}».") { changeInicioScene(context, scene.id, name = null) } })
+      },
+      onRenamed = { name ->
+        renaming = null
+        val wanted = name.trim().take(60)
+        if (wanted.isNotBlank()) io("Ahora se llama «$wanted».") {
+          changeInicioScene(context, scene.id, name = wanted)
+        }
+      },
+    )
+  }
+  routines.chunked(columns).forEach { chunk ->
+    rows.row("routines_grid:${chunk.first().id}", aliases = chunk.map { routineKey(it.id) }, type = "routine") {
+      LibraryRow(columns) { chunk.forEach { routine -> cell { routineModule(routine) } } }
     }
   }
   if (scenes.isNotEmpty()) rows.section("scenes_header") { number -> SectionLabel("ESCENAS", number = number) }
-  scenes.forEach { scene ->
-    rows.row(sceneKey(scene.id)) {
-      NamedRun(
-        name = scene.name, detail = "${scene.steps.size} pasos", sensitive = false, enabled = idle,
-        renaming = renaming == scene.id,
-        onRun = { viewModel.runStructured(PhoneCommand.Scene(scene.name)) },
-        onOptions = {
-          optionsFor(scene.name, pinned = false, onRename = { renaming = scene.id },
-            onPin = { viewModel.pinInicioScene(scene.id) },
-            onDelete = { io("Borré «${scene.name}».") { changeInicioScene(context, scene.id, name = null) } })
-        },
-        onRenamed = { name ->
-          renaming = null
-          val wanted = name.trim().take(60)
-          if (wanted.isNotBlank()) io("Ahora se llama «$wanted».") {
-            changeInicioScene(context, scene.id, name = wanted)
-          }
-        },
-      )
+  scenes.chunked(columns).forEach { chunk ->
+    rows.row("scenes_grid:${chunk.first().id}", aliases = chunk.map { sceneKey(it.id) }, type = "scene") {
+      LibraryRow(columns) { chunk.forEach { scene -> cell { sceneModule(scene) } } }
     }
   }
   message?.takeIf { inverse == null }?.let { text -> rows.row("routines_status") { InicioDescription(text) } }
@@ -832,7 +859,7 @@ private fun RoutinesSection(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun NamedRun(
-  name: String, detail: String, sensitive: Boolean, enabled: Boolean, renaming: Boolean,
+  name: String, detail: String, count: Int, sensitive: Boolean, enabled: Boolean, renaming: Boolean,
   onRun: () -> Unit, onOptions: () -> Unit, onRenamed: (String) -> Unit,
 ) {
   if (renaming) {
@@ -901,17 +928,20 @@ private fun NamedRun(
   @Composable fun content(ink: Boolean) {
     val strong = if (ink) colors.onPrimary else InicioInk.primary
     val soft = if (ink) colors.onPrimary else InicioInk.secondary
-    Row(Modifier.fillMaxWidth().padding(vertical = InicioSpacing.compact), verticalAlignment = Alignment.CenterVertically) {
-      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(name, style = MaterialTheme.typography.titleMedium, color = strong)
-        Text(detail, style = MaterialTheme.typography.bodySmall, color = soft, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    val meta = if (ink) colors.onPrimary else InicioInk.meta
+    // 1.66.0, a module: the name protagonist, how many actions in mono, the run mark at its foot.
+    Column(Modifier.fillMaxWidth().padding(vertical = InicioSpacing.row), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+      Text(name, style = MaterialTheme.typography.titleLarge, color = strong, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      Text(detail, style = MaterialTheme.typography.bodySmall, color = soft, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(InicioText.actions(count), style = MaterialTheme.typography.labelSmall, color = meta, maxLines = 1,
+          modifier = Modifier.weight(1f))
+        Text(if (sensitive) "⏵ mantener" else "▶", style = MaterialTheme.typography.labelMedium, color = soft, maxLines = 1)
       }
-      Text(if (sensitive) "⏵ mantener" else "▶", style = MaterialTheme.typography.labelMedium, color = soft,
-        maxLines = 1, modifier = Modifier.padding(start = InicioSpacing.compact))
     }
   }
-  Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).inicioHairline().alpha(if (enabled) 1f else 0.4f).then(touch)
-    .testTag("inicio_run"), contentAlignment = Alignment.CenterStart) {
+  Box(Modifier.fillMaxWidth().heightIn(min = 112.dp).inicioHairline().alpha(if (enabled) 1f else 0.4f).then(touch)
+    .testTag("inicio_run"), contentAlignment = Alignment.TopStart) {
     content(ink = false)
     if (sensitive) Box(Modifier.matchParentSize().clearAndSetSemantics {}.drawWithContent {
       val filled = size.width * progress.value
@@ -920,7 +950,22 @@ private fun NamedRun(
         drawRect(colors.primary)
         this@drawWithContent.drawContent()
       }
-    }, contentAlignment = Alignment.CenterStart) { content(ink = true) }
+    }, contentAlignment = Alignment.TopStart) { content(ink = true) }
+  }
+}
+
+/** A row of the library's grid: [columns] equal cells, the last ones empty when the row is short. */
+internal class LibraryCells {
+  val cells = mutableListOf<@Composable () -> Unit>()
+  fun cell(content: @Composable () -> Unit) { cells += content }
+}
+
+@Composable
+private fun LibraryRow(columns: Int, build: LibraryCells.() -> Unit) {
+  val cells = LibraryCells().apply(build).cells
+  Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(InicioSpacing.row)) {
+    cells.forEach { cell -> Box(Modifier.weight(1f)) { cell() } }
+    repeat(columns - cells.size) { Box(Modifier.weight(1f)) }
   }
 }
 

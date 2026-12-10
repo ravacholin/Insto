@@ -212,6 +212,52 @@ valor por defecto igual a lo de antes (`inicio = false` en `RecentActionsQuickRo
   Notas (nuevo «Todavía no hay notas ni listas.»), Rutinas, Órdenes, Lo que no entendí (por el parámetro `empty`) y
   Bitácora vacía. Los errores siguen como texto en su color.
 
+## 1.66.0, Insto Main
+
+Solo `PanelLayout.FULL`; la pill y el panel flotante no cambian. Todo lo nuevo de diseño vive en
+`InicioDesign.kt` (tokens), `InicioNow.kt` (AHORA) e `InicioAgenda.kt` (lo que abre el día).
+
+- **Accionable (`InicioLinks`, `MainViewModel.runInicioAction`).** Cada toque es un `InfoAction` tipado armado con datos
+  que HOY y AHORA ya tienen: `OpenEvent` por id real (el mismo `openCalendarEvent` de las tarjetas, con su espera de
+  desbloqueo y su tarjeta «Se lo pasé a la app»), `Run(ClockList(true))` para las alarmas del Reloj,
+  `Run(Platform(CALENDAR_AGENDA))` para el calendario, `Run(OpenApp(SMN))` (`InfoActions.weatherApp`) para el clima y
+  `ShowReminders`. *Decisión:* `runInfoAction` exige que la acción la ofrezca la tarjeta en pantalla; `runInicioAction`
+  no, porque Inicio la arma de su propio dato y solo admite esas órdenes de apertura (nada de borradores ni texto). No
+  corre mientras se envía un pedido. El temporizador y el cronómetro abren la hoja del reloj
+  (`ClockSheetActivity.intent`), como su notificación.
+- **«Lo próximo» (`InicioAgenda.build`).** Eventos de hoy que no terminaron (todo el día primero, con la convención UTC
+  de Android) y la próxima alarma si suena dentro de 24 h, hasta 3 (2 en actividad). La alarma nunca queda afuera por
+  eventos más tarde. La regla resuelve un toque con `InicioAgenda.pointed` (alarma a ≤ 24 dp, si no el evento debajo o
+  el más cercano, si no el calendario); TalkBack tiene un `onClick` «Abrir el calendario» en su nodo.
+- **Tokens.** `InicioShape` (0, 2 y 8 dp), `InicioInverse` (Paper con Ink, una superficie invertida a la vez),
+  `LocalInicioGutter` (`inicioGutterFor`: 0/8/16 dp sobre los 16 del panel → 16/24/32), `inicioDayNumberSize`
+  (88 → 110 sp entre 320 y 600 dp; la escala de fuente lo agranda hasta 1,15× y se divide de vuelta para que el
+  sistema no lo multiplique otra vez) e `InicioInstrumentDigits` (mono 40 sp).
+- **AHORA (`InicioNowPanel`).** Reemplaza a `NowStripView(flat = true)` solo en Main. Cada instrumento tiene su
+  `rememberSecondClock`, que corre solo si el temporizador o el cronómetro corren; lo leen únicamente sus dígitos
+  (`InstrumentDigits`) y su línea de progreso (al dibujar), así que la sección, HOY y la lista no recomponen por
+  segundo. Los controles son los de `runNowItem`. El progreso por pasos de rutinas no existe en `NowStrip` y no se
+  inventó.
+- **Navegación inferior (`InicioBottomNav`).** Mismos `testTag` (`inicio_tab_*`), rol `Tab`, `selected` y conteos que
+  `InicioWords`; la línea sigue al `HorizontalPager` leyendo `currentPageOffsetFraction` al dibujar. Va al pie de
+  `fullContent`, sobre el compositor, y no se compone con el teclado abierto (`WindowInsets.ime`). Con menos de
+  360 dp o fuente > 150 % se ocultan los números.
+- **Compositor (`InicioComposerLine`, `ComposerState`).** Una línea de 20 dp sobre el campo, solo en `FULL`, derivada de
+  `assistPhase` más texto y foco: ningún estado nuevo en la sesión. La onda lee el nivel de `LocalFloatingLevel` al
+  dibujar, en barras tramadas con `bayer4`; con movimiento reducido es una línea quieta. «HECHO» se invierte 600 ms.
+  Región viva cortés para TalkBack. El micrófono sigue siendo el botón primario Paper del panel.
+- **Consulta.** En `FULL`, con una respuesta o resultado en pantalla, el bloque transitorio llega al 70 % del alto (nunca
+  menos de 360 dp). Depende de lo que se muestra, no del teclado ni de la escritura.
+- **Notas y biblioteca.** `NoteLine` sin «Editar/Borrar» repetidos: un «···» abre `InicioOptionsSheet` y hay acciones
+  de TalkBack. `NamedRun` es un módulo (nombre en `titleLarge`, «3 ACCIONES», ▶ o «⏵ mantener», 112 dp) en filas de
+  `InicioText.libraryColumns` columnas; cada fila lleva como alias las claves `routine:`/`scene:` de sus módulos, así
+  la búsqueda sigue llegando.
+- **Bitácora.** `InicioText.statusGlyph`: ● hecho, ✕ falló, ◌ sin verificar; ↗ sigue dibujado. Junto a la palabra,
+  nunca solo el color.
+- **Previews.** `app/src/debug/.../InicioPreviews.kt` (debug, donde está `ui-tooling`): pantalla estrecha, texto al
+  200 %, actividades simultáneas, navegación, estados del compositor (escribiendo, error, movimiento reducido) y
+  respuesta extensa.
+
 ## Validación automatizada
 
 La corrida final ejecutó 124 pruebas JVM y Robolectric sin fallos ni omisiones. Incluyó el traspaso de la captura y de

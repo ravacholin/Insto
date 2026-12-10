@@ -458,8 +458,13 @@ fun AssistOverlayScreen(
         // Inicio (1.63.0): its sections take the room the screen gives, above the request's own content.
         if (full && fullContent != null) Column(Modifier.weight(1f)) { fullContent() }
         val contentScroll = rememberScrollState()
+        // 1.66.0, Insto Main's consultation: a long answer or result may take up to 70 % of the screen instead of
+        // 360 dp. Decided by what is shown, never by typing, so the field does not jump while the person writes.
+        val consulting = full && (shownAnswer(state) != null || showsResult(state) && state.resultCard != null)
+        val fullMax = if (consulting) with(LocalDensity.current) { (screenHeight * 0.7f).toDp() }.coerceAtLeast(360.dp)
+          else 360.dp
         Column(
-          Modifier.then(if (full) Modifier.heightIn(max = 360.dp) else Modifier.weight(1f, fill = stretch > 0f)).block(1)
+          Modifier.then(if (full) Modifier.heightIn(max = fullMax) else Modifier.weight(1f, fill = stretch > 0f)).block(1)
             .scrollFade(contentScroll).wordFlightViewport(wordFlight)
             .verticalScroll(contentScroll),
           verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -684,6 +689,11 @@ fun AssistOverlayScreen(
           Text(stringResource(R.string.overlay_type_or_speak), color = colors.onSurfaceVariant,
             style = MaterialTheme.typography.labelSmall)
         }
+        // 1.66.0: Insto Main's composer says its state in one mono word over the field, with the voice's waveform.
+        if (full) InicioComposerLine(
+          ComposerState.of(phase, typed = state.text.isNotBlank(), focused = textFocused),
+          level = { floatingLevel?.value ?: state.amplitude }, reduced = reducedMotion,
+          modifier = Modifier.block(2))
         // Always there: the car mode only makes the microphone bigger, it never takes the keyboard away.
         // 1.42.0: Insto's own field (Material's outlined field, built the same way) whose outline traces itself on focus.
         run {
@@ -709,7 +719,7 @@ fun AssistOverlayScreen(
             placeholder = if (state.screenshotSelected) null else ({
               Text(stringResource(R.string.overlay_placeholder, state.contactName))
             }),
-            enabled = textEnabled, maxLines = 4, shape = MaterialTheme.shapes.medium,
+            enabled = textEnabled, maxLines = 4, shape = if (full) InicioShape.hair else MaterialTheme.shapes.medium,
             keyboardOptions = KeyboardOptions(imeAction = if (state.screenshotSelected) ImeAction.Default else ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (!state.screenshotSelected && canSend && !busy) onSend() }),
           )
