@@ -1,3 +1,42 @@
+# Insto 1.66.0
+
+Versión Android 96. Insto Main (la pantalla completa) pasa a ser accionable y gana una identidad propia: más
+tipográfica, plana y monocromática. La pill y el panel flotante no cambian.
+
+Qué cambia para vos:
+
+- **Lo que ves, se toca.** En HOY: la temperatura y las líneas del pronóstico abren la app del SMN; el titular del día
+  abre el evento en curso o el próximo en tu calendario (o el calendario, si no hay); un toque en la regla de 24 horas
+  abre el evento o la alarma que está debajo del dedo. Nueva lista **«Lo próximo»**: los eventos que quedan hoy y la
+  próxima alarma, una fila cada uno; tocá un evento y se abre en el calendario, tocá la alarma y vas a las alarmas del
+  Reloj. «+2 en el calendario» abre el calendario.
+- **AHORA como tablero.** Cada cosa en curso es un instrumento: temporizador y cronómetro con dígitos grandes en mono y,
+  el temporizador, una línea de progreso; los modos con «hasta 18:30 · quedan 42 min». El botón de la derecha hace lo
+  de siempre (cancelar, pausar, terminar) y tocar el resto abre la hoja del reloj o tus recordatorios.
+- **HOY monumental.** El número del día pasa a 88–110 sp según el ancho (crece poco con el texto grande, para que entre
+  al 200 %), con la temperatura más grande colgada a la derecha. Si hay algo en curso, la tapa se achica un poco y deja
+  lugar a AHORA.
+- **Navegación abajo.** Hoy, Notas, Rutinas, Instinct y Aprender pasan a una barra inferior de palabras con número
+  discreto («01 Hoy») y una línea debajo de la elegida; se corre mientras el teclado está abierto.
+- **El compositor dice en qué está:** «LISTO PARA ESCUCHAR», «ESCRIBIENDO», «ESCUCHANDO» (con forma de onda),
+  «TRANSCRIBIENDO», «PROCESANDO», «CONFIRMÁ», «EJECUTANDO», «HECHO» (con una inversión breve a blanco) o «NO SE PUDO»
+  (en rojo). Campo de esquinas rectas.
+- **Respuestas largas** pueden ocupar hasta el 70 % de la pantalla (antes, 360 dp como máximo).
+- **Notas como cuaderno:** tocá una nota para editarla ahí mismo, tocá un ítem de lista para tacharlo; Editar y Borrar
+  pasan al «···» de cada línea (y a las acciones de TalkBack).
+- **Rutinas y escenas en grilla de módulos:** nombre grande, cantidad de acciones y ▶ (o «⏵ mantener» si es sensible).
+  Dos columnas en el teléfono, tres en pantallas anchas, una con pantalla estrecha o texto grande.
+- **Bitácora con marcas propias:** ● hecho, ↗ enviado, ✕ falló (en rojo), ◌ sin verificar.
+- Márgenes adaptativos: 16 dp en pantallas estrechas, 24 en el teléfono, 32 en pantallas anchas.
+
+Qué no cambia:
+
+- Lo que hace cada pedido y cada confirmación (las sensibles siguen pidiendo mantener apretado). Abrir un evento, las
+  alarmas o el SMN pasa por los mismos caminos locales que las tarjetas: con el teléfono bloqueado, pide desbloquear.
+- La pill, el panel flotante, el audio, la transcripción, la sesión y el traspaso entre superficies.
+
+[Detalle en la arquitectura de Inicio](../architecture/inicio.md#1660-insto-main).
+
 # Insto 1.65.0
 
 Versión Android 95. Inicio pasa a verse como una página impresa: más aire, menos cajas y la tipografía al frente.

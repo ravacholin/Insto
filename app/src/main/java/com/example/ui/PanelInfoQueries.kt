@@ -254,7 +254,7 @@ internal class PanelInfoQueries(
   }
 
   /** One event by its real id, handed to the calendar app: «Se lo pasé a la app», never «Hecho». */
-  private fun openCalendarEvent(action: com.example.phone.InfoAction.OpenEvent) {
+  internal fun openCalendarEvent(action: com.example.phone.InfoAction.OpenEvent) {
     val app = application
     if (app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true) {
       retainDecisionRequest("Desbloqueá el teléfono para abrir el evento.")

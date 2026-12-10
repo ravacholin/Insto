@@ -26,6 +26,8 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.role
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.example.ui.theme.RollingDigits
 import androidx.compose.foundation.layout.Column
@@ -231,37 +233,73 @@ private fun rememberForecast(
 internal fun DayHeader(
   viewModel: MainViewModel, shown: DayView, date: LocalDate, temperature: String?, clock: State<Long>,
   running: List<com.example.ui.NowStrip.Item>,
+  /** 1.66.0: what touching a part of the day opens ([InicioLinks]); Inicio runs it through the session. */
+  onAction: (com.example.phone.InfoAction) -> Unit = viewModel::runInicioAction,
+  /** 1.66.0: something is running; the cover yields room to AHORA (the number steps down, the agenda keeps 2). */
+  activity: Boolean = false,
 ) {
   val reduced = rememberReducedMotion()
   var open by rememberSaveable { mutableStateOf(false) }
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
+  val configuration = androidx.compose.ui.platform.LocalConfiguration.current
+  val density = LocalDensity.current
+  val zone = java.time.ZoneId.systemDefault()
+  val numberSize = remember(configuration.screenWidthDp, density.fontScale, activity) {
+    val size = inicioDayNumberSize(configuration.screenWidthDp, density.fontScale)
+    if (activity) size * 0.8f else size
+  }
+  val events = (shown.sources?.agenda as? DayBriefing.Agenda.Events)?.events.orEmpty()
+  val now = clock.value
+  val agendaMax = if (activity) 2 else InicioAgenda.MAX
+  val agenda = remember(shown.sources, date, now, agendaMax) { InicioAgenda.build(shown.sources, date, zone, now, agendaMax) }
+  val more = remember(shown.sources, date, now, agendaMax) { InicioAgenda.hidden(shown.sources, date, zone, now, agendaMax) }
   Column(Modifier.fillMaxWidth()
     .then(if (reduced) Modifier else Modifier.animateContentSize(tween(InstoMotion.Short, easing = InstoMotion.Emphasized)))
-    .testTag("inicio_day")) {
-    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-      .clickable(role = Role.Button, onClickLabel = if (open) "Achicar" else "Ver el día completo") { open = !open },
-      verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
-      Text(InicioText.dayKicker(date), style = type.labelMedium, color = InicioInk.secondary, maxLines = 1,
-        overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
-      Row(Modifier.fillMaxWidth()) {
-        Text(date.dayOfMonth.toString(), style = type.displayLarge, color = InicioInk.primary, maxLines = 1,
-          modifier = Modifier.alignByBaseline().weight(1f).testTag("inicio_day_number").semantics {
+    .testTag("inicio_day"), verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
+    // 1.66.0, asymmetric cover: the date (kicker over the monumental number) opens the whole day; the temperature,
+    // hung to the right on the number's baseline, opens the SMN.
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+      Column(Modifier.weight(1f).heightIn(min = 48.dp)
+        .clickable(role = Role.Button, onClickLabel = if (open) "Achicar" else "Ver el día completo") { open = !open }) {
+        Text(InicioText.dayKicker(date), style = type.labelMedium, color = InicioInk.secondary, maxLines = 1,
+          overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
+        Text(date.dayOfMonth.toString(), style = inicioDayNumberStyle(numberSize), color = InicioInk.primary, maxLines = 1,
+          softWrap = false,
+          modifier = Modifier.testTag("inicio_day_number").semantics {
             heading()
             contentDescription = InicioText.spokenDate(date)
           })
-        CurrentTemperature(temperature, stale = shown.current.error != null, loading = shown.current.loading,
-          Modifier.alignByBaseline())
       }
-      val headline = shown.today?.let { it.headline ?: it.label }
-      InicioReveal(ready = headline != null || shown.localError, placeholder = {
-        InicioPlaceholder(2, listOf(0.9f, 0.55f), type.titleMedium)
-      }) {
-        Text(headline ?: "Datos del día no disponibles", style = type.titleMedium, color = InicioInk.primary,
-          minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      Column(Modifier.heightIn(min = 48.dp).padding(bottom = 10.dp)
+        .clickable(role = Role.Button, onClickLabel = "Abrir la app del clima") { onAction(InicioLinks.weather) }
+        .testTag("inicio_weather_open"), horizontalAlignment = Alignment.End) {
+        CurrentTemperature(temperature, stale = shown.current.error != null, loading = shown.current.loading)
+        Text("SMN ↗", style = type.labelSmall, color = InicioInk.meta, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
       }
-      DayRule(date, clock, shown.sources, running, Modifier.padding(vertical = InicioSpacing.compact))
-      DayRain(date, shown.rain.reply?.hours.orEmpty())
+    }
+    val headline = shown.today?.let { it.headline ?: it.label }
+    // The day's headline: the event going on or next opens in the calendar; otherwise the calendar itself.
+    val headlineAction = (agenda.firstOrNull { it is InicioAgenda.Entry.Event }?.action) ?: InicioLinks.calendar
+    InicioReveal(ready = headline != null || shown.localError, placeholder = {
+      InicioPlaceholder(2, listOf(0.9f, 0.55f), type.titleLarge)
+    }) {
+      Text(headline ?: "Datos del día no disponibles", style = type.titleLarge, color = InicioInk.primary,
+        minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+          .clickable(enabled = headline != null, role = Role.Button, onClickLabel = headlineAction.label) {
+            onAction(headlineAction)
+          }.testTag("inicio_day_headline"))
+    }
+    DayRule(date, clock, shown.sources, running, Modifier.padding(vertical = InicioSpacing.compact)) { x, tolerance ->
+      onAction(InicioAgenda.pointed(x, date, zone, events, shown.sources?.nextAlarm, tolerance))
+    }
+    DayRain(date, shown.rain.reply?.hours.orEmpty())
+    if (agenda.isNotEmpty()) AgendaRows(agenda, more, onAction)
+    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+      .clickable(role = Role.Button, onClickLabel = "Abrir la app del clima") { onAction(InicioLinks.weather) }
+      .padding(vertical = InicioSpacing.inline).testTag("inicio_forecast_open"),
+      verticalArrangement = Arrangement.spacedBy(2.dp)) {
       ForecastLine(shown.todayForecast, null)
       val holiday = shown.holiday
       if (holiday != null) Text(holiday, style = type.bodySmall, color = InicioInk.secondary,
@@ -282,6 +320,42 @@ internal fun DayHeader(
   }
 }
 
+/**
+ * «Lo próximo» (1.66.0): today's events still ahead and the next alarm, one 48 dp row each with the time hanging in
+ * mono; a touch opens the event in the calendar or the clock's alarms. «+2 en el calendario» opens the calendar.
+ */
+@Composable
+internal fun AgendaRows(entries: List<InicioAgenda.Entry>, more: Int, onAction: (com.example.phone.InfoAction) -> Unit) {
+  val type = MaterialTheme.typography
+  Column(Modifier.fillMaxWidth().testTag("inicio_agenda")) {
+    entries.forEach { entry ->
+      androidx.compose.runtime.key(entry.key) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).inicioHairline()
+          .clickable(role = Role.Button, onClickLabel = entry.action.label) { onAction(entry.action) }
+          .clearAndSetSemantics {
+            contentDescription = entry.spoken
+            role = Role.Button
+          }
+          .padding(vertical = InicioSpacing.compact)
+          .testTag(if (entry is InicioAgenda.Entry.Alarm) "inicio_agenda_alarm" else "inicio_agenda_event"),
+          verticalAlignment = Alignment.CenterVertically) {
+          Text(if (entry is InicioAgenda.Entry.Alarm) "◷" else if ((entry as InicioAgenda.Entry.Event).current) "■" else "□",
+            style = type.labelMedium, color = InicioInk.meta, modifier = Modifier.width(20.dp))
+          Text(entry.time, style = type.labelMedium, color = InicioInk.secondary, maxLines = 1,
+            modifier = Modifier.width(InicioSpacing.hours + 40.dp))
+          Text(entry.title, style = type.bodyLarge, color = InicioInk.primary, maxLines = 1,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+          Text("↗", style = type.labelMedium, color = InicioInk.meta, modifier = Modifier.padding(start = InicioSpacing.compact))
+        }
+      }
+    }
+    if (more > 0) Text("+$more en el calendario", style = type.labelSmall, color = InicioInk.meta,
+      modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+        .clickable(role = Role.Button, onClickLabel = "Abrir calendario") { onAction(InicioLinks.calendar) }
+        .wrapContentHeight(Alignment.CenterVertically).testTag("inicio_agenda_more"))
+  }
+}
+
 /** One weather line in bodySmall and Fog, or its place while the forecast is on its way. */
 @Composable
 private fun ForecastLine(forecast: InicioForecast, prefix: String?) {
@@ -299,7 +373,8 @@ private fun ForecastLine(forecast: InicioForecast, prefix: String?) {
  */
 @Composable
 private fun CurrentTemperature(temperature: String?, stale: Boolean, loading: Boolean, modifier: Modifier = Modifier) {
-  val style = MaterialTheme.typography.headlineMedium.copy(fontFamily = com.example.ui.theme.JetBrainsMono)
+  val style = MaterialTheme.typography.headlineLarge.copy(fontFamily = com.example.ui.theme.JetBrainsMono,
+    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
   val measurer = rememberTextMeasurer()
   val density = LocalDensity.current
   val reserved = remember(style, measurer, density) {

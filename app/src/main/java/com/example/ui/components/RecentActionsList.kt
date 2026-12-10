@@ -577,6 +577,10 @@ private fun InicioStatusLine(status: RecentActions.Status, extras: List<String>)
       val size = with(androidx.compose.ui.platform.LocalDensity.current) { style.fontSize.toDp() }
       InstoGlyphs.ArrowUpRight(null, tint = color, size = size, modifier = Modifier.padding(end = 4.dp))
     }
+    // 1.66.0: each state has its own mark, never colour alone: ● done here, ✕ failed, ◌ not verified (↗ above).
+    InicioText.statusGlyph(status)?.let { glyph ->
+      Text(glyph, style = style, color = color, modifier = Modifier.padding(end = 4.dp).clearAndSetSemantics {})
+    }
     Text((listOf(InicioText.statusMark(status)) + extras).joinToString(" · "), style = style, color = color)
   }
 }

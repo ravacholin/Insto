@@ -1081,6 +1081,21 @@ class MainViewModel @JvmOverloads constructor(
   fun runInfoAction(action: com.example.phone.InfoAction) = info.runInfoAction(action)
 
   /**
+   * 1.66.0: Insto Main's day touched directly (an event, the next alarm, the weather, a reminder in AHORA). Inicio
+   * builds these from data it shows ([com.example.ui.screens.InicioLinks]); they take the same local paths as a card's
+   * action (lock, permission and missing-app checks), never while a request is being sent.
+   */
+  fun runInicioAction(action: com.example.phone.InfoAction) {
+    if (floatingAssistant.value.mode == FloatingMode.SENDING) return
+    when (action) {
+      is com.example.phone.InfoAction.OpenEvent -> info.openCalendarEvent(action)
+      is com.example.phone.InfoAction.Run -> runStructured(action.command, action.refreshWeather)
+      is com.example.phone.InfoAction.ShowReminders -> answerReminders { com.example.phone.UserReminders.list(it) }
+      is com.example.phone.InfoAction.SendDraft, is com.example.phone.InfoAction.Prefill -> Unit
+    }
+  }
+
+  /**
    * A structured command chosen on a card (or from the history): a new request that goes straight to local execution,
    * never back through audio, transcription, Decisions, extraction or a semantic check. The command's own validation,
    * permissions, confirmations and current-state checks still apply ([runPhoneCommand], and the calendar and SMN

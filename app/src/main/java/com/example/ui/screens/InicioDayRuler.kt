@@ -18,6 +18,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
@@ -48,6 +51,8 @@ private val RAIN_HEIGHT = 16.dp
 internal fun DayRule(
   date: LocalDate, clock: State<Long>, sources: DayBriefing.Sources?, running: List<NowStrip.Item>,
   modifier: Modifier = Modifier,
+  /** 1.66.0: a touch on the rule, as a fraction of its width and the tolerance of 24 dp in the same unit. */
+  onPoint: ((x: Float, tolerance: Float) -> Unit)? = null,
 ) {
   val zone = ZoneId.systemDefault()
   val now = clock.value
@@ -75,8 +80,17 @@ internal fun DayRule(
   val labels = remember(style, measurer, ruler.ticks) {
     ruler.ticks.mapNotNull { tick -> tick.label?.let { tick.x to measurer.measure(it, style, maxLines = 1) } }
   }
+  val point = androidx.compose.runtime.rememberUpdatedState(onPoint)
   Canvas(modifier.fillMaxWidth().height(RULE_HEIGHT).testTag("inicio_day_rule")
-    .clearAndSetSemantics { contentDescription = summary }) {
+    .then(if (onPoint == null) Modifier else Modifier.pointerInput(Unit) {
+      detectTapGestures { tap ->
+        if (size.width > 0) point.value?.invoke(tap.x / size.width, 24.dp.toPx() / size.width)
+      }
+    })
+    .clearAndSetSemantics {
+      contentDescription = summary
+      if (onPoint != null) onClick(label = "Abrir el calendario") { point.value?.invoke(-1f, 0f); true }
+    }) {
     val y = RULE_BASE.toPx()
     val line = 1.dp.toPx()
     val w = size.width

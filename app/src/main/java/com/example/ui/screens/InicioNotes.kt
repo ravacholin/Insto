@@ -2,6 +2,14 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -196,6 +204,9 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
   var editing by rememberSaveable { mutableStateOf<String?>(null) }
   var draft by rememberSaveable { mutableStateOf("") }
   var newItem by rememberSaveable { mutableStateOf("") }
+  // 1.66.0: the secondary actions (edit, delete) live in Inicio's sheet, one «···» per line, not two words per line.
+  var options by remember { mutableStateOf<Pair<String, List<com.example.ui.components.MenuOption>>?>(null) }
+  options?.let { (title, list) -> InicioOptionsSheet(title, list) { options = null } }
   rows.onRefresh(notes::refresh)
   val total = notes.book?.let { it.lists.size + it.notes.size }
   rows.section("notes_header") { number ->
@@ -228,7 +239,12 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           InicioSubLabel("LISTA ${list.name.uppercase()}", Modifier.weight(1f))
-          TextButton(onClick = { notes.deleteList(list.key) }) { Text("Borrar") }
+          NoteMore("Opciones de la lista ${list.name}") {
+            options = "Lista ${list.name}" to listOf(
+              com.example.ui.components.MenuOption("Borrar la lista", danger = true, tag = "inicio_note_list_delete") {
+                notes.deleteList(list.key)
+              })
+          }
         }
         if (list.items.isEmpty()) InicioDescription("Vacía.")
       }
@@ -242,7 +258,8 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
             editing = null
             if (text.isNotBlank()) notes.editItem(list.key, item.id, text)
           },
-          onDelete = { notes.deleteItem(list.key, item.id) })
+          onDelete = { notes.deleteItem(list.key, item.id) },
+          onOptions = { title, list -> options = title to list })
       }
     }
     rows.row("note_list_end:${list.key}") {
@@ -266,7 +283,8 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
           editing = null
           if (text.isNotBlank()) notes.editNote(note.id, text)
         },
-        onDelete = { notes.deleteNote(note.id) })
+        onDelete = { notes.deleteNote(note.id) },
+        onOptions = { title, list -> options = title to list })
     }
   }
   rows.row("new_note") {
@@ -282,24 +300,57 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
   }
 }
 
+/**
+ * One line of the notebook (1.66.0): a list item is crossed out with a touch; a loose note is edited in place with a
+ * touch. Editing and deleting are in its «···» sheet (and TalkBack's actions), so the notebook reads as text, not as
+ * repeated buttons.
+ */
 @Composable
 private fun NoteLine(
   text: String, struck: Boolean, editing: Boolean, onToggle: (() -> Unit)?, onEdit: () -> Unit,
   onSave: (String) -> Unit, onDelete: () -> Unit,
+  onOptions: (String, List<com.example.ui.components.MenuOption>) -> Unit,
 ) {
   if (editing) {
     var value by rememberSaveable(text) { mutableStateOf(text) }
     Row(verticalAlignment = Alignment.CenterVertically) {
-      TracedTextField(value, { value = it }, Modifier.weight(1f), maxLines = 3)
+      TracedTextField(value, { value = it }, Modifier.weight(1f).testTag("inicio_note_edit"), maxLines = 3,
+        shape = InicioShape.hair)
       TextButton(onClick = { onSave(value) }) { Text("Listo") }
     }
     return
   }
-  Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+  val title = text.take(60)
+  val menu = {
+    onOptions(title, listOf(
+      com.example.ui.components.MenuOption("Editar", tag = "inicio_note_edit_option", onClick = onEdit),
+      com.example.ui.components.MenuOption("Borrar", danger = true, tag = "inicio_note_delete", onClick = onDelete),
+    ))
+  }
+  Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).inicioHairline()
+    .semantics {
+      customActions = listOf(
+        androidx.compose.ui.semantics.CustomAccessibilityAction("Editar") { onEdit(); true },
+        androidx.compose.ui.semantics.CustomAccessibilityAction("Borrar") { onDelete(); true },
+      )
+    }, verticalAlignment = Alignment.CenterVertically) {
+    if (onToggle != null) Text(if (struck) "■" else "□", style = MaterialTheme.typography.labelMedium,
+      color = InicioInk.meta, modifier = Modifier.padding(end = InicioSpacing.compact).clearAndSetSemantics {})
     StrikeText(text, struck = struck, style = MaterialTheme.typography.bodyLarge,
-      modifier = Modifier.weight(1f).then(if (onToggle != null) Modifier.heightIn(min = 48.dp).clickable(onClickLabel = if (struck) "Destachar" else "Tachar",
-        onClick = onToggle) else Modifier))
-    TextButton(onClick = onEdit) { Text("Editar") }
-    TextButton(onClick = onDelete) { Text("Borrar") }
+      modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+        .clickable(onClickLabel = if (onToggle != null) (if (struck) "Destachar" else "Tachar") else "Editar",
+          onClick = onToggle ?: onEdit)
+        .wrapContentHeight(Alignment.CenterVertically))
+    NoteMore("Opciones de $title", menu)
+  }
+}
+
+/** «···» in Fog, 48 dp: a line's secondary actions. */
+@Composable
+private fun NoteMore(description: String, onClick: () -> Unit) {
+  Box(Modifier.size(48.dp).clickable(role = Role.Button, onClick = onClick)
+    .semantics { contentDescription = description }.testTag("inicio_note_more"), contentAlignment = Alignment.Center) {
+    Text("···", style = MaterialTheme.typography.labelMedium, color = InicioInk.secondary,
+      modifier = Modifier.clearAndSetSemantics {})
   }
 }
