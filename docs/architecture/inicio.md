@@ -78,3 +78,11 @@ La validación en teléfono incluye el área táctil, TalkBack, texto al 130 % y
 rotación con el micrófono activo, vuelta desde pantalla bloqueada, cronómetro y temporizador con sus notificaciones,
 movimiento reducido y captura compartida. También conviene comprobar un fallo de red con pronóstico anterior y un
 cambio de permiso del calendario mientras Inicio está abierto.
+
+## Validación automatizada
+
+La corrida final ejecutó 124 pruebas JVM y Robolectric sin fallos ni omisiones. Incluyó el traspaso de la captura y de
+una consulta en vuelo, recreación, permisos de un solo uso, reclamo concurrente de audio pendiente, descarga compartida
+del SMN, búsqueda, filtros, navegación a 360 dp con fuente al 130 %, deshacer y regresiones de cronómetro,
+temporizadores, notificaciones, teclado y captura. Pasaron `assembleDebug` y `lintDebug`. El APK debug 1.63.0
+(`versionCode 93`) verificó su firma v2 con `apksigner`.
