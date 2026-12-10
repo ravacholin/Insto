@@ -258,7 +258,7 @@ internal fun DayHeader(
     .then(if (reduced) Modifier else Modifier.animateContentSize(tween(InstoMotion.Short, easing = InstoMotion.Emphasized)))
     .testTag("inicio_day"), verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
     // 1.66.0, asymmetric cover: the date (kicker over the monumental number) opens the whole day; the temperature,
-    // hung to the right on the number's baseline, opens the SMN.
+    // hung to the right on the number's baseline, opens Insto's weather card (the SMN's reading).
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
       Column(Modifier.weight(1f).heightIn(min = 48.dp)
         .clickable(role = Role.Button, onClickLabel = if (open) "Achicar" else "Ver el día completo") { open = !open }) {
@@ -272,10 +272,10 @@ internal fun DayHeader(
           })
       }
       Column(Modifier.heightIn(min = 48.dp).padding(bottom = 10.dp)
-        .clickable(role = Role.Button, onClickLabel = "Abrir la app del clima") { onAction(InicioLinks.weather) }
+        .clickable(role = Role.Button, onClickLabel = InicioLinks.weather.label) { onAction(InicioLinks.weather) }
         .testTag("inicio_weather_open"), horizontalAlignment = Alignment.End) {
         CurrentTemperature(temperature, stale = shown.current.error != null, loading = shown.current.loading)
-        Text("SMN ↗", style = type.labelSmall, color = InicioInk.meta, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+        Text("SMN", style = type.labelSmall, color = InicioInk.meta, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
       }
     }
     val headline = shown.today?.let { it.headline ?: it.label }
@@ -296,15 +296,18 @@ internal fun DayHeader(
       onAction(InicioAgenda.pointed(x, date, zone, events, shown.sources?.nextAlarm, tolerance))
     }
     DayRain(date, shown.rain.reply?.hours.orEmpty())
-    // «Lo próximo» and the forecast lines only show the day: what opens things is in «Tu día», below.
+    // «Lo próximo» only shows the day (what opens events is in «Tu día», below); each forecast line opens its day's
+    // forecast card.
     if (agenda.isNotEmpty()) AgendaRows(agenda, more)
     Column(Modifier.fillMaxWidth().padding(vertical = InicioSpacing.inline).testTag("inicio_forecast"),
       verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      ForecastLine(shown.todayForecast, null)
+      ForecastLine(shown.todayForecast, null) { onAction(InicioLinks.forecastToday) }
       val holiday = shown.holiday
       if (holiday != null) Text(holiday, style = type.bodySmall, color = InicioInk.secondary,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
-      else ForecastLine(shown.tomorrowForecast, "Mañana · ")
+      else ForecastLine(shown.tomorrowForecast, "Mañana · ", InicioLinks.forecastTomorrow.label) {
+        onAction(InicioLinks.forecastTomorrow)
+      }
     }
     if (open) {
       if (shown.localError) Text("No se pudieron actualizar los datos locales.", color = colors.error)
@@ -350,13 +353,16 @@ internal fun AgendaRows(entries: List<InicioAgenda.Entry>, more: Int) {
   }
 }
 
-/** One weather line in bodySmall and Fog, or its place while the forecast is on its way. */
+/** One weather line in bodySmall and Fog, or its place while the forecast is on its way; touching it opens [onOpen]. */
 @Composable
-private fun ForecastLine(forecast: InicioForecast, prefix: String?) {
+private fun ForecastLine(
+  forecast: InicioForecast, prefix: String?, openLabel: String = InicioLinks.forecastToday.label, onOpen: () -> Unit,
+) {
   val type = MaterialTheme.typography
   InicioReveal(ready = !forecast.loading, placeholder = { InicioPlaceholder(1, listOf(0.7f), type.bodySmall) }) {
     Text((prefix ?: "") + forecast.line(), style = type.bodySmall, color = InicioInk.secondary,
-      maxLines = 1, overflow = TextOverflow.Ellipsis)
+      maxLines = 1, overflow = TextOverflow.Ellipsis,
+      modifier = Modifier.fillMaxWidth().clickable(role = Role.Button, onClickLabel = openLabel, onClick = onOpen))
   }
 }
 
