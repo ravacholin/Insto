@@ -662,6 +662,7 @@ class MainViewModel @JvmOverloads constructor(
   }
   fun discardNowItem(item: NowStrip.Item) { followUps.touched(); nowPanel.discard(item) }
   /** The Inicio's strip changed something: the panel reads it again when it opens. */
+  internal val nowLoadState get() = nowPanel.loadState
   fun refreshNowStrip() = nowPanel.refresh()
 
   /** «¿Qué podés hacer?», «ayuda», «¿qué podés hacer con las alarmas?» (1.44.0): the catalog, on the phone. */

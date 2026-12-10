@@ -537,9 +537,15 @@ private fun MainSection(
   }
   val items by remember(assistant) { derivedStateOf { assistant.value.now } }
   val now = remember(items) { items.filter { it.kind != NowStrip.Kind.PENDING } }
-  if (now.isNotEmpty()) rows.row("now") {
+  rows.row("now") {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
       SectionHeading("AHORA", onRefresh = viewModel::refreshNowStrip)
+      val status by viewModel.nowLoadState.collectAsStateWithLifecycle()
+      when (status) {
+        com.example.ui.NowPanel.LoadState.LOADING -> SettingsDescription("Cargando actividad…")
+        com.example.ui.NowPanel.LoadState.UNAVAILABLE -> SettingsDescription("No se pudo actualizar la actividad.")
+        com.example.ui.NowPanel.LoadState.READY -> if (now.isEmpty()) SettingsDescription("Nada en curso.")
+      }
       val idle by remember(assistant) { derivedStateOf { assistant.value.mode in inicioIdleModes } }
       com.example.ui.components.NowStripView(now, expanded = true, actions = com.example.ui.components.NowStripActions(
         onToggle = {}, onAct = { item -> viewModel.runNowItem(item) {} }, onDiscard = viewModel::discardNowItem),
