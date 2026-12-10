@@ -236,22 +236,22 @@ internal fun DecisionRows(
   }
   rows.onRefresh(changed)
   if (items.isEmpty() && !sources.unavailable && undo == null) return
-  rows.row("decisions_header", gap = false) {
-    Column(Modifier.testTag("inicio_decide")) {
-      SectionLabel("PARA DECIDIR", InicioText.count(items.size), Modifier.padding(bottom = InicioSpacing.compact))
+  rows.section("decisions_header", gap = false) { number ->
+    Column(Modifier.testTag("inicio_decide"), verticalArrangement = Arrangement.spacedBy(InicioSpacing.compact)) {
+      SectionLabel("PARA DECIDIR", InicioText.count(items.size), number = number)
       if (sources.unavailable) Text("No se pudieron actualizar todos los pendientes.", color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodySmall)
     }
   }
   items.forEach { decision ->
-    rows.row("decide:${decision.id}", gap = decision == items.last() && undo == null) {
+    rows.row("decide:${decision.id}", gap = false) {
       DecisionRow(decision, changed, onSwiped = { undo = decision.undo })
     }
   }
   undo?.let { inverse ->
     rows.row("decide_undo") {
       Row(Modifier.fillMaxWidth().testTag("inicio_decide_undo"), verticalAlignment = Alignment.CenterVertically) {
-        Text("Descartado", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        Text("Descartado", style = MaterialTheme.typography.bodySmall, color = InicioInk.secondary,
           modifier = Modifier.weight(1f))
         TextButton(onClick = {
           undo = null
@@ -312,11 +312,14 @@ private fun DecisionRow(decision: Decision, changed: () -> Unit, onSwiped: () ->
     if (swipe) Box(Modifier.matchParentSize().background(Graphite).clearAndSetSemantics {},
       contentAlignment = Alignment.CenterEnd) {
       Text(DISCARD, style = MaterialTheme.typography.labelMedium, color = colors.onSurface,
-        modifier = Modifier.padding(end = InicioSpacing.section))
+        modifier = Modifier.padding(end = InicioSpacing.row + InicioSpacing.inline))
     }
+    // 1.65.0: flat, over a hairline in Iron; the main action keeps its Paper fill, the rest is plain text.
     Column(Modifier.fillMaxWidth()
       .offset { IntOffset(offset.value.roundToInt(), 0) }
       .background(colors.background)
+      .inicioHairline()
+      .padding(vertical = InicioSpacing.row)
       .then(if (discard == null || !swipe) Modifier else Modifier.pointerInput(decision.id, reduced) {
         detectHorizontalDragGestures(
           onDragEnd = {
@@ -337,15 +340,15 @@ private fun DecisionRow(decision: Decision, changed: () -> Unit, onSwiped: () ->
         }
       }),
       verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
-      Text(decision.title, style = MaterialTheme.typography.titleSmall)
-      Text(decision.detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+      Text(decision.title, style = MaterialTheme.typography.titleSmall, color = InicioInk.primary)
+      Text(decision.detail, style = MaterialTheme.typography.bodySmall, color = InicioInk.secondary)
       if (failed) Text("No se pudo guardar la decisión.", style = MaterialTheme.typography.bodySmall, color = colors.error)
       FlowRow(horizontalArrangement = Arrangement.spacedBy(InicioSpacing.inline), itemVerticalAlignment = Alignment.CenterVertically) {
         decision.actions.forEachIndexed { index, (label, action) ->
           if (index == main) Button(enabled = !working, onClick = { perform(action) }, shape = MaterialTheme.shapes.small,
             modifier = Modifier.heightIn(min = 48.dp).testTag("inicio_decide_main")) { Text(label) }
           else TextButton(enabled = !working, onClick = { perform(action) }, modifier = Modifier.heightIn(min = 48.dp),
-            colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant)) { Text(label) }
+            colors = ButtonDefaults.textButtonColors(contentColor = InicioInk.secondary)) { Text(label) }
         }
       }
     }

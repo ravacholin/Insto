@@ -26,6 +26,21 @@ internal object InicioText {
   /** «PARA DECIDIR · 3». */
   fun label(text: String, count: Count?): String = if (count == null) text else "$text · ${count.shown}"
 
+  /** «01», «12»: a section's number in its tab (1.65.0). */
+  fun sectionNumber(number: Int): String = String.format(Locale.ROOT, "%02d", number)
+
+  /** «02 — PARA DECIDIR · 3» (1.65.0): what a numbered label shows; TalkBack keeps [spokenLabel], without the number. */
+  fun numberedLabel(number: Int, text: String, count: Count?): String = "${sectionNumber(number)} — ${label(text, count)}"
+
+  /**
+   * The numbers of a tab's sections (1.65.0): [starts] says, row by row, which rows open a section; each of those gets
+   * the next number from 1, the rest null. Only what is shown counts, so without AHORA «Para decidir» is 01.
+   */
+  fun sectionNumbers(starts: List<Boolean>): List<Int?> {
+    var next = 0
+    return starts.map { if (it) ++next else null }
+  }
+
   /** «Para decidir, 3 pendientes», as TalkBack reads the label. */
   fun spokenLabel(text: String, count: Count?): String {
     val title = text.lowercase(spanish).replaceFirstChar { it.titlecase(spanish) }
@@ -37,6 +52,28 @@ internal object InicioText {
 
   /** «Jueves 10». */
   fun dayTitle(date: LocalDate): String = "${weekday(date)} ${date.dayOfMonth}"
+
+  private fun month(date: LocalDate): String = date.month.getDisplayName(TextStyle.FULL, spanish)
+
+  /** HOY's kicker (1.65.0): «JUEVES · DICIEMBRE». */
+  fun dayKicker(date: LocalDate): String =
+    "${weekday(date).uppercase(spanish)} · ${month(date).uppercase(spanish)}"
+
+  /** HOY's date as one heading for TalkBack (1.65.0): «Jueves 10 de diciembre». */
+  fun spokenDate(date: LocalDate): String = "${dayTitle(date)} de ${month(date)}"
+
+  /**
+   * A time in the hanging column (1.65.0): as it is when it fits [width] characters («18:05», «recién»), else broken at
+   * its first space into two lines («ayer» / «18:05», «hace» / «12 min»), so the column never widens.
+   */
+  fun hangingLines(time: String, width: Int = HANGING_WIDTH): List<String> {
+    val space = time.indexOf(' ')
+    if (time.length <= width || space <= 0) return listOf(time)
+    return listOf(time.substring(0, space), time.substring(space + 1))
+  }
+
+  /** How many mono characters fit in the 48 dp time column at labelMedium. */
+  const val HANGING_WIDTH = 6
 
   /** «Jue 10»: the first three letters, without the abbreviation's dot some locales add. */
   fun dayShort(date: LocalDate): String = "${weekday(date).take(3)} ${date.dayOfMonth}"
@@ -113,6 +150,25 @@ internal object InicioText {
       if (orders) "órdenes activadas" else "órdenes desactivadas",
       lastAt?.let { "última " + relative(it, now, zone) },
     ).joinToString(" · ")
+
+  /**
+   * A log row's state as Inicio shows it, in mono (1.65.0): «OK», «ENVIADO» (after a drawn ↗, which JetBrains Mono does
+   * not have), «FALLÓ», «SIN VERIFICAR». TalkBack keeps the status' own words.
+   */
+  fun statusMark(status: com.example.ui.RecentActions.Status): String = when (status) {
+    com.example.ui.RecentActions.Status.DONE -> "OK"
+    com.example.ui.RecentActions.Status.HANDED_OFF -> "ENVIADO"
+    com.example.ui.RecentActions.Status.FAILED -> "FALLÓ"
+    com.example.ui.RecentActions.Status.UNKNOWN -> "SIN VERIFICAR"
+  }
+
+  /** A log row for TalkBack, in reading order (1.65.0): «Linterna encendida, 18:05, Hecho, 3 veces». */
+  fun logRow(title: String, time: String, status: String, count: Int = 1, stale: Boolean = false, pinned: Boolean = false): String =
+    listOfNotNull(title, time, status, count.takeIf { it > 1 }?.let { "$it veces" },
+      "su fecha ya pasó".takeIf { stale }, "fijada".takeIf { pinned }).joinToString(", ")
+
+  /** «+ 3 ejecuciones» / «− ocultar» (1.65.0), the mono toggle under a repeated row. */
+  fun runsToggle(count: Int, expanded: Boolean): String = if (expanded) "− ocultar" else "+ $count ejecuciones"
 
   fun questionsWaiting(value: Int): String = if (value == 1) "1 pregunta esperando" else "$value preguntas esperando"
 }

@@ -44,6 +44,8 @@ class PanelMotion(expanded: Float = 0f) {
     /** The exit: drop (dp) and scale, while it fades out with the veil. */
     const val EXIT_DROP_DP = 40f
     const val EXIT_SCALE = 0.97f
+    /** How much of the expansion Inicio's top bar gives back while dragged down to return to the pill. */
+    const val DRAG_PREVIEW = 0.3f
 
     /**
      * The gesture's progress, decelerated (like Android's own back preview): it answers the first centimetres of the

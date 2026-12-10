@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -40,12 +41,6 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -104,7 +99,6 @@ import com.example.ui.NowStrip
 import com.example.ui.PhaseHaptic
 import com.example.ui.RecentActions
 import com.example.ui.components.MenuOption
-import com.example.ui.components.SettingsDescription
 import com.example.ui.components.TracedTextField
 import com.example.ui.playHapticNow
 import com.example.ui.theme.Ash
@@ -112,6 +106,7 @@ import com.example.ui.theme.Cascade
 import com.example.ui.theme.HOLD_TO_CONFIRM_MILLIS
 import com.example.ui.theme.HOLD_TO_CONFIRM_STATE
 import com.example.ui.theme.cascadeIn
+import com.example.ui.theme.InstoGlyphs
 import com.example.ui.theme.InstoIndication
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.rememberCascade
@@ -129,13 +124,6 @@ import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-
-/** Inicio's sections (1.63.0): plain words in a row, like the rest of Insto; the active one is kept across rotation. */
-internal object InicioSpacing {
-  val inline = 4.dp
-  val compact = 8.dp
-  val section = 16.dp
-}
 
 private val inicioIdleModes = setOf(FloatingMode.IDLE, FloatingMode.TYPING)
 
@@ -237,7 +225,7 @@ fun InicioScreen(
     motion = motion,
     layout = PanelLayout.FULL,
     fullHeader = {
-      Box(Modifier.inicioExpand(motion, reduced)) {
+      Box(Modifier.inicioExpand(motion, reduced).padding(horizontal = InicioSpacing.gutter)) {
         InicioTopBar(
           searching = searching,
           query = query,
@@ -255,7 +243,8 @@ fun InicioScreen(
     },
     fullContent = {
       if (searching && query.isNotBlank()) {
-        Column(Modifier.fillMaxSize().scrollFade(searchScroll).verticalScroll(searchScroll)) {
+        Column(Modifier.fillMaxSize().scrollFade(searchScroll).verticalScroll(searchScroll)
+          .padding(horizontal = InicioSpacing.gutter)) {
           GlobalSearchResults(query, visible, onOpen = { hit ->
             searching = false; query = ""
             when (hit) {
@@ -269,7 +258,7 @@ fun InicioScreen(
           })
         }
       } else {
-        Box(Modifier.inicioExpand(motion, reduced)) {
+        Box(Modifier.inicioExpand(motion, reduced).padding(horizontal = InicioSpacing.gutter)) {
           InicioWords(
             labels = remember { InicioTab.entries.map { it.label } },
             selected = pager.currentPage,
@@ -300,7 +289,7 @@ fun InicioScreen(
             when (tab) {
               InicioTab.INICIO -> MainSection(rows, viewModel, assistant, active, resumed, date, signals, decisionsChanged,
                 changed = { decisionsChanged++ }, motion = motion, reduced = reduced, destination = destination,
-                badges = badges)
+                badges = badges, clock = clock)
               InicioTab.NOTAS -> NotesSection(rows, notes)
               InicioTab.RUTINAS -> RoutinesSection(rows, viewModel, assistant, active, resumed)
               InicioTab.INSTINCT -> InstinctSection(rows, active, resumed, decisionsChanged, clock, badges,
@@ -390,7 +379,7 @@ private fun InicioTopBar(
       onDragCancel = { settle() },
     ) { change, amount ->
       dragged += amount
-      if (!reduced) motion.dragProgress = PanelMotion.easeBack(dragged / 160.dp.toPx()) * 0.3f
+      if (!reduced) motion.dragProgress = PanelMotion.easeBack(dragged / 160.dp.toPx()) * PanelMotion.DRAG_PREVIEW
       change.consume()
     }
   }
@@ -403,24 +392,41 @@ private fun InicioTopBar(
       ).testTag("inicio_collapse_handle"),
       contentAlignment = Alignment.Center,
     ) {
-      HorizontalDivider(Modifier.width(32.dp), thickness = 3.dp, color = MaterialTheme.colorScheme.outline)
+      CollapseHandle(motion, reduced)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
       if (searching) {
         TracedTextField(value = query, onValueChange = onQuery, maxLines = 1,
           placeholder = { Text("Buscar en notas, bitácora, rutinas, ajustes…") },
           modifier = Modifier.weight(1f).testTag("inicio_search_field"))
-        IconButton(onClick = onCloseSearch) { Icon(Icons.Filled.Close, "Cerrar la búsqueda") }
+        IconButton(onClick = onCloseSearch) { InstoGlyphs.Close("Cerrar la búsqueda") }
       } else {
         InicioClock(clock, Modifier.weight(1f))
         IconButton(onClick = onSearch, modifier = Modifier.testTag("inicio_search")) {
-          Icon(Icons.Filled.Search, "Buscar", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+          InstoGlyphs.Search("Buscar", tint = InicioInk.secondary)
         }
       }
       IconButton(onClick = onSettings, modifier = Modifier.testTag("inicio_settings")) {
-        Icon(Icons.Filled.Settings, "Ajustes", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        InstoGlyphs.Settings("Ajustes", tint = InicioInk.secondary)
       }
     }
+  }
+}
+
+/**
+ * «↓ PANEL» (1.65.0), where the 32 × 3 dp bar was: labelSmall mono in Ash. While the top bar is dragged down the arrow
+ * goes down with it, up to 4 dp in proportion to the drag ([PanelMotion.dragProgress], read only while laying out);
+ * with reduced motion the drag is not previewed, so it stays still. Its node is the handle's, which keeps its label.
+ */
+@Composable
+private fun CollapseHandle(motion: PanelMotion, reduced: Boolean) {
+  val style = MaterialTheme.typography.labelSmall
+  Row(Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.CenterVertically) {
+    Text("↓", style = style, color = InicioInk.meta, modifier = Modifier.offset {
+      val pulled = if (reduced) 0f else (motion.dragProgress / PanelMotion.DRAG_PREVIEW).coerceIn(0f, 1f)
+      androidx.compose.ui.unit.IntOffset(0, (pulled * 4.dp.toPx()).toInt())
+    })
+    Text(" PANEL", style = style, color = InicioInk.meta)
   }
 }
 
@@ -429,7 +435,7 @@ private fun InicioTopBar(
 private fun InicioClock(clock: State<Long>, modifier: Modifier) {
   val shown = InicioText.clock(clock.value, ZoneId.systemDefault())
   Text(shown, style = MaterialTheme.typography.labelLarge.copy(fontFamily = com.example.ui.theme.JetBrainsMono),
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
+    color = InicioInk.secondary,
     modifier = modifier.testTag("inicio_clock")
       .clearAndSetSemantics { contentDescription = InicioText.clockDescription(shown) })
 }
@@ -461,20 +467,26 @@ private fun InicioCompactDay(
         scope.launch { if (reduced) list.scrollToItem(0) else list.animateScrollToItem(0) }
       }.testTag("inicio_compact_day")) {
       Box(Modifier.fillMaxWidth().height(32.dp).background(colors.background)
-        .drawBehind { drawRect(colors.outlineVariant, androidx.compose.ui.geometry.Offset(0f, size.height - 1.dp.toPx()),
-          androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx())) },
+        .drawBehind { drawRect(InicioInk.rule, androidx.compose.ui.geometry.Offset(0f, size.height - 1.dp.toPx()),
+          androidx.compose.ui.geometry.Size(size.width, 1.dp.toPx())) }
+        .padding(horizontal = InicioSpacing.gutter),
         contentAlignment = Alignment.CenterStart) {
         Text(InicioText.compactLine(date, badges.temperature, badges.running), style = MaterialTheme.typography.labelMedium,
-          color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+          color = InicioInk.meta, maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
     }
   }
 }
 
+/**
+ * A tab's rows, in order. 1.65.0: a row either opens a section ([section]: 40 dp above it, its label numbered in the
+ * tab) or goes inside the one above ([row]: [InicioSpacing.row] after it when [Row.gap], nothing when the next row opens
+ * a section).
+ */
 internal class InicioRows {
   data class Row(
     val key: String, val cascade: Boolean, val gap: Boolean, val aliases: List<String>,
-    val type: String, val content: @Composable () -> Unit,
+    val type: String, val starts: Boolean = false, val content: @Composable () -> Unit,
   )
   val items = mutableListOf<Row>()
   /** What pulling this tab down runs (1.64.0): the same refreshes its «Actualizar» buttons ran. */
@@ -484,7 +496,19 @@ internal class InicioRows {
     key: String, cascade: Boolean = true, gap: Boolean = true, aliases: List<String> = emptyList(),
     type: String = key.substringBefore(':'), content: @Composable () -> Unit,
   ) {
-    items += Row(key, cascade, gap, aliases, type, content)
+    items += Row(key, cascade, gap, aliases, type, starts = false, content = content)
+  }
+
+  /**
+   * A row that opens a section (1.65.0): [content] gets the section's number in this tab, counted over the sections
+   * actually shown ([InicioText.sectionNumbers]), for its [SectionLabel].
+   */
+  fun section(
+    key: String, cascade: Boolean = true, gap: Boolean = true, aliases: List<String> = emptyList(),
+    type: String = key.substringBefore(':'), content: @Composable (Int) -> Unit,
+  ) {
+    val number = InicioText.sectionNumbers(items.map { it.starts } + true).last() ?: 1
+    items += Row(key, cascade, gap, aliases, type, starts = true) { content(number) }
   }
 
   fun onRefresh(action: () -> Unit) {
@@ -523,20 +547,28 @@ private fun InicioList(
     Modifier.fillMaxSize().scrollFade(list),
     state = list,
     // 1.64.0: the gap under the tabs belongs to the list, so the refresh line sits right under them.
-    contentPadding = PaddingValues(top = 8.dp),
+    // 1.65.0: the gutter too, so Inicio's text keeps 24 dp from the edge while the list scrolls to it.
+    contentPadding = PaddingValues(start = InicioSpacing.gutter, top = 8.dp, end = InicioSpacing.gutter,
+      bottom = InicioSpacing.section),
   ) {
     itemsIndexed(rows.items, key = { _, row -> row.key }, contentType = { _, row -> row.type }) { index, row ->
       val reveal = remember(cascade, row.key, showSections) {
         showSections && row.cascade && index < Cascade.MAX_DELAYED && revealed.add(row.key)
       }
+      // 1.65.0: a section's rule draws on its row's turn of the cascade, once per entry, like the row itself.
+      val ruleDelay = remember(cascade, reveal) {
+        if (reveal) cascade.delayFor(index, android.os.SystemClock.uptimeMillis()) else null
+      }
+      val nextStarts = rows.items.getOrNull(index + 1)?.starts ?: false
       Box(
         Modifier.fillMaxWidth()
-          .then(if (row.gap) Modifier.padding(bottom = InicioSpacing.section) else Modifier)
+          .padding(top = if (row.starts && index > 0) InicioSpacing.section else 0.dp,
+            bottom = if (row.gap && !nextStarts) InicioSpacing.row else 0.dp)
           .then(if (reveal) Modifier.cascadeIn(cascade, index) else Modifier)
           .then(if (row.cascade && !showSections) Modifier.graphicsLayer { alpha = 0f } else Modifier)
           .drawBehind { if (marked == row.key && !reduced) drawRect(highlight, alpha = tint.value) },
       ) {
-        row.content()
+        androidx.compose.runtime.CompositionLocalProvider(LocalInicioRuleDelay provides ruleDelay) { row.content() }
       }
     }
   }
@@ -557,7 +589,7 @@ private fun Modifier.inicioExpand(motion: PanelMotion, reduced: Boolean): Modifi
 private fun MainSection(
   rows: InicioRows, viewModel: MainViewModel, assistant: State<FloatingAssistantState>, active: Boolean,
   resumed: Int, date: LocalDate, signals: InicioSignals, decisionsChanged: Int, changed: () -> Unit,
-  motion: PanelMotion, reduced: Boolean, destination: String?, badges: InicioBadges,
+  motion: PanelMotion, reduced: Boolean, destination: String?, badges: InicioBadges, clock: State<Long>,
 ) {
   val day = rememberDay(active, resumed, date, signals)
   val history by viewModel.inicioHistory.collectAsStateWithLifecycle()
@@ -572,26 +604,27 @@ private fun MainSection(
   val decisions = rememberDecisions(active, resumed, date, decisionsChanged, signals.alarm, offered, unverified)
   val temperature = InicioText.temperature(day.current.reply?.display?.headline)
   SideEffect { badges.temperature = temperature }
+  val items by remember(assistant) { derivedStateOf { assistant.value.now } }
+  val now = remember(items) { items.filter { it.kind != NowStrip.Kind.PENDING } }
   rows.row("day", cascade = false, gap = false) {
-    Box(Modifier.inicioExpand(motion, reduced).padding(bottom = 16.dp)) { DayHeader(viewModel, day, date, temperature) }
+    // 1.65.0: the day's own rule and rain read what HOY and AHORA already have; nothing new is read for them.
+    Box(Modifier.inicioExpand(motion, reduced)) { DayHeader(viewModel, day, date, temperature, clock, now) }
   }
   val pending by remember(assistant) { derivedStateOf { assistant.value.pendingRequest } }
   LaunchedEffect(active) {
     if (active) com.example.phone.LiveUpdates.updates.collect { viewModel.refreshNowStrip() }
   }
-  val items by remember(assistant) { derivedStateOf { assistant.value.now } }
-  val now = remember(items) { items.filter { it.kind != NowStrip.Kind.PENDING } }
   SideEffect { badges.running = now.size }
   val status by viewModel.nowLoadState.collectAsStateWithLifecycle()
   rows.onRefresh(viewModel::refreshNowStrip)
   // 1.64.0: AHORA only when something is in progress, its place while loading, a line when it failed.
-  if (status != com.example.ui.NowPanel.LoadState.READY || now.isNotEmpty()) rows.row("now") {
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      SectionLabel("AHORA", InicioText.count(now.size) { "$it en curso" })
+  if (status != com.example.ui.NowPanel.LoadState.READY || now.isNotEmpty()) rows.section("now") { number ->
+    Column(verticalArrangement = Arrangement.spacedBy(InicioSpacing.row)) {
+      SectionLabel("AHORA", InicioText.count(now.size) { "$it en curso" }, number = number)
       when (status) {
         com.example.ui.NowPanel.LoadState.LOADING ->
           InicioPlaceholder(2, listOf(0.8f, 0.5f), MaterialTheme.typography.bodyMedium)
-        com.example.ui.NowPanel.LoadState.UNAVAILABLE -> SettingsDescription("No se pudo actualizar la actividad.")
+        com.example.ui.NowPanel.LoadState.UNAVAILABLE -> InicioDescription("No se pudo actualizar la actividad.")
         com.example.ui.NowPanel.LoadState.READY -> Unit
       }
       val idle by remember(assistant) { derivedStateOf { assistant.value.mode in inicioIdleModes } }
@@ -606,11 +639,11 @@ private fun MainSection(
   }
   if (followUp != null) rows.row("follow_up") {
     Text("Seguimos con lo anterior: «$followUp»",
-      style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+      style = MaterialTheme.typography.bodySmall, color = InicioInk.secondary,
       modifier = Modifier.testTag("inicio_follow_up"))
   }
   LastAnswerRow(rows, viewModel, assistant)
-  LogSection(rows, viewModel, assistant, history, active, destination)
+  LogSection(rows, viewModel, assistant, history, active, destination, clock)
 }
 
 /** 1.63.0: a local midnight boundary, including short and long days. */
@@ -712,15 +745,15 @@ private fun RoutinesSection(
       }) { Text("Deshacer") }
     }
   }
-  rows.row("routines_header") {
-    Column {
-      SectionLabel("RUTINAS Y ESCENAS")
-      home?.message?.let { SettingsDescription(it) }
+  rows.section("routines_header") { number ->
+    Column(verticalArrangement = Arrangement.spacedBy(InicioSpacing.compact)) {
+      SectionLabel("RUTINAS Y ESCENAS", number = number)
+      home?.message?.let { InicioDescription(it) }
     }
   }
   val loaded = loadedRoutines && loadedScenes
   if (routineError || sceneError) rows.row("routines_status_load") {
-    SettingsDescription(when {
+    InicioDescription(when {
       routineError && sceneError -> "No se pudieron actualizar rutinas ni escenas."
       routineError -> "No se pudieron actualizar las rutinas."
       else -> "No se pudieron actualizar las escenas."
@@ -730,7 +763,7 @@ private fun RoutinesSection(
     InicioPlaceholder(4, listOf(0.5f, 0.8f, 0.45f, 0.7f), MaterialTheme.typography.titleMedium)
   }
   if (loaded && !routineError && !sceneError && routines.isEmpty() && scenes.isEmpty()) rows.row("routines_empty") {
-    SettingsDescription("Todavía no hay rutinas ni escenas.")
+    InicioEmpty("Todavía no hay rutinas ni escenas.")
   }
   fun optionsFor(name: String, pinned: Boolean, onRename: () -> Unit, onPin: () -> Unit, onDelete: () -> Unit) {
     options = name to listOf(
@@ -763,7 +796,7 @@ private fun RoutinesSection(
       )
     }
   }
-  if (scenes.isNotEmpty()) rows.row("scenes_header") { SectionLabel("ESCENAS") }
+  if (scenes.isNotEmpty()) rows.section("scenes_header") { number -> SectionLabel("ESCENAS", number = number) }
   scenes.forEach { scene ->
     rows.row(sceneKey(scene.id)) {
       NamedRun(
@@ -785,7 +818,7 @@ private fun RoutinesSection(
       )
     }
   }
-  message?.takeIf { inverse == null }?.let { text -> rows.row("routines_status") { SettingsDescription(text) } }
+  message?.takeIf { inverse == null }?.let { text -> rows.row("routines_status") { InicioDescription(text) } }
   options?.let { (title, list) -> InicioOptionsSheet(title, list) { options = null } }
 }
 
@@ -866,8 +899,8 @@ private fun NamedRun(
     )
   }
   @Composable fun content(ink: Boolean) {
-    val strong = if (ink) colors.onPrimary else colors.onSurface
-    val soft = if (ink) colors.onPrimary else colors.onSurfaceVariant
+    val strong = if (ink) colors.onPrimary else InicioInk.primary
+    val soft = if (ink) colors.onPrimary else InicioInk.secondary
     Row(Modifier.fillMaxWidth().padding(vertical = InicioSpacing.compact), verticalAlignment = Alignment.CenterVertically) {
       Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Text(name, style = MaterialTheme.typography.titleMedium, color = strong)
@@ -877,7 +910,7 @@ private fun NamedRun(
         maxLines = 1, modifier = Modifier.padding(start = InicioSpacing.compact))
     }
   }
-  Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).alpha(if (enabled) 1f else 0.4f).then(touch)
+  Box(Modifier.fillMaxWidth().heightIn(min = 56.dp).inicioHairline().alpha(if (enabled) 1f else 0.4f).then(touch)
     .testTag("inicio_run"), contentAlignment = Alignment.CenterStart) {
     content(ink = false)
     if (sensitive) Box(Modifier.matchParentSize().clearAndSetSemantics {}.drawWithContent {
@@ -951,7 +984,7 @@ private fun InstinctSection(
       if (shown == null && !failed) InicioPlaceholder(1, listOf(0.85f), MaterialTheme.typography.labelMedium,
         Modifier.heightIn(min = 48.dp).padding(vertical = 16.dp))
       else if (shown != null) InstinctStatusLine(shown, clock) { onOpenSettings(SettingsKeys.PROPOSALS) }
-      if (failed) SettingsDescription("No se pudieron actualizar los datos de Instinct.")
+      if (failed) InicioDescription("No se pudieron actualizar los datos de Instinct.")
     }
   }
   if (shown == null) {
@@ -960,11 +993,12 @@ private fun InstinctSection(
     }
     return
   }
-  rows.row("doorbell_muted", gap = false) { DoorbellMutedCard(Modifier.padding(bottom = InicioSpacing.section)) }
+  rows.row("doorbell_muted", gap = false) { DoorbellMutedCard(Modifier.padding(bottom = InicioSpacing.row)) }
   val questions = shown.questions
   if (questions.isNotEmpty()) {
-    rows.row("questions_header", gap = false) {
-      SectionLabel("PREGUNTAS", InicioText.count(questions.size) { if (it == 1) "1 esperando" else "$it esperando" })
+    rows.section("questions_header", gap = false) { number ->
+      SectionLabel("PREGUNTAS", InicioText.count(questions.size) { if (it == 1) "1 esperando" else "$it esperando" },
+        number = number)
     }
     rows.row("questions_link") {
       Text("${InicioText.questionsWaiting(questions.size)} · Ver en Hoy", style = MaterialTheme.typography.bodyLarge,
@@ -973,19 +1007,28 @@ private fun InstinctSection(
           .padding(vertical = 12.dp).testTag("inicio_questions_link"))
     }
   }
-  rows.row("instinct_orders") { SectionLabel("ÚLTIMAS ÓRDENES") }
-  if (shown.orders.isEmpty()) rows.row("instinct_orders_empty") { SettingsDescription("Todavía no hay órdenes de Instinct.") }
+  rows.section("instinct_orders") { number -> SectionLabel("ÚLTIMAS ÓRDENES", number = number) }
+  if (shown.orders.isEmpty()) rows.row("instinct_orders_empty") { InicioEmpty("Todavía no hay órdenes de Instinct.") }
   shown.orders.forEach { row ->
-    rows.row("order:${row.executionId}") {
-      Column {
-        Text(row.line.take(80), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        val time = InicioText.relative(row.updatedAt, clock.value, ZoneId.systemDefault())
-        Text("$time · ${InicioText.transport(row.transport)} · ${row.result ?: row.state.name.lowercase()}" +
-          (row.reason?.let { " · $it" } ?: ""),
-          style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
-          overflow = TextOverflow.Ellipsis)
-      }
-    }
+    rows.row("order:${row.executionId}", gap = false) { OrderRow(row, clock) }
+  }
+}
+
+/**
+ * One Instinct order (1.65.0): the relative time hanging on the left, the order in bodyMedium and its transport and
+ * result in labelSmall, Ash; flat, over a hairline. TalkBack: the order, the time, the state.
+ */
+@Composable
+internal fun OrderRow(row: com.example.phone.ExecutionRecord, clock: State<Long>) {
+  val time = InicioText.relative(row.updatedAt, clock.value, ZoneId.systemDefault())
+  val state = row.result ?: row.state.name.lowercase()
+  val meta = "${InicioText.transport(row.transport)} · $state" + (row.reason?.let { " · $it" } ?: "")
+  InicioTimedRow(time, description = listOf(row.line.take(80), time, meta).joinToString(", "),
+    modifier = Modifier.inicioHairline().padding(vertical = InicioSpacing.row).testTag("inicio_order")) {
+    Text(row.line.take(80), style = MaterialTheme.typography.bodyMedium, color = InicioInk.primary, maxLines = 2,
+      overflow = TextOverflow.Ellipsis)
+    Text(meta, style = MaterialTheme.typography.labelSmall, color = InicioInk.meta, maxLines = 2,
+      overflow = TextOverflow.Ellipsis)
   }
 }
 
@@ -1004,7 +1047,7 @@ private fun InstinctStatusLine(shown: InstinctView, clock: State<Long>, onOpen: 
         shown.doorbellActive -> colors.onSurface
         else -> Ash
       })
-    Text(line, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+    Text(line, style = MaterialTheme.typography.labelMedium, color = InicioInk.meta)
   }
 }
 
@@ -1040,37 +1083,37 @@ private fun LearnSection(
     }
   }
   starters?.takeIf { it.first || it.second }?.let { (noRoutines, noScenes) ->
-    rows.row("starters_header", gap = false) { SectionLabel("PARA EMPEZAR") }
-    if (noRoutines) rows.row("starter_routines", gap = !noScenes) {
-      SettingsDescription("Rutinas: hacé algunas cosas con Insto y decí «guardá eso como modo cine».")
+    rows.section("starters_header") { number -> SectionLabel("PARA EMPEZAR", number = number) }
+    if (noRoutines) rows.row("starter_routines") {
+      InicioDescription("Rutinas: hacé algunas cosas con Insto y decí «guardá eso como modo cine».")
     }
     if (noScenes) rows.row("starter_scenes") {
-      SettingsDescription("Escenas: se arman en Ajustes › Escenas.")
+      InicioDescription("Escenas: se arman en Ajustes › Escenas.")
     }
   }
-  rows.row("missed_header") { SectionLabel("LO QUE NO ENTENDÍ") }
+  rows.section("missed_header") { number -> SectionLabel("LO QUE NO ENTENDÍ", number = number) }
   if (active) rows.row("missed_requests") {
     MissedRequestsSection(onTeach = { entry ->
       context.startActivity(android.content.Intent(context, com.example.speech.GroqSettingsActivity::class.java)
         .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_PROVIDER, com.example.speech.GroqSettingsActivity.SECTION_PHRASES)
         .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_TEACH, entry.text)
         .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_TEACH_CANONICAL, entry.canonical))
-    }, onMessage = { message = it })
+    }, onMessage = { message = it }, empty = { InicioEmpty("Todavía no hay pedidos para revisar.") })
   }
-  message?.let { text -> rows.row("learn_status") { SettingsDescription(text) } }
+  message?.let { text -> rows.row("learn_status") { InicioDescription(text) } }
   val examples by remember(assistant) { derivedStateOf { assistant.value.examples } }
   if (examples.isNotEmpty()) {
-    rows.row("examples_header") { SectionLabel("PROBÁ CON TUS DATOS") }
+    rows.section("examples_header") { number -> SectionLabel("PROBÁ CON TUS DATOS", number = number) }
     examples.forEachIndexed { index, example ->
       rows.row("example:$index") {
-        Text("«$example»", style = MaterialTheme.typography.bodyMedium,
-          modifier = Modifier.heightIn(min = 48.dp).clickable(onClickLabel = "Probar") {
+        Text("«$example»", style = MaterialTheme.typography.bodyMedium, color = InicioInk.primary,
+          modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = "Probar") {
             viewModel.prefillFloatingText(example, requestFocus = true)
           }.padding(vertical = 8.dp))
       }
     }
   }
-  rows.row("capabilities_header") { SectionLabel("¿QUÉ PODÉS HACER?") }
+  rows.section("capabilities_header") { number -> SectionLabel("¿QUÉ PODÉS HACER?", number = number) }
   rows.row("capabilities") {
     com.example.ui.CapabilitiesCatalog(opened = null, missing = missing,
       onExample = { viewModel.prefillFloatingText(it, requestFocus = true) },

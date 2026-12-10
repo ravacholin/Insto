@@ -34,6 +34,21 @@ private fun Modifier.dither33(progress: State<Float>): Modifier = composed {
   }
 }
 
+/**
+ * The same 4×4 ordered (Bayer) threshold as [DITHER_AGSL]'s `bayer4`, on the CPU (1.65.0): for a cell at ([x], [y]),
+ * a value in 0..1; a cell is inked when its threshold is under the density wanted. Inicio's rain fills its bars with it,
+ * so the dissolve and the rain share one grain.
+ */
+internal fun bayer4(x: Int, y: Int): Float {
+  fun bayer2(ax: Float, ay: Float): Float {
+    val fx = kotlin.math.floor(ax)
+    val fy = kotlin.math.floor(ay)
+    val v = fx / 2f + fy * fy * 0.75f
+    return v - kotlin.math.floor(v)
+  }
+  return bayer2(0.5f * x, 0.5f * y) * 0.25f + bayer2(x.toFloat(), y.toFloat())
+}
+
 /** The largest dither cell, at the end of the dissolve. */
 private val MAX_CELL = 3.dp
 

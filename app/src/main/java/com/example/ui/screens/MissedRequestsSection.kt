@@ -38,7 +38,12 @@ import kotlinx.coroutines.withContext
  * resolve, by day, to teach them as phrases or ignore them. Everything stays on the phone.
  */
 @Composable
-internal fun MissedRequestsSection(onTeach: (MissedRequests.Entry) -> Unit, onMessage: (String) -> Unit) {
+internal fun MissedRequestsSection(
+  onTeach: (MissedRequests.Entry) -> Unit,
+  onMessage: (String) -> Unit,
+  /** 1.65.0: what an empty list shows; Inicio passes its own typographic empty state. */
+  empty: (@Composable () -> Unit)? = null,
+) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val store = remember(context) { MissedRequestStore.of(context) }
@@ -74,7 +79,7 @@ internal fun MissedRequestsSection(onTeach: (MissedRequests.Entry) -> Unit, onMe
     if (current == null || !current.enabled) return@SettingsSection
     val entries = current.entries
     if (entries.isEmpty()) {
-      SettingsDescription("No hay pedidos para revisar.")
+      if (empty != null) empty() else SettingsDescription("No hay pedidos para revisar.")
       return@SettingsSection
     }
     val now = System.currentTimeMillis()

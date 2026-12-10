@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -16,6 +17,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -48,6 +51,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -72,7 +76,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.MenuOption
+import com.example.ui.theme.Ash
+import com.example.ui.theme.Fog
 import com.example.ui.theme.Graphite
+import com.example.ui.theme.Paper
 import com.example.ui.theme.InstoIndication
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.Iron
@@ -99,15 +106,131 @@ internal class InicioBadges {
   var running by mutableIntStateOf(0)
 }
 
-/** A section's label in mono, with its optional count: «PARA DECIDIR · 3», read «Para decidir, 3 pendientes». */
+/**
+ * Inicio's three greys (1.65.0), on top of the global scheme (Theme.kt does not change): [primary] for what is read,
+ * [secondary] for what explains it, [meta] only for metadata (times, counts, transport, section labels). Ash on Ink is
+ * about 6:1, so it holds 4,5:1 even at labelSmall. [rule] draws the section rules, [hairline] separates flat rows.
+ */
+internal object InicioInk {
+  val primary = Paper
+  val secondary = Fog
+  val meta = Ash
+  val rule = Steel
+  val hairline = Iron
+}
+
+/**
+ * Inicio's rhythm (1.65.0): [inline] 4, [compact] 8, [row] 12 between rows of a section, [section] 40 between
+ * sections. [gutter] is added to the panel's own 16 dp so Inicio's margin is 24 dp; [hours] is the hanging time column.
+ */
+internal object InicioSpacing {
+  val inline = 4.dp
+  val compact = 8.dp
+  val row = 12.dp
+  val section = 40.dp
+  val gutter = 8.dp
+  val hours = 48.dp
+}
+
+/**
+ * The delay, in milliseconds, after which the rule of the section label in this row starts drawing (1.65.0): the
+ * row's own turn in Inicio's cascade. Null: the rule is there whole (its turn passed, reduced motion, outside Inicio).
+ */
+internal val LocalInicioRuleDelay = staticCompositionLocalOf<Int?> { null }
+
+/**
+ * A section's label in mono, with its optional count: «PARA DECIDIR · 3», read «Para decidir, 3 pendientes».
+ *
+ * 1.65.0: with a [number] (Inicio's tabs) it is a 1 dp rule in Steel across the column, 12 dp of air and «02 — PARA
+ * DECIDIR · 3» in Ash; the rule draws from the left in [InstoMotion.Medium] when its row enters ([LocalInicioRuleDelay]).
+ * TalkBack still reads «Para decidir, 3 pendientes», without the number. Without a number (the options sheet, the
+ * search) it stays as it was.
+ */
 @Composable
-internal fun SectionLabel(text: String, count: InicioText.Count? = null, modifier: Modifier = Modifier) {
-  Text(InicioText.label(text, count), style = MaterialTheme.typography.labelMedium,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = modifier.semantics {
-      heading()
-      if (count != null) contentDescription = InicioText.spokenLabel(text, count)
-    })
+internal fun SectionLabel(text: String, count: InicioText.Count? = null, modifier: Modifier = Modifier, number: Int? = null) {
+  if (number == null) {
+    Text(InicioText.label(text, count), style = MaterialTheme.typography.labelMedium,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = modifier.semantics {
+        heading()
+        if (count != null) contentDescription = InicioText.spokenLabel(text, count)
+      })
+    return
+  }
+  val delay = LocalInicioRuleDelay.current
+  val reduced = rememberReducedMotion()
+  val drawn = remember { Animatable(if (delay == null || reduced) 1f else 0f) }
+  LaunchedEffect(drawn) {
+    if (drawn.value < 1f) drawn.animateTo(1f, tween(InstoMotion.Medium, delayMillis = delay ?: 0, easing = InstoMotion.Emphasized))
+  }
+  Column(modifier.fillMaxWidth().clearAndSetSemantics {
+    heading()
+    contentDescription = InicioText.spokenLabel(text, count)
+  }) {
+    Canvas(Modifier.fillMaxWidth().height(1.dp).testTag("inicio_section_rule")) {
+      val shown = drawn.value
+      if (shown > 0f) drawRect(InicioInk.rule, size = Size(size.width * shown, size.height))
+    }
+    Text(InicioText.numberedLabel(number, text, count), style = MaterialTheme.typography.labelMedium,
+      color = InicioInk.meta, modifier = Modifier.padding(top = InicioSpacing.row))
+  }
+}
+
+/** A label inside a section (a list's name, «Notas sueltas»): mono in Ash, a heading, no rule. */
+@Composable
+internal fun InicioSubLabel(text: String, modifier: Modifier = Modifier) {
+  Text(text, style = MaterialTheme.typography.labelMedium, color = InicioInk.meta,
+    modifier = modifier.semantics { heading() })
+}
+
+/** Inicio's secondary text in Fog (what [com.example.ui.components.SettingsDescription] is elsewhere, in Ash). */
+@Composable
+internal fun InicioDescription(text: String, modifier: Modifier = Modifier) {
+  Text(text, modifier, style = MaterialTheme.typography.bodyMedium, color = InicioInk.secondary)
+}
+
+/**
+ * An empty section (1.65.0): a «—» in displaySmall and Steel, and under it the sentence in bodySmall and Fog, to the
+ * left. TalkBack reads only the sentence.
+ */
+@Composable
+internal fun InicioEmpty(text: String, modifier: Modifier = Modifier) {
+  Column(modifier.fillMaxWidth().testTag("inicio_empty")) {
+    Text("—", style = MaterialTheme.typography.displaySmall, color = InicioInk.rule,
+      modifier = Modifier.clearAndSetSemantics {})
+    Text(text, style = MaterialTheme.typography.bodySmall, color = InicioInk.secondary)
+  }
+}
+
+/** A 1 dp hairline in Iron over the row: flat rows are told apart by it, never by a box. */
+internal fun Modifier.inicioHairline(): Modifier = drawBehind {
+  drawRect(InicioInk.hairline, size = Size(size.width, 1.dp.toPx()))
+}
+
+/**
+ * A row with a hanging time (1.65.0): a fixed [InicioSpacing.hours] column with [time] in mono and Ash, aligned to the
+ * first line of [body]; a long time («ayer 18:05») breaks in two lines inside the column, never widening it. TalkBack
+ * reads [description] (text, time, state, in that order) as one node; [trailing] (buttons) stays apart.
+ */
+@Composable
+internal fun InicioTimedRow(
+  time: String,
+  description: String,
+  modifier: Modifier = Modifier,
+  trailing: (@Composable RowScope.() -> Unit)? = null,
+  body: @Composable ColumnScope.() -> Unit,
+) {
+  Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.weight(1f).clearAndSetSemantics { contentDescription = description }) {
+      Column(Modifier.width(InicioSpacing.hours).alignByBaseline()) {
+        InicioText.hangingLines(time).forEach { line ->
+          Text(line, style = MaterialTheme.typography.labelMedium, color = InicioInk.meta)
+        }
+      }
+      Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(2.dp)) { body() }
+    }
+    trailing?.invoke(this)
+  }
 }
 
 /**

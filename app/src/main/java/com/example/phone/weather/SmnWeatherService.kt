@@ -41,6 +41,11 @@ data class SmnWeatherReply(
    * 4 mm · Open-Meteo», gusts. Empty when there is nothing to add.
    */
   val notes: List<String> = emptyList(),
+  /**
+   * 1.65.0: the hours behind an hourly rain answer (Open-Meteo's, from the same cached download), so Inicio can draw
+   * today's rain without asking again. Empty for every other answer.
+   */
+  val hours: List<OpenMeteoHour> = emptyList(),
 )
 
 /**
@@ -233,7 +238,7 @@ class SmnWeatherService(
     val weather = result.getOrElse { return failure(SmnWeatherText.openMeteoFailure, kindOf(it)) }
     val answer = HourlyRain.answer(ask, weather, place.label, clock())
     return SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = weather.fetchedAtMillis,
-      source = WeatherSource.OPEN_METEO)
+      source = WeatherSource.OPEN_METEO, hours = weather.hours)
   }
 
   /** The SMN warnings in force at [point]; a failure stays a failure, never «none». Cached ten minutes. */

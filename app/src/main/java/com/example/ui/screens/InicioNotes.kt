@@ -29,8 +29,6 @@ import com.example.phone.NoteList
 import com.example.phone.NotePosition
 import com.example.phone.NotesBook
 import com.example.phone.NotesStore
-import com.example.ui.components.SettingsDescription
-import com.example.ui.components.SettingsGroupHeader
 import com.example.ui.components.StrikeText
 import com.example.ui.components.TracedTextField
 import com.example.ui.theme.TextButton
@@ -200,10 +198,9 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
   var newItem by rememberSaveable { mutableStateOf("") }
   rows.onRefresh(notes::refresh)
   val total = notes.book?.let { it.lists.size + it.notes.size }
-  rows.row("notes_header", gap = false) {
-    Column {
-      SectionLabel("NOTAS Y LISTAS", InicioText.count(total) { "$it en total" },
-        Modifier.padding(bottom = InicioSpacing.compact))
+  rows.section("notes_header") { number ->
+    Column(verticalArrangement = Arrangement.spacedBy(InicioSpacing.compact)) {
+      SectionLabel("NOTAS Y LISTAS", InicioText.count(total) { "$it en total" }, number = number)
       notes.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
     }
   }
@@ -221,15 +218,19 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
       }
     }
   }
+  // 1.65.0: nothing yet reads as Inicio's other empty sections; the field for a new note stays under it.
+  if (current.lists.isEmpty() && current.notes.isEmpty()) rows.row("notes_empty") {
+    InicioEmpty("Todavía no hay notas ni listas.")
+  }
   val listKey = current.currentListKey()
   current.lists.forEach { list ->
     rows.row(noteListKey(list.key), gap = false) {
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-          SettingsGroupHeader("Lista ${list.name}", Modifier.weight(1f))
+          InicioSubLabel("LISTA ${list.name.uppercase()}", Modifier.weight(1f))
           TextButton(onClick = { notes.deleteList(list.key) }) { Text("Borrar") }
         }
-        if (list.items.isEmpty()) SettingsDescription("Vacía.")
+        if (list.items.isEmpty()) InicioDescription("Vacía.")
       }
     }
     list.items.forEach { item ->
@@ -256,7 +257,7 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
       }
     }
   }
-  rows.row("loose_notes") { SettingsGroupHeader("Notas sueltas") }
+  rows.row("loose_notes") { InicioSubLabel("NOTAS SUELTAS", Modifier.padding(top = InicioSpacing.compact)) }
   current.notes.forEach { note ->
     val key = noteKey(note.id)
     rows.row(key) {

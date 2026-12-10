@@ -74,4 +74,56 @@ class InicioTextTest {
     assertEquals("Hoy", InicioTab.INICIO.label)
     assertEquals("INICIO", InicioTab.INICIO.name)
   }
+
+  @Test fun editorialCoverReadsTheWholeDate() {
+    val thursday = LocalDate.of(2026, 12, 10)
+    assertEquals("JUEVES · DICIEMBRE", InicioText.dayKicker(thursday))
+    assertEquals("Jueves 10 de diciembre", InicioText.spokenDate(thursday))
+    assertEquals("MIÉRCOLES · ENERO", InicioText.dayKicker(LocalDate.of(2027, 1, 6)))
+    // 1.64.0's helpers keep working.
+    assertEquals("Jueves 10", InicioText.dayTitle(thursday))
+  }
+
+  @Test fun sectionsAreNumberedOverWhatIsShown() {
+    assertEquals(listOf(null, 1, null, 2, 3), InicioText.sectionNumbers(listOf(false, true, false, true, true)))
+    assertEquals(emptyList<Int?>(), InicioText.sectionNumbers(emptyList()))
+    assertEquals("01", InicioText.sectionNumber(1))
+    assertEquals("12", InicioText.sectionNumber(12))
+    val three = InicioText.count(3)
+    assertEquals("02 — PARA DECIDIR · 3", InicioText.numberedLabel(2, "PARA DECIDIR", three))
+    assertEquals("01 — AHORA", InicioText.numberedLabel(1, "AHORA", null))
+    // TalkBack never hears the number.
+    assertEquals("Para decidir, 3 pendientes", InicioText.spokenLabel("PARA DECIDIR", three))
+  }
+
+  @Test fun withoutAhoraParaDecidirIsFirst() {
+    val rows = InicioRows()
+    rows.row("day") {}
+    rows.section("decisions_header") {}
+    rows.row("decide:a") {}
+    rows.section("log_header") {}
+    assertEquals(listOf(false, true, false, true), rows.items.map { it.starts })
+    assertEquals(listOf(null, 1, null, 2), InicioText.sectionNumbers(rows.items.map { it.starts }))
+  }
+
+  @Test fun longTimesHangInTwoLines() {
+    assertEquals(listOf("18:05"), InicioText.hangingLines("18:05"))
+    assertEquals(listOf("recién"), InicioText.hangingLines("recién"))
+    assertEquals(listOf("03/12"), InicioText.hangingLines("03/12"))
+    assertEquals(listOf("ayer", "18:05"), InicioText.hangingLines("ayer 18:05"))
+    assertEquals(listOf("hace", "12 min"), InicioText.hangingLines("hace 12 min"))
+    assertEquals(listOf("hoy", "09:15"), InicioText.hangingLines("hoy 09:15"))
+  }
+
+  @Test fun logStatesAreWordsInMonoAndRowsReadInOrder() {
+    assertEquals("OK", InicioText.statusMark(com.example.ui.RecentActions.Status.DONE))
+    assertEquals("ENVIADO", InicioText.statusMark(com.example.ui.RecentActions.Status.HANDED_OFF))
+    assertEquals("FALLÓ", InicioText.statusMark(com.example.ui.RecentActions.Status.FAILED))
+    assertEquals("SIN VERIFICAR", InicioText.statusMark(com.example.ui.RecentActions.Status.UNKNOWN))
+    assertEquals("Linterna encendida, 18:05, Hecho", InicioText.logRow("Linterna encendida", "18:05", "Hecho"))
+    assertEquals("Alarma, 07:30, No se pudo, 3 veces, su fecha ya pasó, fijada",
+      InicioText.logRow("Alarma", "07:30", "No se pudo", count = 3, stale = true, pinned = true))
+    assertEquals("+ 3 ejecuciones", InicioText.runsToggle(3, expanded = false))
+    assertEquals("− ocultar", InicioText.runsToggle(3, expanded = true))
+  }
 }
