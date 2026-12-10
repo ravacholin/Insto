@@ -219,8 +219,18 @@
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+                <!-- 1.62.0: in the implicit broadcast exceptions; only checks the holiday notices on screen again. -->
+                <action android:name="android.app.action.NEXT_ALARM_CLOCK_CHANGED" />
             </intent-filter>
         </receiver>
+        <!-- 1.62.0: «Abrir Reloj» in the holiday notices: takes the notice away and opens the clock, with no UI. -->
+        <activity
+            android:name=".phone.OpenClockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
         <!-- Pedidos en espera (1.43.0): «Descartar» in their notification. -->
         <receiver android:name=".phone.PendingRequestReceiver" android:exported="false" />
         <receiver android:name=".phone.InstinctScheduleReceiver" android:exported="false">
@@ -343,7 +353,6 @@
         <service
             android:name=".assist.PingVoiceInteractionService"
             android:exported="true"
-            android:label="@string/app_name"
             android:permission="android.permission.BIND_VOICE_INTERACTION">
             <meta-data
                 android:name="android.voice_interaction"

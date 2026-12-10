@@ -163,4 +163,36 @@ class HolidaysTest {
     val none = HolidayAnswers.answer(HolidayQuestion.Next, emptyList(), today, true, Holidays.SOURCE)
     assertTrue(none.spoken.startsWith("No tengo la lista de feriados"))
   }
+
+  // ---- 1.62.0: notices on screen once the next alarm changed ----------------------------------------------------
+
+  private val christmas = Holidays.Holiday(LocalDate.of(2026, 12, 25), "Navidad", Holidays.Kind.INAMOVIBLE)
+  private val shownHoliday = Holidays.Notice(christmas, 7, 0)
+
+  @Test fun holidayNoticeGoesWhenItsAlarmGoes() {
+    assertEquals(Holidays.Recheck.Retract, Holidays.stillValid(shownHoliday, null))
+    assertEquals(Holidays.Recheck.Retract, Holidays.stillValid(shownHoliday, LocalDateTime.of(2026, 12, 26, 7, 0)))
+  }
+
+  @Test fun holidayNoticeStaysWithTheSameAlarmOrWhenItCannotTell() {
+    assertEquals(Holidays.Recheck.Keep, Holidays.stillValid(shownHoliday, LocalDateTime.of(2026, 12, 25, 7, 0)))
+    // An alarm later tonight hides the one on the holiday.
+    assertEquals(Holidays.Recheck.Keep, Holidays.stillValid(shownHoliday, LocalDateTime.of(2026, 12, 24, 23, 30)))
+  }
+
+  @Test fun holidayNoticeSaysTheNewTime() {
+    val result = Holidays.stillValid(shownHoliday, LocalDateTime.of(2026, 12, 25, 8, 5))
+    assertTrue(result is Holidays.Recheck.Correct)
+    val notice = (result as Holidays.Recheck.Correct).notice
+    assertEquals(christmas, notice.holiday)
+    assertEquals("Mañana es feriado (Navidad) y tenés una alarma a las 8:05", notice.text)
+  }
+
+  @Test fun workdayNoticeGoesOnlyWithAnAlarmOnThatDay() {
+    val shown = Holidays.MissingAlarm(LocalDate.of(2026, 12, 10))
+    assertEquals(Holidays.Recheck.Retract, Holidays.stillValid(shown, LocalDateTime.of(2026, 12, 10, 6, 30)))
+    assertEquals(Holidays.Recheck.Keep, Holidays.stillValid(shown, null))
+    assertEquals(Holidays.Recheck.Keep, Holidays.stillValid(shown, LocalDateTime.of(2026, 12, 11, 6, 30)))
+    assertEquals(Holidays.Recheck.Keep, Holidays.stillValid(shown, LocalDateTime.of(2026, 12, 9, 23, 0)))
+  }
 }

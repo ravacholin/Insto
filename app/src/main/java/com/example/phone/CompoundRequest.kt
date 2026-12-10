@@ -164,14 +164,8 @@ object CompoundChainPolicy {
       VolumeOp.DOWN -> "Menos volumen"
     }
     is PhoneCommand.Torch -> if (command.enabled) "Linterna" else "Linterna apagada"
-    is PhoneCommand.Platform -> when (command.action) {
-      PlatformAction.DND_ON -> "No molestar"
-      PlatformAction.DND_OFF -> "Sin No molestar"
-      PlatformAction.SILENT_ON -> "Silencio"
-      PlatformAction.SILENT_OFF -> "Sonido"
-      PlatformAction.VIBRATE_ON -> "Vibrar"
-      else -> platformLabel(command) ?: summary(command)
-    }
+    // 1.62.0: one source for the Platform labels, [platformLabel]; the catalogue's summary only when it has none.
+    is PhoneCommand.Platform -> platformLabel(command) ?: summary(command)
     is PhoneCommand.Media -> when (command.operation) {
       MediaOp.PLAY -> "Música"
       MediaOp.PAUSE -> "Pausa"

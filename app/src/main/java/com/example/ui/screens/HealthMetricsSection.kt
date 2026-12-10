@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import com.example.ui.theme.OutlinedButton
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -139,40 +138,18 @@ internal fun LiveUpdatesHealthRow() {
 }
 
 /**
- * 1.60.4, «Notificación del cronómetro»: the last publication of the stopwatch's notification (ID 53), notify()'s outcome
- * and whether Android had it active 2.5 s later; «Probar variantes» posts test copies, one difference at a time.
+ * «Notificación del cronómetro» (1.60.4; passive since 1.62.0): the last publication of the stopwatch's notification
+ * (ID 53) and notify()'s outcome, read once from what [com.example.phone.StopwatchNotificationLog] keeps.
  */
 @Composable
 internal fun StopwatchNotificationHealthRow() {
   val context = LocalContext.current
-  val scope = rememberCoroutineScope()
   var lines by remember { mutableStateOf<List<String>?>(null) }
-  var progress by remember { mutableStateOf<String?>(null) }
-  var results by remember { mutableStateOf<List<String>?>(null) }
-  suspend fun load() {
-    lines = withContext(Dispatchers.IO) { runCatching { com.example.phone.StopwatchNotificationProbe.healthLines(context) }.getOrNull() }
+  LaunchedEffect(Unit) {
+    lines = withContext(Dispatchers.IO) { runCatching { com.example.phone.StopwatchNotificationLog.healthLines(context) }.getOrNull() }
   }
-  LaunchedEffect(Unit) { load() }
   Text("Notificación del cronómetro", style = MaterialTheme.typography.bodyMedium)
   lines?.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-  OutlinedButton(enabled = progress == null, onClick = {
-    progress = "Preparando…"
-    results = null
-    scope.launch {
-      val outcomes = withContext(Dispatchers.IO) {
-        runCatching {
-          com.example.phone.StopwatchNotificationProbe.runVariants(context) { step -> scope.launch { progress = step } }
-        }.getOrElse { listOf() }
-      }
-      results = if (outcomes.isEmpty()) listOf("No se pudo probar ninguna variante.")
-      else outcomes.map(com.example.phone.StopwatchNotificationDiagnostics::outcomeLine) +
-        com.example.phone.StopwatchNotificationDiagnostics.conclusion(outcomes)
-      progress = null
-      load()
-    }
-  }) { Text("Probar variantes") }
-  progress?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-  results?.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
 }
 
 /** Centro de salud: how many requests of the last 7 days needed the model, and their share. Numbers only. */

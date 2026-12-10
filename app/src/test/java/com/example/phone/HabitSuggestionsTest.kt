@@ -119,4 +119,18 @@ class HabitSuggestionsTest {
     assertEquals("Consultar el pronóstico de hoy…", HabitSuggestions.shorten(forecastSummary))
     assertEquals("Abrir notas", HabitSuggestions.shorten("  Abrir   notas "))
   }
+
+  @Test fun `two chips that read the same keep the better ranked one`() {
+    // Two different orders whose labels only differ in case and accents: the one with more days stays.
+    fun app(pkg: String, summary: String, at: Long) = PanelHistory.Entry("e${n++}", PhoneCommand.OpenApp("Mapas", pkg), summary, at,
+      OutcomeVerdict.VERIFIED)
+    val entries = weekdayMornings.map { app("b", "Abrir mapás", it) } +
+      weekdayMornings.take(3).map { app("a", "Abrir Mapas", it + 60_000) } +
+      weekdayMornings.take(3).map { entry(PhoneCommand.Timer(600), it + 120_000) }
+    val chips = HabitSuggestions.suggest(entries, now(at(7, 7, 30)))
+    assertEquals(listOf("Abrir mapás", "Temporizador 10 min"), chips.map { it.label })
+    assertTrue(HabitSuggestions.sameLabel("Lluvia", "lluvia"))
+    assertTrue(HabitSuggestions.sameLabel("Pronóstico", "Pronostico"))
+    assertFalse(HabitSuggestions.sameLabel("Pronóstico", "Pronóstico de hoy"))
+  }
 }
