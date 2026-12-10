@@ -19,6 +19,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -30,8 +31,8 @@ import kotlinx.coroutines.launch
  * motion the edges still show, they only appear and go without animating. Put it before `verticalScroll` (or on the
  * `LazyColumn`), so it fades the viewport and not the content. Only drawing: no semantics, nothing for TalkBack.
  */
-fun Modifier.scrollFade(state: ScrollState, edge: Dp = 16.dp): Modifier =
-  scrollFade(edge, { state.canScrollBackward }, { state.canScrollForward })
+fun Modifier.scrollFade(state: ScrollState, edge: Dp = 16.dp, horizontal: Boolean = false): Modifier =
+  scrollFade(edge, { state.canScrollBackward }, { state.canScrollForward }, horizontal)
 
 /** [scrollFade] for a `LazyColumn`. */
 fun Modifier.scrollFade(state: LazyListState, edge: Dp = 16.dp): Modifier =
@@ -44,7 +45,9 @@ fun Modifier.scrollFade(state: LazyListState, edge: Dp = 16.dp): Modifier =
 internal fun scrollFadeTargets(canScrollBackward: Boolean, canScrollForward: Boolean): Pair<Float, Float> =
   (if (canScrollBackward) 1f else 0f) to (if (canScrollForward) 1f else 0f)
 
-private fun Modifier.scrollFade(edge: Dp, backward: () -> Boolean, forward: () -> Boolean): Modifier = composed {
+private fun Modifier.scrollFade(
+  edge: Dp, backward: () -> Boolean, forward: () -> Boolean, horizontal: Boolean = false,
+): Modifier = composed {
   val reduced = rememberReducedMotion()
   val top = remember { Animatable(0f) }
   val bottom = remember { Animatable(0f) }
@@ -60,22 +63,24 @@ private fun Modifier.scrollFade(edge: Dp, backward: () -> Boolean, forward: () -
   graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
       drawContent()
-      val length = edge.toPx().coerceAtMost(size.height / 2f)
+      val extent = if (horizontal) size.width else size.height
+      val length = edge.toPx().coerceAtMost(extent / 2f)
       if (length <= 0f) return@drawWithContent
-      val t = top.value
-      if (t > 0f) drawRect(
-        Brush.verticalGradient(0f to Color.Black.copy(alpha = 1f - t), 1f to Color.Black, startY = 0f, endY = length),
-        size = Size(size.width, length),
-        blendMode = BlendMode.DstIn,
-      )
-      val b = bottom.value
-      if (b > 0f) drawRect(
-        Brush.verticalGradient(0f to Color.Black, 1f to Color.Black.copy(alpha = 1f - b),
-          startY = size.height - length, endY = size.height),
-        topLeft = Offset(0f, size.height - length),
-        size = Size(size.width, length),
-        blendMode = BlendMode.DstIn,
-      )
+      val reversed = horizontal && layoutDirection == LayoutDirection.Rtl
+      val start = if (reversed) bottom.value else top.value
+      val end = if (reversed) top.value else bottom.value
+      val stripe = if (horizontal) Size(length, size.height) else Size(size.width, length)
+      fun fade(from: Float, to: Float, offset: Float) {
+        val brush = if (horizontal) Brush.horizontalGradient(
+          0f to Color.Black.copy(alpha = from), 1f to Color.Black.copy(alpha = to), startX = offset, endX = offset + length,
+        ) else Brush.verticalGradient(
+          0f to Color.Black.copy(alpha = from), 1f to Color.Black.copy(alpha = to), startY = offset, endY = offset + length,
+        )
+        val at = if (horizontal) Offset(offset, 0f) else Offset(0f, offset)
+        drawRect(brush, topLeft = at, size = stripe, blendMode = BlendMode.DstIn)
+      }
+      if (start > 0f) fade(1f - start, 1f, 0f)
+      if (end > 0f) fade(1f, 1f - end, extent - length)
     }
 }
 

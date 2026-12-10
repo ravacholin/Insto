@@ -1,3 +1,23 @@
+# Insto 1.63.0
+
+Versión Android 93.
+
+## Inicio
+
+- **1.** Inicio y la pill conservan su sesión al rotar o cambiar la configuración y liberan al dueño que no vuelve.
+- **2.** Deshacer en Notas revierte el último borrado o tachado sobre la libreta actual y conserva los cambios hechos por voz.
+- **3.** Para decidir recuerda los descartes locales hasta que vence el aviso.
+- **4.** HOY se actualiza al volver a Inicio, a medianoche y cada 30 minutos mientras está abierto, con el espacio reservado.
+- **5.** Cada pestaña guarda su posición de scroll y la Bitácora compone sus filas por día a medida que entran en pantalla.
+- **6.** Las relecturas se limitan a la pestaña visible y los cambios de Notas y Bitácora llegan por sus flujos.
+- **7.** Los pronósticos de hoy y mañana se consultan en paralelo y los controles de la Bitácora siguen solo el estado que los habilita.
+- **8.** Las pestañas se desplazan en horizontal y se pueden cambiar con un deslizamiento.
+- **9.** La manija para volver al panel responde en todo el ancho de la barra.
+- **10.** La búsqueda lleva a la fila exacta y la resalta brevemente.
+- **11.** «Poner una» y los ejemplos dejan el cursor al final y abren el teclado.
+- **15.** La línea de la pestaña acompaña el deslizamiento y las primeras filas aparecen en cascada al entrar.
+- **16.** La pill e Inicio continúan el estiramiento al cambiar de ventana, con aparición directa si el movimiento está reducido.
+
 # Insto 1.62.0
 
 Versión Android 92. Arreglos y robustez: no hay funciones nuevas y el aspecto es el mismo.

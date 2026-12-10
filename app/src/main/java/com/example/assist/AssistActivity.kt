@@ -28,6 +28,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.core.content.ContextCompat
 import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,7 +38,9 @@ import com.example.MainActivity
 import com.example.data.AssistantPreferencesCache
 import com.example.context.SharedTextIntents
 import com.example.context.ContextRoutingEngine
+import com.example.ui.AssistantSession
 import com.example.ui.MainViewModel
+import com.example.ui.screens.PanelMotion
 import com.example.ui.FloatingMode
 import com.example.ui.screens.AssistOverlayScreen
 import com.example.ui.theme.PingAssistTheme
@@ -50,11 +53,9 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 
 class AssistActivity : ComponentActivity() {
-  /**
-   * 1.63.0: the process's one session ([com.example.ui.AssistantSession]), the same view model Inicio draws. Outside
-   * [com.example.InstoApplication] (some tests) the activity's own, as before.
-   */
-  private val session by lazy { com.example.ui.AssistantSession.of(this) }
+  private lateinit var ownerId: String
+  /** 1.63.0: the pill and Inicio draw the process's shared session. */
+  private val session by lazy { AssistantSession.of(this) }
   private val viewModel: MainViewModel by lazy {
     session?.viewModel() ?: androidx.lifecycle.ViewModelProvider(this)[MainViewModel::class.java]
   }
@@ -103,7 +104,7 @@ class AssistActivity : ComponentActivity() {
   private var autoSendEnabled by mutableStateOf(false)
 
   /** 1.42.0: the back gesture's preview and the panel's own exit, drawn by [AssistOverlayScreen]. */
-  private val panelMotion = com.example.ui.screens.PanelMotion()
+  private val panelMotion = PanelMotion()
   /** Every way out goes through it, so [finish] runs once ([PanelCloser]). */
   private val closer by lazy { PanelCloser(lifecycleScope, ::finishWindow) }
   /**
@@ -119,7 +120,7 @@ class AssistActivity : ComponentActivity() {
    * not resumed or with reduced motion. Sends and handoffs never come here: they use [finishPanel].
    */
   private fun closePanel(release: Boolean) {
-    if (closer.closing) return
+    if (closer.closing || handingOff) return
     val resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
     val reduced = com.example.ui.theme.isReducedMotion(this)
     val animated = resumed && !reduced
@@ -169,21 +170,25 @@ class AssistActivity : ComponentActivity() {
   private fun handOffToHome() {
     if (closer.closing || handingOff) return
     handingOff = true
-    session?.beginHandoff(com.example.ui.AssistantSession.Surface.HOME)
-    lifecycleScope.launch {
+    session?.beginHandoff(AssistantSession.Surface.HOME)
+    lifecycleScope.launch(AndroidUiDispatcher.Main) {
       val resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
-      if (resumed && !com.example.ui.theme.isReducedMotion(this@AssistActivity)) {
-        panelMotion.expand.animateTo(1f, androidx.compose.animation.core.tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
+      val animate = resumed && !com.example.ui.theme.isReducedMotion(this@AssistActivity)
+      if (animate) {
+        panelMotion.arrivalTarget = null
+        panelMotion.expand.animateTo(PanelMotion.TO_HOME,
+          androidx.compose.animation.core.tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
       }
       val options = android.app.ActivityOptions.makeCustomAnimation(this@AssistActivity, 0, 0).toBundle()
       runCatching {
         startActivity(Intent(this@AssistActivity, MainActivity::class.java)
           .putExtra(MainActivity.EXTRA_FROM_PILL, true)
+          .putExtra(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction)
           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options)
       }.onFailure {
         // Inicio could not open: the pill stays, as it was.
         handingOff = false
-        session?.completeHandoff(com.example.ui.AssistantSession.Surface.HOME)
+        session?.completeHandoff(AssistantSession.Surface.HOME)
         panelMotion.expand.snapTo(0f)
         return@launch
       }
@@ -195,8 +200,17 @@ class AssistActivity : ComponentActivity() {
   private fun receiveFromHome(incoming: Intent?): Boolean {
     if (incoming?.getBooleanExtra(EXTRA_FROM_HOME, false) != true) return false
     incoming.removeExtra(EXTRA_FROM_HOME)
-    session?.completeHandoff(com.example.ui.AssistantSession.Surface.PILL)
+    session?.completeHandoff(AssistantSession.Surface.PILL)
     fromHome = true
+    panelMotion.arrivingFromHandoff = true
+    panelMotion.restorePillHeight(incoming.getFloatExtra(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction))
+    incoming.removeExtra(PanelMotion.PILL_HEIGHT)
+    if (!com.example.ui.theme.isReducedMotion(this)) {
+      lifecycleScope.launch(AndroidUiDispatcher.Main, start = CoroutineStart.UNDISPATCHED) {
+        panelMotion.expand.snapTo(PanelMotion.TO_PILL)
+        panelMotion.arrivalTarget = 0f
+      }
+    }
     return true
   }
 
@@ -217,6 +231,7 @@ class AssistActivity : ComponentActivity() {
     val screenInteractiveAtLaunch = intent?.getBooleanExtra(EXTRA_SCREEN_INTERACTIVE_AT_LAUNCH, true) != false &&
       getSystemService(PowerManager::class.java)?.isInteractive == true
     super.onCreate(savedInstanceState)
+    ownerId = savedInstanceState?.getString(AssistantSession.OWNER_STATE) ?: java.util.UUID.randomUUID().toString()
     // La app es siempre oscura: íconos claros en las barras aunque el sistema esté en modo claro.
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -237,7 +252,7 @@ class AssistActivity : ComponentActivity() {
       }
       return
     }
-    session?.acquire(this, com.example.ui.AssistantSession.Surface.PILL)
+    session?.acquire(ownerId, AssistantSession.Surface.PILL)
     historyOnly = savedInstanceState?.getBoolean(STATE_HISTORY_ONLY)
       ?: (intent?.getBooleanExtra(EXTRA_RECENT_ACTIONS, false) == true)
     val standardAssist = intent?.action == Intent.ACTION_ASSIST
@@ -527,6 +542,7 @@ class AssistActivity : ComponentActivity() {
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    if (receiveFromHome(intent)) return
     receiveSharedText(intent)
     receiveScreenshotInvocation(intent)
     receiveProposalConfirmation(intent)
@@ -534,7 +550,6 @@ class AssistActivity : ComponentActivity() {
     receivePrefill(intent)
     receiveNowAction(intent)
     receiveProactive(intent)
-    receiveFromHome(intent)
     // A repeated hotkey brings the existing panel forward without destroying its draft. From the home screen's
     // «Acciones recientes»: the history, silently (an empty listening stops; a recording or a draft is kept).
     if (intent.getBooleanExtra(EXTRA_RECENT_ACTIONS, false)) {
@@ -545,13 +560,14 @@ class AssistActivity : ComponentActivity() {
 
   override fun onSaveInstanceState(outState: Bundle) {
     super.onSaveInstanceState(outState)
+    outState.putString(AssistantSession.OWNER_STATE, ownerId)
     outState.putBoolean(STATE_HISTORY_ONLY, historyOnly)
   }
 
   override fun onStart() {
     super.onStart()
     ScreenCapture.panelVisible = intent?.action != ACTION_OPEN_CHAT
-    session?.started(com.example.ui.AssistantSession.Surface.PILL)
+    session?.started(AssistantSession.Surface.PILL)
     viewModel.attachInstinctProposals()
   }
 
@@ -613,12 +629,13 @@ class AssistActivity : ComponentActivity() {
 
   override fun onDestroy() {
     if (screenOffRegistered) unregisterReceiver(screenOff)
-    if (isFinishing) viewModel.clearScreenshot()
+    if (isFinishing && !handingOff) viewModel.clearScreenshot()
     // 1.63.0: the panel ending lets go of the session as its own view model's end always did ([MainViewModel.onCleared]);
     // when Inicio still holds it, the same release is made here. A handoff to Inicio lets go of nothing.
     val shared = session
-    if (shared != null && !isChangingConfigurations) {
-      val cleared = shared.release(this)
+    if (shared != null && isChangingConfigurations) shared.recreating(ownerId)
+    else if (shared != null) {
+      val cleared = shared.release(ownerId)
       if (!cleared && isFinishing && !handingOff) viewModel.dismissFloatingAssistant(endOperationalContext = false)
     }
     super.onDestroy()
@@ -649,10 +666,10 @@ class AssistActivity : ComponentActivity() {
     warmup?.cancel()
     warmup = null
     ScreenCapture.panelVisible = false
-    session?.stopped(com.example.ui.AssistantSession.Surface.PILL)
+    session?.stopped(AssistantSession.Surface.PILL)
     // Handed to Inicio (1.63.0): the listening, the request and the proposals go on there.
-    if (!handingOff) {
-      if (!isChangingConfigurations || intent?.action != Intent.ACTION_ASSIST) viewModel.pauseFloatingAssistant()
+    if (!handingOff && !isChangingConfigurations) {
+      viewModel.pauseFloatingAssistant()
       viewModel.detachInstinctProposals()
     }
     super.onStop()

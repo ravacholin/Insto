@@ -71,6 +71,7 @@ fun TracedTextField(
   keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
   keyboardActions: KeyboardActions = KeyboardActions.Default,
   interactionSource: MutableInteractionSource? = null,
+  moveCursorToEnd: Long? = null,
 ) {
   val source = interactionSource ?: remember { MutableInteractionSource() }
   val colors = OutlinedTextFieldDefaults.colors()
@@ -89,6 +90,11 @@ fun TracedTextField(
   // person types keeps its own cursor and selection.
   var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
   val seen = remember { arrayOf(value) }
+  val lastCursorRequest = remember { arrayOfNulls<Long>(1) }
+  if (moveCursorToEnd != null && moveCursorToEnd != lastCursorRequest[0]) {
+    lastCursorRequest[0] = moveCursorToEnd
+    field = TextFieldValue(value, TextRange(value.length))
+  }
   if (value != seen[0]) {
     seen[0] = value
     if (value != field.text) field = TextFieldValue(value, TextRange(value.length))

@@ -129,67 +129,29 @@ class RecentActionsCallbacks(
 @Composable
 fun RecentActionsList(
   recent: RecentActions, callbacks: RecentActionsCallbacks, modifier: Modifier = Modifier,
-  /** 1.63.0: Inicio's «Bitácora»: no «Cerrar», no inner scroll (the section scrolls), its own title. */
-  log: Boolean = false,
-  /** 1.63.0: under each row, collapsed: «¿Por qué?» ([com.example.ui.screens.WhyDetail]). */
-  detail: (@Composable (RecentActions.Group) -> Unit)? = null,
 ) {
   val enabled = recent.blocked == null
   val reduced = rememberReducedMotion()
   val colors = MaterialTheme.colorScheme
-  val type = MaterialTheme.typography
   var editing by remember { mutableStateOf<RecentActions.Group?>(null) }
   Surface(shape = MaterialTheme.shapes.medium, color = colors.surface, contentColor = colors.onSurface,
     border = BorderStroke(1.dp, colors.outline), modifier = modifier.fillMaxWidth().testTag("overlay_recent")) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(if (log) "BITÁCORA" else "ACCIONES RECIENTES", style = type.labelMedium, color = colors.onSurfaceVariant,
-          modifier = Modifier.weight(1f).then(if (log) Modifier.padding(vertical = 12.dp) else Modifier))
-        if (!log) TextButton(onClick = callbacks.onClose, modifier = Modifier.testTag("overlay_recent_close")) { Text("Cerrar") }
-      }
-      recent.message?.let { Text(it, style = type.bodySmall, color = colors.onSurface, modifier = Modifier.testTag("overlay_recent_message")) }
-      recent.blocked?.let { Text(it, style = type.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.testTag("overlay_recent_blocked")) }
-      Column(if (log) Modifier else Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+      RecentActionsHeading(recent, callbacks)
+      Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
         val gap = Modifier.padding(bottom = LIST_GAP)
-        Appear(recent.quick.isNotEmpty(), reduced) {
-          Text("Accesos rápidos", style = type.labelSmall, color = colors.onSurfaceVariant, modifier = gap)
-        }
-        QuickGrid(recent.quick, enabled, reduced, callbacks)
-        rememberKept(recent.suggestions, { it.id }, reduced).forEach { kept ->
-          val suggestion = kept.value
-          key(kept.key) {
-            kept.Show {
-              Row(verticalAlignment = Alignment.CenterVertically,
-                modifier = gap.fillMaxWidth().testTag("overlay_recent_suggestion")) {
-                Icon(Icons.Filled.PushPin, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text("La usás seguido: ${suggestion.title}", style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                  modifier = Modifier.weight(1f))
-                TextButton(onClick = { callbacks.onPin(suggestion.id) }, enabled = kept.present,
-                  modifier = Modifier.heightIn(min = 48.dp)) { Text("Fijar") }
-              }
-            }
-          }
-        }
-        Appear(recent.quick.isNotEmpty() || recent.suggestions.isNotEmpty(), reduced) {
-          HorizontalDivider(gap, color = colors.outlineVariant)
-        }
-        Appear(recent.empty && !recent.readFailed, reduced) {
-          Text("Todavía no hay acciones del panel.", style = type.bodyMedium, color = colors.onSurfaceVariant, modifier = gap)
-        }
+        RecentActionsQuickRows(recent, callbacks)
         rememberKept(recent.days, { it.label }, reduced).forEach { day ->
           key(day.key) {
             day.Show {
               Column {
-                Text(day.value.label, style = type.labelSmall, color = colors.onSurfaceVariant,
-                  modifier = Modifier.padding(top = 4.dp).then(gap))
+                RecentActionsDay(day.value.label)
                 rememberKept(day.value.groups, { it.id }, reduced).forEach { group ->
                   key(group.key) {
                     group.Show {
-                      Column(gap) {
-                        GroupRow(group.value, enabled, callbacks, leaving = !group.present || !day.present,
+                      Box(gap) {
+                        RecentActionsRow(group.value, enabled, callbacks, leaving = !group.present || !day.present,
                           onEdit = { editing = group.value })
-                        detail?.invoke(group.value)
                       }
                     }
                   }
@@ -198,17 +160,85 @@ fun RecentActionsList(
             }
           }
         }
-        Appear(!recent.empty, reduced) {
-          val leaving = transition.targetState != EnterExitState.Visible
-          TextButton(onClick = callbacks.onClear, enabled = !leaving, modifier = Modifier.testTag("overlay_recent_clear")) {
-            Text("Borrar historial")
-          }
+        RecentActionsClear(recent, callbacks)
+      }
+    }
+  }
+  RecentActionsEdit(editing, enabled, callbacks, onDismiss = { editing = null })
+}
+
+/** 1.63.0: the pill and the lazy Bitácora share their history controls. */
+@Composable
+internal fun RecentActionsHeading(recent: RecentActions, callbacks: RecentActionsCallbacks, log: Boolean = false) {
+  val colors = MaterialTheme.colorScheme
+  val type = MaterialTheme.typography
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    Text(if (log) "BITÁCORA" else "ACCIONES RECIENTES", style = type.labelMedium, color = colors.onSurfaceVariant,
+      modifier = Modifier.weight(1f).then(if (log) Modifier.padding(vertical = 12.dp) else Modifier))
+    if (!log) TextButton(onClick = callbacks.onClose, modifier = Modifier.testTag("overlay_recent_close")) { Text("Cerrar") }
+  }
+  recent.message?.let { Text(it, style = type.bodySmall, color = colors.onSurface, modifier = Modifier.testTag("overlay_recent_message")) }
+  recent.blocked?.let { Text(it, style = type.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.testTag("overlay_recent_blocked")) }
+}
+
+@Composable
+internal fun RecentActionsQuickRows(recent: RecentActions, callbacks: RecentActionsCallbacks) {
+  val enabled = recent.blocked == null
+  val reduced = rememberReducedMotion()
+  val colors = MaterialTheme.colorScheme
+  val type = MaterialTheme.typography
+  val gap = Modifier.padding(bottom = LIST_GAP)
+  Appear(recent.quick.isNotEmpty(), reduced) {
+    Text("Accesos rápidos", style = type.labelSmall, color = colors.onSurfaceVariant, modifier = gap)
+  }
+  QuickGrid(recent.quick, enabled, reduced, callbacks)
+  rememberKept(recent.suggestions, { it.id }, reduced).forEach { kept ->
+    val suggestion = kept.value
+    key(kept.key) {
+      kept.Show {
+        Row(verticalAlignment = Alignment.CenterVertically,
+          modifier = gap.fillMaxWidth().testTag("overlay_recent_suggestion")) {
+          Icon(Icons.Filled.PushPin, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+          Spacer(Modifier.width(8.dp))
+          Text("La usás seguido: ${suggestion.title}", style = type.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f))
+          TextButton(onClick = { callbacks.onPin(suggestion.id) }, enabled = kept.present,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Fijar") }
         }
       }
     }
   }
+  Appear(recent.quick.isNotEmpty() || recent.suggestions.isNotEmpty(), reduced) {
+    HorizontalDivider(gap, color = colors.outlineVariant)
+  }
+  Appear(recent.empty && !recent.readFailed, reduced) {
+    Text("Todavía no hay acciones del panel.", style = type.bodyMedium, color = colors.onSurfaceVariant, modifier = gap)
+  }
+}
+
+@Composable
+internal fun RecentActionsDay(label: String) {
+  Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    modifier = Modifier.padding(top = 4.dp, bottom = LIST_GAP))
+}
+
+@Composable
+internal fun RecentActionsClear(recent: RecentActions, callbacks: RecentActionsCallbacks) {
+  val reduced = rememberReducedMotion()
+  Appear(!recent.empty, reduced) {
+    val leaving = transition.targetState != EnterExitState.Visible
+    TextButton(onClick = callbacks.onClear, enabled = !leaving, modifier = Modifier.testTag("overlay_recent_clear")) {
+      Text("Borrar historial")
+    }
+  }
+}
+
+@Composable
+internal fun RecentActionsEdit(
+  editing: RecentActions.Group?, enabled: Boolean, callbacks: RecentActionsCallbacks, onDismiss: () -> Unit,
+) {
   editing?.let { group ->
-    EditDialog(group, enabled, onDismiss = { editing = null }, onRun = { values -> editing = null; callbacks.onEdit(group.id, values) })
+    EditDialog(group, enabled, onDismiss = onDismiss, onRun = { values -> onDismiss(); callbacks.onEdit(group.id, values) })
   }
 }
 
@@ -267,7 +297,7 @@ private fun QuickGrid(quick: List<RecentActions.Quick>, enabled: Boolean, reduce
 }
 
 @Composable
-private fun GroupRow(
+internal fun RecentActionsRow(
   group: RecentActions.Group, enabled: Boolean, callbacks: RecentActionsCallbacks, leaving: Boolean, onEdit: () -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
