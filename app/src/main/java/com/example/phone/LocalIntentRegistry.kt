@@ -225,7 +225,7 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
               ?.takeIf { it is PhoneRoute.Clarify || it is PhoneRoute.Local && (it.command as? PhoneCommand.TimerControl)?.operation == op }
           }))
       }
-      for ((id, op, verb) in listOf(Triple("start",StopwatchOp.START,"iniciar"),Triple("pause",StopwatchOp.PAUSE,"pausar"),Triple("resume",StopwatchOp.RESUME,"continuar"),Triple("reset",StopwatchOp.RESET,"reiniciar"),Triple("show",StopwatchOp.STATUS,"mostrar"))) {
+      for ((id, op, verb) in listOf(Triple("start",StopwatchOp.START,"iniciar"),Triple("pause",StopwatchOp.PAUSE,"pausar"),Triple("resume",StopwatchOp.RESUME,"continuar"),Triple("reset",StopwatchOp.RESET,"reiniciar"),Triple("show",StopwatchOp.START,"mostrar"))) {
         fixed("stopwatch_$id",IntentCategory.CLOCK,"$verb el cronómetro","$verb el cronómetro","quiero $verb el cronómetro",PhoneCommand.Stopwatch(op),"LocalClockController: cronómetro propio de Insto")
       }
       unavailable("alarm_update",IntentCategory.CLOCK,"Modificar una alarma existente","modificar una alarma existente","quiero modificar una alarma existente",listOf(p("selector"),p("changes",required=false)),"Integración específica de Reloj; Android no ofrece CRUD universal",clock,"Reconocí el pedido, pero este Reloj no tiene una integración verificada para esa operación. Podés pedir abrir las alarmas.")

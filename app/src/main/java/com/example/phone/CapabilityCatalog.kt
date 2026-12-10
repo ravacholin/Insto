@@ -64,7 +64,7 @@ object CapabilityCatalog {
     "camera_photo" to PhoneCommand.Camera(), "camera_video" to PhoneCommand.Camera(true),
     "stopwatch_start" to PhoneCommand.Stopwatch(StopwatchOp.START), "stopwatch_pause" to PhoneCommand.Stopwatch(StopwatchOp.PAUSE),
     "stopwatch_resume" to PhoneCommand.Stopwatch(StopwatchOp.RESUME), "stopwatch_reset" to PhoneCommand.Stopwatch(StopwatchOp.RESET),
-    "stopwatch_show" to PhoneCommand.Stopwatch(StopwatchOp.STATUS),
+    "stopwatch_show" to PhoneCommand.Stopwatch(StopwatchOp.START),
     "alarms_show" to PhoneCommand.ClockList(true), "timers_show" to PhoneCommand.ClockList(false),
     "media_play" to PhoneCommand.Media(MediaOp.PLAY), "media_pause" to PhoneCommand.Media(MediaOp.PAUSE),
     "media_next" to PhoneCommand.Media(MediaOp.NEXT), "media_previous" to PhoneCommand.Media(MediaOp.PREVIOUS),
