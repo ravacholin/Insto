@@ -9,6 +9,9 @@ open class InstoApplication:Application() {
  /** Loaded once per process and kept current; the main thread reads it without waiting for DataStore. */
  val preferencesCache: AssistantPreferencesCache by lazy { AssistantPreferencesCache.create(this) }
 
+ /** Inicio (1.63.0): the assistant's one session, shared by the pill and Inicio ([com.example.ui.AssistantSession]). */
+ val assistantSession: com.example.ui.AssistantSession by lazy { com.example.ui.AssistantSession(this) }
+
  /** Bounded background work of the process: see [BackgroundScope]. */
  val background: BackgroundScope get() = BackgroundScope
 

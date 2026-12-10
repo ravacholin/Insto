@@ -23,7 +23,7 @@ class FloatingContextActivityTest {
   @Test fun selectedTextSurvivesRecreationAndRepeatedHotkeyButNewShareReplacesIt() {
     val intent = Intent(Intent.ACTION_PROCESS_TEXT).setType("text/plain").putExtra(Intent.EXTRA_PROCESS_TEXT, "Primero")
     val controller = Robolectric.buildActivity(AssistActivity::class.java, intent).setup()
-    fun vm() = ViewModelProvider(controller.get())[MainViewModel::class.java]
+    fun vm() = (com.example.ui.AssistantSession.of(controller.get())?.viewModel() ?: ViewModelProvider(controller.get())[MainViewModel::class.java])
     try {
       assertEquals("Primero", vm().floatingAssistant.value.sourceContext?.text)
       controller.recreate()
@@ -40,7 +40,7 @@ class FloatingContextActivityTest {
   @Test fun invalidNewShareClearsOldReferenceAndShowsError() {
     val controller = Robolectric.buildActivity(AssistActivity::class.java,
       Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Anterior")).setup()
-    val vm = ViewModelProvider(controller.get())[MainViewModel::class.java]
+    val vm = (com.example.ui.AssistantSession.of(controller.get())?.viewModel() ?: ViewModelProvider(controller.get())[MainViewModel::class.java])
     try {
       controller.newIntent(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "x".repeat(10001)))
       assertNull(vm.floatingAssistant.value.sourceContext)

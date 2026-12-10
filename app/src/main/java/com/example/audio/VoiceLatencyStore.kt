@@ -15,6 +15,8 @@ import org.json.JSONObject
 enum class VoiceLatencyStage(val key: String, val label: String) {
   TOTAL("total", "De punta a punta"),
   OPEN("open", "Apertura del asistente"),
+  /** 1.63.0: from Inicio's creation to its first frame (icon or «Ampliar»). */
+  HOME_OPEN("home_open", "Apertura de Inicio"),
   MIC_READY("mic_ready", "Micrófono disponible"),
   INTERPRETATION("interpretation", "Interpretación"),
   DISPATCH("dispatch", "Despacho"),

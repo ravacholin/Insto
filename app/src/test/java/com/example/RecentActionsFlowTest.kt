@@ -102,7 +102,7 @@ class RecentActionsFlowTest {
     shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
     val controller = Robolectric.buildActivity(AssistActivity::class.java,
       Intent(app, AssistActivity::class.java).putExtra(AssistActivity.EXTRA_RECENT_ACTIONS, true)).setup()
-    fun vm() = ViewModelProvider(controller.get())[MainViewModel::class.java]
+    fun vm() = (com.example.ui.AssistantSession.of(controller.get())?.viewModel() ?: ViewModelProvider(controller.get())[MainViewModel::class.java])
     fun settle() = repeat(30) { ShadowLooper.idleMainLooper(); if (vm().floatingAssistant.value.recent != null) return; Thread.sleep(50) }
     try {
       settle()
@@ -125,7 +125,7 @@ class RecentActionsFlowTest {
     shadowOf(app).denyPermissions(Manifest.permission.RECORD_AUDIO)
     val controller = Robolectric.buildActivity(AssistActivity::class.java,
       Intent(app, AssistActivity::class.java).putExtra(AssistActivity.EXTRA_RECENT_ACTIONS, true)).setup()
-    val vm = ViewModelProvider(controller.get())[MainViewModel::class.java]
+    val vm = (com.example.ui.AssistantSession.of(controller.get())?.viewModel() ?: ViewModelProvider(controller.get())[MainViewModel::class.java])
     try {
       repeat(30) { ShadowLooper.idleMainLooper(); if (vm.floatingAssistant.value.recent != null) return@repeat; Thread.sleep(50) }
       assertNotNull(vm.floatingAssistant.value.recent)

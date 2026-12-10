@@ -37,6 +37,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -155,6 +159,9 @@ import com.example.ui.theme.shakeOn
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 
+/** 1.63.0: the floating pill, or Inicio (the same panel on the whole screen). */
+enum class PanelLayout { PILL, FULL }
+
 private data class SetupItem(val label: String, val tag: String?, val onClick: () -> Unit)
 
 /** Assistant input lives here; WhatsApp is only brought forward at dispatch time. */
@@ -215,6 +222,15 @@ fun AssistOverlayScreen(
   extras: com.example.ui.PanelExtrasCallbacks = com.example.ui.PanelExtrasCallbacks(),
   /** 1.42.0: the back gesture's preview and the panel's own exit, driven by the activity. Null: neither. */
   motion: PanelMotion? = null,
+  /**
+   * 1.63.0: [PanelLayout.FULL] is Inicio: the same panel stretched to the whole screen, with [fullHeader] instead of the
+   * pill's header and [fullContent] (Inicio's sections) above the request's own content. Nothing else changes.
+   */
+  layout: PanelLayout = PanelLayout.PILL,
+  /** The pill's «Ampliar» (the button and a swipe up on its header): hands the session to Inicio. Null: not offered. */
+  onExpand: (() -> Unit)? = null,
+  fullHeader: (@Composable () -> Unit)? = null,
+  fullContent: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? = null,
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) { WithInstoTouch {
   var confirmDiscard by remember { mutableStateOf(false) }
   val context = LocalContext.current
@@ -298,7 +314,9 @@ fun AssistOverlayScreen(
   val reducedMotion = rememberReducedMotion()
 
   // The panel rises from the bottom edge and settles: one curve, no bounce.
-  val entrance = remember { Animatable(0f) }
+  val full = layout == PanelLayout.FULL
+  // Inicio is the pill already stretched: it does not rise again (the pill's expansion was its entrance).
+  val entrance = remember { Animatable(if (full) 1f else 0f) }
   LaunchedEffect(Unit) { entrance.animateTo(1f, tween(InstoMotion.Long, easing = InstoMotion.Emphasized)) }
   val riseDistance = with(LocalDensity.current) { 40.dp.toPx() }
   // The panel builds itself once per opening (1.42.0): the scan line draws in from the centre and header, content and
@@ -309,20 +327,31 @@ fun AssistOverlayScreen(
   LaunchedEffect(Unit) { assembled = true }
   fun Modifier.block(index: Int): Modifier = if (assemble) revealIn(index) else this
 
-  Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+  // 1.63.0: «Ampliar» stretches the panel to the screen before Inicio takes it ([PanelMotion.expand]); 1 in Inicio.
+  androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+    val screenHeight = constraints.maxHeight
+    val stretch = if (full) 1f else motion?.expand?.value ?: 0f
+    var restHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     // The veil behind the panel (1.41.0): plain Ink up to 0.45, on the panel's own curve and clock instead of the
     // system's dim, which came in at another pace. It is part of the window, so it leaves with it. Read while drawing.
     // 1.42.0: the back gesture and the exit fade it in the same proportion as they move the panel.
     Box(Modifier.matchParentSize()
       .drawBehind {
         val leaving = motion?.let { (1f - it.back.value) * (1f - it.exit.value) } ?: 1f
-        drawRect(com.example.ui.theme.Ink, alpha = VEIL_ALPHA * leaving * if (reducedMotion) 1f else entrance.value)
+        if (full) return@drawBehind
+        val veil = VEIL_ALPHA * leaving * if (reducedMotion) 1f else entrance.value
+        // Stretching, the veil closes over what is behind, as Inicio's own background.
+        drawRect(com.example.ui.theme.Ink, alpha = veil + (1f - veil) * stretch)
       }
-      .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null,
-        onClick = dismissFromOutside))
+      .then(if (full) Modifier else Modifier.clickable(interactionSource = remember { MutableInteractionSource() },
+        indication = null, onClick = dismissFromOutside)))
     Surface(
-      modifier = Modifier.imePadding().navigationBarsPadding().padding(12.dp)
-        .widthIn(max = 560.dp).fillMaxWidth()
+      modifier = (if (full) Modifier.fillMaxSize() else Modifier.imePadding().navigationBarsPadding()
+        .padding((12f * (1f - stretch)).dp)
+        .widthIn(max = (560f + 2000f * stretch).dp).fillMaxWidth()
+        .then(if (stretch > 0f && restHeight > 0)
+          Modifier.height(with(LocalDensity.current) { (restHeight + (screenHeight - restHeight) * stretch).toDp() })
+        else Modifier.onSizeChanged { restHeight = it.height }))
         .graphicsLayer {
           val p = entrance.value
           // 1.42.0: the back gesture's preview ([back]) and the own exit ([exit]) add on top of the entrance, so the
@@ -337,11 +366,18 @@ fun AssistOverlayScreen(
           scaleX = scale
           scaleY = scale
           transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+          // Inicio going back to the pill (1.63.0): it lowers and narrows towards the pill's place, then the pill opens.
+          if (full && motion != null) {
+            val collapse = 1f - motion.expand.value
+            translationY += collapse * size.height * 0.45f
+            scaleX = 1f - 0.06f * collapse
+            scaleY = 1f - 0.06f * collapse
+          }
         },
-      shape = MaterialTheme.shapes.extraLarge,
-      color = colors.surface,
+      shape = if (full) androidx.compose.ui.graphics.RectangleShape else MaterialTheme.shapes.extraLarge,
+      color = if (full) colors.background else colors.surface,
       contentColor = colors.onSurface,
-      border = BorderStroke(1.dp, colors.outline),
+      border = if (full) null else BorderStroke(1.dp, colors.outline.copy(alpha = colors.outline.alpha * (1f - stretch))),
       tonalElevation = 0.dp,
       shadowElevation = 0.dp,
       onClick = {},
@@ -357,20 +393,27 @@ fun AssistOverlayScreen(
       androidx.compose.runtime.CompositionLocalProvider(com.example.ui.components.LocalWordFlight provides wordFlight) {
       Column(
         // The panel changes size on the house curve (1.42.0), like everything that comes in.
-        Modifier.voiceLight(voiceLight, lightAnchor).wordFlightLayer(wordFlight, flightMeasurer).heightIn(max = 640.dp)
-          .animateContentSize(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)).padding(16.dp),
+        Modifier.voiceLight(voiceLight, lightAnchor).wordFlightLayer(wordFlight, flightMeasurer)
+          .then(if (full) Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
+          else if (stretch > 0f) Modifier.fillMaxSize()
+          else Modifier.heightIn(max = 640.dp).animateContentSize(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)))
+          .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onOpenSettings, onDismissOverlay,
-          modifier = Modifier.block(0))
+        if (full && fullHeader != null) Box(Modifier.block(0)) { fullHeader() }
+        else OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onOpenSettings, onDismissOverlay,
+          onExpand = onExpand, modifier = Modifier.block(0))
         // The divider doubles as the activity line: while Insto works, a white segment sweeps across it.
         ScanLine(active = busy, base = colors.outlineVariant, modifier = Modifier.testTag("overlay_scan_line"),
           drawIn = assemble)
 
         // Everything transient sits here, above the fixed input row. Its edges fade while there is more (1.42.0).
+        // Inicio (1.63.0): its sections take the room the screen gives, above the request's own content.
+        if (full && fullContent != null) Column(Modifier.weight(1f).block(1)) { fullContent() }
         val contentScroll = rememberScrollState()
         Column(
-          Modifier.weight(1f, fill = false).block(1).scrollFade(contentScroll).wordFlightViewport(wordFlight)
+          Modifier.then(if (full) Modifier.heightIn(max = 360.dp) else Modifier.weight(1f, fill = false)).block(1)
+            .scrollFade(contentScroll).wordFlightViewport(wordFlight)
             .verticalScroll(contentScroll),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -546,7 +589,8 @@ fun AssistOverlayScreen(
           val suggesting = idleControls && state.recent == null && !state.screenshotSelected && state.instinctChoice == null &&
             !state.needsConfirmation && !state.workflowActive && state.text.isBlank()
           // La franja «Ahora» (1.44.0): one line above the chips, at rest; in the car only its first thing.
-          if (idleControls && state.recent == null && state.instinctChoice == null && !state.needsConfirmation && state.now.isNotEmpty()) {
+          // In Inicio «Ahora» has its own section, open.
+          if (!full && idleControls && state.recent == null && state.instinctChoice == null && !state.needsConfirmation && state.now.isNotEmpty()) {
             com.example.ui.components.NowStripView(state.now, state.nowExpanded, extras.now, single = simpleMode)
           }
           if (suggesting) {
@@ -686,9 +730,18 @@ private fun OverlayHeader(
   onInstinct: () -> Unit,
   onSettings: () -> Unit,
   onClose: () -> Unit,
+  onExpand: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
-  Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+  // 1.63.0: a swipe up on the header asks for the same as «Ampliar»; nothing moves until it is released past 48 dp.
+  val expandModifier = if (onExpand == null) Modifier else Modifier.pointerInput(onExpand) {
+    var dragged = 0f
+    detectVerticalDragGestures(onDragStart = { dragged = 0f }, onDragEnd = { if (dragged < -48.dp.toPx()) onExpand() }) { change, amount ->
+      dragged += amount
+      change.consume()
+    }
+  }
+  Row(modifier.then(expandModifier), verticalAlignment = Alignment.CenterVertically) {
     // Labelled so it reads as «open Instinct's chat», not as a generic chat icon.
     FilledTonalButton(
       onClick = { keyboardHide(); onInstinct() },
@@ -706,6 +759,9 @@ private fun OverlayHeader(
       Text(state.contactName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
     }
     Spacer(Modifier.weight(1f))
+    if (onExpand != null) IconButton(onClick = onExpand, modifier = Modifier.testTag("overlay_expand_button")) {
+      Icon(Icons.Filled.OpenInFull, "Ampliar a Inicio", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
     IconButton(onClick = onSettings, enabled = !busy) {
       Icon(Icons.Filled.Settings, stringResource(R.string.overlay_settings),
         tint = MaterialTheme.colorScheme.onSurfaceVariant)

@@ -47,6 +47,9 @@ class GroqSettingsActivity : ComponentActivity() {
     const val PROVIDER_GROQ = "groq"
     const val PROVIDER_GEMINI = "gemini"
     const val SECTION_PHRASES = "phrases"
+    /** With [SECTION_PHRASES] (1.63.0): a «Lo que no entendí» request to teach, and its canonical form. */
+    const val EXTRA_TEACH = "com.example.speech.TEACH"
+    const val EXTRA_TEACH_CANONICAL = "com.example.speech.TEACH_CANONICAL"
   }
 
   @OptIn(ExperimentalMaterial3Api::class)
@@ -59,6 +62,7 @@ class GroqSettingsActivity : ComponentActivity() {
     val preferences = AssistantPreferencesRepository(this)
     val gemini = GeminiSettings(this)
     val learned = LearnedPhraseStore(this)
+    val teach = intent.getStringExtra(EXTRA_TEACH)?.let { text -> intent.getStringExtra(EXTRA_TEACH_CANONICAL)?.let { text to it } }
     setContent {
       PingAssistTheme {
         var section by rememberSaveable { mutableStateOf(requestedProvider) }
@@ -273,7 +277,7 @@ class GroqSettingsActivity : ComponentActivity() {
                     }
                     LocalTranscriptionSettingsSection(assistantPrefs, preferences, onMessage = { message = it })
                   }
-                  SECTION_PHRASES -> LearnedPhrasesContent(learned, onMessage = { message = it })
+                  SECTION_PHRASES -> LearnedPhrasesContent(learned, onMessage = { message = it }, teach = teach)
                   else -> Unit
                 }
               }

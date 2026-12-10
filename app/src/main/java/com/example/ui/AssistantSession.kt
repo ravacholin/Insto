@@ -1,0 +1,124 @@
+package com.example.ui
+
+import android.app.Application
+import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+
+/**
+ * Inicio (1.63.0): the assistant's one session for the whole process. The pill ([com.example.assist.AssistActivity])
+ * and Inicio ([com.example.MainActivity]) take the same [MainViewModel] from here instead of one each: the same
+ * [FloatingAssistantState], the same voice capture (one microphone, never two listenings), the same request in
+ * progress, result card, confirmations, follow-up and workflow. Both surfaces draw that state; neither keeps a copy.
+ *
+ * Its lifetime is the one each activity's own store gave before: the view model is cleared (its [MainViewModel.onCleared]
+ * lets go of the session exactly as when the panel finished) when no surface holds it any more and no handoff is on
+ * its way. A handoff ([beginHandoff]) keeps it alive between the moment one surface leaves for the other and the moment
+ * the other takes it, bounded by [HANDOFF_MILLIS] in case the other never comes.
+ *
+ * Main thread only.
+ */
+class AssistantSession(private val app: Application) : ViewModelStoreOwner {
+  override val viewModelStore: ViewModelStore = ViewModelStore()
+
+  /** Where the session is drawn. */
+  enum class Surface { PILL, HOME }
+
+  private val ledger = AssistantSessionLedger(SystemClock::elapsedRealtime)
+  private val main = Handler(Looper.getMainLooper())
+
+  /**
+   * The view model of the session; created on first use with this process's [Application]. A new factory each time,
+   * never AndroidX's shared one, which keeps the first Application it saw.
+   */
+  fun viewModel(): MainViewModel =
+    ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory(app))[MainViewModel::class.java]
+
+  /** A surface's activity took the session ([android.app.Activity.onCreate]); [owner] is the activity. */
+  fun acquire(owner: Any, surface: Surface) { ledger.acquire(System.identityHashCode(owner), surface) }
+
+  /**
+   * That activity is gone for good (destroyed, not recreated). True when the session was cleared with it: nothing else
+   * holds it and no handoff waits.
+   */
+  fun release(owner: Any): Boolean {
+    val clear = ledger.release(System.identityHashCode(owner))
+    if (clear) viewModelStore.clear()
+    return clear
+  }
+
+  /** Whether another surface than [owner]'s still holds the session. */
+  fun heldByOthers(owner: Any): Boolean = ledger.heldByOthers(System.identityHashCode(owner))
+
+  /** One surface is about to hand the session to [to]: neither its stop nor its end may touch the session. */
+  fun beginHandoff(to: Surface) {
+    ledger.beginHandoff(to)
+    main.postDelayed({ if (ledger.expireHandoff()) viewModelStore.clear() }, HANDOFF_MILLIS + 50L)
+  }
+
+  /** A handoff towards [surface] is on its way (or [surface] null: towards any). */
+  fun handingOff(surface: Surface? = null): Boolean = ledger.handingOff(surface)
+
+  /** [surface] arrived: the handoff it was waiting for is done. True when there was one. */
+  fun completeHandoff(surface: Surface): Boolean = ledger.completeHandoff(surface)
+
+  fun started(surface: Surface) = ledger.started(surface)
+  fun stopped(surface: Surface) = ledger.stopped(surface)
+  /** Whether [surface] is on screen now (between its start and its stop). */
+  fun isStarted(surface: Surface): Boolean = ledger.isStarted(surface)
+
+  companion object {
+    const val HANDOFF_MILLIS = 5_000L
+
+    /** The process's session, or null outside [com.example.InstoApplication] (some tests): each activity then keeps its own. */
+    fun of(context: Context): AssistantSession? = (context.applicationContext as? com.example.InstoApplication)?.assistantSession
+  }
+}
+
+/**
+ * The pure rule of [AssistantSession]: who holds the session, which surfaces are visible, and the handoff in flight.
+ * A JVM test checks it ([AssistantSessionLedgerTest]).
+ */
+class AssistantSessionLedger(private val clock: () -> Long) {
+  private val holders = LinkedHashMap<Int, AssistantSession.Surface>()
+  private val visible = HashSet<AssistantSession.Surface>()
+  private var handoff: Pair<AssistantSession.Surface, Long>? = null
+
+  fun acquire(owner: Int, surface: AssistantSession.Surface) {
+    holders[owner] = surface
+  }
+
+  fun release(owner: Int): Boolean {
+    holders.remove(owner)
+    return holders.isEmpty() && !handingOff(null)
+  }
+
+  fun heldByOthers(owner: Int): Boolean = holders.keys.any { it != owner }
+
+  fun beginHandoff(to: AssistantSession.Surface) {
+    handoff = to to clock() + AssistantSession.HANDOFF_MILLIS
+  }
+
+  fun handingOff(surface: AssistantSession.Surface?): Boolean {
+    val (to, until) = handoff ?: return false
+    if (clock() > until) { handoff = null; return false }
+    return surface == null || surface == to
+  }
+
+  fun completeHandoff(surface: AssistantSession.Surface): Boolean {
+    if (!handingOff(surface)) return false
+    handoff = null
+    return true
+  }
+
+  /** The handoff's time ran out: true when the session must be cleared now (nobody took it). */
+  fun expireHandoff(): Boolean = !handingOff(null) && holders.isEmpty()
+
+  fun started(surface: AssistantSession.Surface) { visible += surface }
+  fun stopped(surface: AssistantSession.Surface) { visible -= surface }
+  fun isStarted(surface: AssistantSession.Surface): Boolean = surface in visible
+}

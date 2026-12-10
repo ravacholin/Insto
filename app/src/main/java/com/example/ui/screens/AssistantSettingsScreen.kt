@@ -68,6 +68,8 @@ internal object SettingsKeys {
   const val ACCESSIBILITY = "accessibility"
   const val HEALTH = "health"
   const val PROPOSALS = "proposals"
+  /** WhatsApp y puesta a punto (1.63.0): the contact, the orb and what is still to turn on, from the old home. */
+  const val WHATSAPP = "whatsapp"
 }
 
 private class SettingsEntry(
@@ -109,6 +111,8 @@ internal fun AssistantSettingsScreen(
   onSetDefaultAssistantClick: () -> Unit,
   onClearLogs: () -> Unit,
   healthIssues: Int,
+  /** The row «WhatsApp y puesta a punto» (1.63.0); null leaves it out. */
+  whatsapp: (@Composable ColumnScope.() -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val prefs = uiState.preferences
@@ -213,7 +217,11 @@ internal fun AssistantSettingsScreen(
   }
 
   val groups = listOf(
-    SettingsGroup("Activación", listOf(
+    SettingsGroup("Activación", listOfNotNull(
+      whatsapp?.let { content ->
+        SettingsEntry(SettingsKeys.WHATSAPP, "WhatsApp y puesta a punto",
+          prefs.pinnedContact?.displayName?.let { "Contacto: $it" } ?: "Sin contacto elegido", content)
+      },
       SettingsEntry(SettingsKeys.ASSISTANT, "Asistente predeterminado",
         if (system.isDefaultAssistant) "Asistente: Insto activo" else "Asistente: sin elegir") {
         SettingsDescription(

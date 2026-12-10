@@ -1048,6 +1048,7 @@ class MainViewModel @JvmOverloads constructor(
    */
   internal fun runStructured(command: PhoneCommand, refreshWeather: Boolean = false): Boolean {
     if (!beginStructured()) return false
+    traceText = null; traceResolver = com.example.phone.ActionTrace.Resolver.REPEAT
     runBegun(command, refreshWeather)
     return true
   }
@@ -1388,7 +1389,12 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
+  /** «¿Por qué?» (1.63.0): the request's text and who resolved it, for the history row the next action writes. */
+  private var traceText: String? = null
+  private var traceResolver = com.example.phone.ActionTrace.Resolver.PHONE
+
   private fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean = false, learning: InterpretationRequest? = null) {
+    com.example.phone.ActionTrace.hint(traceText, if (learning != null) com.example.phone.ActionTrace.Resolver.AI else traceResolver)
     // «Hasta que termine la clase» (1.48.0): the event is chosen first (chips when two fit).
     if (untilPanel.intercept(command)) return
     if (command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command)) {
@@ -1789,6 +1795,8 @@ class MainViewModel @JvmOverloads constructor(
 
   /** Returns false only when this is a general query for Instinct. */
   private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit, voice: Boolean = false): Boolean {
+    // «¿Por qué?» (1.63.0): a new request, resolved on the phone until an AI provider is asked.
+    traceText = text; traceResolver = com.example.phone.ActionTrace.Resolver.PHONE
     retainLocalAudio = false
     audioAwaitsAction = false
     earlyInterpretation = null
@@ -2324,6 +2332,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private suspend fun interpretWithGemini(text: String, local: PhoneRoute, draft: DraftPlan?): Boolean {
+    traceResolver = com.example.phone.ActionTrace.Resolver.AI
     val generation = floatingGeneration
     sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
     decidingRequest = true

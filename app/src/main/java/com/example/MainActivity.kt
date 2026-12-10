@@ -5,18 +5,21 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.SystemClock
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.PredictiveBackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.viewModels
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -24,28 +27,59 @@ import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.splashscreen.SplashScreenViewProvider
+import androidx.core.view.doOnPreDraw
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.example.assist.AssistActivity
 import com.example.assist.AssistantRoleHelper
+import com.example.assist.PingAutoSendAccessibilityService
 import com.example.speech.GroqSettingsActivity
+import com.example.ui.AssistantSession
 import com.example.ui.MainViewModel
 import com.example.ui.components.ContactEditorSheet
 import com.example.ui.screens.AssistantHomeScreen
+import com.example.ui.screens.InicioScreen
+import com.example.ui.screens.InicioTab
+import com.example.ui.screens.PanelMotion
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.LocalRevealGate
 import com.example.ui.theme.PingAssistTheme
 import com.example.ui.theme.isReducedMotion
+import kotlinx.coroutines.launch
 
 private enum class ContactEditorTarget {
   PRIMARY,
   DRIVING,
 }
 
+/**
+ * Inicio (1.63.0): the pill stretched to the whole screen. It draws the same [com.example.ui.AssistSurface] as
+ * [AssistActivity] on the same [MainViewModel]: the process keeps one ([AssistantSession]), so the pill and Inicio
+ * never show two sessions, and only one microphone listens. Opened from the launcher it starts quiet (no listening,
+ * no keyboard, no capture, no request); reached from the pill («Ampliar») it takes the session as it is, and a swipe
+ * down or back gives it back. Ajustes opens from its gear, and every earlier route to them still works.
+ */
 class MainActivity : ComponentActivity() {
 
-  private val viewModel: MainViewModel by viewModels()
+  private val session by lazy { AssistantSession.of(this) }
+  private val viewModel: MainViewModel by lazy {
+    session?.viewModel() ?: ViewModelProvider(this)[MainViewModel::class.java]
+  }
+  /** Inicio is the panel at its full stretch: [PanelMotion.expand] starts at 1 and goes to 0 on the way back. */
+  private val panelMotion = PanelMotion(expanded = 1f)
+  /** Reached from the pill: a swipe down or back returns there (kept across recreation). */
+  private val fromPill = mutableStateOf(false)
+  /** Giving the session back to the pill: nothing is paused, detached or released meanwhile. */
+  private var handingOff = false
+  /** Changes each time Inicio comes to the front, so its local sections read again. */
+  private val resumedTick = mutableIntStateOf(0)
+  private val tabRequest = mutableStateOf<InicioTab?>(null)
+  private val editorTarget = mutableStateOf<ContactEditorTarget?>(null)
 
   override fun onPause() {
     com.example.phone.AndroidShortcutEngine.of(this).hidden(this)
@@ -56,6 +90,48 @@ class MainActivity : ComponentActivity() {
     super.onResume()
     com.example.alarmvoice.AlarmVoiceStopService.refreshTimerStandby(this)
     AppForegroundCoordinator.onAppOpened(this)
+    // The same preparation as the pill's (modes, torch, preferences); it starts no listening and no request.
+    viewModel.resumeFloatingAssistant()
+    viewModel.prepareFloatingAssistant()
+    viewModel.checkFix { com.example.ui.PhoneReadiness.met(this, it) }
+    resumedTick.intValue++
+  }
+
+  override fun onStart() {
+    super.onStart()
+    session?.started(AssistantSession.Surface.HOME)
+    viewModel.attachInstinctProposals()
+  }
+
+  override fun onStop() {
+    session?.stopped(AssistantSession.Surface.HOME)
+    // Handed to the pill, or the pill in front over Inicio: the session goes on there.
+    val pillShown = session?.isStarted(AssistantSession.Surface.PILL) == true
+    if (!handingOff && !pillShown) {
+      if (!isChangingConfigurations) viewModel.pauseFloatingAssistant()
+      viewModel.detachInstinctProposals()
+    }
+    super.onStop()
+  }
+
+  override fun onDestroy() {
+    // Inicio leaving lets go of the session; the last surface to let go ends it ([MainViewModel.onCleared]). When the
+    // pill still holds it but is not on screen, the same release is made here, as a closed panel always did.
+    val shared = session
+    if (shared != null && !isChangingConfigurations) {
+      val cleared = shared.release(this)
+      if (!cleared && isFinishing && !handingOff && !shared.isStarted(AssistantSession.Surface.PILL)) {
+        viewModel.dismissFloatingAssistant(endOperationalContext = false)
+      }
+    }
+    super.onDestroy()
+  }
+
+  override fun onSaveInstanceState(outState: Bundle) {
+    super.onSaveInstanceState(outState)
+    outState.putBoolean(STATE_FROM_PILL, fromPill.value)
+    // What was typed and not sent survives a process death; a request in progress is never kept to run again.
+    viewModel.floatingAssistant.value.text.takeIf { it.isNotBlank() }?.let { outState.putString(STATE_TYPED, it) }
   }
 
   /**
@@ -66,6 +142,7 @@ class MainActivity : ComponentActivity() {
   private val introGate = mutableStateOf(false)
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    val opened = SystemClock.elapsedRealtime()
     // Before super.onCreate: it swaps Theme.MyApplication.Starting for Theme.MyApplication. Nothing holds it on screen.
     val splash = installSplashScreen()
     super.onCreate(savedInstanceState)
@@ -76,9 +153,35 @@ class MainActivity : ComponentActivity() {
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
     )
+    session?.acquire(this, AssistantSession.Surface.HOME)
+    fromPill.value = savedInstanceState?.getBoolean(STATE_FROM_PILL) ?: false
+    receiveFromPill(intent)
 
-    val openContactOnLaunch = intent?.getBooleanExtra(EXTRA_PROMPT_CONTACT_SETUP, false) == true
+    if (intent?.getBooleanExtra(EXTRA_PROMPT_CONTACT_SETUP, false) == true) editorTarget.value = ContactEditorTarget.PRIMARY
     if (savedInstanceState == null) consumeOpenSettings(intent)
+    // After a process death the session is new: what was typed comes back as typed, and nothing runs by itself.
+    savedInstanceState?.getString(STATE_TYPED)?.let { typed ->
+      if (viewModel.floatingAssistant.value.text.isBlank()) viewModel.prefillFloatingText(typed)
+    }
+    // A phone action that finished while Inicio is the only surface: its card stays in Inicio; without one (or
+    // handed to another app) the same words go in a toast. While the pill exists it shows them, as it always did.
+    lifecycleScope.launch {
+      repeatOnLifecycle(Lifecycle.State.STARTED) {
+        viewModel.floatingAssistant.collect {
+          if (session?.heldByOthers(this@MainActivity) == true) return@collect
+          viewModel.consumePhoneActionCompletion()?.let { message ->
+            val card = viewModel.floatingAssistant.value.resultCard
+            if (card == null || card.verdict == com.example.phone.OutcomeVerdict.NOT_OBSERVABLE) {
+              Toast.makeText(this@MainActivity, card?.let { "${it.title}. ${it.line}" } ?: message, Toast.LENGTH_SHORT).show()
+            }
+          }
+        }
+      }
+    }
+    // Centro de salud: «Apertura de Inicio», next to «Apertura del asistente».
+    window.decorView.doOnPreDraw {
+      viewModel.recordAssistantLatency(com.example.audio.VoiceLatencyStage.HOME_OPEN, SystemClock.elapsedRealtime() - opened)
+    }
 
     setContent {
       LaunchedEffect(Unit) {
@@ -88,24 +191,20 @@ class MainActivity : ComponentActivity() {
       CompositionLocalProvider(LocalRevealGate provides introGate) { PingAssistTheme {
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         val recording = viewModel.recordingUi.collectAsStateWithLifecycle()
+        val floating by viewModel.floatingAssistant.collectAsStateWithLifecycle()
         val lifecycleOwner = LocalLifecycleOwner.current
 
-        var editorTarget by remember {
-          mutableStateOf(if (openContactOnLaunch) ContactEditorTarget.PRIMARY else null)
-        }
-        var hasAudioPermission by remember {
-          mutableStateOf(
-            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-              PackageManager.PERMISSION_GRANTED
-          )
-        }
+        // One microphone permission state for the WhatsApp orb (Ajustes) and the assistant's field (Inicio).
+        val hasMic = remember { mutableStateOf(com.example.ui.hasMicrophonePermission(this@MainActivity)) }
+        val hasAudioPermission = hasMic.value
         var attemptedPermissionInSession by remember { mutableStateOf(false) }
+        var autoSendEnabled by remember { mutableStateOf(PingAutoSendAccessibilityService.isEnabled(this@MainActivity)) }
 
         val audioPermissionLauncher =
           rememberLauncherForActivityResult(
             contract = ActivityResultContracts.RequestPermission()
           ) { granted ->
-            hasAudioPermission = granted
+            hasMic.value = granted
             if (granted) {
               viewModel.showInfoBanner("Micrófono listo. Mantené presionado el atajo a WhatsApp y soltá para enviar un audio.")
             } else {
@@ -122,7 +221,7 @@ class MainActivity : ComponentActivity() {
               Manifest.permission.RECORD_AUDIO,
             ) == PackageManager.PERMISSION_GRANTED
           if (grantedNow) {
-            hasAudioPermission = true
+            hasMic.value = true
             return
           }
 
@@ -156,21 +255,12 @@ class MainActivity : ComponentActivity() {
           val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
               viewModel.refreshSystemStatus()
-              hasAudioPermission =
-                ContextCompat.checkSelfPermission(
-                  this@MainActivity,
-                  Manifest.permission.RECORD_AUDIO,
-                ) == PackageManager.PERMISSION_GRANTED
+              hasMic.value = com.example.ui.hasMicrophonePermission(this@MainActivity)
+              autoSendEnabled = PingAutoSendAccessibilityService.isEnabled(this@MainActivity)
             }
           }
           lifecycleOwner.lifecycle.addObserver(observer)
           onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-        }
-
-        LaunchedEffect(openContactOnLaunch) {
-          if (openContactOnLaunch) {
-            editorTarget = ContactEditorTarget.PRIMARY
-          }
         }
 
         LaunchedEffect(uiState.preferences.hasPromptedMicPermission, hasAudioPermission) {
@@ -185,8 +275,8 @@ class MainActivity : ComponentActivity() {
           uiState = uiState,
           recording = recording,
           hasAudioPermission = hasAudioPermission,
-          onEditContactClick = { editorTarget = ContactEditorTarget.PRIMARY },
-          onEditDrivingContactClick = { editorTarget = ContactEditorTarget.DRIVING },
+          onEditContactClick = { editorTarget.value = ContactEditorTarget.PRIMARY },
+          onEditDrivingContactClick = { editorTarget.value = ContactEditorTarget.DRIVING },
           onClearDrivingContact = { viewModel.clearDrivingContact() },
           onTapOpenChat = { viewModel.openPinnedWhatsAppChat() },
           onStartRecording = { viewModel.startRecording(lockedHandsFree = false) },
@@ -214,9 +304,60 @@ class MainActivity : ComponentActivity() {
           onDismissBanner = { viewModel.clearBanner() },
           openSettingsRequest = openSettingsRequest,
           onSettingsRequestHandled = { openSettingsRequest = null },
+          inicio = { openSettings ->
+            // From the pill, back previews the return: Inicio follows the finger down towards the pill's size, and
+            // a confirmed gesture hands the session back. From the launcher back leaves, as any app.
+            val backScope = androidx.compose.runtime.rememberCoroutineScope()
+            PredictiveBackHandler(enabled = fromPill.value && !handingOff) { events ->
+              val reduced = isReducedMotion(this@MainActivity)
+              try {
+                events.collect { event ->
+                  if (!reduced) panelMotion.expand.snapTo(1f - PanelMotion.easeBack(event.progress) * 0.3f)
+                }
+                collapseToPill()
+              } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                backScope.launch {
+                  panelMotion.expand.animateTo(1f,
+                    androidx.compose.animation.core.tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
+                }
+                throw cancelled
+              }
+            }
+            val simple = uiState.effectiveRoute.isCarOrBluetoothActive
+            val host = remember {
+              com.example.ui.AssistSurfaceHost(
+                // Inicio stays where it is: the result shows here as a card.
+                onDispatched = {},
+                onListeningDispatched = {},
+                // The X or the card's close: this request ends here, Inicio stays.
+                onDismiss = {
+                  viewModel.dismissFloatingAssistant(endOperationalContext = false)
+                  viewModel.prepareFloatingAssistant()
+                },
+                openSettingsTarget = { target -> openSettingsRequest = target },
+                onGear = { openSettingsRequest = "" },
+                openCatalog = { tabRequest.value = InicioTab.APRENDER },
+                onConfigureContact = { editorTarget.value = ContactEditorTarget.PRIMARY },
+              )
+            }
+            InicioScreen(
+              viewModel = viewModel,
+              state = floating,
+              host = host,
+              hasMic = hasMic,
+              autoSendEnabled = autoSendEnabled,
+              motion = panelMotion,
+              simpleMode = simple,
+              canCollapse = fromPill.value,
+              onCollapse = ::collapseToPill,
+              onOpenSettings = openSettings,
+              resumed = resumedTick.intValue,
+              tabRequest = tabRequest,
+            )
+          },
         )
 
-        val currentEditor = editorTarget
+        val currentEditor = editorTarget.value
         if (currentEditor != null) {
           ContactEditorSheet(
             initialContact =
@@ -224,7 +365,7 @@ class MainActivity : ComponentActivity() {
                 ContactEditorTarget.PRIMARY -> uiState.preferences.pinnedContact
                 ContactEditorTarget.DRIVING -> uiState.preferences.contextRule.drivingContact
               },
-            onDismiss = { editorTarget = null },
+            onDismiss = { editorTarget.value = null },
             onSaveContact = { name, phone ->
               when (currentEditor) {
                 ContactEditorTarget.PRIMARY -> {
@@ -236,11 +377,58 @@ class MainActivity : ComponentActivity() {
                 }
                 ContactEditorTarget.DRIVING -> viewModel.saveDrivingContact(name, phone)
               }
-              editorTarget = null
+              editorTarget.value = null
             },
           )
         }
       } }
+    }
+  }
+
+  /** «Ampliar» in the pill (1.63.0): the session was handed over; consumed once. */
+  private fun receiveFromPill(incoming: Intent?) {
+    if (incoming?.getBooleanExtra(EXTRA_FROM_PILL, false) != true) return
+    incoming.removeExtra(EXTRA_FROM_PILL)
+    session?.completeHandoff(AssistantSession.Surface.HOME)
+    fromPill.value = true
+    handingOff = false
+    // The splash never stands between the pill and Inicio.
+    introGate.value = true
+  }
+
+  /**
+   * Back to the pill (1.63.0): Inicio shrinks and the same session goes on in the floating panel, as it is. Nothing
+   * is cancelled, discarded or run again on the way; the pill opens silently ([AssistActivity.EXTRA_FROM_HOME]).
+   */
+  private fun collapseToPill() {
+    if (handingOff || !fromPill.value) return
+    handingOff = true
+    session?.beginHandoff(AssistantSession.Surface.PILL)
+    lifecycleScope.launch {
+      if (!isReducedMotion(this@MainActivity)) {
+        panelMotion.expand.animateTo(0f, androidx.compose.animation.core.tween(InstoMotion.Medium, easing = InstoMotion.Exit))
+      }
+      val options = android.app.ActivityOptions.makeCustomAnimation(this@MainActivity, 0, 0).toBundle()
+      val started = runCatching {
+        startActivity(Intent(this@MainActivity, AssistActivity::class.java)
+          .putExtra(AssistActivity.EXTRA_FROM_HOME, true)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options)
+      }.isSuccess
+      if (!started) {
+        // The pill could not open: Inicio stays, as it was.
+        handingOff = false
+        session?.completeHandoff(AssistantSession.Surface.PILL)
+        panelMotion.expand.snapTo(1f)
+        return@launch
+      }
+      fromPill.value = false
+      finish()
+      if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+      } else {
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, 0)
+      }
     }
   }
 
@@ -266,12 +454,14 @@ class MainActivity : ComponentActivity() {
       .start()
   }
 
-  // Set by the floating pill's gear; the home screen opens its settings and clears it.
+  // Set by the floating pill's gear or Inicio's; the home screen opens its settings and clears it.
   private var openSettingsRequest by mutableStateOf<String?>(null)
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
     setIntent(intent)
+    receiveFromPill(intent)
+    if (intent.getBooleanExtra(EXTRA_PROMPT_CONTACT_SETUP, false)) editorTarget.value = ContactEditorTarget.PRIMARY
     consumeOpenSettings(intent)
   }
 
@@ -286,8 +476,12 @@ class MainActivity : ComponentActivity() {
   companion object {
     /** The latest the Home's cascade waits for the splash's exit (1.42.0). */
     private const val SPLASH_FALLBACK_MS = 300L
+    private const val STATE_FROM_PILL = "inicio_from_pill"
+    private const val STATE_TYPED = "inicio_typed"
     const val EXTRA_PROMPT_CONTACT_SETUP = "extra_prompt_contact_setup"
     const val EXTRA_OPEN_SETTINGS = "extra_open_settings"
     const val EXTRA_SETTINGS_TARGET = "extra_settings_target"
+    /** «Ampliar» in the pill (1.63.0): Inicio takes the session the pill hands over. */
+    const val EXTRA_FROM_PILL = "extra_from_pill"
   }
 }

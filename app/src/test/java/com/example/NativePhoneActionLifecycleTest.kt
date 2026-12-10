@@ -44,7 +44,7 @@ class NativePhoneActionLifecycleTest {
     val controller = Robolectric.buildActivity(AssistActivity::class.java).create().start().resume()
     try {
       val activity = controller.get()
-      val vm = ViewModelProvider(activity)[MainViewModel::class.java]
+      val vm = (com.example.ui.AssistantSession.of(activity)?.viewModel() ?: ViewModelProvider(activity)[MainViewModel::class.java])
       assertSame("The activity ViewModel must use this test's Application", app, vm.getApplication<Application>())
       vm.updateFloatingText("iniciá el cronómetro")
       vm.sendFloatingText { fail("Local request must not send WhatsApp") }
