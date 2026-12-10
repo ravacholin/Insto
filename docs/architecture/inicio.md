@@ -2,11 +2,11 @@
 
 ## Punto de partida
 
-Base revisada: `5154123880aced7bd66f60edc99a63dc6e5387b8`. El [#232](https://github.com/ravacholin/Insto/pull/232) unificó
-Inicio y la pill en la sesión del proceso. El [#233](https://github.com/ravacholin/Insto/pull/233) consolidó el inicio del
-cronómetro al nombrarlo. El [#234](https://github.com/ravacholin/Insto/pull/234) agregó continuidad al rotar y al pasar de
-una ventana a la otra, listas perezosas, navegación a la fila encontrada y deshacer en Notas. Al verificar el repositorio,
-#234 era el PR más reciente.
+Base revisada: `5154123880aced7bd66f60edc99a63dc6e5387b8`. El #232 unificó Inicio y la pill en la sesión del proceso.
+El #233 consolidó el inicio del cronómetro al nombrarlo. El #234 agregó continuidad al rotar y al pasar de una ventana
+a la otra, listas perezosas, navegación a la fila encontrada y deshacer en Notas. Al verificar el repositorio, #234 era
+el PR más reciente. [#232](https://github.com/ravacholin/Insto/pull/232) · [#233](https://github.com/ravacholin/Insto/pull/233)
+· [#234](https://github.com/ravacholin/Insto/pull/234)
 
 ## Rendimiento y arquitectura
 
@@ -59,7 +59,8 @@ variante perfilable y medición con y sin el perfil derivado de esos recorridos.
 Cada dueño tiene su propio estado visible y la actividad recreada reclama su ID dentro del plazo de la sesión.
 Los permisos conservan un único token de resultado por dueño y generación. Una devolución tardía de Android tras matar
 el proceso no recupera el pedido anterior. El borrador de texto de Inicio se restaura cuando la sesión requerida está
-libre. Los pedidos demorados reclaman la fila antes de volver a pasar por el camino de ejecución existente.
+libre. Los pedidos demorados reclaman la fila antes de volver a pasar por el camino de ejecución existente. Al guardar uno
+con audio, se limpia el almacén antes de crear la copia para que quede disponible junto con el registro.
 
 Los descartes de Para decidir respetan las expiraciones del dueño de cada pendiente. Un deshacer se aplica sobre los
 datos actuales y se rechaza si el cambio posterior entra en conflicto. Las respuestas recuperables viven solo en
