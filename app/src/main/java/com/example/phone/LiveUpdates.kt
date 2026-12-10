@@ -20,6 +20,9 @@ import com.example.ui.NowStripSources
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * The ongoing notifications for the timers, the stopwatch and the scenes with an end from «Ahora» ([NowStripSources]):
@@ -207,7 +210,11 @@ object LiveUpdates {
   private val token = Any()
   private val handler by lazy { Handler(HandlerThread("insto-live-updates").apply { start() }.looper) }
 
+  private val changes = MutableStateFlow(0L)
+  internal val updates = changes.asStateFlow()
+
   fun refresh(context: Context) {
+    changes.update { it + 1 }
     val app = context.applicationContext
     runCatching {
       handler.removeCallbacksAndMessages(token)

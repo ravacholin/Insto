@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
   private var handingOff = false
   /** Changes each time Inicio comes to the front, so its local sections read again. */
   private val resumedTick = mutableIntStateOf(0)
+  private var homeDrawn = false
   private val tabRequest = mutableStateOf<InicioTab?>(null)
   private val editorTarget = mutableStateOf<ContactEditorTarget?>(null)
 
@@ -93,24 +94,27 @@ class MainActivity : ComponentActivity() {
     super.onResume()
     com.example.alarmvoice.AlarmVoiceStopService.refreshTimerStandby(this)
     AppForegroundCoordinator.onAppOpened(this)
-    // The same preparation as the pill's (modes, torch, preferences); it starts no listening and no request.
     viewModel.resumeFloatingAssistant()
+    if (homeDrawn) prepareHomeAssistant()
+    resumedTick.intValue++
+  }
+
+  private fun prepareHomeAssistant() {
     viewModel.prepareFloatingAssistant()
     viewModel.checkFix { com.example.ui.PhoneReadiness.met(this, it) }
-    resumedTick.intValue++
   }
 
   override fun onStart() {
     super.onStart()
-    session?.started(AssistantSession.Surface.HOME)
+    session?.started(ownerId)
     viewModel.attachInstinctProposals()
   }
 
   override fun onStop() {
-    session?.stopped(AssistantSession.Surface.HOME)
+    session?.stopped(ownerId)
     // Handed to the pill, or the pill in front over Inicio: the session goes on there.
     val pillShown = session?.isStarted(AssistantSession.Surface.PILL) == true
-    if (!handingOff && !pillShown && !isChangingConfigurations) {
+    if (!handingOff && session?.handingOff() != true && !pillShown && !isChangingConfigurations) {
       viewModel.pauseFloatingAssistant()
       viewModel.detachInstinctProposals()
     }
@@ -124,7 +128,7 @@ class MainActivity : ComponentActivity() {
     if (shared != null && isChangingConfigurations) shared.recreating(ownerId)
     else if (shared != null) {
       val cleared = shared.release(ownerId)
-      if (!cleared && isFinishing && !handingOff && !shared.isStarted(AssistantSession.Surface.PILL)) {
+      if (!cleared && isFinishing && !handingOff && !shared.handingOff() && !shared.isStarted(AssistantSession.Surface.PILL)) {
         viewModel.dismissFloatingAssistant(endOperationalContext = false)
       }
     }
@@ -160,7 +164,7 @@ class MainActivity : ComponentActivity() {
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
     )
-    session?.acquire(ownerId, AssistantSession.Surface.HOME)
+    val retainedOwner = session?.acquire(ownerId, AssistantSession.Surface.HOME) == true
     fromPill.value = savedInstanceState?.getBoolean(STATE_FROM_PILL) ?: false
     savedInstanceState?.getFloat(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction)
       ?.let(panelMotion::restorePillHeight)
@@ -170,14 +174,17 @@ class MainActivity : ComponentActivity() {
     if (savedInstanceState == null) consumeOpenSettings(intent)
     // After a process death the session is new: what was typed comes back as typed, and nothing runs by itself.
     savedInstanceState?.getString(STATE_TYPED)?.let { typed ->
-      if (viewModel.floatingAssistant.value.text.isBlank()) viewModel.prefillFloatingText(typed)
+      if (!retainedOwner && viewModel.floatingAssistant.value.mode == com.example.ui.FloatingMode.IDLE &&
+        viewModel.floatingAssistant.value.text.isBlank() && viewModel.structuredReadiness(viewModel.floatingAssistant.value).reason() == null) {
+        viewModel.prefillFloatingText(typed)
+      }
     }
     // A phone action that finished while Inicio is the only surface: its card stays in Inicio; without one (or
     // handed to another app) the same words go in a toast. While the pill exists it shows them, as it always did.
     lifecycleScope.launch {
       repeatOnLifecycle(Lifecycle.State.STARTED) {
         viewModel.floatingAssistant.collect {
-          if (session?.heldByOthers(ownerId) == true) return@collect
+          if (handingOff || session?.isStarted(AssistantSession.Surface.PILL) == true) return@collect
           viewModel.consumePhoneActionCompletion()?.let { message ->
             val card = viewModel.floatingAssistant.value.resultCard
             if (card == null || card.verdict == com.example.phone.OutcomeVerdict.NOT_OBSERVABLE) {
@@ -190,6 +197,10 @@ class MainActivity : ComponentActivity() {
     // Centro de salud: «Apertura de Inicio», next to «Apertura del asistente».
     window.decorView.doOnPreDraw {
       viewModel.recordAssistantLatency(com.example.audio.VoiceLatencyStage.HOME_OPEN, SystemClock.elapsedRealtime() - opened)
+      homeDrawn = true
+      window.decorView.post {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) prepareHomeAssistant()
+      }
     }
 
     setContent {
@@ -200,7 +211,6 @@ class MainActivity : ComponentActivity() {
       CompositionLocalProvider(LocalRevealGate provides introGate) { PingAssistTheme {
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         val recording = viewModel.recordingUi.collectAsStateWithLifecycle()
-        val floating by viewModel.floatingAssistant.collectAsStateWithLifecycle()
         val lifecycleOwner = LocalLifecycleOwner.current
 
         // One microphone permission state for the WhatsApp orb (Ajustes) and the assistant's field (Inicio).
@@ -341,7 +351,7 @@ class MainActivity : ComponentActivity() {
                 onListeningDispatched = {},
                 // The X or the card's close: this request ends here, Inicio stays.
                 onDismiss = {
-                  viewModel.dismissFloatingAssistant(endOperationalContext = false)
+                  viewModel.dismissHomeRequest()
                   viewModel.prepareFloatingAssistant()
                 },
                 openSettingsTarget = { target -> openSettingsRequest = target },
@@ -352,8 +362,8 @@ class MainActivity : ComponentActivity() {
             }
             InicioScreen(
               viewModel = viewModel,
-              state = floating,
               host = host,
+              ownerId = ownerId,
               hasMic = hasMic,
               autoSendEnabled = autoSendEnabled,
               motion = panelMotion,
@@ -418,7 +428,7 @@ class MainActivity : ComponentActivity() {
    * is cancelled, discarded or run again on the way; the pill opens silently ([AssistActivity.EXTRA_FROM_HOME]).
    */
   private fun collapseToPill() {
-    if (handingOff || !fromPill.value) return
+    if (handingOff || !fromPill.value || viewModel.surfaceDialogOpen()) return
     handingOff = true
     session?.beginHandoff(AssistantSession.Surface.PILL)
     lifecycleScope.launch(AndroidUiDispatcher.Main) {

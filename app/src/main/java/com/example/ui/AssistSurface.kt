@@ -15,6 +15,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.speech.GroqSettingsActivity
@@ -58,6 +62,7 @@ fun AssistSurface(
   viewModel: MainViewModel,
   state: FloatingAssistantState,
   host: AssistSurfaceHost,
+  ownerId: String,
   hasMic: MutableState<Boolean>,
   autoSendEnabled: Boolean,
   autoFocusText: Boolean,
@@ -77,33 +82,37 @@ fun AssistSurface(
     learnedPhrases?.takeIf { it.enabled }?.entries.orEmpty().sortedByDescending { it.uses }
       .take(3).map { it.display ?: it.phrase }
   }
-  var startAfterPermission by remember { mutableStateOf(false) }
+  var microphoneToken by rememberSaveable { mutableStateOf<String?>(null) }
+  fun consumeMicrophoneRequest(): Boolean {
+    val token = microphoneToken ?: return false
+    microphoneToken = null
+    return viewModel.consumeMicrophonePermission(ownerId, token)
+  }
   val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     hasMic.value = granted
+    val start = consumeMicrophoneRequest()
     val now = viewModel.floatingAssistant.value
-    if (granted && startAfterPermission && (now.screenshotSelected || now.mode != FloatingMode.TYPING)) {
+    if (granted && start && (now.screenshotSelected || now.mode != FloatingMode.TYPING)) {
       viewModel.startFloatingListening(host.onListeningDispatched)
     }
-    startAfterPermission = false
   }
   val groqSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
     if (result.resultCode == Activity.RESULT_OK && viewModel.floatingAssistant.value.needsGroqKey) {
       viewModel.sendFloatingAudio(host.onDispatched)
     }
   }
-  val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-    viewModel.onFloatingCameraPermission(granted)
-  }
-  LaunchedEffect(state.openSettings) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  LaunchedEffect(lifecycle, state.openSettings) {
     val target = state.openSettings ?: return@LaunchedEffect
-    viewModel.settingsOpened()
-    host.openSettingsTarget(target)
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      if (viewModel.consumeSettingsRequest(target)) host.openSettingsTarget(target)
+    }
   }
-  // «¿Qué podés hacer?» (1.44.0): the catalog, opened once.
-  LaunchedEffect(state.openCatalog) {
+  LaunchedEffect(lifecycle, state.openCatalog) {
     val category = state.openCatalog ?: return@LaunchedEffect
-    viewModel.catalogOpened()
-    host.openCatalog(category)
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      if (viewModel.consumeCatalogRequest(category)) host.openCatalog(category)
+    }
   }
   // Ejemplos con tus datos (1.44.0): read again when the learned chips change; off the main thread.
   LaunchedEffect(learnedPhrases) {
@@ -122,39 +131,17 @@ fun AssistSurface(
       PhoneReadiness.appDetails(context)
     } else viewModel.checkFix { PhoneReadiness.met(context, it) }
   }
-  LaunchedEffect(state.needsCamera) {
-    if (state.needsCamera) cameraPermission.launch(Manifest.permission.CAMERA)
-  }
-  val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-    viewModel.onFloatingNotificationsPermission(granted)
-  }
-  LaunchedEffect(state.needsNotifications) {
-    if (state.needsNotifications) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-  }
-  val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-    viewModel.onFloatingContactsPermission(granted)
-  }
-  LaunchedEffect(state.needsContacts) {
-    if (state.needsContacts) contactsPermission.launch(Manifest.permission.READ_CONTACTS)
-  }
-  val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-    viewModel.onFloatingCalendarPermission(it)
-  }
-  LaunchedEffect(state.needsCalendarRead) {
-    if (state.needsCalendarRead) calendarPermission.launch(Manifest.permission.READ_CALENDAR)
-  }
-  val weatherPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-    viewModel.onFloatingWeatherPermission()
-  }
-  LaunchedEffect(state.needsWeatherLocation) {
-    if (state.needsWeatherLocation) weatherPermission.launch(arrayOf(
-      Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION,
-    ))
-  }
-  // «Desbloquear y seguir»: the same rule on both surfaces.
-  LaunchedEffect(state.unlockRequest) {
+  SurfacePermissionEffect(viewModel, ownerId, SurfacePermission.CAMERA, state.needsCamera, Manifest.permission.CAMERA)
+  SurfacePermissionEffect(viewModel, ownerId, SurfacePermission.NOTIFICATIONS, state.needsNotifications, Manifest.permission.POST_NOTIFICATIONS)
+  SurfacePermissionEffect(viewModel, ownerId, SurfacePermission.CONTACTS, state.needsContacts, Manifest.permission.READ_CONTACTS)
+  SurfacePermissionEffect(viewModel, ownerId, SurfacePermission.CALENDAR, state.needsCalendarRead, Manifest.permission.READ_CALENDAR)
+  SurfacePermissionEffect(viewModel, ownerId, SurfacePermission.WEATHER, state.needsWeatherLocation,
+    Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION)
+  LaunchedEffect(lifecycle, state.unlockRequest) {
     val operation = state.unlockRequest ?: return@LaunchedEffect
-    if (activity != null) requestUnlock(activity, viewModel, operation)
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      if (activity != null) requestUnlock(activity, viewModel, operation)
+    }
   }
   val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
     if (uri != null) viewModel.selectFloatingAttachment(uri)
@@ -193,20 +180,24 @@ fun AssistSurface(
       autoFocusText = autoFocusText,
       consumeTextFocusRequest = viewModel::consumeTextFocusRequest,
       onTextFocus = {
-        startAfterPermission = false
+        consumeMicrophoneRequest()
         viewModel.enterFloatingTextMode()
       },
       onTextChange = viewModel::updateFloatingText,
       onMicrophone = {
         hasMic.value = hasMicrophonePermission(context)
         if (hasMic.value) viewModel.startFloatingListening(host.onListeningDispatched)
-        else {
-          startAfterPermission = true
-          permission.launch(Manifest.permission.RECORD_AUDIO)
+        else viewModel.claimMicrophonePermission(ownerId)?.let { token ->
+          microphoneToken = token
+          try {
+            permission.launch(Manifest.permission.RECORD_AUDIO)
+          } catch (_: IllegalStateException) {
+            consumeMicrophoneRequest()
+          }
         }
       },
       onAttach = {
-        startAfterPermission = false
+        consumeMicrophoneRequest()
         viewModel.enterFloatingTextMode()
         attachmentPicker.launch(arrayOf("*/*"))
       },
@@ -259,6 +250,38 @@ fun AssistSurface(
       fullHeader = fullHeader,
       fullContent = fullContent,
     )
+  }
+}
+
+@Composable
+private fun SurfacePermissionEffect(
+  viewModel: MainViewModel,
+  ownerId: String,
+  kind: SurfacePermission,
+  pending: Boolean,
+  vararg permissions: String,
+) {
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  var token by rememberSaveable { mutableStateOf<String?>(null) }
+  val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+    val launched = token
+    token = null
+    if (launched != null) {
+      viewModel.completeSurfacePermission(kind, ownerId, launched, grants.values.any { it })
+    }
+  }
+  LaunchedEffect(lifecycle, pending) {
+    if (!pending) return@LaunchedEffect
+    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+      val claimed = viewModel.claimSurfacePermission(kind, ownerId) ?: return@repeatOnLifecycle
+      token = claimed
+      try {
+        launcher.launch(arrayOf(*permissions))
+      } catch (_: IllegalStateException) {
+        token = null
+        viewModel.completeSurfacePermission(kind, ownerId, claimed, false)
+      }
+    }
   }
 }
 

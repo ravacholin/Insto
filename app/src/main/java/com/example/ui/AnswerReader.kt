@@ -21,6 +21,7 @@ internal class AnswerReader(
   private val briefing: (InfoAnswer) -> Boolean,
   /** The reading ended whole (1.40.0): the follow-up listening may start. */
   private val onSpoken: () -> Unit = {},
+  private val onInfoAnswer: (InfoAnswer) -> Unit = {},
 ) {
   private var lastAnswer: InfoAnswer? = null
   private var lastCard: Long? = null
@@ -34,6 +35,11 @@ internal class AnswerReader(
     val previous = lastAnswer
     val answer = s.answer?.takeIf { it !== previous && !(previous != null && briefing(previous) && it.label == previous.label) }
     lastAnswer = s.answer
+    s.answer?.takeIf {
+      it !== previous && it.draft == null && it.draftAction == null && s.sourceContext == null &&
+        !s.contextImage && !s.screenshotSelected && s.attachment == null
+    }
+      ?.let(onInfoAnswer)
     val card = s.resultCard?.takeIf { !it.verifying && it.id != lastCard && speakableCard(it) }
     if (card != null) lastCard = card.id
     if (answer == null && card == null) return

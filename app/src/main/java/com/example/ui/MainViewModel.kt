@@ -577,7 +577,12 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** The panel opened Ajustes ([FloatingAssistantState.openSettings]). */
-  fun settingsOpened() { floatingState.value = floatingState.value.copy(openSettings = null) }
+  fun consumeSettingsRequest(expected: String): Boolean {
+    val state = floatingState.value
+    if (state.openSettings != expected) return false
+    floatingState.value = state.copy(openSettings = null)
+    return true
+  }
 
   fun rechooseContact() { followUps.touched(); contactMemory.rechoose() }
   fun toggleNote(card: NotesCard, item: com.example.phone.NoteItem) { followUps.touched(); notesPanel.toggle(card, item) }
@@ -657,6 +662,7 @@ class MainViewModel @JvmOverloads constructor(
   }
   fun discardNowItem(item: NowStrip.Item) { followUps.touched(); nowPanel.discard(item) }
   /** The Inicio's strip changed something: the panel reads it again when it opens. */
+  internal val nowLoadState get() = nowPanel.loadState
   fun refreshNowStrip() = nowPanel.refresh()
 
   /** «¿Qué podés hacer?», «ayuda», «¿qué podés hacer con las alarmas?» (1.44.0): the catalog, on the phone. */
@@ -673,7 +679,12 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** The panel opened the catalog ([FloatingAssistantState.openCatalog]). */
-  fun catalogOpened() { floatingState.value = floatingState.value.copy(openCatalog = null) }
+  fun consumeCatalogRequest(expected: String): Boolean {
+    val state = floatingState.value
+    if (state.openCatalog != expected) return false
+    floatingState.value = state.copy(openCatalog = null)
+    return true
+  }
 
   /**
    * Opened with an example from the catalog or a phrase to finish (1.44.0): the phrase goes in the field, as if typed,
@@ -800,9 +811,14 @@ class MainViewModel @JvmOverloads constructor(
       geminiReady = { GeminiSettings(getApplication()).isEnabled() },
       extractor = com.example.context.ContextExtractionClient({ GeminiSettings(getApplication()).readKey() }))
   }
+  internal data class LastInfoAnswer(val answer: com.example.phone.InfoAnswer, val shownAt: Long)
+  private val lastInfo = MutableStateFlow<LastInfoAnswer?>(null)
+  internal val lastInfoAnswer: StateFlow<LastInfoAnswer?> = lastInfo
+
   @Suppress("unused") private val answerReader = AnswerReader(viewModelScope, floatingState, answerSpeech,
     speakableCard = { actionResults.speakable(it.id) || chains.owns(it) }, briefing = com.example.phone.DayBriefing::isBriefing,
-    onSpoken = { followUps.afterSpoken() })
+    onSpoken = { followUps.afterSpoken() },
+    onInfoAnswer = { lastInfo.value = LastInfoAnswer(it, System.currentTimeMillis()) })
   private val phoneExecutor = PhoneActionExecutor(application, preferredMediaPackage = operationalContext::preferredMediaPackage)
   private val conversation = ConversationSession()
   private val groqInterpreter = com.example.phone.GroqIntentVerifier({ GroqKeyStore(application).readValue() })
@@ -1199,6 +1215,12 @@ class MainViewModel @JvmOverloads constructor(
   /** Recent actions and quick actions, from the panel's discreet button. */
   fun openRecentActions() = history.openRecentActions()
 
+  internal val inicioHistory get() = recentActions.home
+  internal fun inicioHistoryVisible(owner: String, visible: Boolean) = recentActions.homeVisible(owner, visible)
+  internal fun refreshInicioHistory() = recentActions.refreshHome()
+  internal fun pinInicioRoutine(id: String) = recentActions.pinRoutine(id)
+  internal fun pinInicioScene(id: String) = recentActions.pinScene(id)
+
   /** From the home screen («Acciones recientes»): the history, silently ([HistoryActions.openRecentActionsFromHome]). */
   fun openRecentActionsFromHome() = history.openRecentActionsFromHome()
   fun closeRecentActions() = history.closeRecentActions()
@@ -1360,6 +1382,43 @@ class MainViewModel @JvmOverloads constructor(
     val settings = (appChoiceCommand as? PhoneCommand.Platform)?.takeIf { it.action == PlatformAction.APP_SETTINGS }
     appChoiceCommand = null
     runPhoneCommand(media?.copy(packageName = option.packageName) ?: settings?.copy(argument=option.packageName) ?: PhoneCommand.OpenApp(option.packageName))
+  }
+
+  private val surfacePermissions = SurfacePermissionRequests()
+
+  internal fun claimMicrophonePermission(owner: String): String? =
+    surfacePermissions.claim(SurfacePermission.MICROPHONE, owner, floatingGeneration)
+
+  internal fun consumeMicrophonePermission(owner: String, token: String): Boolean =
+    surfacePermissions.consume(SurfacePermission.MICROPHONE, owner, token, floatingGeneration)
+
+  internal fun claimSurfacePermission(kind: SurfacePermission, owner: String): String? =
+    if (kind.pending(floatingState.value)) surfacePermissions.claim(kind, owner, floatingGeneration) else null
+
+  internal fun completeSurfacePermission(kind: SurfacePermission, owner: String, token: String, granted: Boolean) {
+    if (surfacePermissions.consume(kind, owner, token, floatingGeneration) && kind.pending(floatingState.value)) {
+      resolveSurfacePermission(kind, granted)
+    }
+  }
+
+  internal fun abandonSurfacePermissions(owner: String) {
+    surfacePermissions.abandon(owner, floatingGeneration).forEach {
+      if (it.pending(floatingState.value)) resolveSurfacePermission(it, false)
+    }
+  }
+
+  internal fun surfaceDialogOpen(): Boolean = surfacePermissions.hasPrompt(floatingGeneration) ||
+    floatingState.value.unlockRequest != null
+
+  private fun resolveSurfacePermission(kind: SurfacePermission, granted: Boolean) {
+    when (kind) {
+      SurfacePermission.MICROPHONE -> Unit
+      SurfacePermission.CAMERA -> onFloatingCameraPermission(granted)
+      SurfacePermission.NOTIFICATIONS -> onFloatingNotificationsPermission(granted)
+      SurfacePermission.CONTACTS -> onFloatingContactsPermission(granted)
+      SurfacePermission.CALENDAR -> onFloatingCalendarPermission(granted)
+      SurfacePermission.WEATHER -> onFloatingWeatherPermission()
+    }
   }
 
   fun onFloatingCameraPermission(granted: Boolean) {
@@ -3066,6 +3125,16 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null)
     floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, confirmHold = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     actionResults.forget()
+  }
+
+  /** A close in Inicio ends the request and leaves the composer ready for the next one. */
+  internal fun dismissHomeRequest() {
+    dismissFloatingAssistant(endOperationalContext = false)
+    val state = floatingState.value
+    floatingState.value = state.copy(
+      mode = if (state.text.isNotBlank() || state.attachment != null) FloatingMode.TYPING else FloatingMode.IDLE,
+      status = null, error = null, answer = null, transcript = null, amplitude = 0f,
+    )
   }
 
   fun sendFloatingAudio(onDispatched: () -> Unit) {

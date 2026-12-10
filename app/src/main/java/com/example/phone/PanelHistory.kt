@@ -334,6 +334,21 @@ object PanelHistory {
     Pin.Pinned(name)
   }
 
+  internal fun pinRoutine(context: Context, id: String): Pin = synchronized(ConfiguredRoutineStore.LOCK) {
+    val store = routines(context)
+    val snapshot = runCatching { store.readState() }
+      .getOrElse { return Pin.Refused("No se pudieron leer los accesos rápidos.") }
+    val routine = snapshot.routines.firstOrNull { it.id == id } ?: return Pin.Refused("Esa rutina ya no existe.")
+    if (snapshot.quick.any { it.routineId == id }) return Pin.Refused("Ya está fijada.")
+    if (snapshot.quick.size >= QuickActionMarks.MAX) return Pin.Refused("No hay lugar para otro acceso rápido.")
+    if (routine.commands.isEmpty() || routine.commands.any { !PanelHistoryPolicy.pinnable(it) })
+      return Pin.Refused("Esa rutina tiene pasos que no se pueden fijar.")
+    runCatching { store.replace(snapshot.copy(quick = snapshot.quick + QuickActionMarks.mark(routine, created = false))) }
+      .getOrElse { return Pin.Refused("No se pudo fijar la rutina.") }
+    changed()
+    Pin.Pinned(routine.name)
+  }
+
   /**
    * Unpins [id]: its mark goes. The routine goes too only when the pin created it and it still is one step; a
    * routine that existed before, a migrated one or one changed since (several steps) stays as a routine.

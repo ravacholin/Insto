@@ -99,7 +99,7 @@ internal class HistoryActions(
     else if (reviewStructured(command, "No pude confirmar si se hizo. Revisá el teléfono antes de repetirla")) {
       val stillCurrent: suspend () -> Boolean = { recentActions.command(id) == command }
       confirmationSource = floatingGeneration to stillCurrent
-    } else recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
+    } else recentActions.note(structuredBlock() ?: BUSY_FOR_REPEAT)
   }
 
   /**
@@ -126,7 +126,7 @@ internal class HistoryActions(
     else if (beginStructured()) {
       previewWorkflow(commands)
       confirmationSource = floatingGeneration to stillCurrent
-    } else recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
+    } else recentActions.note(structuredBlock() ?: BUSY_FOR_REPEAT)
   }
 
   /**
@@ -160,7 +160,7 @@ internal class HistoryActions(
       is PanelHistoryPolicy.Replay.Stale -> { recentActions.note(replay.reason); return }
     }
     if (started) confirmationSource = floatingGeneration to stillCurrent
-    else recentActions.open(structuredBlock() ?: BUSY_FOR_REPEAT)
+    else recentActions.note(structuredBlock() ?: BUSY_FOR_REPEAT)
   }
 
   /** A finished SMN or agenda answer goes to the history too: read-only, repeatable as it was asked. */

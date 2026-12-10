@@ -9,6 +9,9 @@ import java.math.BigDecimal
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -92,6 +95,8 @@ class SmnWeatherService(
   private val lock = Mutex()
   private val cache = HashMap<String, Pair<Any?, Long>>()
   private val inflight = HashMap<String, Deferred<Any?>>()
+  private class ForecastRequest(val result: Deferred<SmnForecast>, var readers: Int = 0)
+  private val forecastsInFlight = HashMap<Int, ForecastRequest>()
 
   suspend fun temperature(place: WeatherPlace, feelsLikeOnly: Boolean, refresh: Boolean = false): SmnWeatherReply {
     if (place.abroad) return backupTemperature(place, feelsLikeOnly, refresh, null, primary = true)
@@ -164,51 +169,56 @@ class SmnWeatherService(
         runCatching {
           val id = place.localityId ?: resolveLocality?.invoke()
             ?: throw SmnException(SmnErrorKind.UNAVAILABLE, "Sin localidad del SMN para el pronóstico.")
-          forecast(id, refresh, shared = false)
+          forecast(id, refresh)
         }
       }
     val modelFile = if (place.abroad) null else scope.async { runCatching { modelForecast(refresh) } }
-    var chosen: DayForecast? = null
-    if (official != null) {
-      val result = withTimeoutOrNull(timing.officialMillis.coerceAtMost(remaining())) { official.await() }
-      if (result == null) {
-        official.cancel()
-        errors[WeatherSource.SMN] = SmnErrorKind.TIMEOUT
-      } else {
-        result.exceptionOrNull()?.let { errors[WeatherSource.SMN] = kindOf(it) }
-        chosen = result.getOrNull()?.let { officialDay(it, place, date, now) }
-        if (chosen == null && result.isSuccess) errors[WeatherSource.SMN] = SmnErrorKind.UNAVAILABLE
+    try {
+      var chosen: DayForecast? = null
+      if (official != null) {
+        val result = withTimeoutOrNull(timing.officialMillis.coerceAtMost(remaining())) { official.await() }
+        if (result == null) {
+          official.cancel()
+          errors[WeatherSource.SMN] = SmnErrorKind.TIMEOUT
+        } else {
+          result.exceptionOrNull()?.let { errors[WeatherSource.SMN] = kindOf(it) }
+          chosen = result.getOrNull()?.let { officialDay(it, place, date, now) }
+          if (chosen == null && result.isSuccess) errors[WeatherSource.SMN] = SmnErrorKind.UNAVAILABLE
+        }
       }
-    }
-    if (chosen == null && modelFile != null) {
-      val result = withTimeoutOrNull(remaining()) { modelFile.await() }
-      if (result == null) errors[WeatherSource.SMN_MODEL] = SmnErrorKind.TIMEOUT
-      else result.exceptionOrNull()?.let { errors[WeatherSource.SMN_MODEL] = kindOf(it) }
-      chosen = result?.getOrNull()?.let { modelDay(it, place, catalog, date, now) }
-      if (chosen == null && result?.isSuccess == true) errors[WeatherSource.SMN_MODEL] = SmnErrorKind.UNAVAILABLE
-    }
-    if (chosen == null && place.point != null && fallback != null) {
-      val result = withTimeoutOrNull(remaining()) {
-        runCatching { cached("daily:${pointKey(place.point)}", { it + FALLBACK_TTL_MILLIS }, refresh) { fallback.daily(place.point) } }
+      if (chosen == null && modelFile != null) {
+        val result = withTimeoutOrNull(remaining()) { modelFile.await() }
+        if (result == null) errors[WeatherSource.SMN_MODEL] = SmnErrorKind.TIMEOUT
+        else result.exceptionOrNull()?.let { errors[WeatherSource.SMN_MODEL] = kindOf(it) }
+        chosen = result?.getOrNull()?.let { modelDay(it, place, catalog, date, now) }
+        if (chosen == null && result?.isSuccess == true) errors[WeatherSource.SMN_MODEL] = SmnErrorKind.UNAVAILABLE
       }
-      if (result == null) errors[WeatherSource.OPEN_METEO] = SmnErrorKind.TIMEOUT
-      else result.exceptionOrNull()?.let { errors[WeatherSource.OPEN_METEO] = kindOf(it) }
-      // 1.50.0: «today» is the place's own date (Open-Meteo's offset), not Buenos Aires's.
-      val days = result?.getOrNull()
-      val local = days?.firstOrNull()?.utcOffsetSeconds?.let { offset ->
-        PlaceClock(offset).let { it.date(it.midnight(now, if (day == ForecastDay.TOMORROW) 1 else 0) + 12 * 3_600_000L) }
-      } ?: date
-      chosen = days?.firstOrNull { it.date == local }?.let { openMeteo ->
-        DayForecast(local, WeatherSource.OPEN_METEO, place.label,
-          minCelsius = openMeteo.minCelsius, maxCelsius = openMeteo.maxCelsius, description = openMeteo.description,
-          rainPercent = openMeteo.rainPercent, issuedAtMillis = now, primary = place.abroad)
-      }?.takeIf { it.minCelsius != null || it.maxCelsius != null || it.rainPercent != null }
+      if (chosen == null && place.point != null && fallback != null) {
+        val result = withTimeoutOrNull(remaining()) {
+          runCatching { cached("daily:${pointKey(place.point)}", { it + FALLBACK_TTL_MILLIS }, refresh) { fallback.daily(place.point) } }
+        }
+        if (result == null) errors[WeatherSource.OPEN_METEO] = SmnErrorKind.TIMEOUT
+        else result.exceptionOrNull()?.let { errors[WeatherSource.OPEN_METEO] = kindOf(it) }
+        // 1.50.0: «today» is the place's own date (Open-Meteo's offset), not Buenos Aires's.
+        val days = result?.getOrNull()
+        val local = days?.firstOrNull()?.utcOffsetSeconds?.let { offset ->
+          PlaceClock(offset).let { it.date(it.midnight(now, if (day == ForecastDay.TOMORROW) 1 else 0) + 12 * 3_600_000L) }
+        } ?: date
+        chosen = days?.firstOrNull { it.date == local }?.let { openMeteo ->
+          DayForecast(local, WeatherSource.OPEN_METEO, place.label,
+            minCelsius = openMeteo.minCelsius, maxCelsius = openMeteo.maxCelsius, description = openMeteo.description,
+            rainPercent = openMeteo.rainPercent, issuedAtMillis = now, primary = place.abroad)
+        }?.takeIf { it.minCelsius != null || it.maxCelsius != null || it.rainPercent != null }
+      }
+      val error = errors.values.firstOrNull()
+      val shown = chosen ?: return failure(SmnWeatherText.forecastFailure(day), error ?: SmnErrorKind.UNAVAILABLE)
+      val answer = SmnWeatherText.forecastAnswer(shown, day, now)
+      return SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = shown.issuedAtMillis,
+        source = shown.source, error = error.takeIf { shown.source != WeatherSource.SMN && !place.abroad }, forecast = shown)
+    } finally {
+      official?.cancel()
+      modelFile?.cancel()
     }
-    val error = errors.values.firstOrNull()
-    val shown = chosen ?: return failure(SmnWeatherText.forecastFailure(day), error ?: SmnErrorKind.UNAVAILABLE)
-    val answer = SmnWeatherText.forecastAnswer(shown, day, now)
-    return SmnWeatherReply(answer.spoken, answered = true, display = answer, observedAtMillis = shown.issuedAtMillis,
-      source = shown.source, error = error.takeIf { shown.source != WeatherSource.SMN && !place.abroad }, forecast = shown)
   }
 
   // ---- 1.50.0: rain hour by hour, SMN warnings and wind ----------------------------------------------------------
@@ -369,14 +379,33 @@ class SmnWeatherService(
     }
 
   /**
-   * [shared] downloads join the process-wide in-flight request. The forecast card asks with `shared = false`: its
-   * request runs on its own, so cancelling it never cancels anyone else's; a success still fills the cache.
+   * A locality response contains several days. Inicio, the pill and overlapping refreshes share one download.
+   * A caller can stop waiting independently. The last reader leaving cancels the transport.
    */
-  internal suspend fun forecast(id: Int, refresh: Boolean, shared: Boolean = true): SmnForecast {
+  internal suspend fun forecast(id: Int, refresh: Boolean): SmnForecast {
     val key = "forecast:$id"
-    if (shared) return cached(key, { it + FORECAST_TTL_MILLIS }, refresh) { forecasts.forecast(id) }
-    if (!refresh) lock.withLock { cachedValue<SmnForecast>(key) }?.let { return it }
-    return forecasts.forecast(id).also { value -> lock.withLock { store(key, value, clock() + FORECAST_TTL_MILLIS) } }
+    val request = lock.withLock {
+      forecastsInFlight.getOrPut(id) {
+        if (refresh) cache.remove(key) else cachedValue<SmnForecast>(key)?.let { return it }
+        ForecastRequest(scope.async(start = CoroutineStart.LAZY) {
+          val value = forecasts.forecast(id)
+          lock.withLock { store(key, value, clock() + FORECAST_TTL_MILLIS) }
+          value
+        })
+      }.also { it.readers++ }
+    }
+    try {
+      return request.result.await()
+    } finally {
+      withContext(NonCancellable) {
+        lock.withLock {
+          if (--request.readers == 0) {
+            forecastsInFlight.remove(id)
+            request.result.cancel()
+          }
+        }
+      }
+    }
   }
 
   /** `pron5d`: one file for every station, kept in memory for 30 minutes. */

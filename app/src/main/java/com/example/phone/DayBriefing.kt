@@ -58,6 +58,7 @@ object DayBriefing {
 
   sealed interface Agenda {
     data object NoAccess : Agenda
+    data object Unavailable : Agenda
     data class Events(val events: List<Event>) : Agenda
   }
 
@@ -96,6 +97,10 @@ object DayBriefing {
       Agenda.NoAccess -> {
         rows += InfoAnswer.Row("Agenda", NO_CALENDAR)
         spoken += "$NO_CALENDAR."
+      }
+      Agenda.Unavailable -> {
+        rows += InfoAnswer.Row("Agenda", "No pude leer el calendario.")
+        spoken += "No pude leer el calendario."
       }
       is Agenda.Events -> {
         // In the evening, only what is left of today.

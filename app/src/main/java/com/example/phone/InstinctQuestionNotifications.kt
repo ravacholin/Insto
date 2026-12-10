@@ -265,15 +265,17 @@ internal object InstinctQuestionNotifications {
   data class Open(val id: String, val question: InstinctQuestion, val preview: Boolean)
 
   /** The questions waiting now (blocking: off the main thread). Nothing is sent and no notification changes. */
-  fun open(context: Context): List<Open> = runCatching {
+  fun open(context: Context): List<Open> = runCatching { openStrict(context) }.getOrDefault(emptyList())
+
+  internal fun openStrict(context: Context): List<Open> {
     val now = InstinctExecutionJournal.clock()
-    InstinctExecutions.journal(context).unfinished(InstinctQuestion.PENDING)
+    return InstinctExecutions.journal(context).unfinished(InstinctQuestion.PENDING)
       .filter { it.deadline != null && it.deadline > now }
       .mapNotNull { row ->
         InstinctQuestion.decode(row.command, row.deadline)
           ?.let { Open(row.executionId, it, row.state == ExecutionState.QUESTION_CONFIRM) }
       }
-  }.getOrDefault(emptyList())
+  }
 
   /** An answer from Inicio: exactly the notification button's path ([handle]). Blocking. */
   fun answer(context: Context, id: String, choice: Int) {

@@ -6,6 +6,8 @@ import com.example.phone.PhoneCommand
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -25,14 +27,21 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
     fun answered(text: String)
   }
 
+  enum class LoadState { LOADING, READY, UNAVAILABLE }
+
+  private val status = MutableStateFlow(LoadState.LOADING)
+  val loadState = status.asStateFlow()
   private var job: Job? = null
   private var used = false
 
   fun refresh() {
     job?.cancel()
     job = scope.launch {
-      val items = withContext(Dispatchers.IO) { runCatching { NowStripSources.read(app) }.getOrDefault(emptyList()) }
-      host.state = host.state.copy(now = items, nowExpanded = host.state.nowExpanded && items.isNotEmpty())
+      val result = withContext(Dispatchers.IO) { runCatching { NowStripSources.read(app) } }
+      result.onSuccess { items ->
+        host.state = host.state.copy(now = items, nowExpanded = host.state.nowExpanded && items.isNotEmpty())
+      }
+      status.value = if (result.isSuccess) LoadState.READY else LoadState.UNAVAILABLE
     }
   }
 

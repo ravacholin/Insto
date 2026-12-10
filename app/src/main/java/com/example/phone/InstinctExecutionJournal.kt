@@ -6,6 +6,9 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.util.UUID
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import org.json.JSONObject
 
 /**
@@ -758,11 +761,11 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     val db = database()
     synchronized(lock) {
       db.beginTransaction()
-      try {
-        val value = block(db)
-        db.setTransactionSuccessful()
-        return value
+      val value = try {
+        block(db).also { db.setTransactionSuccessful() }
       } finally { db.endTransaction() }
+      changes.update { it + 1 }
+      return value
     }
   }
 
@@ -843,6 +846,8 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
 
   companion object {
     const val FILE = "instinct-executions.db"
+    private val changes = MutableStateFlow(0L)
+    internal val updates = changes.asStateFlow()
     private val LOCAL = setOf(ExecutionTransport.DECISION, ExecutionTransport.CONTEXT, ExecutionTransport.UNDO, ExecutionTransport.PANEL)
     private const val VERSION = 8
     private const val PENDING_ACK =

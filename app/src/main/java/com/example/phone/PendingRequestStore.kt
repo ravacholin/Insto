@@ -106,9 +106,10 @@ class PendingRequestStore internal constructor(private val dir: File, private va
     val id = UUID.randomUUID().toString()
     val name = audio?.let { id + "." + (it.extension.ifEmpty { "audio" }) }
     try {
+      val current = list()
       if (audio != null) { audioDir.mkdirs(); audio.copyTo(File(audioDir, name!!), overwrite = true) }
       val request = PendingRequests.Request(id, clock(), reason, name, mimeType, text?.takeIf { audio == null })
-      val (kept, _) = PendingRequests.add(list(), request, clock())
+      val (kept, _) = PendingRequests.add(current, request, clock())
       save(kept)
       sweep(kept)
       request
@@ -126,6 +127,28 @@ class PendingRequestStore internal constructor(private val dir: File, private va
     save(kept)
     sweep(kept)
   }
+
+  /** Claims a waiting request and copies its audio under the same lock as discard. */
+  internal fun takeForRun(id: String, workDir: File): Pair<PendingRequests.Request, File?>? =
+    synchronized(DurableFiles.lockFor(file)) {
+      val all = list()
+      val request = PendingRequests.toRun(all, id, clock(), confirmedByTap = true) ?: return null
+      val source = if (request.audio == null) null else audioOf(request) ?: return null
+      val copy = source?.let {
+        workDir.mkdirs()
+        File(workDir, "pendiente-" + it.name)
+      }
+      try {
+        if (source != null && copy != null) source.copyTo(copy, overwrite = true)
+        val kept = all.filterNot { it.id == id }
+        save(kept)
+        sweep(kept)
+        request to copy
+      } catch (error: Exception) {
+        copy?.delete()
+        throw error
+      }
+    }
 
   fun clear() = synchronized(DurableFiles.lockFor(file)) { save(emptyList()); sweep(emptyList()) }
 

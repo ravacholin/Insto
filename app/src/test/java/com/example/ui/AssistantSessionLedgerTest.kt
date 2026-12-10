@@ -87,11 +87,28 @@ class AssistantSessionLedgerTest {
     assertTrue(ledger.expire())
   }
 
-  @Test fun visibilityIsPerSurface() {
-    ledger.started(PILL)
-    ledger.started(HOME)
-    ledger.stopped(HOME)
+  @Test fun visibilitySurvivesAnotherOwnerOfTheSameSurfaceStopping() {
+    ledger.acquire("pill", PILL)
+    ledger.acquire("home", HOME)
+    ledger.acquire("other home", HOME)
+    ledger.started("pill")
+    ledger.started("home")
+    ledger.started("other home")
+    ledger.stopped("home")
+    assertTrue(ledger.isStarted(HOME))
+    ledger.release("other home")
     assertTrue(ledger.isStarted(PILL))
     assertFalse(ledger.isStarted(HOME))
+  }
+
+  @Test fun expiryNotifiesOnlyTheOwnerThatFailedToReturn() {
+    ledger.acquire("pill", PILL)
+    ledger.acquire("home", HOME)
+    ledger.recreating("pill")
+    now += AssistantSession.HANDOFF_MILLIS
+    val expired = mutableListOf<String>()
+    assertFalse(ledger.expire { expired.add(it) })
+    assertFalse(ledger.expire { expired.add(it) })
+    org.junit.Assert.assertEquals(listOf("pill"), expired)
   }
 }
