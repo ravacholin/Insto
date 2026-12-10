@@ -39,6 +39,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -133,6 +134,10 @@ internal data class DayView(
   val tomorrowForecast: InicioForecast,
   /** 1.64.0: the current temperature (the SMN's observation), HOY's big number. */
   val current: InicioForecast,
+  /** 1.65.0: what the day's briefing read (agenda, next alarm), for HOY's 24-hour rule; null until it arrives. */
+  val sources: DayBriefing.Sources?,
+  /** 1.65.0: today's rain hour by hour (Open-Meteo, the same cached hours as the forecasts' rain line). */
+  val rain: InicioForecast,
   val refreshLocal: () -> Unit,
   val refreshToday: () -> Unit,
   val refreshTomorrow: () -> Unit,
@@ -142,6 +147,12 @@ private const val WEATHER_INTERVAL = 30 * 60_000L
 
 /** The same question as «¿qué temperatura hace?», read like the forecasts (cached reading first, every 30 minutes). */
 private val CURRENT_TEMPERATURE = com.example.phone.PhoneCommand.Platform(com.example.phone.PlatformAction.WEATHER_TEMPERATURE)
+
+/**
+ * 1.65.0: «¿cómo viene la lluvia hora por hora?», read like the forecasts: through [DeviceWeatherQueries], every 30
+ * minutes, from the same cached Open-Meteo download the forecasts' rain line already uses. Only its hours are drawn.
+ */
+private val HOURLY_RAIN = com.example.phone.PhoneCommand.Platform(com.example.phone.PlatformAction.WEATHER_RAIN, argument = "hourly")
 
 @Composable
 internal fun rememberDay(active: Boolean, resumed: Int, date: LocalDate, signals: InicioSignals): DayView {
@@ -165,11 +176,12 @@ internal fun rememberDay(active: Boolean, resumed: Int, date: LocalDate, signals
   val (tomorrow, refreshTomorrow) = rememberForecast(weather, active, date, location,
     WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))
   val (current, refreshCurrent) = rememberForecast(weather, active, date, location, CURRENT_TEMPERATURE)
+  val (rain, refreshRain) = rememberForecast(weather, active, date, location, HOURLY_RAIN)
   val answer = remember(local, today.reply) {
     local?.let { DayBriefingPanel.build(BriefingDay.TODAY, it.first, today.reply) }
   }
-  return DayView(answer, local?.second, localError, today, tomorrow, current, { refreshLocal++ },
-    { refreshToday(); refreshCurrent() }, refreshTomorrow)
+  return DayView(answer, local?.second, localError, today, tomorrow, current, local?.first, rain, { refreshLocal++ },
+    { refreshToday(); refreshCurrent(); refreshRain() }, refreshTomorrow)
 }
 
 @Composable
@@ -205,14 +217,21 @@ private fun rememberForecast(
 }
 
 /**
- * HOY as Inicio's front page (1.64.0): the day and date big, the current temperature in mono at display size on the
- * right (its digits roll when it changes), the day's headline (agenda or briefing) in up to two lines and today's and
- * tomorrow's weather (or a holiday) under it. Touching it opens the whole day. Every place is kept while its datum is
- * on its way, so nothing moves when it arrives.
+ * HOY as Inicio's front page (1.64.0): the day and date big, the current temperature in mono on the right (its digits
+ * roll when it changes), the day's headline (agenda or briefing) in up to two lines and today's and tomorrow's weather
+ * (or a holiday) under it. Touching it opens the whole day. Every place is kept while its datum is on its way, so
+ * nothing moves when it arrives.
+ *
+ * 1.65.0, an editorial cover: «JUEVES · DICIEMBRE» in mono and Fog over the day's number in displayLarge, the
+ * temperature in headlineMedium mono on the same baseline at the right; TalkBack reads the date as one heading
+ * («Jueves 10 de diciembre»). Under the headline, the day's 24-hour rule and, when rain is likely today, its hours.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DayHeader(viewModel: MainViewModel, shown: DayView, date: LocalDate, temperature: String?) {
+internal fun DayHeader(
+  viewModel: MainViewModel, shown: DayView, date: LocalDate, temperature: String?, clock: State<Long>,
+  running: List<com.example.ui.NowStrip.Item>,
+) {
   val reduced = rememberReducedMotion()
   var open by rememberSaveable { mutableStateOf(false) }
   val colors = MaterialTheme.colorScheme
@@ -223,21 +242,29 @@ internal fun DayHeader(viewModel: MainViewModel, shown: DayView, date: LocalDate
     Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
       .clickable(role = Role.Button, onClickLabel = if (open) "Achicar" else "Ver el día completo") { open = !open },
       verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
-      Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
-        Text(InicioText.dayTitle(date), style = type.headlineMedium, maxLines = 2,
-          modifier = Modifier.weight(1f).semantics { heading() })
-        CurrentTemperature(temperature, stale = shown.current.error != null, loading = shown.current.loading)
+      Text(InicioText.dayKicker(date), style = type.labelMedium, color = InicioInk.secondary, maxLines = 1,
+        overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
+      Row(Modifier.fillMaxWidth()) {
+        Text(date.dayOfMonth.toString(), style = type.displayLarge, color = InicioInk.primary, maxLines = 1,
+          modifier = Modifier.alignByBaseline().weight(1f).testTag("inicio_day_number").semantics {
+            heading()
+            contentDescription = InicioText.spokenDate(date)
+          })
+        CurrentTemperature(temperature, stale = shown.current.error != null, loading = shown.current.loading,
+          Modifier.alignByBaseline())
       }
       val headline = shown.today?.let { it.headline ?: it.label }
       InicioReveal(ready = headline != null || shown.localError, placeholder = {
         InicioPlaceholder(2, listOf(0.9f, 0.55f), type.titleMedium)
       }) {
-        Text(headline ?: "Datos del día no disponibles", style = type.titleMedium, minLines = 2, maxLines = 2,
-          overflow = TextOverflow.Ellipsis)
+        Text(headline ?: "Datos del día no disponibles", style = type.titleMedium, color = InicioInk.primary,
+          minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis)
       }
+      DayRule(date, clock, shown.sources, running, Modifier.padding(vertical = InicioSpacing.compact))
+      DayRain(date, shown.rain.reply?.hours.orEmpty())
       ForecastLine(shown.todayForecast, null)
       val holiday = shown.holiday
-      if (holiday != null) Text(holiday, style = type.bodySmall, color = colors.onSurfaceVariant,
+      if (holiday != null) Text(holiday, style = type.bodySmall, color = InicioInk.secondary,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
       else ForecastLine(shown.tomorrowForecast, "Mañana · ")
     }
@@ -255,35 +282,37 @@ internal fun DayHeader(viewModel: MainViewModel, shown: DayView, date: LocalDate
   }
 }
 
-/** One weather line in bodySmall, or its place while the forecast is on its way. */
+/** One weather line in bodySmall and Fog, or its place while the forecast is on its way. */
 @Composable
 private fun ForecastLine(forecast: InicioForecast, prefix: String?) {
   val type = MaterialTheme.typography
   InicioReveal(ready = !forecast.loading, placeholder = { InicioPlaceholder(1, listOf(0.7f), type.bodySmall) }) {
-    Text((prefix ?: "") + forecast.line(), style = type.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    Text((prefix ?: "") + forecast.line(), style = type.bodySmall, color = InicioInk.secondary,
       maxLines = 1, overflow = TextOverflow.Ellipsis)
   }
 }
 
 /**
- * «28°» in JetBrains Mono at display size, rolling when it changes. Its width is kept («00°») while it loads or when
- * there is none, so the date never moves. A reading that is not fresh (a saved one, the source failed) goes grey.
+ * «28°» in JetBrains Mono at headlineMedium (1.65.0; displaySmall before), rolling when it changes. Its width is kept
+ * («00°») while it loads or when there is none, so the date never moves. A reading that is not fresh (a saved one,
+ * the source failed) goes grey.
  */
 @Composable
-private fun CurrentTemperature(temperature: String?, stale: Boolean, loading: Boolean) {
-  val style = MaterialTheme.typography.displaySmall.copy(fontFamily = com.example.ui.theme.JetBrainsMono)
+private fun CurrentTemperature(temperature: String?, stale: Boolean, loading: Boolean, modifier: Modifier = Modifier) {
+  val style = MaterialTheme.typography.headlineMedium.copy(fontFamily = com.example.ui.theme.JetBrainsMono)
   val measurer = rememberTextMeasurer()
   val density = LocalDensity.current
   val reserved = remember(style, measurer, density) {
     with(density) { measurer.measure("00°", style, maxLines = 1).size.width.toDp() }
   }
-  Box(Modifier.padding(start = InicioSpacing.compact).widthIn(min = reserved).testTag("inicio_temperature"),
+  Box(modifier.padding(start = InicioSpacing.compact).widthIn(min = reserved).testTag("inicio_temperature"),
     contentAlignment = Alignment.BottomEnd) {
     if (temperature == null) {
-      if (loading) InicioPlaceholder(1, listOf(1f), style, Modifier.width(reserved))
+      // A plain empty line keeps a baseline, so the number's row aligns the same with or without a reading.
+      if (loading) Box { Text("", style = style); InicioPlaceholder(1, listOf(1f), style, Modifier.width(reserved)) }
       else Text("", style = style)
     } else Box(Modifier.clearAndSetSemantics { contentDescription = InicioText.spokenTemperature(temperature) }) {
-      RollingDigits(temperature, style, if (stale) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+      RollingDigits(temperature, style, if (stale) InicioInk.meta else InicioInk.primary)
     }
   }
 }
@@ -311,7 +340,7 @@ private fun ForecastDetails(label: String, forecast: InicioForecast) {
   }
   Text(info.joinToString(" · "), modifier = Modifier.padding(top = InicioSpacing.inline),
     style = MaterialTheme.typography.bodySmall,
-    color = if (forecast.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+    color = if (forecast.error != null) MaterialTheme.colorScheme.error else InicioInk.secondary)
 }
 
 /** Today or tomorrow as a holiday or a non-working day, from the cached list only (no network here). */

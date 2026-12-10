@@ -137,6 +137,81 @@ los cambios son directos. La pill y el compositor compartido (`AssistSurface`) n
   disco para eso, salvo el archivo chico de «Lo que no entendí».
 - El detalle de Para decidir usaba un beige escrito a mano; ahora es `onSurfaceVariant`.
 
+### 1.65.0: Inicio editorial
+
+Más editorial, minimalista y un poco brutalista, estrictamente monocromo: solo la escala de `theme/Color.kt` (Ink a
+Paper) y Signal para grabar y para errores. Sin colores ni fuentes nuevas. Es solo presentación: no cambian la lógica,
+los datos, las lecturas, la sesión, los permisos, los testTags ni el enum `InicioTab`. La pill, el panel flotante,
+`AssistSurface`, `AssistOverlayScreen` y el compositor no cambian. Lo compartido con la pill tiene un parámetro con
+valor por defecto igual a lo de antes (`inicio = false` en `RecentActionsQuickRows`, `RecentActionsRow` y
+`RecentActionsDay`; `number = null` en `SectionLabel`; `empty = null` en `MissedRequestsSection`).
+
+- **Tres grises (`InicioInk`, en `InicioParts.kt`).** Paper para el contenido, Fog para lo secundario (detalle de
+  rutinas y decisiones, líneas de clima, lo que era `SettingsDescription`, que en Inicio pasa a ser
+  `InicioDescription`) y Ash solo para metadatos (horas, conteos, transporte, rótulos). Ash sobre Ink da ≈ 6:1, así
+  que cumple 4,5:1 también en `labelSmall`; no hizo falta subirlo a Fog. Steel dibuja los filetes de sección e Iron
+  separa las filas planas. `Theme.kt` no cambia: es un objeto de Inicio, no un esquema nuevo.
+- **Ritmo (`InicioSpacing`).** inline 4, compact 8, row 12 y section 40 dp, más `gutter` (8 dp que se suman a los 16
+  del panel: margen de 24 dp) y `hours` (la columna de 48 dp). El margen se aplica en el contenido de `fullHeader` y
+  `fullContent` (barra, pestañas, búsqueda, `contentPadding` de cada lista y la línea compacta), no en
+  `AssistOverlayScreen`. *Decisión:* `InicioRows` distingue `section(...)` (abre una sección: 40 dp arriba) de `row(...)`
+  (va dentro: 12 dp debajo si `gap`, nada si la fila siguiente abre otra sección). Así entre secciones hay siempre 40
+  dp y nunca 40 + 12.
+- **Rótulos numerados.** Con `number`, `SectionLabel` es un filete de 1 dp en Steel de lado a lado de la columna, 12 dp
+  de aire y «02 — PARA DECIDIR · 3» en `labelMedium` mono, Ash. El número lo da `InicioRows.section` contando solo las
+  secciones que se muestran en la pestaña (`InicioText.sectionNumbers`): sin AHORA, Para decidir es 01. TalkBack lee
+  `InicioText.spokenLabel` («Para decidir, 3 pendientes»), sin el número. En la hoja de opciones y en la búsqueda el
+  rótulo sigue como antes.
+- **Filetes que se dibujan.** `InicioList` calcula para cada fila el mismo retardo de la cascada
+  (`Cascade.delayFor`) y lo pasa con `LocalInicioRuleDelay`; el filete crece de izquierda a derecha en
+  `InstoMotion.Medium` con `Emphasized` desde ese retardo. Solo cuando la fila se revela por primera vez en esa
+  cascada: al recomponer o volver de un scroll, la fila no se revela y el filete aparece completo. Lo mismo con
+  movimiento reducido o pasado el octavo elemento.
+- **Sin cajas.** En la variante `inicio`, los accesos rápidos son una línea de palabras en mono subrayadas en Steel
+  (`FlowRow`, 48 dp de toque; el toque largo abre «Desfijar» en la hoja de Inicio). Las filas de la Bitácora, las
+  órdenes, las rutinas y Para decidir son planas, separadas por un filete de 1 dp en Iron (`inicioHairline`). Las cajas
+  quedan para el compositor, la respuesta activa (`AnswerCard` del detalle del día) y el aviso de timbre silenciado,
+  que es una alerta. Para decidir conserva su botón principal relleno Paper; el resto es texto.
+- **Hora colgante (`InicioTimedRow`).** Una columna fija de 48 dp con la hora en `labelMedium` mono, Ash, alineada por
+  línea base con la primera línea del texto (`bodyMedium`, Paper) y su metadato (`labelSmall`, Ash). Si la hora no
+  entra en 6 caracteres («ayer 18:05», «hace 12 min») se parte en el primer espacio en dos líneas
+  (`InicioText.hangingLines`); la columna no se ensancha. Las horas son las de antes (`group.time` en la Bitácora,
+  `InicioText.relative` en las órdenes). TalkBack lee la fila como un nodo: texto, hora, estado
+  (`InicioText.logRow`); los botones quedan aparte.
+- **Sin íconos de Material.** `ui/theme/InstoGlyphs.kt` dibuja en `Canvas` lupa, engranaje simplificado (un cuadrado
+  con cuatro muescas), cruz, «más» y ↗, en una grilla de 20 dp con trazo de 1,5 dp, `StrokeCap.Butt` y uniones a
+  inglete. Conservan los contentDescription y testTags. Los estados son texto en mono (`InicioText.statusMark`):
+  «OK», «↗ ENVIADO», «FALLÓ» en Signal, «SIN VERIFICAR»; «···» reemplaza a MoreVert con 48 dp; «FIJADA», «+ 3
+  ejecuciones» y «− ocultar». *Verificado contra el archivo de la fuente:* JetBrains Mono tiene ↓, ·, —, −, × y +,
+  pero no ↗, ⌕ ni ⚙; por eso ↗ y los íconos se dibujan.
+- **Manija «↓ PANEL».** `labelSmall` mono, Ash, centrada, con el mismo área de 48 dp, el mismo gesto, `onClickLabel` y
+  `inicio_collapse_handle`. La flecha baja hasta 4 dp en proporción a `dragProgress` (`PanelMotion.DRAG_PREVIEW` es la
+  constante que ya limitaba la vista previa), leída en la fase de layout. Con movimiento reducido no hay vista previa
+  y queda quieta.
+- **Portada.** «JUEVES · DICIEMBRE» (`InicioText.dayKicker`, `labelMedium`, Fog, oculto para TalkBack), el número del
+  día en `displayLarge` Paper como heading con «Jueves 10 de diciembre» (`InicioText.spokenDate`), y la temperatura en
+  `headlineMedium` mono con `RollingDigits`, alineada por línea base. Conserva el ancho «00°», el gris cuando el dato es
+  viejo y su lectura. `dayTitle` y `compactLine` siguen igual.
+- **Regla de 24 horas (`InicioDayScale`, `DayRule`).** Base de 1 dp en Steel, marca por hora y más alta cada 6 con
+  «00 06 12 18»; el ahora en Paper, los eventos con hora como segmentos de 3 dp en Fog, la alarma (si suena hoy) y los
+  temporizadores como muescas. *Decisión:* `NowRuler` mide desde «ahora» con una escala que cambia según lo que corre,
+  así que no sirve para un día fijo; `InicioDayScale` usa la misma convención (fracciones 0..1) sobre el día local
+  real, de medianoche a medianoche (23 o 25 horas en un cambio de hora). Los eventos de todo el día no se dibujan
+  (taparían la regla) pero se cuentan. Lee lo que ya tienen HOY (`DayView.sources`: agenda y próxima alarma de
+  `DayBriefingSources`) y AHORA (los temporizadores de `assistant.now`); se redibuja con `rememberMinuteClock`. Sin
+  permiso de calendario solo se ve el resto. Alto fijo de 40 dp: los rótulos crecen con la fuente hasta 13 dp y el
+  resumen va a TalkBack como un solo nodo.
+- **Lluvia por hora (`DayRain`).** *Decisión:* `SmnWeatherReply` suma `hours`, que solo llena `hourlyRain` con las horas
+  de la misma descarga de Open-Meteo en caché (`backupResult`, 30 minutos) que ya usan la línea de lluvia y los
+  extras del pronóstico. Inicio la pide como los pronósticos: `WEATHER_RAIN` con `hourly` por `DeviceWeatherQueries`, en
+  `rememberForecast` con el intervalo de 30 minutos. No hay otra llamada de red. Si alguna hora de hoy es lluviosa
+  (`HourlyRain.wet`), se dibujan barritas alineadas con la regla, de alto proporcional a la probabilidad (o a los mm
+  si falta) y rellenas con el tramado ordenado de `theme/Dither.kt` (`bayer4`, la misma matriz que el shader) en Fog
+  sobre Ink. Sin lluvia, nada. TalkBack: «Lluvia probable entre las 15 y las 18».
+- **Vacíos tipográficos (`InicioEmpty`).** «—» en `displaySmall` Steel y la frase en `bodySmall` Fog, a la izquierda:
+  Notas (nuevo «Todavía no hay notas ni listas.»), Rutinas, Órdenes, Lo que no entendí (por el parámetro `empty`) y
+  Bitácora vacía. Los errores siguen como texto en su color.
+
 ## Validación automatizada
 
 La corrida final ejecutó 124 pruebas JVM y Robolectric sin fallos ni omisiones. Incluyó el traspaso de la captura y de

@@ -15,7 +15,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -96,6 +106,12 @@ import androidx.compose.ui.unit.dp
 import com.example.phone.CommandEditor
 import com.example.ui.ActionIcon
 import com.example.ui.RecentActions
+import com.example.ui.screens.InicioInk
+import com.example.ui.screens.InicioSpacing
+import com.example.ui.screens.InicioText
+import com.example.ui.screens.InicioTimedRow
+import com.example.ui.screens.inicioHairline
+import com.example.ui.theme.InstoGlyphs
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.rememberReducedMotion
 import kotlinx.coroutines.launch
@@ -184,7 +200,15 @@ internal fun RecentActionsHeading(recent: RecentActions, callbacks: RecentAction
 @Composable
 internal fun RecentActionsQuickRows(
   recent: RecentActions, callbacks: RecentActionsCallbacks, showTitle: Boolean = true, showEmpty: Boolean = true,
+  /** 1.65.0: Inicio's flat variant (words in mono, no grey cells, no icons); false is the pill, as it was. */
+  inicio: Boolean = false,
+  /** With [inicio]: a quick action's options open in Inicio's sheet. */
+  onOptions: ((String, List<MenuOption>) -> Unit)? = null,
 ) {
+  if (inicio) {
+    InicioQuickRows(recent, callbacks, onOptions)
+    return
+  }
   val enabled = recent.blocked == null
   val reduced = rememberReducedMotion()
   val colors = MaterialTheme.colorScheme
@@ -219,9 +243,76 @@ internal fun RecentActionsQuickRows(
 }
 
 @Composable
-internal fun RecentActionsDay(label: String) {
+internal fun RecentActionsDay(label: String, inicio: Boolean = false) {
+  if (inicio) {
+    // 1.65.0: the day in Inicio's mono, Ash, with the air of a row; TalkBack hears it as a heading.
+    Text(label.uppercase(), style = MaterialTheme.typography.labelMedium, color = InicioInk.meta,
+      modifier = Modifier.padding(top = 16.dp, bottom = 4.dp).semantics { heading() })
+    return
+  }
   Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
     modifier = Modifier.padding(top = 4.dp, bottom = LIST_GAP))
+}
+
+/**
+ * Inicio's quick actions (1.65.0): a line of words in mono with a 1 dp underline in Steel, each a 48 dp touch; a touch
+ * runs it, a long press opens its options (unpin) in Inicio's sheet. The «you use it often» offers follow as flat rows.
+ * No grey cells and no icons. A word that leaves closes in place, like the pill's cells.
+ */
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@Composable
+private fun InicioQuickRows(
+  recent: RecentActions, callbacks: RecentActionsCallbacks, onOptions: ((String, List<MenuOption>) -> Unit)?,
+) {
+  val enabled = recent.blocked == null
+  val reduced = rememberReducedMotion()
+  val type = MaterialTheme.typography
+  var menu by remember { mutableStateOf<String?>(null) }
+  FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
+    rememberKept(recent.quick, { it.id }, reduced).forEach { cell ->
+      val item = cell.value
+      key(cell.key) {
+        cell.Show {
+          val active = enabled && cell.present
+          val unpin = listOf(MenuOption("Desfijar", tag = "overlay_quick_remove") { callbacks.onUnpinQuick(item.id) })
+          Box {
+            Text(item.name.uppercase(), style = type.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+              color = if (enabled) InicioInk.primary else InicioInk.meta,
+              modifier = Modifier.heightIn(min = 48.dp)
+                .combinedClickable(enabled = active, role = Role.Button, onClickLabel = "Ejecutar",
+                  onLongClickLabel = "Opciones",
+                  onLongClick = { if (onOptions != null) onOptions(item.name, unpin) else menu = item.id },
+                  onClick = { callbacks.onRunQuick(item.id) })
+                .wrapContentHeight(Alignment.CenterVertically)
+                .drawBehind {
+                  val line = 1.dp.toPx()
+                  // Under the word's own box (the 48 dp touch is outside it), like a rule under a link.
+                  drawRect(InicioInk.rule, Offset(0f, size.height), Size(size.width, line))
+                }
+                .testTag("overlay_quick_run"))
+            if (onOptions == null) DropdownMenu(expanded = menu == item.id && cell.present, onDismissRequest = { menu = null }) {
+              DropdownMenuItem(text = { Text("Desfijar") }, onClick = { menu = null; callbacks.onUnpinQuick(item.id) },
+                modifier = Modifier.testTag("overlay_quick_remove"))
+            }
+          }
+        }
+      }
+    }
+  }
+  rememberKept(recent.suggestions, { it.id }, reduced).forEach { kept ->
+    val suggestion = kept.value
+    key(kept.key) {
+      kept.Show {
+        Row(verticalAlignment = Alignment.CenterVertically,
+          modifier = Modifier.fillMaxWidth().inicioHairline().testTag("overlay_recent_suggestion")) {
+          Text("La usás seguido: ${suggestion.title}", style = type.bodySmall, color = InicioInk.secondary, maxLines = 2,
+            overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+          TextButton(onClick = { callbacks.onPin(suggestion.id) }, enabled = kept.present,
+            modifier = Modifier.heightIn(min = 48.dp)) { Text("Fijar") }
+        }
+      }
+    }
+  }
 }
 
 @Composable
@@ -304,8 +395,14 @@ internal fun RecentActionsRow(
   compact: Boolean = false, onDetail: (() -> Unit)? = null,
   /** 1.64.0: Inicio opens the options in its own sheet; null keeps the panel's menu. */
   onOptions: ((String, List<MenuOption>) -> Unit)? = null,
+  /** 1.65.0: Inicio's flat variant (hanging time, states in mono, «···»); false is the pill, as it was. */
+  inicio: Boolean = false,
   onEdit: () -> Unit,
 ) {
+  if (inicio) {
+    InicioRecentRow(group, enabled, callbacks, leaving, onDetail, onOptions, onEdit)
+    return
+  }
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
   var menu by remember { mutableStateOf(false) }
@@ -376,6 +473,111 @@ internal fun RecentActionsRow(
         Text(" ${run.time} · ${run.status.label}", style = type.bodySmall, color = statusColor(run.status))
       }
     }
+  }
+}
+
+/** A group's options, the same in the pill's menu and in Inicio's sheet. */
+private fun groupOptions(
+  group: RecentActions.Group, enabled: Boolean, callbacks: RecentActionsCallbacks, expanded: Boolean,
+  onDetail: (() -> Unit)?, onToggle: () -> Unit, onEdit: () -> Unit,
+): List<MenuOption> = buildList {
+  if (onDetail != null) add(MenuOption("¿Por qué?", tag = "inicio_why") { onDetail() })
+  if (group.fields.isNotEmpty()) add(MenuOption("Editar y ejecutar", enabled = enabled, tag = "overlay_recent_edit") { onEdit() })
+  if (group.primary != RecentActions.Primary.REPEAT && !group.stale) add(MenuOption("Repetir igual", enabled = enabled) {
+    if (group.primary == RecentActions.Primary.CHECK) callbacks.onCheck(group.id) else callbacks.onRepeat(group.id)
+  })
+  if (group.canPin) add(MenuOption("Fijar como acceso rápido", tag = "overlay_recent_pin") { callbacks.onPin(group.id) })
+  group.pinnedRoutineId?.let { id -> add(MenuOption("Desfijar") { callbacks.onUnpinQuick(id) }) }
+  if (group.count > 1) add(MenuOption(if (expanded) "Ocultar ejecuciones" else "Ver las ${group.count} ejecuciones") {
+    onToggle()
+  })
+  add(MenuOption(if (group.count > 1) "Eliminar las ${group.count}" else "Eliminar", danger = true,
+    tag = "overlay_recent_delete") { callbacks.onDelete(group.ids) })
+}
+
+/**
+ * A log row in Inicio (1.65.0): flat, its time hanging in a 48 dp column, the title in bodyMedium and Paper and under it
+ * the state in mono («OK», «↗ ENVIADO», «FALLÓ» in Signal, «SIN VERIFICAR»), the count and «FIJADA» in labelSmall,
+ * Ash. On the right the main action as plain text and «···» (48 dp) for the rest, in Inicio's sheet. A repeated row
+ * opens its runs with «+ 3 ejecuciones» / «− ocultar». TalkBack reads the row as title, time, state.
+ */
+@Composable
+private fun InicioRecentRow(
+  group: RecentActions.Group, enabled: Boolean, callbacks: RecentActionsCallbacks, leaving: Boolean,
+  onDetail: (() -> Unit)?, onOptions: ((String, List<MenuOption>) -> Unit)?, onEdit: () -> Unit,
+) {
+  val type = MaterialTheme.typography
+  var menu by remember { mutableStateOf(false) }
+  var expanded by rememberSaveable(group.id) { mutableStateOf(false) }
+  val pinned = group.pinnedRoutineId != null
+  Column(Modifier.fillMaxWidth().testTag("overlay_recent_item")) {
+    InicioTimedRow(
+      time = group.time,
+      description = InicioText.logRow(group.title, group.time, group.status.label, group.count, group.stale, pinned),
+      trailing = {
+        val primary = group.primary
+        val canRun = enabled && !leaving && (primary != RecentActions.Primary.EDIT || group.fields.isNotEmpty())
+        TextButton(onClick = {
+          when (primary) {
+            RecentActions.Primary.REPEAT, RecentActions.Primary.RETRY -> callbacks.onRepeat(group.id)
+            RecentActions.Primary.CHECK -> callbacks.onCheck(group.id)
+            RecentActions.Primary.EDIT -> onEdit()
+          }
+        }, enabled = canRun, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_recent_${primary.name.lowercase()}")) {
+          Text(primary.label)
+        }
+        Box {
+          val options = groupOptions(group, enabled, callbacks, expanded, onDetail, { expanded = !expanded }, onEdit)
+          Box(Modifier.size(48.dp)
+            .clickable(enabled = !leaving, role = Role.Button) {
+              if (onOptions != null) onOptions(group.title, options) else menu = true
+            }
+            .semantics { contentDescription = "Más opciones de ${group.title}" }
+            .testTag("overlay_recent_menu"), contentAlignment = Alignment.Center) {
+            Text("···", style = type.labelMedium, color = InicioInk.secondary, modifier = Modifier.clearAndSetSemantics {})
+          }
+          if (onOptions == null) DropdownMenu(expanded = menu && !leaving, onDismissRequest = { menu = false }) {
+            options.forEach { option ->
+              DropdownMenuItem(text = { Text(option.label) }, enabled = option.enabled,
+                onClick = { menu = false; option.onClick() },
+                modifier = if (option.tag != null) Modifier.testTag(option.tag) else Modifier)
+            }
+          }
+        }
+      },
+    ) {
+      Text(group.title, style = type.bodyMedium, color = InicioInk.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+      InicioStatusLine(group.status, buildList {
+        if (group.count > 1) add("×${group.count}")
+        if (group.stale) add("SU FECHA YA PASÓ")
+        if (pinned) add("FIJADA")
+      })
+    }
+    if (group.count > 1) Text(InicioText.runsToggle(group.count, expanded), style = type.labelSmall, color = InicioInk.meta,
+      modifier = Modifier.padding(start = InicioSpacing.hours).heightIn(min = 48.dp)
+        .clickable(enabled = !leaving, role = Role.Button) { expanded = !expanded }
+        .wrapContentHeight(Alignment.CenterVertically)
+        .semantics { contentDescription = if (expanded) "Ocultar ejecuciones" else "Ver ejecuciones" })
+    if (expanded) group.runs.forEach { run ->
+      InicioTimedRow(time = run.time, description = "${run.time}, ${run.status.label}",
+        modifier = Modifier.padding(bottom = 2.dp)) {
+        InicioStatusLine(run.status, emptyList())
+      }
+    }
+  }
+}
+
+/** «OK · ×3 · FIJADA» in labelSmall mono: the state in its own words and colour (FALLÓ in Signal), the rest in Ash. */
+@Composable
+private fun InicioStatusLine(status: RecentActions.Status, extras: List<String>) {
+  val style = MaterialTheme.typography.labelSmall
+  val color = if (status == RecentActions.Status.FAILED) MaterialTheme.colorScheme.error else InicioInk.meta
+  Row(verticalAlignment = Alignment.CenterVertically) {
+    if (status == RecentActions.Status.HANDED_OFF) {
+      val size = with(androidx.compose.ui.platform.LocalDensity.current) { style.fontSize.toDp() }
+      InstoGlyphs.ArrowUpRight(null, tint = color, size = size, modifier = Modifier.padding(end = 4.dp))
+    }
+    Text((listOf(InicioText.statusMark(status)) + extras).joinToString(" · "), style = style, color = color)
   }
 }
 

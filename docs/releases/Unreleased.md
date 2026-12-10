@@ -1,3 +1,40 @@
+# Insto 1.65.0
+
+Versión Android 95. Inicio pasa a verse como una página impresa: más aire, menos cajas y la tipografía al frente.
+Sigue siendo negro y gris, con el rojo solo para grabar y para errores. Los colores y las letras son los mismos.
+
+Qué cambia para vos:
+
+- **HOY como tapa.** Arriba, chico, «JUEVES · DICIEMBRE»; debajo, el número del día bien grande y, a la derecha, la
+  temperatura. TalkBack lee la fecha completa: «Jueves 10 de diciembre».
+- **Una regla de 24 horas** debajo del titular del día: marca la hora actual, tus eventos de hoy, la próxima alarma si
+  suena hoy y los temporizadores en curso. TalkBack la resume en una frase («3 eventos hoy, el próximo a las 18:00;
+  alarma 07:30»).
+- **Lluvia por hora.** Si hoy se espera lluvia, debajo de la regla aparecen barritas tramadas en las horas
+  correspondientes. Si no llueve, no aparece nada.
+- **Secciones numeradas.** Cada sección empieza con una raya fina y un rótulo como «01 — AHORA» o «02 — PARA DECIDIR ·
+  3». La numeración depende de lo que se ve en cada pestaña. Al entrar en una pestaña, las rayas se dibujan de
+  izquierda a derecha.
+- **Sin cajas.** Los accesos rápidos son una línea de palabras subrayadas. Las filas de la Bitácora, de Para decidir y
+  de las órdenes van planas, separadas por rayas finas.
+- **La hora a la izquierda.** En la Bitácora y en las órdenes de Instinct, la hora queda en una columna fija a la
+  izquierda y el texto a la derecha.
+- **Estados con palabras:** «OK», «↗ ENVIADO», «FALLÓ» (en rojo) y «SIN VERIFICAR», en lugar de íconos. Las opciones se
+  abren con «···» y las ejecuciones repetidas con «+ 3 ejecuciones».
+- **Íconos propios** para buscar, ajustes y cerrar, dibujados con trazo fino.
+- **«↓ PANEL»** reemplaza la barrita para volver a la pill. La flecha baja un poco mientras arrastrás.
+- **Secciones vacías:** una raya grande y una frase corta, por ejemplo «Todavía no hay órdenes de Instinct».
+- Más margen a los costados (24 dp) y más espacio entre secciones.
+
+Qué no cambia:
+
+- Lo que hace cada pedido, cada botón y cada gesto.
+- La pill, el panel flotante y el cuadro para escribir o hablar se ven y funcionan igual.
+- Los datos: la lluvia por hora sale de la misma descarga del pronóstico que ya usaba la línea de lluvia, con la misma
+  caché de 30 minutos.
+
+[Detalle en la arquitectura de Inicio](../architecture/inicio.md#1650-inicio-editorial).
+
 # Insto 1.64.0
 
 Versión Android 94. Inicio usa toda la pantalla y deja de parecer una lista de ajustes. La estética es la misma:

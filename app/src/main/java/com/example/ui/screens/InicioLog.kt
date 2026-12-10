@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -48,7 +47,6 @@ import com.example.ui.components.RecentActionsDay
 import com.example.ui.components.RecentActionsEdit
 import com.example.ui.components.RecentActionsQuickRows
 import com.example.ui.components.RecentActionsRow
-import com.example.ui.components.SettingsDescription
 import com.example.ui.rememberRecentCallbacks
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.TextButton
@@ -74,7 +72,7 @@ internal enum class LogFilter(val label: String) {
 @NonRestartableComposable
 internal fun LogSection(
   rows: InicioRows, viewModel: MainViewModel, assistant: State<FloatingAssistantState>, recent: RecentActions?,
-  active: Boolean, destination: String?,
+  active: Boolean, destination: String?, clock: State<Long>,
 ) {
   val context = LocalContext.current.applicationContext
   var selected by rememberSaveable { mutableStateOf(LogFilter.ALL) }
@@ -109,21 +107,20 @@ internal fun LogSection(
       day.copy(groups = groups).takeIf { groups.isNotEmpty() }
     }
   }
-  if (shown != null && (shown.quick.isNotEmpty() || shown.suggestions.isNotEmpty())) rows.row("inicio_quick") {
+  if (shown != null && (shown.quick.isNotEmpty() || shown.suggestions.isNotEmpty())) rows.section("inicio_quick") { number ->
     Column(verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
-      SectionLabel("ACCESOS RÁPIDOS")
-      RecentActionsQuickRows(shown, callbacks, showTitle = false, showEmpty = false)
+      SectionLabel("ACCESOS RÁPIDOS", number = number)
+      RecentActionsQuickRows(shown, callbacks, showTitle = false, showEmpty = false, inicio = true,
+        onOptions = { title, list -> options = title to list })
     }
   }
   rows.onRefresh { refresh++; viewModel.refreshInicioHistory() }
   val today = remember(recent?.days) {
     recent?.days.orEmpty().firstOrNull { it.label == "Hoy" }?.groups.orEmpty().sumOf { it.runs.size }
   }
-  rows.row("log_header", gap = false) {
+  rows.section("log_header", gap = false) { number ->
     Column(Modifier.fillMaxWidth().testTag("overlay_recent"), verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
-      HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-      SectionLabel("BITÁCORA", InicioText.count(today.takeIf { shown != null }, "HOY") { "$it hoy" },
-        Modifier.padding(top = InicioSpacing.compact))
+      SectionLabel("BITÁCORA", InicioText.count(today.takeIf { shown != null }, "HOY") { "$it hoy" }, number = number)
       // 1.64.0: the filters as words in one line, the same 1 dp line as the tabs under the selected one.
       val position by animatedWordPosition(filter.ordinal)
       InicioWords(
@@ -134,37 +131,35 @@ internal fun LogSection(
         onSelect = { selected = LogFilter.entries[it] },
         spacing = 10.dp,
       )
-      shown?.message?.let { SettingsDescription(it) }
-      blocked?.let { SettingsDescription(it) }
+      shown?.message?.let { InicioDescription(it) }
+      blocked?.let { InicioDescription(it) }
       if (filter == LogFilter.INSTINCT) {
-        if (instinctError) SettingsDescription("No se pudieron actualizar las órdenes de Instinct.")
+        if (instinctError) InicioDescription("No se pudieron actualizar las órdenes de Instinct.")
         else if (instinct == null) InicioPlaceholder(4, listOf(0.85f, 0.4f, 0.7f, 0.4f), MaterialTheme.typography.bodyMedium)
-        else if (instinct.orEmpty().isEmpty()) SettingsDescription("Todavía no hay órdenes de Instinct.")
+        else if (instinct.orEmpty().isEmpty()) InicioEmpty("Todavía no hay órdenes de Instinct.")
       } else if (shown == null) InicioPlaceholder(4, listOf(0.3f, 0.85f, 0.6f, 0.75f), MaterialTheme.typography.bodyLarge)
-      else if (days.isEmpty() && !shown.readFailed) SettingsDescription(
-        if (filter == LogFilter.ALL) "Todavía no hay acciones del panel." else "No hay entradas con este filtro.")
+      else if (days.isEmpty() && !shown.readFailed) {
+        if (filter == LogFilter.ALL) InicioEmpty("Todavía no hay acciones del panel.")
+        else InicioDescription("No hay entradas con este filtro.")
+      }
     }
   }
   if (filter == LogFilter.INSTINCT) {
     instinct.orEmpty().forEach { order ->
-      rows.row("log:instinct:${order.executionId}", gap = false) {
-        Column(Modifier.padding(vertical = InicioSpacing.compact)) {
-          Text(order.line.take(100), style = MaterialTheme.typography.bodyMedium)
-          SettingsDescription("${order.transport.code} · ${order.result ?: order.state.name.lowercase()}")
-        }
-      }
+      rows.row("log:instinct:${order.executionId}", gap = false) { OrderRow(order, clock) }
     }
   }
   days.forEach { day ->
-    rows.row("log:day:${day.label}", gap = false) { RecentActionsDay(day.label) }
+    rows.row("log:day:${day.label}", gap = false) { RecentActionsDay(day.label, inicio = true) }
     day.groups.forEach { group ->
       rows.row(group.id, gap = false, aliases = group.ids, type = "log-action") {
         var details by rememberSaveable(group.id) { mutableStateOf(false) }
-        Column(Modifier.padding(bottom = InicioSpacing.compact)) {
+        Column(Modifier.inicioHairline().padding(vertical = InicioSpacing.compact)) {
           RecentActionsRow(group, blocked == null, callbacks, leaving = false, compact = true,
-            onDetail = { details = !details }, onOptions = { title, list -> options = title to list }) { editing = group }
+            onDetail = { details = !details }, onOptions = { title, list -> options = title to list },
+            inicio = true) { editing = group }
           if (filter == LogFilter.ERRORS && group.status != RecentActions.Status.FAILED) {
-            SettingsDescription("Incluye un intento fallido.")
+            InicioDescription("Incluye un intento fallido.", Modifier.padding(start = InicioSpacing.hours))
           }
           WhyDetail(group, details, onRetry = { callbacks.onRepeat(group.id) })
         }
@@ -172,7 +167,7 @@ internal fun LogSection(
     }
   }
   if (shown != null && filter != LogFilter.INSTINCT && !shown.empty) rows.row("log_footer", gap = false) {
-    Box(Modifier.padding(bottom = InicioSpacing.compact)) { RecentActionsClear(shown, callbacks) }
+    Box(Modifier.inicioHairline().padding(vertical = InicioSpacing.compact)) { RecentActionsClear(shown, callbacks) }
   }
   RecentActionsEdit(editing, blocked == null, callbacks, onDismiss = { editing = null })
   options?.let { (title, list) -> InicioOptionsSheet(title, list) { options = null } }
@@ -198,7 +193,7 @@ internal fun LastAnswerRow(rows: InicioRows, viewModel: MainViewModel, assistant
           android.text.format.DateFormat.getDateFormat(context).format(date) + " " +
             android.text.format.DateFormat.getTimeFormat(context).format(date)
         }
-        SettingsDescription("Consultado $time")
+        InicioDescription("Consultado $time")
         AnswerCard(item.answer, onClose = { expanded = false }, onAction = viewModel::runInfoAction)
       } else TextButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp)
         .testTag("inicio_last_answer")) {
@@ -225,17 +220,16 @@ private fun WhyDetail(group: RecentActions.Group, open: Boolean, onRetry: () -> 
     if (!open || why != null) return@LaunchedEffect
     why = withContext(Dispatchers.IO) { runCatching { readWhy(context, group) } }
   }
-  val colors = MaterialTheme.colorScheme
-  Column(Modifier.padding(start = 30.dp)) {
+  Column(Modifier.padding(start = InicioSpacing.hours)) {
     val reduced = rememberReducedMotion()
     AnimatedVisibility(open, enter = if (reduced) EnterTransition.None else fadeIn(tween(InstoMotion.Short)) + expandVertically(tween(InstoMotion.Short)),
       exit = if (reduced) ExitTransition.None else fadeOut(tween(InstoMotion.Short)) + shrinkVertically(tween(InstoMotion.Short))) {
       val w = why?.getOrNull()
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (w == null) Text(if (why?.isFailure == true) "No se pudieron leer los detalles." else "Cargando detalles…", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+        if (w == null) Text(if (why?.isFailure == true) "No se pudieron leer los detalles." else "Cargando detalles…", style = MaterialTheme.typography.bodySmall, color = InicioInk.secondary)
         else {
           @Composable fun line(label: String, value: String) =
-            Text("$label: $value", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Text("$label: $value", style = MaterialTheme.typography.bodySmall, color = InicioInk.secondary)
           line("Entendí", w.heard?.let { "«$it»" } ?: "no quedó registrado")
           line("Lo resolví", w.resolver?.label ?: "no quedó registrado")
           line("Acción", w.action + if (w.params.isNotEmpty()) " (${w.params.joinToString(", ")})" else "")
