@@ -59,21 +59,21 @@ private fun Frame(content: @Composable () -> Unit) = PingAssistTheme {
 private fun AgendaPreview() = Frame {
   Text(InicioText.dayKicker(today), style = MaterialTheme.typography.labelMedium, color = InicioInk.secondary)
   Text("10", style = inicioDayNumberStyle(inicioDayNumberSize(400, 1f)), color = InicioInk.primary)
-  AgendaRows(InicioAgenda.build(sources, today, zone, noon), InicioAgenda.hidden(sources, today, zone, noon)) {}
+  AgendaRows(InicioAgenda.build(sources, today, zone, noon), InicioAgenda.hidden(sources, today, zone, noon))
 }
 
 @Preview(name = "HOY · pantalla estrecha", widthDp = 320, heightDp = 360)
 @Composable
 private fun NarrowPreview() = Frame {
   Text("10", style = inicioDayNumberStyle(inicioDayNumberSize(320, 1f)), color = InicioInk.primary)
-  AgendaRows(InicioAgenda.build(sources, today, zone, noon, 2), 2) {}
+  AgendaRows(InicioAgenda.build(sources, today, zone, noon, 2), 2)
 }
 
 @Preview(name = "HOY · texto al 200 %", widthDp = 360, heightDp = 420, fontScale = 2f)
 @Composable
 private fun LargeTextPreview() = Frame {
   Text("10", style = inicioDayNumberStyle(inicioDayNumberSize(360, 2f)), color = InicioInk.primary)
-  AgendaRows(InicioAgenda.build(sources, today, zone, noon, 2), 0) {}
+  AgendaRows(InicioAgenda.build(sources, today, zone, noon, 2), 0)
 }
 
 @Preview(name = "AHORA · actividades simultáneas", widthDp = 400, heightDp = 520)

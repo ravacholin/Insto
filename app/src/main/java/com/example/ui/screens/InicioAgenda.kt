@@ -42,8 +42,8 @@ internal object InicioLinks {
 }
 
 /**
- * 1.66.0, «Lo próximo» on HOY's cover: today's events still to come (or going on) and the next alarm, each a row that
- * opens it. Pure: built from [DayBriefing.Sources], the same data the 24-hour rule and the briefing read.
+ * 1.66.0, «Lo próximo» on HOY's cover: today's events still to come (or going on) and the next alarm. The rows only
+ * show them: what opens an event or the alarms is in «Tu día» (the briefing card under the cover). Pure: built from [DayBriefing.Sources], the same data the 24-hour rule and the briefing read.
  */
 internal object InicioAgenda {
   const val MAX = 3
@@ -51,7 +51,6 @@ internal object InicioAgenda {
   sealed interface Entry {
     val key: String
     val at: Long
-    val action: InfoAction
     /** «Todo el día» or «18:05». */
     val time: String
     val title: String
@@ -63,19 +62,17 @@ internal object InicioAgenda {
     ) : Entry {
       override val key = "event:${event.id}:${event.begin}"
       override val at = event.begin
-      override val action = InicioLinks.event(event)
       override val title = event.title.ifBlank { "Sin título" }
       override val spoken = buildString {
         append(if (event.allDay) "Todo el día" else if (current) "Ahora, hasta las ${time.substringAfter("–")}" else "A las $time")
-        append(", ").append(title).append(". Abrir en el calendario")
+        append(", ").append(title)
       }
     }
 
     data class Alarm(override val at: Long, override val time: String, val tomorrow: Boolean) : Entry {
       override val key = "alarm:$at"
-      override val action = InicioLinks.alarms
       override val title = if (tomorrow) "Alarma de mañana" else "Alarma"
-      override val spoken = "$title a las $time. Abrir las alarmas"
+      override val spoken = "$title a las $time"
     }
   }
 

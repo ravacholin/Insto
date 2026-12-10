@@ -280,7 +280,8 @@ internal fun DayHeader(
     }
     val headline = shown.today?.let { it.headline ?: it.label }
     // The day's headline: the event going on or next opens in the calendar; otherwise the calendar itself.
-    val headlineAction = (agenda.firstOrNull { it is InicioAgenda.Entry.Event }?.action) ?: InicioLinks.calendar
+    val headlineAction = agenda.firstNotNullOfOrNull { (it as? InicioAgenda.Entry.Event)?.event }?.let(InicioLinks::event)
+      ?: InicioLinks.calendar
     InicioReveal(ready = headline != null || shown.localError, placeholder = {
       InicioPlaceholder(2, listOf(0.9f, 0.55f), type.titleLarge)
     }) {
@@ -295,10 +296,9 @@ internal fun DayHeader(
       onAction(InicioAgenda.pointed(x, date, zone, events, shown.sources?.nextAlarm, tolerance))
     }
     DayRain(date, shown.rain.reply?.hours.orEmpty())
-    if (agenda.isNotEmpty()) AgendaRows(agenda, more, onAction)
-    Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
-      .clickable(role = Role.Button, onClickLabel = "Abrir la app del clima") { onAction(InicioLinks.weather) }
-      .padding(vertical = InicioSpacing.inline).testTag("inicio_forecast_open"),
+    // «Lo próximo» and the forecast lines only show the day: what opens things is in «Tu día», below.
+    if (agenda.isNotEmpty()) AgendaRows(agenda, more)
+    Column(Modifier.fillMaxWidth().padding(vertical = InicioSpacing.inline).testTag("inicio_forecast"),
       verticalArrangement = Arrangement.spacedBy(2.dp)) {
       ForecastLine(shown.todayForecast, null)
       val holiday = shown.holiday
@@ -308,7 +308,7 @@ internal fun DayHeader(
     }
     if (open) {
       if (shown.localError) Text("No se pudieron actualizar los datos locales.", color = colors.error)
-      shown.today?.let { AnswerCard(it, onClose = { open = false }, onAction = viewModel::runInfoAction) }
+      shown.today?.let { AnswerCard(it, onClose = { open = false }, onAction = viewModel::runInfoAction, marksActions = true) }
       ForecastDetails("Hoy", shown.todayForecast)
       ForecastDetails("Mañana", shown.tomorrowForecast)
       FlowRow(horizontalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
@@ -322,20 +322,16 @@ internal fun DayHeader(
 
 /**
  * «Lo próximo» (1.66.0): today's events still ahead and the next alarm, one 48 dp row each with the time hanging in
- * mono; a touch opens the event in the calendar or the clock's alarms. «+2 en el calendario» opens the calendar.
+ * mono. They only show the day (1.66.x): nothing here opens anything; the actions are the rows of «Tu día».
  */
 @Composable
-internal fun AgendaRows(entries: List<InicioAgenda.Entry>, more: Int, onAction: (com.example.phone.InfoAction) -> Unit) {
+internal fun AgendaRows(entries: List<InicioAgenda.Entry>, more: Int) {
   val type = MaterialTheme.typography
   Column(Modifier.fillMaxWidth().testTag("inicio_agenda")) {
     entries.forEach { entry ->
       androidx.compose.runtime.key(entry.key) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).inicioHairline()
-          .clickable(role = Role.Button, onClickLabel = entry.action.label) { onAction(entry.action) }
-          .clearAndSetSemantics {
-            contentDescription = entry.spoken
-            role = Role.Button
-          }
+          .clearAndSetSemantics { contentDescription = entry.spoken }
           .padding(vertical = InicioSpacing.compact)
           .testTag(if (entry is InicioAgenda.Entry.Alarm) "inicio_agenda_alarm" else "inicio_agenda_event"),
           verticalAlignment = Alignment.CenterVertically) {
@@ -345,13 +341,11 @@ internal fun AgendaRows(entries: List<InicioAgenda.Entry>, more: Int, onAction: 
             modifier = Modifier.width(InicioSpacing.hours + 40.dp))
           Text(entry.title, style = type.bodyLarge, color = InicioInk.primary, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-          Text("↗", style = type.labelMedium, color = InicioInk.meta, modifier = Modifier.padding(start = InicioSpacing.compact))
         }
       }
     }
     if (more > 0) Text("+$more en el calendario", style = type.labelSmall, color = InicioInk.meta,
       modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-        .clickable(role = Role.Button, onClickLabel = "Abrir calendario") { onAction(InicioLinks.calendar) }
         .wrapContentHeight(Alignment.CenterVertically).testTag("inicio_agenda_more"))
   }
 }

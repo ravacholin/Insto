@@ -31,9 +31,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.text.font.FontWeight
@@ -50,9 +52,14 @@ import com.example.phone.ResultCardText
  * the answer at reading size. Long lists (the agenda) scroll inside the card. TalkBack hears the full sentence once.
  * A few actions on the data ([InfoAnswer.actions]) sit in one quiet row above the foot; an event row with its own
  * action opens that event when touched. Touching the datum itself runs [InfoAnswer.openAction] (the SMN app).
+ * With [marksActions] (Inicio's «Tu día», the only part of the day that opens things) each row that opens something
+ * carries a «↗»; TalkBack offers those rows' actions on the card in every case.
  */
 @Composable
-fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Modifier, onAction: (InfoAction) -> Unit = {}) {
+fun AnswerCard(
+  answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Modifier, onAction: (InfoAction) -> Unit = {},
+  marksActions: Boolean = false,
+) {
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
   val openAction = answer.openAction
@@ -71,6 +78,13 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
           contentDescription = answer.spoken
           // TalkBack hears the sentence once; the same node opens the app, as a touch on the datum does.
           openAction?.let { action -> onClick(label = action.label) { onAction(action); true } }
+          // The rows' own actions, which the single sentence would otherwise hide from TalkBack.
+          val rowActions = answer.rows.mapNotNull { row ->
+            row.action?.let { action ->
+              CustomAccessibilityAction("${action.label}: ${row.text}") { onAction(action); true }
+            }
+          }
+          if (rowActions.isNotEmpty()) customActions = rowActions
         },
       ) {
         Row(
@@ -113,8 +127,13 @@ fun AnswerCard(answer: InfoAnswer, onClose: () -> Unit, modifier: Modifier = Mod
               val action = row.action
               val reveal = Modifier.cascadeIn(rowsCascade, index + 1)
               if (action == null) Box(reveal) { AnswerRow(row) }
-              else Column(reveal.fillMaxWidth().clickable(onClickLabel = action.label) { onAction(action) }
+              else if (!marksActions) Column(reveal.fillMaxWidth().clickable(onClickLabel = action.label) { onAction(action) }
                 .testTag("overlay_answer_row_action")) { AnswerRow(row) }
+              else Row(reveal.fillMaxWidth().heightIn(min = 48.dp).clickable(onClickLabel = action.label) { onAction(action) }
+                .testTag("overlay_answer_row_action"), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { AnswerRow(row) }
+                Text("↗", style = type.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.padding(start = 12.dp))
+              }
             }
           }
         }
