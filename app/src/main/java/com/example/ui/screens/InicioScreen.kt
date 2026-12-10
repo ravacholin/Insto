@@ -1,21 +1,36 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -27,10 +42,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.NonRestartableComposable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -38,8 +60,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -58,16 +95,28 @@ import com.example.ui.MainViewModel
 import com.example.ui.NowStrip
 import com.example.ui.RecentActions
 import com.example.ui.components.SettingsDescription
-import com.example.ui.components.SettingsGroupHeader
-import com.example.ui.components.StrikeText
 import com.example.ui.components.TracedTextField
+import com.example.ui.theme.Cascade
+import com.example.ui.theme.cascadeIn
 import com.example.ui.theme.HoldToConfirmButton
+import com.example.ui.theme.InstoIndication
+import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.rememberCascade
+import com.example.ui.theme.rememberReducedMotion
 import com.example.ui.theme.IconButton
 import com.example.ui.theme.TextButton
 import com.example.ui.theme.scrollFade
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 
 /** Inicio's sections (1.63.0): plain words in a row, like the rest of Insto; the active one is kept across rotation. */
 enum class InicioTab(val label: String) {
@@ -100,16 +149,39 @@ fun InicioScreen(
   /** A section to open, from a search result or a request («abrí mis notas»). */
   tabRequest: MutableState<InicioTab?>,
 ) {
-  var tab by rememberSaveable { mutableStateOf(InicioTab.INICIO) }
-  LaunchedEffect(tabRequest.value) { tabRequest.value?.let { tab = it; tabRequest.value = null } }
+  val pager = rememberPagerState { InicioTab.entries.size }
+  val reduced = rememberReducedMotion()
+  val scope = rememberCoroutineScope()
+  suspend fun select(tab: InicioTab) {
+    if (reduced) pager.scrollToPage(tab.ordinal)
+    else pager.animateScrollToPage(tab.ordinal, animationSpec = tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
+  }
+  LaunchedEffect(tabRequest.value) {
+    tabRequest.value?.let {
+      select(it)
+      tabRequest.value = null
+    }
+  }
   var query by rememberSaveable { mutableStateOf("") }
   var searching by rememberSaveable { mutableStateOf(false) }
-  // One scroll position per section, kept while switching and across rotation (saveable).
-  val scrolls = InicioTab.entries.map { rememberScrollState() }
+  var destination by rememberSaveable { mutableStateOf<String?>(null) }
+  // One saveable scroll position per tab (1.63.0).
+  val lists = InicioTab.entries.map { rememberLazyListState() }
   val searchScroll = rememberScrollState()
-  // The local sections read again after a result, a return to the front, or one of their own changes.
-  var local by remember { mutableIntStateOf(0) }
-  val revision = Triple(resumed, state.resultCard?.id, local)
+  var decisionsChanged by remember { mutableIntStateOf(0) }
+  val settled = pager.settledPage
+  var lastResult by remember { mutableLongStateOf(state.resultCard?.id ?: 0L) }
+  LaunchedEffect(state.resultCard?.id) { state.resultCard?.id?.let { lastResult = it } }
+  val expanded by remember(motion, reduced) { derivedStateOf { reduced || motion.progress >= 1f } }
+  var entered by rememberSaveable { mutableStateOf(expanded) }
+  LaunchedEffect(expanded) { if (expanded) entered = true }
+  val showSections = expanded || entered && motion.arrivalTarget != 1f
+  val cascade = if (showSections) rememberCascade(settled) else Cascade.Still
+  val date = rememberInicioDate(resumed)
+  val homeVisible = settled == InicioTab.INICIO.ordinal && !(searching && query.isNotBlank())
+  val day = rememberDay(homeVisible, resumed, date)
+  val notes = rememberInicioNotes(settled == InicioTab.NOTAS.ordinal && !(searching && query.isNotBlank()), resumed)
+
   AssistSurface(
     viewModel = viewModel,
     state = state,
@@ -121,16 +193,20 @@ fun InicioScreen(
     motion = motion,
     layout = PanelLayout.FULL,
     fullHeader = {
-      InicioTopBar(
-        searching = searching,
-        query = query,
-        onQuery = { query = it },
-        onSearch = { searching = true },
-        onCloseSearch = { searching = false; query = "" },
-        onSettings = { onOpenSettings(null) },
-        canCollapse = canCollapse,
-        onCollapse = onCollapse,
-      )
+      Box(Modifier.inicioExpand(motion, reduced)) {
+        InicioTopBar(
+          searching = searching,
+          query = query,
+          onQuery = { query = it },
+          onSearch = { searching = true; destination = null },
+          onCloseSearch = { searching = false; query = "" },
+          onSettings = { onOpenSettings(null) },
+          canCollapse = canCollapse,
+          onCollapse = onCollapse,
+          motion = motion,
+          reduced = reduced,
+        )
+      }
     },
     fullContent = {
       if (searching && query.isNotBlank()) {
@@ -138,26 +214,40 @@ fun InicioScreen(
           GlobalSearchResults(query, onOpen = { hit ->
             searching = false; query = ""
             when (hit) {
-              is SearchHit.Section -> tab = hit.tab
+              is SearchHit.Section -> {
+                destination = hit.key
+                scope.launch { select(hit.tab) }
+              }
               is SearchHit.Setting -> onOpenSettings(hit.key)
-              is SearchHit.Example -> { viewModel.prefillFloatingText(hit.text) }
+              is SearchHit.Example -> viewModel.prefillFloatingText(hit.text, requestFocus = true)
             }
           })
         }
       } else {
-        InicioTabs(tab) { tab = it }
-        val scroll = scrolls[tab.ordinal]
-        Column(
-          Modifier.fillMaxSize().scrollFade(scroll).verticalScroll(scroll).padding(top = 8.dp),
-          verticalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-          when (tab) {
-            InicioTab.INICIO -> MainSection(viewModel, state, revision) { local++ }
-            InicioTab.NOTAS -> NotesSection(revision)
-            InicioTab.RUTINAS -> RoutinesSection(viewModel, state, revision)
-            InicioTab.INSTINCT -> InstinctSection(revision, onOpenSettings) { local++ }
-            InicioTab.APRENDER -> LearnSection(viewModel, state)
+        Box(Modifier.inicioExpand(motion, reduced)) {
+          InicioTabs(pager) { tab ->
+            destination = null
+            scope.launch { select(tab) }
           }
+        }
+        HorizontalPager(state = pager, modifier = Modifier.fillMaxSize().padding(top = 8.dp),
+          key = { InicioTab.entries[it].name }) { page ->
+          val tab = InicioTab.entries[page]
+          val active = page == settled
+          val rows = InicioRows()
+          when (tab) {
+            InicioTab.INICIO -> MainSection(rows, viewModel, state, active, resumed, date, day, decisionsChanged,
+              changed = { decisionsChanged++ }, motion = motion, reduced = reduced)
+            InicioTab.NOTAS -> NotesSection(rows, notes)
+            InicioTab.RUTINAS -> RoutinesSection(rows, viewModel, state, active, resumed, lastResult)
+            InicioTab.INSTINCT -> InstinctSection(rows, active, Triple(resumed, lastResult, decisionsChanged),
+              onOpenSettings) { decisionsChanged++ }
+            InicioTab.APRENDER -> LearnSection(rows, viewModel, state, active, resumed)
+          }
+          InicioList(rows, lists[page], if (active) cascade else Cascade.Still,
+            showSections = showSections, active = active, target = destination, onReached = { reached ->
+              if (destination == reached) destination = null
+            })
         }
       }
     },
@@ -174,24 +264,45 @@ private fun InicioTopBar(
   onSettings: () -> Unit,
   canCollapse: Boolean,
   onCollapse: () -> Unit,
+  motion: PanelMotion,
+  reduced: Boolean,
 ) {
-  // From the pill: a swipe down on the top bar takes Inicio back to it, past 64 dp.
-  val collapse = if (!canCollapse) Modifier else Modifier.pointerInput(Unit) {
+  val collapseNow by rememberUpdatedState(onCollapse)
+  val scope = rememberCoroutineScope()
+  // 1.63.0: only the top bar tracks the downward return gesture.
+  val collapse = if (!canCollapse) Modifier else Modifier.pointerInput(motion, reduced) {
     var dragged = 0f
-    detectVerticalDragGestures(onDragStart = { dragged = 0f }, onDragEnd = { if (dragged > 64.dp.toPx()) onCollapse() }) { change, amount ->
+    var reset: kotlinx.coroutines.Job? = null
+    fun settle() {
+      if (reduced) return
+      reset = scope.launch {
+        val preview = motion.progress
+        motion.arrivalTarget = null
+        motion.dragProgress = 0f
+        motion.expand.snapTo(preview)
+        motion.expand.animateTo(1f, tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
+      }
+    }
+    detectVerticalDragGestures(
+      onDragStart = { reset?.cancel(); dragged = 0f },
+      onDragEnd = { if (dragged > 64.dp.toPx()) collapseNow() else settle() },
+      onDragCancel = { settle() },
+    ) { change, amount ->
       dragged += amount
+      if (!reduced) motion.dragProgress = PanelMotion.easeBack(dragged / 160.dp.toPx()) * 0.3f
       change.consume()
     }
   }
   Column(collapse.fillMaxWidth().testTag("inicio_top_bar")) {
-    if (canCollapse) Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
-      // The handle: the pill's top edge, now at the top of the screen.
-      Box(Modifier.size(width = 32.dp, height = 3.dp)
-        .then(Modifier.padding(0.dp))
-        .clickable(onClickLabel = "Volver al panel", onClick = onCollapse)
-        .testTag("inicio_collapse_handle")) {
-        HorizontalDivider(thickness = 3.dp, color = MaterialTheme.colorScheme.outline)
-      }
+    if (canCollapse) Box(
+      Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(
+        interactionSource = remember { MutableInteractionSource() },
+        indication = remember { InstoIndication() },
+        onClickLabel = "Volver al panel", onClick = onCollapse,
+      ).testTag("inicio_collapse_handle"),
+      contentAlignment = Alignment.Center,
+    ) {
+      HorizontalDivider(Modifier.width(32.dp), thickness = 3.dp, color = MaterialTheme.colorScheme.outline)
     }
     Row(verticalAlignment = Alignment.CenterVertically) {
       if (searching) {
@@ -213,45 +324,190 @@ private fun InicioTopBar(
 }
 
 @Composable
-private fun InicioTabs(selected: InicioTab, onSelect: (InicioTab) -> Unit) {
+private fun InicioTabs(pager: PagerState, onSelect: (InicioTab) -> Unit) {
   val colors = MaterialTheme.colorScheme
-  Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-    InicioTab.entries.forEach { t ->
-      val active = t == selected
-      Text(
-        t.label,
-        style = MaterialTheme.typography.labelLarge,
-        fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-        color = if (active) colors.onSurface else colors.onSurfaceVariant,
-        modifier = Modifier.heightIn(min = 40.dp).clickable(
-          interactionSource = remember { MutableInteractionSource() },
-          indication = remember { com.example.ui.theme.InstoIndication() },
-        ) { onSelect(t) }.padding(vertical = 10.dp).testTag("inicio_tab_${t.name.lowercase()}"),
-      )
+  val reduced = rememberReducedMotion()
+  val scroll = rememberScrollState()
+  val density = LocalDensity.current
+  val bounds = remember { mutableStateMapOf<Int, Rect>() }
+  val measurer = rememberTextMeasurer()
+  val style = MaterialTheme.typography.labelLarge
+  LaunchedEffect(pager, scroll, reduced, density) {
+    snapshotFlow { bounds[pager.currentPage] to scroll.viewportSize }.collectLatest { (tab, viewport) ->
+      if (tab == null || viewport == 0) return@collectLatest
+      val inset = with(density) { 16.dp.toPx() }
+      val left = (tab.left - inset).toInt()
+      val right = (tab.right + inset).toInt()
+      val to = when {
+        left < scroll.value -> left
+        right > scroll.value + viewport -> right - viewport
+        else -> scroll.value
+      }.coerceIn(0, scroll.maxValue)
+      if (reduced) scroll.scrollTo(to)
+      else scroll.animateScrollTo(to, tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
+    }
+  }
+  Row(
+    Modifier.fillMaxWidth().padding(vertical = 4.dp)
+      .scrollFade(scroll, horizontal = true).horizontalScroll(scroll)
+      .drawBehind {
+        val position = if (reduced) pager.currentPage.toFloat() else pager.currentPage + pager.currentPageOffsetFraction
+        val start = position.toInt().coerceIn(InicioTab.entries.indices)
+        val first = bounds[start] ?: return@drawBehind
+        val next = bounds[start + 1] ?: first
+        val fraction = (position - start).coerceIn(0f, 1f)
+        val x = androidx.compose.ui.util.lerp(first.left, next.left, fraction)
+        val width = androidx.compose.ui.util.lerp(first.width, next.width, fraction)
+        val line = 1.dp.toPx()
+        drawRect(colors.onSurface, Offset(x, size.height - line), Size(width, line))
+      },
+    horizontalArrangement = Arrangement.spacedBy(14.dp),
+  ) {
+    InicioTab.entries.forEachIndexed { index, tab ->
+      val active = index == pager.currentPage
+      val width = remember(tab, style, measurer) {
+        measurer.measure(tab.label, style.copy(fontWeight = FontWeight.SemiBold), maxLines = 1).size.width
+      }
+      Box(
+        Modifier.width(with(density) { width.toDp() }).heightIn(min = 40.dp)
+          .onGloballyPositioned { coordinates ->
+            val at = coordinates.positionInParent().x
+            bounds[index] = Rect(at, 0f, at + coordinates.size.width, 0f)
+          }
+          .semantics { selected = active }
+          .clickable(interactionSource = remember { MutableInteractionSource() },
+            indication = remember { InstoIndication() }, role = Role.Tab) { onSelect(tab) }
+          .padding(vertical = 10.dp).testTag("inicio_tab_${tab.name.lowercase()}"),
+        contentAlignment = Alignment.Center,
+      ) {
+        Text(tab.label, style = style, maxLines = 1, softWrap = false,
+          fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
+          color = if (active) colors.onSurface else colors.onSurfaceVariant)
+      }
     }
   }
 }
 
+internal class InicioRows {
+  data class Row(
+    val key: String, val cascade: Boolean, val gap: Boolean, val aliases: List<String>, val content: @Composable () -> Unit,
+  )
+  val items = mutableListOf<Row>()
+
+  fun row(
+    key: String, cascade: Boolean = true, gap: Boolean = true, aliases: List<String> = emptyList(), content: @Composable () -> Unit,
+  ) {
+    items += Row(key, cascade, gap, aliases, content)
+  }
+}
+
+@Composable
+private fun InicioList(
+  rows: InicioRows, list: LazyListState, cascade: Cascade, showSections: Boolean, active: Boolean,
+  target: String?, onReached: (String) -> Unit,
+) {
+  val reduced = rememberReducedMotion()
+  val highlight = MaterialTheme.colorScheme.surfaceVariant
+  val surface = MaterialTheme.colorScheme.surface
+  val outline = MaterialTheme.colorScheme.outline
+  val shape = MaterialTheme.shapes.medium
+  val logStart = rows.items.indexOfFirst { it.key == LOG_HEADER }
+  val logEnd = rows.items.indexOfFirst { it.key == LOG_FOOTER }
+  val targetIndex = rows.items.indexOfFirst { it.key == target || target in it.aliases }
+  val revealed = remember(cascade) { hashSetOf<String>() }
+  var marked by remember { mutableStateOf<String?>(null) }
+  val tint = remember { Animatable(0f) }
+  LaunchedEffect(active, target, targetIndex, reduced) {
+    if (!active || target == null || targetIndex < 0) return@LaunchedEffect
+    snapshotFlow { list.layoutInfo.totalItemsCount }.first { it == rows.items.size }
+    if (reduced) list.scrollToItem(targetIndex)
+    else list.animateScrollToItem(targetIndex)
+    if (!reduced) marked = rows.items[targetIndex].key
+    onReached(target)
+  }
+  LaunchedEffect(marked, reduced) {
+    if (marked == null) return@LaunchedEffect
+    if (!reduced) {
+      tint.snapTo(1f)
+      tint.animateTo(0f, tween(1200, easing = InstoMotion.Exit))
+    }
+    marked = null
+  }
+  LazyColumn(
+    Modifier.fillMaxSize().scrollFade(list).drawBehind {
+      if (logStart < 0) return@drawBehind
+      // 1.63.0: one Bitácora surface across independent lazy rows.
+      val entries = list.layoutInfo.visibleItemsInfo
+      val first = entries.firstOrNull { it.index in logStart..logEnd } ?: return@drawBehind
+      val last = entries.last { it.index in logStart..logEnd }
+      val top = if (first.index == logStart) first.offset.toFloat() else -size.height
+      val bottom = if (last.index == logEnd) (last.offset + last.size).toFloat() else 2 * size.height
+      val border = 1.dp.toPx()
+      if (bottom <= top + border || size.width <= border) return@drawBehind
+      translate(left = border / 2, top = top + border / 2) {
+        val card = shape.createOutline(Size(size.width - border, bottom - top - border), layoutDirection, this)
+        drawOutline(card, surface)
+        drawOutline(card, outline, style = Stroke(border))
+      }
+    },
+    state = list,
+  ) {
+    itemsIndexed(rows.items, key = { _, row -> row.key }) { index, row ->
+      val reveal = remember(cascade, row.key, showSections) {
+        showSections && row.cascade && index < Cascade.MAX_DELAYED && revealed.add(row.key)
+      }
+      Box(
+        Modifier.fillMaxWidth()
+          .then(if (row.gap) Modifier.padding(bottom = 16.dp) else Modifier)
+          .then(if (reveal) Modifier.cascadeIn(cascade, index) else Modifier)
+          .then(if (row.cascade && !showSections) Modifier.graphicsLayer { alpha = 0f } else Modifier)
+          .drawBehind { if (marked == row.key && !reduced) drawRect(highlight, alpha = tint.value) },
+      ) {
+        row.content()
+      }
+    }
+  }
+}
+
+private fun Modifier.inicioExpand(motion: PanelMotion, reduced: Boolean): Modifier =
+  if (reduced) this else graphicsLayer {
+    val progress = motion.progress
+    val start = if (motion.arrivalTarget == 1f) PanelMotion.TO_HOME else 0.65f
+    alpha = ((progress - start) / (1f - start)).coerceIn(0f, 1f)
+    translationY = (1f - alpha) * 12.dp.toPx()
+  }
+
 // ---- Inicio ----
 
 @Composable
-private fun MainSection(viewModel: MainViewModel, state: FloatingAssistantState, revision: Any, changed: () -> Unit) {
-  DayHeader(viewModel)
-  DecideStrip(viewModel, state, revision, changed)
-  // «Ahora», open: the session's own strip (the same items and controls as the pill's line), without the pending
-  // requests, which «Para decidir» offers.
-  val now = state.now.filter { it.kind != NowStrip.Kind.PENDING }
-  if (now.isNotEmpty()) Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-    SectionLabel("AHORA")
-    com.example.ui.components.NowStripView(now, expanded = true, actions = com.example.ui.components.NowStripActions(
-      onToggle = {}, onAct = { item -> viewModel.runNowItem(item) {} }, onDiscard = viewModel::discardNowItem),
-      enabled = state.mode == FloatingMode.IDLE || state.mode == FloatingMode.TYPING)
+@NonRestartableComposable
+private fun MainSection(
+  rows: InicioRows, viewModel: MainViewModel, state: FloatingAssistantState, active: Boolean,
+  resumed: Int, date: LocalDate, day: DayView?, decisionsChanged: Int, changed: () -> Unit,
+  motion: PanelMotion, reduced: Boolean,
+) {
+  val history = rememberInicioHistory(active, resumed, date)
+  val decisions = rememberDecisions(active, resumed, date, decisionsChanged, history?.unverified.orEmpty())
+  rows.row("day", cascade = false, gap = false) {
+    Box(Modifier.inicioExpand(motion, reduced).padding(bottom = 16.dp)) { DayHeader(viewModel, day) }
   }
-  // A follow-up conversation in course: a thread above the log.
-  if (state.followUp) Text("Seguimos con lo anterior: «${state.transcript ?: state.status.orEmpty()}»",
-    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = Modifier.testTag("inicio_follow_up"))
-  LogSection(viewModel, state, revision, changed)
+  val decisionScope = rememberCoroutineScope()
+  rows.row("decisions", gap = false) { DecideStrip(viewModel, state, decisions, decisionScope, changed) }
+  val now = state.now.filter { it.kind != NowStrip.Kind.PENDING }
+  if (now.isNotEmpty()) rows.row("now") {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      SectionLabel("AHORA")
+      com.example.ui.components.NowStripView(now, expanded = true, actions = com.example.ui.components.NowStripActions(
+        onToggle = {}, onAct = { item -> viewModel.runNowItem(item) {} }, onDiscard = viewModel::discardNowItem),
+        enabled = state.mode == FloatingMode.IDLE || state.mode == FloatingMode.TYPING)
+    }
+  }
+  if (state.followUp) rows.row("follow_up") {
+    Text("Seguimos con lo anterior: «${state.transcript ?: state.status.orEmpty()}»",
+      style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+      modifier = Modifier.testTag("inicio_follow_up"))
+  }
+  LogSection(rows, viewModel, state, history?.recent)
 }
 
 @Composable
@@ -259,99 +515,195 @@ private fun SectionLabel(text: String) {
   Text(text, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
-/** What [DayHeader] shows: the local summary first, the SMN when it answers. */
-private data class DayView(val today: InfoAnswer, val tomorrow: String?, val holiday: String?, val weatherLoaded: Boolean)
-
-/**
- * «¿Cómo viene el día?», compact (1.63.0): the same summary as the pill's ([com.example.ui.DayBriefingPanel.build]),
- * its first lines only; a touch opens it whole. Before any data a fixed-height line keeps the place.
- */
+/** 1.63.0: a local midnight boundary, including short and long days. */
 @Composable
-private fun DayHeader(viewModel: MainViewModel) {
-  val context = LocalContext.current.applicationContext as android.app.Application
-  var view by remember { mutableStateOf<DayView?>(null) }
-  var open by rememberSaveable { mutableStateOf(false) }
-  LaunchedEffect(Unit) {
-    val sources = withContext(Dispatchers.IO) { runCatching { com.example.phone.DayBriefingSources.read(context) }.getOrNull() }
-      ?: com.example.phone.DayBriefing.Sources()
-    val holiday = withContext(Dispatchers.IO) { runCatching { holidayLine(context) }.getOrNull() }
-    view = DayView(com.example.ui.DayBriefingPanel.build(BriefingDay.TODAY, sources, null), null, holiday, false)
-    // The SMN after the layout, in the background: the place for its lines is already there.
-    val weather = com.example.phone.weather.DeviceWeatherQueries.of(context)
-    val today = runCatching {
-      weather.answer(com.example.phone.WeatherIntentParser.forecastCommand(com.example.phone.WeatherIntentParser.TODAY))
-    }.getOrNull()
-    val tomorrow = runCatching {
-      weather.answer(com.example.phone.WeatherIntentParser.forecastCommand(com.example.phone.WeatherIntentParser.TOMORROW))
-    }.getOrNull()
-    view = DayView(com.example.ui.DayBriefingPanel.build(BriefingDay.TODAY, sources, today),
-      com.example.ui.DayBriefingPanel.line(tomorrow), holiday, true)
+private fun rememberInicioDate(resumed: Int): LocalDate {
+  var date by remember { mutableStateOf(LocalDate.now()) }
+  LaunchedEffect(resumed) {
+    while (true) {
+      val zone = ZoneId.systemDefault()
+      val now = Instant.now()
+      date = now.atZone(zone).toLocalDate()
+      val midnight = date.plusDays(1).atStartOfDay(zone).toInstant()
+      delay((midnight.toEpochMilli() - now.toEpochMilli()).coerceAtLeast(1L))
+    }
   }
+  return date
+}
+
+private data class DayView(val today: InfoAnswer, val tomorrow: String?, val holiday: String?, val weatherLoaded: Boolean)
+private data class DayWeather(
+  val date: LocalDate,
+  val readAt: Long,
+  val today: com.example.phone.weather.SmnWeatherReply?,
+  val tomorrow: com.example.phone.weather.SmnWeatherReply?,
+)
+
+private const val WEATHER_INTERVAL = 30 * 60_000L
+
+@Composable
+private fun rememberDay(active: Boolean, resumed: Int, date: LocalDate): DayView? {
+  val context = LocalContext.current.applicationContext
+  var view by remember { mutableStateOf<DayView?>(null) }
+  var forecast by remember { mutableStateOf<DayWeather?>(null) }
+  LaunchedEffect(active, resumed, date) {
+    if (!active) return@LaunchedEffect
+    while (true) {
+      val (sources, holiday) = withContext(Dispatchers.IO) {
+        runCatching { com.example.phone.DayBriefingSources.read(context) }.getOrDefault(com.example.phone.DayBriefing.Sources()) to
+          runCatching { holidayLine(context, date) }.getOrNull()
+      }
+      fun shown(weather: DayWeather?) = DayView(com.example.ui.DayBriefingPanel.build(BriefingDay.TODAY, sources, weather?.today),
+        com.example.ui.DayBriefingPanel.line(weather?.tomorrow), holiday, weather != null)
+      val cached = forecast?.takeIf { it.date == date }
+      if (view == null) view = shown(cached)
+      val elapsed = android.os.SystemClock.elapsedRealtime()
+      val fresh = cached?.takeIf { elapsed - it.readAt < WEATHER_INTERVAL }
+      val current = fresh ?: coroutineScope {
+        val weather = com.example.phone.weather.DeviceWeatherQueries.of(context)
+        suspend fun read(day: String): com.example.phone.weather.SmnWeatherReply? = try {
+          weather.answer(com.example.phone.WeatherIntentParser.forecastCommand(day))
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        }
+        val today = async { read(com.example.phone.WeatherIntentParser.TODAY) }
+        val tomorrow = async { read(com.example.phone.WeatherIntentParser.TOMORROW) }
+        val todayReply = today.await()
+        val tomorrowReply = tomorrow.await()
+        DayWeather(date, android.os.SystemClock.elapsedRealtime(), todayReply, tomorrowReply)
+      }
+      forecast = current
+      view = shown(current)
+      delay((WEATHER_INTERVAL - (android.os.SystemClock.elapsedRealtime() - current.readAt)).coerceAtLeast(1L))
+    }
+  }
+  return view
+}
+
+/** Compact briefing (1.63.0); the three summary lines keep their height while data is refreshed. */
+@Composable
+private fun DayHeader(viewModel: MainViewModel, shown: DayView?) {
+  val reduced = rememberReducedMotion()
+  var open by rememberSaveable { mutableStateOf(false) }
   val colors = MaterialTheme.colorScheme
   Column(
-    Modifier.fillMaxWidth().animateContentSize().clickable(
+    Modifier.fillMaxWidth()
+      .then(if (reduced) Modifier else Modifier.animateContentSize(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)))
+      .clickable(
       interactionSource = remember { MutableInteractionSource() },
       indication = remember { com.example.ui.theme.InstoIndication() },
       onClickLabel = if (open) "Achicar" else "Ver el día completo",
     ) { open = !open }.testTag("inicio_day"),
     verticalArrangement = Arrangement.spacedBy(2.dp),
   ) {
-    val shown = view
     SectionLabel("HOY")
-    // Three lines are always reserved, so the SMN's arrival never moves what is below.
     Column(Modifier.heightIn(min = 64.dp)) {
-      if (shown == null) Text("…", style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
-      else {
-        Text(shown.today.headline ?: shown.today.label, style = MaterialTheme.typography.titleMedium, maxLines = 1,
-          overflow = TextOverflow.Ellipsis)
-        val first = shown.today.rows.firstOrNull()
-        Text(listOfNotNull(shown.today.caption, first?.let { listOfNotNull(it.lead, it.text).joinToString(" ").trim() }).joinToString(" · ").ifBlank {
-          if (shown.weatherLoaded) "Sin pronóstico del SMN por ahora." else "Esperando al SMN…" },
-          style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(listOfNotNull(shown.holiday, shown.tomorrow?.let { "Mañana: $it" }).joinToString(" · ").ifBlank { " " },
-          style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-      }
+      Text(shown?.today?.let { it.headline ?: it.label } ?: "…", style = MaterialTheme.typography.titleMedium,
+        color = if (shown == null) colors.onSurfaceVariant else colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      val first = shown?.today?.rows?.firstOrNull()
+      val summary = listOfNotNull(shown?.today?.caption,
+        first?.let { listOfNotNull(it.lead, it.text).joinToString(" ").trim() }).joinToString(" · ")
+      Text(summary.ifBlank { if (shown?.weatherLoaded == true) "Sin pronóstico del SMN por ahora." else "Esperando al SMN…" },
+        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+      Text(listOfNotNull(shown?.holiday, shown?.tomorrow?.let { "Mañana: $it" }).joinToString(" · ").ifBlank { " " },
+        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
-    AnimatedVisibility(open && shown != null) {
-      shown?.let { com.example.ui.components.AnswerCard(it.today, onClose = { open = false }, onAction = viewModel::runInfoAction) }
+    if (open && shown != null) {
+      com.example.ui.components.AnswerCard(shown.today, onClose = { open = false }, onAction = viewModel::runInfoAction)
     }
   }
 }
 
 /** Today or tomorrow as a holiday or a non-working day, from the cached list only (no network here). */
-private fun holidayLine(context: android.content.Context): String? {
-  val today = com.example.phone.HolidayStore.today()
+private fun holidayLine(context: android.content.Context, today: LocalDate): String? {
   val list = com.example.phone.HolidayStore.read(context, today.year).list
   com.example.phone.Holidays.on(list, today).firstOrNull()?.let { return "Hoy: ${it.name} (${it.kind.label.lowercase()})" }
-  com.example.phone.Holidays.on(list, today.plusDays(1)).firstOrNull()?.let { return "Mañana: ${it.name} (${it.kind.label.lowercase()})" }
+  val tomorrow = today.plusDays(1)
+  val tomorrowList = if (tomorrow.year == today.year) list else com.example.phone.HolidayStore.read(context, tomorrow.year).list
+  com.example.phone.Holidays.on(tomorrowList, tomorrow).firstOrNull()?.let { return "Mañana: ${it.name} (${it.kind.label.lowercase()})" }
   return null
 }
 
 /** One thing waiting for the person in «Para decidir». */
-private data class Decision(val key: String, val title: String, val detail: String?, val actions: List<Pair<String, () -> Unit>>)
+private data class Decision(
+  val title: String, val detail: String?, val actions: List<Pair<String, () -> Unit>>,
+)
+
+private const val UNVERIFIED_KEEP = 24 * 3_600_000L
+
+private class DecisionDismissals(context: android.content.Context) {
+  private val file = java.io.File(context.noBackupFilesDir, "inicio-dismissals.json")
+
+  /** 1.63.0: discard only the local decisions that have no owner of their own. */
+  fun read(now: Long, dismissal: Pair<String, Long>? = null): Map<String, Long> =
+    synchronized(com.example.phone.DurableFiles.lockFor(file)) {
+      val saved = com.example.phone.DurableFiles.readOrSetAside(file, emptyMap<String, Long>()) { text ->
+        val json = org.json.JSONObject(text)
+        json.keys().asSequence().associateWith { json.getLong(it) }
+      }
+      val current = (if (dismissal == null) saved else saved + dismissal).filterValues { it > now }
+      if (current != saved) com.example.phone.DurableFiles.writeSetting(file,
+        current.takeIf { it.isNotEmpty() }?.let { org.json.JSONObject(it).toString() })
+      current
+    }
+}
 
 /** The local facts «Para decidir» is built from, read off the main thread. */
 private data class DecideSources(
   val questions: List<com.example.phone.InstinctQuestionNotifications.Open> = emptyList(),
   val proposals: List<com.example.phone.ProposalBook.Proposal> = emptyList(),
   val unverified: List<PanelHistory.Entry> = emptyList(),
-  val workdayWithoutAlarm: Boolean = false,
+  val workdayWithoutAlarm: LocalDate? = null,
+  val dismissed: Map<String, Long> = emptyMap(),
 )
 
-private fun readDecideSources(context: android.content.Context, now: Long): DecideSources {
-  val questions = runCatching { com.example.phone.InstinctQuestionNotifications.open(context) }.getOrDefault(emptyList())
-  val proposals = runCatching { com.example.phone.InstinctProposalCenter.book.pending() }.getOrDefault(emptyList())
-  val unverified = runCatching {
-    PanelHistory.recent(context, 20).filter {
-      it.verdict == com.example.phone.OutcomeVerdict.INDETERMINATE && now - it.at < 24 * 3_600_000L
-    }.take(3)
-  }.getOrDefault(emptyList())
-  return DecideSources(questions, proposals, unverified, workdayWithoutAlarm(context))
+@Composable
+private fun rememberDecisions(
+  active: Boolean, resumed: Int, date: LocalDate, changed: Int, history: List<PanelHistory.Entry>,
+): DecideSources {
+  val context = LocalContext.current.applicationContext
+  var local by remember { mutableStateOf(DecideSources()) }
+  var alarmChanged by remember { mutableIntStateOf(0) }
+  DisposableEffect(active, context) {
+    if (!active) return@DisposableEffect onDispose {}
+    val receiver = object : android.content.BroadcastReceiver() {
+      override fun onReceive(context: android.content.Context, intent: android.content.Intent) { alarmChanged++ }
+    }
+    androidx.core.content.ContextCompat.registerReceiver(context, receiver,
+      android.content.IntentFilter(android.app.AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED),
+      androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+    onDispose { context.unregisterReceiver(receiver) }
+  }
+  LaunchedEffect(active, resumed, date, changed, alarmChanged) {
+    if (!active) return@LaunchedEffect
+    local = withContext(Dispatchers.IO) {
+      DecideSources(
+        questions = runCatching { com.example.phone.InstinctQuestionNotifications.open(context) }.getOrDefault(emptyList()),
+        proposals = runCatching { com.example.phone.InstinctProposalCenter.book.pending() }.getOrDefault(emptyList()),
+        workdayWithoutAlarm = date.takeIf { workdayWithoutAlarm(context, it.plusDays(1)) },
+        dismissed = runCatching { DecisionDismissals(context).read(System.currentTimeMillis()) }.getOrDefault(emptyMap()),
+      )
+    }
+  }
+  var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+  LaunchedEffect(active, resumed, history) {
+    if (!active) return@LaunchedEffect
+    while (true) {
+      now = System.currentTimeMillis()
+      val next = history.asSequence().map { it.at + UNVERIFIED_KEEP }.filter { it > now }.minOrNull() ?: break
+      delay(next - now)
+    }
+  }
+  return local.copy(
+    unverified = history.filter { now - it.at < UNVERIFIED_KEEP && "u:${it.id}" !in local.dismissed }.take(3),
+    workdayWithoutAlarm = local.workdayWithoutAlarm?.takeIf { it == date },
+  )
 }
 
 /** Tomorrow is a working day (Monday to Friday and no holiday in the cached list) and no alarm rings tomorrow. */
-private fun workdayWithoutAlarm(context: android.content.Context): Boolean = runCatching {
-  val tomorrow = com.example.phone.HolidayStore.today().plusDays(1)
+private fun workdayWithoutAlarm(context: android.content.Context, tomorrow: LocalDate): Boolean = runCatching {
   if (tomorrow.dayOfWeek == java.time.DayOfWeek.SATURDAY || tomorrow.dayOfWeek == java.time.DayOfWeek.SUNDAY) return false
   val list = com.example.phone.HolidayStore.read(context, tomorrow.year).list
   if (com.example.phone.Holidays.on(list, tomorrow).any { it.kind.holiday }) return false
@@ -365,43 +717,45 @@ private fun workdayWithoutAlarm(context: android.content.Context): Boolean = run
  * is notified and nothing is sent by WhatsApp from here.
  */
 @Composable
-private fun DecideStrip(viewModel: MainViewModel, state: FloatingAssistantState, revision: Any, changed: () -> Unit) {
+private fun DecideStrip(
+  viewModel: MainViewModel, state: FloatingAssistantState, sources: DecideSources, scope: kotlinx.coroutines.CoroutineScope, changed: () -> Unit,
+) {
   val context = LocalContext.current.applicationContext
-  val scope = rememberCoroutineScope()
-  var sources by remember { mutableStateOf(DecideSources()) }
-  var dismissed by rememberSaveable { mutableStateOf(listOf<String>()) }
-  LaunchedEffect(revision) {
-    sources = withContext(Dispatchers.IO) { readDecideSources(context, System.currentTimeMillis()) }
-  }
   fun background(block: () -> Unit) = scope.launch { withContext(Dispatchers.IO) { runCatching(block) }; changed() }
+  fun dismiss(key: String, until: Long) {
+    background { DecisionDismissals(context).read(System.currentTimeMillis(), key to until) }
+  }
   val items = buildList {
     sources.questions.forEach { open ->
       val q = open.question
       val choices: List<Pair<String, () -> Unit>> =
         if (open.preview) listOf("Ver" to { background { com.example.phone.InstinctQuestionNotifications.approve(context, open.id) } })
         else q.options.mapIndexed { i, label -> label to { background { com.example.phone.InstinctQuestionNotifications.answer(context, open.id, i) } } }
-      add(Decision("q:${open.id}", "Instinct pregunta: ${q.text}", null,
+      add(Decision("Instinct pregunta: ${q.text}", null,
         choices + ("Descartar" to { background { com.example.phone.InstinctQuestionNotifications.discard(context, open.id) } })))
     }
     sources.proposals.forEach { p ->
-      add(Decision("p:${p.id}", "Propuesta de Instinct: ${p.summary}", p.order.take(80),
+      add(Decision("Propuesta de Instinct: ${p.summary}", p.order.take(80),
         listOf("Confirmar" to { viewModel.confirmInstinctProposalFromNotification(p.id, p.token); changed() },
           "Descartar" to { background { com.example.phone.InstinctProposalCenter.discard(context, p.id) } })))
     }
     state.pendingRequest?.let { pending ->
-      add(Decision("r:${pending.id}", pending.text, "Quedó sin hacer, sin conexión.",
+      add(Decision(pending.text, "Quedó sin hacer, sin conexión.",
         listOf("Hacer ahora" to { viewModel.runPendingRequest(pending.id) {} }, "Descartar" to { viewModel.discardPendingRequest(pending.id) })))
     }
     sources.unverified.forEach { entry ->
-      add(Decision("u:${entry.id}", entry.summary, "No pude confirmar si se hizo.",
-        listOf("Revisar" to { viewModel.checkRecentAction(entry.id) })))
+      add(Decision(entry.summary, "No pude confirmar si se hizo.",
+        listOf("Revisar" to { viewModel.checkRecentAction(entry.id) },
+          "Descartar" to { dismiss("u:${entry.id}", entry.at + UNVERIFIED_KEEP) })))
     }
-    if (sources.workdayWithoutAlarm) add(Decision("alarm:${com.example.phone.HolidayStore.today()}",
-      "Mañana es laborable y no hay alarma", null,
-      listOf("Poner una" to { viewModel.prefillFloatingText("poné una alarma mañana a las ") })))
-  }.filter { it.key !in dismissed }
+    sources.workdayWithoutAlarm?.takeIf { "alarm:$it" !in sources.dismissed }?.let { date ->
+      add(Decision("Mañana es laborable y no hay alarma", null,
+        listOf("Poner una" to { viewModel.prefillFloatingText("poné una alarma mañana a las ", requestFocus = true) },
+          "Descartar" to { dismiss("alarm:$date", date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()) })))
+    }
+  }
   if (items.isEmpty()) return
-  Column(Modifier.fillMaxWidth().testTag("inicio_decide"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+  Column(Modifier.fillMaxWidth().padding(bottom = 16.dp).testTag("inicio_decide"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
     SectionLabel("PARA DECIDIR")
     items.forEach { d ->
       Column(Modifier.fillMaxWidth()) {
@@ -409,41 +763,71 @@ private fun DecideStrip(viewModel: MainViewModel, state: FloatingAssistantState,
         d.detail?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
           d.actions.forEach { (label, act) -> TextButton(onClick = act, modifier = Modifier.heightIn(min = 48.dp)) { Text(label) } }
-          if (d.actions.none { it.first == "Descartar" }) TextButton(onClick = { dismissed = dismissed + d.key },
-            modifier = Modifier.heightIn(min = 48.dp)) { Text("Descartar") }
         }
       }
     }
   }
 }
 
-/**
- * The Bitácora (1.63.0): the panel's history by day ([com.example.ui.RecentActionsModel], the same rows and the same
- * buttons as the pill's «Acciones recientes»), each with its collapsed «¿Por qué?».
- */
+private const val LOG_HEADER = "log_header"
+private const val LOG_FOOTER = "log_footer"
+
+private data class InicioHistory(val recent: RecentActions, val unverified: List<PanelHistory.Entry>)
+
 @Composable
-private fun LogSection(viewModel: MainViewModel, state: FloatingAssistantState, revision: Any, changed: () -> Unit) {
+private fun rememberInicioHistory(active: Boolean, resumed: Int, date: LocalDate): InicioHistory? {
   val context = LocalContext.current.applicationContext
-  var recent by remember { mutableStateOf<RecentActions?>(null) }
-  LaunchedEffect(revision, PanelHistory.revision) {
-    recent = withContext(Dispatchers.IO) {
-      runCatching {
-        com.example.ui.RecentActionsModel.build(PanelHistory.recent(context), PanelHistory.quickActions(context), System.currentTimeMillis())
-      }.getOrNull()
+  var history by remember { mutableStateOf<InicioHistory?>(null) }
+  LaunchedEffect(active, resumed, date) {
+    if (!active) return@LaunchedEffect
+    PanelHistory.updates.collectLatest {
+      history = withContext(Dispatchers.IO) {
+        runCatching {
+          val entries = PanelHistory.recent(context)
+          InicioHistory(com.example.ui.RecentActionsModel.build(entries, PanelHistory.quickActions(context), System.currentTimeMillis()),
+            entries.take(20).filter { it.verdict == com.example.phone.OutcomeVerdict.INDETERMINATE })
+        }.getOrNull()
+      }
     }
   }
-  val blocked = remember(state) { viewModel.structuredBlock() }
-  val base = com.example.ui.rememberRecentCallbacks(viewModel)
-  // Each change reads the log again; «Cerrar» has nothing to close here.
-  val callbacks = remember(base) {
-    com.example.ui.components.RecentActionsCallbacks(onClose = {},
-      onRepeat = base.onRepeat, onCheck = base.onCheck, onEdit = base.onEdit,
-      onPin = { base.onPin(it); changed() }, onRunQuick = base.onRunQuick, onUnpinQuick = { base.onUnpinQuick(it); changed() },
-      onDelete = { base.onDelete(it); changed() }, onClear = { base.onClear(); changed() })
+  return history
+}
+
+/** 1.63.0: lazy day headings and group rows, with the same controls as the pill. */
+@Composable
+@NonRestartableComposable
+private fun LogSection(rows: InicioRows, viewModel: MainViewModel, state: FloatingAssistantState, recent: RecentActions?) {
+  var editing by remember { mutableStateOf<RecentActions.Group?>(null) }
+  val readiness = viewModel.structuredReadiness(state)
+  val blocked = remember(readiness) { readiness.reason() }
+  val callbacks = com.example.ui.rememberRecentCallbacks(viewModel)
+  val shown = recent?.copy(blocked = blocked) ?: return
+  rows.row(LOG_HEADER, gap = false) {
+    Column(Modifier.fillMaxWidth().testTag("overlay_recent").padding(horizontal = 12.dp).padding(top = 8.dp),
+      verticalArrangement = Arrangement.spacedBy(6.dp)) {
+      com.example.ui.components.RecentActionsHeading(shown, callbacks, log = true)
+      Column { com.example.ui.components.RecentActionsQuickRows(shown, callbacks) }
+    }
   }
-  val shown = recent ?: return
-  com.example.ui.components.RecentActionsList(shown.copy(blocked = blocked), callbacks, log = true,
-    detail = { group -> WhyDetail(group, onRetry = { base.onRepeat(group.id) }) })
+  shown.days.forEach { day ->
+    rows.row("log:day:${day.label}", gap = false) {
+      Box(Modifier.padding(horizontal = 12.dp)) { com.example.ui.components.RecentActionsDay(day.label) }
+    }
+    day.groups.forEach { group ->
+      rows.row(group.id, gap = false, aliases = group.ids) {
+        Column(Modifier.padding(horizontal = 12.dp).padding(bottom = 6.dp)) {
+          com.example.ui.components.RecentActionsRow(group, blocked == null, callbacks, leaving = false) { editing = group }
+          WhyDetail(group, onRetry = { callbacks.onRepeat(group.id) })
+        }
+      }
+    }
+  }
+  rows.row(LOG_FOOTER, gap = false) {
+    Box(Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp)) {
+      com.example.ui.components.RecentActionsClear(shown, callbacks)
+    }
+  }
+  com.example.ui.components.RecentActionsEdit(editing, blocked == null, callbacks, onDismiss = { editing = null })
 }
 
 /** What «¿Por qué?» shows of one row, read when opened. */
@@ -470,7 +854,9 @@ internal fun WhyDetail(group: RecentActions.Group, onRetry: () -> Unit) {
       color = colors.onSurfaceVariant,
       modifier = Modifier.heightIn(min = 32.dp).clickable(onClickLabel = "¿Por qué?") { open = !open }.padding(vertical = 8.dp)
         .testTag("inicio_why"))
-    AnimatedVisibility(open) {
+    val reduced = rememberReducedMotion()
+    AnimatedVisibility(open, enter = if (reduced) EnterTransition.None else fadeIn() + expandVertically(),
+      exit = if (reduced) ExitTransition.None else fadeOut() + shrinkVertically()) {
       val w = why
       Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (w == null) Text("…", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
@@ -505,114 +891,20 @@ private fun readWhy(context: android.content.Context, group: RecentActions.Group
     row?.reason?.takeIf { group.status != RecentActions.Status.DONE })
 }
 
-// ---- Notas ----
-
-/**
- * Notes and lists (1.63.0), whole: create, edit in place, cross out with the panel's own stroke, delete with
- * «Deshacer». The same store as the voice orders ([com.example.phone.NotesStore]).
- */
-@Composable
-private fun NotesSection(revision: Any) {
-  val context = LocalContext.current.applicationContext
-  val store = remember(context) { com.example.phone.NotesStore.of(context) }
-  val scope = rememberCoroutineScope()
-  var book by remember { mutableStateOf<com.example.phone.NotesBook?>(null) }
-  var undo by remember { mutableStateOf<Pair<String, com.example.phone.NotesBook>?>(null) }
-  var editing by remember { mutableStateOf<Pair<String?, Long>?>(null) }
-  var draft by rememberSaveable { mutableStateOf("") }
-  var newItem by rememberSaveable { mutableStateOf("") }
-  LaunchedEffect(revision) { book = withContext(Dispatchers.IO) { runCatching { store.read() }.getOrNull() } }
-  fun change(undoLabel: String? = null, transform: (com.example.phone.NotesBook) -> com.example.phone.NotesBook) = scope.launch {
-    val before = book
-    book = withContext(Dispatchers.IO) {
-      runCatching { store.update { current -> transform(current) to Unit }.first }.getOrNull()
-    } ?: book
-    if (undoLabel != null && before != null) undo = undoLabel to before
-  }
-  val current = book ?: return
-  val now = System.currentTimeMillis()
-  undo?.let { (label, before) ->
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      Text(label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
-      TextButton(onClick = {
-        undo = null
-        scope.launch { withContext(Dispatchers.IO) { runCatching { store.replace(before) } }; book = before }
-      }, modifier = Modifier.testTag("inicio_notes_undo")) { Text("Deshacer") }
-    }
-  }
-  val listKey = current.currentListKey()
-  current.lists.forEach { list ->
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        SettingsGroupHeader("Lista ${list.name}", Modifier.weight(1f))
-        TextButton(onClick = { change("Borré la lista ${list.name}.") { it.deleteList(list.key) } }) { Text("Borrar") }
-      }
-      if (list.items.isEmpty()) SettingsDescription("Vacía.")
-      list.items.forEach { item ->
-        NoteLine(item.text, struck = item.checkedAt != null, editing = editing == (list.key to item.id),
-          onToggle = { change { it.toggle(list.key, item.id, System.currentTimeMillis()) } },
-          onEdit = { editing = list.key to item.id },
-          onSave = { text -> editing = null; if (text.isNotBlank()) change { it.editItem(list.key, item.id, text) } },
-          onDelete = { change("Borré «${item.text}».") { b -> b.copy(lists = b.lists.map { l ->
-            if (l.key == list.key) l.copy(items = l.items.filterNot { it.id == item.id }) else l }) } })
-      }
-      if (list.key == listKey) Row(verticalAlignment = Alignment.CenterVertically) {
-        TracedTextField(newItem, { newItem = it }, Modifier.weight(1f).testTag("inicio_notes_add_item"), maxLines = 1,
-          placeholder = { Text("Agregar a ${list.name}") })
-        TextButton(onClick = {
-          val text = newItem.trim(); newItem = ""
-          if (text.isNotEmpty()) change { it.add(list.key, list.name, listOf(text), System.currentTimeMillis()).book }
-        }) { Text("Agregar") }
-      }
-    }
-  }
-  SettingsGroupHeader("Notas sueltas")
-  current.notes.forEach { note ->
-    NoteLine(note.text, struck = false, editing = editing == (null to note.id),
-      onToggle = null, onEdit = { editing = null to note.id },
-      onSave = { text -> editing = null; if (text.isNotBlank()) change { it.editNote(note.id, text) } },
-      onDelete = { change("Borré la nota.") { it.deleteNote(note.id) } })
-  }
-  Row(verticalAlignment = Alignment.CenterVertically) {
-    TracedTextField(draft, { draft = it }, Modifier.weight(1f).testTag("inicio_notes_new"), maxLines = 3,
-      placeholder = { Text("Nota nueva") })
-    TextButton(onClick = {
-      val text = draft.trim(); draft = ""
-      if (text.isNotEmpty()) change { it.addNote(text, now).book }
-    }) { Text("Guardar") }
-  }
-}
-
-@Composable
-private fun NoteLine(
-  text: String, struck: Boolean, editing: Boolean, onToggle: (() -> Unit)?, onEdit: () -> Unit,
-  onSave: (String) -> Unit, onDelete: () -> Unit,
-) {
-  if (editing) {
-    var value by remember(text) { mutableStateOf(text) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-      TracedTextField(value, { value = it }, Modifier.weight(1f), maxLines = 3)
-      TextButton(onClick = { onSave(value) }) { Text("Listo") }
-    }
-    return
-  }
-  Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
-    StrikeText(text, struck = struck, style = MaterialTheme.typography.bodyLarge,
-      modifier = Modifier.weight(1f).then(if (onToggle != null) Modifier.clickable(onClickLabel = if (struck) "Destachar" else "Tachar",
-        onClick = onToggle) else Modifier))
-    TextButton(onClick = onEdit) { Text("Editar") }
-    TextButton(onClick = onDelete) { Text("Borrar") }
-  }
-}
-
 // ---- Rutinas y escenas ----
+
+private fun routineKey(id: String) = "routine:$id"
+private fun sceneKey(id: String) = "scene:$id"
 
 /**
  * What «Guardá eso como…» saved and the named scenes (1.63.0): run with one touch (held when a step is sensitive, as
  * the panel's confirmations), rename, delete. Running goes through the session, like saying its name.
  */
 @Composable
-private fun RoutinesSection(viewModel: MainViewModel, state: FloatingAssistantState, revision: Any) {
+@NonRestartableComposable
+private fun RoutinesSection(
+  rows: InicioRows, viewModel: MainViewModel, state: FloatingAssistantState, active: Boolean, resumed: Int, result: Long,
+) {
   val context = LocalContext.current.applicationContext
   val scope = rememberCoroutineScope()
   var routines by remember { mutableStateOf<List<com.example.phone.ConfiguredRoutine>>(emptyList()) }
@@ -620,11 +912,14 @@ private fun RoutinesSection(viewModel: MainViewModel, state: FloatingAssistantSt
   var local by remember { mutableIntStateOf(0) }
   var renaming by remember { mutableStateOf<String?>(null) }
   var message by remember { mutableStateOf<String?>(null) }
-  LaunchedEffect(revision, local) {
-    withContext(Dispatchers.IO) {
-      routines = runCatching { com.example.phone.RoutineDemonstration.demonstrated(PanelHistory.routines(context)) }.getOrDefault(emptyList())
-      scenes = runCatching { com.example.phone.SceneStore(context).read() }.getOrDefault(emptyList())
+  LaunchedEffect(active, resumed, result, local) {
+    if (!active) return@LaunchedEffect
+    val (savedRoutines, savedScenes) = withContext(Dispatchers.IO) {
+      runCatching { com.example.phone.RoutineDemonstration.demonstrated(PanelHistory.routines(context)) }.getOrDefault(emptyList()) to
+        runCatching { com.example.phone.SceneStore(context).read() }.getOrDefault(emptyList())
     }
+    routines = savedRoutines
+    scenes = savedScenes
   }
   val idle = state.mode == FloatingMode.IDLE || state.mode == FloatingMode.TYPING
   fun io(done: String, block: () -> Boolean) = scope.launch {
@@ -633,49 +928,57 @@ private fun RoutinesSection(viewModel: MainViewModel, state: FloatingAssistantSt
     message = if (ok) done else "No se pudo guardar el cambio."
     local++
   }
-  SectionLabel("RUTINAS")
-  if (routines.isEmpty()) SettingsDescription("Hacé algunas cosas con Insto y decí «guardá eso como modo cine».")
+  rows.row("routines_header") { SectionLabel("RUTINAS") }
+  if (routines.isEmpty()) rows.row("routines_empty") {
+    SettingsDescription("Hacé algunas cosas con Insto y decí «guardá eso como modo cine».")
+  }
   routines.forEach { routine ->
-    val sensitive = routine.commands.any { com.example.phone.ConfirmHoldPolicy.requiresHold(it) }
-    NamedRun(
-      name = routine.name,
-      detail = routine.commands.joinToString(" · ") { com.example.phone.CompoundChainPolicy.label(it) },
-      sensitive = sensitive, enabled = idle, renaming = renaming == routine.id,
-      onRun = { viewModel.runStructured(PhoneCommand.Platform(PlatformAction.ROUTINE_RUN, argument = routine.name)) },
-      onRename = { renaming = routine.id },
-      onRenamed = { name ->
-        renaming = null
-        val wanted = com.example.phone.RoutineDemonstration.clean(name)
-        if (wanted.isNotBlank()) io("Ahora se llama «$wanted».") {
-          com.example.phone.RoutineDemonstration.update(PanelHistory.routines(context), routine.id) { it.copy(name = wanted) }
-        }
-      },
-      onDelete = { io("Borré «${routine.name}».") { com.example.phone.RoutineDemonstration.update(PanelHistory.routines(context), routine.id) { null } } },
-    )
+    rows.row(routineKey(routine.id)) {
+      val sensitive = routine.commands.any { com.example.phone.ConfirmHoldPolicy.requiresHold(it) }
+      NamedRun(
+        name = routine.name,
+        detail = routine.commands.joinToString(" · ") { com.example.phone.CompoundChainPolicy.label(it) },
+        sensitive = sensitive, enabled = idle, renaming = renaming == routine.id,
+        onRun = { viewModel.runStructured(PhoneCommand.Platform(PlatformAction.ROUTINE_RUN, argument = routine.name)) },
+        onRename = { renaming = routine.id },
+        onRenamed = { name ->
+          renaming = null
+          val wanted = com.example.phone.RoutineDemonstration.clean(name)
+          if (wanted.isNotBlank()) io("Ahora se llama «$wanted».") {
+            com.example.phone.RoutineDemonstration.update(PanelHistory.routines(context), routine.id) { it.copy(name = wanted) }
+          }
+        },
+        onDelete = { io("Borré «${routine.name}».") { com.example.phone.RoutineDemonstration.update(PanelHistory.routines(context), routine.id) { null } } },
+      )
+    }
   }
-  SectionLabel("ESCENAS")
-  if (scenes.isEmpty()) SettingsDescription("Todavía no hay escenas. Se arman en Ajustes › Escenas.")
+  rows.row("scenes_header") { SectionLabel("ESCENAS") }
+  if (scenes.isEmpty()) rows.row("scenes_empty") {
+    SettingsDescription("Todavía no hay escenas. Se arman en Ajustes › Escenas.")
+  }
   scenes.forEach { scene ->
-    NamedRun(
-      name = scene.name, detail = "${scene.steps.size} pasos", sensitive = false, enabled = idle,
-      renaming = renaming == scene.id,
-      onRun = { viewModel.runStructured(PhoneCommand.Scene(scene.name)) },
-      onRename = { renaming = scene.id },
-      onRenamed = { name ->
-        renaming = null
-        val wanted = name.trim()
-        if (wanted.isNotBlank()) io("Ahora se llama «$wanted».") {
+    rows.row(sceneKey(scene.id)) {
+      NamedRun(
+        name = scene.name, detail = "${scene.steps.size} pasos", sensitive = false, enabled = idle,
+        renaming = renaming == scene.id,
+        onRun = { viewModel.runStructured(PhoneCommand.Scene(scene.name)) },
+        onRename = { renaming = scene.id },
+        onRenamed = { name ->
+          renaming = null
+          val wanted = name.trim()
+          if (wanted.isNotBlank()) io("Ahora se llama «$wanted».") {
+            val store = com.example.phone.SceneStore(context)
+            store.save(store.read().map { if (it.id == scene.id) it.copy(name = wanted) else it }); true
+          }
+        },
+        onDelete = { io("Borré «${scene.name}».") {
           val store = com.example.phone.SceneStore(context)
-          store.save(store.read().map { if (it.id == scene.id) it.copy(name = wanted) else it }); true
-        }
-      },
-      onDelete = { io("Borré «${scene.name}».") {
-        val store = com.example.phone.SceneStore(context)
-        store.save(store.read().filterNot { it.id == scene.id }); true
-      } },
-    )
+          store.save(store.read().filterNot { it.id == scene.id }); true
+        } },
+      )
+    }
   }
-  message?.let { SettingsDescription(it) }
+  message?.let { text -> rows.row("routines_status") { SettingsDescription(text) } }
 }
 
 @Composable
@@ -720,11 +1023,15 @@ private data class InstinctView(
  * their result, and the autonomy levels (a link to their setting). Nothing is sent by WhatsApp from here.
  */
 @Composable
-private fun InstinctSection(revision: Any, onOpenSettings: (String?) -> Unit, changed: () -> Unit) {
+@NonRestartableComposable
+private fun InstinctSection(
+  rows: InicioRows, active: Boolean, revision: Any, onOpenSettings: (String?) -> Unit, changed: () -> Unit,
+) {
   val context = LocalContext.current.applicationContext
   val scope = rememberCoroutineScope()
   var view by remember { mutableStateOf<InstinctView?>(null) }
-  LaunchedEffect(revision) {
+  LaunchedEffect(active, revision) {
+    if (!active) return@LaunchedEffect
     view = withContext(Dispatchers.IO) {
       runCatching {
         InstinctView(
@@ -738,41 +1045,52 @@ private fun InstinctSection(revision: Any, onOpenSettings: (String?) -> Unit, ch
     }
   }
   val shown = view
-  if (shown == null) { Text("…", color = MaterialTheme.colorScheme.onSurfaceVariant); return }
-  SectionLabel("TIMBRE")
-  Text(shown.doorbell, style = MaterialTheme.typography.bodyMedium)
-  DoorbellMutedCard()
-  SectionLabel("PREGUNTAS")
-  if (shown.questions.isEmpty()) SettingsDescription("No hay preguntas sin responder.")
+  if (shown == null) {
+    rows.row("instinct_loading") { Text("…", color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    return
+  }
+  rows.row("doorbell_header") { SectionLabel("TIMBRE") }
+  rows.row("doorbell_status") { Text(shown.doorbell, style = MaterialTheme.typography.bodyMedium) }
+  rows.row("doorbell_muted", gap = false) { DoorbellMutedCard() }
+  rows.row("questions_header") { SectionLabel("PREGUNTAS") }
+  if (shown.questions.isEmpty()) rows.row("questions_empty") { SettingsDescription("No hay preguntas sin responder.") }
   shown.questions.forEach { open ->
-    Column {
-      Text(open.question.text, style = MaterialTheme.typography.bodyLarge)
-      Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        fun act(block: () -> Unit) = scope.launch { withContext(Dispatchers.IO) { runCatching(block) }; changed() }
-        if (open.preview) TextButton(onClick = { act { com.example.phone.InstinctQuestionNotifications.approve(context, open.id) } }) { Text("Ver") }
-        else open.question.options.forEachIndexed { i, label ->
-          TextButton(onClick = { act { com.example.phone.InstinctQuestionNotifications.answer(context, open.id, i) } }) { Text(label) }
+    rows.row("question:${open.id}") {
+      Column {
+        Text(open.question.text, style = MaterialTheme.typography.bodyLarge)
+        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+          fun act(block: () -> Unit) = scope.launch { withContext(Dispatchers.IO) { runCatching(block) }; changed() }
+          if (open.preview) TextButton(onClick = { act { com.example.phone.InstinctQuestionNotifications.approve(context, open.id) } }) { Text("Ver") }
+          else open.question.options.forEachIndexed { i, label ->
+            TextButton(onClick = { act { com.example.phone.InstinctQuestionNotifications.answer(context, open.id, i) } }) { Text(label) }
+          }
+          TextButton(onClick = { act { com.example.phone.InstinctQuestionNotifications.discard(context, open.id) } }) { Text("Descartar") }
         }
-        TextButton(onClick = { act { com.example.phone.InstinctQuestionNotifications.discard(context, open.id) } }) { Text("Descartar") }
       }
     }
   }
-  SectionLabel("ÚLTIMAS ÓRDENES")
-  if (shown.orders.isEmpty()) SettingsDescription("Todavía no hay órdenes de Instinct.")
+  rows.row("instinct_orders") { SectionLabel("ÚLTIMAS ÓRDENES") }
+  if (shown.orders.isEmpty()) rows.row("instinct_orders_empty") { SettingsDescription("Todavía no hay órdenes de Instinct.") }
   shown.orders.forEach { row ->
     val time = orderTime(row.updatedAt)
-    Column {
-      Text(row.line.take(80), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-      Text("$time · ${row.result ?: row.state.name.lowercase()}" + (row.reason?.let { " · $it" } ?: ""),
-        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
-        overflow = TextOverflow.Ellipsis)
+    rows.row("order:${row.executionId}") {
+      Column {
+        Text(row.line.take(80), style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text("$time · ${row.result ?: row.state.name.lowercase()}" + (row.reason?.let { " · $it" } ?: ""),
+          style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2,
+          overflow = TextOverflow.Ellipsis)
+      }
     }
   }
-  SectionLabel("AUTONOMÍA")
-  Text(if (shown.summary?.enabled == true) "Órdenes de Instinct: activadas" else "Órdenes de Instinct: desactivadas",
-    style = MaterialTheme.typography.bodyMedium)
-  TextButton(onClick = { onOpenSettings(SettingsKeys.PROPOSALS) }, modifier = Modifier.testTag("inicio_autonomy")) {
-    Text("Niveles de autonomía")
+  rows.row("autonomy_header") { SectionLabel("AUTONOMÍA") }
+  rows.row("autonomy_status") {
+    Text(if (shown.summary?.enabled == true) "Órdenes de Instinct: activadas" else "Órdenes de Instinct: desactivadas",
+      style = MaterialTheme.typography.bodyMedium)
+  }
+  rows.row("autonomy_link") {
+    TextButton(onClick = { onOpenSettings(SettingsKeys.PROPOSALS) }, modifier = Modifier.testTag("inicio_autonomy")) {
+      Text("Niveles de autonomía")
+    }
   }
 }
 
@@ -788,44 +1106,60 @@ private fun orderTime(millis: Long): String =
  * goes to the field, as typed; nothing runs by itself.
  */
 @Composable
-private fun LearnSection(viewModel: MainViewModel, state: FloatingAssistantState) {
+@NonRestartableComposable
+private fun LearnSection(
+  rows: InicioRows, viewModel: MainViewModel, state: FloatingAssistantState, active: Boolean, resumed: Int,
+) {
   val context = LocalContext.current
   var message by remember { mutableStateOf<String?>(null) }
   var missing by remember { mutableStateOf(emptySet<com.example.ui.UserCapabilityCatalog.Requirement>()) }
-  LaunchedEffect(Unit) { missing = withContext(Dispatchers.IO) { com.example.ui.PhoneReadiness.missing(context) } }
-  SectionLabel("LO QUE NO ENTENDÍ")
-  MissedRequestsSection(onTeach = { entry ->
-    context.startActivity(android.content.Intent(context, com.example.speech.GroqSettingsActivity::class.java)
-      .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_PROVIDER, com.example.speech.GroqSettingsActivity.SECTION_PHRASES)
-      .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_TEACH, entry.text)
-      .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_TEACH_CANONICAL, entry.canonical))
-  }, onMessage = { message = it })
-  message?.let { SettingsDescription(it) }
+  LaunchedEffect(active, resumed) {
+    if (active) missing = withContext(Dispatchers.IO) { com.example.ui.PhoneReadiness.missing(context) }
+  }
+  rows.row("missed_header") { SectionLabel("LO QUE NO ENTENDÍ") }
+  if (active) rows.row("missed_requests") {
+    MissedRequestsSection(onTeach = { entry ->
+      context.startActivity(android.content.Intent(context, com.example.speech.GroqSettingsActivity::class.java)
+        .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_PROVIDER, com.example.speech.GroqSettingsActivity.SECTION_PHRASES)
+        .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_TEACH, entry.text)
+        .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_TEACH_CANONICAL, entry.canonical))
+    }, onMessage = { message = it })
+  }
+  message?.let { text -> rows.row("learn_status") { SettingsDescription(text) } }
   if (state.examples.isNotEmpty()) {
-    SectionLabel("PROBÁ CON TUS DATOS")
-    state.examples.forEach { example ->
-      Text("«$example»", style = MaterialTheme.typography.bodyMedium,
-        modifier = Modifier.heightIn(min = 40.dp).clickable(onClickLabel = "Probar") { viewModel.prefillFloatingText(example) }
-          .padding(vertical = 8.dp))
+    rows.row("examples_header") { SectionLabel("PROBÁ CON TUS DATOS") }
+    state.examples.forEachIndexed { index, example ->
+      rows.row("example:$index") {
+        Text("«$example»", style = MaterialTheme.typography.bodyMedium,
+          modifier = Modifier.heightIn(min = 40.dp).clickable(onClickLabel = "Probar") {
+            viewModel.prefillFloatingText(example, requestFocus = true)
+          }.padding(vertical = 8.dp))
+      }
     }
   }
-  SectionLabel("¿QUÉ PODÉS HACER?")
-  com.example.ui.CapabilitiesCatalog(opened = null, missing = missing, onExample = { viewModel.prefillFloatingText(it) },
-    onFix = { requirement -> com.example.ui.PhoneReadiness.fixFor(requirement)?.let { com.example.ui.PhoneReadiness.open(context, it) } })
+  rows.row("capabilities_header") { SectionLabel("¿QUÉ PODÉS HACER?") }
+  rows.row("capabilities") {
+    com.example.ui.CapabilitiesCatalog(opened = null, missing = missing,
+      onExample = { viewModel.prefillFloatingText(it, requestFocus = true) },
+      onFix = { requirement ->
+        com.example.ui.PhoneReadiness.fixFor(requirement)?.let { com.example.ui.PhoneReadiness.open(context, it) }
+      })
+  }
 }
 
 // ---- Búsqueda global ----
 
 /** One result of Inicio's search, by kind. */
 private sealed interface SearchHit {
-  data class Section(val tab: InicioTab) : SearchHit
+  data class Section(val tab: InicioTab, val key: String? = null) : SearchHit
   data class Setting(val key: String) : SearchHit
   data class Example(val text: String) : SearchHit
 }
 
 /** What the search looks into, read once per query off the main thread. Local only: no network, no AI. */
+private data class SearchEntry(val text: String, val key: String)
 private data class SearchCorpus(
-  val notes: List<String>, val log: List<String>, val routines: List<String>,
+  val notes: List<SearchEntry>, val log: List<SearchEntry>, val routines: List<SearchEntry>,
 )
 
 /**
@@ -840,10 +1174,23 @@ private fun GlobalSearchResults(query: String, onOpen: (SearchHit) -> Unit) {
     corpus = withContext(Dispatchers.IO) {
       val book = runCatching { com.example.phone.NotesStore.of(context).read() }.getOrNull()
       SearchCorpus(
-        notes = book?.let { b -> b.lists.flatMap { l -> listOf("Lista ${l.name}") + l.items.map { it.text } } + b.notes.map { it.text } }.orEmpty(),
-        log = runCatching { PanelHistory.recent(context).map { it.summary } }.getOrDefault(emptyList()).distinct(),
-        routines = runCatching { PanelHistory.routines(context).read().map { it.name } }.getOrDefault(emptyList()) +
-          runCatching { com.example.phone.SceneStore(context).read().map { it.name } }.getOrDefault(emptyList()),
+        notes = book?.let { b ->
+          b.lists.flatMap { list ->
+            listOf(SearchEntry("Lista ${list.name}", noteListKey(list.key))) +
+              list.items.map { SearchEntry(it.text, noteItemKey(list.key, it.id)) }
+          } + b.notes.map { SearchEntry(it.text, noteKey(it.id)) }
+        }.orEmpty(),
+        log = runCatching {
+          val entries = PanelHistory.recent(context)
+          val summaryById = entries.associate { it.id to it.summary }
+          com.example.ui.RecentActionsModel.build(entries, emptyList(), System.currentTimeMillis()).days.flatMap { day ->
+            day.groups.flatMap { group -> group.ids.mapNotNull { summaryById[it] }.distinct().map { SearchEntry(it, group.id) } }
+          }
+        }.getOrDefault(emptyList()),
+        routines = runCatching { com.example.phone.RoutineDemonstration.demonstrated(PanelHistory.routines(context))
+          .map { SearchEntry(it.name, routineKey(it.id)) } }.getOrDefault(emptyList()) +
+          runCatching { com.example.phone.SceneStore(context).read()
+            .map { SearchEntry(it.name, sceneKey(it.id)) } }.getOrDefault(emptyList()),
       )
     }
   }
@@ -852,15 +1199,15 @@ private fun GlobalSearchResults(query: String, onOpen: (SearchHit) -> Unit) {
   val c = corpus
   val groups = buildList {
     if (c != null) {
-      add(Triple("Notas y listas", c.notes.filter(::matches), SearchHit.Section(InicioTab.NOTAS)))
-      add(Triple("Bitácora", c.log.filter(::matches), SearchHit.Section(InicioTab.INICIO)))
-      add(Triple("Rutinas y escenas", c.routines.filter(::matches), SearchHit.Section(InicioTab.RUTINAS)))
+      add(Triple("Notas y listas", c.notes.filter { matches(it.text) }, InicioTab.NOTAS))
+      add(Triple("Bitácora", c.log.filter { matches(it.text) }, InicioTab.INICIO))
+      add(Triple("Rutinas y escenas", c.routines.filter { matches(it.text) }, InicioTab.RUTINAS))
     }
   }
   Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.testTag("inicio_search_results")) {
     groups.filter { it.second.isNotEmpty() }.forEach { (title, hits, target) ->
       SectionLabel(title.uppercase())
-      hits.take(8).forEach { hit -> ResultLine(hit) { onOpen(target) } }
+      hits.take(8).forEach { hit -> ResultLine(hit.text) { onOpen(SearchHit.Section(target, hit.key)) } }
     }
     val capabilities = com.example.ui.UserCapabilityCatalog.search(query)
     if (capabilities.isNotEmpty()) {

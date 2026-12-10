@@ -2,6 +2,9 @@ package com.example.phone
 
 import android.content.Context
 import java.io.File
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Which panel actions the history keeps and how one comes back, the pure part. The history is not a diagnostic log:
@@ -152,8 +155,12 @@ object PanelHistory {
 
   private val lock = Any()
   @Volatile private var epoch = 0L
-  @Volatile var revision = 0L
-    private set
+  // 1.63.0: Inicio observes journal changes while its tab is visible.
+  private val revisions = MutableStateFlow(0L)
+  val updates: StateFlow<Long> get() = revisions
+  val revision: Long get() = revisions.value
+
+  private fun changed() { revisions.update { it + 1 } }
 
   /** A ticket for [command], or null for commands the history does not keep. */
   fun ticket(command: PhoneCommand, at: Long = System.currentTimeMillis()): Ticket? {
@@ -201,7 +208,7 @@ object PanelHistory {
       if (ticket.epoch != epoch) return false
       val encoded = PhoneCommandCodec.encode(ticket.command)
       PhoneCommandCodec.decode(encoded)
-      InstinctExecutions.journal(context.applicationContext).beginPanel(ticket, encoded.toString()).also { if (it) revision++ }
+      InstinctExecutions.journal(context.applicationContext).beginPanel(ticket, encoded.toString()).also { if (it) changed() }
     }.also { if (it) ActionTrace.stamp(context, ticket.id, ticket.trace) }
   }.getOrDefault(false)
 
@@ -225,7 +232,7 @@ object PanelHistory {
         PhoneCommandCodec.encode(ticket.command).toString(), ActionOutcomeRules.state(observation),
         result = ResultCardText.title(observation.verdict),
         attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED },
-        messageId = ticket.messageId, at = ticket.at, parent = ticket.parent)?.let { revision++ } != null
+        messageId = ticket.messageId, at = ticket.at, parent = ticket.parent)?.let { changed() } != null
     }.also { written -> if (written) { learn(context, ticket, observation); ActionTrace.stamp(context, ticket.id, ticket.trace) } }
   }.getOrDefault(false)
 
@@ -241,7 +248,7 @@ object PanelHistory {
       if (ticket.epoch != epoch) return false
       InstinctExecutions.journal(context.applicationContext).settlePanel(ticket.id, ActionOutcomeRules.state(observation),
         ResultCardText.title(observation.verdict), observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED })
-        .also { if (it) revision++ }
+        .also { if (it) changed() }
     }.also { written -> if (written) learn(context, ticket, observation) }
   }.getOrDefault(false)
 
@@ -268,7 +275,7 @@ object PanelHistory {
     synchronized(lock) {
       epoch++
       InstinctExecutions.journal(context.applicationContext).deleteTransport(ExecutionTransport.PANEL)
-      revision++
+      changed()
     }
     true
   }.getOrDefault(false)
@@ -276,7 +283,7 @@ object PanelHistory {
   /** Deletes some entries (one, or a group of repeats). */
   fun delete(context: Context, ids: Collection<String>): Boolean = runCatching {
     synchronized(lock) {
-      if (InstinctExecutions.journal(context.applicationContext).deletePanel(ids) > 0) revision++
+      if (InstinctExecutions.journal(context.applicationContext).deletePanel(ids) > 0) changed()
     }
     true
   }.getOrDefault(false)
@@ -302,7 +309,8 @@ object PanelHistory {
    * routine is created and marked as made by the pin. The read, the check and write hold the routines' lock,
    * so an import or a restore in between cannot be overwritten.
    */
-  fun pin(context: Context, command: PhoneCommand): Pin = pin(routines(context), command)
+  fun pin(context: Context, command: PhoneCommand): Pin =
+    pin(routines(context), command).also { if (it is Pin.Pinned) changed() }
 
   internal fun pin(store: ConfiguredRoutineStore, command: PhoneCommand): Pin = synchronized(ConfiguredRoutineStore.LOCK) {
     if (!PanelHistoryPolicy.pinnable(command)) return Pin.Refused("Esta acción no se puede fijar: tiene una fecha o no se repite como acceso rápido.")
@@ -330,7 +338,8 @@ object PanelHistory {
    * Unpins [id]: its mark goes. The routine goes too only when the pin created it and it still is one step; a
    * routine that existed before, a migrated one or one changed since (several steps) stays as a routine.
    */
-  fun unpin(context: Context, id: String): Boolean = unpin(routines(context), id)
+  fun unpin(context: Context, id: String): Boolean =
+    unpin(routines(context), id).also { if (it) changed() }
 
   internal fun unpin(store: ConfiguredRoutineStore, id: String): Boolean = synchronized(ConfiguredRoutineStore.LOCK) {
     runCatching {

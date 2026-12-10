@@ -91,6 +91,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -98,12 +99,14 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -218,6 +221,7 @@ fun AssistOverlayScreen(
   onRunPending: (String) -> Unit = {},
   onDiscardPending: (String) -> Unit = {},
   autoFocusText: Boolean = false,
+  consumeTextFocusRequest: (Long) -> Boolean = { false },
   /** 1.40.0: notes, the AI chip, «Otro …» and the follow-up listening. */
   extras: com.example.ui.PanelExtrasCallbacks = com.example.ui.PanelExtrasCallbacks(),
   /** 1.42.0: the back gesture's preview and the panel's own exit, driven by the activity. Null: neither. */
@@ -259,6 +263,19 @@ fun AssistOverlayScreen(
     requestingAutoFocus = true
     try {
       if (textFocusRequester.requestFocus(FocusDirection.Enter)) keyboard?.show()
+    } finally {
+      requestingAutoFocus = false
+    }
+  }
+  // 1.63.0: the prefilled field claims focus once, on the surface that has the window.
+  val consumeFocus by rememberUpdatedState(consumeTextFocusRequest)
+  LaunchedEffect(state.focusRequest, textEnabled, windowInfo) {
+    val request = state.focusRequest ?: return@LaunchedEffect
+    if (!textEnabled) return@LaunchedEffect
+    snapshotFlow { windowInfo.isWindowFocused }.first { it }
+    requestingAutoFocus = true
+    try {
+      if ((textFocused || textFocusRequester.requestFocus(FocusDirection.Enter)) && consumeFocus(request)) keyboard?.show()
     } finally {
       requestingAutoFocus = false
     }
@@ -315,23 +332,38 @@ fun AssistOverlayScreen(
 
   // The panel rises from the bottom edge and settles: one curve, no bounce.
   val full = layout == PanelLayout.FULL
-  // Inicio is the pill already stretched: it does not rise again (the pill's expansion was its entrance).
-  val entrance = remember { Animatable(if (full) 1f else 0f) }
-  LaunchedEffect(Unit) { entrance.animateTo(1f, tween(InstoMotion.Long, easing = InstoMotion.Emphasized)) }
+  // 1.63.0: a handoff continues the stretch in the next window.
+  val handoffEntrance = remember { motion?.arrivingFromHandoff == true }
+  val arrival = motion?.arrivalTarget
+  LaunchedEffect(motion, arrival, reducedMotion) {
+    if (motion == null || arrival == null) return@LaunchedEffect
+    if (reducedMotion) motion.expand.snapTo(arrival)
+    else {
+      withFrameNanos { }
+      motion.expand.animateTo(arrival, tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
+    }
+    motion.arrivalTarget = null
+  }
+  val entrance = remember { Animatable(if (full || handoffEntrance || reducedMotion) 1f else 0f) }
+  LaunchedEffect(reducedMotion) {
+    if (reducedMotion) entrance.snapTo(1f)
+    else entrance.animateTo(1f, tween(InstoMotion.Long, easing = InstoMotion.Emphasized))
+  }
   val riseDistance = with(LocalDensity.current) { 40.dp.toPx() }
   // The panel builds itself once per opening (1.42.0): the scan line draws in from the centre and header, content and
   // input row come up one after another. Not again on a phase change, a recomposition or a rotation; never with
   // reduced motion. Only drawing: focus, keyboard and microphone start as before.
   var assembled by rememberSaveable { mutableStateOf(false) }
-  val assemble = remember { !assembled && !reducedMotion }
+  val assemble = remember { !assembled && !reducedMotion && !handoffEntrance }
   LaunchedEffect(Unit) { assembled = true }
   fun Modifier.block(index: Int): Modifier = if (assemble) revealIn(index) else this
 
-  // 1.63.0: «Ampliar» stretches the panel to the screen before Inicio takes it ([PanelMotion.expand]); 1 in Inicio.
+  // 1.63.0: the height of the pill and the visible part of Inicio follow the same stretch.
   androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
     val screenHeight = constraints.maxHeight
-    val stretch = if (full) 1f else motion?.expand?.value ?: 0f
+    val stretch = if (reducedMotion) 0f else motion?.progress ?: 0f
     var restHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val pillHeight = if (restHeight > 0) restHeight.toFloat() else screenHeight * (motion?.pillHeightFraction ?: 0.35f)
     // The veil behind the panel (1.41.0): plain Ink up to 0.45, on the panel's own curve and clock instead of the
     // system's dim, which came in at another pace. It is part of the window, so it leaves with it. Read while drawing.
     // 1.42.0: the back gesture and the exit fade it in the same proportion as they move the panel.
@@ -346,12 +378,20 @@ fun AssistOverlayScreen(
       .then(if (full) Modifier else Modifier.clickable(interactionSource = remember { MutableInteractionSource() },
         indication = null, onClick = dismissFromOutside)))
     Surface(
-      modifier = (if (full) Modifier.fillMaxSize() else Modifier.imePadding().navigationBarsPadding()
+      modifier = (if (full) Modifier.fillMaxSize().drawWithContent {
+        val progress = if (reducedMotion) 1f else motion?.progress ?: 1f
+        val inset = maxOf(12.dp.toPx() * (1f - progress), (size.width - (560f + 2000f * progress).dp.toPx()) / 2f)
+        val top = (1f - progress) * (1f - (motion?.pillHeightFraction ?: 0.35f)) * size.height
+        clipRect(left = inset, top = top, right = size.width - inset) { this@drawWithContent.drawContent() }
+      } else Modifier.imePadding().navigationBarsPadding()
         .padding((12f * (1f - stretch)).dp)
         .widthIn(max = (560f + 2000f * stretch).dp).fillMaxWidth()
-        .then(if (stretch > 0f && restHeight > 0)
-          Modifier.height(with(LocalDensity.current) { (restHeight + (screenHeight - restHeight) * stretch).toDp() })
-        else Modifier.onSizeChanged { restHeight = it.height }))
+        .then(if (stretch > 0f)
+          Modifier.height(with(LocalDensity.current) { (pillHeight + (screenHeight - pillHeight) * stretch).toDp() })
+        else Modifier.onSizeChanged {
+          restHeight = it.height
+          if (screenHeight > 0) motion?.pillHeightFraction = (it.height.toFloat() / screenHeight).coerceIn(0f, 1f)
+        }))
         .graphicsLayer {
           val p = entrance.value
           // 1.42.0: the back gesture's preview ([back]) and the own exit ([exit]) add on top of the entrance, so the
@@ -366,13 +406,7 @@ fun AssistOverlayScreen(
           scaleX = scale
           scaleY = scale
           transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
-          // Inicio going back to the pill (1.63.0): it lowers and narrows towards the pill's place, then the pill opens.
-          if (full && motion != null) {
-            val collapse = 1f - motion.expand.value
-            translationY += collapse * size.height * 0.45f
-            scaleX = 1f - 0.06f * collapse
-            scaleY = 1f - 0.06f * collapse
-          }
+
         },
       shape = if (full) androidx.compose.ui.graphics.RectangleShape else MaterialTheme.shapes.extraLarge,
       color = if (full) colors.background else colors.surface,
@@ -396,23 +430,28 @@ fun AssistOverlayScreen(
         Modifier.voiceLight(voiceLight, lightAnchor).wordFlightLayer(wordFlight, flightMeasurer)
           .then(if (full) Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
           else if (stretch > 0f) Modifier.fillMaxSize()
-          else Modifier.heightIn(max = 640.dp).animateContentSize(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)))
+          else Modifier.heightIn(max = 640.dp).then(if (reducedMotion) Modifier
+          else Modifier.animateContentSize(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))))
           .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        if (full && fullHeader != null) Box(Modifier.block(0)) { fullHeader() }
+        if (full && fullHeader != null) Box { fullHeader() }
         else OverlayHeader(state, busy, keyboardHide = { keyboard?.hide() }, onInstinct, onOpenSettings, onDismissOverlay,
-          onExpand = onExpand, modifier = Modifier.block(0))
+          onExpand = onExpand, modifier = Modifier.block(0).graphicsLayer {
+            val progress = if (reducedMotion) 0f else motion?.progress ?: 0f
+            alpha = if (motion?.arrivalTarget == 0f) (1f - progress / PanelMotion.TO_PILL).coerceIn(0f, 1f)
+              else ((PanelMotion.TO_HOME - progress) / 0.25f).coerceIn(0f, 1f)
+          })
         // The divider doubles as the activity line: while Insto works, a white segment sweeps across it.
         ScanLine(active = busy, base = colors.outlineVariant, modifier = Modifier.testTag("overlay_scan_line"),
           drawIn = assemble)
 
         // Everything transient sits here, above the fixed input row. Its edges fade while there is more (1.42.0).
         // Inicio (1.63.0): its sections take the room the screen gives, above the request's own content.
-        if (full && fullContent != null) Column(Modifier.weight(1f).block(1)) { fullContent() }
+        if (full && fullContent != null) Column(Modifier.weight(1f)) { fullContent() }
         val contentScroll = rememberScrollState()
         Column(
-          Modifier.then(if (full) Modifier.heightIn(max = 360.dp) else Modifier.weight(1f, fill = false)).block(1)
+          Modifier.then(if (full) Modifier.heightIn(max = 360.dp) else Modifier.weight(1f, fill = stretch > 0f)).block(1)
             .scrollFade(contentScroll).wordFlightViewport(wordFlight)
             .verticalScroll(contentScroll),
           verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -652,6 +691,7 @@ fun AssistOverlayScreen(
                 }
               },
             interactionSource = textInteractions,
+            moveCursorToEnd = state.focusRequest,
             label = if (state.screenshotSelected) ({ Text(stringResource(R.string.screenshot_instruction)) }) else null,
             supportingText = if (state.screenshotSelected) ({
               Text(stringResource(R.string.screenshot_attached), style = MaterialTheme.typography.labelSmall,

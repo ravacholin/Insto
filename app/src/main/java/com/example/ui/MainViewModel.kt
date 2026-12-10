@@ -125,6 +125,7 @@ data class PendingRequestRow(val id: String, val text: String)
 data class FloatingAssistantState(
   val mode: FloatingMode = FloatingMode.IDLE,
   val text: String = "",
+  val focusRequest: Long? = null,
   val sourceContext: SharedTextContext? = null,
   val voiceLatency: VoiceLatency? = null,
   val contactName: String = "Instinct",
@@ -678,13 +679,25 @@ class MainViewModel @JvmOverloads constructor(
    * Opened with an example from the catalog or a phrase to finish (1.44.0): the phrase goes in the field, as if typed,
    * and nothing runs until the person sends it.
    */
-  fun prefillFloatingText(text: String) {
+  fun prefillFloatingText(text: String) = prefillFloatingText(text, requestFocus = false)
+
+  private var nextFocusRequest = 0L
+
+  fun prefillFloatingText(text: String, requestFocus: Boolean) {
     if (text.isBlank()) return
     val mode = floatingState.value.mode
     if (mode == FloatingMode.LISTENING) { floatingJob?.cancel(); stopFloatingCapture(discard = true) }
     else if (mode != FloatingMode.IDLE && mode != FloatingMode.TYPING) return
     enterFloatingTextMode()
-    floatingState.value = floatingState.value.copy(text = text, amplitude = 0f, followUp = false)
+    floatingState.value = floatingState.value.copy(text = text, amplitude = 0f, followUp = false,
+      focusRequest = if (requestFocus) ++nextFocusRequest else null)
+  }
+
+  fun consumeTextFocusRequest(id: Long): Boolean {
+    val state = floatingState.value
+    if (state.focusRequest != id) return false
+    floatingState.value = state.copy(focusRequest = null)
+    return true
   }
 
   /**
@@ -1093,24 +1106,39 @@ class MainViewModel @JvmOverloads constructor(
    * one rule shared by [runStructured] and the history's buttons ([RecentActions.blocked]), so a button is never
    * enabled for a tap the view model refuses. Nothing pending is ever dropped to make room.
    */
-  internal fun structuredBlock(): String? =
-    if (structuredStarting) "Ya estoy ejecutando una acción del historial." else structuredBusy()
+  internal fun structuredBlock(): String? = structuredReadiness(floatingState.value).reason()
 
-  private fun structuredBusy(): String? {
-    val state = floatingState.value
-    return when {
-      state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING ->
-        "Estoy escuchando. Terminá o descartá la grabación primero."
-      state.mode == FloatingMode.SENDING || transcribingAudio || decidingRequest -> "Hay un pedido en curso. Esperá a que termine."
-      proposals.activeProposal != null -> "Hay una propuesta de Instinct esperando tu respuesta."
-      activeWorkflow() != null || confirmation != null || pendingQuery != null || semanticDraft != null || clarification != null ||
-        state.needsConfirmation || state.repeatOptions.isNotEmpty() -> "Hay un pedido esperando tu confirmación. Respondelo o cancelalo primero."
-      pendingFloatingAudio != null || state.mode == FloatingMode.AUDIO_READY -> "Hay un audio guardado. Envialo o descartalo primero."
-      state.text.isNotBlank() || state.attachment != null || state.screenshotSelected -> "Hay un borrador en el panel. Envialo o borralo primero."
-      floatingBusy() -> "Hay un pedido en curso. Terminalo o cancelalo primero."
+  private fun structuredBusy(): String? = structuredReadiness(floatingState.value).copy(starting = false).reason()
+
+  internal data class StructuredReadiness(
+    val starting: Boolean, val listening: Boolean, val sending: Boolean, val proposal: Boolean,
+    val confirmation: Boolean, val audio: Boolean, val draft: Boolean, val busy: Boolean,
+  ) {
+    fun reason(): String? = when {
+      starting -> "Ya estoy ejecutando una acción del historial."
+      listening -> "Estoy escuchando. Terminá o descartá la grabación primero."
+      sending -> "Hay un pedido en curso. Esperá a que termine."
+      proposal -> "Hay una propuesta de Instinct esperando tu respuesta."
+      confirmation -> "Hay un pedido esperando tu confirmación. Respondelo o cancelalo primero."
+      audio -> "Hay un audio guardado. Envialo o descartalo primero."
+      draft -> "Hay un borrador en el panel. Envialo o borralo primero."
+      busy -> "Hay un pedido en curso. Terminalo o cancelalo primero."
       else -> null
     }
   }
+
+  /** 1.63.0: Bitácora follows the inputs to the same rule while the transcript and meter change. */
+  internal fun structuredReadiness(state: FloatingAssistantState) = StructuredReadiness(
+    starting = structuredStarting,
+    listening = state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING,
+    sending = state.mode == FloatingMode.SENDING || transcribingAudio || decidingRequest,
+    proposal = proposals.activeProposal != null,
+    confirmation = activeWorkflow() != null || confirmation != null || pendingQuery != null || semanticDraft != null ||
+      clarification != null || state.needsConfirmation || state.repeatOptions.isNotEmpty(),
+    audio = pendingFloatingAudio != null || state.mode == FloatingMode.AUDIO_READY,
+    draft = state.text.isNotBlank() || state.attachment != null || state.screenshotSelected,
+    busy = floatingBusy(state),
+  )
 
   /** A new request for a structured command: nothing pending is lost (false while the panel is busy). */
   private fun beginStructured(): Boolean {
@@ -2494,8 +2522,7 @@ class MainViewModel @JvmOverloads constructor(
    * The assistant's own work in progress (a request, draft, choice or confirmation); with a shown proposal, this is
    * what keeps the next one waiting. Typed text that was not sent is a draft too.
    */
-  private fun floatingBusy(): Boolean {
-    val state = floatingState.value
+  private fun floatingBusy(state: FloatingAssistantState = floatingState.value): Boolean {
     return activeWorkflow() != null || semanticDraft != null || clarification != null ||
       confirmation != null || pendingQuery != null || pendingFloatingAudio != null || decidingRequest || transcribingAudio ||
       cameraCommand != null || contactsCommand != null || notificationsCommand != null || calendarQuery != null ||

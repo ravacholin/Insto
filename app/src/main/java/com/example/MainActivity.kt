@@ -23,6 +23,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -50,6 +51,7 @@ import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.LocalRevealGate
 import com.example.ui.theme.PingAssistTheme
 import com.example.ui.theme.isReducedMotion
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 
 private enum class ContactEditorTarget {
@@ -66,11 +68,12 @@ private enum class ContactEditorTarget {
  */
 class MainActivity : ComponentActivity() {
 
+  private lateinit var ownerId: String
   private val session by lazy { AssistantSession.of(this) }
   private val viewModel: MainViewModel by lazy {
     session?.viewModel() ?: ViewModelProvider(this)[MainViewModel::class.java]
   }
-  /** Inicio is the panel at its full stretch: [PanelMotion.expand] starts at 1 and goes to 0 on the way back. */
+  /** 1.63.0: Inicio continues the stretch from the pill. */
   private val panelMotion = PanelMotion(expanded = 1f)
   /** Reached from the pill: a swipe down or back returns there (kept across recreation). */
   private val fromPill = mutableStateOf(false)
@@ -107,8 +110,8 @@ class MainActivity : ComponentActivity() {
     session?.stopped(AssistantSession.Surface.HOME)
     // Handed to the pill, or the pill in front over Inicio: the session goes on there.
     val pillShown = session?.isStarted(AssistantSession.Surface.PILL) == true
-    if (!handingOff && !pillShown) {
-      if (!isChangingConfigurations) viewModel.pauseFloatingAssistant()
+    if (!handingOff && !pillShown && !isChangingConfigurations) {
+      viewModel.pauseFloatingAssistant()
       viewModel.detachInstinctProposals()
     }
     super.onStop()
@@ -118,8 +121,9 @@ class MainActivity : ComponentActivity() {
     // Inicio leaving lets go of the session; the last surface to let go ends it ([MainViewModel.onCleared]). When the
     // pill still holds it but is not on screen, the same release is made here, as a closed panel always did.
     val shared = session
-    if (shared != null && !isChangingConfigurations) {
-      val cleared = shared.release(this)
+    if (shared != null && isChangingConfigurations) shared.recreating(ownerId)
+    else if (shared != null) {
+      val cleared = shared.release(ownerId)
       if (!cleared && isFinishing && !handingOff && !shared.isStarted(AssistantSession.Surface.PILL)) {
         viewModel.dismissFloatingAssistant(endOperationalContext = false)
       }
@@ -129,7 +133,9 @@ class MainActivity : ComponentActivity() {
 
   override fun onSaveInstanceState(outState: Bundle) {
     super.onSaveInstanceState(outState)
+    outState.putString(AssistantSession.OWNER_STATE, ownerId)
     outState.putBoolean(STATE_FROM_PILL, fromPill.value)
+    outState.putFloat(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction)
     // What was typed and not sent survives a process death; a request in progress is never kept to run again.
     viewModel.floatingAssistant.value.text.takeIf { it.isNotBlank() }?.let { outState.putString(STATE_TYPED, it) }
   }
@@ -146,6 +152,7 @@ class MainActivity : ComponentActivity() {
     // Before super.onCreate: it swaps Theme.MyApplication.Starting for Theme.MyApplication. Nothing holds it on screen.
     val splash = installSplashScreen()
     super.onCreate(savedInstanceState)
+    ownerId = savedInstanceState?.getString(AssistantSession.OWNER_STATE) ?: java.util.UUID.randomUUID().toString()
     introGate.value = savedInstanceState != null
     splash.setOnExitAnimationListener { provider -> leaveSplash(provider) }
     // La app es siempre oscura: íconos claros en las barras aunque el sistema esté en modo claro.
@@ -153,8 +160,10 @@ class MainActivity : ComponentActivity() {
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
     )
-    session?.acquire(this, AssistantSession.Surface.HOME)
+    session?.acquire(ownerId, AssistantSession.Surface.HOME)
     fromPill.value = savedInstanceState?.getBoolean(STATE_FROM_PILL) ?: false
+    savedInstanceState?.getFloat(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction)
+      ?.let(panelMotion::restorePillHeight)
     receiveFromPill(intent)
 
     if (intent?.getBooleanExtra(EXTRA_PROMPT_CONTACT_SETUP, false) == true) editorTarget.value = ContactEditorTarget.PRIMARY
@@ -168,7 +177,7 @@ class MainActivity : ComponentActivity() {
     lifecycleScope.launch {
       repeatOnLifecycle(Lifecycle.State.STARTED) {
         viewModel.floatingAssistant.collect {
-          if (session?.heldByOthers(this@MainActivity) == true) return@collect
+          if (session?.heldByOthers(ownerId) == true) return@collect
           viewModel.consumePhoneActionCompletion()?.let { message ->
             val card = viewModel.floatingAssistant.value.resultCard
             if (card == null || card.verdict == com.example.phone.OutcomeVerdict.NOT_OBSERVABLE) {
@@ -312,11 +321,12 @@ class MainActivity : ComponentActivity() {
               val reduced = isReducedMotion(this@MainActivity)
               try {
                 events.collect { event ->
+                  panelMotion.arrivalTarget = null
                   if (!reduced) panelMotion.expand.snapTo(1f - PanelMotion.easeBack(event.progress) * 0.3f)
                 }
                 collapseToPill()
               } catch (cancelled: kotlinx.coroutines.CancellationException) {
-                backScope.launch {
+                if (!reduced) backScope.launch {
                   panelMotion.expand.animateTo(1f,
                     androidx.compose.animation.core.tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
                 }
@@ -392,6 +402,13 @@ class MainActivity : ComponentActivity() {
     session?.completeHandoff(AssistantSession.Surface.HOME)
     fromPill.value = true
     handingOff = false
+    panelMotion.restorePillHeight(incoming.getFloatExtra(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction))
+    incoming.removeExtra(PanelMotion.PILL_HEIGHT)
+    panelMotion.arrivingFromHandoff = true
+    if (!isReducedMotion(this)) lifecycleScope.launch(AndroidUiDispatcher.Main, start = CoroutineStart.UNDISPATCHED) {
+      panelMotion.expand.snapTo(PanelMotion.TO_HOME)
+      panelMotion.arrivalTarget = 1f
+    }
     // The splash never stands between the pill and Inicio.
     introGate.value = true
   }
@@ -404,14 +421,20 @@ class MainActivity : ComponentActivity() {
     if (handingOff || !fromPill.value) return
     handingOff = true
     session?.beginHandoff(AssistantSession.Surface.PILL)
-    lifecycleScope.launch {
+    lifecycleScope.launch(AndroidUiDispatcher.Main) {
       if (!isReducedMotion(this@MainActivity)) {
-        panelMotion.expand.animateTo(0f, androidx.compose.animation.core.tween(InstoMotion.Medium, easing = InstoMotion.Exit))
+        panelMotion.arrivalTarget = null
+        val preview = panelMotion.progress
+        panelMotion.dragProgress = 0f
+        panelMotion.expand.snapTo(preview)
+        panelMotion.expand.animateTo(PanelMotion.TO_PILL,
+          androidx.compose.animation.core.tween(InstoMotion.Medium, easing = InstoMotion.Exit))
       }
       val options = android.app.ActivityOptions.makeCustomAnimation(this@MainActivity, 0, 0).toBundle()
       val started = runCatching {
         startActivity(Intent(this@MainActivity, AssistActivity::class.java)
           .putExtra(AssistActivity.EXTRA_FROM_HOME, true)
+          .putExtra(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction)
           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options)
       }.isSuccess
       if (!started) {

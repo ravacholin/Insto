@@ -3,6 +3,7 @@ package com.example.ui.screens
 import androidx.compose.animation.core.Animatable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
@@ -20,9 +21,23 @@ class PanelMotion(expanded: Float = 0f) {
    * when «Ampliar» hands the session over; Inicio holds it at 1 and lowers it when it goes back to the pill.
    */
   val expand = Animatable(expanded)
+  var dragProgress by mutableFloatStateOf(0f)
+  val progress: Float get() = (expand.value - dragProgress).coerceIn(0f, 1f)
+  var pillHeightFraction by mutableFloatStateOf(0.35f)
+  var arrivingFromHandoff = false
+  var arrivalTarget by mutableStateOf<Float?>(null)
   var closing by mutableStateOf(false)
 
+  fun restorePillHeight(fraction: Float) {
+    if (fraction in 0f..1f) pillHeightFraction = fraction
+  }
+
   companion object {
+    // 1.63.0: both windows use the same stretch at the handoff boundary.
+    const val TO_HOME = 0.84f
+    const val TO_PILL = 0.16f
+    const val PILL_HEIGHT = "assistant_pill_height"
+
     /** How far the gesture takes the panel: scale, drop (dp). The veil fades in the same proportion. */
     const val BACK_SCALE = 0.94f
     const val BACK_DROP_DP = 24f

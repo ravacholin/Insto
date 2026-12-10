@@ -191,6 +191,7 @@ fun AssistSurface(
       hasAudioPermission = hasMic.value,
       autoSendEnabled = autoSendEnabled,
       autoFocusText = autoFocusText,
+      consumeTextFocusRequest = viewModel::consumeTextFocusRequest,
       onTextFocus = {
         startAfterPermission = false
         viewModel.enterFloatingTextMode()

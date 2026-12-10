@@ -105,6 +105,48 @@ data class NotesBook(
 
   fun deleteNote(id: Long): NotesBook = copy(notes = notes.filterNot { it.id == id })
 
+  fun deleteItem(key: String, id: Long): NotesBook {
+    val list = list(key) ?: return this
+    return replace(list.copy(items = list.items.filterNot { it.id == id }))
+  }
+
+  /** 1.63.0: undo inserts relative to surviving neighbors and leaves later edits in place. */
+  fun restoreNote(note: NoteItem, position: NotePosition<Long>): NotesBook {
+    if (notes.size >= MAX_NOTES || notes.any { it.id == note.id || it.key == note.key }) return this
+    return copy(notes = position.insert(notes, note, NoteItem::id), nextId = maxOf(nextId, note.id + 1))
+  }
+
+  fun restoreItem(key: String, item: NoteItem, position: NotePosition<Long>): NotesBook {
+    val list = list(key) ?: return this
+    if (list.items.size >= MAX_ITEMS || list.items.any { it.id == item.id || it.key == item.key }) return this
+    return replace(list.copy(items = position.insert(list.items, item, NoteItem::id))).copy(
+      nextId = maxOf(nextId, item.id + 1),
+    )
+  }
+
+  fun restoreList(list: NoteList, position: NotePosition<String>, wasCurrent: Boolean): NotesBook {
+    val existing = list(list.key)
+    if (existing != null) {
+      // The list can be recreated by voice before undo. Keep its new items and restore the missing ones.
+      return list.items.foldIndexed(this) { index, book, item ->
+        book.restoreItem(list.key, item, NotePosition.of(list.items, index, NoteItem::id))
+      }
+    }
+    if (lists.size >= MAX_LISTS) return this
+    return copy(lists = position.insert(lists, list, NoteList::key), lastList = lastList ?: list.key.takeIf { wasCurrent },
+      nextId = maxOf(nextId, (list.items.maxOfOrNull { it.id } ?: 0L) + 1))
+  }
+
+  fun restoreCheck(key: String, before: NoteItem, checkedAt: Long?): NotesBook {
+    val list = list(key) ?: return this
+    val items = list.items.map {
+      if (it.id == before.id && it.checkedAt == checkedAt && it.addedAt == before.addedAt)
+        it.copy(checkedAt = before.checkedAt)
+      else it
+    }
+    return replace(list.copy(items = items))
+  }
+
   fun editNote(id: Long, text: String): NotesBook {
     val clean = clean(text, MAX_NOTE_CHARS)
     if (keyOf(clean).isBlank()) return this
@@ -202,6 +244,25 @@ data class NotesBook(
       val last = json.optString("lastList").takeIf { json.has("lastList") && !json.isNull("lastList") && it.isNotBlank() }
       return NotesBook(decoded, notes, last?.takeIf { k -> decoded.any { it.key == k } }, maxOf(json.optLong("nextId", 1L), maxId + 1))
     }
+  }
+}
+
+/** The place of a deleted row among its immediate neighbors (1.63.0). */
+data class NotePosition<K>(val index: Int, val previous: K?, val next: K?) {
+  internal fun <T> insert(rows: List<T>, row: T, key: (T) -> K): List<T> {
+    val after = rows.indexOfFirst { key(it) == next }
+    val before = rows.indexOfFirst { key(it) == previous }
+    val insertion = when {
+      after >= 0 -> after
+      before >= 0 -> before + 1
+      else -> index.coerceIn(0, rows.size)
+    }
+    return rows.toMutableList().apply { add(insertion, row) }
+  }
+
+  companion object {
+    fun <T, K> of(rows: List<T>, index: Int, key: (T) -> K) =
+      NotePosition(index, rows.getOrNull(index - 1)?.let(key), rows.getOrNull(index + 1)?.let(key))
   }
 }
 

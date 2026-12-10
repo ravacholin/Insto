@@ -12,33 +12,33 @@ class AssistantSessionLedgerTest {
   private val ledger = AssistantSessionLedger { now }
 
   @Test fun theLastSurfaceToLetGoEndsTheSession() {
-    ledger.acquire(1, PILL)
-    ledger.acquire(2, HOME)
-    assertTrue(ledger.heldByOthers(1))
-    assertFalse(ledger.release(1))
-    assertFalse(ledger.heldByOthers(2))
-    assertTrue(ledger.release(2))
+    ledger.acquire("1", PILL)
+    ledger.acquire("2", HOME)
+    assertTrue(ledger.heldByOthers("1"))
+    assertFalse(ledger.release("1"))
+    assertFalse(ledger.heldByOthers("2"))
+    assertTrue(ledger.release("2"))
   }
 
   @Test fun aHandoffKeepsTheSessionUntilTheOtherSurfaceTakesIt() {
-    ledger.acquire(1, PILL)
+    ledger.acquire("1", PILL)
     ledger.beginHandoff(HOME)
     // The pill finishes before Inicio is created: nothing is cleared.
-    assertFalse(ledger.release(1))
-    assertFalse(ledger.expireHandoff())
-    ledger.acquire(2, HOME)
+    assertFalse(ledger.release("1"))
+    assertFalse(ledger.expire())
+    ledger.acquire("2", HOME)
     assertTrue(ledger.completeHandoff(HOME))
     assertFalse(ledger.handingOff(null))
-    assertTrue(ledger.release(2))
+    assertTrue(ledger.release("2"))
   }
 
   @Test fun aHandoffNobodyTakesExpires() {
-    ledger.acquire(1, HOME)
+    ledger.acquire("1", HOME)
     ledger.beginHandoff(PILL)
-    assertFalse(ledger.release(1))
+    assertFalse(ledger.release("1"))
     now += AssistantSession.HANDOFF_MILLIS + 1
     assertFalse(ledger.handingOff(PILL))
-    assertTrue(ledger.expireHandoff())
+    assertTrue(ledger.expire())
   }
 
   @Test fun aHandoffIsCompletedOnlyByItsTarget() {
@@ -47,6 +47,44 @@ class AssistantSessionLedgerTest {
     assertTrue(ledger.handingOff(HOME))
     assertTrue(ledger.completeHandoff(HOME))
     assertFalse(ledger.completeHandoff(HOME))
+  }
+
+  @Test fun closingHomeAfterOneRotationEndsTheSession() = rotateHomeAndClose(1)
+
+  @Test fun closingHomeAfterThreeRotationsEndsTheSession() = rotateHomeAndClose(3)
+
+  private fun rotateHomeAndClose(rotations: Int) {
+    ledger.acquire("home", HOME)
+    repeat(rotations) {
+      ledger.recreating("home")
+      now += 1_000L
+      assertFalse(ledger.expire())
+      ledger.acquire("home", HOME)
+    }
+    now += AssistantSession.HANDOFF_MILLIS
+    assertFalse(ledger.expire())
+    assertTrue(ledger.release("home"))
+  }
+
+  @Test fun rotatingThePillDuringHandoffPreservesBothHolders() {
+    ledger.acquire("pill", PILL)
+    ledger.beginHandoff(HOME)
+    ledger.recreating("pill")
+    now += 1_000L
+    ledger.acquire("pill", PILL)
+    ledger.acquire("home", HOME)
+    assertTrue(ledger.completeHandoff(HOME))
+    assertFalse(ledger.release("pill"))
+    assertTrue(ledger.release("home"))
+  }
+
+  @Test fun anOwnerThatDoesNotReturnExpires() {
+    ledger.acquire("home", HOME)
+    ledger.recreating("home")
+    now += AssistantSession.HANDOFF_MILLIS - 1L
+    assertFalse(ledger.expire())
+    now++
+    assertTrue(ledger.expire())
   }
 
   @Test fun visibilityIsPerSurface() {
