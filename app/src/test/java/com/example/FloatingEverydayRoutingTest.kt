@@ -91,6 +91,8 @@ class FloatingEverydayRoutingTest {
       assertEquals("Córdoba & C++", url.getQueryParameter("q"))
       assertEquals("search", url.getQueryParameter("hints"))
       assertFalse(audio.exists())
+      // Handed to ChatGPT, the request is over: the pill must not stay in «Ejecutando».
+      assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       assertNull(shadowOf(app).nextStartedActivity)
     } finally {
       vm.dismissFloatingAssistant()

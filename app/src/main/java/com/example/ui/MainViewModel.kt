@@ -2410,9 +2410,17 @@ class MainViewModel @JvmOverloads constructor(
       retainDecisionRequest("No pude abrir las frases aprendidas. Están en IA → Frases aprendidas.")
       return
     }
+    finishHandoff(onDispatched)
+  }
+
+  /**
+   * Another app took the request (ChatGPT, the learned phrases): it is finished here, as an Instinct send is. It used
+   * to stay in SENDING, and the pill showed «Ejecutando» forever whenever the session outlived the panel.
+   */
+  private fun finishHandoff(onDispatched: () -> Unit) {
     floatingSession.discardPending()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = null)
-    onDispatched()
+    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+    finishInstinctDispatch(onDispatched)
   }
 
   private fun openChatGptSearch(query: String, onDispatched: () -> Unit) {
@@ -2431,9 +2439,7 @@ class MainViewModel @JvmOverloads constructor(
       retainDecisionRequest("No se pudo abrir ChatGPT. El pedido se conserva.")
       return
     }
-    floatingSession.discardPending()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = null)
-    onDispatched()
+    finishHandoff(onDispatched)
   }
 
   private fun applyResolvedRoute(route: PhoneRoute, text: String): Boolean = when (route) {
