@@ -79,6 +79,8 @@ object DayBriefing {
     val reminders: List<String> = emptyList(),
   )
 
+  private val openCalendar = InfoAction.Run("Abrir calendario", PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA))
+
   fun isBriefing(answer: InfoAnswer): Boolean = answer.label == LABEL_TODAY || answer.label == LABEL_TOMORROW
 
   fun build(day: BriefingDay, now: Long, zone: TimeZone, sources: Sources): InfoAnswer {
@@ -91,21 +93,23 @@ object DayBriefing {
     val forecast = WeatherIntentParser.forecastCommand(if (day == BriefingDay.TODAY) WeatherIntentParser.TODAY else WeatherIntentParser.TOMORROW)
 
     sources.weather?.trim()?.takeIf { it.isNotEmpty() }?.let {
-      rows += InfoAnswer.Row("Clima", it, action = InfoAction.Run("Ver pronóstico", forecast))
+      val seeForecast = InfoAction.Run("Ver pronóstico", forecast)
+      rows += InfoAnswer.Row("Clima", it, action = seeForecast)
       spoken += it.trimEnd('.') + "."
+      // A warning, the rain or the gusts open the same forecast card that carries them.
       sources.weatherNotes.forEach { note ->
-        rows += InfoAnswer.Row(null, note)
+        rows += InfoAnswer.Row(null, note, action = seeForecast)
         spoken += note.replace("~", "").trimEnd('.') + "."
       }
     }
 
     when (val agenda = sources.agenda) {
       Agenda.NoAccess -> {
-        rows += InfoAnswer.Row("Agenda", NO_CALENDAR)
+        rows += InfoAnswer.Row("Agenda", NO_CALENDAR, action = openCalendar)
         spoken += "$NO_CALENDAR."
       }
       Agenda.Unavailable -> {
-        rows += InfoAnswer.Row("Agenda", "No pude leer el calendario.")
+        rows += InfoAnswer.Row("Agenda", "No pude leer el calendario.", action = openCalendar)
         spoken += "No pude leer el calendario."
       }
       is Agenda.Events -> {
@@ -121,7 +125,7 @@ object DayBriefing {
             action = InfoAction.OpenEvent("Abrir", event.id, event.begin, event.end))
         }
         if (events.size > MAX_EVENTS) rows += InfoAnswer.Row(null, "y ${events.size - MAX_EVENTS} más",
-          action = InfoAction.Run("Abrir calendario", PhoneCommand.Platform(PlatformAction.CALENDAR_AGENDA)))
+          action = openCalendar)
         if (events.isNotEmpty()) spoken += when (events.size) {
           1 -> "Tenés ${eventPhrase(events.first(), zone)}."
           else -> "Tenés ${events.size} eventos" + events.take(2).joinToString(", ", prefix = ": ") { eventPhrase(it, zone) } +

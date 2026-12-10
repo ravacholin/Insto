@@ -311,7 +311,9 @@ internal fun DayHeader(
     }
     if (open) {
       if (shown.localError) Text("No se pudieron actualizar los datos locales.", color = colors.error)
-      shown.today?.let { AnswerCard(it, onClose = { open = false }, onAction = viewModel::runInfoAction, marksActions = true) }
+      // «Tu día» is not the panel's card: its rows go through [onAction] (Inicio's own path), not runInfoAction, which
+      // only runs what the panel's shown card offers and would drop these touches.
+      shown.today?.let { AnswerCard(it, onClose = { open = false }, onAction = onAction, marksActions = true) }
       ForecastDetails("Hoy", shown.todayForecast)
       ForecastDetails("Mañana", shown.tomorrowForecast)
       FlowRow(horizontalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
