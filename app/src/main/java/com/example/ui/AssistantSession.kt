@@ -30,18 +30,33 @@ class AssistantSession(private val app: Application) : ViewModelStoreOwner {
 
   private val ledger = AssistantSessionLedger(SystemClock::elapsedRealtime)
   private val main = Handler(Looper.getMainLooper())
+  private val expiry = Runnable { expireOwners() }
+  private var model: MainViewModel? = null
+
+  private fun expireOwners() {
+    val clear = ledger.expire { model?.abandonSurfacePermissions(it) }
+    if (clear) clearSession()
+    scheduleExpiry()
+  }
+
+  private fun clearSession() {
+    model = null
+    viewModelStore.clear()
+  }
 
   /**
    * The view model of the session; created on first use with this process's [Application]. A new factory each time,
    * never AndroidX's shared one, which keeps the first Application it saw.
    */
   fun viewModel(): MainViewModel =
-    ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory(app))[MainViewModel::class.java]
+    ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory(app))[MainViewModel::class.java].also { model = it }
 
   /** A surface's activity took the session ([android.app.Activity.onCreate]); [owner] survives recreation. */
-  fun acquire(owner: String, surface: Surface) {
-    if (ledger.expire()) viewModelStore.clear()
-    ledger.acquire(owner, surface)
+  fun acquire(owner: String, surface: Surface): Boolean {
+    expireOwners()
+    val retained = ledger.acquire(owner, surface)
+    scheduleExpiry()
+    return retained
   }
 
   /** 1.63.0: the replacement activity has the same time to reclaim its owner as a handoff. */
@@ -55,8 +70,10 @@ class AssistantSession(private val app: Application) : ViewModelStoreOwner {
    * holds it and no handoff waits.
    */
   fun release(owner: String): Boolean {
-    val clear = ledger.release(owner)
-    if (clear) viewModelStore.clear()
+    model?.abandonSurfacePermissions(owner)
+    val clear = ledger.release(owner) { model?.abandonSurfacePermissions(it) }
+    if (clear) clearSession()
+    scheduleExpiry()
     return clear
   }
 
@@ -70,17 +87,18 @@ class AssistantSession(private val app: Application) : ViewModelStoreOwner {
   }
 
   private fun scheduleExpiry() {
-    main.postDelayed({ if (ledger.expire()) viewModelStore.clear() }, HANDOFF_MILLIS + 50L)
+    main.removeCallbacks(expiry)
+    ledger.nextExpiry()?.let { main.postDelayed(expiry, (it - SystemClock.elapsedRealtime()).coerceAtLeast(0)) }
   }
 
   /** A handoff towards [surface] is on its way (or [surface] null: towards any). */
   fun handingOff(surface: Surface? = null): Boolean = ledger.handingOff(surface)
 
   /** [surface] arrived: the handoff it was waiting for is done. True when there was one. */
-  fun completeHandoff(surface: Surface): Boolean = ledger.completeHandoff(surface)
+  fun completeHandoff(surface: Surface): Boolean = ledger.completeHandoff(surface).also { scheduleExpiry() }
 
-  fun started(surface: Surface) = ledger.started(surface)
-  fun stopped(surface: Surface) = ledger.stopped(surface)
+  fun started(owner: String) = ledger.started(owner)
+  fun stopped(owner: String) = ledger.stopped(owner)
   /** Whether [surface] is on screen now (between its start and its stop). */
   fun isStarted(surface: Surface): Boolean = ledger.isStarted(surface)
 
@@ -100,22 +118,24 @@ class AssistantSession(private val app: Application) : ViewModelStoreOwner {
 class AssistantSessionLedger(private val clock: () -> Long) {
   private val holders = LinkedHashMap<String, AssistantSession.Surface>()
   private val recreating = HashMap<String, Long>()
-  private val visible = HashSet<AssistantSession.Surface>()
+  private val visible = HashSet<String>()
   private var handoff: Pair<AssistantSession.Surface, Long>? = null
 
-  fun acquire(owner: String, surface: AssistantSession.Surface) {
+  fun acquire(owner: String, surface: AssistantSession.Surface): Boolean {
     recreating.remove(owner)
-    holders[owner] = surface
+    return holders.put(owner, surface) != null
   }
 
   fun recreating(owner: String) {
+    visible.remove(owner)
     if (owner in holders) recreating[owner] = clock() + AssistantSession.HANDOFF_MILLIS
   }
 
-  fun release(owner: String): Boolean {
+  fun release(owner: String, onExpired: (String) -> Unit = {}): Boolean {
     holders.remove(owner)
     recreating.remove(owner)
-    return expire()
+    visible.remove(owner)
+    return expire(onExpired)
   }
 
   fun heldByOthers(owner: String): Boolean = holders.keys.any { it != owner }
@@ -126,7 +146,7 @@ class AssistantSessionLedger(private val clock: () -> Long) {
 
   fun handingOff(surface: AssistantSession.Surface?): Boolean {
     val (to, until) = handoff ?: return false
-    if (clock() >= until) { handoff = null; return false }
+    if (clock() >= until) return false
     return surface == null || surface == to
   }
 
@@ -137,19 +157,24 @@ class AssistantSessionLedger(private val clock: () -> Long) {
   }
 
   /** Drops expired owners and handoffs. True when the session can end. */
-  fun expire(): Boolean {
+  fun nextExpiry(): Long? = listOfNotNull(recreating.values.minOrNull(), handoff?.second).minOrNull()
+
+  fun expire(onExpired: (String) -> Unit = {}): Boolean {
     val now = clock()
+    if (handoff?.second?.let { it <= now } == true) handoff = null
     recreating.entries.removeAll { (owner, deadline) ->
       if (now < deadline) false
       else {
         holders.remove(owner)
+        visible.remove(owner)
+        onExpired(owner)
         true
       }
     }
     return !handingOff(null) && holders.isEmpty()
   }
 
-  fun started(surface: AssistantSession.Surface) { visible += surface }
-  fun stopped(surface: AssistantSession.Surface) { visible -= surface }
-  fun isStarted(surface: AssistantSession.Surface): Boolean = surface in visible
+  fun started(owner: String) { if (owner in holders) visible += owner }
+  fun stopped(owner: String) { visible -= owner }
+  fun isStarted(surface: AssistantSession.Surface): Boolean = visible.any { holders[it] == surface }
 }

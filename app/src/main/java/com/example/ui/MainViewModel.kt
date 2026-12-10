@@ -577,7 +577,12 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** The panel opened Ajustes ([FloatingAssistantState.openSettings]). */
-  fun settingsOpened() { floatingState.value = floatingState.value.copy(openSettings = null) }
+  fun consumeSettingsRequest(expected: String): Boolean {
+    val state = floatingState.value
+    if (state.openSettings != expected) return false
+    floatingState.value = state.copy(openSettings = null)
+    return true
+  }
 
   fun rechooseContact() { followUps.touched(); contactMemory.rechoose() }
   fun toggleNote(card: NotesCard, item: com.example.phone.NoteItem) { followUps.touched(); notesPanel.toggle(card, item) }
@@ -673,7 +678,12 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** The panel opened the catalog ([FloatingAssistantState.openCatalog]). */
-  fun catalogOpened() { floatingState.value = floatingState.value.copy(openCatalog = null) }
+  fun consumeCatalogRequest(expected: String): Boolean {
+    val state = floatingState.value
+    if (state.openCatalog != expected) return false
+    floatingState.value = state.copy(openCatalog = null)
+    return true
+  }
 
   /**
    * Opened with an example from the catalog or a phrase to finish (1.44.0): the phrase goes in the field, as if typed,
@@ -1360,6 +1370,36 @@ class MainViewModel @JvmOverloads constructor(
     val settings = (appChoiceCommand as? PhoneCommand.Platform)?.takeIf { it.action == PlatformAction.APP_SETTINGS }
     appChoiceCommand = null
     runPhoneCommand(media?.copy(packageName = option.packageName) ?: settings?.copy(argument=option.packageName) ?: PhoneCommand.OpenApp(option.packageName))
+  }
+
+  private val surfacePermissions = SurfacePermissionRequests()
+
+  internal fun claimSurfacePermission(kind: SurfacePermission, owner: String): String? =
+    if (kind.pending(floatingState.value)) surfacePermissions.claim(kind, owner, floatingGeneration) else null
+
+  internal fun completeSurfacePermission(kind: SurfacePermission, owner: String, token: String, granted: Boolean) {
+    if (surfacePermissions.consume(kind, owner, token, floatingGeneration) && kind.pending(floatingState.value)) {
+      resolveSurfacePermission(kind, granted)
+    }
+  }
+
+  internal fun abandonSurfacePermissions(owner: String) {
+    surfacePermissions.abandon(owner, floatingGeneration).forEach {
+      if (it.pending(floatingState.value)) resolveSurfacePermission(it, false)
+    }
+  }
+
+  internal fun surfaceDialogOpen(): Boolean = surfacePermissions.hasPrompt(floatingGeneration) ||
+    floatingState.value.unlockRequest != null
+
+  private fun resolveSurfacePermission(kind: SurfacePermission, granted: Boolean) {
+    when (kind) {
+      SurfacePermission.CAMERA -> onFloatingCameraPermission(granted)
+      SurfacePermission.NOTIFICATIONS -> onFloatingNotificationsPermission(granted)
+      SurfacePermission.CONTACTS -> onFloatingContactsPermission(granted)
+      SurfacePermission.CALENDAR -> onFloatingCalendarPermission(granted)
+      SurfacePermission.WEATHER -> onFloatingWeatherPermission()
+    }
   }
 
   fun onFloatingCameraPermission(granted: Boolean) {

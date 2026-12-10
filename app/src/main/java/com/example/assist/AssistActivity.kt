@@ -153,14 +153,22 @@ class AssistActivity : ComponentActivity() {
    * listening, a recording, a written text, a request in progress, a card or a confirmation go on there. Never through
    * [closePanel] or [finishPanel]'s release: nothing is cancelled, discarded or cleared, and no request runs again.
    */
+  private var unlockingForHome = false
+
   private fun expandToHome() {
-    if (closer.closing || handingOff) return
+    if (closer.closing || handingOff || viewModel.surfaceDialogOpen() || unlockingForHome) return
     // Over the lock screen (1.63.0): Inicio is not shown there, so «desbloquear y seguir» first; cancelled, the pill
     // stays as it is.
     val keyguard = getSystemService(android.app.KeyguardManager::class.java)
     if (keyguard?.isKeyguardLocked == true) {
+      unlockingForHome = true
       keyguard.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
-        override fun onDismissSucceeded() { if (!isFinishing && !isDestroyed) handOffToHome() }
+        override fun onDismissSucceeded() {
+          unlockingForHome = false
+          if (!isFinishing && !isDestroyed) handOffToHome()
+        }
+        override fun onDismissCancelled() { unlockingForHome = false }
+        override fun onDismissError() { unlockingForHome = false }
       })
       return
     }
@@ -168,7 +176,7 @@ class AssistActivity : ComponentActivity() {
   }
 
   private fun handOffToHome() {
-    if (closer.closing || handingOff) return
+    if (closer.closing || handingOff || viewModel.surfaceDialogOpen()) return
     handingOff = true
     session?.beginHandoff(AssistantSession.Surface.HOME)
     lifecycleScope.launch(AndroidUiDispatcher.Main) {
@@ -290,6 +298,7 @@ class AssistActivity : ComponentActivity() {
     // Observe until destruction so completion still closes the stopped overlay.
     lifecycleScope.launch {
       viewModel.floatingAssistant.collect {
+        if (handingOff) return@collect
         viewModel.consumePhoneActionCompletion()?.let { message ->
           val card = viewModel.floatingAssistant.value.resultCard
           // The result card, in the panel: it closes by itself (about 6 s with «Deshacer», a moment without). Handed to
@@ -452,6 +461,7 @@ class AssistActivity : ComponentActivity() {
           viewModel = viewModel,
           state = state,
           host = host,
+          ownerId = ownerId,
           hasMic = hasMic,
           autoSendEnabled = autoSendEnabled,
           autoFocusText = autoFocusText,
@@ -567,7 +577,7 @@ class AssistActivity : ComponentActivity() {
   override fun onStart() {
     super.onStart()
     ScreenCapture.panelVisible = intent?.action != ACTION_OPEN_CHAT
-    session?.started(AssistantSession.Surface.PILL)
+    session?.started(ownerId)
     viewModel.attachInstinctProposals()
   }
 
@@ -636,7 +646,9 @@ class AssistActivity : ComponentActivity() {
     if (shared != null && isChangingConfigurations) shared.recreating(ownerId)
     else if (shared != null) {
       val cleared = shared.release(ownerId)
-      if (!cleared && isFinishing && !handingOff) viewModel.dismissFloatingAssistant(endOperationalContext = false)
+      if (!cleared && isFinishing && !handingOff && !shared.handingOff() && !shared.isStarted(AssistantSession.Surface.HOME)) {
+        viewModel.dismissFloatingAssistant(endOperationalContext = false)
+      }
     }
     super.onDestroy()
   }
@@ -666,9 +678,10 @@ class AssistActivity : ComponentActivity() {
     warmup?.cancel()
     warmup = null
     ScreenCapture.panelVisible = false
-    session?.stopped(AssistantSession.Surface.PILL)
+    session?.stopped(ownerId)
     // Handed to Inicio (1.63.0): the listening, the request and the proposals go on there.
-    if (!handingOff && !isChangingConfigurations) {
+    if (!handingOff && !isChangingConfigurations && session?.handingOff() != true &&
+      session?.isStarted(AssistantSession.Surface.HOME) != true) {
       viewModel.pauseFloatingAssistant()
       viewModel.detachInstinctProposals()
     }

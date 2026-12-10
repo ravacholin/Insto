@@ -102,15 +102,15 @@ class MainActivity : ComponentActivity() {
 
   override fun onStart() {
     super.onStart()
-    session?.started(AssistantSession.Surface.HOME)
+    session?.started(ownerId)
     viewModel.attachInstinctProposals()
   }
 
   override fun onStop() {
-    session?.stopped(AssistantSession.Surface.HOME)
+    session?.stopped(ownerId)
     // Handed to the pill, or the pill in front over Inicio: the session goes on there.
     val pillShown = session?.isStarted(AssistantSession.Surface.PILL) == true
-    if (!handingOff && !pillShown && !isChangingConfigurations) {
+    if (!handingOff && session?.handingOff() != true && !pillShown && !isChangingConfigurations) {
       viewModel.pauseFloatingAssistant()
       viewModel.detachInstinctProposals()
     }
@@ -124,7 +124,7 @@ class MainActivity : ComponentActivity() {
     if (shared != null && isChangingConfigurations) shared.recreating(ownerId)
     else if (shared != null) {
       val cleared = shared.release(ownerId)
-      if (!cleared && isFinishing && !handingOff && !shared.isStarted(AssistantSession.Surface.PILL)) {
+      if (!cleared && isFinishing && !handingOff && !shared.handingOff() && !shared.isStarted(AssistantSession.Surface.PILL)) {
         viewModel.dismissFloatingAssistant(endOperationalContext = false)
       }
     }
@@ -160,7 +160,7 @@ class MainActivity : ComponentActivity() {
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
       navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
     )
-    session?.acquire(ownerId, AssistantSession.Surface.HOME)
+    val retainedOwner = session?.acquire(ownerId, AssistantSession.Surface.HOME) == true
     fromPill.value = savedInstanceState?.getBoolean(STATE_FROM_PILL) ?: false
     savedInstanceState?.getFloat(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction)
       ?.let(panelMotion::restorePillHeight)
@@ -170,7 +170,10 @@ class MainActivity : ComponentActivity() {
     if (savedInstanceState == null) consumeOpenSettings(intent)
     // After a process death the session is new: what was typed comes back as typed, and nothing runs by itself.
     savedInstanceState?.getString(STATE_TYPED)?.let { typed ->
-      if (viewModel.floatingAssistant.value.text.isBlank()) viewModel.prefillFloatingText(typed)
+      if (!retainedOwner && viewModel.floatingAssistant.value.mode == com.example.ui.FloatingMode.IDLE &&
+        viewModel.floatingAssistant.value.text.isBlank() && viewModel.structuredReadiness(viewModel.floatingAssistant.value).reason() == null) {
+        viewModel.prefillFloatingText(typed)
+      }
     }
     // A phone action that finished while Inicio is the only surface: its card stays in Inicio; without one (or
     // handed to another app) the same words go in a toast. While the pill exists it shows them, as it always did.
@@ -354,6 +357,7 @@ class MainActivity : ComponentActivity() {
               viewModel = viewModel,
               state = floating,
               host = host,
+              ownerId = ownerId,
               hasMic = hasMic,
               autoSendEnabled = autoSendEnabled,
               motion = panelMotion,
@@ -418,7 +422,7 @@ class MainActivity : ComponentActivity() {
    * is cancelled, discarded or run again on the way; the pill opens silently ([AssistActivity.EXTRA_FROM_HOME]).
    */
   private fun collapseToPill() {
-    if (handingOff || !fromPill.value) return
+    if (handingOff || !fromPill.value || viewModel.surfaceDialogOpen()) return
     handingOff = true
     session?.beginHandoff(AssistantSession.Surface.PILL)
     lifecycleScope.launch(AndroidUiDispatcher.Main) {
