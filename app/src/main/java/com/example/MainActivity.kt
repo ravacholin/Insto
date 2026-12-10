@@ -351,7 +351,7 @@ class MainActivity : ComponentActivity() {
                 onListeningDispatched = {},
                 // The X or the card's close: this request ends here, Inicio stays.
                 onDismiss = {
-                  viewModel.dismissFloatingAssistant(endOperationalContext = false)
+                  viewModel.dismissHomeRequest()
                   viewModel.prepareFloatingAssistant()
                 },
                 openSettingsTarget = { target -> openSettingsRequest = target },

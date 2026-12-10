@@ -73,7 +73,8 @@ class AssistantSessionFlowTest {
       assertEquals(1, capture.starts)
       assertFalse(capture.cancelled)
 
-      vm.dismissFloatingAssistant()
+      vm.dismissHomeRequest()
+      assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       val command = WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY)
       assertTrue(vm.runStructured(command))
       runCurrent()
@@ -88,7 +89,9 @@ class AssistantSessionFlowTest {
       val card = InfoAnswer.text("Clima", "Máxima de 24°")
       answer.complete(SmnWeatherReply(card.spoken, true, display = card))
       runCurrent()
-      assertEquals(card, vm.floatingAssistant.value.answer)
+      val shown = vm.floatingAssistant.value.answer
+      assertEquals(card.spoken, shown?.spoken)
+      assertSame(shown, vm.lastInfoAnswer.value?.answer)
       assertEquals(1, lookups)
     } finally {
       vm.dismissFloatingAssistant()

@@ -3119,6 +3119,16 @@ class MainViewModel @JvmOverloads constructor(
     actionResults.forget()
   }
 
+  /** A close in Inicio ends the request and leaves the composer ready for the next one. */
+  internal fun dismissHomeRequest() {
+    dismissFloatingAssistant(endOperationalContext = false)
+    val state = floatingState.value
+    floatingState.value = state.copy(
+      mode = if (state.text.isNotBlank() || state.attachment != null) FloatingMode.TYPING else FloatingMode.IDLE,
+      status = null, error = null, answer = null, transcript = null, amplitude = 0f,
+    )
+  }
+
   fun sendFloatingAudio(onDispatched: () -> Unit) {
     if (floatingState.value.mode !in listOf(FloatingMode.RECORDING, FloatingMode.AUDIO_READY)) return
     dropUnlock()
