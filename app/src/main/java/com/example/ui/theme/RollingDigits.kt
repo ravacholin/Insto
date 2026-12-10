@@ -30,10 +30,13 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.text.TextAutoSize
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import kotlin.math.floor
 
 /**
@@ -133,12 +136,13 @@ private fun RollInText(text: String, style: TextStyle, color: Color, modifier: M
   }
   val measurer = rememberTextMeasurer()
   val ink = color.takeOrElse { style.color }
-  // One layout per digit, measured once: with tabular figures they all share the width of the cell they roll in.
-  val digits = remember(style, measurer) { ('0'..'9').map { measurer.measure(it.toString(), style, maxLines = 1) } }
   // Read only while drawing: a new layout redraws, it never recomposes.
   var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
   Text(
-    text, style = style, color = ink, maxLines = 1, onTextLayout = { layout = it },
+    // A long datum («Viernes 25 de diciembre») wraps to a second line and, if it still does not fit, shrinks: never
+    // cut off. Short ones (a temperature, a count) stay one line at the full size.
+    text, style = style, color = ink, maxLines = 2, overflow = TextOverflow.Ellipsis, onTextLayout = { layout = it },
+    autoSize = TextAutoSize.StepBased(minFontSize = 22.sp, maxFontSize = style.fontSize, stepSize = 2.sp),
     modifier = modifier.drawWithContent {
       val shown = layout
       val p = roll.value
@@ -148,6 +152,9 @@ private fun RollInText(text: String, style: TextStyle, color: Color, modifier: M
       }
       val frames = rollInFrames(text, p).filter { it.first < shown.layoutInput.text.length }
       val cells = frames.map { shown.getBoundingBox(it.first) }
+      // The digits in the size the text was laid out at (it may have shrunk to fit); the measurer caches them.
+      val sized = shown.layoutInput.style
+      val digits = ('0'..'9').map { measurer.measure(it.toString(), sized, maxLines = 1) }
       clipRect {
         // The still characters, with the digits' cells cut out.
         val holes = Path().apply { cells.forEach { addRect(it) } }
