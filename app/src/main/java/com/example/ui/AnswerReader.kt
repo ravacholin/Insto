@@ -35,7 +35,10 @@ internal class AnswerReader(
     val previous = lastAnswer
     val answer = s.answer?.takeIf { it !== previous && !(previous != null && briefing(previous) && it.label == previous.label) }
     lastAnswer = s.answer
-    s.answer?.takeIf { it !== previous && it.draft == null && it.draftAction == null && s.sourceContext == null }
+    s.answer?.takeIf {
+      it !== previous && it.draft == null && it.draftAction == null && s.sourceContext == null &&
+        !s.contextImage && !s.screenshotSelected && s.attachment == null
+    }
       ?.let(onInfoAnswer)
     val card = s.resultCard?.takeIf { !it.verifying && it.id != lastCard && speakableCard(it) }
     if (card != null) lastCard = card.id

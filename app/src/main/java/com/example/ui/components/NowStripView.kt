@@ -87,6 +87,7 @@ fun NowStripView(
   modifier: Modifier = Modifier,
   single: Boolean = false,
   enabled: Boolean = true,
+  flat: Boolean = false,
 ) {
   val clock = remember { mutableLongStateOf(System.currentTimeMillis()) }
   var now by clock
@@ -105,7 +106,7 @@ fun NowStripView(
   }
   if (shown.isEmpty()) return
   val colors = MaterialTheme.colorScheme
-  val segments = NowStrip.segments(shown, now)
+  val segments = if (flat) emptyList() else NowStrip.segments(shown, now)
   // One stable sentence for TalkBack: the timer without its seconds, so a tick changes nothing it hears.
   val spokenLine = "Ahora: " + segments.joinToString(", ") { it.text }
   var discarding by remember { mutableStateOf<NowStrip.Item?>(null) }
@@ -114,12 +115,14 @@ fun NowStripView(
   // A touch on the ruler: the row it points at flashes once (its id and a counter, so the same row can flash again).
   var flash by remember { mutableStateOf<Pair<String, Int>?>(null) }
   Surface(
-    shape = MaterialTheme.shapes.medium, color = colors.surface, contentColor = colors.onSurface,
-    border = BorderStroke(1.dp, colors.outlineVariant),
+    shape = MaterialTheme.shapes.medium,
+    color = if (flat) androidx.compose.ui.graphics.Color.Transparent else colors.surface,
+    contentColor = colors.onSurface,
+    border = if (flat) null else BorderStroke(1.dp, colors.outlineVariant),
     modifier = modifier.fillMaxWidth().testTag("now_strip"),
   ) {
     Column {
-      Row(
+      if (!flat) Row(
         Modifier.fillMaxWidth().clickable(enabled = enabled, role = Role.Button, onClick = actions.onToggle)
           .heightIn(min = 48.dp).padding(horizontal = 12.dp)
           .clearAndSetSemantics {
@@ -148,7 +151,7 @@ fun NowStripView(
           Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, null, tint = colors.onSurfaceVariant)
         }
       }
-      if (ruled) NowRulerView(shown, Modifier.padding(horizontal = 12.dp).padding(bottom = 8.dp)) { id ->
+      if (ruled) NowRulerView(shown, Modifier.padding(horizontal = if (flat) 0.dp else 12.dp).padding(bottom = 8.dp)) { id ->
         if (!expanded) actions.onToggle()
         flash = id to ((flash?.second ?: 0) + 1)
       }
@@ -161,7 +164,7 @@ fun NowStripView(
           shrinkVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit), shrinkTowards = Alignment.Top) +
             fadeOut(tween(InstoMotion.Short, easing = InstoMotion.Exit)),
       ) {
-        Column(Modifier.padding(start = 12.dp, end = 4.dp, bottom = 4.dp)) {
+        Column(Modifier.padding(start = if (flat) 0.dp else 12.dp, end = 4.dp, bottom = 4.dp)) {
           rows.forEach { item ->
             androidx.compose.runtime.key(item.id) {
               NowRow(item, now, { clock.longValue }, enabled, actions.onAct, flash?.takeIf { it.first == item.id }?.second) { discarding = item }

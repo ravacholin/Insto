@@ -81,6 +81,7 @@ class MainActivity : ComponentActivity() {
   private var handingOff = false
   /** Changes each time Inicio comes to the front, so its local sections read again. */
   private val resumedTick = mutableIntStateOf(0)
+  private var homeDrawn = false
   private val tabRequest = mutableStateOf<InicioTab?>(null)
   private val editorTarget = mutableStateOf<ContactEditorTarget?>(null)
 
@@ -93,11 +94,14 @@ class MainActivity : ComponentActivity() {
     super.onResume()
     com.example.alarmvoice.AlarmVoiceStopService.refreshTimerStandby(this)
     AppForegroundCoordinator.onAppOpened(this)
-    // The same preparation as the pill's (modes, torch, preferences); it starts no listening and no request.
     viewModel.resumeFloatingAssistant()
+    if (homeDrawn) prepareHomeAssistant()
+    resumedTick.intValue++
+  }
+
+  private fun prepareHomeAssistant() {
     viewModel.prepareFloatingAssistant()
     viewModel.checkFix { com.example.ui.PhoneReadiness.met(this, it) }
-    resumedTick.intValue++
   }
 
   override fun onStart() {
@@ -180,7 +184,7 @@ class MainActivity : ComponentActivity() {
     lifecycleScope.launch {
       repeatOnLifecycle(Lifecycle.State.STARTED) {
         viewModel.floatingAssistant.collect {
-          if (session?.heldByOthers(ownerId) == true) return@collect
+          if (handingOff || session?.isStarted(AssistantSession.Surface.PILL) == true) return@collect
           viewModel.consumePhoneActionCompletion()?.let { message ->
             val card = viewModel.floatingAssistant.value.resultCard
             if (card == null || card.verdict == com.example.phone.OutcomeVerdict.NOT_OBSERVABLE) {
@@ -193,6 +197,10 @@ class MainActivity : ComponentActivity() {
     // Centro de salud: «Apertura de Inicio», next to «Apertura del asistente».
     window.decorView.doOnPreDraw {
       viewModel.recordAssistantLatency(com.example.audio.VoiceLatencyStage.HOME_OPEN, SystemClock.elapsedRealtime() - opened)
+      homeDrawn = true
+      window.decorView.post {
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) prepareHomeAssistant()
+      }
     }
 
     setContent {
@@ -203,7 +211,6 @@ class MainActivity : ComponentActivity() {
       CompositionLocalProvider(LocalRevealGate provides introGate) { PingAssistTheme {
         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
         val recording = viewModel.recordingUi.collectAsStateWithLifecycle()
-        val floating by viewModel.floatingAssistant.collectAsStateWithLifecycle()
         val lifecycleOwner = LocalLifecycleOwner.current
 
         // One microphone permission state for the WhatsApp orb (Ajustes) and the assistant's field (Inicio).
@@ -355,7 +362,6 @@ class MainActivity : ComponentActivity() {
             }
             InicioScreen(
               viewModel = viewModel,
-              state = floating,
               host = host,
               ownerId = ownerId,
               hasMic = hasMic,

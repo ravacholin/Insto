@@ -13,6 +13,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.NonRestartableComposable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +47,11 @@ internal fun noteItemKey(key: String, id: Long) = "note_item:$key:$id"
 
 internal class InicioNotes(private val store: NotesStore, private val scope: CoroutineScope) {
   var book by mutableStateOf<NotesBook?>(null)
+  var error by mutableStateOf<String?>(null)
+  var revision by mutableIntStateOf(0)
+    private set
+
+  fun refresh() { revision++ }
   var undo by mutableStateOf<Undo?>(null)
     private set
   private val writes = Mutex()
@@ -53,12 +59,61 @@ internal class InicioNotes(private val store: NotesStore, private val scope: Cor
   /** 1.63.0: an inverse is captured under the same lock as the edit. */
   data class Undo(val label: String, val apply: (NotesBook) -> NotesBook)
 
-  fun edit(transform: (NotesBook) -> NotesBook) = change { transform(it) to null }
+  fun addNote(text: String) = change { book ->
+    val added = book.addNote(text, System.currentTimeMillis()).book
+    val note = added.notes.firstOrNull { it.id == book.nextId } ?: return@change book to null
+    val evicted = book.notes.lastOrNull()?.takeIf { old -> added.notes.none { it.id == old.id } }
+    added to Undo("Guardé la nota.") { current ->
+      if (current.notes.firstOrNull { it.id == note.id } != note) current
+      else {
+        val removed = current.deleteNote(note.id)
+        if (evicted == null) removed
+        else removed.restoreNote(evicted, NotePosition.of(book.notes, book.notes.lastIndex, NoteItem::id))
+      }
+    }
+  }
+
+  fun addItem(key: String, name: String, text: String) = change { book ->
+    val previous = book.list(key) ?: return@change book to null
+    val updated = book.add(key, name, listOf(text), System.currentTimeMillis())
+    if (updated.done.isEmpty()) return@change book to null
+    val changed = updated.book.list(key)?.items?.firstOrNull { item -> item !in previous.items } ?: return@change book to null
+    val old = previous.items.firstOrNull { it.id == changed.id }
+    updated.book to Undo("Agregué «${changed.text}».") { current ->
+      val list = current.list(key)
+      if (list == null || list.items.firstOrNull { it.id == changed.id } != changed) current
+      else if (old == null) current.deleteItem(key, changed.id)
+      else current.copy(lists = current.lists.map {
+        if (it.key == key) it.copy(items = it.items.map { item -> if (item.id == old.id) old else item }) else it
+      })
+    }
+  }
+
+  fun editNote(id: Long, text: String) = change { book ->
+    val old = book.notes.firstOrNull { it.id == id } ?: return@change book to null
+    val updated = book.editNote(id, text)
+    val saved = updated.notes.firstOrNull { it.id == id } ?: return@change book to null
+    if (saved == old) return@change book to null
+    updated to Undo("Edité la nota.") { current ->
+      if (current.notes.firstOrNull { it.id == id } == saved) current.editNote(id, old.text) else current
+    }
+  }
+
+  fun editItem(key: String, id: Long, text: String) = change { book ->
+    val old = book.list(key)?.items?.firstOrNull { it.id == id } ?: return@change book to null
+    val updated = book.editItem(key, id, text)
+    val saved = updated.list(key)?.items?.firstOrNull { it.id == id } ?: return@change book to null
+    if (saved == old) return@change book to null
+    updated to Undo("Edité el ítem.") { current ->
+      if (current.list(key)?.items?.firstOrNull { it.id == id }?.text == saved.text) current.editItem(key, id, old.text) else current
+    }
+  }
 
   private fun change(transform: (NotesBook) -> Pair<NotesBook, Undo?>) {
     scope.launch {
       writes.withLock {
         val saved = withContext(Dispatchers.IO) { runCatching { store.update(transform) }.getOrNull() }
+        error = if (saved == null) "No se pudo guardar el cambio." else null
         saved?.second?.let { undo = it }
       }
     }
@@ -68,10 +123,20 @@ internal class InicioNotes(private val store: NotesStore, private val scope: Cor
     scope.launch {
       writes.withLock {
         if (undo !== pending) return@withLock
-        val saved = withContext(Dispatchers.IO) {
-          runCatching { store.update { pending.apply(it).prune(System.currentTimeMillis()) to Unit } }.isSuccess
+        val result = withContext(Dispatchers.IO) {
+          runCatching {
+            store.update { current ->
+              val restored = pending.apply(current).prune(System.currentTimeMillis())
+              restored to (restored != current)
+            }.second
+          }
         }
-        if (saved) undo = null
+        if (result.isSuccess) undo = null
+        error = when (result.getOrNull()) {
+          true -> null
+          false -> "La nota o la lista cambió y ya no se puede deshacer."
+          null -> "No se pudo deshacer el cambio."
+        }
       }
     }
   }
@@ -99,8 +164,8 @@ internal class InicioNotes(private val store: NotesStore, private val scope: Cor
     book.deleteItem(key, id) to Undo("Borré «${item.text}».") { it.restoreItem(key, item, place) }
   }
 
-  fun toggle(key: String, id: Long) = change { book ->
-    val item = book.list(key)?.items?.firstOrNull { it.id == id } ?: return@change book to null
+  fun toggle(key: String, id: Long, expected: Long?) = change { book ->
+    val item = book.list(key)?.items?.firstOrNull { it.id == id && it.checkedAt == expected } ?: return@change book to null
     val now = System.currentTimeMillis()
     val checkedAt = now.takeIf { item.checkedAt == null }
     val label = if (checkedAt != null) "Taché «${item.text}»." else "Destaché «${item.text}»."
@@ -114,11 +179,13 @@ internal fun rememberInicioNotes(active: Boolean, resumed: Int): InicioNotes {
   val scope = rememberCoroutineScope()
   val store = remember(context) { NotesStore.of(context) }
   val notes = remember(store, scope) { InicioNotes(store, scope) }
-  LaunchedEffect(active, resumed, notes) {
+  LaunchedEffect(active, resumed, notes, notes.revision) {
     if (!active) return@LaunchedEffect
+    val initial = withContext(Dispatchers.IO) { runCatching { store.read() } }
+    initial.onSuccess { notes.book = it }
+    notes.error = if (initial.isFailure) "No se pudieron leer las notas." else null
     NotesStore.updates.collectLatest { saved ->
-      notes.book = saved?.prune(System.currentTimeMillis())
-        ?: withContext(Dispatchers.IO) { runCatching { store.read() }.getOrNull() }
+      saved?.let { notes.book = it.prune(System.currentTimeMillis()) }
     }
   }
   return notes
@@ -127,10 +194,19 @@ internal fun rememberInicioNotes(active: Boolean, resumed: Int): InicioNotes {
 @Composable
 @NonRestartableComposable
 internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
-  var editing by remember { mutableStateOf<String?>(null) }
+  var editing by rememberSaveable { mutableStateOf<String?>(null) }
   var draft by rememberSaveable { mutableStateOf("") }
   var newItem by rememberSaveable { mutableStateOf("") }
-  val current = notes.book ?: return
+  rows.row("notes_header", gap = false) {
+    Column {
+      SectionHeading("NOTAS Y LISTAS", notes::refresh)
+      notes.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
+    }
+  }
+  val current = notes.book ?: run {
+    if (notes.error == null) rows.row("notes_loading") { SettingsDescription("Cargando notas…") }
+    return
+  }
   notes.undo?.let { undo ->
     rows.row("notes_undo") {
       Row(verticalAlignment = Alignment.CenterVertically) {
@@ -154,10 +230,10 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
       val key = noteItemKey(list.key, item.id)
       rows.row(key, gap = false) {
         NoteLine(item.text, struck = item.checkedAt != null, editing = editing == key,
-          onToggle = { notes.toggle(list.key, item.id) }, onEdit = { editing = key },
+          onToggle = { notes.toggle(list.key, item.id, item.checkedAt) }, onEdit = { editing = key },
           onSave = { text ->
             editing = null
-            if (text.isNotBlank()) notes.edit { it.editItem(list.key, item.id, text) }
+            if (text.isNotBlank()) notes.editItem(list.key, item.id, text)
           },
           onDelete = { notes.deleteItem(list.key, item.id) })
       }
@@ -169,7 +245,7 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
         TextButton(onClick = {
           val text = newItem.trim()
           newItem = ""
-          if (text.isNotEmpty()) notes.edit { it.add(list.key, list.name, listOf(text), System.currentTimeMillis()).book }
+          if (text.isNotEmpty()) notes.addItem(list.key, list.name, text)
         }) { Text("Agregar") }
       }
     }
@@ -181,7 +257,7 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
       NoteLine(note.text, struck = false, editing = editing == key, onToggle = null, onEdit = { editing = key },
         onSave = { text ->
           editing = null
-          if (text.isNotBlank()) notes.edit { it.editNote(note.id, text) }
+          if (text.isNotBlank()) notes.editNote(note.id, text)
         },
         onDelete = { notes.deleteNote(note.id) })
     }
@@ -193,7 +269,7 @@ internal fun NotesSection(rows: InicioRows, notes: InicioNotes) {
       TextButton(onClick = {
         val text = draft.trim()
         draft = ""
-        if (text.isNotEmpty()) notes.edit { it.addNote(text, System.currentTimeMillis()).book }
+        if (text.isNotEmpty()) notes.addNote(text)
       }) { Text("Guardar") }
     }
   }
@@ -212,9 +288,9 @@ private fun NoteLine(
     }
     return
   }
-  Row(Modifier.fillMaxWidth().heightIn(min = 44.dp), verticalAlignment = Alignment.CenterVertically) {
+  Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
     StrikeText(text, struck = struck, style = MaterialTheme.typography.bodyLarge,
-      modifier = Modifier.weight(1f).then(if (onToggle != null) Modifier.clickable(onClickLabel = if (struck) "Destachar" else "Tachar",
+      modifier = Modifier.weight(1f).then(if (onToggle != null) Modifier.heightIn(min = 48.dp).clickable(onClickLabel = if (struck) "Destachar" else "Tachar",
         onClick = onToggle) else Modifier))
     TextButton(onClick = onEdit) { Text("Editar") }
     TextButton(onClick = onDelete) { Text("Borrar") }

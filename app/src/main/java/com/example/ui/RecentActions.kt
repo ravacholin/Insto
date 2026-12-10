@@ -75,7 +75,7 @@ data class RecentActions(
     val ids: List<String> get() = runs.map { it.id }
   }
 
-  data class Run(val id: String, val time: String, val status: Status)
+  data class Run(val id: String, val time: String, val status: Status, val at: Long = 0L)
 
   /** What was observed, each with its own mark and words (never by colour alone). */
   enum class Status(val label: String) {
@@ -180,7 +180,7 @@ internal object RecentActionsModel {
       latest.at to RecentActions.Group(
         id = latest.id, title = latest.summary, icon = ActionIcon.of(latest.command), time = RecentActionsText.clock(latest.at, zone),
         status = status,
-        runs = runs.map { RecentActions.Run(it.id, RecentActionsText.time(it.at, now), RecentActions.Status.of(it.verdict)) },
+        runs = runs.map { RecentActions.Run(it.id, RecentActionsText.time(it.at, now), RecentActions.Status.of(it.verdict), it.at) },
         primary = when {
           stale -> RecentActions.Primary.EDIT
           status == RecentActions.Status.FAILED -> RecentActions.Primary.RETRY

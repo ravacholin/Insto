@@ -182,13 +182,15 @@ internal fun RecentActionsHeading(recent: RecentActions, callbacks: RecentAction
 }
 
 @Composable
-internal fun RecentActionsQuickRows(recent: RecentActions, callbacks: RecentActionsCallbacks) {
+internal fun RecentActionsQuickRows(
+  recent: RecentActions, callbacks: RecentActionsCallbacks, showTitle: Boolean = true, showEmpty: Boolean = true,
+) {
   val enabled = recent.blocked == null
   val reduced = rememberReducedMotion()
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
   val gap = Modifier.padding(bottom = LIST_GAP)
-  Appear(recent.quick.isNotEmpty(), reduced) {
+  Appear(showTitle && recent.quick.isNotEmpty(), reduced) {
     Text("Accesos rápidos", style = type.labelSmall, color = colors.onSurfaceVariant, modifier = gap)
   }
   QuickGrid(recent.quick, enabled, reduced, callbacks)
@@ -211,7 +213,7 @@ internal fun RecentActionsQuickRows(recent: RecentActions, callbacks: RecentActi
   Appear(recent.quick.isNotEmpty() || recent.suggestions.isNotEmpty(), reduced) {
     HorizontalDivider(gap, color = colors.outlineVariant)
   }
-  Appear(recent.empty && !recent.readFailed, reduced) {
+  Appear(showEmpty && recent.empty && !recent.readFailed, reduced) {
     Text("Todavía no hay acciones del panel.", style = type.bodyMedium, color = colors.onSurfaceVariant, modifier = gap)
   }
 }
@@ -298,7 +300,8 @@ private fun QuickGrid(quick: List<RecentActions.Quick>, enabled: Boolean, reduce
 
 @Composable
 internal fun RecentActionsRow(
-  group: RecentActions.Group, enabled: Boolean, callbacks: RecentActionsCallbacks, leaving: Boolean, onEdit: () -> Unit,
+  group: RecentActions.Group, enabled: Boolean, callbacks: RecentActionsCallbacks, leaving: Boolean,
+  compact: Boolean = false, onDetail: (() -> Unit)? = null, onEdit: () -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
@@ -320,22 +323,24 @@ internal fun RecentActionsRow(
         }
       }
       val primary = group.primary
-      FilledTonalButton(
-        onClick = {
-          when (primary) {
-            RecentActions.Primary.REPEAT, RecentActions.Primary.RETRY -> callbacks.onRepeat(group.id)
-            RecentActions.Primary.CHECK -> callbacks.onCheck(group.id)
-            RecentActions.Primary.EDIT -> onEdit()
-          }
-        },
-        enabled = enabled && !leaving && (primary != RecentActions.Primary.EDIT || group.fields.isNotEmpty()),
-        modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_recent_${primary.name.lowercase()}"),
-      ) { Text(primary.label) }
+      val canRun = enabled && !leaving && (primary != RecentActions.Primary.EDIT || group.fields.isNotEmpty())
+      val onPrimary = {
+        when (primary) {
+          RecentActions.Primary.REPEAT, RecentActions.Primary.RETRY -> callbacks.onRepeat(group.id)
+          RecentActions.Primary.CHECK -> callbacks.onCheck(group.id)
+          RecentActions.Primary.EDIT -> onEdit()
+        }
+      }
+      val primaryModifier = Modifier.heightIn(min = 48.dp).testTag("overlay_recent_${primary.name.lowercase()}")
+      if (compact) TextButton(onClick = onPrimary, enabled = canRun, modifier = primaryModifier) { Text(primary.label) }
+      else FilledTonalButton(onClick = onPrimary, enabled = canRun, modifier = primaryModifier) { Text(primary.label) }
       Box {
         IconButton(onClick = { menu = true }, enabled = !leaving, modifier = Modifier.testTag("overlay_recent_menu")) {
           Icon(Icons.Filled.MoreVert, contentDescription = "Más opciones de ${group.title}")
         }
         DropdownMenu(expanded = menu && !leaving, onDismissRequest = { menu = false }) {
+          if (onDetail != null) DropdownMenuItem(text = { Text("¿Por qué?") },
+            onClick = { menu = false; onDetail() }, modifier = Modifier.testTag("inicio_why"))
           if (group.fields.isNotEmpty()) DropdownMenuItem(text = { Text("Editar y ejecutar") }, enabled = enabled,
             onClick = { menu = false; onEdit() }, modifier = Modifier.testTag("overlay_recent_edit"))
           if (group.primary != RecentActions.Primary.REPEAT && !group.stale) DropdownMenuItem(text = { Text("Repetir igual") }, enabled = enabled,
@@ -352,7 +357,7 @@ internal fun RecentActionsRow(
         }
       }
     }
-    if (group.count > 1) TextButton(onClick = { expanded = !expanded }, enabled = !leaving, modifier = Modifier.heightIn(min = 40.dp)
+    if (group.count > 1 && !compact) TextButton(onClick = { expanded = !expanded }, enabled = !leaving, modifier = Modifier.heightIn(min = 40.dp)
       .semantics { contentDescription = if (expanded) "Ocultar ejecuciones" else "Ver ejecuciones" }) {
       Icon(if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore, contentDescription = null, modifier = Modifier.size(18.dp))
       Text(if (expanded) "Ocultar" else "${group.count} ejecuciones", style = type.labelSmall)

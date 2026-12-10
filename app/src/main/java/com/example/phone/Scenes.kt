@@ -257,7 +257,23 @@ class SceneStore(context: Context) {
       val current = readStrict()
       val original = current.firstOrNull { it.id == id } ?: return false
       val next = change(original)
+      if (next != null && next.name != original.name) {
+        val key = SceneParser.key(next.name)
+        if (key.isBlank() || current.any { it.id != id && key in SceneParser.entry(it).keys }) return false
+      }
       if (next != original) write(current.mapNotNull { if (it.id == id) next else it })
+    }
+    runCatching { InstinctCatalogPublisher.changed(app) }
+    return true
+  }
+
+  internal fun restoreDeleted(scene: SceneDefinition): Boolean {
+    synchronized(LOCK) {
+      val current = readStrict()
+      if (current.size >= SceneCodec.MAX_SCENES || current.any {
+          it.id == scene.id || SceneParser.key(it.name) == SceneParser.key(scene.name)
+        }) return false
+      write(current + scene)
     }
     runCatching { InstinctCatalogPublisher.changed(app) }
     return true
