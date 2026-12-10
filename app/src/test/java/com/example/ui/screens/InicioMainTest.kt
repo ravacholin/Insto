@@ -23,7 +23,7 @@ class InicioMainTest {
   private fun sources(vararg events: DayBriefing.Event, alarm: Long? = null) =
     DayBriefing.Sources(agenda = DayBriefing.Agenda.Events(events.toList()), nextAlarm = alarm)
 
-  @Test fun agendaKeepsWhatIsLeftOfTodayAndOpensEachEventByItsId() {
+  @Test fun agendaKeepsWhatIsLeftOfTodayAndOnlyShowsIt() {
     val past = DayBriefing.Event(1, "Desayuno", at(8), at(9))
     val current = DayBriefing.Event(2, "Clase", at(11), at(13))
     val next = DayBriefing.Event(3, "Reunión", at(15), at(16))
@@ -32,16 +32,17 @@ class InicioMainTest {
     val first = entries.first() as InicioAgenda.Entry.Event
     assertTrue(first.current)
     assertEquals("ahora–13:00", first.time)
-    assertEquals(InfoAction.OpenEvent("Abrir evento", 2, at(11), at(13)), first.action)
+    assertEquals("Ahora, hasta las 13:00, Clase", first.spoken)
+    assertEquals(InfoAction.OpenEvent("Abrir evento", 2, at(11), at(13)), InicioLinks.event(first.event))
   }
 
-  @Test fun theAlarmIsNeverLeftOutForLaterEventsAndOpensTheAlarms() {
+  @Test fun theAlarmIsNeverLeftOutForLaterEvents() {
     val events = (13..18).map { DayBriefing.Event(it.toLong(), "E$it", at(it), at(it, 30)) }.toTypedArray()
     val entries = InicioAgenda.build(sources(*events, alarm = at(22)), date, zone, noon)
     assertEquals(InicioAgenda.MAX, entries.size)
     val alarm = entries.last() as InicioAgenda.Entry.Alarm
     assertEquals("22:00", alarm.time)
-    assertEquals(InfoAction.Run("Ver alarmas", PhoneCommand.ClockList(true)), alarm.action)
+    assertEquals("Alarma a las 22:00", alarm.spoken)
     assertEquals(4, InicioAgenda.hidden(sources(*events, alarm = at(22)), date, zone, noon))
   }
 
