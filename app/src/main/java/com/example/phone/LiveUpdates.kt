@@ -12,7 +12,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
-import android.os.Looper
 import android.provider.Settings
 import androidx.core.os.HandlerCompat
 import com.example.clock.LocalClockController
@@ -229,25 +228,15 @@ object LiveUpdates {
   }
 
   /**
-   * 1.60.4: why the stopwatch that just started or went on will not show in the notifications. First the known reasons
-   * (notifications blocked, a switch off). Otherwise it publishes nothing itself: the save already called [refresh], the
-   * same path as a timer's. Off the main thread it waits for that publication and for Android's active notifications
-   * [StopwatchNotificationDiagnostics.CHECK_AFTER_MS] later (never at once: Android posts them asynchronously), and says
-   * so if the 53 is not there; null when it is, on the main thread or when it took too long.
+   * 1.60.4: why the stopwatch that just started or went on will not show in the notifications: the known reasons
+   * (notifications blocked, a switch off); null when it can. It publishes nothing itself: the save already called
+   * [refresh], the same path as a timer's. 1.62.0: it no longer waits for the publication nor reads the active
+   * notifications, like [timerProblem].
    */
   fun stopwatchProblem(context: Context): String? {
-    val since = System.currentTimeMillis()
     val app = context.applicationContext
     val settings = LiveUpdateSettings(app).read()
-    LiveUpdatePlan.stopwatchHidden(status(app, settings.enabled), settings)?.let { return it }
-    if (Looper.myLooper() == Looper.getMainLooper()) return null
-    return StopwatchNotificationProbe.awaitReply(since, DELAY_MS + StopwatchNotificationDiagnostics.CHECK_AFTER_MS + 1_350L)
-  }
-
-  /** 1.60.4: [block] in [delayMs], on this thread and apart from [refresh]'s token, so no refresh drops it. Best effort. */
-  internal fun later(context: Context, delayMs: Long, block: (Context) -> Unit) {
-    val app = context.applicationContext
-    runCatching { handler.postDelayed({ block(app) }, delayMs) }
+    return LiveUpdatePlan.stopwatchHidden(status(app, settings.enabled), settings)
   }
 
   /** At once, on this (background) thread: for receivers whose process may end right after. */
@@ -301,8 +290,8 @@ internal object LiveUpdatePublisher {
     val items = if (status == LiveUpdatePlan.Status.OK) NowStripSources.read(context, now) else emptyList()
     // 1.59.1: the stopwatch first and on its own, so a failure in the other notification never hides it.
     val stopwatch = items.filter { it.kind == NowStrip.Kind.STOPWATCH }
-    // 1.60.4: each pass is recorded for the Centro de salud («Notificación del cronómetro»), with its plan, notify()'s
-    // outcome and a read of the active notifications 2.5 s after a publication.
+    // 1.60.4: each pass is recorded for the Centro de salud («Notificación del cronómetro»), with its plan and notify()'s
+    // outcome. 1.62.0: only recorded (no later read of the active notifications).
     var plan = "sin calcular"
     var notified: String? = null
     var cancelled = false
@@ -319,7 +308,7 @@ internal object LiveUpdatePublisher {
         error?.let { throw it }
       }
     }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
-    StopwatchNotificationProbe.record(context, StopwatchNotificationDiagnostics.Pass(now, Thread.currentThread().name, plan, notified, cancelled))
+    StopwatchNotificationLog.record(context, StopwatchNotificationDiagnostics.Pass(now, Thread.currentThread().name, plan, notified, cancelled))
     // A mode counts in «+N en curso» but never shows here (LiveUpdatePlan.protagonist): only a mode, and this one goes.
     val shown = if (items.isEmpty()) null else LiveUpdatePlan.plan(items - stopwatch.toSet(), now, settings)
 
@@ -349,13 +338,9 @@ internal object LiveUpdatePublisher {
   }
 
   /**
-   * The same for the timers, the scenes and (1.60.4) the stopwatch: what differs comes from the plan alone. [actionIntent]:
-   * the buttons' intents; «Probar variantes» gives some that do nothing.
+   * The same for the timers, the scenes and (1.60.4) the stopwatch: what differs comes from the plan alone.
    */
-  internal fun build(
-    context: Context, shown: LiveUpdatePlan.Shown, now: Long,
-    actionIntent: (NowStrip.Item, LiveUpdatePlan.Action) -> PendingIntent = { item, action -> LiveUpdateReceiver.intent(context, item, action) },
-  ): Notification {
+  internal fun build(context: Context, shown: LiveUpdatePlan.Shown, now: Long): Notification {
     channel(context)
     // 1.60.6: a timer's or the stopwatch's opens the clock sheet over the app the person was in, on that item.
     val open = if (com.example.clock.ClockSheet.opens(shown.item.kind)) com.example.clock.ClockSheetActivity.intent(context, shown.item)
@@ -380,7 +365,7 @@ internal object LiveUpdatePublisher {
     }
     shown.timeoutAt?.let { builder.setTimeoutAfter((it - now).coerceAtLeast(1_000L)) }
     shown.actions.forEach { action ->
-      builder.addAction(Notification.Action.Builder(null, action.label, actionIntent(shown.item, action)).build())
+      builder.addAction(Notification.Action.Builder(null, action.label, LiveUpdateReceiver.intent(context, shown.item, action)).build())
     }
     // 1.55.0: Android 16 draws a timer's bar from 0 to its whole duration; the chronometer stays as it is. If the bar
     // fails, the notification goes without it, never not at all.
@@ -460,14 +445,6 @@ class LiveUpdateReceiver : BroadcastReceiver() {
     private const val EXTRA_ACTION = "action"
     private const val EXTRA_KIND = "kind"
     private const val EXTRA_DETAIL = "detail"
-
-    /**
-     * 1.60.4, «Probar variantes»: a button that does nothing (no extras: [onReceive] drops it), one per test ID and action.
-     */
-    fun testIntent(context: Context, id: Int, action: LiveUpdatePlan.Action): PendingIntent =
-      PendingIntent.getBroadcast(context, 0, Intent(context, LiveUpdateReceiver::class.java).setAction("$ACTION.TEST")
-        .setData(Uri.fromParts("insto-live-test", "$id/${action.name}", null)),
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
     /** Immutable, with the item in its data, so two timers never share a button. */
     fun intent(context: Context, item: NowStrip.Item, action: LiveUpdatePlan.Action): PendingIntent =

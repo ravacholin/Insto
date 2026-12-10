@@ -1,3 +1,29 @@
+# Insto 1.62.0
+
+Versión Android 92. Arreglos y robustez: no hay funciones nuevas y el aspecto es el mismo.
+
+Qué cambia para vos:
+
+- **Los avisos de feriado y de día laborable siguen a tu alarma.** Si te llegó «Mañana es día laborable y no tenés
+  ninguna alarma» y ponés una alarma para mañana, el aviso se va solo. Si te llegó «Mañana es feriado… y tenés una
+  alarma a las 7:00» y borrás esa alarma o la pasás a otro día, también se va; si la cambiás de hora, el aviso dice la
+  nueva. No aparece ningún aviso nuevo por esto ni se vuelve a avisar ese día.
+- **«Abrir Reloj» cierra el aviso.** El botón (y tocar el aviso) abre las alarmas del Reloj y saca el aviso de la
+  lista. Antes el aviso quedaba ahí.
+- **Ícono de Insto** en los avisos de feriado, de día laborable y de lluvia, el mismo de los temporizadores, en vez del
+  ícono genérico de información. El aviso de escena sugerida sigue con el de antes.
+- **Chips de hábito sin repetidos.** Si dos sugerencias se leían igual (por ejemplo, dos «Lluvia»), queda solo la mejor
+  ubicada.
+- **Cronómetro.** Al iniciarlo, la respuesta ya no espera unos segundos para revisar la notificación: sale enseguida.
+  Si la notificación no puede mostrarse (avisos bloqueados, interruptor apagado), lo sigue diciendo. En el Centro de
+  salud, «Notificación del cronómetro» muestra la última publicación y ya no tiene «Probar variantes».
+
+Qué no cambia:
+
+- La notificación en curso del cronómetro y la de los temporizadores se publican igual que antes.
+- Los textos de los pasos encadenados («Alarma 7:00 ✓ · No molestar 1 h ✓») son los mismos.
+- Todo lo demás del panel y de los avisos funciona igual; parte del código del panel se reordenó por dentro.
+
 # Insto 1.61.0
 
 Versión Android 91. El aviso de feriados hace también lo contrario: avisa la noche anterior a un día laborable si no

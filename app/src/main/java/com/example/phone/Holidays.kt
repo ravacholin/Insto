@@ -151,6 +151,32 @@ object Holidays {
     return MissingAlarm(tomorrow)
   }
 
+  /** What a notice already on screen needs once the next alarm changed (1.62.0). Nothing new is ever posted from it. */
+  sealed interface Recheck {
+    /** Still true, or the phone cannot tell (an alarm earlier than that day hides the ones after it). */
+    data object Keep : Recheck
+    /** No longer true: taken away. Its day stays marked, so it is not posted again. */
+    data object Retract : Recheck
+    /** The same holiday's alarm, at another time: the text says the new one. */
+    data class Correct(val notice: Notice) : Recheck
+  }
+
+  /**
+   * The holiday notice [shown] against the next alarm the phone knows now ([nextAlarm], local time): no alarm, or the
+   * next one after the holiday, takes it away; an alarm that day at another time corrects it.
+   */
+  fun stillValid(shown: Notice, nextAlarm: LocalDateTime?): Recheck {
+    val day = shown.holiday.date
+    if (nextAlarm == null || nextAlarm.toLocalDate().isAfter(day)) return Recheck.Retract
+    if (nextAlarm.toLocalDate().isBefore(day)) return Recheck.Keep
+    if (nextAlarm.hour == shown.alarmHour && nextAlarm.minute == shown.alarmMinute) return Recheck.Keep
+    return Recheck.Correct(shown.copy(alarmHour = nextAlarm.hour, alarmMinute = nextAlarm.minute))
+  }
+
+  /** The «no tenés ninguna alarma» notice [shown]: an alarm on its day takes it away. */
+  fun stillValid(shown: MissingAlarm, nextAlarm: LocalDateTime?): Recheck =
+    if (nextAlarm != null && nextAlarm.toLocalDate() == shown.date) Recheck.Retract else Recheck.Keep
+
   /** When to look again: today's notice time if it has not come yet, otherwise tomorrow's. */
   fun nextNoticeCheck(now: LocalDateTime, noticeMinute: Int): LocalDateTime {
     val today = now.toLocalDate().atStartOfDay().plusMinutes(noticeMinute.toLong())

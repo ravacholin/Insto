@@ -72,12 +72,14 @@ object HabitSuggestions {
    * At most [MAX] chips, in this order: the moment's rules (an event about to start, the morning briefing), what
    * Ambient learned for these circumstances, the headphones rule, then the journal's time habits. Never two of the
    * same family (two ways of silencing, two ways of playing music), never one muted, snoozed or dismissed again and
-   * again ([com.example.ambient.AmbientModel.suppressed]), never one already in effect or not allowed now.
+   * again ([com.example.ambient.AmbientModel.suppressed]), never one already in effect or not allowed now. 1.62.0:
+   * never two chips that read the same ([sameLabel]): the one offered first, the better ranked, stays.
    */
   fun suggest(entries: List<PanelHistory.Entry>, now: Now): List<Suggestion> {
     val out = ArrayList<Suggestion>()
     fun offer(candidate: Suggestion) {
       if (out.size >= MAX || candidate.key in now.muted || out.any { it.key == candidate.key || family(it) == family(candidate) }) return
+      if (out.any { sameLabel(it.label, candidate.label) }) return
       if (com.example.ambient.AmbientModel.suppressed(now.ambient, candidate.key, now.at)) return
       if (candidate.command != null && (!allowed(candidate.command, now) || alreadyThere(candidate.command, now))) return
       out += candidate
@@ -287,6 +289,12 @@ object HabitSuggestions {
   }
 
   const val LABEL_CHARS = 32
+
+  /** Two chip labels that read the same, case and accents aside (1.62.0). */
+  internal fun sameLabel(a: String, b: String): Boolean = labelKey(a) == labelKey(b)
+
+  private fun labelKey(label: String): String = java.text.Normalizer.normalize(label.lowercase(Locale.ROOT), java.text.Normalizer.Form.NFD)
+    .replace(Regex("\\p{Mn}+"), "").replace(Regex("\\s+"), " ").trim()
 
   /**
    * [text] in at most about [LABEL_CHARS] characters, cut at the last word boundary before them and ended in «…». A

@@ -235,8 +235,7 @@ object ProactiveScheduler {
       runCatching { HolidayStore.refresh(app, now = now) }
       if (!HolidayStore.dueInBackground(app, clock())) signal(app)
     }
-    val alarm = runCatching { app.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime }.getOrNull()
-      ?.let { java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), zone) }
+    val alarm = nextAlarm(app, zone)
     val before = state(app)
     val notice = if (holidays) Holidays.notice(snapshot.list, local, noticeMinute, alarm, before.holidayNotified) else null
     if (notice != null) {
@@ -252,6 +251,69 @@ object ProactiveScheduler {
     }
     return Holidays.nextNoticeCheck(local, noticeMinute).atZone(zone).toInstant().toEpochMilli()
   }
+
+  /**
+   * The next alarm changed (1.62.0, [AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED]): the holiday and working-day
+   * notices still on screen are checked again with [Holidays.stillValid]. One that is no longer true goes; the holiday
+   * one says the alarm's new time. Nothing new is posted from here, and the days stay marked: no second notice.
+   */
+  fun alarmChanged(context: Context) {
+    val app = context.applicationContext
+    val manager = app.getSystemService(NotificationManager::class.java) ?: return
+    val visible = runCatching { manager.activeNotifications.toList() }.getOrDefault(emptyList())
+    val holiday = visible.firstOrNull { it.id == HOLIDAY_NOTIFICATION }?.let { shownHoliday(it.notification.extras) }
+    val workday = visible.firstOrNull { it.id == WORKDAY_NOTIFICATION }?.let { shownWorkday(it.notification.extras) }
+    if (holiday == null && workday == null) return
+    val zone = java.time.ZoneId.systemDefault()
+    val alarm = nextAlarm(app, zone)
+    if (workday != null && Holidays.stillValid(workday, alarm) == Holidays.Recheck.Retract) {
+      runCatching { manager.cancel(WORKDAY_NOTIFICATION) }
+      count(app, LocalCounters.Key.WORKDAY_ALARM_RETRACTED)
+    }
+    if (holiday != null) when (val recheck = Holidays.stillValid(holiday, alarm)) {
+      Holidays.Recheck.Retract -> {
+        runCatching { manager.cancel(HOLIDAY_NOTIFICATION) }
+        count(app, LocalCounters.Key.HOLIDAY_NOTICE_RETRACTED)
+      }
+      is Holidays.Recheck.Correct -> {
+        notifyHoliday(app, recheck.notice)
+        count(app, LocalCounters.Key.HOLIDAY_NOTICE_CORRECTED)
+      }
+      Holidays.Recheck.Keep -> Unit
+    }
+  }
+
+  private fun nextAlarm(app: Context, zone: java.time.ZoneId): java.time.LocalDateTime? =
+    runCatching { app.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime }.getOrNull()
+      ?.let { java.time.LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(it), zone) }
+
+  // What a posted notice said, kept in its own extras (1.62.0): read back by [alarmChanged].
+  private const val EXTRA_SHOWN_DATE = "insto.notice.date"
+  private const val EXTRA_SHOWN_NAME = "insto.notice.name"
+  private const val EXTRA_SHOWN_KIND = "insto.notice.kind"
+  private const val EXTRA_SHOWN_ALARM = "insto.notice.alarm_minute"
+
+  private fun shownHoliday(extras: android.os.Bundle?): Holidays.Notice? = runCatching {
+    val date = java.time.LocalDate.parse(extras?.getString(EXTRA_SHOWN_DATE) ?: return null)
+    val name = extras.getString(EXTRA_SHOWN_NAME) ?: return null
+    val kind = Holidays.Kind.valueOf(extras.getString(EXTRA_SHOWN_KIND) ?: return null)
+    val minute = extras.getInt(EXTRA_SHOWN_ALARM, -1).takeIf { it in 0 until 24 * 60 } ?: return null
+    Holidays.Notice(Holidays.Holiday(date, name, kind), minute / 60, minute % 60)
+  }.getOrNull()
+
+  private fun shownWorkday(extras: android.os.Bundle?): Holidays.MissingAlarm? = runCatching {
+    Holidays.MissingAlarm(java.time.LocalDate.parse(extras?.getString(EXTRA_SHOWN_DATE) ?: return null))
+  }.getOrNull()
+
+  /**
+   * «Abrir Reloj» and a tap on the holiday or working-day notice (1.62.0): an activity of Insto's own
+   * ([OpenClockActivity]) that takes the notice away and opens the clock. An action button does not auto-cancel, and
+   * since Android 12 a broadcast may not open an activity from a notification.
+   */
+  private fun openClock(app: Context, requestCode: Int, notificationId: Int): PendingIntent =
+    PendingIntent.getActivity(app, requestCode, Intent(app, OpenClockActivity::class.java)
+      .putExtra(OpenClockActivity.EXTRA_NOTIFICATION, notificationId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 
   fun holidayDismissed(context: Context) {
     count(context.applicationContext, LocalCounters.Key.HOLIDAY_NOTICE_DISMISSED)
@@ -453,7 +515,7 @@ object ProactiveScheduler {
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val title = text.substringBefore(':')
     val notification = NotificationCompat.Builder(app, RAIN_CHANNEL)
-      .setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setSmallIcon(com.example.R.drawable.ic_insto_live)
       .setContentTitle(title)
       .setContentText(text.substringAfter(": "))
       .setStyle(NotificationCompat.BigTextStyle().bigText(text.substringAfter(": ")))
@@ -468,17 +530,23 @@ object ProactiveScheduler {
     val manager = app.getSystemService(NotificationManager::class.java) ?: return
     if (!allowed(app)) return
     channels(manager)
-    val clock = PendingIntent.getActivity(app, 4631, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val clock = openClock(app, 4631, HOLIDAY_NOTIFICATION)
     val dismiss = PendingIntent.getBroadcast(app, 4632, Intent(app, ProactiveReceiver::class.java).setAction(ACTION_DISMISS_HOLIDAY),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val notification = NotificationCompat.Builder(app, HOLIDAY_CHANNEL)
-      .setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setSmallIcon(com.example.R.drawable.ic_insto_live)
       .setContentTitle(if (notice.holiday.kind.holiday) "Mañana es feriado" else "Mañana es día no laborable")
       .setContentText(notice.text)
       .setStyle(NotificationCompat.BigTextStyle().bigText(notice.text))
       .setPriority(NotificationCompat.PRIORITY_LOW).setSilent(true)
       .setContentIntent(clock).setDeleteIntent(dismiss).setAutoCancel(true)
+      .setOnlyAlertOnce(true)
+      .addExtras(android.os.Bundle().apply {
+        putString(EXTRA_SHOWN_DATE, notice.holiday.date.toString())
+        putString(EXTRA_SHOWN_NAME, notice.holiday.name)
+        putString(EXTRA_SHOWN_KIND, notice.holiday.kind.name)
+        putInt(EXTRA_SHOWN_ALARM, notice.alarmHour * 60 + notice.alarmMinute)
+      })
       .addAction(0, "Abrir Reloj", clock)
       .addAction(0, "Ahora no", dismiss)
       .build()
@@ -489,17 +557,17 @@ object ProactiveScheduler {
     val manager = app.getSystemService(NotificationManager::class.java) ?: return
     if (!allowed(app)) return
     channels(manager)
-    val clock = PendingIntent.getActivity(app, 4641, Intent(android.provider.AlarmClock.ACTION_SHOW_ALARMS)
-      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val clock = openClock(app, 4641, WORKDAY_NOTIFICATION)
     val dismiss = PendingIntent.getBroadcast(app, 4642, Intent(app, ProactiveReceiver::class.java).setAction(ACTION_DISMISS_WORKDAY),
       PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     val notification = NotificationCompat.Builder(app, HOLIDAY_CHANNEL)
-      .setSmallIcon(android.R.drawable.ic_dialog_info)
+      .setSmallIcon(com.example.R.drawable.ic_insto_live)
       .setContentTitle("Mañana es día laborable")
       .setContentText(notice.text)
       .setStyle(NotificationCompat.BigTextStyle().bigText(notice.text))
       .setPriority(NotificationCompat.PRIORITY_LOW).setSilent(true)
       .setContentIntent(clock).setDeleteIntent(dismiss).setAutoCancel(true)
+      .addExtras(android.os.Bundle().apply { putString(EXTRA_SHOWN_DATE, notice.date.toString()) })
       .addAction(0, "Abrir Reloj", clock)
       .addAction(0, "Ahora no", dismiss)
       .build()
@@ -507,7 +575,10 @@ object ProactiveScheduler {
   }
 }
 
-/** The proactive alarm, its network callback, «Ahora no» and the moments its alarm must be armed again. */
+/**
+ * The proactive alarm, its network callback, «Ahora no» and the moments its alarm must be armed again. 1.62.0: also
+ * the next alarm's change, to check the holiday and working-day notices on screen.
+ */
 class ProactiveReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
     val app = context.applicationContext
@@ -530,6 +601,8 @@ class ProactiveReceiver : BroadcastReceiver() {
             }
             ProactiveScheduler.ACTION_DISMISS_HOLIDAY -> ProactiveScheduler.holidayDismissed(app)
             ProactiveScheduler.ACTION_DISMISS_WORKDAY -> ProactiveScheduler.workdayDismissed(app)
+            // 1.62.0: only takes away or corrects a notice on screen; never evaluates (nothing new is posted).
+            AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED -> ProactiveScheduler.alarmChanged(app)
             else -> if (ProactiveSettings(app).anyOn()) ProactiveScheduler.evaluate(app)
           }
         }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }

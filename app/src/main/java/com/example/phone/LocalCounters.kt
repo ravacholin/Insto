@@ -112,6 +112,10 @@ object LocalCounters {
     // 1.61.0: the evening before a working day without an alarm.
     WORKDAY_ALARM_SHOWN("holiday.workday_alarm_shown", "Día laborable sin alarma: avisos mostrados"),
     WORKDAY_ALARM_DISMISSED("holiday.workday_alarm_dismissed", "Día laborable sin alarma: avisos descartados"),
+    // 1.62.0: a notice on screen checked again when the next alarm changed.
+    WORKDAY_ALARM_RETRACTED("holiday.workday_alarm_retracted", "Día laborable sin alarma: avisos retirados al poner la alarma"),
+    HOLIDAY_NOTICE_RETRACTED("holiday.notice_retracted", "Feriados: avisos retirados al sacar la alarma"),
+    HOLIDAY_NOTICE_CORRECTED("holiday.notice_corrected", "Feriados: avisos corregidos a la nueva hora"),
     ARRIVAL_DRAFTED("arrival.drafted", "Avisar llegada: borradores"),
     ARRIVAL_SENT("arrival.sent", "Avisar llegada: mensajes enviados"),
     // 1.47.0 Ambient (docs/AMBIENT-CONTEXT.md): counts only, never keys, names or texts.

@@ -147,44 +147,11 @@ Insto y los interruptores de Ajustes. Desde la 1.60.0 también:
   cambia. Para el temporizador nunca se leen las notificaciones activas; para el cronómetro, sí, pero a los 2,5 s
   (ver abajo), nunca en el acto.
 
-## Diagnóstico del cronómetro (1.60.4)
+## Diagnóstico del cronómetro (1.60.4; pasivo desde la 1.62.0)
 
-En un moto g con Android 16 la notificación del cronómetro (53) no aparece nunca, mientras la del temporizador (52)
-anda. En la JVM (Robolectric) la 53 se publica, así que hace falta evidencia del teléfono. En la 1.59.1 una lectura de
-las activas en el acto ya decía que la 53 no estaba; la 1.59.2 la borró suponiendo un falso positivo, sin prueba. Desde
-la 1.60.4 se mide en vez de suponer:
-
-- **Registro de cada pasada.** Cada `LiveUpdatePublisher.publish` anota, para la 53: hora, hilo, el plan (o por qué
-  no hay: avisos apagados o bloqueados, no hay cronómetro en «Ahora», interruptor apagado), el resultado de
-  `notify()` («ok» o la excepción con clase y mensaje) y si la pasada la canceló
-  (`StopwatchNotificationDiagnostics`, puro y probado; `StopwatchNotificationProbe` guarda en `live_updates_diag`).
-- **Lectura a los 2,5 s.** Después de cada publicación, en el hilo de `LiveUpdates` y con otro token (un `refresh` no
-  la borra), se lee `NotificationManager.activeNotifications`: si la 53 está, con sus flags (con nombre), categoría,
-  canal y grupo (o el grupo automático de Android); si no, se anota igual. Siempre con las otras IDs activas de Insto,
-  la importancia de la categoría y si la app tiene las notificaciones habilitadas.
-- **Respuesta.** Al iniciar o reanudar el cronómetro fuera del hilo principal, la respuesta espera esa lectura (unos
-  2,7 s; 4 s como mucho). Si la 53 no está, lo dice («Ojo: Android no tiene su notificación activa a los 2,5 s…») y
-  manda al Centro de salud. Si `notify()` falló, dice el error. Desde el hilo principal no espera.
-- **Centro de salud › Métricas y registros › «Notificación del cronómetro».** La última publicación con su resultado,
-  la última pasada si fue otra (por ejemplo, una cancelación) y la lectura de las activas de esa publicación.
-- **«Probar variantes».** Publica, una por vez y con IDs de prueba (9530 en adelante), la notificación del cronómetro
-  cambiando una sola diferencia con la del temporizador, lee a los 2,5 s si quedó activa, la cancela y sigue. Al final
-  cancela todas las de prueba. Los botones de las de prueba no hacen nada.
-
-  | Variante | Qué cambia |
-  | --- | --- |
-  | Igual que la del cronómetro | Nada salvo el ID; publicada dos veces con 150 ms, como hasta la 1.60.0 |
-  | 1 | Publicada una sola vez |
-  | 2 | Con `setTimeoutAfter` (10 min) |
-  | 3 | Cuenta hacia abajo (`setWhen` en el futuro + `setChronometerCountDown`) |
-  | 4 | Con `Notification.ProgressStyle` (solo Android 16; antes, «no aplica») |
-  | 5 | Con 3 acciones |
-  | 5 | Publicada justo después de otra en la misma pasada (como la 52 después de la 53) |
-  | Control | La de un temporizador, como la 52 |
-
-  Lectura: si la copia «igual» queda activa y la 53 real no, Android acepta esa forma y lo que falla es la 53 o su
-  publicación real (mirar «Última publicación»); si solo quedan activas algunas variantes, esa diferencia es la causa;
-  si no queda ninguna, ni la del temporizador, el problema no es la forma de la notificación.
+En un moto g con Android 16 la notificación del cronómetro (53) no aparecía, mientras la del temporizador (52) andaba.
+La 1.60.4 agregó una sonda para medirlo en el teléfono: una lectura de las notificaciones activas a los 2,5 s de cada
+publicación, una respuesta que esperaba esa lectura y «Probar variantes» en el Centro de salud.
 
 **Lo que mostró el teléfono (1.60.5).** En el moto g todas las variantes quedaron activas, incluida la copia idéntica
 con otro ID: Android acepta la notificación del cronómetro. El registro decía «Todavía no se publicó» y cada pasada
@@ -192,3 +159,12 @@ con otro ID: Android acepta la notificación del cronómetro. El registro decía
 como consulta y el cronómetro nunca arrancaba. Desde la 1.60.5 el cronómetro no tiene consultas: toda orden que no sea
 pausar, seguir o poner en cero (con tiempo) lo inicia (`StopwatchCommands`), venga por la gramática, la IA o una frase
 aprendida.
+
+**Desde la 1.62.0** la sonda no está: ni la lectura a los 2,5 s, ni la espera en la respuesta, ni «Probar variantes».
+Queda un registro pasivo y barato: cada `LiveUpdatePublisher.publish` anota, para la 53, hora, hilo, el plan (o por qué
+no hay) y el resultado de `notify()` (`StopwatchNotificationDiagnostics`, puro y probado; `StopwatchNotificationLog`
+guarda con `apply()` en `live_updates_diag`). **Centro de salud › Métricas y registros › «Notificación del cronómetro»**
+muestra la última publicación y, si fue otra, la última pasada. Nada espera ni bloquea un hilo. Al iniciar el
+cronómetro, la respuesta solo avisa las causas conocidas (avisos bloqueados, interruptor apagado), como la del
+temporizador.
+

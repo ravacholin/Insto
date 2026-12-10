@@ -1062,31 +1062,27 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  /** «Avisale a X que llego» sent from its card, until its result arrives ([applyPhoneActionResult]). */
-  private var sentArrival: Pair<PhoneCommand.Platform, PhoneCommand.Arrival>? = null
-
   /**
-   * «Avisale a X que llego» (1.46.0): without a message it is a card to review ([PanelInfoQueries.queryArrival]). With
-   * one, the card's «Enviar» was the confirmation: the WhatsApp message goes like any other, with its auto-send check.
+   * 1.62.0: «Avisale a X que llego» and what a result teaches, out of [applyPhoneActionResult] ([ActionResultFlow]).
    */
-  private fun runArrival(command: PhoneCommand.Arrival) {
-    val number = command.number
-    val message = command.message?.trim()
-    if (message == null || number == null) { info.queryArrival(command); return }
-    if (message.isEmpty()) { retainDecisionRequest("El mensaje está vacío. Escribilo antes de enviarlo."); return }
-    val send = PhoneCommand.Platform(PlatformAction.MESSAGE_SEND, argument = number, content = message)
-    sentArrival = send to command
-    runPhoneCommand(send, confirmed = true)
+  private val resultFlow: ActionResultFlow by lazy {
+    ActionResultFlow(getApplication(), viewModelScope, object : ActionResultFlow.Host {
+      override fun reviewArrival(command: PhoneCommand.Arrival) = info.queryArrival(command)
+      override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
+      override fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean) = this@MainViewModel.runPhoneCommand(command, confirmed)
+      override fun runStructured(command: PhoneCommand) { this@MainViewModel.runStructured(command) }
+      override fun runChain(steps: List<PhoneCommand>) { if (beginStructured()) chains.runSteps(steps) }
+      override val localRequest: Boolean get() = this@MainViewModel.localRequest != null
+      override fun saveConfirmed(learning: InterpretationRequest, command: PhoneCommand, result: com.example.phone.PhoneActionResult) =
+        learnedPhrases.saveConfirmed(learning, command, result)
+      override fun aiExecuted(command: PhoneCommand, result: com.example.phone.PhoneActionResult) {
+        aiOutcomes.executed(command, result).also { keepAiOutcomes(it); aiLearn.consider(it) }
+      }
+    })
   }
 
-  /** The steps chained after a sent arrival message, as a new request once its card is on screen. */
-  private fun runAfterArrival(steps: List<PhoneCommand>) {
-    viewModelScope.launch {
-      kotlinx.coroutines.delay(ARRIVAL_THEN_DELAY_MILLIS)
-      if (steps.size == 1) { runStructured(steps.single()); return@launch }
-      if (beginStructured()) chains.runSteps(steps)
-    }
-  }
+  /** «Avisale a X que llego» (1.46.0): a card to review or, with its message, sent ([ActionResultFlow.arrival]). */
+  private fun runArrival(command: PhoneCommand.Arrival) = resultFlow.arrival(command)
 
   /** A repeat or a quick action read from disk and not started yet: a second tap meanwhile runs nothing. */
   private var structuredStarting = false
@@ -1668,21 +1664,7 @@ class MainViewModel @JvmOverloads constructor(
     reservation: ActionResources.Reservation? = null,
     recordedBeforeDispatch: Boolean = false,
   ) {
-    sentArrival?.takeIf { it.first == command }?.let { (_, arrival) ->
-      sentArrival = null
-      val sent = result.confirmation == null &&
-        (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF)
-      if (sent) {
-        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ARRIVAL_SENT)
-        val app = getApplication<Application>()
-        arrival.destination?.let { destination ->
-          viewModelScope.launch(Dispatchers.IO) {
-            runCatching { com.example.phone.ArrivalMemory.of(app).remember(arrival.shown ?: arrival.contact, destination) }
-          }
-        }
-        if (arrival.then.isNotEmpty()) runAfterArrival(arrival.then)
-      }
-    }
+    resultFlow.arrivalResult(command, result)
     val inWorkflow = activeWorkflow() != null
     if (inWorkflow) reservation?.close()
     if (inWorkflow) try {workflow.accept(result)} catch (_: Exception) {
@@ -1691,11 +1673,7 @@ class MainViewModel @JvmOverloads constructor(
       retainDecisionRequest("No se pudo guardar el resultado. Revisá la app antes de continuar; no se repetirá el paso.")
       syncWorkflow(); return
     }
-    if (learning != null) learnedPhrases.saveConfirmed(learning, command, result)
-    if (localRequest != null && result.confirmation == null &&
-      (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF))
-      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_EXECUTED)
-    aiOutcomes.executed(command, result).also { keepAiOutcomes(it); aiLearn.consider(it) }
+    resultFlow.learn(command, result, learning)
     // A message, a call, a file: no follow-up listening after it (1.40.0). A choice still pending is a question.
     if (result.confirmation == null && result.outcome != PhoneActionOutcome.NEEDS_INPUT)
       followUpExcluded = !com.example.speech.AnswerSpeechContent.speakable(command)
@@ -3817,7 +3795,6 @@ class MainViewModel @JvmOverloads constructor(
 
   companion object {
     /** The sent message's card stays on screen this long before the chained steps start. */
-    private const val ARRIVAL_THEN_DELAY_MILLIS = 1_200L
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L
     /** The Instinct choice once the phone, and Gemini if it was asked, found no action of their own. */
