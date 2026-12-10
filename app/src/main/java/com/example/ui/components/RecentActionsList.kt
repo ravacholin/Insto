@@ -301,7 +301,10 @@ private fun QuickGrid(quick: List<RecentActions.Quick>, enabled: Boolean, reduce
 @Composable
 internal fun RecentActionsRow(
   group: RecentActions.Group, enabled: Boolean, callbacks: RecentActionsCallbacks, leaving: Boolean,
-  compact: Boolean = false, onDetail: (() -> Unit)? = null, onEdit: () -> Unit,
+  compact: Boolean = false, onDetail: (() -> Unit)? = null,
+  /** 1.64.0: Inicio opens the options in its own sheet; null keeps the panel's menu. */
+  onOptions: ((String, List<MenuOption>) -> Unit)? = null,
+  onEdit: () -> Unit,
 ) {
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
@@ -335,25 +338,30 @@ internal fun RecentActionsRow(
       if (compact) TextButton(onClick = onPrimary, enabled = canRun, modifier = primaryModifier) { Text(primary.label) }
       else FilledTonalButton(onClick = onPrimary, enabled = canRun, modifier = primaryModifier) { Text(primary.label) }
       Box {
-        IconButton(onClick = { menu = true }, enabled = !leaving, modifier = Modifier.testTag("overlay_recent_menu")) {
+        val options = buildList {
+          if (onDetail != null) add(MenuOption("¿Por qué?", tag = "inicio_why") { onDetail() })
+          if (group.fields.isNotEmpty()) add(MenuOption("Editar y ejecutar", enabled = enabled, tag = "overlay_recent_edit") { onEdit() })
+          if (group.primary != RecentActions.Primary.REPEAT && !group.stale) add(MenuOption("Repetir igual", enabled = enabled) {
+            if (group.primary == RecentActions.Primary.CHECK) callbacks.onCheck(group.id) else callbacks.onRepeat(group.id)
+          })
+          if (group.canPin) add(MenuOption("Fijar como acceso rápido", tag = "overlay_recent_pin") { callbacks.onPin(group.id) })
+          group.pinnedRoutineId?.let { id -> add(MenuOption("Desfijar") { callbacks.onUnpinQuick(id) }) }
+          if (group.count > 1) add(MenuOption(if (expanded) "Ocultar ejecuciones" else "Ver las ${group.count} ejecuciones") {
+            expanded = !expanded
+          })
+          add(MenuOption(if (group.count > 1) "Eliminar las ${group.count}" else "Eliminar", danger = true,
+            tag = "overlay_recent_delete") { callbacks.onDelete(group.ids) })
+        }
+        IconButton(onClick = { if (onOptions != null) onOptions(group.title, options) else menu = true }, enabled = !leaving,
+          modifier = Modifier.testTag("overlay_recent_menu")) {
           Icon(Icons.Filled.MoreVert, contentDescription = "Más opciones de ${group.title}")
         }
-        DropdownMenu(expanded = menu && !leaving, onDismissRequest = { menu = false }) {
-          if (onDetail != null) DropdownMenuItem(text = { Text("¿Por qué?") },
-            onClick = { menu = false; onDetail() }, modifier = Modifier.testTag("inicio_why"))
-          if (group.fields.isNotEmpty()) DropdownMenuItem(text = { Text("Editar y ejecutar") }, enabled = enabled,
-            onClick = { menu = false; onEdit() }, modifier = Modifier.testTag("overlay_recent_edit"))
-          if (group.primary != RecentActions.Primary.REPEAT && !group.stale) DropdownMenuItem(text = { Text("Repetir igual") }, enabled = enabled,
-            onClick = { menu = false; if (group.primary == RecentActions.Primary.CHECK) callbacks.onCheck(group.id) else callbacks.onRepeat(group.id) })
-          if (group.canPin) DropdownMenuItem(text = { Text("Fijar como acceso rápido") },
-            onClick = { menu = false; callbacks.onPin(group.id) }, modifier = Modifier.testTag("overlay_recent_pin"))
-          group.pinnedRoutineId?.let { id ->
-            DropdownMenuItem(text = { Text("Desfijar") }, onClick = { menu = false; callbacks.onUnpinQuick(id) })
+        if (onOptions == null) DropdownMenu(expanded = menu && !leaving, onDismissRequest = { menu = false }) {
+          options.forEach { option ->
+            DropdownMenuItem(text = { Text(option.label) }, enabled = option.enabled,
+              onClick = { menu = false; option.onClick() },
+              modifier = if (option.tag != null) Modifier.testTag(option.tag) else Modifier)
           }
-          if (group.count > 1) DropdownMenuItem(text = { Text(if (expanded) "Ocultar ejecuciones" else "Ver las ${group.count} ejecuciones") },
-            onClick = { menu = false; expanded = !expanded })
-          DropdownMenuItem(text = { Text(if (group.count > 1) "Eliminar las ${group.count}" else "Eliminar") },
-            onClick = { menu = false; callbacks.onDelete(group.ids) }, modifier = Modifier.testTag("overlay_recent_delete"))
         }
       }
     }

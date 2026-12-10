@@ -1,6 +1,31 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntOffset
+import com.example.ui.theme.Button
+import com.example.ui.theme.Graphite
+import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.rememberReducedMotion
+import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,7 +42,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -44,13 +68,15 @@ private class DecisionDismissals(context: android.content.Context) {
   private val file = java.io.File(context.noBackupFilesDir, "inicio-dismissals.json")
 
   /** 1.63.0: discard only the local decisions that have no owner of their own. */
-  fun read(now: Long, dismissal: Pair<String, Long>? = null): Map<String, Long> =
+  fun read(now: Long, dismissal: Pair<String, Long>? = null, restored: String? = null): Map<String, Long> =
     synchronized(com.example.phone.DurableFiles.lockFor(file)) {
       val saved = com.example.phone.DurableFiles.readOrSetAside(file, emptyMap<String, Long>()) { text ->
         val json = org.json.JSONObject(text)
         json.keys().asSequence().associateWith { json.getLong(it) }
       }
-      val current = (if (dismissal == null) saved else saved + dismissal).filterValues { it > now }
+      // 1.64.0: «Deshacer» after a swipe takes the dismissal back out.
+      val current = (if (dismissal == null) saved else saved + dismissal).filterKeys { it != restored }
+        .filterValues { it > now }
       if (current != saved) com.example.phone.DurableFiles.writeSetting(file,
         current.takeIf { it.isNotEmpty() }?.let { org.json.JSONObject(it).toString() })
       current
@@ -136,23 +162,43 @@ private fun workdayWithoutAlarm(context: android.content.Context, tomorrow: Loca
   next == null || java.time.Instant.ofEpochMilli(next).atZone(zone).toLocalDate() != tomorrow
 }.getOrDefault(false)
 
+/**
+ * One thing waiting for the person in «Para decidir». [undo] is the inverse of its «Descartar», when one exists (the
+ * local dismissals); only those rows can be swiped away (1.64.0).
+ */
 private data class Decision(
   val id: String, val title: String, val detail: String, val actions: List<Pair<String, suspend () -> Unit>>,
+  val undo: (suspend () -> Unit)? = null,
 )
+
+private const val DISCARD = "Descartar"
+private const val UNDO_MILLIS = 5_000L
 
 @Composable
 @NonRestartableComposable
 internal fun DecisionRows(
   rows: InicioRows, viewModel: MainViewModel, pending: PendingRequestRow?, sources: DecideSources, changed: () -> Unit,
+  badges: InicioBadges,
 ) {
   val context = LocalContext.current.applicationContext
+  val scope = rememberCoroutineScope()
+  var undo by remember { mutableStateOf<(suspend () -> Unit)?>(null) }
+  LaunchedEffect(undo) {
+    if (undo != null) {
+      delay(UNDO_MILLIS)
+      undo = null
+    }
+  }
   suspend fun dismiss(key: String, at: Long) {
     withContext(Dispatchers.IO) { DecisionDismissals(context).read(System.currentTimeMillis(), key to at) }
+  }
+  suspend fun restore(key: String) {
+    withContext(Dispatchers.IO) { DecisionDismissals(context).read(System.currentTimeMillis(), restored = key) }
   }
   val items = remember(sources, pending, context, viewModel) { buildList {
     pending?.let {
       add(Decision("pending:${it.id}", it.text, "Pedido local · quedó sin conexión",
-        listOf("Hacer ahora" to { viewModel.runPendingRequest(it.id) {} }, "Descartar" to { viewModel.discardPendingRequest(it.id) })))
+        listOf("Hacer ahora" to { viewModel.runPendingRequest(it.id) {} }, DISCARD to { viewModel.discardPendingRequest(it.id) })))
     }
     sources.questions.forEach { open ->
       val actions: List<Pair<String, suspend () -> Unit>> =
@@ -161,67 +207,146 @@ internal fun DecisionRows(
           label to suspend { withContext(Dispatchers.IO) { InstinctQuestionNotifications.answer(context, open.id, position) } }
         }
       add(Decision("question:${open.id}", open.question.text, "Instinct · pregunta pendiente",
-        actions + ("Descartar" to suspend { withContext(Dispatchers.IO) { InstinctQuestionNotifications.discard(context, open.id) } })))
+        actions + (DISCARD to suspend { withContext(Dispatchers.IO) { InstinctQuestionNotifications.discard(context, open.id) } })))
     }
     sources.proposals.forEach { proposal ->
       val source = if (proposal.source == ProposalSource.WHATSAPP) "WhatsApp" else "Buzón"
       add(Decision("proposal:${proposal.id}", proposal.summary, "Instinct · $source · ${proposal.order.take(80)}",
         listOf("Confirmar" to { viewModel.confirmInstinctProposalFromNotification(proposal.id, proposal.token) },
-          "Descartar" to { withContext(Dispatchers.IO) { InstinctProposalCenter.discard(context, proposal.id) }; Unit })))
+          DISCARD to { withContext(Dispatchers.IO) { InstinctProposalCenter.discard(context, proposal.id) }; Unit })))
     }
     sources.unverified.forEach { entry ->
+      val key = "u:${entry.id}"
       add(Decision("unverified:${entry.id}", entry.title, "Bitácora · no se pudo comprobar",
         listOf("Revisar" to { viewModel.checkRecentAction(entry.id) },
-          "Descartar" to { dismiss("u:${entry.id}", entry.at + UNVERIFIED_KEEP) })))
+          DISCARD to { dismiss(key, entry.at + UNVERIFIED_KEEP) }),
+        undo = { restore(key) }))
     }
     sources.workdayWithoutAlarm?.let { date ->
-      add(Decision("alarm:$date", "Mañana es laborable y no hay alarma", "Calendario y reloj del teléfono",
+      val key = "alarm:$date"
+      add(Decision(key, "Mañana es laborable y no hay alarma", "Calendario y reloj del teléfono",
         listOf("Poner una" to { viewModel.prefillFloatingText("poné una alarma mañana a las ", requestFocus = true) },
-          "Descartar" to { dismiss("alarm:$date", date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()) })))
+          DISCARD to { dismiss(key, date.plusDays(1).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()) }),
+        undo = { restore(key) }))
     }
   } }
-  if (items.isEmpty() && !sources.unavailable) return
+  SideEffect {
+    badges.decisions = items.size
+    badges.questions = sources.questions.size
+  }
+  rows.onRefresh(changed)
+  if (items.isEmpty() && !sources.unavailable && undo == null) return
   rows.row("decisions_header", gap = false) {
     Column(Modifier.testTag("inicio_decide")) {
-      SectionHeading("PARA DECIDIR", onRefresh = changed)
+      SectionLabel("PARA DECIDIR", InicioText.count(items.size), Modifier.padding(bottom = InicioSpacing.compact))
       if (sources.unavailable) Text("No se pudieron actualizar todos los pendientes.", color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodySmall)
     }
   }
   items.forEach { decision ->
-    rows.row("decide:${decision.id}", gap = decision == items.last()) { DecisionRow(decision, changed) }
+    rows.row("decide:${decision.id}", gap = decision == items.last() && undo == null) {
+      DecisionRow(decision, changed, onSwiped = { undo = decision.undo })
+    }
+  }
+  undo?.let { inverse ->
+    rows.row("decide_undo") {
+      Row(Modifier.fillMaxWidth().testTag("inicio_decide_undo"), verticalAlignment = Alignment.CenterVertically) {
+        Text("Descartado", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+          modifier = Modifier.weight(1f))
+        TextButton(onClick = {
+          undo = null
+          scope.launch {
+            runCatching { inverse() }
+            changed()
+          }
+        }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Deshacer") }
+      }
+    }
   }
 }
 
+/**
+ * One decision (1.64.0): the first action that is not «Descartar» is the main one (a Paper button, Ink text); the rest
+ * are plain text buttons. A row whose «Descartar» can be undone also goes away with a swipe to the left over a Graphite
+ * band that reads «Descartar»; Instinct's questions and proposals and the pending request cannot be undone, so they are
+ * not swiped (their button stays). With reduced motion the row follows the finger but nothing slides by itself.
+ * TalkBack: a «Descartar» action on the row.
+ */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun DecisionRow(decision: Decision, changed: () -> Unit) {
+private fun DecisionRow(decision: Decision, changed: () -> Unit, onSwiped: () -> Unit) {
   val scope = androidx.compose.runtime.rememberCoroutineScope()
+  val colors = MaterialTheme.colorScheme
+  val reduced = rememberReducedMotion()
   var working by remember { mutableStateOf(false) }
   var failed by remember { mutableStateOf(false) }
-  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
-    Text(decision.title, style = MaterialTheme.typography.titleSmall)
-    Text(decision.detail, style = MaterialTheme.typography.bodySmall, color = Color(0xFFCBB388))
-    if (failed) Text("No se pudo guardar la decisión.", style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.error)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
-      decision.actions.forEach { (label, action) ->
-        TextButton(enabled = !working, modifier = Modifier.heightIn(min = 48.dp), onClick = {
-          if (!working) {
-            working = true
-            scope.launch {
-              try {
-                action()
-                failed = false
-                changed()
-              } catch (cancelled: CancellationException) {
-                throw cancelled
-              } catch (_: Exception) {
-                failed = true
-              } finally { working = false }
+  val offset = remember { Animatable(0f) }
+  var width by remember { mutableIntStateOf(0) }
+  val discard = decision.actions.firstOrNull { it.first == DISCARD }
+  val swipe = discard != null && decision.undo != null
+  fun perform(action: suspend () -> Unit, after: () -> Unit = {}) {
+    if (working) return
+    working = true
+    scope.launch {
+      try {
+        action()
+        failed = false
+        after()
+        changed()
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (_: Exception) {
+        failed = true
+        if (reduced) offset.snapTo(0f) else offset.animateTo(0f, tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
+      } finally { working = false }
+    }
+  }
+  val main = decision.actions.indexOfFirst { it.first != DISCARD }
+  Box(Modifier.fillMaxWidth().onSizeChanged { width = it.width }
+    .semantics {
+      if (discard != null) customActions = listOf(CustomAccessibilityAction(DISCARD) {
+        perform(discard.second, after = { if (swipe) onSwiped() })
+        true
+      })
+    }) {
+    if (swipe) Box(Modifier.matchParentSize().background(Graphite).clearAndSetSemantics {},
+      contentAlignment = Alignment.CenterEnd) {
+      Text(DISCARD, style = MaterialTheme.typography.labelMedium, color = colors.onSurface,
+        modifier = Modifier.padding(end = InicioSpacing.section))
+    }
+    Column(Modifier.fillMaxWidth()
+      .offset { IntOffset(offset.value.roundToInt(), 0) }
+      .background(colors.background)
+      .then(if (discard == null || !swipe) Modifier else Modifier.pointerInput(decision.id, reduced) {
+        detectHorizontalDragGestures(
+          onDragEnd = {
+            if (-offset.value > width * 0.4f && !working) {
+              scope.launch {
+                if (reduced) offset.snapTo(-width.toFloat())
+                else offset.animateTo(-width.toFloat(), tween(InstoMotion.Short, easing = InstoMotion.Exit))
+              }
+              perform(discard.second, after = onSwiped)
+            } else scope.launch {
+              if (reduced) offset.snapTo(0f) else offset.animateTo(0f, tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
             }
-          }
-        }) { Text(label) }
+          },
+          onDragCancel = { scope.launch { offset.snapTo(0f) } },
+        ) { change, amount ->
+          change.consume()
+          scope.launch { offset.snapTo((offset.value + amount).coerceIn(-width.toFloat(), 0f)) }
+        }
+      }),
+      verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
+      Text(decision.title, style = MaterialTheme.typography.titleSmall)
+      Text(decision.detail, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+      if (failed) Text("No se pudo guardar la decisión.", style = MaterialTheme.typography.bodySmall, color = colors.error)
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(InicioSpacing.inline), itemVerticalAlignment = Alignment.CenterVertically) {
+        decision.actions.forEachIndexed { index, (label, action) ->
+          if (index == main) Button(enabled = !working, onClick = { perform(action) }, shape = MaterialTheme.shapes.small,
+            modifier = Modifier.heightIn(min = 48.dp).testTag("inicio_decide_main")) { Text(label) }
+          else TextButton(enabled = !working, onClick = { perform(action) }, modifier = Modifier.heightIn(min = 48.dp),
+            colors = ButtonDefaults.textButtonColors(contentColor = colors.onSurfaceVariant)) { Text(label) }
+        }
       }
     }
   }
