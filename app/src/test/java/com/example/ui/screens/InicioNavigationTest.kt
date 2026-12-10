@@ -44,6 +44,9 @@ class InicioNavigationTest {
           }
         }
       }
+      compose.runOnIdle { vm.openRecentActions() }
+      compose.waitUntil(timeoutMillis = 5_000) { vm.floatingAssistant.value.recent != null }
+      compose.onNodeWithTag("overlay_recent_close").assertDoesNotExist()
       compose.onNodeWithTag("inicio_tab_inicio").assertIsSelected().assertHeightIsAtLeast(48.dp)
       compose.onNodeWithTag("inicio_tab_notas").performClick()
       compose.onNodeWithTag("inicio_tab_notas").assertIsSelected().assertHeightIsAtLeast(48.dp)

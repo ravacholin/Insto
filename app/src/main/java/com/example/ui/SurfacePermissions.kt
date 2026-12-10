@@ -3,6 +3,7 @@ package com.example.ui
 import java.util.UUID
 
 internal enum class SurfacePermission(val pending: (FloatingAssistantState) -> Boolean) {
+  MICROPHONE({ false }),
   CAMERA(FloatingAssistantState::needsCamera),
   NOTIFICATIONS(FloatingAssistantState::needsNotifications),
   CONTACTS(FloatingAssistantState::needsContacts),

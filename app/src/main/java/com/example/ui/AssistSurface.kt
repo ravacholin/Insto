@@ -82,14 +82,19 @@ fun AssistSurface(
     learnedPhrases?.takeIf { it.enabled }?.entries.orEmpty().sortedByDescending { it.uses }
       .take(3).map { it.display ?: it.phrase }
   }
-  var startAfterPermission by remember { mutableStateOf(false) }
+  var microphoneToken by rememberSaveable { mutableStateOf<String?>(null) }
+  fun consumeMicrophoneRequest(): Boolean {
+    val token = microphoneToken ?: return false
+    microphoneToken = null
+    return viewModel.consumeMicrophonePermission(ownerId, token)
+  }
   val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     hasMic.value = granted
+    val start = consumeMicrophoneRequest()
     val now = viewModel.floatingAssistant.value
-    if (granted && startAfterPermission && (now.screenshotSelected || now.mode != FloatingMode.TYPING)) {
+    if (granted && start && (now.screenshotSelected || now.mode != FloatingMode.TYPING)) {
       viewModel.startFloatingListening(host.onListeningDispatched)
     }
-    startAfterPermission = false
   }
   val groqSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
     if (result.resultCode == Activity.RESULT_OK && viewModel.floatingAssistant.value.needsGroqKey) {
@@ -175,20 +180,24 @@ fun AssistSurface(
       autoFocusText = autoFocusText,
       consumeTextFocusRequest = viewModel::consumeTextFocusRequest,
       onTextFocus = {
-        startAfterPermission = false
+        consumeMicrophoneRequest()
         viewModel.enterFloatingTextMode()
       },
       onTextChange = viewModel::updateFloatingText,
       onMicrophone = {
         hasMic.value = hasMicrophonePermission(context)
         if (hasMic.value) viewModel.startFloatingListening(host.onListeningDispatched)
-        else {
-          startAfterPermission = true
-          permission.launch(Manifest.permission.RECORD_AUDIO)
+        else viewModel.claimMicrophonePermission(ownerId)?.let { token ->
+          microphoneToken = token
+          try {
+            permission.launch(Manifest.permission.RECORD_AUDIO)
+          } catch (_: IllegalStateException) {
+            consumeMicrophoneRequest()
+          }
         }
       },
       onAttach = {
-        startAfterPermission = false
+        consumeMicrophoneRequest()
         viewModel.enterFloatingTextMode()
         attachmentPicker.launch(arrayOf("*/*"))
       },

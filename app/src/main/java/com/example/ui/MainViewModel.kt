@@ -1386,6 +1386,12 @@ class MainViewModel @JvmOverloads constructor(
 
   private val surfacePermissions = SurfacePermissionRequests()
 
+  internal fun claimMicrophonePermission(owner: String): String? =
+    surfacePermissions.claim(SurfacePermission.MICROPHONE, owner, floatingGeneration)
+
+  internal fun consumeMicrophonePermission(owner: String, token: String): Boolean =
+    surfacePermissions.consume(SurfacePermission.MICROPHONE, owner, token, floatingGeneration)
+
   internal fun claimSurfacePermission(kind: SurfacePermission, owner: String): String? =
     if (kind.pending(floatingState.value)) surfacePermissions.claim(kind, owner, floatingGeneration) else null
 
@@ -1406,6 +1412,7 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun resolveSurfacePermission(kind: SurfacePermission, granted: Boolean) {
     when (kind) {
+      SurfacePermission.MICROPHONE -> Unit
       SurfacePermission.CAMERA -> onFloatingCameraPermission(granted)
       SurfacePermission.NOTIFICATIONS -> onFloatingNotificationsPermission(granted)
       SurfacePermission.CONTACTS -> onFloatingContactsPermission(granted)

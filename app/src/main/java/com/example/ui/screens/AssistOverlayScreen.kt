@@ -620,12 +620,12 @@ fun AssistOverlayScreen(
             }
           }
 
-          state.recent?.let { recent ->
+          if (!full) state.recent?.let { recent ->
             // Enabled by the view model's own rule ([RecentActions.blocked]), the one its execution checks.
             com.example.ui.components.RecentActionsList(recent, recentCallbacks)
           }
           // Suggestions at one touch (learned phrases, the history, examples), only with nothing else going on.
-          val suggesting = idleControls && state.recent == null && !state.screenshotSelected && state.instinctChoice == null &&
+          val suggesting = idleControls && (full || state.recent == null) && !state.screenshotSelected && state.instinctChoice == null &&
             !state.needsConfirmation && !state.workflowActive && state.text.isBlank()
           // La franja «Ahora» (1.44.0): one line above the chips, at rest; in the car only its first thing.
           // In Inicio «Ahora» has its own section, open.
