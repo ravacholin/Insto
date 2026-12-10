@@ -1,5 +1,9 @@
 package com.example.phone
 
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Calendar
 import java.util.Locale
 import java.util.TimeZone
@@ -81,7 +85,9 @@ object DayBriefing {
     val rows = ArrayList<InfoAnswer.Row>()
     val spoken = ArrayList<String>()
     val evening = day == BriefingDay.TODAY && hour(now, zone) >= EVENING_HOUR
-    val (start, end) = bounds(day, now, zone)
+    val date = dateOf(day, now, zone)
+    val (start, end) = bounds(date, zone.toZoneId())
+    val (allDayStart, allDayEnd) = bounds(date, ZoneOffset.UTC)
     val forecast = WeatherIntentParser.forecastCommand(if (day == BriefingDay.TODAY) WeatherIntentParser.TODAY else WeatherIntentParser.TOMORROW)
 
     sources.weather?.trim()?.takeIf { it.isNotEmpty() }?.let {
@@ -104,7 +110,11 @@ object DayBriefing {
       }
       is Agenda.Events -> {
         // In the evening, only what is left of today.
-        val events = agenda.events.filter { it.end > start && it.begin < end && (!evening || it.allDay || it.end > now) }
+        // Android stores all-day event dates at UTC midnight, with an exclusive end date.
+        val events = agenda.events.filter {
+          if (it.allDay) it.begin < allDayEnd && it.end > allDayStart
+          else it.begin < end && it.end > start && (!evening || it.end > now)
+        }
           .sortedWith(compareBy<Event>({ !it.allDay }, { it.begin }))
         events.take(MAX_EVENTS).forEach { event ->
           rows += InfoAnswer.Row(if (event.allDay) "Todo el día" else clock(event.begin, zone), event.title,
@@ -140,7 +150,7 @@ object DayBriefing {
       spoken += if (sources.reminders.size == 1) "Recordatorio: $text." else "Tenés $text."
     }
 
-    if (evening) firstTomorrow(now, zone, sources)?.let {
+    if (evening) firstTomorrow(date.plusDays(1), zone, sources)?.let {
       rows += InfoAnswer.Row("Mañana", it.first, action = it.second)
       spoken += "Mañana: ${it.first}."
     }
@@ -154,9 +164,12 @@ object DayBriefing {
   }
 
   /** After 18:00: tomorrow's first event, or else the alarm if it rings tomorrow. */
-  private fun firstTomorrow(now: Long, zone: TimeZone, sources: Sources): Pair<String, InfoAction?>? {
-    val (start, end) = bounds(BriefingDay.TOMORROW, now, zone)
-    val event = (sources.agenda as? Agenda.Events)?.events?.filter { it.begin in start until end }
+  private fun firstTomorrow(date: LocalDate, zone: TimeZone, sources: Sources): Pair<String, InfoAction?>? {
+    val (start, end) = bounds(date, zone.toZoneId())
+    val (allDayStart, allDayEnd) = bounds(date, ZoneOffset.UTC)
+    val event = (sources.agenda as? Agenda.Events)?.events?.filter {
+      if (it.allDay) it.begin in allDayStart until allDayEnd else it.begin in start until end
+    }
       ?.sortedWith(compareBy<Event>({ !it.allDay }, { it.begin }))?.firstOrNull()
     if (event != null) return (if (event.allDay) event.title else "${event.title} a las ${clock(event.begin, zone)}") to
       InfoAction.OpenEvent("Abrir", event.id, event.begin, event.end)
@@ -193,16 +206,15 @@ object DayBriefing {
   }
 
   /** [start, end) of the day asked, in [zone]. */
-  fun bounds(day: BriefingDay, now: Long, zone: TimeZone): Pair<Long, Long> {
-    val c = Calendar.getInstance(zone).apply {
-      timeInMillis = now
-      set(Calendar.HOUR_OF_DAY, 0); set(Calendar.MINUTE, 0); set(Calendar.SECOND, 0); set(Calendar.MILLISECOND, 0)
-      if (day == BriefingDay.TOMORROW) add(Calendar.DAY_OF_MONTH, 1)
-    }
-    val start = c.timeInMillis
-    c.add(Calendar.DAY_OF_MONTH, 1)
-    return start to c.timeInMillis
-  }
+  fun bounds(day: BriefingDay, now: Long, zone: TimeZone): Pair<Long, Long> =
+    bounds(dateOf(day, now, zone), zone.toZoneId())
+
+  private fun dateOf(day: BriefingDay, now: Long, zone: TimeZone): LocalDate =
+    Instant.ofEpochMilli(now).atZone(zone.toZoneId()).toLocalDate()
+      .plusDays(if (day == BriefingDay.TOMORROW) 1 else 0)
+
+  private fun bounds(date: LocalDate, zone: ZoneId): Pair<Long, Long> =
+    date.atStartOfDay(zone).toInstant().toEpochMilli() to date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
 
   private fun eventPhrase(event: Event, zone: TimeZone) =
     if (event.allDay) "${event.title}, todo el día" else "${event.title} a las ${clock(event.begin, zone)}"

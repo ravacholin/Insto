@@ -468,8 +468,7 @@ class AssistActivity : ComponentActivity() {
           autoFocusText = autoFocusText,
           simpleMode = carMode,
           motion = panelMotion,
-          // In the car the panel stays the panel; otherwise it can grow into Inicio (1.63.0).
-          onExpand = if (carMode) null else ({ expandToHome() }),
+          onExpand = ::expandToHome,
         )
       }
     }
