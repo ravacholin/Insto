@@ -43,28 +43,6 @@ corre `lintDebug`, las pruebas de lógica (`-PinstoTests=blocking`) y los cheque
   Un error de código (compilación, lint, pruebas) se arregla en el código: no cambies repositorios ni cachés.
 - No declares verificaciones que no hiciste: decí qué corriste y qué no.
 
-## RTK (opcional): menos tokens en la salida de comandos
-
-[RTK](https://github.com/rtk-ai/rtk) es un binario que filtra y resume la salida de comandos antes de que la lea el
-agente. Es **opcional**: Insto no depende de él y nada del repo lo instala ni lo configura (ni dependencias, ni
-Gradle, ni hooks). Vale para Claude Code Cloud y Codex Cloud.
-
-- **Ver si está:** `command -v rtk && rtk gain`. Tiene que mostrar el panel de ahorro: hay otro paquete `rtk` en
-  crates.io que no es este. Si no está o no responde así, **seguí normalmente** con los comandos de siempre; no lo
-  instales por tu cuenta. Si el dueño lo quiere, va en el script de preparación de la plataforma (como el bootstrap,
-  ver [`docs/CLOUD-ENVIRONMENTS.md`](docs/CLOUD-ENVIRONMENTS.md)), no en el repo.
-- **Cuándo preferirlo**, si está: Git (`rtk git status`, `rtk git diff`, `rtk git log`), búsquedas (`rtk grep`),
-  exploración de archivos (`rtk ls`, `rtk find`, `rtk read`), Gradle y pruebas que RTK sepa filtrar. Si hay un hook
-  de RTK activo (`rtk init -g` o `rtk init -g --codex`), la reescritura es automática.
-- **Pruebas y Gradle siguen pasando por `scripts/test.sh`**: RTK no reemplaza ese script ni las reglas de «Pruebas»
-  de arriba. No llames a `./gradlew` directo para que RTK lo filtre.
-- **Volvé a los comandos originales sin compresión** (el comando sin `rtk`, o `rtk bypass <comando>`) cuando:
-  falla un comando, compilación, lint o prueba y hay que leer el error completo; el diagnóstico es complejo (stack
-  traces, reportes de lint, conflictos de merge, problemas de entorno o red); la salida parece cortada, resumida de
-  más o incompleta; o necesitás el texto exacto (para citar en un PR, aplicar un parche o comparar líneas).
-- El código de salida es el del comando original; ante la duda sobre un resultado, repetí sin RTK antes de concluir.
-  RTK no cambia qué se verifica: lo que se declara en el PR es lo que se corrió.
-
 ## Fallas que ya pasaron
 
 - **Compila en tu cabeza pero no en CI.** Correr las pruebas del cambio ya compila todo el módulo.
