@@ -1,3 +1,16 @@
+# Inicio 2.0
+
+- HOY muestra primero los datos disponibles. Agenda, clima de hoy y clima de mañana se actualizan por separado, con
+  procedencia y antigüedad en el detalle.
+- AHORA y PARA DECIDIR tienen controles directos y menos contenedores. Se pueden fijar acciones, rutinas y escenas
+  desde sus menús y volver a abrir la última respuesta informativa desde Inicio.
+- Bitácora permite filtrar por acciones, consultas, errores, Instinct y favoritos. El buscador local ordena por
+  relevancia, admite erratas y abre la fila correspondiente.
+- Inicio y la pill mantienen el pedido compartido durante el traspaso. Los permisos y las aperturas de Ajustes y
+  del catálogo se consumen una vez. Las operaciones locales admiten deshacer cuando su inversa sigue siendo válida.
+
+[Implementación, medición y validación](../architecture/inicio.md).
+
 # Insto 1.63.0
 
 Versión Android 93.
