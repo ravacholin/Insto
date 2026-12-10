@@ -22,7 +22,8 @@ import androidx.lifecycle.ViewModelStoreOwner
  *
  * Main thread only.
  */
-class AssistantSession(private val app: Application) : ViewModelStoreOwner {
+class AssistantSession internal constructor(private val factory: ViewModelProvider.Factory) : ViewModelStoreOwner {
+  constructor(app: Application) : this(ViewModelProvider.AndroidViewModelFactory(app))
   override val viewModelStore: ViewModelStore = ViewModelStore()
 
   /** Where the session is drawn. */
@@ -45,11 +46,10 @@ class AssistantSession(private val app: Application) : ViewModelStoreOwner {
   }
 
   /**
-   * The view model of the session; created on first use with this process's [Application]. A new factory each time,
-   * never AndroidX's shared one, which keeps the first Application it saw.
+   * The view model of the session; created on first use with the Application's own factory.
    */
   fun viewModel(): MainViewModel =
-    ViewModelProvider(this, ViewModelProvider.AndroidViewModelFactory(app))[MainViewModel::class.java].also { model = it }
+    ViewModelProvider(this, factory)[MainViewModel::class.java].also { model = it }
 
   /** A surface's activity took the session ([android.app.Activity.onCreate]); [owner] survives recreation. */
   fun acquire(owner: String, surface: Surface): Boolean {

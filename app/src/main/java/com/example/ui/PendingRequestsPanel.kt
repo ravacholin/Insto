@@ -32,6 +32,7 @@ internal class PendingRequestsPanel(
 
   /** The stored copy of the request on screen, once kept; [PERSISTING] while its copy is being written. */
   var persistedId: String? = null
+  private var preparingRun = false
 
   fun persist(reason: String) {
     if (persistedId != null) return
@@ -78,27 +79,24 @@ internal class PendingRequestsPanel(
 
   /** «Hacer ahora»: a tap of the person. The request runs again as if said now: transcription, then the router. */
   fun run(id: String, onDispatched: () -> Unit) {
+    if (preparingRun) return
     val state = host.state
     if (state.mode == FloatingMode.SENDING || state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING ||
       host.pendingAudio != null || host.busy()) {
       host.state = state.copy(error = "Terminá el pedido en curso antes de hacer el que quedó en espera.")
       return
     }
+    preparingRun = true
     scope.launch {
-      val prepared = withContext(io) {
-        runCatching {
-          val store = host.store()
-          val request = com.example.phone.PendingRequests.toRun(store.list(), id, System.currentTimeMillis(), confirmedByTap = true)
-            ?: return@runCatching null
-          // The panel deletes its audio when done: it works on a copy, and the stored request leaves now.
-          val audio = store.audioOf(request)?.let { source ->
-            java.io.File(java.io.File(app.cacheDir, "voice_notes").apply { mkdirs() }, "pendiente-" + source.name).also { source.copyTo(it, overwrite = true) }
+      val prepared = try {
+        withContext(io) {
+          runCatching { host.store().takeForRun(id, java.io.File(app.cacheDir, "voice_notes")) }.getOrNull().also {
+            com.example.phone.PendingRequestNotice.cancel(app)
+            runCatching { com.example.phone.PendingRequestNotice.watch(app) }
           }
-          if (request.audio != null && audio == null) null else request.also { store.remove(id) } to audio
-        }.getOrNull().also {
-          com.example.phone.PendingRequestNotice.cancel(app)
-          runCatching { com.example.phone.PendingRequestNotice.watch(app) }
         }
+      } finally {
+        preparingRun = false
       }
       refresh()
       if (prepared == null) {
@@ -122,11 +120,13 @@ internal class PendingRequestsPanel(
   /** «Descartar»: the request and its audio are deleted; nothing runs. */
   fun discard(id: String) {
     scope.launch {
-      withContext(io) {
-        runCatching { host.store().remove(id) }
+      val removed = withContext(io) {
+        val removed = runCatching { host.store().remove(id) }.isSuccess
         com.example.phone.PendingRequestNotice.cancel(app)
         runCatching { com.example.phone.PendingRequestNotice.watch(app) }
+        removed
       }
+      if (!removed) host.state = host.state.copy(error = "No se pudo descartar el pedido.")
       refresh()
     }
   }

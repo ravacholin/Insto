@@ -298,7 +298,8 @@ class AssistActivity : ComponentActivity() {
     // Observe until destruction so completion still closes the stopped overlay.
     lifecycleScope.launch {
       viewModel.floatingAssistant.collect {
-        if (handingOff) return@collect
+        if (handingOff || (session?.isStarted(AssistantSession.Surface.HOME) == true &&
+          !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED))) return@collect
         viewModel.consumePhoneActionCompletion()?.let { message ->
           val card = viewModel.floatingAssistant.value.resultCard
           // The result card, in the panel: it closes by itself (about 6 s with «Deshacer», a moment without). Handed to
@@ -653,20 +654,27 @@ class AssistActivity : ComponentActivity() {
     super.onDestroy()
   }
 
+  private var sharedImageRead: kotlinx.coroutines.Job? = null
+
   private fun receiveSharedText(incoming: Intent?) {
     if (incoming == null) return
+    val image = com.example.context.SharedContentIntents.isImage(incoming)
+    if (!image && !SharedTextIntents.supports(incoming)) return
+    sharedImageRead?.cancel()
+    sharedImageRead = null
+    val share = Intent(incoming)
+    incoming.action = null
     // «Entender con Insto» (1.47.0): an image is checked and reduced off the main thread, then read by Context.
-    if (com.example.context.SharedContentIntents.isImage(incoming)) {
-      lifecycleScope.launch {
+    if (image) {
+      sharedImageRead = lifecycleScope.launch {
         val read = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-          com.example.context.SharedContentIntents.readImage(incoming, contentResolver)
+          com.example.context.SharedContentIntents.readImage(share, contentResolver)
         }
         viewModel.setFloatingImage(read)
       }
       return
     }
-    if (!SharedTextIntents.supports(incoming)) return
-    runCatching { SharedTextIntents.read(incoming) }
+    runCatching { SharedTextIntents.read(share) }
       .onSuccess { viewModel.setFloatingContext(it) }
       .onFailure { viewModel.setFloatingContext(null, it.message ?: "No se pudo leer el texto compartido.") }
   }

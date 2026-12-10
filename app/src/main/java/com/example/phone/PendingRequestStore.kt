@@ -127,6 +127,28 @@ class PendingRequestStore internal constructor(private val dir: File, private va
     sweep(kept)
   }
 
+  /** Claims a waiting request and copies its audio under the same lock as discard. */
+  internal fun takeForRun(id: String, workDir: File): Pair<PendingRequests.Request, File?>? =
+    synchronized(DurableFiles.lockFor(file)) {
+      val all = list()
+      val request = PendingRequests.toRun(all, id, clock(), confirmedByTap = true) ?: return null
+      val copy = if (request.audio == null) null else {
+        val source = audioOf(request) ?: return null
+        workDir.mkdirs()
+        File(workDir, "pendiente-" + source.name)
+      }
+      try {
+        if (copy != null) requireNotNull(audioOf(request)).copyTo(copy, overwrite = true)
+        val kept = all.filterNot { it.id == id }
+        save(kept)
+        sweep(kept)
+        request to copy
+      } catch (error: Exception) {
+        copy?.delete()
+        throw error
+      }
+    }
+
   fun clear() = synchronized(DurableFiles.lockFor(file)) { save(emptyList()); sweep(emptyList()) }
 
   /** Marks every live request as already notified: one notification per request, not one per network change. */
