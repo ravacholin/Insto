@@ -1,12 +1,21 @@
 package com.example
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.unit.dp
+import com.example.phone.MusicChoices
 import com.example.ui.FloatingAssistantState
 import com.example.ui.FloatingMode
 import com.example.ui.screens.AssistOverlayScreen
 import com.example.ui.theme.PingAssistTheme
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -47,6 +56,43 @@ class FloatingOverlayTest {
     }
     composeRule.onNodeWithTag("overlay_instinct_button").performClick()
     composeRule.runOnIdle { assertTrue(instinctOpened) }
+  }
+
+  @Test fun pillOpensHomeFromItsIconAndTopEdgeInSimpleMode() {
+    var opened = 0
+    composeRule.setContent {
+      PingAssistTheme {
+        Box(Modifier.size(width = 320.dp, height = 540.dp)) {
+          AssistOverlayScreen(FloatingAssistantState(contactName = "Contacto con un nombre muy largo de Instinct"),
+            true, true, {}, {}, {}, {}, {}, simpleMode = true, onExpand = { opened++ })
+        }
+      }
+    }
+    composeRule.onNodeWithTag("overlay_expand_button").assertIsDisplayed().performClick()
+    composeRule.onNodeWithTag("overlay_header", useUnmergedTree = true).performTouchInput {
+      swipe(start = topCenter + Offset(0f, 2f), end = topCenter - Offset(0f, height * 1.5f))
+    }
+    composeRule.runOnIdle { assertEquals(2, opened) }
+  }
+
+  @Test fun spotifyChoicesAreReachableWhileAWorkflowIsStillRunning() {
+    runBlocking {
+      val answer = async(start = CoroutineStart.UNDISPATCHED) {
+        MusicChoices.ask(listOf(MusicChoices.Option("Tema elegido", "Artista")), waitMillis = 60_000)
+      }
+      try {
+        composeRule.setContent {
+          PingAssistTheme {
+            AssistOverlayScreen(FloatingAssistantState(mode = FloatingMode.SENDING, workflowActive = true),
+              true, true, {}, {}, {}, {}, {})
+          }
+        }
+        composeRule.onNodeWithText("Tema elegido · Artista").assertIsDisplayed().performClick()
+        assertEquals(0, answer.await())
+      } finally {
+        answer.cancel()
+      }
+    }
   }
 
   @Test fun `enabled but disconnected auto send service still exposes accessibility settings`() {

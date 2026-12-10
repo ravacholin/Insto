@@ -247,6 +247,9 @@ fun AssistOverlayScreen(
     (state.mode == FloatingMode.TYPING && state.text.isNotBlank())
   val focus = LocalFocusManager.current
   val keyboard = LocalSoftwareKeyboardController.current
+  LaunchedEffect(idleControls, state.needsConfirmation, state.instinctChoice) {
+    if (idleControls && (state.needsConfirmation || state.instinctChoice != null)) keyboard?.hide()
+  }
   val windowInfo = LocalWindowInfo.current
   val textFocusRequester = remember { FocusRequester() }
   val textInteractions = remember { MutableInteractionSource() }
@@ -432,7 +435,8 @@ fun AssistOverlayScreen(
           else if (stretch > 0f) Modifier.fillMaxSize()
           else Modifier.heightIn(max = 640.dp).then(if (reducedMotion) Modifier
           else Modifier.animateContentSize(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))))
-          .padding(16.dp),
+          .padding(start = 16.dp, top = if (full || onExpand == null) 16.dp else 0.dp,
+            end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
         if (full && fullHeader != null) Box { fullHeader() }
@@ -445,6 +449,10 @@ fun AssistOverlayScreen(
         // The divider doubles as the activity line: while Insto works, a white segment sweeps across it.
         ScanLine(active = busy, base = colors.outlineVariant, modifier = Modifier.testTag("overlay_scan_line"),
           drawIn = assemble)
+
+        if (busy || (showsResult(state) && state.resultCard?.verifying == true)) {
+          MusicChoiceRow()
+        }
 
         // Everything transient sits here, above the fixed input row. Its edges fade while there is more (1.42.0).
         // Inicio (1.63.0): its sections take the room the screen gives, above the request's own content.
@@ -536,70 +544,6 @@ fun AssistOverlayScreen(
               modifier = Modifier.testTag("overlay_voice_latency"))
           }
 
-          if (state.instinctChoice != null && idleControls) state.instinctReason?.let { reason ->
-            // Why it is not a phone action: information, not an error.
-            Text(stringResource(R.string.overlay_instinct_reason, reason), color = colors.onSurfaceVariant,
-              style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_reason"))
-          }
-          if (state.instinctChoice != null && idleControls) {
-            Row(Modifier.revealIn(0).testTag("overlay_instinct_choice"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              Button(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.TEXT) },
-                shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(stringResource(when {
-                  !state.instinctHasAudio -> R.string.overlay_instinct_send
-                  state.instinctReason != null -> R.string.overlay_instinct_send_transcript
-                  else -> R.string.overlay_instinct_send_text
-                }))
-              }
-              if (state.instinctHasAudio) OutlinedButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.AUDIO) },
-                shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.overlay_instinct_send_audio))
-              }
-              TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.EDIT) },
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_instinct_edit)) }
-            }
-            // Shown before Gemini answered: a slot of fixed height BELOW the buttons keeps Gemini's answer, so the
-            // buttons never move while the person is choosing. Checking, «not a phone action», or the phone action
-            // found, offered as one more choice (it never runs by itself).
-            if (state.instinctEarly) Box(Modifier.fillMaxWidth().height(48.dp).testTag("overlay_instinct_slot"),
-              contentAlignment = Alignment.CenterStart) {
-              val action = state.instinctLocalAction
-              when {
-                action != null -> OutlinedButton(onClick = onInstinctLocalAction, shape = MaterialTheme.shapes.small,
-                  modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("overlay_instinct_local")) {
-                  Text(stringResource(R.string.overlay_instinct_local, action), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                state.instinctChecking -> Text(stringResource(R.string.overlay_instinct_checking), color = colors.onSurfaceVariant,
-                  style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_checking"))
-                else -> Text(stringResource(R.string.overlay_instinct_not_phone), color = colors.onSurfaceVariant,
-                  style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_not_phone"))
-              }
-            }
-          }
-          if (state.needsConfirmation && idleControls) {
-            Row(Modifier.revealIn(0), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-              // A reminder that cannot work yet (1.38.0) offers only «Cancelar»; the reason and its fix are above.
-              // 1.49.0: a risky confirmation (a call, a message, a deletion…) asks to hold instead of a tap.
-              if (!state.reminderBlocked && state.confirmHold && !state.reminderPreview && !state.queryPreview) {
-                com.example.ui.theme.HoldToConfirmButton(stringResource(R.string.overlay_confirm), onConfirm = { onConfirm(true) },
-                  shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).testTag("overlay_confirm_hold"))
-              } else if (!state.reminderBlocked) Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
-                modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-                Text(stringResource(when {
-                  state.reminderPreview -> R.string.overlay_save_reminder
-                  state.queryPreview -> R.string.overlay_send_query
-                  else -> R.string.overlay_confirm
-                }))
-              }
-              OutlinedButton(onClick = { onConfirm(false) }, shape = MaterialTheme.shapes.small,
-                modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_cancel)) }
-            }
-            // A remembered contact (1.40.0): the full name and number are in the question; «Otro Juan» chooses again.
-            state.contactRechoose?.let { label ->
-              TextButton(onClick = extras.onRechooseContact, modifier = Modifier.heightIn(min = 48.dp)
-                .testTag("overlay_contact_rechoose")) { Text(label) }
-            }
-          }
           state.appOptions.forEachIndexed { index, app ->
             OptionRow("${index + 1}. ${app.label}", enabled = idleControls, index = index) { onChooseApp(app) }
           }
@@ -648,6 +592,71 @@ fun AssistOverlayScreen(
                 onTextChange(phrase)
               },
             )
+          }
+        }
+
+        if (state.instinctChoice != null && idleControls) state.instinctReason?.let { reason ->
+          // Why it is not a phone action: information, not an error.
+          Text(stringResource(R.string.overlay_instinct_reason, reason), color = colors.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_reason"))
+        }
+        if (state.instinctChoice != null && idleControls) {
+          Row(Modifier.revealIn(0).testTag("overlay_instinct_choice"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.TEXT) },
+              shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+              Text(stringResource(when {
+                !state.instinctHasAudio -> R.string.overlay_instinct_send
+                state.instinctReason != null -> R.string.overlay_instinct_send_transcript
+                else -> R.string.overlay_instinct_send_text
+              }))
+            }
+            if (state.instinctHasAudio) OutlinedButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.AUDIO) },
+              shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+              Text(stringResource(R.string.overlay_instinct_send_audio))
+            }
+            TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.EDIT) },
+              modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_instinct_edit)) }
+          }
+          // Shown before Gemini answered: a slot of fixed height BELOW the buttons keeps Gemini's answer, so the
+          // buttons never move while the person is choosing. Checking, «not a phone action», or the phone action
+          // found, offered as one more choice (it never runs by itself).
+          if (state.instinctEarly) Box(Modifier.fillMaxWidth().height(48.dp).testTag("overlay_instinct_slot"),
+            contentAlignment = Alignment.CenterStart) {
+            val action = state.instinctLocalAction
+            when {
+              action != null -> OutlinedButton(onClick = onInstinctLocalAction, shape = MaterialTheme.shapes.small,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("overlay_instinct_local")) {
+                Text(stringResource(R.string.overlay_instinct_local, action), maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+              state.instinctChecking -> Text(stringResource(R.string.overlay_instinct_checking), color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_checking"))
+              else -> Text(stringResource(R.string.overlay_instinct_not_phone), color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_not_phone"))
+            }
+          }
+        }
+        if (state.needsConfirmation && idleControls) {
+          Row(Modifier.revealIn(0), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // A reminder that cannot work yet (1.38.0) offers only «Cancelar»; the reason and its fix are above.
+            // 1.49.0: a risky confirmation (a call, a message, a deletion…) asks to hold instead of a tap.
+            if (!state.reminderBlocked && state.confirmHold && !state.reminderPreview && !state.queryPreview) {
+              com.example.ui.theme.HoldToConfirmButton(stringResource(R.string.overlay_confirm), onConfirm = { onConfirm(true) },
+                shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).testTag("overlay_confirm_hold"))
+            } else if (!state.reminderBlocked) Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
+              modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
+              Text(stringResource(when {
+                state.reminderPreview -> R.string.overlay_save_reminder
+                state.queryPreview -> R.string.overlay_send_query
+                else -> R.string.overlay_confirm
+              }))
+            }
+            OutlinedButton(onClick = { onConfirm(false) }, shape = MaterialTheme.shapes.small,
+              modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_cancel)) }
+          }
+          // A remembered contact (1.40.0): the full name and number are in the question; «Otro Juan» chooses again.
+          state.contactRechoose?.let { label ->
+            TextButton(onClick = extras.onRechooseContact, modifier = Modifier.heightIn(min = 48.dp)
+              .testTag("overlay_contact_rechoose")) { Text(label) }
           }
         }
 
@@ -773,34 +782,38 @@ private fun OverlayHeader(
   onExpand: (() -> Unit)? = null,
   modifier: Modifier = Modifier,
 ) {
-  // 1.63.0: a swipe up on the header asks for the same as «Ampliar»; nothing moves until it is released past 48 dp.
-  val expandModifier = if (onExpand == null) Modifier else Modifier.pointerInput(onExpand) {
+  val currentExpand by rememberUpdatedState(onExpand)
+  // Include the top padding in the swipe target, from the pill's upper edge.
+  val expandModifier = if (onExpand == null) Modifier else Modifier.pointerInput(Unit) {
     var dragged = 0f
-    detectVerticalDragGestures(onDragStart = { dragged = 0f }, onDragEnd = { if (dragged < -48.dp.toPx()) onExpand() }) { change, amount ->
+    detectVerticalDragGestures(onDragStart = { dragged = 0f }, onDragEnd = {
+      if (dragged < -48.dp.toPx()) currentExpand?.invoke()
+    }) { change, amount ->
       dragged += amount
       change.consume()
     }
-  }
-  Row(modifier.then(expandModifier), verticalAlignment = Alignment.CenterVertically) {
+  }.padding(top = 16.dp)
+  Row(modifier.fillMaxWidth().then(expandModifier).testTag("overlay_header"), verticalAlignment = Alignment.CenterVertically) {
     // Labelled so it reads as «open Instinct's chat», not as a generic chat icon.
-    FilledTonalButton(
-      onClick = { keyboardHide(); onInstinct() },
-      enabled = !busy && !state.screenshotSelected,
-      shape = MaterialTheme.shapes.small,
-      contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
-      modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_instinct_button"),
-    ) {
-      Icon(
-        painterResource(R.drawable.ic_chat_bubble),
-        stringResource(if (state.text.isBlank()) R.string.overlay_open_instinct else R.string.overlay_send_to_instinct),
-        modifier = Modifier.size(18.dp),
-      )
-      Spacer(Modifier.width(6.dp))
-      Text(state.contactName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+    Box(Modifier.weight(1f)) {
+      FilledTonalButton(
+        onClick = { keyboardHide(); onInstinct() },
+        enabled = !busy && !state.screenshotSelected,
+        shape = MaterialTheme.shapes.small,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+        modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_instinct_button"),
+      ) {
+        Icon(
+          painterResource(R.drawable.ic_chat_bubble),
+          stringResource(if (state.text.isBlank()) R.string.overlay_open_instinct else R.string.overlay_send_to_instinct),
+          modifier = Modifier.size(18.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Text(state.contactName, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+      }
     }
-    Spacer(Modifier.weight(1f))
     if (onExpand != null) IconButton(onClick = onExpand, modifier = Modifier.testTag("overlay_expand_button")) {
-      Icon(Icons.Filled.OpenInFull, "Ampliar a Inicio", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+      Icon(Icons.Filled.OpenInFull, stringResource(R.string.overlay_open_home), tint = MaterialTheme.colorScheme.onSurfaceVariant)
     }
     IconButton(onClick = onSettings, enabled = !busy) {
       Icon(Icons.Filled.Settings, stringResource(R.string.overlay_settings),
@@ -959,6 +972,8 @@ private fun SuggestionsRow(
 private fun MusicChoiceRow() {
   val pending by com.example.phone.MusicChoices.pending.collectAsState()
   val choice = pending ?: return
+  val keyboard = LocalSoftwareKeyboardController.current
+  LaunchedEffect(choice.id) { keyboard?.hide() }
   val cascade = com.example.ui.theme.rememberCascade("music-choice:${choice.id}")
   Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth().testTag("overlay_music_choice")) {
     Text(if (choice.options.size == 1) "¿Es esto?" else "¿Cuál?", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface,
@@ -1239,8 +1254,6 @@ private fun StatusSpace(
         modifier = Modifier.dither(rememberDissolve(this, shown.card.isUndo, sdk, reducedMotion, closing))) {
         val spotifyProblem = com.example.phone.SpotifyProblem.of(shown.card.fixError)
         val retry = onRetry?.takeIf { spotifyProblem == null }
-        // «¿Cuál?» (1.54.0): Spotify dudó entre dos o tres; el pedido espera un toque (u 8 s) antes de reproducir.
-        MusicChoiceRow()
         ResultCard(
           card = shown.card,
           primaryLabel = if (shown.card.verdict == com.example.phone.OutcomeVerdict.NOT_ACHIEVED && retry != null)

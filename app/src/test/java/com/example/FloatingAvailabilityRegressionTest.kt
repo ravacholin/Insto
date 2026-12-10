@@ -145,10 +145,46 @@ class FloatingAvailabilityRegressionTest {
       val intent = shadowOf(app).nextStartedActivity
       assertEquals("com.whatsapp", intent.`package`)
       assertEquals("ayudame a estudiar", intent.data!!.getQueryParameter("text"))
+      assertEquals(com.example.ui.FloatingMode.IDLE, vm.floatingAssistant.value.mode)
+      assertEquals("", vm.floatingAssistant.value.text)
       vm.sendFloatingText { sent++ }; runCurrent()
       assertEquals(1, sent)
       assertNull(shadowOf(app).nextStartedActivity)
     } finally { vm.dismissFloatingAssistant(); disconnect(); resetMainForTest() }
+  }
+
+  @Test fun confirmingAnInstinctQueryOpensTheOriginalDraftOnceWithoutAccessibility() = runTest {
+    setMainForTest(StandardTestDispatcher(testScheduler))
+    configureInstinct()
+    val request = "Necesito propuestas para un taller de escritura"
+    var interpretations = 0
+    var dispatched = 0
+    val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(),
+      hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
+        throw DecisionException("Unavailable", GeminiFailureKind.UNAVAILABLE)
+      }),
+      groqFallback = object : StructuredCommandExtractor {
+        override suspend fun extract(text: String): List<PhoneCommand> = error("Typed boundary")
+        override suspend fun interpret(request: InterpretationRequest): InterpretationResult {
+          interpretations++
+          return InterpretationResult.Query()
+        }
+      })
+    try {
+      vm.updateFloatingText(request)
+      vm.sendFloatingText { fail("The query needs approval") }
+      advanceUntilIdle()
+      assertTrue(vm.floatingAssistant.value.queryPreview)
+      vm.confirmFloatingAction(true) { dispatched++ }
+      vm.confirmFloatingAction(true) { dispatched++ }
+      advanceUntilIdle()
+      assertEquals(request, shadowOf(app).nextStartedActivity.data!!.getQueryParameter("text"))
+      assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(1, interpretations)
+      assertEquals(1, dispatched)
+      assertFalse(vm.floatingAssistant.value.needsConfirmation)
+      assertEquals(com.example.ui.FloatingMode.IDLE, vm.floatingAssistant.value.mode)
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun googleTimeoutStillSharesTheOriginalAudioToInstinctExactlyOnce() = assertAudioQueryDispatchesOnce(

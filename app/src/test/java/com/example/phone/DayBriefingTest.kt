@@ -65,6 +65,31 @@ class DayBriefingTest {
     assertFalse(tomorrow.rows.any { it.lead == "Mañana" })
   }
 
+  @Test fun `all-day events follow their calendar dates west of UTC`() {
+    val buenosAires = TimeZone.getTimeZone("America/Argentina/Buenos_Aires")
+    val today = DayBriefing.Event(1, "Entrega", at(7, 0), at(8, 0), allDay = true)
+    val tomorrow = DayBriefing.Event(2, "Último día de clases", at(8, 0), at(9, 0), allDay = true)
+    val sources = DayBriefing.Sources(agenda = DayBriefing.Agenda.Events(listOf(today, tomorrow)))
+
+    val afternoon = DayBriefing.build(BriefingDay.TODAY, at(7, 19), buenosAires, sources)
+    assertEquals(listOf("Entrega"), afternoon.rows.map { it.text })
+    val evening = DayBriefing.build(BriefingDay.TODAY, at(8, 1), buenosAires, sources)
+    assertEquals(listOf("Todo el día", "Mañana"), evening.rows.map { it.lead })
+    assertEquals(listOf("Entrega", "Último día de clases"), evening.rows.map { it.text })
+    val next = DayBriefing.build(BriefingDay.TOMORROW, at(8, 1), buenosAires, sources)
+    assertEquals(listOf("Último día de clases"), next.rows.map { it.text })
+    assertEquals(InfoAction.OpenEvent("Abrir", tomorrow.id, tomorrow.begin, tomorrow.end), next.rows.single().action)
+  }
+
+  @Test fun `an all-day event ends on its exclusive date east of UTC`() {
+    val tokyo = TimeZone.getTimeZone("Asia/Tokyo")
+    val event = DayBriefing.Event(1, "Visita", at(6, 0), at(8, 0), allDay = true)
+    val sources = DayBriefing.Sources(agenda = DayBriefing.Agenda.Events(listOf(event)))
+    assertEquals("Visita", DayBriefing.build(BriefingDay.TODAY, at(7, 5), tokyo, sources).rows.single().text)
+    assertEquals("No tengo nada anotado para hoy.",
+      DayBriefing.build(BriefingDay.TODAY, at(8, 5), tokyo, sources).rows.single().text)
+  }
+
   @Test fun `timers come from Insto's own clock and end`() {
     val now = at(7, 8)
     val clock = com.example.clock.ClockNow(elapsed = 1_000_000L, wall = now, boot = 3)

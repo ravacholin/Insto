@@ -895,6 +895,17 @@ class MainViewModel @JvmOverloads constructor(
   })
   private data class QueryPreview(val text: String, val generation: Long)
   private var pendingQuery: QueryPreview? = null
+
+  private fun beginRequestWithQuery(initial: com.example.session.SessionState): Long {
+    val query = pendingQuery
+    val current = floatingGeneration
+    val generation = sessions.begin(initial)
+    pendingQuery = query?.takeIf { it.generation == current }?.copy(generation = generation)
+    if (query != null && pendingQuery == null) {
+      floatingState.value = floatingState.value.copy(queryPreview = false, needsConfirmation = false, confirmHold = false)
+    }
+    return generation
+  }
   /** The screenshot and the file attachment before they are sent ([ScreenshotAttachments]). */
   private val screenshots = ScreenshotAttachments(application, floatingSession, floatingState) { enterFloatingTextMode() }
   private val screenshotInvocation: String? get() = screenshots.screenshotInvocation
@@ -1302,16 +1313,18 @@ class MainViewModel @JvmOverloads constructor(
       pendingQuery = null
       floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, queryPreview = false)
       if (!accept || query.generation != floatingGeneration) {
-        floatingState.value = floatingState.value.copy(status = "Consulta cancelada.")
+        sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
+        floatingState.value = floatingState.value.copy(
+          mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY
+            else if (floatingState.value.text.isNotBlank()) FloatingMode.TYPING else FloatingMode.IDLE,
+          status = "Consulta cancelada.")
         return
       }
-      approvedQueryText = query.text
-      if (pendingFloatingAudio != null) {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY)
-        sendFloatingAudio(onDispatched)
-      } else {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = query.text)
-        sendFloatingText(onDispatched)
+      sessions.transition(query.generation, com.example.session.SessionState.EXECUTING)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, text = query.text,
+        status = "Enviando a Instinct…")
+      floatingJob = viewModelScope.launch {
+        dispatchFloatingTextQuery(query.text, onDispatched, manualIfUnavailable = true)
       }
       return
     }
@@ -1914,6 +1927,7 @@ class MainViewModel @JvmOverloads constructor(
     if (approvedQueryText == text) { approvedQueryText = null; return false }
     pendingQuery?.let {
       if (normalized in listOf("si", "dale", "confirmar", "confirmo", "ok", "no", "cancelar")) {
+        if (voice) floatingSession.discardPending() // This recording is the answer, not the query.
         confirmFloatingAction(normalized !in listOf("no", "cancelar"), onDispatched); return true
       }
       pendingQuery = null
@@ -2836,10 +2850,9 @@ class MainViewModel @JvmOverloads constructor(
     cancelEarlyInterpretation()
     val requested = monotonicClock()
     answerSpeech.stop()
-    val captureGeneration = sessions.begin(com.example.session.SessionState.CAPTURING)
+    val captureGeneration = beginRequestWithQuery(com.example.session.SessionState.CAPTURING)
     if (!followUp) clearResultCard()
-    pendingQuery = null; approvedQueryText = null
-    floatingState.value = floatingState.value.copy(queryPreview = false)
+    approvedQueryText = null
     floatingSession.discardCapture()
     // «Transcripción anticipada»: off with a screenshot (its transcript becomes the text) and while the setting is
     // unknown (cold start), so it never costs a request the user turned off.
@@ -3028,8 +3041,7 @@ class MainViewModel @JvmOverloads constructor(
         else {
           // WhatsApp now owns the open share. Closing here must never launch that share again.
           handedOff = true
-          if (screenshot != null) clearScreenshot()
-          onDispatched()
+          finishInstinctDispatch(onDispatched)
         }
       } finally {
         if (!handedOff) cleanup?.invoke()
@@ -3153,7 +3165,7 @@ class MainViewModel @JvmOverloads constructor(
       else { floatingSession.discardSpeculation(); null }
     // A kept request done again with Internet: its stored copy is no longer needed (1.43.0).
     if (pendingFloatingAudio != null) resolvePersistedPending()
-    val generation = sessions.begin(com.example.session.SessionState.TRANSCRIBING)
+    val generation = beginRequestWithQuery(com.example.session.SessionState.TRANSCRIBING)
     clearResultCard()
     val sendStarted = monotonicClock()
     val previousLatency = floatingState.value.voiceLatency
@@ -3463,10 +3475,13 @@ class MainViewModel @JvmOverloads constructor(
         floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
           status = "Corregí el texto y envialo.")
       }
-      InstinctChoice.TEXT -> floatingJob = viewModelScope.launch {
-        dispatchFloatingTextQuery(text, onDispatched)
-        // A failed send keeps the choice on screen with its error, to retry with the text or the audio.
-        if (floatingState.value.error != null) floatingState.value = floatingState.value.copy(instinctChoice = text)
+      InstinctChoice.TEXT -> {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Enviando a Instinct…")
+        floatingJob = viewModelScope.launch {
+          dispatchFloatingTextQuery(text, onDispatched, manualIfUnavailable = true)
+          // A failed send keeps the choice on screen with its error, to retry with the text or the audio.
+          if (floatingState.value.error != null) floatingState.value = floatingState.value.copy(instinctChoice = text)
+        }
       }
       InstinctChoice.AUDIO -> {
         val audio = pendingFloatingAudio ?: run {
@@ -3587,8 +3602,7 @@ class MainViewModel @JvmOverloads constructor(
     } else {
       sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
       pendingFloatingAudio = null // FileProvider/WhatsApp owns the shared file from here.
-      floatingState.value = floatingState.value.copy(needsGroqKey = false)
-      onDispatched()
+      finishInstinctDispatch(onDispatched)
     }
   }
 
@@ -3640,7 +3654,7 @@ class MainViewModel @JvmOverloads constructor(
     cancelEarlyInterpretation()
     val text = floatingState.value.text
     resolvePersistedPending()
-    val generation = sessions.begin(com.example.session.SessionState.INTERPRETING)
+    val generation = beginRequestWithQuery(com.example.session.SessionState.INTERPRETING)
     clearResultCard()
     floatingPaused = false
     // Typed text is the person's own: no local-transcription rules, the usual remote interpretation.
@@ -3672,7 +3686,7 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun updateVoiceLatency(latency: VoiceLatency) = latencies.updateVoiceLatency(latency)
 
-  private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit) {
+  private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit, manualIfUnavailable: Boolean = false) {
     if (offlinePipeline) { needsInternet(); return }
     if (!prepareFloatingAssistantWithPrefs()) return
     val failureMode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING
@@ -3686,17 +3700,29 @@ class MainViewModel @JvmOverloads constructor(
     val payload = floatingState.value.sourceContext?.query(text) ?: text
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a Instinct…")
     com.example.phone.ActionRepeatMemory.markOther()
-    val result = WhatsAppDispatcher.sendWhatsAppText(getApplication(), contact.phoneNumber,
-      payload, prefs.preferredFlavor, PingAutoSendAccessibilityService.isEnabled(getApplication()), contact.displayName, floatingReturnPackage)
+    val app = getApplication<Application>()
+    val autoSend = PingAutoSendAccessibilityService.isEnabled(app)
+    val result = if (manualIfUnavailable && (!autoSend || !PingAutoSendAccessibilityService.isConnected())) {
+      WhatsAppDispatcher.openWhatsAppTextDraft(app, contact.phoneNumber, payload, prefs.preferredFlavor)
+    } else {
+      WhatsAppDispatcher.sendWhatsAppText(app, contact.phoneNumber,
+        payload, prefs.preferredFlavor, autoSend, contact.displayName, floatingReturnPackage)
+    }
     if (result is DispatchResult.Error) {
       floatingState.value = floatingState.value.copy(mode = failureMode, error = result.message,
         needsWhatsAppAccessibility = result.message.contains("Accesibilidad"))
     } else {
       sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
-      pendingFloatingAudio?.file?.delete()
-      pendingFloatingAudio = null; pendingTranscript = null
-      onDispatched()
+      finishInstinctDispatch(onDispatched)
     }
+  }
+
+  private fun finishInstinctDispatch(onDispatched: () -> Unit) {
+    // The same request can finish after a pill/Inicio handoff, with its original window's callback.
+    floatingState.value = floatingState.value.copy(text = "", attachment = null, needsGroqKey = false,
+      needsWhatsAppAccessibility = false)
+    dismissHomeRequest()
+    onDispatched()
   }
 
 

@@ -74,6 +74,7 @@
 
     <!-- Panel flotante -->
     <string name="overlay_open_instinct">Abrir el chat de Instinct</string>
+    <string name="overlay_open_home">Abrir Inicio de Insto</string>
     <string name="overlay_send_to_instinct">Enviar el texto al chat de Instinct</string>
     <string name="overlay_settings">Ajustes de Insto</string>
     <string name="overlay_close">Cerrar asistente</string>
