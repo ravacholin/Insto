@@ -114,8 +114,6 @@ internal fun CapabilitiesScreen(
   onExample: (String) -> Unit,
   onFix: (Requirement) -> Unit,
 ) {
-  var query by rememberSaveable { mutableStateOf("") }
-  var expanded by rememberSaveable { mutableStateOf(opened) }
   Scaffold(
     modifier = Modifier.imePadding(),
     containerColor = MaterialTheme.colorScheme.background,
@@ -126,6 +124,26 @@ internal fun CapabilitiesScreen(
         Modifier.widthIn(max = 620.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
       ) {
+        CapabilitiesCatalog(opened, missing, onExample, onFix)
+      }
+    }
+  }
+}
+
+/**
+ * The catalog itself (1.63.0): search and categories, with no screen around it, so Inicio's «Aprender» shows the same
+ * one as «Qué puede hacer Insto».
+ */
+@Composable
+internal fun CapabilitiesCatalog(
+  opened: String?,
+  missing: Set<Requirement>,
+  onExample: (String) -> Unit,
+  onFix: (Requirement) -> Unit,
+) {
+  var query by rememberSaveable { mutableStateOf("") }
+  var expanded by rememberSaveable { mutableStateOf(opened) }
+  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         TracedTextField(value = query, onValueChange = { query = it }, maxLines = 1,
           placeholder = { Text("Buscar: alarma, lista, clima…") },
           modifier = Modifier.fillMaxWidth().testTag("catalog_search"))
@@ -150,8 +168,6 @@ internal fun CapabilitiesScreen(
             CapabilityBlock(hit.capability, missing, onExample, onFix)
           }
         }
-      }
-    }
   }
 }
 

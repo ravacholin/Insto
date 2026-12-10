@@ -110,6 +110,7 @@ object BackupInventory {
     f("quick-actions.json", Class.DEVICE_BOUND, null, "archivo legado de accesos rápidos, conservado para la migración"),
     f("speculation-policy.json", Class.DEVICE_BOUND, null,
       "evidencia de las operaciones anticipadas: describe la red y los proveedores de este teléfono, no un ajuste"),
+    f("action-trace.json", Class.HISTORY, null, "«¿Por qué?» de la bitácora: qué se entendió y quién lo resolvió, por acción"),
     f("missed-requests.json", Class.HISTORY, null,
       "«Lo que no entendí»: pedidos sin resolver de los últimos 7 días, en noBackupFilesDir; nunca sale del teléfono"),
     Item("screen_context", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null,

@@ -139,13 +139,13 @@ fun AssistantHomeScreen(
   openSettingsRequest: String? = null,
   onSettingsRequestHandled: () -> Unit = {},
   modifier: Modifier = Modifier,
+  /** Inicio (1.63.0): the front page, the pill stretched; given the way to open Ajustes (null: as they are). */
+  inicio: @Composable (openSettings: (String?) -> Unit) -> Unit = {},
 ) {
   val context = LocalContext.current
   val snackbarHostState = remember { SnackbarHostState() }
   // null: home. Otherwise the settings screen, opened on that row ("" opens it with nothing expanded).
   var settingsEntry by rememberSaveable { mutableStateOf<String?>(null) }
-  // The home cascades in once per launch; coming back from Ajustes it is simply there.
-  var introPlayed by rememberSaveable { mutableStateOf(false) }
 
   LaunchedEffect(uiState.statusBanner) {
     val msg = uiState.statusBanner
@@ -160,7 +160,6 @@ fun AssistantHomeScreen(
   val displayContact = route.contact ?: prefs.pinnedContact
   val system = uiState.systemState
   val healthIssues = rememberHealthIssueCount()
-  val instinct = rememberInstinctSummary()
   val openSettings: (String?) -> Unit = { settingsEntry = it ?: "" }
   LaunchedEffect(openSettingsRequest) {
     if (openSettingsRequest != null) {
@@ -168,16 +167,6 @@ fun AssistantHomeScreen(
       onSettingsRequestHandled()
     }
   }
-  val talkToInsto = {
-    runCatching {
-      context.startActivity(Intent(context, AssistActivity::class.java).apply {
-        action = Intent.ACTION_ASSIST
-        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-      })
-    }
-    Unit
-  }
-
   val steps = listOf(
     ReadinessStep(stringResource(R.string.home_ready_contact), displayContact != null, Icons.Filled.PersonAdd,
       "readiness_contact", onEditContactClick),
@@ -225,9 +214,10 @@ fun AssistantHomeScreen(
       },
       contentKey = { it != null },
       label = "home_settings",
-      modifier = Modifier.fillMaxSize().padding(innerPadding),
+      modifier = Modifier.fillMaxSize(),
     ) { entry ->
-      if (entry != null) {
+      // Inicio lays out its own insets (it is the pill stretched); Ajustes keeps the Scaffold's.
+      if (entry != null) Box(Modifier.fillMaxSize().padding(innerPadding)) {
         AssistantSettingsScreen(
           uiState = uiState,
           initialEntry = entry.ifEmpty { null },
@@ -245,45 +235,39 @@ fun AssistantHomeScreen(
           onSetDefaultAssistantClick = onSetDefaultAssistantClick,
           onClearLogs = onClearLogs,
           healthIssues = healthIssues,
+          whatsapp = {
+            WhatsAppSettingsContent(
+              uiState = uiState,
+              hasAudioPermission = hasAudioPermission,
+              displayContact = displayContact,
+              steps = steps,
+              onEditContactClick = onEditContactClick,
+              onTapOpenChat = onTapOpenChat,
+              onStartRecording = onStartRecording,
+              onStopAndSend = onStopAndSend,
+              onCancelRecording = onCancelRecording,
+              onRequestAudioPermission = onRequestAudioPermission,
+              recording = recording,
+            )
+          },
         )
       } else {
-        val intro = remember { !introPlayed }
-        LaunchedEffect(Unit) { introPlayed = true }
-        HomeContent(
-          intro = intro,
-          uiState = uiState,
-          hasAudioPermission = hasAudioPermission,
-          displayContact = displayContact,
-          steps = steps,
-          healthIssues = healthIssues,
-          instinct = instinct,
-          onOpenSettings = openSettings,
-          onTalkToInsto = talkToInsto,
-          onEditContactClick = onEditContactClick,
-          onTapOpenChat = onTapOpenChat,
-          onStartRecording = onStartRecording,
-          onStopAndSend = onStopAndSend,
-          onCancelRecording = onCancelRecording,
-          onRequestAudioPermission = onRequestAudioPermission,
-          recording = recording,
-          onOpenLearnedPhrases = onOpenLearnedPhrases,
-        )
+        inicio(openSettings)
       }
     }
   }
 }
 
+/**
+ * WhatsApp y puesta a punto (1.63.0): what the old home showed first (the contact, what is still to turn on, the
+ * WhatsApp orb), now a row of Ajustes; Inicio is the pill stretched.
+ */
 @Composable
-private fun HomeContent(
-  intro: Boolean,
+private fun WhatsAppSettingsContent(
   uiState: PingAssistUiState,
   hasAudioPermission: Boolean,
   displayContact: PinnedContact?,
   steps: List<ReadinessStep>,
-  healthIssues: Int,
-  instinct: InstinctSummary?,
-  onOpenSettings: (String?) -> Unit,
-  onTalkToInsto: () -> Unit,
   onEditContactClick: () -> Unit,
   onTapOpenChat: () -> Unit,
   onStartRecording: () -> Boolean,
@@ -291,99 +275,36 @@ private fun HomeContent(
   onCancelRecording: () -> Unit,
   onRequestAudioPermission: () -> Unit,
   recording: State<RecordingUiState>? = null,
-  onOpenLearnedPhrases: () -> Unit = {},
 ) {
   val prefs = uiState.preferences
   val route = uiState.effectiveRoute
   val system = uiState.systemState
-  // In the car or with Bluetooth audio: a big microphone, fewer controls.
   val simple = route.isCarOrBluetoothActive
-  val pending = steps.filterNot { it.done }
-  val reveal: (Int) -> Modifier = { index -> if (intro) Modifier.revealIn(index) else Modifier }
-
-  Box(
-    modifier =
-      Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background),
-    contentAlignment = Alignment.TopCenter,
-  ) {
-    Column(
-      modifier =
-        Modifier.widthIn(max = 580.dp)
-          .fillMaxSize()
-          .verticalScroll(rememberScrollState())
-          .padding(horizontal = 20.dp, vertical = 16.dp)
-          .animateContentSize(),
-      verticalArrangement = Arrangement.spacedBy(16.dp),
-      horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-      HomeHeader(
-        contextLabel = route.activeContextLabel,
-        simple = simple,
-        healthIssues = healthIssues,
-        onOpenSettings = onOpenSettings,
-        intro = intro,
-        modifier = reveal(0),
+  Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp),
+    horizontalAlignment = Alignment.CenterHorizontally) {
+    PinnedContactCard(
+      contact = displayContact,
+      hasWhatsApp = system.installedWhatsApp.hasAnyWhatsApp,
+      isCarOrBluetoothActive = route.isCarOrBluetoothActive,
+      onEditClick = onEditContactClick,
+    )
+    ReadinessCard(steps)
+    // The orb is the WhatsApp shortcut, and says so.
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+      Text(
+        text = stringResource(R.string.home_whatsapp_shortcut_title) +
+          (displayContact?.displayName?.let { " · $it" } ?: ""),
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
       )
-      if (!simple) MissedRequestsNotice(onOpenLearnedPhrases)
-
-      run {
-        PinnedContactCard(
-          modifier = reveal(1),
-          contact = displayContact,
-          hasWhatsApp = system.installedWhatsApp.hasAnyWhatsApp,
-          isCarOrBluetoothActive = route.isCarOrBluetoothActive,
-          onEditClick = onEditContactClick,
-        )
-      }
-
-      run {
-        ReadinessCard(steps, modifier = reveal(2))
-      }
-      // La franja «Ahora» (1.44.0): only when something is running; in the car, only its first thing.
-      HomeNowStrip(single = simple, modifier = reveal(2))
-
-      // «Latido del timbre»: only while the doorbell is mute.
-      DoorbellMutedCard(modifier = reveal(2))
-
-      if (simple) {
-        BigTalkButton(onTalkToInsto, modifier = reveal(3))
-      } else {
-        val talkInteraction = remember { MutableInteractionSource() }
-        Button(
-          onClick = onTalkToInsto,
-          shape = MaterialTheme.shapes.large,
-          interactionSource = talkInteraction,
-          modifier = reveal(3).pressSink(talkInteraction).fillMaxWidth().heightIn(min = 64.dp)
-            .testTag("talk_to_insto_button"),
-        ) {
-          Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(24.dp))
-          Spacer(Modifier.width(10.dp))
-          Column(horizontalAlignment = Alignment.Start) {
-            Text(stringResource(R.string.home_talk_to_insto), style = MaterialTheme.typography.titleMedium)
-            Text(stringResource(R.string.home_talk_to_insto_hint), style = MaterialTheme.typography.bodySmall,
-              maxLines = 1, overflow = TextOverflow.Ellipsis)
-          }
-        }
-      }
-
-      // The orb is now the WhatsApp shortcut, and says so.
-      Column(reveal(4), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-          text = stringResource(R.string.home_whatsapp_shortcut_title) +
-            (displayContact?.displayName?.let { " · $it" } ?: ""),
-          style = MaterialTheme.typography.titleMedium,
-          color = MaterialTheme.colorScheme.onSurfaceVariant,
-          textAlign = TextAlign.Center,
-        )
-        LiveRecording(recording, uiState.recordingState) { recordingState ->
+      LiveRecording(recording, uiState.recordingState) { recordingState ->
         PingOrb(
           contactName = displayContact?.displayName,
           recordingState = recordingState,
           hasAudioPermission = hasAudioPermission,
           holdBehavior = prefs.orbHoldBehavior,
-          onTapOpenChat = {
-            if (displayContact == null) onEditContactClick() else onTapOpenChat()
-          },
+          onTapOpenChat = { if (displayContact == null) onEditContactClick() else onTapOpenChat() },
           onStartRecording = onStartRecording,
           onStopAndSend = onStopAndSend,
           onCancelRecording = onCancelRecording,
@@ -391,202 +312,9 @@ private fun HomeContent(
           orbSize = if (simple) 150.dp else 168.dp,
           compactMode = simple,
         )
-        }
-      }
-
-      run {
-        InstinctSummaryCard(instinct, modifier = reveal(5)) { onOpenSettings(SettingsKeys.PROPOSALS) }
-      }
-      // The panel's history and quick actions open in the panel itself, where they run.
-      val context = LocalContext.current
-      TextButton(onClick = {
-        runCatching {
-          context.startActivity(Intent(context, AssistActivity::class.java).apply {
-            action = Intent.ACTION_ASSIST
-            putExtra(AssistActivity.EXTRA_RECENT_ACTIONS, true)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-          })
-        }
-      }, modifier = reveal(6).testTag("home_recent_actions")) { Text(stringResource(R.string.home_recent_actions)) }
-      // «Qué puede hacer Insto» (1.44.0), as discreet as the history.
-      TextButton(onClick = { runCatching { context.startActivity(com.example.ui.CapabilitiesActivity.intent(context)) } },
-        modifier = reveal(6).testTag("home_catalog")) { Text("¿Qué podés hacer?") }
-    }
-  }
-}
-
-@Composable
-private fun HomeHeader(
-  contextLabel: String?,
-  simple: Boolean,
-  healthIssues: Int,
-  onOpenSettings: (String?) -> Unit,
-  intro: Boolean = false,
-  modifier: Modifier = Modifier,
-) {
-  Row(
-    modifier = modifier.fillMaxWidth(),
-    horizontalArrangement = Arrangement.SpaceBetween,
-    verticalAlignment = Alignment.CenterVertically,
-  ) {
-    Column(Modifier.weight(1f).padding(end = 8.dp)) {
-      TrackingTitle(stringResource(R.string.app_name), animate = intro)
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        if (simple) {
-          Icon(Icons.Filled.DirectionsCar, contentDescription = stringResource(R.string.home_car_mode_description),
-            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-          Spacer(Modifier.width(4.dp))
-        }
-        Text(
-          text = contextLabel ?: if (simple) stringResource(R.string.home_car_mode) else stringResource(R.string.home_subtitle),
-          style = MaterialTheme.typography.labelMedium,
-          color =
-            if (contextLabel != null || simple) MaterialTheme.colorScheme.primary
-            else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
       }
     }
-
-    if (healthIssues > 0) {
-      val description = stringResource(R.string.home_health_badge_description, healthIssues)
-      val badgeInteraction = remember { MutableInteractionSource() }
-      Surface(
-        onClick = { onOpenSettings(SettingsKeys.HEALTH) },
-        interactionSource = badgeInteraction,
-        shape = MaterialTheme.shapes.small,
-        color = MaterialTheme.colorScheme.errorContainer,
-        contentColor = MaterialTheme.colorScheme.onErrorContainer,
-        modifier = Modifier.padding(end = 8.dp).heightIn(min = 48.dp).testTag("health_badge")
-          .semantics { contentDescription = description }
-          .indication(badgeInteraction, InstoIndication(MaterialTheme.shapes.small)),
-      ) {
-        Row(Modifier.padding(horizontal = 10.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-          Icon(Icons.Filled.WarningAmber, contentDescription = null, modifier = Modifier.size(18.dp))
-          Spacer(Modifier.width(4.dp))
-          Text(stringResource(R.string.home_health_badge, healthIssues), style = MaterialTheme.typography.labelLarge)
-        }
-      }
-    }
-
-    OutlinedButton(
-      onClick = { onOpenSettings(null) },
-      shape = MaterialTheme.shapes.large,
-      modifier = Modifier.height(48.dp).testTag("open_setup_sheet_button"),
-    ) {
-      Icon(imageVector = Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-      Spacer(modifier = Modifier.width(6.dp))
-      Text(stringResource(R.string.home_settings))
-    }
   }
-}
-
-/**
- * The wordmark arrives wide and loose and tightens into place, like type being set: the letter
- * spacing closes from airy to the headline's own negative tracking.
- */
-@Composable
-private fun TrackingTitle(text: String, animate: Boolean) {
-  val style = MaterialTheme.typography.headlineLarge
-  val progress = remember { Animatable(if (animate) 0f else 1f) }
-  LaunchedEffect(Unit) {
-    if (animate) progress.animateTo(1f, tween(900, easing = InstoMotion.Emphasized))
-  }
-  val p = progress.value
-  Text(
-    text = text,
-    style = style.copy(letterSpacing = (style.letterSpacing.value + (1f - p) * 10f).sp),
-    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.25f + 0.75f * p),
-    maxLines = 1,
-  )
-}
-
-@Composable
-private fun BigTalkButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
-  val interaction = remember { MutableInteractionSource() }
-  Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    FilledIconButton(
-      onClick = onClick,
-      shape = MaterialTheme.shapes.large,
-      interactionSource = interaction,
-      modifier = Modifier.pressSink(interaction, 0.95f).size(168.dp).testTag("talk_to_insto_button"),
-    ) {
-      Icon(Icons.Filled.Mic, contentDescription = stringResource(R.string.home_talk_to_insto), modifier = Modifier.size(72.dp))
-    }
-    Text(stringResource(R.string.home_talk_to_insto), style = MaterialTheme.typography.titleLarge)
-  }
-}
-
-/**
- * The Inicio's strip «Ahora» (1.44.0): read when the Inicio comes back to the front and after each of its own actions,
- * never on a timer. «Cancelar» and «Terminar ahora» open the panel, which runs them as a spoken order; a pending request
- * runs there too, through 1.43.0's «Hacer ahora».
- */
-@Composable
-private fun HomeNowStrip(single: Boolean, modifier: Modifier = Modifier) {
-  val context = LocalContext.current
-  val scope = androidx.compose.runtime.rememberCoroutineScope()
-  var items by remember { mutableStateOf(emptyList<com.example.ui.NowStrip.Item>()) }
-  var expanded by rememberSaveable { mutableStateOf(false) }
-  var generation by remember { mutableStateOf(0) }
-  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { generation++ }
-  LaunchedEffect(generation) {
-    items = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-      runCatching { com.example.ui.NowStripSources.read(context) }.getOrDefault(emptyList())
-    }
-    if (items.isEmpty()) expanded = false
-  }
-  if (items.isEmpty()) return
-  fun panel(intent: Intent.() -> Unit) = runCatching {
-    context.startActivity(Intent(context, AssistActivity::class.java).apply {
-      intent()
-      addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-    })
-  }
-  com.example.ui.components.NowStripView(items, expanded, com.example.ui.components.NowStripActions(
-    onToggle = {
-      if (!expanded) com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.NOW_STRIP_USED)
-      expanded = !expanded
-    },
-    onAct = { item ->
-      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.NOW_STRIP_ACTION)
-      when (item.kind) {
-        com.example.ui.NowStrip.Kind.MODE ->
-          panel { putExtra(AssistActivity.EXTRA_NOW_ACTION, item.kind.name) }
-        // 1.51.0: the stopwatch says whether it runs, so the panel pauses or resumes it.
-        com.example.ui.NowStrip.Kind.STOPWATCH -> panel {
-          putExtra(AssistActivity.EXTRA_NOW_ACTION, item.kind.name)
-          putExtra(AssistActivity.EXTRA_NOW_DETAIL, if (item.since != null) "running" else "paused")
-        }
-        com.example.ui.NowStrip.Kind.TIMER, com.example.ui.NowStrip.Kind.SCENE -> panel {
-          putExtra(AssistActivity.EXTRA_NOW_ACTION, item.kind.name)
-          putExtra(AssistActivity.EXTRA_NOW_DETAIL, item.detail)
-        }
-        com.example.ui.NowStrip.Kind.PENDING -> panel {
-          action = com.example.phone.PendingRequestNotice.ACTION_RUN
-          putExtra(com.example.phone.PendingRequestNotice.EXTRA_ID, item.detail)
-        }
-        else -> item.detail?.let { id ->
-          scope.launch {
-            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.example.ui.NowStripSources.pauseReminder(context, id) }
-            generation++
-          }
-        }
-      }
-    },
-    onDiscard = { item ->
-      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.NOW_STRIP_ACTION)
-      item.detail?.let { id ->
-        scope.launch {
-          kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            runCatching { com.example.phone.PendingRequestStore.of(context).remove(id) }
-            com.example.phone.PendingRequestNotice.cancel(context)
-            runCatching { com.example.phone.PendingRequestNotice.watch(context) }
-          }
-          generation++
-        }
-      }
-    },
-  ), modifier = modifier, single = single)
 }
 
 /** One card instead of three status pills: «Todo listo» or «N cosas por activar», leading to the next step. */
@@ -648,48 +376,6 @@ private fun ReadinessCard(steps: List<ReadinessStep>, modifier: Modifier = Modif
               Icon(step.icon, contentDescription = null, modifier = Modifier.size(18.dp))
               Text(step.label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
             }
-          }
-        }
-      }
-    }
-  }
-}
-
-@Composable
-private fun InstinctSummaryCard(summary: InstinctSummary?, modifier: Modifier = Modifier, onClick: () -> Unit) {
-  val interaction = remember { MutableInteractionSource() }
-  Card(
-    onClick = onClick,
-    interactionSource = interaction,
-    shape = MaterialTheme.shapes.large,
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    // Material's Card draws no touch of its own here (no ripple in the theme): the house one, over its shape (1.42.0).
-    modifier = modifier.pressSink(interaction, 0.98f).fillMaxWidth().testTag("instinct_summary")
-      .indication(interaction, InstoIndication(MaterialTheme.shapes.large)),
-  ) {
-    AnimatedContent(targetState = summary, label = "instinct_summary") { shown ->
-      Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(stringResource(R.string.home_instinct_title), style = MaterialTheme.typography.titleMedium)
-        when {
-          shown == null -> Text("…", style = MaterialTheme.typography.bodyMedium)
-          !shown.enabled -> Text(stringResource(R.string.home_instinct_off), style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-          else -> {
-            Text(
-              if (shown.pending == 0) stringResource(R.string.home_instinct_no_pending)
-              else pluralStringResource(R.plurals.home_instinct_pending, shown.pending, shown.pending),
-              style = MaterialTheme.typography.bodyMedium,
-              fontWeight = if (shown.pending > 0) FontWeight.SemiBold else FontWeight.Normal,
-              color = if (shown.pending > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-            )
-            Text(
-              shown.lastAction?.let { stringResource(R.string.home_instinct_last, it) }
-                ?: stringResource(R.string.home_instinct_last_none),
-              style = MaterialTheme.typography.bodySmall,
-              color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 2, overflow = TextOverflow.Ellipsis,
-            )
           }
         }
       }
@@ -818,19 +504,3 @@ private fun LiveRecording(recording: State<RecordingUiState>?, fallback: Recordi
   content(recording?.value ?: fallback)
 }
 
-/** «3 pedidos para revisar»: «Lo que no entendí» has new entries. Discreet, never a notification. */
-@Composable
-private fun MissedRequestsNotice(onOpen: () -> Unit) {
-  val context = androidx.compose.ui.platform.LocalContext.current
-  val store = remember(context) { com.example.phone.MissedRequestStore.of(context) }
-  val state by store.updates.collectAsStateWithLifecycle()
-  val scope = androidx.compose.runtime.rememberCoroutineScope()
-  androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
-    scope.launch(kotlinx.coroutines.Dispatchers.IO) { runCatching { store.read() } }
-  }
-  val fresh = state?.takeIf { it.enabled }?.fresh() ?: 0
-  if (fresh < com.example.phone.MissedRequests.NOTICE_FROM) return
-  TextButton(onClick = onOpen, modifier = Modifier.testTag("missed_requests_notice")) {
-    Text("$fresh pedidos para revisar", style = MaterialTheme.typography.labelLarge)
-  }
-}

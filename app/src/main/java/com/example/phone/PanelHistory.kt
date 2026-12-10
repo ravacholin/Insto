@@ -146,6 +146,8 @@ object PanelHistory {
     /** A voice correction (1.38.0): the history row of the action it corrects. That row is never rewritten. */
     val parent: String? = null) {
     val id: String get() = ExecutionIds.of(messageId, 0)
+    /** «¿Por qué?» (1.63.0): what was understood and who resolved it, taken when the ticket was issued. */
+    internal val trace: ActionTrace.Trace? = ActionTrace.claim()
   }
 
   private val lock = Any()
@@ -200,7 +202,7 @@ object PanelHistory {
       val encoded = PhoneCommandCodec.encode(ticket.command)
       PhoneCommandCodec.decode(encoded)
       InstinctExecutions.journal(context.applicationContext).beginPanel(ticket, encoded.toString()).also { if (it) revision++ }
-    }
+    }.also { if (it) ActionTrace.stamp(context, ticket.id, ticket.trace) }
   }.getOrDefault(false)
 
   fun finishDispatch(context: Context, ticket: Ticket, result: PhoneActionResult?) {
@@ -224,7 +226,7 @@ object PanelHistory {
         result = ResultCardText.title(observation.verdict),
         attribution = observation.attribution.takeIf { observation.verdict == OutcomeVerdict.VERIFIED },
         messageId = ticket.messageId, at = ticket.at, parent = ticket.parent)?.let { revision++ } != null
-    }.also { written -> if (written) learn(context, ticket, observation) }
+    }.also { written -> if (written) { learn(context, ticket, observation); ActionTrace.stamp(context, ticket.id, ticket.trace) } }
   }.getOrDefault(false)
 
   /** Insto Ambient (1.47.0) learns a finished action: keys and coarse circumstances only, in the background. */

@@ -20,7 +20,6 @@ import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.activity.viewModels
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
@@ -51,7 +50,18 @@ import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
 
 class AssistActivity : ComponentActivity() {
-  private val viewModel: MainViewModel by viewModels()
+  /**
+   * 1.63.0: the process's one session ([com.example.ui.AssistantSession]), the same view model Inicio draws. Outside
+   * [com.example.InstoApplication] (some tests) the activity's own, as before.
+   */
+  private val session by lazy { com.example.ui.AssistantSession.of(this) }
+  private val viewModel: MainViewModel by lazy {
+    session?.viewModel() ?: androidx.lifecycle.ViewModelProvider(this)[MainViewModel::class.java]
+  }
+  /** «Ampliar» handed the session to Inicio: this window leaves without stopping, discarding or closing anything. */
+  private var handingOff = false
+  /** Opened by Inicio going back to the pill: the session goes on as it was; no microphone starts by itself. */
+  private var fromHome = false
   private var warmup: Job? = null
   private var resultClose: Job? = null
   // A listening session can dispatch after rotation. Deliver its close to the current activity.
@@ -127,15 +137,69 @@ class AssistActivity : ComponentActivity() {
 
   private fun finishWindow(ownExit: Boolean) {
     // Only after the panel's own exit: the system's closing animation would play on top of it. Elsewhere the theme's.
-    if (ownExit && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+    // A handoff to Inicio too: the panel already stretched to the whole screen, and Inicio takes it as it is.
+    if ((ownExit || handingOff) && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
     }
     finish()
-    if (ownExit && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+    if ((ownExit || handingOff) && android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
       @Suppress("DEPRECATION")
       overridePendingTransition(0, 0)
     }
   }
+  /**
+   * «Ampliar» (1.63.0): the panel stretches until it fills the screen and Inicio takes the same session, as it is: a
+   * listening, a recording, a written text, a request in progress, a card or a confirmation go on there. Never through
+   * [closePanel] or [finishPanel]'s release: nothing is cancelled, discarded or cleared, and no request runs again.
+   */
+  private fun expandToHome() {
+    if (closer.closing || handingOff) return
+    // Over the lock screen (1.63.0): Inicio is not shown there, so «desbloquear y seguir» first; cancelled, the pill
+    // stays as it is.
+    val keyguard = getSystemService(android.app.KeyguardManager::class.java)
+    if (keyguard?.isKeyguardLocked == true) {
+      keyguard.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
+        override fun onDismissSucceeded() { if (!isFinishing && !isDestroyed) handOffToHome() }
+      })
+      return
+    }
+    handOffToHome()
+  }
+
+  private fun handOffToHome() {
+    if (closer.closing || handingOff) return
+    handingOff = true
+    session?.beginHandoff(com.example.ui.AssistantSession.Surface.HOME)
+    lifecycleScope.launch {
+      val resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+      if (resumed && !com.example.ui.theme.isReducedMotion(this@AssistActivity)) {
+        panelMotion.expand.animateTo(1f, androidx.compose.animation.core.tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
+      }
+      val options = android.app.ActivityOptions.makeCustomAnimation(this@AssistActivity, 0, 0).toBundle()
+      runCatching {
+        startActivity(Intent(this@AssistActivity, MainActivity::class.java)
+          .putExtra(MainActivity.EXTRA_FROM_PILL, true)
+          .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options)
+      }.onFailure {
+        // Inicio could not open: the pill stays, as it was.
+        handingOff = false
+        session?.completeHandoff(com.example.ui.AssistantSession.Surface.HOME)
+        panelMotion.expand.snapTo(0f)
+        return@launch
+      }
+      finishPanel()
+    }
+  }
+
+  /** Inicio handed the session back (1.63.0): consumed once. */
+  private fun receiveFromHome(incoming: Intent?): Boolean {
+    if (incoming?.getBooleanExtra(EXTRA_FROM_HOME, false) != true) return false
+    incoming.removeExtra(EXTRA_FROM_HOME)
+    session?.completeHandoff(com.example.ui.AssistantSession.Surface.PILL)
+    fromHome = true
+    return true
+  }
+
   /**
    * Opened to show the history (the home screen's «Acciones recientes»): a silent panel. No microphone, no audio
    * permission request, no Gemini setup prompt and no network warm-up; the person can still tap the microphone. Kept
@@ -173,6 +237,7 @@ class AssistActivity : ComponentActivity() {
       }
       return
     }
+    session?.acquire(this, com.example.ui.AssistantSession.Surface.PILL)
     historyOnly = savedInstanceState?.getBoolean(STATE_HISTORY_ONLY)
       ?: (intent?.getBooleanExtra(EXTRA_RECENT_ACTIONS, false) == true)
     val standardAssist = intent?.action == Intent.ACTION_ASSIST
@@ -188,15 +253,16 @@ class AssistActivity : ComponentActivity() {
     // An example from the catalog (1.44.0) opens it the same way: the phrase in the field, never the microphone.
     val launchedForProposal = savedInstanceState == null &&
       (receiveProposalConfirmation(intent) || receivePendingRun(intent) || receivePrefill(intent) || receiveNowAction(intent) ||
-        receiveProactive(intent))
+        receiveProactive(intent) || receiveFromHome(intent))
     if (com.example.BuildConfig.DEBUG) {
       com.example.phone.ProviderHttp.connectionLogger = { android.util.Log.d("InstoVoiceLatency", it) }
     }
-    if (savedInstanceState == null && !historyOnly) warmup = lifecycleScope.launch(Dispatchers.IO) {
+    if (savedInstanceState == null && !historyOnly && !fromHome) warmup = lifecycleScope.launch(Dispatchers.IO) {
       com.example.phone.ProviderHttp.warm(com.example.phone.GeminiSettings(this@AssistActivity).isEnabled())
     }
     if (savedInstanceState == null) receiveSharedText(intent)
-    if (savedInstanceState == null) receiveScreenshotInvocation(intent)
+    // Back from Inicio (1.63.0) the session goes on as it was: no capture of Inicio itself is attached.
+    if (savedInstanceState == null && !fromHome) receiveScreenshotInvocation(intent)
     // From the home screen: the panel opens with its recent actions shown, silently.
     if (savedInstanceState == null && historyOnly) viewModel.openRecentActionsFromHome()
     // SCREEN_OFF is a protected system broadcast. Android also allows this registration before API 33.
@@ -245,112 +311,22 @@ class AssistActivity : ComponentActivity() {
         }
         // While driving, listening starts at once instead of waiting on the Gemini setup prompt. Never over the history.
         var showGeminiSetup by androidx.compose.runtime.saveable.rememberSaveable {
-          mutableStateOf(!historyOnly && !carMode && gemini.shouldPromptSetup())
+          mutableStateOf(!historyOnly && !fromHome && !carMode && gemini.shouldPromptSetup())
         }
         val setupShownAtLaunch = remember { showGeminiSetup }
         val workflowActiveAtLaunch = remember { state.workflowActive }
-        val learnedPhrases by remember {
-          com.example.data.LearnedPhraseStore(this@AssistActivity).uiSettings
-        }.collectAsStateWithLifecycle(initialValue = null)
-        val phraseSuggestions = remember(learnedPhrases) {
-          learnedPhrases?.takeIf { it.enabled }?.entries.orEmpty().sortedByDescending { it.uses }
-            .take(3).map { it.display ?: it.phrase }
-        }
-        var hasMic by remember { mutableStateOf(hasMicrophonePermission()) }
-        var startAfterPermission by remember { mutableStateOf(false) }
-        val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-          hasMic = granted
-          if (granted && startAfterPermission && (state.screenshotSelected || state.mode != FloatingMode.TYPING)) {
-            viewModel.startFloatingListening(onListeningDispatched)
-          }
-          startAfterPermission = false
-        }
-        val groqSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-          if (result.resultCode == RESULT_OK && viewModel.floatingAssistant.value.needsGroqKey) {
-            viewModel.sendFloatingAudio { finishPanel() }
-          }
-        }
+        val hasMic = remember { mutableStateOf(com.example.ui.hasMicrophonePermission(this@AssistActivity)) }
         val geminiSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
-          if (result.resultCode == RESULT_OK && hasMic &&
+          if (result.resultCode == RESULT_OK && hasMic.value &&
             viewModel.floatingAssistant.value.mode == FloatingMode.IDLE
           ) {
             viewModel.resumeFloatingAssistant()
             viewModel.startFloatingListening(onListeningDispatched)
           }
         }
-        val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-          viewModel.onFloatingCameraPermission(granted)
-        }
-        LaunchedEffect(state.openSettings) {
-          val target = state.openSettings ?: return@LaunchedEffect
-          viewModel.settingsOpened()
-          viewModel.pauseFloatingAssistant()
-          startActivity(Intent(this@AssistActivity, MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
-            .putExtra(MainActivity.EXTRA_SETTINGS_TARGET, target)
-            .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
-          finishPanel()
-        }
-        // «¿Qué podés hacer?» (1.44.0): the catalog, opened once; the panel leaves as it does for Ajustes.
-        LaunchedEffect(state.openCatalog) {
-          val category = state.openCatalog ?: return@LaunchedEffect
-          viewModel.catalogOpened()
-          openCatalog(category)
-        }
-        // Ejemplos con tus datos (1.44.0): read again when the learned chips change; off the main thread.
-        LaunchedEffect(learnedPhrases) {
-          val all = learnedPhrases?.takeIf { it.enabled }?.entries.orEmpty().sortedByDescending { it.uses }.map { it.display ?: it.phrase }
-          viewModel.refreshExamples(all.drop(3), phraseSuggestions)
-        }
-        // A finished action may have ended a timer or a mode: the strip reads its sources again.
-        LaunchedEffect(state.resultCard?.id) { if (state.resultCard != null) viewModel.refreshNowStrip() }
-        val fixPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-          val asked = pendingFixPermission
-          pendingFixPermission = null
-          if (!granted && asked != null && !shouldShowRequestPermissionRationale(asked)) {
-            // Denied for good: Android's page for Insto; coming back checks it again.
-            viewModel.pauseFloatingAssistant()
-            com.example.ui.PhoneReadiness.appDetails(this@AssistActivity)
-          } else viewModel.checkFix { com.example.ui.PhoneReadiness.met(this@AssistActivity, it) }
-        }
-        LaunchedEffect(state.needsCamera) {
-          if (state.needsCamera) cameraPermission.launch(Manifest.permission.CAMERA)
-        }
-        val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-          viewModel.onFloatingNotificationsPermission(granted)
-        }
-        LaunchedEffect(state.needsNotifications) {
-          if (state.needsNotifications) notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-        val contactsPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-          viewModel.onFloatingContactsPermission(granted)
-        }
-        LaunchedEffect(state.needsContacts) {
-          if (state.needsContacts) contactsPermission.launch(Manifest.permission.READ_CONTACTS)
-        }
-        val calendarPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-          viewModel.onFloatingCalendarPermission(it)
-        }
-        LaunchedEffect(state.needsCalendarRead) {
-          if (state.needsCalendarRead) calendarPermission.launch(Manifest.permission.READ_CALENDAR)
-        }
-        val weatherPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-          viewModel.onFloatingWeatherPermission()
-        }
-        LaunchedEffect(state.needsWeatherLocation) {
-          if (state.needsWeatherLocation) weatherPermission.launch(arrayOf(
-            Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION,
-          ))
-        }
-        LaunchedEffect(state.unlockRequest) {
-          state.unlockRequest?.let(::requestUnlock)
-        }
-        val attachmentPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-          if (uri != null) viewModel.selectFloatingAttachment(uri)
-        }
         LaunchedEffect(Unit) {
           // Confirming an Instinct proposal opens the panel to run it, never the microphone; nor does the history.
-          if (savedInstanceState == null && hasMic && !showGeminiSetup && !state.workflowActive && !launchedForProposal &&
+          if (savedInstanceState == null && hasMic.value && !showGeminiSetup && !state.workflowActive && !launchedForProposal &&
             !historyOnly)
             viewModel.startFloatingListening(onListeningDispatched)
         }
@@ -384,7 +360,7 @@ class AssistActivity : ComponentActivity() {
               TextButton(onClick = {
                 gemini.continueLocally()
                 showGeminiSetup = false
-                if (hasMic && viewModel.floatingAssistant.value.mode == FloatingMode.IDLE) {
+                if (hasMic.value && viewModel.floatingAssistant.value.mode == FloatingMode.IDLE) {
                   viewModel.resumeFloatingAssistant()
                   viewModel.startFloatingListening(onListeningDispatched)
                 }
@@ -431,115 +407,44 @@ class AssistActivity : ComponentActivity() {
             androidx.compose.animation.core.tween(InstoMotion.Medium, easing = InstoMotion.Exit))
           closer.animationEnded()
         }
-        val level = viewModel.floatingAmplitude.collectAsStateWithLifecycle()
-        androidx.compose.runtime.CompositionLocalProvider(com.example.ui.screens.LocalFloatingLevel provides level) {
-          AssistOverlayScreen(
-            state = state,
-            extras = com.example.ui.PanelExtrasCallbacks(
-              onNotesToggle = viewModel::toggleNote, onNotesShare = viewModel::shareNotes, onNotesUndo = viewModel::undoNotes,
-              onLearn = viewModel::learnFromAi, onLearnNever = viewModel::neverLearnFromAi,
-              onRechooseContact = viewModel::rechooseContact, onStopFollowUp = viewModel::stopAnswerSpeech,
-              onEditHeard = { viewModel.editHeardPhrase(it) }, onRememberWord = viewModel::rememberWord,
-              now = com.example.ui.components.NowStripActions(onToggle = viewModel::toggleNowStrip,
-                onAct = { item -> viewModel.runNowItem(item) { finishPanel() } }, onDiscard = viewModel::discardNowItem),
-              onFix = { fix ->
-                if (viewModel.applyFix(fix) { finishPanel() }) {
-                  if (fix is com.example.ui.PanelFix.Permission) {
-                    pendingFixPermission = fix.permission
-                    fixPermission.launch(fix.permission)
-                  } else {
-                    viewModel.pauseFloatingAssistant()
-                    com.example.ui.PhoneReadiness.open(this@AssistActivity, fix)
-                  }
-                }
-              },
-              fixCanWait = viewModel::fixCanWait, onFixShown = viewModel::fixShown,
-              onOpenCatalog = { openCatalog("") },
-              onContextChip = viewModel::tapContextChip, onContextKeep = viewModel::keepContextChip,
-              onContextDiscard = viewModel::discardContextChip, onContextCorrect = viewModel::correctContextChip,
-              routine = com.example.ui.components.RoutineDraftActions(onRename = viewModel::renameRoutineDraft,
-                onToggle = viewModel::toggleRoutineDraftStep, onSave = viewModel::saveRoutineDraft, onCancel = viewModel::cancelRoutineDraft)),
-            hasAudioPermission = hasMic,
-            autoSendEnabled = autoSendEnabled,
-            autoFocusText = autoFocusText,
-            onTextFocus = {
-              startAfterPermission = false
-              viewModel.enterFloatingTextMode()
-            },
-            onTextChange = viewModel::updateFloatingText,
-            onMicrophone = {
-              hasMic = hasMicrophonePermission()
-              if (hasMic) viewModel.startFloatingListening(onListeningDispatched)
-              else {
-                startAfterPermission = true
-                permission.launch(Manifest.permission.RECORD_AUDIO)
-              }
-            },
-            onAttach = {
-              startAfterPermission = false
-              viewModel.enterFloatingTextMode()
-              attachmentPicker.launch(arrayOf("*/*"))
-            },
-            onRemoveAttachment = viewModel::removeFloatingAttachment,
-            onRemoveContext = { viewModel.setFloatingContext(null) },
-            onScreenshot = viewModel::toggleScreenshot,
-            onSend = {
-              if (state.screenshotSelected && state.mode == FloatingMode.TYPING || state.attachment != null) {
-                viewModel.sendFloatingAttachment { finishPanel() }
-              } else if (state.mode == FloatingMode.TYPING) viewModel.sendFloatingText { finishPanel() }
-              else viewModel.sendFloatingAudio { finishPanel() }
-            },
-            onConfigureGroq = {
+        val host = remember {
+          com.example.ui.AssistSurfaceHost(
+            onDispatched = { finishPanel() },
+            onListeningDispatched = onListeningDispatched,
+            onDismiss = dismiss,
+            openSettingsTarget = { target ->
               viewModel.pauseFloatingAssistant()
-              groqSetup.launch(
-                Intent(this, GroqSettingsActivity::class.java)
-                  .putExtra(GroqSettingsActivity.EXTRA_PROVIDER, GroqSettingsActivity.PROVIDER_GROQ),
-              )
+              startActivity(Intent(this@AssistActivity, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+                .putExtra(MainActivity.EXTRA_SETTINGS_TARGET, target)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
+              finishPanel()
             },
-            onOpenSettings = {
+            onGear = {
               viewModel.pauseFloatingAssistant()
-              startActivity(Intent(this, MainActivity::class.java)
+              startActivity(Intent(this@AssistActivity, MainActivity::class.java)
                 .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             },
+            openCatalog = ::openCatalog,
             onConfigureContact = {
               viewModel.pauseFloatingAssistant()
-              startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.EXTRA_PROMPT_CONTACT_SETUP, true))
+              startActivity(Intent(this@AssistActivity, MainActivity::class.java).putExtra(MainActivity.EXTRA_PROMPT_CONTACT_SETUP, true))
             },
-            onConfirm = { accepted -> viewModel.confirmFloatingAction(accepted) { finishPanel() } },
-            onChooseApp = viewModel::chooseFloatingApp,
-            onChooseRepeat = viewModel::chooseRepeatOption,
-            onCancelUnlock = viewModel::cancelUnlock,
-            onChooseContact = viewModel::chooseFloatingContact,
-            onContinueWorkflow = viewModel::continueFloatingWorkflow,
-            onRetryWorkflow = viewModel::retryFloatingWorkflow,
-            onCancelWorkflow = viewModel::cancelFloatingWorkflow,
-            onInstinct = { viewModel.openFloatingInstinct { finishPanel() } },
-            onManualSend = { viewModel.openFloatingInstinctManually { finishPanel() } },
-            onInstinctChoice = { choice -> viewModel.chooseInstinctSend(choice) { finishPanel() } },
-            onInstinctLocalAction = viewModel::runInstinctLocalAction,
-            onOpenRecent = viewModel::openRecentActions,
-            recentCallbacks = remember {
-              com.example.ui.components.RecentActionsCallbacks(onClose = viewModel::closeRecentActions,
-                onRepeat = viewModel::repeatRecentAction, onCheck = viewModel::checkRecentAction,
-                onEdit = viewModel::editRecentAction, onPin = viewModel::pinRecentAction,
-                onRunQuick = viewModel::runQuickAction, onUnpinQuick = viewModel::unpinQuickAction,
-                onDelete = viewModel::deleteRecentActions, onClear = viewModel::clearRecentActions)
-            },
-            onDismissOverlay = dismiss,
-            simpleMode = carMode,
-            learnedPhrases = phraseSuggestions,
-            onUndo = viewModel::undoFloatingResult,
-            onInfoAction = viewModel::runInfoAction,
-            onTouchCard = viewModel::stopAnswerSpeech,
-            onHabit = viewModel::chooseHabit,
-            onMuteHabit = viewModel::muteHabit,
-            onSnoozeHabit = viewModel::snoozeHabit,
-            onRunPending = { id -> viewModel.runPendingRequest(id) { finishPanel() } },
-            onDiscardPending = viewModel::discardPendingRequest,
-            motion = panelMotion,
           )
         }
+        com.example.ui.AssistSurface(
+          viewModel = viewModel,
+          state = state,
+          host = host,
+          hasMic = hasMic,
+          autoSendEnabled = autoSendEnabled,
+          autoFocusText = autoFocusText,
+          simpleMode = carMode,
+          motion = panelMotion,
+          // In the car the panel stays the panel; otherwise it can grow into Inicio (1.63.0).
+          onExpand = if (carMode) null else ({ expandToHome() }),
+        )
       }
     }
   }
@@ -560,9 +465,6 @@ class AssistActivity : ComponentActivity() {
     // Back from applying a fix (1.44.0): met, the request goes on; not met, the error stays.
     viewModel.checkFix { com.example.ui.PhoneReadiness.met(this, it) }
   }
-
-  /** The permission a fix asked for, while Android's dialog is up. */
-  private var pendingFixPermission: String? = null
 
   /** «Qué puede hacer Insto» (1.44.0): its own screen; the panel leaves, as for Ajustes. */
   private fun openCatalog(category: String) {
@@ -632,6 +534,7 @@ class AssistActivity : ComponentActivity() {
     receivePrefill(intent)
     receiveNowAction(intent)
     receiveProactive(intent)
+    receiveFromHome(intent)
     // A repeated hotkey brings the existing panel forward without destroying its draft. From the home screen's
     // «Acciones recientes»: the history, silently (an empty listening stops; a recording or a draft is kept).
     if (intent.getBooleanExtra(EXTRA_RECENT_ACTIONS, false)) {
@@ -648,6 +551,7 @@ class AssistActivity : ComponentActivity() {
   override fun onStart() {
     super.onStart()
     ScreenCapture.panelVisible = intent?.action != ACTION_OPEN_CHAT
+    session?.started(com.example.ui.AssistantSession.Surface.PILL)
     viewModel.attachInstinctProposals()
   }
 
@@ -675,21 +579,6 @@ class AssistActivity : ComponentActivity() {
     setIntent(Intent(this, AssistActivity::class.java))
     if (id != null) viewModel.runPendingRequest(id) { finishPanel() }
     return true
-  }
-
-  /**
-   * «Desbloquear y seguir»: asks the system to dismiss the lock screen over this panel (it shows when locked) for the
-   * request the view model holds; its answer resumes it or leaves it as it was. Asked once per attempt.
-   */
-  private fun requestUnlock(operation: Long) {
-    if (!viewModel.claimUnlockRequest(operation)) return
-    val keyguard = getSystemService(android.app.KeyguardManager::class.java)
-    if (keyguard == null || !keyguard.isKeyguardLocked) { viewModel.onUnlockResult(operation, true); return }
-    keyguard.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
-      override fun onDismissSucceeded() = viewModel.onUnlockResult(operation, true)
-      override fun onDismissCancelled() = viewModel.onUnlockResult(operation, false)
-      override fun onDismissError() = viewModel.onUnlockResult(operation, false)
-    })
   }
 
   private fun receiveScreenshotInvocation(incoming: Intent?) {
@@ -725,6 +614,13 @@ class AssistActivity : ComponentActivity() {
   override fun onDestroy() {
     if (screenOffRegistered) unregisterReceiver(screenOff)
     if (isFinishing) viewModel.clearScreenshot()
+    // 1.63.0: the panel ending lets go of the session as its own view model's end always did ([MainViewModel.onCleared]);
+    // when Inicio still holds it, the same release is made here. A handoff to Inicio lets go of nothing.
+    val shared = session
+    if (shared != null && !isChangingConfigurations) {
+      val cleared = shared.release(this)
+      if (!cleared && isFinishing && !handingOff) viewModel.dismissFloatingAssistant(endOperationalContext = false)
+    }
     super.onDestroy()
   }
 
@@ -753,13 +649,15 @@ class AssistActivity : ComponentActivity() {
     warmup?.cancel()
     warmup = null
     ScreenCapture.panelVisible = false
-    if (!isChangingConfigurations || intent?.action != Intent.ACTION_ASSIST) viewModel.pauseFloatingAssistant()
-    viewModel.detachInstinctProposals()
+    session?.stopped(com.example.ui.AssistantSession.Surface.PILL)
+    // Handed to Inicio (1.63.0): the listening, the request and the proposals go on there.
+    if (!handingOff) {
+      if (!isChangingConfigurations || intent?.action != Intent.ACTION_ASSIST) viewModel.pauseFloatingAssistant()
+      viewModel.detachInstinctProposals()
+    }
     super.onStop()
   }
 
-  private fun hasMicrophonePermission() = ContextCompat.checkSelfPermission(this,
-    Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
 
   companion object {
     /** A light blur, so what is behind still reads as a place, not as a screen to read (1.41.0). */
@@ -778,6 +676,8 @@ class AssistActivity : ComponentActivity() {
     /** 1.44.0: the Inicio's strip «Ahora»: a [com.example.ui.NowStrip.Kind] (TIMER or MODE) to cancel or end. */
     const val EXTRA_NOW_ACTION = "extra_now_action"
     const val EXTRA_NOW_DETAIL = "extra_now_detail"
+    /** 1.63.0: Inicio handed the session back to the pill (a swipe down or back from Inicio opened from the pill). */
+    const val EXTRA_FROM_HOME = "extra_from_home"
     private const val STATE_HISTORY_ONLY = "insto_history_only"
     /** How long a result card without «Deshacer» stays before the panel closes. */
     const val RESULT_LINGER_MILLIS = 2_500L

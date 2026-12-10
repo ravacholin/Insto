@@ -40,11 +40,16 @@ import kotlinx.coroutines.withContext
 
 /** IA → Frases aprendidas: what Insto learned, what you taught it, and how to change both. */
 @Composable
-fun LearnedPhrasesContent(store: LearnedPhraseStore, onMessage: (String) -> Unit) {
+fun LearnedPhrasesContent(
+  store: LearnedPhraseStore,
+  onMessage: (String) -> Unit,
+  /** «Enseñar» from Inicio's Aprender (1.63.0): the editor opens with this request and its canonical form. */
+  teach: Pair<String, String>? = null,
+) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val settings by store.uiSettings.collectAsStateWithLifecycle(initialValue = null)
-  var editing by remember { mutableStateOf<PhraseEditor?>(null) }
+  var editing by remember { mutableStateOf(teach?.let { (text, canonical) -> PhraseEditor(text, missed = canonical) }) }
   var confirmDeleteAll by remember { mutableStateOf(false) }
   var query by rememberSaveable { mutableStateOf("") }
 

@@ -16,6 +16,7 @@ object SettingsIndex {
   data class Hit(val section: Section, val setting: Setting?)
 
   val sections: List<Section> = listOf(
+    Section("whatsapp", "WhatsApp y puesta a punto", "Activación", "whatsapp contacto fijado orbe audio grabar mantener permisos microfono todo listo puesta a punto"),
     Section("assistant", "Asistente predeterminado", "Activación", "asistente predeterminado boton inicio mantener apretado rol android gesto digital panel flotante"),
     Section("panel", "Panel", "Activación", "panel confirmar mantener apretado llamadas mensajes borrados"),
     Section("screen", "Captura de pantalla", "Activación", "captura pantalla screenshot leer pantalla imagen apps excluidas"),

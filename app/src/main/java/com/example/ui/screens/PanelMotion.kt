@@ -12,9 +12,14 @@ import androidx.compose.runtime.setValue
  * panel takes no touches.
  */
 @Stable
-class PanelMotion {
+class PanelMotion(expanded: Float = 0f) {
   val back = Animatable(0f)
   val exit = Animatable(0f)
+  /**
+   * 1.63.0: how far the panel is stretched towards Inicio (0 the pill, 1 the whole screen). The pill drives it from 0
+   * when «Ampliar» hands the session over; Inicio holds it at 1 and lowers it when it goes back to the pill.
+   */
+  val expand = Animatable(expanded)
   var closing by mutableStateOf(false)
 
   companion object {

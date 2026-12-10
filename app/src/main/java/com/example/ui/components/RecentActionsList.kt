@@ -127,7 +127,13 @@ class RecentActionsCallbacks(
  * Whatever is there when the list opens is simply there; with reduced motion everything changes at once.
  */
 @Composable
-fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, modifier: Modifier = Modifier) {
+fun RecentActionsList(
+  recent: RecentActions, callbacks: RecentActionsCallbacks, modifier: Modifier = Modifier,
+  /** 1.63.0: Inicio's «Bitácora»: no «Cerrar», no inner scroll (the section scrolls), its own title. */
+  log: Boolean = false,
+  /** 1.63.0: under each row, collapsed: «¿Por qué?» ([com.example.ui.screens.WhyDetail]). */
+  detail: (@Composable (RecentActions.Group) -> Unit)? = null,
+) {
   val enabled = recent.blocked == null
   val reduced = rememberReducedMotion()
   val colors = MaterialTheme.colorScheme
@@ -137,12 +143,13 @@ fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, 
     border = BorderStroke(1.dp, colors.outline), modifier = modifier.fillMaxWidth().testTag("overlay_recent")) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("ACCIONES RECIENTES", style = type.labelMedium, color = colors.onSurfaceVariant, modifier = Modifier.weight(1f))
-        TextButton(onClick = callbacks.onClose, modifier = Modifier.testTag("overlay_recent_close")) { Text("Cerrar") }
+        Text(if (log) "BITÁCORA" else "ACCIONES RECIENTES", style = type.labelMedium, color = colors.onSurfaceVariant,
+          modifier = Modifier.weight(1f).then(if (log) Modifier.padding(vertical = 12.dp) else Modifier))
+        if (!log) TextButton(onClick = callbacks.onClose, modifier = Modifier.testTag("overlay_recent_close")) { Text("Cerrar") }
       }
       recent.message?.let { Text(it, style = type.bodySmall, color = colors.onSurface, modifier = Modifier.testTag("overlay_recent_message")) }
       recent.blocked?.let { Text(it, style = type.bodySmall, color = colors.onSurfaceVariant, modifier = Modifier.testTag("overlay_recent_blocked")) }
-      Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+      Column(if (log) Modifier else Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
         val gap = Modifier.padding(bottom = LIST_GAP)
         Appear(recent.quick.isNotEmpty(), reduced) {
           Text("Accesos rápidos", style = type.labelSmall, color = colors.onSurfaceVariant, modifier = gap)
@@ -182,6 +189,7 @@ fun RecentActionsList(recent: RecentActions, callbacks: RecentActionsCallbacks, 
                       Column(gap) {
                         GroupRow(group.value, enabled, callbacks, leaving = !group.present || !day.present,
                           onEdit = { editing = group.value })
+                        detail?.invoke(group.value)
                       }
                     }
                   }

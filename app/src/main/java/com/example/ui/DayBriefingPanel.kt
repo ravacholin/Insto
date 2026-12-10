@@ -57,18 +57,20 @@ internal class DayBriefingPanel(
     }
   }
 
-  private fun build(day: BriefingDay, sources: DayBriefing.Sources, weather: SmnWeatherReply?): InfoAnswer =
-    DayBriefing.build(day, System.currentTimeMillis(), TimeZone.getDefault(),
-      sources.copy(weather = line(weather), weatherNotes = weather?.takeIf { it.answered }?.notes.orEmpty()))
-
-  private fun line(reply: SmnWeatherReply?): String? {
-    if (reply == null || !reply.answered) return null
-    val display = reply.display
-    return (if (display != null) listOfNotNull(display.headline, display.caption).joinToString(" ").ifBlank { null } else null)
-      ?: reply.text.lineSequence().firstOrNull()?.take(140)
-  }
-
-  private companion object {
+  internal companion object {
     const val LATE_WEATHER_MILLIS = 15_000L
+
+    /** The card for [day] (1.63.0: also Inicio's day header, with the same rules and the same words). */
+    fun build(day: BriefingDay, sources: DayBriefing.Sources, weather: SmnWeatherReply?): InfoAnswer =
+      DayBriefing.build(day, System.currentTimeMillis(), TimeZone.getDefault(),
+        sources.copy(weather = line(weather), weatherNotes = weather?.takeIf { it.answered }?.notes.orEmpty()))
+
+    /** The SMN's answer in one line, as the summary says it. */
+    fun line(reply: SmnWeatherReply?): String? {
+      if (reply == null || !reply.answered) return null
+      val display = reply.display
+      return (if (display != null) listOfNotNull(display.headline, display.caption).joinToString(" ").ifBlank { null } else null)
+        ?: reply.text.lineSequence().firstOrNull()?.take(140)
+    }
   }
 }
