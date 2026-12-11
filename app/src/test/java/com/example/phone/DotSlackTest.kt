@@ -306,4 +306,22 @@ class DotSlackTest {
     assertEquals(listOf("slack://channel?team=T0TEAM&id=C0INSTO", "https://app.slack.com/client/T0TEAM/C0INSTO"),
       SlackAgentTransport.chatUris(inChannel))
   }
+
+  // 1.67.2: a refused channel says why, also after leaving Ajustes
+
+  @Test fun `a refused channel is explained, with the scope Slack named`() {
+    assertTrue(DotSlackChannel.problem(SlackError("missing_scope", needed = "groups:history")).contains("groups:history"))
+    assertTrue(DotSlackChannel.problem(SlackError("missing_scope", needed = "channels:history")).contains("channels:history"))
+    assertTrue(DotSlackChannel.problem(SlackError("missing_scope")).contains("User Token Scopes"))
+    assertTrue(DotSlackChannel.problem(SlackError(DotSlackChannel.BAD_INPUT)).contains("/archives/C"))
+    assertTrue(DotSlackChannel.problem(SlackError(DotSlackChannel.NOT_SAVED)).contains("no pudo guardarlo"))
+  }
+
+  @Test fun `the last channel failure survives in the status JSON, and an old status still reads`() {
+    val failed = DotSlackStatus(sendAt = 5, channelAt = now, channelError = "missing_scope", channelNeeded = "groups:history")
+    assertEquals(failed, DotSlackStatus.from(failed.json()))
+    val old = org.json.JSONObject().put("auth_at", 1L).put("send_at", 2L)
+    assertEquals(DotSlackStatus(authAt = 1, sendAt = 2), DotSlackStatus.from(old))
+    assertNull(DotSlackStatus.from(old).channelError)
+  }
 }

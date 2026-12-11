@@ -83,23 +83,31 @@ object DotSlackSetup {
   fun useChannel(context: Context, input: String): String? {
     val app = context.applicationContext
     val settings = DotSlackSettings(app)
+    val now = System.currentTimeMillis()
+    // Every failure is kept in the status (1.67.2): Ajustes shows it again after leaving the screen.
+    fun refused(error: SlackError): String {
+      settings.updateStatus { it.copy(channelAt = now, channelError = error.code, channelNeeded = error.needed) }
+      return DotSlackChannel.problem(error)
+    }
     settings.config() ?: return "Tocá «Probar conexión» y elegí tu Dot primero."
-    val channel = DotSlackChannel.parse(input)
-      ?: return "Pegá el enlace del canal (termina en /archives/C…) o su ID (empieza con C)."
+    val channel = DotSlackChannel.parse(input) ?: return refused(SlackError(DotSlackChannel.BAD_INPUT))
     val slack = api(app)
     when (val r = slack.history(channel, null, limit = 1)) {
       is SlackApi.Result.Ok -> Unit
-      is SlackApi.Result.Err -> return DotSlackChannel.problem(r.error)
+      is SlackApi.Result.Err -> return refused(r.error)
     }
     val name = (slack.channelName(channel) as? SlackApi.Result.Ok)?.value?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() }
-    return try {
+    try {
       settings.setAgentChannel(channel, name)
-      InstinctCatalogPublisher.changed(app)
-      null
     } catch (error: Exception) {
       SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
-      "No se pudo guardar el canal; no cambió nada."
+      return refused(SlackError(DotSlackChannel.NOT_SAVED))
     }
+    // Read back: «Listo» only when the channel is really what Insto uses now.
+    if (settings.config()?.agentChannelId != channel) return refused(SlackError(DotSlackChannel.NOT_SAVED))
+    settings.updateStatus { it.copy(channelAt = now, channelError = null, channelNeeded = null) }
+    runCatching { InstinctCatalogPublisher.changed(app) }
+    return null
   }
 
   /** «Dónde le escribe Insto» → «Chat directo», as in 1.67.0. */
@@ -144,10 +152,18 @@ object DotSlackChannel {
     return LINK.find(text)?.groupValues?.get(1)
   }
 
-  /** Why Slack refused the channel, with what fixes it. */
+  /** Not Slack's: what was pasted is neither a channel id nor a channel link. */
+  const val BAD_INPUT = "canal_ilegible"
+  /** Not Slack's: Slack accepted the channel but the phone could not keep it. */
+  const val NOT_SAVED = "canal_no_guardado"
+
+  /** Why the channel was not saved, with what fixes it. */
   fun problem(error: SlackError): String = when (error.code) {
+    BAD_INPUT -> "Eso no es un canal: pegá el enlace del canal (termina en /archives/C…) o su ID (empieza con C)."
+    NOT_SAVED -> "Slack aceptó el canal, pero el teléfono no pudo guardarlo. Probá de nuevo."
     "channel_not_found", "not_in_channel" -> "Insto no ve ese canal: ¿lo creaste con esta cuenta y estás adentro?"
-    "missing_scope" -> "Falta el permiso groups:history: agregalo en la app de Slack, reinstalala y volvé a pegar el token."
+    "missing_scope" -> "Falta el permiso ${error.needed ?: "groups:history"}: agregalo en la app de Slack (en User Token " +
+      "Scopes, no en Bot Token Scopes), reinstalala y volvé a pegar el token."
     else -> SlackErrors.describe(error)
   }
 

@@ -59,6 +59,11 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
   var confirmMove by remember { mutableStateOf(false) }
   var channelInput by remember { mutableStateOf("") }
   var pickChannel by remember { mutableStateOf(false) }
+  // 1.67.2: each result right under its button (and in a Toast): the general notice is at the end of the section,
+  // often off screen, and a refused channel looked like nothing happened.
+  var channelNotice by remember { mutableStateOf<String?>(null) }
+  var testNotice by remember { mutableStateOf<String?>(null) }
+  fun toast(text: String) = android.widget.Toast.makeText(context, text, android.widget.Toast.LENGTH_LONG).show()
   val masked = remember(revision) { settings.maskedToken() }
   val config = remember(revision) { settings.config() }
   val migration = remember(revision) { DotMigration.state(context) }
@@ -116,8 +121,10 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
     }
 
     if (config != null) {
-      SettingsDescription("Agente: «${config.dotName}» · " +
-        if (config.usesChannel) "canal ${config.agentChannelName?.let { "#$it" } ?: config.channelId}." else "chat directo guardado.")
+      val destination = if (config.usesChannel) "al canal ${config.agentChannelName?.let { "#$it" } ?: config.channelId}"
+        else "al chat directo"
+      SettingsDescription("Agente: «${config.dotName}». Ahora Insto le escribe " +
+        (if (config.usesChannel) "en el canal ${config.agentChannelName?.let { "#$it" } ?: config.channelId}." else "por el chat directo."))
       Text("Dónde le escribe Insto", style = MaterialTheme.typography.bodyLarge)
       SettingsDescription("${config.dotName} no lee los mensajes que publica una app en su chat directo. En un canal " +
         "donde esté ${config.dotName} sí los lee, si le pedís en ChatGPT que trate cada mensaje nuevo del canal como un pedido tuyo.")
@@ -129,46 +136,57 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
             busy = true
             scope.launch {
               withContext(Dispatchers.IO) { runCatching { DotSlackSetup.useDirectMessage(context) } }
-              busy = false; notice = "Insto vuelve a escribirle a ${config.dotName} por el chat directo."; changed()
+              busy = false; channelNotice = "Insto vuelve a escribirle a ${config.dotName} por el chat directo."; changed()
             }
           }
         } else pickChannel = true
       }, label = { if (it) "Canal de Slack" else "Chat directo" },
         itemModifier = { Modifier.testTag(if (it) "dot_slack_where_channel" else "dot_slack_where_dm") },
         enabled = { !busy })
+      // Shown also after leaving and coming back: a refused channel never looks like nothing happened.
+      if (!config.usesChannel && channelNotice == null) status.channelError?.let { code ->
+        SettingsDescription("El canal no se guardó (${ago(status.channelAt)}): " +
+          DotSlackChannel.problem(SlackError(code, needed = status.channelNeeded)) +
+          " Hasta que se guarde, Insto sigue escribiendo por el chat directo.", modifier = Modifier.testTag("dot_slack_channel_last_error"))
+      }
       if (channelMode) {
         SettingsDescription("Pegá el enlace del canal (en Slack: el nombre del canal → Copiar enlace) o su ID (empieza con " +
           "C). ${config.dotName} tiene que estar en el canal.")
         OutlinedTextField(value = channelInput, onValueChange = { channelInput = it.trim() }, singleLine = true,
           label = { Text("Enlace o ID del canal") }, modifier = Modifier.fillMaxWidth().testTag("dot_slack_channel"))
         OutlinedButton(enabled = !busy && channelInput.isNotEmpty(), onClick = {
-          busy = true; notice = "Revisando el canal…"
+          busy = true; channelNotice = "Revisando el canal con Slack…"
           scope.launch {
             val error = withContext(Dispatchers.IO) {
               runCatching { DotSlackSetup.useChannel(context, channelInput) }.getOrElse { "No se pudo revisar el canal." }
             }
             busy = false
             if (error == null) { channelInput = ""; pickChannel = false }
-            notice = error ?: "Listo: Insto le escribe a ${config.dotName} en el canal. Copiá el pedido para ${config.dotName} y mandá la prueba."
+            val result = if (error == null) "Canal guardado: Insto le escribe a ${config.dotName} ahí. Copiá el pedido para " +
+              "${config.dotName} y mandá la prueba." else "No se guardó el canal. $error"
+            channelNotice = result; toast(result)
             changed()
           }
         }, modifier = Modifier.testTag("dot_slack_channel_save")) { Text("Guardar canal") }
+        channelNotice?.let { SettingsDescription(it, modifier = Modifier.testTag("dot_slack_channel_notice")) }
         if (config.usesChannel) OutlinedButton(enabled = !busy, onClick = {
           context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(
             android.content.ClipData.newPlainText("Pedido para ${config.dotName}", DotSlackChannel.dotRequest(config.agentChannelName)))
-          notice = "Pedido copiado: pegáselo a ${config.dotName} en ChatGPT."
+          channelNotice = "Pedido copiado: pegáselo a ${config.dotName} en ChatGPT."
         }, modifier = Modifier.testTag("dot_slack_copy_request")) { Text("Copiar pedido para el Dot") }
       }
       OutlinedButton(enabled = !busy, onClick = {
-        busy = true; notice = "Mandando…"
+        busy = true; testNotice = "Mandando…"
         scope.launch {
           val error = withContext(Dispatchers.IO) { runCatching { DotSlackSetup.testMessage(context) }.getOrElse { "No se pudo mandar." } }
           busy = false
-          notice = error ?: ("Mensaje de prueba enviado " + (if (config.usesChannel) "al canal" else "a ${config.dotName}") +
-            ". Si ${config.dotName} responde, Insto lo va a ver en el diagnóstico.")
+          val result = error?.let { "No se mandó la prueba: $it" } ?: ("Prueba enviada $destination. Si ${config.dotName} responde, " +
+            "Insto lo va a ver en el diagnóstico.")
+          testNotice = result; toast(result)
           changed()
         }
-      }, modifier = Modifier.testTag("dot_slack_test_message")) { Text("Mandar un mensaje de prueba") }
+      }, modifier = Modifier.testTag("dot_slack_test_message")) { Text("Mandar un mensaje de prueba $destination") }
+      testNotice?.let { SettingsDescription(it, modifier = Modifier.testTag("dot_slack_test_notice")) }
       if (migration == null) {
         SettingsDescription("Mientras no mudes Insto, las órdenes programadas, los planes y las propuestas siguen atados " +
           "a ${AgentIdentity.LEGACY}. «Mudar» los firma de nuevo para ${config.dotName}; si algo falla, queda todo como estaba.")
@@ -218,6 +236,11 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
       }, modifier = Modifier.testTag("dot_slack_migrate_confirm")) { Text("Mudar") }
     },
   )
+}
+
+/** «hace 3 min»: when the last channel attempt failed. */
+private fun ago(at: Long): String = ((System.currentTimeMillis() - at) / 60_000L).let {
+  if (it < 1) "hace menos de un minuto" else if (it < 120) "hace $it min" else "hace ${it / 60} h"
 }
 
 /** The row's status line, read without network. */

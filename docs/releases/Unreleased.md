@@ -1,3 +1,21 @@
+# Insto 1.67.2
+
+Versión Android 99. Arreglo de 1.67.1: «Guardar canal» podía fallar sin que se viera por qué, y la prueba salía
+al chat directo.
+
+- **El resultado de «Guardar canal» se ve al lado del botón** y en un aviso emergente: «Canal guardado…» o «No se
+  guardó el canal» con la causa (Insto no ve el canal, falta un permiso —con el nombre que da Slack—, el texto no es un
+  canal). Antes el aviso quedaba al final de la sección, muchas veces fuera de la pantalla.
+- **El último rechazo queda guardado:** al volver a Ajustes, «El canal no se guardó (hace X min): …» y que Insto sigue
+  escribiendo por el chat directo hasta que se guarde.
+- **«Listo» solo si de verdad quedó:** después de guardar, Insto relee la configuración.
+- **Se ve a dónde va todo:** «Ahora Insto le escribe en el canal #…» o «por el chat directo», y el botón dice «Mandar un
+  mensaje de prueba al canal #…» o «al chat directo». Su resultado, debajo del botón.
+- Docs: los permisos `groups:history` y `groups:read` van en **User Token Scopes**, no en Bot Token Scopes.
+
+Pruebas: JVM en `DotSlackTest` (explicación de los rechazos y estado del último intento en JSON, con y sin los campos
+nuevos).
+
 # Insto 1.67.1
 
 Versión Android 98. El Dot ignora en su chat directo los mensajes que publica una app, y los de Insto salen marcados

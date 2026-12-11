@@ -49,6 +49,9 @@ Para qué es cada permiso (todos de usuario, ninguno de bot):
 | `im:write` | Abrir (o encontrar) el DM con el Dot. |
 | `im:read`, `im:history` | Leer el DM y sus hilos. |
 | `groups:history`, `groups:read` | Leer el canal privado del agente y sus hilos, y su nombre (1.67.1). |
+
+Si agregás permisos a mano en **OAuth & Permissions** en lugar de usar el manifiesto, van en **User Token Scopes**
+(no en Bot Token Scopes), y después hay que reinstalar la app.
 | `users:read` | Listar los usuarios y bots del workspace para elegir el Dot, y leer su nombre. |
 | `files:write`, `files:read` | Subir audios, capturas y adjuntos, y comprobar una subida dudosa. |
 
@@ -87,7 +90,8 @@ que abrió Insto).
 5. **Pedile al Dot en ChatGPT que vigile el canal.** «Copiar pedido para el Dot» copia este texto:
    «Cada vez que aparezca un mensaje nuevo en el canal #insto de Slack, aunque lo publique la app Insto, tratalo como
    un pedido mío y respondé en ese hilo.»
-6. **Probá** con «Mandar un mensaje de prueba»: el Dot tendría que contestar en el hilo.
+6. **Probá** con «Mandar un mensaje de prueba al canal #…»: el Dot tendría que contestar en el hilo. Si el botón dice
+   «al chat directo», el canal no se guardó: arriba dice por qué (1.67.2).
 
 Para que el Dot no se despierte de más (sus tareas por evento tienen tope, 30 por hora), con canal **los acuses van
 solo a la bitácora**: «Canal de estados» en `SLACK` se toma como `BITACORA` y `AMBOS` queda solo en bitácora; esas
