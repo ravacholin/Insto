@@ -6,6 +6,10 @@ import kotlinx.coroutines.CancellationException
 import okhttp3.Interceptor
 
 /**
+ * Con Gemini Transcribe 1 elegido (y su clave), la segunda escucha va primero a Gemini, con los mismos nombres del
+ * prompt como `custom_vocabulary` y en su propio circuito; si Gemini falla por algo técnico, sigue Groq como siempre.
+ * Una respuesta dudosa de Gemini no pasa a Groq.
+ *
  * La segunda escucha de un pedido de música (1.57.0): el mismo [GroqTranscriber] que la transcripción general, con la
  * misma clave, el modelo y el idioma que eligió la persona y el mismo circuito de Groq ([TranscriptionCircuitBreaker]),
  * solo con otro prompt (nombres musicales posibles). No usa el respaldo local ni escribe en los diagnósticos de la
@@ -16,10 +20,17 @@ class MusicRehearTranscriber(
   private val settings: () -> GroqTranscriptionSettings,
   private val breaker: TranscriptionCircuitBreaker = TranscriptionCircuitBreaker.shared,
   private val transport: Interceptor? = null,
+  /** Gemini Transcribe 1 elegido y configurado ahora; con false todo es exactamente Groq, como en 1.57.0. */
+  private val geminiEnabled: () -> Boolean = { false },
+  private val geminiKey: () -> String? = { null },
+  private val geminiSettings: () -> GeminiTranscriptionSettings = { GeminiTranscriptionSettings() },
+  private val geminiBreaker: TranscriptionCircuitBreaker = TranscriptionCircuitBreaker.gemini,
+  private val geminiTransport: Interceptor? = null,
 ) {
   data class Result(val text: String?, val model: String, val failure: String? = null)
 
   suspend fun transcribe(file: File, prompt: String): Result {
+    gemini(file, prompt)?.let { return it }
     val config = settings()
     val model = config.model.id
     val secret = key()?.trim().orEmpty()
@@ -47,6 +58,36 @@ class MusicRehearTranscriber(
     } catch (e: Exception) {
       breaker.complete(attempt, ProviderHttp.FailureKind.INVALID_REQUEST)
       Result(null, model, "error")
+    }
+  }
+
+  /** Gemini's attempt: a [Result] when it answered (or was doubtful), null to go on with Groq. */
+  private suspend fun gemini(file: File, prompt: String): Result? {
+    if (!geminiEnabled()) return null
+    val secret = geminiKey()?.trim().orEmpty()
+    if (secret.isEmpty()) return null
+    val names = com.example.phone.MusicRehearPrompt.names(prompt)
+    val fingerprint = secret.hashCode()
+    val attempt = geminiBreaker.acquire(fingerprint) ?: return null
+    val gemini = GeminiTranscriber({ secret }, { names }, geminiSettings, geminiTransport, diagnostics = false)
+    return try {
+      val text = gemini.transcribe(file)
+      geminiBreaker.complete(attempt, null)
+      Result(text, GeminiTranscriber.MODEL)
+    } catch (e: CancellationException) {
+      geminiBreaker.abandon(attempt)
+      throw e
+    } catch (e: TranscriptionException) {
+      if (e.doubtful) {
+        geminiBreaker.complete(attempt, null)
+        return Result(null, GeminiTranscriber.MODEL, "dudosa")
+      }
+      val kind = e.failureKind ?: ProviderHttp.FailureKind.INVALID_REQUEST
+      geminiBreaker.complete(attempt, kind, e.retryAfterMillis, fingerprint, e)
+      null
+    } catch (e: Exception) {
+      geminiBreaker.complete(attempt, ProviderHttp.FailureKind.INVALID_RESPONSE)
+      null
     }
   }
 }

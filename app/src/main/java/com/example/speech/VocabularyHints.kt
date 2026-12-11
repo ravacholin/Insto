@@ -83,4 +83,55 @@ object VocabularyHints {
     }
     return prompt.takeIf { it.length > INTRO.length }?.toString()
   }
+
+  /** Gemini Transcribe 1's documented limit for `custom_vocabulary`. */
+  const val GEMINI_MAX_TERMS = 1_000
+  /** Music names in Gemini's vocabulary: far more than Whisper's 12, never more than a fifth of the list. */
+  const val GEMINI_MUSIC_TERMS = 200
+  /** Longer than this is a sentence, not a term: cut out (Whisper's prompt never had such entries either). */
+  const val GEMINI_TERM_CHARS = 80
+
+  /**
+   * The `custom_vocabulary` of Gemini Transcribe 1: the same sources as [build] (fixed words, the personal dictionary,
+   * music, routines, places, learned phrases, apps and, when allowed, contacts), in the same order of priority, as a
+   * list of terms instead of a 600-character Whisper prompt. Without the prompt's limits: up to [GEMINI_MAX_TERMS]
+   * terms and [GEMINI_MUSIC_TERMS] music names. The same cleaning: no control characters, no repeats, no term with
+   * five or more digits (phone numbers never leave the phone).
+   */
+  fun geminiVocabulary(
+    routines: List<String> = emptyList(),
+    places: List<String> = emptyList(),
+    learnedPhrases: List<String> = emptyList(),
+    apps: List<String> = emptyList(),
+    contacts: List<String> = emptyList(),
+    includeContacts: Boolean = false,
+    fixedTerms: List<String> = fixed,
+    custom: List<String> = emptyList(),
+    music: List<String> = emptyList(),
+  ): List<String> {
+    val terms = sequenceOf(fixedTerms, custom, music.take(GEMINI_MUSIC_TERMS), routines, places, learnedPhrases, apps,
+      if (includeContacts) contacts else emptyList()).flatten()
+    val seen = mutableSetOf<String>()
+    val out = mutableListOf<String>()
+    for (raw in terms) {
+      val term = unsafeWhitespace.replace(raw, " ").trim()
+      if (term.length > GEMINI_TERM_CHARS || digits.findAll(term).take(5).count() == 5) continue
+      val normalized = PhoneCommandParser.normalize(term)
+      if (normalized.isBlank() || !seen.add(normalized)) continue
+      out += term
+      if (out.size == GEMINI_MAX_TERMS) break
+    }
+    return out
+  }
+
+  /**
+   * The music names of Gemini's vocabulary: the confirmed canonical names first, then the most listened artists,
+   * without repeats; up to [GEMINI_MUSIC_TERMS] (no character budget: each one is a term of its own).
+   */
+  fun geminiMusicTerms(confirmed: List<String>, top: List<String>): List<String> {
+    val seen = mutableSetOf<String>()
+    return (confirmed + top).map { unsafeWhitespace.replace(it, " ").trim() }
+      .filter { it.isNotEmpty() && it.length <= GEMINI_TERM_CHARS && seen.add(PhoneCommandParser.normalize(it)) }
+      .take(GEMINI_MUSIC_TERMS)
+  }
 }

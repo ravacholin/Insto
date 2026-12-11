@@ -5,13 +5,14 @@ import com.example.phone.ProviderCircuit
 import com.example.phone.ProviderHttp
 
 /**
- * Circuit of Groq's transcription endpoint only (chat, Decisions, extraction keep their own state). In memory, on
+ * Circuit of one transcription provider ([shared] is Groq's, [gemini] Gemini Transcribe 1's). Each provider has its
+ * own: a Gemini failure never skips Groq, and the reverse. Originally the circuit of Groq's transcription endpoint only (chat, Decisions, extraction keep their own state). In memory, on
  * the shared [ProviderCircuit]: while it is open the audio goes straight to the local recognizer, and the next real
  * request after the window is the single probe. A Groq success closes it.
  *
  * - [ProviderHttp.FailureKind.AUTH] (a rejected or missing key) stays open until the key changes;
  * - [ProviderHttp.FailureKind.QUOTA] opens for the `Retry-After` the provider sent, else [quotaMillis];
- * - [ProviderHttp.FailureKind.UNAVAILABLE] opens for [recoveryMillis] at once;
+ * - [ProviderHttp.FailureKind.UNAVAILABLE] opens for [unavailableMillis] (by default [recoveryMillis]) at once;
  * - network, timeout, server and invalid answers open after [failureLimit] in a row (or a failed probe);
  * - anything else (a rejected request, a doubtful but valid answer) says nothing about the provider's health.
  */
@@ -20,6 +21,8 @@ class TranscriptionCircuitBreaker(
   private val recoveryMillis: Long = 30_000,
   private val quotaMillis: Long = 60_000,
   clock: () -> Long = { System.nanoTime() / 1_000_000 },
+  /** How long a model the key cannot reach (404/405/501, a region or plan without it) is skipped. */
+  private val unavailableMillis: Long = recoveryMillis,
 ) {
   private val circuit = ProviderCircuit(failureLimit, recoveryMillis, clock)
   /** Fingerprint of the key Groq rejected; another key closes the circuit. Never the key itself. */
@@ -48,7 +51,7 @@ class TranscriptionCircuitBreaker(
       null -> ProviderCircuit.Outcome.Success
       ProviderHttp.FailureKind.AUTH -> ProviderCircuit.Outcome.Open(ProviderCircuit.UNTIL_RESET)
       ProviderHttp.FailureKind.QUOTA -> ProviderCircuit.Outcome.Open(retryAfterMillis?.takeIf { it > 0 } ?: quotaMillis)
-      ProviderHttp.FailureKind.UNAVAILABLE -> ProviderCircuit.Outcome.Open(recoveryMillis)
+      ProviderHttp.FailureKind.UNAVAILABLE -> ProviderCircuit.Outcome.Open(unavailableMillis)
       ProviderHttp.FailureKind.NETWORK, ProviderHttp.FailureKind.TIMEOUT, ProviderHttp.FailureKind.SERVER,
       ProviderHttp.FailureKind.INVALID_RESPONSE, ProviderHttp.FailureKind.TOO_LARGE -> ProviderCircuit.Outcome.Failure
       ProviderHttp.FailureKind.INVALID_REQUEST, ProviderHttp.FailureKind.CANCELLED -> ProviderCircuit.Outcome.Neutral
@@ -70,5 +73,11 @@ class TranscriptionCircuitBreaker(
   companion object {
     /** The process's circuit: the panel is recreated on each opening, Groq's state is not. */
     val shared = TranscriptionCircuitBreaker()
+
+    /**
+     * Gemini Transcribe 1's circuit. A model this key cannot use is skipped for 10 minutes (Groq answers meanwhile)
+     * instead of 30 s, so a key without access does not add a failed call to every dictation.
+     */
+    val gemini = TranscriptionCircuitBreaker(unavailableMillis = 10 * 60_000L)
   }
 }

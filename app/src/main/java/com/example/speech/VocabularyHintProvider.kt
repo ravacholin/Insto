@@ -23,16 +23,22 @@ internal class VocabularyHintProvider(
   private var refreshJob: Job? = null
   private var lastOptions: Options? = null
   @Volatile private var cachedPrompt: String? = null
+  /** Gemini Transcribe 1's `custom_vocabulary`, built from the same sources in the same pass. */
+  @Volatile private var cachedTerms: List<String> = emptyList()
 
   private data class Options(val enabled: Boolean, val includeContacts: Boolean, val contacts: List<String>)
 
   fun cached(): String? = cachedPrompt
+
+  /** The terms for Gemini Transcribe 1; empty while the vocabulary is off or not built yet. */
+  fun cachedTerms(): List<String> = cachedTerms
 
   /** Forces the next [refresh] to rebuild, after routines, places or phrases changed outside the preferences. */
   fun invalidate() {
     refreshJob?.cancel()
     lastOptions = null
     cachedPrompt = null
+    cachedTerms = emptyList()
   }
 
   // Called on the main thread. Only the completed snapshot is read by the upload worker.
@@ -46,13 +52,14 @@ internal class VocabularyHintProvider(
     if (options != lastOptions) {
       // Drop any snapshot made with a previous selection before rebuilding.
       cachedPrompt = null
+      cachedTerms = emptyList()
       refreshJob?.cancel()
       lastOptions = options
     } else if (refreshJob?.isActive == true) return
     if (!options.enabled) return
 
     refreshJob = scope.launch {
-      cachedPrompt = withContext(Dispatchers.IO) {
+      val (prompt, terms) = withContext(Dispatchers.IO) {
         val routines = runCatching {
           ConfiguredRoutineStore(File(context.noBackupFilesDir, "configured-routines.json")).read().map { it.name }
         }.getOrDefault(emptyList())
@@ -65,14 +72,25 @@ internal class VocabularyHintProvider(
         val custom = runCatching { CustomVocabularyStore.of(context).load().promptTerms }.getOrDefault(emptyList())
         // 1.57.0: primero los nombres canónicos que la persona confirmó (nunca lo mal oído), después sus artistas más
         // escuchados; siempre dentro del mismo cupo musical, que no desplaza rutinas, contactos, apps ni lugares.
+        val aliases = runCatching { com.example.phone.MusicAliasStore(context).read() }.getOrDefault(emptyList())
+        val catalog = runCatching { MusicCatalogStore(context).read() }.getOrNull()
         val music = runCatching {
-          VocabularyHints.musicTerms(com.example.phone.MusicAliases.canonicals(com.example.phone.MusicAliasStore(context).read(),
-            VocabularyHints.MUSIC_TERMS), MusicCatalogStore(context).read().topArtists(VocabularyHints.MUSIC_TERMS))
+          VocabularyHints.musicTerms(com.example.phone.MusicAliases.canonicals(aliases, VocabularyHints.MUSIC_TERMS),
+            catalog?.topArtists(VocabularyHints.MUSIC_TERMS).orEmpty())
+        }.getOrDefault(emptyList())
+        // Gemini Transcribe 1: the same catalog, without Whisper's 12 names and 180 characters.
+        val geminiMusic = runCatching {
+          VocabularyHints.geminiMusicTerms(com.example.phone.MusicAliases.canonicals(aliases, VocabularyHints.GEMINI_MUSIC_TERMS),
+            catalog?.topArtists(VocabularyHints.GEMINI_MUSIC_TERMS).orEmpty())
         }.getOrDefault(emptyList())
         // El catálogo se refresca aparte, en segundo plano; este prompt usa lo que ya está guardado.
         MusicCatalogRefresh.request(context)
-        VocabularyHints.build(routines, places, phrases, apps, options.contacts, options.includeContacts, custom = custom, music = music)
+        VocabularyHints.build(routines, places, phrases, apps, options.contacts, options.includeContacts, custom = custom, music = music) to
+          VocabularyHints.geminiVocabulary(routines, places, phrases, apps, options.contacts, options.includeContacts,
+            custom = custom, music = geminiMusic)
       }
+      cachedPrompt = prompt
+      cachedTerms = terms
     }
   }
 }

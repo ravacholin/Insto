@@ -87,6 +87,7 @@ object BackupInventory {
     k("groq_pinned_contact_hints", Class.CONFIG, BackupCategory.ASSISTANT, "vocabulario de Groq"),
     k("groq_whisper_model_choice", Class.CONFIG, BackupCategory.ASSISTANT, "modelo de transcripción de Groq"),
     k("groq_language_auto", Class.CONFIG, BackupCategory.ASSISTANT, "idioma de la transcripción"),
+    k("transcription_provider", Class.CONFIG, BackupCategory.ASSISTANT, "motor de transcripción"),
     k("open_keyboard_with_assistant", Class.CONFIG, BackupCategory.ASSISTANT, "abrir teclado con el asistente"),
     k("early_transcription", Class.CONFIG, BackupCategory.ASSISTANT, "transcripción anticipada"),
     k("local_transcription_fallback", Class.CONFIG, BackupCategory.ASSISTANT,

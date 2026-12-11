@@ -109,6 +109,15 @@ internal object MusicRehearPrompt {
     val priority: Double get() = similarity + (if (confirmed) 0.1 else 0.0) + 0.05 * personal
   }
 
+  /**
+   * The names of a prompt made by [build], for a recognizer that takes a vocabulary list instead of a text prompt
+   * (Gemini Transcribe 1's `custom_vocabulary`). Empty for any other text.
+   */
+  fun names(prompt: String): List<String> {
+    if (!prompt.startsWith(INTRO)) return emptyList()
+    return prompt.removePrefix(INTRO).removeSuffix(".").split(", ").map { it.trim() }.filter { it.isNotEmpty() }
+  }
+
   fun build(references: List<Reference>): String? {
     val names = references.filter { it.name.isNotBlank() }
       .sortedByDescending { it.priority }

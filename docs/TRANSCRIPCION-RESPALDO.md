@@ -1,5 +1,9 @@
 # Transcripción de respaldo (Vosk cuando Groq falla)
 
+> Desde Gemini Transcribe 1 el motor principal es Gemini y Groq pasó a ser el primer respaldo remoto: ver
+> [TRANSCRIPCION-GEMINI.md](TRANSCRIPCION-GEMINI.md). Lo que sigue describe el último tramo de la cadena (el local),
+> que no cambió.
+
 Groq Whisper sigue siendo el único camino habitual. Solo cuando Groq o Internet fallan, Insto transcribe **el mismo
 audio** en el teléfono con el modelo de Vosk que ya usa «Callar alarma con la voz», y el texto entra al pipeline
 normal de interpretación. Con Groq disponible, Insto se comporta como antes y Vosk ni se carga. No es un modo

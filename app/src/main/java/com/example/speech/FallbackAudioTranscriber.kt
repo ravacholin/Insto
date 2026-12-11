@@ -48,86 +48,227 @@ object TranscriptionFallbackPolicy {
   /** 64 kbit/s, the bit rate of the panel's AAC writer. */
   const val AAC_BYTES_PER_SECOND = 8_000L
   val USUAL_LIMIT_MILLIS: Long = ProviderHttp.Limits.UPLOAD.callMillis - ProviderHttp.Limits.GRACE_MILLIS
-}
 
-/**
- * Groq Whisper, with the Vosk model as a fallback when Groq or the network fails. With the fallback off, or without
- * a ready local model, it is exactly [remote]: same calls, same limits, same errors. Otherwise:
- *
- * 1. no validated network, or the transcription circuit open → straight to [local], Groq is not called;
- * 2. else Groq, within [TranscriptionFallbackPolicy.remoteBudgetMillis];
- * 3. a failure that [TranscriptionFallbackPolicy.eligible] accepts → [local] with the same file.
- *
- * Never both in parallel, never a new recording, never a second local pass. Groq's own successes and failures feed
- * the circuit; a local result never does.
- */
-class FallbackAudioTranscriber(
-  private val remote: AudioTranscriber,
-  private val local: LocalTranscriber,
-  private val enabled: () -> Boolean,
-  private val online: () -> Boolean,
-  /** Hash of the current Groq key (0 when there is none), to reopen a circuit closed by a rejected key. */
-  private val keyFingerprint: () -> Int = { 0 },
-  private val breaker: TranscriptionCircuitBreaker = TranscriptionCircuitBreaker(),
-  private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
-  /** Called once when this request switches to the local recognizer (the pill shows «Reconocimiento local»). */
-  private val onLocal: (FallbackReason) -> Unit = {},
-  /** Called when a Groq failure opened the circuit. Counts only. */
-  private val onCircuitOpened: () -> Unit = {},
-) : AudioTranscriber {
-  override suspend fun transcribe(file: File): String = transcribeDetailed(file).text
+  /**
+   * Whether a failure of a provider that is not the last remote one lets the next remote provider try the same
+   * recording: everything [eligible] accepts, plus a request this provider rejected as such (400, or the audio over its
+   * own inline limit), which another API may accept. Never a doubtful answer, a rejected recording or a cancellation.
+   */
+  fun eligibleForNextRemote(error: Throwable): Boolean = eligible(error) ||
+    error is TranscriptionException && !error.doubtful && !error.audioRejected &&
+    error.failureKind == ProviderHttp.FailureKind.INVALID_REQUEST
 
-  /** The fallback can act on this request: switched on and the model installed. */
-  fun active(): Boolean = enabled() && local.isReady()
-
-  suspend fun transcribeDetailed(file: File): Transcription {
-    if (!active()) return Transcription(remote.transcribe(file))
-    if (!online()) return localAfter(file, FallbackReason.OFFLINE, null, null)
-    val fingerprint = keyFingerprint()
-    val attempt = breaker.acquire(fingerprint) ?: return localAfter(file, FallbackReason.CIRCUIT_OPEN, null, null)
-    val started = clock()
-    val text = try {
-      withTimeout(TranscriptionFallbackPolicy.remoteBudgetMillis(file.length())) { remote.transcribe(file) }
-    } catch (error: Exception) {
-      if (error is CancellationException && (error !is TimeoutCancellationException || !currentCoroutineContext().isActive)) {
-        breaker.abandon(attempt)
-        throw error
-      }
-      val remoteMillis = clock() - started
-      if (!TranscriptionFallbackPolicy.eligible(error)) {
-        // A doubtful answer is still Groq working; a rejected recording says nothing about Groq.
-        breaker.complete(attempt, if ((error as? TranscriptionException)?.doubtful == true) null else ProviderHttp.FailureKind.INVALID_REQUEST)
-        throw error
-      }
-      val kind = TranscriptionFallbackPolicy.kindOf(error)
-      // 1.43.0: Groq's failure is not shown when the phone transcribes instead; it is counted (class only).
-      com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.VOZ, error)
-      val failure = error as? TranscriptionException ?: when (kind) {
-        ProviderHttp.FailureKind.TIMEOUT -> TranscriptionException(
-          "Groq tardó demasiado. El audio se conserva para reintentar.", false, HealthCode.TIMEOUT, kind)
-        else -> TranscriptionException(error.message ?: "No se pudo transcribir. El audio se conserva.", false,
-          HealthCode.INTERPRETATION, kind)
-      }
-      if (breaker.complete(attempt, kind, failure.retryAfterMillis, fingerprint, failure)) onCircuitOpened()
-      return localAfter(file, FallbackReason.of(kind), failure, remoteMillis)
-    }
-    breaker.complete(attempt, null)
-    return Transcription(text, remoteMillis = clock() - started)
+  /**
+   * How long the first provider of a longer chain (Gemini Transcribe 1) may take: [PRIMARY_FLOOR_MILLIS] plus
+   * [PRIMARY_MILLIS_PER_AUDIO_SECOND] per second of audio, so that a slow answer leaves time to the next provider.
+   */
+  fun primaryBudgetMillis(fileBytes: Long): Long {
+    val seconds = (fileBytes / AAC_BYTES_PER_SECOND).coerceAtLeast(0)
+    return (PRIMARY_FLOOR_MILLIS + seconds * PRIMARY_MILLIS_PER_AUDIO_SECOND).coerceAtMost(USUAL_LIMIT_MILLIS / 2)
   }
 
   /**
-   * A transcription of a pause («Transcripción anticipada»): Groq only, never the local recognizer, and not counted
-   * by the circuit. When the fallback would skip Groq anyway it is not even uploaded: the final audio takes the
-   * normal path.
+   * The global latency budget of every remote attempt of one recording together: waits never add up provider after
+   * provider. With the local recognizer ready, one provider keeps [remoteBudgetMillis] (Groq alone: as before) and
+   * a chain of two gets half as much again, so Gemini failing late still leaves Groq its time; without it, the
+   * usual limit of a single upload covers the whole chain.
+   */
+  fun chainBudgetMillis(fileBytes: Long, providers: Int, localReady: Boolean): Long = when {
+    !localReady -> USUAL_LIMIT_MILLIS
+    providers <= 1 -> remoteBudgetMillis(fileBytes)
+    else -> (remoteBudgetMillis(fileBytes) * 3 / 2).coerceAtMost(USUAL_LIMIT_MILLIS)
+  }
+
+  const val PRIMARY_FLOOR_MILLIS = 5_000L
+  const val PRIMARY_MILLIS_PER_AUDIO_SECOND = 300L
+  /** Less than this left of the global budget: the next remote provider is not even called. */
+  const val MIN_ATTEMPT_MILLIS = 2_000L
+}
+
+/**
+ * One remote recognizer of the chain: its [transcriber], its own [breaker] and the fingerprint of its key. [configured]
+ * is read for each request without any call (a key present, the service switched on); false skips the provider
+ * without counting a failure.
+ */
+class RemoteTranscriptionProvider(
+  val source: TranscriptionSource,
+  val transcriber: AudioTranscriber,
+  val breaker: TranscriptionCircuitBreaker,
+  val keyFingerprint: () -> Int = { 0 },
+  val configured: () -> Boolean = { true },
+)
+
+/**
+ * The transcription chain of the panel (docs/TRANSCRIPCION-GEMINI.md and docs/TRANSCRIPCION-RESPALDO.md): the remote
+ * providers of [chain] in order (by default Gemini Transcribe 1, then Groq Whisper), then the Vosk model when the
+ * fallback is on and the model is ready. With a single provider and no ready local model it is exactly that
+ * provider: same call, same limits, same errors (Groq as before Gemini). Otherwise:
+ *
+ * 1. no validated network and a ready local model → straight to [local], no upload;
+ * 2. each remote provider in turn: skipped without a call when it has no key ([RemoteTranscriptionProvider.configured])
+ *    or its own circuit is open; else called within its share of one global budget
+ *    ([TranscriptionFallbackPolicy.chainBudgetMillis]), so waits never add up;
+ * 3. a failure that [TranscriptionFallbackPolicy.eligibleForNextRemote] accepts → the next remote provider with the
+ *    same file; after the last one, one that [TranscriptionFallbackPolicy.eligible] accepts → [local].
+ *
+ * Never two providers in parallel, never a new recording, never a second local pass, never a provider twice. A
+ * doubtful answer stops the chain: the provider worked, the audio is kept and nothing runs on its own. Each provider's
+ * successes and failures feed only its own circuit; a local result feeds none.
+ */
+class FallbackAudioTranscriber(
+  private val chain: () -> List<RemoteTranscriptionProvider>,
+  private val local: LocalTranscriber,
+  private val enabled: () -> Boolean,
+  private val online: () -> Boolean,
+  private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
+  /** Called once when this request switches to the local recognizer (the pill shows «Reconocimiento local»). */
+  private val onLocal: (FallbackReason) -> Unit = {},
+  /** Called when a provider's failure opened its circuit. Counts only. */
+  private val onCircuitOpened: (TranscriptionSource) -> Unit = {},
+  /** Called when the next remote provider takes the recording after [FallbackReason]. Status line and counts only. */
+  private val onNextRemote: (TranscriptionSource, FallbackReason) -> Unit = { _, _ -> },
+  /** Ajustes → Transcripción → Local: only the phone transcribes; nothing is uploaded. */
+  private val localOnly: () -> Boolean = { false },
+) : AudioTranscriber {
+  /** Groq alone, as before Gemini Transcribe 1 (tests and callers that know a single remote recognizer). */
+  constructor(
+    remote: AudioTranscriber,
+    local: LocalTranscriber,
+    enabled: () -> Boolean,
+    online: () -> Boolean,
+    /** Hash of the current Groq key (0 when there is none), to reopen a circuit closed by a rejected key. */
+    keyFingerprint: () -> Int = { 0 },
+    breaker: TranscriptionCircuitBreaker = TranscriptionCircuitBreaker(),
+    clock: () -> Long = { System.nanoTime() / 1_000_000 },
+    onLocal: (FallbackReason) -> Unit = {},
+    onCircuitOpened: () -> Unit = {},
+  ) : this({ listOf(RemoteTranscriptionProvider(TranscriptionSource.GROQ, remote, breaker, keyFingerprint)) },
+    local, enabled, online, clock, onLocal, { onCircuitOpened() })
+
+  override suspend fun transcribe(file: File): String = transcribeDetailed(file).text
+
+  /** The local fallback can act on this request: switched on (or chosen) and the model installed. */
+  fun active(): Boolean = (enabled() || localOnly()) && local.isReady()
+
+  suspend fun transcribeDetailed(file: File): Transcription {
+    if (localOnly()) {
+      if (!local.isReady()) throw TranscriptionException.localUnavailable(LocalTranscriptionException.notInstalled())
+      return localAfter(file, FallbackReason.SELECTED, null, null, emptyList())
+    }
+    val providers = chain()
+    if (providers.isEmpty()) throw TranscriptionException.localUnavailable(LocalTranscriptionException.notInstalled())
+    val fallback = active()
+    if (!fallback && providers.size == 1) {
+      // Exactly the single provider, as before: no circuit, no budget of its own.
+      val only = providers.single()
+      return try {
+        Transcription(only.transcriber.transcribe(file), only.source)
+      } catch (error: TranscriptionException) {
+        error.provider = only.source
+        throw error
+      }
+    }
+    if (fallback && !online()) return localAfter(file, FallbackReason.OFFLINE, null, null, emptyList())
+    val offline = !fallback && !online()
+    val started = clock()
+    val budget = TranscriptionFallbackPolicy.chainBudgetMillis(file.length(), providers.size, fallback)
+    val attempts = mutableListOf<RemoteAttempt>()
+    var lastFailure: TranscriptionException? = null
+    var remoteMillis: Long? = null
+    for ((index, provider) in providers.withIndex()) {
+      val last = index == providers.lastIndex
+      // Without the phone, the last provider is always called, as Groq always was: there is nothing after it.
+      val unconditional = last && !fallback
+      val skip = when {
+        unconditional -> null
+        // No network and no local model: only the last provider is called, to fail once with its usual message.
+        offline -> FallbackReason.OFFLINE
+        !provider.configured() -> FallbackReason.NO_KEY
+        budget - (clock() - started) < TranscriptionFallbackPolicy.MIN_ATTEMPT_MILLIS -> FallbackReason.TIMEOUT
+        else -> null
+      }
+      if (skip != null) { attempts += RemoteAttempt(provider.source, skipped = skip); continue }
+      val fingerprint = provider.keyFingerprint()
+      val attempt = if (unconditional) null else provider.breaker.acquire(fingerprint)
+      if (!unconditional && attempt == null) {
+        attempts += RemoteAttempt(provider.source, skipped = FallbackReason.CIRCUIT_OPEN)
+        continue
+      }
+      val left = budget - (clock() - started)
+      val share = when {
+        unconditional -> left.coerceAtLeast(TranscriptionFallbackPolicy.MIN_ATTEMPT_MILLIS)
+        last -> left
+        else -> minOf(TranscriptionFallbackPolicy.primaryBudgetMillis(file.length()), left - TranscriptionFallbackPolicy.MIN_ATTEMPT_MILLIS)
+          .coerceAtLeast(TranscriptionFallbackPolicy.MIN_ATTEMPT_MILLIS)
+      }
+      attempts.lastOrNull()?.let { onNextRemote(provider.source, it.reason) }
+      val attemptStarted = clock()
+      val text = try {
+        withTimeout(share) { provider.transcriber.transcribe(file) }
+      } catch (error: Exception) {
+        if (error is CancellationException && (error !is TimeoutCancellationException || !currentCoroutineContext().isActive)) {
+          attempt?.let(provider.breaker::abandon)
+          throw error
+        }
+        val millis = clock() - attemptStarted
+        remoteMillis = (remoteMillis ?: 0L) + millis
+        val eligible = if (last) TranscriptionFallbackPolicy.eligible(error) else TranscriptionFallbackPolicy.eligibleForNextRemote(error)
+        val kind = TranscriptionFallbackPolicy.kindOf(error)
+        val failure = error as? TranscriptionException ?: when (kind) {
+          ProviderHttp.FailureKind.TIMEOUT -> TranscriptionException(
+            "${provider.source.label} tardó demasiado. El audio se conserva para reintentar.", false, HealthCode.TIMEOUT, kind)
+          else -> TranscriptionException(error.message ?: "No se pudo transcribir. El audio se conserva.", false,
+            HealthCode.INTERPRETATION, kind)
+        }
+        failure.provider = provider.source
+        if (!eligible || unconditional) {
+          // A doubtful answer is still the provider working; a rejected recording says nothing about it.
+          if (attempt != null) {
+            if (eligible) {
+              if (provider.breaker.complete(attempt, kind, failure.retryAfterMillis, fingerprint, failure)) onCircuitOpened(provider.source)
+            } else provider.breaker.complete(attempt, if (failure.doubtful) null else ProviderHttp.FailureKind.INVALID_REQUEST)
+          }
+          failure.attempts = attempts.toList()
+          throw if (error is TranscriptionException) error else failure
+        }
+        // 1.43.0: the failure is not shown when another recognizer transcribes instead; it is counted (class only).
+        com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.VOZ, error)
+        if (attempt != null && provider.breaker.complete(attempt, kind, failure.retryAfterMillis, fingerprint, failure)) {
+          onCircuitOpened(provider.source)
+        }
+        attempts += RemoteAttempt(provider.source, millis, failure)
+        lastFailure = failure
+        continue
+      }
+      attempt?.let { provider.breaker.complete(it, null) }
+      return Transcription(text, provider.source, fallbackReason = attempts.lastOrNull()?.reason,
+        remoteFailure = lastFailure, remoteMillis = clock() - started, attempts = attempts.toList())
+    }
+    // Every remote provider failed or was skipped: only reached with a ready local model.
+    val reason = attempts.lastOrNull()?.reason ?: FallbackReason.CIRCUIT_OPEN
+    return localAfter(file, reason, lastFailure, remoteMillis, attempts, providers.last().breaker.lastFailure)
+  }
+
+  /**
+   * A transcription of a pause («Transcripción anticipada»): the first remote provider that would be called now
+   * (configured, circuit closed), never the local recognizer, and not counted by any circuit. When the chain would
+   * skip every remote provider anyway it is not even uploaded: the final audio takes the normal path.
    */
   suspend fun transcribeSpeculation(file: File): String {
-    if (active() && (!online() || breaker.isOpen()))
-      throw TranscriptionException.skipped(if (online()) FallbackReason.CIRCUIT_OPEN else FallbackReason.OFFLINE)
-    return remote.transcribe(file)
+    if (localOnly()) throw TranscriptionException.skipped(FallbackReason.SELECTED)
+    val providers = chain()
+    val fallback = active()
+    if (fallback && !online()) throw TranscriptionException.skipped(FallbackReason.OFFLINE)
+    val provider = providers.withIndex().firstOrNull { (index, provider) ->
+      val unconditional = index == providers.lastIndex && !fallback
+      unconditional || provider.configured() && !provider.breaker.isOpen()
+    }?.value ?: throw TranscriptionException.skipped(if (online()) FallbackReason.CIRCUIT_OPEN else FallbackReason.OFFLINE)
+    return provider.transcriber.transcribe(file)
   }
 
   private suspend fun localAfter(
     file: File, reason: FallbackReason, remoteFailure: TranscriptionException?, remoteMillis: Long?,
+    attempts: List<RemoteAttempt>, lastKnown: TranscriptionException? = null,
   ): Transcription {
     onLocal(reason)
     val started = clock()
@@ -140,9 +281,16 @@ class FallbackAudioTranscriber(
       val localError = error as? LocalTranscriptionException
         ?: LocalTranscriptionException(LocalTranscriptionException.Kind.UNSUPPORTED_AUDIO,
           "El reconocimiento local no pudo leer el audio. Se conserva para reintentar.")
-      throw (remoteFailure ?: TranscriptionException.skipped(reason, breaker.lastFailure)).also { it.localFailure = localError }
+      val thrown = remoteFailure ?: when (reason) {
+        FallbackReason.SELECTED -> TranscriptionException.localUnavailable(localError)
+        else -> TranscriptionException.skipped(reason, lastKnown)
+      }
+      throw thrown.also {
+        it.localFailure = localError
+        it.attempts = attempts.filter { attempt -> attempt.failure !== thrown }
+      }
     }
     return Transcription(result.text.trim(), TranscriptionSource.LOCAL, result.confidence, reason, remoteFailure,
-      remoteMillis, clock() - started, result.modelLoadMillis)
+      remoteMillis, clock() - started, result.modelLoadMillis, attempts)
   }
 }

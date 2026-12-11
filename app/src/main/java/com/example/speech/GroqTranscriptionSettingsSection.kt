@@ -25,7 +25,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Voz e IA → Transcripción: the Whisper model, the language, the vocabulary sent with each audio, the personal
+ * Voz e IA → Transcripción: the recognizer (Gemini Transcribe 1, Groq Whisper or local) with each one's availability,
+ * the Whisper model, the language, the vocabulary sent with each audio, the personal
  * dictionary and what [TranscriptionDiagnostics] saw since Insto started. «Restaurar» brings back the defaults.
  */
 @Composable
@@ -39,7 +40,22 @@ internal fun GroqTranscriptionSettingsSection(
   fun save(failure: String, block: suspend () -> Unit) = scope.launch {
     try { block() } catch (_: IOException) { onMessage(failure) }
   }
-  SettingsSection("Modelo de transcripción") {
+  var availability by remember { mutableStateOf<TranscriptionAvailability?>(null) }
+  LifecycleResumeEffect(Unit) {
+    val job = scope.launch { availability = withContext(Dispatchers.IO) { TranscriptionAvailability.read(context) } }
+    onPauseOrDispose { job.cancel() }
+  }
+  SettingsSection("Motor de transcripción") {
+    SettingsChoices(
+      options = TranscriptionProvider.entries.toList(),
+      selected = prefs?.transcriptionProvider ?: TranscriptionProvider.DEFAULT,
+      onSelect = { provider -> save("No se pudo guardar el motor.") { preferences.setTranscriptionProvider(provider) } },
+      label = { if (it == TranscriptionProvider.DEFAULT) "${it.label} (predeterminado)" else it.label },
+      description = { TranscriptionAvailability.describeChoice(it) },
+    )
+    availability?.let { SettingsDescription(it.describe()) }
+  }
+  SettingsSection("Modelo de Groq") {
     SettingsChoices(
       options = GroqWhisperModel.entries.toList(),
       selected = prefs?.groqWhisperModel ?: GroqWhisperModel.DEFAULT,
@@ -57,17 +73,18 @@ internal fun GroqTranscriptionSettingsSection(
       "Detectar el idioma automáticamente",
       checked = prefs?.groqLanguageAuto == true,
       enabled = prefs != null,
-      description = "Apagado, Groq transcribe siempre en español: es más preciso y rápido para tus pedidos.",
+      description = "Apagado, Groq transcribe siempre en español y Gemini en español e inglés: es más preciso y " +
+        "rápido para tus pedidos.",
       onCheckedChange = { auto -> save("No se pudo guardar el idioma.") { preferences.setGroqLanguageAuto(auto) } },
     )
   }
   SettingsSection("Vocabulario de transcripción") {
     SettingsSwitch(
-      "Enviar vocabulario a Groq",
+      "Enviar vocabulario con el audio",
       checked = prefs?.groqVocabularyEnabled == true,
       enabled = prefs != null,
       description = "Envía junto con el audio una lista de palabras: tu diccionario, rutinas, lugares, frases " +
-        "aprendidas y nombres de apps.",
+        "aprendidas, música y nombres de apps. Groq recibe un resumen de 600 caracteres; Gemini, hasta 1000 términos.",
       onCheckedChange = { enabled ->
         save("No se pudo guardar el ajuste de vocabulario.") { preferences.setGroqVocabularyEnabled(enabled) }
       },
@@ -110,8 +127,10 @@ private fun TranscriptionStatsSection() {
 /** The text of «Calidad y latencia». Pure, so it is tested without Android. */
 internal object TranscriptionStats {
   fun describe(stats: TranscriptionDiagnostics.Snapshot): String {
-    if (stats.requests == 0L && stats.used.isEmpty()) return "Todavía no hubo transcripciones desde que se abrió Insto."
+    if (stats.requests == 0L && stats.used.isEmpty() && stats.gemini.requests == 0L && stats.providers.isEmpty())
+      return "Todavía no hubo transcripciones desde que se abrió Insto."
     val lines = mutableListOf<String>()
+    lines += providers(stats)
     lines += "Pedidos a Groq: ${stats.requests} · respuestas recibidas: ${stats.received} · errores: ${stats.errors}"
     lines += "Rechazadas: ${stats.rejected} (vacías: ${stats.empty} · dudosas: ${stats.doubtful}) · aceptadas con algún " +
       "tramo dudoso: ${stats.acceptedWithDoubt} · anticipadas descartadas: ${stats.speculationsDiscarded}"
@@ -136,9 +155,29 @@ internal object TranscriptionStats {
       q.language?.let { parts += "idioma $it" }
       lines += parts.joinToString(" · ")
     }
+    if (stats.gemini.requests > 0) {
+      val g = stats.gemini
+      lines += "Pedidos a Gemini Transcribe 1: ${g.requests} · respondidos: ${g.answered} (vacíos: ${g.empty}) · " +
+        "errores: ${g.errors}" + (g.meanMillis?.let { " · latencia media $it ms" } ?: "") +
+        " · vocabulario ${g.lastVocabularyTerms} términos" + (g.lastError?.let { " · último error $it" } ?: "")
+    }
     lines += "Son indicadores para comparar, no probabilidades de acierto. Los respaldos locales y los totales por día " +
       "están en el Centro de salud."
     return lines.joinToString("\n")
+  }
+
+  /** The chain by provider: texts given, failures, skips, success rate and latency; the last provider and fallback. */
+  fun providers(stats: TranscriptionDiagnostics.Snapshot): List<String> {
+    if (stats.providers.isEmpty()) return emptyList()
+    val lines = stats.providers.entries.sortedBy { it.key.ordinal }.map { (source, p) ->
+      "${source.label}: ${p.answered} textos · ${p.failed} fallas · ${p.skipped} salteados" +
+        (p.successPercent?.let { " · éxito $it %" } ?: "") + (p.meanMillis?.let { " · latencia media $it ms" } ?: "")
+    }.toMutableList()
+    stats.lastProvider?.let { last ->
+      lines += "Último proveedor usado: ${last.label}" + (stats.lastProviderMillis?.let { " ($it ms)" } ?: "") +
+        (stats.lastFallback?.let { " · motivo del respaldo: $it" } ?: "")
+    }
+    return lines
   }
 
   private fun format(value: Double, decimals: Int) = String.format(Locale.US, "%.${decimals}f", value)
