@@ -17,6 +17,9 @@ cadena de [`TRANSCRIPCION-GEMINI.md`](TRANSCRIPCION-GEMINI.md).
 | Reintentos, audios guardados o compartidos, segunda escucha de música | Gemini Transcribe 1 → Groq → Vosk |
 | Captura con captura de pantalla adjunta | Sin Live (como antes) |
 
+Un pedido para el agente (el Dot) va como texto: la transcripción definitiva, tal cual. La grabación se sube solo si
+fallan todos los motores o si en la tarjeta tocás «Mandar el audio» (1.69.0).
+
 El ajuste está en **Voz e IA → Transcripción → Motor de transcripción**. Sigue disponible «Gemini Transcribe 1», «Groq
 Whisper» y «Local». Solo una preferencia ausente toma el nuevo predeterminado: si alguien ya eligió un motor, se
 conserva (`TranscriptionProvider.of`). «Restaurar valores de transcripción» vuelve a Gemini Live + Transcribe.

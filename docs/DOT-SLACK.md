@@ -14,6 +14,10 @@ Resumen de cómo funciona:
   capturas, audios, acuses de las órdenes, respuestas a preguntas e instrucciones generadas) sale por
   `chat.postMessage` a tu chat directo (DM) con el Dot. Los archivos, por `files.getUploadURLExternal` + subida +
   `files.completeUploadExternal`. Todo pasa por una cola durable que nunca manda dos veces lo mismo.
+- **Un pedido de voz le llega al Dot como texto** (1.69.0): la desgrabación en vivo (Gemini Transcribe Live 1, o la
+  cadena de respaldo si Live cae), tal cual, con la palabra clave incluida. Así no se desgraba dos veces. El audio
+  (`.m4a`) solo se sube si la desgrabación falla del todo o si tocás «Mandar el audio» en la tarjeta «¿Se lo mando
+  a…?». Los audios compartidos desde otras apps siguen yendo como archivo.
 - **Lo que manda el Dot** se lee con `conversations.history` (el DM) y `conversations.replies` (los hilos que abrió
   Insto en el último día). Insto solo acepta mensajes con el **id de usuario o de bot del Dot** (nunca por el nombre),
   nuevos, sin editar y de hace como mucho 15 minutos. La notificación de Slack (`com.Slack`) solo avisa que conviene

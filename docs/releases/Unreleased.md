@@ -1,3 +1,17 @@
+# Insto 1.69.0
+
+Versión Android 101.
+
+- Se va lo de 1.68.0: las respuestas del Dot ya no se muestran en Insto (siguen llegando por Slack). Lo que 1.68.0
+  guardó en el teléfono (las conversaciones y sus ajustes) se borra solo al abrir Insto.
+- Lo que le decís al Dot le llega como texto, desgrabado en vivo, en lugar del audio: no se desgraba dos veces. El
+  audio sale solo si la desgrabación falla, o si tocás «Mandar el audio».
+- En la tarjeta «¿Se lo mando a…?», el botón principal es «Enviar a <nombre>» (el texto, que se ve arriba); después
+  «Editar» y, discreto, «Mandar el audio».
+
+Pruebas: `VoiceToAgentFlowTest` (Robolectric, informativa): palabra clave → texto y nunca el archivo; tarjeta → texto o
+audio; fallan todos los motores → audio; desgrabación dudosa → nada, audio guardado.
+
 # Insto 1.67.2
 
 Versión Android 99. Arreglo de 1.67.1: «Guardar canal» podía fallar sin que se viera por qué, y la prueba salía

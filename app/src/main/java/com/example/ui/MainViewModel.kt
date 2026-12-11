@@ -3492,7 +3492,11 @@ class MainViewModel @JvmOverloads constructor(
       pendingTranscript = transcript
       floatingState.value = floatingState.value.copy(transcript = transcript)
       if (routingSettings.goesToInstinct(transcript)) {
-        dispatchFloatingAudio(audio, onDispatched)
+        // 1.69.0: the agent's keyword was said. The live transcript goes as text, like a typed request with the keyword:
+        // the agent does not transcribe the recording again. No interpretation runs, so none is recorded.
+        if (!reusedAudio && !reusedTranscript) recordVoiceLatency(floatingState.value.voiceLatency!!,
+          com.example.phone.InterpretationTimings(), local, remoteSource)
+        dispatchFloatingVoiceText(transcript, audio, onDispatched)
         return@launch
       }
       val interpretationStarted = monotonicClock()
@@ -3783,6 +3787,33 @@ class MainViewModel @JvmOverloads constructor(
     // The outbox keeps its own copy: the recording can go.
     pendingFloatingAudio?.file?.delete()
     pendingFloatingAudio = null
+    finishInstinctDispatch(onDispatched)
+  }
+
+  /**
+   * 1.69.0: a voice request for the agent goes as its transcript (Live's single final one, or the chain's), unchanged,
+   * like typed text. The recording goes only once the text was delivered or queued; when the send fails the request is
+   * kept with its audio, as for an audio send.
+   */
+  private suspend fun dispatchFloatingVoiceText(transcript: String, audio: RecordedAudio, onDispatched: () -> Unit) {
+    if (offlinePipeline) { needsInternet(); return }
+    floatingState.value = floatingState.value.copy(status = "Enviando a ${com.example.phone.AgentIdentity.name(getApplication())}…")
+    if (!prepareFloatingAssistantWithPrefs()) return
+    com.example.phone.ActionRepeatMemory.markOther()
+    val payload = floatingState.value.sourceContext?.query(transcript) ?: transcript
+    val sent = instinctChat.deliver(FloatingMode.AUDIO_READY) {
+      com.example.phone.AgentTransport.current.send(getApplication(), payload)
+    }
+    if (!sent) {
+      retainDecisionRequest(floatingState.value.error ?: com.example.phone.AgentDelivery.NOT_CONFIGURED)
+      return
+    }
+    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+    audio.file.delete()
+    if (pendingFloatingAudio === audio) pendingFloatingAudio = null
+    pendingTranscript = null
+    // Sent to the agent: no follow-up listening after it (1.40.0), as for the other sends to the agent.
+    followUpExcluded = true
     finishInstinctDispatch(onDispatched)
   }
 

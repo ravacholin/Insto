@@ -614,20 +614,19 @@ fun AssistOverlayScreen(
         }
         if (state.instinctChoice != null && idleControls) {
           Row(Modifier.revealIn(0).testTag("overlay_instinct_choice"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            // 1.69.0: the transcript is the main action (it is shown above, as the phrase heard); the original audio
+            // is a discreet last choice, «Mandar el audio».
             Button(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.TEXT) },
-              shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-              Text(when {
-                !state.instinctHasAudio -> stringResource(R.string.overlay_instinct_send, state.contactName)
-                state.instinctReason != null -> stringResource(R.string.overlay_instinct_send_transcript)
-                else -> stringResource(R.string.overlay_instinct_send_text)
-              })
-            }
-            if (state.instinctHasAudio) OutlinedButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.AUDIO) },
-              shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-              Text(stringResource(R.string.overlay_instinct_send_audio))
+              shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                .testTag("overlay_instinct_send_text")) {
+              Text(stringResource(R.string.overlay_instinct_send, state.contactName), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.EDIT) },
               modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_instinct_edit)) }
+            if (state.instinctHasAudio) TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.AUDIO) },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_instinct_send_audio")) {
+              Text(stringResource(R.string.overlay_instinct_send_audio))
+            }
           }
           // Shown before Gemini answered: a slot of fixed height BELOW the buttons keeps Gemini's answer, so the
           // buttons never move while the person is choosing. Checking, «not a phone action», or the phone action
