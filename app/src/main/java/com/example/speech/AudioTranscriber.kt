@@ -8,16 +8,25 @@ fun interface AudioTranscriber {
   suspend fun transcribe(file: File): String
 }
 
-/** Who turned the audio into text. */
-enum class TranscriptionSource { GROQ, LOCAL }
+/** Who turned the audio into text. New values go at the end: the order is not persisted, but keep it stable. */
+enum class TranscriptionSource(val label: String) {
+  GROQ("Groq Whisper"), LOCAL("Local (Vosk)"), GEMINI("Gemini Transcribe 1");
+}
 
 /**
- * Why the local recognizer was used instead of Groq. [OFFLINE] and [CIRCUIT_OPEN] mean Groq was not called at all;
- * the others name the failure of the Groq attempt (its [ProviderHttp.FailureKind]).
+ * Why a recognizer later in the chain was used (the next remote one, or the local one). [OFFLINE], [CIRCUIT_OPEN] and
+ * [NO_KEY] mean the previous provider was not called at all; [SELECTED] means the person chose the local recognizer;
+ * the others name the failure of the previous attempt (its [ProviderHttp.FailureKind]).
  */
 enum class FallbackReason(val id: String) {
   OFFLINE("offline"), CIRCUIT_OPEN("circuit"), TIMEOUT("timeout"), NETWORK("network"), QUOTA("quota"),
-  AUTH("auth"), SERVER("server"), UNAVAILABLE("unavailable"), INVALID_RESPONSE("response");
+  AUTH("auth"), SERVER("server"), UNAVAILABLE("unavailable"), INVALID_RESPONSE("response"),
+  /** The provider has no key or is switched off: skipped, not a failure. */
+  NO_KEY("no_key"),
+  /** The provider rejected the request as such (400, or the audio over its own size limit); another may take it. */
+  REJECTED("rejected"),
+  /** Ajustes → Transcripción → Local: the phone transcribes by choice, nothing is uploaded. */
+  SELECTED("selected");
 
   companion object {
     internal fun of(kind: ProviderHttp.FailureKind?): FallbackReason = when (kind) {
@@ -27,6 +36,7 @@ enum class FallbackReason(val id: String) {
       ProviderHttp.FailureKind.AUTH -> AUTH
       ProviderHttp.FailureKind.SERVER -> SERVER
       ProviderHttp.FailureKind.UNAVAILABLE -> UNAVAILABLE
+      ProviderHttp.FailureKind.INVALID_REQUEST -> REJECTED
       else -> INVALID_RESPONSE
     }
   }
@@ -44,8 +54,23 @@ data class WordConfidence(val words: Int, val min: Double?, val mean: Double?) {
 }
 
 /**
- * One transcription and how it was made. [remoteFailure] is the Groq attempt that failed before the local one
- * (null when Groq answered or was not called). Durations are milliseconds of the monotonic clock.
+ * One remote provider of the chain that did not produce the text: it failed ([failure], after [millis]) or was
+ * skipped ([skipped]: no network, open circuit, no key, no budget left). Never the audio, the text or the key.
+ */
+data class RemoteAttempt(
+  val source: TranscriptionSource,
+  val millis: Long? = null,
+  val failure: TranscriptionException? = null,
+  val skipped: FallbackReason? = null,
+) {
+  /** Why the next recognizer took over after this attempt. */
+  val reason: FallbackReason get() = skipped ?: FallbackReason.of(failure?.failureKind)
+}
+
+/**
+ * One transcription and how it was made. [remoteFailure] is the last remote attempt that failed before the one that
+ * answered (null when the first provider answered or none was called); [attempts] lists every remote provider that
+ * failed or was skipped, in order. Durations are milliseconds of the monotonic clock.
  */
 data class Transcription(
   val text: String,
@@ -56,6 +81,7 @@ data class Transcription(
   val remoteMillis: Long? = null,
   val localMillis: Long? = null,
   val modelLoadMillis: Long? = null,
+  val attempts: List<RemoteAttempt> = emptyList(),
 )
 
 class TranscriptionException(message: String, val needsKey: Boolean = false) : Exception(message) {
@@ -84,6 +110,12 @@ class TranscriptionException(message: String, val needsKey: Boolean = false) : E
   internal var remoteSkipped: Boolean = false
     private set
 
+  /** The remote provider that produced this failure (or this doubtful answer); null when none was called. */
+  internal var provider: TranscriptionSource? = null
+
+  /** Earlier remote attempts of the same request that failed or were skipped (this failure not included). */
+  internal var attempts: List<RemoteAttempt> = emptyList()
+
   /**
    * The provider answered correctly but every segment looked like silence, noise or a repetition
    * ([TranscriptionConfidence]). Not a provider failure: the audio is kept and never sent on its own.
@@ -109,6 +141,13 @@ class TranscriptionException(message: String, val needsKey: Boolean = false) : E
     /** Health code VERIFIED: the transcription service worked; only the content was not trustworthy. */
     fun doubtful(): TranscriptionException =
       TranscriptionException(DOUBTFUL_MESSAGE, false, HealthCode.VERIFIED).apply { doubtful = true }
+
+    /** «Local» chosen in Ajustes but the model is not there: nothing is uploaded instead. */
+    fun localUnavailable(local: LocalTranscriptionException): TranscriptionException =
+      TranscriptionException(local.message.orEmpty(), false, HealthCode.MODEL_FILES).apply {
+        remoteSkipped = true
+        localFailure = local
+      }
 
     fun audioRejected(message: String): TranscriptionException =
       TranscriptionException(message, false, HealthCode.INTERPRETATION).apply { audioRejected = true }

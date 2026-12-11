@@ -118,6 +118,8 @@ data class AssistantPreferences(
   val groqWhisperModel: com.example.speech.GroqWhisperModel = com.example.speech.GroqWhisperModel.DEFAULT,
   /** Let Whisper detect the language instead of asking for Spanish. Off by default. */
   val groqLanguageAuto: Boolean = false,
+  /** Ajustes → Voz e IA → Transcripción: Gemini Transcribe 1 (default, then Groq), Groq Whisper or local only. */
+  val transcriptionProvider: com.example.speech.TranscriptionProvider = com.example.speech.TranscriptionProvider.DEFAULT,
   /** «Transcripción anticipada»: upload the utterance during a pause, before the end of the trailing silence. */
   val earlyTranscriptionEnabled: Boolean = true,
   val openKeyboardWithAssistant: Boolean = true,

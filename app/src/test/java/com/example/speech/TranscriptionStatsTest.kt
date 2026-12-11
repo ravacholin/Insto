@@ -66,4 +66,23 @@ class TranscriptionStatsTest {
   @Test fun aFailingDiagnosticNeverEscapes() {
     TranscriptionDiagnostics.safely { throw IllegalStateException("boom") }
   }
+
+  @Test fun theChainShowsEachProvidersSuccessLatencyAndTheLastFallback() {
+    TranscriptionDiagnostics.reset()
+    try {
+      val geminiFailed = TranscriptionException("x", false, com.example.phone.HealthCode.RESPONSE,
+        com.example.phone.ProviderHttp.FailureKind.QUOTA)
+      TranscriptionDiagnostics.chain(TranscriptionSource.GEMINI, 900, emptyList())
+      TranscriptionDiagnostics.chain(TranscriptionSource.GROQ, 1_500, listOf(RemoteAttempt(TranscriptionSource.GEMINI, 300, geminiFailed)))
+      val stats = TranscriptionDiagnostics.snapshot()
+      assertEquals(50L, stats.providers.getValue(TranscriptionSource.GEMINI).successPercent)
+      assertEquals(100L, stats.providers.getValue(TranscriptionSource.GROQ).successPercent)
+      val text = TranscriptionStats.describe(stats)
+      assertTrue(text, text.contains("Gemini Transcribe 1: 1 textos · 1 fallas · 0 salteados · éxito 50 % · latencia media 900 ms"))
+      assertTrue(text, text.contains("Último proveedor usado: Groq Whisper (1500 ms) · motivo del respaldo: Gemini Transcribe 1: quota"))
+    } finally {
+      TranscriptionDiagnostics.reset()
+      com.example.phone.LocalCounters.drain()
+    }
+  }
 }

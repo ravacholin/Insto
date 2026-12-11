@@ -179,6 +179,7 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
     "groq_vocabulary" to Type.Flag, "groq_pinned_contact_hints" to Type.Flag, "early_transcription" to Type.Flag,
     "groq_whisper_model_choice" to choices(com.example.speech.GroqWhisperModel.entries.toTypedArray()),
     "groq_language_auto" to Type.Flag,
+    "transcription_provider" to choices(com.example.speech.TranscriptionProvider.entries.toTypedArray()),
     "open_keyboard_with_assistant" to Type.Flag, "local_transcription_fallback" to Type.Flag,
     "answer_speech" to choices(com.example.speech.AnswerSpeechMode.entries.toTypedArray()),
     "habit_suggestions" to Type.Flag, "habit_suggestions_muted" to Type.HabitKeys,

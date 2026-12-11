@@ -49,6 +49,12 @@ object LocalCounters {
     TRANSCRIPTION_GROQ_EMPTY("transcription.groq_empty", "Transcripciones vacías de Groq"),
     TRANSCRIPTION_GROQ_SOME_DOUBT("transcription.groq_some_doubt", "Transcripciones aceptadas con algún tramo dudoso"),
     TRANSCRIPTION_GROQ_ERROR("transcription.groq_error", "Errores de Groq al transcribir"),
+    // Gemini Transcribe 1 (docs/TRANSCRIPCION-GEMINI.md): answers, empty answers, errors and Groq taking over. Counts only.
+    TRANSCRIPTION_GEMINI("transcription.gemini", "Respuestas de Gemini Transcribe 1 (con anticipadas)"),
+    TRANSCRIPTION_GEMINI_EMPTY("transcription.gemini_empty", "Transcripciones vacías de Gemini Transcribe 1"),
+    TRANSCRIPTION_GEMINI_ERROR("transcription.gemini_error", "Errores de Gemini Transcribe 1 al transcribir"),
+    TRANSCRIPTION_GROQ_AFTER_GEMINI("transcription.groq_after_gemini", "Transcripciones de Groq tras una falla de Gemini"),
+    TRANSCRIPTION_LOCAL_SELECTED("transcription.local_selected", "Transcripciones locales por elección (sin subir audio)"),
     // The Instinct choice shown before Gemini answers (docs/releases/Unreleased.md, «Menos espera»).
     EARLY_INSTINCT_SHOWN("early_instinct.shown", "Elecciones de Instinct mostradas antes de Gemini"),
     EARLY_INSTINCT_SENT("early_instinct.sent", "Enviadas a Instinct antes de que terminara Gemini (Gemini cancelado)"),
@@ -175,7 +181,9 @@ object LocalCounters {
         com.example.speech.FallbackReason.AUTH -> FALLBACK_AUTH
         com.example.speech.FallbackReason.SERVER -> FALLBACK_SERVER
         com.example.speech.FallbackReason.UNAVAILABLE -> FALLBACK_UNAVAILABLE
-        com.example.speech.FallbackReason.INVALID_RESPONSE -> FALLBACK_RESPONSE
+        com.example.speech.FallbackReason.INVALID_RESPONSE, com.example.speech.FallbackReason.REJECTED -> FALLBACK_RESPONSE
+        com.example.speech.FallbackReason.NO_KEY -> FALLBACK_AUTH
+        com.example.speech.FallbackReason.SELECTED -> TRANSCRIPTION_LOCAL_SELECTED
       }
     }
   }

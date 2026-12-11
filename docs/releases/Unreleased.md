@@ -5,6 +5,12 @@ tipográfica, plana y monocromática. La pill y el panel flotante no cambian.
 
 Qué cambia para vos:
 
+- **Gemini Transcribe 1 transcribe tu voz.** Es el nuevo motor predeterminado y usa tu clave de Gemini. Si no está
+  configurado, falla, se queda sin cuota o tarda, el mismo audio pasa a Groq Whisper (sin cambios) y, sin Internet, al
+  reconocimiento local. Elegilo en **Voz e IA → Transcripción → Motor de transcripción** (Gemini, Groq o Local); ahí
+  también ves la disponibilidad de cada uno, y en «Calidad y latencia» y el Centro de salud qué motor se usó, cuánto
+  tardó, por qué hubo respaldo y cuántas veces acertó cada uno. Ver docs/TRANSCRIPCION-GEMINI.md.
+
 - **Lo que ves, se toca.** En HOY: la temperatura y las líneas del pronóstico abren la app del SMN; el titular del día
   abre el evento en curso o el próximo en tu calendario (o el calendario, si no hay); un toque en la regla de 24 horas
   abre el evento o la alarma que está debajo del dedo. Nueva lista **«Lo próximo»**: los eventos que quedan hoy y la

@@ -47,6 +47,7 @@ class AssistantPreferencesRepository(private val context: Context) {
      */
     val GROQ_WHISPER_MODEL = stringPreferencesKey("groq_whisper_model_choice")
     val GROQ_LANGUAGE_AUTO = booleanPreferencesKey("groq_language_auto")
+    val TRANSCRIPTION_PROVIDER = stringPreferencesKey("transcription_provider")
     val EARLY_TRANSCRIPTION = booleanPreferencesKey("early_transcription")
     val OPEN_KEYBOARD_WITH_ASSISTANT = booleanPreferencesKey("open_keyboard_with_assistant")
     val LOCAL_TRANSCRIPTION_FALLBACK = booleanPreferencesKey("local_transcription_fallback")
@@ -151,9 +152,14 @@ class AssistantPreferencesRepository(private val context: Context) {
     context.assistantDataStore.edit { it[Keys.GROQ_LANGUAGE_AUTO] = enabled }
   }
 
-  /** «Restaurar valores de transcripción»: model, language and vocabulary switch back to their defaults. */
+  suspend fun setTranscriptionProvider(provider: com.example.speech.TranscriptionProvider) {
+    context.assistantDataStore.edit { it[Keys.TRANSCRIPTION_PROVIDER] = provider.name }
+  }
+
+  /** «Restaurar valores de transcripción»: provider, model, language and vocabulary switch back to their defaults. */
   suspend fun resetGroqTranscription() {
     context.assistantDataStore.edit {
+      it.remove(Keys.TRANSCRIPTION_PROVIDER)
       it.remove(Keys.GROQ_WHISPER_MODEL)
       it.remove(Keys.GROQ_LANGUAGE_AUTO)
       it.remove(Keys.GROQ_VOCABULARY)
@@ -270,6 +276,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       "night_start_hour" to BackupType.INT, "night_end_hour" to BackupType.INT,
       "groq_vocabulary" to BackupType.BOOLEAN, "groq_pinned_contact_hints" to BackupType.BOOLEAN,
       "groq_whisper_model_choice" to BackupType.STRING, "groq_language_auto" to BackupType.BOOLEAN,
+      "transcription_provider" to BackupType.STRING,
       "open_keyboard_with_assistant" to BackupType.BOOLEAN,
       "early_transcription" to BackupType.BOOLEAN, "local_transcription_fallback" to BackupType.BOOLEAN,
       "answer_speech" to BackupType.STRING, "habit_suggestions" to BackupType.BOOLEAN,
@@ -359,6 +366,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       groqPinnedContactHintsEnabled = prefs[Keys.GROQ_PINNED_CONTACT_HINTS] ?: false,
       groqWhisperModel = com.example.speech.GroqWhisperModel.of(prefs[Keys.GROQ_WHISPER_MODEL]),
       groqLanguageAuto = prefs[Keys.GROQ_LANGUAGE_AUTO] ?: false,
+      transcriptionProvider = com.example.speech.TranscriptionProvider.of(prefs[Keys.TRANSCRIPTION_PROVIDER]),
       earlyTranscriptionEnabled = prefs[Keys.EARLY_TRANSCRIPTION] ?: true,
       openKeyboardWithAssistant = prefs[Keys.OPEN_KEYBOARD_WITH_ASSISTANT] ?: true,
       localTranscriptionFallbackEnabled = prefs[Keys.LOCAL_TRANSCRIPTION_FALLBACK] ?: true,

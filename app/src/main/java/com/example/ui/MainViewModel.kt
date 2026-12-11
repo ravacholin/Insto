@@ -281,6 +281,13 @@ class MainViewModel @JvmOverloads constructor(
   private val weather: com.example.phone.weather.WeatherQueries = com.example.phone.weather.DeviceWeatherQueries.of(application),
   /** Process-wide: the panel's ViewModel is recreated on every opening, Groq's transcription health is not. */
   transcriptionBreaker: com.example.speech.TranscriptionCircuitBreaker = com.example.speech.TranscriptionCircuitBreaker.shared,
+  /**
+   * Gemini Transcribe 1, the first provider of the chain when it is selected (the default). Null: the real one, unless
+   * a test replaced [audioTranscriber], in which case the chain is that transcriber alone, as before Gemini.
+   */
+  geminiTranscriber: AudioTranscriber? = null,
+  /** Process-wide, like Groq's: Gemini Transcribe 1's own circuit. */
+  geminiTranscriptionBreaker: com.example.speech.TranscriptionCircuitBreaker = com.example.speech.TranscriptionCircuitBreaker.gemini,
 ) : AndroidViewModel(application) {
 
   private val repository = AssistantPreferencesRepository(application)
@@ -313,6 +320,12 @@ class MainViewModel @JvmOverloads constructor(
       { GroqKeyStore(application).readValue() },
       { livePreferences().let { com.example.speech.GroqTranscriptionSettings.of(it.groqWhisperModel, it.groqLanguageAuto) } },
       transcriptionBreaker,
+      geminiEnabled = {
+        livePreferences().transcriptionProvider == com.example.speech.TranscriptionProvider.GEMINI && geminiTranscriptionConfigured()
+      },
+      geminiKey = { GeminiSettings(application).readKey() },
+      geminiSettings = { com.example.speech.GeminiTranscriptionSettings.of(livePreferences().groqLanguageAuto) },
+      geminiBreaker = geminiTranscriptionBreaker,
     ).let { groq ->
       com.example.phone.MusicRehearer { file, prompt ->
         val started = monotonicClock()
@@ -324,12 +337,38 @@ class MainViewModel @JvmOverloads constructor(
   internal var localTranscriber: com.example.speech.LocalTranscriber = com.example.speech.VoskLocalTranscriber(application)
   /** Validated Internet now. A seam for tests. */
   internal var networkAvailable: () -> Boolean = { application.internetValidated() }
+  /** Gemini is switched on with a usable key: Gemini Transcribe 1 can be called. A seam for tests. */
+  internal var geminiTranscriptionConfigured: () -> Boolean = { GeminiSettings(application).isEnabled() }
+  private val groqTranscription = com.example.speech.RemoteTranscriptionProvider(
+    com.example.speech.TranscriptionSource.GROQ, remoteTranscriber, transcriptionBreaker,
+    keyFingerprint = { GroqKeyStore(application).readValue()?.trim().orEmpty().hashCode() },
+  )
+  private val geminiTranscription: com.example.speech.RemoteTranscriptionProvider? =
+    (geminiTranscriber ?: if (audioTranscriber != null) null else com.example.speech.GeminiTranscriber(
+      { GeminiSettings(application).readKey() }, vocabularyHints::cachedTerms,
+      { com.example.speech.GeminiTranscriptionSettings.of(livePreferences().groqLanguageAuto) },
+    ))?.let { gemini ->
+      com.example.speech.RemoteTranscriptionProvider(com.example.speech.TranscriptionSource.GEMINI, gemini,
+        geminiTranscriptionBreaker,
+        keyFingerprint = { GeminiSettings(application).readKey()?.trim().orEmpty().hashCode() },
+        configured = { geminiTranscriptionConfigured() })
+    }
+
   /**
-   * Groq Whisper, with the local model only when Groq or the network fails. With the switch off or without the model
-   * it is exactly [remoteTranscriber]. See docs/TRANSCRIPCION-RESPALDO.md.
+   * The chosen chain (Ajustes → Voz e IA → Transcripción): Gemini Transcribe 1 then Groq Whisper (default), Groq alone,
+   * or the phone alone; the local model after the remote ones only when Groq or the network fails, as before. With
+   * Groq selected, the switch off or without the model it is exactly [remoteTranscriber]. See
+   * docs/TRANSCRIPCION-GEMINI.md and docs/TRANSCRIPCION-RESPALDO.md.
    */
   private val audioTranscriber = com.example.speech.FallbackAudioTranscriber(
-    remote = remoteTranscriber,
+    chain = {
+      when (livePreferences().transcriptionProvider) {
+        com.example.speech.TranscriptionProvider.GEMINI -> listOfNotNull(geminiTranscription, groqTranscription)
+        com.example.speech.TranscriptionProvider.GROQ -> listOf(groqTranscription)
+        com.example.speech.TranscriptionProvider.LOCAL -> emptyList()
+      }
+    },
+    localOnly = { livePreferences().transcriptionProvider == com.example.speech.TranscriptionProvider.LOCAL },
     local = object : com.example.speech.LocalTranscriber {
       override fun isReady() = localTranscriber.isReady()
       // Decoding and recognition are CPU work: off the main thread.
@@ -337,8 +376,6 @@ class MainViewModel @JvmOverloads constructor(
     },
     enabled = { livePreferences().localTranscriptionFallbackEnabled },
     online = { networkAvailable() },
-    keyFingerprint = { GroqKeyStore(application).readValue()?.trim().orEmpty().hashCode() },
-    breaker = transcriptionBreaker,
     clock = monotonicClock,
     onLocal = {
       // Discreet: the pill's status says which recognizer is listening.
@@ -3282,20 +3319,30 @@ class MainViewModel @JvmOverloads constructor(
           audioTranscriber.transcribeDetailed(audio.file).also {
             require(it.text.isNotBlank()) { "La grabación no produjo una transcripción." }
             result = it
-            // Groq failed and the local recognizer took over: the failure still counts for the Centro de salud.
-            it.remoteFailure?.let { failure ->
-              transcriptionHealthObserver?.invoke(failure.healthCode)
-              health?.report("ai.transcription", failure.healthCode, it.remoteMillis, null, executionRef = executionRef)
+            // A provider failed and the next one (or the phone) took over: each failure still counts for its own
+            // check in the Centro de salud (Gemini Transcribe 1 or Groq).
+            reportTranscriptionAttempts(it.attempts, executionRef)
+            com.example.speech.TranscriptionDiagnostics.safely {
+              chain(it.source.takeIf { source -> source != com.example.speech.TranscriptionSource.LOCAL }, it.remoteMillis, it.attempts)
             }
           }.text
         } catch (failure: Exception) {
           if (failure is kotlinx.coroutines.CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) throw failure
-          // Low confidence (Part B, TranscriptionConfidence): Groq answered well, so the health records success and
-          // no local fallback runs; the audio is kept below and never sent on its own.
+          val transcriptionFailure = failure as? TranscriptionException
+          transcriptionFailure?.let { error ->
+            reportTranscriptionAttempts(error.attempts, executionRef)
+            com.example.speech.TranscriptionDiagnostics.safely {
+              chain(null, null, error.attempts + listOfNotNull(error.provider?.takeIf { !error.doubtful }?.let { source ->
+                com.example.speech.RemoteAttempt(source, failure = error) }))
+            }
+          }
+          val failedProvider = transcriptionFailure?.provider ?: com.example.speech.TranscriptionSource.GROQ
+          // Low confidence (Part B, TranscriptionConfidence): the provider answered well, so the health records success
+          // and no other recognizer runs; the audio is kept below and never sent on its own.
           if (failure is TranscriptionException && failure.doubtful) {
             transcriptionHealthObserver?.invoke(HealthCode.VERIFIED)
-            health?.report("ai.transcription", HealthCode.VERIFIED, monotonicClock() - transcriptionStarted,
-              HealthStage.TRANSCRIPTION, executionRef = executionRef)
+            health?.report(com.example.speech.TranscriptionHealth.id(failedProvider), HealthCode.VERIFIED,
+              monotonicClock() - transcriptionStarted, HealthStage.TRANSCRIPTION, executionRef = executionRef)
             com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.TRANSCRIPTION_DOUBTFUL)
             throw failure
           }
@@ -3304,10 +3351,10 @@ class MainViewModel @JvmOverloads constructor(
             is kotlinx.coroutines.TimeoutCancellationException -> HealthCode.TIMEOUT
             else -> HealthCode.INTERPRETATION
           }
-          // Groq skipped (no network, open circuit): there is no provider failure to report.
+          // Every provider skipped (no network, open circuits, local not installed): no provider failure to report.
           if ((failure as? TranscriptionException)?.remoteSkipped != true) {
             transcriptionHealthObserver?.invoke(code)
-            health?.report("ai.transcription", code, monotonicClock() - transcriptionStarted,
+            health?.report(com.example.speech.TranscriptionHealth.id(failedProvider), code, monotonicClock() - transcriptionStarted,
               HealthStage.TRANSCRIPTION, executionRef = executionRef)
           }
           (failure as? TranscriptionException)?.localFailure?.let { local -> reportLocalFailure(local, executionRef) }
@@ -3352,9 +3399,16 @@ class MainViewModel @JvmOverloads constructor(
         offlinePipeline = !networkAvailable()
       }
       if (!reusedTranscript && local == null) transcriptionHealthObserver?.invoke(HealthCode.VERIFIED)
+      // The remote provider that wrote the text: the chain's answer, or for an early transcription the one recorded
+      // as having accepted that copy (Groq when unknown, as before Gemini).
+      val remoteSource = result?.source?.takeIf { local == null }
+        ?: com.example.speech.TranscriptionDiagnostics.sourceOf(transcribedFile) ?: com.example.speech.TranscriptionSource.GROQ
       if (!reusedTranscript) CapabilityHealthRuntime.current()?.report(
-        if (local != null) AndroidHealthChecks.LOCAL_TRANSCRIPTION else "ai.transcription",
+        if (local != null) AndroidHealthChecks.LOCAL_TRANSCRIPTION else com.example.speech.TranscriptionHealth.id(remoteSource),
         HealthCode.VERIFIED, local?.localMillis ?: (monotonicClock() - transcriptionStarted), HealthStage.TRANSCRIPTION)
+      if (!reusedTranscript && result == null && local == null) com.example.speech.TranscriptionDiagnostics.safely {
+        chain(remoteSource, monotonicClock() - transcriptionStarted, emptyList())
+      }
       if (!reusedTranscript && local != null) {
         com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.TRANSCRIPTION_LOCAL)
         local.fallbackReason?.let { com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.fallback(it)) }
@@ -3616,6 +3670,16 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /** What the local recognizer could not do, for the Centro de salud and the counters. No audio, no text. */
+  /** Each remote provider that failed before another recognizer answered, on its own Centro de salud check. */
+  private fun reportTranscriptionAttempts(attempts: List<com.example.speech.RemoteAttempt>, executionRef: String?) {
+    for (attempt in attempts) {
+      val failure = attempt.failure ?: continue
+      transcriptionHealthObserver?.invoke(failure.healthCode)
+      CapabilityHealthRuntime.current()?.report(com.example.speech.TranscriptionHealth.id(attempt.source), failure.healthCode,
+        attempt.millis, null, executionRef = executionRef)
+    }
+  }
+
   private fun reportLocalFailure(failure: com.example.speech.LocalTranscriptionException, executionRef: String?) {
     val code = when (failure.kind) {
       com.example.speech.LocalTranscriptionException.Kind.NOT_INSTALLED -> HealthCode.MODEL_FILES
