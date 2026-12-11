@@ -100,6 +100,11 @@ object TranscriptionFallbackPolicy {
    * the end of the turn (the transcription model does not promise `turnComplete`).
    */
   const val LIVE_SETTLE_MILLIS = 350L
+  /**
+   * A manual cut (the person pressed the button while Live still heard something): Live gets this long to make its text
+   * final; then the text on screen is used, instead of sending the recording to Transcribe 1.
+   */
+  const val LIVE_MANUAL_CUT_MILLIS = 1_000L
   const val LIVE_FINAL_FLOOR_MILLIS = 1_500L
   const val LIVE_FINAL_MILLIS_PER_AUDIO_SECOND = 100L
   const val LIVE_FINAL_MAX_MILLIS = 4_000L

@@ -143,7 +143,8 @@ enum class LiveFailure(val id: String) {
 /** How one Live session ended. Exactly one per session. */
 sealed interface LiveOutcome {
   val timings: LiveTimings
-  data class Text(val text: String, override val timings: LiveTimings) : LiveOutcome
+  /** [visible]: the text on screen taken at a manual cut, not a final the server closed. */
+  data class Text(val text: String, override val timings: LiveTimings, val visible: Boolean = false) : LiveOutcome
   /** Live answered correctly and heard nothing: doubtful, never a reason to ask another model. */
   data class Empty(override val timings: LiveTimings) : LiveOutcome
   data class Failed(val failure: LiveFailure, override val timings: LiveTimings) : LiveOutcome
@@ -373,11 +374,35 @@ class LiveTranscriptionSession internal constructor(
   /**
    * The final text, at most [limitMillis] from now (the finalization limit). A session that already failed answers at
    * once; one that does not answer in time fails with [LiveFailure.FINAL_TIMEOUT].
+   *
+   * [manualCut]: the person ended the utterance with the button while Live was still hearing (background noise keeps
+   * the capture open), so what they saw is what they meant to say. Live gets [manualMillis] to make it final; past that,
+   * the text on screen (final and provisional) is the transcription, instead of sending the recording to Transcribe 1.
+   * With nothing on screen it waits as usual.
    */
-  suspend fun await(limitMillis: Long): LiveOutcome {
+  suspend fun await(limitMillis: Long, manualCut: Boolean = false,
+    manualMillis: Long = TranscriptionFallbackPolicy.LIVE_MANUAL_CUT_MILLIS): LiveOutcome {
     if (!ended) fail(LiveFailure.INCOMPLETE)
-    return withTimeoutOrNull(limitMillis.coerceAtLeast(1)) { outcome.await() }
+    val limit = limitMillis.coerceAtLeast(1)
+    if (manualCut) {
+      val first = minOf(limit, manualMillis.coerceAtLeast(1))
+      withTimeoutOrNull(first) { outcome.await() }?.let { return it }
+      if (takeVisible()) return outcome.await()
+      return withTimeoutOrNull((limit - first).coerceAtLeast(1)) { outcome.await() }
+        ?: run { fail(LiveFailure.FINAL_TIMEOUT); outcome.await() }
+    }
+    return withTimeoutOrNull(limit) { outcome.await() }
       ?: run { fail(LiveFailure.FINAL_TIMEOUT); outcome.await() }
+  }
+
+  /** The text on screen (final and provisional) as the outcome, when there is any; false with nothing heard. */
+  private fun takeVisible(): Boolean {
+    if (done) return true
+    val text = synchronized(lock) { GeminiLiveProtocol.append(committed, interim) }.trim()
+    if (text.isEmpty()) return false
+    val timings = timings.copy(finalMillis = activityEndAt?.let { clock() - it })
+    if (outcome.complete(LiveOutcome.Text(text, timings, visible = true))) close(1000)
+    return true
   }
 
   /** Seconds of audio handed over, from the frame count. */

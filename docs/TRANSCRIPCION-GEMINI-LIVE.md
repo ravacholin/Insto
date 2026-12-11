@@ -125,6 +125,11 @@ Verificado el 11/12/2026 en aistudio.google.com/docs/live-api/live-transcribe, /
   cursiva. Es la misma pantalla para la pill y para Insto Main, sin rediseño.
 - Lo parcial **nunca** se interpreta, se envía ni se ejecuta: solo `LiveResult.Text` se vuelve `transcript` y pasa al
   router, igual que la respuesta de Transcribe 1.
+- **Corte manual**: si la persona aprieta el botón mientras la captura todavía oye voz (un ruido de fondo la mantiene
+  abierta), lo que vio en pantalla es lo que quiso decir. Live tiene 1 s (`LIVE_MANUAL_CUT_MILLIS`) para cerrar el
+  texto; si no lo cierra, se usa el texto en pantalla (definitivo y provisorio) como transcripción de Live, en lugar de
+  mandar la grabación a Transcribe 1. Es la única vez que lo provisorio se usa, y solo porque la persona lo confirmó
+  al cortar. Sin texto en pantalla, la espera y el respaldo son los de siempre. El corte automático (silencio) no cambia.
 - Cuando hay respaldo, la línea de estado dice con qué motor se está transcribiendo («Transcribiendo con Gemini
   Transcribe 1…», «… con Groq Whisper…»). Lo mismo vale para Transcribe 1 → Groq.
 - Sin estados bloqueados: toda espera de Live tiene límite, y «Cancelar», pausa y cierre cancelan la sesión. Se
@@ -185,5 +190,6 @@ Desde este entorno no hay clave de Gemini ni micrófono. Queda por verificar con
    `liveFinalizationMillis`.
 4. Si `turnComplete` llega después de `activityEnd` (también con «pausá» o en silencio) y si 350 ms de espera alcanzan
    para que un final tardío no corte la frase. En el Centro de salud, los tiempos agotados de Live tienen que ser raros.
-5. El comportamiento con `goAway` y con cortes de red al cambiar de wifi a datos.
-6. Los textos parciales en la pill e Insto Main con TalkBack (región viva educada).
+5. Que con ruido de fondo y corte manual el texto en pantalla sea el que se ejecuta, sin pasar por Transcribe 1.
+6. El comportamiento con `goAway` y con cortes de red al cambiar de wifi a datos.
+7. Los textos parciales en la pill e Insto Main con TalkBack (región viva educada).
