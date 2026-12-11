@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -157,8 +158,11 @@ sealed interface LiveOutcome {
  *   the frames said before `setupComplete` wait there; a full buffer abandons Live (the recording is intact);
  * - a sender on [dispatcher] waits for `setupComplete` (at most [TranscriptionFallbackPolicy.LIVE_CONNECT_MILLIS]
  *   from the start), sends `activityStart`, then 100 ms chunks; it abandons Live when the socket's queue saturates;
- * - [onEnd] (the capture decided the end) sends the last chunk and `activityEnd`; [await] waits for `turnComplete`
- *   at most the finalization limit and gives the final segments joined.
+ * - [onEnd] (the capture decided the end) sends the last chunk and `activityEnd`; [await] waits for the end of the
+ *   turn at most the finalization limit and gives the final segments joined. The end of the turn is `turnComplete`
+ *   or, since the transcription model does not promise one, the final text settled: after `activityEnd`, final text
+ *   and no provisional text pending for [settleMillis]. Without this, a turn without `turnComplete` would wait the
+ *   whole limit and send the same recording to Transcribe 1 too.
  *
  * A failure at any point ends the session at once with [LiveOutcome.Failed]: whoever awaits it goes on with the
  * recording. Late events of an ended session are ignored. Never two outcomes, never a provisional text as final.
@@ -175,6 +179,7 @@ class LiveTranscriptionSession internal constructor(
   private val bufferFrames: Int = TranscriptionFallbackPolicy.LIVE_BUFFER_FRAMES,
   private val connectMillis: Long = TranscriptionFallbackPolicy.LIVE_CONNECT_MILLIS,
   private val maxQueueBytes: Long = TranscriptionFallbackPolicy.LIVE_MAX_QUEUE_BYTES,
+  private val settleMillis: Long = TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS,
 ) : PcmTap {
   private val frames = Channel<ShortArray>(bufferFrames)
   private val setupDone = CompletableDeferred<Unit>()
@@ -195,6 +200,9 @@ class LiveTranscriptionSession internal constructor(
   @Volatile private var activityEndAt: Long? = null
   @Volatile private var ended = false
   private var committed = ""
+  /** The provisional text not yet made final: while there is one, the turn is not over. */
+  private var interim = ""
+  private var settle: Job? = null
   /** Hash of the key this session used (never the key), for a circuit that a rejected key keeps open. */
   @Volatile internal var keyFingerprint: Int? = null
     private set
@@ -279,7 +287,7 @@ class LiveTranscriptionSession internal constructor(
     if (!flush()) return
     if (!started) return fail(LiveFailure.INCOMPLETE)
     activityEndAt = clock()
-    send(GeminiLiveProtocol.activityEnd())
+    if (send(GeminiLiveProtocol.activityEnd())) settleIfFinal()
   }
 
   private val listener = object : LiveSocketListener {
@@ -300,6 +308,7 @@ class LiveTranscriptionSession internal constructor(
         GeminiLiveProtocol.Event.TurnComplete -> if (activityEndAt != null) finishTurn()
         is GeminiLiveProtocol.Event.GoAway, GeminiLiveProtocol.Event.Unknown -> Unit
       }
+      if (activityEndAt != null) settleIfFinal()
     }
     override fun onClosed(code: Int, reason: String) {
       if (done) return
@@ -313,9 +322,22 @@ class LiveTranscriptionSession internal constructor(
   }
 
   private fun publish(interim: String) {
-    val text = synchronized(lock) { committed }
+    val text = synchronized(lock) { this.interim = interim.trim(); committed }
     if (firstPartial == null && (interim.isNotBlank() || text.isNotBlank())) firstPartial = clock()
     partialState.value = LivePartial(text, interim.trim())
+  }
+
+  /**
+   * After `activityEnd`: with final text and nothing provisional pending, the turn ends [settleMillis] later unless
+   * something new arrives (which starts the wait again); provisional text pending waits for its final.
+   */
+  private fun settleIfFinal() {
+    if (done) return
+    val settled = synchronized(lock) { committed.isNotBlank() && interim.isEmpty() }
+    synchronized(lock) {
+      settle?.cancel()
+      settle = if (settled) scope.launch(dispatcher) { delay(settleMillis); finishTurn() } else null
+    }
   }
 
   private fun finishTurn() {
