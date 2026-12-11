@@ -618,7 +618,7 @@ object InstinctDoorbell {
     })
     val answered = verified && runCatching { InstinctExecutions.journal(app).hasAckForMessage(id.lowercase()) }.getOrDefault(false)
     steps += Step("Resultado", if (InstinctProposalSettings(app).replyMode() == InstinctReplyMode.NEVER) null else answered, when {
-      InstinctProposalSettings(app).replyMode() == InstinctReplyMode.NEVER -> "«Responderle a Instinct» está en Nunca: no hay respuesta que ver."
+      InstinctProposalSettings(app).replyMode() == InstinctReplyMode.NEVER -> "«Responderle a ${AgentIdentity.current}» está en Nunca: no hay respuesta que ver."
       answered -> "la respuesta de la prueba quedó registrada para la bitácora. No se ejecutó nada."
       else -> "no se registró la respuesta de la prueba."
     })

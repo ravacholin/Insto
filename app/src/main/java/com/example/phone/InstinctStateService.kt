@@ -205,9 +205,9 @@ object InstinctStatePublisher {
 
   /** «Estado para Instinct: último envío HH:MM», or why it is not published. */
   fun diagnosis(context: Context): String {
-    if (!InstinctLogSettings(context).configured()) return "Estado para Instinct: no se publica, porque la bitácora no está configurada."
-    val last = last(context) ?: return "Estado para Instinct: todavía no se publicó."
-    return "Estado para Instinct: último envío ${InstinctDeferral.clock(last.second, Calendar.getInstance())}."
+    if (!InstinctLogSettings(context).configured()) return "Estado para ${AgentIdentity.current}: no se publica, porque la bitácora no está configurada."
+    val last = last(context) ?: return "Estado para ${AgentIdentity.current}: todavía no se publicó."
+    return "Estado para ${AgentIdentity.current}: último envío ${InstinctDeferral.clock(last.second, Calendar.getInstance())}."
   }
 
   private fun scheduleHeartbeat(context: Context, on: Boolean) {

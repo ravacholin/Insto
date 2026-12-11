@@ -420,8 +420,8 @@ internal object SceneInstinct {
     val url = log.url(); val token = log.token()
     val settings = InstinctMailboxSettings(app)
     val key = settings.key()
-    if (url == null || token == null) return "Configurá la bitácora de Instinct para mandarle órdenes."
-    if (key == null || settings.blocker() != null) return "Encendé el buzón de Instinct y guardá su clave."
+    if (url == null || token == null) return "Configurá la bitácora de ${AgentIdentity.current} para mandarle órdenes."
+    if (key == null || settings.blocker() != null) return "Encendé el buzón de ${AgentIdentity.current} y guardá su clave."
     val id = java.util.UUID.randomUUID().toString()
     val at = InstinctLogEvents.iso(InstinctMailbox.clock())
     val lines = listOf(order.trim())

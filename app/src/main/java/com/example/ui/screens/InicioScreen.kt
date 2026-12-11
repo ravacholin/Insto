@@ -129,8 +129,11 @@ import java.time.ZoneId
 private val inicioIdleModes = setOf(FloatingMode.IDLE, FloatingMode.TYPING)
 
 /** 1.64.0: the first tab reads «Hoy»; the enum keeps its name, so test tags and requests do not change. */
-enum class InicioTab(val label: String) {
-  INICIO("Hoy"), NOTAS("Notas"), RUTINAS("Rutinas"), INSTINCT("Instinct"), APRENDER("Aprender")
+enum class InicioTab(private val fixed: String?) {
+  INICIO("Hoy"), NOTAS("Notas"), RUTINAS("Rutinas"), INSTINCT(null), APRENDER("Aprender");
+
+  /** 1.67.0: the agent's tab reads its current name (the Dot's after the move). */
+  val label: String get() = fixed ?: com.example.phone.AgentIdentity.current
 }
 
 /**
@@ -1036,7 +1039,7 @@ private fun InstinctSection(
       if (shown == null && !failed) InicioPlaceholder(1, listOf(0.85f), MaterialTheme.typography.labelMedium,
         Modifier.heightIn(min = 48.dp).padding(vertical = 16.dp))
       else if (shown != null) InstinctStatusLine(shown, clock) { onOpenSettings(SettingsKeys.PROPOSALS) }
-      if (failed) InicioDescription("No se pudieron actualizar los datos de Instinct.")
+      if (failed) InicioDescription("No se pudieron actualizar los datos de ${com.example.phone.AgentIdentity.current}.")
     }
   }
   if (shown == null) {
@@ -1060,7 +1063,7 @@ private fun InstinctSection(
     }
   }
   rows.section("instinct_orders") { number -> SectionLabel("ÚLTIMAS ÓRDENES", number = number) }
-  if (shown.orders.isEmpty()) rows.row("instinct_orders_empty") { InicioEmpty("Todavía no hay órdenes de Instinct.") }
+  if (shown.orders.isEmpty()) rows.row("instinct_orders_empty") { InicioEmpty("Todavía no hay órdenes de ${com.example.phone.AgentIdentity.current}.") }
   shown.orders.forEach { row ->
     rows.row("order:${row.executionId}", gap = false) { OrderRow(row, clock) }
   }

@@ -61,7 +61,7 @@ internal fun ScenesSettingsSection() {
     }
   }
   SettingsDescription("Decí «modo clase», «activá modo rodaje» o «modo clase por dos horas». Con duración, al terminar " +
-    "vuelve solo a como estaba; «terminá modo clase» y «Deshacer» también. WhatsApp e Instinct piden confirmación.")
+    "vuelve solo a como estaba; «terminá modo clase» y «Deshacer» también. WhatsApp e ${com.example.phone.AgentIdentity.current} piden confirmación.")
   val current = editing
   if (current != null) {
     SceneEditor(current, onCancel = { editing = null }, onSave = { edited ->
@@ -119,7 +119,7 @@ private fun SceneEditor(scene: SceneDefinition, onCancel: () -> Unit, onSave: (S
     }
     if (steps.size < com.example.phone.SceneCodec.MAX_STEPS) {
       FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        listOf("No molestar", "Timbre", "Brillo", "Pausar música", "Temporizador", "Abrir app", "WhatsApp", "Instinct").forEach { kind ->
+        listOf("No molestar", "Timbre", "Brillo", "Pausar música", "Temporizador", "Abrir app", "WhatsApp", "${com.example.phone.AgentIdentity.current}").forEach { kind ->
           FilterChip(selected = adding == kind, onClick = { adding = if (adding == kind) null else kind }, label = { Text(kind) })
         }
       }
@@ -200,7 +200,7 @@ private fun StepForm(kind: String, onAdd: (SceneStep?) -> Unit, resolveApp: (Str
         field(second, "Número con código de país") { second = it.take(20) }
         field(third, "Texto fijo") { third = it.take(1000) }
       }
-      "Instinct" -> field(first, "Orden para Instinct") { first = it.take(500) }
+      "${com.example.phone.AgentIdentity.current}" -> field(first, "Orden para ${com.example.phone.AgentIdentity.current}") { first = it.take(500) }
     }
     OutlinedButton(onClick = {
       onAdd(when (kind) {
@@ -212,7 +212,7 @@ private fun StepForm(kind: String, onAdd: (SceneStep?) -> Unit, resolveApp: (Str
         "Abrir app" -> resolveApp(first.trim())?.let { SceneStep.OpenApp(it.label, it.packageName) }
         "WhatsApp" -> com.example.phone.PhoneNumbers.canonical(second)?.takeIf { first.isNotBlank() && third.isNotBlank() }
           ?.let { SceneStep.WhatsApp(first.trim(), it, third.trim()) }
-        "Instinct" -> first.trim().takeIf { it.isNotEmpty() }?.let(SceneStep::Instinct)
+        "${com.example.phone.AgentIdentity.current}" -> first.trim().takeIf { it.isNotEmpty() }?.let(SceneStep::Instinct)
         else -> null
       })
     }) { Text("Agregar paso") }

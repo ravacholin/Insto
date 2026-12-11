@@ -169,12 +169,12 @@ private fun ShortcutSettingsRow(entry: AppShortcut, engine: AndroidShortcutEngin
         { checked -> runChange { engine.setPreferences(entry) { it.copy(favorite = checked) } } }, enabled = !busy)
       SettingsSwitch("Habilitado en Insto", entry.preferences.enabled,
         { checked -> runChange { engine.setPreferences(entry) { it.copy(enabled = checked) } } }, enabled = !busy)
-      SettingsSwitch("Autorizar a Instinct", entry.grant != null, { checked ->
+      SettingsSwitch("Autorizar a ${com.example.phone.AgentIdentity.current}", entry.grant != null, { checked ->
         if (checked) grantConfirmation = true
         else runChange { engine.setGrant(entry, false) }
       }, "Cada lanzamiento requiere tu confirmación con Insto abierto.", enabled = !busy && (entry.usable || entry.grant != null))
       if (grantConfirmation) {
-        SettingsDescription("Instinct podrá solicitar este acceso directo por su identificador. Confirmá si reconocés lo que hace.")
+        SettingsDescription("${com.example.phone.AgentIdentity.current} podrá solicitar este acceso directo por su identificador. Confirmá si reconocés lo que hace.")
         Row {
           TextButton(enabled = !busy, onClick = {
             grantConfirmation = false
@@ -185,8 +185,8 @@ private fun ShortcutSettingsRow(entry: AppShortcut, engine: AndroidShortcutEngin
       }
       entry.grant?.let { grant ->
         TextButton(onClick = {
-          context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Acceso directo de Instinct", grant))
-        }) { Text("Copiar identificador de Instinct") }
+          context.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Acceso directo de ${com.example.phone.AgentIdentity.current}", grant))
+        }) { Text("Copiar identificador de ${com.example.phone.AgentIdentity.current}") }
       }
       if (confirmation == null) OutlinedButton(enabled = entry.usable && !busy, onClick = {
         runChange {

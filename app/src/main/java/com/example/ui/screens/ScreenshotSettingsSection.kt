@@ -62,7 +62,7 @@ internal fun ScreenshotSettingsSection() {
   SettingsSwitch(stringResource(R.string.settings_screen_switch), enabled, {
     enabled = it
     settings.setEnabled(it)
-  }, stringResource(R.string.settings_screen_switch_description))
+  }, stringResource(R.string.settings_screen_switch_description, com.example.phone.AgentIdentity.name(LocalContext.current)))
   HorizontalDivider()
   Text(stringResource(R.string.settings_screen_excluded), style = MaterialTheme.typography.titleMedium)
   if (excluded.isEmpty()) SettingsDescription(stringResource(R.string.settings_screen_excluded_empty))

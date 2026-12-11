@@ -124,7 +124,7 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
 
   Column(verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.testTag("backup_settings")) {
     SettingsDescription("Guardá toda tu configuración en un archivo cifrado con una contraseña y restaurala en este u otro " +
-      "teléfono. Incluye las claves de API, contactos, ajustes, frases aprendidas, rutinas, lugares y lo de Instinct (bitácora, " +
+      "teléfono. Incluye las claves de API, contactos, ajustes, frases aprendidas, rutinas, lugares y lo de ${com.example.phone.AgentIdentity.current} (bitácora, " +
       "buzón, timbre y autonomía). No incluye audios, mensajes, historial ni lo que es propio de este teléfono (las claves " +
       "y la dirección del timbre se generan de nuevo). Todo ocurre en el teléfono, sin servidores.")
     val available = current.filterValues { it != null }

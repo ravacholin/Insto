@@ -66,7 +66,7 @@ internal fun WeatherHomeSection() {
 
   SettingsGroupHeader("Localidad habitual")
   SettingsDescription("En modo Habitual Insto consulta el clima de esta localidad, sin leer la ubicación del teléfono. " +
-    "Las condiciones del clima de Instinct también la usan.")
+    "Las condiciones del clima de ${com.example.phone.AgentIdentity.current} también la usan.")
   Text("Actual: ${home ?: "…"}", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("weather_home"))
   OutlinedTextField(
     value = draft,

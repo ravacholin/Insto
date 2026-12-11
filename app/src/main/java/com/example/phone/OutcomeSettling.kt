@@ -106,7 +106,7 @@ object OutcomeSettling {
           p(Capability.CALENDAR, "fila del calendario", true, Retry.NEVER)
         command.action in setOf(PlatformAction.ALARM_DISMISS, PlatformAction.ALARM_SNOOZE) ->
           p(Capability.CLOCK_ALARM, "ninguna: la alarma es de la app Reloj", false, Retry.NEVER)
-        command.action == PlatformAction.INSTINCT_CAPABILITY -> p(Capability.INSTINCT, "acuse de Instinct", false, Retry.NEVER)
+        command.action == PlatformAction.INSTINCT_CAPABILITY -> p(Capability.INSTINCT, "acuse del agente", false, Retry.NEVER)
         command.action in setOf(PlatformAction.BATTERY, PlatformAction.ROUTINE_LIST, PlatformAction.CALENDAR_QUERY,
           PlatformAction.CALENDAR_AGENDA, PlatformAction.NOTIFICATION_LIST, PlatformAction.CAPABILITY_HEALTH) ->
           p(Capability.QUERY, "la respuesta misma", true, Retry.ON_REQUEST)

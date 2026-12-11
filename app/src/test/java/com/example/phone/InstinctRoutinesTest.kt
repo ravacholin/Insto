@@ -105,7 +105,7 @@ class InstinctRoutinesTest {
     val (report, executed) = run(List(3) { PhoneActionResult("ok") })
     assertEquals(estudio.commands, executed)
     assertTrue(report.finished)
-    assertEquals("Instinct ejecutó la rutina Estudio: 3 de 3 pasos.", report.summary)
+    assertEquals("Se ejecutó la rutina Estudio: 3 de 3 pasos.", report.summary)
     assertEquals(AckKind.OK, report.kind)
   }
 
@@ -122,7 +122,7 @@ class InstinctRoutinesTest {
     assertTrue(report.uncertain)
     assertEquals(AckKind.UNCERTAIN, report.kind)
     assertEquals(listOf(StepStatus.COMPLETED, StepStatus.UNCERTAIN, StepStatus.CANCELLED), report.statuses)
-    assertEquals("Instinct ejecutó la rutina Estudio: se detuvo en el paso 2: No pude confirmar. · no se repite", report.summary)
+    assertEquals("Se ejecutó la rutina Estudio: se detuvo en el paso 2: No pude confirmar. · no se repite", report.summary)
   }
 
   @Test fun `a step that fails or needs input stops the run`() {
@@ -139,7 +139,7 @@ class InstinctRoutinesTest {
     val (report, executed) = run(List(3) { PhoneActionResult("ok") }) { if (it is PhoneCommand.Timer) "El teléfono estaba bloqueado." else null }
     assertEquals(2, executed.size)
     assertEquals(3, report.stoppedAt)
-    assertEquals("Instinct ejecutó la rutina Estudio: se detuvo en el paso 3: El teléfono estaba bloqueado.", report.summary)
+    assertEquals("Se ejecutó la rutina Estudio: se detuvo en el paso 3: El teléfono estaba bloqueado.", report.summary)
   }
 
   @Test fun `a failing pre-dispatch write runs nothing`() {
@@ -199,8 +199,8 @@ class InstinctRoutinesTest {
   @Test fun `ver catálogo is a read-only query`() {
     assertEquals(ProposalCheck.Query("ver catálogo", ProposalCheck.QueryKind.CATALOG), check("ver catálogo"))
     assertEquals(ProposalCheck.QueryKind.CATALOG, (check("Ver catalogo.") as ProposalCheck.Query).kind)
-    assertEquals("Protocolo Insto v10 · rutinas habilitadas: ninguna.", InstinctProtocolCatalog.summary(emptyList()))
-    assertEquals("Protocolo Insto v10 · rutinas habilitadas: Estudio, Noche.", InstinctProtocolCatalog.summary(listOf("Estudio", "Noche")))
+    assertEquals("Protocolo Insto v11 · rutinas habilitadas: ninguna.", InstinctProtocolCatalog.summary(emptyList()))
+    assertEquals("Protocolo Insto v11 · rutinas habilitadas: Estudio, Noche.", InstinctProtocolCatalog.summary(listOf("Estudio", "Noche")))
     assertTrue(check("ver catálogo completo") is ProposalCheck.Invalid)
   }
 

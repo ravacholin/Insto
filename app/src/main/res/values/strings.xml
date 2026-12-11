@@ -1,19 +1,19 @@
 <resources>
     <string name="app_name">Insto</string>
     <string name="accessibility_service_label">Insto · accesibilidad</string>
-    <string name="accessibility_service_description">Asistente de Insto para enviar mensajes y audios por WhatsApp, activar el panel con la burbuja o las teclas de volumen y controlar el cronómetro de Reloj de Google cuando lo pedís. Si está activada la captura automática, guarda temporalmente una imagen de la pantalla al abrir el panel. Solo se comparte cuando elegís adjuntarla y enviarla a Instinct.</string>
+    <string name="accessibility_service_description">Asistente de Insto para enviar mensajes y audios por WhatsApp, activar el panel con la burbuja o las teclas de volumen y controlar el cronómetro de Reloj de Google cuando lo pedís. Si está activada la captura automática, guarda temporalmente una imagen de la pantalla al abrir el panel. Solo se comparte cuando elegís adjuntarla y enviarla a tu agente.</string>
     <string name="widget_choose_contact">Elegir contacto</string>
-    <string name="widget_description">Insto: tocá para abrir tu contacto de WhatsApp o tocá el micrófono para grabar y enviar un audio.</string>
+    <string name="widget_description">Insto: tocá para abrir el chat con tu agente o tocá el micrófono para grabar y enviar un audio.</string>
     <string name="qs_tile_label">Insto</string>
     <string name="direct_voice_label">Insto · voz</string>
-    <string name="shortcut_open_chat_long">Abrir el chat de WhatsApp</string>
+    <string name="shortcut_open_chat_long">Abrir el chat con el agente</string>
     <string name="shortcut_voice_long">Grabar y enviar un audio</string>
 
     <!-- Home -->
-    <string name="home_subtitle">Maneja tu teléfono y habla con Instinct</string>
+    <string name="home_subtitle">Maneja tu teléfono y habla con tu agente</string>
     <string name="home_settings">Ajustes</string>
     <string name="home_talk_to_insto">Hablar con Insto</string>
-    <string name="home_talk_to_insto_hint">Abre el panel: pedí algo del teléfono o consultá a Instinct</string>
+    <string name="home_talk_to_insto_hint">Abre el panel: pedí algo del teléfono o consultá a tu agente</string>
     <string name="home_whatsapp_shortcut_title">Atajo a WhatsApp</string>
     <string name="home_health_badge">Salud: %1$d</string>
     <string name="home_health_badge_description">El Centro de salud encontró %1$d problemas. Abrir ajustes.</string>
@@ -27,9 +27,10 @@
     <string name="home_ready_mic">Permitir el micrófono</string>
     <string name="home_ready_assistant">Elegir Insto como asistente</string>
     <string name="home_ready_accessibility">Activar la accesibilidad de Insto</string>
-    <string name="home_ready_contact">Elegir el contacto de WhatsApp</string>
-    <string name="home_instinct_title">Instinct</string>
-    <string name="home_instinct_off">Órdenes de Instinct desactivadas</string>
+    <string name="home_ready_agent">Configurar tu Dot en Slack</string>
+    <string name="home_agent_shortcut_title">Atajo a %1$s</string>
+    <string name="home_instinct_title">Agente</string>
+    <string name="home_instinct_off">Órdenes del agente desactivadas</string>
     <string name="home_instinct_no_pending">Sin propuestas pendientes</string>
     <plurals name="home_instinct_pending">
         <item quantity="one">%1$d propuesta pendiente</item>
@@ -73,9 +74,9 @@
     <string name="orb_hint_instant">Tocá: abrir %1$s · Mantené y soltá: enviar audio</string>
 
     <!-- Panel flotante -->
-    <string name="overlay_open_instinct">Abrir el chat de Instinct</string>
+    <string name="overlay_open_instinct">Abrir el chat de %1$s</string>
     <string name="overlay_open_home">Abrir Inicio de Insto</string>
-    <string name="overlay_send_to_instinct">Enviar el texto al chat de Instinct</string>
+    <string name="overlay_send_to_instinct">Enviar el texto a %1$s</string>
     <string name="overlay_settings">Ajustes de Insto</string>
     <string name="overlay_close">Cerrar asistente</string>
     <string name="overlay_selected_text">Texto seleccionado</string>
@@ -101,11 +102,11 @@
     <string name="overlay_mode_idle">Escribí o activá el micrófono</string>
     <string name="overlay_mode_idle_no_mic">Podés escribir o permitir el micrófono</string>
     <string name="overlay_retry">Reintentar</string>
-    <string name="overlay_configure_contact">Configurar contacto de Instinct</string>
+    <string name="overlay_configure_agent">Configurar el agente</string>
     <string name="overlay_pending_run">Hacer ahora</string>
     <string name="overlay_pending_discard">Descartar</string>
-    <string name="overlay_proposal_waiting_one">Instinct propuso una acción. Aparece cuando termines o canceles este pedido.</string>
-    <string name="overlay_proposal_waiting_many">Instinct propuso %1$d acciones. Aparecen de a una cuando termines o canceles este pedido.</string>
+    <string name="overlay_proposal_waiting_one">%1$s propuso una acción. Aparece cuando termines o canceles este pedido.</string>
+    <string name="overlay_proposal_waiting_many">%2$s propuso %1$d acciones. Aparecen de a una cuando termines o canceles este pedido.</string>
     <string name="overlay_workflow_continue">Ya lo revisé · continuar sin repetir</string>
     <string name="overlay_workflow_retry">Reintentar solo este paso</string>
     <string name="overlay_workflow_cancel">Cancelar pasos pendientes</string>
@@ -115,10 +116,10 @@
     <string name="overlay_placeholder">Pedime algo del teléfono o consultá a %1$s</string>
     <string name="overlay_remove_attachment">Quitar adjunto</string>
     <string name="overlay_heard">Escuché: %1$s</string>
-    <string name="overlay_send_query">Enviar consulta a Instinct</string>
+    <string name="overlay_send_query">Enviar consulta a %1$s</string>
     <string name="overlay_instinct_send_text">Enviar texto</string>
     <string name="overlay_instinct_send_audio">Enviar audio</string>
-    <string name="overlay_instinct_send">Enviar a Instinct</string>
+    <string name="overlay_instinct_send">Enviar a %1$s</string>
     <string name="overlay_instinct_send_transcript">Enviar transcripción</string>
     <string name="overlay_instinct_reason">Motivo: %1$s</string>
     <string name="overlay_instinct_edit">Editar</string>
@@ -156,7 +157,7 @@
     <string name="settings_screen_on">Captura automática: activa</string>
     <string name="settings_screen_off">Captura automática: desactivada</string>
     <string name="settings_screen_switch">Capturar al abrir Insto</string>
-    <string name="settings_screen_switch_description">Requiere la Accesibilidad de Insto en Android 11 o posterior. La imagen queda temporalmente en memoria. Solo se comparte por WhatsApp si la adjuntás y tocás Enviar a Instinct.</string>
+    <string name="settings_screen_switch_description">Requiere la Accesibilidad de Insto en Android 11 o posterior. La imagen queda temporalmente en memoria. Solo se comparte por Slack si la adjuntás y tocás Enviar a %1$s.</string>
     <string name="settings_screen_excluded">Apps excluidas de la captura</string>
     <string name="settings_screen_excluded_empty">Ninguna app en la lista. Android protege las ventanas seguras e Insto descarta pantallas con campos sensibles visibles.</string>
     <string name="settings_screen_excluded_add">Agregar app</string>
@@ -164,10 +165,11 @@
     <string name="settings_screen_pick_search">Buscar app</string>
     <string name="screenshot_instruction">¿Qué querés hacer con esta imagen?</string>
     <string name="screenshot_attached">Captura adjunta</string>
-    <string name="screenshot_send">Enviar a Instinct</string>
+    <string name="screenshot_send">Enviar a %1$s</string>
     <string name="screenshot_add">Adjuntar captura de pantalla</string>
     <string name="screenshot_remove">Quitar captura de pantalla</string>
     <string name="screenshot_unavailable">Captura de pantalla no disponible</string>
     <string name="screenshot_prepare_failed">No se pudo preparar la captura. Probá de nuevo.</string>
     <string name="understand_share_label">Entender con Insto</string>
+    <string name="share_to_agent_label">Enviar al agente (Insto)</string>
 </resources>

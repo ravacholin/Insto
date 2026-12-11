@@ -143,11 +143,11 @@ class PhoneCommandParser(private val calendarNow: () -> java.util.Calendar = { j
       return PhoneRoute.Unsupported("Ese pedido del teléfono todavía no está disponible. Podés abrir el Reloj o los ajustes para completarlo.")
     }
     if (PhoneCommandParserPatterns.r16.containsMatchIn(s)) {
-      return PhoneRoute.Unsupported("Reconocí un pedido del teléfono, pero no todos sus detalles. No se envió a Instinct. Podés reformularlo.", recoverable = true, reason = RejectionReason.NOT_UNDERSTOOD)
+      return PhoneRoute.Unsupported("Reconocí un pedido del teléfono, pero no todos sus detalles. No se envió a ${AgentIdentity.current}. Podés reformularlo.", recoverable = true, reason = RejectionReason.NOT_UNDERSTOOD)
     }
     if (requestHeadStart(original) != 0 &&
       PhoneCommandParserPatterns.r17.containsMatchIn(s)) {
-      return PhoneRoute.Unsupported("Reconocí un pedido del teléfono, pero no todos sus detalles. No se envió a Instinct. Podés reformularlo.", recoverable = true, reason = RejectionReason.NOT_UNDERSTOOD)
+      return PhoneRoute.Unsupported("Reconocí un pedido del teléfono, pero no todos sus detalles. No se envió a ${AgentIdentity.current}. Podés reformularlo.", recoverable = true, reason = RejectionReason.NOT_UNDERSTOOD)
     }
     return PhoneRoute.Instinct
   }

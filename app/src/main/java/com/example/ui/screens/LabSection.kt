@@ -104,7 +104,7 @@ internal fun LabSection(onMessage: (String) -> Unit) {
   }
 
   SettingsDescription("Convertí errores reales en casos que se pueden reproducir. La simulación interpreta la frase " +
-    "como el panel, pero se detiene antes de ejecutar: no toca el teléfono, ni Instinct, ni lo que aprendiste.")
+    "como el panel, pero se detiene antes de ejecutar: no toca el teléfono, ni ${com.example.phone.AgentIdentity.current}, ni lo que aprendiste.")
 
   // Try a phrase.
   OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth().testTag("lab_phrase"), singleLine = true,
@@ -282,7 +282,7 @@ private fun CaseDetail(case: LabCase, busy: Boolean, onReplay: () -> Unit, onExp
     // Defining the expectation: by meaning, never by the card's text.
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
       TextButton(onClick = { onExpect(LabOutcome(LabDecision.REJECTED)) }) { Text("Esperado: rechazo") }
-      TextButton(onClick = { onExpect(LabOutcome(LabDecision.INSTINCT)) }) { Text("Esperado: Instinct") }
+      TextButton(onClick = { onExpect(LabOutcome(LabDecision.INSTINCT)) }) { Text("Esperado: ${com.example.phone.AgentIdentity.current}") }
     }
     OutlinedTextField(other, { other = it }, Modifier.fillMaxWidth(), singleLine = true,
       label = { Text("Esperado: lo que Insto entiende con…") })

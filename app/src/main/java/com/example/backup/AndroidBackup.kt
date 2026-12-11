@@ -180,7 +180,7 @@ object AndroidBackup {
       .distinct().count { runCatching { app.packageManager.getPackageInfo(it, 0) }.isFailure }
     if (missingApps > 0) items += "$missingApps frases abren apps que no están instaladas; se usan cuando las instales."
     if (com.example.phone.InstinctReactivation.pending(app) != null)
-      items += "Instinct quedó configurado pero apagado en este teléfono: tocá «Reactivar Instinct en este teléfono» en Ajustes → Propuestas de Instinct."
+      items += "${com.example.phone.AgentIdentity.current} quedó configurado pero apagado en este teléfono: tocá «Reactivar ${com.example.phone.AgentIdentity.current} en este teléfono» en Ajustes → Propuestas de ${com.example.phone.AgentIdentity.current}."
     return items
   }
 }

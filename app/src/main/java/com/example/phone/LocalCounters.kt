@@ -15,7 +15,7 @@ object LocalCounters {
     ACCESSIBILITY_EVENTS("accessibility.events", "Eventos de accesibilidad recibidos"),
     POLL_PANEL("poll.panel", "Sondeos del buzón al abrir el panel"),
     POLL_APP_OPENED("poll.app_opened", "Sondeos del buzón al abrir Insto"),
-    POLL_NOTIFICATION("poll.notification", "Sondeos del buzón por una notificación de Instinct"),
+    POLL_NOTIFICATION("poll.notification", "Sondeos del buzón por una notificación de Slack"),
     POLL_DOORBELL("poll.doorbell", "Sondeos del buzón por el timbre"),
     POLL_BACKUP("poll.backup", "Sondeos del buzón de respaldo"),
     POLL_SKIPPED_DOORBELL("poll.skipped_doorbell", "Sondeos del panel evitados por el timbre sano"),
@@ -63,10 +63,10 @@ object LocalCounters {
     TRANSCRIPTION_LIVE_FALLBACK("transcription.live_fallback", "Grabaciones que pasaron de Live a la cadena de respaldo"),
     TRANSCRIPTION_LOCAL_SELECTED("transcription.local_selected", "Transcripciones locales por elección (sin subir audio)"),
     // The Instinct choice shown before Gemini answers (docs/releases/Unreleased.md, «Menos espera»).
-    EARLY_INSTINCT_SHOWN("early_instinct.shown", "Elecciones de Instinct mostradas antes de Gemini"),
-    EARLY_INSTINCT_SENT("early_instinct.sent", "Enviadas a Instinct antes de que terminara Gemini (Gemini cancelado)"),
-    EARLY_INSTINCT_REPLACED("early_instinct.replaced", "Elecciones de Instinct con una acción del teléfono ofrecida"),
-    EARLY_INSTINCT_LOCAL_RUN("early_instinct.local_run", "Acciones del teléfono elegidas desde la elección de Instinct"),
+    EARLY_INSTINCT_SHOWN("early_instinct.shown", "Elecciones del agente mostradas antes de Gemini"),
+    EARLY_INSTINCT_SENT("early_instinct.sent", "Enviadas al agente antes de que terminara Gemini (Gemini cancelado)"),
+    EARLY_INSTINCT_REPLACED("early_instinct.replaced", "Elecciones del agente con una acción del teléfono ofrecida"),
+    EARLY_INSTINCT_LOCAL_RUN("early_instinct.local_run", "Acciones del teléfono elegidas desde la elección del agente"),
     // An extraction started alongside Groq's confirmation and thrown away because Groq did not confirm.
     EXTRACTION_DISCARDED_UNVERIFIED("extraction.discarded_unverified", "Extracciones descartadas porque Groq no confirmó"),
     // Which source answered each weather query (docs/WEATHER-SMN.md, «Indicador de fuente»). Counts only.

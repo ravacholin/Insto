@@ -274,7 +274,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
               "rechazos por contenido · ${row.technicalFailures} fallos técnicos", style = MaterialTheme.typography.bodySmall)
           }
           rows.entries.firstOrNull { it.key.id == "instinct.publication" }?.value?.let { row ->
-            Text("Acuses de Instinct: ${row.successes} lotes confirmados · ${row.failures} fallos", style = MaterialTheme.typography.bodySmall)
+            Text("Acuses de ${com.example.phone.AgentIdentity.current}: ${row.successes} lotes confirmados · ${row.failures} fallos", style = MaterialTheme.typography.bodySmall)
           }
           VoiceLatencySection()
           LocalCountersSection()

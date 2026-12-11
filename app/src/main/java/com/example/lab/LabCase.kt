@@ -15,7 +15,7 @@ enum class LabKind(val label: String) {
   WRONG_TRANSCRIPTION("Transcripción incorrecta"),
   WRONG_INTENT("Intención equivocada"),
   REJECTED_BY_VALIDATION("Rechazada por validación"),
-  NEEDLESS_INSTINCT("Enviada a Instinct sin necesidad"),
+  NEEDLESS_INSTINCT("Enviada al agente sin necesidad"),
   FAILED("Fallida"),
   UNCERTAIN("Incierta"),
   WRONG_EXECUTION("Mal ejecutada"),
@@ -47,7 +47,7 @@ enum class LabDecision(val label: String) {
   /** A read answered on the phone (SMN, agenda, battery). */
   QUERY("consulta"),
   /** Sent to Instinct. */
-  INSTINCT("Instinct"),
+  INSTINCT("Agente"),
   REJECTED("rechazo"),
   CLARIFICATION("aclaración"),
   /** A provider failed (network, quota): no decision. */
