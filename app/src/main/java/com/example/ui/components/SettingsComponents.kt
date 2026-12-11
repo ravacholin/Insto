@@ -197,10 +197,12 @@ fun <T> SettingsChoices(
   label: (T) -> String,
   description: (T) -> String? = { null },
   itemModifier: (T) -> Modifier = { Modifier },
+  enabled: (T) -> Boolean = { true },
 ) {
   Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
     options.forEach { option ->
       val isSelected = option == selected
+      val isEnabled = enabled(option)
       Surface(
         shape = MaterialTheme.shapes.small,
         color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
@@ -210,12 +212,13 @@ fun <T> SettingsChoices(
       ) {
         Row(
           Modifier.fillMaxWidth().then(itemModifier(option))
-            .selectable(isSelected, role = Role.RadioButton, onClick = { onSelect(option) })
+            .selectable(isSelected, enabled = isEnabled, role = Role.RadioButton, onClick = { onSelect(option) })
+            .graphicsLayer { alpha = if (isEnabled) 1f else 0.5f }
             .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
           horizontalArrangement = Arrangement.spacedBy(10.dp),
           verticalAlignment = Alignment.CenterVertically,
         ) {
-          RadioButton(selected = isSelected, onClick = null)
+          RadioButton(selected = isSelected, onClick = null, enabled = isEnabled)
           Column(Modifier.weight(1f)) {
             Text(label(option), style = MaterialTheme.typography.bodyLarge)
             description(option)?.let { SettingsDescription(it) }

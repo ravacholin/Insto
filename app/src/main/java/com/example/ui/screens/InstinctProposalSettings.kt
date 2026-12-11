@@ -76,6 +76,7 @@ fun InstinctProposalSettingsSection(@Suppress("UNUSED_PARAMETER") contact: Pinne
   val enabled = remember(revision) { settings.isEnabled() }
   val replyMode = remember(revision) { settings.replyMode() }
   val channel = remember(revision) { settings.channel() }
+  val agentChannel = remember(revision) { settings.agentChannel() }
   val listenerEnabled = remember(revision) {
     NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
   }
@@ -105,8 +106,12 @@ fun InstinctProposalSettingsSection(@Suppress("UNUSED_PARAMETER") contact: Pinne
       Text("Canal de estados", style = MaterialTheme.typography.bodyLarge)
       SettingsDescription("Por dónde van esas respuestas. «Bitácora» las anota en una planilla de Google, a través de tu Apps " +
         "Script, y no escribe nada en Slack. Las órdenes siguen llegando por Slack.")
+      if (agentChannel) SettingsDescription("Insto le escribe a $agent en un canal de Slack: ahí cada mensaje nuevo " +
+        "puede despertarlo, y sus tareas por evento tienen tope. Por eso los acuses van solo a la bitácora. Las " +
+        "respuestas a sus preguntas sí van al hilo, además de la bitácora.")
       SettingsChoices(InstinctAckChannel.entries, channel, { settings.setChannel(it); revision++ }, label = ::channelLabel,
-        itemModifier = { Modifier.testTag("instinct_channel_${it.name.lowercase()}") })
+        itemModifier = { Modifier.testTag("instinct_channel_${it.name.lowercase()}") },
+        enabled = { !agentChannel || !it.usesChat })
       if (channel.usesLog) InstinctLogConfiguration(revision) { revision++ }
       InstinctStateSection(revision) { revision++ }
       InstinctDeviceCapabilitiesSection(revision) { revision++ }

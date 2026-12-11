@@ -229,6 +229,8 @@ internal object InstinctQuestionNotifications {
 
   private fun completed(context: Context, id: String, outcome: QuestionOutcome) {
     InstinctLog.questionCompleted(context)
+    // 1.67.1: with «Canal de Slack», the Dot also gets the answer in the question's thread.
+    DotQuestionReply.send(context, id)
     // A plan waiting for this answer goes on, off this lock (1.23.0).
     InstinctPlanEngine.questionSettled(context, id)
     context.getSystemService(NotificationManager::class.java)?.cancel(id, NOTIFICATION_ID)

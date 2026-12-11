@@ -109,8 +109,8 @@ object SlackAgentTransport : AgentTransport {
 
   /** The app's deep link first, the web client after. Pure. */
   fun chatUris(config: DotSlackConfig): List<String> = listOf(
-    "slack://channel?team=${config.teamId}&id=${config.dmChannelId}",
-    "https://app.slack.com/client/${config.teamId}/${config.dmChannelId}",
+    "slack://channel?team=${config.teamId}&id=${config.channelId}",
+    "https://app.slack.com/client/${config.teamId}/${config.channelId}",
   )
 
   /** The notice after copying the prepared text. */

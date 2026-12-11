@@ -1,3 +1,31 @@
+# Insto 1.67.1
+
+Versión Android 98. El Dot ignora en su chat directo los mensajes que publica una app, y los de Insto salen marcados
+así (`bot_id`, `app_id`, `bot_profile` «Insto»). En un canal donde está y que le pediste vigilar, sí los lee.
+
+Qué cambia para vos:
+
+- **Ajustes → Agente → Slack y tu Dot → «Dónde le escribe Insto»:** «Chat directo» (como en 1.67.0) o «Canal de
+  Slack». Pegás el enlace del canal (`…/archives/C…`) o su ID; Insto lo prueba con Slack antes de guardarlo y explica
+  qué falta si no lo ve («¿lo creaste con esta cuenta y estás adentro?») o si falta el permiso `groups:history`.
+  «Copiar pedido para el Dot» copia el texto para pegarle en ChatGPT; «Mandar un mensaje de prueba» va al canal.
+- **Con canal, todo va al canal:** pedidos, archivos, instrucciones enviadas por Slack, «Abrir el chat» y la lectura
+  de órdenes (historial del canal y los hilos que abrió Insto). Al cambiar de conversación la lectura arranca
+  «ahora»: el historial viejo del canal nunca se toma como orden.
+- **Menos despertares del Dot:** con canal los acuses van solo a la bitácora (Slack y Ambos se ven deshabilitados, con
+  la explicación; tu elección vuelve con «Chat directo»). Las respuestas a «Instinct pregunta» sí van al hilo de la
+  pregunta (`#insto-respuesta …`), además de la bitácora.
+- **Filtro de autor igual que antes:** solo cuentan los mensajes del Dot. Lo que publica Insto en el canal nunca es
+  una orden ni una respuesta.
+- **Manifiesto de Slack:** suma `groups:history` y `groups:read`. Hay que reinstalar la app de Slack y, si cambió,
+  volver a pegar el token. Pasos en docs/DOT-SLACK.md, «Usar un canal (recomendado)».
+
+Pruebas: JVM en `DotSlackTest` (configuración con y sin `agent_channel_id`, `channelId`, ID desde enlace, cursor al
+cambiar de canal, acuses a bitácora, filtro de autor en el canal, respuestas a preguntas y `chatUris`).
+
+Pendiente de verificar en un teléfono: guardar el canal, el pedido copiado, la prueba al canal y que el Dot conteste
+en el hilo.
+
 # Insto 1.67.0
 
 Versión Android 97. **Protocolo Insto v11.** El agente remoto se muda de Instinct (WhatsApp) a tu Dot de OpenAI, por

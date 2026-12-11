@@ -294,7 +294,7 @@ object DotOutbox {
   private fun postPart(slack: SlackApi, config: DotSlackConfig, item: DotOutboxItem): DotOutboxPolicy.Result {
     val parts = SlackText.chunks(SlackText.escape(item.text.orEmpty()))
     val part = parts.getOrNull(item.sentParts) ?: return DotOutboxPolicy.Result.Sent(item.ts.orEmpty())
-    return when (val sent = slack.post(config.dmChannelId, part, item.partId(item.sentParts), item.threadTs)) {
+    return when (val sent = slack.post(config.channelId, part, item.partId(item.sentParts), item.threadTs)) {
       is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent(sent.value)
       is SlackApi.Result.Err -> DotOutboxPolicy.Result.Failed(sent.error)
     }
@@ -308,7 +308,7 @@ object DotOutbox {
     }
     slack.uploadBytes(target.url, source, item.mimeType ?: "application/octet-stream")?.let { return DotOutboxPolicy.Result.Failed(it) }
     val comment = item.text?.let { SlackText.escape(it).take(SlackText.MAX_CHARS) }
-    return when (val done = slack.completeUpload(target.fileId, item.fileName ?: item.uploadName, config.dmChannelId, comment, item.threadTs)) {
+    return when (val done = slack.completeUpload(target.fileId, item.fileName ?: item.uploadName, config.channelId, comment, item.threadTs)) {
       is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent("")
       // A doubtful completion is searched by the file's unique name before anything is uploaded again.
       is SlackApi.Result.Err -> DotOutboxPolicy.Result.Failed(done.error)
@@ -319,11 +319,11 @@ object DotOutbox {
   private fun find(slack: SlackApi, config: DotSlackConfig, item: DotOutboxItem): Pair<Boolean, String?>? {
     val from = item.createdAt - 60_000L
     if (item.file != null) {
-      val files = (slack.files(config.dmChannelId, config.myUserId, from) as? SlackApi.Result.Ok)?.value ?: return null
+      val files = (slack.files(config.channelId, config.myUserId, from) as? SlackApi.Result.Ok)?.value ?: return null
       return (files.any { it.name == item.uploadName }) to null
     }
-    val page = when (val read = if (item.threadTs != null) slack.replies(config.dmChannelId, item.threadTs, SlackText.ts(from))
-      else slack.history(config.dmChannelId, SlackText.ts(from), allMetadata = true)) {
+    val page = when (val read = if (item.threadTs != null) slack.replies(config.channelId, item.threadTs, SlackText.ts(from))
+      else slack.history(config.channelId, SlackText.ts(from), allMetadata = true)) {
       is SlackApi.Result.Ok -> read.value
       is SlackApi.Result.Err -> return null
     }

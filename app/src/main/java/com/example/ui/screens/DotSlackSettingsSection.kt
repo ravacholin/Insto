@@ -23,11 +23,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.phone.AgentIdentity
 import com.example.phone.DotMigration
+import com.example.phone.DotSlackChannel
 import com.example.phone.DotSlackSettings
 import com.example.phone.DotSlackSetup
 import com.example.phone.InstinctProposalCenter
 import com.example.phone.SlackErrors
 import com.example.phone.SlackError
+import com.example.ui.components.SettingsChoices
 import com.example.ui.components.SettingsDescription
 import com.example.ui.theme.OutlinedButton
 import com.example.ui.theme.TextButton
@@ -40,7 +42,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Ajustes → Agente → «Slack y tu Dot» (1.67.0): the User OAuth Token (only ever shown masked), «Probar conexión» and
- * the choice of the Dot among the workspace's bots, «Mandar un mensaje de prueba» and «Mudar Insto a <nombre>».
+ * the choice of the Dot among the workspace's bots, «Dónde le escribe Insto» (1.67.1: the DM or a channel),
+ * «Mandar un mensaje de prueba» and «Mudar Insto a <nombre>».
  * Every network call runs off the main thread. See docs/DOT-SLACK.md.
  */
 @Composable
@@ -54,6 +57,8 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
   var notice by remember { mutableStateOf<String?>(null) }
   var ready by remember { mutableStateOf<DotSlackSetup.Probe.Ready?>(null) }
   var confirmMove by remember { mutableStateOf(false) }
+  var channelInput by remember { mutableStateOf("") }
+  var pickChannel by remember { mutableStateOf(false) }
   val masked = remember(revision) { settings.maskedToken() }
   val config = remember(revision) { settings.config() }
   val migration = remember(revision) { DotMigration.state(context) }
@@ -64,7 +69,7 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
   }
 
   Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("dot_slack_settings")) {
-    SettingsDescription("Insto habla con tu agente por un mensaje directo de Slack, con tu propio usuario. Pegá el " +
+    SettingsDescription("Insto habla con tu agente por Slack (un canal o el mensaje directo), con tu propio usuario. Pegá el " +
       "User OAuth Token de la app de Insto en tu espacio de trabajo (empieza con xoxp-). Se guarda cifrado en este " +
       "teléfono y nunca se muestra entero.")
     SettingsDescription("Token: $masked")
@@ -111,13 +116,56 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
     }
 
     if (config != null) {
-      SettingsDescription("Agente: «${config.dotName}» · chat directo guardado.")
+      SettingsDescription("Agente: «${config.dotName}» · " +
+        if (config.usesChannel) "canal ${config.agentChannelName?.let { "#$it" } ?: config.channelId}." else "chat directo guardado.")
+      Text("Dónde le escribe Insto", style = MaterialTheme.typography.bodyLarge)
+      SettingsDescription("${config.dotName} no lee los mensajes que publica una app en su chat directo. En un canal " +
+        "donde esté ${config.dotName} sí los lee, si le pedís en ChatGPT que trate cada mensaje nuevo del canal como un pedido tuyo.")
+      val channelMode = config.usesChannel || pickChannel
+      SettingsChoices(listOf(false, true), channelMode, { wantsChannel ->
+        if (!wantsChannel) {
+          pickChannel = false
+          if (config.usesChannel) {
+            busy = true
+            scope.launch {
+              withContext(Dispatchers.IO) { runCatching { DotSlackSetup.useDirectMessage(context) } }
+              busy = false; notice = "Insto vuelve a escribirle a ${config.dotName} por el chat directo."; changed()
+            }
+          }
+        } else pickChannel = true
+      }, label = { if (it) "Canal de Slack" else "Chat directo" },
+        itemModifier = { Modifier.testTag(if (it) "dot_slack_where_channel" else "dot_slack_where_dm") },
+        enabled = { !busy })
+      if (channelMode) {
+        SettingsDescription("Pegá el enlace del canal (en Slack: el nombre del canal → Copiar enlace) o su ID (empieza con " +
+          "C). ${config.dotName} tiene que estar en el canal.")
+        OutlinedTextField(value = channelInput, onValueChange = { channelInput = it.trim() }, singleLine = true,
+          label = { Text("Enlace o ID del canal") }, modifier = Modifier.fillMaxWidth().testTag("dot_slack_channel"))
+        OutlinedButton(enabled = !busy && channelInput.isNotEmpty(), onClick = {
+          busy = true; notice = "Revisando el canal…"
+          scope.launch {
+            val error = withContext(Dispatchers.IO) {
+              runCatching { DotSlackSetup.useChannel(context, channelInput) }.getOrElse { "No se pudo revisar el canal." }
+            }
+            busy = false
+            if (error == null) { channelInput = ""; pickChannel = false }
+            notice = error ?: "Listo: Insto le escribe a ${config.dotName} en el canal. Copiá el pedido para ${config.dotName} y mandá la prueba."
+            changed()
+          }
+        }, modifier = Modifier.testTag("dot_slack_channel_save")) { Text("Guardar canal") }
+        if (config.usesChannel) OutlinedButton(enabled = !busy, onClick = {
+          context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(
+            android.content.ClipData.newPlainText("Pedido para ${config.dotName}", DotSlackChannel.dotRequest(config.agentChannelName)))
+          notice = "Pedido copiado: pegáselo a ${config.dotName} en ChatGPT."
+        }, modifier = Modifier.testTag("dot_slack_copy_request")) { Text("Copiar pedido para el Dot") }
+      }
       OutlinedButton(enabled = !busy, onClick = {
         busy = true; notice = "Mandando…"
         scope.launch {
           val error = withContext(Dispatchers.IO) { runCatching { DotSlackSetup.testMessage(context) }.getOrElse { "No se pudo mandar." } }
           busy = false
-          notice = error ?: "Mensaje de prueba enviado a ${config.dotName}. Si responde, Insto lo va a ver en el diagnóstico."
+          notice = error ?: ("Mensaje de prueba enviado " + (if (config.usesChannel) "al canal" else "a ${config.dotName}") +
+            ". Si ${config.dotName} responde, Insto lo va a ver en el diagnóstico.")
           changed()
         }
       }, modifier = Modifier.testTag("dot_slack_test_message")) { Text("Mandar un mensaje de prueba") }

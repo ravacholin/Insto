@@ -20,6 +20,14 @@ enum class InstinctAckChannel {
   val usesLog: Boolean get() = this != SLACK
 
   companion object {
+    /**
+     * 1.67.1: with «Canal de Slack» every message of Insto may wake the Dot (its event tasks are capped), so the
+     * acknowledgements go to the log only: SLACK is read as BITACORA and AMBOS keeps only the log. The stored
+     * choice is kept and comes back with «Chat directo».
+     */
+    fun effective(stored: InstinctAckChannel, agentChannel: Boolean): InstinctAckChannel =
+      if (agentChannel) BITACORA else stored
+
     fun parse(name: String?): InstinctAckChannel? = when (name?.trim()) {
       "WHATSAPP", SLACK.name -> SLACK
       BITACORA.name -> BITACORA
