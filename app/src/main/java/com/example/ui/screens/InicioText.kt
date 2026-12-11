@@ -164,10 +164,30 @@ internal object InicioText {
 
   /** 1.66.0: the Bitácora's own marks; the hand-off keeps its drawn arrow (null here). */
   fun statusGlyph(status: com.example.ui.RecentActions.Status): String? = when (status) {
-    com.example.ui.RecentActions.Status.DONE -> "●"
+    com.example.ui.RecentActions.Status.DONE -> "✓"
     com.example.ui.RecentActions.Status.HANDED_OFF -> null
     com.example.ui.RecentActions.Status.FAILED -> "✕"
     com.example.ui.RecentActions.Status.UNKNOWN -> "◌"
+  }
+
+  /**
+   * 1.67.0: the Bitácora's second line, where the action went: «Música», «Reloj», «Calendario». Null for what has no
+   * clear place ([com.example.ui.ActionIcon.OTHER]).
+   */
+  fun logSource(icon: com.example.ui.ActionIcon): String? = when (icon) {
+    com.example.ui.ActionIcon.TIMER, com.example.ui.ActionIcon.ALARM -> "Reloj"
+    com.example.ui.ActionIcon.VOLUME -> "Volumen"
+    com.example.ui.ActionIcon.BRIGHTNESS -> "Pantalla"
+    com.example.ui.ActionIcon.TORCH -> "Linterna"
+    com.example.ui.ActionIcon.MEDIA -> "Música"
+    com.example.ui.ActionIcon.MODE -> "Modos"
+    com.example.ui.ActionIcon.EVENT, com.example.ui.ActionIcon.CALENDAR -> "Calendario"
+    com.example.ui.ActionIcon.WEATHER -> "Clima"
+    com.example.ui.ActionIcon.APP -> "Apps"
+    com.example.ui.ActionIcon.MAP -> "Mapas"
+    com.example.ui.ActionIcon.REMOTE -> "Control remoto"
+    com.example.ui.ActionIcon.ROUTINE -> "Rutina"
+    com.example.ui.ActionIcon.OTHER -> null
   }
 
   /** A log row for TalkBack, in reading order (1.65.0): «Linterna encendida, 18:05, Hecho, 3 veces». */

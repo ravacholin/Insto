@@ -496,10 +496,11 @@ private fun groupOptions(
 }
 
 /**
- * A log row in Inicio (1.65.0): flat, its time hanging in a 48 dp column, the title in bodyMedium and Paper and under it
- * the state in mono («OK», «↗ ENVIADO», «FALLÓ» in Signal, «SIN VERIFICAR»), the count and «FIJADA» in labelSmall,
- * Ash. On the right the main action as plain text and «···» (48 dp) for the rest, in Inicio's sheet. A repeated row
- * opens its runs with «+ 3 ejecuciones» / «− ocultar». TalkBack reads the row as title, time, state.
+ * A log row in Inicio (1.65.0; 1.67.0 as an editorial list): flat between 1 dp hairlines, its time hanging in mono and
+ * Ash, the title in titleMedium and Paper, under it where the action went («Música», «Reloj») in Fog with the count
+ * and «FIJADA», and on the right its state as a mark over a word («✓ / OK», «↗ / ENVIADO», «✕ / FALLÓ» in Signal).
+ * Touching the row opens its options in Inicio's sheet, the main action («Repetir», «Reintentar») first. A repeated
+ * row opens its runs with «+ 3 ejecuciones» / «− ocultar». TalkBack reads the row as title, time, state.
  */
 @Composable
 private fun InicioRecentRow(
@@ -510,48 +511,55 @@ private fun InicioRecentRow(
   var menu by remember { mutableStateOf(false) }
   var expanded by rememberSaveable(group.id) { mutableStateOf(false) }
   val pinned = group.pinnedRoutineId != null
+  val primary = group.primary
+  val canRun = enabled && !leaving && (primary != RecentActions.Primary.EDIT || group.fields.isNotEmpty())
+  val options = buildList {
+    add(MenuOption(primary.label, enabled = canRun, tag = "overlay_recent_${primary.name.lowercase()}") {
+      when (primary) {
+        RecentActions.Primary.REPEAT, RecentActions.Primary.RETRY -> callbacks.onRepeat(group.id)
+        RecentActions.Primary.CHECK -> callbacks.onCheck(group.id)
+        RecentActions.Primary.EDIT -> onEdit()
+      }
+    })
+    addAll(groupOptions(group, enabled, callbacks, expanded, onDetail, { expanded = !expanded }, onEdit)
+      .filterNot { primary == RecentActions.Primary.EDIT && it.tag == "overlay_recent_edit" })
+  }
+  val source = InicioText.logSource(group.icon)
+  val extras = buildList {
+    if (group.count > 1) add("×${group.count}")
+    if (group.stale) add("SU FECHA YA PASÓ")
+    if (pinned) add("FIJADA")
+  }
   Column(Modifier.fillMaxWidth().testTag("overlay_recent_item")) {
-    InicioTimedRow(
-      time = group.time,
-      description = InicioText.logRow(group.title, group.time, group.status.label, group.count, group.stale, pinned),
-      trailing = {
-        val primary = group.primary
-        val canRun = enabled && !leaving && (primary != RecentActions.Primary.EDIT || group.fields.isNotEmpty())
-        TextButton(onClick = {
-          when (primary) {
-            RecentActions.Primary.REPEAT, RecentActions.Primary.RETRY -> callbacks.onRepeat(group.id)
-            RecentActions.Primary.CHECK -> callbacks.onCheck(group.id)
-            RecentActions.Primary.EDIT -> onEdit()
+    Box {
+      InicioTimedRow(
+        time = group.time,
+        description = InicioText.logRow(group.title, group.time, group.status.label, group.count, group.stale, pinned),
+        modifier = Modifier.heightIn(min = 64.dp)
+          .clickable(enabled = !leaving, role = Role.Button, onClickLabel = "Opciones de ${group.title}") {
+            if (onOptions != null) onOptions(group.title, options) else menu = true
           }
-        }, enabled = canRun, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_recent_${primary.name.lowercase()}")) {
-          Text(primary.label)
+          .padding(vertical = InicioSpacing.compact)
+          .testTag("overlay_recent_menu"),
+        trailing = { InicioStatusMark(group.status, Modifier.padding(start = InicioSpacing.row)) },
+      ) {
+        Text(group.title, style = type.titleMedium, color = InicioInk.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (source != null || extras.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
+          source?.let {
+            Text(it, style = type.bodyMedium, color = InicioInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+              modifier = Modifier.weight(1f, fill = false))
+          }
+          if (extras.isNotEmpty()) Text(extras.joinToString(" · "), style = type.labelSmall, color = InicioInk.meta,
+            maxLines = 1, modifier = Modifier.padding(start = if (source != null) InicioSpacing.compact else 0.dp))
         }
-        Box {
-          val options = groupOptions(group, enabled, callbacks, expanded, onDetail, { expanded = !expanded }, onEdit)
-          Box(Modifier.size(48.dp)
-            .clickable(enabled = !leaving, role = Role.Button) {
-              if (onOptions != null) onOptions(group.title, options) else menu = true
-            }
-            .semantics { contentDescription = "Más opciones de ${group.title}" }
-            .testTag("overlay_recent_menu"), contentAlignment = Alignment.Center) {
-            Text("···", style = type.labelMedium, color = InicioInk.secondary, modifier = Modifier.clearAndSetSemantics {})
-          }
-          if (onOptions == null) DropdownMenu(expanded = menu && !leaving, onDismissRequest = { menu = false }) {
-            options.forEach { option ->
-              DropdownMenuItem(text = { Text(option.label) }, enabled = option.enabled,
-                onClick = { menu = false; option.onClick() },
-                modifier = if (option.tag != null) Modifier.testTag(option.tag) else Modifier)
-            }
-          }
+      }
+      if (onOptions == null) DropdownMenu(expanded = menu && !leaving, onDismissRequest = { menu = false }) {
+        options.forEach { option ->
+          DropdownMenuItem(text = { Text(option.label) }, enabled = option.enabled,
+            onClick = { menu = false; option.onClick() },
+            modifier = if (option.tag != null) Modifier.testTag(option.tag) else Modifier)
         }
-      },
-    ) {
-      Text(group.title, style = type.bodyMedium, color = InicioInk.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-      InicioStatusLine(group.status, buildList {
-        if (group.count > 1) add("×${group.count}")
-        if (group.stale) add("SU FECHA YA PASÓ")
-        if (pinned) add("FIJADA")
-      })
+      }
     }
     if (group.count > 1) Text(InicioText.runsToggle(group.count, expanded), style = type.labelSmall, color = InicioInk.meta,
       modifier = Modifier.padding(start = InicioSpacing.hours).heightIn(min = 48.dp)
@@ -564,6 +572,28 @@ private fun InicioRecentRow(
         InicioStatusLine(run.status, emptyList())
       }
     }
+  }
+}
+
+/**
+ * 1.67.0: a log row's state on its right edge, a mark over its word in mono: «✓» over «OK», the drawn «↗» over
+ * «ENVIADO», «✕» over «FALLÓ» (Signal), «◌» over «SIN VERIFICAR». Never colour alone. Read with the row.
+ */
+@Composable
+private fun InicioStatusMark(status: RecentActions.Status, modifier: Modifier = Modifier) {
+  val style = MaterialTheme.typography.labelSmall
+  val color = when (status) {
+    RecentActions.Status.FAILED -> MaterialTheme.colorScheme.error
+    RecentActions.Status.DONE -> InicioInk.secondary
+    else -> InicioInk.meta
+  }
+  Column(modifier.clearAndSetSemantics {}.testTag("inicio_log_status"), horizontalAlignment = Alignment.End,
+    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    if (status == RecentActions.Status.HANDED_OFF) {
+      val size = with(androidx.compose.ui.platform.LocalDensity.current) { style.fontSize.toDp() }
+      InstoGlyphs.ArrowUpRight(null, tint = color, size = size)
+    } else InicioText.statusGlyph(status)?.let { Text(it, style = style, color = color) }
+    Text(InicioText.statusMark(status), style = style, color = color, maxLines = 1)
   }
 }
 

@@ -272,7 +272,7 @@ fun InicioScreen(
             when (tab) {
               InicioTab.INICIO -> MainSection(rows, viewModel, assistant, active, resumed, date, signals, decisionsChanged,
                 changed = { decisionsChanged++ }, motion = motion, reduced = reduced, destination = destination,
-                badges = badges, clock = clock)
+                badges = badges, clock = clock, list = lists[page])
               InicioTab.NOTAS -> NotesSection(rows, notes)
               InicioTab.RUTINAS -> RoutinesSection(rows, viewModel, assistant, active, resumed)
               InicioTab.INSTINCT -> InstinctSection(rows, active, resumed, decisionsChanged, clock, badges,
@@ -600,6 +600,7 @@ private fun MainSection(
   rows: InicioRows, viewModel: MainViewModel, assistant: State<FloatingAssistantState>, active: Boolean,
   resumed: Int, date: LocalDate, signals: InicioSignals, decisionsChanged: Int, changed: () -> Unit,
   motion: PanelMotion, reduced: Boolean, destination: String?, badges: InicioBadges, clock: State<Long>,
+  list: LazyListState? = null,
 ) {
   val day = rememberDay(active, resumed, date, signals)
   val history by viewModel.inicioHistory.collectAsStateWithLifecycle()
@@ -619,7 +620,13 @@ private fun MainSection(
   rows.row("day", cascade = false, gap = false) {
     // 1.65.0: the day's own rule and rain read what HOY and AHORA already have; nothing new is read for them.
     Box(Modifier.inicioExpand(motion, reduced)) {
-      DayHeader(viewModel, day, date, temperature, clock, now, activity = now.isNotEmpty())
+      // 1.67.0: the cover recedes as the list leaves it; read while drawing, so scrolling recomposes nothing.
+      val scroll = list?.let { state ->
+        remember(state) {
+          { if (state.firstVisibleItemIndex == 0) state.firstVisibleItemScrollOffset.toFloat() else Float.MAX_VALUE }
+        }
+      }
+      DayHeader(viewModel, day, date, temperature, clock, now, activity = now.isNotEmpty(), scroll = scroll)
     }
   }
   val pending by remember(assistant) { derivedStateOf { assistant.value.pendingRequest } }
