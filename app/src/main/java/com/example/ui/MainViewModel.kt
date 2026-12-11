@@ -249,6 +249,10 @@ data class FloatingAssistantState(
   val contextNote: String? = null,
   /** «Guardá eso como…» (1.48.0): the routine to confirm, step by step ([RoutinePanel]). */
   val routineDraft: RoutineDraft? = null,
+  /** 1.68.0: the Dot's answer to the request sent from this panel ([AgentReplyPanel]). */
+  val agentReply: AgentReplyCard? = null,
+  /** 1.68.0: «<nombre> respondió» while the person was doing something else; it opens [agentReply]. */
+  val agentChip: AgentReplyChip? = null,
 ) {
   val canSelectScreenshot: Boolean
     get() = screenshotAvailable && mode != FloatingMode.SENDING && mode != FloatingMode.AUDIO_READY &&
@@ -515,7 +519,10 @@ class MainViewModel @JvmOverloads constructor(
   private var decidingRequest: Boolean by floatingSession::deciding
   private var floatingPaused: Boolean by floatingSession::paused
 
-  fun resumeFloatingAssistant() { floatingPaused = false }
+  fun resumeFloatingAssistant() {
+    floatingPaused = false
+    agentReplies.resumed()
+  }
 
   /** Tests: the code each remote transcription reports to the Centro de salud (ai.transcription). */
   internal var transcriptionHealthObserver: ((HealthCode) -> Unit)? = null
@@ -547,10 +554,40 @@ class MainViewModel @JvmOverloads constructor(
       }
       override fun asking() = clarification != null || semanticDraft != null ||
         floatingState.value.contactOptions.isNotEmpty() || notesPanel.waiting
-      override fun excluded() = followUpExcluded
+      // 1.68.0: after a send to the agent there is no follow-up, unless the Dot's answer is on screen: then it is a
+      // conversation, and what is said goes to its thread.
+      override fun excluded() = followUpExcluded && !agentReplies.answerShown()
       override fun panelOpen() = !floatingPaused
     })
   }
+  /** 1.68.0: the Dot's answers on the card ([AgentReplyPanel]). */
+  private val agentReplies: AgentReplyPanel by lazy {
+    AgentReplyPanel(getApplication(), viewModelScope, object : AgentReplyPanel.Host {
+      override var state: FloatingAssistantState
+        get() = floatingState.value
+        set(value) { floatingState.value = value }
+      override fun panelOpen() = !floatingPaused
+      override fun speak(text: String, onDone: () -> Unit) =
+        answerSpeech.answer(text, com.example.speech.AnswerKind.AGENT, onDone = onDone)
+      override fun speaking() = answerSpeech.busy
+      override fun afterSpoken() = followUps.afterSpoken()
+      override fun busy(): Boolean {
+        val s = floatingState.value
+        return s.mode == FloatingMode.LISTENING || s.mode == FloatingMode.RECORDING || s.mode == FloatingMode.SENDING ||
+          s.mode == FloatingMode.AUDIO_READY || s.needsConfirmation || s.resultCard != null ||
+          (s.text.isNotBlank() && s.agentReply?.newTopic == true)
+      }
+    })
+  }
+  /** 1.68.0: a capture started with the Dot's answer on the card goes to that conversation's thread. */
+  private var voiceThread: String? = null
+
+  /** «<nombre> respondió»: the card shows that answer. */
+  fun openAgentChip() { followUps.touched(); agentReplies.openChip() }
+  /** «Nuevo tema»: the next request goes outside the Dot's thread. */
+  fun toggleAgentNewTopic() { followUps.touched(); agentReplies.toggleNewTopic() }
+  /** The card's close: the wait ends; the answer stays in Inicio. */
+  fun closeAgentReply() { followUps.touched(); answerSpeech.stop(); agentReplies.closed() }
   /** Chained requests (1.39.0): detection, one confirmation, the run and its «Deshacer» live in [ChainCoordinator]. */
   private val chains: ChainCoordinator by lazy {
     ChainCoordinator(getApplication(), viewModelScope, phoneExecutor, object : ChainCoordinator.Host {
@@ -2934,6 +2971,9 @@ class MainViewModel @JvmOverloads constructor(
     cancelEarlyInterpretation()
     val requested = monotonicClock()
     answerSpeech.stop()
+    // 1.68.0: said under the Dot's answer (by the follow-up or the microphone), it goes to its thread.
+    voiceThread = agentReplies.threadTarget()
+    if (voiceThread == null) agentReplies.closed()
     val captureGeneration = beginRequestWithQuery(com.example.session.SessionState.CAPTURING)
     if (!followUp) clearResultCard()
     approvedQueryText = null
@@ -3144,6 +3184,8 @@ class MainViewModel @JvmOverloads constructor(
 
   fun pauseFloatingAssistant(error: String? = null) {
     floatingPaused = true
+    // 1.68.0: locked or left: the live wait for the Dot ends; its answer is collected later anyway.
+    agentReplies.paused()
     floatingSession.discardSpeculation()
     if (transcribingAudio || decidingRequest) {
       // The request is kept for a retry; its late answer must not apply.
@@ -3265,6 +3307,8 @@ class MainViewModel @JvmOverloads constructor(
     nowPanel.forget()
     followUps.dismissed()
     answerSpeech.stop()
+    agentReplies.closed()
+    voiceThread = null
     com.example.audio.VoiceCaptureAudioFocus.releaseAll()
     contextPanel.detach()
     floatingState.value = floatingState.value.copy(contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null)
@@ -3491,6 +3535,17 @@ class MainViewModel @JvmOverloads constructor(
       sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
       pendingTranscript = transcript
       floatingState.value = floatingState.value.copy(transcript = transcript)
+      voiceThread?.let { thread ->
+        voiceThread = null
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Enviando a ${com.example.phone.AgentIdentity.current}…")
+        dispatchFloatingTextQuery(transcript, onDispatched, thread)
+        if (floatingState.value.error == null) {
+          audio.file.delete()
+          pendingFloatingAudio = null
+          pendingTranscript = null
+        }
+        return@launch
+      }
       if (routingSettings.goesToInstinct(transcript)) {
         dispatchFloatingAudio(audio, onDispatched)
         return@launch
@@ -3804,6 +3859,11 @@ class MainViewModel @JvmOverloads constructor(
       override fun stopCapture() = stopFloatingCapture(discard = true)
       override fun dropSentRequest() = dropSentFloatingRequest()
       override fun refreshNow() = nowPanel.refresh()
+      override fun agentRequestSent(outboxId: String?, text: String, onDispatched: () -> Unit) {
+        if (outboxId == null || floatingPaused) { onDispatched(); return }
+        val session = floatingGeneration
+        viewModelScope.launch { awaitAgentReply(outboxId, text, session, null) }
+      }
     })
   }
 
@@ -3829,6 +3889,9 @@ class MainViewModel @JvmOverloads constructor(
     dropUnlock()
     cancelEarlyInterpretation()
     val text = floatingState.value.text
+    // 1.68.0: under the Dot's answer the field answers in its thread (unless «Nuevo tema»); anything else ends the wait.
+    val thread = agentReplies.threadTarget()
+    if (thread == null) agentReplies.closed()
     resolvePersistedPending()
     val generation = beginRequestWithQuery(com.example.session.SessionState.INTERPRETING)
     clearResultCard()
@@ -3836,6 +3899,11 @@ class MainViewModel @JvmOverloads constructor(
     // Typed text is the person's own: no local-transcription rules, the usual remote interpretation.
     localRequest = null; offlinePipeline = false
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+      if (thread != null) {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a ${com.example.phone.AgentIdentity.current}…")
+        dispatchFloatingTextQuery(text, onDispatched, thread)
+        return@launch
+      }
       if (routingSettings.goesToInstinct(text)) {
         floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a ${com.example.phone.AgentIdentity.current}…")
         dispatchFloatingTextQuery(text, onDispatched)
@@ -3900,16 +3968,37 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun updateVoiceLatency(latency: VoiceLatency) = latencies.updateVoiceLatency(latency)
 
-  private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit) {
+  /**
+   * To the agent. 1.68.0: a request of the person's own text (not something shared from another app) opens a wait for
+   * the Dot's answer and the panel stays, with «Esperando a <nombre>…»; with [thread] it answers in that conversation.
+   */
+  private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit, thread: String? = null) {
     if (offlinePipeline) { needsInternet(); return }
     if (!prepareFloatingAssistantWithPrefs()) return
     val failureMode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING
-    val payload = floatingState.value.sourceContext?.query(text) ?: text
+    val shared = floatingState.value.sourceContext
+    val payload = shared?.query(text) ?: text
     com.example.phone.ActionRepeatMemory.markOther()
-    if (instinctChat.deliver(failureMode) { com.example.phone.AgentTransport.current.send(getApplication(), payload) }) {
+    val session = floatingGeneration
+    var outboxId: String? = null
+    val threadTs = thread?.let { withContext(Dispatchers.IO) { agentReplies.threadTs(it) } }
+    if (instinctChat.deliver(failureMode) {
+        val request = com.example.phone.AgentTransport.current.sendRequest(getApplication(), payload, threadTs)
+        outboxId = request.outboxId
+        request.delivery
+      }) {
       sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
-      finishInstinctDispatch(onDispatched)
+      val id = outboxId
+      if (shared == null && id != null && !floatingPaused) awaitAgentReply(id, text, session, thread.takeIf { threadTs != null })
+      else finishInstinctDispatch(onDispatched)
     }
+  }
+
+  /** The panel stays with the wait for the Dot's answer: the field is empty again, the card says «Esperando…». */
+  private suspend fun awaitAgentReply(outboxId: String, text: String, session: Long, thread: String?) {
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", attachment = null, needsGroqKey = false,
+      needsWhatsAppAccessibility = false, status = null, error = null, answer = null, transcript = null, instinctChoice = null)
+    agentReplies.opened(outboxId, text, session, thread)
   }
 
   private fun finishInstinctDispatch(onDispatched: () -> Unit) {
