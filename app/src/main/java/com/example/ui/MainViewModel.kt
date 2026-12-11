@@ -3310,6 +3310,9 @@ class MainViewModel @JvmOverloads constructor(
       else { floatingSession.discardSpeculation(); null }
     // The Live session of this capture, taken once: its single final transcription is the only one used.
     val live = if (pendingFloatingAudio == null && !attachingScreenshot) liveTranscription.take(floatingGeneration) else null
+    // Cut with the button while the capture still heard voice (background noise keeps it open): what Live showed is
+    // what the person meant, so it is used rather than sending the recording to Transcribe 1.
+    val manualCut = live != null && floatingCapture.snapshot.state == VoiceSessionPolicy.State.RECORDING
     // A kept request done again with Internet: its stored copy is no longer needed (1.43.0).
     if (pendingFloatingAudio != null) resolvePersistedPending()
     val generation = beginRequestWithQuery(com.example.session.SessionState.TRANSCRIBING)
@@ -3368,7 +3371,7 @@ class MainViewModel @JvmOverloads constructor(
           // Live first: its final transcription, or the reason the recording goes to the chain instead.
           var fallback: com.example.speech.LiveResult.Fallback? = null
           val heard = live?.let { taken ->
-            when (val outcome = awaitLiveFinal(taken, audio, latency.endpointMs, sendStarted)) {
+            when (val outcome = awaitLiveFinal(taken, audio, latency.endpointMs, sendStarted, manualCut)) {
               is com.example.speech.LiveResult.Text -> com.example.speech.Transcription(outcome.text,
                 com.example.speech.TranscriptionSource.GEMINI_LIVE, remoteMillis = outcome.millis)
               // Live worked and heard nothing: doubtful, like an empty Transcribe 1 answer; nobody else is asked.
@@ -3888,9 +3891,10 @@ class MainViewModel @JvmOverloads constructor(
    */
   private suspend fun awaitLiveFinal(
     taken: com.example.speech.LiveTranscriptionController.Taken, audio: RecordedAudio, endpointMs: Long?, sendStarted: Long,
+    manualCut: Boolean,
   ): com.example.speech.LiveResult {
     val limit = com.example.speech.TranscriptionFallbackPolicy.liveFinalizationMillis(taken.session.audioMillis, audio.file.length())
-    val outcome = liveTranscription.finish(taken, limit) { endpointMs?.let { it + monotonicClock() - sendStarted } }
+    val outcome = liveTranscription.finish(taken, limit, manualCut) { endpointMs?.let { it + monotonicClock() - sendStarted } }
     val timings = when (outcome) {
       is com.example.speech.LiveResult.Text -> outcome.timings
       is com.example.speech.LiveResult.Doubtful -> outcome.timings

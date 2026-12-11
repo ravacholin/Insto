@@ -240,6 +240,53 @@ class GeminiLiveTranscriberTest {
     assertTrue(session.await(1_000) is LiveOutcome.Empty)
   }
 
+  @Test fun aManualCutWithBackgroundNoiseUsesTheTextOnScreenInsteadOfTranscribeOne() = runTest {
+    val sockets = FakeSockets()
+    val session = session(sockets)
+    runCurrent(); sockets.ready()
+    repeat(20) { session.onFrame(frame(it)) }
+    runCurrent()
+    sockets.final("Poné")
+    // Background noise: Live keeps a provisional text and never closes it.
+    sockets.interim("Ciro y los Persas")
+    session.onEnd(true)
+    runCurrent()
+    val before = testScheduler.currentTime
+    val outcome = session.await(4_000, manualCut = true)
+    assertEquals("Poné Ciro y los Persas", (outcome as LiveOutcome.Text).text)
+    assertTrue(outcome.visible)
+    // Live got its time to close the text, not the whole finalization limit.
+    assertEquals(TranscriptionFallbackPolicy.LIVE_MANUAL_CUT_MILLIS, testScheduler.currentTime - before)
+    assertEquals(1000, sockets.closedWith)
+    // A late final changes nothing.
+    sockets.final("otra cosa")
+    assertEquals(outcome, session.await(4_000, manualCut = true))
+  }
+
+  @Test fun aManualCutKeepsLivesOwnFinalWhenItArrivesInTimeAndWaitsWhenNothingWasHeard() = runTest {
+    val sockets = FakeSockets()
+    val session = session(sockets)
+    runCurrent(); sockets.ready()
+    repeat(20) { session.onFrame(frame(it)) }
+    runCurrent()
+    sockets.interim("pausá la mú")
+    session.onEnd(true)
+    runCurrent()
+    sockets.final("Pausá la música.")
+    advanceTimeBy(TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS + 1); runCurrent()
+    val outcome = session.await(4_000, manualCut = true) as LiveOutcome.Text
+    assertEquals("Pausá la música.", outcome.text)
+    assertFalse(outcome.visible)
+    // Nothing on screen: the usual wait and, without an answer, the usual fallback.
+    val silent = FakeSockets()
+    val other = session(silent)
+    runCurrent(); silent.ready()
+    repeat(5) { other.onFrame(frame(it)) }
+    other.onEnd(true)
+    runCurrent()
+    assertEquals(LiveFailure.FINAL_TIMEOUT, (other.await(2_000, manualCut = true) as LiveOutcome.Failed).failure)
+  }
+
   @Test fun aLostConnectionEndsTheSessionAtOnceAndLateMessagesAreIgnored() = runTest {
     val sockets = FakeSockets()
     val session = session(sockets)

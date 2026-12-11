@@ -84,9 +84,9 @@ class LiveTranscriptionController(
    * The final transcription of [taken], waiting at most [limitMillis] (the finalization limit). Records the outcome in
    * Live's circuit and diagnostics; [speechEndedMillisAgo] gives the time from the end of speech to the final.
    */
-  suspend fun finish(taken: Taken, limitMillis: Long, speechEndedMillisAgo: () -> Long?): LiveResult {
+  suspend fun finish(taken: Taken, limitMillis: Long, manualCut: Boolean = false, speechEndedMillisAgo: () -> Long?): LiveResult {
     val started = clock()
-    val outcome = taken.session.await(limitMillis)
+    val outcome = taken.session.await(limitMillis, manualCut)
     if (this.taken === taken) this.taken = null
     val millis = clock() - started
     val speechToFinal = if (outcome is LiveOutcome.Text || outcome is LiveOutcome.Empty) speechEndedMillisAgo() else null
