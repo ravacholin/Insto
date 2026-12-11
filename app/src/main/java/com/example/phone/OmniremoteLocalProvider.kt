@@ -295,7 +295,7 @@ internal class OmniremoteLocalProvider(
   }
 
   private fun Session.freshState(context: Context, id: Long, control: Control): Setting? =
-    send(id, newStateId(), "GET_STATE", "{}")?.let {
+    send(id, newStateId(), "GET_STATE", "{}", timeout = STATE_TIMEOUT)?.let {
       noteReply(context, id, it)
       it.observed(control)
     }
@@ -344,9 +344,9 @@ internal class OmniremoteLocalProvider(
   }
 
   private fun Session.send(deviceId: Long, id: String, command: String, arguments: String,
-    onDispatch: (Long) -> Unit = {}): Reply? {
+    timeout: Long = EXECUTION_TIMEOUT, onDispatch: (Long) -> Unit = {}): Reply? {
     val started = SystemClock.elapsedRealtime()
-    val deadline = deadline(EXECUTION_TIMEOUT)
+    val deadline = deadline(timeout)
     val initial = try {
       call(deadline) { parseReply(it.execute(API_VERSION, id, deviceId, command, arguments), id) }
     } catch (error: Unavailable) {
@@ -439,6 +439,8 @@ internal class OmniremoteLocalProvider(
     private const val CATALOG_TIMEOUT = 15_000L
     // The service allows 35 seconds for admitted work. Leave time for the Binder call and polling.
     private const val EXECUTION_TIMEOUT = 42_000L
+    // Reading the state back is only a check: past this the order stays «sin confirmar» instead of holding the panel.
+    private const val STATE_TIMEOUT = 10_000L
     private const val CALLER_DENIED = "Omniremote no autoriza a Insto en este perfil."
     private const val UNKNOWN_DEVICE = "El dispositivo ya no está disponible en Omniremote."
     private const val UNSUPPORTED_CONTROL = "El dispositivo no admite este control en Omniremote."

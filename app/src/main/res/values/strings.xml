@@ -109,6 +109,7 @@
     <string name="overlay_workflow_continue">Ya lo revisé · continuar sin repetir</string>
     <string name="overlay_workflow_retry">Reintentar solo este paso</string>
     <string name="overlay_workflow_cancel">Cancelar pasos pendientes</string>
+    <string name="overlay_cancel_busy">Cancelar</string>
     <string name="overlay_access_settings">Habilitar acceso en Ajustes</string>
     <string name="overlay_type_or_speak">Escribí o hablá</string>
     <string name="overlay_placeholder">Pedime algo del teléfono o consultá a %1$s</string>
