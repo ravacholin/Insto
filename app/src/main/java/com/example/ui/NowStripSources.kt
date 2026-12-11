@@ -41,12 +41,21 @@ internal object NowStripSources {
         .let { item -> lease.until?.let { condition(app, item, it, now) } ?: item }
     }
     // 1.48.0: a mode that ends «hasta que…» says its condition, or that it can no longer watch it.
-    val items = NowStrip.build(running, pending, reminders, now).map { item ->
+    // 1.67.0: what the agent has not received yet.
+    val outbox = runCatching {
+      val agent = com.example.phone.AgentIdentity.name(app)
+      com.example.phone.DotOutbox.pending(app).filter { it.kind.request }.map { item ->
+        NowStrip.Item("outbox:${item.id}", NowStrip.Kind.OUTBOX,
+          (item.text?.takeIf { it.isNotBlank() }?.let { "«${it.take(60)}»" } ?: item.fileName ?: "Archivo") + " → $agent",
+          item.createdAt + com.example.phone.DotOutbox.REQUEST_TTL, detail = item.id)
+      }
+    }.getOrDefault(emptyList())
+    val items = (NowStrip.build(running, pending, reminders, now) + outbox.filter { it.until > now }).map { item ->
       val until = modeLease?.until
       if (item.kind == NowStrip.Kind.MODE && until != null) condition(app, item, until, now) else item
     }
     val extra = listOfNotNull(scene?.takeIf { it.until > now }, stopwatch)
-    return if (extra.isEmpty()) items else (items + extra).sortedWith(compareBy<NowStrip.Item>({ it.until }, { it.kind.ordinal }))
+    return (items + extra).sortedWith(compareBy<NowStrip.Item>({ it.until }, { it.kind.ordinal }))
   }
 
   private fun condition(app: Context, item: NowStrip.Item, until: com.example.phone.UntilCondition, now: Long): NowStrip.Item {

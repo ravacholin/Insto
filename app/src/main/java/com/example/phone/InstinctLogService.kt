@@ -291,6 +291,7 @@ class InstinctLogBootReceiver : BroadcastReceiver() {
     runCatching { InstinctStatePublisher.rearm(context) }.onFailure(programming)
     runCatching { InstinctMailbox.rearm(context) }.onFailure(programming)
     runCatching { InstinctDoorbell.rearm(context) }.onFailure(programming)
+    runCatching { DotOutbox.rearm(context) }.onFailure(programming)
     runCatching { InstinctCatalogPublisher.changed(context) }
     // 1.20.0: what the journal holds unfinished is continued or settled by the doorbell's drain job, off this thread.
     runCatching { InstinctExecutionRecoveryManager.later(context) }
