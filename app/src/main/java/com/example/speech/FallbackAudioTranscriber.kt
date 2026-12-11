@@ -95,6 +95,11 @@ object TranscriptionFallbackPolicy {
   const val LIVE_BUFFER_FRAMES = 500
   /** Bytes queued on the socket and not yet written (≈6 s of base64 PCM): the transmission is saturated past it. */
   const val LIVE_MAX_QUEUE_BYTES = 256L * 1024
+  /**
+   * Live without `turnComplete`: after `activityEnd`, the final text with nothing provisional pending for this long is
+   * the end of the turn (the transcription model does not promise `turnComplete`).
+   */
+  const val LIVE_SETTLE_MILLIS = 350L
   const val LIVE_FINAL_FLOOR_MILLIS = 1_500L
   const val LIVE_FINAL_MILLIS_PER_AUDIO_SECOND = 100L
   const val LIVE_FINAL_MAX_MILLIS = 4_000L

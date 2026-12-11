@@ -174,6 +174,42 @@ class GeminiLiveTranscriberTest {
     assertEquals(1000, sockets.closedWith)
   }
 
+  @Test fun withoutTurnCompleteTheSettledFinalEndsTheTurnAndTranscribeOneIsNotAsked() = runTest {
+    val sockets = FakeSockets()
+    val session = session(sockets)
+    runCurrent(); sockets.ready()
+    repeat(10) { session.onFrame(frame(it)) }
+    runCurrent()
+    // The server makes the text final in the trailing silence, before activityEnd, and never sends turnComplete.
+    sockets.final("Iniciá el cronómetro.")
+    session.onEnd(true)
+    runCurrent()
+    advanceTimeBy(TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS - 1)
+    assertFalse(session.done)
+    advanceTimeBy(2); runCurrent()
+    val outcome = session.await(1_500)
+    assertEquals("Iniciá el cronómetro.", (outcome as LiveOutcome.Text).text)
+    assertEquals(TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS, outcome.timings.finalMillis)
+  }
+
+  @Test fun aProvisionalTextAfterTheEndWaitsForItsFinalBeforeSettling() = runTest {
+    val sockets = FakeSockets()
+    val session = session(sockets)
+    runCurrent(); sockets.ready()
+    repeat(20) { session.onFrame(frame(it)) }
+    runCurrent()
+    sockets.final("No")
+    sockets.interim("apagues")
+    session.onEnd(true)
+    runCurrent()
+    // «No» alone is never the order: the provisional rest is still pending.
+    advanceTimeBy(1_000); runCurrent()
+    assertFalse(session.done)
+    sockets.final("apagues la luz")
+    advanceTimeBy(TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS + 1); runCurrent()
+    assertEquals("No apagues la luz", (session.await(1_500) as LiveOutcome.Text).text)
+  }
+
   @Test fun pausesNegationsAndMusicNamesKeepEverySegmentVerbatim() = runTest {
     val sockets = FakeSockets()
     val session = session(sockets, vocabulary = listOf("Ciro y los Persas", "Babasónicos"))

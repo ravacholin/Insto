@@ -51,7 +51,11 @@ Verificado el 11/12/2026 en aistudio.google.com/docs/live-api/live-transcribe, /
   - `serverContent.interimInputTranscription.text`: provisional, reemplaza al anterior.
   - `serverContent.inputTranscription.text`: segmento definitivo. En VERBATIM se concatena; si llega acumulado, no se
     duplica.
-  - `serverContent.turnComplete`: cierra la intervención después de `activityEnd`.
+  - `serverContent.turnComplete`: cierra la intervención después de `activityEnd`. La documentación del modelo de
+    transcripción no promete que llegue (no describe qué manda el servidor después de `activityEnd`), así que la
+    intervención también se cierra cuando, después de `activityEnd`, hay texto final y ningún texto provisorio
+    pendiente durante 350 ms (`LIVE_SETTLE_MILLIS`). Sin esto, cada orden esperaba el límite de finalización y la
+    misma grabación terminaba también en Transcribe 1.
   - `goAway`: aviso de corte (no se reanuda: una intervención dura segundos).
   - Los mensajes pueden llegar en frames binarios: se leen igual.
 - **Cierres**: 1008 con problema de clave → clave rechazada; 1008 con inactividad → demora; cualquier otro 1008 →
@@ -179,6 +183,7 @@ Desde este entorno no hay clave de Gemini ni micrófono. Queda por verificar con
    cambiar `manualActivity` a `false` en `GeminiLiveProtocol.setup` y mandar `audioStreamEnd`.
 3. La latencia real de conexión, primer parcial y definitiva en 4G y wifi, para ajustar `LIVE_CONNECT_MILLIS` y
    `liveFinalizationMillis`.
-4. Que `turnComplete` llegue después de `activityEnd` aunque la intervención sea muy corta («pausá») o en silencio.
+4. Si `turnComplete` llega después de `activityEnd` (también con «pausá» o en silencio) y si 350 ms de espera alcanzan
+   para que un final tardío no corte la frase. En el Centro de salud, los tiempos agotados de Live tienen que ser raros.
 5. El comportamiento con `goAway` y con cortes de red al cambiar de wifi a datos.
 6. Los textos parciales en la pill e Insto Main con TalkBack (región viva educada).
