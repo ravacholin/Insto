@@ -177,11 +177,11 @@ object WhatsAppDispatcher {
   ): DispatchResult {
     val intent = buildSendTextIntent(context, phoneNumber, text, preferredFlavor)
       ?: return DispatchResult.Error("El mensaje está vacío o el número no es válido.")
-    if (intent.`package` == null) return DispatchResult.Error("Instalá WhatsApp para compartir con Instinct.")
+    if (intent.`package` == null) return DispatchResult.Error("Instalá WhatsApp para enviar el mensaje.")
     return runCatching {
       context.startActivity(intent)
       DispatchResult.TextDispatched(autoSendArmed = false)
-    }.getOrElse { DispatchResult.Error("No se pudo abrir el chat de Instinct en WhatsApp.") }
+    }.getOrElse { DispatchResult.Error("No se pudo abrir el chat en WhatsApp.") }
   }
 
   fun buildSendAudioIntent(

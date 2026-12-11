@@ -128,7 +128,7 @@ data class FloatingAssistantState(
   val focusRequest: Long? = null,
   val sourceContext: SharedTextContext? = null,
   val voiceLatency: VoiceLatency? = null,
-  val contactName: String = "Instinct",
+  val contactName: String = "${com.example.phone.AgentIdentity.current}",
   val attachment: FloatingAttachment? = null,
   val elapsedMs: Long = 0,
   val amplitude: Float = 0f,
@@ -313,9 +313,11 @@ class MainViewModel @JvmOverloads constructor(
    */
   private fun livePreferences(): AssistantPreferences = preferencesCache.current ?: uiState.value.preferences
 
-  /** The contact the route sends to now (car, headphones…), else the pinned one. */
-  private fun liveContact(prefs: AssistantPreferences) =
-    ContextRoutingEngine.resolveRoute(getApplication(), prefs).contact ?: prefs.pinnedContact
+  /**
+   * The person the route sends to by WhatsApp now: the driving contact while driving (1.67.0). Null means the agent,
+   * on Slack.
+   */
+  private fun liveContact(prefs: AssistantPreferences) = ContextRoutingEngine.resolveRoute(getApplication(), prefs).contact
   private val vocabularyHints = VocabularyHintProvider(application, learnedPhrases)
   private val remoteTranscriber = audioTranscriber ?: GroqTranscriber(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
@@ -507,7 +509,6 @@ class MainViewModel @JvmOverloads constructor(
   /** «Mantener para confirmar» (1.49.0): the switch of Ajustes (on until the preferences are read) and the policy. */
   private fun holdFor(commands: List<PhoneCommand>): Boolean =
     floatingPrefs?.confirmHold != false && com.example.phone.ConfirmHoldPolicy.requiresHold(commands)
-  private var floatingContact: com.example.data.PinnedContact? = null
   private var pendingFloatingAudio: RecordedAudio? by floatingSession::pendingAudio
   private var pendingTranscript: String? by floatingSession::pendingTranscript
   private var transcribingAudio: Boolean by floatingSession::transcribing
@@ -1097,7 +1098,7 @@ class MainViewModel @JvmOverloads constructor(
       val name = (proposal.command as PhoneCommand.Platform).argument.orEmpty()
       InstinctProposalCenter.report(getApplication(), proposal.id, com.example.phone.AckEntry(
         if (done == steps.size) com.example.phone.AckKind.OK else com.example.phone.AckKind.ERROR, proposal.order,
-        "Instinct ejecutó la rutina $name: $done de ${steps.size} pasos."))
+        "${com.example.phone.AgentIdentity.current} ejecutó la rutina $name: $done de ${steps.size} pasos."))
     }
     conversation.clear(); semanticDraft = null; clarification = null; clarificationRequest = null
     floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null,
@@ -1232,7 +1233,7 @@ class MainViewModel @JvmOverloads constructor(
       starting -> "Ya estoy ejecutando una acción del historial."
       listening -> "Estoy escuchando. Terminá o descartá la grabación primero."
       sending -> "Hay un pedido en curso. Esperá a que termine."
-      proposal -> "Hay una propuesta de Instinct esperando tu respuesta."
+      proposal -> "Hay una propuesta de ${com.example.phone.AgentIdentity.current} esperando tu respuesta."
       confirmation -> "Hay un pedido esperando tu confirmación. Respondelo o cancelalo primero."
       audio -> "Hay un audio guardado. Envialo o descartalo primero."
       draft -> "Hay un borrador en el panel. Envialo o borralo primero."
@@ -1409,9 +1410,9 @@ class MainViewModel @JvmOverloads constructor(
       }
       sessions.transition(query.generation, com.example.session.SessionState.EXECUTING)
       floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, text = query.text,
-        status = "Enviando a Instinct…")
+        status = "Enviando a ${com.example.phone.AgentIdentity.current}…")
       floatingJob = viewModelScope.launch {
-        dispatchFloatingTextQuery(query.text, onDispatched, manualIfUnavailable = true)
+        dispatchFloatingTextQuery(query.text, onDispatched)
       }
       return
     }
@@ -1423,7 +1424,7 @@ class MainViewModel @JvmOverloads constructor(
         if (accept) proposals.executeInstinctProposal(proposal.id)
         else {
           InstinctProposalCenter.discard(getApplication(), proposal.id)
-          floatingState.value = floatingState.value.copy(status = "Propuesta de Instinct descartada. No se ejecutó nada.", error = null)
+          floatingState.value = floatingState.value.copy(status = "Propuesta de ${com.example.phone.AgentIdentity.current} descartada. No se ejecutó nada.", error = null)
           sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
         }
         return
@@ -2581,7 +2582,7 @@ class MainViewModel @JvmOverloads constructor(
         retainLocalAudio = true
         floatingState.value = floatingState.value.copy(
           mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
-          status = "Groq propone enviar esta consulta a Instinct. Confirmá para enviar.",
+          status = "Groq propone enviar esta consulta a ${com.example.phone.AgentIdentity.current}. Confirmá para enviar.",
           needsConfirmation = true, confirmHold = false, queryPreview = true, error = null)
       }
       is InterpretationResult.Direct -> {
@@ -2710,7 +2711,7 @@ class MainViewModel @JvmOverloads constructor(
     if (proposal != null && app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true &&
       !com.example.phone.LockScreenPolicy.runsLocked(proposal.command)) {
       sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-      holdForUnlock("Desbloqueá el teléfono para revisar la propuesta de Instinct.",
+      holdForUnlock("Desbloqueá el teléfono para revisar la propuesta de ${com.example.phone.AgentIdentity.current}.",
         cancelled = { InstinctProposalCenter.handBack(app, proposal) }) {
         proposals.confirmInstinctProposalFromNotification(id, token)
       }
@@ -2805,27 +2806,17 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private var floatingPrefsLoad: Job? = null
-  private var autoSendHealthLoad: Job? = null
 
   private fun applyFloatingPrefs(prefs: AssistantPreferences) {
     vocabularyHints.refresh(viewModelScope, prefs)
     floatingPrefs = prefs
     habits.refresh()
     contextPanel.warm()
-    val contact = prefs.pinnedContact
-    floatingContact = contact
-    // Loading routing preferences during a send must not erase the active text/recording state.
-    floatingState.value = floatingState.value.copy(contactName = contact?.displayName ?: "Instinct", autoSendHealth = null)
-    // The auto-send health reads PackageManager and a metrics file: off the main thread, and it only fills its field.
-    autoSendHealthLoad?.cancel()
-    autoSendHealthLoad = if (contact == null) null else viewModelScope.launch {
-      val health = withContext(audioDispatcher) { readAutoSendHealth(prefs) }
-      if (floatingPrefs === prefs) floatingState.value = floatingState.value.copy(autoSendHealth = health)
-    }
+    // Loading routing preferences during a send must not erase the active text/recording state. Since 1.67.0 the
+    // panel's agent is the Dot on Slack (its name after the move); WhatsApp's auto-send health is not the agent's.
+    floatingState.value = floatingState.value.copy(contactName = com.example.phone.AgentIdentity.name(getApplication()),
+      autoSendHealth = null)
   }
-
-  private fun readAutoSendHealth(prefs: AssistantPreferences): com.example.assist.AutoSendHealth.Status? =
-    runCatching { com.example.assist.AutoSendHealthReader.read(getApplication(), prefs.preferredFlavor) }.getOrNull()
 
   /**
    * [prepareFloatingAssistant] for code that reads [floatingPrefs] right after it. With the cache loaded this never
@@ -3096,7 +3087,6 @@ class MainViewModel @JvmOverloads constructor(
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
       val app = getApplication<Application>()
       var cleanup: (() -> Unit)? = null
-      var handedOff = false
       fun failed(message: String) {
         floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, error = message,
           needsWhatsAppAccessibility = message.contains("Accesibilidad"))
@@ -3106,11 +3096,7 @@ class MainViewModel @JvmOverloads constructor(
           if (!prepareFloatingAssistantWithPrefs()) return@launch
           floatingPrefs
         }
-        val contact = prefs?.pinnedContact
-        if (contact == null) {
-          failed("Configurá el contacto de Instinct para enviar el adjunto.")
-          return@launch
-        }
+        if (prefs == null) return@launch
         val attachment = state.attachment ?: withContext(audioDispatcher) {
           runCatching {
             val file = screenshot?.writeJpeg(app) ?: return@runCatching null
@@ -3133,17 +3119,21 @@ class MainViewModel @JvmOverloads constructor(
           return@launch
         }
         com.example.phone.ActionRepeatMemory.markOther()
-        val result = WhatsAppDispatcher.sendWhatsAppAttachment(app, contact.phoneNumber,
-          attachment.uri, attachment.name, attachment.mimeType, state.text,
-          prefs.preferredFlavor, contact.displayName, floatingReturnPackage, onConfirmed = cleanup)
-        if (result is DispatchResult.Error) failed(result.message)
-        else {
-          // WhatsApp now owns the open share. Closing here must never launch that share again.
-          handedOff = true
-          finishInstinctDispatch(onDispatched)
+        // The bytes go to a file of the outbox first (a picked document may live behind a content URI).
+        val local = withContext(audioDispatcher) { runCatching { AttachmentFiles.copy(app, attachment.uri, attachment.name) }.getOrNull() }
+        if (local == null) {
+          failed(app.getString(com.example.R.string.screenshot_prepare_failed))
+          return@launch
+        }
+        try {
+          if (instinctChat.deliverFile(FloatingMode.TYPING, local, attachment.name, attachment.mimeType, state.text.takeIf { it.isNotBlank() })) {
+            finishInstinctDispatch(onDispatched)
+          }
+        } finally {
+          local.delete()
         }
       } finally {
-        if (!handedOff) cleanup?.invoke()
+        cleanup?.invoke()
       }
     }
   }
@@ -3552,10 +3542,12 @@ class MainViewModel @JvmOverloads constructor(
       instinctChoice = transcript, transcript = if (hasAudio) transcript else null, error = null,
       needsConfirmation = false, confirmHold = false, queryPreview = false, instinctChecking = checking, instinctEarly = checking,
       instinctLocalAction = null, instinctReason = reason, instinctHasAudio = hasAudio,
-      status = when {
-        reason != null -> if (hasAudio) INSTINCT_UNRECOGNIZED_AUDIO_STATUS else INSTINCT_UNRECOGNIZED_TEXT_STATUS
-        checking -> "¿Envío a Instinct este texto o el audio original?"
-        else -> INSTINCT_CHOICE_STATUS
+      status = com.example.phone.AgentIdentity.name(getApplication()).let { agent ->
+        when {
+          reason != null -> if (hasAudio) unrecognizedAudioStatus(agent) else unrecognizedTextStatus(agent)
+          checking -> "¿Envío a $agent este texto o el audio original?"
+          else -> choiceStatus(agent)
+        }
       })
   }
 
@@ -3665,9 +3657,9 @@ class MainViewModel @JvmOverloads constructor(
           status = "Corregí el texto y envialo.")
       }
       InstinctChoice.TEXT -> {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Enviando a Instinct…")
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Enviando a ${com.example.phone.AgentIdentity.current}…")
         floatingJob = viewModelScope.launch {
-          dispatchFloatingTextQuery(text, onDispatched, manualIfUnavailable = true)
+          dispatchFloatingTextQuery(text, onDispatched)
           // A failed send keeps the choice on screen with its error, to retry with the text or the audio.
           if (floatingState.value.error != null) floatingState.value = floatingState.value.copy(instinctChoice = text)
         }
@@ -3776,33 +3768,22 @@ class MainViewModel @JvmOverloads constructor(
     else TranscriptionException.DOUBTFUL_MESSAGE
   }
 
+  /** The original audio to the agent: uploaded to the Slack DM as .m4a, with «Audio de Insto» as its message. */
   private suspend fun dispatchFloatingAudio(audio: RecordedAudio, onDispatched: () -> Unit) {
     if (offlinePipeline) { needsInternet(); return }
     if (!prepareFloatingAssistantWithPrefs()) return
-    val contact = floatingContact
-    val prefs = floatingPrefs
-    if (contact == null || prefs == null) {
-      retainDecisionRequest("Configurá el contacto de Instinct antes de enviar el audio.")
-      return
-    }
-    if (WhatsAppDispatcher.resolveTargetPackage(getApplication(), prefs.preferredFlavor) == null) {
-      retainDecisionRequest("Instalá WhatsApp para enviar. El audio se conserva.")
-      return
-    }
-    floatingState.value = floatingState.value.copy(status = "Enviando el audio original a Instinct…")
     com.example.phone.ActionRepeatMemory.markOther()
-    val result = WhatsAppDispatcher.sendWhatsAppAudio(
-      getApplication(), contact.phoneNumber, audio.file, prefs.preferredFlavor,
-      PingAutoSendAccessibilityService.isEnabled(getApplication()), boomerangReturn = true,
-      mimeType = audio.mimeType, recipientName = contact.displayName, returnPackage = floatingReturnPackage)
-    if (result is DispatchResult.Error) {
-      retainDecisionRequest(result.message)
-      floatingState.value = floatingState.value.copy(needsWhatsAppAccessibility = result.message.contains("Accesibilidad"))
-    } else {
-      sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
-      pendingFloatingAudio = null // FileProvider/WhatsApp owns the shared file from here.
-      finishInstinctDispatch(onDispatched)
+    val name = "audio-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date()) + ".m4a"
+    val sent = instinctChat.deliverFile(FloatingMode.AUDIO_READY, audio.file, name, audio.mimeType.ifBlank { "audio/mp4" }, AUDIO_COMMENT)
+    if (!sent) {
+      retainDecisionRequest(floatingState.value.error ?: com.example.phone.AgentDelivery.NOT_CONFIGURED)
+      return
     }
+    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+    // The outbox keeps its own copy: the recording can go.
+    pendingFloatingAudio?.file?.delete()
+    pendingFloatingAudio = null
+    finishInstinctDispatch(onDispatched)
   }
 
   /** The panel's Instinct buttons: [InstinctChatPanel]. */
@@ -3818,26 +3799,22 @@ class MainViewModel @JvmOverloads constructor(
         get() = this@MainViewModel.pendingTranscript
         set(value) { this@MainViewModel.pendingTranscript = value }
       override val generation: Long get() = floatingGeneration
-      override suspend fun prefs() = currentPrefs()
       override fun clearScreenshot() = this@MainViewModel.clearScreenshot()
       override fun discardCapture() = floatingSession.discardCapture()
       override fun stopCapture() = stopFloatingCapture(discard = true)
       override fun dropSentRequest() = dropSentFloatingRequest()
-      override fun autoSendHealth(prefs: AssistantPreferences) = readAutoSendHealth(prefs)
+      override fun refreshNow() = nowPanel.refresh()
     })
   }
 
   fun openFloatingInstinct(onDispatched: () -> Unit) = instinctChat.open(onDispatched)
 
-  /**
-   * The manual path when automatic sending needs review: opens the Instinct chat with the prepared text or audio and
-   * never arms the accessibility service. After an uncertain send it only opens the chat, so nothing is sent twice.
-   */
+  /** «Abrir y enviar a mano»: the agent's Slack DM with the prepared text on the clipboard ([InstinctChatPanel]). */
   fun openFloatingInstinctManually(onDispatched: () -> Unit) = instinctChat.openManually(onDispatched)
 
   /** The transcript was sent as text: its retained audio is no longer needed. */
   private fun dropSentFloatingRequest() {
-    // Sent to Instinct: no follow-up listening after it (1.40.0).
+    // Sent to the agent: no follow-up listening after it (1.40.0).
     followUpExcluded = true
     pendingFloatingAudio?.file?.delete()
     pendingFloatingAudio = null
@@ -3860,7 +3837,7 @@ class MainViewModel @JvmOverloads constructor(
     localRequest = null; offlinePipeline = false
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
       if (routingSettings.goesToInstinct(text)) {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a Instinct…")
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a ${com.example.phone.AgentIdentity.current}…")
         dispatchFloatingTextQuery(text, onDispatched)
         return@launch
       }
@@ -3923,32 +3900,13 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun updateVoiceLatency(latency: VoiceLatency) = latencies.updateVoiceLatency(latency)
 
-  private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit, manualIfUnavailable: Boolean = false) {
+  private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit) {
     if (offlinePipeline) { needsInternet(); return }
     if (!prepareFloatingAssistantWithPrefs()) return
     val failureMode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING
-    val contact = floatingContact
-    val prefs = floatingPrefs
-    if (contact == null || prefs == null) {
-      floatingState.value = floatingState.value.copy(mode = failureMode,
-        error = "Configurá el contacto de Instinct para enviar esta consulta.")
-      return
-    }
     val payload = floatingState.value.sourceContext?.query(text) ?: text
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a Instinct…")
     com.example.phone.ActionRepeatMemory.markOther()
-    val app = getApplication<Application>()
-    val autoSend = PingAutoSendAccessibilityService.isEnabled(app)
-    val result = if (manualIfUnavailable && (!autoSend || !PingAutoSendAccessibilityService.isConnected())) {
-      WhatsAppDispatcher.openWhatsAppTextDraft(app, contact.phoneNumber, payload, prefs.preferredFlavor)
-    } else {
-      WhatsAppDispatcher.sendWhatsAppText(app, contact.phoneNumber,
-        payload, prefs.preferredFlavor, autoSend, contact.displayName, floatingReturnPackage)
-    }
-    if (result is DispatchResult.Error) {
-      floatingState.value = floatingState.value.copy(mode = failureMode, error = result.message,
-        needsWhatsAppAccessibility = result.message.contains("Accesibilidad"))
-    } else {
+    if (instinctChat.deliver(failureMode) { com.example.phone.AgentTransport.current.send(getApplication(), payload) }) {
       sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
       finishInstinctDispatch(onDispatched)
     }
@@ -3977,7 +3935,8 @@ class MainViewModel @JvmOverloads constructor(
   /** The home screen's recording ([MainRecording]); its jobs are still cancelled in [onCleared]. */
   private val mainRecording = MainRecording(application, viewModelScope, recorder, recordingState, bannerState,
     livePreferences = { livePreferences() }, liveContact = { liveContact(it) },
-    log = { type, contactName, durationSeconds, statusLabel -> logAction(type, contactName, durationSeconds, statusLabel) })
+    log = { type, contactName, durationSeconds, statusLabel -> logAction(type, contactName, durationSeconds, statusLabel) },
+    transcribe = { file -> this.audioTranscriber.transcribe(file) })
   private var amplitudeJob: Job? by mainRecording::amplitudeJob
   private var stopDispatchJob: Job? by mainRecording::stopDispatchJob
   private var dynamicSessionJob: Job? by mainRecording::dynamicSessionJob
@@ -4069,45 +4028,30 @@ class MainViewModel @JvmOverloads constructor(
   fun clearLogs() = settings.clearLogs()
 
   /**
+   * «Abrir el chat»: the driving contact's WhatsApp while driving, otherwise the agent's Slack DM (1.67.0).
    * @param freshPrefs pass freshly loaded preferences when calling right after launch, before
    *   [uiState] has had time to emit real data.
    */
-  fun openPinnedWhatsAppChat(freshPrefs: AssistantPreferences? = null): Boolean {
+  fun openAgentChat(freshPrefs: AssistantPreferences? = null): Boolean {
     val prefs = freshPrefs ?: livePreferences()
-    val contact = liveContact(prefs)
-    if (contact == null) {
-      bannerState.value = "Select a WhatsApp contact first." to true
-      return false
-    }
-
-    val result =
-      WhatsAppDispatcher.openWhatsAppChat(
-        context = getApplication(),
-        phoneNumber = contact.phoneNumber,
-        preferredFlavor = prefs.preferredFlavor,
-      )
-
-    return when (result) {
-      is DispatchResult.OpenedChat -> {
-        val status =
-          if (result.usedFallbackBrowser) "Opened via wa.me link"
-          else "Opened ${contact.displayName}"
-        logAction(
-          type = PingActionType.OPEN_CHAT,
-          contactName = contact.displayName,
-          durationSeconds = null,
-          statusLabel = status,
-        )
-        bannerState.value = status to false
-        true
-      }
-      is DispatchResult.Error -> {
+    // While driving with a driving contact, the shortcut stays that person's WhatsApp chat (unchanged).
+    liveContact(prefs)?.let { contact ->
+      val result = WhatsAppDispatcher.openWhatsAppChat(getApplication(), contact.phoneNumber, prefs.preferredFlavor)
+      if (result is DispatchResult.Error) {
         EyesFreeFeedbackManager.playErrorCue(getApplication(), prefs.eyesFreeAudioCues)
         bannerState.value = result.message to true
-        false
+        return false
       }
-      else -> false
+      logAction(PingActionType.OPEN_CHAT, contact.displayName, null, "Chat abierto")
+      return true
     }
+    val agent = com.example.phone.AgentIdentity.name(getApplication())
+    if (!com.example.phone.AgentTransport.current.openChat(getApplication())) {
+      bannerState.value = com.example.phone.AgentDelivery.NOT_CONFIGURED to true
+      return false
+    }
+    logAction(PingActionType.OPEN_CHAT, agent, null, "Chat de Slack abierto")
+    return true
   }
 
   fun startRecording(lockedHandsFree: Boolean = false): Boolean = mainRecording.startRecording(lockedHandsFree)
@@ -4167,11 +4111,13 @@ class MainViewModel @JvmOverloads constructor(
     /** The sent message's card stays on screen this long before the chained steps start. */
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L
-    /** The Instinct choice once the phone, and Gemini if it was asked, found no action of their own. */
-    private const val INSTINCT_CHOICE_STATUS = "No es una orden del teléfono. ¿Envío a Instinct este texto o el audio original?"
-    private const val INSTINCT_UNRECOGNIZED_TEXT_STATUS = "No lo reconocí como orden del teléfono. ¿Lo envío a Instinct o lo editás?"
-    private const val INSTINCT_UNRECOGNIZED_AUDIO_STATUS =
-      "No lo reconocí como orden del teléfono. ¿Envío a Instinct la transcripción o el audio, o la editás?"
+    /** The agent choice once the phone, and Gemini if it was asked, found no action of their own. */
+    private fun choiceStatus(agent: String) = "No es una orden del teléfono. ¿Envío a $agent este texto o el audio original?"
+    private fun unrecognizedTextStatus(agent: String) = "No lo reconocí como orden del teléfono. ¿Lo envío a $agent o lo editás?"
+    private fun unrecognizedAudioStatus(agent: String) =
+      "No lo reconocí como orden del teléfono. ¿Envío a $agent la transcripción o el audio, o la editás?"
+    /** The message of an original audio uploaded to the agent. */
+    private const val AUDIO_COMMENT = "Audio de Insto"
 
     /**
      * The view models still alive, weakly held. Tests stop their coroutines before restoring Dispatchers.Main

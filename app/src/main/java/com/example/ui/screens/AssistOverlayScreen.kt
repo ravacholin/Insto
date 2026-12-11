@@ -616,11 +616,11 @@ fun AssistOverlayScreen(
           Row(Modifier.revealIn(0).testTag("overlay_instinct_choice"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.TEXT) },
               shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-              Text(stringResource(when {
-                !state.instinctHasAudio -> R.string.overlay_instinct_send
-                state.instinctReason != null -> R.string.overlay_instinct_send_transcript
-                else -> R.string.overlay_instinct_send_text
-              }))
+              Text(when {
+                !state.instinctHasAudio -> stringResource(R.string.overlay_instinct_send, state.contactName)
+                state.instinctReason != null -> stringResource(R.string.overlay_instinct_send_transcript)
+                else -> stringResource(R.string.overlay_instinct_send_text)
+              })
             }
             if (state.instinctHasAudio) OutlinedButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.AUDIO) },
               shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
@@ -656,11 +656,11 @@ fun AssistOverlayScreen(
                 shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).testTag("overlay_confirm_hold"))
             } else if (!state.reminderBlocked) Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
               modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
-              Text(stringResource(when {
-                state.reminderPreview -> R.string.overlay_save_reminder
-                state.queryPreview -> R.string.overlay_send_query
-                else -> R.string.overlay_confirm
-              }))
+              Text(when {
+                state.reminderPreview -> stringResource(R.string.overlay_save_reminder)
+                state.queryPreview -> stringResource(R.string.overlay_send_query, state.contactName)
+                else -> stringResource(R.string.overlay_confirm)
+              })
             }
             OutlinedButton(onClick = { onConfirm(false) }, shape = MaterialTheme.shapes.small,
               modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_cancel)) }
@@ -683,7 +683,7 @@ fun AssistOverlayScreen(
             state.workflowCanRetry && idleControls -> onRetryWorkflow
             else -> null
           },
-          onConfigureContact = onConfigureContact.takeIf { state.error?.contains("contacto") == true },
+          onConfigureContact = onConfigureContact.takeIf { state.error == com.example.phone.AgentDelivery.NOT_CONFIGURED },
           onUndo = onUndo,
           onInfoAction = onInfoAction,
           onClose = onDismissOverlay,
@@ -823,7 +823,7 @@ private fun OverlayHeader(
       ) {
         Icon(
           painterResource(R.drawable.ic_insto_glyph),
-          stringResource(if (state.text.isBlank()) R.string.overlay_open_instinct else R.string.overlay_send_to_instinct),
+          stringResource(if (state.text.isBlank()) R.string.overlay_open_instinct else R.string.overlay_send_to_instinct, state.contactName),
           modifier = Modifier.size(width = 28.dp, height = 14.dp),
         )
         Spacer(Modifier.width(6.dp))
@@ -911,8 +911,8 @@ private fun NoticesStrip(
             ) { Text(item.label, modifier = Modifier.fillMaxWidth(), color = colors.onTertiaryContainer) }
           }
           if (proposalsWaiting > 0) Text(
-            if (proposalsWaiting == 1) stringResource(R.string.overlay_proposal_waiting_one)
-            else stringResource(R.string.overlay_proposal_waiting_many, proposalsWaiting),
+            if (proposalsWaiting == 1) stringResource(R.string.overlay_proposal_waiting_one, com.example.phone.AgentIdentity.current)
+            else stringResource(R.string.overlay_proposal_waiting_many, proposalsWaiting, com.example.phone.AgentIdentity.current),
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)
               .testTag("overlay_proposals_waiting"),
@@ -1332,7 +1332,7 @@ private fun StatusSpace(
                   modifier = Modifier.testTag("overlay_error_retry"))
               }
               onConfigureContact?.let {
-                AssistChip(onClick = it, label = { Text(stringResource(R.string.overlay_configure_contact)) })
+                AssistChip(onClick = it, label = { Text(stringResource(R.string.overlay_configure_agent)) })
               }
             }
           }
@@ -1541,11 +1541,11 @@ internal fun primaryRole(state: FloatingAssistantState, canSend: Boolean, simple
 }
 
 @Composable
-private fun primaryButton(role: PrimaryRole): Pair<String, ImageVector> = when (role) {
+private fun primaryButton(role: PrimaryRole, agent: String): Pair<String, ImageVector> = when (role) {
   PrimaryRole.TALK -> stringResource(R.string.overlay_button_talk) to Icons.Filled.Mic
   PrimaryRole.DONE -> stringResource(R.string.overlay_button_done) to Icons.Filled.Check
   PrimaryRole.RETRY -> stringResource(R.string.overlay_button_retry) to Icons.Filled.Replay
-  PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send) to Icons.AutoMirrored.Filled.Send
+  PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send, agent) to Icons.AutoMirrored.Filled.Send
   PrimaryRole.SEND -> stringResource(R.string.overlay_button_send) to Icons.AutoMirrored.Filled.Send
 }
 
@@ -1558,7 +1558,7 @@ private fun PrimaryButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val (label, icon) = primaryButton(role)
+  val (label, icon) = primaryButton(role, com.example.phone.AgentIdentity.current)
   Button(onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.small,
     modifier = modifier.height(48.dp).testTag(if (role == PrimaryRole.TALK) "overlay_microphone" else "overlay_send_button")) {
     // Label and icon roll over vertically when the button changes job (talk, send, done, retry).

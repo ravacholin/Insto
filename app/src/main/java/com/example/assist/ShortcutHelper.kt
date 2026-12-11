@@ -6,15 +6,15 @@ import androidx.core.content.pm.ShortcutInfoCompat
 import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.example.R
-import com.example.data.PinnedContact
 
 object ShortcutHelper {
 
   private const val SHORTCUT_OPEN_CHAT = "shortcut_open_whatsapp_chat"
   private const val SHORTCUT_RECORD_VOICE = "shortcut_record_whatsapp_voice"
 
-  fun syncShortcuts(context: Context, contact: PinnedContact?) {
-    if (contact == null) {
+  /** 1.67.0: the shortcuts open and record for the agent ([name], its visible name); null removes them. */
+  fun syncShortcuts(context: Context, name: String?) {
+    if (name == null) {
       ShortcutManagerCompat.removeDynamicShortcuts(
         context,
         listOf(SHORTCUT_OPEN_CHAT, SHORTCUT_RECORD_VOICE),
@@ -36,16 +36,16 @@ object ShortcutHelper {
 
     val openShortcut =
       ShortcutInfoCompat.Builder(context, SHORTCUT_OPEN_CHAT)
-        .setShortLabel("Chat ${contact.displayName}".take(18))
-        .setLongLabel("Abrir a ${contact.displayName} en WhatsApp")
+        .setShortLabel("Chat $name".take(18))
+        .setLongLabel("Abrir el chat con $name")
         .setIcon(IconCompat.createWithResource(context, R.drawable.ic_chat_bubble))
         .setIntent(openChatIntent)
         .build()
 
     val voiceShortcut =
       ShortcutInfoCompat.Builder(context, SHORTCUT_RECORD_VOICE)
-        .setShortLabel("Audio ${contact.displayName}".take(18))
-        .setLongLabel("Grabar y enviar un audio a ${contact.displayName}")
+        .setShortLabel("Audio $name".take(18))
+        .setLongLabel("Grabar y enviar un audio a $name")
         .setIcon(IconCompat.createWithResource(context, R.drawable.ic_mic_pulse))
         .setIntent(recordVoiceIntent)
         .build()

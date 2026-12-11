@@ -22,15 +22,15 @@ class PingAssistWidgetProvider : AppWidgetProvider() {
     val cache = AssistantPreferencesCache.of(context)
     val cached = cache.current
     if (cached != null) {
-      appWidgetIds.forEach { id -> updateWidget(context, appWidgetManager, id, cached.pinnedContact?.displayName) }
+      appWidgetIds.forEach { id -> updateWidget(context, appWidgetManager, id, null) }
       return
     }
     // Cold start: keep the broadcast alive while the first value loads, off the main thread.
     val pending = goAsync()
     com.example.BackgroundScope.scope.launch {
       try {
-        val name = cache.awaitCurrent().pinnedContact?.displayName
-        appWidgetIds.forEach { id -> updateWidget(context, appWidgetManager, id, name) }
+        cache.awaitCurrent()
+        appWidgetIds.forEach { id -> updateWidget(context, appWidgetManager, id, null) }
       } finally {
         pending.finish()
       }
@@ -54,7 +54,8 @@ class PingAssistWidgetProvider : AppWidgetProvider() {
       contactName: String?,
     ) {
       val views = RemoteViews(context.packageName, R.layout.widget_ping_assist)
-      views.setTextViewText(R.id.widget_contact_name, contactName ?: "Tocá para elegir contacto")
+      // 1.67.0: the widget's chat is the agent's; its name, from memory (no disk on this thread).
+      views.setTextViewText(R.id.widget_contact_name, contactName ?: com.example.phone.AgentIdentity.current)
 
       val openAppIntent = Intent(context, MainActivity::class.java)
       val openAppPending =

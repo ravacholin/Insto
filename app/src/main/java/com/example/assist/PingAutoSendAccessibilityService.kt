@@ -483,7 +483,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       if (!AutoSendCoordinator.isFreshShareWindow(request, root.windowId)) return
       val phone = AutoSendCoordinator.recipientPhone ?: return
       if (!AutoSendGuard.imageRecipientMatches(phone, WhatsAppSelectors.headers(tree, pkg))) {
-        fail(request, "Verificá el número de Instinct en WhatsApp.", AutoSendMetrics.Outcome.RECIPIENT_MISMATCH)
+        fail(request, "Verificá el número del destinatario en WhatsApp.", AutoSendMetrics.Outcome.RECIPIENT_MISMATCH)
         return
       }
       val send = WhatsAppSelectors.imagePreviewSend(tree, pkg, imageCaption)
@@ -506,7 +506,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     }
     if (trySharePositiveStep(root, tree, pkg, request)) return
     if (!matchesArmedRecipient(tree, pkg)) {
-      fail(request, "El nombre o número del destinatario del audio no coincide con Instinct.", AutoSendMetrics.Outcome.RECIPIENT_MISMATCH)
+      fail(request, "El nombre o número del destinatario del audio no coincide con el contacto elegido.", AutoSendMetrics.Outcome.RECIPIENT_MISMATCH)
       return
     }
     val composerText = tree.byId("$pkg:id/entry").firstOrNull { it.visible }?.text

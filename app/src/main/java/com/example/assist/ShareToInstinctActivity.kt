@@ -10,14 +10,18 @@ import androidx.activity.ComponentActivity
 import androidx.core.content.IntentCompat
 import androidx.core.content.IntentSanitizer
 import androidx.lifecycle.lifecycleScope
-import androidx.lifecycle.withResumed
-import com.example.data.AssistantPreferences
-import com.example.data.AssistantPreferencesRepository
-import com.example.whatsapp.DispatchResult
-import com.example.whatsapp.WhatsAppDispatcher
+import com.example.phone.AgentDelivery
+import com.example.phone.AgentTransport
+import com.example.ui.AttachmentFiles
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
+/**
+ * «Enviar al agente (Insto)» in Android's share sheet (1.67.0: through the Slack outbox, no longer WhatsApp). Text goes
+ * as a message; a file is copied while the share's permission lasts and uploaded with the text as its comment.
+ */
 class ShareToInstinctActivity : ComponentActivity() {
   private var handedOff = false
 
@@ -27,19 +31,16 @@ class ShareToInstinctActivity : ComponentActivity() {
       finish()
       return
     }
+    handedOff = true
     lifecycleScope.launch {
-      val result = try {
-        val prefs = AssistantPreferencesRepository(this@ShareToInstinctActivity).getCurrentPreferences()
-        lifecycle.withResumed {
-          handedOff = true
-          forwardShare(prefs)
-        }
+      val message = try {
+        forwardShare()
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: Exception) {
-        DispatchResult.Error("No se pudo abrir el contenido compartido.")
+        "No se pudo abrir el contenido compartido."
       }
-      if (result is DispatchResult.Error) Toast.makeText(this@ShareToInstinctActivity, result.message, Toast.LENGTH_LONG).show()
+      Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
       finish()
     }
   }
@@ -49,9 +50,9 @@ class ShareToInstinctActivity : ComponentActivity() {
     outState.putBoolean(HANDED_OFF, handedOff)
   }
 
-  private fun forwardShare(prefs: AssistantPreferences): DispatchResult {
-    val contact = prefs.pinnedContact
-      ?: return DispatchResult.Error("Configurá el contacto de Instinct en Insto y volvé a compartir.")
+  private suspend fun forwardShare(): String {
+    val transport = AgentTransport.current
+    if (!transport.configured(this)) return AgentDelivery.NOT_CONFIGURED
     // 1.58.0: only what a share carries survives; a URI of Insto's own (or not content://) is never forwarded.
     val shared = sanitized(intent)
     val clipItem = shared.clipData?.takeIf { it.itemCount == 1 }?.getItemAt(0)
@@ -60,20 +61,31 @@ class ShareToInstinctActivity : ComponentActivity() {
     val stream = IntentCompat.getParcelableExtra(shared, Intent.EXTRA_STREAM, Uri::class.java)
       ?: clipItem?.uri?.takeUnless { text.isNotBlank() && shared.type?.startsWith("text/") == true }
     // A stream the sanitizer dropped (Insto's own, or not content://) is refused as before, never sent as text alone.
-    if (stream == null && carriesStream(intent)) return DispatchResult.Error(NO_PERMISSION)
-    // External apps can start an exported share activity directly. Keep the send action in WhatsApp.
+    if (stream == null && carriesStream(intent)) return NO_PERMISSION
     if (stream == null) {
-      return WhatsAppDispatcher.openWhatsAppTextDraft(this, contact.phoneNumber, text, prefs.preferredFlavor)
+      if (text.isBlank()) return "No hay nada para enviar."
+      return transport.send(applicationContext, text).message()
     }
     val readable = allowed(stream) && checkUriPermission(stream, Process.myPid(), Process.myUid(),
       Intent.FLAG_GRANT_READ_URI_PERMISSION) == PackageManager.PERMISSION_GRANTED
-    if (!readable) return DispatchResult.Error(NO_PERMISSION)
+    if (!readable) return NO_PERMISSION
     val mimeType = contentResolver.getType(stream) ?: shared.type ?: "application/octet-stream"
-    return WhatsAppDispatcher.sendWhatsAppAttachment(
-      this, contact.phoneNumber, stream, "Archivo compartido", mimeType, text,
-      prefs.preferredFlavor, contact.displayName, returnPackage = null, allowAutoSend = false,
-    )
+    val name = displayName(stream) ?: "archivo-compartido"
+    val local = withContext(Dispatchers.IO) { runCatching { AttachmentFiles.copy(applicationContext, stream, name) }.getOrNull() }
+      ?: return "No se pudo leer el archivo compartido."
+    return try {
+      transport.sendFile(applicationContext, local, name, mimeType, text.takeIf { it.isNotBlank() }).message()
+    } finally {
+      local.delete()
+    }
   }
+
+  /** The shared file's own name, when its provider says it; never logged. */
+  private fun displayName(uri: Uri): String? = runCatching {
+    contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+      if (cursor.moveToFirst()) cursor.getString(0)?.takeIf { it.isNotBlank() }?.take(120) else null
+    }
+  }.getOrNull()
 
   private val ownAuthorities: List<String> by lazy {
     runCatching {
@@ -84,7 +96,7 @@ class ShareToInstinctActivity : ComponentActivity() {
 
   private fun allowed(uri: Uri): Boolean = ShareUriPolicy.allowed(uri.scheme, uri.authority, packageName, ownAuthorities)
 
-  /** A copy with only the action, type, text, clip and allowed stream of a share: nothing else reaches WhatsApp. */
+  /** A copy with only the action, type, text, clip and allowed stream of a share: nothing else reaches the agent. */
   private fun sanitized(incoming: Intent): Intent = IntentSanitizer.Builder()
     .allowAction(Intent.ACTION_SEND)
     .allowType { true }
