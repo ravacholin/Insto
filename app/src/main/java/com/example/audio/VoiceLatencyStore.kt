@@ -35,9 +35,27 @@ enum class VoiceLatencyStage(val key: String, val label: String) {
   /** «¿Cuánto tardo a X?» (1.45.0): from the question to the travel time on the card (location, geocoder, Routes API). */
   ROUTE("route", "Cómo llegar"),
   /** «Avisale a X que llego» (1.46.0): from the request to the draft on its card (location, Routes API). */
-  ARRIVAL("arrival", "Avisar llegada");
+  ARRIVAL("arrival", "Avisar llegada"),
+  /** Gemini Transcribe Live 1: from the microphone opening to the session ready (`setupComplete`). */
+  LIVE_CONNECT("live_connect", "Live · conexión"),
+  /** Gemini Transcribe Live 1: from the first audio sent to the first text on screen. */
+  LIVE_FIRST_PARTIAL("live_first_partial", "Live · primer texto parcial"),
+  /** Gemini Transcribe Live 1: from the end of speech to the final transcription. */
+  LIVE_FINAL("live_final", "Live · fin del habla a texto definitivo"),
+  /** «Transcripción» by the engine that wrote the text, to compare them (Live, Gemini Transcribe 1, Groq). */
+  TRANSCRIPTION_LIVE("transcription_live", "Transcripción · Gemini Live"),
+  TRANSCRIPTION_GEMINI("transcription_gemini", "Transcripción · Gemini Transcribe 1"),
+  TRANSCRIPTION_GROQ("transcription_groq", "Transcripción · Groq");
 
   companion object {
+    /** The per-engine transcription stage of [source]; null for the phone (it has its own stage). */
+    fun transcriptionOf(source: com.example.speech.TranscriptionSource?): VoiceLatencyStage? = when (source) {
+      com.example.speech.TranscriptionSource.GEMINI_LIVE -> TRANSCRIPTION_LIVE
+      com.example.speech.TranscriptionSource.GEMINI -> TRANSCRIPTION_GEMINI
+      com.example.speech.TranscriptionSource.GROQ -> TRANSCRIPTION_GROQ
+      com.example.speech.TranscriptionSource.LOCAL, null -> null
+    }
+
     fun of(stage: InterpretationStage): VoiceLatencyStage = when (stage) {
       InterpretationStage.LOCAL -> LOCAL
       InterpretationStage.DECISIONS -> DECISIONS

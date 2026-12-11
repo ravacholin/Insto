@@ -77,7 +77,10 @@ class FloatingVoiceCapture internal constructor(
   )
   /** A speculative copy of the utterance until [lastSpeechMs]; [delivered] once its listener has it. */
   private class Speculation(val lastSpeechMs: Long, val file: File) { var delivered = false }
-  private class Session(val input: CaptureInput, val listener: SpeculationListener?, val initialListenMs: Long = VoiceSessionPolicy.INITIAL_LISTEN_MS) {
+  private class Session(
+    val input: CaptureInput, val listener: SpeculationListener?, val initialListenMs: Long = VoiceSessionPolicy.INITIAL_LISTEN_MS,
+    val tap: PcmTap? = null,
+  ) {
     var output: File? = null
     var directory: File? = null
     /** Guarded by the session: speculations, the current one and whether the session ended. */
@@ -100,6 +103,8 @@ class FloatingVoiceCapture internal constructor(
   override fun setSpeculationListener(listener: SpeculationListener?) { speculationListener = listener }
   @Volatile private var initialListen: Long? = null
   override fun setInitialListen(millis: Long?) { initialListen = millis }
+  @Volatile private var pcmTap: PcmTap? = null
+  override fun setPcmTap(tap: PcmTap?) { pcmTap = tap }
   override val snapshot: Snapshot get() = active?.snapshot ?: lastSnapshot
 
   override fun start(): Result<Unit> = runCatching {
@@ -107,7 +112,7 @@ class FloatingVoiceCapture internal constructor(
     lastSnapshot = Snapshot()
     // Other audio pauses before the microphone opens; a denied focus still records.
     audioFocus(true)
-    val session = Session(openInput(), speculationListener, initialListen ?: VoiceSessionPolicy.INITIAL_LISTEN_MS)
+    val session = Session(openInput(), speculationListener, initialListen ?: VoiceSessionPolicy.INITIAL_LISTEN_MS, pcmTap)
     active = session
     val detector = newDetector()
     try {
@@ -152,10 +157,17 @@ class FloatingVoiceCapture internal constructor(
       System.arraycopy(frame, 0, utterance, utteranceSize, frame.size)
       utteranceSize += frame.size
     }
+    // Live transcription: the same frames as the recording, handed over without blocking (a failing tap is dropped).
+    var tap = session.tap
+    fun tap(frame: ShortArray) {
+      val current = tap ?: return
+      try { current.onFrame(frame) } catch (_: Throwable) { tap = null }
+    }
     fun open() = newWriter(checkNotNull(session.output)).also { opened ->
       writer = opened
       session.hasSpeech = true
-      while (pending.isNotEmpty()) pending.removeFirst().also { opened.write(it); keep(it) }
+      // The pending frames are copies: once written they are the tap's.
+      while (pending.isNotEmpty()) pending.removeFirst().also { opened.write(it); keep(it); tap(it) }
     }
     try {
       var offset = 0
@@ -174,7 +186,7 @@ class FloatingVoiceCapture internal constructor(
         val elapsed = clock() - started
         val state = policy.update(elapsed, speech)
         val current = writer
-        if (current != null) { current.write(frame); keep(frame) }
+        if (current != null) { current.write(frame); keep(frame); if (tap != null) tap(frame.copyOf()) }
         else {
           pending.addLast(frame.copyOf())
           val candidateFrames = policy.candidateStartMs?.let { ((elapsed - it) / VoiceSessionPolicy.FRAME_MS).toInt() + 1 } ?: 0
@@ -213,6 +225,7 @@ class FloatingVoiceCapture internal constructor(
     failure?.let { session.snapshot = session.snapshot.copy(error = it.localizedMessage ?: "Error de micrófono o codificación") }
     // Only a delivered copy of exactly the recorded utterance survives the session: its listener may reuse it.
     endSpeculations(session, keep = if (failure == null && !session.cancelled && session.finalized) policy.lastSpeechMs else null)
+    tap?.let { runCatching { it.onEnd(failure == null && !session.cancelled && session.finalized) } }
     session.running = false
     runCatching { session.input.stop() }
     detector.close()

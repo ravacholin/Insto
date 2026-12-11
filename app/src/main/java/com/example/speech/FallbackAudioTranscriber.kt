@@ -83,6 +83,33 @@ object TranscriptionFallbackPolicy {
   const val PRIMARY_MILLIS_PER_AUDIO_SECOND = 300L
   /** Less than this left of the global budget: the next remote provider is not even called. */
   const val MIN_ATTEMPT_MILLIS = 2_000L
+
+  // ---- Gemini Transcribe Live 1 (docs/TRANSCRIPCION-GEMINI-LIVE.md): its own limits, inside the global budget. ----
+
+  /** From the microphone opening to `setupComplete`: past it, Live is abandoned and the recording takes the chain. */
+  const val LIVE_CONNECT_MILLIS = 4_000L
+  /**
+   * Frames (20 ms) the session buffers before `setupComplete` or while the socket is slow: 10 s of speech. A full
+   * buffer abandons Live; the recording is intact.
+   */
+  const val LIVE_BUFFER_FRAMES = 500
+  /** Bytes queued on the socket and not yet written (≈6 s of base64 PCM): the transmission is saturated past it. */
+  const val LIVE_MAX_QUEUE_BYTES = 256L * 1024
+  const val LIVE_FINAL_FLOOR_MILLIS = 1_500L
+  const val LIVE_FINAL_MILLIS_PER_AUDIO_SECOND = 100L
+  const val LIVE_FINAL_MAX_MILLIS = 4_000L
+
+  /**
+   * How long the final transcription may take after the end of the utterance: [LIVE_FINAL_FLOOR_MILLIS] plus
+   * [LIVE_FINAL_MILLIS_PER_AUDIO_SECOND] per second of audio, at most [LIVE_FINAL_MAX_MILLIS] and never more than
+   * [primaryBudgetMillis] of the same recording, so a silent Live always leaves the chain its time. The wait is then
+   * taken out of the chain's global budget ([FallbackAudioTranscriber.transcribeDetailed] `spentMillis`).
+   */
+  fun liveFinalizationMillis(audioMillis: Long, fileBytes: Long): Long {
+    val seconds = (audioMillis / 1000).coerceAtLeast(0)
+    return minOf(LIVE_FINAL_FLOOR_MILLIS + seconds * LIVE_FINAL_MILLIS_PER_AUDIO_SECOND, LIVE_FINAL_MAX_MILLIS,
+      primaryBudgetMillis(fileBytes))
+  }
 }
 
 /**
@@ -150,7 +177,15 @@ class FallbackAudioTranscriber(
   /** The local fallback can act on this request: switched on (or chosen) and the model installed. */
   fun active(): Boolean = (enabled() || localOnly()) && local.isReady()
 
-  suspend fun transcribeDetailed(file: File): Transcription {
+  /**
+   * [spentMillis]: time this request already spent on a streaming attempt (Gemini Transcribe Live 1), taken out of the
+   * global budget so waits never add up. [skip]: providers not called for this request and why (Live saw the Gemini
+   * key rejected or out of quota: straight to Groq). [prior]: the streaming attempt itself, first in the attempts.
+   */
+  suspend fun transcribeDetailed(
+    file: File, spentMillis: Long = 0, skip: Map<TranscriptionSource, FallbackReason> = emptyMap(),
+    prior: List<RemoteAttempt> = emptyList(),
+  ): Transcription {
     if (localOnly()) {
       if (!local.isReady()) throw TranscriptionException.localUnavailable(LocalTranscriptionException.notInstalled())
       return localAfter(file, FallbackReason.SELECTED, null, null, emptyList())
@@ -158,7 +193,7 @@ class FallbackAudioTranscriber(
     val providers = chain()
     if (providers.isEmpty()) throw TranscriptionException.localUnavailable(LocalTranscriptionException.notInstalled())
     val fallback = active()
-    if (!fallback && providers.size == 1) {
+    if (!fallback && providers.size == 1 && prior.isEmpty()) {
       // Exactly the single provider, as before: no circuit, no budget of its own.
       val only = providers.single()
       return try {
@@ -168,12 +203,12 @@ class FallbackAudioTranscriber(
         throw error
       }
     }
-    if (fallback && !online()) return localAfter(file, FallbackReason.OFFLINE, null, null, emptyList())
+    if (fallback && !online()) return localAfter(file, FallbackReason.OFFLINE, prior.lastOrNull()?.failure, null, prior)
     val offline = !fallback && !online()
-    val started = clock()
+    val started = clock() - spentMillis.coerceAtLeast(0)
     val budget = TranscriptionFallbackPolicy.chainBudgetMillis(file.length(), providers.size, fallback)
-    val attempts = mutableListOf<RemoteAttempt>()
-    var lastFailure: TranscriptionException? = null
+    val attempts = prior.toMutableList()
+    var lastFailure: TranscriptionException? = prior.lastOrNull()?.failure
     var remoteMillis: Long? = null
     for ((index, provider) in providers.withIndex()) {
       val last = index == providers.lastIndex
@@ -183,6 +218,7 @@ class FallbackAudioTranscriber(
         unconditional -> null
         // No network and no local model: only the last provider is called, to fail once with its usual message.
         offline -> FallbackReason.OFFLINE
+        provider.source in skip -> skip.getValue(provider.source)
         !provider.configured() -> FallbackReason.NO_KEY
         budget - (clock() - started) < TranscriptionFallbackPolicy.MIN_ATTEMPT_MILLIS -> FallbackReason.TIMEOUT
         else -> null

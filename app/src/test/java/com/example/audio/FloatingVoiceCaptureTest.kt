@@ -111,6 +111,51 @@ class FloatingVoiceCaptureTest {
     audio.file.delete()
   }
 
+  /** Live transcription's tap: what it received and how the capture ended. */
+  private class RecordingTap : PcmTap {
+    val frames = java.util.Collections.synchronizedList(mutableListOf<Int>())
+    @Volatile var ended: Boolean? = null
+    override fun onFrame(frame: ShortArray) { frames += frame[1].toInt() }
+    override fun onEnd(complete: Boolean) { ended = complete }
+  }
+
+  @Test fun liveTapGetsExactlyTheRecordedFramesWithThePreRollAndTheEnd() {
+    val capture = capture(ScriptedInput(script(50 to false, 40 to true, 200 to false)))
+    val tap = RecordingTap()
+    capture.setPcmTap(tap)
+    assertTrue(capture.start().isSuccess)
+    awaitState(capture, VoiceSessionPolicy.State.SEND)
+    val audio = checkNotNull(capture.finish())
+    // The VAD and the policy decide: nothing while listening, the pre-roll on confirmation, every frame to the end.
+    assertEquals(frames(audio.file), tap.frames.toList())
+    assertEquals(50 - 25, tap.frames.first())
+    assertEquals(true, tap.ended)
+    audio.file.delete()
+  }
+
+  @Test fun liveTapEndsIncompleteOnCancelAndAThrowingTapNeverStopsTheRecording() {
+    val cancelled = capture(ScriptedInput(script(10 to false, 30 to true), after = true))
+    val tap = RecordingTap()
+    cancelled.setPcmTap(tap)
+    assertTrue(cancelled.start().isSuccess)
+    awaitState(cancelled, VoiceSessionPolicy.State.RECORDING)
+    cancelled.cancel()
+    awaitTrue("tap ended") { tap.ended != null }
+    assertEquals(false, tap.ended)
+
+    inputs.clear()
+    val failing = capture(ScriptedInput(script(50 to false, 40 to true, 200 to false)))
+    failing.setPcmTap(object : PcmTap {
+      override fun onFrame(frame: ShortArray) = throw IllegalStateException("tap")
+      override fun onEnd(complete: Boolean) = throw IllegalStateException("tap")
+    })
+    assertTrue(failing.start().isSuccess)
+    awaitState(failing, VoiceSessionPolicy.State.SEND)
+    val audio = checkNotNull(failing.finish())
+    assertTrue(frames(audio.file).isNotEmpty())
+    audio.file.delete()
+  }
+
   @Test fun briefNoiseAndInitialSilenceLeaveNoRecordingNorFile() {
     for (script in listOf(script(20 to false, 3 to true, 300 to false), script(300 to false))) {
       inputs.clear()

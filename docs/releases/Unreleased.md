@@ -11,6 +11,13 @@ Qué cambia para vos:
   también ves la disponibilidad de cada uno, y en «Calidad y latencia» y el Centro de salud qué motor se usó, cuánto
   tardó, por qué hubo respaldo y cuántas veces acertó cada uno. Ver docs/TRANSCRIPCION-GEMINI.md.
 
+- **Gemini Live: ves lo que decís mientras hablás.** El nuevo motor predeterminado, **Gemini Live + Transcribe**,
+  manda el audio del micrófono a Gemini Transcribe Live 1 mientras hablás: la pill y Insto Main muestran el texto
+  provisional (en gris) y el definitivo. Nada se ejecuta hasta que terminás de hablar y llega la transcripción
+  definitiva, una sola por pedido. Si Live no se conecta, se corta o tarda, la misma grabación pasa a Gemini Transcribe
+  1, después a Groq y, sin Internet, al reconocimiento local; si la clave de Gemini se rechaza o se queda sin cuota, va
+  directo a Groq. Los audios guardados, compartidos, los reintentos y la segunda escucha de música siguen con Gemini
+  Transcribe 1. Si ya habías elegido un motor, se respeta. Ver docs/TRANSCRIPCION-GEMINI-LIVE.md.
 - **Lo que ves, se toca.** En HOY: la temperatura y las líneas del pronóstico abren la app del SMN; el titular del día
   abre el evento en curso o el próximo en tu calendario (o el calendario, si no hay); un toque en la regla de 24 horas
   abre el evento o la alarma que está debajo del dedo. Nueva lista **«Lo próximo»**: los eventos que quedan hoy y la

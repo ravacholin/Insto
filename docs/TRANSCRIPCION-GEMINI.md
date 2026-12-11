@@ -9,7 +9,8 @@ Ajuste: **Voz e IA → Transcripción → Motor de transcripción**:
 
 | Opción | Cadena |
 | --- | --- |
-| Gemini Transcribe 1 (predeterminado) | Gemini → Groq → local (si «si falla» está activo y el modelo instalado) |
+| Gemini Live + Transcribe (predeterminado) | Micrófono: Live; si falla, la grabación sigue la cadena de la fila siguiente |
+| Gemini Transcribe 1 | Gemini → Groq → local (si «si falla» está activo y el modelo instalado) |
 | Groq Whisper | Groq → local: exactamente lo de antes |
 | Local | Solo el teléfono. Nunca se sube el audio, ni siquiera si falta el modelo |
 
@@ -86,8 +87,9 @@ vale para los dos.
   locales por elección.
 - Nunca se registran la clave, el audio, el vocabulario ni el texto.
 
-## Gemini Transcribe Live 1 (pendiente)
+## Gemini Transcribe Live 1
 
-No se implementa. La extensión prevista: otro valor de `TranscriptionProvider` y un transcriptor de streaming que
-reciba el audio mientras se graba; el audio final seguiría pasando por la misma cadena de `RemoteTranscriptionProvider`
-como respaldo.
+Implementado: ver [`TRANSCRIPCION-GEMINI-LIVE.md`](TRANSCRIPCION-GEMINI-LIVE.md). Con «Gemini Live + Transcribe» (el
+nuevo predeterminado) el micrófono del panel transmite a Live mientras la persona habla; la grabación AAC se sigue
+guardando y, si Live falla, pasa por esta misma cadena. Los archivos (reintentos, audios compartidos, segunda escucha
+de música) usan siempre Gemini Transcribe 1. Quien eligió «Gemini Transcribe 1» lo conserva.

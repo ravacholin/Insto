@@ -73,8 +73,12 @@ class TranscriptionChainTest {
     TranscriptionException("falló ($kind)", false, HealthCode.RESPONSE, kind, retryAfter)
 
   @Test fun geminiIsTheDefaultAndAnsweringNeverTouchesGroqOrThePhone() = runTest {
-    assertEquals(TranscriptionProvider.GEMINI, TranscriptionProvider.DEFAULT)
-    assertEquals(TranscriptionProvider.GEMINI, TranscriptionProvider.of(null))
+    // Gemini Live + Transcribe is the default: its files take Gemini Transcribe 1's chain. An explicit choice stays.
+    assertEquals(TranscriptionProvider.GEMINI_LIVE, TranscriptionProvider.DEFAULT)
+    assertEquals(TranscriptionProvider.GEMINI_LIVE, TranscriptionProvider.of(null))
+    assertEquals(TranscriptionProvider.GEMINI, TranscriptionProvider.of("GEMINI"))
+    assertEquals(TranscriptionProvider.GROQ, TranscriptionProvider.of("GROQ"))
+    assertEquals(TranscriptionProvider.GEMINI.remoteChain, TranscriptionProvider.GEMINI_LIVE.remoteChain)
     val chain = Chain(this)
     val result = chain.run()
     assertEquals("hola Gemini", result.text)
@@ -83,6 +87,40 @@ class TranscriptionChainTest {
     assertTrue(result.attempts.isEmpty())
     assertEquals(0, chain.groq.calls)
     assertTrue(chain.local.files.isEmpty())
+  }
+
+  @Test fun afterLiveTheRecordingTakesTheChainWithLiveFirstAndTheKeyRestrictionsRespected() = runTest {
+    val liveFailure = RemoteAttempt(TranscriptionSource.GEMINI_LIVE, 1_200,
+      GeminiLiveTranscriber.exception(LiveFailure.DISCONNECTED))
+    // A technical failure of Live: Gemini Transcribe 1 takes the same recording.
+    val chain = Chain(this)
+    val technical = chain.transcriber.transcribeDetailed(audio, spentMillis = 1_200, prior = listOf(liveFailure))
+    assertEquals(TranscriptionSource.GEMINI, technical.source)
+    assertEquals(listOf(TranscriptionSource.GEMINI_LIVE), technical.attempts.map { it.source })
+    assertEquals(FallbackReason.NETWORK, technical.fallbackReason)
+    assertEquals(0, chain.groq.calls)
+    // The key rejected (or out of quota) on Live: Transcribe 1 is not called, Groq answers.
+    val restricted = Chain(this)
+    val viaGroq = restricted.transcriber.transcribeDetailed(audio, 0,
+      mapOf(TranscriptionSource.GEMINI to FallbackReason.AUTH),
+      listOf(RemoteAttempt(TranscriptionSource.GEMINI_LIVE, 300, GeminiLiveTranscriber.exception(LiveFailure.AUTH))))
+    assertEquals(TranscriptionSource.GROQ, viaGroq.source)
+    assertEquals(0, restricted.gemini.calls)
+    assertEquals(listOf(TranscriptionSource.GEMINI_LIVE to null, TranscriptionSource.GEMINI to FallbackReason.AUTH),
+      viaGroq.attempts.map { it.source to it.skipped })
+    // Without Internet and with the phone's model, Vosk: nothing remote is tried after Live.
+    val offline = Chain(this).apply { online = false }
+    assertEquals(TranscriptionSource.LOCAL, offline.transcriber.transcribeDetailed(audio, prior = listOf(liveFailure)).source)
+  }
+
+  @Test fun timeSpentOnLiveComesOutOfTheGlobalBudget() = runTest {
+    val chain = Chain(this)
+    chain.gemini.answer = { delay(60_000); "tarde" }
+    val budget = TranscriptionFallbackPolicy.chainBudgetMillis(audio.length(), 2, localReady = true)
+    val started = testScheduler.currentTime
+    chain.transcriber.transcribeDetailed(audio, spentMillis = 3_000,
+      prior = listOf(RemoteAttempt(TranscriptionSource.GEMINI_LIVE, 3_000, GeminiLiveTranscriber.exception(LiveFailure.FINAL_TIMEOUT))))
+    assertTrue(testScheduler.currentTime - started <= budget - 3_000)
   }
 
   @Test fun everyTechnicalFailureOfGeminiGoesToGroqWithTheSameRecording() = runTest {

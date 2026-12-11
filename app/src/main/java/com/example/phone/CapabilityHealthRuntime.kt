@@ -34,7 +34,8 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   private val configuration = object : FileObserver(app.noBackupFilesDir.path, CLOSE_WRITE or MOVED_TO or DELETE) {
     override fun onEvent(event: Int, path: String?) {
       val ids = when (path) {
-        "gemini-enabled", "gemini-key.enc" -> setOf("ai.gemini", "ai.llm", "ai.breaker", com.example.speech.TranscriptionHealth.GEMINI)
+        "gemini-enabled", "gemini-key.enc" -> setOf("ai.gemini", "ai.llm", "ai.breaker", com.example.speech.TranscriptionHealth.GEMINI,
+          com.example.speech.TranscriptionHealth.GEMINI_LIVE)
         "groq-key.enc" -> setOf("ai.groq_verify", "ai.groq_extraction", "ai.transcription", "ai.fallback")
         "alarm-voice-enabled", "alarm-voice.properties" -> setOf("alarm.listening", "alarm.stop_voice", "vosk.files", "vosk.load")
         "instinct-proposals-enabled", "instinct-mailbox-enabled", "instinct-mailbox-key", "instinct-doorbell-enabled",
@@ -415,7 +416,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     private val observedSettings = setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF,
       PlatformAction.VIBRATE_ON, PlatformAction.DND_ON, PlatformAction.DND_OFF)
     private val networkChecks = setOf("ai.gemini", "ai.groq_verify", "ai.groq_extraction", "ai.llm", "ai.transcription",
-      com.example.speech.TranscriptionHealth.GEMINI, "ai.fallback", "instinct.channel")
+      com.example.speech.TranscriptionHealth.GEMINI, com.example.speech.TranscriptionHealth.GEMINI_LIVE, "ai.fallback", "instinct.channel")
     private val omniremotePublicationSignals = setOf("omniremote.authorization", "omniremote.catalog")
     private val omniremoteProviderErrors = setOf(HealthCode.PROVIDER_DOWN, HealthCode.PROVIDER_UNTRUSTED,
       HealthCode.RESPONSE, HealthCode.VERSION, HealthCode.PROVIDER_MISSING, HealthCode.TIMEOUT)

@@ -54,6 +54,13 @@ object LocalCounters {
     TRANSCRIPTION_GEMINI_EMPTY("transcription.gemini_empty", "Transcripciones vacías de Gemini Transcribe 1"),
     TRANSCRIPTION_GEMINI_ERROR("transcription.gemini_error", "Errores de Gemini Transcribe 1 al transcribir"),
     TRANSCRIPTION_GROQ_AFTER_GEMINI("transcription.groq_after_gemini", "Transcripciones de Groq tras una falla de Gemini"),
+    // Gemini Transcribe Live 1 (docs/TRANSCRIPCION-GEMINI-LIVE.md): finals, empty finals, disconnections, quotas and
+    // the sessions whose recording went to the chain instead. Counts only.
+    TRANSCRIPTION_LIVE("transcription.live", "Transcripciones definitivas de Gemini Transcribe Live 1"),
+    TRANSCRIPTION_LIVE_EMPTY("transcription.live_empty", "Transcripciones vacías de Gemini Transcribe Live 1"),
+    TRANSCRIPTION_LIVE_DISCONNECT("transcription.live_disconnect", "Desconexiones de Gemini Transcribe Live 1"),
+    TRANSCRIPTION_LIVE_QUOTA("transcription.live_quota", "Cuotas agotadas de Gemini Transcribe Live 1"),
+    TRANSCRIPTION_LIVE_FALLBACK("transcription.live_fallback", "Grabaciones que pasaron de Live a la cadena de respaldo"),
     TRANSCRIPTION_LOCAL_SELECTED("transcription.local_selected", "Transcripciones locales por elección (sin subir audio)"),
     // The Instinct choice shown before Gemini answers (docs/releases/Unreleased.md, «Menos espera»).
     EARLY_INSTINCT_SHOWN("early_instinct.shown", "Elecciones de Instinct mostradas antes de Gemini"),

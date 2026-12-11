@@ -10,7 +10,9 @@ fun interface AudioTranscriber {
 
 /** Who turned the audio into text. New values go at the end: the order is not persisted, but keep it stable. */
 enum class TranscriptionSource(val label: String) {
-  GROQ("Groq Whisper"), LOCAL("Local (Vosk)"), GEMINI("Gemini Transcribe 1");
+  GROQ("Groq Whisper"), LOCAL("Local (Vosk)"), GEMINI("Gemini Transcribe 1"),
+  /** The microphone's audio streamed while the person speaks (docs/TRANSCRIPCION-GEMINI-LIVE.md). */
+  GEMINI_LIVE("Gemini Transcribe Live 1");
 }
 
 /**

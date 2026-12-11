@@ -24,6 +24,11 @@ internal class FloatingSessionController(
   private val audioDispatcher: CoroutineDispatcher,
   /** Measures each early transcription for the adaptive policy ([com.example.phone.SpeculativeOp.EARLY_TRANSCRIPTION]). */
   private val gate: com.example.phone.SpeculationGate = com.example.phone.SpeculationGate.Always,
+  /**
+   * Gemini Transcribe Live 1's session of the current capture (docs/TRANSCRIPCION-GEMINI-LIVE.md). Whatever ends the
+   * capture here (a pause, a close, a new capture or text) ends its connection too.
+   */
+  val live: com.example.speech.LiveTranscriptionController? = null,
 ) {
   /** Identity and state of floating requests: a result applies only while its request is current. */
   val lifecycle = SessionLifecycle()
@@ -71,8 +76,12 @@ internal class FloatingSessionController(
     if (speculation?.lastSpeechMs == lastSpeechMs) discardSpeculation()
   }
 
-  /** Pause, close, a new capture or text: the speculation in progress, if any, is cancelled and counted as discarded. */
+  /**
+   * Pause, close, a new capture or text: the speculation in progress, if any, is cancelled and counted as discarded;
+   * the Live connection of the capture is closed.
+   */
   fun discardSpeculation() {
+    live?.cancel()
     taken?.let(::dropSpeculation)
     val current = speculation ?: return
     speculation = null

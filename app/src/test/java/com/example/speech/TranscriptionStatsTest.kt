@@ -28,6 +28,22 @@ class TranscriptionStatsTest {
     assertTrue(text, text.contains("no probabilidades"))
   }
 
+  @Test fun liveShowsItsSessionsFailuresLatenciesAndTheComparison() {
+    val text = TranscriptionStats.describe(TranscriptionDiagnostics.Snapshot(
+      live = TranscriptionDiagnostics.LiveStats(sessions = 5, finals = 3, empty = 1, disconnects = 1, quotas = 0,
+        connects = 4, connectTotalMillis = 1_200, partials = 3, firstPartialTotalMillis = 900, speechToFinalCount = 4,
+        speechToFinalTotalMillis = 2_000),
+      providers = mapOf(
+        TranscriptionSource.GEMINI_LIVE to TranscriptionDiagnostics.ProviderStats(answered = 3, totalMillis = 1_500),
+        TranscriptionSource.GEMINI to TranscriptionDiagnostics.ProviderStats(answered = 1, totalMillis = 1_400),
+        TranscriptionSource.GROQ to TranscriptionDiagnostics.ProviderStats(answered = 1, totalMillis = 900)),
+    ))
+    assertTrue(text, text.contains("Gemini Live: 5 sesiones · 3 textos definitivos · 1 vacíos · 1 pasaron a la cadena"))
+    assertTrue(text, text.contains("éxito 80 %"))
+    assertTrue(text, text.contains("conexión 300 ms · primer parcial 300 ms · fin del habla a texto definitivo 500 ms"))
+    assertTrue(text, text.contains("Espera media hasta el texto: Gemini Transcribe Live 1 500 ms · Gemini Transcribe 1 1400 ms · Groq Whisper 900 ms"))
+  }
+
   @Test fun qualityReadsTheDurationOrFallsBackToTheLastSegment() {
     val segments = listOf(TranscriptionConfidence.Segment(0.0, 1.5, 0.1, -0.3, 1.2, 0.0),
       TranscriptionConfidence.Segment(1.5, 3.0, 0.2, -0.6, 1.4, 0.2))
