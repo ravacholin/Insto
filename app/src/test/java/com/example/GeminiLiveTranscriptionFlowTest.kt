@@ -32,7 +32,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
@@ -164,7 +164,8 @@ class GeminiLiveTranscriptionFlowTest {
       // A duplicated final and turn after the end change nothing.
       run.sockets.server("""{"serverContent":{"inputTranscription":{"text":"Iniciá el cronómetro."}}}""")
       run.sockets.server("""{"serverContent":{"turnComplete":true}}""")
-      advanceUntilIdle()
+      // Bounded: the panel keeps periodic work (listening, follow-ups) that never goes idle on its own.
+      advanceTimeBy(10_000); runCurrent()
       assertTrue(com.example.clock.LocalClockController.stopwatch(app).running)
       assertEquals("Iniciá el cronómetro.", run.vm.floatingAssistant.value.transcript)
       assertNull(run.vm.floatingAssistant.value.liveTranscript)
@@ -185,7 +186,8 @@ class GeminiLiveTranscriptionFlowTest {
       runCurrent()
       assertNull(run.vm.floatingAssistant.value.liveTranscript)
       run.vm.sendFloatingAudio { run.dispatched++ }
-      advanceUntilIdle()
+      // Bounded: the panel keeps periodic work (listening, follow-ups) that never goes idle on its own.
+      advanceTimeBy(10_000); runCurrent()
       assertEquals("The same recording, once", listOf(run.audio), run.gemini.files)
       assertTrue(com.example.clock.LocalClockController.stopwatch(app).running)
       assertEquals(0, run.local.calls)
