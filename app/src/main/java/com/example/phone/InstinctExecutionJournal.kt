@@ -408,7 +408,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     // The old reported flag is ambiguous, so rows already marked by that build are left alone.
     val rows = db.rawQuery(
       "SELECT * FROM executions WHERE attempts > 0 AND reported IS NULL AND ack_final IS NULL " +
-        "AND state IN ('VERIFIED','HANDED_OFF','FAILED','UNCERTAIN') AND transport IN ('PUSH','PUSH_REFERENCE','POLL','WHATSAPP','SCHEDULE','TRIGGER','RECURRENCE')",
+        "AND state IN ('VERIFIED','HANDED_OFF','FAILED','UNCERTAIN') AND transport IN ('PUSH','PUSH_REFERENCE','POLL','WHATSAPP','SLACK','SCHEDULE','TRIGGER','RECURRENCE')",
       null,
     ).use(::records)
     var changed = false
@@ -581,6 +581,12 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
   }
 
   /** Marks a terminal plan's final work done. */
+  /** 1.67.0, «Mudar Insto»: plans signed with [old] get [new], in one transaction. Others are not touched. */
+  internal fun resignPlans(old: String, new: String): Int = transaction { db ->
+    if (old == new || old.isEmpty()) 0
+    else db.update("plans", ContentValues().apply { put("fingerprint", new) }, "fingerprint = ?", arrayOf(old))
+  }
+
   internal fun closePlan(id: String) = transaction { db ->
     db.update("plans", ContentValues().apply { put("closed", 1) }, "id = ? AND state IN (${PlanState.entries.filter { it.terminal }
       .joinToString(",") { "'${it.name}'" }})", arrayOf(id))
@@ -630,7 +636,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     fun s(name: String) = c.getColumnIndex(name).let { if (it < 0 || c.isNull(it)) null else c.getString(it) }
     fun l(name: String) = c.getColumnIndex(name).let { if (it < 0 || c.isNull(it)) null else c.getLong(it) }
     return PlanRecord(s("id") ?: return null, s("root"), s("line").orEmpty(),
-      ProposalSource.entries.firstOrNull { it.name == s("source") } ?: ProposalSource.BUZON, s("message").orEmpty(),
+      ProposalSource.of(s("source"), ProposalSource.BUZON), s("message").orEmpty(),
       s("fingerprint").orEmpty(), PlanState.of(s("state")) ?: return null, (l("block") ?: 0).toInt(), (l("sub") ?: 0).toInt(),
       l("branch")?.toInt(), l("fallback") == 1L, PlanApproval.of(s("approval")), l("created_at") ?: 0, l("updated_at") ?: 0,
       l("deadline") ?: 0, l("wake_at"), PlanTrigger.of(s("trigger")), PlanCodec.event(s("event")), s("question"),

@@ -18,10 +18,37 @@ import org.json.JSONObject
  * signature, the verification, the persistent record of seen ids and the poll's bookkeeping. Nothing here touches
  * Android. See docs/INSTINCT-PROPUESTAS.md, «Buzón firmado».
  */
-enum class ProposalSource { WHATSAPP, BUZON }
+enum class ProposalSource {
+  /** Before 1.67.0: the agent's WhatsApp chat. Kept only to read old rows and files; nothing new comes from it. */
+  WHATSAPP,
+  BUZON,
+  /** 1.67.0: «#insto» lines of the agent in the Slack DM. Unsigned, like WhatsApp was. */
+  SLACK;
 
-/** «Aceptar órdenes de»: WhatsApp and the mailbox (the default) or only the mailbox. */
-enum class InstinctMailboxAccept { WHATSAPP_Y_BUZON, SOLO_BUZON }
+  /** Not signed: what [InstinctSourceCap] caps. */
+  val unsigned: Boolean get() = this != BUZON
+
+  companion object {
+    /** A stored name, with unknown ones as [fallback]. */
+    fun of(name: String?, fallback: ProposalSource = SLACK): ProposalSource = entries.firstOrNull { it.name == name } ?: fallback
+  }
+}
+
+/**
+ * «Aceptar órdenes de»: Slack and the mailbox (the default) or only the mailbox. 1.67.0 renamed WHATSAPP_Y_BUZON:
+ * [parse] reads that stored value as [SLACK_Y_BUZON].
+ */
+enum class InstinctMailboxAccept {
+  SLACK_Y_BUZON, SOLO_BUZON;
+
+  companion object {
+    fun parse(name: String?): InstinctMailboxAccept? = when (name?.trim()) {
+      "WHATSAPP_Y_BUZON", SLACK_Y_BUZON.name -> SLACK_Y_BUZON
+      SOLO_BUZON.name -> SOLO_BUZON
+      else -> null
+    }
+  }
+}
 
 object InstinctMailboxKey {
   const val MIN = 32
@@ -290,12 +317,12 @@ object InstinctMailboxCatalog {
   val EXAMPLE_LINES = listOf("#insto poner el volumen al 30 por ciento", "#insto avisarme Te bajé el volumen para la clase.")
 
   /**
-   * [doorbell] (1.17.0): the doorbell is on, so Instinct does not need to announce an order through WhatsApp.
-   * [doorbellDirect] (1.18.0): the order also travels inside the doorbell; nothing changes for Instinct.
+   * [doorbell] (1.17.0): the doorbell is on, so the agent does not need to announce an order through Slack.
+   * [doorbellDirect] (1.18.0): the order also travels inside the doorbell; nothing changes for the agent.
    */
   fun text(log: InstinctCatalogLog?, forChat: Boolean, doorbell: Boolean = false, doorbellDirect: Boolean = false): String = buildString {
     fun example(line: String) = (if (forChat) InstinctProtocolCatalog.CHAT_MARK else "") + line
-    appendLine("Buzón firmado (además de WhatsApp):")
+    appendLine("Buzón firmado (además de Slack):")
     appendLine("También podés mandarle órdenes a Insto por la misma planilla, sin escribir en el chat. Cada orden va firmada con una clave que tenés vos y Insto; la planilla no la conoce. Sin firma válida, Insto la descarta en silencio.")
     appendLine("1. Armá la cadena canónica, con saltos de línea \\n y sin uno al final: insto-v4, un UUID nuevo, el instante ISO-8601 con zona y tus líneas (como máximo ${InstinctProposalProtocol.MAX_LINES}, cada una empezando con \"${InstinctProposalProtocol.PREFIX} \"):")
     appendLine(InstinctMailboxSignature.VERSION)
@@ -310,11 +337,11 @@ object InstinctMailboxCatalog {
     if (log?.token != null && log.url != null) appendLine("El token es el de la bitácora: ${log.token}")
     else appendLine(InstinctCatalogLog.ASK)
     appendLine("La clave nunca va en este texto: la persona te la pasa aparte.")
-    appendLine("Reglas: un UUID nuevo por orden (uno repetido se descarta); at con no más de 15 minutos de antigüedad ni 2 minutos en el futuro; Insto lee como máximo ${InstinctMailboxPoll.MAX_ORDERS} órdenes por vez. Revisa el buzón cada pocos minutos (Android puede demorarlo) y apenas llega un mensaje tuyo por WhatsApp.")
+    appendLine("Reglas: un UUID nuevo por orden (uno repetido se descarta); at con no más de 15 minutos de antigüedad ni 2 minutos en el futuro; Insto lee como máximo ${InstinctMailboxPoll.MAX_ORDERS} órdenes por vez. Revisa el buzón cada pocos minutos (Android puede demorarlo) y apenas llega un mensaje tuyo por Slack.")
     if (doorbell) appendLine(InstinctDoorbellText.CATALOG_LINE)
     if (doorbell && doorbellDirect) appendLine(InstinctDoorbellText.CATALOG_DIRECT_LINE)
     appendLine("Los resultados de las órdenes del buzón van siempre a la bitácora; su mensaje_id sale del SHA-256 del id de la orden.")
-    appendLine("Solo por el buzón podés usar \"${InstinctProposalProtocol.PREFIX} ${InstinctNotice.PHRASE} <texto>\": una notificación de Insto para la persona, de 1 a ${InstinctNotice.MAX_CHARS} caracteres, texto plano, como máximo ${InstinctNotice.PER_HOUR} por hora. No es un mensaje a nadie más. Desde WhatsApp se rechaza.")
+    appendLine("Solo por el buzón podés usar \"${InstinctProposalProtocol.PREFIX} ${InstinctNotice.PHRASE} <texto>\": una notificación de Insto para la persona, de 1 a ${InstinctNotice.MAX_CHARS} caracteres, texto plano, como máximo ${InstinctNotice.PER_HOUR} por hora. No es un mensaje a nadie más. Desde Slack se rechaza.")
     append("Pseudocódigo: cadena = \"\\n\".join([\"insto-v4\", id, at] + lineas); sig = hmac_sha256(clave.utf8, cadena.utf8).hex()")
   }
 }

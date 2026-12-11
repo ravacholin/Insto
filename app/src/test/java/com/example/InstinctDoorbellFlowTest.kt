@@ -79,7 +79,7 @@ class InstinctDoorbellFlowTest {
     InstinctProposalCenter.acks.clear()
     InstinctProposalCenter.accessibilityConnected = { false }
     InstinctProposalCenter.keyguardLocked = { false }
-    InstinctProposalCenter.replySender = { _, _, _ -> true }
+    InstinctProposalCenter.replySender = { _, _, _, _ -> true }
     InstinctProposalIntake.log = {}
     InstinctLog.schedule = {}
     InstinctStatePublisher.background = { it.run() }

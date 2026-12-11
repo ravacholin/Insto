@@ -206,12 +206,12 @@ internal fun DecisionRows(
         else open.question.options.mapIndexed { position, label ->
           label to suspend { withContext(Dispatchers.IO) { InstinctQuestionNotifications.answer(context, open.id, position) } }
         }
-      add(Decision("question:${open.id}", open.question.text, "Instinct · pregunta pendiente",
+      add(Decision("question:${open.id}", open.question.text, "${com.example.phone.AgentIdentity.current} · pregunta pendiente",
         actions + (DISCARD to suspend { withContext(Dispatchers.IO) { InstinctQuestionNotifications.discard(context, open.id) } })))
     }
     sources.proposals.forEach { proposal ->
-      val source = if (proposal.source == ProposalSource.WHATSAPP) "WhatsApp" else "Buzón"
-      add(Decision("proposal:${proposal.id}", proposal.summary, "Instinct · $source · ${proposal.order.take(80)}",
+      val source = when (proposal.source) { ProposalSource.SLACK -> "Slack"; ProposalSource.WHATSAPP -> "WhatsApp"; ProposalSource.BUZON -> "Buzón" }
+      add(Decision("proposal:${proposal.id}", proposal.summary, "${com.example.phone.AgentIdentity.current} · $source · ${proposal.order.take(80)}",
         listOf("Confirmar" to { viewModel.confirmInstinctProposalFromNotification(proposal.id, proposal.token) },
           DISCARD to { withContext(Dispatchers.IO) { InstinctProposalCenter.discard(context, proposal.id) }; Unit })))
     }

@@ -34,7 +34,6 @@ class InstinctLogFlowTest {
   private var fakeNow = 5_000_000L
   private val sent = mutableListOf<String>()
   private var scheduled = 0
-  private var handleReads = 0
   private val url = "https://script.google.com/macros/s/AKfycbxTestDeployment123/exec"
   private val token = "token-de-prueba-4321"
 
@@ -51,7 +50,7 @@ class InstinctLogFlowTest {
     InstinctProposalCenter.acks.clear()
     InstinctProposalCenter.accessibilityConnected = { false }
     InstinctProposalCenter.keyguardLocked = { false }
-    InstinctProposalCenter.replySender = { _, _, text -> sent += text; true }
+    InstinctProposalCenter.replySender = { _, _, text, _ -> sent += text; true }
     InstinctProposalIntake.log = {}
     InstinctLog.schedule = { scheduled++ }
     InstinctLog.outbox(app).remove(InstinctLog.outbox(app).batch(500).map { it.id }.toSet())
@@ -68,13 +67,13 @@ class InstinctLogFlowTest {
   @After fun tearDown() {
 
     InstinctStatePublisher.background = savedPublisherBackground
-    InstinctProposalSettings(app).setChannel(InstinctAckChannel.WHATSAPP)
+    InstinctProposalSettings(app).setChannel(InstinctAckChannel.SLACK)
     InstinctAutonomySettings(app).setAll(InstinctAutonomy.SOLO)
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctLogSettings(app).clear()
     InstinctProposalCenter.book.discardAll()
-    InstinctProposalCenter.replySender = { context, handle, text -> handle.send(context, text) }
+    InstinctProposalCenter.replySender = InstinctProposalCenter.outboxReplySender
     InstinctProposalCenter.accessibilityConnected = { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime
     InstinctLog.client = { InstinctLogClient() }
@@ -93,34 +92,29 @@ class InstinctLogFlowTest {
   private companion object { var nextId = 120_000 }
 
   /** Posts through the intake with a reply handle that counts every read. */
-  private fun post(text: String) {
-    val notification = whatsApp(text)
-    InstinctProposalIntake.onPosted(app, { ExtrasProposalNotification("com.whatsapp", "log-${nextId++}") { notification.extras } },
-      { handleReads++; InstinctReplyHandle.from(notification) })
-  }
+  private fun post(text: String) { SlackFlow.post(app, text) }
 
   private fun pending() = InstinctLog.outbox(app).batch(500)
 
   @Test fun `the channel is WhatsApp by default and lives in noBackupFilesDir`() {
-    assertEquals(InstinctAckChannel.WHATSAPP, InstinctProposalSettings(app).channel())
+    assertEquals(InstinctAckChannel.SLACK, InstinctProposalSettings(app).channel())
     InstinctProposalSettings(app).setChannel(InstinctAckChannel.BITACORA)
     assertEquals("BITACORA", File(app.noBackupFilesDir, "instinct-proposals-ack-channel").readText())
-    InstinctProposalSettings(app).setChannel(InstinctAckChannel.WHATSAPP)
+    InstinctProposalSettings(app).setChannel(InstinctAckChannel.SLACK)
     assertFalse(File(app.noBackupFilesDir, "instinct-proposals-ack-channel").exists())
   }
 
   @Test fun `with Bitácora WhatsApp's Responder is never read nor used, and the events go to the outbox`() {
     InstinctProposalSettings(app).setChannel(InstinctAckChannel.BITACORA)
     post("Te ajusto el teléfono.\n#insto poner el volumen al 30 por ciento\n#insto llamar a Ana")
-    assertEquals("the RemoteInput is never read", 0, handleReads)
     assertTrue(sent.isEmpty())
     assertNull(InstinctProposalCenter.acks.latestHandle())
     val events = pending()
     assertEquals(listOf("ok", "error"), events.map { it.kind })
     assertEquals("poner el volumen al 30 por ciento", events[0].order)
-    assertEquals("esa acción no está permitida para Instinct.", events[1].detail)
+    assertEquals("esa acción no está permitida por este canal.", events[1].detail)
     assertTrue(events.all { it.message.matches(Regex("[0-9a-f]{12}")) && it.message == events[0].message })
-    assertTrue(events.all { it.protocol == "Protocolo Insto v10" })
+    assertTrue(events.all { it.protocol == "Protocolo Insto v11" })
     assertEquals(0, scheduled)
     assertTrue(InstinctLogSettings(app).save(url, token))
     assertTrue(scheduled > 0)
@@ -131,7 +125,6 @@ class InstinctLogFlowTest {
   @Test fun `with Ambos the chat gets the reply and the log gets the events`() {
     InstinctProposalSettings(app).setChannel(InstinctAckChannel.AMBOS)
     post("#insto poner el volumen al 35 por ciento")
-    assertEquals(1, handleReads)
     assertTrue(sent.single(), sent.single().startsWith("#insto-ok poner el volumen al 35 por ciento → "))
     assertEquals(listOf("ok"), pending().map { it.kind })
   }
@@ -150,7 +143,6 @@ class InstinctLogFlowTest {
     fakeNow += ProposalBook.TTL_MILLIS - 1_000L
     InstinctProposalCenter.sweepLog(app)
     assertEquals(listOf("espera", "vencida"), pending().map { it.kind })
-    assertEquals(0, handleReads)
   }
 
   @Test fun `the configuration validates the URL and never shows the token whole`() {

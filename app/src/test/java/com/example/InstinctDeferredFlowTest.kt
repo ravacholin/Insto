@@ -66,7 +66,7 @@ class InstinctDeferredFlowTest {
     InstinctProposalCenter.undos.clear()
     InstinctProposalCenter.accessibilityConnected = { false }
     InstinctProposalCenter.keyguardLocked = { false }
-    InstinctProposalCenter.replySender = { _, _, text -> sent += text; true }
+    InstinctProposalCenter.replySender = { _, _, text, _ -> sent += text; true }
     InstinctProposalIntake.log = {}
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     shadowOf(app.packageManager).installPackage(PackageInfo().apply {
@@ -85,7 +85,7 @@ class InstinctDeferredFlowTest {
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctProposalCenter.book.discardAll()
-    InstinctProposalCenter.replySender = { context, handle, text -> handle.send(context, text) }
+    InstinctProposalCenter.replySender = InstinctProposalCenter.outboxReplySender
     InstinctProposalCenter.accessibilityConnected = { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime
     InstinctScheduler.wallClock = System::currentTimeMillis
@@ -102,9 +102,7 @@ class InstinctDeferredFlowTest {
   }
 
   private companion object { var nextId = 90_000 }
-  private fun post(text: String) = Robolectric.buildService(NotificationAccessService::class.java).create().get()
-    .onNotificationPosted(StatusBarNotification("com.whatsapp", "com.whatsapp", nextId++, "chat", 10_001, 0, 0, whatsApp(text),
-      UserHandle.getUserHandleForUid(10_001), 0L))
+  private fun post(text: String) { SlackFlow.post(app, text) }
 
   private fun posted() = shadowOf(notifications).allNotifications
   private fun texts() = posted().map { (it.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: "") + " | " +
@@ -141,7 +139,7 @@ class InstinctDeferredFlowTest {
   @Test fun `an invalid inner order is never stored and answers an error`() {
     post("#insto a las 22:00: llamar a Ana")
     assertTrue(InstinctScheduler.pending(app).isEmpty())
-    assertEquals("#insto-error a las 22:00: llamar a Ana → esa acción no está permitida para Instinct.", sent.single())
+    assertEquals("#insto-error a las 22:00: llamar a Ana → esa acción no está permitida por este canal.", sent.single())
   }
 
   @Test fun `an eleventh scheduled order is refused`() {

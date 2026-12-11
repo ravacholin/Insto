@@ -78,7 +78,7 @@ class InstinctPlanFlowTest {
     InstinctProposalCenter.acks.clear()
     InstinctProposalCenter.accessibilityConnected = { false }
     InstinctProposalCenter.keyguardLocked = { false }
-    InstinctProposalCenter.replySender = { _, _, text -> chat += text; true }
+    InstinctProposalCenter.replySender = { _, _, text, _ -> chat += text; true }
     InstinctProposalIntake.log = {}
     InstinctLog.schedule = {}
     InstinctStatePublisher.background = { it.run() }
@@ -122,12 +122,12 @@ class InstinctPlanFlowTest {
     InstinctExecutionJournal.owner = live
     InstinctCategory.entries.forEach { InstinctAutonomySettings(app).set(it, InstinctAutonomy.SOLO) }
     box.setEnabled(false)
-    InstinctProposalSettings(app).setChannel(InstinctAckChannel.WHATSAPP)
+    InstinctProposalSettings(app).setChannel(InstinctAckChannel.SLACK)
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctLogSettings(app).clear()
     InstinctProposalCenter.book.discardAll()
-    InstinctProposalCenter.replySender = { context, handle, text -> handle.send(context, text) }
+    InstinctProposalCenter.replySender = InstinctProposalCenter.outboxReplySender
     InstinctProposalCenter.accessibilityConnected = { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
     InstinctProposalCenter.keyguardLocked = { it.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true }
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime

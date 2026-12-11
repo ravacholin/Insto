@@ -60,7 +60,7 @@ class InstinctExecutionFlowTest {
     InstinctProposalCenter.acks.clear()
     InstinctProposalCenter.accessibilityConnected = { false }
     InstinctProposalCenter.keyguardLocked = { false }
-    InstinctProposalCenter.replySender = { _, _, _ -> true }
+    InstinctProposalCenter.replySender = { _, _, _, _ -> true }
     InstinctProposalIntake.log = {}
     InstinctLog.schedule = {}
     InstinctStatePublisher.background = { it.run() }
@@ -109,12 +109,12 @@ class InstinctExecutionFlowTest {
     InstinctStatePublisher.background = savedPublisherBackground
     InstinctExecutionJournal.owner = live
     box.setEnabled(false)
-    InstinctProposalSettings(app).setChannel(InstinctAckChannel.WHATSAPP)
+    InstinctProposalSettings(app).setChannel(InstinctAckChannel.SLACK)
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctLogSettings(app).clear()
     InstinctProposalCenter.book.discardAll()
-    InstinctProposalCenter.replySender = { context, handle, text -> handle.send(context, text) }
+    InstinctProposalCenter.replySender = InstinctProposalCenter.outboxReplySender
     InstinctProposalCenter.accessibilityConnected = { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime
     InstinctScheduler.wallClock = System::currentTimeMillis
@@ -587,7 +587,7 @@ class InstinctExecutionFlowTest {
 
   @Test fun `mailbox reply modes preserve silence and close an earlier wait`() {
     val settings = InstinctProposalSettings(app)
-    settings.setChannel(InstinctAckChannel.WHATSAPP)
+    settings.setChannel(InstinctAckChannel.SLACK)
     settings.setReplyMode(InstinctReplyMode.NEVER)
     val silent = order("#insto poner el volumen al 40 por ciento")
     push(silent)

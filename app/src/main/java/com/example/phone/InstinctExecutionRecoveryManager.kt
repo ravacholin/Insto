@@ -87,7 +87,7 @@ object InstinctExecutionRecoveryManager {
     resume.groupBy { it.first.messageId to it.second }.forEach { (key, pairs) ->
       val records = pairs.map { it.first }
       val first = records.first()
-      val source = if (first.transport == ExecutionTransport.WHATSAPP) ProposalSource.WHATSAPP else ProposalSource.BUZON
+      val source = InstinctProposalCenter.sourceOf(first.transport)
       runCatching { InstinctProposalIntake.resume(app, records, first.logMessage, source, adopted = key.second) }
     }
     InstinctQuestionNotifications.refresh(app)

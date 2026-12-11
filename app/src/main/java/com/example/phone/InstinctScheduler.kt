@@ -62,14 +62,14 @@ object InstinctScheduler {
 
   /** Stores a validated deferred order (its inner order already passed the validator) and arms its alarm. */
   fun schedule(context: Context, check: ProposalCheck.Valid, fingerprint: String, message: String = "",
-    source: ProposalSource = ProposalSource.WHATSAPP): Outcome {
+    source: ProposalSource = ProposalSource.SLACK): Outcome {
     var deferred = check.deferred ?: return Outcome.Refused("no es una orden diferida.")
     recover(context)
     val now = wallClock()
     // An event trigger reads the calendar now: the instance and its time are stored, and read again when it fires.
     if (deferred.trigger.unresolved) {
       val events = runCatching { calendar(context.applicationContext, now) }.getOrNull()
-        ?: return Outcome.Refused("Insto no tiene permiso para leer el calendario; la persona lo da en Ajustes → Propuestas de Instinct.")
+        ?: return Outcome.Refused("Insto no tiene permiso para leer el calendario; la persona lo da en Ajustes → Propuestas de ${AgentIdentity.current}.")
       when (val pick = InstinctTriggers.pickEvent(deferred.trigger, events, now, deferred.expiresAt ?: now)) {
         is InstinctTriggers.Pick.None -> return Outcome.Refused(pick.why)
         is InstinctTriggers.Pick.Found -> deferred = deferred.copy(trigger = pick.trigger, fireAt = pick.fireAt,
@@ -149,8 +149,8 @@ object InstinctScheduler {
         ?: return@forEach
       if (!InstinctProposalCenter.refusedByPolicy(app, command)) return@forEach
       cancelShort(app, order.shortId)
-      InstinctProposalCenter.notifyScheduled(app, order, "Instinct había programado: ${order.summary}",
-        "Se canceló la recurrente entera: elegiste que Instinct nunca haga esto.")
+      InstinctProposalCenter.notifyScheduled(app, order, "${AgentIdentity.current} había programado: ${order.summary}",
+        "Se canceló la recurrente entera: elegiste que ${AgentIdentity.current} nunca haga esto.")
       tellLog(app, order, AckEntry(AckKind.ERROR, order.order, "${InstinctAutonomyPolicy.REFUSED}; se canceló la recurrente entera."))
     }
   }
@@ -214,7 +214,7 @@ object InstinctScheduler {
   private fun recover(context: Context) {
     val app = context.applicationContext
     runCatching { store(app).recoverInterrupted(HashSet(firing)) }.getOrDefault(emptyList()).forEach { order ->
-      InstinctProposalCenter.notifyScheduled(app, order, "Instinct había programado: ${order.summary}",
+      InstinctProposalCenter.notifyScheduled(app, order, "${AgentIdentity.current} había programado: ${order.summary}",
         "Pudo haberse ejecutado antes de que el teléfono se reiniciara o se cerrara Insto. Revisalo; no se repite.")
     }
   }
@@ -243,7 +243,7 @@ object InstinctScheduler {
       // 1.20.0: each firing is an execution of its own in the journal, under the row that scheduled it. Its id is the
       // occurrence's, so a second firing of the same occurrence finds it and never runs twice.
       val execution = try { occurrence(app, order) } catch (_: Throwable) {
-        InstinctProposalCenter.notifyScheduled(app, order, "Instinct había programado: ${order.summary}", "No se ejecutó: ${InstinctProposalCenter.NOT_RECORDED}")
+        InstinctProposalCenter.notifyScheduled(app, order, "${AgentIdentity.current} había programado: ${order.summary}", "No se ejecutó: ${InstinctProposalCenter.NOT_RECORDED}")
         ackKey(app, order)?.let { InstinctProposalCenter.report(app, it, AckEntry(AckKind.ERROR, order.order, InstinctProposalCenter.NOT_RECORDED)) }
         return
       } ?: return
@@ -263,7 +263,7 @@ object InstinctScheduler {
       if (decision is ScheduleFirePolicy.Decision.Drop) {
         // A recurrence that is no longer valid would be dropped every day: it is cancelled whole.
         if (order.recurring) cancelShort(app, order.shortId)
-        InstinctProposalCenter.notifyScheduled(app, order, "Instinct había programado: ${order.summary}", "No se ejecutó: ${decision.why}")
+        InstinctProposalCenter.notifyScheduled(app, order, "${AgentIdentity.current} había programado: ${order.summary}", "No se ejecutó: ${decision.why}")
         tell(AckEntry(AckKind.ERROR, order.order, decision.why))
         return
       }
@@ -272,13 +272,13 @@ object InstinctScheduler {
         val verdict = WeatherConditions.checkWithin(condition, readings, WEATHER_TIMEOUT_MILLIS)
         when (verdict) {
           WeatherConditions.Verdict.UNKNOWN -> {
-            InstinctProposalCenter.notifyScheduled(app, order, "Instinct había programado: ${order.summary}",
+            InstinctProposalCenter.notifyScheduled(app, order, "${AgentIdentity.current} había programado: ${order.summary}",
               "No se ejecutó: no hay datos del clima para comprobar «${condition.label}».")
             tell(AckEntry(AckKind.ERROR, order.order, "sin datos del clima; no se ejecutó."))
             return
           }
           WeatherConditions.Verdict.NOT_MET -> {
-            InstinctProposalCenter.notifyScheduled(app, order, "Instinct había programado: ${order.summary}",
+            InstinctProposalCenter.notifyScheduled(app, order, "${AgentIdentity.current} había programado: ${order.summary}",
               "No se ejecutó: no se cumplió «${condition.label}».")
             tell(AckEntry(AckKind.DISCARDED, order.order, "no se cumplió «${condition.label}»; no se ejecutó."))
             return
@@ -294,8 +294,8 @@ object InstinctScheduler {
       // «Nunca» since it was programmed: a recurrence is cancelled whole.
       if (order.recurring && InstinctProposalCenter.refusedByPolicy(app, command)) {
         cancelShort(app, order.shortId)
-        InstinctProposalCenter.notifyScheduled(app, order, "Instinct había programado: ${order.summary}",
-          "No se ejecutó y se canceló la recurrente entera: elegiste que Instinct nunca haga esto.")
+        InstinctProposalCenter.notifyScheduled(app, order, "${AgentIdentity.current} había programado: ${order.summary}",
+          "No se ejecutó y se canceló la recurrente entera: elegiste que ${AgentIdentity.current} nunca haga esto.")
         tell(AckEntry(AckKind.ERROR, order.order, "${InstinctAutonomyPolicy.REFUSED}; se canceló la recurrente entera."))
         return
       }
@@ -339,7 +339,7 @@ object InstinctScheduler {
   private fun expire(app: Context, order: ScheduledOrder) {
     if (runCatching { store(app).remove(order.id) }.getOrDefault(false).not()) return
     alarms(app, order, false)
-    InstinctProposalCenter.notifyScheduled(app, order, "Instinct había programado: ${order.summary}", "Venció sin dispararse. No se ejecutó.")
+    InstinctProposalCenter.notifyScheduled(app, order, "${AgentIdentity.current} había programado: ${order.summary}", "Venció sin dispararse. No se ejecutó.")
     tellLog(app, order, AckEntry(AckKind.EXPIRED, order.order, "venció sin dispararse; no se ejecutó."))
   }
 
@@ -353,7 +353,7 @@ object InstinctScheduler {
     val check = if (candidates == null) null else InstinctTriggers.matchEvent(order.trigger, candidates)
     fun drop(text: String, entry: AckEntry) {
       if (runCatching { store(app).remove(order.id) }.getOrDefault(false).not()) return
-      InstinctProposalCenter.notifyScheduled(app, order, "Instinct había programado: ${order.summary}", text)
+      InstinctProposalCenter.notifyScheduled(app, order, "${AgentIdentity.current} había programado: ${order.summary}", text)
       tellLog(app, order, entry)
     }
     return when (check) {
@@ -375,7 +375,7 @@ object InstinctScheduler {
           val label = InstinctTriggers.label(trigger, order.expiresAt, check.at, now)
           runCatching { store(app).reschedule(order.id, trigger, check.at, label) }.getOrNull()?.let { moved ->
             alarms(app, moved, true)
-            InstinctProposalCenter.notifyScheduled(app, moved, "Instinct había programado: ${moved.summary}",
+            InstinctProposalCenter.notifyScheduled(app, moved, "${AgentIdentity.current} había programado: ${moved.summary}",
               "El evento cambió de horario: se reprogramó.")
           }
           false

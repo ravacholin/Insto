@@ -217,8 +217,8 @@ data class ScheduledOrder(
   val state: State = State.PENDING,
   /** The short id of Instinct's message (never its text), so a follow-up in the log names it even after a restart. */
   val message: String = "",
-  /** WhatsApp or the signed mailbox (1.16.0): the same cap and the same log rules apply when it fires. */
-  val source: ProposalSource = ProposalSource.WHATSAPP,
+  /** Slack (WhatsApp before 1.67.0) or the signed mailbox: the same cap and the same log rules apply when it fires. */
+  val source: ProposalSource = ProposalSource.SLACK,
   /** What fires it (1.17.0); orders stored by 1.16.0 are [Trigger.At]. */
   val trigger: Trigger = Trigger.At,
   /** A state or event trigger lapses as «vencida» after this; null for a time or a recurrence. */
@@ -272,6 +272,18 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
     }
     write(all + order)
     return Add.Added(order)
+  }
+
+  /**
+   * 1.67.0, «Mudar Insto»: every order signed with [old] is signed with [new], in one atomic write; orders under any
+   * other fingerprint are left as they are. Running it again changes nothing. Returns how many changed.
+   */
+  fun resign(old: String, new: String): Int = synchronized(lock) {
+    val all = read()
+    val changed = DotMigration.resign(all, old, new, { it.fingerprint }) { order, value -> order.copy(fingerprint = value) }
+    val count = all.indices.count { all[it].fingerprint != changed[it].fingerprint }
+    if (count > 0) write(changed)
+    count
   }
 
   /** The pending order [id] with [token], without touching it: to decide what its alarm means. */
@@ -362,7 +374,7 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
         .put("label", o.label).put("createdAt", o.createdAt).put("token", o.token).put("state", o.state.name)
         .apply { o.condition?.let { put("condition", conditionCode(it)) } }
         .apply { if (o.message.isNotEmpty()) put("message", o.message) }
-        .apply { if (o.source != ProposalSource.WHATSAPP) put("source", o.source.name) }
+        .put("source", o.source.name)
         .put("trigger", InstinctTriggers.encode(o.trigger))
         .apply { o.expiresAt?.let { put("expiresAt", it) } }
         .apply { if (o.series != o.id) put("series", o.series) }
@@ -383,7 +395,7 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
           o.optString("condition").takeIf { it.isNotEmpty() }?.let(::condition), o.getString("label"), o.getLong("createdAt"),
           o.getString("token"), ScheduledOrder.State.valueOf(o.getString("state")),
           InstinctLogEvents.correlation(o.optString("message")),
-          if (o.optString("source") == ProposalSource.BUZON.name) ProposalSource.BUZON else ProposalSource.WHATSAPP,
+          ProposalSource.of(o.optString("source").takeIf { it.isNotEmpty() }, ProposalSource.WHATSAPP),
           InstinctTriggers.decode(o.optJSONObject("trigger")),
           if (o.has("expiresAt")) o.getLong("expiresAt") else null,
           o.optString("series").takeIf { it.isNotEmpty() } ?: id)
@@ -420,7 +432,7 @@ object ScheduleFirePolicy {
    * that is no longer valid, or comes from another configuration, is dropped.
    */
   fun decide(order: ScheduledOrder, enabled: Boolean, fingerprint: String?, now: Long, check: (String) -> ProposalCheck): Decision {
-    if (!enabled) return Decision.Drop("«Recibir órdenes de Instinct» está apagado.")
+    if (!enabled) return Decision.Drop("«Recibir órdenes del agente» está apagado.")
     if (fingerprint == null || fingerprint != order.fingerprint) return Decision.Drop("cambió la configuración de Insto desde que se programó.")
     val valid = check(order.inner) as? ProposalCheck.Valid ?: return Decision.Drop("la orden ya no es válida.")
     if (valid.deferred != null) return Decision.Drop("la orden ya no es válida.")

@@ -55,7 +55,7 @@ class InstinctRoutineFlowTest {
     InstinctProposalCenter.acks.clear()
     InstinctProposalCenter.accessibilityConnected = { false }
     InstinctProposalCenter.keyguardLocked = { false }
-    InstinctProposalCenter.replySender = { _, _, text -> sent += text; true }
+    InstinctProposalCenter.replySender = { _, _, text, _ -> sent += text; true }
     InstinctProposalIntake.log = {}
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     shadowOf(app.packageManager).installPackage(PackageInfo().apply {
@@ -74,7 +74,7 @@ class InstinctRoutineFlowTest {
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctProposalCenter.book.discardAll()
-    InstinctProposalCenter.replySender = { context, handle, text -> handle.send(context, text) }
+    InstinctProposalCenter.replySender = InstinctProposalCenter.outboxReplySender
     InstinctProposalCenter.accessibilityConnected = { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime
   }
@@ -90,9 +90,7 @@ class InstinctRoutineFlowTest {
   }
 
   private companion object { var nextId = 50_000 }
-  private fun post(text: String) = Robolectric.buildService(NotificationAccessService::class.java).create().get()
-    .onNotificationPosted(StatusBarNotification("com.whatsapp", "com.whatsapp", nextId++, "chat", 10_001, 0, 0, whatsApp(text),
-      UserHandle.getUserHandleForUid(10_001), 0L))
+  private fun post(text: String) { SlackFlow.post(app, text) }
 
   private fun titles() = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications
     .map { it.extras.getString(Notification.EXTRA_TITLE) ?: "" }
@@ -101,7 +99,7 @@ class InstinctRoutineFlowTest {
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
     post("#insto ejecutar la rutina Estudio")
     assertEquals(0, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
-    assertEquals("#insto-error ejecutar la rutina Estudio → esa acción no está permitida para Instinct.", sent.single())
+    assertEquals("#insto-error ejecutar la rutina Estudio → esa acción no está permitida por este canal.", sent.single())
   }
 
   @Test fun `an enabled routine runs every step in the background and reports it`() {
@@ -149,7 +147,7 @@ class InstinctRoutineFlowTest {
     assertEquals(3, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
     assertEquals(before, titles().size)
     assertTrue(InstinctProposalCenter.book.pending().isEmpty())
-    assertEquals("#insto-ok ver catálogo → Protocolo Insto v10 · rutinas habilitadas: Estudio.", sent.single())
+    assertEquals("#insto-ok ver catálogo → Protocolo Insto v11 · rutinas habilitadas: Estudio.", sent.single())
     // Read-only answers go out under «Solo errores y esperas» too, and not under «Nunca».
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.PROBLEMS)
     post("#insto ver catalogo")
