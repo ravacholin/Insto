@@ -61,14 +61,21 @@ data class DotSlackStatus(
   val inboxAt: Long = 0, val inboxError: String? = null,
   /** `conversations.history` answered with Slack's 15-object cap for apps that are not internal. */
   val restricted: Boolean = false,
+  /**
+   * 1.67.2: the last «Guardar canal» that failed, so Ajustes still says why after leaving the screen. [channelError] is
+   * Slack's code (or [DotSlackChannel.BAD_INPUT]); [channelNeeded], the scope Slack named for `missing_scope`.
+   */
+  val channelAt: Long = 0, val channelError: String? = null, val channelNeeded: String? = null,
 ) {
   fun json(): JSONObject = JSONObject().put("auth_at", authAt).put("auth_error", authError ?: "").put("send_at", sendAt)
     .put("send_error", sendError ?: "").put("inbox_at", inboxAt).put("inbox_error", inboxError ?: "").put("restricted", restricted)
+    .put("channel_at", channelAt).put("channel_error", channelError ?: "").put("channel_needed", channelNeeded ?: "")
 
   companion object {
     fun from(o: JSONObject) = DotSlackStatus(o.optLong("auth_at"), o.optString("auth_error").takeIf { it.isNotEmpty() },
       o.optLong("send_at"), o.optString("send_error").takeIf { it.isNotEmpty() }, o.optLong("inbox_at"),
-      o.optString("inbox_error").takeIf { it.isNotEmpty() }, o.optBoolean("restricted"))
+      o.optString("inbox_error").takeIf { it.isNotEmpty() }, o.optBoolean("restricted"), o.optLong("channel_at"),
+      o.optString("channel_error").takeIf { it.isNotEmpty() }, o.optString("channel_needed").takeIf { it.isNotEmpty() })
   }
 }
 
