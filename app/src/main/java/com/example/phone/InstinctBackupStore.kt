@@ -35,16 +35,18 @@ class InstinctBackupStore(context: Context) : InstinctBackupAccess {
     return InstinctBackupData(
       proposalsEnabled = InstinctProposalSettings(app).isEnabled(),
       replyMode = text(REPLY)?.let { v -> InstinctReplyMode.entries.firstOrNull { it.name == v } },
-      channel = text(CHANNEL)?.let { v -> InstinctAckChannel.entries.firstOrNull { it.name == v } },
+      channel = text(CHANNEL)?.let { InstinctAckChannel.parse(it) },
       autonomy = autonomy,
       routineGrants = grants,
       mailboxEnabled = InstinctMailboxSettings(app).enabled(),
-      mailboxAccept = text(ACCEPT)?.let { v -> InstinctMailboxAccept.entries.firstOrNull { it.name == v } },
+      mailboxAccept = text(ACCEPT)?.let { InstinctMailboxAccept.parse(it) },
       whatsappCap = text(CAP)?.let { v -> InstinctAutonomy.entries.firstOrNull { it.name == v } },
       mailboxInterval = text(INTERVAL)?.toIntOrNull()?.takeIf { it in InstinctMailboxSettings.INTERVALS },
       mailboxKey = InstinctMailboxSettings(app).key(),
       logUrl = InstinctLogSettings(app).url(),
       logToken = InstinctLogSettings(app).token(),
+      slackConfig = DotSlackSettings(app).config()?.json()?.toString(),
+      slackToken = DotSlackSettings(app).token(),
       doorbellEnabled = InstinctDoorbell.settings(app).enabled(),
       doorbellWithOrder = InstinctDoorbell.settings(app).withOrder(),
       doorbellDistributor = InstinctDoorbell.settings(app).chosen(),
@@ -62,18 +64,23 @@ class InstinctBackupStore(context: Context) : InstinctBackupAccess {
     put(InstinctAutonomySettings.QUESTION_VISIBILITY, data.showQuestionsOnLockScreen?.toString())
     if (before != visibility.showQuestionsOnLockScreen()) InstinctQuestionNotifications.privacyChanged(app)
     put(REPLY, data.replyMode?.takeIf { it != InstinctReplyMode.NEVER }?.name)
-    put(CHANNEL, data.channel?.takeIf { it != InstinctAckChannel.WHATSAPP }?.name)
+    put(CHANNEL, data.channel?.takeIf { it != InstinctAckChannel.SLACK }?.name)
     if (data.autonomy != null) { put(InstinctAutonomySettings.FILE, data.autonomy); file(InstinctAutonomySettings.LEGACY_FILE).delete() }
     if (data.routineGrants != null) AtomicFile(file(GRANTS)).let { atomic ->
       val stream = atomic.startWrite()
       try { stream.write(data.routineGrants.toByteArray(Charsets.UTF_8)); atomic.finishWrite(stream) } catch (t: Exception) { atomic.failWrite(stream); throw t }
     }
-    put(ACCEPT, data.mailboxAccept?.takeIf { it != InstinctMailboxAccept.WHATSAPP_Y_BUZON }?.name)
+    put(ACCEPT, data.mailboxAccept?.takeIf { it != InstinctMailboxAccept.SLACK_Y_BUZON }?.name)
     put(CAP, data.whatsappCap?.takeIf { it == InstinctAutonomy.CONFIRMAR }?.name)
     put(INTERVAL, data.mailboxInterval?.takeIf { it != 5 }?.toString())
     data.mailboxKey?.let { put(InstinctMailboxSettings.KEY_FILE, it) }
     data.logUrl?.let { put(URL, it) }
     data.logToken?.let { put(TOKEN, it) }
+    // 1.67.0: the agent's Slack ids and token. Never the move itself: a restore neither migrates nor undoes one.
+    val slack = DotSlackSettings(app)
+    data.slackToken?.let { slack.saveToken(it) }
+    data.slackConfig?.let { runCatching { DotSlackConfig.from(JSONObject(it)) }.getOrNull() }?.let { slack.saveConfig(it) }
+    AgentIdentity.refresh(app)
     put(WITH_ORDER, if (data.doorbellWithOrder) "true" else null)
     data.doorbellDistributor?.let { put(DISTRIBUTOR, it) }
   }
@@ -147,8 +154,8 @@ object InstinctReactivation {
       val settings = InstinctProposalSettings(app)
       proposals = when {
         settings.isEnabled() -> true
-        InstinctProposalCenter.fingerprint(app) == null && com.example.data.AssistantPreferencesCache.of(app).current?.pinnedContact == null ->
-          false.also { steps += Step("Recibir órdenes", false, "falta el contacto de Instinct: configuralo y volvé a reactivar.") }
+        InstinctProposalCenter.fingerprint(app) == null ->
+          false.also { steps += Step("Recibir órdenes", false, "falta configurar el agente en Ajustes → Agente; después volvé a reactivar.") }
         else -> { settings.setEnabled(true); true.also { steps += Step("Recibir órdenes", true, "encendido.") } }
       }
     }

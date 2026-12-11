@@ -189,7 +189,7 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
   val names: Set<String> get() = schema.keys
 
   private val contacts = listOf("contact_name" to "contact_phone", "driving_contact_name" to "driving_contact_phone")
-  private val labels = mapOf("contact_phone" to "contacto de Instinct", "driving_contact_phone" to "contacto de conducción")
+  private val labels = mapOf("contact_phone" to "contacto fijado", "driving_contact_phone" to "contacto de conducción")
 
   override suspend fun export(): JSONObject? {
     val values = access.values().filterKeys { it in schema }
@@ -200,7 +200,7 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
   override suspend fun describeCurrent(): String? {
     val values = access.values()
     if (values.isEmpty()) return null
-    val people = listOfNotNull("contacto de Instinct".takeIf { "contact_phone" in values },
+    val people = listOfNotNull("contacto fijado".takeIf { "contact_phone" in values },
       "contacto de conducción".takeIf { "driving_contact_phone" in values })
     return "${values.size} ajustes" + if (people.isEmpty()) "" else " · " + people.joinToString(" y ")
   }

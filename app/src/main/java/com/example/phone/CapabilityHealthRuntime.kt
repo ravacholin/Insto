@@ -20,7 +20,7 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
   private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
   private val omniremote = OmniremoteHealth(app, onDevice = ::register)
   val engine: CapabilityHealthEngine = CapabilityHealthEngine(scope, HealthStore(File(app.noBackupFilesDir, FILE)),
-    listOf(AndroidHealthChecks(app), AiHealthChecks(app), WhatsAppHealthChecks(app), InstinctHealthChecks(app), omniremote).flatMap { it.checks() },
+    listOf(AndroidHealthChecks(app), AiHealthChecks(app), WhatsAppHealthChecks(app), AgentHealthChecks(app), InstinctHealthChecks(app), omniremote).flatMap { it.checks() },
     monotonic = SystemClock::elapsedRealtime)
   private val pending = HealthObservations()
   private val catalogUpdates = HealthCatalogUpdates()
@@ -327,9 +327,9 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
       it.state in setOf(ExecutionState.FAILED, ExecutionState.UNCERTAIN)
     } }.getOrNull()
     if (remote != null && (local == null || remote.updatedAt >= local.at)) return when {
-      remote.state == ExecutionState.UNCERTAIN -> "La orden de Instinct quedó sin verificar. Revisá el resultado antes de repetirla."
-      remote.firstDispatchAt == null -> "La orden de Instinct falló antes del despacho. Revisá su registro en Propuestas de Instinct."
-      else -> "La orden de Instinct falló después del despacho. Revisá su registro en Propuestas de Instinct."
+      remote.state == ExecutionState.UNCERTAIN -> "La orden de ${AgentIdentity.current} quedó sin verificar. Revisá el resultado antes de repetirla."
+      remote.firstDispatchAt == null -> "La orden de ${AgentIdentity.current} falló antes del despacho. Revisá su registro en Propuestas de ${AgentIdentity.current}."
+      else -> "La orden de ${AgentIdentity.current} falló después del despacho. Revisá su registro en Propuestas de ${AgentIdentity.current}."
     }
     return local?.let { "La última falla registrada fue en ${it.stage?.label}. ${it.code.detail}" }
       ?: "No tengo una falla de orden registrada."

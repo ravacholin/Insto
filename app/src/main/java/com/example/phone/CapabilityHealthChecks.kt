@@ -265,9 +265,9 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
 }
 
 /**
- * WhatsApp is how Insto reaches Instinct and sends voice notes; the screen capture (1.35.0) travels the same way.
- * These probes only read local state: an installed package, the configured contact, the accessibility service and
- * the capture settings. A real send is still the only evidence that WhatsApp accepted it.
+ * WhatsApp is how Insto sends messages and voice notes to people. Since 1.67.0 the agent is on Slack ([AgentHealthChecks]):
+ * the pinned contact is no longer a check, and the screen capture (1.35.0) needs Slack configured. These probes only
+ * read local state. A real send is still the only evidence that WhatsApp accepted it.
  */
 internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealthContributor {
   private suspend fun preferences() = com.example.data.AssistantPreferencesCache.of(app).awaitCurrent()
@@ -276,7 +276,6 @@ internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealth
     HealthCheck("whatsapp.installed", "WhatsApp instalado") {
       configured(com.example.whatsapp.WhatsAppDispatcher.resolveTargetPackage(app, preferences().preferredFlavor) != null)
     },
-    HealthCheck("whatsapp.contact", "Contacto de Instinct") { configured(preferences().pinnedContact != null) },
     HealthCheck("whatsapp.autosend", "Envío automático por WhatsApp") {
       val health = com.example.assist.AutoSendHealthReader.read(app, preferences().preferredFlavor)
       when (health.state) {
@@ -285,18 +284,79 @@ internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealth
         com.example.assist.AutoSendHealth.State.READY, com.example.assist.AutoSendHealth.State.UNVERIFIED_VERSION -> permission(true)
       }
     },
-    HealthCheck("screen.capture", "Captura de pantalla para Instinct") {
+    HealthCheck("screen.capture", "Captura de pantalla para ${AgentIdentity.current}") {
       val accessibility = com.example.assist.PingAutoSendAccessibilityService
       when {
         !com.example.assist.ScreenshotSettings(app).enabled() -> optional(false)
         !accessibility.isEnabled(app) -> permission(false)
         !accessibility.isConnected() -> status(HealthCode.PROVIDER_DOWN, authorized = true)
         accessibility.needsReactivationForImages() -> status(HealthCode.SYSTEM, authorized = false)
-        preferences().pinnedContact == null -> status(HealthCode.CONFIG, configured = false, authorized = true)
+        !DotSlackSettings(app).configured() -> status(HealthCode.CONFIG, configured = false, authorized = true)
         else -> status(HealthCode.PREFLIGHT, configured = true, authorized = true)
       }
     },
   )
+}
+
+/**
+ * The agent on Slack (1.67.0): the token, the DM, the last send, the inbox, the outbox and the move. Local state only;
+ * the token is never read beyond whether it exists, and nothing is sent to check.
+ */
+internal class AgentHealthChecks(private val app: Context) : CapabilityHealthContributor {
+  private fun slackCode(error: String?): HealthCode = when (error) {
+    null -> HealthCode.VERIFIED
+    "invalid_auth", "not_authed", "token_revoked", "token_expired", "account_inactive" -> HealthCode.CREDENTIAL_REJECTED
+    "missing_scope" -> HealthCode.CONFIG
+    SlackError.RATE_LIMITED -> HealthCode.RATE_LIMIT
+    SlackError.NETWORK -> HealthCode.OFFLINE
+    "channel_not_found", "not_in_channel", SlackError.NOT_CONFIGURED -> HealthCode.CONFIG
+    else -> HealthCode.PROVIDER_DOWN
+  }
+
+  override fun checks(): List<HealthCheck> {
+    val settings = DotSlackSettings(app)
+    return listOf(
+      HealthCheck("agent.slack.token", "Token de Slack") {
+        if (!settings.hasToken()) status(HealthCode.CREDENTIAL_MISSING, configured = false)
+        else settings.status().authError?.let { status(slackCode(it), configured = true) } ?: configured(true)
+      },
+      HealthCheck("agent.slack.dm", "Chat directo con ${AgentIdentity.current}") { configured(settings.config() != null) },
+      HealthCheck("agent.slack.send", "Envíos a Slack") {
+        val status = settings.status()
+        when {
+          !settings.configured() -> configured(false)
+          status.sendAt == 0L -> status(HealthCode.DECLARATION, configured = true)
+          else -> status(slackCode(status.sendError), configured = true, evidence = HealthEvidence.TRANSPORT)
+        }
+      },
+      HealthCheck("agent.slack.inbox", "Lectura de órdenes por Slack") {
+        val status = settings.status()
+        when {
+          !InstinctProposalSettings(app).isEnabled() -> optional(false)
+          DotSlackInbox.blocker(app) == InstinctProposalIntake.Diagnosis.ONLY_MAILBOX -> optional(false)
+          DotSlackInbox.blocker(app) != null -> configured(false)
+          status.inboxAt == 0L -> status(HealthCode.DECLARATION, configured = true)
+          status.restricted && status.inboxError == null -> status(HealthCode.LIMITED, configured = true)
+          else -> status(slackCode(status.inboxError), configured = true, evidence = HealthEvidence.TRANSPORT)
+        }
+      },
+      HealthCheck("agent.outbox", "Cola de envíos al agente", recovery = { DotOutbox.rearm(app) }) {
+        val (waiting, oldest) = DotOutbox.diagnosis(app)
+        when {
+          waiting == 0 -> status(HealthCode.PREFLIGHT)
+          oldest != null && System.currentTimeMillis() - oldest > 10 * 60_000L -> status(HealthCode.LIMITED)
+          else -> status(HealthCode.PREFLIGHT)
+        }
+      },
+      HealthCheck("agent.migration", "Mudanza a Slack") {
+        when {
+          DotMigration.done(app) -> status(HealthCode.VERIFIED, configured = true)
+          settings.config() != null -> configured(false)
+          else -> optional(false)
+        }
+      },
+    )
+  }
 }
 
 internal class InstinctHealthChecks(private val app: Context) : CapabilityHealthContributor {
@@ -309,7 +369,7 @@ internal class InstinctHealthChecks(private val app: Context) : CapabilityHealth
         else -> ready()
       }
     }
-    add(HealthCheck("instinct.channel", "Comunicación con Instinct") {
+    add(HealthCheck("instinct.channel", "Comunicación con ${AgentIdentity.current}") {
       optional(InstinctProposalSettings(app).isEnabled())
     })
     add(HealthCheck("instinct.mailbox", "Buzón firmado") { mailbox { configured(true) } })
@@ -330,15 +390,15 @@ internal class InstinctHealthChecks(private val app: Context) : CapabilityHealth
     add(HealthCheck("instinct.push", "Entrega por push") {
       optional(InstinctDoorbell.active(app))
     })
-    add(HealthCheck("instinct.relay", "Relé de Instinct") {
+    add(HealthCheck("instinct.relay", "Relé de ${AgentIdentity.current}") {
       if (!InstinctDoorbell.active(app)) optional(false) else configured(InstinctDoorbell.settings(app).state().relayConfirmed)
     })
     add(HealthCheck("instinct.journal", "Diario de ejecución") {
       InstinctExecutions.journal(app).recent(1)
       status(HealthCode.VERIFIED, evidence = HealthEvidence.JOURNAL)
     })
-    add(HealthCheck("instinct.publication", "Publicación de acuses de Instinct") { status(HealthCode.DECLARATION) })
-    add(HealthCheck("instinct.execution", "Ejecución local de Instinct") { status(HealthCode.DECLARATION) })
+    add(HealthCheck("instinct.publication", "Publicación de acuses de ${AgentIdentity.current}") { status(HealthCode.DECLARATION) })
+    add(HealthCheck("instinct.execution", "Ejecución local de ${AgentIdentity.current}") { status(HealthCode.DECLARATION) })
     add(HealthCheck("instinct.plans", "Planes autónomos") {
       if (!InstinctProposalSettings(app).isEnabled()) optional(false)
       else {
@@ -364,7 +424,7 @@ internal class InstinctHealthChecks(private val app: Context) : CapabilityHealth
         status(HealthCode.VERIFIED, configured = true, evidence = HealthEvidence.TRANSPORT)
       else configured(true)
     })
-    add(HealthCheck("instinct.sync", "Sincronización de Instinct") {
+    add(HealthCheck("instinct.sync", "Sincronización de ${AgentIdentity.current}") {
       status(if (InstinctDoorbell.settings(app).state().informPending || InstinctPushDispatcher.inbox(app).size() > 0)
         HealthCode.LIMITED else HealthCode.DECLARATION)
     })

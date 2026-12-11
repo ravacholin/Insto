@@ -4,7 +4,7 @@ package com.example.phone
 internal enum class CapabilityHealthCommand(val title: String, vararg val phrases: String) {
   STATUS("Consultar la salud de Insto", "¿Está funcionando todo?", "¿Qué problemas tenés?", "Ver salud de Insto"),
   OMNIREMOTE("Consultar Omniremote", "¿Por qué no funciona Omniremote?", "¿Está funcionando Omniremote?"),
-  INSTINCT("Consultar Instinct", "¿Está conectado Instinct?", "¿Está funcionando Instinct?"),
+  INSTINCT("Consultar el agente", "¿Está conectado el agente?", "¿Está funcionando Slack?", "¿Está conectado Instinct?", "¿Está funcionando Instinct?"),
   GEMINI("Consultar Gemini", "¿Está funcionando Gemini?", "¿Por qué no funciona Gemini?"),
   MICROPHONE("Consultar el micrófono", "Comprobá el micrófono", "Revisá el micrófono"),
   FULL("Ejecutar comprobaciones generales", "Hacé un diagnóstico completo", "Hacé un diagnóstico de Insto"),

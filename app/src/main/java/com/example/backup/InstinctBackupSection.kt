@@ -1,6 +1,8 @@
 package com.example.backup
 
 import com.example.phone.InstinctAckChannel
+import com.example.phone.DotSlackConfig
+import com.example.phone.DotSlackSettings
 import com.example.phone.InstinctAutonomy
 import com.example.phone.InstinctAutonomyPolicy
 import com.example.phone.ContextRuleSpec
@@ -48,6 +50,10 @@ data class InstinctBackupData(
   val mailboxKey: String? = null,
   val logUrl: String? = null,
   val logToken: String? = null,
+  /** 1.67.0: the agent's Slack ids and name ([com.example.phone.DotSlackConfig.json]), as normal configuration. */
+  val slackConfig: String? = null,
+  /** 1.67.0: the Slack user token, a secret: only in a full copy, like the log's token. */
+  val slackToken: String? = null,
   val doorbellEnabled: Boolean = false,
   val doorbellWithOrder: Boolean = false,
   val doorbellDistributor: String? = null,
@@ -57,7 +63,7 @@ data class InstinctBackupData(
   val contextRules: List<InstinctBackupRule> = emptyList(),
   val plans: List<InstinctBackupPlan> = emptyList(),
 ) {
-  val secrets: Boolean get() = mailboxKey != null || logToken != null
+  val secrets: Boolean get() = mailboxKey != null || logToken != null || slackToken != null
   val anything: Boolean get() = this != InstinctBackupData()
   override fun toString() = "InstinctBackupData(proposals=$proposalsEnabled, mailbox=$mailboxEnabled, doorbell=$doorbellEnabled, secrets=$secrets)"
 }
@@ -80,7 +86,7 @@ class InstinctSection(private val access: InstinctBackupAccess) : BackupSection 
   override suspend fun export(): JSONObject? = export(secrets = true)
 
   override suspend fun export(secrets: Boolean): JSONObject? {
-    val data = access.read().let { if (secrets) it else it.copy(mailboxKey = null, logToken = null) }
+    val data = access.read().let { if (secrets) it else it.copy(mailboxKey = null, logToken = null, slackToken = null) }
     if (!data.anything) return null
     return encode(data)
   }
@@ -89,7 +95,7 @@ class InstinctSection(private val access: InstinctBackupAccess) : BackupSection 
 
   private fun describe(d: InstinctBackupData): String = listOfNotNull(
     "recibir órdenes".takeIf { d.proposalsEnabled },
-    "bitácora".takeIf { d.logUrl != null }, "buzón".takeIf { d.mailboxEnabled || d.mailboxKey != null },
+    "bitácora".takeIf { d.logUrl != null }, "Slack".takeIf { d.slackConfig != null || d.slackToken != null }, "buzón".takeIf { d.mailboxEnabled || d.mailboxKey != null },
     "timbre".takeIf { d.doorbellEnabled }, "autonomía".takeIf { d.autonomy != null },
     "${d.recurrences.size} recurrentes".takeIf { d.recurrences.isNotEmpty() },
     "${d.contextRules.size} reglas contextuales".takeIf { d.contextRules.isNotEmpty() },
@@ -115,17 +121,19 @@ class InstinctSection(private val access: InstinctBackupAccess) : BackupSection 
     }
     val merged = InstinctBackupData(
       proposalsEnabled = current.proposalsEnabled,
-      replyMode = pick("la respuesta a Instinct", current.replyMode, incoming.replyMode),
+      replyMode = pick("la respuesta a ${com.example.phone.AgentIdentity.current}", current.replyMode, incoming.replyMode),
       channel = pick("el canal de estados", current.channel, incoming.channel),
       autonomy = pick("la autonomía por categoría", current.autonomy, incoming.autonomy),
-      routineGrants = pick("el permiso de rutinas para Instinct", current.routineGrants, incoming.routineGrants),
+      routineGrants = pick("el permiso de rutinas para ${com.example.phone.AgentIdentity.current}", current.routineGrants, incoming.routineGrants),
       mailboxEnabled = current.mailboxEnabled,
       mailboxAccept = pick("«Aceptar órdenes de»", current.mailboxAccept, incoming.mailboxAccept),
-      whatsappCap = pick("el tope de WhatsApp sin firma", current.whatsappCap, incoming.whatsappCap),
+      whatsappCap = pick("el tope de Slack sin firma", current.whatsappCap, incoming.whatsappCap),
       mailboxInterval = pick("el intervalo del buzón", current.mailboxInterval, incoming.mailboxInterval),
       mailboxKey = pick("la clave del buzón", current.mailboxKey, incoming.mailboxKey, secret = true),
       logUrl = pick("la URL de la bitácora", current.logUrl, incoming.logUrl),
       logToken = pick("el token de la bitácora", current.logToken, incoming.logToken, secret = true),
+      slackConfig = pick("el agente de Slack elegido", current.slackConfig, incoming.slackConfig),
+      slackToken = pick("el token de Slack", current.slackToken, incoming.slackToken, secret = true),
       doorbellEnabled = current.doorbellEnabled,
       doorbellWithOrder = if (mode == RestoreMode.REPLACE) incoming.doorbellWithOrder else current.doorbellWithOrder || incoming.doorbellWithOrder,
       doorbellDistributor = pick("el distribuidor del timbre", current.doorbellDistributor, incoming.doorbellDistributor),
@@ -148,9 +156,11 @@ class InstinctSection(private val access: InstinctBackupAccess) : BackupSection 
       "${newRules.size} reglas contextuales".takeIf { newRules.isNotEmpty() },
       "${newPlans.size} planes".takeIf { newPlans.isNotEmpty() })
     if (asks.isNotEmpty()) attention += "Control remoto apagado en este teléfono hasta que lo reactives: ${asks.joinToString(", ")}. " +
-      "Ajustes → Propuestas de Instinct → «Reactivar Instinct en este teléfono»."
+      "Ajustes → Propuestas de ${com.example.phone.AgentIdentity.current} → «Reactivar ${com.example.phone.AgentIdentity.current} en este teléfono»."
     if (reactivate.doorbellEnabled) attention += "El timbre se registra de nuevo al reactivarlo: este teléfono tiene sus propias claves y su propia dirección."
     if (!incoming.secrets && (incoming.logUrl != null || incoming.mailboxEnabled)) attention += "La copia no trae el token de la bitácora ni la clave del buzón: cargalos a mano."
+    if (incoming.slackConfig != null && incoming.slackToken == null && current.slackToken == null)
+      attention += "La copia no trae el token de Slack: cargalo a mano en Ajustes → Agente."
     return object : PreparedChange {
       override val changes = changes.ifEmpty { listOf("Sin cambios.") }
       override val warnings = warnings
@@ -182,6 +192,11 @@ class InstinctSection(private val access: InstinctBackupAccess) : BackupSection 
         d.mailboxInterval?.let { put("interval", it) }; d.mailboxKey?.let { put("key", it) }
       })
       .put("log", JSONObject().apply { d.logUrl?.let { put("url", it) }; d.logToken?.let { put("token", it) } })
+      .apply {
+        if (d.slackConfig != null || d.slackToken != null) put("slack", JSONObject().apply {
+          d.slackConfig?.let { put("config", JSONObject(it)) }; d.slackToken?.let { put("token", it) }
+        })
+      }
       .put("doorbell", JSONObject().put("wasEnabled", d.doorbellEnabled).put("withOrder", d.doorbellWithOrder)
         .apply { d.doorbellDistributor?.let { put("distributor", it) } })
       .put("recurrences", JSONArray(d.recurrences))
@@ -254,6 +269,11 @@ class InstinctSection(private val access: InstinctBackupAccess) : BackupSection 
       val key = mailbox?.takeIf { it.has("key") }?.optString("key")?.also { if (!InstinctMailboxKey.valid(it)) bad("La clave del buzón") }
       val url = log?.takeIf { it.has("url") }?.optString("url")?.also { if (!InstinctLogConfig.validUrl(it)) bad("La URL de la bitácora") }
       val token = log?.takeIf { it.has("token") }?.optString("token")?.also { if (!InstinctLogConfig.validToken(it)) bad("El token de la bitácora") }
+      val slack = json.optJSONObject("slack")
+      val slackConfig = slack?.takeIf { it.has("config") }?.let { o ->
+        o.optJSONObject("config")?.let(DotSlackConfig::from)?.json()?.toString() ?: bad("El agente de Slack")
+      }
+      val slackToken = slack?.takeIf { it.has("token") }?.optString("token")?.also { if (!DotSlackSettings.validToken(it)) bad("El token de Slack") }
       val interval = mailbox?.takeIf { it.has("interval") }?.let { o -> (o.get("interval") as? Int)?.takeIf { it in INTERVALS } ?: bad("El intervalo del buzón") }
       val distributor = doorbell?.takeIf { it.has("distributor") }?.optString("distributor")?.also {
         if (it.length > 200 || !PACKAGE.matches(it)) bad("El distribuidor del timbre")
@@ -266,14 +286,15 @@ class InstinctSection(private val access: InstinctBackupAccess) : BackupSection 
       }
       return InstinctBackupData(
         proposalsEnabled = proposals?.optBoolean("wasEnabled") == true,
-        replyMode = choice(proposals, "replyMode", InstinctReplyMode.entries.toTypedArray(), "La respuesta a Instinct"),
-        channel = choice(proposals, "channel", InstinctAckChannel.entries.toTypedArray(), "El canal de estados"),
+        replyMode = choice(proposals, "replyMode", InstinctReplyMode.entries.toTypedArray(), "La respuesta a ${com.example.phone.AgentIdentity.current}"),
+        channel = proposals?.takeIf { it.has("channel") }?.let { InstinctAckChannel.parse(it.optString("channel")) ?: bad("El canal de estados") },
         autonomy = autonomy, routineGrants = grants,
         mailboxEnabled = mailbox?.optBoolean("wasEnabled") == true,
-        mailboxAccept = choice(mailbox, "accept", InstinctMailboxAccept.entries.toTypedArray(), "«Aceptar órdenes de»"),
-        whatsappCap = choice(mailbox, "whatsappCap", InstinctAutonomy.entries.toTypedArray(), "El tope de WhatsApp")
-          ?.also { if (it == InstinctAutonomy.NUNCA) bad("El tope de WhatsApp") },
+        mailboxAccept = mailbox?.takeIf { it.has("accept") }?.let { InstinctMailboxAccept.parse(it.optString("accept")) ?: bad("«Aceptar órdenes de»") },
+        whatsappCap = choice(mailbox, "whatsappCap", InstinctAutonomy.entries.toTypedArray(), "El tope de Slack sin firma")
+          ?.also { if (it == InstinctAutonomy.NUNCA) bad("El tope de Slack sin firma") },
         mailboxInterval = interval, mailboxKey = key, logUrl = url, logToken = token,
+        slackConfig = slackConfig, slackToken = slackToken,
         doorbellEnabled = doorbell?.optBoolean("wasEnabled") == true, doorbellWithOrder = doorbell?.optBoolean("withOrder") == true,
         doorbellDistributor = distributor, recurrences = recurrences,
         contextRules = if (json.has("contextRules")) decodeRules(json.getJSONArray("contextRules")) else emptyList(),

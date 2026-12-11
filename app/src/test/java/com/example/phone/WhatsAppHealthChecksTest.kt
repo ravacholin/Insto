@@ -14,7 +14,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** WhatsApp and the screen capture to Instinct (1.35.0) are part of the general diagnosis. */
+/** WhatsApp and the screen capture to the agent (1.35.0) are part of the general diagnosis; since 1.67.0 without the agent's contact. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class WhatsAppHealthChecksTest {
@@ -24,23 +24,16 @@ class WhatsAppHealthChecksTest {
   private fun code(id: String) = runBlocking { checks.getValue(id).probe().code }
 
   @Test fun `the general diagnosis covers WhatsApp and the screen capture`() {
-    assertEquals(setOf("whatsapp.installed", "whatsapp.contact", "whatsapp.autosend", "screen.capture"), checks.keys)
+    assertEquals(setOf("whatsapp.installed", "whatsapp.autosend", "screen.capture"), checks.keys)
     assertTrue(checks.values.all { it.effect == HealthEffect.READ_ONLY && it.label != it.id })
   }
 
-  @Test fun `without WhatsApp, contact or accessibility each check says what is missing`() {
+  @Test fun `without WhatsApp or accessibility each check says what is missing`() {
     runBlocking { AssistantPreferencesRepository(app).clearPinnedContact() }
     awaitCachedPreferences(app) { it.pinnedContact == null }
     assertEquals(HealthCode.CONFIG, code("whatsapp.installed"))
-    assertEquals(HealthCode.CONFIG, code("whatsapp.contact"))
     assertEquals(HealthCode.PERMISSION, code("whatsapp.autosend"))
     assertEquals(HealthCode.PERMISSION, code("screen.capture"))
-  }
-
-  @Test fun `a configured contact is enough for the contact check`() {
-    runBlocking { AssistantPreferencesRepository(app).savePinnedContact("Instinct", "+447700900123") }
-    awaitCachedPreferences(app) { it.pinnedContact != null }
-    assertEquals(HealthCode.PREFLIGHT, code("whatsapp.contact"))
   }
 
   // 1.53.0: «Desactivada por vos», neither a fault nor a notice.
