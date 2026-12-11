@@ -64,7 +64,7 @@ object InstinctCatalogPublisher {
     val mailbox = InstinctMailboxSettings(app)
     val doorbell = mailbox.enabled() && InstinctDoorbell.active(app)
     return InstinctCatalogChannels(
-      whatsapp = mailbox.accept() == InstinctMailboxAccept.WHATSAPP_Y_BUZON,
+      slack = mailbox.accept() == InstinctMailboxAccept.SLACK_Y_BUZON && DotSlackSettings(app).configured(),
       log = InstinctLogSettings(app).configured(),
       mailbox = mailbox.enabled(),
       doorbell = doorbell,
@@ -231,7 +231,7 @@ object InstinctCatalogText {
 
   fun line(last: InstinctCatalogPublisher.Last, currentHash: String, clock: (Long) -> String): String {
     val published = if (last.hash != null && last.at != null) "publicado ${clock(last.at)} · ${mask(last.hash)}" else null
-    return "Catálogo para Instinct: " + when {
+    return "Catálogo para ${AgentIdentity.current}: " + when {
       last.failure != null -> "no se pudo publicar (motivo: ${last.failure})" + (published?.let { "; el último, $it" } ?: "")
       published == null -> "todavía no se publicó"
       last.hash != currentHash -> "$published · cambió, se publica en cuanto haya red"

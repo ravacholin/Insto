@@ -22,11 +22,11 @@ import org.json.JSONObject
  */
 object InstinctReadiness {
   enum class Capability(val label: String, val why: String) {
-    NOTIFICATIONS("Notificaciones", "para avisarte lo que Instinct hizo, pedir confirmaciones y mostrar los modos temporales."),
+    NOTIFICATIONS("Notificaciones", "para avisarte lo que hizo el agente, pedir confirmaciones y mostrar los modos temporales."),
     DND_ACCESS("Acceso a No molestar", "para silenciar, poner en vibración y activar o desactivar No molestar."),
     EXACT_ALARMS("Alarmas y recordatorios", "para restaurar un modo temporal y disparar órdenes programadas a la hora exacta."),
     BATTERY("Sin optimización de batería", "para que Android no demore ni corte a Insto en segundo plano (Doze) y pueda mostrar el aviso de un modo temporal."),
-    NOTIFICATION_LISTENER("Acceso a notificaciones", "para leer los mensajes de Instinct por WhatsApp y controlar la música de otras apps."),
+    NOTIFICATION_LISTENER("Acceso a notificaciones", "para enterarse al instante de los mensajes del agente en Slack y controlar la música de otras apps."),
     CAMERA("Cámara", "para la linterna."),
     ACCESSIBILITY("Accesibilidad de Insto (opcional)", "para abrir otras apps sin tocar nada; no hace falta para volumen, linterna, silencio, No molestar ni música."),
   }

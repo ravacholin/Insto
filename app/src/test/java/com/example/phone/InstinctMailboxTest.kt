@@ -255,7 +255,7 @@ class InstinctMailboxTest {
 
   @Test fun `mailbox acknowledgements go to the log even with the WhatsApp channel`() {
     var now = 0L
-    val ledger = InstinctAckLedger<String>({ now }, { InstinctReplyMode.ALWAYS }, channel = { InstinctAckChannel.WHATSAPP })
+    val ledger = InstinctAckLedger<String>({ now }, { InstinctReplyMode.ALWAYS }, channel = { InstinctAckChannel.SLACK })
     val ticket = ledger.open("handle", 1, "abc123abc123", logOnly = true)
     val out = ledger.resolve(ticket, 0, AckEntry(AckKind.OK, "poner el volumen al 30 por ciento", "Listo."))!!
     assertNull("never the chat", out.text)
