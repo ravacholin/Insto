@@ -196,6 +196,8 @@ fun AssistOverlayScreen(
   onContinueWorkflow: () -> Unit = {},
   onRetryWorkflow: () -> Unit = {},
   onCancelWorkflow: () -> Unit = {},
+  /** «Cancelar» while the panel works (transcribing, interpreting, waiting for an order): it stops waiting. */
+  onCancelBusy: () -> Unit = {},
   onInstinct: () -> Unit = {},
   onManualSend: () -> Unit = {},
   /** The answer when a voice request was not a phone action: send its text, its audio, or edit the text. */
@@ -747,6 +749,7 @@ fun AssistOverlayScreen(
           onScreenshot = onScreenshot,
           onMicrophone = { focus.clearFocus(); keyboard?.hide(); onMicrophone() },
           onSend = onSend,
+          onCancelBusy = onCancelBusy,
           micAnchor = lightAnchor,
         )
       }
@@ -1449,6 +1452,7 @@ private fun InputRow(
   onMicrophone: () -> Unit,
   onSend: () -> Unit,
   modifier: Modifier = Modifier,
+  onCancelBusy: () -> Unit = {},
   /** 1.49.0: the microphone, wherever it is, is where the voice light rises from. */
   micAnchor: com.example.ui.theme.VoiceLightAnchor? = null,
 ) {
@@ -1492,6 +1496,13 @@ private fun InputRow(
         })
       }
       Spacer(Modifier.weight(1f))
+      // Busy: the request can always be stopped, so a slow step never leaves the panel stuck.
+      if (state.mode == FloatingMode.SENDING) {
+        OutlinedButton(onClick = onCancelBusy, shape = MaterialTheme.shapes.small,
+          modifier = Modifier.height(48.dp).testTag("overlay_cancel_busy")) {
+          Text(stringResource(R.string.overlay_cancel_busy))
+        }
+      }
       // With the microphone as the primary button, the small one would only repeat it.
       if (showMic && !bigMic && role != PrimaryRole.TALK) {
         FilledTonalIconButton(

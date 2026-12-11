@@ -2897,7 +2897,7 @@ class MainViewModel @JvmOverloads constructor(
     if (!followUp) actionResults.forget()
     // Listening was asked for: the history closes (it is opened again from its button).
     recentActions.close()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.LISTENING, text = "", elapsedMs = 0, error = null, needsGroqKey = false, transcript = null, voiceLatency = null, needsWhatsAppAccessibility = false,
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.LISTENING, text = "", elapsedMs = 0, error = null, status = null, needsGroqKey = false, transcript = null, voiceLatency = null, needsWhatsAppAccessibility = false,
       resultCard = if (followUp) floatingState.value.resultCard else null, followUp = followUp)
     floatingJob = viewModelScope.launch {
       while (isActive) {
@@ -3094,16 +3094,58 @@ class MainViewModel @JvmOverloads constructor(
     floatingJob = null
     val generation = sessions.begin(com.example.session.SessionState.CAPTURING)
     clearResultCard()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, amplitude = 0f)
+    // The previous request's line (an order's result, say) is not this capture's: it never shows under «Transcribiendo».
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, amplitude = 0f, status = null, transcript = null)
     viewModelScope.launch {
-      val audio = finishFloatingCapture()
-      if (generation != floatingGeneration) { audio?.file?.delete(); return@launch }
+      // Bounded: a recorder that never finishes must not leave the panel busy forever. The recorder's own call
+      // blocks, so the wait is what ends; a recording handed over after it is deleted.
+      val abandoned = java.util.concurrent.atomic.AtomicBoolean(false)
+      val finishing = async {
+        val recorded = try { finishFloatingCapture() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_: Exception) { null }
+        if (abandoned.get()) { recorded?.file?.delete(); null } else recorded
+      }
+      val audio = withTimeoutOrNull(PAUSE_FINISH_TIMEOUT_MS) { finishing.await() }
+      if (audio == null) abandoned.set(true)
+      if (generation != floatingGeneration) {
+        audio?.file?.delete()
+        // Closed or cancelled meanwhile: the busy state this pause set must not outlive it. A newer request that is
+        // working keeps the panel (its session is no longer idle).
+        if (floatingState.value.mode == FloatingMode.SENDING && !transcribingAudio && !decidingRequest &&
+          sessions.state == com.example.session.SessionState.IDLE) floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE)
+        return@launch
+      }
       sessions.transition(generation, com.example.session.SessionState.IDLE)
       pendingFloatingAudio = audio
       floatingState.value = floatingState.value.copy(
         mode = if (audio != null) FloatingMode.AUDIO_READY else FloatingMode.IDLE,
         error = error ?: floatingCapture.snapshot.error)
     }
+  }
+
+  /**
+   * «Cancelar» while the panel works (transcribing, interpreting, waiting for an order's answer): the panel stops
+   * waiting at once. Late answers of the cancelled request never apply ([sessions] moves on). An order already sent
+   * (Omniremote, say) is not undone: it may still take effect, and the panel says so.
+   */
+  fun cancelBusyRequest() {
+    val state = floatingState.value
+    if (state.mode != FloatingMode.SENDING) return
+    val dispatched = audioAwaitsAction
+    // An order already sent is never offered again from its audio: «Reintentar» could send it twice.
+    if (dispatched) floatingSession.discardPending()
+    val audio = pendingFloatingAudio
+    transcribingAudio = false
+    decidingRequest = false
+    audioAwaitsAction = false
+    cancelWorkflowState()
+    floatingState.value = floatingState.value.copy(
+      mode = if (audio != null) FloatingMode.AUDIO_READY else FloatingMode.IDLE,
+      deciding = false, amplitude = 0f, transcript = null, resultCard = null, error = null,
+      status = when {
+        dispatched -> "Dejé de esperar. La orden ya enviada puede aplicarse igual."
+        audio != null -> "Pedido cancelado. El audio se conserva para reintentar."
+        else -> "Pedido cancelado."
+      })
   }
 
   /**
@@ -3156,6 +3198,8 @@ class MainViewModel @JvmOverloads constructor(
     com.example.audio.VoiceCaptureAudioFocus.releaseAll()
     contextPanel.detach()
     floatingState.value = floatingState.value.copy(contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null)
+    // Everything in flight was just cancelled: a busy panel would otherwise reopen stuck, with nothing left to end it.
+    if (floatingState.value.mode == FloatingMode.SENDING) floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, amplitude = 0f)
     floatingState.value = floatingState.value.copy(sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false, needsNotifications = false, workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false, needsConfirmation = false, confirmHold = false, needsCamera = false, appOptions = emptyList(), repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false, contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null)
     actionResults.forget()
   }
@@ -3946,6 +3990,8 @@ class MainViewModel @JvmOverloads constructor(
   init { live.add(this) }
 
   companion object {
+    /** How long a pause waits for the recorder to hand over the audio before the panel stops being busy. */
+    private const val PAUSE_FINISH_TIMEOUT_MS = 5_000L
     /** The sent message's card stays on screen this long before the chained steps start. */
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L

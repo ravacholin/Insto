@@ -68,6 +68,22 @@ class FloatingSessionIsolationTest {
     } finally { vm.dismissFloatingAssistant() }
   }
 
+  @Test fun cancellingABusyPanelFreesItAndDropsTheLateAnswer() = runTest(scheduler) {
+    val vm = vm()
+    try {
+      vm.send("avisame en diez minutos"); runCurrent()
+      advanceTimeBy(1_000)
+      assertEquals(com.example.ui.FloatingMode.SENDING, vm.floatingAssistant.value.mode)
+      vm.cancelBusyRequest()
+      assertEquals(com.example.ui.FloatingMode.IDLE, vm.floatingAssistant.value.mode)
+      assertEquals("Pedido cancelado.", vm.floatingAssistant.value.status)
+      advanceUntilIdle()
+      assertEquals(com.example.ui.FloatingMode.IDLE, vm.floatingAssistant.value.mode)
+      assertFalse(vm.floatingAssistant.value.needsConfirmation)
+      assertTrue(vm.floatingAssistant.value.workflowLines.isEmpty())
+    } finally { vm.dismissFloatingAssistant() }
+  }
+
   @Test fun groqAnsweringAfterTheAssistantClosedIsDropped() = runTest(scheduler) {
     var delivered = 0
     val vm = vm(decisions = DecisionClassifier { throw DecisionException("Sin servicio", GeminiFailureKind.SERVER) },
