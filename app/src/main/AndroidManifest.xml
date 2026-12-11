@@ -43,6 +43,9 @@
         <package android:name="com.aistudio.omnitvremote.qvrtm" />
         <package android:name="com.google.android.youtube" />
         <package android:name="com.spotify.music" />
+        <!-- 1.67.0: a Slack notification only wakes the reader of the agent's DM; nothing of Slack is read here. -->
+        <package android:name="com.Slack" />
+        <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="slack" /></intent>
         <!-- «Llevame» (1.45.0): Maps' navigation, or any map app through geo:. -->
         <package android:name="com.google.android.apps.maps" />
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="geo" /></intent>
@@ -185,6 +188,7 @@
             android:exported="false"
             android:theme="@style/Theme.PingAssist.Translucent" />
         <service android:name=".phone.InstinctLogJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
+        <service android:name=".phone.DotOutboxJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".phone.InstinctStateJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <service android:name=".phone.InstinctMailboxJobService" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
         <!-- Live catalog (1.18.0): publishes the catalog in the sheet when its hash changes. -->
@@ -328,6 +332,7 @@
 
         <activity
             android:name=".assist.ShareToInstinctActivity"
+            android:label="@string/share_to_agent_label"
             android:excludeFromRecents="true"
             android:exported="true"
             android:theme="@style/Theme.PingAssist.Translucent">

@@ -62,7 +62,7 @@ import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-/** Keys of the rows that the home can open directly (readiness card, health badge, Instinct summary). */
+/** Keys of the rows that the home can open directly (readiness card, health badge, agent summary). */
 internal object SettingsKeys {
   const val ASSISTANT = "assistant"
   const val ACCESSIBILITY = "accessibility"
@@ -70,6 +70,8 @@ internal object SettingsKeys {
   const val PROPOSALS = "proposals"
   /** WhatsApp y puesta a punto (1.63.0): the contact, the orb and what is still to turn on, from the old home. */
   const val WHATSAPP = "whatsapp"
+  /** Slack y tu Dot (1.67.0): the token, the Dot, the test message and the move. */
+  const val AGENT = "agent"
 }
 
 private class SettingsEntry(
@@ -202,6 +204,9 @@ internal fun AssistantSettingsScreen(
   }
   val learned by remember { com.example.data.LearnedPhraseStore(context).uiSettings }.collectAsStateWithLifecycle(initialValue = null)
   val proposalsEnabled = remember(expanded, providerRevision) { com.example.phone.InstinctProposalSettings(context).isEnabled() }
+  val agent = remember(expanded, providerRevision) { com.example.phone.AgentIdentity.name(context) }
+  val agentStatus = remember(expanded, providerRevision) { dotSlackStatus(context) }
+  val migrated = remember(expanded, providerRevision) { com.example.phone.DotMigration.done(context) }
   val liveUpdatesOn = remember(expanded, providerRevision) { com.example.phone.LiveUpdateSettings(context).read().enabled }
   val alarmVoiceEnabled = remember(expanded, providerRevision) { com.example.alarmvoice.AlarmVoiceSettings(context).isEnabled() }
   val screenshotsEnabled = remember(expanded, providerRevision) { com.example.assist.ScreenshotSettings(context).enabled() }
@@ -220,7 +225,7 @@ internal fun AssistantSettingsScreen(
     SettingsGroup("Activación", listOfNotNull(
       whatsapp?.let { content ->
         SettingsEntry(SettingsKeys.WHATSAPP, "WhatsApp y puesta a punto",
-          prefs.pinnedContact?.displayName?.let { "Contacto: $it" } ?: "Sin contacto elegido", content)
+          if (migrated) "Destino: $agent por Slack" else prefs.pinnedContact?.displayName?.let { "Contacto: $it" } ?: "Sin contacto elegido", content)
       },
       SettingsEntry(SettingsKeys.ASSISTANT, "Asistente predeterminado",
         if (system.isDefaultAssistant) "Asistente: Insto activo" else "Asistente: sin elegir") {
@@ -327,12 +332,15 @@ internal fun AssistantSettingsScreen(
         AlarmVoiceSettingsSection()
       },
     )),
-    SettingsGroup("Instinct", listOf(
-      SettingsEntry("direct_instinct", "Envío directo a Instinct", "Palabras de activación") {
+    SettingsGroup("Agente", listOf(
+      SettingsEntry(SettingsKeys.AGENT, "Slack y tu Dot", agentStatus) {
+        DotSlackSettingsSection(onChanged = { providerRevision++ })
+      },
+      SettingsEntry("direct_instinct", "Envío directo a $agent", "Palabras de activación") {
         RoutingAliasesSection(weather = false)
       },
-      SettingsEntry(SettingsKeys.PROPOSALS, "Propuestas de Instinct",
-        if (proposalsEnabled) "Órdenes de Instinct: activadas" else "Órdenes de Instinct: desactivadas") {
+      SettingsEntry(SettingsKeys.PROPOSALS, "Propuestas de $agent",
+        if (proposalsEnabled) "Órdenes de $agent: activadas" else "Órdenes de $agent: desactivadas") {
         InstinctProposalSettingsSection(prefs.pinnedContact, prefs.preferredFlavor)
       },
       SettingsEntry("omniremote", "Omniremote", "Control de dispositivos de la casa") {
@@ -346,12 +354,13 @@ internal fun AssistantSettingsScreen(
           onToggleCarBtAutoVoice, "Da prioridad a la grabación de voz cuando detecta el modo auto o audio Bluetooth.")
         HorizontalDivider()
         Text("Contacto al conducir", style = MaterialTheme.typography.titleMedium)
-        SettingsDescription(prefs.contextRule.drivingContact?.displayName ?: "Se usa el contacto fijado.")
+        SettingsDescription(prefs.contextRule.drivingContact?.displayName?.let { "$it, por WhatsApp." }
+          ?: if (migrated) "Se le manda a $agent por Slack." else "Se usa el contacto fijado.")
         OutlinedButton(onClick = onEditDrivingContactClick) {
           Text(if (prefs.contextRule.drivingContact == null) "Elegir contacto" else "Cambiar contacto")
         }
         if (prefs.contextRule.drivingContact != null) {
-          TextButton(onClick = onClearDrivingContact) { Text("Usar contacto fijado") }
+          TextButton(onClick = onClearDrivingContact) { Text(if (migrated) "Mandarle a $agent" else "Usar contacto fijado") }
         }
         HorizontalDivider()
         SettingsSwitch("Volver a Maps o Waze", prefs.boomerangReturnEnabled, onToggleBoomerangReturn,
@@ -543,7 +552,7 @@ private fun RoutingAliasesSection(weather: Boolean) {
   SettingsDescription(if (weather) {
     "Escribí un alias por línea. Cada alias se usa como pedido completo, por voz o por escrito."
   } else {
-    "Escribí una palabra o frase por línea. Si aparece en un pedido, se envía a Instinct el texto o el audio original. Dejá el campo vacío para desactivar el envío directo."
+    "Escribí una palabra o frase por línea. Si aparece en un pedido, se envía al agente el texto o el audio original. Dejá el campo vacío para desactivar el envío directo."
   })
   fields.forEachIndexed { index, (_, label) ->
     OutlinedTextField(
