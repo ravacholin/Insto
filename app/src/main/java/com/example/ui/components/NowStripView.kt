@@ -225,7 +225,6 @@ private fun NowRow(item: NowStrip.Item, now: Long, clock: () -> Long, enabled: B
         NowStrip.Kind.MODE, NowStrip.Kind.SCENE -> "Terminar ahora"
         NowStrip.Kind.PENDING -> "Enviar ahora"
         NowStrip.Kind.OUTBOX -> "Reintentar"
-        NowStrip.Kind.REPLY -> "Ver"
         NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> "Pausar"
       })
     }

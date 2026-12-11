@@ -203,21 +203,6 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
         SettingsDescription("Último error de Slack: " + SlackErrors.describe(SlackError(it)))
       }
     }
-    // 1.68.0: the agent's answers inside Insto (docs/DOT-SLACK.md, «Respuestas en Insto»).
-    if (config != null) {
-      val notifyLate = remember(revision) { com.example.phone.DotReplies.notifyLate(context) }
-      com.example.ui.components.SettingsSwitch("Avisarme con Insto cuando conteste tarde", notifyLate,
-        { com.example.phone.DotReplies.setNotifyLate(context, it); changed() },
-        "Si ${config.dotName} contesta cuando ya cerraste Insto, la respuesta queda en Inicio y en «Ahora». Encendido, " +
-          "Insto además te avisa con una notificación propia. Slack ya te avisa: para no recibir dos avisos, silenciá el " +
-          "chat de ${config.dotName} en Slack.")
-      TextButton(enabled = !busy, onClick = {
-        scope.launch {
-          withContext(Dispatchers.IO) { com.example.phone.DotReplies.clear(context) }
-          notice = "Conversaciones borradas de este teléfono. En Slack quedan como estaban."
-        }
-      }, modifier = Modifier.testTag("dot_replies_clear")) { Text("Borrar conversaciones guardadas") }
-    }
     if (settings.hasToken()) TextButton(enabled = !busy, onClick = {
       settings.clearToken(); notice = "Token borrado."; changed()
     }, modifier = Modifier.testTag("dot_slack_token_clear")) { Text("Borrar token") }

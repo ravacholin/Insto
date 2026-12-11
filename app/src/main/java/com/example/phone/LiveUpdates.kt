@@ -85,7 +85,7 @@ object LiveUpdatePlan {
     NowStrip.Kind.TIMER -> item.paused != null || item.until in (now + 1) until NowStrip.OPEN_ENDED
     NowStrip.Kind.STOPWATCH -> settings.stopwatch && (item.paused != null || item.since != null)
     NowStrip.Kind.MODE, NowStrip.Kind.SCENE -> item.until in (now + 1) until NowStrip.OPEN_ENDED
-    NowStrip.Kind.PENDING, NowStrip.Kind.OUTBOX, NowStrip.Kind.REPLY, NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> false
+    NowStrip.Kind.PENDING, NowStrip.Kind.OUTBOX, NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> false
   }
 
   /**
