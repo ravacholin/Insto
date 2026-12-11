@@ -132,11 +132,11 @@ class GeminiLiveTranscriptionFlowTest {
     /** Listening starts, Live connects and the person says the order (Live hears it provisionally). */
     fun speak(scope: TestScope) {
       vm.startFloatingListening { dispatched++ }
+      capture.snapshot = FloatingVoiceCapture.Snapshot(VoiceSessionPolicy.State.RECORDING, 1000)
       scope.runCurrent()
       sockets.listener.onOpen()
       sockets.server("""{"setupComplete":{}}""")
       val tap = checkNotNull(capture.tap) { "Live streams the capture" }
-      capture.snapshot = FloatingVoiceCapture.Snapshot(VoiceSessionPolicy.State.RECORDING, 1000)
       repeat(20) { tap.onFrame(ShortArray(320) { 1 }) }
       scope.runCurrent()
       sockets.server("""{"serverContent":{"interimInputTranscription":{"text":"iniciá el cronómetro"}}}""")
