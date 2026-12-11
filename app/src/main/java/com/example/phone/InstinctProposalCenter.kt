@@ -69,9 +69,15 @@ class InstinctProposalSettings(context: Context) {
    * «Canal de estados» (1.15.0): the agent's chat by default (Slack since 1.67.0; a stored WHATSAPP reads as SLACK).
    * A restore never brings it, like the other switches.
    */
-  fun channel(): InstinctAckChannel = DurableFiles.readSetting(ackChannel, InstinctAckChannel.SLACK) {
+  fun channel(): InstinctAckChannel = InstinctAckChannel.effective(storedChannel(), agentChannel())
+
+  /** What the person chose, before «Canal de Slack» sends everything to the log ([InstinctAckChannel.effective]). */
+  fun storedChannel(): InstinctAckChannel = DurableFiles.readSetting(ackChannel, InstinctAckChannel.SLACK) {
     InstinctAckChannel.parse(it) ?: throw IllegalArgumentException("canal ilegible")
   }
+
+  /** «Canal de Slack» is on: the chat option of «Canal de estados» is off ([InstinctAckChannel.effective]). */
+  fun agentChannel(): Boolean = runCatching { DotSlackSettings(app).config()?.usesChannel }.getOrNull() == true
   fun setChannel(value: InstinctAckChannel) {
     DurableFiles.writeSetting(ackChannel, value.name.takeIf { value != InstinctAckChannel.SLACK })
     InstinctCatalogPublisher.changed(app)

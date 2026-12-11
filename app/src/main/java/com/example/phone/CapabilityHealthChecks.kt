@@ -299,7 +299,7 @@ internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealth
 }
 
 /**
- * The agent on Slack (1.67.0): the token, the DM, the last send, the inbox, the outbox and the move. Local state only;
+ * The agent on Slack (1.67.0): the token, the DM (or, 1.67.1, the chosen channel), the last send, the inbox, the outbox and the move. Local state only;
  * the token is never read beyond whether it exists, and nothing is sent to check.
  */
 internal class AgentHealthChecks(private val app: Context) : CapabilityHealthContributor {
@@ -320,7 +320,9 @@ internal class AgentHealthChecks(private val app: Context) : CapabilityHealthCon
         if (!settings.hasToken()) status(HealthCode.CREDENTIAL_MISSING, configured = false)
         else settings.status().authError?.let { status(slackCode(it), configured = true) } ?: configured(true)
       },
-      HealthCheck("agent.slack.dm", "Chat directo con ${AgentIdentity.current}") { configured(settings.config() != null) },
+      // 1.67.1: the conversation Insto uses, the DM or the chosen channel (same id, so the history stays comparable).
+      HealthCheck("agent.slack.dm", if (settings.config()?.usesChannel == true) "Canal de Slack con ${AgentIdentity.current}"
+        else "Chat directo con ${AgentIdentity.current}") { configured(settings.config() != null) },
       HealthCheck("agent.slack.send", "Envíos a Slack") {
         val status = settings.status()
         when {

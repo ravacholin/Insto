@@ -1,8 +1,12 @@
-# Insto y tu Dot por Slack (1.67.0)
+# Insto y tu Dot por Slack (1.67.0; canal desde 1.67.1)
 
 Desde 1.67.0 el agente remoto de Insto es tu Dot de OpenAI y el canal es Slack, con la Web API y **tu token de
 usuario** (`xoxp-…`). Antes era Instinct por WhatsApp. WhatsApp sigue siendo el canal para mandarles mensajes a
 personas: eso no cambia.
+
+> **1.67.1: usá un canal.** El Dot ignora en su chat directo los mensajes que publica una app, y los que manda Insto
+> lo son (ver [«Por qué no alcanza el chat directo»](#por-qué-no-alcanza-el-chat-directo)). Seguí
+> [«Usar un canal (recomendado)»](#usar-un-canal-recomendado). Donde abajo dice «el DM», con canal es el canal.
 
 Resumen de cómo funciona:
 
@@ -27,7 +31,7 @@ display_information:
   name: Insto
 oauth_config:
   scopes:
-    user: [chat:write, im:write, im:read, im:history, users:read, files:write, files:read]
+    user: [chat:write, im:write, im:read, im:history, groups:history, groups:read, users:read, files:write, files:read]
 settings:
   org_deploy_enabled: false
   socket_mode_enabled: false
@@ -44,6 +48,7 @@ Para qué es cada permiso (todos de usuario, ninguno de bot):
 | `chat:write` | Mandar tus pedidos y los acuses al DM con el Dot. |
 | `im:write` | Abrir (o encontrar) el DM con el Dot. |
 | `im:read`, `im:history` | Leer el DM y sus hilos. |
+| `groups:history`, `groups:read` | Leer el canal privado del agente y sus hilos, y su nombre (1.67.1). |
 | `users:read` | Listar los usuarios y bots del workspace para elegir el Dot, y leer su nombre. |
 | `files:write`, `files:read` | Subir audios, capturas y adjuntos, y comprobar una subida dudosa. |
 
@@ -63,6 +68,42 @@ En la app: **OAuth & Permissions → Install to Workspace**. Después copiá el 
    como orden.
 
 Si algo falla, el error aparece en castellano (token rechazado, falta un permiso, sin red, Slack pidió esperar…).
+
+## Usar un canal (recomendado)
+
+Desde 1.67.1, en **Ajustes → Agente → Slack y tu Dot → Dónde le escribe Insto** elegís **Chat directo** (como en
+1.67.0) o **Canal de Slack**. Con canal, todo lo que antes iba al DM va al canal: pedidos, archivos, mensaje de
+prueba, instrucciones enviadas por Slack, «Abrir el chat» y la lectura de órdenes (el historial del canal y los hilos
+que abrió Insto).
+
+1. **Creá un canal privado**, por ejemplo `#insto`, con tu usuario.
+2. **Sumá al Dot** al canal.
+3. **Copiá el enlace del canal**: en Slack, el nombre del canal → «Copiar enlace» (termina en `/archives/C…`).
+4. **Pegalo en Insto** (también vale el ID suelto, `C…`) y tocá **Guardar canal**. Insto lo prueba con un
+   `conversations.history` de un mensaje: si Slack dice `channel_not_found` o `not_in_channel`, Insto no ve el canal
+   (¿lo creaste con esta cuenta y estás adentro?); si dice `missing_scope`, falta `groups:history`: agregalo en la app,
+   reinstalala y volvé a pegar el token. La lectura del canal arranca **ahora**: el historial viejo nunca se toma como
+   orden.
+5. **Pedile al Dot en ChatGPT que vigile el canal.** «Copiar pedido para el Dot» copia este texto:
+   «Cada vez que aparezca un mensaje nuevo en el canal #insto de Slack, aunque lo publique la app Insto, tratalo como
+   un pedido mío y respondé en ese hilo.»
+6. **Probá** con «Mandar un mensaje de prueba»: el Dot tendría que contestar en el hilo.
+
+Para que el Dot no se despierte de más (sus tareas por evento tienen tope, 30 por hora), con canal **los acuses van
+solo a la bitácora**: «Canal de estados» en `SLACK` se toma como `BITACORA` y `AMBOS` queda solo en bitácora; esas
+opciones se ven deshabilitadas. Tu elección queda guardada y vuelve si pasás a «Chat directo». Las **respuestas a
+«Instinct pregunta»** sí van al hilo de la pregunta (`#insto-respuesta <pregunta> → <opción>`), porque el Dot las
+espera, además de la bitácora. Las instrucciones que mandás desde el catálogo siguen yendo al canal: es un envío tuyo.
+
+El filtro de autor no cambia: solo cuentan los mensajes del usuario o del bot del Dot. Lo que publica Insto en el canal
+(con tu usuario y el bot de la app Insto) no es nunca una orden ni una respuesta.
+
+### Por qué no alcanza el chat directo
+
+`chat.postMessage` con tu token de usuario publica como vos, pero Slack marca el mensaje como de app (`bot_id`,
+`app_id`, `bot_profile` «Insto»). En el DM, el Dot ignora los mensajes de apps: el pedido llega a Slack y nadie lo
+contesta. En un canal donde le pediste que trate cada mensaje nuevo como un pedido tuyo, sí lo lee y contesta (probado
+a mano con el mismo token).
 
 ## 4. Mensaje de prueba
 
@@ -125,8 +166,8 @@ hasta 3 líneas `#insto` por orden (los planes estructurados tienen sus propios 
   entregado.
 - El panel espera unos 8 segundos: «Enviado a <nombre>» solo cuando Slack respondió `ok:true`; si no, «En cola para
   <nombre>: sale apenas Slack responda» y el envío queda en «Ahora», con «Reintentar».
-- No se verificó si cada Dot responde a mensajes publicados por la API con tu token (aparecen como escritos por vos).
-  Probalo con el mensaje de prueba.
+- En el DM, el Dot no responde a mensajes publicados por la API con tu token: Slack los marca como de app. En un canal
+  vigilado sí (ver «Usar un canal»). Probalo con el mensaje de prueba.
 
 ## Salud y diagnóstico
 

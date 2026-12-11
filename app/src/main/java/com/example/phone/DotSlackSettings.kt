@@ -9,6 +9,10 @@ import org.json.JSONObject
 /**
  * What «Probar conexión» learned from Slack (1.67.0): the workspace, the person's own user, the agent (the Dot) and
  * the DM between them. Ids and a display name only: no token, no message. Kept in [Context.getNoBackupFilesDir].
+ *
+ * 1.67.1: [agentChannelId] is a channel the person chose («Dónde le escribe Insto»): the Dot ignores app messages in
+ * its DM, but reads a channel it was asked to watch. Everything Insto posts, uploads, reads and opens uses
+ * [channelId]; [dmChannelId] stays as the fallback. A file saved without it still reads.
  */
 data class DotSlackConfig(
   val teamId: String,
@@ -18,9 +22,19 @@ data class DotSlackConfig(
   val dmChannelId: String,
   val dotName: String,
   val testedAt: Long,
+  val agentChannelId: String? = null,
+  /** The channel's name without «#», when Slack gave it (conversations.info): for the text to paste to the Dot. */
+  val agentChannelName: String? = null,
 ) {
   fun json(): JSONObject = JSONObject().put("team_id", teamId).put("my_user_id", myUserId).put("dot_user_id", dotUserId)
     .put("dot_bot_id", dotBotId ?: "").put("dm_channel_id", dmChannelId).put("dot_name", dotName).put("tested_at", testedAt)
+    .apply { agentChannelId?.let { put("agent_channel_id", it) }; agentChannelName?.let { put("agent_channel_name", it) } }
+
+  /** Where Insto writes to and reads from the agent: the chosen channel, or the DM. */
+  val channelId: String get() = agentChannelId ?: dmChannelId
+
+  /** «Canal de Slack» is on. */
+  val usesChannel: Boolean get() = agentChannelId != null
 
   /** The new identity of the agent, as [ProposalBook.fingerprint] hashes it. */
   val address: String get() = "$teamId/$dotUserId"
@@ -30,7 +44,10 @@ data class DotSlackConfig(
 
     fun from(o: JSONObject): DotSlackConfig? {
       val config = DotSlackConfig(o.optString("team_id"), o.optString("my_user_id"), o.optString("dot_user_id"),
-        o.optString("dot_bot_id").takeIf { it.isNotEmpty() }, o.optString("dm_channel_id"), o.optString("dot_name"), o.optLong("tested_at"))
+        o.optString("dot_bot_id").takeIf { it.isNotEmpty() }, o.optString("dm_channel_id"), o.optString("dot_name"), o.optLong("tested_at"),
+        // A channel that does not look like one is dropped: Insto falls back to the DM rather than lose the config.
+        o.optString("agent_channel_id").takeIf { ID.matches(it) },
+        o.optString("agent_channel_name").trim().takeIf { it.isNotEmpty() && it.length <= 80 })
       return config.takeIf { listOf(it.teamId, it.myUserId, it.dotUserId, it.dmChannelId).all(ID::matches) &&
         (it.dotBotId == null || ID.matches(it.dotBotId)) && it.dotName.isNotBlank() }
     }
@@ -82,14 +99,25 @@ class DotSlackSettings(context: Context) {
   fun config(): DotSlackConfig? = DurableFiles.readSetting<DotSlackConfig?>(file(CONFIG), null) { DotSlackConfig.from(JSONObject(it)) }
 
   /**
-   * Saves what «Probar conexión» found. The first time (or with another DM) the inbox's cursor starts now: the DM's
-   * history before this moment is never read as orders.
+   * Saves what «Probar conexión» found, or the channel chosen in «Dónde le escribe Insto». The first time, or when the
+   * conversation Insto uses changes (another DM, a channel, back to the DM), the inbox's cursor starts now and the
+   * threads of the old one are forgotten: history before this moment is never read as orders.
    */
   fun saveConfig(config: DotSlackConfig, now: Long = System.currentTimeMillis()) {
     val before = config()
     DurableFiles.writeSetting(file(CONFIG), config.json().toString())
-    if (before?.dmChannelId != config.dmChannelId || cursor() == null) setCursor(SlackText.ts(now))
+    if (restartsCursor(before, config) || cursor() == null) {
+      setCursor(SlackText.ts(now))
+      if (before != null) DurableFiles.delete(file(THREADS))
+    }
     AgentIdentity.refresh(app)
+  }
+
+  /** «Dónde le escribe Insto»: [channel] (an id already checked with Slack) or, with null, the DM. */
+  fun setAgentChannel(channel: String?, name: String? = null, now: Long = System.currentTimeMillis()): Boolean {
+    val current = config() ?: return false
+    saveConfig(current.copy(agentChannelId = channel, agentChannelName = name?.takeIf { channel != null }), now)
+    return true
   }
 
   /** Slack is usable for sending: a token and a tested DM. */
@@ -140,6 +168,9 @@ class DotSlackSettings(context: Context) {
     private val TOKEN = Regex("^xoxp-[A-Za-z0-9-]{10,250}$")
 
     fun validToken(value: String): Boolean = TOKEN.matches(value)
+
+    /** Pure: a new conversation (not only a new DM) starts the cursor at «now». */
+    fun restartsCursor(before: DotSlackConfig?, after: DotSlackConfig): Boolean = before?.channelId != after.channelId
 
     /** «••••abcd»: the last four characters only; nothing when there is no token. */
     fun mask(token: String?): String = token?.takeLast(4)?.let { "••••$it" } ?: "sin token"

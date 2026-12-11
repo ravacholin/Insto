@@ -135,8 +135,8 @@ object SlackErrors {
     "token_revoked", "token_expired", "account_inactive" ->
       "El token de Slack ya no vale (se revocó o la app se desinstaló). Reinstalá la app de Insto en Slack y pegá el token nuevo."
     "missing_scope" -> "Al token le falta el permiso «${error.needed ?: "?"}». Agregalo en la app de Slack, reinstalala y pegá el token nuevo."
-    "channel_not_found" -> "No se encontró el chat con el agente. Tocá «Probar conexión» de nuevo."
-    "not_in_channel" -> "Tu usuario no está en ese chat. Tocá «Probar conexión» para abrir el mensaje directo otra vez."
+    "channel_not_found" -> "No se encontró el chat o el canal con el agente. Revisá «Dónde le escribe Insto» o tocá «Probar conexión»."
+    "not_in_channel" -> "Tu usuario no está en ese chat o canal. Sumate al canal o tocá «Probar conexión» para abrir el mensaje directo otra vez."
     "user_not_found" -> "Slack no encontró a ese usuario. Elegí el agente de nuevo."
     "cannot_dm_bot" -> "Slack no deja abrir un mensaje directo con ese bot."
     SlackError.RATE_LIMITED -> "Slack pidió esperar" + (error.retryAfterSeconds?.let { " $it s" } ?: "") + " antes de volver a intentar."
@@ -234,6 +234,11 @@ class SlackApi(
 
   fun openDm(user: String): Result<String> = call("conversations.open", post = true, form = mapOf("users" to user)) {
     it.getJSONObject("channel").getString("id")
+  }
+
+  /** The channel's name (conversations.info, groups:read for a private one), without «#». */
+  fun channelName(channel: String): Result<String> = call("conversations.info", query = mapOf("channel" to channel)) {
+    it.getJSONObject("channel").optString("name")
   }
 
   /**

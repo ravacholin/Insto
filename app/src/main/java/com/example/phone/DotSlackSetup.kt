@@ -61,8 +61,10 @@ object DotSlackSetup {
     }
     if (!dm.startsWith("D")) return Probe.Failed("Slack no abrió un mensaje directo con ese bot.")
     val now = System.currentTimeMillis()
+    // The channel chosen in «Dónde le escribe Insto» stays while the workspace is the same (1.67.1).
+    val before = DotSlackSettings(app).config()?.takeIf { it.teamId == ready.teamId }
     val config = DotSlackConfig(ready.teamId, ready.myUserId, person.id, person.botId ?: bot.botId, dm,
-      person.name.ifBlank { bot.name }, now)
+      person.name.ifBlank { bot.name }, now, before?.agentChannelId, before?.agentChannelName)
     return try {
       DotSlackSettings(app).saveConfig(config, now)
       InstinctCatalogPublisher.changed(app)
@@ -73,18 +75,86 @@ object DotSlackSetup {
     }
   }
 
+  /**
+   * «Dónde le escribe Insto» → «Canal de Slack» (1.67.1): [input] is the channel's link or its id. Slack is asked for
+   * one message of its history (`conversations.history`, limit 1): only a channel this token can read is saved. Null
+   * when it was saved; otherwise why not, in Spanish.
+   */
+  fun useChannel(context: Context, input: String): String? {
+    val app = context.applicationContext
+    val settings = DotSlackSettings(app)
+    settings.config() ?: return "Tocá «Probar conexión» y elegí tu Dot primero."
+    val channel = DotSlackChannel.parse(input)
+      ?: return "Pegá el enlace del canal (termina en /archives/C…) o su ID (empieza con C)."
+    val slack = api(app)
+    when (val r = slack.history(channel, null, limit = 1)) {
+      is SlackApi.Result.Ok -> Unit
+      is SlackApi.Result.Err -> return DotSlackChannel.problem(r.error)
+    }
+    val name = (slack.channelName(channel) as? SlackApi.Result.Ok)?.value?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() }
+    return try {
+      settings.setAgentChannel(channel, name)
+      InstinctCatalogPublisher.changed(app)
+      null
+    } catch (error: Exception) {
+      SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+      "No se pudo guardar el canal; no cambió nada."
+    }
+  }
+
+  /** «Dónde le escribe Insto» → «Chat directo», as in 1.67.0. */
+  fun useDirectMessage(context: Context) {
+    val app = context.applicationContext
+    if (DotSlackSettings(app).setAgentChannel(null)) InstinctCatalogPublisher.changed(app)
+  }
+
   /** «Mandar un mensaje de prueba»: ok only when Slack answered ok:true. Null when it went out. */
   fun testMessage(context: Context): String? {
     val app = context.applicationContext
     val settings = DotSlackSettings(app)
     val config = settings.config() ?: return "Tocá «Probar conexión» y elegí tu Dot primero."
     val now = System.currentTimeMillis()
-    return when (val r = api(app).post(config.dmChannelId, TEST_MESSAGE, UUID.randomUUID().toString())) {
-      is SlackApi.Result.Ok -> { settings.updateStatus { it.copy(sendAt = now, sendError = null) }; DotSlackInbox.afterSend(app); null }
+    return when (val r = api(app).post(config.channelId, TEST_MESSAGE, UUID.randomUUID().toString())) {
+      is SlackApi.Result.Ok -> {
+        // In a channel the Dot answers in the thread of the test: its reply is read like any other.
+        if (config.usesChannel) settings.rememberThread(r.value, now)
+        settings.updateStatus { it.copy(sendAt = now, sendError = null) }; DotSlackInbox.afterSend(app); null
+      }
       is SlackApi.Result.Err -> {
         settings.updateStatus { it.copy(sendAt = now, sendError = r.error.code) }
         SlackErrors.describe(r.error)
       }
     }
+  }
+}
+
+/** «Canal de Slack» (1.67.1), pure: the id from what the person pasted, the errors and the text for the Dot. */
+object DotSlackChannel {
+  private val BARE = Regex("^[CG][A-Z0-9]{2,31}$")
+  private val LINK = Regex("""/(?:archives|client/T[A-Z0-9]{2,31})/([CG][A-Z0-9]{2,31})(?:[/?#]|$)""")
+
+  /**
+   * The channel's id from its id (`C…`, or `G…` for an old private one) or from a link copied from Slack
+   * (`https://…slack.com/archives/C…`, also with a message after it, or `https://app.slack.com/client/T…/C…`).
+   * Null for anything else, a DM (`D…`) included.
+   */
+  fun parse(input: String): String? {
+    val text = input.trim()
+    if (BARE.matches(text.uppercase())) return text.uppercase()
+    return LINK.find(text)?.groupValues?.get(1)
+  }
+
+  /** Why Slack refused the channel, with what fixes it. */
+  fun problem(error: SlackError): String = when (error.code) {
+    "channel_not_found", "not_in_channel" -> "Insto no ve ese canal: ¿lo creaste con esta cuenta y estás adentro?"
+    "missing_scope" -> "Falta el permiso groups:history: agregalo en la app de Slack, reinstalala y volvé a pegar el token."
+    else -> SlackErrors.describe(error)
+  }
+
+  /** «Copiar pedido para el Dot»: what to ask the Dot in ChatGPT so it treats Insto's messages as the person's. */
+  fun dotRequest(name: String?): String {
+    val channel = name?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() } ?: "insto"
+    return "Cada vez que aparezca un mensaje nuevo en el canal #$channel de Slack, aunque lo publique la app Insto, " +
+      "tratalo como un pedido mío y respondé en ese hilo."
   }
 }

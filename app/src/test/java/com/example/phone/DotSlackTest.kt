@@ -208,4 +208,102 @@ class DotSlackTest {
     assertEquals(ProposalBook.fingerprint("Dot", "T0TEAM/U0DOT", "slack"), fp)
     assertFalse(fp == DotMigration.slackFingerprint("Dot", config.copy(dotUserId = "U0OTRO")))
   }
+
+  // 1.67.1: «Canal de Slack»
+
+  private val inChannel = config.copy(agentChannelId = "C0INSTO", agentChannelName = "insto")
+
+  @Test fun `a config saved before 1_67_1, without agent_channel_id, still reads and uses the DM`() {
+    val old = org.json.JSONObject(config.json().toString()).apply { remove("agent_channel_id") }
+    assertFalse(old.has("agent_channel_id"))
+    val read = DotSlackConfig.from(old)!!
+    assertEquals(config, read)
+    assertNull(read.agentChannelId)
+    assertEquals("D0DM", read.channelId)
+    assertFalse(read.usesChannel)
+  }
+
+  @Test fun `a config with agent_channel_id round trips and uses the channel`() {
+    assertEquals(inChannel, DotSlackConfig.from(inChannel.json()))
+    assertEquals("C0INSTO", inChannel.channelId)
+    assertTrue(inChannel.usesChannel)
+    assertEquals("D0DM", inChannel.dmChannelId)
+    val broken = inChannel.json().put("agent_channel_id", "no es un id")
+    assertEquals("an unreadable channel falls back to the DM", "D0DM", DotSlackConfig.from(broken)!!.channelId)
+  }
+
+  @Test fun `the channel id comes from the id or from a link copied from Slack`() {
+    assertEquals("C0123ABCD", DotSlackChannel.parse("C0123ABCD"))
+    assertEquals("C0123ABCD", DotSlackChannel.parse("  c0123abcd "))
+    assertEquals("G0OLDPRIV", DotSlackChannel.parse("G0OLDPRIV"))
+    assertEquals("C0123ABCD", DotSlackChannel.parse("https://miespacio.slack.com/archives/C0123ABCD"))
+    assertEquals("C0123ABCD", DotSlackChannel.parse("https://miespacio.slack.com/archives/C0123ABCD/p1712345678000200"))
+    assertEquals("C0123ABCD", DotSlackChannel.parse("https://app.slack.com/client/T0TEAM/C0123ABCD"))
+    assertEquals("C0123ABCD", DotSlackChannel.parse("https://app.slack.com/client/T0TEAM/C0123ABCD?x=1"))
+    assertNull("a DM is not a channel", DotSlackChannel.parse("D0DM12345"))
+    assertNull(DotSlackChannel.parse("https://miespacio.slack.com/archives/D0DM12345"))
+    assertNull(DotSlackChannel.parse("#insto"))
+    assertNull(DotSlackChannel.parse(""))
+  }
+
+  @Test fun `Slack's refusals of the channel are explained`() {
+    val unseen = "Insto no ve ese canal: ¿lo creaste con esta cuenta y estás adentro?"
+    assertEquals(unseen, DotSlackChannel.problem(SlackError("channel_not_found")))
+    assertEquals(unseen, DotSlackChannel.problem(SlackError("not_in_channel")))
+    assertTrue(DotSlackChannel.problem(SlackError("missing_scope")).contains("groups:history"))
+    assertTrue(DotSlackChannel.dotRequest("insto").contains("en el canal #insto de Slack, aunque lo publique la app Insto"))
+    assertEquals(DotSlackChannel.dotRequest("#insto"), DotSlackChannel.dotRequest(null))
+  }
+
+  @Test fun `the cursor starts over when the conversation changes, not only the DM`() {
+    assertTrue("first time", DotSlackSettings.restartsCursor(null, config))
+    assertFalse("same DM", DotSlackSettings.restartsCursor(config, config.copy(dotName = "Otro nombre")))
+    assertTrue("another DM", DotSlackSettings.restartsCursor(config, config.copy(dmChannelId = "D0OTRO")))
+    assertTrue("DM to channel", DotSlackSettings.restartsCursor(config, inChannel))
+    assertTrue("channel to another", DotSlackSettings.restartsCursor(inChannel, inChannel.copy(agentChannelId = "C0OTRO")))
+    assertTrue("channel back to the DM", DotSlackSettings.restartsCursor(inChannel, config))
+    assertFalse("a new DM under the same channel", DotSlackSettings.restartsCursor(inChannel, inChannel.copy(dmChannelId = "D0OTRO")))
+  }
+
+  @Test fun `with a channel the acknowledgements go to the log`() {
+    for (stored in InstinctAckChannel.entries) {
+      assertEquals(stored, InstinctAckChannel.effective(stored, agentChannel = false))
+      assertEquals(InstinctAckChannel.BITACORA, InstinctAckChannel.effective(stored, agentChannel = true))
+    }
+    assertFalse(InstinctAckChannel.effective(InstinctAckChannel.AMBOS, true).usesChat)
+    assertTrue(InstinctAckChannel.effective(InstinctAckChannel.AMBOS, true).usesLog)
+  }
+
+  @Test fun `answers to questions go to their thread only in the channel Insto uses`() {
+    val id = "slack:c0insto:1712345678.000200"
+    assertEquals(SlackThread("C0INSTO", "1712345678.000200"), DotQuestionReply.target(id, inChannel))
+    assertNull("DM mode: the log only, as in 1.67.0", DotQuestionReply.target("slack:d0dm:1712345678.000200", config))
+    assertNull("from another conversation", DotQuestionReply.target("slack:c0otro:1712345678.000200", inChannel))
+    assertNull("from the mailbox", DotQuestionReply.target("2b5c0a1e-uuid", inChannel))
+    assertNull(DotQuestionReply.target(id, null))
+    assertEquals("#insto-respuesta ¿Prendo la luz? → Sí", DotQuestionReply.text("¿Prendo la luz?", "Sí"))
+  }
+
+  @Test fun `Insto's own messages in the channel are neither orders nor answers`() {
+    val cursor = ts(now - 60_000)
+    val order = "#insto prender la linterna"
+    // chat.postMessage with the person's token: the person as user, Insto's app as bot.
+    assertEquals(DotInboxFilter.Decision.Drop(DotInboxFilter.Skip.MINE),
+      DotInboxFilter.decide(msg(now, order, user = "U0ME", bot = "B0INSTO"), inChannel, cursor, now))
+    assertEquals(DotInboxFilter.Decision.Drop(DotInboxFilter.Skip.MINE),
+      DotInboxFilter.decide(msg(now, order, user = "U0ME", bot = "B0INSTO", subtype = "bot_message"), inChannel, cursor, now))
+    assertEquals(DotInboxFilter.Decision.Drop(DotInboxFilter.Skip.AUTHOR),
+      DotInboxFilter.decide(msg(now, order, user = null, bot = "B0INSTO", subtype = "bot_message"), inChannel, cursor, now))
+    assertEquals(DotInboxFilter.Decision.Drop(DotInboxFilter.Skip.AUTHOR),
+      DotInboxFilter.decide(msg(now, order, user = "U0OTRAPERSONA"), inChannel, cursor, now))
+    assertEquals(DotInboxFilter.Decision.Accept(listOf("prender la linterna")),
+      DotInboxFilter.decide(msg(now, order), inChannel, cursor, now))
+  }
+
+  @Test fun `Abrir el chat opens the channel when there is one`() {
+    assertEquals(listOf("slack://channel?team=T0TEAM&id=D0DM", "https://app.slack.com/client/T0TEAM/D0DM"),
+      SlackAgentTransport.chatUris(config))
+    assertEquals(listOf("slack://channel?team=T0TEAM&id=C0INSTO", "https://app.slack.com/client/T0TEAM/C0INSTO"),
+      SlackAgentTransport.chatUris(inChannel))
+  }
 }

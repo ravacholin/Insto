@@ -22,7 +22,40 @@ data class SlackThread(val channel: String, val ts: String) {
 }
 
 /**
- * What the inbox does with each message of the DM or of a thread Insto opened, pure. Only the agent's own messages
+ * «Instinct pregunta» answered (1.67.1). With «Canal de Slack» the acknowledgements go to the log only, but the Dot
+ * waits for the answer to its question: it goes to the question's thread too, besides the log. Only for a question
+ * that came by Slack in the channel Insto uses now.
+ */
+object DotQuestionReply {
+  const val PREFIX = "#insto-respuesta"
+
+  /** The thread to answer in, or null: not «Canal de Slack», not from Slack, or from another conversation. Pure. */
+  fun target(messageId: String, config: DotSlackConfig?): SlackThread? {
+    if (config == null || !config.usesChannel) return null
+    return SlackThread.fromMessageId(messageId)?.takeIf { it.channel == config.channelId }
+  }
+
+  /** «#insto-respuesta ¿Prendo la luz? → Sí». [response] is the chosen option, «vencida» or «descartada». Pure. */
+  fun text(question: String, response: String): String = "$PREFIX $question → $response"
+
+  /** Queues the answer of question [id] in its thread when [target] allows it. Never throws. */
+  fun send(context: Context, id: String) {
+    runCatching {
+      val app = context.applicationContext
+      val settings = DotSlackSettings(app)
+      if (!settings.hasToken()) return
+      val record = InstinctExecutions.journal(app).get(id) ?: return
+      val thread = target(record.messageId, settings.config()) ?: return
+      val question = InstinctQuestion.decode(record.command, record.deadline) ?: return
+      val response = record.result ?: return
+      DotOutbox.enqueue(app, DotOutboxItem.Kind.ANSWER, text(question.text, response), threadTs = thread.ts,
+        logMessage = record.logMessage)
+    }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.BITACORA, it) }
+  }
+}
+
+/**
+ * What the inbox does with each message of the conversation (the DM or, 1.67.1, the chosen channel) or of a thread Insto opened, pure. Only the agent's own messages
  * (its user or bot id, as Slack returns them: never a name), new, unedited and at most 15 minutes old reach
  * [InstinctProposalProtocol.orders]. A message that fails is dropped without reading further.
  */
@@ -159,7 +192,7 @@ object DotSlackInbox {
     val slack = api(app)
     val cursor = settings.cursor() ?: SlackText.ts(clock()).also(settings::setCursor)
     val candidates = LinkedHashMap<String, Pair<SlackMessage, String?>>()
-    val history = when (val page = slack.history(config.dmChannelId, cursor)) {
+    val history = when (val page = slack.history(config.channelId, cursor)) {
       is SlackApi.Result.Ok -> page.value
       is SlackApi.Result.Err -> return failed(app, page.error)
     }
@@ -176,7 +209,7 @@ object DotSlackInbox {
         if (last != null && SystemClock.elapsedRealtime() - last < RESTRICTED_SPACING_MILLIS) continue
       }
       threadReadAt[thread] = SystemClock.elapsedRealtime()
-      when (val replies = slack.replies(config.dmChannelId, thread, cursor)) {
+      when (val replies = slack.replies(config.channelId, thread, cursor)) {
         is SlackApi.Result.Ok -> replies.value.messages.filter { it.ts != thread }.forEach { candidates.putIfAbsent(it.ts, it to thread) }
         is SlackApi.Result.Err -> if (replies.error.code == SlackError.RATE_LIMITED) return failed(app, replies.error)
       }
@@ -190,7 +223,7 @@ object DotSlackInbox {
         is DotInboxFilter.Decision.Drop -> diagnoseDrop(decision.why)
         is DotInboxFilter.Decision.Accept -> {
           // Admitted first: a failure to record it stops the round and the cursor stays before it.
-          if (!admit(app, SlackThread(config.dmChannelId, thread ?: message.ts), message.ts, decision.orders)) break
+          if (!admit(app, SlackThread(config.channelId, thread ?: message.ts), message.ts, decision.orders)) break
           accepted++
         }
       }
