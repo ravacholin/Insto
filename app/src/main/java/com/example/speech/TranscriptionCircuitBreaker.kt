@@ -70,6 +70,25 @@ class TranscriptionCircuitBreaker(
   /** Open and still inside its window: the next request would skip Groq. */
   fun isOpen(): Boolean = circuit.openRecently()
 
+  /**
+   * A restriction of the whole Gemini key this circuit is holding now: a rejected key ([ProviderHttp.FailureKind.AUTH])
+   * or a quota ([ProviderHttp.FailureKind.QUOTA]). Null when it is closed or open for anything else (network, a model
+   * the key cannot reach). Gemini Transcribe Live 1 is not even connected while Gemini Transcribe 1's circuit holds one.
+   */
+  internal fun sharedRestriction(): ProviderHttp.FailureKind? {
+    if (!isOpen()) return null
+    return lastFailure?.failureKind?.takeIf { it == ProviderHttp.FailureKind.AUTH || it == ProviderHttp.FailureKind.QUOTA }
+  }
+
+  /**
+   * Another provider with the same key saw it rejected ([ProviderHttp.FailureKind.AUTH]): this circuit opens too until
+   * the key changes, without a call of its own. Used by Live for Gemini Transcribe 1 (same key, same project).
+   */
+  internal fun keyRejectedElsewhere(keyFingerprint: Int?, error: TranscriptionException) {
+    val attempt = acquire(keyFingerprint) ?: return
+    complete(attempt, ProviderHttp.FailureKind.AUTH, null, keyFingerprint, error)
+  }
+
   companion object {
     /** The process's circuit: the panel is recreated on each opening, Groq's state is not. */
     val shared = TranscriptionCircuitBreaker()
@@ -79,5 +98,12 @@ class TranscriptionCircuitBreaker(
      * instead of 30 s, so a key without access does not add a failed call to every dictation.
      */
     val gemini = TranscriptionCircuitBreaker(unavailableMillis = 10 * 60_000L)
+
+    /**
+     * Gemini Transcribe Live 1's own circuit (docs/TRANSCRIPCION-GEMINI-LIVE.md): a disconnection or a slow final
+     * opens it after two in a row, a model the key cannot reach for 10 minutes, a quota for its delay. While it is
+     * open the microphone is not streamed and the recording takes Gemini Transcribe 1's chain, as before Live.
+     */
+    val geminiLive = TranscriptionCircuitBreaker(unavailableMillis = 10 * 60_000L)
   }
 }

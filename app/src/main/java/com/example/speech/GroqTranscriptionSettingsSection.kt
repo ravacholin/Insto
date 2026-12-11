@@ -25,7 +25,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Voz e IA → Transcripción: the recognizer (Gemini Transcribe 1, Groq Whisper or local) with each one's availability,
+ * Voz e IA → Transcripción: the recognizer (Gemini Live + Transcribe, Gemini Transcribe 1, Groq Whisper or local) with each one's availability,
  * the Whisper model, the language, the vocabulary sent with each audio, the personal
  * dictionary and what [TranscriptionDiagnostics] saw since Insto started. «Restaurar» brings back the defaults.
  */
@@ -84,7 +84,8 @@ internal fun GroqTranscriptionSettingsSection(
       checked = prefs?.groqVocabularyEnabled == true,
       enabled = prefs != null,
       description = "Envía junto con el audio una lista de palabras: tu diccionario, rutinas, lugares, frases " +
-        "aprendidas, música y nombres de apps. Groq recibe un resumen de 600 caracteres; Gemini, hasta 1000 términos.",
+        "aprendidas, música y nombres de apps. Groq recibe un resumen de 600 caracteres; Gemini (también Live), hasta " +
+        "1000 términos.",
       onCheckedChange = { enabled ->
         save("No se pudo guardar el ajuste de vocabulario.") { preferences.setGroqVocabularyEnabled(enabled) }
       },
@@ -127,10 +128,12 @@ private fun TranscriptionStatsSection() {
 /** The text of «Calidad y latencia». Pure, so it is tested without Android. */
 internal object TranscriptionStats {
   fun describe(stats: TranscriptionDiagnostics.Snapshot): String {
-    if (stats.requests == 0L && stats.used.isEmpty() && stats.gemini.requests == 0L && stats.providers.isEmpty())
+    if (stats.requests == 0L && stats.used.isEmpty() && stats.gemini.requests == 0L && stats.providers.isEmpty() &&
+      stats.live.sessions == 0L)
       return "Todavía no hubo transcripciones desde que se abrió Insto."
     val lines = mutableListOf<String>()
     lines += providers(stats)
+    lines += live(stats)
     lines += "Pedidos a Groq: ${stats.requests} · respuestas recibidas: ${stats.received} · errores: ${stats.errors}"
     lines += "Rechazadas: ${stats.rejected} (vacías: ${stats.empty} · dudosas: ${stats.doubtful}) · aceptadas con algún " +
       "tramo dudoso: ${stats.acceptedWithDoubt} · anticipadas descartadas: ${stats.speculationsDiscarded}"
@@ -177,6 +180,30 @@ internal object TranscriptionStats {
       lines += "Último proveedor usado: ${last.label}" + (stats.lastProviderMillis?.let { " ($it ms)" } ?: "") +
         (stats.lastFallback?.let { " · motivo del respaldo: $it" } ?: "")
     }
+    return lines
+  }
+
+  /**
+   * Gemini Transcribe Live 1: sessions, finals, failures by kind, the three latencies, and the mean time to the text
+   * used compared with Gemini Transcribe 1 and Groq (from the end of the recording to the text, by engine).
+   */
+  fun live(stats: TranscriptionDiagnostics.Snapshot): List<String> {
+    val l = stats.live
+    if (l.sessions == 0L) return emptyList()
+    val lines = mutableListOf<String>()
+    lines += "Gemini Live: ${l.sessions} sesiones · ${l.finals} textos definitivos · ${l.empty} vacíos · " +
+      "${l.fallbacks} pasaron a la cadena (desconexiones ${l.disconnects} · cuota ${l.quotas} · demoras ${l.timeouts} · " +
+      "otras ${l.otherFailures}) · ${l.cancelled} canceladas" + (l.successPercent?.let { " · éxito $it %" } ?: "") +
+      (l.lastFailure?.let { " · última falla $it" } ?: "")
+    val times = listOfNotNull(
+      l.meanConnectMillis?.let { "conexión $it ms" },
+      l.meanFirstPartialMillis?.let { "primer parcial $it ms" },
+      l.meanSpeechToFinalMillis?.let { "fin del habla a texto definitivo $it ms" },
+    )
+    if (times.isNotEmpty()) lines += "Gemini Live, medias: " + times.joinToString(" · ")
+    val compared = listOf(TranscriptionSource.GEMINI_LIVE, TranscriptionSource.GEMINI, TranscriptionSource.GROQ)
+      .mapNotNull { source -> stats.providers[source]?.meanMillis?.let { "${source.label} $it ms" } }
+    if (compared.size > 1) lines += "Espera media hasta el texto: " + compared.joinToString(" · ")
     return lines
   }
 

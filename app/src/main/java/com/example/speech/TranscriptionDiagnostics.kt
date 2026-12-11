@@ -22,7 +22,7 @@ object TranscriptionDiagnostics {
   /** Where the text Insto handed to the router came from. */
   enum class Source(val label: String) {
     GROQ_TURBO("Groq Large V3 Turbo"), GROQ_LARGE_V3("Groq Large V3"), VOSK("Vosk (en el teléfono)"),
-    GEMINI("Gemini Transcribe 1");
+    GEMINI("Gemini Transcribe 1"), GEMINI_LIVE("Gemini Transcribe Live 1");
 
     companion object {
       fun of(model: GroqWhisperModel) = if (model == GroqWhisperModel.TURBO) GROQ_TURBO else GROQ_LARGE_V3
@@ -100,6 +100,8 @@ object TranscriptionDiagnostics {
     val lastProvider: TranscriptionSource? = null,
     val lastFallback: String? = null,
     val lastProviderMillis: Long? = null,
+    /** Gemini Transcribe Live 1's sessions (docs/TRANSCRIPCION-GEMINI-LIVE.md). */
+    val live: LiveStats = LiveStats(),
   ) {
     /** Groq answered (accepted, empty or doubtful), counting early transcriptions. */
     val received: Long get() = requests - errors
@@ -119,6 +121,44 @@ object TranscriptionDiagnostics {
     val lastVocabularyTerms: Int = 0,
   ) {
     val meanMillis: Long? get() = if (answered == 0L) null else totalMillis / answered
+  }
+
+  /**
+   * Gemini Transcribe Live 1: sessions opened, final texts, empty finals, cancelled, and each kind of failure that sent
+   * the recording to the chain; and the three latencies: connection (microphone → `setupComplete`), first partial
+   * (first audio → first text) and final (end of speech → final text). Durations and counts only.
+   */
+  data class LiveStats(
+    val sessions: Long = 0,
+    val finals: Long = 0,
+    val empty: Long = 0,
+    val cancelled: Long = 0,
+    val skipped: Long = 0,
+    val disconnects: Long = 0,
+    val quotas: Long = 0,
+    val timeouts: Long = 0,
+    val otherFailures: Long = 0,
+    val connects: Long = 0,
+    val connectTotalMillis: Long = 0,
+    val partials: Long = 0,
+    val firstPartialTotalMillis: Long = 0,
+    val speechToFinalCount: Long = 0,
+    val speechToFinalTotalMillis: Long = 0,
+    val lastConnectMillis: Long? = null,
+    val lastFirstPartialMillis: Long? = null,
+    val lastSpeechToFinalMillis: Long? = null,
+    val lastFailure: String? = null,
+  ) {
+    /** Sessions that ended in a failure and handed the recording to the chain. */
+    val fallbacks: Long get() = disconnects + quotas + timeouts + otherFailures
+    val meanConnectMillis: Long? get() = if (connects == 0L) null else connectTotalMillis / connects
+    val meanFirstPartialMillis: Long? get() = if (partials == 0L) null else firstPartialTotalMillis / partials
+    val meanSpeechToFinalMillis: Long? get() = if (speechToFinalCount == 0L) null else speechToFinalTotalMillis / speechToFinalCount
+    /** Finals (with text or empty) over the sessions that reached an end other than a cancellation or a skip. */
+    val successPercent: Long? get() {
+      val ended = finals + empty + fallbacks
+      return if (ended == 0L) null else (finals + empty) * 100 / ended
+    }
   }
 
   /** One provider in the chain: [answered] gave the text used; [failed] and [skipped] passed the audio on. */
@@ -153,6 +193,7 @@ object TranscriptionDiagnostics {
   /** The remote provider recorded as having accepted [file] (an early transcription included); null when unknown. */
   @Synchronized internal fun sourceOf(file: File): TranscriptionSource? = when (acceptedModels[file.path]) {
     Source.GEMINI -> TranscriptionSource.GEMINI
+    Source.GEMINI_LIVE -> TranscriptionSource.GEMINI_LIVE
     Source.GROQ_TURBO, Source.GROQ_LARGE_V3 -> TranscriptionSource.GROQ
     else -> null
   }
@@ -225,6 +266,53 @@ object TranscriptionDiagnostics {
     LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_GEMINI_ERROR)
   }
 
+  /** A Live session started connecting with the microphone. */
+  @Synchronized internal fun liveStarted() {
+    current = current.copy(live = current.live.copy(sessions = current.live.sessions + 1))
+  }
+
+  /** How a Live session ended, with its latencies; [speechToFinalMillis] from the end of speech to the final text. */
+  @Synchronized internal fun liveEnded(outcome: LiveOutcome, speechToFinalMillis: Long?) {
+    var l = current.live
+    val t = outcome.timings
+    t.connectMillis?.let { l = l.copy(connects = l.connects + 1, connectTotalMillis = l.connectTotalMillis + it, lastConnectMillis = it) }
+    t.firstPartialMillis?.let { l = l.copy(partials = l.partials + 1, firstPartialTotalMillis = l.firstPartialTotalMillis + it, lastFirstPartialMillis = it) }
+    speechToFinalMillis?.let {
+      l = l.copy(speechToFinalCount = l.speechToFinalCount + 1, speechToFinalTotalMillis = l.speechToFinalTotalMillis + it,
+        lastSpeechToFinalMillis = it)
+    }
+    l = when (outcome) {
+      is LiveOutcome.Text -> l.copy(finals = l.finals + 1, lastFailure = null)
+      is LiveOutcome.Empty -> l.copy(empty = l.empty + 1, lastFailure = null)
+      is LiveOutcome.Cancelled -> l.copy(cancelled = l.cancelled + 1)
+      is LiveOutcome.Failed -> when (outcome.failure) {
+        LiveFailure.NO_KEY, LiveFailure.OFFLINE -> l.copy(skipped = l.skipped + 1)
+        LiveFailure.DISCONNECTED, LiveFailure.OVERFLOW -> l.copy(disconnects = l.disconnects + 1, lastFailure = outcome.failure.id)
+        LiveFailure.QUOTA -> l.copy(quotas = l.quotas + 1, lastFailure = outcome.failure.id)
+        LiveFailure.CONNECT_TIMEOUT, LiveFailure.FINAL_TIMEOUT -> l.copy(timeouts = l.timeouts + 1, lastFailure = outcome.failure.id)
+        else -> l.copy(otherFailures = l.otherFailures + 1, lastFailure = outcome.failure.id)
+      }
+    }
+    current = current.copy(live = l)
+    when (outcome) {
+      is LiveOutcome.Text -> LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_LIVE)
+      is LiveOutcome.Empty -> LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_LIVE_EMPTY)
+      is LiveOutcome.Failed -> when (outcome.failure) {
+        LiveFailure.NO_KEY, LiveFailure.OFFLINE -> Unit
+        LiveFailure.DISCONNECTED, LiveFailure.OVERFLOW -> {
+          LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_LIVE_DISCONNECT)
+          LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_LIVE_FALLBACK)
+        }
+        LiveFailure.QUOTA -> {
+          LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_LIVE_QUOTA)
+          LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_LIVE_FALLBACK)
+        }
+        else -> LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_LIVE_FALLBACK)
+      }
+      is LiveOutcome.Cancelled -> Unit
+    }
+  }
+
   /**
    * The chain's outcome for one final recording: [answered] gave the text after [millis] (null: none did), after the
    * [attempts] that failed or were skipped. Feeds «Calidad y latencia» and the Centro de salud's day totals.
@@ -242,7 +330,8 @@ object TranscriptionDiagnostics {
     current = current.copy(providers = providers, lastProvider = answered ?: current.lastProvider,
       lastFallback = attempts.lastOrNull()?.let { "${it.source.label}: ${it.reason.id}" },
       lastProviderMillis = if (answered != null) millis else current.lastProviderMillis)
-    if (answered == TranscriptionSource.GROQ && attempts.any { it.source == TranscriptionSource.GEMINI })
+    if (answered == TranscriptionSource.GROQ &&
+      attempts.any { it.source == TranscriptionSource.GEMINI || it.source == TranscriptionSource.GEMINI_LIVE && it.failure != null })
       LocalCounters.add(LocalCounters.Key.TRANSCRIPTION_GROQ_AFTER_GEMINI)
   }
 }

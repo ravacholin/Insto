@@ -220,6 +220,11 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
       val settings = GeminiSettings(app)
       if (settings.enabledFlag()) credentials(settings.keyStatus()) else optional(false)
     },
+    // Gemini Transcribe Live 1 (the microphone in directo), with the same Gemini key: optional while it is off.
+    HealthCheck(com.example.speech.TranscriptionHealth.GEMINI_LIVE, "Transcripción · Gemini Transcribe Live 1") {
+      val settings = GeminiSettings(app)
+      if (settings.enabledFlag()) credentials(settings.keyStatus()) else optional(false)
+    },
     HealthCheck("ai.llm", "Interpretación con IA") {
       val settings = GeminiSettings(app)
       if (settings.enabledFlag()) credentials(settings.keyStatus()) else optional(false)

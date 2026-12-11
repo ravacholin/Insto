@@ -20,6 +20,29 @@ interface FloatingAudioCapture {
    * a session starts; null keeps [VoiceSessionPolicy.INITIAL_LISTEN_MS]. Captures that do not support it ignore it.
    */
   fun setInitialListen(millis: Long?) {}
+
+  /**
+   * Live transcription (docs/TRANSCRIPCION-GEMINI-LIVE.md): who receives the PCM of the next session's utterance while
+   * it is recorded. Read when a session starts; null (the default) sends nothing. Captures that do not support it
+   * ignore it.
+   */
+  fun setPcmTap(tap: PcmTap?) {}
+}
+
+/**
+ * The 16 kHz mono PCM frames of one utterance, exactly those written to the AAC recording and in the same order: the
+ * pre-roll and the candidate when speech is confirmed, then every frame until the end. The capture's VAD and
+ * [VoiceSessionPolicy] stay the only authority on where the utterance starts and ends: nothing is sent while the
+ * capture is only listening, and [onEnd] comes when the capture decided the end.
+ *
+ * Called from the capture thread: implementations must not block (no network, no locks held for long). An exception
+ * thrown here is dropped; the recording never depends on the tap.
+ */
+interface PcmTap {
+  /** One frame (320 samples, 20 ms). The array is the tap's: the capture never touches it again. */
+  fun onFrame(frame: ShortArray)
+  /** The capture ended. [complete]: the utterance was recorded whole (no failure, no cancellation). */
+  fun onEnd(complete: Boolean)
 }
 
 /**

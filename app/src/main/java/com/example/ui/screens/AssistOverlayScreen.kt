@@ -537,6 +537,11 @@ fun AssistOverlayScreen(
             }, enabled = !busy) { Text(stringResource(R.string.overlay_access_settings)) }
           }
 
+          // Gemini Transcribe Live 1 while the person speaks: the final segments, then the provisional rest in grey.
+          // Display only; the single final transcription replaces it below as the phrase heard.
+          state.liveTranscript?.takeIf { state.transcript == null && (recording || listening || busy) && it.text.isNotBlank() }?.let {
+            LiveTranscriptLine(it)
+          }
           state.transcript?.let {
             // The phrase itself, quoted; TalkBack still hears «Escuché: …» for context.
             // The quotes first, then word by word, all while drawing (1.41.0).
@@ -1602,4 +1607,30 @@ private fun LearnChip(onLearn: () -> Unit, onNever: () -> Unit, modifier: Modifi
       Text("¿La próxima vez lo hago sin IA?", style = MaterialTheme.typography.labelLarge)
     }
   }
+}
+
+/**
+ * What Gemini Transcribe Live 1 hears while the person speaks: final segments in the usual colour, the provisional
+ * rest (which may still change) in grey italics. It never looks like the phrase heard, and nothing is done with it.
+ */
+@Composable
+private fun LiveTranscriptLine(partial: com.example.speech.LivePartial) {
+  val colors = MaterialTheme.colorScheme
+  val text = androidx.compose.ui.text.buildAnnotatedString {
+    if (partial.committed.isNotBlank()) {
+      pushStyle(androidx.compose.ui.text.SpanStyle(color = colors.onSurface))
+      append(partial.committed)
+      pop()
+    }
+    if (partial.interim.isNotBlank()) {
+      if (partial.committed.isNotBlank()) append(" ")
+      pushStyle(androidx.compose.ui.text.SpanStyle(color = colors.onSurfaceVariant,
+        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
+      append(partial.interim)
+      pop()
+    }
+  }
+  Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis,
+    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+      .testTag(if (partial.provisional) "overlay_live_transcript_provisional" else "overlay_live_transcript"))
 }
