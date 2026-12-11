@@ -172,7 +172,6 @@ class MainActivity : ComponentActivity() {
 
     if (intent?.getBooleanExtra(EXTRA_PROMPT_CONTACT_SETUP, false) == true) editorTarget.value = ContactEditorTarget.PRIMARY
     if (savedInstanceState == null) consumeOpenSettings(intent)
-    if (savedInstanceState == null) consumeOpenChat(intent)
     // After a process death the session is new: what was typed comes back as typed, and nothing runs by itself.
     savedInstanceState?.getString(STATE_TYPED)?.let { typed ->
       if (!retainedOwner && viewModel.floatingAssistant.value.mode == com.example.ui.FloatingMode.IDLE &&
@@ -497,14 +496,6 @@ class MainActivity : ComponentActivity() {
     receiveFromPill(intent)
     if (intent.getBooleanExtra(EXTRA_PROMPT_CONTACT_SETUP, false)) editorTarget.value = ContactEditorTarget.PRIMARY
     consumeOpenSettings(intent)
-    consumeOpenChat(intent)
-  }
-
-  /** 1.68.0: Insto's notice of a late answer from the agent opens that conversation in the agent tab. */
-  private fun consumeOpenChat(intent: Intent?) {
-    val id = intent?.getStringExtra(com.example.phone.DotReplies.EXTRA_OPEN_CHAT) ?: return
-    intent.removeExtra(com.example.phone.DotReplies.EXTRA_OPEN_CHAT)
-    com.example.phone.DotReplies.openRequest.value = id
   }
 
   private fun consumeOpenSettings(intent: Intent?) {

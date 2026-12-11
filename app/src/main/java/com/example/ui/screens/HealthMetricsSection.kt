@@ -124,17 +124,6 @@ internal fun MissedRequestsHealthRow() {
   )
 }
 
-/** 1.68.0, `agent.replies`: the agent's answers inside Insto, numbers only ([com.example.phone.DotReplyStats.line]). */
-@Composable
-internal fun AgentRepliesHealthRow() {
-  val context = LocalContext.current
-  var line by remember { mutableStateOf<String?>(null) }
-  LaunchedEffect(Unit) {
-    line = withContext(Dispatchers.IO) { runCatching { com.example.phone.DotReplies.healthLine(context) }.getOrNull() }
-  }
-  line?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-}
-
 /** Whether the ongoing notifications can show and, when Android blocks them, the fix in one line. */
 @Composable
 internal fun LiveUpdatesHealthRow() {

@@ -14,6 +14,10 @@ Resumen de cómo funciona:
   capturas, audios, acuses de las órdenes, respuestas a preguntas e instrucciones generadas) sale por
   `chat.postMessage` a tu chat directo (DM) con el Dot. Los archivos, por `files.getUploadURLExternal` + subida +
   `files.completeUploadExternal`. Todo pasa por una cola durable que nunca manda dos veces lo mismo.
+- **Un pedido de voz le llega al Dot como texto** (1.69.0): la desgrabación en vivo (Gemini Transcribe Live 1, o la
+  cadena de respaldo si Live cae), tal cual, con la palabra clave incluida. Así no se desgraba dos veces. El audio
+  (`.m4a`) solo se sube si la desgrabación falla del todo o si tocás «Mandar el audio» en la tarjeta «¿Se lo mando
+  a…?». Los audios compartidos desde otras apps siguen yendo como archivo.
 - **Lo que manda el Dot** se lee con `conversations.history` (el DM) y `conversations.replies` (los hilos que abrió
   Insto en el último día). Insto solo acepta mensajes con el **id de usuario o de bot del Dot** (nunca por el nombre),
   nuevos, sin editar y de hace como mucho 15 minutos. La notificación de Slack (`com.Slack`) solo avisa que conviene
@@ -173,72 +177,10 @@ hasta 3 líneas `#insto` por orden (los planes estructurados tienen sus propios 
 - En el DM, el Dot no responde a mensajes publicados por la API con tu token: Slack los marca como de app. En un canal
   vigilado sí (ver «Usar un canal»). Probalo con el mensaje de prueba.
 
-## Respuestas en Insto
-
-Desde 1.68.0, lo que el Dot te contesta en Slack también se ve en Insto: en la tarjeta del panel, en la pestaña del
-agente de Inicio y en «Ahora». Slack te sigue avisando como siempre; Insto no lee notificaciones ni las silencia, y no
-mantiene una conexión abierta con Slack (ni Socket Mode ni Events API): lee solo mientras espera una respuesta o en las
-lecturas que ya hacía (notificación de Slack, timbre, abrir Insto, las ventanas después de cada envío). Estas lecturas
-son las mismas de las órdenes: una sola lectura sirve para las dos cosas. **Las respuestas solo se muestran:** una
-línea `#insto` dentro de una respuesta se ejecuta únicamente por el buzón, como en 1.67.0, y una edición nunca ejecuta
-nada.
-
-**Qué cuenta como respuesta.** Un mensaje del Dot (mismo filtro de autor que las órdenes, sin subtipos de sistema)
-después de un pedido de texto tuyo desde el panel abierto. Los acuses, las instrucciones y lo que compartís desde otra
-app no abren una espera. Se asigna así:
-
-1. En el hilo de un pedido: a ese pedido.
-2. Fuera del hilo: a tu último pedido anterior, si pasaron menos de 30 minutos y no le escribiste otra cosa en el
-   medio.
-3. Si no: queda suelto. No aparece en el panel; en Inicio se ve como «<nombre> te escribió».
-
-Varias respuestas a un pedido se juntan en orden. Si el Dot edita un mensaje, Insto muestra el texto nuevo («editado»);
-si lo borra, desaparece. Casos ambiguos: con dos pedidos seguidos fuera de hilo, una respuesta fuera del hilo va al
-último. Las respuestas viejas (más de 24 horas desde el pedido) no se buscan.
-
-**Qué se muestra.** El mismo desescape que las órdenes (`&amp;`, `&lt;`, `&gt;`, enlaces `<url|texto>`, menciones con
-el nombre visible), sin las líneas `#insto`. Si había órdenes, al final «También: <resumen>», con el mismo resumen que
-Insto usa en Inicio. Si después de sacar las órdenes no queda texto, no se muestra nada. Formato: negrita, cursiva,
-tachado, código en línea y en bloque, listas y enlaces (se abren en el navegador). Los archivos e imágenes son una fila
-«Adjunto: <nombre>» con «Abrir en Slack» (enlace `slack://…` o `chat.getPermalink`): Insto no descarga nada. La
-tarjeta muestra hasta unas 12 líneas sin cortar palabras; «Ver todo» abre la conversación en Inicio.
-
-**Espera en vivo.** Con el panel o Inicio abiertos después de un pedido, Insto lee cada 3 segundos los primeros 20 y
-después cada 5, hasta 75 segundos; cada respuesta nueva estira la espera 20 segundos, con un tope de 3 minutos. La
-tarjeta dice «Esperando a <nombre>…» y, si no llega nada, «<nombre> todavía no contestó. Te queda en Inicio». Cerrar el
-panel, hacer otro pedido o bloquear el teléfono corta la espera (la respuesta se junta después). Si Slack limita la
-lectura de la app (una por minuto), no hay espera en vivo: «Te aviso acá cuando conteste». Si el Dot contesta en el
-hilo mientras escribís otro pedido, aparece el chip «<nombre> respondió». Los tiempos están juntos en
-`DotReplyTimings` y salen de los números de `agent.replies`.
-
-**Seguir la conversación.** Con una respuesta en pantalla, lo que escribís o decís (seguimiento por voz incluido) va al
-mismo hilo, con la misma espera. «Nuevo tema» manda lo siguiente fuera del hilo. En Inicio, la conversación completa
-tiene su campo para contestar en el hilo.
-
-**Voz.** Respeta «Leer respuestas en voz alta»: hasta 3 oraciones o unos 350 caracteres, y «El resto está en pantalla»
-si hay más. No lee enlaces, bloques de código ni la línea «También…». Las respuestas que llegan después esperan su
-turno.
-
-**Tarde.** Una respuesta que llega cuando Insto ya no espera queda en la pestaña del agente de Inicio y en «Ahora»
-(«<nombre> respondió · hace X min», 2 horas). Por defecto Insto no avisa (ya avisa Slack). «Avisarme con Insto cuando
-conteste tarde» (Ajustes → Agente → Slack y tu Dot, apagado) suma una notificación propia por respuesta; para no
-recibir dos avisos, silenciá el chat del Dot en Slack.
-
-**Privacidad.** Con el teléfono bloqueado, la tarjeta y las notificaciones dicen solo «<nombre> respondió», salvo que
-actives «Mostrar el contenido del agente con el teléfono bloqueado» (el switch que antes se llamaba «Mostrar preguntas
-en la pantalla bloqueada»). Las conversaciones se guardan solo en el almacenamiento sin copia del teléfono
-(`dot-conversations.json`, escritura atómica, las últimas 20 o 7 días); nunca en la bitácora, los registros, el
-Centro de salud, el Laboratorio ni la copia de seguridad, y el texto del Dot nunca entra en el historial de
-aprendizaje, las frases aprendidas ni las sugerencias de hábitos. «Borrar conversaciones guardadas» las borra del
-teléfono (en Slack quedan).
-
-**Lo que no se ve.** Lo que el Dot dice en la app de ChatGPT o en llamadas; no hay indicador de «escribiendo».
-
 ## Salud y diagnóstico
 
 El Centro de salud suma `agent.slack.token`, `agent.slack.dm`, `agent.slack.send`, `agent.slack.inbox`,
-`agent.outbox`, `agent.migration` y (1.68.0) `agent.replies`: la última respuesta, el tiempo de respuesta del Dot
-(p50/p95 de las últimas 50, en segundos), el porcentaje en el hilo y si hay espera en vivo. Solo números. `screen.capture` ahora depende de que Slack esté configurado y desaparece
+`agent.outbox` y `agent.migration`. `screen.capture` ahora depende de que Slack esté configurado y desaparece
 `whatsapp.contact`. Ver [CENTRO-DE-SALUD.md](CENTRO-DE-SALUD.md).
 
 ## Copia de seguridad

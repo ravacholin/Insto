@@ -1,37 +1,16 @@
-# Insto 1.68.0
+# Insto 1.69.0
 
-Versión Android 100. Las respuestas del Dot dentro de Insto: lo que te contesta en Slack se ve en el panel, en Inicio y
-en «Ahora». Slack sigue avisando igual, las órdenes `#insto` se siguen ejecutando solo por el buzón y no hay conexión
-permanente con Slack. Detalle en docs/DOT-SLACK.md, «Respuestas en Insto».
+Versión Android 101.
 
-Qué cambia para vos:
+- Se va lo de 1.68.0: las respuestas del Dot ya no se muestran en Insto (siguen llegando por Slack). Lo que 1.68.0
+  guardó en el teléfono (las conversaciones y sus ajustes) se borra solo al abrir Insto.
+- Lo que le decís al Dot le llega como texto, desgrabado en vivo, en lugar del audio: no se desgraba dos veces. El
+  audio sale solo si la desgrabación falla, o si tocás «Mandar el audio».
+- En la tarjeta «¿Se lo mando a…?», el botón principal es «Enviar a <nombre>» (el texto, que se ve arriba); después
+  «Editar» y, discreto, «Mandar el audio».
 
-- **La respuesta, en la tarjeta del panel.** Después de un pedido de texto, el panel queda con «Esperando a
-  <nombre>…» y la respuesta aparece ahí, con el mismo formato que en Slack (negrita, listas, código, enlaces) y los
-  adjuntos como «Adjunto: <nombre>» con «Abrir en Slack». Se lee en voz alta si así lo tenés (las primeras 3
-  oraciones). Si tarda: «<nombre> todavía no contestó. Te queda en Inicio».
-- **Seguir la charla.** Con la respuesta en pantalla, lo que escribís o decís va al mismo hilo; «Nuevo tema» abre otro.
-- **Inicio → pestaña del agente → Conversaciones.** Tus pedidos y sus respuestas, la más nueva arriba; tocás una y ves
-  la conversación entera, con un campo para contestar en el hilo. Los mensajes sueltos: «<nombre> te escribió».
-- **«Ahora»:** «<nombre> respondió · hace X min» durante 2 horas, si llegó cuando no mirabas.
-- **Ajustes → Agente → Slack y tu Dot:** «Avisarme con Insto cuando conteste tarde» (apagado) y «Borrar conversaciones
-  guardadas».
-- **Pantalla bloqueada:** «Mostrar preguntas en la pantalla bloqueada» pasa a llamarse «Mostrar el contenido del agente
-  con el teléfono bloqueado» y vale también para las respuestas. Apagado, solo «<nombre> respondió».
-- **Centro de salud:** `agent.replies`, con la última respuesta, p50/p95 del tiempo de respuesta, % en el hilo y si hay
-  espera en vivo. Solo números.
-
-Límites: no se ve lo que el Dot dice en la app de ChatGPT ni en llamadas; no hay indicador de «escribiendo»; si Slack
-limita la lectura de la app no hay espera en vivo (la respuesta llega a Inicio); con pedidos seguidos, una respuesta
-fuera del hilo se asigna al último.
-
-Pruebas: JVM en `DotConversationTest` (asignación en el hilo, fuera, con otro mensaje mío en el medio, más de 30
-minutos, varias respuestas, edición, borrado; espera en vivo, estiramiento, tope y lectura limitada; retención 20/7
-días y borrado; números de salud) y `DotRichTextTest` (desescape, menciones, sin `#insto` y «También:», mensaje vacío,
-recorte sin cortar palabras, texto para la voz).
-
-Pendiente de verificar en un teléfono: la espera en vivo con el Dot real, la voz, el seguimiento en el hilo y la
-notificación tardía.
+Pruebas: `VoiceToAgentFlowTest` (Robolectric, informativa): palabra clave → texto y nunca el archivo; tarjeta → texto o
+audio; fallan todos los motores → audio; desgrabación dudosa → nada, audio guardado.
 
 # Insto 1.67.2
 

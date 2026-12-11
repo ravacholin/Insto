@@ -30,11 +30,6 @@ internal class InstinctChatPanel(private val app: Application, private val scope
     fun dropSentRequest()
     /** «Ahora» changed: a send waits in the queue. */
     fun refreshNow()
-    /**
-     * 1.68.0: the request [text] left the panel as the outbox's [outboxId]: the panel waits for the Dot's answer, or,
-     * without an id, finishes as before ([onDispatched]).
-     */
-    fun agentRequestSent(outboxId: String?, text: String, onDispatched: () -> Unit)
   }
 
   private val transport: AgentTransport get() = AgentTransport.current
@@ -54,12 +49,11 @@ internal class InstinctChatPanel(private val app: Application, private val scope
     }
     scope.launch(start = CoroutineStart.UNDISPATCHED) {
       val failureMode = if (host.pendingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING
-      var outboxId: String? = null
-      if (deliver(failureMode) { transport.sendRequest(app, text).also { outboxId = it.outboxId }.delivery }) {
+      if (deliver(failureMode) { transport.send(app, text) }) {
         host.discardCapture()
         host.dropSentRequest()
         com.example.phone.ActionRepeatMemory.markOther()
-        host.agentRequestSent(outboxId, text, onDispatched)
+        onDispatched()
       }
     }
   }

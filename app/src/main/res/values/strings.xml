@@ -117,10 +117,8 @@
     <string name="overlay_remove_attachment">Quitar adjunto</string>
     <string name="overlay_heard">Escuché: %1$s</string>
     <string name="overlay_send_query">Enviar consulta a %1$s</string>
-    <string name="overlay_instinct_send_text">Enviar texto</string>
-    <string name="overlay_instinct_send_audio">Enviar audio</string>
+    <string name="overlay_instinct_send_audio">Mandar el audio</string>
     <string name="overlay_instinct_send">Enviar a %1$s</string>
-    <string name="overlay_instinct_send_transcript">Enviar transcripción</string>
     <string name="overlay_instinct_reason">Motivo: %1$s</string>
     <string name="overlay_instinct_edit">Editar</string>
     <string name="overlay_instinct_checking">Revisando si es una orden del teléfono…</string>

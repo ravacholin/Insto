@@ -266,13 +266,10 @@ private fun InstinctAutonomySection(revision: Int, onChange: () -> Unit) {
     }
     if (InstinctCategory.AVISOS.let { policy.level(it) } != InstinctAutonomy.NUNCA)
       SettingsDescription("«Avisos para vos» es «#insto avisarme …»: una notificación de Insto, solo desde el buzón firmado.")
-    // 1.68.0: the same switch also lets the agent's answers (the card and Insto's notices) show their text locked.
-    SettingsSwitch("Mostrar el contenido del agente con el teléfono bloqueado",
+    SettingsSwitch("Mostrar preguntas en la pantalla bloqueada",
       remember(revision) { autonomy.showQuestionsOnLockScreen() },
       { autonomy.setShowQuestionsOnLockScreen(it); onChange() },
-      "Muestra el texto de las preguntas y de las respuestas de ${com.example.phone.AgentIdentity.current}, y las " +
-        "opciones, si Android permite mostrar notificaciones en la pantalla bloqueada. Apagado, solo se ve " +
-        "«${com.example.phone.AgentIdentity.current} respondió».")
+      "Muestra el texto y las opciones si Android permite mostrar notificaciones en la pantalla bloqueada.")
     SettingsSwitch("Horas de silencio para ${com.example.phone.AgentIdentity.current}", policy.quiet != null, { on ->
       if (!on) autonomy.setQuiet(null)
       else autonomy.setQuiet(QuietHours(QuietHours.parse(start) ?: 0, QuietHours.parse(end) ?: 7 * 60))

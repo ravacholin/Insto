@@ -350,16 +350,6 @@ internal class AgentHealthChecks(private val app: Context) : CapabilityHealthCon
           else -> status(HealthCode.PREFLIGHT)
         }
       },
-      // 1.68.0: the agent's answers inside Insto. Its numbers (last answer, p50/p95, % in the thread) are a line under
-      // «Métricas y registros»; here only whether the live wait is possible.
-      HealthCheck("agent.replies", "Respuestas del agente en Insto") {
-        when {
-          settings.config() == null -> optional(false)
-          DotSlackInbox.restricted(app) -> status(HealthCode.LIMITED, configured = true)
-          DotReplies.stats(app).lastAt == 0L -> status(HealthCode.DECLARATION, configured = true)
-          else -> status(HealthCode.VERIFIED, configured = true)
-        }
-      },
       HealthCheck("agent.migration", "Mudanza a Slack") {
         when {
           DotMigration.done(app) -> status(HealthCode.VERIFIED, configured = true)

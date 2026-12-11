@@ -50,16 +50,7 @@ internal object NowStripSources {
           item.createdAt + com.example.phone.DotOutbox.REQUEST_TTL, detail = item.id)
       }
     }.getOrDefault(emptyList())
-    // 1.68.0: what the agent answered while Insto was not waiting, for two hours or until it is seen.
-    val replies = runCatching {
-      val agent = com.example.phone.AgentIdentity.name(app)
-      com.example.phone.DotReplies.unseen(app, now).map { chat ->
-        val at = chat.lastReplyAt ?: now
-        NowStrip.Item("reply:${chat.id}", NowStrip.Kind.REPLY, if (chat.loose) "$agent te escribió" else "$agent respondió",
-          at + com.example.phone.DotReplyTimings.NOW_STRIP_MILLIS, detail = chat.id, since = at)
-      }
-    }.getOrDefault(emptyList())
-    val items = (NowStrip.build(running, pending, reminders, now) + outbox.filter { it.until > now } + replies.filter { it.until > now }).map { item ->
+    val items = (NowStrip.build(running, pending, reminders, now) + outbox.filter { it.until > now }).map { item ->
       val until = modeLease?.until
       if (item.kind == NowStrip.Kind.MODE && until != null) condition(app, item, until, now) else item
     }

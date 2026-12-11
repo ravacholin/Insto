@@ -552,7 +552,7 @@ private fun RoutingAliasesSection(weather: Boolean) {
   SettingsDescription(if (weather) {
     "Escribí un alias por línea. Cada alias se usa como pedido completo, por voz o por escrito."
   } else {
-    "Escribí una palabra o frase por línea. Si aparece en un pedido, se envía al agente el texto o el audio original. Dejá el campo vacío para desactivar el envío directo."
+    "Escribí una palabra o frase por línea. Si aparece en un pedido, se le envía al agente el texto desgrabado. Dejá el campo vacío para desactivar el envío directo."
   })
   fields.forEachIndexed { index, (_, label) ->
     OutlinedTextField(

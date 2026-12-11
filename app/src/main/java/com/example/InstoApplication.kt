@@ -73,6 +73,8 @@ open class InstoApplication:Application() {
   // the DM (opening Insto is one of the inbox's triggers).
   BackgroundScope.scope.launch {
    runCatching { com.example.phone.DotMigration.recover(this@InstoApplication) }
+   // 1.69.0: what 1.68.0's answers in Insto left on the phone goes, once and silently.
+   runCatching { com.example.phone.DotRepliesLeftovers.clean(this@InstoApplication) }
    runCatching { com.example.phone.AgentIdentity.refresh(this@InstoApplication) }
    runCatching { com.example.phone.DotOutbox.rearm(this@InstoApplication) }
    runCatching { com.example.phone.DotSlackInbox.readSoon(this@InstoApplication) }
