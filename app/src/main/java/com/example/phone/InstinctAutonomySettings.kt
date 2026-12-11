@@ -153,13 +153,13 @@ object InstinctTrust {
       if (after.lowering != null && after.token != null) {
         if (!settings.lower(category, now)) return@runCatching
         val title = if (category == InstinctCategory.PREGUNTAS)
-          "Instinct va a pedirte confirmación: quedaron ${after.lowering.undone} preguntas sin responder"
-        else "Instinct va a pedirte confirmación para ${category.label}: deshiciste ${after.lowering.undone} de ${after.lowering.executed}"
+          "${AgentIdentity.current} va a pedirte confirmación: quedaron ${after.lowering.undone} preguntas sin responder"
+        else "${AgentIdentity.current} va a pedirte confirmación para ${category.label}: deshiciste ${after.lowering.undone} de ${after.lowering.executed}"
         notify(app, category, title,
-          "Podés volver a dejarlo en automático acá o en Ajustes → Propuestas de Instinct → Autonomía.",
+          "Podés volver a dejarlo en automático acá o en Ajustes → Propuestas de ${AgentIdentity.current} → Autonomía.",
           listOf("Volver a automático" to Intent(ACTION_RESTORE)), after.token)
       } else if (after.suggest && after.token != null) {
-        notify(app, category, "¿Dejar que Instinct haga ${category.label} solo?",
+        notify(app, category, "¿Dejar que ${AgentIdentity.current} haga ${category.label} solo?",
           "Confirmaste todas las veces en las últimas dos semanas. Si decís que no, no te lo pregunto por 30 días.",
           listOf("Sí" to Intent(ACTION_RAISE_YES), "No" to Intent(ACTION_RAISE_NO)), after.token)
       }

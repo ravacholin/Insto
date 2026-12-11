@@ -178,11 +178,11 @@ class LocalTranscriptionFallbackFlowTest {
       assertEquals(1, groqCalls)
       assertEquals("Decisions is still asked", 1, classified)
       assertEquals("Groq's failure still counts", listOf(HealthCode.NETWORK), run.health)
-      // With Internet the request goes on to Instinct as today, never as offline: the panel asks first, and sending the
-      // audio stops here for the missing contact.
+      // With Internet the request goes on to the agent as today, never as offline: the panel asks first, and sending the
+      // audio stops here because Slack is not configured (1.67.0).
       assertEquals("ponete en modo concentración", run.vm.floatingAssistant.value.instinctChoice)
       run.vm.chooseInstinctSend(MainViewModel.InstinctChoice.AUDIO) { run.dispatched = true }; advanceUntilIdle()
-      assertEquals("Configurá el contacto de Instinct antes de enviar el audio.", run.vm.floatingAssistant.value.error)
+      assertEquals(com.example.phone.AgentDelivery.NOT_CONFIGURED, run.vm.floatingAssistant.value.error)
       assertNull(LocalCounters.peek()[LocalCounters.Key.LOCAL_NEEDS_INTERNET])
     } finally { run.close(); resetMainForTest() }
   }
@@ -213,14 +213,24 @@ class LocalTranscriptionFallbackFlowTest {
     runBlocking { AssistantPreferencesRepository(app).setLocalTranscriptionFallbackEnabled(false) }
     awaitCachedPreferences(app) { !it.localTranscriptionFallbackEnabled }
     setMainForTest(StandardTestDispatcher(testScheduler))
+    // 1.67.0: the agent is reached through AgentTransport (Slack); a fake one records what would go out.
+    val files = mutableListOf<String>()
+    val saved = com.example.phone.AgentTransport.current
+    com.example.phone.AgentTransport.current = object : com.example.phone.AgentTransport {
+      override fun configured(context: android.content.Context) = true
+      override suspend fun send(context: android.content.Context, text: String) = com.example.phone.AgentDelivery.Sent("Dot")
+      override suspend fun sendFile(context: android.content.Context, file: java.io.File, name: String, mimeType: String, comment: String?):
+        com.example.phone.AgentDelivery { files += mimeType; return com.example.phone.AgentDelivery.Sent("Dot") }
+      override fun openChat(context: android.content.Context, prepared: String?) = false
+    }
     val run = Run(this, groqUnreachable, Local("iniciá el cronómetro", sure), online = false)
     try {
       run.send(this)
       assertEquals(1, groqCalls)
       assertEquals(0, run.local.calls)
       assertEquals(listOf(HealthCode.NETWORK), run.health)
-      assertTrue("As before, the audio goes to Instinct: ${run.vm.floatingAssistant.value.error}", run.dispatched)
-      assertEquals(android.content.Intent.ACTION_SEND, shadowOf(app).nextStartedActivity.action)
-    } finally { run.close(); resetMainForTest() }
+      assertTrue("As before, the audio goes to the agent: ${run.vm.floatingAssistant.value.error}", run.dispatched)
+      assertEquals(1, files.count { it.startsWith("audio/") })
+    } finally { com.example.phone.AgentTransport.current = saved; run.close(); resetMainForTest() }
   }
 }

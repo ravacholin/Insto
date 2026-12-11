@@ -401,8 +401,8 @@ class ProposalBook(private val clock: () -> Long, private val ttlMillis: Long = 
     val fingerprint: String,
     /** Random, carried only by Insto's own notification action: an id alone, which another app could guess, confirms nothing. */
     val token: String = java.util.UUID.randomUUID().toString(),
-    /** Where it came from (1.16.0): WhatsApp, unsigned, or the signed mailbox. */
-    val source: ProposalSource = ProposalSource.WHATSAPP,
+    /** Where it came from: Slack (WhatsApp before 1.67.0), unsigned, or the signed mailbox. */
+    val source: ProposalSource = ProposalSource.SLACK,
     /** Its row in the execution journal (1.20.0); null for a proposal made outside it. */
     val executionId: String? = null,
   ) {
@@ -418,7 +418,7 @@ class ProposalBook(private val clock: () -> Long, private val ttlMillis: Long = 
   }
 
   private enum class State { PENDING, CLAIMED, DISCARDED, EXPIRED }
-  private class Entry(val proposal: Proposal, var state: State)
+  private class Entry(var proposal: Proposal, var state: State)
 
   private var nextId = 1L
   private val entries = LinkedHashMap<Long, Entry>()
@@ -428,7 +428,7 @@ class ProposalBook(private val clock: () -> Long, private val ttlMillis: Long = 
    * is already pending: the same proposal is never offered twice. Two orders of different messages with the same text
    * have different executions and are both offered.
    */
-  @Synchronized fun offer(order: String, command: PhoneCommand, fingerprint: String, source: ProposalSource = ProposalSource.WHATSAPP,
+  @Synchronized fun offer(order: String, command: PhoneCommand, fingerprint: String, source: ProposalSource = ProposalSource.SLACK,
     executionId: String? = null, createdAt: Long = clock()): Proposal? {
     expire()
     if (entries.values.any { it.state == State.PENDING &&
@@ -452,6 +452,13 @@ class ProposalBook(private val clock: () -> Long, private val ttlMillis: Long = 
         entry.state = State.DISCARDED; Claim.Changed
       } else { entry.state = State.CLAIMED; Claim.Granted(entry.proposal) }
     }
+  }
+
+  /** 1.67.0, «Mudar Insto»: pending proposals under [old] are kept under [new]. Others are not touched. */
+  @Synchronized fun resign(old: String, new: String): Int {
+    val moved = entries.values.filter { it.state == State.PENDING && it.proposal.fingerprint == old && old != new }
+    moved.forEach { it.proposal = it.proposal.copy(fingerprint = new) }
+    return moved.size
   }
 
   /** True when [id] was pending; a discarded proposal can never be claimed. */

@@ -10,6 +10,10 @@ import com.example.data.AssistantPreferences
 import com.example.data.PinnedContact
 import java.util.Calendar
 
+/**
+ * [contact] is the person a send goes to by WhatsApp instead of the agent: since 1.67.0 only the driving contact, while
+ * driving with «Modo de voz en el auto» on. Null means the agent, on Slack.
+ */
 data class EffectiveContextRoute(
   val contact: PinnedContact?,
   val activationMode: AssistantActivationMode,
@@ -32,7 +36,7 @@ object ContextRoutingEngine {
     val rule = prefs.contextRule
 
     if (carOrBtActive && rule.switchToVoiceInCarOrBluetooth) {
-      val resolvedContact = rule.drivingContact ?: prefs.pinnedContact
+      val resolvedContact = rule.drivingContact
       val label =
         when {
           inCarUiMode -> "Car Mode · Voice"
@@ -50,7 +54,7 @@ object ContextRoutingEngine {
 
     if (rule.nightWindowEnabled && isWithinHourWindow(hourOfDay, rule.nightStartHour, rule.nightEndHour)) {
       return EffectiveContextRoute(
-        contact = prefs.pinnedContact,
+        contact = null,
         activationMode = AssistantActivationMode.INSTANT_RECORD_AUDIO,
         activeContextLabel = "Night Window · Voice",
         isCarOrBluetoothActive = carOrBtActive,
@@ -59,7 +63,7 @@ object ContextRoutingEngine {
     }
 
     return EffectiveContextRoute(
-      contact = prefs.pinnedContact,
+      contact = null,
       activationMode = prefs.activationMode,
       activeContextLabel = if (carOrBtActive) btDeviceName?.let { "BT: ${it.take(16)}" } else null,
       isCarOrBluetoothActive = carOrBtActive,

@@ -69,6 +69,14 @@ open class InstoApplication:Application() {
   preferencesCache // Starts loading now, before any screen, tile or widget asks for it.
   // The first start after an update publishes the catalog if its hash changed (1.18.0); the job decides, off this thread.
   BackgroundScope.scope.launch { runCatching { com.example.phone.InstinctCatalogPublisher.changed(this@InstoApplication) } }
+  // 1.67.0: a move to Slack cut by a dead process is undone first; then the agent's name, the outbox and one read of
+  // the DM (opening Insto is one of the inbox's triggers).
+  BackgroundScope.scope.launch {
+   runCatching { com.example.phone.DotMigration.recover(this@InstoApplication) }
+   runCatching { com.example.phone.AgentIdentity.refresh(this@InstoApplication) }
+   runCatching { com.example.phone.DotOutbox.rearm(this@InstoApplication) }
+   runCatching { com.example.phone.DotSlackInbox.readSoon(this@InstoApplication) }
+  }
  }
  /**
   * Memory pressure: the shared Vosk model (~40 MB native) is closed if nothing is using it. A lease in use (a ringing

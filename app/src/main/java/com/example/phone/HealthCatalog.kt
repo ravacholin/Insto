@@ -9,7 +9,7 @@ internal enum class HealthArea(val label: String) {
   VOICE("Voz y micrófono"),
   AI("Inteligencia artificial"),
   WHATSAPP("WhatsApp y pantalla"),
-  INSTINCT("Instinct"),
+  INSTINCT("Agente"),
   CLOCK("Reloj, alarmas y temporizadores"),
   CALENDAR("Calendario"),
   PHONE("Ajustes del teléfono"),
@@ -57,7 +57,7 @@ internal object HealthCatalog {
 
   fun area(id: String): HealthArea = when {
     id.startsWith("ai.") -> HealthArea.AI
-    id.startsWith("instinct.") -> HealthArea.INSTINCT
+    id.startsWith("instinct.") || id.startsWith("agent.") -> HealthArea.INSTINCT
     id.startsWith("omniremote") -> HealthArea.DEVICES
     id.startsWith("whatsapp.") || id == "screen.capture" -> HealthArea.WHATSAPP
     id.startsWith("calendar") -> HealthArea.CALENDAR

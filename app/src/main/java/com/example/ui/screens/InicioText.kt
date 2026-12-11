@@ -121,12 +121,13 @@ internal object InicioText {
     }
   }
 
-  /** The transport of an order, short and in capitals for the mono line: «TIMBRE», «BUZÓN», «WA». */
+  /** The transport of an order, short and in capitals for the mono line: «TIMBRE», «BUZÓN», «SLACK» (and «WA» for old WhatsApp rows). */
   fun transport(transport: ExecutionTransport): String = when (transport) {
     ExecutionTransport.PUSH -> "TIMBRE"
     ExecutionTransport.PUSH_REFERENCE -> "TIMBRE·REF"
     ExecutionTransport.POLL -> "BUZÓN"
     ExecutionTransport.WHATSAPP -> "WA"
+    ExecutionTransport.SLACK -> "SLACK"
     ExecutionTransport.SCHEDULE -> "PROG"
     ExecutionTransport.TRIGGER -> "DISP"
     ExecutionTransport.RECURRENCE -> "REC"

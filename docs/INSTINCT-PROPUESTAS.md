@@ -1,5 +1,14 @@
 # Órdenes de Instinct («Instinct con manos», 1.13.0 a 1.23.0)
 
+> **Desde 1.67.0 (Protocolo Insto v11) el agente es tu Dot de OpenAI y el canal es Slack, no WhatsApp.** Las órdenes
+> llegan como líneas `#insto` en el chat directo de Slack (sin firma, con el tope «Las órdenes por Slack (sin firma)
+> como máximo en») o por el buzón firmado, que no cambia. Los acuses van al hilo del mensaje en Slack, a la bitácora o
+> a ambos (`InstinctAckChannel` `SLACK|BITACORA|AMBOS`; un `WHATSAPP` guardado se lee como `SLACK`). «Aceptar órdenes
+> de» es `SLACK_Y_BUZON|SOLO_BUZON`. Insto ya no lee la notificación de WhatsApp del agente ni le responde con
+> «Responder»: lee el DM con la Web API y escribe con `chat.postMessage` por una cola durable. En el catálogo JSON,
+> `canales.whatsapp` pasa a `canales.slack`. Lo que sigue describe la historia del protocolo: donde dice «WhatsApp»
+> como canal con el agente, desde 1.67.0 es Slack. Configuración, mudanza y límites: [DOT-SLACK.md](DOT-SLACK.md).
+
 Instinct puede pedirle acciones al teléfono **por su cuenta**: cuando lo considera útil, escribe en su chat de WhatsApp una o más líneas `#insto <orden>`. Insto las detecta en la notificación de ese contacto, las interpreta con la gramática local, las valida igual que cualquier pedido y **las ejecuta sin preguntar**. Después avisa con una notificación «Instinct hizo: …». No hace falta que vos le hayas escrito antes a Instinct.
 
 Desde 1.14.0, además: Insto le puede **responder** a Instinct con el resultado de cada orden, Instinct puede pedir **rutinas** que vos le habilitaste, el bloque de instrucciones para Instinct se **genera desde el código**, las órdenes pueden quedar **programadas** para más tarde (con una única condición de clima) y lo que se puede revertir trae **Deshacer**.

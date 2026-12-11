@@ -72,7 +72,7 @@ internal fun MissedRequestsSection(
       checked = current?.enabled == true,
       enabled = current != null,
       description = "Guarda en este teléfono, durante ${MissedRequests.RETENTION_DAYS} días, el texto de los pedidos que " +
-        "Insto no pudo resolver, para que los enseñes como frases. No se envía a ningún lado ni a Instinct. " +
+        "Insto no pudo resolver, para que los enseñes como frases. No se envía a ningún lado ni a ${com.example.phone.AgentIdentity.current}. " +
         "No guarda textos compartidos, mensajes dictados, citas, condiciones ni pedidos que solo prohíben algo. Al apagarlo se borra todo.",
       onCheckedChange = { value -> change { MissedRequests.enable(it, value) } },
     )
@@ -202,7 +202,7 @@ internal fun AiResolvedSection(onMessage: (String) -> Unit) {
       description = "Guarda en este teléfono, durante ${MissedRequests.RETENTION_DAYS} días, los pedidos que necesitaron " +
         "Gemini o Groq y se ejecutaron bien: el texto, la acción, qué etapa lo resolvió y cuánto tardó. Sirve para " +
         "saber qué pedidos podría resolver el teléfono. No se envía a ningún lado. No guarda mensajes dictados, citas, " +
-        "textos compartidos, llamadas, mensajes, archivos ni lo que fue a Instinct. Al apagarlo se borra todo.",
+        "textos compartidos, llamadas, mensajes, archivos ni lo que fue a ${com.example.phone.AgentIdentity.current}. Al apagarlo se borra todo.",
       onCheckedChange = { value -> change { com.example.phone.AiResolved.enable(it, value) } },
     )
     if (current == null || !current.aiEnabled) return@SettingsSection

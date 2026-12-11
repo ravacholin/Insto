@@ -129,7 +129,7 @@ private object AndroidLocalCapabilities : InstinctCapabilityAdapter {
       val grants = InstinctCalendarAccess(context).enabled(write = spec.id != "calendar_query")
       val calendar = params?.optLong("calendarId")
       if (grants.isEmpty() || calendar != null && calendar !in grants)
-        return InstinctDeviceCapabilities.Block("El calendario no está habilitado para Instinct en este teléfono.", pending = false)
+        return InstinctDeviceCapabilities.Block("El calendario no está habilitado para ${AgentIdentity.current} en este teléfono.", pending = false)
     }
     if (spec.id in setOf("insto_alarm", "insto_timer") && !InstinctLocalClock.notificationsEnabled(context))
       return InstinctDeviceCapabilities.Block("Activá el canal «Insto · alarmas y temporizadores» en Ajustes.", pending = true)

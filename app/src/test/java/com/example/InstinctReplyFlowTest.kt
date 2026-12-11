@@ -49,7 +49,7 @@ class InstinctReplyFlowTest {
     InstinctProposalCenter.acks.clear()
     InstinctProposalCenter.accessibilityConnected = { false }
     InstinctProposalCenter.keyguardLocked = { false }
-    InstinctProposalCenter.replySender = { _, _, text -> sent += text; true }
+    InstinctProposalCenter.replySender = { _, _, text, _ -> sent += text; true }
     InstinctProposalIntake.log = {}
     shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     shadowOf(app.packageManager).installPackage(PackageInfo().apply {
@@ -66,7 +66,7 @@ class InstinctReplyFlowTest {
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctProposalCenter.book.discardAll()
-    InstinctProposalCenter.replySender = { context, handle, text -> handle.send(context, text) }
+    InstinctProposalCenter.replySender = InstinctProposalCenter.outboxReplySender
     InstinctProposalCenter.accessibilityConnected = { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime
   }
@@ -87,9 +87,10 @@ class InstinctReplyFlowTest {
   }
 
   private companion object { var nextId = 1 } // The intake's dedupe is process-wide: every post gets its own key.
-  private fun post(notification: Notification) = Robolectric.buildService(NotificationAccessService::class.java).create().get()
-    .onNotificationPosted(StatusBarNotification("com.whatsapp", "com.whatsapp", nextId++, "chat", 10_001, 0, 0, notification,
-      UserHandle.getUserHandleForUid(10_001), 0L))
+  /** 1.67.0: the agent writes in its Slack DM; only the text of the notification built above counts. */
+  private fun post(notification: Notification) {
+    SlackFlow.post(app, notification.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+  }
 
   @Test fun `with replies off nothing is answered`() {
     post(whatsApp("#insto poner el volumen al 30 por ciento"))
@@ -103,7 +104,7 @@ class InstinctReplyFlowTest {
     val reply = sent.single().lines()
     assertEquals(3, reply.size)
     assertTrue(reply[0], reply[0].startsWith("#insto-ok poner el volumen al 30 por ciento → "))
-    assertEquals("#insto-error llamar a Ana → esa acción no está permitida para Instinct.", reply[1])
+    assertEquals("#insto-error llamar a Ana → esa acción no está permitida por este canal.", reply[1])
     assertTrue(reply[2], reply[2].startsWith("#insto-ok bajar el volumen → "))
     assertEquals(InstinctProposalIntake.Diagnosis.REPLIED, InstinctProposalIntake.lastReply)
   }
@@ -116,43 +117,14 @@ class InstinctReplyFlowTest {
     assertEquals(listOf("#insto-error mandar un mensaje a Ana → no la entendí: usá una de las formas del catálogo."), sent.single().lines())
   }
 
-  @Test fun `without a reply action the reply is dropped silently and diagnosed`() {
-    InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.ALWAYS)
-    post(whatsApp("#insto poner el volumen al 40 por ciento", reply = false))
-    assertTrue(sent.isEmpty())
-    assertEquals(InstinctProposalIntake.Diagnosis.REPLY_FAILED, InstinctProposalIntake.lastReply)
-    assertEquals("WhatsApp no ofreció Responder.", InstinctProposalIntake.lastReplyDetail)
-    assertNull(shadowOf(app).nextStartedActivity) // WhatsApp is never opened instead.
-  }
-
   @Test fun `a cancelled reply action is diagnosed and never retried`() {
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.ALWAYS)
     var attempts = 0
-    InstinctProposalCenter.replySender = { _, _, _ -> attempts++; false }
+    InstinctProposalCenter.replySender = { _, _, _, _ -> attempts++; false }
     post(whatsApp("#insto poner el volumen al 45 por ciento"))
     assertEquals(1, attempts)
     assertEquals(InstinctProposalIntake.Diagnosis.REPLY_FAILED, InstinctProposalIntake.lastReply)
     assertNull(shadowOf(app).nextStartedActivity)
-  }
-
-  @Test fun `the real handle fills WhatsApp's remote input and fires its own intent`() {
-    val handle = InstinctReplyHandle.from(whatsApp("x"))!!
-    assertTrue(handle.send(app, "#insto-ok a → b"))
-    val broadcast = shadowOf(app).broadcastIntents.last { it.action == "com.whatsapp.REPLY" }
-    assertEquals("#insto-ok a → b", RemoteInput.getResultsFromIntent(broadcast).getCharSequence("android.intent.extra.text").toString())
-    assertNull(InstinctReplyHandle.from(whatsApp("x", reply = false)))
-  }
-
-  @Test fun `our own reply re-posted by WhatsApp is not processed as an order`() {
-    InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.ALWAYS)
-    val audio = app.getSystemService(android.media.AudioManager::class.java)
-    post(whatsApp("#insto poner el volumen al 30 por ciento"))
-    val reply = sent.single()
-    audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0)
-    post(whatsApp(reply, fromMe = true))
-    assertEquals(InstinctProposalIntake.Diagnosis.CONTACT, InstinctProposalIntake.lastDiagnosis)
-    assertEquals(0, audio.getStreamVolume(android.media.AudioManager.STREAM_MUSIC))
-    assertEquals(1, sent.size)
   }
 
   @Test fun `a waiting order is followed up when confirmed`() {

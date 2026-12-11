@@ -97,7 +97,7 @@ internal class ProposalCoordinator(private val app: Application, private val hos
         proposal.order, "la rutina ya no está habilitada o cambió; no se ejecutó nada."))
       host.transition(SessionState.FAILED)
       host.state = host.state.copy(mode = FloatingMode.IDLE, status = null,
-        error = "Instinct pidió la rutina $name, pero ya no está habilitada o cambió. No se ejecutó nada.")
+        error = "${com.example.phone.AgentIdentity.current} pidió la rutina $name, pero ya no está habilitada o cambió. No se ejecutó nada.")
       return
     }
     host.startConfirmedWorkflow(routine.commands)
@@ -154,14 +154,14 @@ internal class ProposalCoordinator(private val app: Application, private val hos
     val gate = InstinctProposalCenter.gate(app, proposal.command, foreground = true, proposal.source)
     if (gate is InstinctAutonomyGate.Gate.Run) {
       host.beginSession(SessionState.IDLE)
-      host.state = host.state.copy(status = "Instinct pidió: ${proposal.summary}.", error = null)
+      host.state = host.state.copy(status = "${com.example.phone.AgentIdentity.current} pidió: ${proposal.summary}.", error = null)
       executeInstinctProposal(proposal.id, auto = true)
       return
     }
     if (gate is InstinctAutonomyGate.Gate.Refuse) {
       InstinctProposalCenter.refuse(app, proposal, gate.reason)
       host.state = host.state.copy(status = null,
-        error = "Instinct pidió: ${proposal.summary}. No se ejecutó: elegiste que Instinct nunca haga esto.")
+        error = "${com.example.phone.AgentIdentity.current} pidió: ${proposal.summary}. No se ejecutó: elegiste que ${com.example.phone.AgentIdentity.current} nunca haga esto.")
       presentWaitingProposal()
       return
     }
@@ -175,7 +175,7 @@ internal class ProposalCoordinator(private val app: Application, private val hos
       runCatching { InstinctProposalCenter.steps(app, proposal.command) }.getOrNull() ?: listOf(proposal.command))
     host.state = host.state.copy(needsConfirmation = true, confirmHold = hold, queryPreview = false, error = null,
       proposalsWaiting = waitingProposals.size,
-      status = "Instinct propone: ${proposal.summary}. $blocker Confirmá o decí dale para hacerlo; si no, cancelala.")
+      status = "${com.example.phone.AgentIdentity.current} propone: ${proposal.summary}. $blocker Confirmá o decí dale para hacerlo; si no, cancelala.")
   }
 
   /** «Confirmar» in an Instinct proposal notification. Never replaces a request in progress. */
@@ -184,7 +184,7 @@ internal class ProposalCoordinator(private val app: Application, private val hos
       val proposal = InstinctProposalCenter.book.pending().firstOrNull { it.id == id && it.token == token }
       if (proposal == null) { host.retainDecisionRequest(unavailableProposal(InstinctProposalCenter.claim(app, id, token, fromNotification = true))); return }
       receiveInstinctProposal(proposal)
-      host.state = host.state.copy(status = "Terminá o cancelá el pedido en curso: la propuesta de Instinct queda en espera.")
+      host.state = host.state.copy(status = "Terminá o cancelá el pedido en curso: la propuesta de ${com.example.phone.AgentIdentity.current} queda en espera.")
       return
     }
     executeInstinctProposal(id, token, fromNotification = true)
@@ -215,7 +215,7 @@ internal class ProposalCoordinator(private val app: Application, private val hos
   }
 
   fun unavailableProposal(claim: ProposalBook.Claim): String = when (claim) {
-    ProposalBook.Claim.Expired -> "La propuesta de Instinct venció. No se ejecutó nada."
+    ProposalBook.Claim.Expired -> "La propuesta de ${com.example.phone.AgentIdentity.current} venció. No se ejecutó nada."
     ProposalBook.Claim.Used -> "Esa propuesta ya se ejecutó o se descartó. No se repite."
     ProposalBook.Claim.Changed -> "Cambió la configuración desde que llegó la propuesta. No se ejecutó nada."
     else -> "Esa propuesta ya no está disponible. No se ejecutó nada."

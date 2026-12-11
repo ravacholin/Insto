@@ -61,7 +61,7 @@ internal fun ContextSettingsSection() {
     if (!it) ContextSession.shared.clear()
   }, description = "Con «Entender con Insto» en el menú Compartir, o al seleccionar texto, reconoce direcciones, teléfonos, " +
     "enlaces y eventos para que digas «llevame ahí» o «agendá lo que dice acá». Lo que compartís es material de referencia, " +
-    "nunca una orden. «Insto» sigue mandándolo a Instinct como siempre.")
+    "nunca una orden. «Insto» sigue mandándolo a ${com.example.phone.AgentIdentity.current} como siempre.")
   if (enabled) {
     SettingsSwitch("Leer con Gemini lo que el teléfono no entiende", ai, onCheckedChange = { ai = it; settings.setAi(it) },
       description = "Imágenes y textos sin datos reconocibles. Sin esto, cada vez se ofrece «Leer con Gemini». Nunca manda " +

@@ -72,7 +72,7 @@ internal fun ProactiveSettingsSection() {
   fun changed() = ProactiveScheduler.signal(context)
 
   SettingsDescription("Insto te propone o te avisa con una notificación; nunca hace nada solo, ni manda WhatsApp, ni " +
-    "escribe en la bitácora o en Instinct.")
+    "escribe en la bitácora o en ${com.example.phone.AgentIdentity.current}.")
   SettingsSwitch("Sugerir escenas", scenesOn, { on ->
     scenesOn = on
     settings.setScenes(on)

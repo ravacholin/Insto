@@ -38,7 +38,7 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
       }
     },
   )
-  SettingsDescription("Nunca lee mensajes, notificaciones ni lo que va a Instinct. Tocá la tarjeta para callarlo.")
+  SettingsDescription("Nunca lee mensajes, notificaciones ni lo que va a ${com.example.phone.AgentIdentity.current}. Tocá la tarjeta para callarlo.")
   HorizontalDivider()
   SettingsGroupHeader("Seguir escuchando después de responder")
   SettingsChoices(
@@ -55,7 +55,7 @@ internal fun AnswerHabitSettingsSection(prefs: AssistantPreferences) {
     },
   )
   SettingsDescription("Aceptá seguimientos cortos como «¿y mañana?» o «mejor a las 8». Nunca después de un mensaje, una llamada, " +
-    "algo de Instinct o un error, ni mientras suena una alarma. Tocá la pantalla para cortarlo.")
+    "algo de ${com.example.phone.AgentIdentity.current} o un error, ni mientras suena una alarma. Tocá la pantalla para cortarlo.")
   HorizontalDivider()
   // 1.58.0: audio focus while listening ([com.example.audio.VoiceCaptureAudioFocus]), on by default.
   var pauseAudio by remember { androidx.compose.runtime.mutableStateOf<Boolean?>(null) }

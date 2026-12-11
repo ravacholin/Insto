@@ -142,7 +142,7 @@ class InstinctProposalFlowTest {
     enable()
     val audio = app.getSystemService(android.media.AudioManager::class.java)
     audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0)
-    post(CountingSbn("com.whatsapp", whatsApp("Te bajo un poco la música.\n#insto poner el volumen al 30 por ciento")))
+    SlackFlow.post(app, "Te bajo un poco la música.\n#insto poner el volumen al 30 por ciento")
     val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
     assertEquals(max * 30 / 100, mediaVolume())
     val done = posted().single()
@@ -153,7 +153,7 @@ class InstinctProposalFlowTest {
     assertEquals(InstinctProposalIntake.Diagnosis.EXECUTED, InstinctProposalIntake.lastDiagnosis)
     // The same notification again (WhatsApp re-posting it) runs nothing more.
     audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0)
-    post(CountingSbn("com.whatsapp", whatsApp("Te bajo un poco la música.\n#insto poner el volumen al 30 por ciento")))
+    SlackFlow.post(app, "Te bajo un poco la música.\n#insto poner el volumen al 30 por ciento")
     assertEquals(0, mediaVolume())
     assertEquals(1, posted().size)
   }
@@ -162,7 +162,7 @@ class InstinctProposalFlowTest {
     enable()
     // 1.51.0: a timer is Insto's own and opens nothing; an alarm still opens the Reloj.
     installNativeHandler(app, android.provider.AlarmClock.ACTION_SET_ALARM)
-    post(CountingSbn("com.whatsapp", whatsApp("#insto poner una alarma a las 23:59\nmi clave es secreto123\n#insto llamar a Ana")))
+    SlackFlow.post(app, "#insto poner una alarma a las 23:59\nmi clave es secreto123\n#insto llamar a Ana")
     assertNull(shadowOf(app).nextStartedActivity)
     val confirm = posted().single { it.channelId == InstinctProposalCenter.CHANNEL_ID }
     assertEquals(listOf("Confirmar", "Descartar"), confirm.actions.map { it.title.toString() })
@@ -181,7 +181,7 @@ class InstinctProposalFlowTest {
   @Test fun `a timer is created in Insto without a touch, even without accessibility`() {
     enable()
     InstinctProposalCenter.accessibilityConnected = { false }
-    post(CountingSbn("com.whatsapp", whatsApp("#insto poner un temporizador de 4 minutos")))
+    SlackFlow.post(app, "#insto poner un temporizador de 4 minutos")
     assertNull(shadowOf(app).nextStartedActivity)
     assertEquals(listOf(240_000L), com.example.clock.LocalClockController.timers(app).map { it.durationMs })
     assertTrue(titles().single().startsWith("Instinct hizo: "))
@@ -208,20 +208,6 @@ class InstinctProposalFlowTest {
     assertEquals(3, InstinctProposalCenter.book.pending().size)
     assertEquals(6, posted().count { it.channelId == InstinctProposalCenter.ACTIONS_CHANNEL_ID })
     assertEquals(InstinctProposalIntake.Diagnosis.CONFIRM, InstinctProposalIntake.lastDiagnosis)
-  }
-
-  @Test fun `other apps, groups and other contacts are ignored`() {
-    enable()
-    val before = mediaVolume()
-    post(CountingSbn("com.example.chat", whatsApp("#insto poner el volumen al 20 por ciento")))
-    post(CountingSbn("com.whatsapp", whatsApp("#insto poner el volumen al 21 por ciento", group = true)))
-    assertEquals(InstinctProposalIntake.Diagnosis.GROUP, InstinctProposalIntake.lastDiagnosis)
-    post(CountingSbn("com.whatsapp", whatsApp("#insto poner el volumen al 22 por ciento", sender = "Instinct IA")))
-    assertEquals(InstinctProposalIntake.Diagnosis.CONTACT, InstinctProposalIntake.lastDiagnosis)
-    post(CountingSbn("com.example.chat", whatsApp("#insto poner el volumen al 23 por ciento")))
-    assertEquals("other apps never change it", InstinctProposalIntake.Diagnosis.CONTACT, InstinctProposalIntake.lastDiagnosis)
-    assertEquals(before, mediaVolume())
-    assertTrue(posted().isEmpty())
   }
 
   @Test fun `Descartar from the notification discards for good`() {

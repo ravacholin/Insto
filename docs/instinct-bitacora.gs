@@ -1,5 +1,5 @@
 /**
- * Bitácora de Insto (Protocolo Insto v10, Insto 1.35.0). Apps Script ligado a una planilla de Google.
+ * Bitácora de Insto (Protocolo Insto v11, Insto 1.67.0; el formato es el de 1.35.0). Apps Script ligado a una planilla de Google.
  * Ver docs/INSTINCT-PROPUESTAS.md, «Bitácora (1.15.0)», «Estado del teléfono», «Buzón firmado» (1.16.0), «Timbre» (1.17.0),
  * «Orden directa en el timbre» y «Catálogo vivo» (1.18.0), «Timbre cifrado» (1.19.0).
  * Los eventos, el buzón, el timbre y el catálogo siguen siendo compatibles con clientes anteriores.
@@ -7,7 +7,7 @@
  *
  * 1. En la planilla: Extensiones → Apps Script. Pegá este archivo y cambiá TOKEN por un texto largo y aleatorio.
  * 2. Implementar → Nueva implementación → Aplicación web. Ejecutar como: yo. Quién tiene acceso: cualquier usuario.
- * 3. Copiá la URL que termina en /exec y pegala, con el token, en Insto → Ajustes → Propuestas de Instinct → Bitácora.
+ * 3. Copiá la URL que termina en /exec y pegala, con el token, en Insto → Ajustes → Propuestas del agente → Bitácora.
  *
  * POST {token, events:[{id, at, kind, order, detail, message, protocol}]}  → {ok, accepted:[ids]}
  *   Los ids repetidos se descartan y se confirman igual (idempotencia).
@@ -47,7 +47,7 @@
  *   Con el timbre cifrado guardado, cada orden nueva toca el timbre (como mucho 30 por minuto), sin la espera de 5 s.
  *   Sin «cifrado» (Insto 1.18.0 o anterior) todo sigue como antes: el timbre va en claro y es «no conforme».
  *
- * Catálogo vivo (1.18.0), en la hoja «Catálogo» (una sola fila): las reglas vigentes que publica Insto, para Instinct.
+ * Catálogo vivo (1.18.0), en la hoja «Catálogo» (una sola fila): las reglas vigentes que publica Insto, para el agente (tu Dot, por Slack desde 1.67.0).
  * POST {token, action:"catalogo", hash, json}  → {ok, catalogo:"guardado"|"igual"}   ({ok:false, error:"catalogo"} si falta
  *   algo o el json pasa de 45 000 caracteres)
  * GET ?token=…&action=catalogo  → {ok, catalogo:{publicado, hash, json} | null}
@@ -130,7 +130,7 @@ function iso_(value) {
   return value instanceof Date ? value.toISOString() : String(value);
 }
 
-/** Una orden firmada de Instinct. Se guarda tal cual; quien verifica la firma es Insto. */
+/** Una orden firmada del agente. Se guarda tal cual; quien verifica la firma es Insto. */
 const ORDER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const DOORBELL_REFERENCE = 'insto_doorbell_reference';
 const MAILBOX_LAST_PRUNE = 'insto_mailbox_last_prune';

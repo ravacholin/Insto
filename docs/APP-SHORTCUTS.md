@@ -11,11 +11,11 @@ Insto usa el acceso de host que Android concede al asistente seleccionado. Verif
 - En un workflow decí, por ejemplo, «prendé la linterna y ejecutá el acceso directo Nuevo documento de Documentos». Revisá los pasos. Los lanzamientos piden confirmación y el workflow espera a que vuelvas de la otra app.
 - Con Gemini Decisions activado, un pedido explícito que no se pudo resolver localmente puede consultar hasta cinco candidatos pertinentes del manifiesto. Solo se envían nombres públicos de esos candidatos y términos del pedido presentes en ese vocabulario. Los alias, los IDs de Android y los nombres de shortcuts dinámicos o solo fijados se usan en el teléfono.
 
-La copia de seguridad de **Accesos directos de aplicaciones** conserva alias, favoritos y habilitación. La restauración busca la identidad original por paquete, ID y perfil. Si Android todavía no devuelve el shortcut, sus preferencias quedan guardadas para cuando aparezca. Las autorizaciones de Instinct se otorgan en cada dispositivo.
+La copia de seguridad de **Accesos directos de aplicaciones** conserva alias, favoritos y habilitación. La restauración busca la identidad original por paquete, ID y perfil. Si Android todavía no devuelve el shortcut, sus preferencias quedan guardadas para cuando aparezca. Las autorizaciones del agente se otorgan en cada dispositivo.
 
-## Instinct
+## El agente (Instinct, tu Dot desde 1.67.0)
 
-Cada acceso viene sin autorización remota. Podés habilitarlo individualmente en Configuración y copiar su identificador de Instinct. El catálogo vivo publica solo los identificadores de accesos autorizados y disponibles bajo la política de Aplicaciones. Los nombres, alias, paquetes e IDs del proveedor permanecen locales.
+Cada acceso viene sin autorización remota. Podés habilitarlo individualmente en Configuración y copiar su identificador para el agente. El catálogo vivo publica solo los identificadores de accesos autorizados y disponibles bajo la política de Aplicaciones. Los nombres, alias, paquetes e IDs del proveedor permanecen locales.
 
 El buzón firmado admite la capacidad parametrizada **execute_app_shortcut**, como acción final de un plan JSON y sin alternativa automática. Por ejemplo, un plan de un paso tiene esta forma. Sustituí el valor de ejemplo por el identificador copiado de Configuración.
 
@@ -31,6 +31,6 @@ Insto consulta con las reglas de acceso, visibilidad y perfiles de **LauncherApp
 
 Antes de lanzar, Insto comprueba el permiso, el perfil, la disponibilidad, la revisión del shortcut y que el panel esté en primer plano. Si Android acepta la llamada a **startShortcut**, la acción queda como entrega a la app. Insto no puede comprobar el resultado dentro de la otra aplicación.
 
-Para una prueba en teléfono, seleccioná Niagara como launcher e Insto como asistente. Probá un shortcut estático, uno dinámico y uno fijado en Niagara. Repetí tras bloquear y desbloquear un perfil de trabajo, retirar el asistente predeterminado y desinstalar la app de prueba. En Instinct, comprobá que un plan bloqueado espera confirmación y que revocar la autorización antes de confirmar impide el lanzamiento.
+Para una prueba en teléfono, seleccioná Niagara como launcher e Insto como asistente. Probá un shortcut estático, uno dinámico y uno fijado en Niagara. Repetí tras bloquear y desbloquear un perfil de trabajo, retirar el asistente predeterminado y desinstalar la app de prueba. Con el agente, comprobá que un plan bloqueado espera confirmación y que revocar la autorización antes de confirmar impide el lanzamiento.
 
 [LauncherApps](https://developer.android.com/reference/android/content/pm/LauncherApps) · [LauncherApps.ShortcutQuery](https://developer.android.com/reference/android/content/pm/LauncherApps.ShortcutQuery)

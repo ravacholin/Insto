@@ -31,8 +31,8 @@ object InstinctRoutines {
   /** Why the switch is disabled, in Spanish; null when the routine can be enabled. */
   fun blocker(routine: ConfiguredRoutine): String? = when (val e = eligibility(routine)) {
     Eligibility.Allowed -> null
-    is Eligibility.TooManySteps -> "Tiene ${e.steps} pasos; Instinct solo puede ejecutar rutinas de hasta $MAX_STEPS."
-    is Eligibility.ForbiddenStep -> "El paso ${e.index} («${e.summary}») no está permitido para Instinct."
+    is Eligibility.TooManySteps -> "Tiene ${e.steps} pasos; el agente solo puede ejecutar rutinas de hasta $MAX_STEPS."
+    is Eligibility.ForbiddenStep -> "El paso ${e.index} («${e.summary}») no está permitido para el agente."
   }
 
   /** The name as `routine_run` compares it. */
@@ -91,8 +91,8 @@ class InstinctRoutineRun(
     val uncertain: Boolean, val statuses: List<StepStatus> = emptyList()) {
     val finished: Boolean get() = stoppedAt == null
     val kind: AckKind get() = when { finished -> AckKind.OK; uncertain -> AckKind.UNCERTAIN; else -> AckKind.ERROR }
-    val summary: String get() = if (finished) "Instinct ejecutó la rutina $name: ${completed.size} de $total pasos."
-      else "Instinct ejecutó la rutina $name: se detuvo en el paso $stoppedAt: $reason" + if (uncertain) " · no se repite" else ""
+    val summary: String get() = if (finished) "Se ejecutó la rutina $name: ${completed.size} de $total pasos."
+      else "Se ejecutó la rutina $name: se detuvo en el paso $stoppedAt: $reason" + if (uncertain) " · no se repite" else ""
   }
 
   fun run(routine: ConfiguredRoutine): Report {
@@ -111,7 +111,7 @@ class InstinctRoutineRun(
     } catch (_: Exception) { return stop(0, "no se pudo guardar el progreso; no se ejecutó ningún paso.") }
     for (index in routine.commands.indices) {
       val planned = routine.commands[index]
-      if (!InstinctProposalValidator.allowed(planned)) return stop(index, "ese paso no está permitido para Instinct.")
+      if (!InstinctProposalValidator.allowed(planned)) return stop(index, "ese paso no está permitido para el agente.")
       blocker(planned)?.let { return stop(index, it) }
       val command = try { runner.next() } catch (_: Exception) { null } ?: return stop(index, "no se pudo guardar el progreso; ese paso no se ejecutó.")
       val result = try { execute(command) } catch (_: Exception) {

@@ -19,8 +19,8 @@ class InstinctRepliesTest {
       InstinctAck.line(ok("poner el volumen al 30 por ciento", "Volumen multimedia ajustado.")))
     assertEquals("#insto-espera prender la linterna → El teléfono estaba bloqueado.",
       InstinctAck.line(AckEntry(AckKind.WAITING, "prender la linterna", "El teléfono estaba bloqueado.")))
-    assertEquals("#insto-error llamar a Ana → esa acción no está permitida para Instinct.",
-      InstinctAck.line(AckEntry(AckKind.ERROR, "llamar a Ana", "esa acción no está permitida para Instinct.")))
+    assertEquals("#insto-error llamar a Ana → esa acción no está permitida por este canal.",
+      InstinctAck.line(AckEntry(AckKind.ERROR, "llamar a Ana", "esa acción no está permitida por este canal.")))
     assertEquals("#insto-descartada pausar la música → x", InstinctAck.line(AckEntry(AckKind.DISCARDED, "pausar la música", "x")))
     assertEquals("#insto-vencida pausar la música → x", InstinctAck.line(AckEntry(AckKind.EXPIRED, "pausar la música", "x")))
   }
@@ -46,7 +46,7 @@ class InstinctRepliesTest {
       assertTrue(line, InstinctAck.reason(reason).length in 10..80)
     }
     val forbidden = InstinctValidatorProbe.invalid("llamar a Ana")
-    assertEquals("#insto-error llamar a Ana → esa acción no está permitida para Instinct.", InstinctAck.line(InstinctAck.invalid(forbidden)))
+    assertEquals("#insto-error llamar a Ana → esa acción no está permitida por este canal.", InstinctAck.line(InstinctAck.invalid(forbidden)))
   }
 
   private object InstinctValidatorProbe {

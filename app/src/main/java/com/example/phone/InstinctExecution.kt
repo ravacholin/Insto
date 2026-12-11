@@ -69,15 +69,20 @@ interface InstinctOrderClaims {
 
 /** Where an execution came from. The same allowlist, validator and policies apply to all of them. */
 enum class ExecutionTransport(val code: String) {
-  PUSH("timbre"), PUSH_REFERENCE("timbre por referencia"), POLL("buzón"), WHATSAPP("whatsapp"), SCHEDULE("programada"), TRIGGER("disparador"),
+  PUSH("timbre"), PUSH_REFERENCE("timbre por referencia"), POLL("buzón"),
+  /** Legacy (until 1.66.0): an order read from the agent's WhatsApp notification. Kept only to read old rows. */
+  WHATSAPP("whatsapp"),
+  /** An order read from the agent's Slack DM through the Slack API (1.67.0). Unsigned, like WhatsApp was. */
+  SLACK("slack"),
+  SCHEDULE("programada"), TRIGGER("disparador"),
   RECURRENCE("recurrente"), DECISION("decisión"), CONTEXT("regla local"), RESTORE("restauración"), LEGACY("1.19.0"),
   /** One action or question of a plan of several steps (1.23.0). */
   PLAN("plan"),
-  /** «Deshacer» from the panel's result card: local, never reported to Instinct and never resumed after a crash. */
+  /** «Deshacer» from the panel's result card: local, never reported to the agent and never resumed after a crash. */
   UNDO("deshacer"),
   /**
    * An action from the panel's history. Persistent handoffs are recorded before dispatch so an interruption can be
-   * surfaced as uncertain. Local, never reported to Instinct.
+   * surfaced as uncertain. Local, never reported to the agent.
    */
   PANEL("panel");
 
@@ -96,7 +101,7 @@ data class ExecutionAckPolicy(val mode: InstinctReplyMode, val usesLog: Boolean)
 
   companion object {
     private val SIGNED = setOf(ExecutionTransport.PUSH, ExecutionTransport.PUSH_REFERENCE, ExecutionTransport.POLL, ExecutionTransport.LEGACY)
-    private val TRANSPORTS = SIGNED + setOf(ExecutionTransport.WHATSAPP, ExecutionTransport.SCHEDULE,
+    private val TRANSPORTS = SIGNED + setOf(ExecutionTransport.WHATSAPP, ExecutionTransport.SLACK, ExecutionTransport.SCHEDULE,
       ExecutionTransport.TRIGGER, ExecutionTransport.RECURRENCE)
   }
 }

@@ -62,7 +62,7 @@ internal fun RoutinesSettingsSection() {
   }
   SettingsDescription("Hacé algunas cosas con Insto y después decí «guardá eso como modo cine»: te muestro los pasos para " +
     "confirmar. Después alcanza con decir «modo cine», también encadenado («modo cine y pausá la música»). " +
-    "Instinct no puede ejecutarlas salvo que lo habilites en Propuestas de Instinct.")
+    "${com.example.phone.AgentIdentity.current} no puede ejecutarlas salvo que lo habilites en Propuestas de ${com.example.phone.AgentIdentity.current}.")
   if (routines.isEmpty()) SettingsDescription("Todavía no guardaste ninguna.")
   routines.forEach { routine ->
     HorizontalDivider()

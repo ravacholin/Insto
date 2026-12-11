@@ -47,7 +47,7 @@ object UnifiedPush {
   const val MAX_ENDPOINT_BYTES = 1000
 
   /** What the distributor sees next to Insto when it lists the apps registered (at most 100 bytes). */
-  const val DESCRIPTION = "Insto: timbre del buzón de Instinct"
+  const val DESCRIPTION = "Insto: timbre del buzón del agente"
 
   fun validToken(token: String?): Boolean = !token.isNullOrEmpty() && token.toByteArray(Charsets.UTF_8).size <= MAX_TOKEN_BYTES
 }
@@ -514,7 +514,7 @@ object InstinctDoorbellText {
   const val MUTED_RECONNECTING = "Reconectando. Se quita solo cuando vuelva a sonar."
 
   const val NO_DISTRIBUTOR = "Instalá ntfy para usar el timbre"
-  const val CATALOG_LINE = "Después de publicar una orden en el buzón, Insto la toma en segundos; no hace falta avisar por WhatsApp."
+  const val CATALOG_LINE = "Después de publicar una orden en el buzón, Insto la toma en segundos; no hace falta avisar por Slack."
   /** With «Incluir la orden en el timbre» on (1.18.0). */
   const val CATALOG_DIRECT_LINE = "La persona activó que la orden firmada viaje también dentro del timbre, para que Insto la ejecute apenas llega. Para vos no cambia nada: publicala en el buzón igual que siempre, con la misma firma."
   const val WITH_ORDER_LABEL = "Incluir la orden en el timbre"

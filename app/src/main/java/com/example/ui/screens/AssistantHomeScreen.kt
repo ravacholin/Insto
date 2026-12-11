@@ -157,7 +157,15 @@ fun AssistantHomeScreen(
 
   val prefs = uiState.preferences
   val route = uiState.effectiveRoute
-  val displayContact = route.contact ?: prefs.pinnedContact
+  // 1.67.0: the orb, the widget and «Abrir el chat» are the agent's on Slack; the driving contact's WhatsApp while driving.
+  // The Instinct contact is only shown until the move.
+  val agentSetup = remember(settingsEntry) {
+    Triple(com.example.phone.AgentIdentity.name(context), com.example.phone.DotSlackSettings(context).configured(),
+      com.example.phone.DotMigration.done(context))
+  }
+  val (agentName, agentReady, migrated) = agentSetup
+  val displayContact = route.contact ?: prefs.pinnedContact.takeUnless { migrated }
+  val openAgentSettings = { settingsEntry = SettingsKeys.AGENT }
   val system = uiState.systemState
   val healthIssues = rememberHealthIssueCount()
   val openSettings: (String?) -> Unit = { settingsEntry = it ?: "" }
@@ -168,8 +176,8 @@ fun AssistantHomeScreen(
     }
   }
   val steps = listOf(
-    ReadinessStep(stringResource(R.string.home_ready_contact), displayContact != null, Icons.Filled.PersonAdd,
-      "readiness_contact", onEditContactClick),
+    ReadinessStep(stringResource(R.string.home_ready_agent), agentReady, Icons.Filled.PersonAdd,
+      "readiness_contact", openAgentSettings),
     ReadinessStep(stringResource(R.string.home_ready_mic), hasAudioPermission, Icons.Filled.Mic,
       "mic_permission_pill", onRequestAudioPermission),
     ReadinessStep(stringResource(R.string.home_ready_assistant), system.isDefaultAssistant, Icons.Filled.Assistant,
@@ -238,6 +246,9 @@ fun AssistantHomeScreen(
           whatsapp = {
             WhatsAppSettingsContent(
               uiState = uiState,
+              agentName = agentName.takeIf { agentReady },
+              migrated = migrated,
+              onOpenAgentSettings = openAgentSettings,
               hasAudioPermission = hasAudioPermission,
               displayContact = displayContact,
               steps = steps,
@@ -265,6 +276,10 @@ fun AssistantHomeScreen(
 @Composable
 private fun WhatsAppSettingsContent(
   uiState: PingAssistUiState,
+  /** The agent's name with Slack configured; null without it. */
+  agentName: String?,
+  migrated: Boolean,
+  onOpenAgentSettings: () -> Unit,
   hasAudioPermission: Boolean,
   displayContact: PinnedContact?,
   steps: List<ReadinessStep>,
@@ -282,7 +297,7 @@ private fun WhatsAppSettingsContent(
   val simple = route.isCarOrBluetoothActive
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp),
     horizontalAlignment = Alignment.CenterHorizontally) {
-    PinnedContactCard(
+    if (!migrated) PinnedContactCard(
       contact = displayContact,
       hasWhatsApp = system.installedWhatsApp.hasAnyWhatsApp,
       isCarOrBluetoothActive = route.isCarOrBluetoothActive,
@@ -292,19 +307,19 @@ private fun WhatsAppSettingsContent(
     // The orb is the WhatsApp shortcut, and says so.
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
       Text(
-        text = stringResource(R.string.home_whatsapp_shortcut_title) +
-          (displayContact?.displayName?.let { " · $it" } ?: ""),
+        text = route.contact?.let { stringResource(R.string.home_whatsapp_shortcut_title) + " · " + it.displayName }
+          ?: stringResource(R.string.home_agent_shortcut_title, agentName ?: com.example.phone.AgentIdentity.current),
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
       )
       LiveRecording(recording, uiState.recordingState) { recordingState ->
         PingOrb(
-          contactName = displayContact?.displayName,
+          contactName = route.contact?.displayName ?: agentName,
           recordingState = recordingState,
           hasAudioPermission = hasAudioPermission,
           holdBehavior = prefs.orbHoldBehavior,
-          onTapOpenChat = { if (displayContact == null) onEditContactClick() else onTapOpenChat() },
+          onTapOpenChat = { if (route.contact == null && agentName == null) onOpenAgentSettings() else onTapOpenChat() },
           onStartRecording = onStartRecording,
           onStopAndSend = onStopAndSend,
           onCancelRecording = onCancelRecording,

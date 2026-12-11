@@ -297,7 +297,7 @@ class MainActivity : ComponentActivity() {
           onEditContactClick = { editorTarget.value = ContactEditorTarget.PRIMARY },
           onEditDrivingContactClick = { editorTarget.value = ContactEditorTarget.DRIVING },
           onClearDrivingContact = { viewModel.clearDrivingContact() },
-          onTapOpenChat = { viewModel.openPinnedWhatsAppChat() },
+          onTapOpenChat = { viewModel.openAgentChat() },
           onStartRecording = { viewModel.startRecording(lockedHandsFree = false) },
           onStopAndSend = { viewModel.stopAndSendRecording() },
           onCancelRecording = { viewModel.cancelRecording() },
@@ -357,7 +357,7 @@ class MainActivity : ComponentActivity() {
                 openSettingsTarget = { target -> openSettingsRequest = target },
                 onGear = { openSettingsRequest = "" },
                 openCatalog = { tabRequest.value = InicioTab.APRENDER },
-                onConfigureContact = { editorTarget.value = ContactEditorTarget.PRIMARY },
+                onConfigureContact = { openSettingsRequest = com.example.ui.screens.SettingsKeys.AGENT },
               )
             }
             InicioScreen(

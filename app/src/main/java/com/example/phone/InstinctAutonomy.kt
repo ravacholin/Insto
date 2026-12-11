@@ -183,12 +183,15 @@ data class InstinctAutonomyPolicy(
   }
 }
 
-/** «Las órdenes por WhatsApp (sin firma) como máximo en»: a cap that only ever makes an unsigned order stricter. */
+/**
+ * «Las órdenes por Slack (sin firma) como máximo en»: a cap that only ever makes an unsigned order stricter. It applies
+ * to Slack (1.67.0) and to the legacy WhatsApp source, read only from old data.
+ */
 object InstinctSourceCap {
-  const val REASON = "las órdenes por WhatsApp, sin firma, esperan confirmación"
+  const val REASON = "las órdenes por Slack, sin firma, esperan confirmación"
 
   fun apply(decision: AutonomyDecision, source: ProposalSource, whatsappCap: InstinctAutonomy): AutonomyDecision =
-    if (source == ProposalSource.WHATSAPP && whatsappCap != InstinctAutonomy.SOLO && decision == AutonomyDecision.Run)
+    if (source.unsigned && whatsappCap != InstinctAutonomy.SOLO && decision == AutonomyDecision.Run)
       AutonomyDecision.Confirm(REASON) else decision
 }
 
@@ -205,7 +208,7 @@ object InstinctAutonomyGate {
     data class Refuse(val reason: String) : Gate
   }
 
-  const val BUDGET = "Instinct pidió muchas acciones seguidas; esta espera tu confirmación."
+  const val BUDGET = "el agente pidió muchas acciones seguidas; esta espera tu confirmación."
 
   fun combine(structural: String?, policy: AutonomyDecision, acquire: () -> Boolean): Gate {
     // «Nunca» is stricter than waiting: it wins over everything.
@@ -228,7 +231,7 @@ data class GateSnapshot(
   val budgetAvailable: Boolean,
   val policy: InstinctAutonomyPolicy,
   val minuteOfDay: Int,
-  val source: ProposalSource = ProposalSource.WHATSAPP,
+  val source: ProposalSource = ProposalSource.SLACK,
   val whatsappCap: InstinctAutonomy = InstinctAutonomy.SOLO,
 )
 
@@ -242,7 +245,7 @@ object InstinctGatePreview {
   /** Only for what opens a screen (1.20.0): a setting changes with the phone locked or the screen off. */
   const val LOCKED = "El teléfono estaba bloqueado y esta acción abre una pantalla."
   const val NO_ACCESSIBILITY = "Para abrir otra app sin tocar nada, Android necesita el servicio de Accesibilidad de Insto activo."
-  const val ROUTINE_CHANGED = "La rutina ya no está habilitada para Instinct o cambió."
+  const val ROUTINE_CHANGED = "La rutina ya no está habilitada o cambió."
 
   /** Commands that open another app's screen. From the background Android only allows that while Insto is exempt. */
   fun opensActivity(command: PhoneCommand): Boolean = when (command) {

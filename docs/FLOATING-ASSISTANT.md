@@ -1,3 +1,10 @@
+> **1.67.0:** todo lo que este documento describe como «enviar a Instinct» (consultas generales, el M4A original,
+> adjuntos, capturas, la pill y el orbe) ahora va al agente por Slack, con la cola de envíos: el panel dice «Enviado a
+> <nombre>» o «En cola para <nombre>», y «Abrir el chat» abre el DM con el Dot. La transcripción se manda como texto
+> por defecto y, si lo elegiste, también el audio original como «Audio de Insto». El envío automático por WhatsApp
+> (Accesibilidad, selectores, métricas) queda solo para mensajes a personas y para el contacto del auto. Ver
+> [DOT-SLACK.md](DOT-SLACK.md).
+
 ## Flujo vigente: disponibilidad local e Instinct (1.9.1 / código 16)
 
 Un comando completo reconocido por el parser local se valida y ejecuta en Android sin esperar a Gemini. Los campos faltantes se piden localmente y conservan el contexto. Las consultas explícitas a Instinct tampoco dependen de Google. Los pedidos con varios pasos y las redacciones no reconocidas pueden usar Decisions y extracción tipada con revisión antes de ejecutar.

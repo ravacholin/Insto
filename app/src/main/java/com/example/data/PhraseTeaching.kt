@@ -95,7 +95,7 @@ object PhraseTeaching {
         "«$text» tiene una hora ambigua. Indicá el período, por ejemplo «de la mañana», o una hora como 17:30.")
     }
     if (!reachesLookup(text, command, parser)) return Phrase.Invalid(
-      "Insto interpreta «$text» como una consulta para Instinct. Elegí una frase más corta y directa.",
+      "Insto interpreta «$text» como una consulta para ${com.example.phone.AgentIdentity.current}. Elegí una frase más corta y directa.",
     )
     return Phrase.Valid(key, replaces = key != editing && key in existing)
   }

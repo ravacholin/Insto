@@ -84,7 +84,7 @@ object SceneText {
     is SceneStep.Timer -> "Temporizador " + CompoundChainPolicy.duration(step.seconds)
     is SceneStep.OpenApp -> "Abrir ${step.label}"
     is SceneStep.WhatsApp -> "WhatsApp a ${step.contact}"
-    is SceneStep.Instinct -> "Instinct: " + step.order.take(40)
+    is SceneStep.Instinct -> "${AgentIdentity.current}: " + step.order.take(40)
   }
 
   /** «No molestar · Vibrar · Brillo 30 %». */

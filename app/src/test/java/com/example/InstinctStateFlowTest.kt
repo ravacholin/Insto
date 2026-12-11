@@ -49,7 +49,7 @@ class InstinctStateFlowTest {
     InstinctProposalCenter.acks.clear()
     InstinctProposalCenter.accessibilityConnected = { false }
     InstinctProposalCenter.keyguardLocked = { false }
-    InstinctProposalCenter.replySender = { _, _, text -> sent += text; true }
+    InstinctProposalCenter.replySender = { _, _, text, _ -> sent += text; true }
     InstinctProposalIntake.log = {}
     InstinctLog.schedule = {}
     InstinctStatePublisher.background = { it.run() }
@@ -68,12 +68,12 @@ class InstinctStateFlowTest {
 
   @After fun tearDown() {
     InstinctStatePublisher.background = savedPublisherBackground
-    InstinctProposalSettings(app).setChannel(InstinctAckChannel.WHATSAPP)
+    InstinctProposalSettings(app).setChannel(InstinctAckChannel.SLACK)
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctLogSettings(app).clear()
     InstinctProposalCenter.book.discardAll()
-    InstinctProposalCenter.replySender = { context, handle, text -> handle.send(context, text) }
+    InstinctProposalCenter.replySender = InstinctProposalCenter.outboxReplySender
     InstinctProposalCenter.accessibilityConnected = { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime
     InstinctScheduler.wallClock = System::currentTimeMillis
@@ -93,11 +93,7 @@ class InstinctStateFlowTest {
   }
 
   private companion object { var nextId = 130_000 }
-  private fun post(text: String) {
-    val notification = whatsApp(text)
-    InstinctProposalIntake.onPosted(app, { ExtrasProposalNotification("com.whatsapp", "state-${nextId++}") { notification.extras } },
-      { InstinctReplyHandle.from(notification) })
-  }
+  private fun post(text: String) { SlackFlow.post(app, text) }
 
   private fun states() = InstinctLog.outbox(app).batch(500).filter { it.kind == "estado" }
 

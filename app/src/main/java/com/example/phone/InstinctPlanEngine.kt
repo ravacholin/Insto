@@ -37,7 +37,7 @@ object InstinctPlanEngine {
   const val DECLINE = "Cancelar"
   const val SWITCHED_OFF = "se apagó «Recibir órdenes»; no se restauró nada."
   const val NEEDS_QUESTIONS = "necesita preguntarte y la categoría Preguntas está en Nunca."
-  const val CHANGED = "cambió la configuración de Insto (contacto o WhatsApp); no se sigue."
+  const val CHANGED = "cambió la configuración del agente en Insto; no se sigue."
   private const val MAX_ITERATIONS = 192
   private const val CALENDAR_PERMISSION = "Concedé permiso de lectura del calendario en Ajustes."
 
@@ -656,7 +656,7 @@ object InstinctPlanEngine {
     if (InstinctAutonomySettings(app).policy().level(InstinctCategory.PREGUNTAS) == InstinctAutonomy.NUNCA)
       return end(app, plan, PlanState.FAILED, "esperaría tu confirmación (${reason.trimEnd('.')}), pero $NEEDS_QUESTIONS")
     val left = spec.steps.drop(plan.block).joinToString("; ") { if (spec.structured) it.review() else it.text }
-    val text = InstinctAck.cut(InstinctAck.flat("Instinct quiere seguir con el plan ${plan.shortId} (${reason.trimEnd('.')}): $left"), 300)
+    val text = InstinctAck.cut(InstinctAck.flat("${AgentIdentity.current} quiere seguir con el plan ${plan.shortId} (${reason.trimEnd('.')}): $left"), 300)
     val expires = minOf(plan.deadline, now() + ProposalBook.TTL_MILLIS)
     val question = InstinctQuestion(text, listOf(APPROVE, DECLINE), expires)
     val id = ask(app, plan, "a", "preguntar ¿Ejecutar el plan ${plan.shortId}? | $APPROVE | $DECLINE", question, preview = false) ?: return false
@@ -919,7 +919,7 @@ object InstinctPlanEngine {
     record(app, plan, "fin", "plan", plan.state.code, text)
     flushLog(app, plan.id)
     val title = when (plan.state) {
-      PlanState.DONE -> "Instinct completó el plan ${plan.shortId}"
+      PlanState.DONE -> "${AgentIdentity.current} completó el plan ${plan.shortId}"
       else -> "Plan ${plan.shortId} ${plan.state.code}"
     }
     InstinctProposalCenter.notifyPlan(app, plan.id, title, InstinctProposalCenter.sentence(text.ifEmpty { plan.state.code }))

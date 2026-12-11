@@ -55,6 +55,7 @@ internal object HealthFixes {
   fun section(id: String): String? = when {
     id == "ai.learned_phrases" || id == "ai.learned_patterns" -> "phrases"
     id.startsWith("ai.") || id == "voice.local_transcription" -> "providers"
+    id.startsWith("agent.") -> "agent"
     id.startsWith("instinct.") -> "proposals"
     id.startsWith("omniremote") -> "omniremote"
     id.startsWith("alarm.") || id.startsWith("vosk.") -> "alarmvoice"

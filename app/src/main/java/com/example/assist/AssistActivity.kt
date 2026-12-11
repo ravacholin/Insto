@@ -251,10 +251,11 @@ class AssistActivity : ComponentActivity() {
       // Nothing is drawn meanwhile, so no screen shows stale or default preferences.
       lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
         val prefs = AssistantPreferencesCache.of(this@AssistActivity).awaitCurrent()
-        if ((ContextRoutingEngine.resolveRoute(this@AssistActivity, prefs).contact ?: prefs.pinnedContact) == null) {
-          startActivity(Intent(this@AssistActivity, MainActivity::class.java).putExtra(MainActivity.EXTRA_PROMPT_CONTACT_SETUP, true))
-        } else {
-          viewModel.openPinnedWhatsAppChat(prefs)
+        // The driving contact by WhatsApp while driving; otherwise the agent's Slack DM. Without either, Ajustes → Agente.
+        if (!viewModel.openAgentChat(prefs)) {
+          startActivity(Intent(this@AssistActivity, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+            .putExtra(MainActivity.EXTRA_SETTINGS_TARGET, com.example.ui.screens.SettingsKeys.AGENT))
         }
         finishPanel()
       }
@@ -370,7 +371,7 @@ class AssistActivity : ComponentActivity() {
           AlertDialog(
             onDismissRequest = { showGeminiSetup = false },
             title = { Text("Configurá Gemini Decisions") },
-            text = { Text("Gemini Decisions ayuda a interpretar pedidos nuevos. Podés configurar la clave ahora o seguir usando las acciones locales y el envío a Instinct.") },
+            text = { Text("Gemini Decisions ayuda a interpretar pedidos nuevos. Podés configurar la clave ahora o seguir usando las acciones locales y el envío a ${com.example.phone.AgentIdentity.current}.") },
             confirmButton = {
               TextButton(onClick = {
                 showGeminiSetup = false
@@ -454,7 +455,10 @@ class AssistActivity : ComponentActivity() {
             openCatalog = ::openCatalog,
             onConfigureContact = {
               viewModel.pauseFloatingAssistant()
-              startActivity(Intent(this@AssistActivity, MainActivity::class.java).putExtra(MainActivity.EXTRA_PROMPT_CONTACT_SETUP, true))
+              startActivity(Intent(this@AssistActivity, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+                .putExtra(MainActivity.EXTRA_SETTINGS_TARGET, com.example.ui.screens.SettingsKeys.AGENT)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             },
           )
         }

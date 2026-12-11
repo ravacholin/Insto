@@ -194,7 +194,7 @@ class GroqSettingsActivity : ComponentActivity() {
                             GeminiDecisionsClient(gemini::readKey).classify("ayudame a estudiar geografía")
                             message = "Decisions respondió correctamente. No se ejecutó ni envió ninguna acción."
                           } catch (_: TimeoutCancellationException) {
-                            message = "Gemini tardó demasiado. Los comandos locales y el envío a Instinct siguen disponibles."
+                            message = "Gemini tardó demasiado. Los comandos locales y el envío a ${com.example.phone.AgentIdentity.current} siguen disponibles."
                           } catch (failure: DecisionException) {
                             message = failure.message ?: "No se pudo conectar con Gemini."
                           } catch (cancelled: CancellationException) { throw cancelled
@@ -216,7 +216,7 @@ class GroqSettingsActivity : ComponentActivity() {
                   }
                   PROVIDER_GROQ -> {
                     SettingsSection("Clave de Groq") {
-                      SettingsDescription("Groq recibe una copia de tu grabación para transcribirla. Si el pedido es para Instinct, el audio original se envía por WhatsApp. En algunos casos, Groq recibe texto para verificar una interpretación de Gemini.")
+                      SettingsDescription("Groq recibe una copia de tu grabación para transcribirla. Si el pedido es para ${com.example.phone.AgentIdentity.current}, el audio original se envía por Slack. En algunos casos, Groq recibe texto para verificar una interpretación de Gemini.")
                       SettingsDescription("Requiere internet. El plan gratuito tiene cuotas. Tu clave se guarda cifrada en este teléfono.")
                       SettingsDescription(when {
                         configured -> "Clave guardada. Podés reemplazarla o borrarla."

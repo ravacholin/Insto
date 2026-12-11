@@ -73,6 +73,12 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
       NowStrip.Kind.MODE -> run(PhoneCommand.EndMode)
       NowStrip.Kind.SCENE -> item.detail?.let { run(PhoneCommand.Scene(it, end = true)) }
       NowStrip.Kind.PENDING -> item.detail?.let { host.runPending(it) }
+      NowStrip.Kind.OUTBOX -> item.detail?.let { id ->
+        scope.launch {
+          withContext(Dispatchers.IO) { com.example.phone.DotOutbox.retryNow(app, id) }
+          refresh()
+        }
+      }
       NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> item.detail?.let { id ->
         scope.launch {
           val line = withContext(Dispatchers.IO) { NowStripSources.pauseReminder(app, id) }
@@ -86,7 +92,8 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
   /** «Descartar» on a pending request, after the panel asked to confirm. */
   fun discard(item: NowStrip.Item) {
     LocalCounters.add(LocalCounters.Key.NOW_STRIP_ACTION)
-    item.detail?.let(host::discardPending)
+    if (item.kind == NowStrip.Kind.OUTBOX) item.detail?.let { id -> scope.launch(Dispatchers.IO) { com.example.phone.DotOutbox.cancel(app, id) } }
+    else item.detail?.let(host::discardPending)
     host.state = host.state.copy(now = host.state.now - item)
   }
 

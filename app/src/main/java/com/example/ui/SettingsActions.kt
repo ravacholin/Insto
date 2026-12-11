@@ -32,8 +32,7 @@ internal class SettingsActions(
     scope.launch {
       repository.savePinnedContact(name, phone)
       val updated = repository.getCurrentPreferences().pinnedContact
-      ShortcutHelper.syncShortcuts(app, updated)
-      PingAssistWidgetProvider.requestUpdate(app, updated?.displayName)
+      syncAgentShortcuts(app)
       banner("Pinned ${updated?.displayName ?: phone} as your target contact.", false)
     }
   }
@@ -71,4 +70,13 @@ internal class SettingsActions(
     )
     banner("Played start audio & haptic cue.", false)
   }
+}
+
+/** 1.67.0: the launcher shortcuts and the widget name the agent (its Dot after the move). Small files: off the main thread. */
+internal suspend fun syncAgentShortcuts(app: android.app.Application) {
+  val name = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    runCatching { if (com.example.phone.DotSlackSettings(app).configured()) com.example.phone.AgentIdentity.refresh(app) else null }.getOrNull()
+  }
+  ShortcutHelper.syncShortcuts(app, name)
+  PingAssistWidgetProvider.requestUpdate(app, name)
 }

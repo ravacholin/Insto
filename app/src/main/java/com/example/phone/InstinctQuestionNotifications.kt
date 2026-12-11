@@ -142,7 +142,7 @@ internal object InstinctQuestionNotifications {
           PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
       else InstinctProposalCenter.builder(app, CHANNEL)
         .setSmallIcon(android.R.drawable.ic_dialog_info)
-        .setContentTitle(if (preview) "Instinct quiere hacerte una pregunta" else "Insto te pregunta")
+        .setContentTitle(if (preview) "${AgentIdentity.current} quiere hacerte una pregunta" else "Insto te pregunta")
         .setContentText(question.notificationText()).setStyle(Notification.BigTextStyle().bigText(question.notificationText()))
         // Keep full text out of the lock screen even if Android is configured to display sensitive notifications.
         .setVisibility(if (publicContent) Notification.VISIBILITY_PUBLIC else Notification.VISIBILITY_SECRET)
@@ -299,7 +299,7 @@ class InstinctQuestionPreviewActivity : Activity() {
       return
     }
     AlertDialog.Builder(this)
-      .setTitle("Instinct quiere hacerte una pregunta")
+      .setTitle("${AgentIdentity.current} quiere hacerte una pregunta")
       .setMessage(question.notificationText() + if (question.actions.isEmpty()) "\n\n" + question.options.joinToString(" · ") else "")
       .setPositiveButton("Mostrar pregunta") { _, _ -> InstinctQuestionNotifications.approve(this, id) }
       .setNegativeButton("Descartar") { _, _ -> InstinctQuestionNotifications.discard(this, id) }

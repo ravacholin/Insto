@@ -22,7 +22,7 @@ internal class AppShortcutBackupSection(private val engine: AndroidShortcutEngin
     return object : PreparedChange {
       override val changes = listOf("Se restauran alias, favoritos y habilitación de $count accesos directos.")
       override val warnings = if (merge) emptyList() else listOf("Se reemplazan las preferencias de accesos directos de este teléfono.")
-      override val attention = listOf("Los accesos directos restaurados se vuelven a buscar en Android. Las autorizaciones de Instinct se dan en Configuración.")
+      override val attention = listOf("Los accesos directos restaurados se vuelven a buscar en Android. Las autorizaciones de ${com.example.phone.AgentIdentity.current} se dan en Configuración.")
       override suspend fun snapshot() = Restorable(engine.backupRollback())
       override suspend fun commit() = engine.restorePreferences(values, merge)
     }

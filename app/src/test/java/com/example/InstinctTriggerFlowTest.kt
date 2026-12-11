@@ -58,7 +58,7 @@ class InstinctTriggerFlowTest {
     InstinctProposalCenter.acks.clear()
     InstinctProposalCenter.accessibilityConnected = { false }
     InstinctProposalCenter.keyguardLocked = { false }
-    InstinctProposalCenter.replySender = { _, _, text -> sent += text; true }
+    InstinctProposalCenter.replySender = { _, _, text, _ -> sent += text; true }
     InstinctProposalIntake.log = {}
     InstinctStatePublisher.background = { }
     InstinctLog.schedule = {}
@@ -81,7 +81,7 @@ class InstinctTriggerFlowTest {
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.NEVER)
     InstinctProposalSettings(app).setEnabled(false)
     InstinctProposalCenter.book.discardAll()
-    InstinctProposalCenter.replySender = { context, handle, text -> handle.send(context, text) }
+    InstinctProposalCenter.replySender = InstinctProposalCenter.outboxReplySender
     InstinctProposalCenter.accessibilityConnected = { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime
     InstinctScheduler.wallClock = System::currentTimeMillis
@@ -99,9 +99,7 @@ class InstinctTriggerFlowTest {
   }
 
   private companion object { var nextId = 120_000 }
-  private fun post(text: String) = Robolectric.buildService(NotificationAccessService::class.java).create().get()
-    .onNotificationPosted(StatusBarNotification("com.whatsapp", "com.whatsapp", nextId++, "chat", 10_001, 0, 0, whatsApp(text),
-      UserHandle.getUserHandleForUid(10_001), 0L))
+  private fun post(text: String) { SlackFlow.post(app, text) }
 
   /** The log's events (not the phone's state): where what is new in 1.17.0 is told. */
   private fun logged() = InstinctLog.outbox(app).batch(500).filter { it.kind != "estado" }

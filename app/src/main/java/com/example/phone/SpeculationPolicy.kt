@@ -27,7 +27,7 @@ enum class SpeculativeOp(
    * interpretation itself, and skipping it would make the same sentence a phone action one time and only «send to
    * Instinct» another. A performance policy never changes what Insto recognizes.
    */
-  EARLY_INTERPRETATION("early_interpretation", "Interpretación mientras se ofrece Instinct", 0.05, 0.12, adaptive = false),
+  EARLY_INTERPRETATION("early_interpretation", "Interpretación mientras se ofrece el agente", 0.05, 0.12, adaptive = false),
   /** Gemini's extraction alongside Groq's confirmation; used when Groq confirms. */
   PARALLEL_EXTRACTION("parallel_extraction", "Extracción junto con la verificación de Groq", 0.40, 0.55),
   /** The fallback provider's extraction alongside Decisions; used when the fallback is needed. */

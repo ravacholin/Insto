@@ -23,7 +23,7 @@ enum class BackupCategory(val id: String, val label: String) {
   /** 1.44.0: the words taught with «Recordar cómo se escribe». Restoring only adds. */
   VOCABULARY("vocabulary", "Vocabulario propio"),
   /** 1.20.0: receiving orders, autonomy, log, mailbox, doorbell and recurring orders. Older copies do not have it. */
-  INSTINCT("instinct", "Instinct: órdenes, bitácora, buzón y timbre");
+  INSTINCT("instinct", "Agente: Slack, órdenes, bitácora, buzón y timbre");
 
   companion object {
     fun byId(id: String): BackupCategory? = entries.firstOrNull { it.id == id }

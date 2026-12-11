@@ -337,7 +337,7 @@ class GeminiCoordinator(
             decision.choice == "unsupported" && fallback != null ->
               interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative)
             decision.choice == "instinct" -> if (request.draft != null || local != PhoneRoute.Instinct || indirectPhoneRequest)
-              InterpretationResult.Rejected("Hay un pedido del teléfono pendiente. Completalo o cancelalo; no se envió a Instinct.", RejectionReason.BLOCKING_CONDITION)
+              InterpretationResult.Rejected("Hay un pedido del teléfono pendiente. Completalo o cancelalo; no se envió a ${AgentIdentity.current}.", RejectionReason.BLOCKING_CONDITION)
               else InterpretationResult.Query()
             decision.choice in CapabilityCatalog.fixed && request.draft == null -> {
               if (RequestSafetyPolicy.fixedActionHasExtraParameters(request.text) || RequestSafetyPolicy.isQuestion(request.text)) InterpretationResult.Rejected("La acción simple no representa todos los datos del pedido. No se ejecutó ni se envió.")

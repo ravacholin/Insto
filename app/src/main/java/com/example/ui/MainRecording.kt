@@ -21,10 +21,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * The home screen's recording (the orb, not the floating panel), extracted from [MainViewModel] without changing
- * behaviour: start, the amplitude bars, cancel, and stop and send to the pinned contact. It writes the view model's own
- * [recordingState] and [bannerState], launches in its [viewModelScope], and its jobs are still cancelled by
- * [MainViewModel.onCleared].
+ * The home screen's recording (the orb, not the floating panel): start, the amplitude bars, cancel, and stop and send.
+ * Since 1.67.0 it sends to the agent on Slack: the recording is transcribed with the panel's chain and the text goes
+ * as a message; without a transcript the audio itself is uploaded. While driving with a driving contact it is that
+ * person's WhatsApp, as before. It writes the view model's own [recordingState] and [bannerState], launches in its
+ * [viewModelScope], and its jobs are still cancelled by [MainViewModel.onCleared].
  */
 internal class MainRecording(
   private val application: Application,
@@ -35,6 +36,8 @@ internal class MainRecording(
   private val livePreferences: () -> AssistantPreferences,
   private val liveContact: (AssistantPreferences) -> com.example.data.PinnedContact?,
   private val log: (PingActionType, String, Int?, String) -> Unit,
+  /** The panel's transcription chain; null when nothing usable came out. */
+  private val transcribe: suspend (java.io.File) -> String? = { null },
 ) {
   var amplitudeJob: Job? = null
   var stopDispatchJob: Job? = null
@@ -67,10 +70,9 @@ internal class MainRecording(
       return false
     }
 
-    val contact = liveContact(prefs)
-    if (contact == null) {
+    if (liveContact(prefs) == null && !com.example.phone.AgentTransport.current.configured(app)) {
       EyesFreeFeedbackManager.playErrorCue(app, prefs.eyesFreeAudioCues)
-      bannerState.value = "Pin a WhatsApp contact before recording." to true
+      bannerState.value = com.example.phone.AgentDelivery.NOT_CONFIGURED to true
       return false
     }
 
@@ -171,11 +173,7 @@ internal class MainRecording(
 
         val contact = liveContact(prefs)
         if (contact == null) {
-          recordedAudio.file.delete()
-          recordingState.value = RecordingUiState.Idle
-          EyesFreeFeedbackManager.playErrorCue(application, prefs.eyesFreeAudioCues)
-          bannerState.value = "No target contact pinned." to true
-          onComplete(false)
+          onComplete(sendToAgent(recordedAudio, prefs, elapsedSec))
           return@launch
         }
 
@@ -233,5 +231,30 @@ internal class MainRecording(
           }
         onComplete(success)
       }
+  }
+
+  /** To the agent: the transcript as text, or the audio itself when there is none. The recording is deleted after. */
+  private suspend fun sendToAgent(audio: com.example.audio.RecordedAudio, prefs: AssistantPreferences, elapsedSec: Int): Boolean {
+    val transport = com.example.phone.AgentTransport.current
+    val agent = com.example.phone.AgentIdentity.name(application)
+    try {
+      val text = runCatching { transcribe(audio.file) }.getOrNull()?.trim()?.takeIf { it.isNotEmpty() }
+      com.example.phone.ActionRepeatMemory.markOther()
+      val delivery = if (text != null) transport.send(application, text)
+        else transport.sendFile(application, audio.file, "audio-${elapsedSec}s.m4a", audio.mimeType.ifBlank { "audio/mp4" }, "Audio de Insto")
+      recordingState.value = RecordingUiState.Idle
+      if (!delivery.ok) {
+        EyesFreeFeedbackManager.playErrorCue(application, prefs.eyesFreeAudioCues)
+        bannerState.value = delivery.message() to true
+        return false
+      }
+      EyesFreeFeedbackManager.playSentCue(application, prefs.eyesFreeAudioCues)
+      logAction(PingActionType.AUDIO_SENT, agent, elapsedSec, delivery.message())
+      bannerState.value = delivery.message() to false
+      return true
+    } finally {
+      // The outbox keeps its own copy of what it sends.
+      audio.file.delete()
+    }
   }
 }

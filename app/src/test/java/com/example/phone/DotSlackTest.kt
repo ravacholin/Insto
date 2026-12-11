@@ -1,0 +1,211 @@
+package com.example.phone
+
+import java.nio.file.Files
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 1.67.0: the pure parts of the move to Slack. JVM only, no Android, no network. */
+class DotSlackTest {
+  private val config = DotSlackConfig("T0TEAM", "U0ME", "U0DOT", "B0DOT", "D0DM", "Dot", 0L)
+  private val now = 1_800_000_000_000L
+  private fun ts(millis: Long) = SlackText.ts(millis)
+  private fun msg(at: Long, text: String, user: String? = "U0DOT", bot: String? = null, subtype: String? = null, edited: Boolean = false) =
+    SlackMessage(ts(at), user, bot, subtype, text, edited)
+
+  // SlackText
+
+  @Test fun `escape and unescape are inverse, with the ampersand first`() {
+    assertEquals("a &amp; &lt;b&gt; c", SlackText.escape("a & <b> c"))
+    assertEquals("&amp;lt;", SlackText.escape("&lt;"))
+    for (text in listOf("a & <b> c", "&lt;", "&amp;", "<<>>&&", "sin nada")) assertEquals(text, SlackText.unescape(SlackText.escape(text)))
+  }
+
+  @Test fun `orders are read through fences, backticks, links and entities`() {
+    val message = "Va esto:\n```\n#insto poner el volumen al 30 por ciento\n```\n`#insto prender la linterna`\n" +
+      "#insto abrir <https://example.com/a|example.com>\n#insto avisarme a &amp; b &lt;ya&gt;"
+    assertEquals(listOf("poner el volumen al 30 por ciento", "prender la linterna", "abrir example.com"), SlackText.orders(message))
+    assertEquals(listOf("avisarme a & b <ya>"), SlackText.orders("```text\n#insto avisarme a &amp; b &lt;ya&gt;\n```"))
+    assertEquals(listOf("abrir https://example.com"), SlackText.orders("#insto abrir <https://example.com>"))
+    assertTrue("an #insto inside a sentence is text", SlackText.orders("te mando #insto poner algo").isEmpty())
+  }
+
+  @Test fun `long texts are cut between lines in parts of at most 3900`() {
+    assertEquals(listOf("corto"), SlackText.chunks("corto"))
+    val lines = List(300) { "línea número $it con algo de texto" }
+    val text = lines.joinToString("\n")
+    val parts = SlackText.chunks(text)
+    assertTrue(parts.size > 1)
+    assertTrue(parts.all { it.length <= SlackText.MAX_CHARS })
+    assertEquals(text, parts.joinToString("\n"))
+    val huge = "x".repeat(9_000)
+    val cut = SlackText.chunks(huge)
+    assertEquals(listOf(3_900, 3_900, 1_200), cut.map { it.length })
+    assertEquals(huge, cut.joinToString(""))
+  }
+
+  @Test fun `ts round trips and orders`() {
+    assertEquals(now, SlackText.millis(ts(now)))
+    assertNull(SlackText.millis("no"))
+    assertTrue(SlackText.compareTs("1712345678.000200", "1712345678.000100") > 0)
+    assertTrue(SlackText.compareTs("1712345677.999999", "1712345678.000000") < 0)
+  }
+
+  // DotInboxFilter
+
+  @Test fun `only the agent's ids, never a name, reach the orders`() {
+    val cursor = ts(now - 60_000)
+    val order = "#insto prender la linterna"
+    assertEquals(DotInboxFilter.Decision.Accept(listOf("prender la linterna")), DotInboxFilter.decide(msg(now, order), config, cursor, now))
+    assertEquals(DotInboxFilter.Decision.Accept(listOf("prender la linterna")),
+      DotInboxFilter.decide(msg(now, order, user = null, bot = "B0DOT", subtype = "bot_message"), config, cursor, now))
+    assertEquals(DotInboxFilter.Decision.Drop(DotInboxFilter.Skip.MINE), DotInboxFilter.decide(msg(now, order, user = "U0ME"), config, cursor, now))
+    assertEquals(DotInboxFilter.Decision.Drop(DotInboxFilter.Skip.AUTHOR), DotInboxFilter.decide(msg(now, order, user = "U0OTRO"), config, cursor, now))
+    assertEquals(DotInboxFilter.Decision.Drop(DotInboxFilter.Skip.AUTHOR),
+      DotInboxFilter.decide(msg(now, order, user = null, bot = "B0OTRO", subtype = "bot_message"), config, cursor, now))
+  }
+
+  @Test fun `subtypes, edits, age, cursor and duplicates are dropped`() {
+    val cursor = ts(now - 60_000)
+    val order = "#insto prender la linterna"
+    fun drop(why: DotInboxFilter.Skip) = DotInboxFilter.Decision.Drop(why)
+    assertEquals(drop(DotInboxFilter.Skip.SUBTYPE), DotInboxFilter.decide(msg(now, order, subtype = "channel_join"), config, cursor, now))
+    assertEquals(drop(DotInboxFilter.Skip.EDITED), DotInboxFilter.decide(msg(now, order, subtype = "message_changed"), config, cursor, now))
+    assertEquals(drop(DotInboxFilter.Skip.EDITED), DotInboxFilter.decide(msg(now, order, edited = true), config, cursor, now))
+    assertEquals(drop(DotInboxFilter.Skip.SEEN), DotInboxFilter.decide(msg(now - 120_000, order), config, cursor, now))
+    assertEquals(drop(DotInboxFilter.Skip.SEEN), DotInboxFilter.decide(msg(now - 60_000, order), config, cursor, now))
+    val old = now - InstinctMailboxSignature.MAX_AGE_MILLIS - 1_000
+    assertEquals(drop(DotInboxFilter.Skip.EXPIRED), DotInboxFilter.decide(msg(old, order), config, null, now))
+    assertEquals(drop(DotInboxFilter.Skip.DUPLICATE), DotInboxFilter.decide(msg(now, order), config, cursor, now, setOf(ts(now))))
+    assertEquals(drop(DotInboxFilter.Skip.NO_ORDER), DotInboxFilter.decide(msg(now, "hola, ¿cómo va?"), config, cursor, now))
+  }
+
+  @Test fun `the cursor only moves forward`() {
+    val cursor = ts(now)
+    assertEquals(cursor, DotInboxFilter.advance(cursor, emptyList()))
+    assertEquals(ts(now + 5), DotInboxFilter.advance(cursor, listOf(ts(now + 2), ts(now + 5), ts(now - 9))))
+    assertEquals(cursor, DotInboxFilter.advance(cursor, listOf(ts(now - 9))))
+    assertNull(DotInboxFilter.advance(null, emptyList()))
+  }
+
+  // DotOutboxPolicy
+
+  private fun item(text: String = "hola", sent: Int = 0, uncertain: Boolean = false) =
+    DotOutboxItem("id-1", DotOutboxItem.Kind.REQUEST, text, createdAt = now, sentParts = sent, uncertain = uncertain)
+
+  @Test fun `a doubtful part found in Slack counts as sent and is never sent again`() {
+    val doubtful = item(uncertain = true)
+    val page = listOf(SlackMessage("1.1", "U0ME", null, null, "otra", instoId = "otro"),
+      SlackMessage("1.2", "U0ME", null, null, "hola", instoId = "id-1"))
+    val found = DotOutboxPolicy.findPart(doubtful, page)
+    assertEquals("1.2", found?.ts)
+    val after = DotOutboxPolicy.afterCheck(doubtful, found != null, found?.ts)
+    assertEquals(DotOutboxItem.State.SENT, after.state)
+    assertEquals(1, after.sentParts)
+    assertEquals("1.2", after.ts)
+    assertFalse(after.uncertain)
+  }
+
+  @Test fun `a doubtful part not found is sent again, from the same part`() {
+    val doubtful = item(text = "x".repeat(5_000), sent = 1, uncertain = true)
+    assertNull(DotOutboxPolicy.findPart(doubtful, listOf(SlackMessage("1.1", "U0ME", null, null, "x", instoId = "id-1"))))
+    assertEquals("id-1:1", doubtful.partId(1))
+    val after = DotOutboxPolicy.afterCheck(doubtful, false, null)
+    assertEquals(DotOutboxItem.State.PENDING, after.state)
+    assertEquals(1, after.sentParts)
+    assertFalse(after.uncertain)
+  }
+
+  @Test fun `a long request takes its parts in order, escaped`() {
+    val long = item(text = List(400) { "renglón $it & más" }.joinToString("\n"))
+    val parts = DotOutboxPolicy.parts(long)
+    assertTrue(parts > 1)
+    var current = long
+    repeat(parts) { current = DotOutboxPolicy.partSent(current, "t$it") }
+    assertEquals(DotOutboxItem.State.SENT, current.state)
+    assertEquals("t0", current.ts)
+  }
+
+  @Test fun `429 waits what Slack asked, other errors back off, and requests expire in 30 minutes`() {
+    val limited = DotOutboxPolicy.failed(item(), SlackError(SlackError.RATE_LIMITED, retryAfterSeconds = 42), now)
+    assertEquals(now + 42_000, limited.nextAt)
+    assertEquals(1, limited.attempts)
+    assertEquals(DotOutboxPolicy.BASE_BACKOFF, DotOutboxPolicy.backoff(1))
+    assertEquals(DotOutboxPolicy.MAX_BACKOFF, DotOutboxPolicy.backoff(30))
+    assertTrue(DotOutboxPolicy.failed(item(), SlackError(SlackError.NETWORK, uncertain = true), now).uncertain)
+    assertFalse(DotOutboxPolicy.expired(item(), now + DotOutbox.REQUEST_TTL - 1))
+    assertTrue(DotOutboxPolicy.expired(item(), now + DotOutbox.REQUEST_TTL))
+    val ack = item().copy(kind = DotOutboxItem.Kind.ACK)
+    assertFalse(DotOutboxPolicy.expired(ack, now + DotOutbox.REQUEST_TTL))
+    assertTrue(DotOutboxPolicy.expired(ack, now + DotOutbox.REPLY_TTL))
+  }
+
+  @Test fun `an outbox item round trips through its JSON`() {
+    val full = DotOutboxItem("id-2", DotOutboxItem.Kind.FILE, "comentario", "/x/a.m4a", "a.m4a", "audio/mp4", "1.5", now, 2,
+      DotOutboxItem.State.PENDING, now + 5, true, 0, "ratelimited", null, "abc")
+    assertEquals(full, DotOutboxItem.from(full.json()))
+    assertTrue(full.uploadName.startsWith("insto-id-2-"))
+  }
+
+  // Legacy names
+
+  @Test fun `stored WhatsApp names are read as Slack`() {
+    assertEquals(InstinctAckChannel.SLACK, InstinctAckChannel.parse("WHATSAPP"))
+    assertEquals(InstinctAckChannel.SLACK, InstinctAckChannel.parse("SLACK"))
+    assertEquals(InstinctAckChannel.BITACORA, InstinctAckChannel.parse("BITACORA"))
+    assertNull(InstinctAckChannel.parse("FAX"))
+    assertEquals(InstinctMailboxAccept.SLACK_Y_BUZON, InstinctMailboxAccept.parse("WHATSAPP_Y_BUZON"))
+    assertEquals(InstinctMailboxAccept.SOLO_BUZON, InstinctMailboxAccept.parse("SOLO_BUZON"))
+    assertNull(InstinctMailboxAccept.parse("OTRO"))
+    assertEquals(ProposalSource.WHATSAPP, ProposalSource.of("WHATSAPP"))
+    assertEquals(ProposalSource.SLACK, ProposalSource.of("desconocido"))
+  }
+
+  @Test fun `Slack orders are unsigned and capped like WhatsApp's were`() {
+    assertEquals(AutonomyDecision.Confirm(InstinctSourceCap.REASON),
+      InstinctSourceCap.apply(AutonomyDecision.Run, ProposalSource.SLACK, InstinctAutonomy.CONFIRMAR))
+    assertEquals(AutonomyDecision.Run, InstinctSourceCap.apply(AutonomyDecision.Run, ProposalSource.SLACK, InstinctAutonomy.SOLO))
+    assertEquals(AutonomyDecision.Run, InstinctSourceCap.apply(AutonomyDecision.Run, ProposalSource.BUZON, InstinctAutonomy.CONFIRMAR))
+    assertTrue(InstinctSourceCap.REASON.contains("Slack"))
+  }
+
+  // DotMigration
+
+  @Test fun `resign touches only the old fingerprint and is idempotent`() {
+    val items = listOf("old" to 1, "otro" to 2, "old" to 3)
+    val once = DotMigration.resign(items, "old", "new", { it.first }) { item, fp -> fp to item.second }
+    assertEquals(listOf("new" to 1, "otro" to 2, "new" to 3), once)
+    assertEquals(once, DotMigration.resign(once, "old", "new", { it.first }) { item, fp -> fp to item.second })
+    assertEquals(items, DotMigration.resign(items, "", "new", { it.first }) { item, fp -> fp to item.second })
+  }
+
+  @Test fun `the schedule is re-signed in one write and other fingerprints stay`() {
+    val file = Files.createTempDirectory("insto-dot").resolve("instinct-scheduled.json").toFile()
+    val store = InstinctScheduleStore(file) { now }
+    fun order(id: String, fp: String) = ScheduledOrder(id, "en 1 hora: prender la linterna", "prender la linterna", now + 3_600_000, fp,
+      null, "en 1 hora", now)
+    listOf(order("a", "old"), order("b", "otro"), order("c", "old")).forEach { store.add(it) }
+    assertEquals(2, store.resign("old", "new"))
+    assertEquals(mapOf("a" to "new", "b" to "otro", "c" to "new"), store.read().associate { it.id to it.fingerprint })
+    assertEquals("running it again changes nothing", 0, store.resign("old", "new"))
+    assertEquals(mapOf("a" to "new", "b" to "otro", "c" to "new"), InstinctScheduleStore(file) { now }.read().associate { it.id to it.fingerprint })
+  }
+
+  @Test fun `pending proposals follow the move and others do not`() {
+    val book = ProposalBook({ 0L })
+    val mine = book.offer("prender la linterna", PhoneCommand.Torch(true), "old")!!
+    val other = book.offer("apagar la linterna", PhoneCommand.Torch(false), "otro")!!
+    assertEquals(1, book.resign("old", "new"))
+    assertEquals(ProposalBook.Claim.Granted(mine.copy(fingerprint = "new")), book.claim(mine.id, "new"))
+    assertEquals(ProposalBook.Claim.Granted(other), book.claim(other.id, "otro"))
+    assertEquals(0, book.resign("old", "new"))
+  }
+
+  @Test fun `the new fingerprint is the Dot's workspace and user, never the old contact`() {
+    val fp = DotMigration.slackFingerprint("Dot", config)
+    assertEquals(ProposalBook.fingerprint("Dot", "T0TEAM/U0DOT", "slack"), fp)
+    assertFalse(fp == DotMigration.slackFingerprint("Dot", config.copy(dotUserId = "U0OTRO")))
+  }
+}

@@ -31,15 +31,15 @@ responden sin abrirla.
 | Activación y permisos | asistente predeterminado, accesibilidad, notificaciones, No molestar, cámara, ubicación, batería, superposición |
 | Voz y micrófono | micrófono, reconocimiento de Android, síntesis de voz, modelo de voz local (Vosk) |
 | Inteligencia artificial | Gemini, clave de Groq, router local, frases aprendidas |
-| WhatsApp y pantalla | WhatsApp instalado, contacto de Instinct, envío automático, captura de pantalla |
-| Instinct | canal, buzón firmado, sondeo y su programación, timbre, catálogo, planes y rutinas |
+| WhatsApp y pantalla | WhatsApp instalado, envío automático (mensajes a personas), captura de pantalla para el agente (depende de Slack desde 1.67.0) |
+| Agente | Slack (token, chat directo, último envío, última lectura), cola de envíos, mudanza (1.67.0), canal, buzón firmado, sondeo y su programación, timbre, catálogo, planes y rutinas |
 | Reloj, alarmas y temporizadores | temporizadores y alarmas de Insto, reloj de Android, callar la alarma con la voz |
 | Calendario | lectura, escritura y cada operación de eventos |
 | Ajustes del teléfono | volumen, linterna, silencio, vibración, No molestar, modos temporales |
 | Apps, música y servicios | abrir apps y enlaces, accesos directos, YouTube, Spotify, Google Routes |
 | Dispositivos de la casa | Omniremote y sus dispositivos |
 
-`HealthCatalog` (`phone/HealthCatalog.kt`) decide el área y la etiqueta en castellano de cada capacidad de Instinct.
+`HealthCatalog` (`phone/HealthCatalog.kt`) decide el área y la etiqueta en castellano de cada capacidad del agente.
 `HealthCatalogTest` comprueba que ninguna se muestre con su id interno.
 
 ## Arreglos
@@ -85,7 +85,7 @@ Inicio ni en los avisos de voz, y en el protocolo de Instinct viaja como estado 
 helper `optional(enabled)` en las funciones opcionales:
 
 - callar la alarma con la voz;
-- Instinct (canal, buzón, timbre, relé, catálogo, planes, rutinas);
+- el agente (Slack, cola, mudanza, canal, buzón, timbre, relé, catálogo, planes, rutinas);
 - Gemini e interpretación con IA;
 - captura de pantalla;
 - frases y patrones aprendidos;

@@ -51,9 +51,9 @@ class InstinctMailboxSettings(context: Context) {
   fun generateKey(): String = InstinctMailboxKey.generate().also { saveKey(it) }
 
   fun accept(): InstinctMailboxAccept =
-    DurableFiles.readSetting(acceptFile, InstinctMailboxAccept.WHATSAPP_Y_BUZON) { InstinctMailboxAccept.valueOf(it.trim()) }
+    DurableFiles.readSetting(acceptFile, InstinctMailboxAccept.SLACK_Y_BUZON) { InstinctMailboxAccept.parse(it.trim()) ?: error("aceptar") }
   fun setAccept(value: InstinctMailboxAccept) {
-    DurableFiles.writeSetting(acceptFile, value.name.takeIf { value != InstinctMailboxAccept.WHATSAPP_Y_BUZON })
+    DurableFiles.writeSetting(acceptFile, value.name.takeIf { value != InstinctMailboxAccept.SLACK_Y_BUZON })
     InstinctCatalogPublisher.changed(app)
   }
 
@@ -77,7 +77,7 @@ class InstinctMailboxSettings(context: Context) {
 
   /** Why the mailbox cannot poll now, in Spanish; null when it can. */
   fun blocker(): String? = when {
-    !InstinctProposalSettings(app).isEnabled() -> "«Recibir órdenes de Instinct» está apagado."
+    !InstinctProposalSettings(app).isEnabled() -> "«Recibir órdenes de ${AgentIdentity.current}» está apagado."
     !enabled() -> "«Recibir órdenes por el buzón» está apagado."
     !InstinctLogSettings(app).configured() -> "falta configurar la bitácora"
     key() == null -> "falta la clave"
@@ -324,17 +324,17 @@ object InstinctNotices {
     if (!InstinctProposalCenter.canNotify(app, InstinctProposalCenter.ACTIONS_CHANNEL_ID)) return "Insto no puede mostrar notificaciones."
     val manager = app.getSystemService(NotificationManager::class.java) ?: return "Insto no puede mostrar notificaciones."
     manager.createNotificationChannel(
-      if (quiet) NotificationChannel(QUIET_CHANNEL_ID, "Insto · mensajes de Instinct (horas de silencio)", NotificationManager.IMPORTANCE_LOW).apply {
-        description = "Lo que Instinct te avisa durante las horas de silencio, sin sonido."
-      } else NotificationChannel(CHANNEL_ID, "Insto · mensajes de Instinct", NotificationManager.IMPORTANCE_DEFAULT).apply {
-        description = "Lo que Instinct te avisa con «avisarme», desde el buzón firmado."
+      if (quiet) NotificationChannel(QUIET_CHANNEL_ID, "Insto · mensajes de ${AgentIdentity.current} (horas de silencio)", NotificationManager.IMPORTANCE_LOW).apply {
+        description = "Lo que ${AgentIdentity.current} te avisa durante las horas de silencio, sin sonido."
+      } else NotificationChannel(CHANNEL_ID, "Insto · mensajes de ${AgentIdentity.current}", NotificationManager.IMPORTANCE_DEFAULT).apply {
+        description = "Lo que ${AgentIdentity.current} te avisa con «avisarme», desde el buzón firmado."
       })
     // A plain String: nothing is linkified, nothing can be tapped but the notification itself.
     val plain: String = text
     val notification = InstinctProposalCenter.builder(app, channel).setSmallIcon(android.R.drawable.ic_dialog_info)
-      .setContentTitle("Instinct te avisa").setContentText(plain).setStyle(Notification.BigTextStyle().bigText(plain))
+      .setContentTitle("${AgentIdentity.current} te avisa").setContentText(plain).setStyle(Notification.BigTextStyle().bigText(plain))
       .setVisibility(Notification.VISIBILITY_PRIVATE)
-      .setPublicVersion(InstinctProposalCenter.builder(app, channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Instinct te avisa").build())
+      .setPublicVersion(InstinctProposalCenter.builder(app, channel).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("${AgentIdentity.current} te avisa").build())
       .setAutoCancel(true).build()
     val id = synchronized(this) { NOTIFICATION_BASE + (next++ % 16) }
     return if (runCatching { manager.notify(id, notification) }.isSuccess) null else "Android no mostró el aviso."

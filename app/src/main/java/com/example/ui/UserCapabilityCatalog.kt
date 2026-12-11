@@ -104,7 +104,7 @@ object UserCapabilityCatalog {
       // 1.46.0: a draft with the time of arrival, reviewed on its card; nothing is sent without «Enviar».
       Capability("Avisar cuándo llegás", listOf("Avisale a Laura que llego", "Mandale a Juan a qué hora llego en colectivo",
         "Decile a mamá que estoy llegando a casa"), Requirement.LOCATION, accepts = { it is PhoneCommand.Arrival }),
-      Capability("Mensajes a Instinct por WhatsApp", listOf("Instinct, ayudame a estudiar"), path = Path.INSTINCT),
+      Capability("Mensajes a tu agente por Slack", listOf("Instinct, ayudame a estudiar"), path = Path.INSTINCT),
     )),
     Category("media", "Música y multimedia", "musica cancion canciones multimedia youtube spotify volumen reproducir pausar adelantar atrasar sonando escuchando", listOf(
       Capability("Buscar música", listOf("Poné música de Soda Stereo", "Buscá jazz en YouTube"),
@@ -204,7 +204,7 @@ object UserCapabilityCatalog {
       Capability("Después de una lista", listOf("Agregá también café"), path = Path.NOTES_AFTER_LIST),
       Capability("Corregir lo último", listOf("Mejor a las 8", "No, mejor a las 7:30"), path = Path.CORRECTION),
     )),
-    Category("instinct", "Instinct", "instinct whatsapp consulta preguntas chat", listOf(
+    Category("instinct", "Agente", "instinct agente dot slack consulta preguntas chat", listOf(
       Capability("Preguntas y pedidos largos", listOf("Instinct, resumime las noticias de hoy", "Explicame cómo funciona la fotosíntesis"),
         path = Path.INSTINCT),
     )),

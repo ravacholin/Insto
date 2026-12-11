@@ -95,7 +95,7 @@ class InstinctCatalogJsonTest {
   @Test fun `policy, quiet hours, fixed blockers, routines by name and channels`() {
     val policy = InstinctAutonomyPolicy().with(InstinctCategory.RELOJ, InstinctAutonomy.CONFIRMAR).with(InstinctCategory.LINTERNA, InstinctAutonomy.NUNCA)
       .copy(quiet = QuietHours(23 * 60, 7 * 60), silenceInQuiet = false)
-    val o = JSONObject(json(listOf("Estudio"), policy, InstinctCatalogChannels(whatsapp = false, log = true, mailbox = true, doorbell = true,
+    val o = JSONObject(json(listOf("Estudio"), policy, InstinctCatalogChannels(slack = false, log = true, mailbox = true, doorbell = true,
       doorbellDirect = true, replyMode = InstinctReplyMode.ALWAYS, ackChannel = InstinctAckChannel.BITACORA)).canonical)
     val autonomy = o.getJSONObject("autonomia")
     assertEquals("confirmar", autonomy.getString("alarmas y temporizadores"))
@@ -108,10 +108,10 @@ class InstinctCatalogJsonTest {
     assertEquals(InstinctProtocolCatalog.FIXED_BLOCKERS.size, o.getJSONArray("bloqueos_fijos").length())
     assertEquals("ejecutar la rutina Estudio", o.getJSONArray("rutinas").getJSONObject(0).getString("orden"))
     val c = o.getJSONObject("canales")
-    assertFalse(c.getBoolean("whatsapp")); assertTrue(c.getBoolean("bitacora")); assertTrue(c.getBoolean("buzon"))
+    assertFalse(c.getBoolean("slack")); assertTrue(c.getBoolean("bitacora")); assertTrue(c.getBoolean("buzon"))
     assertTrue(c.getBoolean("timbre")); assertTrue(c.getBoolean("orden_en_timbre"))
     assertEquals("siempre", c.getString("acuses")); assertEquals("bitacora", c.getString("acuses_por"))
-    assertEquals("Protocolo Insto v10", o.getString("protocolo")); assertEquals(10, o.getInt("version_protocolo"))
+    assertEquals("Protocolo Insto v11", o.getString("protocolo")); assertEquals(11, o.getInt("version_protocolo"))
     assertEquals("1.35.0", o.getString("version_insto"))
     assertTrue("well under the script's 45 000 characters", json(listOf("Estudio"), policy).published("2026-11-22T08:40:00-03:00").length < 45_000)
   }
@@ -126,8 +126,8 @@ class InstinctCatalogJsonTest {
 
   @Test fun `ver catálogo says the published hash`() {
     val hash = "a".repeat(64)
-    assertEquals("Protocolo Insto v10 · rutinas habilitadas: ninguna. Catálogo publicado: hash $hash.", InstinctProtocolCatalog.summary(emptyList(), hash))
-    assertEquals("Protocolo Insto v10 · rutinas habilitadas: ninguna.", InstinctProtocolCatalog.summary(emptyList()))
+    assertEquals("Protocolo Insto v11 · rutinas habilitadas: ninguna. Catálogo publicado: hash $hash.", InstinctProtocolCatalog.summary(emptyList(), hash))
+    assertEquals("Protocolo Insto v11 · rutinas habilitadas: ninguna.", InstinctProtocolCatalog.summary(emptyList()))
   }
 
   @Test fun `the text catalog points at the live one only with the log, without address in the chat copy`() {

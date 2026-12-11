@@ -224,10 +224,11 @@ private fun NowRow(item: NowStrip.Item, now: Long, clock: () -> Long, enabled: B
         NowStrip.Kind.STOPWATCH -> if (item.since != null) "Pausar" else "Seguir"
         NowStrip.Kind.MODE, NowStrip.Kind.SCENE -> "Terminar ahora"
         NowStrip.Kind.PENDING -> "Enviar ahora"
+        NowStrip.Kind.OUTBOX -> "Reintentar"
         NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> "Pausar"
       })
     }
-    if (item.kind == NowStrip.Kind.PENDING) {
+    if (item.kind == NowStrip.Kind.PENDING || item.kind == NowStrip.Kind.OUTBOX) {
       TextButton(onClick = onDiscard, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Descartar") }
     }
   }

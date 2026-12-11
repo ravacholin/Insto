@@ -1,0 +1,141 @@
+# Insto y tu Dot por Slack (1.67.0)
+
+Desde 1.67.0 el agente remoto de Insto es tu Dot de OpenAI y el canal es Slack, con la Web API y **tu token de
+usuario** (`xoxp-…`). Antes era Instinct por WhatsApp. WhatsApp sigue siendo el canal para mandarles mensajes a
+personas: eso no cambia.
+
+Resumen de cómo funciona:
+
+- **Lo que mandás** (pedidos del panel, la pill, el orbe de Insto Main, «Compartir → Enviar al agente (Insto)»,
+  capturas, audios, acuses de las órdenes, respuestas a preguntas e instrucciones generadas) sale por
+  `chat.postMessage` a tu chat directo (DM) con el Dot. Los archivos, por `files.getUploadURLExternal` + subida +
+  `files.completeUploadExternal`. Todo pasa por una cola durable que nunca manda dos veces lo mismo.
+- **Lo que manda el Dot** se lee con `conversations.history` (el DM) y `conversations.replies` (los hilos que abrió
+  Insto en el último día). Insto solo acepta mensajes con el **id de usuario o de bot del Dot** (nunca por el nombre),
+  nuevos, sin editar y de hace como mucho 15 minutos. La notificación de Slack (`com.Slack`) solo avisa que conviene
+  leer: de ella no se mira nada más que el paquete.
+- Las líneas `#insto` por Slack **no llevan firma**: según lo que elijas en «Las órdenes por Slack (sin firma) como máximo en», esperan tu
+  confirmación. El buzón firmado (`insto-v4`) sigue igual y es la vía sin tope.
+- Nunca se guardan en logs el token, el texto de los mensajes ni los bytes de los archivos.
+
+## 1. Crear la app de Slack
+
+En <https://api.slack.com/apps> → **Create New App → From a manifest**, elegí el workspace donde está tu Dot y pegá:
+
+```yaml
+display_information:
+  name: Insto
+oauth_config:
+  scopes:
+    user: [chat:write, im:write, im:read, im:history, users:read, files:write, files:read]
+settings:
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
+```
+
+Es una app **interna**: no la distribuyas (sin «Public Distribution») y dejá la rotación de tokens apagada, porque
+Insto guarda un solo token y no lo renueva.
+
+Para qué es cada permiso (todos de usuario, ninguno de bot):
+
+| Permiso | Para qué |
+| --- | --- |
+| `chat:write` | Mandar tus pedidos y los acuses al DM con el Dot. |
+| `im:write` | Abrir (o encontrar) el DM con el Dot. |
+| `im:read`, `im:history` | Leer el DM y sus hilos. |
+| `users:read` | Listar los usuarios y bots del workspace para elegir el Dot, y leer su nombre. |
+| `files:write`, `files:read` | Subir audios, capturas y adjuntos, y comprobar una subida dudosa. |
+
+## 2. Instalar y copiar el token
+
+En la app: **OAuth & Permissions → Install to Workspace**. Después copiá el **User OAuth Token** (empieza con
+`xoxp-`). No uses el Bot Token.
+
+## 3. Cargarlo en Insto y elegir el Dot
+
+**Ajustes → Agente → Slack y tu Dot**:
+
+1. Pegá el token y tocá **Guardar**. Se guarda cifrado con el Android Keystore y solo se muestra como `••••abcd`.
+2. Tocá **Probar conexión**. Insto llama a `auth.test` y lista los usuarios y bots del workspace.
+3. Elegí tu Dot de la lista. Insto abre el DM con él, guarda los ids (workspace, tu usuario, el del Dot, su bot si
+   tiene y el DM) y su nombre de Slack. Desde ese momento la lectura del DM arranca **ahora**: nada anterior se toma
+   como orden.
+
+Si algo falla, el error aparece en castellano (token rechazado, falta un permiso, sin red, Slack pidió esperar…).
+
+## 4. Mensaje de prueba
+
+**Mandar un mensaje de prueba** publica en el DM: «Prueba de Insto: si me leés, respondé con una palabra». Que el
+mensaje aparezca en Slack confirma el envío; si el Dot contesta, sabés que lee lo que llega por la API.
+
+## 5. Mudar
+
+**Mudar Insto a <nombre>** hace la mudanza, una sola vez y en un paso atómico:
+
+- Las órdenes programadas, las recurrentes y los planes que estaban firmados con la identidad de Instinct (contacto de
+  WhatsApp) se firman de nuevo con la del Dot (`nombre`, `workspace/usuario`, `slack`). Las propuestas que esperan tu
+  confirmación también. Nada firmado con otra identidad se toca.
+- Si el proceso se corta a mitad, al volver a abrir Insto se deshace solo: queda todo como antes.
+- Se publica el catálogo nuevo (Protocolo Insto v11) y, con bitácora, se anota una línea «mudanza» (solo cantidades).
+- Desde ahí, en los textos de Insto el agente se llama como tu Dot en Slack. Se ocultan el contacto de Instinct, la
+  variante de WhatsApp para el agente y «Abrir WhatsApp» para el agente. La preferencia del contacto fijado no se
+  borra.
+
+Una restauración de copia de seguridad nunca hace la mudanza ni la deshace.
+
+## 6. Qué pegarle al Dot
+
+1. **Las instrucciones generadas.** En **Ajustes → Propuestas del agente** tocá «Enviarlas a <nombre>» (salen por la
+   cola, sin URL ni token) o copialas y pegalas vos.
+2. Si usás la **bitácora**: la URL del Apps Script y su token. Pegalos vos, en privado: Insto nunca los manda por Slack.
+3. Si usás el **buzón firmado**: la clave del buzón (Ajustes → Propuestas del agente → Buzón → «Copiar clave») y esta
+   receta para firmar, igual a `InstinctMailboxSignature`:
+
+```python
+import hashlib, hmac, json, uuid, datetime
+
+def firmar_orden(clave: str, lineas: list[str]) -> dict:
+    """Una orden del buzón firmada con insto-v4 (HMAC-SHA256 en hex, en minúsculas)."""
+    orden_id = str(uuid.uuid4())
+    at = datetime.datetime.now().astimezone().isoformat(timespec="seconds")  # ej. 2026-11-21T09:30:00-03:00
+    canonica = "\n".join(["insto-v4", orden_id, at, *lineas])               # sin \n al final
+    firma = hmac.new(clave.encode("utf-8"), canonica.encode("utf-8"), hashlib.sha256).hexdigest()
+    return {"id": orden_id, "at": at, "lines": lineas, "sig": firma}
+
+# Para mandarla: POST JSON al Apps Script de la bitácora con
+# {"token": TOKEN_BITACORA, "action": "orden", **firmar_orden(CLAVE, ["#insto ver estado"])}
+```
+
+Reglas de la firma: `id` es un UUID nuevo por orden; `at` es ISO-8601 con zona y vale 15 minutos (2 en el futuro);
+hasta 3 líneas `#insto` por orden (los planes estructurados tienen sus propios límites); un `id` ya visto se rechaza.
+
+## Límites
+
+- **4000 caracteres por mensaje de Slack.** Insto corta los textos largos en partes de hasta 3900, entre renglones, y
+  las manda en orden. Un comentario de archivo va hasta 3900.
+- **`conversations.history` en apps que no son internas** del workspace: Slack las limita a pocas lecturas por minuto
+  y 15 mensajes por página. Insto lo detecta y lee como mucho una vez por minuto; si Slack devuelve 429, espera lo que
+  pide (`Retry-After`). Por eso la app tiene que ser interna (paso 1).
+- La cola reintenta sola. Si un envío pudo haber llegado (corte después de mandar, error 5xx), antes de repetirlo
+  busca en el DM el id que puso en la metadata (`insto_envio`) o, para un archivo, su nombre único: nunca lo manda dos
+  veces.
+- Un pedido tuyo que no sale en **30 minutos** no se manda más tarde solo: queda en «Pedidos en espera» con el aviso
+  «No se pudo mandar a <nombre>». Un acuse o una respuesta que no sale en **24 horas** se anota en la bitácora como no
+  entregado.
+- El panel espera unos 8 segundos: «Enviado a <nombre>» solo cuando Slack respondió `ok:true`; si no, «En cola para
+  <nombre>: sale apenas Slack responda» y el envío queda en «Ahora», con «Reintentar».
+- No se verificó si cada Dot responde a mensajes publicados por la API con tu token (aparecen como escritos por vos).
+  Probalo con el mensaje de prueba.
+
+## Salud y diagnóstico
+
+El Centro de salud suma `agent.slack.token`, `agent.slack.dm`, `agent.slack.send`, `agent.slack.inbox`,
+`agent.outbox` y `agent.migration`. `screen.capture` ahora depende de que Slack esté configurado y desaparece
+`whatsapp.contact`. Ver [CENTRO-DE-SALUD.md](CENTRO-DE-SALUD.md).
+
+## Copia de seguridad
+
+El token de Slack va **solo en la copia completa**, como el token de la bitácora y la clave del buzón. Los ids y el
+nombre del Dot van como configuración normal. Al restaurar, `WHATSAPP` se lee como `SLACK` y `WHATSAPP_Y_BUZON` como
+`SLACK_Y_BUZON`; la clave `whatsappCap` del JSON se mantiene («el tope de Slack sin firma»).

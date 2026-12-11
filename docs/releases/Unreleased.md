@@ -1,3 +1,43 @@
+# Insto 1.67.0
+
+Versión Android 97. **Protocolo Insto v11.** El agente remoto se muda de Instinct (WhatsApp) a tu Dot de OpenAI, por
+Slack. WhatsApp sigue siendo el canal para escribirles a personas.
+
+Qué cambia para vos:
+
+- **Ajustes → Agente → Slack y tu Dot.** Pegás el token de usuario de Slack (`xoxp-…`, se ve como `••••abcd`),
+  «Probar conexión», elegís tu Dot de la lista y «Mandar un mensaje de prueba». Los errores de Slack se explican en
+  castellano. Cómo crear la app de Slack y qué pegarle al Dot: docs/DOT-SLACK.md.
+- **«Mudar Insto a <nombre>».** Una sola vez: las órdenes programadas, las recurrentes, los planes y las propuestas que
+  esperan se firman con la identidad del Dot, en un paso que se deshace solo si se corta. Desde ahí el agente se llama
+  como tu Dot en todos los textos (panel, pill, Inicio, Ajustes, notificaciones, Centro de salud, «Ahora», búsqueda de
+  Ajustes) y desaparecen el contacto de Instinct y «Abrir WhatsApp» para el agente.
+- **Todo lo que mandás al agente sale por Slack:** pedidos escritos o dictados (la transcripción, y si elegiste también
+  el audio original, como «Audio de Insto» en .m4a), capturas, adjuntos con su texto, «Compartir → Enviar al agente
+  (Insto)», el orbe de Insto Main, los acuses de las órdenes (en el hilo del mensaje), las respuestas a preguntas y las
+  instrucciones generadas. El panel dice «Enviado a <nombre>» solo cuando Slack lo confirmó; si no, «En cola para
+  <nombre>: sale apenas Slack responda» y el envío queda en «Ahora» con «Reintentar».
+- **Cola durable sin duplicados.** Reintenta sola, respeta el «esperá» de Slack (429) y, ante un envío dudoso, primero
+  busca si ya llegó. Un pedido que no sale en 30 minutos no se manda más tarde: queda en «Pedidos en espera» con el
+  aviso «No se pudo mandar a <nombre>».
+- **«Abrir el chat»** abre el DM con el Dot en Slack (o en el navegador) y, si hay texto, lo copia al portapapeles.
+- **Órdenes del Dot por Slack:** Insto lee el DM y los hilos de sus mensajes con la API, solo del usuario o bot del Dot
+  (nunca por nombre), sin editar y de hace menos de 15 minutos. La notificación de Slack solo avisa que conviene leer.
+  Esas órdenes no llevan firma: «Las órdenes por Slack (sin firma) como máximo en» decide si esperan tu confirmación.
+  «Aceptar órdenes de» pasa a «Slack y buzón» o «Solo buzón»; Inicio las marca «SLACK».
+- **Centro de salud:** sale «Contacto de Instinct»; entran el token, el DM, el último envío, la última lectura, la cola
+  y la mudanza. La captura de pantalla para el agente ahora depende de Slack.
+- **Copia de seguridad:** el token de Slack va solo en la copia completa; los ids y el nombre del Dot, como
+  configuración. Las copias viejas (con WhatsApp) se restauran igual. Restaurar nunca muda ni deshace la mudanza.
+
+Qué no cambia:
+
+- Mandar WhatsApp a personas, el envío automático por Accesibilidad y su salud; el contacto del auto (si lo
+  configuraste) sigue por WhatsApp.
+- La gramática `#insto`, el validador, la autonomía, el freno, los planes, las órdenes programadas y recurrentes,
+  «Instinct pregunta», el buzón firmado (`insto-v4`), el timbre, la bitácora, el catálogo vivo y «Deshacer».
+- Nunca se guardan en logs el token, el texto de los mensajes ni los bytes de los archivos.
+
 # Insto 1.66.0
 
 Versión Android 96. Insto Main (la pantalla completa) pasa a ser accionable y gana una identidad propia: más

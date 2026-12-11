@@ -54,7 +54,7 @@ internal fun UserRemindersSettingsSection() {
   }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("user_reminders")) {
     SettingsDescription("Se crean desde el panel: «recordame sacar la ropa cuando desbloquee el teléfono». " +
-      "Funcionan aunque Instinct esté apagado y no se le cuentan a Instinct.")
+      "Funcionan aunque ${com.example.phone.AgentIdentity.current} esté apagado y no se le cuentan a ${com.example.phone.AgentIdentity.current}.")
     val list = rows
     when {
       list == null -> SettingsDescription("Cargando…")

@@ -10,13 +10,23 @@ enum class InstinctReplyMode { NEVER, PROBLEMS, ALWAYS }
 
 /**
  * «Canal de estados»: where acknowledgements go. [InstinctReplyMode] decides WHAT is reported; this decides WHERE.
- * With [BITACORA] WhatsApp's «Responder» action is never read nor used.
+ * 1.67.0: the chat is the agent's Slack DM (a reply in the thread of the message that brought the order); a stored
+ * WHATSAPP is read as [SLACK] ([parse]). With [BITACORA] nothing is written in Slack.
  */
 enum class InstinctAckChannel {
-  WHATSAPP, BITACORA, AMBOS;
+  SLACK, BITACORA, AMBOS;
 
   val usesChat: Boolean get() = this != BITACORA
-  val usesLog: Boolean get() = this != WHATSAPP
+  val usesLog: Boolean get() = this != SLACK
+
+  companion object {
+    fun parse(name: String?): InstinctAckChannel? = when (name?.trim()) {
+      "WHATSAPP", SLACK.name -> SLACK
+      BITACORA.name -> BITACORA
+      AMBOS.name -> AMBOS
+      else -> null
+    }
+  }
 }
 
 /** What happened to one order, as Instinct reads it. [prefix] is fixed: Instinct parses it. */
@@ -60,7 +70,7 @@ object InstinctAck {
     ProposalCheck.Reason.UNSAFE -> "no se aceptan preguntas ni pedidos con condiciones o datos sensibles."
     ProposalCheck.Reason.NOT_LOCAL -> "no la entendí: usá una de las formas del catálogo."
     ProposalCheck.Reason.SEMANTIC -> "la orden no coincide con lo que entendí; revisá las palabras."
-    ProposalCheck.Reason.FORBIDDEN -> "esa acción no está permitida para Instinct."
+    ProposalCheck.Reason.FORBIDDEN -> "esa acción no está permitida por este canal."
   }
 
   fun invalid(check: ProposalCheck.Invalid): AckEntry = AckEntry(AckKind.ERROR, check.order, reason(check.reason))
@@ -149,7 +159,7 @@ class InstinctAckLedger<R : Any>(
   private val clock: () -> Long,
   private val mode: () -> InstinctReplyMode,
   private val ttlMillis: Long = ProposalBook.TTL_MILLIS,
-  private val channel: () -> InstinctAckChannel = { InstinctAckChannel.WHATSAPP },
+  private val channel: () -> InstinctAckChannel = { InstinctAckChannel.SLACK },
   private val logTtlMillis: Long = LOG_TTL_MILLIS,
 ) {
   /**

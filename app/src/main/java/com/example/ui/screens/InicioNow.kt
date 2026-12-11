@@ -166,6 +166,7 @@ internal object InicioNow {
       NowStrip.Kind.MODE -> "MODO · " + upper(item.label)
       NowStrip.Kind.SCENE -> "ESCENA · " + upper(item.label)
       NowStrip.Kind.PENDING -> "PENDIENTE"
+      NowStrip.Kind.OUTBOX -> "EN COLA"
       NowStrip.Kind.PLACE_REMINDER -> "RECORDATORIO · LUGAR"
       NowStrip.Kind.STATE_REMINDER -> "RECORDATORIO · ESTADO"
     }
@@ -192,6 +193,7 @@ internal object InicioNow {
     NowStrip.Kind.STOPWATCH -> if (item.since != null) "Pausar" else "Seguir"
     NowStrip.Kind.MODE, NowStrip.Kind.SCENE -> "Terminar"
     NowStrip.Kind.PENDING -> "Enviar ahora"
+    NowStrip.Kind.OUTBOX -> "Reintentar"
     NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> "Pausar"
   }
 

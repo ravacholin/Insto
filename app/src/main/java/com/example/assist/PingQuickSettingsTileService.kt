@@ -65,10 +65,15 @@ class PingQuickSettingsTileService : TileService() {
             AssistantActivationMode.INSTANT_RECORD_AUDIO -> "Grabar audio"
             AssistantActivationMode.INSTANT_OPEN_CHAT -> "Abrir chat"
           }
+    } else if (com.example.phone.DotSlackSettings(this).configured()) {
+      // 1.67.0: without a driving contact, the agent on Slack.
+      tile.state = Tile.STATE_ACTIVE
+      tile.label = "Insto: ${com.example.phone.AgentIdentity.name(this)}".take(20)
+      tile.subtitle = route.activeContextLabel ?: "Slack"
     } else {
       tile.state = Tile.STATE_INACTIVE
       tile.label = "Insto"
-      tile.subtitle = "Elegir contacto"
+      tile.subtitle = "Configurar agente"
     }
     tile.updateTile()
   }

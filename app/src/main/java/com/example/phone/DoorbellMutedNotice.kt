@@ -24,7 +24,7 @@ object DoorbellMutedNotice {
     val manager = app.getSystemService(NotificationManager::class.java) ?: return
     manager.createNotificationChannel(
       NotificationChannel(CHANNEL_ID, "Insto · timbre mudo", NotificationManager.IMPORTANCE_LOW).apply {
-        description = "Aviso silencioso cuando el timbre de Instinct deja de llegar."
+        description = "Aviso silencioso cuando el timbre de ${AgentIdentity.current} deja de llegar."
         setSound(null, null)
         enableVibration(false)
       })

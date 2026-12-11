@@ -56,7 +56,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
 internal enum class LogFilter(val label: String) {
-  ALL("Todo"), ACTIONS("Acciones"), QUERIES("Consultas"), ERRORS("Errores"), INSTINCT("Instinct"), PINNED("Favoritos");
+  ALL("Todo"), ACTIONS("Acciones"), QUERIES("Consultas"), ERRORS("Errores"), INSTINCT("${com.example.phone.AgentIdentity.current}"), PINNED("Favoritos");
 
   fun includes(group: RecentActions.Group): Boolean = when (this) {
     ALL -> true
@@ -134,9 +134,9 @@ internal fun LogSection(
       shown?.message?.let { InicioDescription(it) }
       blocked?.let { InicioDescription(it) }
       if (filter == LogFilter.INSTINCT) {
-        if (instinctError) InicioDescription("No se pudieron actualizar las órdenes de Instinct.")
+        if (instinctError) InicioDescription("No se pudieron actualizar las órdenes de ${com.example.phone.AgentIdentity.current}.")
         else if (instinct == null) InicioPlaceholder(4, listOf(0.85f, 0.4f, 0.7f, 0.4f), MaterialTheme.typography.bodyMedium)
-        else if (instinct.orEmpty().isEmpty()) InicioEmpty("Todavía no hay órdenes de Instinct.")
+        else if (instinct.orEmpty().isEmpty()) InicioEmpty("Todavía no hay órdenes de ${com.example.phone.AgentIdentity.current}.")
       } else if (shown == null) InicioPlaceholder(4, listOf(0.3f, 0.85f, 0.6f, 0.75f), MaterialTheme.typography.bodyLarge)
       else if (days.isEmpty() && !shown.readFailed) {
         if (filter == LogFilter.ALL) InicioEmpty("Todavía no hay acciones del panel.")

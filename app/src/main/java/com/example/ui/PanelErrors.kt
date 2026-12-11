@@ -89,7 +89,7 @@ object PanelErrors {
     "Groq alcanzó su cuota" to null,
     "Instalá WhatsApp para enviar." to null,
     "Micrófono no disponible." to null,
-    "Configurá el contacto de Instinct" to null,
+    "Configurá el contacto de ${com.example.phone.AgentIdentity.current}" to null,
     "Terminá o cancelá el pedido" to null,
     "Elegí una de las opciones disponibles" to null,
     "No hay ninguna acción pendiente." to null,
