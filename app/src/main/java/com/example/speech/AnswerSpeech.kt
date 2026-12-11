@@ -43,6 +43,11 @@ enum class AnswerKind {
   SHORT,
   /** «¿Cómo viene el día?»: it may be somewhat longer. */
   BRIEFING,
+  /**
+   * 1.68.0: an answer of the agent, already cut by [com.example.phone.DotRichText.speech] (3 sentences or about 350
+   * characters, then «El resto está en pantalla»): that last sentence is not cut again.
+   */
+  AGENT,
 }
 
 /** The phone now, as far as reading aloud is concerned. */
@@ -137,7 +142,11 @@ object AnswerSpeechText {
     s = percent.replace(s, " por ciento")
     s = symbols.replace(s, ", ").replace(" ,", ",").replace(Regex(",(\\s*,)+"), ",")
     s = spaces.replace(s, " ").trim().trim(',').trim()
-    val limit = if (kind == AnswerKind.BRIEFING) MAX_BRIEFING_SENTENCES else MAX_SENTENCES
+    val limit = when (kind) {
+      AnswerKind.BRIEFING -> MAX_BRIEFING_SENTENCES
+      AnswerKind.AGENT -> MAX_SENTENCES + 1
+      AnswerKind.SHORT -> MAX_SENTENCES
+    }
     val sentences = s.split(sentence).filter { it.isNotBlank() }
     return sentences.take(limit).joinToString(" ").take(if (kind == AnswerKind.BRIEFING) MAX_CHARS * 2 else MAX_CHARS).trim()
   }
@@ -206,6 +215,9 @@ class AnswerSpeech(
     speaking?.cancel()
     speaking = null
   }
+
+  /** 1.68.0: something is being read now (the agent's answers queue behind it). */
+  val busy: Boolean get() = speaking?.isActive == true
 
   private fun read(): SpeechContext {
     val audio = context.getSystemService(AudioManager::class.java)
