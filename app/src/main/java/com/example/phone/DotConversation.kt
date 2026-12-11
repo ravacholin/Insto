@@ -280,6 +280,19 @@ data class DotReplyStats(
   /** Share of answers in the thread, 0..100; null without answers. */
   val threadPercent: Int? get() = (inThread + outside).takeIf { it > 0 }?.let { Math.round(inThread * 100.0 / it).toInt() }
 
+  /**
+   * The Centro de salud's line (`agent.replies`): numbers only, never a text. «Respuestas de Dot: la última hace 12 min ·
+   * p50 35 s · p95 58 s (de 4) · 75 % en el hilo · espera en vivo disponible».
+   */
+  fun line(name: String, now: Long, live: Boolean): String {
+    val parts = ArrayList<String>()
+    parts += if (lastAt > 0) "la última hace ${((now - lastAt).coerceAtLeast(0)) / 60_000} min" else "todavía ninguna"
+    percentile(50)?.let { p50 -> parts += "p50 $p50 s · p95 ${percentile(95)} s (de ${seconds.size})" }
+    threadPercent?.let { parts += "$it % en el hilo" }
+    parts += if (live) "espera en vivo disponible" else "sin espera en vivo (Slack limita la lectura)"
+    return "Respuestas de $name: " + parts.joinToString(" · ")
+  }
+
   fun json(): JSONObject = JSONObject().put("seconds", JSONArray(seconds)).put("in_thread", inThread).put("outside", outside).put("last_at", lastAt)
 
   companion object {

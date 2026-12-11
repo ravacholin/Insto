@@ -267,6 +267,7 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           LiveUpdatesHealthRow()
           StopwatchNotificationHealthRow()
           MissedRequestsHealthRow()
+          AgentRepliesHealthRow()
           AiShareHealthRow()
           HolidaysHealthRow()
           rows.entries.firstOrNull { it.key.id == "ai.router" }?.value?.let { row ->

@@ -151,5 +151,9 @@ class DotConversationTest {
     assertEquals(58L, stats.percentile(95))
     assertEquals(75, stats.threadPercent)
     assertEquals(stats, DotReplyStats.from(stats.json()))
+    assertEquals("Respuestas de Dot: la última hace 12 min · p50 35 s · p95 58 s (de 50) · 75 % en el hilo · " +
+      "espera en vivo disponible", stats.line("Dot", 60L + 12 * 60_000L, live = true))
+    assertEquals("Respuestas de Dot: todavía ninguna · sin espera en vivo (Slack limita la lectura)",
+      DotReplyStats().line("Dot", 0L, live = false))
   }
 }
