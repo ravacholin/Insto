@@ -54,23 +54,25 @@ import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsSwitch
 
 /** The exact explanation shown before turning passive reading on. Kept here so the screen and the docs match. */
-internal fun proposalReadingExplanation(contactName: String): String =
-  "Instinct va a poder pedirle acciones al teléfono por su cuenta. Insto mira las notificaciones de WhatsApp: solo lee " +
-    "el último mensaje de la conversación individual con «$contactName» en la app de WhatsApp configurada, y de ese " +
-    "mensaje usa únicamente las líneas que empiezan con «#insto»; el resto no se interpreta. Las notificaciones de " +
-    "otras apps, de grupos y de otros contactos se descartan sin leer su contenido. Las acciones permitidas (alarmas, " +
+internal fun proposalReadingExplanation(agent: String): String =
+  "$agent va a poder pedirle acciones al teléfono por su cuenta. Insto lee por la API de Slack el chat directo entre " +
+    "vos y $agent: solo los mensajes que escribió $agent (su usuario de Slack, nunca por el nombre) y, de cada uno, " +
+    "únicamente las líneas que empiezan con «#insto»; el resto no se interpreta. Una notificación de Slack solo le avisa " +
+    "a Insto que mire: no se lee su texto, y las de otras apps se descartan sin leerlas. Las acciones permitidas (alarmas, " +
     "temporizadores, volumen, linterna, silencio, música, abrir apps, buscar en Spotify o YouTube, eventos) se ejecutan " +
-    "según la autonomía que elijas. Instinct también puede hacerte preguntas con opciones si configuraste la bitácora. " +
-    "La pregunta y tu respuesta quedan en el diario de Insto y se comparten con Instinct por la bitácora. " +
-    "Instinct no puede pedir llamadas, mensajes ni archivos."
+    "según la autonomía que elijas. $agent también puede hacerte preguntas con opciones si configuraste la bitácora. " +
+    "La pregunta y tu respuesta quedan en el diario de Insto y se comparten con $agent por la bitácora. " +
+    "$agent no puede pedir llamadas, mensajes ni archivos."
 
-/** Configuración → Propuestas de Instinct. A separate opt-in, off by default. */
+/** Configuración → Propuestas del agente. A separate opt-in, off by default. */
 @Composable
-fun InstinctProposalSettingsSection(contact: PinnedContact?, flavor: WhatsAppFlavor) {
+fun InstinctProposalSettingsSection(@Suppress("UNUSED_PARAMETER") contact: PinnedContact?, @Suppress("UNUSED_PARAMETER") flavor: WhatsAppFlavor) {
   val context = LocalContext.current
   val settings = remember { InstinctProposalSettings(context) }
   var revision by remember { mutableIntStateOf(0) }
   var explain by remember { mutableStateOf(false) }
+  val agent = remember(revision) { com.example.phone.AgentIdentity.name(context) }
+  val slackReady = remember(revision) { com.example.phone.DotSlackSettings(context).configured() }
   val enabled = remember(revision) { settings.isEnabled() }
   val replyMode = remember(revision) { settings.replyMode() }
   val channel = remember(revision) { settings.channel() }
@@ -79,33 +81,30 @@ fun InstinctProposalSettingsSection(contact: PinnedContact?, flavor: WhatsAppFla
   }
   val postPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { revision++ }
   Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.testTag("instinct_proposals_settings")) {
-    SettingsDescription("Instinct puede pedirle acciones al teléfono escribiendo líneas «#insto …» en su chat. Insto " +
-      "las ejecuta y te avisa. Nunca llamadas, mensajes ni archivos.")
-    SettingsSwitch("Recibir órdenes de Instinct", enabled, { value ->
+    SettingsDescription("$agent puede pedirle acciones al teléfono escribiendo líneas «#insto …» en su chat de Slack " +
+      "o por el buzón firmado. Insto las ejecuta y te avisa. Nunca llamadas, mensajes ni archivos.")
+    SettingsSwitch("Recibir órdenes de $agent", enabled, { value ->
       if (value) explain = true else { settings.setEnabled(false); revision++ }
-    }, when {
-      contact == null -> "Configurá primero el contacto de Instinct."
-      else -> "Lee solo los mensajes de «${contact.displayName}»."
-    }, enabled = contact != null || enabled)
+    }, if (slackReady) "Lee solo los mensajes de $agent en Slack." else "Sin Slack configurado, solo el buzón firmado.")
     InstinctReactivationCard(revision) { revision++ }
     if (enabled) {
-      if (!listenerEnabled) {
-        SettingsDescription("Falta habilitar «Insto · notificaciones» en Android para recibir las órdenes.")
+      if (slackReady && !listenerEnabled) {
+        SettingsDescription("Para enterarse al instante de los mensajes de $agent, habilitá «Insto · notificaciones» en " +
+          "Android. Sin eso, Insto mira Slack al abrirse y después de cada envío.")
         OutlinedButton(onClick = { context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)) },
           modifier = Modifier.testTag("instinct_proposals_listener")) { Text("Habilitar acceso en Ajustes") }
       }
       InstinctReadinessSection(revision) { revision++ }
       InstinctAutonomySection(revision) { revision++ }
       InstinctExecutionsSection(revision) { revision++ }
-      Text("Responderle a Instinct", style = MaterialTheme.typography.bodyLarge)
-      SettingsDescription("Insto contesta en el mismo chat, con la acción «Responder» de la notificación de WhatsApp, " +
-        "una línea por orden (#insto-ok, #insto-espera, #insto-error, #insto-incierto). No abre WhatsApp. " +
-        "Solo usa el texto del resultado que ya te muestra a vos.")
+      Text("Responderle a $agent", style = MaterialTheme.typography.bodyLarge)
+      SettingsDescription("Insto contesta en Slack, en el hilo del mensaje de $agent, una línea por orden " +
+        "(#insto-ok, #insto-espera, #insto-error, #insto-incierto). Solo usa el texto del resultado que ya te muestra a vos.")
       SettingsChoices(InstinctReplyMode.entries, replyMode, { settings.setReplyMode(it); revision++ }, label = ::replyModeLabel,
         itemModifier = { Modifier.testTag("instinct_reply_${it.name.lowercase()}") })
       Text("Canal de estados", style = MaterialTheme.typography.bodyLarge)
       SettingsDescription("Por dónde van esas respuestas. «Bitácora» las anota en una planilla de Google, a través de tu Apps " +
-        "Script, y no escribe nada en el chat. Las órdenes siguen llegando por WhatsApp.")
+        "Script, y no escribe nada en Slack. Las órdenes siguen llegando por Slack.")
       SettingsChoices(InstinctAckChannel.entries, channel, { settings.setChannel(it); revision++ }, label = ::channelLabel,
         itemModifier = { Modifier.testTag("instinct_channel_${it.name.lowercase()}") })
       if (channel.usesLog) InstinctLogConfiguration(revision) { revision++ }
@@ -118,15 +117,14 @@ fun InstinctProposalSettingsSection(contact: PinnedContact?, flavor: WhatsAppFla
       InstinctPlansList(revision) { revision++ }
       InstinctRoutineSwitches(revision) { revision++ }
       InstinctCatalogActions(replyMode, channel, revision) { revision++ }
-      ProposalDiagnostics(contact, revision) { revision++ }
-      if (flavor == WhatsAppFlavor.AUTO) SettingsDescription("Se usa la app de WhatsApp que Insto elige para enviar.")
+      ProposalDiagnostics(revision) { revision++ }
     }
   }
-  if (explain && contact != null) {
+  if (explain) {
     AlertDialog(
       onDismissRequest = { explain = false },
-      title = { Text("¿Recibir órdenes de Instinct?") },
-      text = { Text(proposalReadingExplanation(contact.displayName), modifier = Modifier.testTag("instinct_proposals_explanation")) },
+      title = { Text("¿Recibir órdenes de $agent?") },
+      text = { Text(proposalReadingExplanation(agent), modifier = Modifier.testTag("instinct_proposals_explanation")) },
       dismissButton = { TextButton(onClick = { explain = false }) { Text("Cancelar") } },
       confirmButton = {
         TextButton(onClick = {
@@ -135,7 +133,7 @@ fun InstinctProposalSettingsSection(contact: PinnedContact?, flavor: WhatsAppFla
           revision++
           if (context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             postPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-          if (!NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName))
+          if (slackReady && !NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName))
             context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
         }, modifier = Modifier.testTag("instinct_proposals_accept")) { Text("Activar") }
       },
@@ -163,7 +161,7 @@ private fun InstinctReadinessSection(revision: Int, onChange: () -> Unit) {
     "concederle a mano lo siguiente, una sola vez. Insto nunca lo pide en segundo plano.")
   missing.forEach { item ->
     val c = item.capability
-    SettingsDescription("• ${c.label}: ${c.why}" + if (item.neededAt != null) " Una orden de Instinct lo necesitó." else "")
+    SettingsDescription("• ${c.label}: ${c.why}" + if (item.neededAt != null) " Una orden de ${com.example.phone.AgentIdentity.current} lo necesitó." else "")
     OutlinedButton(onClick = {
       when {
         c == com.example.phone.InstinctReadiness.Capability.CAMERA -> camera.launch(Manifest.permission.CAMERA)
@@ -193,7 +191,7 @@ private fun InstinctReactivationCard(revision: Int, onChange: () -> Unit) {
     done.forEach { SettingsDescription((if (it.ok) "✓ " else "✗ ") + "${it.name}: ${it.detail}") }
   }
   if (request == null) return
-  Text("Reactivar Instinct en este teléfono", style = MaterialTheme.typography.bodyLarge)
+  Text("Reactivar ${com.example.phone.AgentIdentity.current} en este teléfono", style = MaterialTheme.typography.bodyLarge)
   val parts = listOfNotNull("recibir órdenes".takeIf { request.proposals }, "buzón".takeIf { request.mailbox },
     "timbre".takeIf { request.doorbell }, "${request.recurrences.size} órdenes recurrentes".takeIf { request.recurrences.isNotEmpty() },
     "${request.contextRules.size} reglas contextuales".takeIf { request.contextRules.isNotEmpty() })
@@ -247,7 +245,7 @@ private fun InstinctAutonomySection(revision: Int, onChange: () -> Unit) {
   val day = remember { java.text.SimpleDateFormat("dd/MM", java.util.Locale.US) }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_autonomy")) {
     Text("Autonomía", style = MaterialTheme.typography.bodyLarge)
-    SettingsDescription("Qué puede hacer Instinct solo, por tipo de acción. «Solo»: lo hace y te avisa (con Deshacer cuando se puede). " +
+    SettingsDescription("Qué puede hacer ${com.example.phone.AgentIdentity.current} solo, por tipo de acción. «Solo»: lo hace y te avisa (con Deshacer cuando se puede). " +
       "«Confirmar»: espera tu toque o un «dale». «Nunca»: lo rechaza. Las acciones sin interfaz pueden ejecutarse con la pantalla apagada. " +
       "Abrir una pantalla requiere desbloquear el teléfono.")
     InstinctCategory.entries.forEach { category ->
@@ -267,7 +265,7 @@ private fun InstinctAutonomySection(revision: Int, onChange: () -> Unit) {
       remember(revision) { autonomy.showQuestionsOnLockScreen() },
       { autonomy.setShowQuestionsOnLockScreen(it); onChange() },
       "Muestra el texto y las opciones si Android permite mostrar notificaciones en la pantalla bloqueada.")
-    SettingsSwitch("Horas de silencio para Instinct", policy.quiet != null, { on ->
+    SettingsSwitch("Horas de silencio para ${com.example.phone.AgentIdentity.current}", policy.quiet != null, { on ->
       if (!on) autonomy.setQuiet(null)
       else autonomy.setQuiet(QuietHours(QuietHours.parse(start) ?: 0, QuietHours.parse(end) ?: 7 * 60))
       onChange()
@@ -297,7 +295,7 @@ private fun InstinctScheduledList(revision: Int, onChange: () -> Unit) {
   val context = LocalContext.current
   val pending = remember(revision) { com.example.phone.InstinctScheduler.pending(context) }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_scheduled")) {
-    Text("Órdenes programadas por Instinct", style = MaterialTheme.typography.bodyLarge)
+    Text("Órdenes programadas por ${com.example.phone.AgentIdentity.current}", style = MaterialTheme.typography.bodyLarge)
     if (pending.isEmpty()) SettingsDescription("No hay órdenes programadas.")
     // One row per order, a recurrence once (its next occurrence): the trigger or recurrence in words, and its id.
     pending.distinctBy { it.series }.forEach { order ->
@@ -319,7 +317,7 @@ private fun InstinctContextRulesList(revision: Int, onChange: () -> Unit) {
   LaunchedEffect(revision) { rules = withContext(Dispatchers.IO) { scheduler.rules(context, com.example.phone.RuleOrigin.INSTINCT) } }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_context_rules")) {
     Text("Reglas contextuales", style = MaterialTheme.typography.bodyLarge)
-    if (rules.isEmpty()) SettingsDescription("No hay reglas contextuales. Instinct puede crearlas desde el buzón firmado.")
+    if (rules.isEmpty()) SettingsDescription("No hay reglas contextuales. ${com.example.phone.AgentIdentity.current} puede crearlas desde el buzón firmado.")
     else {
       TextButton(onClick = onChange) { Text("Actualizar reglas") }
       rules.forEach { rule ->
@@ -368,8 +366,8 @@ private fun InstinctDeviceCapabilitiesSection(revision: Int, onChange: () -> Uni
       Triple(available, pending, undo)
     }.let { (available, pending, undo) -> calendars = available; clock = pending; calendarUndo = undo }
   }
-  Text("Calendarios para planes de Instinct", style = MaterialTheme.typography.bodyLarge)
-  SettingsDescription("Elegí los calendarios a los que Instinct puede acceder desde el buzón firmado. Las escrituras dependen también de la autonomía y los permisos de Android.")
+  Text("Calendarios para planes de ${com.example.phone.AgentIdentity.current}", style = MaterialTheme.typography.bodyLarge)
+  SettingsDescription("Elegí los calendarios a los que ${com.example.phone.AgentIdentity.current} puede acceder desde el buzón firmado. Las escrituras dependen también de la autonomía y los permisos de Android.")
   if (missing.isNotEmpty()) TextButton(onClick = { request.launch(arrayOf(if (read in missing) read else write)) }) {
     Text(if (read in missing) "Permitir acceso al calendario" else "Permitir cambios en el calendario")
   }
@@ -377,7 +375,7 @@ private fun InstinctDeviceCapabilitiesSection(revision: Int, onChange: () -> Uni
   val writable = remember(revision) { grants.enabled(write = true) }
   calendars.forEach { calendar ->
     SettingsSwitch("Leer ${calendar.label}", calendar.id in enabled, { grants.set(calendar.id, it); onChange() },
-      "Comparte el nombre del calendario con Instinct y permite consultarlo desde el buzón firmado.")
+      "Comparte el nombre del calendario con ${com.example.phone.AgentIdentity.current} y permite consultarlo desde el buzón firmado.")
     if (calendar.writable && calendar.id in enabled) {
       SettingsSwitch("Modificar ${calendar.label}", calendar.id in writable,
         { grants.set(calendar.id, it, write = true); onChange() },
@@ -412,8 +410,8 @@ private fun InstinctPlansList(revision: Int, onChange: () -> Unit) {
   var feedback by remember { mutableStateOf<String?>(null) }
   LaunchedEffect(revision) { plans = withContext(Dispatchers.IO) { engine.plans(context) } }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_plans")) {
-    Text("Planes de Instinct", style = MaterialTheme.typography.bodyLarge)
-    if (plans.isEmpty()) SettingsDescription("Todavía no hay planes de Instinct.")
+    Text("Planes de ${com.example.phone.AgentIdentity.current}", style = MaterialTheme.typography.bodyLarge)
+    if (plans.isEmpty()) SettingsDescription("Todavía no hay planes de ${com.example.phone.AgentIdentity.current}.")
     else {
       TextButton(onClick = onChange) { Text("Actualizar planes") }
       plans.forEach { plan ->
@@ -443,7 +441,7 @@ private fun InstinctPlansList(revision: Int, onChange: () -> Unit) {
         }
         shortcutConfirmation?.takeIf { it.first == plan.shortId && plan.state == com.example.phone.PlanState.BLOCKED }
           ?.let { (_, grant, label) ->
-            SettingsDescription("Instinct solicitó abrir «$label». La aplicación decide qué hace. Confirmá si reconocés su acción.")
+            SettingsDescription("${com.example.phone.AgentIdentity.current} solicitó abrir «$label». La aplicación decide qué hace. Confirmá si reconocés su acción.")
             Row {
               TextButton(onClick = {
                 shortcutConfirmation = null
@@ -474,48 +472,50 @@ private fun InstinctRoutineSwitches(revision: Int, onChange: () -> Unit) {
   val routines = remember(revision) { grants.configured() }
   val access = remember(revision) { grants.access() }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_routines")) {
-    Text("Rutinas para Instinct", style = MaterialTheme.typography.bodyLarge)
-    SettingsDescription(if (routines.isEmpty()) "No hay rutinas configuradas. Importá una, o guardá una diciendo «guardá eso como…», para que Instinct pueda pedirla por su nombre."
-      else "Instinct puede pedir «#insto ejecutar la rutina <nombre>» solo para las que enciendas acá. Si la rutina cambia, se apaga sola.")
+    Text("Rutinas para ${com.example.phone.AgentIdentity.current}", style = MaterialTheme.typography.bodyLarge)
+    SettingsDescription(if (routines.isEmpty()) "No hay rutinas configuradas. Importá una, o guardá una diciendo «guardá eso como…», para que ${com.example.phone.AgentIdentity.current} pueda pedirla por su nombre."
+      else "${com.example.phone.AgentIdentity.current} puede pedir «#insto ejecutar la rutina <nombre>» solo para las que enciendas acá. Si la rutina cambia, se apaga sola.")
     routines.forEach { routine ->
       val blocker = com.example.phone.InstinctRoutines.blocker(routine)
       val on = access.resolve(routine.name) != null
-      SettingsSwitch("Instinct puede ejecutar «${routine.name}»", on, { value -> grants.set(routine, value); onChange() },
+      SettingsSwitch("${com.example.phone.AgentIdentity.current} puede ejecutar «${routine.name}»", on, { value -> grants.set(routine, value); onChange() },
         blocker ?: "${routine.commands.size} pasos. Cuenta como una sola orden.", enabled = blocker == null || on)
     }
   }
 }
 
-/** Copy the generated catalog, or send it to Instinct while a «Responder» action is valid. */
+/** Copy the generated catalog, or send it to the agent through Slack. */
 @Composable
 private fun InstinctCatalogActions(replyMode: InstinctReplyMode, channel: InstinctAckChannel, revision: Int, onChange: () -> Unit) {
   val context = LocalContext.current
+  val scope = rememberCoroutineScope()
   var notice by remember { mutableStateOf<String?>(null) }
-  val canSend = remember(revision, replyMode, channel) {
-    replyMode != InstinctReplyMode.NEVER && channel.usesChat && com.example.phone.InstinctProposalCenter.acks.latestHandle() != null
-  }
+  val agent = remember(revision) { com.example.phone.AgentIdentity.name(context) }
+  val canSend = remember(revision, replyMode, channel) { com.example.phone.DotSlackSettings(context).configured() }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_catalog")) {
-    Text("Instrucciones para Instinct", style = MaterialTheme.typography.bodyLarge)
-    SettingsDescription("Se generan con la gramática de Insto (${com.example.phone.InstinctProtocolCatalog.TITLE}) y las rutinas que habilitaste. Pegalas en el prompt de Instinct." +
-      (if (channel.usesLog) " La copia incluye la URL y el token de la bitácora, porque Instinct los necesita para leerla; la que se envía por WhatsApp no los lleva." else "") +
+    Text("Instrucciones para $agent", style = MaterialTheme.typography.bodyLarge)
+    SettingsDescription("Se generan con la gramática de Insto (${com.example.phone.InstinctProtocolCatalog.TITLE}) y las rutinas que habilitaste. Pegalas en el prompt de $agent." +
+      (if (channel.usesLog) " La copia incluye la URL y el token de la bitácora, porque $agent los necesita para leerla; la que se envía por Slack no los lleva." else "") +
       " Nunca incluyen la clave del buzón: esa se copia aparte, con «Copiar clave».")
     OutlinedButton(onClick = {
       val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-      clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Instrucciones para Instinct",
+      clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("Instrucciones para $agent",
         com.example.phone.InstinctProposalCenter.catalog(context)))
       notice = "Instrucciones copiadas."
-    }, modifier = Modifier.testTag("instinct_catalog_copy")) { Text("Copiar instrucciones para Instinct") }
+    }, modifier = Modifier.testTag("instinct_catalog_copy")) { Text("Copiar instrucciones para $agent") }
     if (canSend) OutlinedButton(onClick = {
-      notice = if (com.example.phone.InstinctProposalCenter.sendCatalog(context)) "Instrucciones enviadas a Instinct."
-        else "No se pudieron enviar: WhatsApp no aceptó la respuesta o venció."
-      onChange()
-    }, modifier = Modifier.testTag("instinct_catalog_send")) { Text("Enviarlas a Instinct") }
+      scope.launch {
+        val sent = withContext(Dispatchers.IO) { runCatching { com.example.phone.InstinctProposalCenter.sendCatalog(context) }.getOrDefault(false) }
+        notice = if (sent) "Instrucciones en camino a $agent por Slack." else "No se pudieron enviar: revisá Slack en Ajustes → Agente."
+        onChange()
+      }
+    }, modifier = Modifier.testTag("instinct_catalog_send")) { Text("Enviarlas a $agent") }
     notice?.let { SettingsDescription(it) }
   }
 }
 
 internal fun channelLabel(channel: InstinctAckChannel): String = when (channel) {
-  InstinctAckChannel.WHATSAPP -> "WhatsApp"
+  InstinctAckChannel.SLACK -> "Slack"
   InstinctAckChannel.BITACORA -> "Bitácora"
   InstinctAckChannel.AMBOS -> "Ambos"
 }
@@ -581,8 +581,8 @@ private fun InstinctStateSection(revision: Int, onChange: () -> Unit) {
     onChange()
   }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_state")) {
-    Text("Estado para Instinct", style = MaterialTheme.typography.bodyLarge)
-    SettingsDescription("Con la bitácora configurada, Insto publica ahí un resumen del teléfono para que Instinct decida con contexto: " +
+    Text("Estado para ${com.example.phone.AgentIdentity.current}", style = MaterialTheme.typography.bodyLarge)
+    SettingsDescription("Con la bitácora configurada, Insto publica ahí un resumen del teléfono para que ${com.example.phone.AgentIdentity.current} decida con contexto: " +
       "modo de sonido y No molestar, hora de la próxima alarma, evento en curso y próximo, si hay auriculares o Bluetooth, si está " +
       "bloqueado, el modo temporal y las órdenes programadas. Nunca volumen, batería, red, ubicación, contactos ni notificaciones.")
     SettingsDescription(line, modifier = Modifier.testTag("instinct_state_line"))
@@ -600,7 +600,7 @@ private fun InstinctStateSection(revision: Int, onChange: () -> Unit) {
         notice = when (outcome) {
           com.example.phone.InstinctStatePublisher.Outcome.PUBLISHED -> "Estado agregado a la bandeja de la bitácora."
           com.example.phone.InstinctStatePublisher.Outcome.NOT_CONFIGURED -> "Falta configurar la bitácora."
-          com.example.phone.InstinctStatePublisher.Outcome.DISABLED -> "«Recibir órdenes de Instinct» está apagado."
+          com.example.phone.InstinctStatePublisher.Outcome.DISABLED -> "«Recibir órdenes de ${com.example.phone.AgentIdentity.current}» está apagado."
           com.example.phone.InstinctStatePublisher.Outcome.UNCHANGED -> "No se publicó."
         }
         onChange()
@@ -626,7 +626,7 @@ private fun InstinctCatalogSection(revision: Int, onChange: () -> Unit) {
   LaunchedEffect(revision) { line = withContext(Dispatchers.IO) { publisher.line(context) } }
   val shown = line ?: return
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_catalog")) {
-    Text("Catálogo para Instinct", style = MaterialTheme.typography.bodyLarge)
+    Text("Catálogo para ${com.example.phone.AgentIdentity.current}", style = MaterialTheme.typography.bodyLarge)
     SettingsDescription("En la planilla de Google de la Bitácora, abrí la pestaña «Catálogo». La celda C2 contiene el catálogo vigente.")
     SettingsDescription(shown, modifier = Modifier.testTag("instinct_catalog_line"))
     OutlinedButton(onClick = {
@@ -635,7 +635,7 @@ private fun InstinctCatalogSection(revision: Int, onChange: () -> Unit) {
         notice = when (val outcome = withContext(Dispatchers.IO) { publisher.publish(context, force = true) }) {
           is com.example.phone.InstinctCatalogPublisher.Outcome.Published -> "Catálogo publicado."
           com.example.phone.InstinctCatalogPublisher.Outcome.Unchanged -> "Catálogo publicado."
-          com.example.phone.InstinctCatalogPublisher.Outcome.Inactive -> "Falta configurar la bitácora o encender «Recibir órdenes de Instinct»."
+          com.example.phone.InstinctCatalogPublisher.Outcome.Inactive -> "Falta configurar la bitácora o encender «Recibir órdenes de ${com.example.phone.AgentIdentity.current}»."
           is com.example.phone.InstinctCatalogPublisher.Outcome.Failed -> "No se pudo publicar (motivo: ${outcome.reason})."
         }
         busy = false; onChange()
@@ -646,7 +646,7 @@ private fun InstinctCatalogSection(revision: Int, onChange: () -> Unit) {
 }
 
 internal fun acceptLabel(value: com.example.phone.InstinctMailboxAccept): String = when (value) {
-  com.example.phone.InstinctMailboxAccept.WHATSAPP_Y_BUZON -> "WhatsApp y buzón"
+  com.example.phone.InstinctMailboxAccept.SLACK_Y_BUZON -> "Slack y buzón"
   com.example.phone.InstinctMailboxAccept.SOLO_BUZON -> "Solo buzón"
 }
 
@@ -676,7 +676,7 @@ private fun InstinctMailboxSection(replyMode: InstinctReplyMode, revision: Int, 
   }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_mailbox")) {
     Text("Buzón", style = MaterialTheme.typography.bodyLarge)
-    SettingsDescription("Instinct también puede dejar órdenes firmadas en la planilla de la bitácora, sin escribir en el chat. Insto " +
+    SettingsDescription("${com.example.phone.AgentIdentity.current} también puede dejar órdenes firmadas en la planilla de la bitácora, sin escribir en el chat. Insto " +
       "las revisa cada pocos minutos y solo ejecuta las que tienen la firma de la clave que comparten. La planilla y el Apps Script " +
       "nunca conocen la clave.")
     SettingsSwitch("Recibir órdenes por el buzón", enabled, { box.setEnabled(it); onChange() },
@@ -695,18 +695,18 @@ private fun InstinctMailboxSection(replyMode: InstinctReplyMode, revision: Int, 
       }, enabled = key.isNotBlank(), modifier = Modifier.testTag("instinct_mailbox_key_save")) { Text("Guardar clave") }
       OutlinedButton(onClick = {
         copy("Clave del buzón de Insto", box.generateKey())
-        notice = "Se generó una clave nueva y se copió. Pasásela a Instinct por un canal seguro; la anterior deja de valer."
+        notice = "Se generó una clave nueva y se copió. Pasásela a ${com.example.phone.AgentIdentity.current} por un canal seguro; la anterior deja de valer."
         onChange()
       }, modifier = Modifier.testTag("instinct_mailbox_key_generate")) { Text("Generar clave") }
     }
     OutlinedButton(onClick = {
-      box.key()?.let { copy("Clave del buzón de Insto", it); notice = "Clave copiada. No la pegues en WhatsApp." }
+      box.key()?.let { copy("Clave del buzón de Insto", it); notice = "Clave copiada. No la pegues en Slack." }
     }, enabled = hasKey, modifier = Modifier.testTag("instinct_mailbox_key_copy")) { Text("Copiar clave") }
     Text("Aceptar órdenes de", style = MaterialTheme.typography.bodyMedium)
     SettingsChoices(com.example.phone.InstinctMailboxAccept.entries, accept, { box.setAccept(it); onChange() }, label = ::acceptLabel,
-      description = { if (it == com.example.phone.InstinctMailboxAccept.SOLO_BUZON) "Las líneas #insto de WhatsApp se ignoran: nadie puede usar el nombre del contacto para darte órdenes." else null },
+      description = { if (it == com.example.phone.InstinctMailboxAccept.SOLO_BUZON) "Las líneas #insto de Slack se ignoran: solo valen las órdenes firmadas del buzón." else null },
       itemModifier = { Modifier.testTag("instinct_mailbox_accept_${it.name.lowercase()}") })
-    Text("Las órdenes por WhatsApp (sin firma) como máximo en", style = MaterialTheme.typography.bodyMedium)
+    Text("Las órdenes por Slack (sin firma) como máximo en", style = MaterialTheme.typography.bodyMedium)
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
       listOf(InstinctAutonomy.SOLO, InstinctAutonomy.CONFIRMAR).forEach { level ->
         FilterChip(selected = cap == level, onClick = { box.setWhatsappCap(level); onChange() }, label = { Text(autonomyLabel(level)) },
@@ -721,9 +721,9 @@ private fun InstinctMailboxSection(replyMode: InstinctReplyMode, revision: Int, 
       }
     }
     SettingsDescription("Con el teléfono en reposo, Android puede demorar la revisión (Doze). Además se revisa enseguida al abrir Insto o el " +
-      "panel flotante y cuando llega un mensaje de Instinct por WhatsApp.")
+      "panel flotante y cuando llega un mensaje de ${com.example.phone.AgentIdentity.current} por Slack.")
     if (enabled && replyMode == InstinctReplyMode.NEVER)
-      SettingsDescription("«Responderle a Instinct» está en Nunca: sin acuses, Instinct no se entera de qué pasó con sus órdenes del buzón. Te conviene subirlo.")
+      SettingsDescription("«Responderle a ${com.example.phone.AgentIdentity.current}» está en Nunca: sin acuses, ${com.example.phone.AgentIdentity.current} no se entera de qué pasó con sus órdenes del buzón. Te conviene subirlo.")
     OutlinedButton(onClick = {
       busy = true; notice = "Probando…"
       scope.launch {
@@ -766,7 +766,7 @@ private fun InstinctDoorbellSection(revision: Int, onChange: () -> Unit) {
   var busy by remember { mutableStateOf(false) }
   Column(verticalArrangement = Arrangement.spacedBy(4.dp), modifier = Modifier.testTag("instinct_doorbell")) {
     SettingsSwitch("Timbre instantáneo (ntfy)", enabled, { doorbell.setEnabled(context, it); onChange() },
-      blocker ?: "Cuando Instinct deja una orden, el Apps Script toca el timbre y Insto la toma en segundos. El timbre no lleva la " +
+      blocker ?: "Cuando ${com.example.phone.AgentIdentity.current} deja una orden, el Apps Script toca el timbre y Insto la toma en segundos. El timbre no lleva la " +
         "orden: Insto la lee y verifica la firma como siempre. Si ntfy no está vivo, queda la revisión de siempre.",
       enabled = enabled || blocker == null)
     if (installed.isEmpty()) SettingsDescription(com.example.phone.InstinctDoorbellText.NO_DISTRIBUTOR + ".")
@@ -827,10 +827,13 @@ internal fun replyModeLabel(mode: InstinctReplyMode): String = when (mode) {
 
 /** Why orders are or are not arriving. Shows states and the last result, never a message or a name read. */
 @Composable
-private fun ProposalDiagnostics(contact: PinnedContact?, revision: Int, onRefresh: () -> Unit) {
+private fun ProposalDiagnostics(revision: Int, onRefresh: () -> Unit) {
   val now = android.os.SystemClock.elapsedRealtime()
+  val context = LocalContext.current
   val connected = remember(revision) { com.example.phone.NotificationAccessService.connected != null }
   val accessibility = remember(revision) { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
+  val agent = remember(revision) { com.example.phone.AgentIdentity.name(context) }
+  val slackLines = remember(revision) { com.example.phone.DotSlackInbox.diagnosis(context) }
   val diagnosis = InstinctProposalIntake.lastDiagnosis
   val detail = InstinctProposalIntake.lastDetail
   val at = InstinctProposalIntake.lastDiagnosisAt
@@ -838,19 +841,18 @@ private fun ProposalDiagnostics(contact: PinnedContact?, revision: Int, onRefres
   Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.testTag("instinct_proposals_diagnostics")) {
     Text("Diagnóstico", style = MaterialTheme.typography.titleMedium)
     SettingsDescription(if (connected) "«Insto · notificaciones»: conectado."
-      else "«Insto · notificaciones»: no conectado. Desactivalo y volvé a activarlo en Ajustes de Android.")
-    SettingsDescription("Contacto esperado: «${contact?.displayName ?: "sin configurar"}». Tiene que ser exactamente el nombre que muestra WhatsApp.")
+      else "«Insto · notificaciones»: no conectado. Insto mira Slack al abrirse y después de cada envío.")
+    slackLines.forEach { SettingsDescription(it, modifier = Modifier.testTag("dot_slack_diagnosis")) }
     SettingsDescription(if (accessibility) "Accesibilidad de Insto: activa. Las órdenes que abren otra app (alarma, temporizador, Spotify…) se ejecutan solas."
       else "Accesibilidad de Insto: inactiva. Volumen, linterna, silencio y música se ejecutan solos; lo que abre otra app (alarma, temporizador, Spotify…) espera tu toque, porque Android no deja abrir apps en segundo plano.")
-    SettingsDescription(if (diagnosis == null) "Último mensaje de WhatsApp: ninguno desde que se inició Insto."
-      else "Último mensaje de WhatsApp ($ago): ${diagnosis.label}" + (detail?.let { " $it" } ?: ""))
+    SettingsDescription(if (diagnosis == null) "Último mensaje de $agent: ninguno desde que se inició Insto."
+      else "Último mensaje de $agent ($ago): ${diagnosis.label}" + (detail?.let { " $it" } ?: ""))
     val reply = InstinctProposalIntake.lastReply
     if (reply != null) {
       val replyAgo = ((now - InstinctProposalIntake.lastReplyAt) / 60_000L).let { if (it < 1) "hace menos de un minuto" else "hace $it min" }
-      SettingsDescription("Última respuesta a Instinct ($replyAgo): ${reply.label}" +
+      SettingsDescription("Última respuesta a $agent ($replyAgo): ${reply.label}" +
         (InstinctProposalIntake.lastReplyDetail?.let { " $it" } ?: ""))
     }
-    val context = LocalContext.current
     val logLine = remember(revision) {
       if (InstinctProposalSettings(context).channel().usesLog || InstinctLog.outbox(context).size() > 0) InstinctLog.diagnosis(context) else null
     }

@@ -65,107 +65,46 @@ class InstinctProposalSettings(context: Context) {
     InstinctCatalogPublisher.changed(app)
   }
 
-  /** «Canal de estados» (1.15.0): WhatsApp by default; a restore never brings it, like the other switches. */
-  fun channel(): InstinctAckChannel = DurableFiles.readSetting(ackChannel, InstinctAckChannel.WHATSAPP) { InstinctAckChannel.valueOf(it.trim()) }
+  /**
+   * «Canal de estados» (1.15.0): the agent's chat by default (Slack since 1.67.0; a stored WHATSAPP reads as SLACK).
+   * A restore never brings it, like the other switches.
+   */
+  fun channel(): InstinctAckChannel = DurableFiles.readSetting(ackChannel, InstinctAckChannel.SLACK) {
+    InstinctAckChannel.parse(it) ?: throw IllegalArgumentException("canal ilegible")
+  }
   fun setChannel(value: InstinctAckChannel) {
-    DurableFiles.writeSetting(ackChannel, value.name.takeIf { value != InstinctAckChannel.WHATSAPP })
+    DurableFiles.writeSetting(ackChannel, value.name.takeIf { value != InstinctAckChannel.SLACK })
     InstinctCatalogPublisher.changed(app)
   }
 }
 
-/** Reads a WhatsApp notification's extras lazily, in the order the filters ask. Nothing is copied or kept. */
-internal class ExtrasProposalNotification(
-  override val packageName: String,
-  override val key: String,
-  private val extras: () -> Bundle,
-) : ProposalNotification {
-  private fun latestBundle(): Bundle? = runCatching {
-    @Suppress("DEPRECATION") extras().getParcelableArray(Notification.EXTRA_MESSAGES)?.lastOrNull() as? Bundle
-  }.getOrNull()
-
-  override fun isGroup(): Boolean =
-    extras().getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false)
-
-  override fun title(): String? = extras().getCharSequence(Notification.EXTRA_TITLE)?.toString()
-
-  override fun latestMessage(): ProposalNotification.LatestMessage? {
-    val message = latestBundle() ?: return null
-    @Suppress("DEPRECATION")
-    val person = message.getParcelable<android.app.Person>(KEY_SENDER_PERSON)?.name
-    return ProposalNotification.LatestMessage((person ?: message.getCharSequence(KEY_SENDER))?.toString(),
-      message.getLong(KEY_TIME).takeIf { it > 0L })
-  }
-
-  override fun text(): String? = (latestBundle()?.getCharSequence(KEY_TEXT)
-    ?: extras().getCharSequence(Notification.EXTRA_TEXT))?.toString()
-
-  private companion object {
-    // Keys of Notification.MessagingStyle.Message bundles (framework constants).
-    const val KEY_TEXT = "text"
-    const val KEY_TIME = "time"
-    const val KEY_SENDER = "sender"
-    const val KEY_SENDER_PERSON = "sender_person"
-  }
-}
-
 /**
- * WhatsApp's «Responder» action of the notification that brought the orders: the action and the key of its free-text
- * [android.app.RemoteInput]. In memory only, inside [InstinctAckLedger], for at most ten minutes; never persisted.
- * Sending fills the remote input and fires WhatsApp's own PendingIntent: WhatsApp is not opened, the screen is not
- * touched and it works the same with the phone locked.
- */
-class InstinctReplyHandle internal constructor(private val action: Notification.Action, private val resultKey: String) {
-  /** False when WhatsApp cancelled the action: the reply is dropped, never retried another way. */
-  fun send(context: Context, text: String): Boolean {
-    val inputs = action.remoteInputs ?: return false
-    val intent = Intent().addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
-    android.app.RemoteInput.addResultsToIntent(inputs, intent, Bundle().apply { putCharSequence(resultKey, text) })
-    android.app.RemoteInput.setResultsSource(intent, android.app.RemoteInput.SOURCE_FREE_FORM_INPUT)
-    return try { action.actionIntent.send(context, 0, intent); true } catch (_: PendingIntent.CanceledException) { false }
-  }
-
-  companion object {
-    /** The action whose remote input takes free text: WhatsApp's and WhatsApp Business's «Responder». */
-    fun from(notification: Notification): InstinctReplyHandle? {
-      val actions = (notification.actions.orEmpty().asList() +
-        runCatching { Notification.WearableExtender(notification).actions }.getOrDefault(emptyList()))
-      for (action in actions) {
-        if (action?.actionIntent == null) continue
-        val input = action.remoteInputs?.firstOrNull { it.allowFreeFormInput && it.resultKey.isNotEmpty() } ?: continue
-        return InstinctReplyHandle(action, input.resultKey)
-      }
-      return null
-    }
-  }
-}
-
-/**
- * Entry point from [NotificationAccessService]. With the switch off it returns before reading the notification. With
- * it on, the filters decide in order and every line that passes them is validated before it is offered. Logcat gets
- * stage counters only, never a title, a name or a text.
+ * Where the agent's orders enter (1.67.0: from Slack through [DotSlackInbox], or from the signed mailbox). Every line
+ * is validated before it is offered. Logcat gets counters only, never a name or a text.
  */
 object InstinctProposalIntake {
   internal val filter = InstinctProposalFilter()
   internal var log: (String) -> Unit = { if (com.example.BuildConfig.DEBUG) android.util.Log.d(TAG, it) }
   private const val TAG = "InstoProposals"
 
-  /** Why the last WhatsApp notification was not offered, without any content. In memory only, for Settings. */
+  /** Why the agent's last Slack message was not offered, without any content. In memory only, for Settings. */
   enum class Diagnosis(val label: String) {
     PREFS("Insto todavía no había cargado los ajustes (el proceso recién arrancaba)."),
-    NO_CONTACT("No hay contacto de Instinct configurado."),
-    PACKAGE("Llegó de una app de WhatsApp distinta de la que Insto usa para enviar."),
-    GROUP("Era una conversación grupal."),
-    CONTACT("El remitente no coincide exactamente con el nombre del contacto configurado en Insto."),
+    NO_TOKEN("Falta el token de Slack."),
+    NO_DM("Falta probar la conexión con Slack: no hay chat con el agente."),
+    AUTHOR("El mensaje no era del agente configurado en Insto (se compara su id de Slack, no el nombre)."),
+    EXPIRED("El mensaje tenía más de 15 minutos al leerlo: se marcó como visto y no se ejecutó."),
+    EDITED("Era una edición o un borrado: un texto editado nunca se ejecuta."),
     DUPLICATE("Ese mensaje ya se había procesado."),
     NO_PROPOSAL("El mensaje no tenía líneas que empiecen con «#insto »."),
     NOT_UNDERSTOOD("Había líneas #insto, pero ninguna se entendió o estaba permitida."),
     OFFERED("Llegó al panel abierto."),
     EXECUTED("Se ejecutó."),
     CONFIRM("Quedó para confirmar."),
-    REFUSED("Se rechazó: elegiste que Instinct nunca haga esa acción."),
+    REFUSED("Se rechazó: elegiste que el agente nunca haga esa acción."),
     ONLY_MAILBOX("Tenía líneas #insto, pero elegiste aceptar órdenes solo por el buzón: se ignoraron."),
     FAILED("Se intentó, pero Android no lo permitió."),
-    REPLIED("Se respondió a Instinct."),
+    REPLIED("Se respondió al agente."),
     REPLY_FAILED("No se pudo responder."),
   }
 
@@ -194,65 +133,26 @@ object InstinctProposalIntake {
   @Volatile var lastReplyAt: Long = 0L
     private set
 
-  private val whatsAppPackages = setOf("com.whatsapp", "com.whatsapp.w4b")
-
-  /** [replyHandle] is read only for an accepted message, and only when replies are on and go to the chat. */
-  fun onPosted(context: Context, notification: () -> ProposalNotification?, replyHandle: () -> InstinctReplyHandle? = { null }) {
-    if (!InstinctProposalSettings(context).isEnabled()) return
-    val app = context.applicationContext
-    val view = notification() ?: return
-    // Only WhatsApp's own notifications update the diagnosis: the package name is not content.
-    val fromWhatsApp = view.packageName in whatsAppPackages
-    val prefs = AssistantPreferencesCache.of(app).current ?: run { if (fromWhatsApp) diagnose(Diagnosis.PREFS); return }
-    val contact = prefs.pinnedContact ?: run { if (fromWhatsApp) diagnose(Diagnosis.NO_CONTACT); return }
-    val packageName = WhatsAppDispatcher.resolveTargetPackage(app, prefs.preferredFlavor)
-    val config = ProposalFilterConfig(packageName, contact.displayName, SystemClock.elapsedRealtime())
-    val outcome = filter.evaluate(view, config)
-    if (fromWhatsApp) when (outcome.stage) {
-      InstinctProposalFilter.Stage.PACKAGE -> diagnose(Diagnosis.PACKAGE)
-      InstinctProposalFilter.Stage.GROUP -> diagnose(Diagnosis.GROUP)
-      InstinctProposalFilter.Stage.CONTACT -> diagnose(Diagnosis.CONTACT)
-      InstinctProposalFilter.Stage.DUPLICATE -> diagnose(Diagnosis.DUPLICATE)
-      InstinctProposalFilter.Stage.NO_PROPOSAL -> diagnose(Diagnosis.NO_PROPOSAL)
-      InstinctProposalFilter.Stage.ACCEPTED -> Unit
-    }
-    // Any WhatsApp notification of Instinct's contact, with or without «#insto»: a good moment to read the mailbox.
-    if (outcome.stage == InstinctProposalFilter.Stage.ACCEPTED || outcome.stage == InstinctProposalFilter.Stage.NO_PROPOSAL ||
-      outcome.stage == InstinctProposalFilter.Stage.DUPLICATE) runCatching { InstinctMailbox.pollSoon(app, MailboxPollOrigin.NOTIFICATION) }
-    if (outcome !is InstinctProposalFilter.Outcome.Accepted) {
-      if (outcome.stage != InstinctProposalFilter.Stage.PACKAGE) log(counters())
+  /**
+   * The orders of one message of the agent in Slack, already admitted in the journal by [DotSlackInbox] (one row per
+   * line). «Solo buzón» ignores them, so nothing unsigned can order anything. Acknowledgements go to [thread].
+   */
+  internal fun onSlack(app: Context, records: List<ExecutionRecord>, message: String, thread: SlackThread) {
+    if (!InstinctProposalSettings(app).isEnabled()) {
+      records.forEach { InstinctExecutions.move(app, it.executionId, ExecutionState.CANCELLED, reason = SWITCHED_OFF) }
       return
     }
-    // «Solo buzón»: unsigned orders are ignored, so a contact with the same name cannot order anything.
     if (InstinctMailboxSettings(app).accept() == InstinctMailboxAccept.SOLO_BUZON) {
       diagnose(Diagnosis.ONLY_MAILBOX)
-      log(counters() + " only_mailbox=1")
+      records.forEach { InstinctExecutions.move(app, it.executionId, ExecutionState.CANCELLED, reason = Diagnosis.ONLY_MAILBOX.label) }
       return
     }
-    val parser = PhoneCommandParser()
-    val routines = InstinctRoutineGrants(app).access()
-    // One wall clock for the grammar and the deferred orders it may produce.
-    val now = java.util.Calendar.getInstance().apply { timeInMillis = InstinctScheduler.wallClock() }
-    val checks = outcome.orders.map { InstinctProposalValidator.check(it, parser, now, routines) }
-    if (checks.none { it !is ProposalCheck.Invalid }) diagnose(Diagnosis.NOT_UNDERSTOOD)
-    val fingerprint = InstinctProposalCenter.fingerprint(app) ?: return
-    // 1.20.0: every accepted line gets its own row before anything runs; without the journal nothing runs.
-    val messageId = if (checks.any { InstinctQuestion.isRelated(it.order) }) {
-      // The same WhatsApp notification can be posted after process death. Reuse its message identity in the journal.
-      ExecutionIds.whatsappQuestion(outcome.message, view.latestMessage()?.sentAt)
-    } else ExecutionIds.whatsapp(outcome.message, InstinctScheduler.wallClock(), java.util.UUID.randomUUID().toString())
-    val records = try {
-      (InstinctExecutions.journal(app).admit(messageId, ExecutionTransport.WHATSAPP, outcome.orders, outcome.message)
-        as? InstinctExecutionJournal.Admission.Admitted)?.records.orEmpty()
-    } catch (_: Throwable) {
-      diagnose(Diagnosis.FAILED, JOURNAL_FAILED); return
-    }
-    if (records.isEmpty()) return
-    val ticket = InstinctProposalCenter.openReply(app, checks.count { !InstinctQuestion.isRelated(it.order) }, replyHandle, outcome.message)
-    records.forEach { InstinctExecutions.move(app, it.executionId, ExecutionState.VALIDATED) }
-    InstinctProposalCenter.deliver(app, checks, fingerprint, ticket, outcome.message, records = records)
-    log(counters() + " valid=${checks.count { it is ProposalCheck.Valid }} invalid=${checks.count { it is ProposalCheck.Invalid }}")
+    replyThreads[message] = thread
+    resume(app, records, message, ProposalSource.SLACK)
   }
+
+  /** The thread of each Slack message being validated now, by its log id: [resumeNow] answers there. */
+  private val replyThreads = java.util.concurrent.ConcurrentHashMap<String, SlackThread>()
 
   /**
    * A verified order from the signed mailbox: the same entry point as WhatsApp's, with [ProposalSource.BUZON]. The
@@ -330,15 +230,17 @@ object InstinctProposalIntake {
     val now = java.util.Calendar.getInstance().apply { timeInMillis = InstinctScheduler.wallClock() }
     val checks = records.map { InstinctProposalValidator.check(it.line, parser, now, routines) }
     records.forEach { InstinctExecutions.move(app, it.executionId, ExecutionState.VALIDATED) }
-    val logOnly = source == ProposalSource.BUZON || records.any { it.transport != ExecutionTransport.WHATSAPP }
-    val ticket = InstinctProposalCenter.openReply(app, checks.count { !InstinctQuestion.isRelated(it.order) }, { null }, message, logOnly = logOnly)
+    val logOnly = source == ProposalSource.BUZON || records.any { it.transport != ExecutionTransport.SLACK }
+    // The thread of a Slack order: kept by the inbox for this message, or read back from the journal's id after a restart.
+    val thread = replyThreads.remove(message) ?: records.firstNotNullOfOrNull { SlackThread.fromMessageId(it.messageId) }
+    val ticket = InstinctProposalCenter.openReply(app, checks.count { !InstinctQuestion.isRelated(it.order) }, { thread }, message, logOnly = logOnly)
     InstinctProposalCenter.deliver(app, checks, fingerprint, ticket, message, source, records)
     log("mailbox valid=${checks.count { it is ProposalCheck.Valid }} invalid=${checks.count { it is ProposalCheck.Invalid }}")
   }
 
   const val JOURNAL_FAILED = "No se pudo guardar el diario de ejecución; no se ejecutó nada."
   const val SWITCHED_OFF = "«Recibir órdenes» o el buzón se apagaron antes de ejecutarla."
-  const val NO_CONTACT = "no hay contacto de Instinct configurado; no se ejecutó."
+  const val NO_CONTACT = "el agente no está configurado en Insto; no se ejecutó."
 
   private fun counters(): String = filter.counters().entries.sortedBy { it.key.ordinal }
     .joinToString(" ") { "${it.key.name.lowercase()}=${it.value}" }
@@ -372,10 +274,24 @@ object InstinctProposalCenter {
   private const val NOTIFICATION_BASE = 7_100
   private const val NOT_UNDERSTOOD_ID = 7_099
 
-  /** The configuration proposals are validated and confirmed under; null with the switch off or no contact. */
+  /**
+   * The configuration proposals are validated and confirmed under; null with the switch off or no agent. After the
+   * move to Slack ([DotMigration]) it is the Dot's (its workspace and user); before it, Instinct's WhatsApp contact
+   * as always, so nothing saved is dropped during the transition.
+   */
   fun fingerprint(context: Context): String? {
     val app = context.applicationContext
     if (!InstinctProposalSettings(app).isEnabled()) return null
+    if (DotMigration.done(app)) return DotMigration.fingerprint(app)
+    return legacyFingerprint(app)
+  }
+
+  /**
+   * Instinct's fingerprint (WhatsApp contact and package), kept only to recognize what was saved before the move.
+   * The contact is never used to send nor to read anything for the agent.
+   */
+  internal fun legacyFingerprint(context: Context): String? {
+    val app = context.applicationContext
     val prefs = AssistantPreferencesCache.of(app).current ?: return null
     val contact = prefs.pinnedContact ?: return null
     val packageName = WhatsAppDispatcher.resolveTargetPackage(app, prefs.preferredFlavor) ?: return null
@@ -410,7 +326,7 @@ object InstinctProposalCenter {
   fun detach(value: Listener) { if (listener === value) listener = null }
 
   internal fun deliver(context: Context, checks: List<ProposalCheck>, fingerprint: String, ticket: InstinctAckLedger.Ticket? = null,
-    message: String = "", source: ProposalSource = ProposalSource.WHATSAPP, records: List<ExecutionRecord> = emptyList()) {
+    message: String = "", source: ProposalSource = ProposalSource.SLACK, records: List<ExecutionRecord> = emptyList()) {
     val app = context.applicationContext
     val offered = ArrayList<ProposalBook.Proposal>()
     var replyIndex = 0
@@ -474,7 +390,7 @@ object InstinctProposalCenter {
             AckEntry(if (changed.ok) AckKind.OK else AckKind.ERROR, check.order, changed.detail, informative = true)
           }
           else -> AckEntry(AckKind.OK, check.order, answer(app, check.kind, check.argument,
-            showQuestions = source != ProposalSource.WHATSAPP), informative = true)
+            showQuestions = !source.unsigned), informative = true)
         })
         is ProposalCheck.Notice -> answered(notice(app, check, source))
         // «Nunca» refuses at once, whatever the hour; Confirmar and the quiet hours are decided when it runs.
@@ -517,12 +433,12 @@ object InstinctProposalCenter {
   }
 
   /**
-   * Replies to Instinct: one per accepted message, through WhatsApp's «Responder» action and/or as events in the
-   * log, as «Canal de estados» says. In memory only; cleared when «Recibir órdenes» is turned off.
+   * Replies to the agent: one per accepted message, in the Slack thread of the message (through [DotOutbox]) and/or
+   * as events in the log, as «Canal de estados» says. In memory only; cleared when «Recibir órdenes» is turned off.
    */
-  val acks = InstinctAckLedger<InstinctReplyHandle>({ clock() }, { replyMode() }, channel = { ackChannel() })
+  val acks = InstinctAckLedger<SlackThread>({ clock() }, { replyMode() }, channel = { ackChannel() })
   @Volatile private var replyModeSource: () -> InstinctReplyMode = { InstinctReplyMode.NEVER }
-  @Volatile private var channelSource: () -> InstinctAckChannel = { InstinctAckChannel.WHATSAPP }
+  @Volatile private var channelSource: () -> InstinctAckChannel = { InstinctAckChannel.SLACK }
   private fun replyMode(): InstinctReplyMode = replyModeSource()
   private fun ackChannel(): InstinctAckChannel = channelSource()
 
@@ -532,22 +448,28 @@ object InstinctProposalCenter {
     replyModeSource = { settings.replyMode() }
     channelSource = { settings.channel() }
   }
-  /** Sends one reply; a seam for tests. */
-  internal var replySender: (Context, InstinctReplyHandle, String) -> Boolean = { context, handle, text -> handle.send(context, text) }
+  /**
+   * Sends one reply: to the outbox, as a reply in [SlackThread]'s thread. False when it could not be queued. A seam
+   * for tests. [message] is the log's id of the order's message, to record it if Slack never takes it.
+   */
+  internal val outboxReplySender: (Context, SlackThread, String, String) -> Boolean = { context, thread, text, message ->
+    DotOutbox.enqueue(context, DotOutboxItem.Kind.ACK, text, threadTs = thread.ts, logMessage = message) != null
+  }
+  internal var replySender: (Context, SlackThread, String, String) -> Boolean = outboxReplySender
   /** Before its handle lapses, a waiting order is expired here so its «vencida» line can still go out. */
   private const val EXPIRY_MARGIN_MILLIS = 2_000L
 
   /**
-   * Opens the reply of an accepted message ([message] is its short hash, for the log). The handle is read only when
-   * replies are on and the channel includes the chat: with «Bitácora» WhatsApp's «Responder» is never touched.
+   * Opens the reply of an accepted message ([message] is its short hash, for the log). The thread is kept only when
+   * replies are on and the channel includes the chat: with «Bitácora» nothing is written in Slack.
    */
-  internal fun openReply(context: Context, orders: Int, handle: () -> InstinctReplyHandle?, message: String = "",
+  internal fun openReply(context: Context, orders: Int, handle: () -> SlackThread?, message: String = "",
     logOnly: Boolean = false): InstinctAckLedger.Ticket? {
     val app = context.applicationContext
     val settings = InstinctProposalSettings(app)
     bind(app)
     if (orders == 0 || settings.replyMode() == InstinctReplyMode.NEVER) return null
-    // From the mailbox: to the log only, whatever the channel; WhatsApp's «Responder» is never touched.
+    // From the mailbox: to the log only, whatever the channel; nothing is written in Slack.
     if (logOnly) return acks.open(null, orders, message, logOnly = true)
     val chat = settings.channel().usesChat
     val ticket = acks.open(if (chat) runCatching(handle).getOrNull() else null, orders, message) ?: return null
@@ -563,18 +485,18 @@ object InstinctProposalCenter {
 
   /**
    * Sends [outgoing], if any: its events to the log's outbox (never blocking, never instead of anything), its text
-   * through WhatsApp. Without a «Responder» action or when WhatsApp cancels it, the text is dropped and diagnosed.
+   * to the Slack thread through [DotOutbox], which retries it for a day and then records it in the log as undelivered.
    */
-  internal fun reply(context: Context, outgoing: InstinctAckLedger.Outgoing<InstinctReplyHandle>?) {
+  internal fun reply(context: Context, outgoing: InstinctAckLedger.Outgoing<SlackThread>?) {
     outgoing ?: return
     if (outgoing.events.isNotEmpty()) InstinctLog.enqueue(context, outgoing.events, outgoing.message)
     if (outgoing.text == null) return
-    val handle = outgoing.handle ?: run {
-      InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.REPLY_FAILED, "WhatsApp no ofreció Responder."); return
+    val thread = outgoing.handle ?: run {
+      InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.REPLY_FAILED, "No había hilo de Slack para responder."); return
     }
-    val sent = runCatching { replySender(context.applicationContext, handle, outgoing.text) }.getOrDefault(false)
+    val sent = runCatching { replySender(context.applicationContext, thread, outgoing.text, outgoing.message) }.getOrDefault(false)
     if (sent) InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.REPLIED)
-    else InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.REPLY_FAILED, "WhatsApp no aceptó la respuesta.")
+    else InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.REPLY_FAILED, "No se pudo guardar la respuesta para Slack.")
   }
 
   /** Persists the execution and its acknowledgement first. The ledger only owns chat and unjournaled replies. */
@@ -763,8 +685,8 @@ object InstinctProposalCenter {
         // The row waits as «programada» under its series; each firing is an execution of its own.
         val entry = AckEntry(AckKind.SCHEDULED, check.order, outcome.order.label)
         InstinctExecutions.move(context, execution, ExecutionState.SCHEDULED, result = entry.message, occurrence = outcome.order.series, ack = entry)
-        notifyScheduled(context, outcome.order, "Instinct programó: ${PhoneCommandCodec.summary(check.command)}",
-          "Se ejecuta ${outcome.order.label}. Podés cancelarla en Ajustes → Propuestas de Instinct.")
+        notifyScheduled(context, outcome.order, "${AgentIdentity.current} programó: ${PhoneCommandCodec.summary(check.command)}",
+          "Se ejecuta ${outcome.order.label}. Podés cancelarla en Ajustes → Propuestas de ${AgentIdentity.current}.")
         if (ticket == null) return
         val key = InstinctScheduler.ackKey(outcome.order.id)
         InstinctExecutions.link(key, execution)
@@ -830,18 +752,19 @@ object InstinctProposalCenter {
   internal const val USER_REMINDERS = "Recordatorios de la persona: %d. Los crea y administra ella desde el panel; no se pueden ver, cambiar ni borrar con órdenes."
 
   /**
-   * Sends the catalog to Instinct through the newest valid «Responder» action. False when replies are off, there is
-   * no valid action or WhatsApp refused it. The chat copy marks every example, so it never reads as orders.
+   * «Enviarlas a <nombre>»: the instructions to the agent's DM through [DotOutbox], without depending on any thread.
+   * False when Slack is not configured or the text could not be queued. The chat copy marks every example, so it
+   * never reads as orders, and never carries the log's address, its token nor the mailbox key.
    */
   fun sendCatalog(context: Context): Boolean {
-    val handle = acks.latestHandle() ?: return false
-    val secrets = InstinctLogSettings(context).let { listOfNotNull(it.url(), it.token()) } +
-      listOfNotNull(InstinctMailboxSettings(context).key())
-    // Through WhatsApp: never the log's address, its token nor the mailbox key.
-    val text = catalog(context, forChat = true).takeIf { InstinctAck.safe(it) && secrets.none(it::contains) } ?: return false
-    val sent = runCatching { replySender(context.applicationContext, handle, text) }.getOrDefault(false)
+    val app = context.applicationContext
+    if (!DotSlackSettings(app).configured()) return false
+    val secrets = InstinctLogSettings(app).let { listOfNotNull(it.url(), it.token()) } +
+      listOfNotNull(InstinctMailboxSettings(app).key(), DotSlackSettings(app).token())
+    val text = catalog(app, forChat = true).takeIf { InstinctAck.safe(it) && secrets.none(it::contains) } ?: return false
+    val sent = DotOutbox.enqueue(app, DotOutboxItem.Kind.INFO, text) != null
     InstinctProposalIntake.diagnose(if (sent) InstinctProposalIntake.Diagnosis.REPLIED else InstinctProposalIntake.Diagnosis.REPLY_FAILED,
-      if (sent) null else "WhatsApp no aceptó el mensaje.")
+      if (sent) null else "No se pudo guardar el mensaje para Slack.")
     return sent
   }
 
@@ -869,11 +792,11 @@ object InstinctProposalCenter {
    * [InstinctGatePreview.decide] on a photo of the context (1.18.0), the same one «probar» uses.
    */
   fun gate(context: Context, command: PhoneCommand, foreground: Boolean,
-    source: ProposalSource = ProposalSource.WHATSAPP): InstinctAutonomyGate.Gate =
+    source: ProposalSource = ProposalSource.SLACK): InstinctAutonomyGate.Gate =
     InstinctGatePreview.decide(steps(context, command), isRoutine(command), snapshot(context, foreground, source)) { budget.tryAcquire() }
 
   /** The photo the gate decides on: read once, no effects. */
-  internal fun snapshot(context: Context, foreground: Boolean, source: ProposalSource = ProposalSource.WHATSAPP): GateSnapshot =
+  internal fun snapshot(context: Context, foreground: Boolean, source: ProposalSource = ProposalSource.SLACK): GateSnapshot =
     GateSnapshot(locked = !foreground && (keyguardLocked(context) ||
       context.getSystemService(android.os.PowerManager::class.java)?.isInteractive == false), accessibility = accessibilityConnected(), foreground = foreground,
       budgetAvailable = budget.available(), policy = InstinctAutonomySettings(context).policy(),
@@ -990,7 +913,7 @@ object InstinctProposalCenter {
     if (reservation == null) {
       val busy = ActionResources.busy()
       report(context, proposal, busy)
-      notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}", busy.message)
+      notifyResult(context, proposal, "${AgentIdentity.current} pidió: ${proposal.summary}", busy.message)
       return
     }
     reservation.use { executeReserved(context, proposal, reservation, canReoffer, successTrust) }
@@ -1009,13 +932,13 @@ object InstinctProposalCenter {
       result.outcome == PhoneActionOutcome.UNCERTAIN -> {
         report(context, proposal, result)
         InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.FAILED, result.message)
-        notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}", "${result.message} Revisalo; no se repite.")
+        notifyResult(context, proposal, "${AgentIdentity.current} pidió: ${proposal.summary}", "${result.message} Revisalo; no se repite.")
       }
       result.outcome == PhoneActionOutcome.REJECTED -> {
         report(context, proposal, result)
         InstinctReadiness.noteMissing(context, result)
         InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.FAILED, result.message)
-        notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}", "No se pudo: ${result.message}")
+        notifyResult(context, proposal, "${AgentIdentity.current} pidió: ${proposal.summary}", "No se pudo: ${result.message}")
       }
       !canReoffer && InstinctAck.needsUser(result) -> {
         report(context, proposal.id, AckEntry(AckKind.ERROR, proposal.order, result.message), execution)
@@ -1046,14 +969,14 @@ object InstinctProposalCenter {
           sendReply(context, proposal.id, entry, durable)
           // Android said yes, the phone says no: reported as not done, never as done.
           InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.FAILED, entry.message)
-          notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}", entry.message)
+          notifyResult(context, proposal, "${AgentIdentity.current} pidió: ${proposal.summary}", entry.message)
           return
         }
         InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.EXECUTED)
         InstinctTrust.record(context, proposal.command, successTrust)
         val undo = capture?.let { InstinctUndoActions.complete(it, result, observation) }
           ?.let { undos.offer(proposal.id, proposal.order, listOf(it), category = InstinctTrust.category(proposal.command)) }
-        notifyResult(context, proposal, "Instinct hizo: ${proposal.summary}", result.message, undo)
+        notifyResult(context, proposal, "${AgentIdentity.current} hizo: ${proposal.summary}", result.message, undo)
         sendReply(context, proposal.id, entry, durable)
       }
     }
@@ -1079,7 +1002,7 @@ object InstinctProposalCenter {
     val now = java.util.Calendar.getInstance().apply { timeInMillis = InstinctScheduler.wallClock() }
     val check = InstinctProposalValidator.check(row.line, PhoneCommandParser(), now, InstinctRoutineGrants(app).access())
     if (check !is ProposalCheck.Valid || check.deferred != null || refusedByPolicy(app, check.command)) return false
-    val source = if (row.transport == ExecutionTransport.WHATSAPP) ProposalSource.WHATSAPP else ProposalSource.BUZON
+    val source = sourceOf(row.transport)
     // Its notification keeps the time it had left: the book counts from the original wait, in this process's clock.
     val left = (until - InstinctScheduler.wallClock()).coerceIn(1_000L, ProposalBook.TTL_MILLIS)
     val proposal = book.offer(row.line, check.command, fingerprint, source, row.executionId, createdAt = clock() - (ProposalBook.TTL_MILLIS - left))
@@ -1092,6 +1015,13 @@ object InstinctProposalCenter {
     return true
   }
 
+  /** Where a journal row came from, by its transport: Slack and WhatsApp (old rows) are unsigned; anything else is signed. */
+  internal fun sourceOf(transport: ExecutionTransport): ProposalSource = when (transport) {
+    ExecutionTransport.SLACK -> ProposalSource.SLACK
+    ExecutionTransport.WHATSAPP -> ProposalSource.WHATSAPP
+    else -> ProposalSource.BUZON
+  }
+
   internal fun isRoutine(command: PhoneCommand) = command is PhoneCommand.Platform && command.action == PlatformAction.ROUTINE_RUN
 
   /**
@@ -1102,7 +1032,7 @@ object InstinctProposalCenter {
     val name = (proposal.command as PhoneCommand.Platform).argument.orEmpty()
     val routine = InstinctRoutineGrants(context).access().resolve(name)
     if (routine == null) {
-      notifyResult(context, proposal, "Instinct pidió la rutina $name", "Ya no está habilitada para Instinct o cambió. No se ejecutó nada.")
+      notifyResult(context, proposal, "${AgentIdentity.current} pidió la rutina $name", "Ya no está habilitada para ${AgentIdentity.current} o cambió. No se ejecutó nada.")
       report(context, proposal.id, AckEntry(AckKind.ERROR, proposal.order, "la rutina ya no está habilitada o cambió; no se ejecutó nada."))
       return
     }
@@ -1146,7 +1076,7 @@ object InstinctProposalCenter {
     if (run.finished) InstinctTrust.record(context, InstinctCategory.RUTINAS, TrustEvent.EJECUTADA)
     InstinctProposalIntake.diagnose(if (run.finished) InstinctProposalIntake.Diagnosis.EXECUTED else InstinctProposalIntake.Diagnosis.FAILED,
       run.summary.takeUnless { run.finished })
-    notifyResult(context, proposal, if (run.finished) "Instinct hizo: rutina ${routine.name}" else "Instinct pidió: rutina ${routine.name}", run.summary, undo)
+    notifyResult(context, proposal, if (run.finished) "${AgentIdentity.current} hizo: rutina ${routine.name}" else "${AgentIdentity.current} pidió: rutina ${routine.name}", run.summary, undo)
     sendReply(context, proposal.id, entry, durable)
   }
 
@@ -1169,8 +1099,8 @@ object InstinctProposalCenter {
     report(context, proposal.id, AckEntry(AckKind.ERROR, proposal.order, reason), proposal.executionId, ExecutionState.CANCELLED)
     cancelNotification(context, proposal.id)
     InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.REFUSED)
-    notifyResult(context, proposal, "Instinct pidió: ${proposal.summary}",
-      "No se ejecutó: elegiste que Instinct nunca haga esto. Podés cambiarlo en Ajustes → Propuestas de Instinct → Autonomía.")
+    notifyResult(context, proposal, "${AgentIdentity.current} pidió: ${proposal.summary}",
+      "No se ejecutó: elegiste que ${AgentIdentity.current} nunca haga esto. Podés cambiarlo en Ajustes → Propuestas de ${AgentIdentity.current} → Autonomía.")
   }
 
   private fun askConfirmation(context: Context, proposal: ProposalBook.Proposal, reason: String) {
@@ -1243,12 +1173,12 @@ object InstinctProposalCenter {
     if (!manager.areNotificationsEnabled()) return false
     manager.createNotificationChannel(
       if (channel == InstinctQuestionNotifications.CHANNEL) NotificationChannel(channel, "Insto · preguntas", NotificationManager.IMPORTANCE_HIGH)
-      else if (channel == ACTIONS_CHANNEL_ID) NotificationChannel(ACTIONS_CHANNEL_ID, "Insto · acciones de Instinct", NotificationManager.IMPORTANCE_DEFAULT).apply {
-        description = "Avisos de lo que Insto hizo cuando Instinct se lo pidió."
-      } else if (channel == CHANNEL_ID) NotificationChannel(CHANNEL_ID, "Insto · propuestas de Instinct", NotificationManager.IMPORTANCE_HIGH).apply {
-        description = "Acciones que Instinct te propone. Ninguna se ejecuta sin que la confirmes."
+      else if (channel == ACTIONS_CHANNEL_ID) NotificationChannel(ACTIONS_CHANNEL_ID, "Insto · acciones de ${AgentIdentity.current}", NotificationManager.IMPORTANCE_DEFAULT).apply {
+        description = "Avisos de lo que Insto hizo cuando ${AgentIdentity.current} se lo pidió."
+      } else if (channel == CHANNEL_ID) NotificationChannel(CHANNEL_ID, "Insto · propuestas de ${AgentIdentity.current}", NotificationManager.IMPORTANCE_HIGH).apply {
+        description = "Acciones que ${AgentIdentity.current} te propone. Ninguna se ejecuta sin que la confirmes."
       } else NotificationChannel(NOTICE_CHANNEL_ID, "Insto · avisos de propuestas", NotificationManager.IMPORTANCE_LOW).apply {
-        description = "Avisos discretos cuando Instinct propone algo que Insto no entiende."
+        description = "Avisos discretos cuando ${AgentIdentity.current} propone algo que Insto no entiende."
       })
     return true
   }
@@ -1269,9 +1199,9 @@ object InstinctProposalCenter {
         .putExtra(EXTRA_PROPOSAL_TOKEN, proposal.token),
       PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     val remaining = (ProposalBook.TTL_MILLIS - (clock() - proposal.createdAt)).coerceAtLeast(1_000L)
-    val title = "Instinct propone: ${proposal.summary}"
+    val title = "${AgentIdentity.current} propone: ${proposal.summary}"
     val public = builder(context).setSmallIcon(android.R.drawable.ic_dialog_info)
-      .setContentTitle("Instinct propone una acción").setContentText("Desbloqueá el teléfono para revisarla.").build()
+      .setContentTitle("${AgentIdentity.current} propone una acción").setContentText("Desbloqueá el teléfono para revisarla.").build()
     val notification = builder(context).setSmallIcon(android.R.drawable.ic_dialog_info)
       .setContentTitle(title)
       .setContentText(listOfNotNull(reason, "Confirmá para hacerlo. Vence en 10 minutos.").joinToString(" "))
@@ -1294,7 +1224,7 @@ object InstinctProposalCenter {
   private fun notifyResult(context: Context, proposal: ProposalBook.Proposal, title: String, text: String, undo: UndoBook.Entry? = null) {
     if (!canNotify(context, ACTIONS_CHANNEL_ID)) return
     val public = builder(context, ACTIONS_CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info)
-      .setContentTitle("Instinct usó Insto").build()
+      .setContentTitle("${AgentIdentity.current} usó Insto").build()
     val notification = builder(context, ACTIONS_CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info)
       .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
       .setVisibility(Notification.VISIBILITY_PRIVATE).setPublicVersion(public)
@@ -1354,7 +1284,7 @@ object InstinctProposalCenter {
     val notification = builder(context, ACTIONS_CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info)
       .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
       .setVisibility(Notification.VISIBILITY_PRIVATE)
-      .setPublicVersion(builder(context, ACTIONS_CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Instinct usó Insto").build())
+      .setPublicVersion(builder(context, ACTIONS_CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("${AgentIdentity.current} usó Insto").build())
       .setContentIntent(PendingIntent.getActivity(context, (planId.hashCode() and 0xFFFF),
         Intent(context, com.example.MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
       .setAutoCancel(true).build()
@@ -1368,7 +1298,7 @@ object InstinctProposalCenter {
     val notification = builder(context, ACTIONS_CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info)
       .setContentTitle(title).setContentText(text).setStyle(Notification.BigTextStyle().bigText(text))
       .setVisibility(Notification.VISIBILITY_PRIVATE)
-      .setPublicVersion(builder(context, ACTIONS_CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("Instinct usó Insto").build())
+      .setPublicVersion(builder(context, ACTIONS_CHANNEL_ID).setSmallIcon(android.R.drawable.ic_dialog_info).setContentTitle("${AgentIdentity.current} usó Insto").build())
       .setAutoCancel(true).build()
     runCatching { context.getSystemService(NotificationManager::class.java).notify(SCHEDULED_BASE + (order.id.hashCode() and 0xFFFF), notification) }
   }
@@ -1386,7 +1316,7 @@ object InstinctProposalCenter {
     runCatching { context.getSystemService(NotificationManager::class.java).notify(NOT_UNDERSTOOD_ID, notification) }
   }
 
-  const val NOT_UNDERSTOOD = "Instinct propuso algo que no entiendo"
+  const val NOT_UNDERSTOOD = "el agente propuso algo que no entiendo"
 
   fun cancelNotification(context: Context, id: Long) {
     runCatching { context.getSystemService(NotificationManager::class.java)?.cancel(NOTIFICATION_BASE + id.toInt()) }
