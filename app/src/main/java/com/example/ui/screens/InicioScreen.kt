@@ -181,6 +181,9 @@ fun InicioScreen(
       tabRequest.value = null
     }
   }
+  // 1.68.0: «Ver todo», a row of «Ahora» or a notification opens a conversation with the Dot in the agent's tab.
+  val dotRequest by com.example.phone.DotReplies.openRequest.collectAsStateWithLifecycle()
+  LaunchedEffect(dotRequest) { if (dotRequest != null) select(InicioTab.INSTINCT) }
   var query by rememberSaveable { mutableStateOf("") }
   var searching by rememberSaveable { mutableStateOf(false) }
   var destination by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1040,6 +1043,27 @@ private fun InstinctSection(
         Modifier.heightIn(min = 48.dp).padding(vertical = 16.dp))
       else if (shown != null) InstinctStatusLine(shown, clock) { onOpenSettings(SettingsKeys.PROPOSALS) }
       if (failed) InicioDescription("No se pudieron actualizar los datos de ${com.example.phone.AgentIdentity.current}.")
+    }
+  }
+  // 1.68.0: the conversations with the Dot, the most recent first; what was already here stays below, as it was.
+  val chats by com.example.phone.DotReplies.chats.collectAsStateWithLifecycle()
+  LaunchedEffect(active, resumed) { if (active) withContext(Dispatchers.IO) { com.example.phone.DotReplies.load(context) } }
+  var openChat by rememberSaveable { mutableStateOf<String?>(null) }
+  val chatRequest by com.example.phone.DotReplies.openRequest.collectAsStateWithLifecycle()
+  LaunchedEffect(chatRequest, active) {
+    val id = chatRequest ?: return@LaunchedEffect
+    if (!active) return@LaunchedEffect
+    openChat = id
+    com.example.phone.DotReplies.openRequest.value = null
+  }
+  openChat?.let { id -> DotChatSheet(id) { openChat = null } }
+  if (chats.isNotEmpty()) {
+    rows.section("dot_chats_header") { number ->
+      SectionLabel("CONVERSACIONES", InicioText.count(chats.count { it.waiting }) { if (it == 1) "1 esperando" else "$it esperando" },
+        number = number)
+    }
+    chats.forEach { chat ->
+      rows.row("dot_chat:${chat.id}", gap = false) { DotChatRow(chat, clock) { openChat = chat.id } }
     }
   }
   if (shown == null) {
