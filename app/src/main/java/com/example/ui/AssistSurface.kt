@@ -101,6 +101,13 @@ fun AssistSurface(
       viewModel.sendFloatingAudio(host.onDispatched)
     }
   }
+  // 1.68.0: a conversation with the agent asked to open («Ver todo», the «Ahora» row of a late answer) lives in
+  // Inicio's agent tab: from the pill, Inicio opens first and takes the request.
+  val chatRequest by com.example.phone.DotReplies.openRequest.collectAsStateWithLifecycle()
+  val chatRequestAtOpen = remember { com.example.phone.DotReplies.openRequest.value }
+  LaunchedEffect(chatRequest, layout) {
+    if (chatRequest != null && chatRequest != chatRequestAtOpen && layout == PanelLayout.PILL) onExpand?.invoke()
+  }
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   LaunchedEffect(lifecycle, state.openSettings) {
     val target = state.openSettings ?: return@LaunchedEffect
@@ -174,7 +181,16 @@ fun AssistSurface(
         onContextChip = viewModel::tapContextChip, onContextKeep = viewModel::keepContextChip,
         onContextDiscard = viewModel::discardContextChip, onContextCorrect = viewModel::correctContextChip,
         routine = com.example.ui.components.RoutineDraftActions(onRename = viewModel::renameRoutineDraft,
-          onToggle = viewModel::toggleRoutineDraftStep, onSave = viewModel::saveRoutineDraft, onCancel = viewModel::cancelRoutineDraft)),
+          onToggle = viewModel::toggleRoutineDraftStep, onSave = viewModel::saveRoutineDraft, onCancel = viewModel::cancelRoutineDraft),
+        agent = com.example.ui.components.AgentReplyActions(
+          onClose = viewModel::closeAgentReply,
+          // «Ver todo»: the conversation in Inicio's agent tab; from the pill, Inicio opens first.
+          onSeeAll = { id -> com.example.phone.DotReplies.openRequest.value = id },
+          onNewTopic = viewModel::toggleAgentNewTopic,
+          onOpenInSlack = { ts, thread ->
+            com.example.BackgroundScope.executor.execute { com.example.phone.DotReplies.openInSlack(context, ts, thread) }
+          },
+          onChip = viewModel::openAgentChip)),
       hasAudioPermission = hasMic.value,
       autoSendEnabled = autoSendEnabled,
       autoFocusText = autoFocusText,

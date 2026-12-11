@@ -79,6 +79,8 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
           refresh()
         }
       }
+      // 1.68.0: the conversation, in Inicio's agent tab (the pill hands off to Inicio first).
+      NowStrip.Kind.REPLY -> item.detail?.let { id -> com.example.phone.DotReplies.openRequest.value = id }
       NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> item.detail?.let { id ->
         scope.launch {
           val line = withContext(Dispatchers.IO) { NowStripSources.pauseReminder(app, id) }

@@ -37,11 +37,20 @@ sealed interface AgentDelivery {
   }
 }
 
+/** 1.68.0: what [AgentTransport.sendRequest] returns: the panel's line and the outbox's id of the request. */
+data class AgentRequest(val delivery: AgentDelivery, val outboxId: String?)
+
 /** The one way out to the agent: text, files and «Abrir el chat». Every output point goes through it. */
 interface AgentTransport {
   fun configured(context: Context): Boolean
   suspend fun send(context: Context, text: String): AgentDelivery
   suspend fun sendFile(context: Context, file: File, name: String, mimeType: String, comment: String?): AgentDelivery
+  /**
+   * 1.68.0: a request of text from an open panel, in [threadTs] when it answers the Dot there. Besides what [send]
+   * says, the outbox's id of the request, so the panel can wait for the answer; null when nothing was kept.
+   */
+  suspend fun sendRequest(context: Context, text: String, threadTs: String? = null): AgentRequest = AgentRequest(send(context, text), null)
+
   /** Opens the conversation with the agent; [prepared] goes to the clipboard first. False when nothing could open. */
   fun openChat(context: Context, prepared: String? = null): Boolean
 
@@ -60,6 +69,12 @@ object SlackAgentTransport : AgentTransport {
 
   override suspend fun send(context: Context, text: String): AgentDelivery =
     deliver(context) { DotOutbox.enqueue(it, DotOutboxItem.Kind.REQUEST, text) }
+
+  override suspend fun sendRequest(context: Context, text: String, threadTs: String?): AgentRequest {
+    val id = java.util.concurrent.atomic.AtomicReference<String?>(null)
+    val delivery = deliver(context) { app -> DotOutbox.enqueue(app, DotOutboxItem.Kind.REQUEST, text, threadTs = threadTs)?.also { id.set(it.id) } }
+    return AgentRequest(delivery, id.get().takeIf { delivery.ok })
+  }
 
   override suspend fun sendFile(context: Context, file: File, name: String, mimeType: String, comment: String?): AgentDelivery =
     deliver(context) { DotOutbox.enqueue(it, DotOutboxItem.Kind.FILE, comment, source = file, fileName = name, mimeType = mimeType) }

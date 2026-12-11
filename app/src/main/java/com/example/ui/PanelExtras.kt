@@ -42,4 +42,6 @@ data class PanelExtrasCallbacks(
   val onContextCorrect: (ContextChip, String) -> Unit = { _, _ -> },
   /** «Guardá eso como…» (1.48.0): the card's name, a step's box, «Guardar» and «Cancelar». */
   val routine: com.example.ui.components.RoutineDraftActions = com.example.ui.components.RoutineDraftActions(),
+  /** 1.68.0: the Dot's answer on the card. */
+  val agent: com.example.ui.components.AgentReplyActions = com.example.ui.components.AgentReplyActions(),
 )

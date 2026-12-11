@@ -895,7 +895,7 @@ La copia de referencia, sin rutinas, está en [`instinct-catalog.txt`](instinct-
 
 Cada opción vincula una acción de la lista blanca que se puede ejecutar sin interfaz, como volumen, linterna, silencio, No molestar o controles multimedia. Se aplican los mismos plazos, cupos y ajustes de Preguntas que para `preguntar`. Si la categoría de la acción está en Confirmar, el toque de la opción ya es esa confirmación. Si el permiso falta o la categoría pasó a Nunca, Insto registra el resultado y no vuelve a pedir confirmación. La respuesta y el resultado van a la bitácora como filas con IDs de ejecución distintos. El resultado incluye el ID de la pregunta para vincularlos.
 
-Por defecto, en la pantalla bloqueada se ve un aviso genérico sin el texto ni los botones. «Mostrar preguntas en la pantalla bloqueada» permite verlos si la configuración de notificaciones de Android lo permite.
+Por defecto, en la pantalla bloqueada se ve un aviso genérico sin el texto ni los botones. «Mostrar el contenido del agente con el teléfono bloqueado» (así se llama desde 1.68.0; también vale para las respuestas del agente en Insto) permite verlos si la configuración de notificaciones de Android lo permite.
 
 ### Automatizar por condiciones del teléfono
 

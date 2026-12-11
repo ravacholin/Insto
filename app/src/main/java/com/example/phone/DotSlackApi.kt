@@ -164,17 +164,37 @@ data class SlackMessage(
   val replyCount: Int = 0,
   /** `metadata.event_payload.id` when Insto sent it. */
   val instoId: String? = null,
+  /** 1.68.0: the names of the files attached (`files[].name`), never their content. */
+  val files: List<String> = emptyList(),
 ) {
   companion object {
     fun from(o: JSONObject): SlackMessage? {
+      // 1.68.0: an edit or a deletion event is read as the message it changes, marked edited: the inbox drops it as
+      // EDITED (it never runs), the answers shown in Insto replace or remove that message.
+      val subtype = o.optString("subtype")
+      if (subtype == "message_changed") {
+        val inner = o.optJSONObject("message") ?: return null
+        return from(inner)?.copy(subtype = subtype, edited = true)
+      }
+      if (subtype == "message_deleted") {
+        val deleted = o.optString("deleted_ts").takeIf { it.isNotEmpty() } ?: return null
+        val previous = o.optJSONObject("previous_message")
+        return SlackMessage(deleted, previous?.optString("user")?.takeIf { it.isNotEmpty() },
+          previous?.optString("bot_id")?.takeIf { it.isNotEmpty() }, subtype, "", true,
+          previous?.optString("thread_ts")?.takeIf { it.isNotEmpty() })
+      }
       val ts = o.optString("ts").takeIf { it.isNotEmpty() } ?: return null
       val payload = o.optJSONObject("metadata")?.takeIf { it.optString("event_type") == SlackApi.EVENT_TYPE }
         ?.optJSONObject("event_payload")
       return SlackMessage(ts, o.optString("user").takeIf { it.isNotEmpty() }, o.optString("bot_id").takeIf { it.isNotEmpty() },
         o.optString("subtype").takeIf { it.isNotEmpty() }, o.optString("text"), o.has("edited"),
         o.optString("thread_ts").takeIf { it.isNotEmpty() }, o.optString("latest_reply").takeIf { it.isNotEmpty() },
-        o.optInt("reply_count"), payload?.optString("id")?.takeIf { it.isNotEmpty() })
+        o.optInt("reply_count"), payload?.optString("id")?.takeIf { it.isNotEmpty() },
+        o.optJSONArray("files")?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.let(::fileName) } }.orEmpty())
     }
+
+    private fun fileName(o: JSONObject): String? =
+      listOf("title", "name").map { o.optString(it).trim() }.firstOrNull { it.isNotEmpty() }?.take(120)
   }
 }
 
@@ -259,6 +279,10 @@ class SlackApi(
   fun replies(channel: String, threadTs: String, oldest: String?): Result<Page> =
     call("conversations.replies", query = mapOf("channel" to channel, "ts" to threadTs, "oldest" to oldest, "limit" to "100",
       "inclusive" to "false"), parse = ::page)
+
+  /** 1.68.0: the permalink of a message, for «Abrir en Slack» when the app's deep link cannot open. */
+  fun permalink(channel: String, ts: String): Result<String> =
+    call("chat.getPermalink", query = mapOf("channel" to channel, "message_ts" to ts)) { it.getString("permalink") }
 
   fun uploadUrl(name: String, length: Long): Result<Upload> =
     call("files.getUploadURLExternal", post = true, form = mapOf("filename" to name, "length" to length.toString())) {

@@ -183,8 +183,26 @@ object DotSlackInbox {
     data object Off : Result
   }
 
-  /** One read of the DM and the open threads. Blocking: a worker thread only. */
-  fun read(context: Context): Result = synchronized(lock) {
+  /**
+   * 1.68.0: one read now for the live wait of an answer ([DotReplies]): the history and [root]'s thread, without the
+   * usual spacing (the wait sets its own, every 3 to 5 s), never while Slack asked to wait. Blocking: a worker thread.
+   */
+  fun readLive(context: Context, root: String?): Result {
+    if (SystemClock.elapsedRealtime() < blockedUntil) return Result.Off
+    lastReadAt = SystemClock.elapsedRealtime()
+    return read(context, live = root)
+  }
+
+  /** Slack caps this app's reads (one a minute): the live wait of an answer does not start. */
+  fun restricted(context: Context): Boolean = DotSlackSettings(context).status().restricted
+
+  /**
+   * One read of the DM and the open threads. Blocking: a worker thread only. 1.68.0: the same read hands the Dot's
+   * messages to [DotReplies] (one read for orders and answers); the history goes back to the oldest request an answer
+   * outside the thread may still match, and a request's thread is read from its root, so edits and deletions show.
+   * Neither changes the orders: what is not after the cursor is [DotInboxFilter.Skip.SEEN].
+   */
+  fun read(context: Context, live: String? = null): Result = synchronized(lock) {
     val app = context.applicationContext
     if (!InstinctProposalSettings(app).isEnabled() || blocker(app) != null) return Result.Off
     val settings = DotSlackSettings(app)
@@ -192,25 +210,38 @@ object DotSlackInbox {
     val slack = api(app)
     val cursor = settings.cursor() ?: SlackText.ts(clock()).also(settings::setCursor)
     val candidates = LinkedHashMap<String, Pair<SlackMessage, String?>>()
-    val history = when (val page = slack.history(config.channelId, cursor)) {
+    val answersFrom = runCatching { DotReplies.historyFrom(app) }.getOrNull()
+    val oldest = listOfNotNull(cursor, answersFrom).minWithOrNull(SlackText::compareTs) ?: cursor
+    val history = when (val page = slack.history(config.channelId, oldest)) {
       is SlackApi.Result.Ok -> page.value
       is SlackApi.Result.Err -> return failed(app, page.error)
     }
     // Apps outside the workspace's own get at most 15 objects per read: then once a minute is enough.
     val restricted = history.hasMore && history.messages.size <= 15
     history.messages.forEach { candidates[it.ts] = it to null }
-    for (thread in settings.threads(clock())) {
+    val requestRoots = runCatching { DotReplies.threadRoots(app) }.getOrDefault(emptySet())
+    val threadReads = HashMap<String, Pair<List<SlackMessage>, Boolean>>()
+    val threads = (settings.threads(clock()) + listOfNotNull(live)).distinct()
+    for (thread in threads) {
       val parent = history.messages.firstOrNull { it.ts == thread }
-      // A parent in this page says whether its thread moved; one outside it is read at most once a minute.
-      if (parent != null) {
-        if (parent.latestReply == null || SlackText.compareTs(parent.latestReply, cursor) <= 0) continue
-      } else {
-        val last = threadReadAt[thread]
-        if (last != null && SystemClock.elapsedRealtime() - last < RESTRICTED_SPACING_MILLIS) continue
+      // A parent in this page says whether its thread moved; one outside it is read at most once a minute. The thread
+      // the live wait watches is read every time.
+      if (thread != live) {
+        if (parent != null) {
+          if (parent.latestReply == null || SlackText.compareTs(parent.latestReply, cursor) <= 0) continue
+        } else {
+          val last = threadReadAt[thread]
+          if (last != null && SystemClock.elapsedRealtime() - last < RESTRICTED_SPACING_MILLIS) continue
+        }
       }
       threadReadAt[thread] = SystemClock.elapsedRealtime()
-      when (val replies = slack.replies(config.channelId, thread, cursor)) {
-        is SlackApi.Result.Ok -> replies.value.messages.filter { it.ts != thread }.forEach { candidates.putIfAbsent(it.ts, it to thread) }
+      val from = if (thread in requestRoots) thread else cursor
+      when (val replies = slack.replies(config.channelId, thread, from)) {
+        is SlackApi.Result.Ok -> {
+          val messages = replies.value.messages.filter { it.ts != thread }
+          messages.forEach { candidates.putIfAbsent(it.ts, it to thread) }
+          if (thread in requestRoots) threadReads[thread] = messages to !replies.value.hasMore
+        }
         is SlackApi.Result.Err -> if (replies.error.code == SlackError.RATE_LIMITED) return failed(app, replies.error)
       }
     }
@@ -232,6 +263,8 @@ object DotSlackInbox {
     }
     DotInboxFilter.advance(cursor, handled)?.takeIf { it != cursor }?.let(settings::setCursor)
     settings.updateStatus { it.copy(inboxAt = clock(), inboxError = null, restricted = restricted) }
+    // The answers shown in Insto: after the orders, from the same read. It never runs or admits anything.
+    DotReplies.ingest(app, config, DotReplies.Reads(history.messages, oldest, !history.hasMore, threadReads))
     return Result.Done(accepted)
   }
 

@@ -14,7 +14,9 @@ import java.util.TimeZone
 object NowStrip {
   enum class Kind { TIMER, MODE, PENDING, PLACE_REMINDER, STATE_REMINDER, SCENE, STOPWATCH,
     /** 1.67.0: a send to the agent that Slack has not accepted yet ([com.example.phone.DotOutbox]). */
-    OUTBOX }
+    OUTBOX,
+    /** 1.68.0: the agent answered while Insto was not waiting ([com.example.phone.DotReplies]); [Item.since] is when. */
+    REPLY }
 
   /** A scene without a duration (1.45.0): on until it is ended. */
   const val OPEN_ENDED = Long.MAX_VALUE
@@ -128,6 +130,7 @@ object NowStrip {
     var pendingDone = false
     var remindersDone = false
     var outboxDone = false
+    var repliesDone = false
     for (item in shown) when (item.kind) {
       Kind.TIMER -> pieces += Piece(item.paused?.let { Segment("Timer pausado ${time(item, now)}") }
         ?: Segment("Timer", countdownUntil = item.until), 1)
@@ -145,6 +148,11 @@ object NowStrip {
         outboxDone = true
         val n = shown.count { it.kind == Kind.OUTBOX }
         pieces += Piece(Segment("$n en cola"), n)
+      }
+      Kind.REPLY -> if (!repliesDone) {
+        repliesDone = true
+        val n = shown.count { it.kind == Kind.REPLY }
+        pieces += Piece(Segment(if (n == 1) item.label else "$n respuestas"), n)
       }
       Kind.PLACE_REMINDER, Kind.STATE_REMINDER -> if (!remindersDone) {
         remindersDone = true
@@ -179,7 +187,19 @@ object NowStrip {
     Kind.SCENE -> if (item.until == OPEN_ENDED) "${item.label} activo" else "${item.label} hasta las ${clock(item.until, zone)}"
     Kind.PENDING -> "Pendiente: ${item.label}"
     Kind.OUTBOX -> "En cola: ${item.label}"
+    Kind.REPLY -> "${item.label} · ${ago(item.since ?: now, now)}"
     Kind.PLACE_REMINDER, Kind.STATE_REMINDER -> item.label
+  }
+
+  /** «hace 4 min», «hace 1 h 10 min»: since an agent's answer arrived. */
+  fun ago(at: Long, now: Long): String {
+    val minutes = ((now - at).coerceAtLeast(0)) / 60_000
+    return when {
+      minutes < 1 -> "recién"
+      minutes < 60 -> "hace $minutes min"
+      minutes % 60 == 0L -> "hace ${minutes / 60} h"
+      else -> "hace ${minutes / 60} h ${minutes % 60} min"
+    }
   }
 
   /** What «¿qué tengo puesto?» reads aloud: up to [SPOKEN_MAX] things, then «y N más». */

@@ -672,6 +672,10 @@ fun AssistOverlayScreen(
           }
         }
 
+        // 1.68.0: «<nombre> respondió» while something else is on the panel; a touch shows the answer.
+        state.agentChip?.let { chip ->
+          com.example.ui.components.AgentReplyChipView(chip.label, extras.agent.onChip)
+        }
         StatusSpace(
           modifier = Modifier.block(1),
           state = state,
@@ -1133,6 +1137,8 @@ private sealed interface StatusContent {
   data class Result(val card: com.example.phone.ActionResultCard) : StatusContent
   data class Answer(val answer: com.example.phone.InfoAnswer) : StatusContent
   data class Notes(val card: com.example.ui.NotesCard) : StatusContent
+  /** 1.68.0: the Dot's answer (or its wait) for the request sent from this panel. */
+  data class Agent(val card: com.example.ui.AgentReplyCard) : StatusContent
   data class Info(val line: String, val detail: String?, val wave: Boolean, val phase: AssistPhase? = null) : StatusContent
 }
 
@@ -1168,6 +1174,10 @@ internal fun shownAnswer(state: FloatingAssistantState): com.example.phone.InfoA
 /** The list or the notes are on screen (1.40.0): idle, and the status still is the card's sentence. */
 internal fun shownNotes(state: FloatingAssistantState): com.example.ui.NotesCard? =
   state.notes?.takeIf { state.mode == FloatingMode.IDLE && state.error == null && state.status == it.spoken }
+
+/** 1.68.0: the Dot's card is on screen: idle, or writing under it (the field answers in its thread). */
+internal fun shownAgentReply(state: FloatingAssistantState): com.example.ui.AgentReplyCard? =
+  state.agentReply?.takeIf { state.mode == FloatingMode.IDLE || state.mode == FloatingMode.TYPING }
 
 /** The result card is on screen: nothing new is being captured or worked on. */
 internal fun showsResult(state: FloatingAssistantState): Boolean = state.resultCard != null &&
@@ -1223,6 +1233,7 @@ private fun StatusSpace(
     ?: state.error?.let { StatusContent.Error(it) }
     ?: shownAnswer(state)?.let { StatusContent.Answer(it) }
     ?: shownNotes(state)?.let { StatusContent.Notes(it) }
+    ?: shownAgentReply(state)?.let { StatusContent.Agent(it) }
     // «Seguir escuchando» (1.40.0): its own line while the microphone reopened by itself; a touch closes it.
     ?: StatusContent.Info("Te sigo escuchando…", "Decí lo que sigue o tocá para cerrar.", true, AssistPhase.LISTENING)
       .takeIf { state.followUp && state.mode == FloatingMode.LISTENING }
@@ -1263,6 +1274,8 @@ private fun StatusSpace(
         // By list, not by card (1.42.0): a toggle or an undo updates the same card in place, so the strike can be seen
         // drawing; a new card id each change used to slide the whole card in again.
         is StatusContent.Notes -> "notes:${it.card.listKey ?: "-"}"
+        // By conversation: a new answer grows the same card in place instead of sliding a new one in.
+        is StatusContent.Agent -> "agent:${it.card.chatId}"
       }
     },
     label = "overlay_status",
@@ -1298,6 +1311,7 @@ private fun StatusSpace(
         onClose = onClose,
       )
       is StatusContent.Answer -> AnswerCard(answer = shown.answer, onClose = onClose, onAction = onInfoAction)
+      is StatusContent.Agent -> com.example.ui.components.AgentReplyCardView(shown.card, extras.agent)
       is StatusContent.Error -> Surface(
         shape = MaterialTheme.shapes.medium, color = colors.errorContainer, contentColor = colors.onErrorContainer,
         modifier = Modifier.fillMaxWidth().shakeOn(shown.message).testTag("overlay_error"),

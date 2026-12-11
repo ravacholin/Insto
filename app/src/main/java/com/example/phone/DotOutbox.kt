@@ -286,6 +286,8 @@ object DotOutbox {
     if (item.state == DotOutboxItem.State.SENT) {
       // The agent may answer in the thread of what Insto sent: its replies are read for a day.
       (item.threadTs ?: item.ts)?.let { settings.rememberThread(it) }
+      // 1.68.0: a request's wait for the Dot's answer learns its `ts` (and its thread).
+      if (item.kind == DotOutboxItem.Kind.REQUEST) item.ts?.takeIf { it.isNotBlank() }?.let { DotReplies.confirmed(app, item.id, it) }
       if (item.kind.request) DotSlackInbox.afterSend(app)
     }
     return item
