@@ -49,7 +49,7 @@ object DotQuestionReply {
       val question = InstinctQuestion.decode(record.command, record.deadline) ?: return
       val response = record.result ?: return
       DotOutbox.enqueue(app, DotOutboxItem.Kind.ANSWER, text(question.text, response), threadTs = thread.ts,
-        logMessage = record.logMessage)
+        logMessage = record.logMessage, channel = thread.channel)
     }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.BITACORA, it) }
   }
 }
@@ -102,7 +102,7 @@ object DotSlackInbox {
   private const val FOLLOW_FOR_MILLIS = 3 * 60_000L
 
   internal var clock: () -> Long = System::currentTimeMillis
-  internal var api: (Context) -> SlackApi = { context -> SlackApi({ DotSlackSettings(context).token() }) }
+  internal var api: (Context) -> SlackPort = { context -> SlackApi({ DotSlackSettings(context).token() }) }
   private val lock = Any()
   @Volatile private var lastReadAt = 0L
   @Volatile private var blockedUntil = 0L
@@ -183,61 +183,52 @@ object DotSlackInbox {
     data object Off : Result
   }
 
-  /** One read of the DM and the open threads. Blocking: a worker thread only. */
+  /**
+   * One read of the conversation and the open threads ([DotInboxRound], 1.70.0). Blocking: a worker thread only.
+   * Every message read is decided and, when accepted, admitted in the journal before the state moves; if the
+   * journal fails, nothing moves and the next read sees the same messages (the journal never runs one twice).
+   */
   fun read(context: Context): Result = synchronized(lock) {
     val app = context.applicationContext
     if (!InstinctProposalSettings(app).isEnabled() || blocker(app) != null) return Result.Off
     val settings = DotSlackSettings(app)
     val config = settings.config() ?: return Result.Off
-    val slack = api(app)
-    val cursor = settings.cursor() ?: SlackText.ts(clock()).also(settings::setCursor)
-    val candidates = LinkedHashMap<String, Pair<SlackMessage, String?>>()
-    val history = when (val page = slack.history(config.channelId, cursor)) {
-      is SlackApi.Result.Ok -> page.value
-      is SlackApi.Result.Err -> return failed(app, page.error)
+    val state = settings.readState(config.channelId, clock())
+    val budget = if (settings.status().restricted) DotInboxRound.Budget.RESTRICTED else DotInboxRound.Budget.NORMAL
+    val outcome = DotInboxRound.run(api(app), state, settings.threads(clock()), budget, clock(),
+      InstinctMailboxSignature.MAX_AGE_MILLIS) { thread ->
+      val last = threadReadAt[thread]
+      last == null || SystemClock.elapsedRealtime() - last >= RESTRICTED_SPACING_MILLIS
     }
-    // Apps outside the workspace's own get at most 15 objects per read: then once a minute is enough.
-    val restricted = history.hasMore && history.messages.size <= 15
-    history.messages.forEach { candidates[it.ts] = it to null }
-    for (thread in settings.threads(clock())) {
-      val parent = history.messages.firstOrNull { it.ts == thread }
-      // A parent in this page says whether its thread moved; one outside it is read at most once a minute.
-      if (parent != null) {
-        if (parent.latestReply == null || SlackText.compareTs(parent.latestReply, cursor) <= 0) continue
-      } else {
-        val last = threadReadAt[thread]
-        if (last != null && SystemClock.elapsedRealtime() - last < RESTRICTED_SPACING_MILLIS) continue
-      }
-      threadReadAt[thread] = SystemClock.elapsedRealtime()
-      when (val replies = slack.replies(config.channelId, thread, cursor)) {
-        is SlackApi.Result.Ok -> replies.value.messages.filter { it.ts != thread }.forEach { candidates.putIfAbsent(it.ts, it to thread) }
-        is SlackApi.Result.Err -> if (replies.error.code == SlackError.RATE_LIMITED) return failed(app, replies.error)
-      }
-    }
-    val handled = ArrayList<String>()
+    outcome.threadsRead.forEach { threadReadAt[it] = SystemClock.elapsedRealtime() }
     val seen = HashSet<String>()
     var accepted = 0
     val now = clock()
-    for ((message, thread) in candidates.values.sortedWith { a, b -> SlackText.compareTs(a.first.ts, b.first.ts) }) {
-      when (val decision = DotInboxFilter.decide(message, config, cursor, now, seen)) {
+    for (candidate in outcome.candidates) {
+      val message = candidate.message
+      when (val decision = DotInboxFilter.decide(message, config, candidate.after, now, seen)) {
         is DotInboxFilter.Decision.Drop -> diagnoseDrop(decision.why)
         is DotInboxFilter.Decision.Accept -> {
-          // Admitted first: a failure to record it stops the round and the cursor stays before it.
-          if (!admit(app, SlackThread(config.channelId, thread ?: message.ts), message.ts, decision.orders)) break
+          // Admitted first: a failure to record it leaves the state where it was.
+          if (!admit(app, SlackThread(config.channelId, candidate.thread ?: message.ts), message.ts, decision.orders)) {
+            return failed(app, SlackError(SlackError.JOURNAL))
+          }
           accepted++
         }
       }
       seen += message.ts
-      handled += message.ts
     }
-    DotInboxFilter.advance(cursor, handled)?.takeIf { it != cursor }?.let(settings::setCursor)
+    if (outcome.state != state) settings.writeState(outcome.state)
+    // Slack's cap for apps outside the workspace shows as a short page with more, or as a 429.
+    val restricted = outcome.restricted || outcome.error?.code == SlackError.RATE_LIMITED
+    outcome.error?.let { return failed(app, it, restricted) }
     settings.updateStatus { it.copy(inboxAt = clock(), inboxError = null, restricted = restricted) }
     return Result.Done(accepted)
   }
 
-  private fun failed(app: Context, error: SlackError): Result {
+  private fun failed(app: Context, error: SlackError, restricted: Boolean? = null): Result {
     error.retryAfterSeconds?.let { blockedUntil = SystemClock.elapsedRealtime() + it * 1000 }
-    DotSlackSettings(app).updateStatus { it.copy(inboxAt = clock(), inboxError = error.code) }
+    DotSlackSettings(app).updateStatus { it.copy(inboxAt = clock(), inboxError = error.code, restricted = restricted ?: it.restricted) }
     return Result.Failed(error)
   }
 

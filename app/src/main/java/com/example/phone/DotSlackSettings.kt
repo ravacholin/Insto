@@ -115,7 +115,7 @@ class DotSlackSettings(context: Context) {
     DurableFiles.writeSetting(file(CONFIG), config.json().toString())
     if (restartsCursor(before, config) || cursor() == null) {
       setCursor(SlackText.ts(now))
-      if (before != null) DurableFiles.delete(file(THREADS))
+      if (before != null) { DurableFiles.delete(file(THREADS)); DurableFiles.delete(file(READ)) }
     }
     AgentIdentity.refresh(app)
   }
@@ -132,6 +132,27 @@ class DotSlackSettings(context: Context) {
 
   fun cursor(): String? = DurableFiles.readSetting<String?>(file(CURSOR), null) { it.trim().takeIf { ts -> SlackText.millis(ts) != null } }
   fun setCursor(ts: String) { if (SlackText.millis(ts) != null) DurableFiles.writeSetting(file(CURSOR), ts) }
+
+  /**
+   * The inbox's place in [channel] (1.70.0, [DotReadState]). A file of another conversation, a missing or unreadable
+   * one, starts from the legacy cursor (the one 1.67–1.69 kept), and from «now» without it: an update reads exactly
+   * from where the old version stopped.
+   */
+  fun readState(channel: String, now: Long = System.currentTimeMillis()): DotReadState = synchronized(DurableFiles.lockFor(file(READ))) {
+    val saved = DurableFiles.readSetting<DotReadState?>(file(READ), null) { DotReadState.from(JSONObject(it)) }
+    val legacy = cursor()
+    when {
+      saved != null && saved.channel == channel && (legacy == null || SlackText.compareTs(saved.cursor, legacy) >= 0) -> saved
+      // The legacy cursor moved on its own (a new conversation restarts it): it wins, without a gap or threads.
+      else -> DotReadState(channel, legacy ?: SlackText.ts(now).also(::setCursor))
+    }
+  }
+
+  /** Saves [state] and the legacy cursor with it (so an older version, after a downgrade, goes on from there). */
+  fun writeState(state: DotReadState) = synchronized(DurableFiles.lockFor(file(READ))) {
+    DurableFiles.writeSetting(file(READ), state.json().toString())
+    if (cursor() != state.cursor) setCursor(state.cursor)
+  }
 
   /** Threads Insto opened or answered in, with when: the inbox reads their replies for [THREAD_MILLIS]. */
   fun threads(now: Long = System.currentTimeMillis()): List<String> = synchronized(DurableFiles.lockFor(file(THREADS))) {
@@ -160,7 +181,7 @@ class DotSlackSettings(context: Context) {
   /** Forgets the agent, the DM and the token. The move ([DotMigration]) is not undone: it stays recorded. */
   fun clear() {
     clearToken()
-    listOf(CONFIG, CURSOR, THREADS, STATUS).forEach { DurableFiles.delete(file(it)) }
+    listOf(CONFIG, CURSOR, THREADS, STATUS, READ).forEach { DurableFiles.delete(file(it)) }
     AgentIdentity.refresh(app)
   }
 
@@ -169,6 +190,7 @@ class DotSlackSettings(context: Context) {
     const val CURSOR = "dot-slack-cursor"
     const val THREADS = "dot-slack-threads.json"
     const val STATUS = "dot-slack-status.json"
+    const val READ = "dot-slack-read.json"
     const val THREAD_MILLIS = 24 * 60 * 60_000L
     const val MAX_THREADS = 20
     private val STATUS_LOCK = Any()
