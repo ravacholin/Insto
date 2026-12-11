@@ -54,6 +54,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.phone.BriefingDay
@@ -220,13 +223,14 @@ private fun rememberForecast(
 
 /**
  * HOY as Inicio's front page (1.64.0): the day and date big, the current temperature in mono on the right (its digits
- * roll when it changes), the day's headline (agenda or briefing) in up to two lines and today's and tomorrow's weather
- * (or a holiday) under it. Touching it opens the whole day. Every place is kept while its datum is on its way, so
- * nothing moves when it arrives.
+ * roll when it changes), the day's headline and today's and tomorrow's weather (or a holiday) under it. Touching the
+ * date opens the whole day. Every place is kept while its datum is on its way, so nothing moves when it arrives.
  *
- * 1.65.0, an editorial cover: «JUEVES · DICIEMBRE» in mono and Fog over the day's number in displayLarge, the
- * temperature in headlineMedium mono on the same baseline at the right; TalkBack reads the date as one heading
- * («Jueves 10 de diciembre»). Under the headline, the day's 24-hour rule and, when rain is likely today, its hours.
+ * 1.67.0, an asymmetric editorial cover: «JUEVES · DICIEMBRE» spaced wide in mono over the day's number (88–110 sp);
+ * on the right, the temperature as the second dominant element (half the number, mono), the place and today's range
+ * under it. The headline says what the rest of the day looks like ([InicioCover.headline]) in headlineSmall, with its
+ * detail in Fog. While the list scrolls, the cover recedes ([scroll], read only while drawing). The weather is said
+ * once: the range on the cover, «Mañana» in a line, and «Tu día» without its «Clima» row ([InicioCover.tuDia]).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -237,6 +241,8 @@ internal fun DayHeader(
   onAction: (com.example.phone.InfoAction) -> Unit = viewModel::runInicioAction,
   /** 1.66.0: something is running; the cover yields room to AHORA (the number steps down, the agenda keeps 2). */
   activity: Boolean = false,
+  /** 1.67.0: how many pixels of the cover the list has scrolled past (0 at the top); null keeps it still. */
+  scroll: (() -> Float)? = null,
 ) {
   val reduced = rememberReducedMotion()
   var open by rememberSaveable { mutableStateOf(false) }
@@ -254,16 +260,31 @@ internal fun DayHeader(
   val agendaMax = if (activity) 2 else InicioAgenda.MAX
   val agenda = remember(shown.sources, date, now, agendaMax) { InicioAgenda.build(shown.sources, date, zone, now, agendaMax) }
   val more = remember(shown.sources, date, now, agendaMax) { InicioAgenda.hidden(shown.sources, date, zone, now, agendaMax) }
+  val todayForecast = shown.todayForecast.reply?.forecast
+  val range = remember(todayForecast) { InicioCover.range(todayForecast?.minCelsius, todayForecast?.maxCelsius) }
+  val place = remember(todayForecast) { InicioCover.shortPlace(todayForecast?.place) }
+  var coverHeight by remember { mutableIntStateOf(1) }
   Column(Modifier.fillMaxWidth()
     .then(if (reduced) Modifier else Modifier.animateContentSize(tween(InstoMotion.Short, easing = InstoMotion.Emphasized)))
     .testTag("inicio_day"), verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
-    // 1.66.0, asymmetric cover: the date (kicker over the monumental number) opens the whole day; the temperature,
-    // hung to the right on the number's baseline, opens Insto's weather card (the SMN's reading).
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+    // The asymmetric cover: the date (kicker over the monumental number) opens the whole day; the temperature, hung to
+    // the right on the number's baseline with the place and the range under it, opens Insto's weather card.
+    Row(Modifier.fillMaxWidth()
+      .onSizeChanged { coverHeight = it.height.coerceAtLeast(1) }
+      .graphicsLayer {
+        if (reduced || scroll == null) return@graphicsLayer
+        val passed = (scroll() / coverHeight).coerceIn(0f, 1f)
+        val scale = 1f - COVER_SHRINK * passed
+        scaleX = scale
+        scaleY = scale
+        alpha = 1f - COVER_FADE * passed
+        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 1f)
+      }, verticalAlignment = Alignment.Bottom) {
       Column(Modifier.weight(1f).heightIn(min = 48.dp)
         .clickable(role = Role.Button, onClickLabel = if (open) "Achicar" else "Ver el día completo") { open = !open }) {
-        Text(InicioText.dayKicker(date), style = type.labelMedium, color = InicioInk.secondary, maxLines = 1,
-          overflow = TextOverflow.Ellipsis, modifier = Modifier.clearAndSetSemantics {})
+        Text(InicioText.dayKicker(date), style = type.labelMedium.copy(letterSpacing = KICKER_SPACING),
+          color = InicioInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+          modifier = Modifier.clearAndSetSemantics {})
         Text(date.dayOfMonth.toString(), style = inicioDayNumberStyle(numberSize), color = InicioInk.primary, maxLines = 1,
           softWrap = false,
           modifier = Modifier.testTag("inicio_day_number").semantics {
@@ -271,37 +292,51 @@ internal fun DayHeader(
             contentDescription = InicioText.spokenDate(date)
           })
       }
-      Column(Modifier.heightIn(min = 48.dp).padding(bottom = 10.dp)
+      Column(Modifier.heightIn(min = 48.dp).padding(bottom = 12.dp)
         .clickable(role = Role.Button, onClickLabel = InicioLinks.weather.label) { onAction(InicioLinks.weather) }
         .testTag("inicio_weather_open"), horizontalAlignment = Alignment.End) {
-        CurrentTemperature(temperature, stale = shown.current.error != null, loading = shown.current.loading)
-        Text("SMN", style = type.labelSmall, color = InicioInk.meta, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
+        CurrentTemperature(temperature, stale = shown.current.error != null, loading = shown.current.loading,
+          size = numberSize * TEMPERATURE_RATIO)
+        place?.let {
+          Text(it.uppercase(java.util.Locale.forLanguageTag("es")), style = type.labelMedium.copy(letterSpacing = KICKER_SPACING),
+            color = InicioInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = InicioSpacing.inline).widthIn(max = 180.dp).testTag("inicio_weather_place"))
+        }
+        range?.let {
+          Text(it, style = type.labelMedium, color = InicioInk.meta, maxLines = 1,
+            modifier = Modifier.padding(top = 2.dp).testTag("inicio_weather_range"))
+        }
       }
     }
-    val headline = shown.today?.let { it.headline ?: it.label }
+    val headline = remember(shown.sources, date, now) { InicioCover.headline(shown.sources, date, zone, now) }
     // The day's headline: the event going on or next opens in the calendar; otherwise the calendar itself.
     val headlineAction = agenda.firstNotNullOfOrNull { (it as? InicioAgenda.Entry.Event)?.event }?.let(InicioLinks::event)
       ?: InicioLinks.calendar
     InicioReveal(ready = headline != null || shown.localError, placeholder = {
-      InicioPlaceholder(2, listOf(0.9f, 0.55f), type.titleLarge)
+      InicioPlaceholder(2, listOf(0.85f, 0.5f), type.headlineSmall, Modifier.padding(top = InicioSpacing.row))
     }) {
-      Text(headline ?: "Datos del día no disponibles", style = type.titleLarge, color = InicioInk.primary,
-        minLines = 2, maxLines = 2, overflow = TextOverflow.Ellipsis,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
-          .clickable(enabled = headline != null, role = Role.Button, onClickLabel = headlineAction.label) {
-            onAction(headlineAction)
-          }.testTag("inicio_day_headline"))
+      Column(Modifier.fillMaxWidth().padding(top = InicioSpacing.row).heightIn(min = 48.dp)
+        .clickable(enabled = headline != null, role = Role.Button, onClickLabel = headlineAction.label) {
+          onAction(headlineAction)
+        }.testTag("inicio_day_headline"), verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
+        Text(headline?.title ?: "Datos del día no disponibles", style = type.headlineSmall, color = InicioInk.primary,
+          maxLines = 2, overflow = TextOverflow.Ellipsis)
+        headline?.detail?.let {
+          Text(it, style = type.bodyLarge, color = InicioInk.secondary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+      }
     }
     DayRule(date, clock, shown.sources, running, Modifier.padding(vertical = InicioSpacing.compact)) { x, tolerance ->
       onAction(InicioAgenda.pointed(x, date, zone, events, shown.sources?.nextAlarm, tolerance))
     }
     DayRain(date, shown.rain.reply?.hours.orEmpty())
-    // «Lo próximo» only shows the day (what opens events is in «Tu día», below); each forecast line opens its day's
-    // forecast card.
-    if (agenda.isNotEmpty()) AgendaRows(agenda, more)
+    // «Lo próximo» only shows the day; opened, «Tu día» lists the same events and the alarm with their actions, so the
+    // rows step aside instead of saying it twice.
+    if (agenda.isNotEmpty() && !open) AgendaRows(agenda, more)
     Column(Modifier.fillMaxWidth().padding(vertical = InicioSpacing.inline).testTag("inicio_forecast"),
       verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      ForecastLine(shown.todayForecast, null) { onAction(InicioLinks.forecastToday) }
+      // Today's line only when the cover has no range to show (no forecast numbers): the weather is said once.
+      if (range == null) ForecastLine(shown.todayForecast, "Hoy · ") { onAction(InicioLinks.forecastToday) }
       val holiday = shown.holiday
       if (holiday != null) Text(holiday, style = type.bodySmall, color = InicioInk.secondary,
         maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -313,9 +348,11 @@ internal fun DayHeader(
       if (shown.localError) Text("No se pudieron actualizar los datos locales.", color = colors.error)
       // «Tu día» is not the panel's card: its rows go through [onAction] (Inicio's own path), not runInfoAction, which
       // only runs what the panel's shown card offers and would drop these touches.
-      shown.today?.let { AnswerCard(it, onClose = { open = false }, onAction = onAction, marksActions = true) }
-      ForecastDetails("Hoy", shown.todayForecast)
-      ForecastDetails("Mañana", shown.tomorrowForecast)
+      shown.today?.let { today ->
+        val card = remember(today) { InicioCover.tuDia(today) }
+        AnswerCard(card, onClose = { open = false }, onAction = onAction, marksActions = true)
+      }
+      ForecastSource(shown.todayForecast, shown.tomorrowForecast, zone)
       FlowRow(horizontalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
         TextButton(onClick = shown.refreshLocal, modifier = Modifier.heightIn(min = 48.dp)) { Text("Actualizar agenda") }
         TextButton(onClick = shown.refreshToday, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clima de hoy") }
@@ -324,6 +361,16 @@ internal fun DayHeader(
     }
   }
 }
+
+/** How much the cover shrinks and fades once it has scrolled away (1.67.0). */
+private const val COVER_SHRINK = 0.22f
+private const val COVER_FADE = 0.6f
+
+/** The temperature is the cover's second dominant element: about half the day's number. */
+private const val TEMPERATURE_RATIO = 0.52f
+
+/** The kicker and the place, spaced wide like a masthead. */
+private val KICKER_SPACING = 2.4.sp
 
 /**
  * «Lo próximo» (1.66.0): today's events still ahead and the next alarm, one 48 dp row each with the time hanging in
@@ -369,14 +416,18 @@ private fun ForecastLine(
 }
 
 /**
- * «28°» in JetBrains Mono at headlineMedium (1.65.0; displaySmall before), rolling when it changes. Its width is kept
+ * «28°» in JetBrains Mono at [size] (1.67.0: about half the day's number), rolling when it changes. Its width is kept
  * («00°») while it loads or when there is none, so the date never moves. A reading that is not fresh (a saved one,
  * the source failed) goes grey.
  */
 @Composable
-private fun CurrentTemperature(temperature: String?, stale: Boolean, loading: Boolean, modifier: Modifier = Modifier) {
+private fun CurrentTemperature(
+  temperature: String?, stale: Boolean, loading: Boolean, size: androidx.compose.ui.unit.TextUnit,
+  modifier: Modifier = Modifier,
+) {
   val style = MaterialTheme.typography.headlineLarge.copy(fontFamily = com.example.ui.theme.JetBrainsMono,
-    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium)
+    fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, fontSize = size, lineHeight = size * 1.05f,
+    letterSpacing = (-0.04f * size.value).sp)
   val measurer = rememberTextMeasurer()
   val density = LocalDensity.current
   val reserved = remember(style, measurer, density) {
@@ -394,30 +445,26 @@ private fun CurrentTemperature(temperature: String?, stale: Boolean, loading: Bo
   }
 }
 
+/**
+ * Under «Tu día» (1.67.0): where the forecast comes from and when it was published, once («SMN · actualizado 11/12
+ * 05:43»), and a failed update in Signal. The forecast itself is already on the cover.
+ */
 @Composable
-private fun ForecastDetails(label: String, forecast: InicioForecast) {
-  val reply = forecast.reply
-  val context = LocalContext.current
-  val configuration = androidx.compose.ui.platform.LocalConfiguration.current
-  if (forecast.loading) {
-    InicioPlaceholder(1, listOf(0.6f), MaterialTheme.typography.bodySmall, Modifier.padding(top = InicioSpacing.inline))
+private fun ForecastSource(today: InicioForecast, tomorrow: InicioForecast, zone: java.time.ZoneId) {
+  if (today.loading) {
+    InicioPlaceholder(1, listOf(0.5f), MaterialTheme.typography.labelSmall, Modifier.padding(top = InicioSpacing.inline))
     return
   }
-  val info = remember(label, forecast, configuration) {
-    buildList {
-      add("$label · ${forecast.line()}")
-      reply?.source?.label?.let(::add)
-      reply?.observedAtMillis?.let {
-        val date = java.util.Date(it)
-        add("Publicado " + android.text.format.DateFormat.getDateFormat(context).format(date) + " " +
-          android.text.format.DateFormat.getTimeFormat(context).format(date))
-      }
-      if (reply != null && forecast.error != null) add("Dato anterior · ${forecast.error}")
-    }
+  val reply = today.reply
+  val line = remember(reply, zone) { InicioCover.sourceLine(reply?.source?.label, reply?.observedAtMillis, zone) }
+  line?.let {
+    Text(it, modifier = Modifier.padding(top = InicioSpacing.inline).testTag("inicio_forecast_source"),
+      style = MaterialTheme.typography.labelSmall, color = InicioInk.meta)
   }
-  Text(info.joinToString(" · "), modifier = Modifier.padding(top = InicioSpacing.inline),
-    style = MaterialTheme.typography.bodySmall,
-    color = if (forecast.error != null) MaterialTheme.colorScheme.error else InicioInk.secondary)
+  listOfNotNull(today.error?.takeIf { reply != null }?.let { "Hoy · dato anterior · $it" },
+    tomorrow.error?.takeIf { tomorrow.reply != null }?.let { "Mañana · dato anterior · $it" }).forEach {
+    Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+  }
 }
 
 /** Today or tomorrow as a holiday or a non-working day, from the cached list only (no network here). */
