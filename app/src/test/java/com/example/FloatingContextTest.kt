@@ -4,7 +4,6 @@ import com.example.testsupport.resetMainForTest
 import com.example.testsupport.setMainForTest
 import android.app.Application
 import com.example.testsupport.awaitCachedPreferences
-import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import androidx.test.core.app.ApplicationProvider
@@ -14,6 +13,7 @@ import com.example.data.AssistantPreferencesRepository
 import com.example.phone.*
 import com.example.speech.AudioTranscriber
 import com.example.testsupport.ConnectedAccessibility
+import com.example.testsupport.RecordingAgentTransport
 import com.example.ui.*
 import java.io.File
 import kotlinx.coroutines.*
@@ -90,6 +90,15 @@ class FloatingContextTest {
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
+  /** Runs the test scheduler until [done] holds for the panel, for at most about 2 s of real time. */
+  private fun TestScope.awaitFloating(vm: MainViewModel, done: (FloatingAssistantState) -> Boolean) {
+    repeat(100) {
+      advanceUntilIdle()
+      if (done(vm.floatingAssistant.value)) return
+      Thread.sleep(20)
+    }
+  }
+
   @Test fun replacingContextInvalidatesAnUnconfirmedCalendar() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
@@ -99,7 +108,9 @@ class FloatingContextTest {
     }), structuredExtractor = StructuredCommandExtractor { listOf(event) })
     try {
       vm.setFloatingContext(reference)
-      vm.updateFloatingText("Agendá la fecha que aparece acá"); vm.sendFloatingText { fail("Calendar stays local") }; runCurrent()
+      vm.updateFloatingText("Agendá la fecha que aparece acá"); vm.sendFloatingText { fail("Calendar stays local") }
+      // The preferences are read on Dispatchers.IO: under load one runCurrent() can come before them.
+      awaitFloating(vm) { it.needsConfirmation }
       assertTrue(vm.floatingAssistant.value.needsConfirmation)
       vm.setFloatingContext(reference.copy(text = "Otro documento"))
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
@@ -113,6 +124,8 @@ class FloatingContextTest {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val file = File.createTempFile("context-voice", ".m4a", app.cacheDir).apply { writeText("original audio") }
     val disconnect = ConnectedAccessibility.start(app)
+    val transport = RecordingAgentTransport()
+    val restoreTransport = transport.install()
     val capture = object : FloatingAudioCapture {
       override val snapshot = FloatingVoiceCapture.Snapshot(VoiceSessionPolicy.State.RECORDING, 1500, .5f)
       override fun start() = Result.success(Unit)
@@ -134,17 +147,16 @@ class FloatingContextTest {
       var sent = 0
       vm.startFloatingListening { sent++ }; runCurrent()
       vm.sendFloatingAudio { sent++ }; advanceUntilIdle()
-      val intent = shadowOf(app).nextStartedActivity
-      assertEquals(Intent.ACTION_VIEW, intent.action)
-      assertEquals("whatsapp", intent.data?.scheme)
-      assertFalse(intent.hasExtra(Intent.EXTRA_STREAM))
-      val payload = JSONObject(intent.data!!.getQueryParameter("text")!!)
+      // The spoken instruction and its reference travel together as one text request: never the audio.
+      assertEquals(0, transport.files.size)
+      val payload = JSONObject(transport.texts.single())
       assertEquals("Resumime esto", payload.getString("instruction"))
       assertEquals(reference.text, payload.getJSONObject("sourceContext").getString("text"))
       assertEquals(1, sent)
       assertFalse(file.exists())
       vm.sendFloatingAudio { sent++ }; runCurrent()
       assertEquals(1, sent)
-    } finally { vm.dismissFloatingAssistant(); disconnect(); file.delete(); resetMainForTest() }
+      assertEquals(1, transport.requests)
+    } finally { vm.dismissFloatingAssistant(); disconnect(); restoreTransport(); file.delete(); resetMainForTest() }
   }
 }

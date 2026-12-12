@@ -6,11 +6,10 @@ import com.example.testsupport.localActionDecisions
 import com.example.testsupport.awaitCachedPreferences
 
 import android.app.Application
-import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
-import android.net.Uri
 import com.example.testsupport.ConnectedAccessibility
+import com.example.testsupport.RecordingAgentTransport
 import com.example.testsupport.installGoogleClock
 import com.example.data.AssistantPreferencesRepository
 import org.robolectric.Shadows.shadowOf
@@ -123,6 +122,8 @@ class FloatingPhoneRoutingTest {
     val dir = File(app.cacheDir, "voice_notes").apply { mkdirs() }
     val audio = File.createTempFile("instinct_route", ".m4a", dir).apply { writeText("original-audio-bytes") }
     val disconnect = ConnectedAccessibility.start(app)
+    val transport = RecordingAgentTransport()
+    val restoreTransport = transport.install()
     try {
       withContext(Dispatchers.IO) { AssistantPreferencesRepository(app).savePinnedContact("Instinct", "+447700900123") }
       awaitCachedPreferences(app) { it.pinnedContact?.phoneNumber == "+447700900123" }
@@ -141,16 +142,16 @@ class FloatingPhoneRoutingTest {
       assertEquals("ayudame a estudiar", vm.floatingAssistant.value.instinctChoice)
       vm.chooseInstinctSend(MainViewModel.InstinctChoice.AUDIO) { dispatched++ }; advanceUntilIdle()
       assertEquals(1, dispatched)
-      val intent = shadowOf(app).nextStartedActivity
-      assertEquals(Intent.ACTION_SEND, intent.action)
-      assertEquals("audio/mp4", intent.type)
-      val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)!!
-      assertEquals("original-audio-bytes", app.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
+      // The recording itself reached the agent as audio, once: not the transcript.
+      assertEquals(listOf("original-audio-bytes"), transport.files.map { it.content })
+      assertEquals("audio/mp4", transport.files.single().mimeType)
+      assertEquals(emptyList<String>(), transport.texts)
       vm.sendFloatingAudio { dispatched++ }
       runCurrent()
       assertEquals(1, dispatched)
+      assertEquals(1, transport.requests)
       vm.dismissFloatingAssistant()
-    } finally { disconnect(); audio.delete(); resetMainForTest() }
+    } finally { disconnect(); restoreTransport(); audio.delete(); resetMainForTest() }
   }
 
   private class Capture(val file: File) : FloatingAudioCapture {

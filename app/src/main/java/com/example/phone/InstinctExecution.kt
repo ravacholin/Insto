@@ -292,6 +292,20 @@ object ExecutionText {
 
   fun status(record: ExecutionRecord?, shortId: String, now: Long, clock: (Long) -> String): String =
     record?.let { line(it, now, clock = clock) } ?: "No hay ninguna ejecución $shortId en los últimos 7 días."
+
+  /**
+   * 1.76.0: «estado de operación <id>»: unknown («no la recibió: podés mandarla»), or how and when it came and each
+   * execution's line. An uncertain execution says it is never repeated: the agent must not retry it.
+   */
+  fun operation(id: String, stored: RemoteOperation.Stored?, records: List<ExecutionRecord>, now: Long, showQuestion: Boolean,
+    clock: (Long) -> String): String {
+    stored ?: return "Operación $id: Insto no la recibió. Podés mandarla."
+    val head = "Operación $id: recibida por ${stored.transport.code} (${clock(stored.at)})"
+    if (records.isEmpty()) return "$head, sin órdenes para ejecutar."
+    val uncertain = records.any { it.state == ExecutionState.UNCERTAIN }
+    return "$head · " + records.joinToString(" | ") { line(it, now, showQuestion, clock) } +
+      (if (uncertain) " · incierta: no se repite; no la mandes de nuevo." else " · no la mandes de nuevo: Insto la toma una sola vez.")
+  }
 }
 
 /** The recovery's decisions, pure. */

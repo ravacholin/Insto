@@ -139,7 +139,8 @@ class DotOutboxSenderTest {
   }
 
   @Test fun `a definite refusal clears the mark, so Descartar works, and a long text goes on from the part that failed`() {
-    val item = queued(text = "x".repeat(SlackText.MAX_CHARS + 10))
+    // In parts: an item queued before 1.76.0 (one unit since, DotOutboxUnitTest).
+    val item = queued(text = "x".repeat(SlackText.MAX_CHARS + 10)).copy(chunked = true).also { store.items[it.id] = it }
     var calls = 0
     val flaky = object : SlackPort by slack {
       override fun post(channel: String, text: String, id: String, threadTs: String?) =

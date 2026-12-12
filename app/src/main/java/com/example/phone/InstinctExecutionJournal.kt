@@ -27,6 +27,11 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     data class Admitted(val records: List<ExecutionRecord>) : Admission
     /** The id was already claimed (by another transport, an earlier process or 1.19.0). */
     data object Repeated : Admission
+    /**
+     * 1.76.0: the message's operation id ([RemoteOperation]) was already used with other orders or another identity.
+     * The message is claimed (never read again) and nothing of it runs.
+     */
+    data class Conflict(val operation: String) : Admission
   }
 
   private fun database(): SQLiteDatabase = synchronized(lock) {
@@ -67,6 +72,10 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
             opened.execSQL("ALTER TABLE executions ADD COLUMN ack_confirmed INTEGER NOT NULL DEFAULT 0")
           opened.execSQL("CREATE INDEX IF NOT EXISTS executions_pending_ack ON executions (received_at, message_id, idx) WHERE $PENDING_ACK")
 
+          // 1.76.0 (v9): Protocolo Insto v12's operation ids, shared by Slack and the mailbox. A migration only adds it.
+          opened.execSQL("""CREATE TABLE IF NOT EXISTS operations (
+            op_id TEXT PRIMARY KEY, digest TEXT NOT NULL, identity TEXT NOT NULL, transport TEXT NOT NULL,
+            message_id TEXT NOT NULL, at INTEGER NOT NULL)""")
           opened.execSQL("""CREATE TABLE IF NOT EXISTS instinct_clock (
             id TEXT PRIMARY KEY, at INTEGER NOT NULL, elapsed_at INTEGER, boot INTEGER NOT NULL, label TEXT NOT NULL,
             state TEXT NOT NULL, updated_at INTEGER NOT NULL)""")
@@ -184,9 +193,21 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
    * was claimed before. Throws when the transaction fails: then nothing is claimed and nothing must run.
    */
   fun admit(messageId: String, transport: ExecutionTransport, lines: List<String>, logMessage: String = "",
-    deadline: Long? = null, parent: String? = null, occurrence: String? = null, claim: Boolean = true, receivedAt: Long? = null): Admission = transaction { db ->
+    deadline: Long? = null, parent: String? = null, occurrence: String? = null, claim: Boolean = true, receivedAt: Long? = null,
+    operation: RemoteOperation.Key? = null): Admission = transaction { db ->
     val id = messageId.lowercase()
     if (claim && !claimIn(db, id, transport)) return@transaction Admission.Repeated
+    // 1.76.0: the operation id, in the same transaction as the claim: by Slack or by the mailbox, it runs once.
+    if (operation != null) {
+      when (RemoteOperation.decide(operationIn(db, operation.id), operation)) {
+        RemoteOperation.Decision.REPEATED -> return@transaction Admission.Repeated
+        RemoteOperation.Decision.CONFLICT -> return@transaction Admission.Conflict(operation.id)
+        RemoteOperation.Decision.NEW -> db.insertOrThrow("operations", null, ContentValues().apply {
+          put("op_id", operation.id); put("digest", operation.digest); put("identity", operation.identity)
+          put("transport", transport.name); put("message_id", id); put("at", clock())
+        })
+      }
+    }
     val now = clock()
     val records = lines.mapIndexed { index, line ->
       ExecutionRecord(ExecutionIds.of(id, index), id, index, transport, line, receivedAt?.coerceAtMost(now) ?: now, now, ExecutionState.RECEIVED,
@@ -198,6 +219,19 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
       if (inserted == -1L && !claim) return@transaction Admission.Repeated
     }
     Admission.Admitted(records)
+  }
+
+  private fun operationIn(db: SQLiteDatabase, id: String): RemoteOperation.Stored? =
+    db.rawQuery("SELECT op_id, digest, identity, transport, message_id, at FROM operations WHERE op_id = ?", arrayOf(id.lowercase())).use {
+      if (!it.moveToFirst()) null
+      else RemoteOperation.Stored(RemoteOperation.Key(it.getString(0), it.getString(1), it.getString(2)),
+        ExecutionTransport.of(it.getString(3)) ?: ExecutionTransport.LEGACY, it.getString(4), it.getLong(5))
+    }
+
+  /** 1.76.0: an operation and the executions of its message, for «estado de operación <id>»; null when unknown. */
+  fun operation(id: String): Pair<RemoteOperation.Stored, List<ExecutionRecord>>? {
+    val stored = operationIn(database(), id) ?: return null
+    return stored to forMessage(stored.messageId)
   }
 
   /** One order a doorbell entry of 1.19.0 claimed and nobody recorded: kept as uncertain, never run. */
@@ -855,7 +889,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     private val changes = MutableStateFlow(0L)
     internal val updates = changes.asStateFlow()
     private val LOCAL = setOf(ExecutionTransport.DECISION, ExecutionTransport.CONTEXT, ExecutionTransport.UNDO, ExecutionTransport.PANEL)
-    private const val VERSION = 8
+    private const val VERSION = 9
     private const val PENDING_ACK =
       "(ack_progress IS NOT NULL AND (ack_confirmed & 1) = 0) OR (ack_final IS NOT NULL AND (ack_confirmed & 2) = 0)"
     private val DEFERRED = setOf(ExecutionTransport.SCHEDULE, ExecutionTransport.TRIGGER, ExecutionTransport.RECURRENCE)
@@ -884,17 +918,30 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
 }
 
 /** The journal as the one claim registry every transport shares. */
-class JournalClaims(private val journal: InstinctExecutionJournal, private val receivedAt: Long? = null) : InstinctOrderClaims {
+class JournalClaims(private val journal: InstinctExecutionJournal, private val receivedAt: Long? = null,
+  /** 1.76.0: the agent's identity for operation ids ([RemoteOperation.identity]). */
+  private val identity: String = RemoteOperation.identity(null),
+  /** 1.76.0: an order refused for its operation id: the log hears why (never its orders). */
+  private val refused: (String, String) -> Unit = { _, _ -> },
+) : InstinctOrderClaims {
   override fun contains(id: String): Boolean = journal.containsClaim(id)
   override fun claimAll(ids: Collection<String>): Set<String> = journal.claimIds(ids, ExecutionTransport.POLL)
 
   /** Claims each order and records its lines in the same transaction, one order per transaction. */
   override fun claimOrders(orders: List<MailboxOrder>, transport: ExecutionTransport): Set<String> = orders.mapNotNullTo(LinkedHashSet()) { order ->
     val lines = InstinctProposalProtocol.orders(order.lines.joinToString("\n"))
-    when (journal.admit(order.id, transport, lines, order.id.lowercase(),
-      deadline = InstinctMailboxSignature.instant(order.at)?.plus(InstinctMailboxSignature.MAX_AGE_MILLIS), receivedAt = receivedAt)) {
+    // 1.76.0: a malformed `#insto-op` line refuses the order: claimed, so it never comes back, and nothing runs.
+    if (RemoteOperation.malformed(order.lines)) {
+      if (journal.claimIds(listOf(order.id), transport).isNotEmpty()) refused(order.id, RemoteOperation.MALFORMED_DETAIL)
+      return@mapNotNullTo null
+    }
+    val operation = RemoteOperation.id(order.lines)?.let { RemoteOperation.key(it, lines, identity) }
+    when (val admission = journal.admit(order.id, transport, lines, order.id.lowercase(),
+      deadline = InstinctMailboxSignature.instant(order.at)?.plus(InstinctMailboxSignature.MAX_AGE_MILLIS), receivedAt = receivedAt,
+      operation = operation)) {
       is InstinctExecutionJournal.Admission.Admitted -> order.id.lowercase()
       InstinctExecutionJournal.Admission.Repeated -> null
+      is InstinctExecutionJournal.Admission.Conflict -> { refused(order.id, RemoteOperation.conflictDetail(admission.operation)); null }
     }
   }
 }

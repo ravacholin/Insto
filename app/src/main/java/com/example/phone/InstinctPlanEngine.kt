@@ -403,6 +403,8 @@ object InstinctPlanEngine {
       is InstinctExecutionJournal.Admission.Admitted -> admitted.records.single()
       // Admitted by another runner a moment ago: read it again on the next turn.
       InstinctExecutionJournal.Admission.Repeated -> return true
+      // Plans carry no operation id of their own (1.76.0): never here, but never run either.
+      is InstinctExecutionJournal.Admission.Conflict -> return end(app, plan, PlanState.FAILED, InstinctProposalCenter.NOT_RECORDED)
       null -> return end(app, plan, PlanState.FAILED, InstinctProposalCenter.NOT_RECORDED)
     }
     InstinctExecutions.move(app, row.executionId, ExecutionState.VALIDATED, from = setOf(ExecutionState.RECEIVED))

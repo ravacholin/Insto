@@ -352,6 +352,18 @@ internal class AgentHealthChecks(private val app: Context) : CapabilityHealthCon
           else -> status(slackCode(status.inboxError), configured = true, evidence = HealthEvidence.TRANSPORT)
         }
       },
+      // 1.76.0: the Dot itself, by the end-to-end probe ([DotEcho]); only what the person ran, never a periodic test.
+      HealthCheck("agent.slack.echo", "Respuesta de ${AgentIdentity.current} (prueba de ida y vuelta)") {
+        val status = settings.status()
+        val result = status.echoResult
+        when {
+          !settings.configured() -> configured(false)
+          status.echo != null || result == null -> status(HealthCode.DECLARATION, configured = true)
+          result.outcome == DotEchoResult.Outcome.VERIFIED -> status(HealthCode.VERIFIED, configured = true, evidence = HealthEvidence.ACTIVE_TEST)
+          result.outcome == DotEchoResult.Outcome.FAILED -> status(HealthCode.NO_RESULT, configured = true, evidence = HealthEvidence.ACTIVE_TEST)
+          else -> status(HealthCode.UNKNOWN, configured = true)
+        }
+      },
       HealthCheck("agent.outbox", "Cola de envíos al agente", recovery = { DotOutbox.rearm(app) }) {
         val (waiting, oldest) = DotOutbox.diagnosis(app)
         when {

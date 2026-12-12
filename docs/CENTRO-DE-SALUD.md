@@ -32,7 +32,7 @@ responden sin abrirla.
 | Voz y micrófono | micrófono, reconocimiento de Android, síntesis de voz, modelo de voz local (Vosk) |
 | Inteligencia artificial | Gemini, clave de Groq, router local, frases aprendidas |
 | WhatsApp y pantalla | WhatsApp instalado, envío automático (mensajes a personas), captura de pantalla para ChatGPT (desde 1.75.0 depende de que la app de ChatGPT esté instalada y acepte imágenes; antes, de Slack) |
-| Agente | Slack (token, chat directo, último envío, última lectura), cola de envíos, mudanza (1.67.0), canal, buzón firmado, sondeo y su programación, timbre, catálogo, planes y rutinas |
+| Agente | Slack (token, chat directo, último envío, última lectura, verificación de ida y vuelta desde 1.76.0), cola de envíos, mudanza (1.67.0), canal, buzón firmado, sondeo y su programación, timbre, catálogo, planes y rutinas |
 | Reloj, alarmas y temporizadores | temporizadores y alarmas de Insto, reloj de Android, callar la alarma con la voz |
 | Calendario | lectura, escritura y cada operación de eventos |
 | Ajustes del teléfono | volumen, linterna, silencio, vibración, No molestar, modos temporales |

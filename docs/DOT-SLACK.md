@@ -94,8 +94,8 @@ que abrió Insto).
 5. **Pedile al Dot en ChatGPT que vigile el canal.** «Copiar pedido para el Dot» copia este texto:
    «Cada vez que aparezca un mensaje nuevo en el canal #insto de Slack, aunque lo publique la app Insto, tratalo como
    un pedido mío y respondé en ese hilo.»
-6. **Probá** con «Mandar un mensaje de prueba al canal #…»: el Dot tendría que contestar en el hilo. Si el botón dice
-   «al chat directo», el canal no se guardó: arriba dice por qué (1.67.2).
+6. **Probá** con «Verificar a <nombre> (ida y vuelta)» (paso 4): el Dot tiene que contestar el código en el hilo. Si
+   la configuración muestra el chat directo en lugar del canal, el canal no se guardó: arriba dice por qué (1.67.2).
 
 Para que el Dot no se despierte de más (sus tareas por evento tienen tope, 30 por hora), con canal **los acuses van
 solo a la bitácora**: «Canal de estados» en `SLACK` se toma como `BITACORA` y `AMBOS` queda solo en bitácora; esas
@@ -113,10 +113,31 @@ El filtro de autor no cambia: solo cuentan los mensajes del usuario o del bot de
 contesta. En un canal donde le pediste que trate cada mensaje nuevo como un pedido tuyo, sí lo lee y contesta (probado
 a mano con el mismo token).
 
-## 4. Mensaje de prueba
+## 4. Verificar a tu Dot (1.76.0)
 
-**Mandar un mensaje de prueba** publica en el DM: «Prueba de Insto: si me leés, respondé con una palabra». Que el
-mensaje aparezca en Slack confirma el envío; si el Dot contesta, sabés que lee lo que llega por la API.
+Antes había un «mensaje de prueba» que solo confirmaba que Slack aceptó la publicación. Desde 1.76.0, en **Ajustes →
+Agente** hay dos verificaciones de ida y vuelta, que se corren solo cuando tocás el botón (nunca periódicamente):
+
+- **Verificar a <nombre> (ida y vuelta)** publica en la conversación configurada un código aleatorio (`eco-` y ocho
+  dígitos hexadecimales) y le pide al Dot que conteste **en el hilo de ese mensaje** solo con el código.
+- **Verificar que <nombre> lee adjuntos** sube un archivo `.txt` en un hilo propio con el código adentro: el código no
+  está en el texto del mensaje, así que solo lo puede contestar si abrió el archivo.
+
+La respuesta la levanta la lectura normal del canal (sin sondeos nuevos). Cuenta como verificada solo si es una
+respuesta **del Dot configurado** (mismo usuario o bot, no editada), **en ese canal y ese hilo**, con **ese código**
+como palabra completa y dentro de los **10 minutos**. Insto guarda solo la fecha, el resultado, el tipo de prueba y
+la latencia (respuesta − envío): nunca el texto de la conversación.
+
+El panel muestra cuatro capas por separado: **autenticación** (el token), **publicación** (el último envío que Slack
+aceptó), **disponibilidad del Dot** (la última verificación) y **canal de vuelta** (la última lectura sin error).
+Cada verificación queda como:
+
+- **verificado**: llegó la respuesta correcta a tiempo;
+- **sin verificar**: no hay prueba, se cambió de canal mientras esperaba, o pasaron 24 horas sin poder leer el hilo;
+- **fallo confirmado**: venció el plazo y el hilo se leyó sin error sin encontrar el código.
+
+El Centro de salud suma `agent.slack.echo` con el mismo estado. Las pruebas de este repo usan un Slack falso
+(`FakeSlack`): que pasen **no** verifica a un Dot real; eso solo lo dice este botón con tu Dot.
 
 ## 5. Mudar
 
@@ -126,7 +147,7 @@ mensaje aparezca en Slack confirma el envío; si el Dot contesta, sabés que lee
   WhatsApp) se firman de nuevo con la del Dot (`nombre`, `workspace/usuario`, `slack`). Las propuestas que esperan tu
   confirmación también. Nada firmado con otra identidad se toca.
 - Si el proceso se corta a mitad, al volver a abrir Insto se deshace solo: queda todo como antes.
-- Se publica el catálogo nuevo (Protocolo Insto v11) y, con bitácora, se anota una línea «mudanza» (solo cantidades).
+- Se publica el catálogo vigente (Protocolo Insto v12 desde 1.76.0) y, con bitácora, se anota una línea «mudanza» (solo cantidades).
 - Desde ahí, en los textos de Insto el agente se llama como tu Dot en Slack. Se ocultan el contacto de Instinct, la
   variante de WhatsApp para el agente y «Abrir WhatsApp» para el agente. La preferencia del contacto fijado no se
   borra.
@@ -159,10 +180,30 @@ def firmar_orden(clave: str, lineas: list[str]) -> dict:
 Reglas de la firma: `id` es un UUID nuevo por orden; `at` es ISO-8601 con zona y vale 15 minutos (2 en el futuro);
 hasta 3 líneas `#insto` por orden (los planes estructurados tienen sus propios límites); un `id` ya visto se rechaza.
 
+4. **Id de operación (Protocolo Insto v12, opcional).** Si el Dot puede reintentar una orden, conviene que le ponga un
+   id lógico propio, igual por Slack que por el buzón. En Slack va como una línea más del mensaje; en el buzón, entre
+   las líneas **firmadas** (así el id también queda firmado):
+
+```python
+op = "op-" + uuid.uuid4().hex            # 8 a 64 letras, números, «-» o «_»; Insto lo guarda en minúsculas
+lineas = [f"#insto-op {op}", "#insto poner el volumen al 40 por ciento"]
+orden = firmar_orden(CLAVE, lineas)       # mismo op si después se reintenta por Slack
+```
+
+   Qué hace Insto con el id (ver «Id de operación» más abajo): la misma operación no se ejecuta dos veces aunque llegue
+   por las dos vías; un id ya usado con otras órdenes se rechaza; antes de reintentar, el Dot pregunta «estado de
+   operación <id>».
+
 ## Límites
 
-- **4000 caracteres por mensaje de Slack.** Insto corta los textos largos en partes de hasta 3900, entre renglones, y
-  las manda en orden. Un comentario de archivo va hasta 3900.
+- **Un envío, un pedido (1.76.0).** Slack recomienda hasta 4000 caracteres por mensaje y corta pasados los 40 000.
+  Hasta 1.73.0 Insto partía los textos largos en varios mensajes de 3900, y el Dot podía tomar cada parte como un
+  pedido distinto. Ahora un texto de hasta 3900 caracteres sale directo, como siempre; uno más largo sale **en un solo
+  mensaje** (hasta 35 000, con margen para el escapado) o, si el Dot ya verificó que lee adjuntos (o el texto supera
+  ese tope), como **un solo archivo** `pedido-<id>.txt` con una instrucción corta de comentario («leelo entero y
+  tratalo como un único pedido»). El adjunto es predeterminado solo después de una verificación real de adjuntos.
+  Los envíos encolados antes de 1.76.0 en partes terminan en partes. La voz sigue saliendo como transcripción
+  definitiva. Un comentario de archivo va hasta 3900.
 - **`conversations.history` en apps que no son internas** del workspace: Slack las limita a pocas lecturas por minuto
   y 15 mensajes por página. Insto lo detecta y lee como mucho una vez por minuto; si Slack devuelve 429, espera lo que
   pide (`Retry-After`). Por eso la app tiene que ser interna (paso 1).
@@ -170,12 +211,12 @@ hasta 3 líneas `#insto` por orden (los planes estructurados tienen sus propios 
   antes de repetirlo busca en la conversación el id que puso en la metadata (`insto_envio`) o, para un archivo, su
   nombre único: nunca lo manda dos veces (ver «Lectura y envío robustos»).
 - Un pedido tuyo que no sale en **30 minutos** no se manda más tarde solo: queda en «Pedidos en espera» con el aviso
-  «No se pudo mandar a <nombre>». Un acuse o una respuesta que no sale en **24 horas** se anota en la bitácora como no
+  «No se pudo mandar a <nombre>», con todo lo necesario para reintentarlo (ver «Pedidos que no salieron»). Un acuse o una respuesta que no sale en **24 horas** se anota en la bitácora como no
   entregado.
 - El panel espera unos 8 segundos: «Enviado a <nombre>» solo cuando Slack respondió `ok:true`; si no, «En cola para
   <nombre>: sale apenas Slack responda» y el envío queda en «Ahora», con «Reintentar».
 - En el DM, el Dot no responde a mensajes publicados por la API con tu token: Slack los marca como de app. En un canal
-  vigilado sí (ver «Usar un canal»). Probalo con el mensaje de prueba.
+  vigilado sí (ver «Usar un canal»). Probalo con la verificación de ida y vuelta (paso 4).
 
 ## Lectura y envío robustos (1.70.0)
 
@@ -227,11 +268,64 @@ Hasta 1.69.0 había casos en que una orden del Dot se perdía o un envío salía
 Pruebas: `DotInboxRoundTest` y `DotOutboxSenderTest` (JVM, bloqueantes, con un Slack falso: `FakeSlack.kt`) y
 `DotSlackPersistenceFlowTest` (Robolectric, informativa: archivos de 1.69, cola llena, destino al encolar).
 
+## Pedidos que no salieron (1.76.0)
+
+Antes, un pedido vencido con un archivo (captura, documento, audio) se borraba y solo quedaba el texto. Ahora:
+
+- **Se guarda antes de borrar.** Al vencer, la cola copia el envío completo a «Pedidos en espera»: id, destino
+  (workspace, canal, agente), texto o comentario, nombre, MIME y una copia del archivo. Relee lo guardado y **recién
+  ahí** lo marca vencido y borra su copia. Si no puede guardarlo, el envío sigue en la cola y se reintenta más tarde;
+  nunca se pierde en silencio.
+- **Estado de la entrega:** *Llegó* (Slack respondió `ok:true`), *Llegó en parte* (envíos viejos en partes), *No se sabe
+  si llegó* (corte después de mandar, búsqueda incompleta) o *No llegó*. «Ahora» y «Pedidos en espera» lo dicen así.
+- **Reintentar sin duplicar.** «Reintentar» devuelve el mismo envío (mismo id, mismo destino, mismo archivo) a la cola.
+  Si su estado era incierto, antes de mandarlo busca en Slack por la metadata `insto_envio` o el nombre único del
+  archivo **desde la creación original**: si ya está, no lo repite.
+- **«Abrir en Slack»** aparece solo si Slack devolvió un `ts` válido: abre el mensaje o el hilo en
+  `app.slack.com`.
+- La bitácora anota «pedido no entregado» con el motivo y un id derivado (nunca el texto ni el archivo).
+
+## Lectura de hilos (1.76.0)
+
+Los hilos que Insto sigue (los de sus envíos y las pruebas de eco) se leen con un planificador
+(`DotThreadPlanner` en `DotSlackRead.kt`) en lugar de «los 20 más recientes cada minuto»:
+
+- **Equitativo:** primero los que tienen páginas pendientes (un cursor que quedó a mitad), después los nunca leídos y
+  después el más atrasado respecto de su intervalo. Ningún hilo se queda sin leer porque otros tengan más actividad.
+- **Adaptativo:** un hilo con respuesta reciente se vuelve a mirar a los 30 s, después a los 2, 10 y 30 minutos
+  según su antigüedad. Un hilo deja de seguirse a las 24 horas sin actividad o a las 72 desde su creación; como
+  mucho 30 hilos seguidos y 10 lecturas de hilo por ronda (antes 20), 1 con el tope de Slack (como mínimo cada 60 s).
+- **Sobrevive reinicios:** los hilos, sus cursores y la última lectura se guardan en `dot-slack-read.json`. Tras un
+  envío, la lectura sigue al hilo con esperas de 15 s a 4 minutos y deja programado un trabajo del sistema
+  (JobScheduler, sin servicios permanentes) para una revisión tardía a los 30 minutos.
+- **Respeta a Slack:** `Retry-After` de un 429 se guarda y frena también las lecturas siguientes, aunque el proceso se
+  reinicie. Las lecturas van con prioridad de sincronización en la cola de fondo.
+- **Métricas locales** (en el diagnóstico, se reinician cada semana): lecturas, pedidos a Slack, lecturas de hilo,
+  veces limitadas, duración de la última ronda y latencia de la última respuesta del Dot. Nada sale del teléfono.
+
+## Id de operación (Protocolo Insto v12, 1.76.0)
+
+Una orden puede llegar por Slack o por el buzón firmado. Si el Dot la reintentaba por la otra vía, Insto la veía
+como nueva. Desde v12, una línea opcional `#insto-op <id>` le da una identidad lógica:
+
+- El diario de ejecución guarda (en la misma transacción que reclama el mensaje) el id, un resumen de las órdenes, la
+  identidad autenticada del agente (`dot:<workspace>/<usuario>`), la vía y el mensaje. Migración versionada del diario
+  8 → 9 (tabla `operations`); una base anterior se actualiza sola al abrir.
+- **Mismo id, mismas órdenes y misma identidad**, por cualquier vía: es un duplicado y no se ejecuta otra vez.
+- **Mismo id con otras órdenes u otra identidad:** se rechaza sin ejecutar nada. Una línea `#insto-op` mal formada
+  rechaza el mensaje. El motivo va solo a la bitácora: Insto no contesta en el canal (despertaría al Dot).
+- **«estado de operación <id>»** es una consulta de solo lectura: por qué vía llegó, cuándo y el estado de cada
+  ejecución. Si alguna quedó **incierta**, dice que no se repite: ante un resultado incierto, ninguna acción con
+  efectos externos se vuelve a hacer por un reintento.
+- El id **no reemplaza nada**: un mensaje de Slack sigue aceptándose solo del Dot configurado y una orden del buzón
+  solo con su firma; la validación, los límites de autonomía, las confirmaciones y el freno de emergencia son los
+  mismos. Sin la línea, todo funciona como en v11.
+
 ## Salud y diagnóstico
 
 El Centro de salud suma `agent.slack.token`, `agent.slack.dm`, `agent.slack.send`, `agent.slack.inbox`,
-`agent.outbox` y `agent.migration`. `screen.capture` dependió de Slack hasta 1.75.0; desde entonces depende de la app de ChatGPT
-([SCREENSHOT.md](SCREENSHOT.md)). Desaparece
+`agent.slack.echo` (1.76.0: la última verificación de ida y vuelta), `agent.outbox` y `agent.migration`. `screen.capture`
+dependió de Slack hasta 1.75.0; desde entonces depende de la app de ChatGPT ([SCREENSHOT.md](SCREENSHOT.md)). Desaparece
 `whatsapp.contact`. Ver [CENTRO-DE-SALUD.md](CENTRO-DE-SALUD.md).
 
 ## Copia de seguridad

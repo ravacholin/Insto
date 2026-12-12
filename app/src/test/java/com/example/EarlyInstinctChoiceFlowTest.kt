@@ -16,6 +16,7 @@ import com.example.phone.LocalCounters
 import com.example.phone.SemanticDecision
 import com.example.speech.AudioTranscriber
 import com.example.testsupport.ConnectedAccessibility
+import com.example.testsupport.RecordingAgentTransport
 import com.example.testsupport.awaitCachedPreferences
 import com.example.testsupport.resetMainForTest
 import com.example.testsupport.setMainForTest
@@ -60,8 +61,10 @@ class EarlyInstinctChoiceFlowTest {
   }
 
   private var disconnect: () -> Unit = {}
-  @Before fun connectAccessibility() { disconnect = ConnectedAccessibility.start(app) }
-  @After fun clear() { LocalCounters.drain(); disconnect() }
+  private val transport = RecordingAgentTransport()
+  private var restoreTransport: () -> Unit = {}
+  @Before fun connectAccessibility() { disconnect = ConnectedAccessibility.start(app); restoreTransport = transport.install() }
+  @After fun clear() { LocalCounters.drain(); disconnect(); restoreTransport() }
 
   private class Run(val vm: MainViewModel, val audio: File, val dispatched: () -> Boolean, val decisionsCancelled: () -> Boolean)
 
@@ -99,11 +102,9 @@ class EarlyInstinctChoiceFlowTest {
       run.vm.chooseInstinctSend(MainViewModel.InstinctChoice.TEXT) { }
       advanceUntilIdle()
       assertTrue(run.decisionsCancelled())
-      // The transcript goes as a text message to Instinct's chat.
-      val sent = shadowOf(app).nextStartedActivity
-      assertEquals(android.content.Intent.ACTION_VIEW, sent.action)
-      assertEquals("whatsapp", sent.data?.scheme)
-      assertEquals("¿Cómo abro Spotify?", sent.data?.getQueryParameter("text"))
+      // The transcript goes to the agent as a text request, once, and the audio stays on the phone.
+      assertEquals(listOf("¿Cómo abro Spotify?"), transport.texts)
+      assertEquals(0, transport.files.size)
       val state = run.vm.floatingAssistant.value
       assertFalse(state.instinctChecking)
       assertFalse("Gemini's late plan never turns into a confirmation", state.needsConfirmation)
@@ -143,6 +144,7 @@ class EarlyInstinctChoiceFlowTest {
       assertTrue(state.workflowLines.isEmpty())
       assertFalse(run.dispatched())
       assertNull("Nothing was sent or started", shadowOf(app).nextStartedActivity)
+      assertEquals("Nothing reached the agent", 0, transport.requests)
       assertEquals(1L, LocalCounters.peek()[LocalCounters.Key.EARLY_INSTINCT_REPLACED])
     } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
