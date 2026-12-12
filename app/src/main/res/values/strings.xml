@@ -110,6 +110,8 @@
     <string name="overlay_cancel_busy">Cancelar</string>
     <string name="overlay_access_settings">Habilitar acceso en Ajustes</string>
     <string name="overlay_type_or_speak">Escribí o hablá</string>
+    <string name="overlay_pill_title">¿Qué necesitás?</string>
+    <string name="overlay_pill_placeholder">Escribí algo…</string>
     <string name="overlay_placeholder">Pedime algo del teléfono o consultá a %1$s</string>
     <string name="overlay_remove_attachment">Quitar adjunto</string>
     <string name="overlay_heard">Escuché: %1$s</string>

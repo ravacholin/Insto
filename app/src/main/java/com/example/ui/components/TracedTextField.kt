@@ -72,6 +72,13 @@ fun TracedTextField(
   keyboardActions: KeyboardActions = KeyboardActions.Default,
   interactionSource: MutableInteractionSource? = null,
   moveCursorToEnd: Long? = null,
+  /** A fill under the text (the pill's graphite field). Transparent: Material's outlined field. */
+  container: Color = Color.Transparent,
+  /** The outline at rest; null: Material's. Transparent leaves the fill alone, without a border. */
+  restOutline: Color? = null,
+  /** The colour the outline traces itself in on focus. */
+  trace: Color = Paper,
+  trailingIcon: @Composable (() -> Unit)? = null,
 ) {
   val source = interactionSource ?: remember { MutableInteractionSource() }
   val colors = OutlinedTextFieldDefaults.colors()
@@ -126,12 +133,15 @@ fun TracedTextField(
           label = label,
           placeholder = placeholder,
           supportingText = supportingText,
+          trailingIcon = trailingIcon,
           colors = colors,
           container = {
             TracedOutline(
               focused = focused,
-              rest = if (enabled) colors.unfocusedIndicatorColor else colors.disabledIndicatorColor,
+              rest = restOutline ?: if (enabled) colors.unfocusedIndicatorColor else colors.disabledIndicatorColor,
               shape = shape,
+              fill = container,
+              trace = trace,
             )
           },
         )
@@ -149,7 +159,7 @@ private fun minimizedLabelHalfHeight() = with(LocalDensity.current) {
 
 /** The outline at rest in [rest], with the Paper trace over it while [focused]. Only drawing. */
 @Composable
-private fun TracedOutline(focused: Boolean, rest: Color, shape: Shape) {
+private fun TracedOutline(focused: Boolean, rest: Color, shape: Shape, fill: Color = Color.Transparent, trace: Color = Paper) {
   val reduced = rememberReducedMotion()
   val traced = remember { Animatable(if (focused) 1f else 0f) }
   LaunchedEffect(focused, reduced) {
@@ -167,19 +177,21 @@ private fun TracedOutline(focused: Boolean, rest: Color, shape: Shape) {
     val radius = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: 0f
     val quarters = outlineQuarters(inner, radius).map { PathMeasure().apply { setPath(it, false) } }
     val segment = Path()
+    val filled = if (fill.alpha > 0f) shape.createOutline(size, layoutDirection, this) else null
     onDrawBehind {
+      filled?.let { drawOutline(it, fill) }
       translate(stroke / 2, stroke / 2) {
-        drawOutline(outline, rest, style = Stroke(stroke))
+        if (rest.alpha > 0f) drawOutline(outline, rest, style = Stroke(stroke))
         val p = traced.value
         if (p <= 0f) return@translate
         if (p >= 1f) {
-          drawOutline(outline, Paper, style = Stroke(stroke))
+          drawOutline(outline, trace, style = Stroke(stroke))
           return@translate
         }
         quarters.forEach { measure ->
           segment.reset()
           measure.getSegment(0f, measure.length * p, segment, true)
-          drawPath(segment, Paper, style = Stroke(stroke))
+          drawPath(segment, trace, style = Stroke(stroke))
         }
       }
     }
