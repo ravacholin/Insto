@@ -181,6 +181,7 @@ class LiveTranscriptionSession internal constructor(
   private val connectMillis: Long = TranscriptionFallbackPolicy.LIVE_CONNECT_MILLIS,
   private val maxQueueBytes: Long = TranscriptionFallbackPolicy.LIVE_MAX_QUEUE_BYTES,
   private val settleMillis: Long = TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS,
+  private val quietMillis: Long = TranscriptionFallbackPolicy.LIVE_SETTLE_QUIET_MILLIS,
 ) : PcmTap {
   private val frames = Channel<ShortArray>(bufferFrames)
   private val setupDone = CompletableDeferred<Unit>()
@@ -204,6 +205,13 @@ class LiveTranscriptionSession internal constructor(
   /** The provisional text not yet made final: while there is one, the turn is not over. */
   private var interim = ""
   private var settle: Job? = null
+  /**
+   * Bumped by every text event, under [lock]: a settle armed for an older text does not end the turn (its job may be
+   * past its delay when the new text arrives, and cancelling it would not stop it).
+   */
+  private var textGeneration = 0L
+  /** When the last text event (provisional or final) arrived, under [lock]. */
+  private var lastTextAt: Long? = null
   /** Hash of the key this session used (never the key), for a circuit that a rejected key keeps open. */
   @Volatile internal var keyFingerprint: Int? = null
     private set
@@ -323,28 +331,50 @@ class LiveTranscriptionSession internal constructor(
   }
 
   private fun publish(interim: String) {
-    val text = synchronized(lock) { this.interim = interim.trim(); committed }
+    val text = synchronized(lock) {
+      this.interim = interim.trim()
+      textGeneration++
+      lastTextAt = clock()
+      committed
+    }
     if (firstPartial == null && (interim.isNotBlank() || text.isNotBlank())) firstPartial = clock()
     partialState.value = LivePartial(text, interim.trim())
   }
 
   /**
    * After `activityEnd`: with final text and nothing provisional pending, the turn ends [settleMillis] later unless
-   * something new arrives (which starts the wait again); provisional text pending waits for its final.
+   * something new arrives (which starts the wait again); provisional text pending waits for its final. When no text
+   * arrived after `activityEnd`, the turn also waits until [quietMillis] after the last text
+   * ([TranscriptionFallbackPolicy.LIVE_SETTLE_QUIET_MILLIS]).
    */
   private fun settleIfFinal() {
     if (done) return
-    val settled = synchronized(lock) { committed.isNotBlank() && interim.isEmpty() }
     synchronized(lock) {
       settle?.cancel()
-      settle = if (settled) scope.launch(dispatcher) { delay(settleMillis); finishTurn() } else null
+      val end = activityEndAt
+      settle = if (end != null && committed.isNotBlank() && interim.isEmpty()) {
+        val armed = textGeneration
+        val now = clock()
+        val quiet = lastTextAt?.takeIf { it <= end }?.let { it + quietMillis - now } ?: 0L
+        val wait = maxOf(settleMillis, quiet)
+        scope.launch(dispatcher) { delay(wait); finishTurn(armed) }
+      } else null
     }
   }
 
-  private fun finishTurn() {
-    val text = synchronized(lock) { committed }.trim()
-    val timings = timings.copy(finalMillis = activityEndAt?.let { clock() - it })
-    if (outcome.complete(if (text.isEmpty()) LiveOutcome.Empty(timings) else LiveOutcome.Text(text, timings))) close(1000)
+  /**
+   * Ends the turn with the final text. [armed]: the text generation a settle was armed for; a newer text event means
+   * the wait is not over (checked under [lock], with the text read and the outcome set in the same step, so a text
+   * event lands either before, and is part of the outcome, or after, and is ignored as late).
+   */
+  private fun finishTurn(armed: Long? = null) {
+    val completed = synchronized(lock) {
+      if (armed != null && armed != textGeneration) return
+      val text = committed.trim()
+      val timings = timings.copy(finalMillis = activityEndAt?.let { clock() - it })
+      outcome.complete(if (text.isEmpty()) LiveOutcome.Empty(timings) else LiveOutcome.Text(text, timings))
+    }
+    if (completed) close(1000)
   }
 
   /** Ends the session as failed (once): the buffer is dropped, the socket cancelled. */
@@ -424,9 +454,9 @@ class LiveTranscriptionSession internal constructor(
 
 /**
  * Gemini Transcribe Live 1 for the panel's microphone (docs/TRANSCRIPCION-GEMINI-LIVE.md): opens one
- * [LiveTranscriptionSession] per capture, with the person's Gemini key, the same vocabulary as Transcribe 1
- * ([VocabularyHintProvider.cachedTerms]) and the same languages, and keeps its own circuit ([breaker]) while respecting
- * the restrictions of the whole key held by Gemini Transcribe 1's ([shared]: a rejected key or a quota).
+ * [LiveTranscriptionSession] per capture, with the person's Gemini key, the vocabulary of the same sources as
+ * Transcribe 1 ([VocabularyHintProvider.cachedLiveTerms]) and the same languages, and keeps its own circuit
+ * ([breaker]) while respecting the restrictions of the whole key held by Gemini Transcribe 1's ([shared]: a rejected key or a quota).
  */
 class GeminiLiveTranscriber(
   private val key: () -> String?,

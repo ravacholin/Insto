@@ -74,6 +74,8 @@ class FloatingVoiceCapture internal constructor(
     val speechEndAtMs: Long? = null,
     /** [VoiceSessionPolicy.lastSpeechMs] once speech is recorded: identifies a speculation of this utterance. */
     val lastSpeechMs: Long? = null,
+    /** Whether Live's text moved the end of this recording ([VoiceSessionPolicy.endedBy]), once it ended. */
+    val endpoint: VoiceSessionPolicy.TextEffect? = null,
   )
   /** A speculative copy of the utterance until [lastSpeechMs]; [delivered] once its listener has it. */
   private class Speculation(val lastSpeechMs: Long, val file: File) { var delivered = false }
@@ -95,6 +97,8 @@ class FloatingVoiceCapture internal constructor(
     /** Set by [finish]: speech still being confirmed is written instead of discarded. */
     @Volatile var keepPending = false
     @Volatile var snapshot = Snapshot()
+    /** What Live heard of this utterance, set from another thread ([setTextHint]). */
+    @Volatile var textHint: TextEndpointHint? = null
   }
   @Volatile private var active: Session? = null
   @Volatile private var lastSnapshot = Snapshot()
@@ -105,6 +109,7 @@ class FloatingVoiceCapture internal constructor(
   override fun setInitialListen(millis: Long?) { initialListen = millis }
   @Volatile private var pcmTap: PcmTap? = null
   override fun setPcmTap(tap: PcmTap?) { pcmTap = tap }
+  override fun setTextHint(hint: TextEndpointHint?) { active?.textHint = hint }
   override val snapshot: Snapshot get() = active?.snapshot ?: lastSnapshot
 
   override fun start(): Result<Unit> = runCatching {
@@ -184,6 +189,7 @@ class FloatingVoiceCapture internal constructor(
           check(!session.input.silenced) { "Android silenció el micrófono. Reactivá la escucha cuando esté disponible." }
         val speech = detector.isSpeech(frame)
         val elapsed = clock() - started
+        policy.textHint(session.textHint, elapsed)
         val state = policy.update(elapsed, speech)
         val current = writer
         if (current != null) { current.write(frame); keep(frame); if (tap != null) tap(frame.copyOf()) }
@@ -203,7 +209,8 @@ class FloatingVoiceCapture internal constructor(
         }
         session.snapshot = Snapshot(state, elapsed, frame.maxOf { abs(it.toInt()) } / 32768f,
           speechEndAtMs = if (session.hasSpeech) started + policy.lastSpeechMs else null,
-          lastSpeechMs = if (session.hasSpeech) policy.lastSpeechMs else null)
+          lastSpeechMs = if (session.hasSpeech) policy.lastSpeechMs else null,
+          endpoint = if (state == VoiceSessionPolicy.State.SEND) policy.endedBy else null)
         if (state == VoiceSessionPolicy.State.IDLE || state == VoiceSessionPolicy.State.SEND) break
         check(elapsed < VoiceSessionPolicy.MAX_RECORDING_MS) { "Límite de 5 minutos alcanzado. Podés enviar el audio guardado." }
       }

@@ -182,6 +182,7 @@ class GeminiLiveTranscriberTest {
     runCurrent()
     // The server makes the text final in the trailing silence, before activityEnd, and never sends turnComplete.
     sockets.final("Iniciá el cronómetro.")
+    advanceTimeBy(600)
     session.onEnd(true)
     runCurrent()
     advanceTimeBy(TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS - 1)
@@ -190,6 +191,46 @@ class GeminiLiveTranscriberTest {
     val outcome = session.await(1_500)
     assertEquals("Iniciá el cronómetro.", (outcome as LiveOutcome.Text).text)
     assertEquals(TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS, outcome.timings.finalMillis)
+  }
+
+  @Test fun aFinalRightBeforeTheEndWaitsForTheQuietWindowSoATailInFlightIsNotCut() = runTest {
+    val sockets = FakeSockets()
+    val session = session(sockets)
+    runCurrent(); sockets.ready()
+    repeat(10) { session.onFrame(frame(it)) }
+    runCurrent()
+    // A manual cut mid-sentence: the last final arrives as the capture ends, nothing comes after activityEnd.
+    sockets.final("Poné una alarma")
+    session.onEnd(true)
+    runCurrent()
+    advanceTimeBy(TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS + 1); runCurrent()
+    assertFalse(session.done)
+    // The tail arrives inside the quiet window: it is part of the order.
+    advanceTimeBy(400)
+    sockets.final("a las siete")
+    advanceTimeBy(TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS - 1); runCurrent()
+    assertFalse(session.done)
+    advanceTimeBy(2); runCurrent()
+    val outcome = session.await(1_500) as LiveOutcome.Text
+    assertEquals("Poné una alarma a las siete", outcome.text)
+    assertEquals(751L + TranscriptionFallbackPolicy.LIVE_SETTLE_MILLIS, outcome.timings.finalMillis)
+  }
+
+  @Test fun withNothingAfterTheEndTheQuietWindowIsTheWholeWait() = runTest {
+    val sockets = FakeSockets()
+    val session = session(sockets)
+    runCurrent(); sockets.ready()
+    repeat(10) { session.onFrame(frame(it)) }
+    runCurrent()
+    sockets.final("Pausá.")
+    session.onEnd(true)
+    runCurrent()
+    advanceTimeBy(TranscriptionFallbackPolicy.LIVE_SETTLE_QUIET_MILLIS - 1); runCurrent()
+    assertFalse(session.done)
+    advanceTimeBy(2); runCurrent()
+    val outcome = session.await(1_500) as LiveOutcome.Text
+    assertEquals("Pausá.", outcome.text)
+    assertEquals(TranscriptionFallbackPolicy.LIVE_SETTLE_QUIET_MILLIS, outcome.timings.finalMillis)
   }
 
   @Test fun aProvisionalTextAfterTheEndWaitsForItsFinalBeforeSettling() = runTest {

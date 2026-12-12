@@ -12,6 +12,12 @@ package com.example.audio
  * - End: the trailing silence grows with the length of the utterance ([SHORT_TRAILING_MS], [MEDIUM_TRAILING_MS],
  *   [LONG_TRAILING_MS]) and with its continuity: once the speaker paused [HESITATION_MS] or more and resumed, the
  *   next pause needs that length plus [PAUSE_MARGIN_MS], up to [MAX_ADAPTIVE_MS].
+ * - Text (1.72.0, only with Gemini Live): what Live heard, as a [TextEndpointHint]. A text that ends where a sentence
+ *   cannot end («poné una alarma para») waits [MAX_ADAPTIVE_MS]; a final text that closes a sentence («.», «!», «?»),
+ *   stable for [TEXT_STABLE_MS], that the local parser already recognizes as a whole order, of a short utterance
+ *   without hesitations, ends after
+ *   [TEXT_TRAILING_MS] instead of [SHORT_TRAILING_MS]. Without Live (or without text) nothing changes. The text only
+ *   moves the end of the recording: it is never executed from here.
  *
  * Constants were calibrated on real WebRTC VAD decisions over real Spanish speech, in quiet, low-voice and noisy
  * conditions: docs/VOICE-CAPTURE.md and VoiceCaptureTraceTest.
@@ -24,6 +30,8 @@ class VoiceSessionPolicy(
   private val initialListenMs: Long = INITIAL_LISTEN_MS,
 ) {
   enum class State { LISTENING, RECORDING, SEND, IDLE }
+  /** How the text hint changed the end of the recording (1.72.0): sooner, or later than without it. */
+  enum class TextEffect { EARLY, LONGER }
   private var state = State.LISTENING
 
   /** Start of the unconfirmed speech candidate, or null. The capture keeps audio from [PREROLL_MS] before it. */
@@ -38,6 +46,35 @@ class VoiceSessionPolicy(
   var longestPauseMs = 0L
     private set
 
+  private var hint: TextEndpointHint? = null
+  /** Set when the recording ends by silence: whether the text hint moved that end, or null. */
+  var endedBy: TextEffect? = null
+    private set
+  /** When [hint] last changed, in this policy's elapsed time. */
+  private var hintSinceMs = 0L
+
+  /**
+   * What Live heard so far (1.72.0), read on the capture thread every frame; null without Live or without text. A new
+   * text (or a change between provisional and final) restarts its stability.
+   */
+  fun textHint(next: TextEndpointHint?, elapsedMs: Long) {
+    if (next == hint) return
+    hint = next
+    hintSinceMs = elapsedMs
+  }
+
+  /** The trailing silence for this moment: [trailingSilenceMs] adjusted by the text hint, if any. */
+  fun trailingSilenceMs(elapsedMs: Long): Long {
+    val base = trailingSilenceMs
+    val text = hint ?: return base
+    if (TextEndpointHint.unfinished(text.text)) return maxOf(base, MAX_ADAPTIVE_MS)
+    val span = lastSpeechMs - (firstSpeechMs ?: lastSpeechMs)
+    val early = text.final && text.recognized && text.closed && longestPauseMs < HESITATION_MS && span < MEDIUM_SPAN_MS &&
+      hintSinceMs >= lastSpeechMs && elapsedMs - hintSinceMs >= TEXT_STABLE_MS
+    return if (early) minOf(base, TEXT_TRAILING_MS) else base
+  }
+
+  /** The trailing silence from duration and pauses only (no text hint). */
   val trailingSilenceMs: Long get() {
     val span = lastSpeechMs - (firstSpeechMs ?: lastSpeechMs)
     val base = when {
@@ -60,7 +97,18 @@ class VoiceSessionPolicy(
         if (speech) {
           longestPauseMs = maxOf(longestPauseMs, elapsedMs - lastSpeechMs - FRAME_MS)
           lastSpeechMs = elapsedMs
-        } else if (elapsedMs - lastSpeechMs >= trailingSilenceMs) state = State.SEND
+        } else {
+          val trailing = trailingSilenceMs(elapsedMs)
+          if (elapsedMs - lastSpeechMs >= trailing) {
+            state = State.SEND
+            val base = trailingSilenceMs
+            endedBy = when {
+              trailing < base -> TextEffect.EARLY
+              trailing > base -> TextEffect.LONGER
+              else -> null
+            }
+          }
+        }
       }
     }
     return state
@@ -143,7 +191,48 @@ class VoiceSessionPolicy(
      * for the end of the utterance; above the 300–400 ms gaps between words, so it rarely starts mid-sentence.
      */
     const val SPECULATE_AFTER_MS = 450L
+    /**
+     * With a text hint: how long a final, recognized text must stay unchanged, and the trailing silence it allows. Above
+     * the 300–400 ms gaps between words and the 600 ms hesitations ([HESITATION_MS]); see docs/VOICE-CAPTURE.md for
+     * the replay on the traces.
+     */
+    const val TEXT_STABLE_MS = 300L
+    const val TEXT_TRAILING_MS = 800L
     /** Hard limit of one recording. */
     const val MAX_RECORDING_MS = 300_000L
+  }
+}
+
+/**
+ * What Gemini Live heard of the utterance so far, for [VoiceSessionPolicy.textHint] (1.72.0): [text] (final plus
+ * provisional), [final] when nothing provisional is pending, [recognized] when the local parser already reads [text]
+ * as a whole order. A hint for the end of the recording only: it is never an order.
+ */
+data class TextEndpointHint(val text: String, val final: Boolean, val recognized: Boolean) {
+  /**
+   * Live closed the sentence with «.», «!» or «?». Without it a recognized order may still be the start of a longer
+   * one («poné música» before «de Coldplay»): the replay of the traces cuts 600 ms pauses when that is ignored.
+   */
+  val closed: Boolean get() = text.trimEnd().lastOrNull()?.let { it == '.' || it == '!' || it == '?' } == true
+
+  companion object {
+    /**
+     * Words a Spanish order does not end with: prepositions, articles, possessives, conjunctions and clitics before
+     * their verb («poné una alarma para», «llamá a», «decile que», «no me»). Also a trailing comma.
+     */
+    private val UNFINISHED = setOf(
+      "a", "al", "ante", "con", "de", "del", "desde", "en", "entre", "hacia", "hasta", "para", "por", "sin", "sobre", "tras",
+      "el", "la", "los", "las", "un", "una", "unos", "unas", "mi", "mis", "tu", "tus", "su", "sus", "este", "esta",
+      "y", "e", "o", "u", "ni", "pero", "que", "porque", "si", "cuando", "mientras",
+      "me", "te", "se", "le", "les", "lo", "nos",
+    )
+
+    fun unfinished(text: String): Boolean {
+      val trimmed = text.trim()
+      if (trimmed.isEmpty()) return false
+      if (trimmed.endsWith(",")) return true
+      val last = trimmed.trimEnd('.', '!', '?', '…', '¡', '¿', ' ').substringAfterLast(' ').lowercase(java.util.Locale.ROOT)
+      return last in UNFINISHED
+    }
   }
 }

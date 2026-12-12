@@ -1,3 +1,24 @@
+# Insto 1.72.0
+
+Versión Android 104. Gemini Live: fin del habla con el texto, sin cortar colas, y medido.
+
+- **Fin de la grabación con el texto de Live.** Si Live ya escribió una orden entera y cerrada («Prendé la linterna.»)
+  que el teléfono reconoce, una orden corta termina tras 800 ms de silencio en lugar de 1100 ms. Si la frase quedó
+  colgada («poné una alarma para…»), espera hasta 2 s. Sin Live, nada cambia.
+- **El cierre de Live no corta la cola de un corte manual**: si no llegó texto después del fin, espera 900 ms sin texto
+  además de los 350 ms. Se arregló también una carrera en ese cierre.
+- **Preinterpretación local**: el texto definitivo de Live se lee en el teléfono mientras termina el silencio. Solo se
+  usa si la transcripción final es idéntica, y siempre pasa por todas las validaciones. Lo provisorio nunca se ejecuta.
+- **Vocabulario de Live** con los nombres propios primero y hasta 500 términos (antes, la misma lista de 1000 de
+  Transcribe 1).
+- Contadores nuevos en el Centro de salud: cortes adelantados, esperas alargadas, preinterpretaciones usadas y
+  descartadas.
+
+Medido (simulado, `LiveVoiceBenchmarkTest`): órdenes cortas de 940 a 640 ms de mediana si Live da el texto a 300 ms,
+a 800 ms si lo da a 500 ms, y sin ganancia a 700 ms. Ningún corte nuevo, salvo en el peor caso guionado, que se
+documenta. Ninguna cola perdida en cortes manuales con texto hasta 800 ms después (antes, 5 de 8). Pendiente en un
+teléfono real: los tiempos reales de Live y su puntuación (`docs/TRANSCRIPCION-GEMINI-LIVE.md`).
+
 # Insto 1.71.0
 
 Versión Android 103. Diagnóstico con identificadores y pruebas críticas que bloquean.

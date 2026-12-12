@@ -25,6 +25,8 @@ internal class VocabularyHintProvider(
   @Volatile private var cachedPrompt: String? = null
   /** Gemini Transcribe 1's `custom_vocabulary`, built from the same sources in the same pass. */
   @Volatile private var cachedTerms: List<String> = emptyList()
+  /** Gemini Transcribe Live 1's `customVocabulary` (1.72.0): the same pass, its own order and size. */
+  @Volatile private var cachedLiveTerms: List<String> = emptyList()
 
   private data class Options(val enabled: Boolean, val includeContacts: Boolean, val contacts: List<String>)
 
@@ -33,12 +35,16 @@ internal class VocabularyHintProvider(
   /** The terms for Gemini Transcribe 1; empty while the vocabulary is off or not built yet. */
   fun cachedTerms(): List<String> = cachedTerms
 
+  /** The terms for Gemini Transcribe Live 1; empty while the vocabulary is off or not built yet. */
+  fun cachedLiveTerms(): List<String> = cachedLiveTerms
+
   /** Forces the next [refresh] to rebuild, after routines, places or phrases changed outside the preferences. */
   fun invalidate() {
     refreshJob?.cancel()
     lastOptions = null
     cachedPrompt = null
     cachedTerms = emptyList()
+    cachedLiveTerms = emptyList()
   }
 
   // Called on the main thread. Only the completed snapshot is read by the upload worker.
@@ -55,13 +61,14 @@ internal class VocabularyHintProvider(
       // Drop any snapshot made with a previous selection before rebuilding.
       cachedPrompt = null
       cachedTerms = emptyList()
+      cachedLiveTerms = emptyList()
       refreshJob?.cancel()
       lastOptions = options
     } else if (refreshJob?.isActive == true) return
     if (!options.enabled) return
 
     refreshJob = scope.launch {
-      val (prompt, terms) = withContext(Dispatchers.IO) {
+      val (prompt, terms, liveTerms) = withContext(Dispatchers.IO) {
         val routines = runCatching {
           ConfiguredRoutineStore(File(context.noBackupFilesDir, "configured-routines.json")).read().map { it.name }
         }.getOrDefault(emptyList())
@@ -87,12 +94,15 @@ internal class VocabularyHintProvider(
         }.getOrDefault(emptyList())
         // El catálogo se refresca aparte, en segundo plano; este prompt usa lo que ya está guardado.
         MusicCatalogRefresh.request(context)
-        VocabularyHints.build(routines, places, phrases, apps, options.contacts, options.includeContacts, custom = custom, music = music) to
+        Triple(VocabularyHints.build(routines, places, phrases, apps, options.contacts, options.includeContacts, custom = custom, music = music),
           VocabularyHints.geminiVocabulary(routines, places, phrases, apps, options.contacts, options.includeContacts,
-            custom = custom, music = geminiMusic)
+            custom = custom, music = geminiMusic),
+          VocabularyHints.liveVocabulary(routines, places, phrases, apps, options.contacts, options.includeContacts,
+            custom = custom, music = geminiMusic))
       }
       cachedPrompt = prompt
       cachedTerms = terms
+      cachedLiveTerms = liveTerms
     }
   }
 }
