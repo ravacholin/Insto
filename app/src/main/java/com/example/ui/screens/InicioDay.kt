@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.ui.text.rememberTextMeasurer
 import com.example.ui.theme.RollingDigits
@@ -339,7 +340,7 @@ internal fun DayHeader(
     if (shows(com.example.ui.InicioLayout.Part.COVER_RAIN)) DayRain(date, shown.rain.reply?.hours.orEmpty())
     // «Lo próximo» only shows the day; opened, «Tu día» lists the same events and the alarm with their actions, so the
     // rows step aside instead of saying it twice.
-    if (agenda.isNotEmpty() && !open && shows(com.example.ui.InicioLayout.Part.COVER_NEXT)) AgendaRows(agenda, more)
+    if (agenda.isNotEmpty() && !open && shows(com.example.ui.InicioLayout.Part.COVER_NEXT)) AgendaRows(agenda, more, onAction)
     if (shows(com.example.ui.InicioLayout.Part.COVER_FORECAST)) Column(Modifier.fillMaxWidth().padding(vertical = InicioSpacing.inline).testTag("inicio_forecast"),
       verticalArrangement = Arrangement.spacedBy(2.dp)) {
       // Today's line only when the cover has no range to show (no forecast numbers): the weather is said once.
@@ -383,16 +384,24 @@ private val KICKER_SPACING = 2.4.sp
 
 /**
  * «Lo próximo» (1.66.0): today's events still ahead and the next alarm, one 48 dp row each with the time hanging in
- * mono. They only show the day (1.66.x): nothing here opens anything; the actions are the rows of «Tu día».
+ * mono. Touching an event opens that event in the calendar; touching the alarm opens the clock's alarms.
  */
 @Composable
-internal fun AgendaRows(entries: List<InicioAgenda.Entry>, more: Int) {
+internal fun AgendaRows(
+  entries: List<InicioAgenda.Entry>, more: Int, onAction: (com.example.phone.InfoAction) -> Unit = {},
+) {
   val type = MaterialTheme.typography
   Column(Modifier.fillMaxWidth().testTag("inicio_agenda")) {
     entries.forEach { entry ->
       androidx.compose.runtime.key(entry.key) {
+        val action = InicioAgenda.action(entry)
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).inicioHairline()
-          .clearAndSetSemantics { contentDescription = entry.spoken }
+          .clickable(role = Role.Button, onClickLabel = action.label) { onAction(action) }
+          .clearAndSetSemantics {
+            contentDescription = entry.spoken
+            role = Role.Button
+            onClick(action.label) { onAction(action); true }
+          }
           .padding(vertical = InicioSpacing.compact)
           .testTag(if (entry is InicioAgenda.Entry.Alarm) "inicio_agenda_alarm" else "inicio_agenda_event"),
           verticalAlignment = Alignment.CenterVertically) {

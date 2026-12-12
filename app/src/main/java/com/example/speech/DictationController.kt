@@ -33,6 +33,8 @@ class DictationController(
   private val transcribe: suspend (java.io.File) -> String,
   private val io: CoroutineDispatcher,
   private val pollMillis: Long = POLL_MILLIS,
+  /** «IA»: the finished text reworked by a model following the person's instruction ([DictationRewriter]). */
+  private val rewriter: (suspend (text: String, instruction: String) -> DictationRewriter.Outcome)? = null,
 ) {
   enum class Phase { OFF, LISTENING, FINISHING, DONE }
 
@@ -47,8 +49,16 @@ class DictationController(
     /** Phrases that could not be transcribed. */
     val failed: Int = 0,
     val error: String? = null,
+    /** «IA» is working on the text. */
+    val rewriting: Boolean = false,
+    /** The text before the last edit or «IA», for «Deshacer». */
+    val previous: String? = null,
+    /** Why «IA» could not work the text; the text is untouched. */
+    val rewriteError: String? = null,
   ) {
     val active: Boolean get() = phase == Phase.LISTENING || phase == Phase.FINISHING
+    /** The finished text can be edited, reworked with «IA» or restored. */
+    val editable: Boolean get() = phase == Phase.DONE && !rewriting
   }
 
   private val mutableState = MutableStateFlow(State())
@@ -56,6 +66,7 @@ class DictationController(
   val active: Boolean get() = mutableState.value.active
 
   private var loop: Job? = null
+  private var rewrite: Job? = null
   private val transcriptions = mutableListOf<Job>()
   private val phrases = TreeMap<Int, String>()
   private var nextPhrase = 0
@@ -91,6 +102,8 @@ class DictationController(
     generation++
     loop?.cancel()
     loop = null
+    rewrite?.cancel()
+    rewrite = null
     transcriptions.forEach { it.cancel() }
     transcriptions.clear()
     phrases.clear()
@@ -98,6 +111,58 @@ class DictationController(
     stopRequested = false
     if (owned) capture.cancel()
     mutableState.value = State()
+  }
+
+  /** «Editar», saved: the finished text becomes [text]. Only once the dictation is done; nothing changes otherwise. */
+  fun edit(text: String): Boolean {
+    val now = mutableState.value
+    if (!now.editable) return false
+    if (text == now.text) return true
+    mutableState.value = now.copy(text = text, previous = now.text, rewriteError = null)
+    return true
+  }
+
+  /** «Deshacer»: the text before the last edit or «IA». */
+  fun undo() {
+    val now = mutableState.value
+    val previous = now.previous ?: return
+    if (!now.editable) return
+    mutableState.value = now.copy(text = previous, previous = null, rewriteError = null)
+  }
+
+  /**
+   * «IA»: the finished text is reworked following [instruction]. Once at a time; a [close] or a new dictation drops
+   * the late answer. A failure leaves the text as it was and says why.
+   */
+  fun rewrite(instruction: String): Boolean {
+    val worker = rewriter ?: return false
+    val now = mutableState.value
+    if (!now.editable || now.text.isBlank()) return false
+    if (instruction.isBlank()) {
+      mutableState.value = now.copy(rewriteError = DictationRewriter.EMPTY_INSTRUCTION)
+      return false
+    }
+    val dictation = generation
+    val source = now.text
+    mutableState.value = now.copy(rewriting = true, rewriteError = null)
+    rewrite = scope.launch {
+      val outcome = try {
+        withContext(io) { worker(source, instruction) }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        DictationRewriter.Outcome.Failed(error.message?.takeIf { it.isNotBlank() } ?: DictationRewriter.INVALID)
+      }
+      if (dictation != generation) return@launch
+      val current = mutableState.value
+      mutableState.value = when (outcome) {
+        is DictationRewriter.Outcome.Done ->
+          current.copy(text = outcome.text, previous = source, rewriting = false, rewriteError = null)
+        is DictationRewriter.Outcome.Failed -> current.copy(rewriting = false, rewriteError = outcome.message)
+      }
+      rewrite = null
+    }
+    return true
   }
 
   private fun openMicrophone(): Boolean {

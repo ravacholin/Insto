@@ -158,6 +158,18 @@
     </plurals>
     <string name="dictation_copy">Copiar</string>
     <string name="dictation_copied">Texto copiado</string>
+    <string name="dictation_edit">Editar</string>
+    <string name="dictation_edit_save">Guardar</string>
+    <string name="dictation_edit_cancel">Cancelar</string>
+    <string name="dictation_ai">IA</string>
+    <string name="dictation_ai_question">¿Qué querés hacer con el texto?</string>
+    <string name="dictation_ai_hint">Por ejemplo: sacale las muletillas</string>
+    <string name="dictation_ai_apply">Aplicar</string>
+    <string name="dictation_ai_working">Trabajando el texto con IA…</string>
+    <string name="dictation_ai_suggestion_fillers">Sin muletillas</string>
+    <string name="dictation_ai_suggestion_formal">Más formal</string>
+    <string name="dictation_ai_suggestion_punctuation">Corregir puntuación</string>
+    <string name="dictation_undo">Deshacer</string>
     <string name="dictation_finish">Terminar</string>
     <string name="dictation_discard">Descartar</string>
     <string name="dictation_close">Cerrar</string>

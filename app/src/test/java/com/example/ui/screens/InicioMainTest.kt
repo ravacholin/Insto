@@ -24,6 +24,13 @@ class InicioMainTest {
   private fun sources(vararg events: DayBriefing.Event, alarm: Long? = null) =
     DayBriefing.Sources(agenda = DayBriefing.Agenda.Events(events.toList()), nextAlarm = alarm)
 
+  @Test fun aTouchOnLoProximoOpensThatEventOrTheAlarms() {
+    val event = DayBriefing.Event(3, "Reunión", at(15), at(16))
+    val entries = InicioAgenda.build(sources(event, alarm = at(22)), date, zone, noon)
+    assertEquals(InfoAction.OpenEvent("Abrir evento", 3, at(15), at(16)), InicioAgenda.action(entries.first()))
+    assertEquals(InicioLinks.alarms, InicioAgenda.action(entries.last()))
+  }
+
   @Test fun agendaKeepsWhatIsLeftOfTodayAndOnlyShowsIt() {
     val past = DayBriefing.Event(1, "Desayuno", at(8), at(9))
     val current = DayBriefing.Event(2, "Clase", at(11), at(13))

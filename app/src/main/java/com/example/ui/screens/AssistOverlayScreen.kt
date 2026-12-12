@@ -252,6 +252,10 @@ fun AssistOverlayScreen(
   onDictation: () -> Unit = {},
   /** «Descartar» or «Cerrar» on the dictation. */
   onCloseDictation: () -> Unit = {},
+  /** «Editar», saved; «IA» with the person's instruction; «Deshacer». */
+  onEditDictation: (String) -> Unit = {},
+  onRewriteDictation: (String) -> Unit = {},
+  onUndoDictation: () -> Unit = {},
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) { WithInstoTouch {
   var confirmDiscard by remember { mutableStateOf(false) }
   val context = LocalContext.current
@@ -872,7 +876,8 @@ fun AssistOverlayScreen(
           }
 
           if (dictation.phase != com.example.speech.DictationController.Phase.OFF || dictation.error != null) {
-            DictationCard(dictation, onFinish = onDictation, onClose = onCloseDictation)
+            DictationCard(dictation, onFinish = onDictation, onClose = onCloseDictation, onEdit = onEditDictation,
+              onRewrite = onRewriteDictation, onUndo = onUndoDictation)
           }
           InputRow(
             modifier = Modifier.block(2),

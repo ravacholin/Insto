@@ -96,6 +96,12 @@ internal object InicioAgenda {
     }
   }
 
+  /** What touching a row of «Lo próximo» opens: the event itself in the calendar, or the clock's alarms. */
+  fun action(entry: Entry): InfoAction = when (entry) {
+    is Entry.Event -> InicioLinks.event(entry.event)
+    is Entry.Alarm -> InicioLinks.alarms
+  }
+
   fun build(sources: DayBriefing.Sources?, date: LocalDate, zone: ZoneId, now: Long, max: Int = MAX): List<Entry> {
     sources ?: return emptyList()
     val start = date.atStartOfDay(zone).toInstant().toEpochMilli()

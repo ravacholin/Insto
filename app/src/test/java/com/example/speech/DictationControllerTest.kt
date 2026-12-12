@@ -169,4 +169,80 @@ class DictationControllerTest {
     assertEquals("antes del error", state.text)
     assertEquals("Android silenció el micrófono.", state.error)
   }
+
+  /** A finished dictation with [said] as its text. */
+  private fun TestScope.finished(
+    said: String,
+    rewriter: (suspend (String, String) -> DictationRewriter.Outcome)? = null,
+  ): DictationController {
+    val capture = Capture()
+    val dictation = DictationController(backgroundScope, capture, { said }, StandardTestDispatcher(testScheduler),
+      pollMillis = 10, rewriter = rewriter)
+    dictation.start()
+    capture.state = VoiceSessionPolicy.State.RECORDING
+    runCurrent()
+    dictation.stop()
+    settle()
+    assertEquals(DictationController.Phase.DONE, dictation.state.value.phase)
+    return dictation
+  }
+
+  @Test fun anEditReplacesTheTextAndUndoRestoresIt() = runTest {
+    val dictation = finished("hola mundo")
+    assertTrue(dictation.edit("Hola, mundo."))
+    assertEquals("Hola, mundo.", dictation.state.value.text)
+    assertEquals("hola mundo", dictation.state.value.previous)
+    dictation.undo()
+    assertEquals("hola mundo", dictation.state.value.text)
+    assertEquals(null, dictation.state.value.previous)
+  }
+
+  @Test fun nothingIsEditedWhileListening() = runTest {
+    val capture = Capture()
+    val dictation = controller(capture) { "x" }
+    dictation.start()
+    assertFalse(dictation.edit("otro"))
+    assertFalse(dictation.rewrite("corregí"))
+    assertEquals("", dictation.state.value.text)
+  }
+
+  @Test fun theAiAnswerReplacesTheTextOnce() = runTest {
+    val asked = mutableListOf<Pair<String, String>>()
+    val dictation = finished("eh hola este mundo") { text, instruction ->
+      asked += text to instruction
+      DictationRewriter.Outcome.Done("Hola, mundo.", "Gemini")
+    }
+    assertTrue(dictation.rewrite("sacale las muletillas"))
+    assertTrue(dictation.state.value.rewriting)
+    // A second touch while it works is ignored.
+    assertFalse(dictation.rewrite("otra cosa"))
+    settle()
+    assertEquals(listOf("eh hola este mundo" to "sacale las muletillas"), asked)
+    val state = dictation.state.value
+    assertFalse(state.rewriting)
+    assertEquals("Hola, mundo.", state.text)
+    assertEquals("eh hola este mundo", state.previous)
+    assertEquals(null, state.rewriteError)
+  }
+
+  @Test fun aFailedAiAnswerKeepsTheTextAndSaysWhy() = runTest {
+    val dictation = finished("hola mundo") { _, _ -> DictationRewriter.Outcome.Failed("Sin conexión.") }
+    dictation.rewrite("hacelo formal")
+    settle()
+    val state = dictation.state.value
+    assertEquals("hola mundo", state.text)
+    assertEquals("Sin conexión.", state.rewriteError)
+    assertEquals(null, state.previous)
+  }
+
+  @Test fun closingDropsALateAiAnswer() = runTest {
+    val answer = CompletableDeferred<DictationRewriter.Outcome>()
+    val dictation = finished("hola mundo") { _, _ -> answer.await() }
+    dictation.rewrite("hacelo formal")
+    runCurrent()
+    dictation.close()
+    answer.complete(DictationRewriter.Outcome.Done("Tarde.", "Gemini"))
+    settle()
+    assertEquals(DictationController.State(), dictation.state.value)
+  }
 }
