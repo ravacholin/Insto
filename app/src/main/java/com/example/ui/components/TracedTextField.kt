@@ -24,7 +24,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.addOutline
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathMeasure
@@ -79,6 +83,11 @@ fun TracedTextField(
   /** The colour the outline traces itself in on focus. */
   trace: Color = Paper,
   trailingIcon: @Composable (() -> Unit)? = null,
+  /**
+   * 1.74.0, the pill: the field reads as cut into the slab: a shade along its upper inner edge and a hairline of light
+   * on its lower lip, over [container]. Drawn with the outline, so a label's notch never shifts it.
+   */
+  sunken: Boolean = false,
 ) {
   val source = interactionSource ?: remember { MutableInteractionSource() }
   val colors = OutlinedTextFieldDefaults.colors()
@@ -142,6 +151,7 @@ fun TracedTextField(
               shape = shape,
               fill = container,
               trace = trace,
+              sunken = sunken,
             )
           },
         )
@@ -159,7 +169,14 @@ private fun minimizedLabelHalfHeight() = with(LocalDensity.current) {
 
 /** The outline at rest in [rest], with the Paper trace over it while [focused]. Only drawing. */
 @Composable
-private fun TracedOutline(focused: Boolean, rest: Color, shape: Shape, fill: Color = Color.Transparent, trace: Color = Paper) {
+private fun TracedOutline(
+  focused: Boolean,
+  rest: Color,
+  shape: Shape,
+  fill: Color = Color.Transparent,
+  trace: Color = Paper,
+  sunken: Boolean = false,
+) {
   val reduced = rememberReducedMotion()
   val traced = remember { Animatable(if (focused) 1f else 0f) }
   LaunchedEffect(focused, reduced) {
@@ -177,9 +194,19 @@ private fun TracedOutline(focused: Boolean, rest: Color, shape: Shape, fill: Col
     val radius = (outline as? Outline.Rounded)?.roundRect?.topLeftCornerRadius?.x ?: 0f
     val quarters = outlineQuarters(inner, radius).map { PathMeasure().apply { setPath(it, false) } }
     val segment = Path()
-    val filled = if (fill.alpha > 0f) shape.createOutline(size, layoutDirection, this) else null
+    val filled = if (fill.alpha > 0f || sunken) shape.createOutline(size, layoutDirection, this) else null
+    // The well (1.74.0): built once per size, like the outline.
+    val well = if (sunken && filled != null) Path().apply { addOutline(filled) } else null
+    val shade = Brush.verticalGradient(0f to Color.Black.copy(alpha = WELL_SHADE), 1f to Color.Transparent,
+      endY = WELL_DEPTH.toPx())
+    val lip = (filled as? Outline.Rounded)?.roundRect?.bottomLeftCornerRadius?.x ?: 0f
     onDrawBehind {
-      filled?.let { drawOutline(it, fill) }
+      filled?.let { if (fill.alpha > 0f) drawOutline(it, fill) }
+      if (well != null) {
+        clipPath(well) { drawRect(shade, size = Size(size.width, WELL_DEPTH.toPx())) }
+        val y = size.height - 0.5f
+        drawLine(Paper.copy(alpha = WELL_LIP), Offset(lip, y), Offset(size.width - lip, y), strokeWidth = 1f)
+      }
       translate(stroke / 2, stroke / 2) {
         if (rest.alpha > 0f) drawOutline(outline, rest, style = Stroke(stroke))
         val p = traced.value
@@ -197,6 +224,11 @@ private fun TracedOutline(focused: Boolean, rest: Color, shape: Shape, fill: Col
     }
   })
 }
+
+/** The well's shade at its upper edge, how far down it reaches, and the light on its lower lip (1.74.0). */
+private const val WELL_SHADE = 0.5f
+private val WELL_DEPTH = 10.dp
+private const val WELL_LIP = 0.06f
 
 /**
  * The outline of a [size] box with corners of [radius], as four paths that each start at the middle of the top or

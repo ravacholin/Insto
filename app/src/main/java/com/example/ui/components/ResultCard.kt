@@ -65,6 +65,12 @@ import kotlinx.coroutines.delay
  * line under «Deshacer» shrinks with the time left (drawn, never recomposed; absent with reduced motion). Signal red
  * only for a failure; a success flashes its outline in Paper once. TalkBack hears the title, the line and the reason once; the buttons are read on their own.
  */
+/**
+ * 1.74.0, Insto Carbon: inside the pill the result and answer cards drop their container and border and keep their
+ * type: the verdict, the datum and the line carry the hierarchy. Inicio provides nothing and keeps its cards.
+ */
+val LocalBareCards = androidx.compose.runtime.staticCompositionLocalOf { false }
+
 @Composable
 fun ResultCard(
   card: ActionResultCard,
@@ -151,15 +157,17 @@ fun ResultCard(
   val titleText = flight?.card(card.id, line = false)
   val lineText = flight?.card(card.id, line = true)
   val shape = MaterialTheme.shapes.medium
+  val bare = LocalBareCards.current
   Surface(
     shape = shape,
-    color = colors.surface,
+    color = if (bare) androidx.compose.ui.graphics.Color.Transparent else colors.surface,
     contentColor = colors.onSurface,
-    border = BorderStroke(1.dp, if (failed) colors.error else colors.outline),
+    border = if (bare) null else BorderStroke(1.dp, if (failed) colors.error else colors.outline),
     modifier = modifier.fillMaxWidth().then(if (spotifyFailure) Modifier.heightIn(min = CARD_HEIGHT) else Modifier.height(CARD_HEIGHT)).testTag("overlay_result").drawWithContent {
       drawContent()
       val alpha = flash.value
-      if (alpha <= 0f) return@drawWithContent
+      // Bare (the pill): no outline to flash; the microphone flashes instead.
+      if (alpha <= 0f || bare) return@drawWithContent
       // Over the 1 dp border, inset like it, so outline → Paper is a plain blend of the same line.
       val stroke = 1.dp.toPx()
       val outline = shape.createOutline(Size(size.width - stroke, size.height - stroke), layoutDirection, this)
@@ -169,7 +177,7 @@ fun ResultCard(
     // The verdict, then the buttons, one after the other (1.42.0); once per card: neither «Comprobando…» → «Hecho» nor
     // a recomposition plays it again.
     val cascade = rememberCascade("result:${card.id}")
-    Column(Modifier.timerThread(shownTimer) { timerClock.longValue }.padding(horizontal = 12.dp, vertical = 10.dp)) {
+    Column(Modifier.timerThread(shownTimer) { timerClock.longValue }.padding(horizontal = if (bare) 0.dp else 12.dp, vertical = 10.dp)) {
       Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
         modifier = Modifier.cascadeIn(cascade, 0).fillMaxWidth().clearAndSetSemantics {
           liveRegion = LiveRegionMode.Polite

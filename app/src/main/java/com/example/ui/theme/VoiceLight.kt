@@ -104,12 +104,16 @@ fun rememberVoiceLight(capturing: Boolean, reduced: Boolean, level: () -> Float)
  * drawn. The shader is made once; each frame only sets its uniforms. The grain does not move, so
  * at rest nothing redraws.
  */
-fun Modifier.voiceLight(light: State<Float>?, anchor: VoiceLightAnchor?): Modifier {
+fun Modifier.voiceLight(light: State<Float>?, anchor: VoiceLightAnchor?, grain: Float = 1f): Modifier {
   if (light == null || anchor == null) return this
-  return voiceLight33(light, anchor)
+  return voiceLight33(light, anchor, grain)
 }
 
-private fun Modifier.voiceLight33(light: State<Float>, anchor: VoiceLightAnchor): Modifier = composed {
+/**
+ * [grain] scales the still grain (1.74.0): the pill draws its own, finer one in its graphite slab
+ * ([com.example.ui.screens.graphiteSlab]), so it passes 0 and the light stays a light.
+ */
+private fun Modifier.voiceLight33(light: State<Float>, anchor: VoiceLightAnchor, grain: Float): Modifier = composed {
   // Made once per panel; a shader that does not compile leaves the panel as it was.
   val shader = remember { runCatching { RuntimeShader(VOICE_LIGHT_AGSL) }.getOrNull() } ?: return@composed Modifier
   val brush = remember(shader) { ShaderBrush(shader) }
@@ -124,7 +128,7 @@ private fun Modifier.voiceLight33(light: State<Float>, anchor: VoiceLightAnchor)
       // 1.49.1: the centre a little above the bottom edge, so the field and the buttons do not hide the light.
       shader.setFloatUniform("origin", origin, size.height - LIGHT_LIFT.toPx())
       shader.setFloatUniform("level", light.value)
-      shader.setFloatUniform("grain", 1f)
+      shader.setFloatUniform("grain", grain)
       drawRect(brush)
     }
   }
@@ -136,7 +140,12 @@ private val LIGHT_LIFT = 64.dp
 /** The light's peak alpha (also in [VOICE_LIGHT_AGSL]). */
 private const val LIGHT_ALPHA = 0.12f
 /** The grain's peak alpha (also in [VOICE_LIGHT_AGSL]): if it looks dirty on a phone, lower it; never raise it. */
-private const val GRAIN_ALPHA = 0.03f
+internal const val GRAIN_ALPHA = 0.03f
+
+/**
+ * The grain's still per-pixel hash of `p` (AGSL), 0..1: one grain for the voice light and the pill's slab (1.74.0).
+ */
+internal const val GRAIN_HASH = "fract(sin(dot(floor(p), float2(12.9898, 78.233))) * 43758.5453)"
 
 /** Premultiplied white: the ellipse's glow times the level, plus a still per-pixel hash for the grain. */
 private val VOICE_LIGHT_AGSL = """
@@ -147,7 +156,7 @@ private val VOICE_LIGHT_AGSL = """
   half4 main(float2 p) {
     float2 d = (p - origin) / float2(size.x * 0.70, size.y * 0.55);
     float glow = exp(-dot(d, d) * 2.4) * level * $LIGHT_ALPHA;
-    float n = fract(sin(dot(floor(p), float2(12.9898, 78.233))) * 43758.5453);
+    float n = $GRAIN_HASH;
     float a = clamp(glow + n * $GRAIN_ALPHA * grain, 0.0, 1.0);
     return half4(a, a, a, a);
   }
