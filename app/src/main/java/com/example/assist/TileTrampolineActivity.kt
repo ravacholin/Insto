@@ -45,7 +45,7 @@ class TileTrampolineActivity : Activity() {
     handler.removeCallbacks(fallback)
     val action = intent.action.takeIf { it == AssistActivity.ACTION_RECORD_AUDIO } ?: Intent.ACTION_ASSIST
     val remaining = (ScreenCapture.WAIT_MS - (SystemClock.elapsedRealtime() - started)).coerceAtLeast(0L)
-    PingAutoSendAccessibilityService.launchPanel(this, action, transparentWindow = true,
+    PingAutoSendAccessibilityService.launchPanel(this, action,
       capture = focused, waitMs = remaining, shouldOpen = { visible && !isFinishing && !isDestroyed },
       onOpened = { finish() })
   }

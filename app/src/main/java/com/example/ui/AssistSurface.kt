@@ -227,6 +227,7 @@ fun AssistSurface(
       onRetryWorkflow = viewModel::retryFloatingWorkflow,
       onCancelWorkflow = viewModel::cancelFloatingWorkflow,
       onCancelBusy = viewModel::cancelBusyRequest,
+      onDiscardAudio = viewModel::discardFloatingAudio,
       onInstinct = { viewModel.openFloatingInstinct(dispatched) },
       onManualSend = { viewModel.openFloatingInstinctManually(dispatched) },
       onInstinctChoice = { choice -> viewModel.chooseInstinctSend(choice, dispatched) },
