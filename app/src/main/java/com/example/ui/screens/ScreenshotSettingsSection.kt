@@ -43,6 +43,7 @@ internal fun ScreenshotSettingsSection() {
   val context = LocalContext.current
   val settings = remember { ScreenshotSettings(context) }
   var enabled by remember { mutableStateOf(settings.enabled()) }
+  var chatGptAutoSend by remember { mutableStateOf(settings.chatGptAutoSend()) }
   var excluded by remember { mutableStateOf(settings.excludedPackages()) }
   var apps by remember { mutableStateOf<List<InstalledApp>>(emptyList()) }
   var picking by remember { mutableStateOf(false) }
@@ -62,7 +63,11 @@ internal fun ScreenshotSettingsSection() {
   SettingsSwitch(stringResource(R.string.settings_screen_switch), enabled, {
     enabled = it
     settings.setEnabled(it)
-  }, stringResource(R.string.settings_screen_switch_description, com.example.phone.AgentIdentity.name(LocalContext.current)))
+  }, stringResource(R.string.settings_screen_switch_description))
+  SettingsSwitch(stringResource(R.string.settings_screen_chatgpt_auto), chatGptAutoSend, {
+    chatGptAutoSend = it
+    settings.setChatGptAutoSend(it)
+  }, stringResource(R.string.settings_screen_chatgpt_auto_description))
   HorizontalDivider()
   Text(stringResource(R.string.settings_screen_excluded), style = MaterialTheme.typography.titleMedium)
   if (excluded.isEmpty()) SettingsDescription(stringResource(R.string.settings_screen_excluded_empty))

@@ -527,7 +527,9 @@ class MainViewModel @JvmOverloads constructor(
           return@collectLatest
         }
         val route = withContext(Dispatchers.Default) { preinterpretation.prepare(text) }
-        floatingCapture.setTextHint(com.example.audio.TextEndpointHint(text, final = true, recognized = route is PhoneRoute.Local))
+        // With a screenshot the text is a query, not an order: a recognized command never shortens its capture.
+        val recognized = route is PhoneRoute.Local && !floatingState.value.screenshotSelected
+        floatingCapture.setTextHint(com.example.audio.TextEndpointHint(text, final = true, recognized = recognized))
       }
     }
   }
@@ -2970,8 +2972,9 @@ class MainViewModel @JvmOverloads constructor(
     // unknown (cold start), so it never costs a request the user turned off.
     // The adaptive policy decides per capture whether the pauses are transcribed ahead ([SpeculativeOp.EARLY_TRANSCRIPTION]).
     // Gemini Transcribe Live 1: the connection starts now, off this thread, so the microphone opens without waiting;
-    // the capture hands it the same PCM frames it records. Not with a screenshot (its transcript becomes the text).
-    val liveTap = if (floatingState.value.screenshotSelected) null else liveTranscription.begin(viewModelScope, captureGeneration)
+    // the capture hands it the same PCM frames it records. Also with a screenshot (1.74.0): its final text only
+    // becomes the query in the box, edited before it is sent; it is never routed as an order.
+    val liveTap = liveTranscription.begin(viewModelScope, captureGeneration)
     floatingCapture.setPcmTap(liveTap)
     // With Live streaming, the speculative transcription by file stays off: it would only upload the same audio twice.
     val early = liveTap == null && !floatingState.value.screenshotSelected &&
@@ -3109,64 +3112,95 @@ class MainViewModel @JvmOverloads constructor(
   fun sendFloatingAttachment(onDispatched: () -> Unit) {
     val state = floatingState.value
     if (state.mode == FloatingMode.SENDING) return
-    val screenshot = if (state.screenshotSelected) {
+    if (state.screenshotSelected) {
       if (state.text.isBlank() || state.mode != FloatingMode.TYPING) return
-      ScreenCapture.image(screenshotInvocation) ?: return clearScreenshot()
-    } else null
-    if (screenshot == null && state.attachment == null) return
-    if (screenshot == null) clearScreenshot()
+      val screenshot = ScreenCapture.image(screenshotInvocation) ?: return clearScreenshot()
+      sendScreenshotToChatGpt(state.text, screenshot, onDispatched)
+      return
+    }
+    val attachment = state.attachment ?: return
+    clearScreenshot()
     // Lock before any suspension, so a second tap cannot start another share.
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
       val app = getApplication<Application>()
-      var cleanup: (() -> Unit)? = null
       fun failed(message: String) {
         floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, error = message,
           needsWhatsAppAccessibility = message.contains("Accesibilidad"))
       }
+      if (!prepareFloatingAssistantWithPrefs()) return@launch
+      if (floatingPrefs == null) return@launch
+      com.example.phone.ActionRepeatMemory.markOther()
+      // The bytes go to a file of the outbox first (a picked document may live behind a content URI).
+      val local = withContext(audioDispatcher) { runCatching { AttachmentFiles.copy(app, attachment.uri, attachment.name) }.getOrNull() }
+      if (local == null) {
+        failed(app.getString(com.example.R.string.screenshot_prepare_failed))
+        return@launch
+      }
       try {
-        val prefs = if (screenshot != null) currentPrefs() else {
-          if (!prepareFloatingAssistantWithPrefs()) return@launch
-          floatingPrefs
+        if (instinctChat.deliverFile(FloatingMode.TYPING, local, attachment.name, attachment.mimeType, state.text.takeIf { it.isNotBlank() })) {
+          finishInstinctDispatch(onDispatched)
         }
-        if (prefs == null) return@launch
-        val attachment = state.attachment ?: withContext(audioDispatcher) {
+      } finally {
+        local.delete()
+      }
+    }
+  }
+
+  /**
+   * A screenshot's request goes to the ChatGPT app with the original image (1.74.0), never to Slack: ChatGPT reads
+   * the image, the agent cannot. A failure keeps the query and the capture for a retry and is never routed elsewhere.
+   * The JPEG stays for ChatGPT after the pill closes, until its expiry ([ScreenshotFiles.CHATGPT_TTL_MS]).
+   */
+  private fun sendScreenshotToChatGpt(text: String, screenshot: com.example.assist.PendingScreenshot, onDispatched: () -> Unit) {
+    // Lock before any suspension, so a second tap cannot open ChatGPT twice.
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Preparando consulta…")
+    floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+      val app = getApplication<Application>()
+      fun failed(message: String) {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, status = null, error = message)
+      }
+      if (!com.example.assist.ChatGptImageDispatcher.available(app)) {
+        failed(CHATGPT_MISSING)
+        return@launch
+      }
+      var cleanup: (() -> Unit)? = null
+      var handedOff = false
+      try {
+        val uri = withContext(audioDispatcher) {
           runCatching {
-            val file = screenshot?.writeJpeg(app) ?: return@runCatching null
+            val file = screenshot.writeJpeg(app, ScreenshotFiles.CHATGPT_PREFIX) ?: return@runCatching null
             try {
-              val uri = ScreenshotFiles.uri(app, file)
-              cleanup = ScreenshotFiles.cleanup(app, file, uri)
-              FloatingAttachment(uri, file.name, "image/jpeg")
+              ScreenshotFiles.uri(app, file).also { cleanup = ScreenshotFiles.cleanup(app, file, it) }
             } catch (failure: Exception) {
               file.delete()
               throw failure
             }
           }.getOrNull()
         }
-        if (screenshot != null && (ScreenCapture.image(screenshotInvocation) !== screenshot || !ScreenCapture.unlocked(app))) {
+        // Another invocation, a close, or a locked screen meanwhile: this capture is not sent.
+        if (ScreenCapture.image(screenshotInvocation) !== screenshot || !ScreenCapture.unlocked(app)) {
           clearScreenshot()
           return@launch
         }
-        if (attachment == null) {
+        if (uri == null) {
           failed(app.getString(com.example.R.string.screenshot_prepare_failed))
           return@launch
         }
         com.example.phone.ActionRepeatMemory.markOther()
-        // The bytes go to a file of the outbox first (a picked document may live behind a content URI).
-        val local = withContext(audioDispatcher) { runCatching { AttachmentFiles.copy(app, attachment.uri, attachment.name) }.getOrNull() }
-        if (local == null) {
-          failed(app.getString(com.example.R.string.screenshot_prepare_failed))
-          return@launch
-        }
-        try {
-          if (instinctChat.deliverFile(FloatingMode.TYPING, local, attachment.name, attachment.mimeType, state.text.takeIf { it.isNotBlank() })) {
+        floatingState.value = floatingState.value.copy(status = "Abriendo ChatGPT…")
+        val autoSend = com.example.assist.ScreenshotSettings(app).chatGptAutoSend()
+        when (com.example.assist.ChatGptImageDispatcher.open(app, uri, text, autoSend)) {
+          is com.example.assist.ChatGptImageDispatcher.Result.Opened -> {
+            handedOff = true
             finishInstinctDispatch(onDispatched)
           }
-        } finally {
-          local.delete()
+          com.example.assist.ChatGptImageDispatcher.Result.NotInstalled -> failed(CHATGPT_MISSING)
+          com.example.assist.ChatGptImageDispatcher.Result.Failed -> failed(CHATGPT_FAILED)
         }
       } finally {
-        cleanup?.invoke()
+        // Only a launched ChatGPT keeps the file (until its expiry); a failure or a cancellation deletes it now.
+        if (!handedOff) cleanup?.invoke()
       }
     }
   }
@@ -3332,7 +3366,7 @@ class MainViewModel @JvmOverloads constructor(
     val speculation = if (pendingFloatingAudio == null && !attachingScreenshot) floatingSession.takeSpeculation(floatingGeneration)
       else { floatingSession.discardSpeculation(); null }
     // The Live session of this capture, taken once: its single final transcription is the only one used.
-    val live = if (pendingFloatingAudio == null && !attachingScreenshot) liveTranscription.take(floatingGeneration) else null
+    val live = if (pendingFloatingAudio == null) liveTranscription.take(floatingGeneration) else null
     // Cut with the button while the capture still heard voice (background noise keeps it open): what Live showed is
     // what the person meant, so it is used rather than sending the recording to Transcribe 1.
     val manualCut = live != null && floatingCapture.snapshot.state == VoiceSessionPolicy.State.RECORDING
@@ -3988,6 +4022,10 @@ class MainViewModel @JvmOverloads constructor(
   companion object {
     /** How long a pause waits for the recorder to hand over the audio before the panel stops being busy. */
     private const val PAUSE_FINISH_TIMEOUT_MS = 5_000L
+    /** A screenshot's request that could not reach ChatGPT: the query and the capture stay (1.74.0). */
+    internal const val CHATGPT_MISSING =
+      "No se pudo abrir ChatGPT: no está instalado o no acepta imágenes. La consulta y la captura se conservan."
+    internal const val CHATGPT_FAILED = "No se pudo abrir ChatGPT. La consulta y la captura se conservan para reintentar."
     /** The sent message's card stays on screen this long before the chained steps start. */
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L

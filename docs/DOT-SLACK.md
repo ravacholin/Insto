@@ -230,7 +230,8 @@ Pruebas: `DotInboxRoundTest` y `DotOutboxSenderTest` (JVM, bloqueantes, con un S
 ## Salud y diagnóstico
 
 El Centro de salud suma `agent.slack.token`, `agent.slack.dm`, `agent.slack.send`, `agent.slack.inbox`,
-`agent.outbox` y `agent.migration`. `screen.capture` ahora depende de que Slack esté configurado y desaparece
+`agent.outbox` y `agent.migration`. `screen.capture` dependió de Slack hasta 1.74.0; desde entonces depende de la app de ChatGPT
+([SCREENSHOT.md](SCREENSHOT.md)). Desaparece
 `whatsapp.contact`. Ver [CENTRO-DE-SALUD.md](CENTRO-DE-SALUD.md).
 
 ## Copia de seguridad

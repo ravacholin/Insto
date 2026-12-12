@@ -275,7 +275,8 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
 
 /**
  * WhatsApp is how Insto sends messages and voice notes to people. Since 1.67.0 the agent is on Slack ([AgentHealthChecks]):
- * the pinned contact is no longer a check, and the screen capture (1.35.0) needs Slack configured. These probes only
+ * the pinned contact is no longer a check. Since 1.74.0 the screen capture goes to the ChatGPT app, which must be
+ * installed and take an image share (Slack is not involved). These probes only
  * read local state. A real send is still the only evidence that WhatsApp accepted it.
  */
 internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealthContributor {
@@ -293,14 +294,14 @@ internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealth
         com.example.assist.AutoSendHealth.State.READY, com.example.assist.AutoSendHealth.State.UNVERIFIED_VERSION -> permission(true)
       }
     },
-    HealthCheck("screen.capture", "Captura de pantalla para ${AgentIdentity.current}") {
+    HealthCheck("screen.capture", "Captura de pantalla para ChatGPT") {
       val accessibility = com.example.assist.PingAutoSendAccessibilityService
       when {
         !com.example.assist.ScreenshotSettings(app).enabled() -> optional(false)
         !accessibility.isEnabled(app) -> permission(false)
         !accessibility.isConnected() -> status(HealthCode.PROVIDER_DOWN, authorized = true)
         accessibility.needsReactivationForImages() -> status(HealthCode.SYSTEM, authorized = false)
-        !DotSlackSettings(app).configured() -> status(HealthCode.CONFIG, configured = false, authorized = true)
+        !com.example.assist.ChatGptImageDispatcher.available(app) -> status(HealthCode.CONFIG, configured = false, authorized = true)
         else -> status(HealthCode.PREFLIGHT, configured = true, authorized = true)
       }
     },

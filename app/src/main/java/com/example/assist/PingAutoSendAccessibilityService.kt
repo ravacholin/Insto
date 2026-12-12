@@ -59,6 +59,8 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private var pollingRequestId = -1L
   private var textAttempt: TextSendAttempt? = null
   private var shareAttempt: ShareSendAttempt? = null
+  /** A screenshot's query handed to ChatGPT (1.74.0): its own driver, never armed by WhatsApp's coordinator. */
+  private val chatGpt by lazy { ChatGptHandoffDriver(this, mainHandler) }
 
 
   private lateinit var repository: AssistantPreferencesRepository
@@ -116,6 +118,11 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     if (checkingScreenshot != null && (windowChange || externalContentChange)) captureWindowVersion++
 
     if (pkg == null) return
+    if (pkg == ChatGptComposer.PACKAGE && ChatGptHandoff.pending != null) {
+      // A touch of the person's own ends the handoff; Insto's actions never emit a click before it ended.
+      if (type == AccessibilityEvent.TYPE_VIEW_CLICKED) chatGpt.tookOver() else chatGpt.kick()
+      return
+    }
     if (type == AccessibilityEvent.TYPE_VIEW_CLICKED && AutoSendCoordinator.isArmedFor(pkg) &&
       AutoSendCoordinator.expectsImageCaption && AutoSendCoordinator.isFreshShareWindow(AutoSendCoordinator.requestId, event.windowId)) {
       // The person has interacted with this preview. They can complete it manually.
@@ -417,6 +424,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     volumeHoldRunnable = null
     HotkeyHoldTracker.reset()
     AutoSendCoordinator.disarm()
+    chatGpt.stop()
   }
 
   /**
@@ -435,6 +443,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   override fun onDestroy() {
     autoSendPoll?.let { mainHandler.removeCallbacks(it) }
+    chatGpt.stop()
     // A volume key still held when the service stops must not open the assistant afterwards.
     volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
     volumeHoldRunnable = null
@@ -1331,6 +1340,13 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
           service.scheduleShareSendPoll(pkg, request)
         }
       }
+    }
+
+    /** Starts the ChatGPT handoff [id] ([ChatGptHandoff]); false without a connected service. */
+    fun startChatGptHandoff(id: Long): Boolean {
+      val service = connectedInstance ?: return false
+      service.mainHandler.post { if (ChatGptHandoff.pending?.id == id) service.chatGpt.start(id) }
+      return true
     }
 
     fun isEnabled(context: Context): Boolean {
