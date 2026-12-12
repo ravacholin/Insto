@@ -22,6 +22,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.phone.AgentIdentity
+import com.example.phone.DotEcho
+import com.example.phone.DotEchoProbe
 import com.example.phone.DotMigration
 import com.example.phone.DotSlackChannel
 import com.example.phone.DotSlackSettings
@@ -175,17 +177,23 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
           channelNotice = "Pedido copiado: pegáselo a ${config.dotName} en ChatGPT."
         }, modifier = Modifier.testTag("dot_slack_copy_request")) { Text("Copiar pedido para el Dot") }
       }
-      OutlinedButton(enabled = !busy, onClick = {
+      // 1.74.0: the end-to-end probe ([DotEcho]): a random code the Dot has to answer in the thread. Only on a tap.
+      fun verify(kind: DotEchoProbe.Kind) {
         busy = true; testNotice = "Mandando…"
         scope.launch {
-          val error = withContext(Dispatchers.IO) { runCatching { DotSlackSetup.testMessage(context) }.getOrElse { "No se pudo mandar." } }
+          val error = withContext(Dispatchers.IO) { runCatching { DotSlackSetup.verify(context, kind) }.getOrElse { "No se pudo mandar." } }
           busy = false
-          val result = error?.let { "No se mandó la prueba: $it" } ?: ("Prueba enviada $destination. Si ${config.dotName} responde, " +
-            "Insto lo va a ver en el diagnóstico.")
+          val result = error?.let { "No se mandó la prueba: $it" } ?: ("Prueba enviada $destination. ${config.dotName} tiene " +
+            "${DotEcho.WINDOW_MILLIS / 60_000} minutos para responder el código en el hilo; el resultado aparece acá y en el Centro de salud.")
           testNotice = result; toast(result)
           changed()
         }
-      }, modifier = Modifier.testTag("dot_slack_test_message")) { Text("Mandar un mensaje de prueba $destination") }
+      }
+      OutlinedButton(enabled = !busy && status.echo == null, onClick = { verify(DotEchoProbe.Kind.TEXT) },
+        modifier = Modifier.testTag("dot_slack_test_message")) { Text("Verificar a ${config.dotName} (ida y vuelta)") }
+      OutlinedButton(enabled = !busy && status.echo == null, onClick = { verify(DotEchoProbe.Kind.FILE) },
+        modifier = Modifier.testTag("dot_slack_test_file")) { Text("Verificar que ${config.dotName} lee adjuntos") }
+      DotSlackLayers(status, config.dotName)
       testNotice?.let { SettingsDescription(it, modifier = Modifier.testTag("dot_slack_test_notice")) }
       if (migration == null) {
         SettingsDescription("Mientras no mudes Insto, las órdenes programadas, los planes y las propuestas siguen atados " +
@@ -236,6 +244,23 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
       }, modifier = Modifier.testTag("dot_slack_migrate_confirm")) { Text("Mudar") }
     },
   )
+}
+
+/**
+ * 1.74.0: the four layers, each on its own line: the token, publishing, the Dot (by the probe) and the way back (the
+ * inbox's reads). Read from the status file only: no network.
+ */
+@Composable
+private fun DotSlackLayers(status: com.example.phone.DotSlackStatus, name: String) {
+  fun layer(at: Long, error: String?, ok: String) = if (at == 0L) "sin datos todavía" else
+    (error?.let { "falla (${ago(at)}): " + SlackErrors.describe(SlackError(it)) } ?: "$ok (${ago(at)})")
+  SettingsDescription("Autenticación: " + layer(status.authAt, status.authError, "correcta"), modifier = Modifier.testTag("dot_slack_layer_auth"))
+  SettingsDescription("Publicación en Slack: " + layer(status.sendAt, status.sendError, "correcta"), modifier = Modifier.testTag("dot_slack_layer_send"))
+  SettingsDescription(DotEcho.line(name, status.echo, status.echoResult, System.currentTimeMillis(), ::ago),
+    modifier = Modifier.testTag("dot_slack_layer_agent"))
+  SettingsDescription("Canal de vuelta (lectura): " + layer(status.inboxAt, status.inboxError, "correcto") +
+    (if (status.attachmentsVerified) ". Adjuntos: verificados." else ". Adjuntos: sin verificar."),
+    modifier = Modifier.testTag("dot_slack_layer_inbox"))
 }
 
 /** «hace 3 min»: when the last channel attempt failed. */

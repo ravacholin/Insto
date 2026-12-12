@@ -75,13 +75,16 @@ object DotInboxFilter {
     // An edited text never runs: neither the edit event nor the edited message.
     if (message.subtype == "message_changed" || message.subtype == "message_deleted" || message.edited) return Decision.Drop(Skip.EDITED)
     if (message.subtype != null && message.subtype != "bot_message") return Decision.Drop(Skip.SUBTYPE)
-    val fromDot = message.user == config.dotUserId || (config.dotBotId != null && message.botId == config.dotBotId)
-    if (!fromDot) return Decision.Drop(Skip.AUTHOR)
+    if (!fromDot(message, config)) return Decision.Drop(Skip.AUTHOR)
     if (now - at > InstinctMailboxSignature.MAX_AGE_MILLIS) return Decision.Drop(Skip.EXPIRED)
     val orders = SlackText.orders(message.text)
     if (orders.isEmpty()) return Decision.Drop(Skip.NO_ORDER)
     return Decision.Accept(orders)
   }
+
+  /** Written by the Dot: its user id or its bot id, as Slack returns them, never a name. */
+  fun fromDot(message: SlackMessage, config: DotSlackConfig): Boolean =
+    message.user == config.dotUserId || (config.dotBotId != null && message.botId == config.dotBotId)
 
   /** The cursor after a round: the newest `ts` handled, never earlier than [cursor]. */
   fun advance(cursor: String?, handled: List<String>): String? =
@@ -129,6 +132,10 @@ object DotSlackInbox {
     fun ago(at: Long) = ((clock() - at) / 60_000L).let { if (it < 1) "hace menos de un minuto" else "hace $it min" }
     val lines = ArrayList<String>()
     blocker(app)?.let { lines += "Slack: ${it.label}" }
+    // 1.74.0: four layers, told apart: the token, publishing, the Dot itself and the way back.
+    if (status.authAt > 0) lines += "Autenticación (${ago(status.authAt)}): " +
+      (status.authError?.let { SlackErrors.describe(SlackError(it)) } ?: "correcta.")
+    if (settings.config() != null) lines += DotEcho.line(AgentIdentity.name(app), status.echo, status.echoResult, clock(), ::ago)
     if (status.inboxAt > 0) lines += "Lectura de Slack (${ago(status.inboxAt)}): " +
       (status.inboxError?.let { SlackErrors.describe(SlackError(it)) } ?: "correcta.") +
       (if (status.restricted) " Slack limita la lectura de esta app: Insto lee como mucho una vez por minuto." else "")
@@ -221,11 +228,25 @@ object DotSlackInbox {
       seen += message.ts
     }
     if (outcome.state != state) settings.writeState(outcome.state)
+    observeEcho(settings, config, outcome, now)
     // Slack's cap for apps outside the workspace shows as a short page with more, or as a 429.
     val restricted = outcome.restricted || outcome.error?.code == SlackError.RATE_LIMITED
     outcome.error?.let { return failed(app, it, restricted) }
-    settings.updateStatus { it.copy(inboxAt = clock(), inboxError = null, restricted = restricted) }
+    settings.updateStatus { it.copy(inboxAt = clock(), inboxError = null, restricted = restricted, inboxOkAt = clock()) }
     return Result.Done(accepted)
+  }
+
+  /** 1.74.0: whether this read answers the pending probe ([DotEcho]). Only its date, outcome and latency are kept. */
+  private fun observeEcho(settings: DotSlackSettings, config: DotSlackConfig, outcome: DotInboxRound.Outcome, now: Long) {
+    val probe = settings.status().echo ?: return
+    // A thread whose read stopped on an error was not read to the end: it cannot confirm a failure.
+    val read = if (outcome.error == null) outcome.threadsRead else emptyList()
+    val result = DotEcho.settle(probe, outcome.candidates.map { it.message to it.thread }, read, outcome.state.channel, config, now) ?: return
+    settings.updateStatus { status ->
+      if (status.echo?.code != probe.code) status
+      else status.copy(echo = null, echoResult = result, attachmentVerifiedAt =
+        if (result.outcome == DotEchoResult.Outcome.VERIFIED && probe.kind == DotEchoProbe.Kind.FILE) result.at else status.attachmentVerifiedAt)
+    }
   }
 
   private fun failed(app: Context, error: SlackError, restricted: Boolean? = null): Result {

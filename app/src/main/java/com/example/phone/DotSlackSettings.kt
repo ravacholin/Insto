@@ -66,16 +66,31 @@ data class DotSlackStatus(
    * Slack's code (or [DotSlackChannel.BAD_INPUT]); [channelNeeded], the scope Slack named for `missing_scope`.
    */
   val channelAt: Long = 0, val channelError: String? = null, val channelNeeded: String? = null,
+  /** 1.74.0: the end-to-end probe waiting for the Dot's answer ([DotEcho]); one at a time. */
+  val echo: DotEchoProbe? = null,
+  /** 1.74.0: the last probe's outcome (date, result, latency; never content). */
+  val echoResult: DotEchoResult? = null,
+  /** 1.74.0: when the Dot last proved it reads an attached file (a FILE probe verified); 0 never. */
+  val attachmentVerifiedAt: Long = 0,
+  /** 1.74.0: the last read that ended without an error: the way back works. */
+  val inboxOkAt: Long = 0,
 ) {
   fun json(): JSONObject = JSONObject().put("auth_at", authAt).put("auth_error", authError ?: "").put("send_at", sendAt)
     .put("send_error", sendError ?: "").put("inbox_at", inboxAt).put("inbox_error", inboxError ?: "").put("restricted", restricted)
     .put("channel_at", channelAt).put("channel_error", channelError ?: "").put("channel_needed", channelNeeded ?: "")
+    .put("attachment_verified_at", attachmentVerifiedAt).put("inbox_ok_at", inboxOkAt)
+    .apply { echo?.let { put("echo", it.json()) }; echoResult?.let { put("echo_result", it.json()) } }
+
+  /** The Dot answered a FILE probe: long texts may go as one attached file (1.74.0, [DotOutboxUnit]). */
+  val attachmentsVerified: Boolean get() = attachmentVerifiedAt > 0
 
   companion object {
     fun from(o: JSONObject) = DotSlackStatus(o.optLong("auth_at"), o.optString("auth_error").takeIf { it.isNotEmpty() },
       o.optLong("send_at"), o.optString("send_error").takeIf { it.isNotEmpty() }, o.optLong("inbox_at"),
       o.optString("inbox_error").takeIf { it.isNotEmpty() }, o.optBoolean("restricted"), o.optLong("channel_at"),
-      o.optString("channel_error").takeIf { it.isNotEmpty() }, o.optString("channel_needed").takeIf { it.isNotEmpty() })
+      o.optString("channel_error").takeIf { it.isNotEmpty() }, o.optString("channel_needed").takeIf { it.isNotEmpty() },
+      DotEchoProbe.from(o.optJSONObject("echo")), DotEchoResult.from(o.optJSONObject("echo_result")),
+      o.optLong("attachment_verified_at"), o.optLong("inbox_ok_at"))
   }
 }
 

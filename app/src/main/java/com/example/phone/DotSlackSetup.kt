@@ -116,23 +116,56 @@ object DotSlackSetup {
     if (DotSlackSettings(app).setAgentChannel(null)) InstinctCatalogPublisher.changed(app)
   }
 
-  /** «Mandar un mensaje de prueba»: ok only when Slack answered ok:true. Null when it went out. */
-  fun testMessage(context: Context): String? {
+  /** «Mandar un mensaje de prueba» before 1.74.0: now the end-to-end probe with a text code ([verify]). */
+  fun testMessage(context: Context): String? = verify(context, DotEchoProbe.Kind.TEXT)
+
+  /**
+   * «Verificar a <Dot>» (1.74.0, [DotEcho]): publishes a random code and remembers it; the Dot has to answer it in the
+   * thread, and the inbox settles the probe when it reads that thread. With [DotEchoProbe.Kind.FILE] the code is only
+   * inside an attached text file (in the thread of a short message), so an answer proves the Dot can read
+   * attachments. Null when the probe went out; otherwise why not. Only on the person's tap: never periodically.
+   */
+  fun verify(context: Context, kind: DotEchoProbe.Kind): String? {
     val app = context.applicationContext
     val settings = DotSlackSettings(app)
     val config = settings.config() ?: return "Tocá «Probar conexión» y elegí tu Dot primero."
     val now = System.currentTimeMillis()
-    return when (val r = api(app).post(config.channelId, TEST_MESSAGE, UUID.randomUUID().toString())) {
-      is SlackApi.Result.Ok -> {
-        // In a channel the Dot answers in the thread of the test: its reply is read like any other.
-        if (config.usesChannel) settings.rememberThread(r.value, now)
-        settings.updateStatus { it.copy(sendAt = now, sendError = null) }; DotSlackInbox.afterSend(app); null
-      }
+    val slack = api(app)
+    val code = DotEcho.newCode()
+    val draft = DotEchoProbe(code, kind, config.channelId, SlackText.ts(now), now)
+    val parent = when (val r = slack.post(config.channelId, SlackText.escape(DotEcho.message(draft)), UUID.randomUUID().toString())) {
+      is SlackApi.Result.Ok -> r.value
       is SlackApi.Result.Err -> {
         settings.updateStatus { it.copy(sendAt = now, sendError = r.error.code) }
-        SlackErrors.describe(r.error)
+        return SlackErrors.describe(r.error)
       }
     }
+    val probe = draft.copy(threadTs = parent)
+    if (kind == DotEchoProbe.Kind.FILE) uploadProbe(app, slack, config.channelId, probe)?.let { error ->
+      settings.updateStatus { it.copy(sendAt = now, sendError = error.code) }
+      return "Se publicó el mensaje, pero no el archivo: " + SlackErrors.describe(error)
+    }
+    settings.rememberThread(parent, now)
+    settings.updateStatus { it.copy(sendAt = now, sendError = null, echo = probe) }
+    DotSlackInbox.afterSend(app)
+    return null
+  }
+
+  /** The probe's text file, in the thread of [probe]'s message. The file is written to the cache and deleted after. */
+  private fun uploadProbe(app: Context, slack: SlackApi, channel: String, probe: DotEchoProbe): SlackError? {
+    val file = java.io.File(app.cacheDir, DotEcho.fileName(probe))
+    return try {
+      file.writeText(DotEcho.fileContent(probe))
+      val target = when (val url = slack.uploadUrl(file.name, file.length())) {
+        is SlackApi.Result.Ok -> url.value
+        is SlackApi.Result.Err -> return url.error
+      }
+      slack.uploadBytes(target.url, file, "text/plain")?.let { return it }
+      (slack.completeUpload(target.fileId, file.name, channel, null, probe.threadTs) as? SlackApi.Result.Err)?.error
+    } catch (error: java.io.IOException) {
+      SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+      SlackError("archivo_perdido")
+    } finally { file.delete() }
   }
 }
 
@@ -167,10 +200,15 @@ object DotSlackChannel {
     else -> SlackErrors.describe(error)
   }
 
-  /** «Copiar pedido para el Dot»: what to ask the Dot in ChatGPT so it treats Insto's messages as the person's. */
+  /**
+   * «Copiar pedido para el Dot»: what to ask the Dot in ChatGPT so it treats Insto's messages as the person's. 1.74.0:
+   * how to answer a probe ([DotEcho]), so the check never starts a task of its own.
+   */
   fun dotRequest(name: String?): String {
     val channel = name?.trim()?.removePrefix("#")?.takeIf { it.isNotEmpty() } ?: "insto"
     return "Cada vez que aparezca un mensaje nuevo en el canal #$channel de Slack, aunque lo publique la app Insto, " +
-      "tratalo como un pedido mío y respondé en ese hilo."
+      "tratalo como un pedido mío y respondé en ese hilo. Si es una «Prueba de Insto» con un código eco-…, o una " +
+      "«Prueba de adjunto de Insto» con un archivo en el hilo, respondé en ese hilo solo con el código (el del archivo, " +
+      "si hay archivo), sin hacer nada más."
   }
 }
