@@ -123,7 +123,13 @@ data class SlackError(
     const val RATE_LIMITED = "ratelimited"
     const val INVALID = "respuesta_invalida"
     const val NOT_CONFIGURED = "sin_configurar"
-    private val TRANSIENT = setOf(NETWORK, TIMEOUT, SERVER, RATE_LIMITED, INVALID, "internal_error", "fatal_error",
+    /** The journal could not record an order read from Slack: nothing ran and the inbox reads it again. */
+    const val JOURNAL = "diario_no_guardado"
+    /** 1.70.0: a queued send whose workspace, conversation or agent is no longer the configured one. */
+    const val DESTINATION_CHANGED = "destino_cambiado"
+    /** 1.70.0: a doubtful send could not be searched to the end: it is not sent again until it can. */
+    const val SEARCH_INCOMPLETE = "busqueda_incompleta"
+    private val TRANSIENT = setOf(NETWORK, TIMEOUT, SERVER, RATE_LIMITED, INVALID, SEARCH_INCOMPLETE, "internal_error", "fatal_error",
       "service_unavailable", "request_timeout")
   }
 }
@@ -145,6 +151,9 @@ object SlackErrors {
     SlackError.SERVER -> "Slack respondió con un error de servidor; se reintenta."
     SlackError.INVALID -> "Slack respondió algo que Insto no entiende."
     SlackError.NOT_CONFIGURED -> "Falta configurar Slack en Ajustes → Agente."
+    SlackError.JOURNAL -> InstinctProposalIntake.JOURNAL_FAILED
+    SlackError.SEARCH_INCOMPLETE -> "No se pudo comprobar en Slack si ya había llegado; no se manda de nuevo hasta saberlo."
+    SlackError.DESTINATION_CHANGED -> "Cambió el agente, el espacio de trabajo o el canal desde que se guardó: no se manda a otro destino."
     "msg_too_long" -> "El mensaje es demasiado largo para Slack."
     "file_upload_failed", "upload_failed" -> "No se pudo subir el archivo a Slack."
     else -> "Slack respondió «${error.code}»."
@@ -179,6 +188,21 @@ data class SlackMessage(
 }
 
 /**
+ * What the inbox and the outbox ask Slack (1.70.0): [SlackApi] is the real one; JVM tests give a fake, so the
+ * pagination, the doubtful sends and the rate limits are tested without Android nor network.
+ */
+interface SlackPort {
+  fun post(channel: String, text: String, id: String, threadTs: String? = null): SlackApi.Result<String>
+  fun history(channel: String, oldest: String?, limit: Int = 100, allMetadata: Boolean = false, cursor: String? = null,
+    latest: String? = null): SlackApi.Result<SlackApi.Page>
+  fun replies(channel: String, threadTs: String, oldest: String?, cursor: String? = null): SlackApi.Result<SlackApi.Page>
+  fun uploadUrl(name: String, length: Long): SlackApi.Result<SlackApi.Upload>
+  fun uploadBytes(url: String, file: File, mimeType: String): SlackError?
+  fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): SlackApi.Result<Unit>
+  fun files(channel: String, user: String?, fromMillis: Long, page: Int = 1): SlackApi.Result<SlackApi.FilePage>
+}
+
+/**
  * Slack's Web API with one user token. Blocking: call it off the main thread. Every POST is sent at most once by
  * OkHttp (no connection retry): whether to try again is decided by the caller, after checking ([SlackError.uncertain]).
  */
@@ -186,7 +210,7 @@ class SlackApi(
   private val token: () -> String?,
   base: OkHttpClient = ProviderHttp.sharedBase(),
   private val apiBase: String = "https://slack.com/api/",
-) {
+) : SlackPort {
   sealed interface Result<out T> {
     data class Ok<T>(val value: T) : Result<T>
     data class Err(val error: SlackError) : Result<Nothing>
@@ -197,6 +221,8 @@ class SlackApi(
   data class Page(val messages: List<SlackMessage>, val hasMore: Boolean, val cursor: String?)
   data class Upload(val url: String, val fileId: String)
   data class FileRef(val id: String, val name: String)
+  /** One page of `files.list`; [more] when Slack says there are later pages. */
+  data class FilePage(val files: List<FileRef>, val more: Boolean)
 
   private val http = base.newBuilder().followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false)
     .connectTimeout(10, TimeUnit.SECONDS).writeTimeout(15, TimeUnit.SECONDS).readTimeout(15, TimeUnit.SECONDS)
@@ -245,28 +271,31 @@ class SlackApi(
    * `chat.postMessage` of [text] (already escaped), without unfurls, with Insto's [id] in the metadata so a doubtful
    * send can be found later. Returns the message's `ts`.
    */
-  fun post(channel: String, text: String, id: String, threadTs: String? = null): Result<String> {
+  override fun post(channel: String, text: String, id: String, threadTs: String?): Result<String> {
     val body = JSONObject().put("channel", channel).put("text", text).put("unfurl_links", false).put("unfurl_media", false)
       .put("metadata", JSONObject().put("event_type", EVENT_TYPE).put("event_payload", JSONObject().put("id", id)))
       .apply { threadTs?.let { put("thread_ts", it) } }
     return call("chat.postMessage", json = body) { it.getString("ts") }
   }
 
-  fun history(channel: String, oldest: String?, limit: Int = 100, allMetadata: Boolean = false, cursor: String? = null): Result<Page> =
-    call("conversations.history", query = mapOf("channel" to channel, "oldest" to oldest, "limit" to limit.toString(),
-      "include_all_metadata" to "true".takeIf { allMetadata }, "cursor" to cursor, "inclusive" to "false"), parse = ::page)
-
-  fun replies(channel: String, threadTs: String, oldest: String?): Result<Page> =
-    call("conversations.replies", query = mapOf("channel" to channel, "ts" to threadTs, "oldest" to oldest, "limit" to "100",
+  /** Newest first. [latest], exclusive like [oldest], bounds a gap left by an earlier incomplete read. */
+  override fun history(channel: String, oldest: String?, limit: Int, allMetadata: Boolean, cursor: String?, latest: String?): Result<Page> =
+    call("conversations.history", query = mapOf("channel" to channel, "oldest" to oldest, "latest" to latest,
+      "limit" to limit.toString(), "include_all_metadata" to "true".takeIf { allMetadata }, "cursor" to cursor,
       "inclusive" to "false"), parse = ::page)
 
-  fun uploadUrl(name: String, length: Long): Result<Upload> =
+  /** Oldest first (the parent, when it is newer than [oldest], comes too). */
+  override fun replies(channel: String, threadTs: String, oldest: String?, cursor: String?): Result<Page> =
+    call("conversations.replies", query = mapOf("channel" to channel, "ts" to threadTs, "oldest" to oldest, "limit" to "100",
+      "inclusive" to "false", "include_all_metadata" to "true", "cursor" to cursor), parse = ::page)
+
+  override fun uploadUrl(name: String, length: Long): Result<Upload> =
     call("files.getUploadURLExternal", post = true, form = mapOf("filename" to name, "length" to length.toString())) {
       Upload(it.getString("upload_url"), it.getString("file_id"))
     }
 
   /** The bytes of [file] to the URL Slack gave: the only request without the token. */
-  fun uploadBytes(url: String, file: File, mimeType: String): SlackError? {
+  override fun uploadBytes(url: String, file: File, mimeType: String): SlackError? {
     val request = Request.Builder().url(url).post(file.asRequestBody(mimeType.toMediaType())).build()
     return try {
       uploadHttp.newCall(request).execute().use { response ->
@@ -275,17 +304,20 @@ class SlackApi(
     } catch (error: IOException) { network(error, sent = false) }
   }
 
-  fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): Result<Unit> {
+  override fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): Result<Unit> {
     val body = JSONObject().put("files", JSONArray().put(JSONObject().put("id", fileId).put("title", title)))
       .put("channel_id", channel).apply { comment?.let { put("initial_comment", it) }; threadTs?.let { put("thread_ts", it) } }
     return call("files.completeUploadExternal", json = body) { }
   }
 
   /** Files of [user] in [channel] since [fromMillis]: to find a doubtful upload by its unique name. */
-  fun files(channel: String, user: String?, fromMillis: Long): Result<List<FileRef>> =
-    call("files.list", query = mapOf("channel" to channel, "user" to user, "ts_from" to (fromMillis / 1000).toString(), "count" to "100")) { o ->
+  override fun files(channel: String, user: String?, fromMillis: Long, page: Int): Result<FilePage> =
+    call("files.list", query = mapOf("channel" to channel, "user" to user, "ts_from" to (fromMillis / 1000).toString(), "count" to "100",
+      "page" to page.toString())) { o ->
       val files = o.optJSONArray("files") ?: JSONArray()
-      (0 until files.length()).map { files.getJSONObject(it) }.map { FileRef(it.optString("id"), it.optString("name")) }
+      val paging = o.optJSONObject("paging")
+      FilePage((0 until files.length()).map { files.getJSONObject(it) }.map { FileRef(it.optString("id"), it.optString("name")) },
+        paging != null && paging.optInt("page", 1) < paging.optInt("pages", 1))
     }
 
   private fun person(o: JSONObject): Person {

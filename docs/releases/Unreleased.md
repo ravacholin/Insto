@@ -1,3 +1,18 @@
+# Insto 1.70.0
+
+Versión Android 102. Que no se pierda ninguna orden del Dot y que ningún envío salga dos veces.
+
+- **Lectura de Slack paginada**, con un cursor por conversación y otro por hilo: antes, con muchos mensajes, con el
+  tope de Slack para apps no internas o con un hilo leído tarde, una orden podía quedar sin leer.
+- **Cada envío va a donde se encoló** (workspace, canal y agente); si cambiaste el destino, no se manda a otro lado.
+- **Un envío dudoso nunca se repite**: se marca antes de mandarlo, así que aunque el proceso muera se busca primero en
+  Slack; una búsqueda incompleta espera en lugar de mandar de nuevo.
+- «En cola» solo cuando el envío quedó guardado; una cola llena lo dice en lugar de borrar otro.
+- Un 429 frena toda la cola hasta lo que Slack pide.
+
+Pruebas: `DotInboxRoundTest`, `DotOutboxSenderTest` (JVM, bloqueantes) y `DotSlackPersistenceFlowTest` (Robolectric,
+informativa). Ver «Lectura y envío robustos» en `docs/DOT-SLACK.md`.
+
 # Insto 1.69.0
 
 Versión Android 101.

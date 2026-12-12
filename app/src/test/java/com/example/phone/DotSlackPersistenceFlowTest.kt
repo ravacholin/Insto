@@ -1,0 +1,96 @@
+package com.example.phone
+
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * 1.70.0: what 1.67–1.69 saved keeps working. The inbox's legacy cursor becomes the state of the current
+ * conversation; the outbox's old items (without a destination) still load; a full outbox refuses a new send instead
+ * of dropping an old one; a new send is bound to the configured conversation and read back before «En cola».
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [36])
+class DotSlackPersistenceFlowTest {
+  private val app: Context = ApplicationProvider.getApplicationContext()
+  private val config = DotSlackConfig("T0TEAM", "U0ME", "U0DOT", null, "D0DM", "Dot", 0L, agentChannelId = "C0CANAL")
+  private val scheduled = ArrayList<Long>()
+  private lateinit var schedule: (Context, Long) -> Unit
+
+  @Before fun setUp() {
+    schedule = DotOutbox.schedule
+    DotOutbox.schedule = { _, delay -> scheduled += delay }
+    app.noBackupFilesDir.listFiles()?.forEach { it.deleteRecursively() }
+  }
+
+  @After fun tearDown() {
+    DotOutbox.schedule = schedule
+    app.noBackupFilesDir.listFiles()?.forEach { it.deleteRecursively() }
+  }
+
+  @Test fun `the legacy cursor becomes the state of the current conversation, and the state writes it back`() {
+    val settings = DotSlackSettings(app)
+    File(app.noBackupFilesDir, DotSlackSettings.CONFIG).writeText(config.json().toString())
+    File(app.noBackupFilesDir, DotSlackSettings.CURSOR).writeText("1800000000.000100")
+    val state = settings.readState("C0CANAL")
+    assertEquals(DotReadState("C0CANAL", "1800000000.000100"), state)
+    val moved = state.copy(cursor = "1800000009.000100", gap = null, threads = mapOf("1800000001.000100" to "1800000002.000100"))
+    settings.writeState(moved)
+    assertEquals(moved, settings.readState("C0CANAL"))
+    assertEquals("1800000009.000100", settings.cursor())
+    // Another conversation never inherits it.
+    assertEquals("C0OTRO", settings.readState("C0OTRO").channel)
+    assertTrue(settings.readState("C0OTRO").threads.isEmpty())
+  }
+
+  @Test fun `changing the conversation restarts the cursor and forgets the old state`() {
+    val settings = DotSlackSettings(app)
+    settings.saveConfig(config, now = 1_800_000_000_000L)
+    settings.writeState(DotReadState("C0CANAL", "1800000005.000100", threads = mapOf("1800000001.000100" to "1800000002.000100")))
+    settings.saveConfig(config.copy(agentChannelId = null), now = 1_800_000_100_000L)
+    val state = settings.readState("D0DM")
+    assertEquals(SlackText.ts(1_800_000_100_000L), state.cursor)
+    assertTrue(state.threads.isEmpty())
+  }
+
+  @Test fun `an outbox file of 1_69 still loads and its items go to the configured conversation`() {
+    val old = JSONArray().put(JSONObject().put("id", "viejo").put("kind", "REQUEST").put("text", "hola").put("file", JSONObject.NULL)
+      .put("file_name", JSONObject.NULL).put("mime", JSONObject.NULL).put("thread_ts", JSONObject.NULL).put("created_at", 1L)
+      .put("attempts", 0).put("state", "PENDING").put("next_at", 1L).put("uncertain", false).put("sent_parts", 0)
+      .put("error", JSONObject.NULL).put("ts", JSONObject.NULL).put("log_message", JSONObject.NULL))
+    File(app.noBackupFilesDir, "dot-outbox.json").writeText(old.toString())
+    val item = DotOutbox.items(app).single()
+    assertEquals("viejo", item.id)
+    assertNull(item.channelId)
+    assertEquals("C0CANAL", DotOutboxPolicy.destination(item, config))
+  }
+
+  @Test fun `a new send is bound to the configured destination, a reply to its thread's conversation`() {
+    DotSlackSettings(app).saveConfig(config)
+    val request = DotOutbox.enqueue(app, DotOutboxItem.Kind.REQUEST, "prendé la luz")
+    assertNotNull(request)
+    assertEquals(Triple("T0TEAM", "C0CANAL", "U0DOT"), Triple(request!!.teamId, request.channelId, request.agentId))
+    val ack = DotOutbox.enqueue(app, DotOutboxItem.Kind.ACK, "listo", threadTs = "1800000000.000100", channel = "C0CANAL")
+    assertEquals("C0CANAL", ack?.channelId)
+    assertEquals(listOf(request.id, ack!!.id), DotOutbox.pending(app).map { it.id })
+  }
+
+  @Test fun `a full outbox refuses the new send and keeps every pending one`() {
+    DotSlackSettings(app).saveConfig(config)
+    val ids = (0 until 100).map { DotOutbox.enqueue(app, DotOutboxItem.Kind.INFO, "aviso $it")!!.id }
+    assertNull(DotOutbox.enqueue(app, DotOutboxItem.Kind.REQUEST, "uno más"))
+    assertEquals(ids, DotOutbox.pending(app).map { it.id })
+  }
+}

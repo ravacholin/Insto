@@ -166,9 +166,9 @@ hasta 3 líneas `#insto` por orden (los planes estructurados tienen sus propios 
 - **`conversations.history` en apps que no son internas** del workspace: Slack las limita a pocas lecturas por minuto
   y 15 mensajes por página. Insto lo detecta y lee como mucho una vez por minuto; si Slack devuelve 429, espera lo que
   pide (`Retry-After`). Por eso la app tiene que ser interna (paso 1).
-- La cola reintenta sola. Si un envío pudo haber llegado (corte después de mandar, error 5xx), antes de repetirlo
-  busca en el DM el id que puso en la metadata (`insto_envio`) o, para un archivo, su nombre único: nunca lo manda dos
-  veces.
+- La cola reintenta sola. Si un envío pudo haber llegado (corte después de mandar, error 5xx, el proceso murió),
+  antes de repetirlo busca en la conversación el id que puso en la metadata (`insto_envio`) o, para un archivo, su
+  nombre único: nunca lo manda dos veces (ver «Lectura y envío robustos»).
 - Un pedido tuyo que no sale en **30 minutos** no se manda más tarde solo: queda en «Pedidos en espera» con el aviso
   «No se pudo mandar a <nombre>». Un acuse o una respuesta que no sale en **24 horas** se anota en la bitácora como no
   entregado.
@@ -176,6 +176,56 @@ hasta 3 líneas `#insto` por orden (los planes estructurados tienen sus propios 
   <nombre>: sale apenas Slack responda» y el envío queda en «Ahora», con «Reintentar».
 - En el DM, el Dot no responde a mensajes publicados por la API con tu token: Slack los marca como de app. En un canal
   vigilado sí (ver «Usar un canal»). Probalo con el mensaje de prueba.
+
+## Lectura y envío robustos (1.70.0)
+
+Hasta 1.69.0 había casos en que una orden del Dot se perdía o un envío salía dos veces. Qué cambió y por qué:
+
+**Lectura (`DotSlackInbox`, núcleo puro `DotInboxRound` en `DotSlackRead.kt`)**
+
+- **Paginación completa.** `conversations.history` devuelve primero lo más nuevo. Antes se leía una sola página y el
+  cursor saltaba al mensaje más nuevo: con más de 100 mensajes (o 15 con el tope de Slack) los más viejos no se leían
+  nunca. Ahora se siguen las páginas (hasta 5 por lectura, 1 con el tope). Si una lectura no llega al cursor (más
+  páginas, un 429, un error), lo leído queda marcado como **hueco pendiente**: la lectura siguiente pide solo lo que hay
+  entre el cursor y ese hueco (`latest`), y recién al cerrarlo el cursor avanza. Nunca se saltea un mensaje. Un mensaje
+  más viejo que lo que vive una orden (15 min) corta la paginación: debajo todo vencería igual.
+- **Un cursor por hilo.** Antes los hilos usaban el cursor del canal: si el hilo se leía tarde (una vez por minuto) y el
+  canal ya había avanzado, la respuesta del Dot en el hilo se descartaba como «vista». Ahora cada hilo tiene su cursor
+  (las respuestas llegan de la más vieja a la más nueva, así que avanza sin saltos) y se pagina igual.
+- **Por conversación.** El estado (`dot-slack-read.json`) lleva el canal: nunca se aplica el cursor de otra
+  conversación. Cambiar «Dónde le escribe Insto» lo reinicia como antes.
+- **Primero el diario, después el cursor.** Si el diario de ejecución no puede guardar una orden, no se mueve nada y la
+  próxima lectura la vuelve a ver (el diario nunca ejecuta dos veces el mismo `slack:<canal>:<ts>`).
+- **Tope de Slack.** Con el tope (página corta con más, o un 429) cada lectura hace como mucho un pedido a la historia y
+  uno a un hilo; un 429 corta la lectura, guarda lo leído y espera `Retry-After`.
+- **Compatibilidad.** Sin `dot-slack-read.json`, se arranca del `dot-slack-cursor` de 1.67–1.69 (que se sigue
+  escribiendo, por si se vuelve a una versión anterior). Los hilos recordados antes arrancan en ese cursor: se lee lo
+  mismo que habría leído la versión anterior, ni más ni menos.
+
+**Envío (`DotOutbox`, núcleo puro `DotOutboxSender`)**
+
+- **Destino fijo.** Cada envío guarda al encolarse el workspace, la conversación y el agente (`team_id`, `channel_id`,
+  `agent_id`); un acuse o una respuesta, la conversación del hilo que contesta. Si al salir la configuración ya es otra,
+  **no se manda a otro lado**: un pedido tuyo pasa a «Pedidos en espera» con «Cambió el agente, el espacio de trabajo o
+  el canal…»; un acuse se anota en la bitácora como no entregado. Los envíos guardados antes de 1.70.0 no tienen
+  destino y van, como siempre, a la conversación configurada.
+- **Marca antes de mandar.** Antes de cada pedido a Slack el envío se guarda como «dudoso»; la marca se va cuando Slack
+  contesta. Si el proceso muere entre medio, el intento siguiente busca primero en Slack (metadata `insto_envio` o el
+  nombre único del archivo) y no lo repite. Mientras está en vuelo, «Descartar» no lo descarta.
+- **Búsquedas completas.** La búsqueda de un envío dudoso pagina (hasta 5 páginas) en la historia, en el hilo (ahora
+  con la metadata, que `conversations.replies` no traía: un acuse dudoso en un hilo se repetía siempre) o en los
+  archivos. Si no llega al final sin encontrarlo, la respuesta es «no sé», no «no está»: el envío espera y se vuelve a
+  buscar; si vence así, el aviso dice «No se pudo confirmar si llegó a <nombre>».
+- **«En cola» solo si quedó guardado.** El panel dice «En cola» o «Enviado» recién después de releer el envío del
+  archivo. Una cola llena (100 pendientes) rechaza el nuevo con «no se pudo guardar el envío en el teléfono» en lugar de
+  descartar en silencio uno viejo, como pasaba.
+- **Rate limits.** Un 429 al mandar frena la cola entera hasta `Retry-After` (antes seguía con los demás y juntaba más
+  429). La espera exponencial (30 s a 15 min) no cambió.
+- **Cancelación.** Si el panel deja de esperar porque se cerró (no solo por los 8 s), la cola ya no descarta el envío
+  ante un rechazo posterior: nadie más lo tiene, así que sigue hasta «Pedidos en espera».
+
+Pruebas: `DotInboxRoundTest` y `DotOutboxSenderTest` (JVM, bloqueantes, con un Slack falso: `FakeSlack.kt`) y
+`DotSlackPersistenceFlowTest` (Robolectric, informativa: archivos de 1.69, cola llena, destino al encolar).
 
 ## Salud y diagnóstico
 

@@ -38,6 +38,13 @@ data class DotOutboxItem(
   val ts: String? = null,
   /** For an acknowledgement: the log's correlation of the message it answers, to record it as undelivered. */
   val logMessage: String? = null,
+  /**
+   * 1.70.0: where it was meant to go when it was queued: the workspace, the conversation and the agent. It is sent
+   * there or nowhere. Null in items saved before 1.70.0: those go to the configured conversation, as they always did.
+   */
+  val teamId: String? = null,
+  val channelId: String? = null,
+  val agentId: String? = null,
 ) {
   enum class Kind(val ttlMillis: Long, val request: Boolean) {
     /** A request of the person: text, a transcript or a shared text. */
@@ -65,13 +72,16 @@ data class DotOutboxItem(
     .put("thread_ts", threadTs ?: JSONObject.NULL).put("created_at", createdAt).put("attempts", attempts).put("state", state.name)
     .put("next_at", nextAt).put("uncertain", uncertain).put("sent_parts", sentParts).put("error", error ?: JSONObject.NULL)
     .put("ts", ts ?: JSONObject.NULL).put("log_message", logMessage ?: JSONObject.NULL)
+    .put("team_id", teamId ?: JSONObject.NULL).put("channel_id", channelId ?: JSONObject.NULL).put("agent_id", agentId ?: JSONObject.NULL)
 
   companion object {
     fun from(o: JSONObject): DotOutboxItem {
       fun s(key: String) = if (o.isNull(key)) null else o.optString(key).takeIf { it.isNotEmpty() }
       return DotOutboxItem(o.getString("id"), Kind.valueOf(o.getString("kind")), s("text"), s("file"), s("file_name"), s("mime"),
         s("thread_ts"), o.getLong("created_at"), o.optInt("attempts"), State.valueOf(o.getString("state")), o.optLong("next_at"),
-        o.optBoolean("uncertain"), o.optInt("sent_parts"), s("error"), s("ts"), s("log_message"))
+        o.optBoolean("uncertain"), o.optInt("sent_parts"), s("error"), s("ts"), s("log_message"),
+        if (o.has("team_id")) s("team_id") else null, if (o.has("channel_id")) s("channel_id") else null,
+        if (o.has("agent_id")) s("agent_id") else null)
     }
   }
 }
@@ -118,6 +128,31 @@ object DotOutboxPolicy {
   fun findPart(item: DotOutboxItem, messages: List<SlackMessage>): SlackMessage? =
     item.partId(item.sentParts).let { wanted -> messages.firstOrNull { it.instoId == wanted } }
 
+  /**
+   * The conversation [item] goes to with [config], or null when it must not go anywhere: it was queued for another
+   * workspace, agent or conversation (the person changed «Dónde le escribe Insto» or the agent). A reply in a
+   * thread is bound to the thread's conversation. Items without a binding (saved before 1.70.0) use the current one.
+   */
+  fun destination(item: DotOutboxItem, config: DotSlackConfig): String? {
+    if (item.teamId != null && item.teamId != config.teamId) return null
+    if (item.agentId != null && item.agentId != config.dotUserId) return null
+    val channel = item.channelId ?: return config.channelId
+    return channel.takeIf { it == config.channelId }
+  }
+
+  /**
+   * Whether «Descartar» (or the panel keeping a refused request) may drop [item]: not once any part may be in Slack,
+   * which includes a request in flight right now ([sending]).
+   */
+  fun cancellable(item: DotOutboxItem): Boolean =
+    item.state == DotOutboxItem.State.PENDING && !item.uncertain && item.sentParts == 0
+
+  /** Before a request leaves: from here until Slack answers, a dead process means «maybe sent», never «not sent». */
+  fun sending(item: DotOutboxItem): DotOutboxItem = item.copy(uncertain = true)
+
+  /** A failed send: only the error says whether it may have reached Slack (the mark of [sending] goes). */
+  fun sendFailed(item: DotOutboxItem, error: SlackError, now: Long): DotOutboxItem = failed(item.copy(uncertain = false), error, now)
+
   fun backoff(attempts: Int): Long = (BASE_BACKOFF shl (attempts - 1).coerceIn(0, 10)).coerceAtMost(MAX_BACKOFF)
 
   /** Not sent within its time: a request goes to «Pedidos en espera», a reply is recorded as undelivered. */
@@ -142,8 +177,10 @@ object DotOutbox {
 
   internal var clock: () -> Long = System::currentTimeMillis
   internal var schedule: (Context, Long) -> Unit = ::scheduleJob
-  internal var api: (Context) -> SlackApi = { context -> SlackApi({ DotSlackSettings(context).token() }) }
+  internal var api: (Context) -> SlackPort = { context -> SlackApi({ DotSlackSettings(context).token() }) }
   private val drainLock = Any()
+  /** Slack's last Retry-After for posting, on [clock]: until then nothing is posted (every item would get a 429). */
+  @Volatile internal var blockedUntil = 0L
 
   private fun file(context: Context) = File(context.applicationContext.noBackupFilesDir, FILE)
   private fun dir(context: Context) = File(context.applicationContext.noBackupFilesDir, DIR)
@@ -158,9 +195,11 @@ object DotOutbox {
   fun pending(context: Context): List<DotOutboxItem> = items(context).filter { it.state == DotOutboxItem.State.PENDING }
 
   private fun save(context: Context, values: List<DotOutboxItem>) {
-    val kept = values.filter { it.state == DotOutboxItem.State.PENDING } +
-      values.filter { it.state != DotOutboxItem.State.PENDING }.sortedByDescending { it.createdAt }.take(20)
-    DurableFiles.writeAtomically(file(context), JSONArray(kept.takeLast(MAX_ITEMS).map { it.json() }).toString())
+    // Pending items are never dropped to make room (enqueue refuses a new one instead); finished ones are kept a while.
+    val pending = values.filter { it.state == DotOutboxItem.State.PENDING }
+    val kept = pending + values.filter { it.state != DotOutboxItem.State.PENDING }.sortedByDescending { it.createdAt }
+      .take(20.coerceAtMost((MAX_ITEMS - pending.size).coerceAtLeast(0)))
+    DurableFiles.writeAtomically(file(context), JSONArray(kept.map { it.json() }).toString())
     // A file whose item left the outbox is deleted with it.
     val alive = kept.mapNotNull { it.file?.takeIf { _ -> it.state == DotOutboxItem.State.PENDING } }.toSet()
     dir(context).listFiles()?.filter { it.absolutePath !in alive }?.forEach { it.delete() }
@@ -176,27 +215,37 @@ object DotOutbox {
     }
 
   /**
-   * Adds a send and arms the job. [source] is copied first: the caller may delete its own. Null when nothing could
-   * be kept (no space, an unreadable file).
+   * Adds a send and arms the job. [source] is copied first: the caller may delete its own. The item is bound to the
+   * configured workspace, agent and conversation ([channel] for a reply in a thread of another one). Returned only
+   * once it is read back from the file: null when nothing could be kept (no space, an unreadable file, a full queue).
    */
   fun enqueue(context: Context, kind: DotOutboxItem.Kind, text: String?, source: File? = null, fileName: String? = null,
-    mimeType: String? = null, threadTs: String? = null, logMessage: String? = null): DotOutboxItem? {
+    mimeType: String? = null, threadTs: String? = null, logMessage: String? = null, channel: String? = null): DotOutboxItem? {
     val app = context.applicationContext
     if (text.isNullOrBlank() && source == null) return null
     val id = UUID.randomUUID().toString()
+    var copy: File? = null
     return try {
-      val copy = source?.let { original ->
+      copy = source?.let { original ->
         dir(app).mkdirs()
         File(dir(app), "$id.${original.extension.ifEmpty { "bin" }}").also { original.copyTo(it, overwrite = true) }
       }
+      val config = runCatching { DotSlackSettings(app).config() }.getOrNull()
       val item = DotOutboxItem(id, kind, text?.takeIf { it.isNotBlank() }, copy?.absolutePath, fileName ?: source?.name,
-        mimeType, threadTs, clock(), logMessage = logMessage)
-      synchronized(DurableFiles.lockFor(file(app))) { save(app, items(app) + item) }
+        mimeType, threadTs, clock(), logMessage = logMessage, teamId = config?.teamId,
+        channelId = channel ?: config?.channelId, agentId = config?.dotUserId)
+      val stored = synchronized(DurableFiles.lockFor(file(app))) {
+        val all = items(app)
+        // A full queue refuses the new send: dropping an older one would lose it without telling anyone.
+        if (all.count { it.state == DotOutboxItem.State.PENDING } >= MAX_ITEMS) null
+        else { save(app, all + item); items(app).firstOrNull { it.id == id } }
+      }
+      if (stored == null) { copy?.delete(); return null }
       schedule(app, 0)
-      item
+      stored
     } catch (error: Exception) {
       SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
-      File(dir(app), id).delete()
+      copy?.delete()
       null
     }
   }
@@ -213,6 +262,10 @@ object DotOutbox {
     val app = context.applicationContext
     val item = items(app).firstOrNull { it.id == id } ?: return Attempt.Queued(null)
     if (item.state == DotOutboxItem.State.SENT) return Attempt.Sent
+    if (clock() < blockedUntil) {
+      schedule(app, blockedUntil - clock())
+      return Attempt.Queued(SlackError(SlackError.RATE_LIMITED, retryAfterSeconds = (blockedUntil - clock() + 999) / 1000))
+    }
     val after = attempt(app, item)
     return when {
       after.state == DotOutboxItem.State.SENT -> Attempt.Sent
@@ -235,7 +288,7 @@ object DotOutbox {
   fun cancel(context: Context, id: String): Boolean {
     val app = context.applicationContext
     return update(app, id) {
-      if (it.state == DotOutboxItem.State.PENDING && !it.uncertain && it.sentParts == 0) it.copy(state = DotOutboxItem.State.FAILED) else it
+      if (DotOutboxPolicy.cancellable(it)) it.copy(state = DotOutboxItem.State.FAILED) else it
     }?.state == DotOutboxItem.State.FAILED
   }
 
@@ -246,42 +299,27 @@ object DotOutbox {
     for (item in pending(app).sortedBy { it.createdAt }) {
       if (DotOutboxPolicy.expired(item, clock())) { expire(app, item); continue }
       if (item.nextAt > clock()) continue
-      if (!settings.configured()) break
+      if (!settings.configured() || clock() < blockedUntil) break
       val after = attempt(app, item)
-      // A rejected token or a missing channel stops the round: the others would fail the same way.
-      if (after.error != null && !SlackError(after.error).transient) break
+      // A rejected token or a missing channel stops the round: the others would fail the same way. So does a 429.
+      if (after.error == SlackError.RATE_LIMITED) break
+      if (after.error != null && after.error != SlackError.DESTINATION_CHANGED && !SlackError(after.error).transient) break
     }
     val left = pending(app)
     if (left.isEmpty()) return null
-    return (left.minOf { it.nextAt } - clock()).coerceIn(1_000, DotOutboxPolicy.MAX_BACKOFF)
+    return (maxOf(left.minOf { it.nextAt }, blockedUntil) - clock()).coerceIn(1_000, DotOutboxPolicy.MAX_BACKOFF)
   }
 
   private fun attempt(app: Context, start: DotOutboxItem): DotOutboxItem {
     val settings = DotSlackSettings(app)
-    val config = settings.config() ?: return update(app, start.id) {
-      DotOutboxPolicy.failed(it, SlackError(SlackError.NOT_CONFIGURED), clock())
-    } ?: start
-    val slack = api(app)
-    var item = start
-    while (item.state == DotOutboxItem.State.PENDING) {
-      if (item.uncertain) {
-        // Before anything is sent again: was it already? Searched from its creation minus one minute.
-        val found = find(slack, config, item) ?: return update(app, item.id) {
-          DotOutboxPolicy.failed(it, SlackError(SlackError.NETWORK), clock())
-        } ?: item
-        item = update(app, item.id) { DotOutboxPolicy.afterCheck(it, found.first, found.second) } ?: return item
-        continue
-      }
-      val result = if (item.file != null) upload(slack, config, item) else postPart(slack, config, item)
-      item = when (result) {
-        is DotOutboxPolicy.Result.Sent -> update(app, item.id) { DotOutboxPolicy.partSent(it, result.ts) }
-        is DotOutboxPolicy.Result.Failed -> update(app, item.id) { DotOutboxPolicy.failed(it, result.error, clock()) }
-      } ?: return item
-      settings.updateStatus { status ->
-        if (result is DotOutboxPolicy.Result.Failed) status.copy(sendAt = clock(), sendError = result.error.code)
-        else status.copy(sendAt = clock(), sendError = null)
-      }
-      if (result is DotOutboxPolicy.Result.Failed) return item
+    val store = DotOutboxSender.Store { id, change -> update(app, id, change) }
+    val item = DotOutboxSender.attempt(api(app), settings.config(), store, start, clock) { failed ->
+      settings.updateStatus { status -> status.copy(sendAt = clock(), sendError = failed?.code) }
+      if (failed?.code == SlackError.RATE_LIMITED) failed.retryAfterSeconds?.let { blockedUntil = clock() + it * 1000 }
+    }
+    if (item.error == SlackError.DESTINATION_CHANGED && item.state == DotOutboxItem.State.PENDING) {
+      expire(app, item)
+      return items(app).firstOrNull { it.id == item.id } ?: item
     }
     if (item.state == DotOutboxItem.State.SENT) {
       // The agent may answer in the thread of what Insto sent: its replies are read for a day.
@@ -291,50 +329,12 @@ object DotOutbox {
     return item
   }
 
-  private fun postPart(slack: SlackApi, config: DotSlackConfig, item: DotOutboxItem): DotOutboxPolicy.Result {
-    val parts = SlackText.chunks(SlackText.escape(item.text.orEmpty()))
-    val part = parts.getOrNull(item.sentParts) ?: return DotOutboxPolicy.Result.Sent(item.ts.orEmpty())
-    return when (val sent = slack.post(config.channelId, part, item.partId(item.sentParts), item.threadTs)) {
-      is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent(sent.value)
-      is SlackApi.Result.Err -> DotOutboxPolicy.Result.Failed(sent.error)
-    }
-  }
-
-  private fun upload(slack: SlackApi, config: DotSlackConfig, item: DotOutboxItem): DotOutboxPolicy.Result {
-    val source = item.file?.let(::File)?.takeIf { it.isFile } ?: return DotOutboxPolicy.Result.Failed(SlackError("archivo_perdido"))
-    val target = when (val url = slack.uploadUrl(item.uploadName, source.length())) {
-      is SlackApi.Result.Ok -> url.value
-      is SlackApi.Result.Err -> return DotOutboxPolicy.Result.Failed(url.error)
-    }
-    slack.uploadBytes(target.url, source, item.mimeType ?: "application/octet-stream")?.let { return DotOutboxPolicy.Result.Failed(it) }
-    val comment = item.text?.let { SlackText.escape(it).take(SlackText.MAX_CHARS) }
-    return when (val done = slack.completeUpload(target.fileId, item.fileName ?: item.uploadName, config.channelId, comment, item.threadTs)) {
-      is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent("")
-      // A doubtful completion is searched by the file's unique name before anything is uploaded again.
-      is SlackApi.Result.Err -> DotOutboxPolicy.Result.Failed(done.error)
-    }
-  }
-
-  /** Whether the doubtful part of [item] is in Slack (and its ts); null when Slack could not be read. */
-  private fun find(slack: SlackApi, config: DotSlackConfig, item: DotOutboxItem): Pair<Boolean, String?>? {
-    val from = item.createdAt - 60_000L
-    if (item.file != null) {
-      val files = (slack.files(config.channelId, config.myUserId, from) as? SlackApi.Result.Ok)?.value ?: return null
-      return (files.any { it.name == item.uploadName }) to null
-    }
-    val page = when (val read = if (item.threadTs != null) slack.replies(config.channelId, item.threadTs, SlackText.ts(from))
-      else slack.history(config.channelId, SlackText.ts(from), allMetadata = true)) {
-      is SlackApi.Result.Ok -> read.value
-      is SlackApi.Result.Err -> return null
-    }
-    val match = DotOutboxPolicy.findPart(item, page.messages)
-    return (match != null) to match?.ts
-  }
-
   /** Late: a request is kept in «Pedidos en espera» and the person is told; a reply goes to the log as undelivered. */
   private fun expire(app: Context, item: DotOutboxItem) {
     val name = AgentIdentity.name(app)
-    val reason = "No se pudo mandar a $name" + (item.error?.let { ": " + SlackErrors.describe(SlackError(it)) } ?: ".")
+    // A doubtful send may be in Slack: the person is told, so they do not send it twice without looking.
+    val reason = (if (item.uncertain) "No se pudo confirmar si llegó a $name" else "No se pudo mandar a $name") +
+      (item.error?.let { ": " + SlackErrors.describe(SlackError(it)) } ?: ".")
     if (item.kind.request) {
       val audio = item.file?.let(::File)?.takeIf { it.isFile && item.mimeType?.startsWith("audio/") == true }
       runCatching { PendingRequestStore.of(app).add(audio, item.mimeType, item.text ?: item.fileName, reason) }

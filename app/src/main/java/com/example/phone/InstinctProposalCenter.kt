@@ -459,7 +459,8 @@ object InstinctProposalCenter {
    * for tests. [message] is the log's id of the order's message, to record it if Slack never takes it.
    */
   internal val outboxReplySender: (Context, SlackThread, String, String) -> Boolean = { context, thread, text, message ->
-    DotOutbox.enqueue(context, DotOutboxItem.Kind.ACK, text, threadTs = thread.ts, logMessage = message) != null
+    DotOutbox.enqueue(context, DotOutboxItem.Kind.ACK, text, threadTs = thread.ts, logMessage = message,
+      channel = thread.channel) != null
   }
   internal var replySender: (Context, SlackThread, String, String) -> Boolean = outboxReplySender
   /** Before its handle lapses, a waiting order is expired here so its «vencida» line can still go out. */
