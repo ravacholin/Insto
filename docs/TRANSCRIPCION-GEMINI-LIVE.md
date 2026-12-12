@@ -83,6 +83,11 @@ Verificado el 11/12/2026 en aistudio.google.com/docs/live-api/live-transcribe, /
 - `LiveTranscriptionController`: la sesión del panel, ligada a la generación de `FloatingSessionController` e
   independiente de `MainViewModel`. `begin` al abrir el micrófono, `take` una sola vez al enviar (otra generación la
   cancela), `cancel` ante pausa, cierre, texto, nueva escucha o «Cancelar».
+- `VoiceRequestProcessor` (`ui/`): lo que pasa después de la captura de un pedido de voz del panel, hasta su texto.
+  Termina la grabación (o reusa la retenida), espera el texto final de Live, la transcripción anticipada o la cadena
+  de respaldo, y reporta salud, diagnósticos, contadores y latencia. Devuelve un resultado tipado (`Finished`,
+  `Outcome`); el ruteo del texto (agente, acciones del teléfono, tarjeta de elección) queda en `MainViewModel`. No
+  guarda estado propio del pedido: la generación, el audio y el texto retenidos siguen en `FloatingSessionController`.
 - `FloatingVoiceCapture.setPcmTap`: entrega al tap exactamente los frames que escribe en el AAC, en el mismo orden (el
   pre-roll y el candidato al confirmarse el habla, después cada frame) y avisa el final. Si el tap falla, se descarta;
   la grabación nunca depende de él. No se abre otro micrófono.

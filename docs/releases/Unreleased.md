@@ -1,3 +1,11 @@
+# Interno: `MainViewModel` más chico (sin cambios para la persona)
+
+- El procesamiento de un pedido de voz después de la captura (Live, transcripción anticipada, cadena de respaldo,
+  transcripciones dudosas, salud, métricas y cancelación) pasa de `MainViewModel.sendFloatingAudio` a
+  `VoiceRequestProcessor`. El ruteo del texto queda en el ViewModel. Mismo comportamiento, sin llamadas nuevas.
+
+Pruebas: `VoiceRequestProcessorTest` (JVM, bloqueante).
+
 # Insto 1.70.0
 
 Versión Android 102. Que no se pierda ninguna orden del Dot y que ningún envío salga dos veces.

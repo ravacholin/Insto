@@ -167,6 +167,13 @@ internal class FloatingSessionController(
     pendingTranscript = null
   }
 
+  /** The request of [audio] is done with it (handled, or its transcript became a screenshot's text): it goes. */
+  fun release(audio: RecordedAudio) {
+    audio.file.delete()
+    pendingAudio = null
+    pendingTranscript = null
+  }
+
   /** A new capture or text: the microphone stops and the previous request's audio is discarded. */
   fun discardCapture() {
     stopCapture(discard = true)
