@@ -159,7 +159,9 @@ object DotSlackInbox {
     val spacing = if (DotSlackSettings(app).status().restricted) RESTRICTED_SPACING_MILLIS else MIN_SPACING_MILLIS
     if (lastReadAt != 0L && now - lastReadAt < spacing || now < blockedUntil) return
     lastReadAt = now
-    com.example.BackgroundScope.executor.execute { runCatching { read(app) } }
+    // A read already waiting covers this one; a full queue leaves it to the next trigger, as the spacing does.
+    if (!com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC, "dot.slack.read") { runCatching { read(app) } })
+      lastReadAt = 0L
   }
 
   /** After each send of the person to the agent: a read every 30 s for 3 minutes, so its answer is seen soon. */

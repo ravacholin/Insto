@@ -208,7 +208,9 @@ object PendingRequestNotice {
       val cb = object : ConnectivityManager.NetworkCallback() {
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
           if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
-            com.example.BackgroundScope.executor.execute { runCatching { check(app, online = true) } }
+            com.example.BackgroundScope.submit(com.example.WorkPriority.CRITICAL, "pending.online") {
+              runCatching { check(app, online = true) }
+            }
         }
       }
       val request = NetworkRequest.Builder().addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -270,7 +272,7 @@ class PendingRequestReceiver : BroadcastReceiver() {
     val id = intent.getStringExtra(PendingRequestNotice.EXTRA_ID) ?: return
     val app = context.applicationContext
     val pending = goAsync()
-    com.example.BackgroundScope.executor.execute {
+    com.example.BackgroundScope.submit(com.example.WorkPriority.IMMEDIATE) {
       try {
         runCatching { PendingRequestStore.of(app).remove(id) }
         PendingRequestNotice.cancel(app)

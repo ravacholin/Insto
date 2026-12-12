@@ -179,6 +179,14 @@ object LocalCounters {
     LAB_SIMULATED("lab.simulated", "Laboratorio: simulaciones sin efectos"),
     LAB_REGRESSION("lab.regression", "Laboratorio: regresiones detectadas"),
     ROUTINE_DEMONSTRATED("routine.demonstrated", "Rutinas guardadas con «guardá eso como…»"),
+    // 1.73.0 (BackgroundScope.submit): the background queue. Times are added up in milliseconds, per day.
+    BACKGROUND_TASKS("background.tasks", "Fondo: tareas ejecutadas"),
+    BACKGROUND_WAIT_MS("background.wait_ms", "Fondo: espera total en la cola (ms)"),
+    BACKGROUND_RUN_MS("background.run_ms", "Fondo: ejecución total (ms)"),
+    BACKGROUND_SLOW_WAIT("background.slow_wait", "Fondo: tareas que esperaron más de 1 s"),
+    BACKGROUND_MERGED("background.merged", "Fondo: tareas repetidas agrupadas"),
+    BACKGROUND_OVERFLOW("background.overflow", "Fondo: tareas urgentes con hilo propio (cola llena)"),
+    BACKGROUND_REFUSED("background.refused", "Fondo: tareas no urgentes rechazadas (cola llena)"),
     ;
 
     companion object {

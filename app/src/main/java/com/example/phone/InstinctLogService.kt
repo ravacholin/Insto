@@ -267,10 +267,12 @@ object InstinctLog {
 /** Drains the outbox on its own thread. Not exported: only the system's JobScheduler binds it. */
 class InstinctLogJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
-    com.example.BackgroundScope.executor.execute {
+    val queued = com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC) {
       val retry = runCatching { InstinctLog.drain(applicationContext) }.getOrDefault(true)
       jobFinished(params, retry)
     }
+    // A full queue: the system runs the job again later (the outbox is untouched).
+    if (!queued) jobFinished(params, true)
     return true
   }
 

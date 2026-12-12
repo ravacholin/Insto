@@ -22,6 +22,7 @@ open class InstoApplication:Application() {
   runCatching { com.example.phone.ReliabilityFiles.init(noBackupFilesDir) }
   runCatching { com.example.phone.CrashLog.installHandler(this) }
   BackgroundScope.scope.launch {
+   // Not deferred: Android keeps only the last exits, and short processes (an alarm, a push) would push them out.
    runCatching { com.example.phone.CrashLog.collect(this@InstoApplication) }
    // Pedidos en espera (1.43.0): the network is watched again only while some wait.
    runCatching { com.example.phone.PendingRequestNotice.watch(this@InstoApplication) }
@@ -52,7 +53,6 @@ open class InstoApplication:Application() {
    // now, and not only at the next boot or update. Nothing runs when no timer runs or rings.
    runCatching { com.example.clock.LocalClockController.rearmOnStart(app) }
   }
-  BackgroundScope.scope.launch { runCatching { com.example.assist.ScreenshotFiles.cleanOnStart(this@InstoApplication) } }
   // Opening the panel asks whether Gemini has a usable key and is on; both are computed here once, off the main
   // thread, so the panel does not decrypt the key with the Keystore on every opening.
   BackgroundScope.scope.launch { runCatching { com.example.phone.GeminiSettings(this@InstoApplication).warmCache() } }
@@ -67,18 +67,24 @@ open class InstoApplication:Application() {
   // switches are preferences on disk: read off the main thread too (1.58.0).
   BackgroundScope.scope.launch { runCatching { com.example.phone.ProactiveScheduler.signal(this@InstoApplication) } }
   preferencesCache // Starts loading now, before any screen, tile or widget asks for it.
-  // The first start after an update publishes the catalog if its hash changed (1.18.0); the job decides, off this thread.
-  BackgroundScope.scope.launch { runCatching { com.example.phone.InstinctCatalogPublisher.changed(this@InstoApplication) } }
   // 1.67.0: a move to Slack cut by a dead process is undone first; then the agent's name, the outbox and one read of
   // the DM (opening Insto is one of the inbox's triggers).
   BackgroundScope.scope.launch {
    runCatching { com.example.phone.DotMigration.recover(this@InstoApplication) }
-   // 1.69.0: what 1.68.0's answers in Insto left on the phone goes, once and silently.
-   runCatching { com.example.phone.DotRepliesLeftovers.clean(this@InstoApplication) }
    runCatching { com.example.phone.AgentIdentity.refresh(this@InstoApplication) }
    runCatching { com.example.phone.DotOutbox.rearm(this@InstoApplication) }
    runCatching { com.example.phone.DotSlackInbox.readSoon(this@InstoApplication) }
   }
+  // 1.73.0: housekeeping that nothing waits for goes a few seconds later, on one thread, after the first screen, the
+  // alarms and the pending sends. A process that ends sooner does it at its next start.
+  val app = this
+  BackgroundScope.afterStartup(
+   { com.example.assist.ScreenshotFiles.cleanOnStart(app) },
+   // The first start after an update publishes the catalog if its hash changed (1.18.0); the job decides.
+   { com.example.phone.InstinctCatalogPublisher.changed(app) },
+   // 1.69.0: what 1.68.0's answers in Insto left on the phone goes, once and silently.
+   { com.example.phone.DotRepliesLeftovers.clean(app) },
+  )
  }
  /**
   * Memory pressure: the shared Vosk model (~40 MB native) is closed if nothing is using it. A lease in use (a ringing

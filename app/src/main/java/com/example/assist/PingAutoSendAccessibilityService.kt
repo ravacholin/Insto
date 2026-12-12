@@ -178,13 +178,13 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     if (now < nextSelectorLook) return
     nextSelectorLook = now + 3_000L
     val app = applicationContext
-    com.example.BackgroundScope.executor.execute {
+    com.example.BackgroundScope.submit(com.example.WorkPriority.MAINTENANCE, "selectors:$pkg") {
       val store = AutoSendMetricsStore(app)
-      val installed = AutoSendMetricsStore.versionCode(app, pkg) ?: return@execute
+      val installed = AutoSendMetricsStore.versionCode(app, pkg) ?: return@submit
       val key = "$pkg@$installed"
-      if (key in selectorSettled) return@execute
+      if (key in selectorSettled) return@submit
       val version = runCatching { store.pendingSelectorCheck(pkg) }.getOrNull()
-      if (version == null) { selectorSettled += key; return@execute }
+      if (version == null) { selectorSettled += key; return@submit }
       // The chat's controls appear a moment after the window: look once it settled.
       mainHandler.postDelayed({ runCatching { inspectSelectors(pkg, className, version, key) } }, 700L)
     }

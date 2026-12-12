@@ -27,8 +27,21 @@ recuperan solas.
 - Las actualizaciones simultáneas de «Ahora» se agrupan: mientras lee, los pedidos nuevos se vuelven una sola lectura
   más, y la lectura en curso ya no se cancela. Los ejemplos reutilizan lo que «Ahora» ya leyó.
 
+- **Segundo plano con prioridades y cola acotada:** el ejecutor de fondo ya no tiene una cola sin límite. Cada tarea va
+  como inmediata (lo que alguien espera), crítica (alarmas, temporizadores, pedidos y envíos pendientes),
+  sincronización o mantenimiento; dentro de cada una, en orden de llegada. Las de sincronización y mantenimiento usan
+  a lo sumo dos de los cuatro hilos, así siempre quedan dos para lo urgente, y una que esperó 30 s pasa primero. Hasta
+  64 tareas en espera por prioridad: si se llena, una urgente corre en un hilo propio (no se pierde) y una no urgente
+  se rechaza con su plan B (un trabajo del sistema termina pidiendo reintento; el buzón y el latido esperan a su
+  próxima vez). Las lecturas repetidas del DM del agente y del chequeo de selectores se agrupan mientras esperan. Al
+  arrancar, la limpieza de capturas, la publicación del catálogo y los restos de 1.68.0 van 5 s después, en un solo
+  hilo; alarmas, temporizadores, el modo temporal y el buzón de salida siguen al instante. Los hilos terminan tras
+  30 s sin trabajo; no hay sondeos nuevos ni servicios permanentes. El Centro de salud cuenta, por día, tareas,
+  espera y ejecución totales (ms), esperas de más de 1 s, agrupadas, desbordes y rechazos («Fondo: …»). No se midió
+  todavía en un teléfono: estos contadores son la medición.
+
 Pruebas: `ExampleUnitTest` (ruta solo por horario y migración de claves), `ConfigurationBackupManagerTest` (respaldo
-anterior a 1.73.0), `AssistantPreferencesCacheRecoveryTest`, `NowSourcesTest`, JVM.
+anterior a 1.73.0), `AssistantPreferencesCacheRecoveryTest`, `NowSourcesTest`, `WorkQueueTest`, JVM.
 
 # Insto 1.72.0
 

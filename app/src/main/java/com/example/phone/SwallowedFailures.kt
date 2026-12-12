@@ -19,7 +19,8 @@ object ReliabilityFiles {
 
   /** Runs [work] off the caller's thread; a failure is dropped (these records never break what they observe). */
   fun later(work: () -> Unit) {
-    runCatching { com.example.BackgroundScope.executor.execute { runCatching(work) } }.onFailure { runCatching(work) }
+    val queued = runCatching { com.example.BackgroundScope.submit(com.example.WorkPriority.MAINTENANCE) { runCatching(work) } }
+    if (queued.getOrDefault(false) != true) runCatching(work)
   }
 }
 
