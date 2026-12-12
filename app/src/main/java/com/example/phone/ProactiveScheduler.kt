@@ -19,7 +19,6 @@ import java.io.File
 import java.util.Calendar
 import java.util.concurrent.Executors
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -381,7 +380,7 @@ object ProactiveScheduler {
 
   /** Today's forecast by the existing path (SMN, then its backup); null when no source answered within its budget. */
   private fun forecast(app: Context): RainAlertRules.Forecast? = runCatching {
-    runBlocking {
+    WorkerThreadAwait.await {
       withTimeoutOrNull(RainAlertRules.FORECAST_BUDGET_MILLIS) {
         com.example.phone.weather.DeviceWeatherQueries.of(app)
           .answer(PhoneCommand.Platform(PlatformAction.WEATHER_FORECAST, argument = com.example.phone.weather.ForecastDay.TODAY.argument))

@@ -81,6 +81,19 @@ Versión Android 103. Diagnóstico con identificadores y pruebas críticas que b
 
 Pruebas: `ActionTraceCorrelationTest`, `AgentDeliveryRaceTest` (JVM). Cada una se verificó reintroduciendo el bug.
 
+# Auditoría 2026-12, etapa 1: prevención de regresiones
+
+- **Planes de varios pasos:** `InstinctPlanEngine.execute` recibe la reserva del paso (`ActionResources`). Las 17
+  pruebas de `InstinctPlanFlowTest` fallaban en `main` porque su ejecutor de prueba pedía el recurso otra vez y el
+  paso se rechazaba a sí mismo («Ese ajuste tiene otra acción en curso»). Producción ya pasaba la reserva; ahora el
+  contrato del gancho la exige.
+- **Sin `runBlocking` en producción:** la verificación de reproducción (Spotify y sesiones de medios) y el pronóstico
+  del aviso de lluvia esperan con `WorkerThreadAwait`, que se niega en el hilo principal en lugar de bloquearlo.
+- **Baseline del nivel informativo:** el job `advisory` se pone en rojo solo con fallas nuevas; las 39 conocidas
+  quedan listadas con su causa en `app/src/test/advisory-baseline.txt`. Se corrigieron 25 de las 64 que había.
+- Pruebas nuevas de la pill (`PillCriticalFlowsTest`) y un benchmark reproducible (`PillPipelineBenchmarkTest`).
+  Cinco clases críticas pasan a la puerta bloqueante. Detalle en `docs/TESTING.md`.
+
 # Interno: `MainViewModel` más chico (sin cambios para la persona)
 
 - El procesamiento de un pedido de voz después de la captura (Live, transcripción anticipada, cadena de respaldo,

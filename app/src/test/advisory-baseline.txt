@@ -1,0 +1,47 @@
+# Baseline del nivel informativo (job `advisory` de «Android tests»): fallas conocidas que todavía no se corrigieron.
+# Una por línea, `paquete.Clase.método` como en los reportes JUnit; después de `#`, la categoría y el motivo.
+# scripts/summarize-android-tests.py --baseline separa las fallas nuevas (ponen el job en rojo) de estas.
+# Se saca una línea cuando la prueba pasa (el resumen las lista); nunca se agrega una prueba que falla por un cambio
+# nuevo: eso es una regresión y se corrige. Ver docs/TESTING.md, «Baseline del nivel informativo».
+# Categorías: obsoleta-agente (espera el WhatsApp/ACTION_SEND anterior a AgentTransport, 1.67.0),
+# obsoleta-ui (la UI cambió a propósito), entorno (Robolectric no simula lo que la prueba necesita),
+# intermitente (pasa o falla según la corrida), investigar (causa sin confirmar). Estado al 2026-12-12, main d054bea + etapa 1.
+com.example.AutoSendHealthPanelTest.aTapBeforeTheHealthArrivesStillHonoursAnUncertainSend  # investigar: la salud del envío automático llega null (¿cambió el panel o el envío por WhatsApp?)
+com.example.AutoSendHealthPanelTest.afterAnUncertainSendItOnlyOpensTheChatToCheck  # investigar: la salud del envío automático llega null (¿cambió el panel o el envío por WhatsApp?)
+com.example.AutoSendHealthPanelTest.disabledReviewAndReadyFollowTheEvidence  # investigar: la salud del envío automático llega null (¿cambió el panel o el envío por WhatsApp?)
+com.example.AutoSendHealthPanelTest.manualPathOpensTheDraftWithoutArming  # investigar: la salud del envío automático llega null (¿cambió el panel o el envío por WhatsApp?)
+com.example.AutoSendHealthPanelTest.theHealthArrivesAfterTheMainThreadWorkAndKeepsTheRestOfTheState  # investigar: la salud del envío automático llega null (¿cambió el panel o el envío por WhatsApp?)
+com.example.EarlyInstinctChoiceFlowTest.theChoiceShowsBeforeGeminiAndATouchCancelsItAndSends  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingAvailabilityRegressionTest.aDottedClockTimeReachesTheSilenceConfirmationFromTextAndVoice  # investigar: el pedido no llega a la confirmación esperada
+com.example.FloatingAvailabilityRegressionTest.bocaQuestionSharesOriginalAudioWithoutAskingToRetryOrConfirm  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingAvailabilityRegressionTest.confirmingAnInstinctQueryOpensTheOriginalDraftOnceWithoutAccessibility  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingAvailabilityRegressionTest.googleQuotaFailureStillDispatchesTheOriginalTextToInstinctExactlyOnce  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingAvailabilityRegressionTest.googleTimeoutStillSharesTheOriginalAudioToInstinctExactlyOnce  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingAvailabilityRegressionTest.unavailableDecisionsStillSharesAnUnmatchedAudioWithoutConfirmation  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingAvailabilityRegressionTest.unavailableTranscriptionStillSharesTheOriginalAudioToInstinctExactlyOnce  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingContextTest.replacingContextInvalidatesAnUnconfirmedCalendar  # intermitente: falló en CI (d054bea) y pasó en local el 2026-12-12; investigar el orden o el tiempo
+com.example.FloatingContextTest.spokenContextualQuerySendsInstructionAndReferenceAsTextOnce  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingHybridRoutingTest.semanticQuerySharesTheOriginalAudioExactlyOnce  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingLocalLearningTest.abrirSpotifyYLuegoPonerUnArtistaEnOtroPanelSinGemini  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingOverlayTest.a failing auto send opens the notices strip with the manual way out  # obsoleta-ui: el botón overlay_enable_auto_send ya no se muestra (pill rediseñada, #263); confirmar
+com.example.FloatingOverlayTest.enabled but disconnected auto send service still exposes accessibility settings  # obsoleta-ui: el botón overlay_enable_auto_send ya no se muestra (pill rediseñada, #263); confirmar
+com.example.FloatingPhoneRoutingTest.generalVoiceSendsOriginalAudioRatherThanTranscript  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingRectificationTest.unaProhibicionNoEjecutaNadaAunqueSeRepitaElNo  # investigar: el pedido no llega a la confirmación esperada
+com.example.FloatingScreenshotFlowTest.failedHandoffAllowsOneExplicitRetryAndCancelDiscardsTheCapture  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingScreenshotFlowTest.failedHandoffAllowsOneExplicitRetryAndCancelDiscardsTheCapture[35]  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingScreenshotFlowTest.voiceBecomesAnEditableCaptionAndOneTapSharesOnlyOneImage  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.FloatingScreenshotFlowTest.voiceBecomesAnEditableCaptionAndOneTapSharesOnlyOneImage[35]  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.InstinctBackupFlowTest.the reactivation turns on what the copy had on, registers the doorbell anew and schedules the recurrences once  # entorno: Robolectric no concede los permisos especiales que la reactivación exige
+com.example.InstinctBackupFlowTest.without a distributor the doorbell stays pending and says why, the rest is reactivated  # entorno: Robolectric no concede los permisos especiales que la reactivación exige
+com.example.InstinctChoiceAfterRejectionFlowTest.editingPutsTheTextInTheFieldAndSendingItUnchangedGoesToInstinct  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.InstinctChoiceAfterRejectionFlowTest.typedTextAsksToSendOrEditAndSendsTheTextWhenChosen  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.InstinctChoiceAfterRejectionFlowTest.voiceShowsTheTranscriptAndCanSendTheOriginalAudio  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.InstinctEntryPointsTest.androidSharesResolveToTheDirectInstinctEntryPoint  # obsoleta: existe el alias UnderstandShareAlias además de ShareToInstinctActivity
+com.example.InstinctEntryPointsTest.blankFloatingIconOpensTheDefaultChat  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.InstinctEntryPointsTest.floatingIconPassesTypedTextToInstinctEvenWhenItLooksLikeAPhoneCommand  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.InstinctEntryPointsTest.sharedLinkOpensInTheDefaultChatWithoutArmingAnExternalSend  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.InstinctExecutionFlowTest.a new process keeps a temporary mode it can still restore, and drops one that was changed by hand  # investigar: el modo temporario no queda como propio tras markUnobserved
+com.example.InstinctLogFlowTest.the copy for the prompt carries the URL and token, the WhatsApp copy never does  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.InstinctMailboxFlowTest.a WhatsApp message of Instinct triggers a poll at once  # obsoleta-agente: espera la actividad o el ACTION_SEND de WhatsApp; hoy entrega AgentTransport
+com.example.InstinctProposalFlowTest.Instinct on its own initiative changes the volume and Insto reports it afterwards  # investigar: Insto avisa 4 veces lo que esperaba avisar 0
+com.example.InstinctRoutineFlowTest.the catalog is sent marked, through the newest valid reply action  # investigar: el catálogo enviado no contiene la orden esperada

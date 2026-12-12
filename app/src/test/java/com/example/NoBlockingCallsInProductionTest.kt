@@ -7,11 +7,12 @@ import org.junit.Test
 
 /**
  * `runBlocking` in app code has meant reading DataStore on the main thread (ANR risk). Production code suspends or
- * reads [com.example.data.AssistantPreferencesCache] instead. The allowlist is empty on purpose: adding to it needs a
+ * reads [com.example.data.AssistantPreferencesCache] instead. The only entry is the bridge for worker threads that
+ * must return a value ([com.example.phone.WorkerThreadAwait]), which refuses the main thread; adding another needs a
  * reason that no coroutine-based alternative exists.
  */
 class NoBlockingCallsInProductionTest {
-  private val allowlist = emptySet<String>()
+  private val allowlist = setOf("java/com/example/phone/WorkerThreadAwait.kt")
 
   @Test fun productionSourcesNeverCallRunBlocking() {
     val main = listOf(File("src/main"), File("app/src/main")).firstOrNull { it.isDirectory }

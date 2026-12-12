@@ -29,6 +29,14 @@ val criticalAndroidTestClasses = setOf(
   // Timers and stopwatches: the alarm's volume and their ongoing notifications.
   "com/example/clock/TimerAlarmVolumeTest",
   "com/example/phone/LiveUpdateNotificationTest",
+  // 2026-12 audit, stage 1: the pill's timer, stopwatch, microphone and hand-off to Inicio; cancelling a request in
+  // flight; and multi-step plans, which failed in main only because the test's executor hook lost the reservation.
+  // Each ran alone and the five together twice (--rerun) before being promoted. See docs/TESTING.md.
+  "com/example/PillCriticalFlowsTest",
+  "com/example/ui/AssistantSessionFlowTest",
+  "com/example/FloatingSessionTest",
+  "com/example/FloatingSessionIsolationTest",
+  "com/example/InstinctPlanFlowTest",
 )
 val advisoryTestClasses: List<String> = (robolectricTestClasses - criticalAndroidTestClasses) + listOf(
   "com/example/TestMainDispatcherRuleTest",

@@ -8,7 +8,8 @@ detalle.
 El workflow **Android tests** corre en cada PR. El job **`test`** es la puerta bloqueante: compila (`assembleDebug`),
 corre `lintDebug`, las pruebas de lógica (`-PinstoTests=blocking`) y los chequeos rápidos del job `checks`. El job
 **`advisory`** (flujos con Robolectric y reglas que escanean el código, `advisoryTestClasses` en
-`app/build.gradle.kts`) solo informa: nunca pone el PR en rojo.
+`app/build.gradle.kts`) informa las fallas conocidas de `app/src/test/advisory-baseline.txt` sin ponerse en rojo, y
+**se pone en rojo con una falla nueva** (que no está en esa lista): eso es una regresión.
 
 1. Usá siempre `scripts/test.sh`, no `./gradlew` directo: prepara el SDK, la clave debug y los repositorios.
 2. En local corré **solo** las pruebas del cambio: `scripts/test.sh` (= `changed`) o `scripts/test.sh MiClaseTest`.
@@ -20,7 +21,8 @@ corre `lintDebug`, las pruebas de lógica (`-PinstoTests=blocking`) y los cheque
 5. Después del push, mirá el job `test` del PR. Si falla, arreglá lo que falló (solo esas clases en local) y volvé a
    empujar. No se fusiona con checks obligatorios fallidos o pendientes. Una prueba bloqueante que falla no se arregla
    con `@Ignore`.
-6. Si `advisory` muestra una falla relacionada con tu cambio, arreglala si es simple; si no, mencionala en el PR.
+6. Si `advisory` se pone en rojo, es una falla nueva: arreglala (el código o, si el comportamiento cambió a propósito,
+   la expectativa). No la agregues a la baseline. Si el resumen lista una prueba de la baseline que ya pasa, sacala.
 7. Pruebas nuevas: preferí una prueba chica de la lógica en JVM (sin Robolectric, sin textos de UI ni intents exactos).
    Como mucho una prueba de flujo con Robolectric por funcionalidad (va sola al nivel informativo). No pases pruebas
    del nivel informativo al bloqueante sin que el dueño lo pida.
