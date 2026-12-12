@@ -23,6 +23,7 @@ import com.example.phone.PlaceTriggers
 import com.example.phone.SavedPlacesRepository
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsGroupHeader
+import kotlinx.coroutines.launch
 
 /**
  * Ajustes → Lugares (1.39.0): the addresses of «casa» and «trabajo» and, for the reminders «cuando llegue a casa…», the
@@ -36,11 +37,23 @@ internal fun PlacesSettingsSection() {
   LifecycleResumeEffect(Unit) { revision++; onPauseOrDispose { } }
   var message by remember { mutableStateOf<String?>(null) }
   var pending by remember { mutableStateOf<Place?>(null) }
+  val scope = androidx.compose.runtime.rememberCoroutineScope()
+  // Android can take a moment to give the wifi's name: read off the main thread.
+  fun useWifi(place: Place) {
+    message = "Leyendo el wifi…"
+    scope.launch {
+      message = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        runCatching { PlaceTriggers.useCurrentWifi(context, place) ?: "Listo: uso el wifi ${place.from}." }
+          .getOrDefault("No pude leer el wifi.")
+      }
+      revision++
+    }
+  }
   val location = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     val place = pending
     pending = null
-    message = if (!granted) "Sin el permiso de ubicación Android no dice el nombre del wifi."
-      else place?.let { PlaceTriggers.useCurrentWifi(context, it) ?: "Listo: uso el wifi ${it.from}." }
+    if (!granted) message = "Sin el permiso de ubicación Android no dice el nombre del wifi."
+    else if (place != null) useWifi(place)
     revision++
   }
   SettingsDescription("Para «recordame … cuando llegue a casa». Con el wifi Insto sabe si llegaste o te fuiste " +
@@ -56,7 +69,7 @@ internal fun PlacesSettingsSection() {
     val wifi = PlaceTriggers.wifi(context, place)
     SettingsDescription(if (wifi != null) "Wifi: $wifi" else "Sin wifi: uso la dirección y la ubicación.")
     OutlinedButton(onClick = {
-      if (PlaceTriggers.locationGranted(context)) { message = PlaceTriggers.useCurrentWifi(context, place) ?: "Listo: uso el wifi ${place.from}."; revision++ }
+      if (PlaceTriggers.locationGranted(context)) useWifi(place)
       else { pending = place; location.launch(Manifest.permission.ACCESS_FINE_LOCATION) }
     }) { Text("Usar el wifi ${place.from}") }
     if (wifi != null) TextButton(onClick = { PlaceTriggers.saveWifi(context, place, null); revision++ }) { Text("Dejar de usar el wifi") }
