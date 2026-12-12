@@ -1,3 +1,20 @@
+# Insto 1.71.0
+
+Versión Android 103. Diagnóstico con identificadores y pruebas críticas que bloquean.
+
+- **«¿Por qué?» correlacionado por ids.** Cada pedido del panel tiene su id (`req-…`) y su sesión; el historial lo
+  recibe explícito con cada ejecución (`PanelHistory.Ticket`, cuyo id es el de la fila). Antes había una referencia
+  global al «último pedido» que cualquier fila del minuto siguiente tomaba: una fila de otra sesión, o sin pedido,
+  podía mostrar la frase de otro. Los pasos de una cadena comparten el id de su pedido. Las filas viejas se siguen
+  leyendo (sin id).
+- La espera del panel al mandar al agente (`AgentDeliveryRace`) queda como pieza pura, probada con tiempo virtual:
+  guardado lento, respuesta tardía, rechazo justo en el plazo y panel cancelado.
+- Pasan a la puerta bloqueante de CI las pruebas críticas de voz, derivación al agente, teclado, temporizadores y
+  cronómetros (ver `docs/TESTING.md`). `DoubtfulTranscriptionFlowTest` esperaba el WhatsApp de antes de 1.67.0 y
+  fallaba: se actualizó.
+
+Pruebas: `ActionTraceCorrelationTest`, `AgentDeliveryRaceTest` (JVM). Cada una se verificó reintroduciendo el bug.
+
 # Interno: `MainViewModel` más chico (sin cambios para la persona)
 
 - El procesamiento de un pedido de voz después de la captura (Live, transcripción anticipada, cadena de respaldo,

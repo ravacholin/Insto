@@ -147,10 +147,16 @@ object PanelHistory {
    */
   class Ticket internal constructor(val messageId: String, internal val epoch: Long, val command: PhoneCommand, val at: Long,
     /** A voice correction (1.38.0): the history row of the action it corrects. That row is never rewritten. */
-    val parent: String? = null) {
+    val parent: String? = null,
+    /**
+     * «¿Por qué?» (1.63.0): what was understood and who resolved it. 1.71.0: handed in by whoever issues the ticket,
+     * from its own request ([ActionTrace.Request]), never picked up from whatever request ran last.
+     */
+    internal val trace: ActionTrace.Trace? = null) {
+    /** The execution's id: the history row's, and the one [ActionTrace] files the trace under. */
     val id: String get() = ExecutionIds.of(messageId, 0)
-    /** «¿Por qué?» (1.63.0): what was understood and who resolved it, taken when the ticket was issued. */
-    internal val trace: ActionTrace.Trace? = ActionTrace.claim()
+    /** The request this execution belongs to, when the issuer gave one. */
+    val requestId: String? get() = trace?.requestId
   }
 
   private val lock = Any()
@@ -163,19 +169,20 @@ object PanelHistory {
   private fun changed() { revisions.update { it + 1 } }
 
   /** A ticket for [command], or null for commands the history does not keep. */
-  fun ticket(command: PhoneCommand, at: Long = System.currentTimeMillis()): Ticket? {
+  fun ticket(command: PhoneCommand, at: Long = System.currentTimeMillis(), trace: ActionTrace.Trace? = null): Ticket? {
     if (!PanelHistoryPolicy.recordable(command)) return null
     val parent = synchronized(lock) { link?.takeIf { it.first == command }?.second.also { link = null } }
-    return Ticket("panel-" + java.util.UUID.randomUUID(), epoch, command, at, parent).also { lastIssued = it }
+    return Ticket("panel-" + java.util.UUID.randomUUID(), epoch, command, at, parent, trace).also { lastIssued = it }
   }
 
   /**
    * A step of a chained request (1.39.0): its message id says which chain, which step and how many there are, so
    * «otra vez» finds the whole chain; [parent] links every step after the first to the first one's row.
    */
-  fun chainTicket(command: PhoneCommand, chain: String, index: Int, size: Int, parent: String?, at: Long = System.currentTimeMillis()): Ticket? {
+  fun chainTicket(command: PhoneCommand, chain: String, index: Int, size: Int, parent: String?, at: Long = System.currentTimeMillis(),
+    trace: ActionTrace.Trace? = null): Ticket? {
     if (!PanelHistoryPolicy.recordable(command)) return null
-    return Ticket("$CHAIN_PREFIX$chain-$index-$size", epoch, command, at, parent).also { lastIssued = it }
+    return Ticket("$CHAIN_PREFIX$chain-$index-$size", epoch, command, at, parent, trace).also { lastIssued = it }
   }
 
   const val CHAIN_PREFIX = "panel-chain-"
