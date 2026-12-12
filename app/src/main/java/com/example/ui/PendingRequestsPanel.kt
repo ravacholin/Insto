@@ -88,6 +88,16 @@ internal class PendingRequestsPanel(
     }
     preparingRun = true
     scope.launch {
+      // 1.74.0: a send to the agent kept after it failed goes back to the queue with its id: never sent twice.
+      val resent = try {
+        withContext(io) { runCatching { resendToAgent(id) }.getOrNull() }
+      } catch (error: Throwable) { preparingRun = false; throw error }
+      if (resent != null) {
+        preparingRun = false
+        refresh()
+        host.state = host.state.copy(error = null, status = resent)
+        return@launch
+      }
       val prepared = try {
         withContext(io) {
           runCatching { host.store().takeForRun(id, java.io.File(app.cacheDir, "voice_notes")) }.getOrNull().also {
@@ -115,6 +125,18 @@ internal class PendingRequestsPanel(
         host.sendText(onDispatched)
       }
     }
+  }
+
+  /** The panel's line when [id] was a kept send to the agent and went back to the queue; null when it is not one. */
+  private fun resendToAgent(id: String): String? {
+    val request = host.store().list().firstOrNull { it.id == id }?.takeIf { it.send != null } ?: return null
+    val name = com.example.phone.AgentIdentity.name(app)
+    val queued = com.example.phone.DotOutbox.resend(app, request.id)
+    com.example.phone.PendingRequestNotice.cancel(app)
+    runCatching { com.example.phone.PendingRequestNotice.watch(app) }
+    return if (queued == null) "No se pudo volver a poner en cola para $name: sigue en «Pedidos en espera»."
+      else if (queued.uncertain) "En cola para $name: antes de mandarlo, Insto revisa en Slack si ya había llegado."
+      else "En cola para $name: sale apenas Slack responda."
   }
 
   /** «Descartar»: the request and its audio are deleted; nothing runs. */

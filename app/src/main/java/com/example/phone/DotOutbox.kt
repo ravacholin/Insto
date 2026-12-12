@@ -45,6 +45,11 @@ data class DotOutboxItem(
   val teamId: String? = null,
   val channelId: String? = null,
   val agentId: String? = null,
+  /**
+   * 1.74.0: a send handed back from «Pedidos en espera» ([DotOutbox.resend]) keeps its id and how far it got, but is
+   * queued again now; a doubtful one is searched from its first attempt ([DotOutboxSearch]), not from [createdAt].
+   */
+  val searchFrom: Long? = null,
 ) {
   enum class Kind(val ttlMillis: Long, val request: Boolean) {
     /** A request of the person: text, a transcript or a shared text. */
@@ -73,6 +78,7 @@ data class DotOutboxItem(
     .put("next_at", nextAt).put("uncertain", uncertain).put("sent_parts", sentParts).put("error", error ?: JSONObject.NULL)
     .put("ts", ts ?: JSONObject.NULL).put("log_message", logMessage ?: JSONObject.NULL)
     .put("team_id", teamId ?: JSONObject.NULL).put("channel_id", channelId ?: JSONObject.NULL).put("agent_id", agentId ?: JSONObject.NULL)
+    .apply { searchFrom?.let { put("search_from", it) } }
 
   companion object {
     fun from(o: JSONObject): DotOutboxItem {
@@ -81,9 +87,51 @@ data class DotOutboxItem(
         s("thread_ts"), o.getLong("created_at"), o.optInt("attempts"), State.valueOf(o.getString("state")), o.optLong("next_at"),
         o.optBoolean("uncertain"), o.optInt("sent_parts"), s("error"), s("ts"), s("log_message"),
         if (o.has("team_id")) s("team_id") else null, if (o.has("channel_id")) s("channel_id") else null,
-        if (o.has("agent_id")) s("agent_id") else null)
+        if (o.has("agent_id")) s("agent_id") else null, o.optLong("search_from", 0L).takeIf { it > 0 })
     }
   }
+}
+
+/**
+ * 1.74.0: how far a send got, told apart in «Pedidos en espera» and «Ahora». Pure: read from the item's state.
+ */
+enum class DotDelivery(val label: String) {
+  /** Slack answered ok:true for every part. */
+  CONFIRMED("Llegó"),
+  /** Some parts are in Slack and the rest is not: sending again goes on from there. */
+  PARTIAL("Llegó en parte"),
+  /** The last attempt may have reached Slack: sending again searches first. */
+  UNCERTAIN("No se sabe si llegó"),
+  /** Nothing reached Slack. */
+  FAILED("No llegó");
+
+  companion object {
+    fun of(item: DotOutboxItem): DotDelivery = when {
+      item.state == DotOutboxItem.State.SENT -> CONFIRMED
+      item.uncertain -> UNCERTAIN
+      item.sentParts > 0 -> PARTIAL
+      else -> FAILED
+    }
+  }
+}
+
+/** 1.74.0: «Abrir en Slack» on a message or a thread, pure. */
+object DotSlackLinks {
+  private val ID = Regex("^[A-Z0-9]{2,32}$")
+
+  /**
+   * The web client's address of message [ts] of [channel] (in its thread when [threadTs] is given), or null without a
+   * valid `ts`: then only the conversation can be opened. The Slack app opens these links when it is installed.
+   */
+  fun message(team: String?, channel: String?, ts: String?, threadTs: String? = null): String? {
+    if (team == null || channel == null || !ID.matches(team) || !ID.matches(channel)) return null
+    val message = ts?.takeIf { SlackText.millis(it) != null } ?: return null
+    val thread = threadTs?.takeIf { SlackText.millis(it) != null } ?: message
+    return "https://app.slack.com/client/$team/$channel/thread/$channel-$thread"
+  }
+
+  /** The link of [item]'s message once any part of it reached Slack. */
+  fun of(item: DotOutboxItem): String? = message(item.teamId, item.channelId, item.ts, item.threadTs)
 }
 
 /** The outbox's decisions, pure: what an attempt's result means, when to try again and when to give up. */
@@ -329,21 +377,75 @@ object DotOutbox {
     return item
   }
 
-  /** Late: a request is kept in «Pedidos en espera» and the person is told; a reply goes to the log as undelivered. */
+  /**
+   * Late: a request is kept in «Pedidos en espera» and the person is told; a reply goes to the log as undelivered.
+   * 1.74.0: any file is kept (not only an audio), with its MIME type, name, instructions, id, destination and how far
+   * it got ([DotDelivery]); the outbox's copy is deleted only once «Pedidos en espera» has its own on disk. When that
+   * cannot be written, the item stays in the outbox, unsent, and the next round tries to keep it again.
+   */
   private fun expire(app: Context, item: DotOutboxItem) {
     val name = AgentIdentity.name(app)
     // A doubtful send may be in Slack: the person is told, so they do not send it twice without looking.
-    val reason = (if (item.uncertain) "No se pudo confirmar si llegó a $name" else "No se pudo mandar a $name") +
-      (item.error?.let { ": " + SlackErrors.describe(SlackError(it)) } ?: ".")
+    val reason = DotOutboxRecovery.reason(item, name)
     if (item.kind.request) {
-      val audio = item.file?.let(::File)?.takeIf { it.isFile && item.mimeType?.startsWith("audio/") == true }
-      runCatching { PendingRequestStore.of(app).add(audio, item.mimeType, item.text ?: item.fileName, reason) }
+      val file = item.file?.let(::File)?.takeIf { it.isFile }
+      val kept = runCatching { PendingRequestStore.of(app).keepSend(item, file, reason) }.getOrNull()
+      if (kept == null) {
+        update(app, item.id) { it.copy(nextAt = clock() + DotOutboxPolicy.BASE_BACKOFF, error = DotOutboxRecovery.NOT_KEPT) }
+        return
+      }
+      runCatching { PendingRequestNotice.watch(app) }
       notifyUndelivered(app, name, reason)
+      // The log hears that a request did not arrive: a code and how far it got, never its text.
+      InstinctLog.enqueue(app, listOf(AckEntry(AckKind.ERROR, "", DotOutboxRecovery.logDetail(item), informative = true)),
+        InstinctLogEvents.messageId(sha256("dot-envio:${item.id}")))
     } else if (item.kind == DotOutboxItem.Kind.ACK || item.kind == DotOutboxItem.Kind.ANSWER) {
       InstinctLog.enqueue(app, listOf(AckEntry(AckKind.ERROR, "", "no se pudo entregar por Slack en 24 h", informative = true)),
         item.logMessage.orEmpty())
     }
     update(app, item.id) { it.copy(state = DotOutboxItem.State.EXPIRED) }
+  }
+
+  /**
+   * 1.74.0: «Hacer ahora» on a send kept in «Pedidos en espera»: it goes back to the queue with the same id, the same
+   * destination and what it had already sent, so a doubtful part is searched before anything is posted and a part
+   * that arrived is never posted again. The row goes only once the queue has it ([PendingRequestStore.takeForResend]).
+   */
+  fun resend(context: Context, requestId: String): DotOutboxItem? {
+    val app = context.applicationContext
+    var queued: DotOutboxItem? = null
+    PendingRequestStore.of(app).takeForResend(requestId) { request, file ->
+      val send = request.send ?: return@takeForResend false
+      queued = requeue(app, send, file)
+      queued != null
+    }
+    return queued?.also { schedule(app, 0) }
+  }
+
+  private fun requeue(app: Context, send: DotOutboxItem, source: File?): DotOutboxItem? {
+    var copy: File? = null
+    return try {
+      copy = source?.let { original ->
+        dir(app).mkdirs()
+        File(dir(app), "${send.id}.${original.extension.ifEmpty { "bin" }}").also { original.copyTo(it, overwrite = true) }
+      }
+      if (send.fileName != null && send.kind == DotOutboxItem.Kind.FILE && copy == null) return null
+      val item = DotOutboxRecovery.requeued(send, copy?.absolutePath, clock())
+      synchronized(DurableFiles.lockFor(file(app))) {
+        val all = items(app)
+        val pendingCount = all.count { it.state == DotOutboxItem.State.PENDING }
+        when {
+          // Already back in the queue (a double tap): the same send is never queued twice.
+          all.any { it.id == item.id && it.state == DotOutboxItem.State.PENDING } -> all.first { it.id == item.id }
+          pendingCount >= MAX_ITEMS -> null
+          else -> { save(app, all.filterNot { it.id == item.id } + item); items(app).firstOrNull { it.id == item.id } }
+        }
+      }.also { if (it == null) copy?.delete() }
+    } catch (error: Exception) {
+      SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+      copy?.delete()
+      null
+    }
   }
 
   private fun notifyUndelivered(app: Context, name: String, reason: String) {
@@ -375,6 +477,30 @@ object DotOutbox {
       .build()
     runCatching { scheduler.schedule(job) }
   }
+}
+
+/** 1.74.0: the pure part of a send's recovery (expiry, «Pedidos en espera», sending it again). */
+object DotOutboxRecovery {
+  /** Not Slack's: «Pedidos en espera» could not keep the expired send; the outbox keeps it and tries again. */
+  const val NOT_KEPT = "pendiente_no_guardado"
+
+  /** Why it is in «Pedidos en espera», as the person reads it. */
+  fun reason(item: DotOutboxItem, name: String): String = when (DotDelivery.of(item)) {
+    DotDelivery.UNCERTAIN -> "No se pudo confirmar si llegó a $name"
+    DotDelivery.PARTIAL -> "Llegó en parte a $name"
+    else -> "No se pudo mandar a $name"
+  } + (item.error?.takeIf { it != NOT_KEPT }?.let { ": " + SlackErrors.describe(SlackError(it)) } ?: ".")
+
+  /** The log's line: how far it got, never the text. */
+  fun logDetail(item: DotOutboxItem): String = "pedido no entregado (" + DotDelivery.of(item).label.lowercase() + ")" +
+    (if (item.file != null || item.kind == DotOutboxItem.Kind.FILE) " con adjunto" else "")
+
+  /**
+   * [send] queued again at [now]: same id, kind, text, file name, MIME type, destination, parts sent and doubt; a new
+   * wait and a new lifetime. A doubtful send is searched from its first attempt.
+   */
+  fun requeued(send: DotOutboxItem, file: String?, now: Long): DotOutboxItem = send.copy(file = file, createdAt = now, nextAt = now,
+    attempts = 0, state = DotOutboxItem.State.PENDING, error = null, searchFrom = send.searchFrom ?: send.createdAt)
 }
 
 /** Drains the outbox on its own thread. Not exported: only the system's JobScheduler binds it. */

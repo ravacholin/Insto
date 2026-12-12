@@ -65,6 +65,7 @@ import com.example.ui.theme.TextButton
 import com.example.ui.theme.rememberReducedMotion
 import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.delay
+import androidx.core.net.toUri
 
 /** What the strip's rows can do; the panel and the Inicio give their own. */
 data class NowStripActions(
@@ -232,6 +233,14 @@ private fun NowRow(item: NowStrip.Item, now: Long, clock: () -> Long, enabled: B
         NowStrip.Kind.OUTBOX -> "Reintentar"
         NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> "Pausar"
       })
+    }
+    // 1.74.0: the message itself in Slack, when part of it got there (a valid ts).
+    item.link?.let { link ->
+      val context = androidx.compose.ui.platform.LocalContext.current
+      TextButton(onClick = {
+        runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, link.toUri())
+          .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }
+      }, modifier = Modifier.heightIn(min = 48.dp).testTag("now_open_slack")) { Text("Abrir en Slack") }
     }
     if (item.kind == NowStrip.Kind.PENDING || item.kind == NowStrip.Kind.OUTBOX) {
       TextButton(onClick = onDiscard, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Descartar") }

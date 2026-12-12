@@ -81,7 +81,7 @@ object DotOutboxSearch {
 
   /** (found, its ts) or null when Slack could not be read to the end. */
   fun find(slack: SlackPort, channel: String, myUser: String?, item: DotOutboxItem): Pair<Boolean, String?>? {
-    val from = item.createdAt - 60_000L
+    val from = (item.searchFrom ?: item.createdAt) - 60_000L
     if (item.file != null) {
       for (page in 1..MAX_PAGES) {
         val files = (slack.files(channel, myUser, from, page) as? SlackApi.Result.Ok)?.value ?: return null
