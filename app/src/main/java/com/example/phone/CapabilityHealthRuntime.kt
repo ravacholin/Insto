@@ -35,7 +35,8 @@ internal class CapabilityHealthRuntime private constructor(private val app: Cont
     override fun onEvent(event: Int, path: String?) {
       val ids = when (path) {
         "gemini-enabled", "gemini-key.enc" -> setOf("ai.gemini", "ai.llm", "ai.breaker", com.example.speech.TranscriptionHealth.GEMINI,
-          com.example.speech.TranscriptionHealth.GEMINI_LIVE)
+          com.example.speech.TranscriptionHealth.GEMINI_LIVE, com.example.speech.TranscriptionHealth.GEMINI_TEST,
+          com.example.speech.TranscriptionHealth.GEMINI_LIVE_TEST)
         "groq-key.enc" -> setOf("ai.groq_verify", "ai.groq_extraction", "ai.transcription", "ai.fallback")
         "alarm-voice-enabled", "alarm-voice.properties" -> setOf("alarm.listening", "alarm.stop_voice", "vosk.files", "vosk.load")
         "instinct-proposals-enabled", "instinct-mailbox-enabled", "instinct-mailbox-key", "instinct-doorbell-enabled",

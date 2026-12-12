@@ -80,6 +80,8 @@ vale para los dos.
 
 - Chequeo nuevo **«Transcripción · Gemini Transcribe 1»** (`ai.transcription_gemini`); el de Groq sigue siendo
   `ai.transcription`. Cada falla se registra en el chequeo de su proveedor, aunque después otro haya transcripto.
+  «Probar Gemini Transcribe 1» manda una frase de muestra al modelo real y, si responde, lo marca verificado
+  ([CENTRO-DE-SALUD.md](CENTRO-DE-SALUD.md)).
 - **Ajustes → Transcripción** muestra la conexión, la disponibilidad de cada motor (clave, circuito en pausa, modelo
   local) y, en «Calidad y latencia», por proveedor: textos, fallas, salteos, porcentaje de éxito, latencia media, el
   último proveedor usado y el motivo del último respaldo.

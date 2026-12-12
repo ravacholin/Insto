@@ -20,6 +20,8 @@ import com.example.alarmvoice.AlarmVoiceSettings
 import com.example.audio.FloatingVoiceCapture
 import com.example.speech.GroqKeyStore
 import com.example.speech.StoredKey
+import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runInterruptible
 
 /** Providers contribute bounded probes using their own contracts and adapters. */
@@ -234,6 +236,29 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
       val settings = GeminiSettings(app)
       if (settings.enabledFlag()) credentials(settings.keyStatus()) else optional(false)
     },
+    // The two above only read the key: these send a short sample phrase to the real model (docs/CENTRO-DE-SALUD.md).
+    // A success here is what clears a failure seen while using the app; the key check never can.
+    HealthCheck(com.example.speech.TranscriptionHealth.GEMINI_TEST, "Probar Gemini Transcribe 1",
+      timeoutMillis = com.example.speech.TranscriptionHealthProbe.TIMEOUT_MILLIS, effect = HealthEffect.RESOURCE,
+      verifies = com.example.speech.TranscriptionHealth.GEMINI) {
+      geminiTest { key, samples ->
+        val file = File.createTempFile("salud-transcripcion", ".m4a", app.cacheDir)
+        try {
+          runInterruptible(Dispatchers.IO) { com.example.audio.AacAudioWriter(file).use { it.write(samples) } }
+          com.example.speech.TranscriptionHealthProbe.transcribe(
+            com.example.speech.GeminiTranscriber({ key }, diagnostics = false), file)
+        } finally { file.delete() }
+      }
+    },
+    HealthCheck(com.example.speech.TranscriptionHealth.GEMINI_LIVE_TEST, "Probar Gemini Transcribe Live 1",
+      timeoutMillis = com.example.speech.TranscriptionHealthProbe.TIMEOUT_MILLIS, effect = HealthEffect.RESOURCE,
+      verifies = com.example.speech.TranscriptionHealth.GEMINI_LIVE) {
+      geminiTest { key, samples ->
+        com.example.speech.TranscriptionHealthProbe.live(samples) { scope ->
+          com.example.speech.TranscriptionHealthProbe.liveSession(scope, { key })
+        }
+      }
+    },
     HealthCheck("ai.llm", "Interpretación con IA") {
       val settings = GeminiSettings(app)
       if (settings.enabledFlag()) credentials(settings.keyStatus()) else optional(false)
@@ -265,6 +290,24 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
       else HealthCode.INTERPRETATION, evidence = HealthEvidence.ACTIVE_TEST)
     },
   )
+
+  /**
+   * A transcription test with the Gemini key and the bundled sample: off while Gemini is off, the key's problem
+   * without it, else [test]'s code as the evidence of an active test.
+   */
+  private suspend fun geminiTest(test: suspend (key: String, samples: ShortArray) -> HealthCode): HealthObservation {
+    val settings = GeminiSettings(app)
+    if (!settings.enabledFlag()) return optional(false)
+    val key = settings.readKey()?.trim()?.takeIf { it.isNotEmpty() } ?: return when (settings.keyStatus()) {
+      StoredKey.Status.MISSING -> status(HealthCode.CREDENTIAL_MISSING, configured = false)
+      else -> status(HealthCode.CREDENTIAL_UNREADABLE, configured = false)
+    }
+    val samples = runInterruptible(Dispatchers.IO) {
+      app.assets.open(com.example.speech.TranscriptionHealthProbe.SAMPLE_ASSET).use { it.readBytes() }
+    }.let(com.example.speech.TranscriptionHealthProbe::samples)
+    val code = test(key, samples)
+    return status(code, configured = true, evidence = HealthEvidence.ACTIVE_TEST)
+  }
 
   private fun credentials(key: StoredKey.Status) = when (key) {
     StoredKey.Status.MISSING -> status(HealthCode.CREDENTIAL_MISSING, configured = false)
