@@ -19,7 +19,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /*
- * Insto Carbon outside the pill (1.75.0): the materials, type and measures the pill introduced in 1.74.0, for Inicio,
+ * Insto Carbon outside the pill (1.77.0): the materials, type and measures the pill introduced in 1.74.0, for Inicio,
  * Ajustes, dialogs and sheets. The pill keeps its own slab (graphite gradient, grain, shadow); everything else takes
  * the cheaper plate below, so a list of twenty cards draws no shader. Same palette, same two faces, same clock.
  */
@@ -54,7 +54,7 @@ internal object InstoCarbon {
 }
 
 /**
- * The plate (1.75.0): a flat fill in [shape] with a gradient from [InstoCarbon.plateTop] to [InstoCarbon.plateBottom]
+ * The plate (1.77.0): a flat fill in [shape] with a gradient from [InstoCarbon.plateTop] to [InstoCarbon.plateBottom]
  * too faint to name and the pill's hairline of light along the upper edge. No border, no shadow, no shader: one path
  * and two brushes cached per size.
  */

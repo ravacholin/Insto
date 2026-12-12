@@ -54,6 +54,33 @@ data class DotSlackConfig(
   }
 }
 
+/**
+ * 1.76.0: what the reads of Slack cost and how they went, kept locally (never sent anywhere): reads, requests, 429s,
+ * the last read's duration and the latency of the Dot's last answer read (from its message to the read).
+ */
+data class DotReadMetrics(
+  val since: Long = 0, val reads: Int = 0, val requests: Int = 0, val threadReads: Int = 0, val limited: Int = 0,
+  val lastRoundMillis: Long = 0, val lastAnswerLatencyMillis: Long = -1,
+) {
+  fun json(): JSONObject = JSONObject().put("since", since).put("reads", reads).put("requests", requests)
+    .put("thread_reads", threadReads).put("limited", limited).put("last_round", lastRoundMillis).put("answer_latency", lastAnswerLatencyMillis)
+
+  /** One read more. A week of counts at most: then they start again, so they stay readable. */
+  fun plus(now: Long, requests: Int, threadReads: Int, limited: Boolean, roundMillis: Long, answerLatency: Long?): DotReadMetrics {
+    val base = if (since == 0L || now - since > 7 * 24 * 60 * 60_000L || now < since) DotReadMetrics(since = now) else this
+    return base.copy(reads = base.reads + 1, requests = base.requests + requests, threadReads = base.threadReads + threadReads,
+      limited = base.limited + if (limited) 1 else 0, lastRoundMillis = roundMillis.coerceAtLeast(0),
+      lastAnswerLatencyMillis = answerLatency ?: base.lastAnswerLatencyMillis)
+  }
+
+  companion object {
+    fun from(o: JSONObject?): DotReadMetrics = o?.let {
+      DotReadMetrics(it.optLong("since"), it.optInt("reads"), it.optInt("requests"), it.optInt("thread_reads"), it.optInt("limited"),
+        it.optLong("last_round"), it.optLong("answer_latency", -1))
+    } ?: DotReadMetrics()
+  }
+}
+
 /** The last result of each Slack operation, for the Centro de salud: times and short reasons, never content. */
 data class DotSlackStatus(
   val authAt: Long = 0, val authError: String? = null,
@@ -66,16 +93,37 @@ data class DotSlackStatus(
    * Slack's code (or [DotSlackChannel.BAD_INPUT]); [channelNeeded], the scope Slack named for `missing_scope`.
    */
   val channelAt: Long = 0, val channelError: String? = null, val channelNeeded: String? = null,
+  /** 1.76.0: the end-to-end probe waiting for the Dot's answer ([DotEcho]); one at a time. */
+  val echo: DotEchoProbe? = null,
+  /** 1.76.0: the last probe's outcome (date, result, latency; never content). */
+  val echoResult: DotEchoResult? = null,
+  /** 1.76.0: when the Dot last proved it reads an attached file (a FILE probe verified); 0 never. */
+  val attachmentVerifiedAt: Long = 0,
+  /** 1.76.0: the last read that ended without an error: the way back works. */
+  val inboxOkAt: Long = 0,
+  /** 1.76.0: Slack's Retry-After for reading, on the wall clock: kept across a restart of Android. */
+  val inboxBlockedUntil: Long = 0,
+  /** 1.76.0: local metrics of the reads since [DotReadMetrics.since]; counts and times, never content. */
+  val metrics: DotReadMetrics = DotReadMetrics(),
 ) {
   fun json(): JSONObject = JSONObject().put("auth_at", authAt).put("auth_error", authError ?: "").put("send_at", sendAt)
     .put("send_error", sendError ?: "").put("inbox_at", inboxAt).put("inbox_error", inboxError ?: "").put("restricted", restricted)
     .put("channel_at", channelAt).put("channel_error", channelError ?: "").put("channel_needed", channelNeeded ?: "")
+    .put("attachment_verified_at", attachmentVerifiedAt).put("inbox_ok_at", inboxOkAt).put("inbox_blocked_until", inboxBlockedUntil)
+    .put("metrics", metrics.json())
+    .apply { echo?.let { put("echo", it.json()) }; echoResult?.let { put("echo_result", it.json()) } }
+
+  /** The Dot answered a FILE probe: long texts may go as one attached file (1.76.0, [DotOutboxUnit]). */
+  val attachmentsVerified: Boolean get() = attachmentVerifiedAt > 0
 
   companion object {
     fun from(o: JSONObject) = DotSlackStatus(o.optLong("auth_at"), o.optString("auth_error").takeIf { it.isNotEmpty() },
       o.optLong("send_at"), o.optString("send_error").takeIf { it.isNotEmpty() }, o.optLong("inbox_at"),
       o.optString("inbox_error").takeIf { it.isNotEmpty() }, o.optBoolean("restricted"), o.optLong("channel_at"),
-      o.optString("channel_error").takeIf { it.isNotEmpty() }, o.optString("channel_needed").takeIf { it.isNotEmpty() })
+      o.optString("channel_error").takeIf { it.isNotEmpty() }, o.optString("channel_needed").takeIf { it.isNotEmpty() },
+      DotEchoProbe.from(o.optJSONObject("echo")), DotEchoResult.from(o.optJSONObject("echo_result")),
+      o.optLong("attachment_verified_at"), o.optLong("inbox_ok_at"), o.optLong("inbox_blocked_until"),
+      DotReadMetrics.from(o.optJSONObject("metrics")))
   }
 }
 
@@ -154,21 +202,36 @@ class DotSlackSettings(context: Context) {
     if (cursor() != state.cursor) setCursor(state.cursor)
   }
 
-  /** Threads Insto opened or answered in, with when: the inbox reads their replies for [THREAD_MILLIS]. */
-  fun threads(now: Long = System.currentTimeMillis()): List<String> = synchronized(DurableFiles.lockFor(file(THREADS))) {
-    readThreads().filter { now - it.second in 0..THREAD_MILLIS }.sortedByDescending { it.second }.map { it.first }.take(MAX_THREADS)
+  /**
+   * Threads Insto opened or answered in, still followed ([DotThreadPlanner.followed]), the most recently active first.
+   * 1.76.0: each with its activity, last read and pending pages ([followedThreads]), kept across restarts.
+   */
+  fun threads(now: Long = System.currentTimeMillis()): List<String> = followedThreads(now).map { it.ts }
+
+  fun followedThreads(now: Long = System.currentTimeMillis()): List<DotThread> = synchronized(DurableFiles.lockFor(file(THREADS))) {
+    DotThreadPlanner.kept(readThreads(), now)
   }
 
+  /** Insto sent to [ts] (or opened it) now: followed again, read soon, its activity is now. */
   fun rememberThread(ts: String, now: Long = System.currentTimeMillis()) = synchronized(DurableFiles.lockFor(file(THREADS))) {
-    val kept = readThreads().filter { now - it.second in 0..THREAD_MILLIS && it.first != ts } + (ts to now)
-    val array = JSONArray()
-    kept.sortedByDescending { it.second }.take(MAX_THREADS * 2).forEach { array.put(JSONObject().put("ts", it.first).put("at", it.second)) }
-    DurableFiles.writeAtomically(file(THREADS), array.toString())
+    if (SlackText.millis(ts) == null) return@synchronized
+    val before = readThreads().firstOrNull { it.ts == ts }
+    val thread = before?.copy(activity = now) ?: DotThread(ts, now)
+    writeThreads(DotThreadPlanner.kept(readThreads().filter { it.ts != ts } + thread, now))
   }
 
-  private fun readThreads(): List<Pair<String, Long>> = DurableFiles.readOrSetAside(file(THREADS), emptyList()) { text ->
+  /** The threads after a read ([DotThreadPlanner.after]). */
+  fun updateThreads(now: Long, change: (List<DotThread>) -> List<DotThread>) = synchronized(DurableFiles.lockFor(file(THREADS))) {
+    writeThreads(change(DotThreadPlanner.kept(readThreads(), now)))
+  }
+
+  private fun writeThreads(threads: List<DotThread>) {
+    DurableFiles.writeAtomically(file(THREADS), JSONArray().apply { threads.forEach { put(it.json()) } }.toString())
+  }
+
+  private fun readThreads(): List<DotThread> = DurableFiles.readOrSetAside(file(THREADS), emptyList()) { text ->
     val array = JSONArray(text)
-    (0 until array.length()).map { array.getJSONObject(it) }.map { it.getString("ts") to it.getLong("at") }
+    (0 until array.length()).mapNotNull { array.optJSONObject(it)?.let(DotThread::from) }
   }
 
   fun status(): DotSlackStatus = DurableFiles.readSetting(file(STATUS), DotSlackStatus()) { DotSlackStatus.from(JSONObject(it)) }
@@ -191,8 +254,9 @@ class DotSlackSettings(context: Context) {
     const val THREADS = "dot-slack-threads.json"
     const val STATUS = "dot-slack-status.json"
     const val READ = "dot-slack-read.json"
-    const val THREAD_MILLIS = 24 * 60 * 60_000L
-    const val MAX_THREADS = 20
+    /** 1.76.0: see [DotThreadPlanner] (followed a day after the last activity, three days at most; 30 threads). */
+    const val THREAD_MILLIS = DotThreadPlanner.QUIET_MILLIS
+    const val MAX_THREADS = DotThreadPlanner.MAX_THREADS
     private val STATUS_LOCK = Any()
     private val TOKEN = Regex("^xoxp-[A-Za-z0-9-]{10,250}$")
 

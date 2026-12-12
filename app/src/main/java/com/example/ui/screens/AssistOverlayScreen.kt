@@ -754,7 +754,7 @@ fun AssistOverlayScreen(
           pill = !full,
         )
 
-        // 1.75.0, Insto Carbon in Inicio: the composer is the pill docked to the bottom edge: a graphite plate with the
+        // 1.77.0, Insto Carbon in Inicio: the composer is the pill docked to the bottom edge: a graphite plate with the
         // pill's upper corners, the field cut into it and the kinetic microphone. In the pill this column changes
         // nothing (the same 12 dp as the panel's own).
         Column(
@@ -815,7 +815,7 @@ fun AssistOverlayScreen(
               enabled = textEnabled, maxLines = 4, shape = RoundedCornerShape(PillMetrics.FIELD_CORNER.dp),
               // 1.74.0, Carbon: the field is cut into the slab (darker than it, shaded under its upper edge, a lip of
               // light below). Its send arrow is gone: the circle beside it is the one send button.
-              // 1.75.0: Inicio's field is the same well, in the composer's plate.
+              // 1.77.0: Inicio's field is the same well, in the composer's plate.
               container = PILL_WELL,
               restOutline = Color.Transparent,
               trace = com.example.ui.theme.Slate,
@@ -848,7 +848,7 @@ fun AssistOverlayScreen(
             onSend = onSend,
             onCancelBusy = onCancelBusy,
             micAnchor = lightAnchor,
-            // 1.75.0: Inicio takes the pill's input row and kinetic microphone, a size smaller.
+            // 1.77.0: Inicio takes the pill's input row and kinetic microphone, a size smaller.
             compactCircle = full,
             pillFocus = pillFocus,
             micMotion = micMotion,
@@ -1680,12 +1680,12 @@ private fun InputRow(
   micAnchor: com.example.ui.theme.VoiceLightAnchor? = null,
   /**
    * 1.74.0: the pill's layout: [suggestions] above, the small tools on the left, the kinetic microphone on the right.
-   * 1.75.0: Inicio's too (the flat white button is gone).
+   * 1.77.0: Inicio's too (the flat white button is gone).
    */
   suggestions: (@Composable () -> Unit)? = null,
   /** Insto Carbon (1.74.0): who leads ([PillFocus]) sizes the circle and steps the tools back under a result. */
   pillFocus: PillFocus = PillFocus.VOICE,
-  /** 1.75.0, Inicio: the circle at most [PillMetrics.CIRCLE_DOCKED] dp, so the docked composer stays low. */
+  /** 1.77.0, Inicio: the circle at most [PillMetrics.CIRCLE_DOCKED] dp, so the docked composer stays low. */
   compactCircle: Boolean = false,
   micMotion: MicMotion = MicMotion.REST,
   /** The voice light's smoothed level, read only while drawing. */
@@ -1740,7 +1740,7 @@ private fun InputRow(
         }
       }
     }
-    val (label, icon) = primaryButton(role, com.example.phone.AgentIdentity.current)
+    val (label, icon) = primaryButton(role)
     val talk = role == PrimaryRole.TALK
     KineticMic(
       label = label, icon = icon,
@@ -1776,11 +1776,11 @@ internal fun primaryRole(state: FloatingAssistantState, canSend: Boolean): Prima
 }
 
 @Composable
-private fun primaryButton(role: PrimaryRole, agent: String): Pair<String, ImageVector> = when (role) {
+private fun primaryButton(role: PrimaryRole): Pair<String, ImageVector> = when (role) {
   PrimaryRole.TALK -> stringResource(R.string.overlay_button_talk) to Icons.Filled.Mic
   PrimaryRole.DONE -> stringResource(R.string.overlay_button_done) to Icons.Filled.Check
   PrimaryRole.RETRY -> stringResource(R.string.overlay_button_retry) to Icons.Filled.Replay
-  PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send, agent) to Icons.AutoMirrored.Filled.Send
+  PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send) to Icons.AutoMirrored.Filled.Send
   PrimaryRole.SEND -> stringResource(R.string.overlay_button_send) to Icons.AutoMirrored.Filled.Send
 }
 

@@ -34,7 +34,16 @@ object PendingRequests {
     val mimeType: String? = null,
     val text: String? = null,
     val notified: Boolean = false,
-  )
+    /**
+     * 1.76.0: a send to the agent that failed or expired in [DotOutbox]: the outbox item as it was (its id, kind, text
+     * or instructions, file name, MIME type, destination and how far it got), so «Hacer ahora» sends it again with
+     * the same id and never twice ([DotOutbox.resend]). Its file, of any kind, is [audio]. Null for a panel request.
+     */
+    val send: DotOutboxItem? = null,
+  ) {
+    /** How far the send got, for the row and «Abrir en Slack». Null for a panel request. */
+    val delivery: DotDelivery? get() = send?.let(DotDelivery::of)
+  }
 
   data class Notice(val count: Int, val oldestAt: Long, val firstId: String)
 
@@ -69,7 +78,7 @@ object PendingRequests {
 
   fun encode(requests: List<Request>): String = JSONArray(requests.map {
     JSONObject().put("id", it.id).put("at", it.at).put("reason", it.reason).put("audio", it.audio).put("mime", it.mimeType)
-      .put("text", it.text).put("notified", it.notified)
+      .put("text", it.text).put("notified", it.notified).apply { it.send?.let { send -> put("send", send.copy(file = null).json()) } }
   }).toString()
 
   fun decode(text: String): List<Request> {
@@ -78,7 +87,8 @@ object PendingRequests {
       runCatching {
         val o = a.getJSONObject(i)
         fun opt(key: String) = if (o.isNull(key)) null else o.optString(key).takeIf { it.isNotEmpty() }
-        Request(o.getString("id"), o.getLong("at"), o.optString("reason"), opt("audio"), opt("mime"), opt("text"), o.optBoolean("notified"))
+        Request(o.getString("id"), o.getLong("at"), o.optString("reason"), opt("audio"), opt("mime"), opt("text"), o.optBoolean("notified"),
+          o.optJSONObject("send")?.let { runCatching { DotOutboxItem.from(it) }.getOrNull() })
       }.getOrNull()
     }
   }
@@ -118,6 +128,50 @@ class PendingRequestStore internal constructor(private val dir: File, private va
       SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
       null
     }
+  }
+
+  /**
+   * 1.76.0: a send of the outbox that failed or expired, with its file of any kind (an audio, a screenshot, a
+   * document) and its text or instructions. The copy and the record are written before this returns; null when they
+   * could not be, and then the outbox keeps its own copy ([DotOutbox.expire] deletes nothing until this succeeded).
+   */
+  fun keepSend(item: DotOutboxItem, source: File?, reason: String): PendingRequests.Request? = synchronized(DurableFiles.lockFor(file)) {
+    if (source == null && item.text.isNullOrBlank() && item.fileName == null) return null
+    val id = UUID.randomUUID().toString()
+    val name = source?.let { id + "." + (it.extension.ifEmpty { "bin" }) }
+    try {
+      val current = list()
+      // Already kept (an expiry that ran twice after a crash): the same send is never two rows.
+      current.firstOrNull { it.send?.id == item.id }?.let { return it }
+      if (source != null) { audioDir.mkdirs(); source.copyTo(File(audioDir, name!!), overwrite = true) }
+      val request = PendingRequests.Request(id, clock(), reason, name, item.mimeType, item.text ?: item.fileName,
+        send = item.copy(file = null))
+      val (kept, _) = PendingRequests.add(current, request, clock())
+      save(kept)
+      // Read back: the outbox may delete its copy only once this one is on disk.
+      if (PendingRequests.decode(file.readText()).none { it.id == id }) throw java.io.IOException("pedido no guardado")
+      sweep(kept)
+      request
+    } catch (error: Exception) {
+      name?.let { File(audioDir, it).delete() }
+      SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+      null
+    }
+  }
+
+  /**
+   * 1.76.0: «Hacer ahora» of a kept send: [put] hands it (and its file) back to the outbox; only once it says so is the
+   * row removed. A failed [put] leaves everything as it was.
+   */
+  internal fun takeForResend(id: String, put: (PendingRequests.Request, File?) -> Boolean): Boolean = synchronized(DurableFiles.lockFor(file)) {
+    val all = list()
+    val request = PendingRequests.toRun(all, id, clock(), confirmedByTap = true)?.takeIf { it.send != null } ?: return false
+    val source = if (request.audio == null) null else audioOf(request) ?: return false
+    if (!put(request, source)) return false
+    val kept = all.filterNot { it.id == id }
+    save(kept)
+    sweep(kept)
+    true
   }
 
   fun remove(id: String) = synchronized(DurableFiles.lockFor(file)) {

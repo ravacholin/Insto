@@ -101,7 +101,7 @@ private class SettingsEntry(
 /** How long a row opened from a search result stays outlined. */
 private const val HIGHLIGHT_MILLIS = 1_500L
 
-/** A category of Ajustes (1.75.0): its [key], its name, one line of what is inside and its sections. */
+/** A category of Ajustes (1.77.0): its [key], its name, one line of what is inside and its sections. */
 private class SettingsGroup(val key: String, val title: String, val summary: String, val entries: List<SettingsEntry>)
 
 private fun normalized(text: String): String =
@@ -185,7 +185,7 @@ internal fun AssistantSettingsScreen(
     else -> "sin clave"
   }
 
-  // 1.75.0: seven categories, each a page of its own, instead of one list of thirty rows. What is needed to start
+  // 1.77.0: seven categories, each a page of its own, instead of one list of thirty rows. What is needed to start
   // first, then the voice, the agent, what Insto knows about you, what runs by itself, the outside services and,
   // last, maintenance. Inside each one, the most used first.
   val groups = listOf(
@@ -367,7 +367,7 @@ internal fun AssistantSettingsScreen(
   )
   fun groupOf(key: String?): String? = key?.let { k -> groups.firstOrNull { g -> g.entries.any { it.key == k } }?.key }
 
-  // 1.75.0: the page on screen: null is the index (the categories and the search), otherwise a category's key. A
+  // 1.77.0: the page on screen: null is the index (the categories and the search), otherwise a category's key. A
   // section opened from outside (Inicio, the voice, a fix) opens its category with it unfolded.
   var page by rememberSaveable { mutableStateOf(groupOf(expanded)) }
   val toggle: (String, ScrollState) -> Unit = toggle@{ key, scroll ->
@@ -394,7 +394,7 @@ internal fun AssistantSettingsScreen(
   // width, like its own transition) and shrinks to 0.96. Cancelled, it settles back; confirmed, the usual transition
   // (home_settings) takes over from where the finger left it: the offset added here returns to 0 on the same clock and
   // curve as that slide, so the screen keeps moving right without a jump. A dialog on top handles back first.
-  // 1.75.0: from a category, the same gesture goes back to the index instead.
+  // 1.77.0: from a category, the same gesture goes back to the index instead.
   val backShift = remember { androidx.compose.animation.core.Animatable(0f) }
   val backScale = remember { androidx.compose.animation.core.Animatable(0f) }
   val backScope = androidx.compose.runtime.rememberCoroutineScope()
@@ -623,7 +623,7 @@ internal fun AssistantSettingsScreen(
 }
 
 /**
- * The top of a page (1.75.0, Insto Carbon): a mono [kicker] in capitals over the [title] in the pill's editorial cut,
+ * The top of a page (1.77.0, Insto Carbon): a mono [kicker] in capitals over the [title] in the pill's editorial cut,
  * and the [summary] in Fog. The title is the page's heading for TalkBack; the kicker is decoration.
  */
 @Composable
@@ -639,7 +639,7 @@ private fun SettingsPageHeader(kicker: String, title: String, summary: String?) 
 }
 
 /**
- * A category on Ajustes' index (1.75.0): a graphite plate with its number in mono, its name in the editorial cut and
+ * A category on Ajustes' index (1.77.0): a graphite plate with its number in mono, its name in the editorial cut and
  * what is inside in one or two lines; «Revisar» in the kicker when one of its sections has a notice. 88 dp at least.
  */
 @Composable

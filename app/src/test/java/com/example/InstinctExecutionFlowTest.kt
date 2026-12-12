@@ -822,10 +822,11 @@ class InstinctExecutionFlowTest {
     lockScreen(true)
     try {
       InstinctProposalCenter.accessibilityConnected = { true }
-      val o = order("#insto poner un temporizador de 5 minutos")
+      // Insto's own timer runs locked (LockScreenPolicy.runsLocked); an alarm still opens the clock's screen.
+      val o = order("#insto poner una alarma a las 07:00")
       push(o)
       assertEquals(ExecutionState.WAITING, journal.forMessage(o.id).single().state)
-      assertEquals(PhoneActionExecutor.LOCKED, PhoneActionExecutor(app).execute(PhoneCommand.Timer(300)).message)
+      assertEquals(PhoneActionExecutor.LOCKED, PhoneActionExecutor(app).execute(PhoneCommand.Alarm(7, 0)).message)
       assertEquals(PhoneActionOutcome.COMPLETED, PhoneActionExecutor(app).execute(PhoneCommand.Volume(VolumeOp.SET, 20)).outcome)
     } finally { lockScreen(false); InstinctProposalCenter.accessibilityConnected = { false } }
   }

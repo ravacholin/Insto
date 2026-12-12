@@ -271,7 +271,7 @@ internal fun InicioReveal(ready: Boolean, placeholder: @Composable () -> Unit, c
 }
 
 /**
- * Inicio's own menu (1.64.0): a flat sheet in Graphite with the clock sheet's corner (1.75.0: the pill's 28 dp and its
+ * Inicio's own menu (1.64.0): a flat sheet in Graphite with the clock sheet's corner (1.77.0: the pill's 28 dp and its
  * mono kicker for the title), one 56 dp row per option in
  * bodyLarge, the destructive one in Signal. Back, a swipe down or a touch outside closes it.
  */
@@ -290,7 +290,7 @@ internal fun InicioOptionsSheet(title: String, options: List<MenuOption>, onDism
     contentColor = colors.onSurface,
     tonalElevation = 0.dp,
     dragHandle = {
-      // 1.75.0 (Insto Carbon): the pill's handle, rounded, on the pill's corners (the theme's extraLarge).
+      // 1.77.0 (Insto Carbon): the pill's handle, rounded, on the pill's corners (the theme's extraLarge).
       Box(Modifier.padding(vertical = 12.dp).size(36.dp, 4.dp).clip(androidx.compose.foundation.shape.CircleShape)
         .background(colors.outline))
     },

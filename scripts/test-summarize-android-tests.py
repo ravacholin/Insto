@@ -55,5 +55,51 @@ class NewerThanTest(unittest.TestCase):
         self.assertIn("All passed. 1 tests executed.", summarize(self.reports).stdout)
 
 
+def report(*cases):
+    """A report with the given (name, failed) cases of com.example.FooTest."""
+    body = "".join(
+        f'<testcase classname="com.example.FooTest" name="{name}">' + ('<failure message="boom"/>' if failed else "") +
+        "</testcase>" for name, failed in cases)
+    return f"<testsuite>{body}</testsuite>"
+
+
+class BaselineTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.root = Path(self.directory.name)
+        self.reports = self.root / "results"
+        self.reports.mkdir()
+        self.baseline = self.root / "baseline.txt"
+        self.baseline.write_text("# comment\ncom.example.FooTest.known  # obsoleta: motivo\ncom.example.FooTest.fixed\n")
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def run_with(self, *cases):
+        (self.reports / "TEST-com.example.FooTest.xml").write_text(report(*cases))
+        return subprocess.run([sys.executable, "-I", str(SCRIPT), "--baseline", str(self.baseline), "--fail-on-new",
+                               "T", "failure", "/dev/null", str(self.reports)], capture_output=True, text=True)
+
+    def test_a_known_failure_does_not_fail(self):
+        result = self.run_with(("known", True), ("other", False))
+        self.assertEqual(0, result.returncode, result.stdout)
+        self.assertIn("0 new failures, 1 known failures", result.stdout)
+
+    def test_a_new_failure_fails_and_is_named(self):
+        result = self.run_with(("known", True), ("broken", False), ("fresh", True))
+        self.assertEqual(1, result.returncode)
+        self.assertIn("NEW `com.example.FooTest.fresh`", result.stdout)
+
+    def test_a_baseline_entry_that_passes_is_reported_as_fixed(self):
+        result = self.run_with(("known", True), ("fixed", False))
+        self.assertEqual(0, result.returncode)
+        self.assertIn("take them out of the baseline", result.stdout)
+        self.assertIn("`com.example.FooTest.fixed`", result.stdout)
+
+    def test_an_entry_that_did_not_run_is_not_called_fixed(self):
+        result = self.run_with(("known", True))
+        self.assertIn("0 fixed", result.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()

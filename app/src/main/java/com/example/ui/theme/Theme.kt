@@ -56,7 +56,7 @@ private val InstoColorScheme =
   )
 
 /**
- * Esquinas casi rectas: lo justo para que el borde no se vea dentado. 1.75.0 (Insto Carbon): lo que flota sobre la
+ * Esquinas casi rectas: lo justo para que el borde no se vea dentado. 1.77.0 (Insto Carbon): lo que flota sobre la
  * app (diálogos, hojas) toma las esquinas de la pill.
  */
 val AppShapes =

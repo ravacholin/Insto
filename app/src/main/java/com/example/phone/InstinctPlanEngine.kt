@@ -46,11 +46,13 @@ object InstinctPlanEngine {
   private val executor by lazy { Executors.newSingleThreadExecutor { Thread(it, "insto-planes") } }
   /** A seam for tests; arms nothing when replaced. */
   internal var alarms: (Context, Long?) -> Unit = ::arm
-  /** Runs one validated action, already authorized (1.20.0): its own «¿Confirmás?» is not asked again. */
-  private val defaultExecute: (Context, PhoneCommand) -> PhoneActionResult = { context, command ->
-    PhoneActionExecutor(context).execute(command, confirmed = InstinctConfirmations.preAuthorized(command))
+  /**
+   * Runs one validated action, already authorized (1.20.0): its own «¿Confirmás?» is not asked again. It runs under the
+   * step's [ActionResources.Reservation]: acquiring the same resource again would refuse the step as busy.
+   */
+  internal var execute: (Context, PhoneCommand, ActionResources.Reservation) -> PhoneActionResult = { context, command, reservation ->
+    PhoneActionExecutor(context).execute(command, confirmed = InstinctConfirmations.preAuthorized(command), reservation = reservation)
   }
-  internal var execute: (Context, PhoneCommand) -> PhoneActionResult = defaultExecute
   /** The phone now, for a «si …» step. */
   internal var snapshot: (Context, Set<ContextSignal>) -> ContextSnapshot = { context, signals ->
     InstinctContextScheduler.snapshotNow(context.applicationContext, signals)
@@ -401,6 +403,8 @@ object InstinctPlanEngine {
       is InstinctExecutionJournal.Admission.Admitted -> admitted.records.single()
       // Admitted by another runner a moment ago: read it again on the next turn.
       InstinctExecutionJournal.Admission.Repeated -> return true
+      // Plans carry no operation id of their own (1.76.0): never here, but never run either.
+      is InstinctExecutionJournal.Admission.Conflict -> return end(app, plan, PlanState.FAILED, InstinctProposalCenter.NOT_RECORDED)
       null -> return end(app, plan, PlanState.FAILED, InstinctProposalCenter.NOT_RECORDED)
     }
     InstinctExecutions.move(app, row.executionId, ExecutionState.VALIDATED, from = setOf(ExecutionState.RECEIVED))
@@ -452,12 +456,7 @@ object InstinctPlanEngine {
         if (activity != null) PhoneActionExecutor(activity).execute(command, confirmed = true, executionId = row.executionId, foreground = true, reservation = reservation)
         else if (command is PhoneCommand.Platform && command.action == PlatformAction.INSTINCT_CAPABILITY)
           PhoneActionExecutor(app).execute(command, executionId = row.executionId, reservation = reservation)
-        else {
-          val configured = execute
-          if (configured === defaultExecute) PhoneActionExecutor(app).execute(command,
-            confirmed = InstinctConfirmations.preAuthorized(command), reservation = reservation)
-          else configured(app, command)
-        }
+        else execute(app, command, reservation)
       }.getOrElse {
         PhoneActionResult("La acción se interrumpió.", outcome = PhoneActionOutcome.UNCERTAIN)
       }

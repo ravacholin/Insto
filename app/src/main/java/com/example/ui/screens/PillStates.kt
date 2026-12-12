@@ -67,7 +67,7 @@ internal object PillMetrics {
   const val CIRCLE = 80
   /** The circle while the field or a result leads. */
   const val CIRCLE_SMALL = 56
-  /** 1.75.0: the largest the circle gets in Inicio's docked composer. */
+  /** 1.77.0: the largest the circle gets in Inicio's docked composer. */
   const val CIRCLE_DOCKED = 64
   /** The slab's ambient shadow (a hardware shadow, no blur). */
   const val SHADOW = 18f

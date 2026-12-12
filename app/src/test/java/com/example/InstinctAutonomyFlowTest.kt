@@ -143,14 +143,15 @@ class InstinctAutonomyFlowTest {
     assertEquals(audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC) * 40 / 100, volume())
     assertTrue(sent.single(), sent.single().startsWith("#insto-ok poner el volumen al 40 por ciento"))
     sent.clear()
-    post("#insto poner un temporizador de 5 minutos")
-    assertEquals(listOf("#insto-espera poner un temporizador de 5 minutos → ${InstinctGatePreview.LOCKED}"), sent)
+    // Insto's own timer runs locked now (LockScreenPolicy.runsLocked); an alarm still opens the clock's screen.
+    post("#insto poner una alarma a las 07:00")
+    assertEquals(listOf("#insto-espera poner una alarma a las 07:00 → ${InstinctGatePreview.LOCKED}"), sent)
     // And without Accessibility an app-opening order waits too, whatever the policy says.
     InstinctProposalCenter.keyguardLocked = { false }
     InstinctProposalCenter.accessibilityConnected = { false }
     sent.clear()
-    post("#insto poner un temporizador de 5 minutos")
-    assertTrue(sent.single(), sent.single().startsWith("#insto-espera poner un temporizador de 5 minutos → Para abrir otra app"))
+    post("#insto poner una alarma a las 07:00")
+    assertTrue(sent.single(), sent.single().startsWith("#insto-espera poner una alarma a las 07:00 → Para abrir otra app"))
   }
 
   @Test fun `quiet hours turn Solo into Confirmar, except silencing`() {

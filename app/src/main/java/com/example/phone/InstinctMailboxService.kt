@@ -134,7 +134,10 @@ object InstinctMailbox {
    * transaction.
    */
   fun seen(context: Context, receivedAt: Long? = null): InstinctOrderClaims =
-    JournalClaims(InstinctExecutionJournal.of(context), receivedAt)
+    JournalClaims(InstinctExecutionJournal.of(context), receivedAt,
+      identity = RemoteOperation.identity(runCatching { DotSlackSettings(context).config() }.getOrNull()),
+      refused = { orderId, detail -> InstinctLog.enqueue(context, listOf(AckEntry(AckKind.ERROR, "", detail, informative = true)),
+        InstinctMailboxSignature.messageId(orderId)) })
 
   /** The job, armed while the mailbox can poll; cancelled otherwise. */
   fun rearm(context: Context) {

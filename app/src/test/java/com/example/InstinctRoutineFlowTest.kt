@@ -40,7 +40,8 @@ class InstinctRoutineFlowTest {
   private val max get() = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
   private val estudio = ConfiguredRoutine("Estudio", listOf(PhoneCommand.Volume(VolumeOp.SET, 20), PhoneCommand.Volume(VolumeOp.SET, 40),
     PhoneCommand.Volume(VolumeOp.SET, 60)))
-  private val reloj = ConfiguredRoutine("Reloj", listOf(PhoneCommand.Volume(VolumeOp.SET, 10), PhoneCommand.Timer(60)))
+  // Insto's own timer no longer opens another app: the step that does is an alarm in the clock app.
+  private val reloj = ConfiguredRoutine("Reloj", listOf(PhoneCommand.Volume(VolumeOp.SET, 10), PhoneCommand.Alarm(7, 0)))
 
   /** Restored in @After; the background work runs inline so each test sees its result without depending on run order. */
 
@@ -107,7 +108,7 @@ class InstinctRoutineFlowTest {
     post("#insto ejecutar la rutina Estudio")
     assertEquals(max * 60 / 100, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
     assertTrue(titles().toString(), "Instinct hizo: rutina Estudio" in titles())
-    assertEquals("#insto-ok ejecutar la rutina Estudio → Instinct ejecutó la rutina Estudio: 3 de 3 pasos.", sent.single())
+    assertEquals("#insto-ok ejecutar la rutina Estudio → Se ejecutó la rutina Estudio: 3 de 3 pasos.", sent.single())
     assertFalse("its workflow record is gone", File(app.noBackupFilesDir, InstinctProposalCenter.ROUTINE_WORKFLOW_FILE).exists())
   }
 
@@ -134,9 +135,9 @@ class InstinctRoutineFlowTest {
     assertTrue(InstinctRoutineGrants(app).set(estudio, true))
     repeat(5) { post("#insto poner el volumen al ${it + 1} por ciento") }
     post("#insto ejecutar la rutina Estudio")
-    assertTrue(sent.last(), sent.last().startsWith("#insto-ok ejecutar la rutina Estudio → Instinct ejecutó la rutina Estudio: 3 de 3"))
+    assertTrue(sent.last(), sent.last().startsWith("#insto-ok ejecutar la rutina Estudio → Se ejecutó la rutina Estudio: 3 de 3"))
     post("#insto ejecutar la rutina Estudio")
-    assertTrue(sent.last(), sent.last().startsWith("#insto-espera ejecutar la rutina Estudio → Instinct pidió muchas acciones"))
+    assertTrue(sent.last(), sent.last().startsWith("#insto-espera ejecutar la rutina Estudio → el agente pidió muchas acciones"))
   }
 
   @Test fun `ver catálogo changes nothing and answers with the version and enabled routines`() {
@@ -147,7 +148,7 @@ class InstinctRoutineFlowTest {
     assertEquals(3, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
     assertEquals(before, titles().size)
     assertTrue(InstinctProposalCenter.book.pending().isEmpty())
-    assertEquals("#insto-ok ver catálogo → Protocolo Insto v11 · rutinas habilitadas: Estudio.", sent.single())
+    assertEquals("#insto-ok ver catálogo → Protocolo Insto v12 · rutinas habilitadas: Estudio.", sent.single())
     // Read-only answers go out under «Solo errores y esperas» too, and not under «Nunca».
     InstinctProposalSettings(app).setReplyMode(InstinctReplyMode.PROBLEMS)
     post("#insto ver catalogo")

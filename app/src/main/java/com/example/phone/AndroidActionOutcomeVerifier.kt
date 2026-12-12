@@ -95,8 +95,8 @@ class AndroidActionOutcomeVerifier(private val context: Context) : ActionOutcome
     val first = reread(command, before, result)
     if (Looper.myLooper() == Looper.getMainLooper()) return first
     // A playback request has its own follow-up (one other mechanism at most): Instinct's worker thread waits for it.
-    if (spotify(result)) return kotlinx.coroutines.runBlocking { MediaPlaybackCoordinator.android(context).followSpotify(result) }
-    if (playback(command, result)) return kotlinx.coroutines.runBlocking {
+    if (spotify(result)) return WorkerThreadAwait.await { MediaPlaybackCoordinator.android(context).followSpotify(result) }
+    if (playback(command, result)) return WorkerThreadAwait.await {
       MediaPlaybackCoordinator.android(context).follow(command as PhoneCommand.MusicSearch, result)
     }
     return OutcomeSettling.settleBlocking(first, OutcomeSettling.timeoutMillis(command, result), watch(command)) {

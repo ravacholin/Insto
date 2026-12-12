@@ -63,6 +63,8 @@ sealed interface ProposalCheck {
     RULE_DELETE("eliminar regla", readOnly = false, form = "eliminar regla <id>"),
     /** One execution by the short id «ver ejecuciones» gives (1.20.0). Read-only. */
     EXECUTION_STATUS("estado de ejecución", form = "estado de ejecución <id>"),
+    /** 1.76.0 (Protocolo Insto v12): what happened to an operation id ([RemoteOperation]) before retrying it. Read-only. */
+    OPERATION_STATUS("estado de operación", form = "estado de operación <id>"),
     /** Plans of several steps (1.23.0): the latest, one by id, cancel one, resume a suspended one. */
     PLANS("ver planes"),
     PLAN_STATUS("estado de plan", form = "estado de plan <id>"),
@@ -96,6 +98,8 @@ object InstinctProposalValidator {
 
   private val planId = Regex("^(estado de plan|cancelar plan|reanudar plan) (p?[0-9a-f]{${PlanIds.SHORT}})$")
   private val executionStatus = Regex("^estado de ejecucion (e?[0-9a-f]{${ExecutionIds.SHORT}})$")
+  /** Not folded: the id keeps its hyphens and underscores (lowercase, as the journal keeps it). */
+  private val operationStatus = Regex("^estado de operaci[oó]n ([a-z0-9][a-z0-9_-]{7,63})$")
   private val silenceActions = setOf(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON,
     PlatformAction.DND_ON, PlatformAction.DND_OFF)
 
@@ -113,6 +117,9 @@ object InstinctProposalValidator {
     ProposalCheck.QueryKind.entries.firstOrNull { it != ProposalCheck.QueryKind.CANCEL_ONE && it != ProposalCheck.QueryKind.PROBE &&
       it.form == it.phrase && PhoneCommandParser.normalize(it.phrase) == folded }?.let { return ProposalCheck.Query(order, it) }
     executionStatus.matchEntire(folded)?.let { return ProposalCheck.Query(order, ProposalCheck.QueryKind.EXECUTION_STATUS, it.groupValues[1]) }
+    operationStatus.matchEntire(order.trim().trimEnd('.').lowercase())?.let {
+      return ProposalCheck.Query(order, ProposalCheck.QueryKind.OPERATION_STATUS, it.groupValues[1])
+    }
     planId.matchEntire(folded)?.let { match ->
       val kind = ProposalCheck.QueryKind.entries.first { PhoneCommandParser.normalize(it.phrase) == match.groupValues[1] }
       return ProposalCheck.Query(order, kind, PlanIds.parseShort(match.groupValues[2]))

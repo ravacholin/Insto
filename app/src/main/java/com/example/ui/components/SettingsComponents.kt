@@ -44,7 +44,7 @@ import com.example.ui.theme.rememberReducedMotion
 
 /**
  * The same top bar, with «Volver», on every settings screen (Ajustes, Voz e IA, Frases aprendidas).
- * 1.75.0 (Insto Carbon): the title in the pill's editorial cut, smaller; the icons in Fog, as the pill's header.
+ * 1.77.0 (Insto Carbon): the title in the pill's editorial cut, smaller; the icons in Fog, as the pill's header.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,7 +63,7 @@ fun SettingsTopBar(title: String, onBack: () -> Unit, actions: @Composable RowSc
   )
 }
 
-/** Heading of a settings group: 1.75.0, a mono kicker in capitals, as the pill's states. */
+/** Heading of a settings group: 1.77.0, a mono kicker in capitals, as the pill's states. */
 @Composable
 fun SettingsGroupHeader(title: String, modifier: Modifier = Modifier) {
   Text(
@@ -99,7 +99,7 @@ fun SettingsCategory(
       easing = if (expanded) InstoMotion.Emphasized else InstoMotion.Exit) else snap(),
     label = "settings_chevron",
   )
-  // 1.75.0 (Insto Carbon): a graphite plate with the pill's card corners, no border and no divider; the content
+  // 1.77.0 (Insto Carbon): a graphite plate with the pill's card corners, no border and no divider; the content
   // unfolds inside the same plate, on the pill's clock.
   Column(modifier.fillMaxWidth().clip(InstoCarbon.card).carbonPlate(InstoCarbon.card)) {
     Row(
@@ -205,7 +205,7 @@ fun <T> SettingsChoices(
     options.forEach { option ->
       val isSelected = option == selected
       val isEnabled = enabled(option)
-      // 1.75.0 (Insto Carbon): the chosen one rises a step in grey, the rest sit in the plate without a border.
+      // 1.77.0 (Insto Carbon): the chosen one rises a step in grey, the rest sit in the plate without a border.
       val fill by androidx.compose.animation.animateColorAsState(
         if (isSelected) InstoCarbon.raised else androidx.compose.ui.graphics.Color.Transparent,
         tween(InstoMotion.Medium, easing = InstoMotion.Emphasized), label = "settings_choice")

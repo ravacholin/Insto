@@ -107,7 +107,12 @@ object InstinctProtocolCatalog {
   /** 1.20.0: what an «ok» says about the result. */
   const val OUTCOMES_LINE = "Cómo leer un resultado: «Verificado: …» es que Insto leyó el teléfono y quedó como pediste; «Entregado; Insto no puede comprobar el resultado final.» es que otra app (el Reloj, el calendario, una búsqueda, la música) o Android lo aceptó, pero no se puede saber si lo hizo; «No se logró: …» llega como error; «(recuperada tras reiniciarse Insto)» es un resultado que Insto informa después de un reinicio. Una orden incierta nunca se repite sola."
 
-  const val VERSION = 11
+  const val VERSION = 12
+  /**
+   * 1.76.0 (v12): the operation id shared by Slack and the mailbox ([RemoteOperation]). Optional: a message without
+   * it is read as in v11.
+   */
+  val OPERATION_LINE = "Id de operación (opcional, recomendado si podés reintentar): agregá al mensaje, o a las líneas firmadas de una orden del buzón, una sola línea \"${RemoteOperation.PREFIX} <id>\" con un id tuyo de 8 a 64 letras, números, guiones o guiones bajos (por ejemplo un UUID). Insto toma cada id una sola vez, venga por Slack o por el buzón: si reintentás por la otra vía con el mismo id y las mismas órdenes, no se repite. Un id ya usado con otras órdenes se rechaza sin ejecutar nada, y una línea \"${RemoteOperation.PREFIX}\" mal formada rechaza el mensaje. Antes de reintentar, preguntá «estado de operación <id>» (o mirá la bitácora): si dice «incierta», no la mandes de nuevo. El id no reemplaza la firma, la autorización ni las confirmaciones."
   const val TITLE = "Protocolo Insto v$VERSION"
   const val ROUTINE_FORM = "ejecutar la rutina"
   /** Marks example lines in a copy sent through Slack, so that copy never reads as orders for Insto. */
@@ -235,6 +240,7 @@ object InstinctProtocolCatalog {
       ProposalCheck.QueryKind.entries.forEach { appendLine(example(it.form)) }
       appendLine(EXECUTIONS_LINE)
       appendLine(OUTCOMES_LINE)
+      appendLine(OPERATION_LINE)
       appendLine()
       appendLine("Nunca pidas llamadas ni mensajes (de WhatsApp, SMS ni de ningún otro tipo), ni enviar o compartir archivos, ni guardar lugares, ni navegación, ni rutinas que no estén en la lista, ni varias acciones juntas fuera de un plan. Insto los rechaza siempre.")
       appendLine()
@@ -340,6 +346,9 @@ object InstinctProtocolCatalog {
       "version_insto" to instoVersion,
       "capturas_slack" to SCREENSHOT_INSTRUCTION,
       "prefijo" to "${InstinctProposalProtocol.PREFIX} ",
+      // 1.76.0 (v12): the operation id shared by Slack and the mailbox.
+      "operacion" to mapOf("linea" to "${RemoteOperation.PREFIX} <id>", "id" to "[A-Za-z0-9][A-Za-z0-9_-]{7,63}",
+        "consulta" to "estado de operación <id>", "transportes" to listOf("slack", "buzón"), "regla" to OPERATION_LINE),
       "capacidades" to InstinctCapabilities.specs.values.filter {
         it.id != ShortcutResolver.CAPABILITY || capabilityTargets[it.id].orEmpty().isNotEmpty() &&
           autonomy.level(it.category) != InstinctAutonomy.NUNCA

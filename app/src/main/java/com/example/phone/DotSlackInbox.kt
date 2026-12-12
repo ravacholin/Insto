@@ -75,13 +75,16 @@ object DotInboxFilter {
     // An edited text never runs: neither the edit event nor the edited message.
     if (message.subtype == "message_changed" || message.subtype == "message_deleted" || message.edited) return Decision.Drop(Skip.EDITED)
     if (message.subtype != null && message.subtype != "bot_message") return Decision.Drop(Skip.SUBTYPE)
-    val fromDot = message.user == config.dotUserId || (config.dotBotId != null && message.botId == config.dotBotId)
-    if (!fromDot) return Decision.Drop(Skip.AUTHOR)
+    if (!fromDot(message, config)) return Decision.Drop(Skip.AUTHOR)
     if (now - at > InstinctMailboxSignature.MAX_AGE_MILLIS) return Decision.Drop(Skip.EXPIRED)
     val orders = SlackText.orders(message.text)
     if (orders.isEmpty()) return Decision.Drop(Skip.NO_ORDER)
     return Decision.Accept(orders)
   }
+
+  /** Written by the Dot: its user id or its bot id, as Slack returns them, never a name. */
+  fun fromDot(message: SlackMessage, config: DotSlackConfig): Boolean =
+    message.user == config.dotUserId || (config.dotBotId != null && message.botId == config.dotBotId)
 
   /** The cursor after a round: the newest `ts` handled, never earlier than [cursor]. */
   fun advance(cursor: String?, handled: List<String>): String? =
@@ -98,16 +101,20 @@ object DotSlackInbox {
   const val SLACK_PACKAGE = "com.Slack"
   private const val MIN_SPACING_MILLIS = 10_000L
   private const val RESTRICTED_SPACING_MILLIS = 60_000L
-  private const val FOLLOW_EVERY_MILLIS = 30_000L
-  private const val FOLLOW_FOR_MILLIS = 3 * 60_000L
+  /**
+   * 1.76.0: after a send, reads at 15 s, 30 s, 1, 2, 4 and 8 minutes (about 16 minutes, the same six reads that
+   * 1.67–1.73 spent in 3 minutes), and one late check by JobScheduler 30 minutes after, for long tasks of the Dot. No
+   * service stays running: a notification of Slack also triggers a read.
+   */
+  val FOLLOW_DELAYS = listOf(15_000L, 15_000L, 30_000L, 60_000L, 120_000L, 240_000L)
+  const val LATE_CHECK_MILLIS = 30 * 60_000L
 
   internal var clock: () -> Long = System::currentTimeMillis
   internal var api: (Context) -> SlackPort = { context -> SlackApi({ DotSlackSettings(context).token() }) }
   private val lock = Any()
   @Volatile private var lastReadAt = 0L
-  @Volatile private var blockedUntil = 0L
   @Volatile private var follow: Job? = null
-  private val threadReadAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+  internal var scheduleLate: (Context, Long) -> Unit = { context, delay -> DotOutbox.scheduleInboxCheck(context, delay) }
 
   /** Why the inbox did not read, for Settings and the Centro de salud; null when it can. */
   fun blocker(context: Context): InstinctProposalIntake.Diagnosis? {
@@ -129,11 +136,25 @@ object DotSlackInbox {
     fun ago(at: Long) = ((clock() - at) / 60_000L).let { if (it < 1) "hace menos de un minuto" else "hace $it min" }
     val lines = ArrayList<String>()
     blocker(app)?.let { lines += "Slack: ${it.label}" }
+    // 1.76.0: four layers, told apart: the token, publishing, the Dot itself and the way back.
+    if (status.authAt > 0) lines += "Autenticación (${ago(status.authAt)}): " +
+      (status.authError?.let { SlackErrors.describe(SlackError(it)) } ?: "correcta.")
+    if (settings.config() != null) lines += DotEcho.line(AgentIdentity.name(app), status.echo, status.echoResult, clock(), ::ago)
     if (status.inboxAt > 0) lines += "Lectura de Slack (${ago(status.inboxAt)}): " +
       (status.inboxError?.let { SlackErrors.describe(SlackError(it)) } ?: "correcta.") +
       (if (status.restricted) " Slack limita la lectura de esta app: Insto lee como mucho una vez por minuto." else "")
     if (status.sendAt > 0) lines += "Último envío a Slack (${ago(status.sendAt)}): " +
       (status.sendError?.let { SlackErrors.describe(SlackError(it)) } ?: "correcto.")
+    // 1.76.0: what reading costs and how far behind it is; counts and times only.
+    val metrics = status.metrics
+    if (metrics.reads > 0) lines += "Lecturas de Slack desde ${ago(metrics.since)}: ${metrics.reads} (${metrics.requests} pedidos a " +
+      "Slack, ${metrics.threadReads} de hilos, ${metrics.limited} con límite 429); la última tardó ${metrics.lastRoundMillis} ms" +
+      (if (metrics.lastAnswerLatencyMillis >= 0) "; la última respuesta de ${AgentIdentity.name(app)} se leyó ${metrics.lastAnswerLatencyMillis / 1000} s después de escrita." else ".")
+    val threads = settings.followedThreads(clock())
+    DotThreadPlanner.oldestPending(threads, clock(), status.restricted)?.let {
+      lines += "Hilos seguidos: ${threads.size}; el pendiente más viejo tuvo actividad ${ago(it)}."
+    }
+    if (clock() < status.inboxBlockedUntil) lines += "Slack pidió esperar: Insto vuelve a leer en ${(status.inboxBlockedUntil - clock() + 999) / 1000} s."
     val (waiting, oldest) = DotOutbox.diagnosis(app)
     if (waiting > 0) lines += "En cola para Slack: $waiting" + (oldest?.let { ", el más viejo ${ago(it)}." } ?: ".")
     return lines
@@ -156,27 +177,28 @@ object DotSlackInbox {
     val app = context.applicationContext
     if (!InstinctProposalSettings(app).isEnabled() || blocker(app) != null) return
     val now = SystemClock.elapsedRealtime()
-    val spacing = if (DotSlackSettings(app).status().restricted) RESTRICTED_SPACING_MILLIS else MIN_SPACING_MILLIS
-    if (lastReadAt != 0L && now - lastReadAt < spacing || now < blockedUntil) return
+    val status = DotSlackSettings(app).status()
+    val spacing = if (status.restricted) RESTRICTED_SPACING_MILLIS else MIN_SPACING_MILLIS
+    // Slack's Retry-After is kept on the wall clock, so it holds after a restart too.
+    if (lastReadAt != 0L && now - lastReadAt < spacing || clock() < status.inboxBlockedUntil) return
     lastReadAt = now
     // A read already waiting covers this one; a full queue leaves it to the next trigger, as the spacing does.
     if (!com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC, "dot.slack.read") { runCatching { read(app) } })
       lastReadAt = 0L
   }
 
-  /** After each send of the person to the agent: a read every 30 s for 3 minutes, so its answer is seen soon. */
+  /** After each send of the person to the agent: reads that space out ([FOLLOW_DELAYS]) and one late check. */
   fun afterSend(context: Context) {
     val app = context.applicationContext
     if (!InstinctProposalSettings(app).isEnabled()) return
     follow?.cancel()
     follow = com.example.BackgroundScope.scope.launch {
-      var waited = 0L
-      while (waited < FOLLOW_FOR_MILLIS) {
-        delay(FOLLOW_EVERY_MILLIS)
-        waited += FOLLOW_EVERY_MILLIS
+      for (wait in FOLLOW_DELAYS) {
+        delay(wait)
         readSoon(app)
       }
     }
+    runCatching { scheduleLate(app, LATE_CHECK_MILLIS) }
   }
 
   sealed interface Result {
@@ -195,14 +217,16 @@ object DotSlackInbox {
     if (!InstinctProposalSettings(app).isEnabled() || blocker(app) != null) return Result.Off
     val settings = DotSlackSettings(app)
     val config = settings.config() ?: return Result.Off
-    val state = settings.readState(config.channelId, clock())
-    val budget = if (settings.status().restricted) DotInboxRound.Budget.RESTRICTED else DotInboxRound.Budget.NORMAL
-    val outcome = DotInboxRound.run(api(app), state, settings.threads(clock()), budget, clock(),
-      InstinctMailboxSignature.MAX_AGE_MILLIS) { thread ->
-      val last = threadReadAt[thread]
-      last == null || SystemClock.elapsedRealtime() - last >= RESTRICTED_SPACING_MILLIS
-    }
-    outcome.threadsRead.forEach { threadReadAt[it] = SystemClock.elapsedRealtime() }
+    val started = clock()
+    val state = settings.readState(config.channelId, started)
+    val restrictedBefore = settings.status().restricted
+    val budget = if (restrictedBefore) DotInboxRound.Budget.RESTRICTED else DotInboxRound.Budget.NORMAL
+    // 1.76.0: the planner chooses which threads are due, fairly ([DotThreadPlanner]); the others keep their cursors.
+    val followed = settings.followedThreads(started)
+    val outcome = DotInboxRound.run(api(app), state, DotThreadPlanner.plan(followed, started, restrictedBefore), budget, started,
+      InstinctMailboxSignature.MAX_AGE_MILLIS, followed = followed.map { it.ts })
+    settings.updateThreads(started) { DotThreadPlanner.after(it, outcome.threadsRead, outcome.threadsPending, outcome.threadsWithReplies, started) }
+    recordMetrics(settings, config, outcome, started)
     val seen = HashSet<String>()
     var accepted = 0
     val now = clock()
@@ -212,7 +236,10 @@ object DotSlackInbox {
         is DotInboxFilter.Decision.Drop -> diagnoseDrop(decision.why)
         is DotInboxFilter.Decision.Accept -> {
           // Admitted first: a failure to record it leaves the state where it was.
-          if (!admit(app, SlackThread(config.channelId, candidate.thread ?: message.ts), message.ts, decision.orders)) {
+          // 1.76.0: the operation id of Protocolo Insto v12, shared with the mailbox ([RemoteOperation]).
+          val lines = SlackText.plain(message.text).lines()
+          if (!admit(app, SlackThread(config.channelId, candidate.thread ?: message.ts), message.ts, decision.orders,
+              RemoteOperation.id(lines), RemoteOperation.malformed(lines), RemoteOperation.identity(config))) {
             return failed(app, SlackError(SlackError.JOURNAL))
           }
           accepted++
@@ -221,17 +248,42 @@ object DotSlackInbox {
       seen += message.ts
     }
     if (outcome.state != state) settings.writeState(outcome.state)
+    observeEcho(settings, config, outcome, now)
     // Slack's cap for apps outside the workspace shows as a short page with more, or as a 429.
     val restricted = outcome.restricted || outcome.error?.code == SlackError.RATE_LIMITED
     outcome.error?.let { return failed(app, it, restricted) }
-    settings.updateStatus { it.copy(inboxAt = clock(), inboxError = null, restricted = restricted) }
+    settings.updateStatus { it.copy(inboxAt = clock(), inboxError = null, restricted = restricted, inboxOkAt = clock()) }
     return Result.Done(accepted)
   }
 
+  /** 1.76.0: whether this read answers the pending probe ([DotEcho]). Only its date, outcome and latency are kept. */
+  private fun observeEcho(settings: DotSlackSettings, config: DotSlackConfig, outcome: DotInboxRound.Outcome, now: Long) {
+    val probe = settings.status().echo ?: return
+    // A thread whose read stopped on an error was not read to the end: it cannot confirm a failure.
+    val read = if (outcome.error == null) outcome.threadsRead else emptyList()
+    val result = DotEcho.settle(probe, outcome.candidates.map { it.message to it.thread }, read, outcome.state.channel, config, now) ?: return
+    settings.updateStatus { status ->
+      if (status.echo?.code != probe.code) status
+      else status.copy(echo = null, echoResult = result, attachmentVerifiedAt =
+        if (result.outcome == DotEchoResult.Outcome.VERIFIED && probe.kind == DotEchoProbe.Kind.FILE) result.at else status.attachmentVerifiedAt)
+    }
+  }
+
   private fun failed(app: Context, error: SlackError, restricted: Boolean? = null): Result {
-    error.retryAfterSeconds?.let { blockedUntil = SystemClock.elapsedRealtime() + it * 1000 }
-    DotSlackSettings(app).updateStatus { it.copy(inboxAt = clock(), inboxError = error.code, restricted = restricted ?: it.restricted) }
+    val until = error.retryAfterSeconds?.let { clock() + it * 1000 }
+    DotSlackSettings(app).updateStatus {
+      it.copy(inboxAt = clock(), inboxError = error.code, restricted = restricted ?: it.restricted, inboxBlockedUntil = until ?: it.inboxBlockedUntil)
+    }
     return Result.Failed(error)
+  }
+
+  /** 1.76.0: the read's local metrics; the Dot's latest answer read gives the latency from its message to now. */
+  private fun recordMetrics(settings: DotSlackSettings, config: DotSlackConfig, outcome: DotInboxRound.Outcome, started: Long) {
+    val answer = outcome.candidates.filter { DotInboxFilter.fromDot(it.message, config) }.mapNotNull { SlackText.millis(it.message.ts) }.maxOrNull()
+    settings.updateStatus {
+      it.copy(metrics = it.metrics.plus(clock(), outcome.requests, outcome.threadsRead.size,
+        outcome.error?.code == SlackError.RATE_LIMITED, clock() - started, answer?.let { at -> (clock() - at).coerceAtLeast(0) }))
+    }
   }
 
   private fun diagnoseDrop(why: DotInboxFilter.Skip) {
@@ -250,14 +302,23 @@ object DotSlackInbox {
    * One accepted message of the agent: journal first, then the same validation, autonomy, brake and execution as
    * any order, with [ProposalSource.SLACK]. False only when the journal could not record it.
    */
-  internal fun admit(app: Context, thread: SlackThread, ts: String, orders: List<String>): Boolean {
+  internal fun admit(app: Context, thread: SlackThread, ts: String, orders: List<String>, operation: String? = null,
+    malformed: Boolean = false, identity: String = RemoteOperation.identity(null)): Boolean {
     val reply = SlackThread(thread.channel, thread.ts)
     val messageId = "slack:${thread.channel}:$ts".lowercase()
     val logMessage = InstinctLogEvents.messageId(sha256(messageId))
     val records = try {
-      when (val admission = InstinctExecutions.journal(app).admit(messageId, ExecutionTransport.SLACK, orders, logMessage)) {
+      val journal = InstinctExecutions.journal(app)
+      if (malformed) {
+        // Claimed so it is never read again; nothing runs, and only the log hears why (no message to the channel).
+        if (journal.claimIds(listOf(messageId), ExecutionTransport.SLACK).isNotEmpty()) refuse(app, RemoteOperation.MALFORMED_DETAIL, logMessage)
+        return true
+      }
+      val key = operation?.let { RemoteOperation.key(it, orders, identity) }
+      when (val admission = journal.admit(messageId, ExecutionTransport.SLACK, orders, logMessage, operation = key)) {
         is InstinctExecutionJournal.Admission.Admitted -> admission.records
-        else -> { InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.DUPLICATE); return true }
+        is InstinctExecutionJournal.Admission.Conflict -> { refuse(app, RemoteOperation.conflictDetail(admission.operation), logMessage); return true }
+        InstinctExecutionJournal.Admission.Repeated -> { InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.DUPLICATE); return true }
       }
     } catch (_: Throwable) {
       InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.FAILED, InstinctProposalIntake.JOURNAL_FAILED)
@@ -265,5 +326,11 @@ object DotSlackInbox {
     }
     InstinctProposalIntake.onSlack(app, records, logMessage, reply)
     return true
+  }
+
+  /** A refused operation id: diagnosed, and the log hears why. Never a message to the channel (it would wake the Dot). */
+  private fun refuse(app: Context, detail: String, logMessage: String) {
+    InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.DUPLICATE)
+    InstinctLog.enqueue(app, listOf(AckEntry(AckKind.ERROR, "", detail, informative = true)), logMessage)
   }
 }

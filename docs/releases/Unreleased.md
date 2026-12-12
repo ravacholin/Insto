@@ -1,6 +1,6 @@
-# Insto 1.75.0
+# Insto 1.77.0
 
-Versión Android 107. «Insto Carbon» sale de la pill: Inicio, Ajustes, diálogos y hojas toman sus materiales, su
+Versión Android 109. «Insto Carbon» sale de la pill: Inicio, Ajustes, diálogos y hojas toman sus materiales, su
 tipografía y su reloj, y Ajustes se reordena en siete categorías. La pill no cambia. Nada cambia en el ViewModel, la
 voz, el enrutamiento ni el envío al agente; las claves de Ajustes (las que abren Inicio, la voz y el Centro de salud)
 son las mismas.
@@ -34,6 +34,71 @@ son las mismas.
 
 Pruebas: `SettingsIndexTest` y `PillStatesTest` (JVM), con la compilación del módulo. No se corrieron las pruebas con
 Robolectric ni se probó en un teléfono.
+# Insto 1.76.0
+
+Versión Android 108. La integración con el Dot por Slack, más robusta: verificación real de ida y vuelta, pedidos
+que no se pierden, un envío por pedido, lectura de hilos planificada y un id de operación compartido entre Slack y el
+buzón (Protocolo Insto v12). Detalle en [DOT-SLACK.md](../DOT-SLACK.md).
+
+- **Verificar a tu Dot de punta a punta:** «Verificar a <nombre> (ida y vuelta)» publica un código aleatorio y espera
+  que el Dot lo conteste en el hilo; «Verificar que <nombre> lee adjuntos» pone el código solo dentro de un archivo.
+  Cuenta como verificado si la respuesta es del Dot configurado, en ese canal y ese hilo, con ese código y dentro de
+  10 minutos. Se guardan solo fecha, resultado y latencia. Ajustes muestra por separado autenticación, publicación,
+  disponibilidad del Dot y canal de vuelta, y distingue verificado, sin verificar y fallo confirmado. Centro de salud:
+  `agent.slack.echo`. Sin pruebas periódicas: solo al tocar el botón. Reemplaza al «mensaje de prueba», que solo
+  confirmaba que Slack aceptó el mensaje.
+- **Pedidos que no salieron, recuperables:** al vencer, el envío completo (archivo de cualquier tipo, MIME, nombre,
+  instrucciones, id y destino) se guarda en «Pedidos en espera» y se relee **antes** de borrar la copia de la cola. Antes
+  solo quedaba el texto. Estados: llegó, llegó en parte, no se sabe si llegó, no llegó. «Reintentar» lo devuelve a la
+  cola con el mismo id y, si era incierto, busca primero en Slack desde su creación original: no se duplica. «Abrir en
+  Slack» solo con un `ts` válido. La bitácora anota «pedido no entregado» sin contenido.
+- **Un envío, un pedido:** ya no se parte un texto largo en varios mensajes (el Dot podía tomar cada parte como un
+  pedido). Hasta 3900 caracteres, directo; más largo, un solo mensaje (hasta 35 000) o, si el Dot verificó que lee
+  adjuntos, un solo archivo `pedido-<id>.txt` con una instrucción corta. Lo que estaba en cola en partes termina en
+  partes. La voz sigue saliendo como transcripción definitiva.
+- **Lectura de hilos planificada:** un planificador equitativo (páginas pendientes, después nunca leídos, después el
+  más atrasado) con intervalos adaptativos (30 s a 30 min) reemplaza a «los 20 hilos más recientes». Hasta 30 hilos
+  seguidos, 10 lecturas de hilo por ronda (antes 20), 24 horas sin actividad o 72 de antigüedad. Hilos, cursores y
+  `Retry-After` sobreviven a un reinicio; una revisión tardía a los 30 minutos va por JobScheduler, sin servicios
+  permanentes. Métricas locales semanales en el diagnóstico.
+- **Protocolo Insto v12, id de operación:** una línea opcional `#insto-op <id>` (en Slack o entre las líneas firmadas
+  del buzón). El diario (migración 8 → 9) guarda id, resumen de las órdenes, identidad, vía y mensaje en la misma
+  transacción que el reclamo: lo que llegó por una vía no se repite si llega por la otra; el mismo id con otras órdenes
+  se rechaza; «estado de operación <id>» informa antes de reintentar y nunca se repite una acción incierta. El id no
+  reemplaza autor, firma, autorización, confirmación ni freno. Catálogo regenerado.
+- **Pruebas:** 15 pruebas informativas que seguían fallando desde #261 verifican lo que llega al Dot
+  (`RecordingAgentTransport`) en lugar de intents de WhatsApp, con las mismas assertions de «exactamente una vez», y
+  salen de `advisory-baseline.txt` junto con las cuatro de capturas, que ya pasan desde 1.75.0.
+# Insto 1.75.0
+
+Versión Android 107. La captura de pantalla vuelve a servir: va directo a la app de ChatGPT.
+
+- **Captura → ChatGPT.** Doto no puede leer imágenes adjuntas en Slack. Un pedido con la captura seleccionada ahora
+  abre la app oficial de ChatGPT (`com.openai.chatgpt`) con un `ACTION_SEND` nativo: la imagen original
+  (`image/jpeg`, `EXTRA_STREAM` y `ClipData` del `FileProvider`, con permiso de lectura) y la consulta en
+  `EXTRA_TEXT`. Sin Gemini Vision, OCR, APIs ni servidores. El botón dice «Enviar a ChatGPT»; la pill muestra
+  «Preparando consulta…» y «Abriendo ChatGPT…» y nunca dice que se envió si solo abrió la app. Los pedidos sin
+  captura (ejecución local, Decisiones, Doto por Slack) y los demás adjuntos no cambian. Componente nuevo:
+  `ChatGptImageDispatcher` (fuera de `MainViewModel`).
+- **Texto y envío automático por Accesibilidad.** Si ChatGPT no toma `EXTRA_TEXT`, Insto escribe la consulta una vez
+  en su caja (acción del campo, no teclado ni coordenadas). Con «Enviar automáticamente en ChatGPT» (Ajustes →
+  Activación → Captura de pantalla, activo de fábrica) toca Enviar una sola vez y solo si comprobó que ChatGPT está
+  en primer plano, que hay una única caja con exactamente la consulta, que se ve la imagen adjunta y que hay un
+  único Enviar habilitado. Sin todo eso, deja la consulta preparada. Otro texto en la caja no se pisa. Sin
+  Accesibilidad, la consulta va al portapapeles (marcada sensible) y se avisa. Sin reintentos ante un envío dudoso.
+  `ChatGptComposer` (lógica pura) y `ChatGptHandoffDriver` (Accesibilidad).
+- **Errores:** sin ChatGPT instalado, o si no abre, la consulta y la captura quedan para reintentar; nunca se deriva
+  a Slack. El Centro de salud muestra «Captura de pantalla para ChatGPT» (antes dependía de Slack).
+- **Archivo temporal:** `captura-chatgpt-*.jpg` ya no se borra al cerrarse la pill; el permiso se da al paquete de
+  ChatGPT y archivo y permiso se van a los 15 minutos (también tras un reinicio). Un fallo o una cancelación lo
+  borran enseguida. Siguen las apps excluidas, los campos sensibles, la pantalla bloqueada, el aislamiento entre
+  invocaciones y el bloqueo contra doble toque.
+- **Gemini Transcribe Live con captura.** Ya no se apaga: el texto definitivo queda en la caja para editar antes de
+  enviar y no se ejecuta como orden (una orden reconocida tampoco acorta la grabación). La transcripción
+  anticipada por archivo sigue apagada con captura.
+- **Verificado:** `ChatGptComposerTest` (JVM, bloqueante) y `FloatingScreenshotFlowTest` (Robolectric, informativa,
+  adaptada a ChatGPT). **Pendiente en un teléfono:** si la versión actual de ChatGPT toma `EXTRA_TEXT` junto con la
+  imagen, y si los selectores del envío automático (caja, «Send»/«Enviar», indicio de imagen) reconocen su pantalla.
 
 # Insto 1.74.0
 
@@ -164,6 +229,19 @@ Versión Android 103. Diagnóstico con identificadores y pruebas críticas que b
   fallaba: se actualizó.
 
 Pruebas: `ActionTraceCorrelationTest`, `AgentDeliveryRaceTest` (JVM). Cada una se verificó reintroduciendo el bug.
+
+# Auditoría 2026-12, etapa 1: prevención de regresiones
+
+- **Planes de varios pasos:** `InstinctPlanEngine.execute` recibe la reserva del paso (`ActionResources`). Las 17
+  pruebas de `InstinctPlanFlowTest` fallaban en `main` porque su ejecutor de prueba pedía el recurso otra vez y el
+  paso se rechazaba a sí mismo («Ese ajuste tiene otra acción en curso»). Producción ya pasaba la reserva; ahora el
+  contrato del gancho la exige.
+- **Sin `runBlocking` en producción:** la verificación de reproducción (Spotify y sesiones de medios) y el pronóstico
+  del aviso de lluvia esperan con `WorkerThreadAwait`, que se niega en el hilo principal en lugar de bloquearlo.
+- **Baseline del nivel informativo:** el job `advisory` se pone en rojo solo con fallas nuevas; las 39 conocidas
+  quedan listadas con su causa en `app/src/test/advisory-baseline.txt`. Se corrigieron 25 de las 64 que había.
+- Pruebas nuevas de la pill (`PillCriticalFlowsTest`) y un benchmark reproducible (`PillPipelineBenchmarkTest`).
+  Cinco clases críticas pasan a la puerta bloqueante. Detalle en `docs/TESTING.md`.
 
 # Interno: `MainViewModel` más chico (sin cambios para la persona)
 

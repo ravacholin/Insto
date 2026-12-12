@@ -104,13 +104,13 @@ jobs:
           path: app/build/reports/lint-results-debug.*
           if-no-files-found: ignore
 
-  # Robolectric flows and source-scanning rules. Reported in the run summary; never fail the run or send an email.
+  # Robolectric flows and source-scanning rules. The known failures live in app/src/test/advisory-baseline.txt and do
+  # not fail the job; a failure that is not there (a new regression) does. See docs/TESTING.md.
   advisory:
     needs: test
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-java@v5
@@ -157,13 +157,15 @@ jobs:
           ./gradlew --continue ${{ github.ref == 'refs/heads/main' && '-PinstoCoverage' || '' }} \
             -PinstoTests=advisory testDebugUnitTest ${{ github.ref == 'refs/heads/main' && ':app:createDebugUnitTestCoverageReport' || '' }} \
             2>&1 | tee "$RUNNER_TEMP/insto-advisory.log"
-      - name: Summarize advisory results
+      - name: Summarize advisory results and fail on new regressions
         if: ${{ !cancelled() }}
         env:
           GRADLE_OUTCOME: ${{ steps.advisory.outcome || 'skipped' }}
         run: |
-          python3 scripts/summarize-android-tests.py 'Advisory tests (non-blocking)' "$GRADLE_OUTCOME" \
-            "$RUNNER_TEMP/insto-advisory.log" app/build/test-results/testDebugUnitTest >> "$GITHUB_STEP_SUMMARY"
+          set -o pipefail
+          python3 scripts/summarize-android-tests.py --baseline app/src/test/advisory-baseline.txt --fail-on-new \
+            'Advisory tests (known failures in the baseline)' "$GRADLE_OUTCOME" \
+            "$RUNNER_TEMP/insto-advisory.log" app/build/test-results/testDebugUnitTest | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Upload advisory test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v5

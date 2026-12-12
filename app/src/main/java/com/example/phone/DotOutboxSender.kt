@@ -46,7 +46,8 @@ object DotOutboxSender {
   }
 
   private fun postPart(slack: SlackPort, channel: String, item: DotOutboxItem): DotOutboxPolicy.Result {
-    val parts = SlackText.chunks(SlackText.escape(item.text.orEmpty()))
+    // 1.76.0: one message per send (DotOutboxUnit); only items queued before it go on in parts.
+    val parts = DotOutboxPolicy.messages(item)
     val part = parts.getOrNull(item.sentParts) ?: return DotOutboxPolicy.Result.Sent(item.ts.orEmpty())
     return when (val sent = slack.post(channel, part, item.partId(item.sentParts), item.threadTs)) {
       is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent(sent.value)
@@ -66,7 +67,7 @@ object DotOutboxSender {
     }
     val comment = item.text?.let { SlackText.escape(it).take(SlackText.MAX_CHARS) }
     return when (val done = slack.completeUpload(target.fileId, item.fileName ?: item.uploadName, channel, comment, item.threadTs)) {
-      is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent("")
+      is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent(done.value.orEmpty())
       is SlackApi.Result.Err -> DotOutboxPolicy.Result.Failed(done.error)
     }
   }
@@ -81,7 +82,7 @@ object DotOutboxSearch {
 
   /** (found, its ts) or null when Slack could not be read to the end. */
   fun find(slack: SlackPort, channel: String, myUser: String?, item: DotOutboxItem): Pair<Boolean, String?>? {
-    val from = item.createdAt - 60_000L
+    val from = (item.searchFrom ?: item.createdAt) - 60_000L
     if (item.file != null) {
       for (page in 1..MAX_PAGES) {
         val files = (slack.files(channel, myUser, from, page) as? SlackApi.Result.Ok)?.value ?: return null
