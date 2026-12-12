@@ -59,6 +59,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOn
@@ -400,12 +401,12 @@ class MainViewModel @JvmOverloads constructor(
     onNextRemote = { source, _ -> if (transcribingAudio) floatingState.value = floatingState.value.copy(status = transcribingWith(source)) },
   )
   /**
-   * Gemini Transcribe Live 1 (docs/TRANSCRIPCION-GEMINI-LIVE.md): same key, vocabulary and languages as Transcribe 1;
+   * Gemini Transcribe Live 1 (docs/TRANSCRIPCION-GEMINI-LIVE.md): same key, vocabulary sources and languages as Transcribe 1;
    * its own circuit. Used only with «Gemini Live + Transcribe» chosen.
    */
   private val geminiLive: com.example.speech.GeminiLiveTranscriber? = liveTranscriber ?: if (audioTranscriber != null) null else
     com.example.speech.GeminiLiveTranscriber(
-      key = { GeminiSettings(application).readKey() }, vocabulary = vocabularyHints::cachedTerms,
+      key = { GeminiSettings(application).readKey() }, vocabulary = vocabularyHints::cachedLiveTerms,
       settings = { com.example.speech.GeminiTranscriptionSettings.of(livePreferences().groqLanguageAuto) },
       configured = { geminiTranscriptionConfigured() }, online = { networkAvailable() }, clock = monotonicClock,
     )
@@ -521,6 +522,29 @@ class MainViewModel @JvmOverloads constructor(
   internal var transcriptionHealthObserver: ((HealthCode) -> Unit)? = null
   private val shortcutEngine = AndroidShortcutEngine.of(application)
   private val phoneParser = shortcutEngine.parser()
+  /**
+   * 1.72.0: Live's final text read by the local parser while the person is still in the trailing silence
+   * ([com.example.phone.LocalPreinterpretation]). Valid for the same shortcuts, routines and minute the parser reads.
+   */
+  private val preinterpretation = com.example.phone.LocalPreinterpretation(phoneParser::parse,
+    validity = { Triple(shortcutEngine.state.value.entries, com.example.phone.RoutineVoice.names, System.currentTimeMillis() / 60_000) })
+  init {
+    // What Live hears, for the end of the recording only (docs/TRANSCRIPCION-GEMINI-LIVE.md): a final text is read
+    // by the local parser now (off the main thread) and handed to the capture as a hint; provisional text never is.
+    // Nothing here runs an order: the routing gets the prepared route only for the same final text.
+    viewModelScope.launch {
+      liveTranscription.partial.collectLatest { partial ->
+        val text = partial?.text?.trim().orEmpty()
+        if (partial == null || text.isEmpty() || partial.provisional) {
+          preinterpretation.invalidate()
+          floatingCapture.setTextHint(text.takeIf { it.isNotEmpty() }?.let { com.example.audio.TextEndpointHint(it, final = false, recognized = false) })
+          return@collectLatest
+        }
+        val route = withContext(Dispatchers.Default) { preinterpretation.prepare(text) }
+        floatingCapture.setTextHint(com.example.audio.TextEndpointHint(text, final = true, recognized = route is PhoneRoute.Local))
+      }
+    }
+  }
   private val routingSettings = com.example.data.AssistantRoutingSettings(application)
   private val shortcutDecisions = GeminiDecisionsClient({ GeminiSettings(application).readKey() })
   /** Answers read aloud (1.39.0, [com.example.speech.AnswerSpeech]); the Centro de salud reads its reply as before. */
@@ -2147,7 +2171,10 @@ class MainViewModel @JvmOverloads constructor(
       confirmFloatingAction(normalized != "no"); return true
     }
     val weatherAlias = routingSettings.weather(text)
-    val native = weatherAlias?.let { PhoneRoute.Local(it) } ?: com.example.phone.timedStage(com.example.phone.InterpretationStage.LOCAL) { phoneParser.parse(text) }
+    val native = weatherAlias?.let { PhoneRoute.Local(it) } ?: com.example.phone.timedStage(com.example.phone.InterpretationStage.LOCAL) {
+      // A spoken order Live made final during the trailing silence was already read (same text, same validity).
+      (if (voice) preinterpretation.take(text) else null) ?: phoneParser.parse(text)
+    }
     val remoteOrder = if (native is PhoneRoute.Local) null else OmniremoteCommands.parse(text)
     val local = if (remoteOrder == null) native else {
       val generation = floatingGeneration
@@ -2941,6 +2968,7 @@ class MainViewModel @JvmOverloads constructor(
     floatingCapture.setInitialListen(if (followUp) com.example.phone.FollowUpPolicy.LISTEN_MILLIS else null)
     dropUnlock()
     cancelEarlyInterpretation()
+    preinterpretation.invalidate()
     val requested = monotonicClock()
     answerSpeech.stop()
     val captureGeneration = beginRequestWithQuery(com.example.session.SessionState.CAPTURING)
@@ -2992,6 +3020,11 @@ class MainViewModel @JvmOverloads constructor(
             return@launch
           }
           VoiceSessionPolicy.State.SEND -> {
+            when (sample.endpoint) {
+              VoiceSessionPolicy.TextEffect.EARLY -> com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LIVE_ENDPOINT_EARLY)
+              VoiceSessionPolicy.TextEffect.LONGER -> com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LIVE_ENDPOINT_LONGER)
+              null -> Unit
+            }
             if (followUp) followUps.heard()
             floatingState.value = floatingState.value.copy(followUp = false)
             sendFloatingAudio(onDispatched)

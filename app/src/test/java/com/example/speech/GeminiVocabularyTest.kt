@@ -35,6 +35,27 @@ class GeminiVocabularyTest {
     assertTrue(whisper.length <= 600)
   }
 
+  @Test fun liveGetsThePersonsOwnNamesFirstAndAShorterListFromTheSameSources() {
+    val music = List(250) { "Artista $it" }
+    val apps = List(600) { "Aplicación $it" }
+    val terms = VocabularyHints.liveVocabulary(routines = listOf("Arranque"), places = listOf("casa"),
+      learnedPhrases = listOf("abrí el reproductor"), apps = apps, contacts = listOf("Inés"), includeContacts = true,
+      custom = listOf("Ñandú"), music = music)
+    assertEquals(VocabularyHints.LIVE_MAX_TERMS, terms.size)
+    // Fixed words, the dictionary, the contact, routines, places and phrases never fall off the list.
+    assertEquals(listOf("Ñandú", "Inés", "Arranque", "casa", "abrí el reproductor"), terms.subList(9, 14))
+    // Then up to 200 music names, then the apps until the limit: the apps' tail is what is cut.
+    assertEquals(music.take(VocabularyHints.GEMINI_MUSIC_TERMS), terms.subList(14, 14 + VocabularyHints.GEMINI_MUSIC_TERMS))
+    assertEquals(apps.take(VocabularyHints.LIVE_MAX_TERMS - 14 - VocabularyHints.GEMINI_MUSIC_TERMS),
+      terms.drop(14 + VocabularyHints.GEMINI_MUSIC_TERMS))
+    // Contacts only when allowed; the same cleaning as Transcribe 1 (no phone numbers, no repeats).
+    val private = VocabularyHints.liveVocabulary(contacts = listOf("Inés"), routines = listOf("Café", "CAFE!", "llamá al 1155667788"),
+      fixedTerms = emptyList())
+    assertEquals(listOf("Café"), private)
+    // Transcribe 1 keeps its own list.
+    assertEquals(VocabularyHints.GEMINI_MAX_TERMS, VocabularyHints.geminiVocabulary(music = music, apps = apps + List(400) { "Otra $it" }).size)
+  }
+
   @Test fun cleansLikeThePromptAndStopsAtTheDocumentedLimits() {
     val terms = VocabularyHints.geminiVocabulary(routines = listOf("Café", "CAFE!", "llamá al 1155667788", "  ",
       "línea\u0000rota", "x".repeat(VocabularyHints.GEMINI_TERM_CHARS + 1)), fixedTerms = emptyList())

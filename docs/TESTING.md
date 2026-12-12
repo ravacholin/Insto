@@ -90,7 +90,8 @@ voz al Dot mandada como audio, `caseA_theKeywordSendsTheLiveTextAndNeverTheAudio
 informativo; varias de esas clases también esperan todavía el WhatsApp de antes (ver el resumen del job `advisory`).
 
 **Una prueba que reintroduce el bug tiene que fallar.** Para una prueba de regresión nueva, reintroducí el bug a mano
-(una mutación), corré solo esa clase y confirmá que falla; después restaurá. Así se hizo con las de 1.70.0 y 1.71.0.
+(una mutación), corré solo esa clase y confirmá que falla; después restaurá. Así se hizo con las de 1.70.0, 1.71.0 y
+1.72.0 (las seis reglas nuevas de Live, ver `docs/TRANSCRIPCION-GEMINI-LIVE.md`).
 
 Con `backgroundScope` de `runTest`, `advanceUntilIdle()` **no** corre las corrutinas de fondo: una prueba que espera
 algo de ahí pasa sin ejercitarlo. Avanzá el reloj (`testScheduler.advanceTimeBy` + `runCurrent`).
