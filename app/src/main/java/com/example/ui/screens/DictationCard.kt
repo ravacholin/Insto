@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -39,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -86,6 +89,11 @@ internal fun DictationCard(
   val scroll = rememberScrollState()
   // The newest words stay in sight while the text grows.
   LaunchedEffect(state.text) { if (!done) scroll.animateScrollTo(scroll.maxValue) }
+  val canApply = !state.rewriting && instruction.isNotBlank() && state.text.isNotBlank()
+  val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+  val apply: () -> Unit = {
+    if (canApply) { keyboard?.hide(); asked = true; onRewrite(instruction) }
+  }
   Column(
     modifier.fillMaxWidth().carbonPlate(RoundedCornerShape(16.dp)).padding(16.dp).testTag("overlay_dictation_card"),
     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -103,14 +111,36 @@ internal fun DictationCard(
           DictationController.Phase.FINISHING -> R.string.dictation_finishing
           else -> R.string.dictation_done
         }),
-        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant,
+        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }.testTag("overlay_dictation_status"),
       )
+      // Editing or asking «IA», the card's actions stay up here, always in sight: the panel may cut what is below.
+      if (done && mode == DictationMode.EDIT) {
+        TextButton(onClick = { mode = DictationMode.SHOW },
+          modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit_cancel")) {
+          Text(stringResource(R.string.dictation_edit_cancel), color = colors.onSurfaceVariant)
+        }
+        TextButton(onClick = { onEdit(draft); mode = DictationMode.SHOW },
+          modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit_save")) {
+          Text(stringResource(R.string.dictation_edit_save))
+        }
+      }
+      if (done && mode == DictationMode.ASK) {
+        TextButton(onClick = { mode = DictationMode.SHOW }, enabled = !state.rewriting,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_ai_cancel")) {
+          Text(stringResource(R.string.dictation_edit_cancel), color = colors.onSurfaceVariant)
+        }
+        TextButton(onClick = apply, enabled = canApply,
+          modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_ai_apply")) {
+          Text(stringResource(R.string.dictation_ai_apply))
+        }
+      }
     }
     if (mode == DictationMode.EDIT && done) {
       OutlinedTextField(draft, { draft = it },
         textStyle = MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp).testTag("overlay_dictation_edit_field"))
+        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 220.dp).testTag("overlay_dictation_edit_field"))
     } else SelectionContainer {
       Text(
         state.text.ifBlank {
@@ -118,7 +148,8 @@ internal fun DictationCard(
         },
         style = MaterialTheme.typography.bodyLarge,
         color = if (state.text.isBlank()) colors.onSurfaceVariant else colors.onSurface,
-        modifier = Modifier.fillMaxWidth().heightIn(max = 260.dp).verticalScroll(scroll).testTag("overlay_dictation_text"),
+        modifier = Modifier.fillMaxWidth().heightIn(max = if (mode == DictationMode.ASK && done) 96.dp else 260.dp)
+          .verticalScroll(scroll).testTag("overlay_dictation_text"),
       )
     }
     if (state.pending > 0 && !done) {
@@ -135,6 +166,10 @@ internal fun DictationCard(
       OutlinedTextField(instruction, { instruction = it },
         enabled = !state.rewriting,
         placeholder = { Text(stringResource(R.string.dictation_ai_hint)) },
+        // Enter applies it: an instruction needs no new lines.
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+        keyboardActions = KeyboardActions(onSend = { apply() }),
+        maxLines = 4,
         modifier = Modifier.fillMaxWidth().testTag("overlay_dictation_ai_field"))
       FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(
@@ -172,27 +207,7 @@ internal fun DictationCard(
         }
         DictationController.Phase.FINISHING -> Unit
         else -> when (mode) {
-          DictationMode.EDIT -> {
-            TextButton(onClick = { mode = DictationMode.SHOW },
-              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit_cancel")) {
-              Text(stringResource(R.string.dictation_edit_cancel), color = colors.onSurfaceVariant)
-            }
-            TextButton(onClick = { onEdit(draft); mode = DictationMode.SHOW },
-              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit_save")) {
-              Text(stringResource(R.string.dictation_edit_save))
-            }
-          }
-          DictationMode.ASK -> {
-            TextButton(onClick = { mode = DictationMode.SHOW }, enabled = !state.rewriting,
-              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_ai_cancel")) {
-              Text(stringResource(R.string.dictation_edit_cancel), color = colors.onSurfaceVariant)
-            }
-            TextButton(onClick = { asked = true; onRewrite(instruction) },
-              enabled = !state.rewriting && instruction.isNotBlank() && state.text.isNotBlank(),
-              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_ai_apply")) {
-              Text(stringResource(R.string.dictation_ai_apply))
-            }
-          }
+          DictationMode.EDIT, DictationMode.ASK -> Unit
           DictationMode.SHOW -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_close")) {
               Text(stringResource(R.string.dictation_close), color = colors.onSurfaceVariant)
