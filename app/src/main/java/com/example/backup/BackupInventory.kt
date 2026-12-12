@@ -64,6 +64,7 @@ object BackupInventory {
     Item("context", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores de Context: entender, leer con Gemini y recordar"),
     Item("media_last", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null, "última app de música que sonó, para «poné lo que estaba escuchando»"),
     // Assistant
+    Item("insto_appearance", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "perfil de movimiento de Insto Carbon"),
     Item("ping_assist_prefs", Kind.DATASTORE, Class.CONFIG, BackupCategory.ASSISTANT, "preferencias del asistente (nombre histórico)"),
     Item("assistant_routing", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null,
       "palabras de envío directo al agente y alias de consultas del clima"),

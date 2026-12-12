@@ -2,32 +2,30 @@
 
 El workflow **Android tests** corre en cada PR (no en el push a `main`: el PR ya
 probó el commit de merge), y también se puede iniciar desde **Actions → Android
-tests → Run workflow**. Tiene tres jobs:
+tests → Run workflow**. Ejecuta tres jobs en paralelo.
 
-- **checks** (rápido, sin el SDK de Android): suma de control de la biblioteca
-  VAD, el Apps Script de la bitácora (`scripts/test-bitacora-gs.js`) y las
-  pruebas del relé.
-- **test** (bloqueante, después de **checks**): `-PinstoTests=blocking
-  testDebugUnitTest assembleDebug lintDebug`. Compila, ejecuta lint y comprueba la lógica y los recorridos Android seleccionados.
-- **advisory** (después de **test**): el resto de los recorridos de Robolectric y las pruebas que escanean código
-  (`advisoryTestClasses`). Las fallas conocidas de `app/src/test/advisory-baseline.txt` aparecen en el resumen y no
-  ponen el job en rojo; una falla nueva sí (ver «Baseline del nivel informativo» en `TESTING.md`). Para que bloquee
-  la fusión, el dueño lo marca como check obligatorio. Al correrlo a mano sobre `main` suma la cobertura JaCoCo.
+- **checks** comprueba el inventario, los scripts de verificación, el checksum de VAD, la bitácora y el relé.
+  Compara los identificadores de la baseline con el primer padre del merge de prueba y rechaza toda alta.
+- **test** ejecuta `scripts/test.sh blocking`, que incluye `assembleDebug`, `lintDebug` y las pruebas bloqueantes.
+- **advisory** ejecuta `scripts/test.sh advisory`. Al correrlo a mano sobre `main` agrega cobertura JaCoCo.
+  Solo admite el fallo de la tarea de pruebas si coinciden el total de casos y fallas de Gradle con los XML,
+  todas las fallas son conocidas y el inventario está completo.
 
-El artefacto `insto-debug-apk` se publica si el job bloqueante completó todas sus verificaciones.
-El resumen de cada suite distingue un problema de entorno, compilación, lint o una prueba que produjo un fallo.
-Ambos jobs reutilizan paquetes del SDK, el caché de Gradle y las imágenes de Robolectric. Cada suite tiene su propia
-clave de imágenes para que el conjunto informativo pueda agregar los SDK que usa.
+Ambas suites fuerzan únicamente la tarea de pruebas, conservan las cachés del SDK, Gradle y Robolectric, y
+publican los XML. La instrumentación sigue separada y requiere un dispositivo o emulador. El APK debug se
+publica si pasa `test`. La aprobación del PR requiere además los otros dos jobs.
 
-## Exigir el check para fusionar a main
+## Protección de main
 
-1. Esperá a que **Android tests** se ejecute en un PR reciente para que GitHub
-   ofrezca el check en la lista.
-2. En **Settings → Branches**, creá o editá la regla de protección de `main`.
-3. Activá **Require status checks to pass before merging** y seleccioná el check
-   **test** del workflow **Android tests**, con GitHub Actions como origen.
-4. Guardá la regla. En un PR hacia `main`, verificá que el check figure como
-   requerido en la sección de merge.
+El 12 de diciembre de 2026, en `2f5b967`, GitHub informó `protected: false` y ninguna regla activa para `main`.
+La consulta administrativa de protección devolvió HTTP 403. Un workflow por sí solo no impide fusionar.
+
+1. En **Settings → Rules → Rulesets**, creá o editá una regla activa de rama para `main`.
+2. Exigí PR y **Require status checks to pass**. Seleccioná **checks**, **test** y **advisory** del workflow
+   **Android tests**, con GitHub Actions como origen. Exigí que la rama esté actualizada antes de fusionar.
+3. Revisá las excepciones de bypass. En un PR reciente comprobá que los tres figuren como obligatorios
+   y que una falla o un resultado pendiente impida fusionar. Verificá las reglas con
+   `gh api repos/ravacholin/Insto/rules/branches/main`.
 
 ## Verificación local sin el workflow
 

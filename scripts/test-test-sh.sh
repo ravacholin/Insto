@@ -17,6 +17,10 @@ new_repo() {
   repo="$work/repo$((++n))"
   mkdir -p "$repo/scripts" "$repo/bin" "$repo/gradle/wrapper"
   cp "$src/scripts/test.sh" "$src/scripts/dev-env.sh" "$src/scripts/summarize-android-tests.py" "$repo/scripts/"
+  cp "$src/scripts/android_test_inventory.py" "$repo/scripts/"
+  mkdir -p "$repo/app/src/test/java"
+  touch "$repo/app/src/test/"{test-tiers,advisory-baseline}.txt
+  printf 'package c\nclass FooTest {\n  @Test fun t() {}\n}\n' >"$repo/app/src/test/java/FooTest.kt"
   echo 'print("core ok")' >"$repo/scripts/test-phone-core.py"
   echo 'distributionUrl=https\://services.gradle.org/distributions/gradle-9.3.1-bin.zip' \
     >"$repo/gradle/wrapper/gradle-wrapper.properties"
@@ -28,9 +32,10 @@ echo "\$*" >>"$repo/gradlew.log"
 reply="$repo/replies/\$(wc -l <"$repo/gradlew.log" | tr -d ' ')"
 if [[ -f "\$reply" ]]; then code=\$(head -n 1 "\$reply"); tail -n +2 "\$reply"
 else code=\${FAKE_GRADLE_EXIT:-0}; [[ -n "\${FAKE_GRADLE_OUTPUT:-}" ]] && printf '%s\n' "\$FAKE_GRADLE_OUTPUT"; fi
-if [[ -n "\${FAKE_GRADLE_XML:-}" ]]; then
+if [[ -n "\${FAKE_GRADLE_XML:-}" || ( " \$* " == *" --rerun "* && "\${FAKE_EMPTY:-}" != 1 ) ]]; then
+  echo '> Task :app:testDebugUnitTest'
   mkdir -p app/build/test-results/testDebugUnitTest
-  echo '<testsuite><testcase classname="c.FooTest" name="t"/></testsuite>' >app/build/test-results/testDebugUnitTest/TEST-c.xml
+  echo '<testsuite name="c.FooTest" tests="1" failures="0" skipped="0" errors="0"><testcase classname="c.FooTest" name="t"/></testsuite>' >app/build/test-results/testDebugUnitTest/TEST-c.xml
 fi
 exit "\$code"
 GRADLEW
@@ -59,7 +64,7 @@ run() {
   local env_args=()
   while [[ $# -gt 0 && "$1" == *=* ]]; do env_args+=("$1"); shift; done
   set +e
-  output=$(cd "$repo" && env -u CLAUDE_CODE_REMOTE -u INSTO_MAVEN_MIRROR -u GRADLE_ARGS -u ANDROID_SDK_ROOT -u INSTO_CHANGED_BASE -u INSTO_RECOVERY_BUDGET \
+  output=$(cd "$repo" && env -u GITHUB_STEP_SUMMARY -u GITHUB_EVENT_NAME -u CLAUDE_CODE_REMOTE -u INSTO_MAVEN_MIRROR -u GRADLE_ARGS -u ANDROID_SDK_ROOT -u INSTO_CHANGED_BASE -u INSTO_RECOVERY_BUDGET \
     ANDROID_HOME="$repo/sdk" GRADLE_USER_HOME="$repo/gradle-home" PATH="$repo/bin:$PATH" "${env_args[@]}" \
     bash scripts/test.sh "$@" 2>&1)
   status=$?
@@ -77,22 +82,22 @@ mirror_flag='-I scripts/gradle/central-mirror.init.gradle.kts'
 new_repo; run INSTO_MAVEN_MIRROR=1 jvm
 expect_eq 'explicit mirror: exit' "$status" 0
 expect_eq 'explicit mirror: curl calls' "$(calls curl)" 0
-expect_eq 'explicit mirror: gradle args' "$(gradle_args)" "$mirror_flag :app:testDebugUnitTest -PinstoTests=jvm"
+expect_eq 'explicit mirror: gradle args' "$(gradle_args)" "$mirror_flag :app:testDebugUnitTest --rerun -PinstoTests=jvm"
 
 # 2. Cloud session: the mirror, with no check.
 new_repo; run CLAUDE_CODE_REMOTE=true jvm
 expect_eq 'cloud: curl calls' "$(calls curl)" 0
-expect_eq 'cloud: gradle args' "$(gradle_args)" "$mirror_flag :app:testDebugUnitTest -PinstoTests=jvm"
+expect_eq 'cloud: gradle args' "$(gradle_args)" "$mirror_flag :app:testDebugUnitTest --rerun -PinstoTests=jvm"
 
 # 3. An explicit decision wins over the cloud default.
 new_repo; run CLAUDE_CODE_REMOTE=true INSTO_MAVEN_MIRROR=0 jvm
 expect_eq 'explicit central: curl calls' "$(calls curl)" 0
-expect_eq 'explicit central: gradle args' "$(gradle_args)" ':app:testDebugUnitTest -PinstoTests=jvm'
+expect_eq 'explicit central: gradle args' "$(gradle_args)" ':app:testDebugUnitTest --rerun -PinstoTests=jvm'
 
 # 4. Offline: no diagnostic request and nothing saved.
 new_repo; warm central; run 'GRADLE_ARGS=--offline' jvm
 expect_eq 'offline: curl calls' "$(calls curl)" 0
-expect_eq 'offline: gradle args' "$(gradle_args)" '--offline :app:testDebugUnitTest -PinstoTests=jvm'
+expect_eq 'offline: gradle args' "$(gradle_args)" '--offline :app:testDebugUnitTest --rerun -PinstoTests=jvm'
 [[ ! -e "$repo/.gradle/insto-maven-repos" ]] || fail 'offline: saved a repository decision'
 
 # 5. --help: no SDK, key, network or Gradle.
@@ -113,9 +118,9 @@ expect_eq 'core: curl calls' "$(calls curl)" 0
 new_repo; run FAKE_CURL_STATUS=429 jvm; run FAKE_CURL_STATUS=200 jvm
 expect_eq 'checked once: curl calls' "$(calls curl)" 1
 expect_eq 'checked once: saved' "$(cat "$repo/.gradle/insto-maven-repos")" mirror
-expect_eq 'checked once: reused' "$(gradle_args)" "$mirror_flag :app:testDebugUnitTest -PinstoTests=jvm"
+expect_eq 'checked once: reused' "$(gradle_args)" "$mirror_flag :app:testDebugUnitTest --rerun -PinstoTests=jvm"
 new_repo; run FAKE_CURL_STATUS=200 jvm
-expect_eq 'central answers: gradle args' "$(gradle_args)" ':app:testDebugUnitTest -PinstoTests=jvm'
+expect_eq 'central answers: gradle args' "$(gradle_args)" ':app:testDebugUnitTest --rerun -PinstoTests=jvm'
 expect_eq 'central answers: saved' "$(cat "$repo/.gradle/insto-maven-repos")" central
 expect_eq 'central answers: key created once' "$(calls keytool)" 1
 
@@ -123,19 +128,36 @@ expect_eq 'central answers: key created once' "$(calls keytool)" 1
 new_repo; warm central
 run INSTO_MAVEN_MIRROR=0 'GRADLE_ARGS=--offline --stacktrace' InstinctDoorbellFlowTest '*Gemini*' com.example.FooTest
 expect_eq 'patterns' "$(gradle_args)" \
-  '--offline --stacktrace :app:testDebugUnitTest --tests *.InstinctDoorbellFlowTest --tests *Gemini* --tests com.example.FooTest'
+  '--offline --stacktrace :app:testDebugUnitTest --rerun --tests *.InstinctDoorbellFlowTest --tests *Gemini* --tests com.example.FooTest'
 for set in all advisory robolectric; do
   run INSTO_MAVEN_MIRROR=0 "$set"
-  want=':app:testDebugUnitTest'; [[ "$set" == all ]] || want+=" -PinstoTests=$set"
+  want=":app:testDebugUnitTest --rerun -PinstoTests=$set"
+  [[ "$set" != advisory ]] || want+=" --continue"
   expect_eq "$set" "$(gradle_args)" "$want"
 done
 run INSTO_MAVEN_MIRROR=0 isolated
 expect_eq 'isolated' "$(gradle_args)" \
-  '-I scripts/gradle/isolate-test-classes.init.gradle.kts --no-configuration-cache :app:testDebugUnitTest --rerun'
+  '-I scripts/gradle/isolate-test-classes.init.gradle.kts --no-configuration-cache :app:testDebugUnitTest --rerun -PinstoTests=all'
 run INSTO_MAVEN_MIRROR=0 FAKE_GRADLE_EXIT=3 jvm
 expect_eq 'gradle failure: exit' "$status" 3
 run INSTO_MAVEN_MIRROR=0 'GRADLE_ARGS=--offline' FAKE_GRADLE_EXIT=1 Foo
 expect_eq 'gradle failure with GRADLE_ARGS: exit' "$status" 1
+
+new_repo
+for suite in blocking advisory jvm robolectric all isolated FooTest; do
+  run INSTO_MAVEN_MIRROR=0 FAKE_EMPTY=1 "$suite"
+  expect_eq "$suite empty" "$status" 1
+  expect_out "$suite empty" "No test results"
+done
+run INSTO_MAVEN_MIRROR=0 blocking
+expect_eq 'blocking with a complete report' "$status" 0
+run INSTO_MAVEN_MIRROR=0 advisory
+expect_eq 'wrong suite' "$status" 1
+expect_out 'wrong suite' 'Unexpected (1)'
+touch -d '1 hour ago' "$repo/app/build/test-results/testDebugUnitTest/TEST-c.xml"
+run INSTO_MAVEN_MIRROR=0 FAKE_EMPTY=1 blocking
+expect_eq 'stale report' "$status" 1
+expect_out 'stale report' 'stale report'
 
 # 9. changed: documentation only runs nothing; Kotlin runs its tests; build files alone run the JVM tests.
 new_repo; echo doc >"$repo/NOTES.md"; run INSTO_MAVEN_MIRROR=0
@@ -279,7 +301,7 @@ mirror_down="> Could not GET 'https://maven-central.storage-download.googleapis.
 new_repo; reply 1 1 "$mirror_down"; reply 2 1 "$mirror_down"; run INSTO_MAVEN_MIRROR=1 jvm
 expect_eq 'mirror down: gradlew calls' "$(calls gradlew)" 2
 expect_out 'mirror down: hint' 'INSTO_MAVEN_MIRROR=0 uses Maven Central'
-expect_eq 'mirror down: still the mirror' "$(gradle_args)" "$mirror_flag :app:testDebugUnitTest -PinstoTests=jvm"
+expect_eq 'mirror down: still the mirror' "$(gradle_args)" "$mirror_flag :app:testDebugUnitTest --rerun -PinstoTests=jvm"
 # Code: a Kotlin error and a failing test (whose own output names a network exception) are not retried.
 new_repo; reply 1 1 $'e: file:///app/src/main/java/Foo.kt:3:5 Unresolved reference \'bar\'.\n> Task :app:compileDebugKotlin FAILED\nExecution failed for task \':app:compileDebugKotlin\'.'
 run INSTO_MAVEN_MIRROR=0 jvm

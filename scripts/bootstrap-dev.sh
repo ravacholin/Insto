@@ -49,7 +49,7 @@ robolectric_levels() {
 # The blocking classes (criticalAndroidTestClasses) first: they must pass anyway.
 robolectric_class_for() {
   local file
-  file=$({ sed -n '/criticalAndroidTestClasses = setOf(/,/)/s#.*"\(.*\)".*#app/src/test/java/\1.kt#p' app/build.gradle.kts
+  file=$({ awk '$1 == "blocking" {print "app/src/test/java/" $2 ".kt"}' app/src/test/test-tiers.txt
     grep -rl RobolectricTestRunner app/src/test | LC_ALL=C sort; } |
     xargs grep -lE "sdk ?= ?\[([0-9, ]*[^0-9])?$1([^0-9][0-9, ]*)?\]" 2>/dev/null | head -n 1)
   [[ -n "$file" ]] && echo "*.$(basename "$file" .kt)"

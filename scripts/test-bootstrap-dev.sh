@@ -19,11 +19,13 @@ new_repo() {
   repo="$work/repo$((++n))"
   mkdir -p "$repo/scripts" "$repo/bin" "$repo/gradle/wrapper" "$repo/app/src/test/java/com/example"
   cp "$src/scripts/test.sh" "$src/scripts/dev-env.sh" "$src/scripts/bootstrap-dev.sh" "$repo/scripts/"
+  cp "$src/scripts/summarize-android-tests.py" "$src/scripts/android_test_inventory.py" "$repo/scripts/"
   cp "$src/gradle/wrapper/gradle-wrapper.properties" "$repo/gradle/wrapper/"
   printf '[versions]\nokhttp = "4.12.0"\n' >"$repo/gradle/libs.versions.toml"
-  printf 'val criticalAndroidTestClasses = setOf(\n  "com/example/CriticalFlowTest",\n)\n  targetSdk = 36\n' \
-    >"$repo/app/build.gradle.kts"
-  printf '@RunWith(RobolectricTestRunner::class)\n@Config(sdk = [28])\nclass CriticalFlowTest\n' \
+  echo '  targetSdk = 36' >"$repo/app/build.gradle.kts"
+  echo 'blocking com/example/CriticalFlowTest' >"$repo/app/src/test/test-tiers.txt"
+  printf 'package com.example\nclass ProbeTest {\n  @Test fun ok() {}\n}\n' >"$repo/app/src/test/java/com/example/ProbeTest.kt"
+  printf 'package com.example\n@RunWith(RobolectricTestRunner::class)\n@Config(sdk = [28])\nclass CriticalFlowTest {\n  @Test fun check() {}\n}\n' \
     >"$repo/app/src/test/java/com/example/CriticalFlowTest.kt"
   printf '@RunWith(RobolectricTestRunner::class)\n@Config(sdk = [35, 36])\nclass OtherTest\n' \
     >"$repo/app/src/test/java/com/example/OtherTest.kt"
@@ -32,6 +34,11 @@ new_repo() {
 echo "\$*" >>"$repo/gradlew.log"
 if [[ " \$* " == *" --version "* ]]; then
   mkdir -p "\$GRADLE_USER_HOME/wrapper/dists/gradle-9.3.1-bin/x"; touch "\$GRADLE_USER_HOME/wrapper/dists/gradle-9.3.1-bin/x/gradle-9.3.1-bin.zip.ok"
+fi
+if [[ " \$* " == *" -PinstoTests=jvm "* ]]; then
+  echo '> Task :app:testDebugUnitTest'
+  mkdir -p app/build/test-results/testDebugUnitTest
+  echo '<testsuite name="com.example.ProbeTest" tests="1" failures="0" skipped="0" errors="0"><testcase classname="com.example.ProbeTest" name="ok"/></testsuite>' >app/build/test-results/testDebugUnitTest/TEST-probe.xml
 fi
 exit "\${FAKE_GRADLE_EXIT:-0}"
 EOF

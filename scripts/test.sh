@@ -6,7 +6,7 @@
 #   scripts/test.sh robolectric  only the Robolectric tests (the slow part)
 #   scripts/test.sh all          the whole unit-test suite
 #   scripts/test.sh ci           the blocking gate GitHub runs on every PR: checks, logic tests, debug APK and lint
-#   scripts/test.sh advisory     the non-blocking tests (Robolectric flows, source-scanning rules); CI only reports them
+#   scripts/test.sh advisory     remaining flows and source checks, failing on anything outside the baseline
 #   scripts/test.sh isolated     every test class in its own JVM: finds tests that depend on another class's leftovers
 #   scripts/test.sh core         Android-free tests without the Android SDK (scripts/test-phone-core.py)
 #   scripts/test.sh <Pattern>…   only matching test classes, e.g. InstinctDoorbellFlowTest '*Gemini*'
@@ -30,7 +30,7 @@
 # Gradle distribution, SDK, unavailable dependency or plugin), memory, or unknown. Only a transient infrastructure
 # failure (429, 5xx, a network error) is retried, once, after a wait that fits a budget of INSTO_RECOVERY_BUDGET
 # seconds (120; Retry-After when the log shows one). Code, memory and unknown failures are reported, never retried.
-# A cause retried in the last 10 minutes is not retried again. The exit code is always Gradle's.
+# A cause retried in the last 10 minutes is not retried again. Only a complete advisory run with known test failures can override a Gradle test failure.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -136,9 +136,10 @@ retried_recently() {
 
 gradle_once() {
   local status
+  touch "$gradle_started" || return 1
   set +e
   ./gradlew ${GRADLE_ARGS:-} "${gradle_flags[@]}" "$@" 2>&1 | tee "$last_log"
-  status=${PIPESTATUS[0]}
+  status=$?
   set -e
   return "$status"
 }
@@ -149,7 +150,6 @@ run_gradle() {
   local status=0 started=$SECONDS
   last_log=$(mktemp "${TMPDIR:-/tmp}/insto-gradle.XXXXXX")
   gradle_started=$last_log.start
-  touch "$gradle_started"
   gradle_once "$@" || status=$?
   [[ $status -eq 0 ]] && { forget_log; return 0; }
   classify_failure "$last_log"
@@ -180,7 +180,7 @@ run_gradle() {
     unknown) echo "scripts/test.sh: Gradle failed (exit $status) with no known cause in the log: not retried, and not assumed to be the network. Read the failure above." >&2 ;;
   esac
   echo "scripts/test.sh: full log in $last_log (after $((SECONDS - started)) s)." >&2
-  rm -f "$gradle_started"
+  [[ -n "${keep_log:-}" ]] || rm -f "$gradle_started"
   return "$status"
 }
 # A successful run's log goes, unless changed mode still has to read it (keep_log).
@@ -195,7 +195,27 @@ report_blocked() {
   } >&2
 }
 
-gradle() { run_gradle :app:testDebugUnitTest "$@"; }
+# Force just the test task. Compilation, resource processing and lint keep their caches.
+verified_tests() {
+  local suite=$1 status=0 outcome=success summary verdict=0
+  local -a verify=(--require-results) tasks=(:app:testDebugUnitTest --rerun)
+  shift
+  if [[ "$suite" != selected ]]; then
+    tasks+=("-PinstoTests=$suite")
+    verify+=(--suite "$suite")
+  fi
+  if [[ "$suite" == advisory ]]; then
+    verify+=(--baseline app/src/test/advisory-baseline.txt --fail-on-new)
+  fi
+  run_gradle_keep "${tasks[@]}" "$@" || { status=$?; outcome=failure; }
+  summary=$(python3 -I scripts/summarize-android-tests.py "${verify[@]}" --newer-than "$gradle_started" \
+    "Android tests ($suite)" "$outcome" "$last_log" app/build/test-results/testDebugUnitTest) || verdict=$?
+  echo "$summary"
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then echo "$summary" >>"$GITHUB_STEP_SUMMARY"; fi
+  if (( status != 0 && (status != 1 || verdict != 0) )); then return "$status"; fi
+  rm -f "$last_log" "$gradle_started"
+  return "$verdict"
+}
 
 # After a successful test run: whether tests ran now, were up to date, came from the build cache, or none matched.
 report_tests() {
@@ -278,6 +298,7 @@ change_kind() {
     gradle/libs.versions.toml) echo dependencies ;;
     scripts/*.sh|scripts/*/*.sh) echo bash ;;
     scripts/*.py|scripts/*/*.py) echo python ;;
+    app/src/test/test-tiers.txt|app/src/test/advisory-baseline.txt) echo ci-only ;;
     *.md|docs/*|*.txt|LICENSE*|metadata.json) echo docs ;;
     .github/*) echo ci-only ;;
     app/src/main/java/*.kt|app/src/test/java/*.kt) echo kotlin ;;
@@ -324,7 +345,7 @@ changed_mode() {
       python)
         case "$path" in
           scripts/test-phone-core.py|scripts/test-phone-core-download.py) checks+=('python3 -I scripts/test-phone-core-download.py') ;;
-          scripts/summarize-android-tests.py) checks+=('python3 -I scripts/test-summarize-android-tests.py') ;;
+          scripts/android_test_inventory.py|scripts/test-summarize-android-tests.py|scripts/summarize-android-tests.py) checks+=('python3 -I scripts/test-summarize-android-tests.py') ;;
         esac
         [[ -f "$path" ]] && checks+=("python3 -I -c 'import ast, sys; ast.parse(open(sys.argv[1]).read())' $path")
         ;;
@@ -398,24 +419,31 @@ vad_checksum() {
 # The fast checks of the workflow's `checks` job.
 ci_checks() {
   vad_checksum
+  python3 -I scripts/test-summarize-android-tests.py
+  bash scripts/test-test-sh.sh
+  bash scripts/test-bootstrap-dev.sh
   node scripts/test-bitacora-gs.js
   (cd relay/insto-webpush-relay && npm test)
 }
 
 case "$mode" in
-  all) pending="the whole unit-test suite"; gradle ;;
-  ci)
-    ci_checks
+  all) pending="the whole unit-test suite"; verified_tests all ;;
+  ci|blocking)
+    if [[ "$mode" == ci ]]; then ci_checks; fi
     pending="the blocking gate (logic tests, assembleDebug, lintDebug)"
-    # The workflow's blocking `test` job, task for task.
-    run_gradle --continue -PinstoTests=blocking testDebugUnitTest assembleDebug lintDebug
-    python3 scripts/summarize-android-tests.py --require-results 'Blocking Android checks' success /dev/null app/build/test-results/testDebugUnitTest
-    echo "scripts/test.sh ci: the blocking gate GitHub runs passed (advisory tests: scripts/test.sh advisory)." >&2
+    verified_tests blocking --continue :app:assembleDebug :app:lintDebug
     ;;
-  advisory) pending="the advisory tests"; gradle -PinstoTests=advisory ;;
-  jvm) pending="the JVM tests"; gradle -PinstoTests=jvm ;;
-  isolated) pending="the isolated run"; GRADLE_ARGS="${GRADLE_ARGS:-} -I scripts/gradle/isolate-test-classes.init.gradle.kts --no-configuration-cache" gradle --rerun ;;
-  robolectric) pending="the Robolectric tests"; gradle -PinstoTests=robolectric ;;
+  advisory)
+    pending="the advisory tests"
+    coverage=()
+    if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]]; then
+      coverage=(-PinstoCoverage :app:createDebugUnitTestCoverageReport)
+    fi
+    verified_tests advisory --continue "${coverage[@]}"
+    ;;
+  jvm) pending="the JVM tests"; verified_tests jvm ;;
+  isolated) pending="the isolated run"; GRADLE_ARGS="${GRADLE_ARGS:-} -I scripts/gradle/isolate-test-classes.init.gradle.kts --no-configuration-cache" verified_tests all ;;
+  robolectric) pending="the Robolectric tests"; verified_tests robolectric ;;
   core) python3 scripts/test-phone-core.py ;;
   gradle) shift; run_gradle "$@" ;;
   changed) changed_mode ;;
@@ -423,6 +451,6 @@ case "$mode" in
     args=()
     for pattern in "$@"; do args+=(--tests "$( [[ "$pattern" == *'*'* || "$pattern" == *.* ]] && echo "$pattern" || echo "*.$pattern")"); done
     pending="the tests $*"
-    gradle "${args[@]}"
+    verified_tests selected "${args[@]}"
     ;;
 esac

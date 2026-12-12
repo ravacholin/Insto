@@ -21,3 +21,4 @@ debug.keystore
 *.jks
 *.p12
 *.keystore
+__pycache__/
