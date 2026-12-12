@@ -149,8 +149,9 @@ class AssistActivity : ComponentActivity() {
   }
   /**
    * «Ampliar» (1.63.0): the panel stretches until it fills the screen and Inicio takes the same session, as it is: a
-   * listening, a recording, a written text, a request in progress, a card or a confirmation go on there. Never through
-   * [closePanel] or [finishPanel]'s release: nothing is cancelled, discarded or cleared, and no request runs again.
+   * written text, a request in progress, a card or a confirmation go on there. Never through [closePanel] or
+   * [finishPanel]'s release, and no request runs again. The one exception: a capture in progress (listening,
+   * recording, dictation) is discarded ([MainViewModel.discardCaptureForExpand]); Inicio records only from its mic.
    */
   private var unlockingForHome = false
 
@@ -177,6 +178,9 @@ class AssistActivity : ComponentActivity() {
   private fun handOffToHome() {
     if (closer.closing || handingOff || viewModel.surfaceDialogOpen()) return
     handingOff = true
+    // Inicio never goes on with the pill's capture: what was being recorded is discarded, and the microphone there
+    // starts only from its own button.
+    viewModel.discardCaptureForExpand()
     session?.beginHandoff(AssistantSession.Surface.HOME)
     lifecycleScope.launch(AndroidUiDispatcher.Main) {
       val resumed = lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)

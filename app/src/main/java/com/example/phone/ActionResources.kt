@@ -45,6 +45,9 @@ object ActionResources {
     Reservation(command, keys).also { reservation -> keys.forEach { owners[it] = reservation } }
   }
 
+  /** Tests only: a reservation another test class left held (a failed run, a readback never closed) goes. */
+  @androidx.annotation.VisibleForTesting internal fun forgetForTest() = synchronized(lock) { owners.clear() }
+
   internal const val BUSY_MESSAGE = "Ese ajuste tiene otra acción en curso. Esperá a que termine."
   internal fun busy() = PhoneActionResult(BUSY_MESSAGE, outcome = PhoneActionOutcome.REJECTED)
 

@@ -8,7 +8,9 @@ import android.net.Uri
 import android.os.Vibrator
 import android.provider.Settings
 import androidx.test.core.app.ApplicationProvider
+import org.junit.After
 import org.junit.Assert.*
+import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -19,6 +21,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class PlatformActionExecutorTest {
   private val app get()=ApplicationProvider.getApplicationContext<Application>()
+  /** [ActionResources] is process-wide: a «volume» left held by another class answered «busy» here, by run order. */
+  @Before fun freeResources() = ActionResources.forgetForTest()
+  @After fun releaseResources() = ActionResources.forgetForTest()
   @Test fun missingNotificationAccessIsALocalPermissionResult() {
     val result=PhoneActionExecutor(app).execute(PhoneCommand.Platform(PlatformAction.NOTIFICATION_LIST))
     assertEquals(PhoneActionOutcome.NEEDS_INPUT,result.outcome)
