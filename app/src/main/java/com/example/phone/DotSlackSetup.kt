@@ -152,7 +152,7 @@ object DotSlackSetup {
   }
 
   /** The probe's text file, in the thread of [probe]'s message. The file is written to the cache and deleted after. */
-  private fun uploadProbe(app: Context, slack: SlackApi, channel: String, probe: DotEchoProbe): SlackError? {
+  private fun uploadProbe(app: Context, slack: SlackPort, channel: String, probe: DotEchoProbe): SlackError? {
     val file = java.io.File(app.cacheDir, DotEcho.fileName(probe))
     return try {
       file.writeText(DotEcho.fileContent(probe))

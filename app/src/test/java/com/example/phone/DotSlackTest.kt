@@ -118,14 +118,16 @@ class DotSlackTest {
     assertFalse(after.uncertain)
   }
 
-  @Test fun `a long request takes its parts in order, escaped`() {
-    val long = item(text = List(400) { "renglón $it & más" }.joinToString("\n"))
+  @Test fun `a long request queued before 1_74_0 takes its parts in order, escaped`() {
+    val long = item(text = List(400) { "renglón $it & más" }.joinToString("\n")).copy(chunked = true)
     val parts = DotOutboxPolicy.parts(long)
     assertTrue(parts > 1)
     var current = long
-    repeat(parts) { current = DotOutboxPolicy.partSent(current, "t$it") }
+    repeat(parts) { current = DotOutboxPolicy.partSent(current, "180000000$it.000100") }
     assertEquals(DotOutboxItem.State.SENT, current.state)
-    assertEquals("t0", current.ts)
+    assertEquals("1800000000.000100", current.ts)
+    // 1.74.0: the same text queued now is one message.
+    assertEquals(1, DotOutboxPolicy.parts(long.copy(chunked = false)))
   }
 
   @Test fun `429 waits what Slack asked, other errors back off, and requests expire in 30 minutes`() {

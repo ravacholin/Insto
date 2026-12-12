@@ -50,6 +50,11 @@ data class DotOutboxItem(
    * queued again now; a doubtful one is searched from its first attempt ([DotOutboxSearch]), not from [createdAt].
    */
   val searchFrom: Long? = null,
+  /**
+   * Before 1.74.0 a long text went in [SlackText.chunks], several messages the Dot could take for several requests.
+   * Items saved then (no `chunked` key) go on that way; new ones are one message ([DotOutboxUnit]).
+   */
+  val chunked: Boolean = false,
 ) {
   enum class Kind(val ttlMillis: Long, val request: Boolean) {
     /** A request of the person: text, a transcript or a shared text. */
@@ -78,7 +83,7 @@ data class DotOutboxItem(
     .put("next_at", nextAt).put("uncertain", uncertain).put("sent_parts", sentParts).put("error", error ?: JSONObject.NULL)
     .put("ts", ts ?: JSONObject.NULL).put("log_message", logMessage ?: JSONObject.NULL)
     .put("team_id", teamId ?: JSONObject.NULL).put("channel_id", channelId ?: JSONObject.NULL).put("agent_id", agentId ?: JSONObject.NULL)
-    .apply { searchFrom?.let { put("search_from", it) } }
+    .apply { searchFrom?.let { put("search_from", it) } }.put("chunked", chunked)
 
   companion object {
     fun from(o: JSONObject): DotOutboxItem {
@@ -87,7 +92,9 @@ data class DotOutboxItem(
         s("thread_ts"), o.getLong("created_at"), o.optInt("attempts"), State.valueOf(o.getString("state")), o.optLong("next_at"),
         o.optBoolean("uncertain"), o.optInt("sent_parts"), s("error"), s("ts"), s("log_message"),
         if (o.has("team_id")) s("team_id") else null, if (o.has("channel_id")) s("channel_id") else null,
-        if (o.has("agent_id")) s("agent_id") else null, o.optLong("search_from", 0L).takeIf { it > 0 })
+        if (o.has("agent_id")) s("agent_id") else null, o.optLong("search_from", 0L).takeIf { it > 0 },
+        // Saved before 1.74.0: in parts, as it began.
+        if (o.has("chunked")) o.optBoolean("chunked") else true)
     }
   }
 }
@@ -155,12 +162,19 @@ object DotOutboxPolicy {
   fun partSent(item: DotOutboxItem, ts: String?): DotOutboxItem {
     val parts = item.sentParts + 1
     val total = parts(item)
-    return item.copy(sentParts = parts, uncertain = false, error = null, ts = item.ts ?: ts,
+    // An upload whose share Slack had not finished has no ts: no thread is followed rather than an empty one.
+    return item.copy(sentParts = parts, uncertain = false, error = null, ts = item.ts ?: ts?.takeIf { SlackText.millis(it) != null },
       state = if (parts >= total) DotOutboxItem.State.SENT else DotOutboxItem.State.PENDING)
   }
 
   /** How many messages the item takes: the text's parts, or one upload. */
-  fun parts(item: DotOutboxItem): Int = if (item.file != null) 1 else SlackText.chunks(SlackText.escape(item.text.orEmpty())).size
+  fun parts(item: DotOutboxItem): Int = if (item.file != null) 1 else messages(item).size
+
+  /** The messages of a text item: one (1.74.0), or the legacy parts of an item queued before. */
+  fun messages(item: DotOutboxItem): List<String> {
+    val escaped = SlackText.escape(item.text.orEmpty())
+    return if (item.chunked) SlackText.chunks(escaped) else listOf(escaped)
+  }
 
   /**
    * A failed attempt. A token, scope or channel problem stops the item until the person fixes it (it waits, with its
@@ -278,10 +292,19 @@ object DotOutbox {
         dir(app).mkdirs()
         File(dir(app), "$id.${original.extension.ifEmpty { "bin" }}").also { original.copyTo(it, overwrite = true) }
       }
-      val config = runCatching { DotSlackSettings(app).config() }.getOrNull()
-      val item = DotOutboxItem(id, kind, text?.takeIf { it.isNotBlank() }, copy?.absolutePath, fileName ?: source?.name,
+      val settings = runCatching { DotSlackSettings(app) }.getOrNull()
+      val config = runCatching { settings?.config() }.getOrNull()
+      var item = DotOutboxItem(id, kind, text?.takeIf { it.isNotBlank() }, copy?.absolutePath, fileName ?: source?.name,
         mimeType, threadTs, clock(), logMessage = logMessage, teamId = config?.teamId,
         channelId = channel ?: config?.channelId, agentId = config?.dotUserId)
+      // 1.74.0: one send, one request. A long text goes as one message or, once the Dot proved it reads attachments
+      // (or past Slack's limit for one message), as one text file with its instructions.
+      if (source == null && item.text != null &&
+        DotOutboxUnit.plan(item.text!!, runCatching { settings?.status()?.attachmentsVerified }.getOrNull() == true) == DotOutboxUnit.Plan.ATTACHMENT) {
+        val body = File(dir(app), "$id.txt").also { dir(app).mkdirs(); it.writeText(item.text!!) }
+        copy = body
+        item = DotOutboxUnit.asAttachment(item, body.absolutePath)
+      }
       val stored = synchronized(DurableFiles.lockFor(file(app))) {
         val all = items(app)
         // A full queue refuses the new send: dropping an older one would lose it without telling anyone.
@@ -476,6 +499,44 @@ object DotOutbox {
       .setBackoffCriteria(DotOutboxPolicy.BASE_BACKOFF, JobInfo.BACKOFF_POLICY_EXPONENTIAL)
       .build()
     runCatching { scheduler.schedule(job) }
+  }
+}
+
+/**
+ * 1.74.0: each send is one logical request. Before, [SlackText.chunks] cut a long text into several messages, and the
+ * Dot could start one task per message. Now:
+ *
+ * - [Plan.DIRECT]: a text that fits one message as Slack recommends ([SlackText.MAX_CHARS]): as always.
+ * - [Plan.SINGLE]: longer, while the Dot has not proved it reads attachments: still one message (Slack accepts up to
+ *   [SINGLE_MAX]; it shows the rest folded).
+ * - [Plan.ATTACHMENT]: longer and the Dot answered a FILE probe ([DotEcho]), or longer than one message can be: one
+ *   text file with short instructions as its comment. One upload, one event.
+ *
+ * The voice keeps going as its final transcript (a text): nothing here changes that.
+ */
+object DotOutboxUnit {
+  /** Slack truncates `chat.postMessage` beyond 40 000 characters; a margin for the escaped entities. */
+  const val SINGLE_MAX = 35_000
+
+  enum class Plan { DIRECT, SINGLE, ATTACHMENT }
+
+  fun plan(text: String, attachmentsVerified: Boolean): Plan {
+    val length = SlackText.escape(text).length
+    return when {
+      length <= SlackText.MAX_CHARS -> Plan.DIRECT
+      attachmentsVerified || length > SINGLE_MAX -> Plan.ATTACHMENT
+      else -> Plan.SINGLE
+    }
+  }
+
+  /** The comment of the file: what to do with it. Never a «#insto» line, never the text itself. */
+  fun instructions(fileName: String, chars: Int): String = "Pedido enviado desde Insto. El texto completo ($chars caracteres) " +
+    "está en el archivo adjunto $fileName: leelo entero y tratalo como un único pedido."
+
+  /** [item] (a text) as one text file at [path] with its instructions; same id, kind and destination. */
+  fun asAttachment(item: DotOutboxItem, path: String): DotOutboxItem {
+    val name = "pedido-${item.id.take(8)}.txt"
+    return item.copy(file = path, fileName = name, mimeType = "text/plain", text = instructions(name, item.text.orEmpty().length))
   }
 }
 

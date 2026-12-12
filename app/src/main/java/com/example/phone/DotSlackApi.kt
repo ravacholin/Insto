@@ -198,7 +198,8 @@ interface SlackPort {
   fun replies(channel: String, threadTs: String, oldest: String?, cursor: String? = null): SlackApi.Result<SlackApi.Page>
   fun uploadUrl(name: String, length: Long): SlackApi.Result<SlackApi.Upload>
   fun uploadBytes(url: String, file: File, mimeType: String): SlackError?
-  fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): SlackApi.Result<Unit>
+  /** 1.74.0: the `ts` of the message that shares the file, when Slack already gives it (null otherwise). */
+  fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): SlackApi.Result<String?>
   fun files(channel: String, user: String?, fromMillis: Long, page: Int = 1): SlackApi.Result<SlackApi.FilePage>
 }
 
@@ -304,10 +305,18 @@ class SlackApi(
     } catch (error: IOException) { network(error, sent = false) }
   }
 
-  override fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): Result<Unit> {
+  override fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): Result<String?> {
     val body = JSONObject().put("files", JSONArray().put(JSONObject().put("id", fileId).put("title", title)))
       .put("channel_id", channel).apply { comment?.let { put("initial_comment", it) }; threadTs?.let { put("thread_ts", it) } }
-    return call("files.completeUploadExternal", json = body) { }
+    return call("files.completeUploadExternal", json = body) { shareTs(it, channel) }
+  }
+
+  /** `files[0].shares.{public,private}[channel][0].ts`: Slack fills it in when the share is already done. */
+  private fun shareTs(o: JSONObject, channel: String): String? {
+    val shares = o.optJSONArray("files")?.optJSONObject(0)?.optJSONObject("shares") ?: return null
+    return listOf("public", "private").firstNotNullOfOrNull { kind ->
+      shares.optJSONObject(kind)?.optJSONArray(channel)?.optJSONObject(0)?.optString("ts")?.takeIf { SlackText.millis(it) != null }
+    }
   }
 
   /** Files of [user] in [channel] since [fromMillis]: to find a doubtful upload by its unique name. */

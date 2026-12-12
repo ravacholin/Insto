@@ -46,7 +46,8 @@ object DotOutboxSender {
   }
 
   private fun postPart(slack: SlackPort, channel: String, item: DotOutboxItem): DotOutboxPolicy.Result {
-    val parts = SlackText.chunks(SlackText.escape(item.text.orEmpty()))
+    // 1.74.0: one message per send (DotOutboxUnit); only items queued before it go on in parts.
+    val parts = DotOutboxPolicy.messages(item)
     val part = parts.getOrNull(item.sentParts) ?: return DotOutboxPolicy.Result.Sent(item.ts.orEmpty())
     return when (val sent = slack.post(channel, part, item.partId(item.sentParts), item.threadTs)) {
       is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent(sent.value)
@@ -66,7 +67,7 @@ object DotOutboxSender {
     }
     val comment = item.text?.let { SlackText.escape(it).take(SlackText.MAX_CHARS) }
     return when (val done = slack.completeUpload(target.fileId, item.fileName ?: item.uploadName, channel, comment, item.threadTs)) {
-      is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent("")
+      is SlackApi.Result.Ok -> DotOutboxPolicy.Result.Sent(done.value.orEmpty())
       is SlackApi.Result.Err -> DotOutboxPolicy.Result.Failed(done.error)
     }
   }
