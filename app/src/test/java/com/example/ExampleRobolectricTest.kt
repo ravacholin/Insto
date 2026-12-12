@@ -8,12 +8,7 @@ import androidx.compose.ui.test.performTouchInput
 import androidx.test.core.app.ApplicationProvider
 import com.example.assist.ArmedActionMode
 import com.example.assist.AutoSendCoordinator
-import com.example.context.ContextRoutingEngine
-import com.example.data.AssistantActivationMode
-import com.example.data.AssistantPreferences
-import com.example.data.ContextRuleConfig
 import com.example.data.OrbHoldBehavior
-import com.example.data.PinnedContact
 import com.example.data.WhatsAppFlavor
 import com.example.ui.RecordingUiState
 import com.example.ui.components.PingOrb
@@ -297,31 +292,5 @@ class ExampleRobolectricTest {
 
     AutoSendCoordinator.disarm()
     assertFalse(AutoSendCoordinator.isArmedFor("com.whatsapp"))
-  }
-
-  @Test
-  fun `ContextRoutingEngine applies night window rule`() {
-    val context = ApplicationProvider.getApplicationContext<Context>()
-    val primary = PinnedContact("Alex", "+15550001111")
-    val prefs =
-      AssistantPreferences(
-        pinnedContact = primary,
-        activationMode = AssistantActivationMode.INSTANT_OPEN_CHAT,
-        contextRule =
-          ContextRuleConfig(
-            switchToVoiceInCarOrBluetooth = false,
-            nightWindowEnabled = true,
-            nightStartHour = 21,
-            nightEndHour = 7,
-          ),
-      )
-
-    val nightRoute = ContextRoutingEngine.resolveRoute(context, prefs, hourOfDay = 23)
-    assertEquals(AssistantActivationMode.INSTANT_RECORD_AUDIO, nightRoute.activationMode)
-    assertEquals("Night Window · Voice", nightRoute.activeContextLabel)
-
-    val dayRoute = ContextRoutingEngine.resolveRoute(context, prefs, hourOfDay = 14)
-    assertEquals(AssistantActivationMode.INSTANT_OPEN_CHAT, dayRoute.activationMode)
-    assertNull(dayRoute.activeContextLabel)
   }
 }

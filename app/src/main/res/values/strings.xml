@@ -14,7 +14,6 @@
     <string name="home_settings">Ajustes</string>
     <string name="home_talk_to_insto">Hablar con Insto</string>
     <string name="home_talk_to_insto_hint">Abre el panel: pedí algo del teléfono o consultá a tu agente</string>
-    <string name="home_whatsapp_shortcut_title">Atajo a WhatsApp</string>
     <string name="home_health_badge">Salud: %1$d</string>
     <string name="home_health_badge_description">El Centro de salud encontró %1$d problemas. Abrir ajustes.</string>
     <string name="home_ready_all">Todo listo</string>
@@ -38,8 +37,6 @@
     </plurals>
     <string name="home_instinct_last">Última: %1$s</string>
     <string name="home_instinct_last_none">Todavía no ejecutó ninguna acción</string>
-    <string name="home_car_mode">Modo auto</string>
-    <string name="home_car_mode_description">Modo auto o Bluetooth activo</string>
     <string name="contact_label_target">CONTACTO DE WHATSAPP</string>
     <string name="contact_label_none">SIN CONTACTO FIJADO</string>
     <string name="contact_choose">Elegí un contacto de WhatsApp</string>
@@ -142,7 +139,6 @@
     <string name="overlay_discard_confirm">Descartar</string>
     <string name="overlay_discard_keep">Seguir</string>
     <string name="overlay_big_mic">Hablar</string>
-    <string name="overlay_car_mode">Modo auto · tocá el micrófono y hablá</string>
 
     <!-- Botón flotante -->
     <string name="pill_description">Insto · botón flotante. Tocá para abrir el asistente.</string>

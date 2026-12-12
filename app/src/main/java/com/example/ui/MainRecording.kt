@@ -8,9 +8,6 @@ import com.example.audio.EyesFreeFeedbackManager
 import com.example.audio.VoiceRecorderManager
 import com.example.data.AssistantPreferences
 import com.example.data.PingActionType
-import com.example.whatsapp.DispatchResult
-import com.example.whatsapp.WhatsAppDispatcher
-import com.example.assist.PingAutoSendAccessibilityService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,8 +20,8 @@ import kotlinx.coroutines.withContext
 /**
  * The home screen's recording (the orb, not the floating panel): start, the amplitude bars, cancel, and stop and send.
  * Since 1.67.0 it sends to the agent on Slack: the recording is transcribed with the panel's chain and the text goes
- * as a message; without a transcript the audio itself is uploaded. While driving with a driving contact it is that
- * person's WhatsApp, as before. It writes the view model's own [recordingState] and [bannerState], launches in its
+ * as a message; without a transcript the audio itself is uploaded (1.73.0: always; the driving contact's WhatsApp is
+ * gone with the driving mode). It writes the view model's own [recordingState] and [bannerState], launches in its
  * [viewModelScope], and its jobs are still cancelled by [MainViewModel.onCleared].
  */
 internal class MainRecording(
@@ -34,7 +31,6 @@ internal class MainRecording(
   private val recordingState: MutableStateFlow<RecordingUiState>,
   private val bannerState: MutableStateFlow<Pair<String?, Boolean>>,
   private val livePreferences: () -> AssistantPreferences,
-  private val liveContact: (AssistantPreferences) -> com.example.data.PinnedContact?,
   private val log: (PingActionType, String, Int?, String) -> Unit,
   /** The panel's transcription chain; null when nothing usable came out. */
   private val transcribe: suspend (java.io.File) -> String? = { null },
@@ -70,7 +66,7 @@ internal class MainRecording(
       return false
     }
 
-    if (liveContact(prefs) == null && !com.example.phone.AgentTransport.current.configured(app)) {
+    if (!com.example.phone.AgentTransport.current.configured(app)) {
       EyesFreeFeedbackManager.playErrorCue(app, prefs.eyesFreeAudioCues)
       bannerState.value = com.example.phone.AgentDelivery.NOT_CONFIGURED to true
       return false
@@ -171,65 +167,7 @@ internal class MainRecording(
           return@launch
         }
 
-        val contact = liveContact(prefs)
-        if (contact == null) {
-          onComplete(sendToAgent(recordedAudio, prefs, elapsedSec))
-          return@launch
-        }
-
-        // Automatic Send only with the same checks as the floating panel: this chat (name and number) and this exact
-        // recording. Without a connected Accessibility service (or with an unverifiable AMR fallback) the share opens
-        // unarmed, as before, and the banner asks for the Send tap.
-        val autoSend = com.example.assist.MainAudioSendPolicy.autoSend(
-          accessibilityEnabled = PingAutoSendAccessibilityService.isEnabled(application),
-          accessibilityConnected = PingAutoSendAccessibilityService.isConnected(),
-          fileName = recordedAudio.file.name,
-        )
-
-        com.example.phone.ActionRepeatMemory.markOther()
-        val dispatchResult =
-          WhatsAppDispatcher.sendWhatsAppAudio(
-            context = application,
-            phoneNumber = contact.phoneNumber,
-            audioFile = recordedAudio.file,
-            preferredFlavor = prefs.preferredFlavor,
-            isAutoSendServiceEnabled = autoSend,
-            boomerangReturn = prefs.boomerangReturnEnabled,
-            mimeType = recordedAudio.mimeType,
-            recipientName = contact.displayName.takeIf { autoSend },
-          )
-
-        recordingState.value = RecordingUiState.Idle
-
-        val success =
-          when (dispatchResult) {
-            is DispatchResult.AudioDispatched -> {
-              if (!dispatchResult.autoSendArmed) {
-                EyesFreeFeedbackManager.playSentCue(application, prefs.eyesFreeAudioCues)
-              }
-              val status =
-                when {
-                  dispatchResult.autoSendArmed -> "Auto-sending ${elapsedSec}s audio"
-                  dispatchResult.usedChooserFallback -> "Choose app to send ${elapsedSec}s audio"
-                  else -> "Audio de ${elapsedSec}s listo en WhatsApp: tocá Enviar para mandarlo."
-                }
-              logAction(
-                type = PingActionType.AUDIO_SENT,
-                contactName = contact.displayName,
-                durationSeconds = elapsedSec,
-                statusLabel = status,
-              )
-              bannerState.value = status to false
-              true
-            }
-            is DispatchResult.Error -> {
-              EyesFreeFeedbackManager.playErrorCue(application, prefs.eyesFreeAudioCues)
-              bannerState.value = dispatchResult.message to true
-              false
-            }
-            else -> false
-          }
-        onComplete(success)
+        onComplete(sendToAgent(recordedAudio, prefs, elapsedSec))
       }
   }
 

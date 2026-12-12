@@ -44,7 +44,7 @@ class InicioNavigationTest {
             InicioScreen(viewModel = vm,
               host = remember { AssistSurfaceHost({}, {}, {}, {}, {}, {}, {}) },
               ownerId = "test", hasMic = remember { mutableStateOf(true) }, autoSendEnabled = false,
-              motion = remember { PanelMotion(expanded = 1f) }, simpleMode = false, canCollapse = false,
+              motion = remember { PanelMotion(expanded = 1f) }, canCollapse = false,
               onCollapse = {}, onOpenSettings = {}, resumed = 1, tabRequest = destination)
           }
         }

@@ -155,7 +155,6 @@ fun InicioScreen(
   hasMic: MutableState<Boolean>,
   autoSendEnabled: Boolean,
   motion: PanelMotion,
-  simpleMode: Boolean,
   /** Inicio was reached from the pill: a swipe down from the top (or back) returns there. */
   canCollapse: Boolean,
   onCollapse: () -> Unit,
@@ -227,7 +226,6 @@ fun InicioScreen(
     hasMic = hasMic,
     autoSendEnabled = autoSendEnabled,
     autoFocusText = false,
-    simpleMode = simpleMode,
     motion = motion,
     layout = PanelLayout.FULL,
     fullHeader = {
@@ -334,13 +332,12 @@ private fun InicioAssistantSurface(
   hasMic: MutableState<Boolean>,
   autoSendEnabled: Boolean,
   autoFocusText: Boolean,
-  simpleMode: Boolean,
   motion: PanelMotion,
   layout: PanelLayout,
   fullHeader: @Composable () -> Unit,
   fullContent: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-  AssistSurface(viewModel, assistant.value, host, ownerId, hasMic, autoSendEnabled, autoFocusText, simpleMode,
+  AssistSurface(viewModel, assistant.value, host, ownerId, hasMic, autoSendEnabled, autoFocusText,
     motion, layout, fullHeader = fullHeader, fullContent = fullContent)
 }
 

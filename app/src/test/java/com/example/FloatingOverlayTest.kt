@@ -58,13 +58,13 @@ class FloatingOverlayTest {
     composeRule.runOnIdle { assertTrue(instinctOpened) }
   }
 
-  @Test fun pillOpensHomeFromItsIconAndTopEdgeInSimpleMode() {
+  @Test fun pillOpensHomeFromItsIconAndTopEdge() {
     var opened = 0
     composeRule.setContent {
       PingAssistTheme {
         Box(Modifier.size(width = 320.dp, height = 540.dp)) {
           AssistOverlayScreen(FloatingAssistantState(contactName = "Contacto con un nombre muy largo de Instinct"),
-            true, true, {}, {}, {}, {}, {}, simpleMode = true, onExpand = { opened++ })
+            true, true, {}, {}, {}, {}, {}, onExpand = { opened++ })
         }
       }
     }

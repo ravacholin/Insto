@@ -106,10 +106,7 @@ internal fun AssistantSettingsScreen(
   onToggleEyesFreeCues: (Boolean) -> Unit,
   onTestAudioCue: () -> Unit,
   onToggleBoomerangReturn: (Boolean) -> Unit,
-  onToggleCarBtAutoVoice: (Boolean) -> Unit,
   onToggleNightWindow: (Boolean) -> Unit,
-  onEditDrivingContactClick: () -> Unit,
-  onClearDrivingContact: () -> Unit,
   onSetDefaultAssistantClick: () -> Unit,
   onClearLogs: () -> Unit,
   healthIssues: Int,
@@ -348,21 +345,9 @@ internal fun AssistantSettingsScreen(
       },
     )),
     SettingsGroup("Conducción y sonido", listOf(
-      SettingsEntry("driving", "Modo auto y Bluetooth",
-        if (prefs.contextRule.switchToVoiceInCarOrBluetooth) "Voz en el auto: activa" else "Voz en el auto: desactivada") {
-        SettingsSwitch("Modo de voz en el auto o con Bluetooth", prefs.contextRule.switchToVoiceInCarOrBluetooth,
-          onToggleCarBtAutoVoice, "Da prioridad a la grabación de voz cuando detecta el modo auto o audio Bluetooth.")
-        HorizontalDivider()
-        Text("Contacto al conducir", style = MaterialTheme.typography.titleMedium)
-        SettingsDescription(prefs.contextRule.drivingContact?.displayName?.let { "$it, por WhatsApp." }
-          ?: if (migrated) "Se le manda a $agent por Slack." else "Se usa el contacto fijado.")
-        OutlinedButton(onClick = onEditDrivingContactClick) {
-          Text(if (prefs.contextRule.drivingContact == null) "Elegir contacto" else "Cambiar contacto")
-        }
-        if (prefs.contextRule.drivingContact != null) {
-          TextButton(onClick = onClearDrivingContact) { Text(if (migrated) "Mandarle a $agent" else "Usar contacto fijado") }
-        }
-        HorizontalDivider()
+      // 1.73.0: the driving mode (car mode or Bluetooth, with its contact) is gone; only the return to navigation stays.
+      SettingsEntry("driving", "Volver a la navegación",
+        if (prefs.boomerangReturnEnabled) "Volver a Maps o Waze: activo" else "Volver a Maps o Waze: desactivado") {
         SettingsSwitch("Volver a Maps o Waze", prefs.boomerangReturnEnabled, onToggleBoomerangReturn,
           "Vuelve a la navegación después de enviar una nota de voz. Requiere el servicio de Accesibilidad.")
       },

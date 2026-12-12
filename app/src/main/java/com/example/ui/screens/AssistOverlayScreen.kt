@@ -68,7 +68,6 @@ import androidx.compose.material3.AlertDialog
 import com.example.ui.theme.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import com.example.ui.theme.Button
-import com.example.ui.theme.FilledIconButton
 import com.example.ui.theme.FilledTonalButton
 import com.example.ui.theme.FilledTonalIconButton
 import com.example.ui.theme.IconToggleButton
@@ -205,8 +204,6 @@ fun AssistOverlayScreen(
   onInstinctLocalAction: () -> Unit = {},
   onOpenRecent: () -> Unit = {},
   recentCallbacks: com.example.ui.components.RecentActionsCallbacks = com.example.ui.components.RecentActionsCallbacks(),
-  /** Car or Bluetooth audio: big microphone, fewer controls. */
-  simpleMode: Boolean = false,
   /** A few of the person's learned phrases, offered next to the built-in examples. */
   learnedPhrases: List<String> = emptyList(),
   /** «Deshacer» on the result card. */
@@ -586,7 +583,7 @@ fun AssistOverlayScreen(
           // La franja «Ahora» (1.44.0): one line above the chips, at rest; in the car only its first thing.
           // In Inicio «Ahora» has its own section, open.
           if (!full && idleControls && state.recent == null && state.instinctChoice == null && !state.needsConfirmation && state.now.isNotEmpty()) {
-            com.example.ui.components.NowStripView(state.now, state.nowExpanded, extras.now, single = simpleMode)
+            com.example.ui.components.NowStripView(state.now, state.nowExpanded, extras.now)
           }
           if (suggesting) {
             SuggestionsRow(
@@ -676,7 +673,6 @@ fun AssistOverlayScreen(
           state = state,
           phase = phase,
           hasAudioPermission = hasAudioPermission,
-          simpleMode = simpleMode,
           onRetry = when {
             state.mode == FloatingMode.AUDIO_READY && !busy -> onSend
             state.workflowCanRetry && idleControls -> onRetryWorkflow
@@ -700,7 +696,7 @@ fun AssistOverlayScreen(
           ComposerState.of(phase, typed = state.text.isNotBlank(), focused = textFocused),
           level = { floatingLevel?.value ?: state.amplitude }, reduced = reducedMotion,
           modifier = Modifier.block(2))
-        // Always there: the car mode only makes the microphone bigger, it never takes the keyboard away.
+        // Always there: the keyboard is never taken away.
         // 1.42.0: Insto's own field (Material's outlined field, built the same way) whose outline traces itself on focus.
         run {
           com.example.ui.components.TracedTextField(
@@ -747,7 +743,6 @@ fun AssistOverlayScreen(
           recording = recording,
           listening = listening,
           canSend = canSend,
-          simpleMode = simpleMode,
           reducedMotion = reducedMotion,
           onAttach = { focus.clearFocus(); keyboard?.hide(); onAttach() },
           onScreenshot = onScreenshot,
@@ -1181,7 +1176,6 @@ private fun StatusSpace(
   state: FloatingAssistantState,
   phase: AssistPhase?,
   hasAudioPermission: Boolean,
-  simpleMode: Boolean,
   onRetry: (() -> Unit)?,
   onConfigureContact: (() -> Unit)?,
   modifier: Modifier = Modifier,
@@ -1210,7 +1204,6 @@ private fun StatusSpace(
     FloatingMode.SENDING -> state.status ?: stringResource(R.string.overlay_mode_sending)
     FloatingMode.AUDIO_READY -> stringResource(R.string.overlay_mode_audio_ready)
     FloatingMode.IDLE -> when {
-      simpleMode -> stringResource(R.string.overlay_car_mode)
       hasAudioPermission -> stringResource(R.string.overlay_mode_idle)
       else -> stringResource(R.string.overlay_mode_idle_no_mic)
     }
@@ -1449,7 +1442,6 @@ private fun InputRow(
   recording: Boolean,
   listening: Boolean,
   canSend: Boolean,
-  simpleMode: Boolean,
   reducedMotion: Boolean,
   onAttach: () -> Unit,
   onScreenshot: () -> Unit,
@@ -1463,19 +1455,9 @@ private fun InputRow(
   val micEnabled = !busy && !recording && !listening && state.attachment == null
   // The microphone becomes «Enviar» once there is written text.
   val showMic = state.text.isBlank() || state.screenshotSelected
-  // Car mode: the same controls, with a big microphone on top.
-  val bigMic = simpleMode && showMic && !state.screenshotSelected
-  val role = primaryRole(state, canSend, simpleMode)
+  val role = primaryRole(state, canSend)
   // One block for the opening cascade (1.42.0); the same 12 dp as the panel's column between its two rows.
   Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    if (bigMic) {
-      Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        FilledIconButton(
-          onClick = onMicrophone, enabled = micEnabled, shape = MaterialTheme.shapes.large,
-          modifier = Modifier.size(112.dp).voiceLightOrigin(micAnchor).testTag("overlay_microphone"),
-        ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone), modifier = Modifier.size(52.dp)) }
-      }
-    }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
       horizontalArrangement = Arrangement.spacedBy(8.dp)) {
       if (!state.screenshotSelected) {
@@ -1508,7 +1490,7 @@ private fun InputRow(
         }
       }
       // With the microphone as the primary button, the small one would only repeat it.
-      if (showMic && !bigMic && role != PrimaryRole.TALK) {
+      if (showMic && role != PrimaryRole.TALK) {
         FilledTonalIconButton(
           onClick = onMicrophone, enabled = micEnabled,
           modifier = Modifier.size(48.dp).voiceLightOrigin(micAnchor).testTag("overlay_microphone"),
@@ -1526,15 +1508,15 @@ internal enum class PrimaryRole { TALK, DONE, RETRY, SEND_SCREENSHOT, SEND }
 
 /**
  * The primary button's job. The microphone takes it only with nothing to send, nothing being captured or worked on,
- * no capture selected and outside car mode (which has its own big microphone).
+ * and no capture selected.
  */
-internal fun primaryRole(state: FloatingAssistantState, canSend: Boolean, simpleMode: Boolean): PrimaryRole {
+internal fun primaryRole(state: FloatingAssistantState, canSend: Boolean): PrimaryRole {
   val capturing = state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING
   return when {
     capturing -> PrimaryRole.DONE
     state.mode == FloatingMode.AUDIO_READY -> PrimaryRole.RETRY
     state.screenshotSelected -> PrimaryRole.SEND_SCREENSHOT
-    !canSend && !simpleMode && state.mode != FloatingMode.SENDING && state.text.isBlank() -> PrimaryRole.TALK
+    !canSend && state.mode != FloatingMode.SENDING && state.text.isBlank() -> PrimaryRole.TALK
     else -> PrimaryRole.SEND
   }
 }

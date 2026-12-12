@@ -4,12 +4,7 @@ import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.media.AudioDeviceCallback
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import androidx.core.net.toUri
-import android.os.Handler
-import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.phone.*
@@ -22,7 +17,6 @@ import com.example.assist.AssistantRoleHelper
 import com.example.assist.PingAssistWidgetProvider
 import com.example.assist.PingAutoSendAccessibilityService
 import com.example.assist.ShortcutHelper
-import com.example.audio.EyesFreeFeedbackManager
 import com.example.assist.ScreenCapture
 import com.example.assist.ScreenshotFiles
 import com.example.audio.FloatingAudioCapture
@@ -49,7 +43,6 @@ import com.example.data.PingActionType
 import com.example.data.VoiceRecordingMode
 import com.example.data.VolumeKeyTrigger
 import com.example.data.WhatsAppFlavor
-import com.example.whatsapp.DispatchResult
 import com.example.whatsapp.InstalledWhatsAppInfo
 import com.example.whatsapp.WhatsAppDispatcher
 import java.util.UUID
@@ -104,13 +97,7 @@ data class SystemIntegrationState(
 data class PingAssistUiState(
   val preferences: AssistantPreferences = AssistantPreferences(),
   val effectiveRoute: EffectiveContextRoute =
-    EffectiveContextRoute(
-      contact = null,
-      activationMode = AssistantActivationMode.TAP_CHAT_HOLD_AUDIO,
-      activeContextLabel = null,
-      isCarOrBluetoothActive = false,
-      connectedAudioDeviceName = null,
-    ),
+    EffectiveContextRoute(activationMode = AssistantActivationMode.TAP_CHAT_HOLD_AUDIO, activeContextLabel = null),
   val recordingState: RecordingUiState = RecordingUiState.Idle,
   val systemState: SystemIntegrationState = SystemIntegrationState(),
   val statusBanner: String? = null,
@@ -315,11 +302,6 @@ class MainViewModel @JvmOverloads constructor(
    */
   private fun livePreferences(): AssistantPreferences = preferencesCache.current ?: uiState.value.preferences
 
-  /**
-   * The person the route sends to by WhatsApp now: the driving contact while driving (1.67.0). Null means the agent,
-   * on Slack.
-   */
-  private fun liveContact(prefs: AssistantPreferences) = ContextRoutingEngine.resolveRoute(getApplication(), prefs).contact
   private val vocabularyHints = VocabularyHintProvider(application, learnedPhrases)
   private val remoteTranscriber = audioTranscriber ?: GroqTranscriber(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
@@ -3859,40 +3841,26 @@ class MainViewModel @JvmOverloads constructor(
 
   /** The home screen's recording ([MainRecording]); its jobs are still cancelled in [onCleared]. */
   private val mainRecording = MainRecording(application, viewModelScope, recorder, recordingState, bannerState,
-    livePreferences = { livePreferences() }, liveContact = { liveContact(it) },
+    livePreferences = { livePreferences() },
     log = { type, contactName, durationSeconds, statusLabel -> logAction(type, contactName, durationSeconds, statusLabel) },
     transcribe = { file -> this.audioTranscriber.transcribe(file) })
   private var amplitudeJob: Job? by mainRecording::amplitudeJob
   private var stopDispatchJob: Job? by mainRecording::stopDispatchJob
   private var dynamicSessionJob: Job? by mainRecording::dynamicSessionJob
   private var holdSessionJob: Job? by mainRecording::holdSessionJob
-  private var audioCallback: AudioDeviceCallback? = null
 
   init {
     // A waiting proposal is shown as soon as the request in progress ends, whatever ended it.
     viewModelScope.launch { floatingState.collect { if (proposals.waitingProposals.isNotEmpty()) proposals.presentWaitingProposal() } }
-    val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    val callback =
-      object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-          contextRefreshTick.value = System.currentTimeMillis()
-        }
-
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-          contextRefreshTick.value = System.currentTimeMillis()
-        }
-      }
-    audioCallback = callback
-    audioManager?.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
   }
 
   /**
-   * Preferences with their route. The route asks AudioManager and UiModeManager, so it is resolved only when the
-   * preferences or the context change (not on every recording tick) and off the main thread, with the parsing.
+   * Preferences with their route. 1.73.0: the route reads only the preferences and the hour (the night window), so it
+   * changes with the preferences or [refreshSystemStatus], never with an audio device coming or going.
    */
   private val routedPreferences =
     combine(repository.preferencesFlow, contextRefreshTick) { prefs, _ ->
-        prefs to ContextRoutingEngine.resolveRoute(getApplication(), prefs)
+        prefs to ContextRoutingEngine.resolveRoute(prefs)
       }
       .flowOn(Dispatchers.Default)
 
@@ -3935,8 +3903,6 @@ class MainViewModel @JvmOverloads constructor(
 
   fun markMicPermissionPrompted() = settings.markMicPermissionPrompted()
   fun savePinnedContact(name: String, phone: String) = settings.savePinnedContact(name, phone)
-  fun saveDrivingContact(name: String, phone: String) = settings.saveDrivingContact(name, phone)
-  fun clearDrivingContact() = settings.clearDrivingContact()
   fun setActivationMode(mode: AssistantActivationMode) = settings.setActivationMode(mode)
   fun setOrbHoldBehavior(behavior: OrbHoldBehavior) = settings.setOrbHoldBehavior(behavior)
   fun setPreferredFlavor(flavor: WhatsAppFlavor) = settings.setPreferredFlavor(flavor)
@@ -3945,7 +3911,6 @@ class MainViewModel @JvmOverloads constructor(
   fun setFloatingPillMode(mode: FloatingPillMode) = settings.setFloatingPillMode(mode)
   fun setEyesFreeAudioCues(enabled: Boolean) = settings.setEyesFreeAudioCues(enabled)
   fun setBoomerangReturn(enabled: Boolean) = settings.setBoomerangReturn(enabled)
-  fun setCarBtAutoVoice(enabled: Boolean) = settings.setCarBtAutoVoice(enabled)
   fun setNightWindowEnabled(enabled: Boolean) = settings.setNightWindowEnabled(enabled)
 
   fun testEyesFreeCue() = settings.testEyesFreeCue(uiState.value.preferences.eyesFreeAudioCues)
@@ -3953,23 +3918,9 @@ class MainViewModel @JvmOverloads constructor(
   fun clearLogs() = settings.clearLogs()
 
   /**
-   * «Abrir el chat»: the driving contact's WhatsApp while driving, otherwise the agent's Slack DM (1.67.0).
-   * @param freshPrefs pass freshly loaded preferences when calling right after launch, before
-   *   [uiState] has had time to emit real data.
+   * «Abrir el chat»: the agent's Slack DM (1.67.0; 1.73.0 without the driving contact's WhatsApp).
    */
-  fun openAgentChat(freshPrefs: AssistantPreferences? = null): Boolean {
-    val prefs = freshPrefs ?: livePreferences()
-    // While driving with a driving contact, the shortcut stays that person's WhatsApp chat (unchanged).
-    liveContact(prefs)?.let { contact ->
-      val result = WhatsAppDispatcher.openWhatsAppChat(getApplication(), contact.phoneNumber, prefs.preferredFlavor)
-      if (result is DispatchResult.Error) {
-        EyesFreeFeedbackManager.playErrorCue(getApplication(), prefs.eyesFreeAudioCues)
-        bannerState.value = result.message to true
-        return false
-      }
-      logAction(PingActionType.OPEN_CHAT, contact.displayName, null, "Chat abierto")
-      return true
-    }
+  fun openAgentChat(): Boolean {
     val agent = com.example.phone.AgentIdentity.name(getApplication())
     if (!com.example.phone.AgentTransport.current.openChat(getApplication())) {
       bannerState.value = com.example.phone.AgentDelivery.NOT_CONFIGURED to true
@@ -4015,9 +3966,6 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   override fun onCleared() {
-    val audioManager =
-      getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    audioCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
     holdSessionJob?.cancel()
     dynamicSessionJob?.cancel()
     stopDispatchJob?.cancel()

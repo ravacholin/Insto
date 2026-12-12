@@ -77,7 +77,7 @@ data class NowStripActions(
  * La franja «Ahora» (1.44.0): one compact line («Ahora · Timer 4:12 · No molestar hasta 18:30 · 2 pendientes»); a touch
  * opens one row per thing with its one-touch action. The timer's seconds roll ([RollingDigits]); the clock ticks only
  * while a timer is shown, and only for the drawing: TalkBack hears one stable line without the seconds, and no node
- * comes or goes on a tick. [single]: in the car or with Bluetooth audio, only the first thing. Nothing: nothing drawn.
+ * comes or goes on a tick. Nothing: nothing drawn.
  */
 @Composable
 fun NowStripView(
@@ -85,7 +85,6 @@ fun NowStripView(
   expanded: Boolean,
   actions: NowStripActions,
   modifier: Modifier = Modifier,
-  single: Boolean = false,
   enabled: Boolean = true,
   flat: Boolean = false,
 ) {
@@ -94,8 +93,8 @@ fun NowStripView(
   val reduced = rememberReducedMotion()
   // 1.55.0: a timer's row stays for its flash at zero, then goes as before. Not with reduced motion.
   val linger = if (reduced) 0L else ROW_FLASH_MILLIS.toLong()
-  val shown = NowStrip.live(items, now).let { if (single) it.take(1) else it }
-  val rows = NowStrip.rows(items, now, linger).let { if (single) it.take(1) else it }
+  val shown = NowStrip.live(items, now)
+  val rows = NowStrip.rows(items, now, linger)
   val ticking = rows.any { it.kind == NowStrip.Kind.TIMER && it.paused == null || it.kind == NowStrip.Kind.STOPWATCH && it.since != null }
   LaunchedEffect(ticking, rows) {
     while (ticking) {
@@ -111,7 +110,7 @@ fun NowStripView(
   val spokenLine = "Ahora: " + segments.joinToString(", ") { it.text }
   var discarding by remember { mutableStateOf<NowStrip.Item?>(null) }
   // «Regla del tiempo» (1.49.0): not in the car, not with reduced motion, and only with something drawable.
-  val ruled = !single && !reduced && NowRuler.horizon(shown, now) != null
+  val ruled = !reduced && NowRuler.horizon(shown, now) != null
   // A touch on the ruler: the row it points at flashes once (its id and a counter, so the same row can flash again).
   var flash by remember { mutableStateOf<Pair<String, Int>?>(null) }
   Surface(

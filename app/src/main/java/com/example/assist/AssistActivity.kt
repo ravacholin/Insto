@@ -37,7 +37,6 @@ import com.example.speech.GroqSettingsActivity
 import com.example.MainActivity
 import com.example.data.AssistantPreferencesCache
 import com.example.context.SharedTextIntents
-import com.example.context.ContextRoutingEngine
 import com.example.ui.AssistantSession
 import com.example.ui.MainViewModel
 import com.example.ui.screens.PanelMotion
@@ -247,18 +246,13 @@ class AssistActivity : ComponentActivity() {
     )
     window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     if (intent?.action == ACTION_OPEN_CHAT) {
-      // Decided without blocking: immediate when preferences are loaded, otherwise once the first value arrives.
-      // Nothing is drawn meanwhile, so no screen shows stale or default preferences.
-      lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) {
-        val prefs = AssistantPreferencesCache.of(this@AssistActivity).awaitCurrent()
-        // The driving contact by WhatsApp while driving; otherwise the agent's Slack DM. Without either, Ajustes → Agente.
-        if (!viewModel.openAgentChat(prefs)) {
-          startActivity(Intent(this@AssistActivity, MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
-            .putExtra(MainActivity.EXTRA_SETTINGS_TARGET, com.example.ui.screens.SettingsKeys.AGENT))
-        }
-        finishPanel()
+      // The agent's Slack DM (1.73.0: no preference decides it any more); without it, Ajustes → Agente. Nothing is drawn.
+      if (!viewModel.openAgentChat()) {
+        startActivity(Intent(this@AssistActivity, MainActivity::class.java)
+          .putExtra(MainActivity.EXTRA_OPEN_SETTINGS, true)
+          .putExtra(MainActivity.EXTRA_SETTINGS_TARGET, com.example.ui.screens.SettingsKeys.AGENT))
       }
+      finishPanel()
       return
     }
     session?.acquire(ownerId, AssistantSession.Surface.PILL)
@@ -323,21 +317,14 @@ class AssistActivity : ComponentActivity() {
         // While the panel leaves by itself it keeps showing what it showed (1.42.0).
         val state = frozenState ?: live
         val gemini = remember { com.example.phone.GeminiSettings(this@AssistActivity) }
-        // Car or Bluetooth audio: simple panel with a big microphone. Read once per panel; routing is unchanged.
         val preferencesCache = remember { AssistantPreferencesCache.of(this@AssistActivity) }
         var openKeyboardWithAssistant by remember { mutableStateOf<Boolean?>(null) }
-        var carMode by remember {
-          mutableStateOf(preferencesCache.current
-            ?.let { ContextRoutingEngine.resolveRoute(this@AssistActivity, it).isCarOrBluetoothActive } == true)
-        }
         LaunchedEffect(Unit) {
-          val prefs = preferencesCache.awaitCurrent()
-          carMode = ContextRoutingEngine.resolveRoute(this@AssistActivity, prefs).isCarOrBluetoothActive
-          openKeyboardWithAssistant = prefs.openKeyboardWithAssistant
+          openKeyboardWithAssistant = preferencesCache.awaitCurrent().openKeyboardWithAssistant
         }
-        // While driving, listening starts at once instead of waiting on the Gemini setup prompt. Never over the history.
+        // Never over the history.
         var showGeminiSetup by androidx.compose.runtime.saveable.rememberSaveable {
-          mutableStateOf(!historyOnly && !fromHome && !carMode && gemini.shouldPromptSetup())
+          mutableStateOf(!historyOnly && !fromHome && gemini.shouldPromptSetup())
         }
         val setupShownAtLaunch = remember { showGeminiSetup }
         val workflowActiveAtLaunch = remember { state.workflowActive }
@@ -362,7 +349,6 @@ class AssistActivity : ComponentActivity() {
           standardAssist = standardAssist,
           screenInteractiveAtLaunch = screenInteractiveAtLaunch,
           historyOnly = historyOnly,
-          carMode = carMode,
           launchedForProposal = launchedForProposal,
           workflowActive = workflowActiveAtLaunch || state.workflowActive,
           showGeminiSetup = setupShownAtLaunch || showGeminiSetup,
@@ -470,7 +456,6 @@ class AssistActivity : ComponentActivity() {
           hasMic = hasMic,
           autoSendEnabled = autoSendEnabled,
           autoFocusText = autoFocusText,
-          simpleMode = carMode,
           motion = panelMotion,
           onExpand = ::expandToHome,
         )

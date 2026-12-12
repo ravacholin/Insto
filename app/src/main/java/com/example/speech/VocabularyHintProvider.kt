@@ -53,8 +53,7 @@ internal class VocabularyHintProvider(
     val contacts = if (includeContacts) {
       // 1.67.0: after the move the agent's name is its Dot's (from memory, no disk on this thread), not the contact's.
       val agent = com.example.phone.AgentIdentity.current.takeIf { it != com.example.phone.AgentIdentity.LEGACY }
-      listOfNotNull(agent ?: prefs.pinnedContact?.let { contact -> contact.displayName.takeUnless { it == contact.phoneNumber } },
-        prefs.contextRule.drivingContact?.let { contact -> contact.displayName.takeUnless { it == contact.phoneNumber } })
+      listOfNotNull(agent ?: prefs.pinnedContact?.let { contact -> contact.displayName.takeUnless { it == contact.phoneNumber } })
     } else emptyList()
     val options = Options(prefs.groqVocabularyEnabled, includeContacts, contacts)
     if (options != lastOptions) {

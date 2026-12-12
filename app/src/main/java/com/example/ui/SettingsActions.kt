@@ -37,20 +37,6 @@ internal class SettingsActions(
     }
   }
 
-  fun saveDrivingContact(name: String, phone: String) {
-    scope.launch {
-      repository.saveDrivingContact(name, phone)
-      banner("Driving contact updated.", false)
-    }
-  }
-
-  fun clearDrivingContact() {
-    scope.launch {
-      repository.clearDrivingContact()
-      banner("Using primary contact while driving.", false)
-    }
-  }
-
   fun setActivationMode(mode: AssistantActivationMode) { scope.launch { repository.setActivationMode(mode) } }
   fun setOrbHoldBehavior(behavior: OrbHoldBehavior) { scope.launch { repository.setOrbHoldBehavior(behavior) } }
   fun setPreferredFlavor(flavor: WhatsAppFlavor) { scope.launch { repository.setPreferredFlavor(flavor) } }
@@ -59,7 +45,6 @@ internal class SettingsActions(
   fun setFloatingPillMode(mode: FloatingPillMode) { scope.launch { repository.setFloatingPillMode(mode) } }
   fun setEyesFreeAudioCues(enabled: Boolean) { scope.launch { repository.setEyesFreeAudioCues(enabled) } }
   fun setBoomerangReturn(enabled: Boolean) { scope.launch { repository.setBoomerangReturn(enabled) } }
-  fun setCarBtAutoVoice(enabled: Boolean) { scope.launch { repository.setCarBtAutoVoice(enabled) } }
   fun setNightWindowEnabled(enabled: Boolean) { scope.launch { repository.setNightWindowEnabled(enabled) } }
   fun clearLogs() { scope.launch { repository.clearLogs() } }
 

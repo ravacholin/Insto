@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import androidx.datastore.core.DataMigration
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -15,15 +16,45 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 private val Context.assistantDataStore: DataStore<Preferences> by
-  preferencesDataStore(name = "ping_assist_prefs")
+  preferencesDataStore(name = "ping_assist_prefs", produceMigrations = { listOf(RetiredPreferences.migration) })
+
+/**
+ * 1.73.0: the driving mode (car mode or Bluetooth audio, with a WhatsApp «contacto de conducción») is gone. Its keys
+ * are removed once, before the first read, and the pill's «only in the car or with Bluetooth» becomes «off» (what it
+ * did without either). Every other key is left exactly as it was. Idempotent: with nothing retired, nothing is written.
+ */
+internal object RetiredPreferences {
+  const val PILL_KEY = "floating_pill_mode"
+  const val RETIRED_PILL_MODE = "CAR_OR_BLUETOOTH_ONLY"
+  // Never read again, and not part of a backup.
+  private val booleanKey = booleanPreferencesKey("car_bt_auto_voice")
+  private val stringKeys = listOf(stringPreferencesKey("driving_contact_name"), stringPreferencesKey("driving_contact_phone"))
+  private val pillKey = stringPreferencesKey(PILL_KEY)
+
+  fun needed(prefs: Preferences): Boolean =
+    booleanKey in prefs || stringKeys.any { it in prefs } || prefs[pillKey] == RETIRED_PILL_MODE
+
+  fun apply(prefs: Preferences): Preferences {
+    if (!needed(prefs)) return prefs
+    val out = prefs.toMutablePreferences()
+    out.remove(booleanKey)
+    stringKeys.forEach { out.remove(it) }
+    if (out[pillKey] == RETIRED_PILL_MODE) out[pillKey] = FloatingPillMode.OFF.name
+    return out.toPreferences()
+  }
+
+  val migration = object : DataMigration<Preferences> {
+    override suspend fun shouldMigrate(currentData: Preferences) = needed(currentData)
+    override suspend fun migrate(currentData: Preferences) = apply(currentData)
+    override suspend fun cleanUp() = Unit
+  }
+}
 
 class AssistantPreferencesRepository(private val context: Context) {
 
   private object Keys {
     val CONTACT_NAME = stringPreferencesKey("contact_name")
     val CONTACT_PHONE = stringPreferencesKey("contact_phone")
-    val DRIVING_CONTACT_NAME = stringPreferencesKey("driving_contact_name")
-    val DRIVING_CONTACT_PHONE = stringPreferencesKey("driving_contact_phone")
     val ACTIVATION_MODE = stringPreferencesKey("activation_mode")
     val ORB_HOLD_BEHAVIOR = stringPreferencesKey("orb_hold_behavior")
     val WHATSAPP_FLAVOR = stringPreferencesKey("whatsapp_flavor")
@@ -33,7 +64,6 @@ class AssistantPreferencesRepository(private val context: Context) {
     val EYES_FREE_CUES = booleanPreferencesKey("eyes_free_cues")
     val BOOMERANG_RETURN = booleanPreferencesKey("boomerang_return")
     val MIC_PROMPTED_ONCE = booleanPreferencesKey("mic_prompted_once")
-    val CAR_BT_AUTO_VOICE = booleanPreferencesKey("car_bt_auto_voice")
     val NIGHT_WINDOW_ENABLED = booleanPreferencesKey("night_window_enabled")
     val NIGHT_START_HOUR = intPreferencesKey("night_start_hour")
     val NIGHT_END_HOUR = intPreferencesKey("night_end_hour")
@@ -70,22 +100,6 @@ class AssistantPreferencesRepository(private val context: Context) {
     context.assistantDataStore.edit { prefs ->
       prefs[Keys.CONTACT_NAME] = trimmedName
       prefs[Keys.CONTACT_PHONE] = trimmedPhone
-    }
-  }
-
-  suspend fun saveDrivingContact(displayName: String, phoneNumber: String) {
-    val trimmedName = displayName.trim().ifEmpty { phoneNumber.trim() }
-    val trimmedPhone = phoneNumber.trim()
-    context.assistantDataStore.edit { prefs ->
-      prefs[Keys.DRIVING_CONTACT_NAME] = trimmedName
-      prefs[Keys.DRIVING_CONTACT_PHONE] = trimmedPhone
-    }
-  }
-
-  suspend fun clearDrivingContact() {
-    context.assistantDataStore.edit { prefs ->
-      prefs.remove(Keys.DRIVING_CONTACT_NAME)
-      prefs.remove(Keys.DRIVING_CONTACT_PHONE)
     }
   }
 
@@ -130,10 +144,6 @@ class AssistantPreferencesRepository(private val context: Context) {
 
   suspend fun markMicPermissionPrompted() {
     context.assistantDataStore.edit { prefs -> prefs[Keys.MIC_PROMPTED_ONCE] = true }
-  }
-
-  suspend fun setCarBtAutoVoice(enabled: Boolean) {
-    context.assistantDataStore.edit { prefs -> prefs[Keys.CAR_BT_AUTO_VOICE] = enabled }
   }
 
   suspend fun setNightWindowEnabled(enabled: Boolean) {
@@ -267,12 +277,11 @@ class AssistantPreferencesRepository(private val context: Context) {
     /** Stable names and types of the user configuration a backup carries. */
     val BACKUP_KEYS: Map<String, BackupType> = linkedMapOf(
       "contact_name" to BackupType.STRING, "contact_phone" to BackupType.STRING,
-      "driving_contact_name" to BackupType.STRING, "driving_contact_phone" to BackupType.STRING,
       "activation_mode" to BackupType.STRING, "orb_hold_behavior" to BackupType.STRING,
       "whatsapp_flavor" to BackupType.STRING, "voice_recording_mode" to BackupType.STRING,
       "volume_key_trigger" to BackupType.STRING, "floating_pill_mode" to BackupType.STRING,
       "eyes_free_cues" to BackupType.BOOLEAN, "boomerang_return" to BackupType.BOOLEAN,
-      "car_bt_auto_voice" to BackupType.BOOLEAN, "night_window_enabled" to BackupType.BOOLEAN,
+      "night_window_enabled" to BackupType.BOOLEAN,
       "night_start_hour" to BackupType.INT, "night_end_hour" to BackupType.INT,
       "groq_vocabulary" to BackupType.BOOLEAN, "groq_pinned_contact_hints" to BackupType.BOOLEAN,
       "groq_whisper_model_choice" to BackupType.STRING, "groq_language_auto" to BackupType.BOOLEAN,
@@ -293,18 +302,6 @@ class AssistantPreferencesRepository(private val context: Context) {
         PinnedContact(
           displayName = name?.takeIf { it.isNotBlank() } ?: phone,
           phoneNumber = phone,
-        )
-      } else {
-        null
-      }
-
-    val drivingName = prefs[Keys.DRIVING_CONTACT_NAME]
-    val drivingPhone = prefs[Keys.DRIVING_CONTACT_PHONE]
-    val drivingContact =
-      if (!drivingPhone.isNullOrBlank()) {
-        PinnedContact(
-          displayName = drivingName?.takeIf { it.isNotBlank() } ?: drivingPhone,
-          phoneNumber = drivingPhone,
         )
       } else {
         null
@@ -342,8 +339,6 @@ class AssistantPreferencesRepository(private val context: Context) {
 
     val contextRule =
       ContextRuleConfig(
-        switchToVoiceInCarOrBluetooth = prefs[Keys.CAR_BT_AUTO_VOICE] ?: true,
-        drivingContact = drivingContact,
         nightWindowEnabled = prefs[Keys.NIGHT_WINDOW_ENABLED] ?: false,
         nightStartHour = prefs[Keys.NIGHT_START_HOUR] ?: 21,
         nightEndHour = prefs[Keys.NIGHT_END_HOUR] ?: 7,

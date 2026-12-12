@@ -1,3 +1,21 @@
+# Insto 1.73.0
+
+Versión Android 105. Sin modo Bluetooth, trabajo en segundo plano ordenado, «Ahora» por fuente y preferencias que se
+recuperan solas.
+
+- **Integridad:** 1.71.0 (#259) y 1.72.0 (#260) se habían fusionado en ramas apiladas después de que #258 entrara a
+  `main`, así que nunca llegaron. Se incorporaron: `ActionTrace` ya no tiene `hint()`/`claim()`; cada fila del
+  historial recibe explícito el pedido (`req-…`) y la sesión.
+- **Se fue el modo de conducción** (modo auto o audio Bluetooth): ya no cambia la activación, no hay «contacto de
+  conducción» por WhatsApp, ni panel simple con micrófono grande, ni botón flotante «solo en el auto o con
+  Bluetooth». El orbe, el widget y «Abrir el chat» van siempre al agente por Slack. Al actualizar, las tres claves del
+  modo se borran una vez y el botón flotante en ese modo queda apagado (lo que hacía sin auto ni Bluetooth); el resto
+  de la configuración no cambia. Un respaldo viejo se restaura igual, sin esas claves. Siguen el horario nocturno,
+  «Volver a Maps o Waze», los auriculares, el micrófono y las órdenes de Bluetooth del teléfono.
+
+Pruebas: `ExampleUnitTest` (ruta solo por horario y migración de claves), `ConfigurationBackupManagerTest` (respaldo
+anterior a 1.73.0), JVM.
+
 # Insto 1.72.0
 
 Versión Android 104. Gemini Live: fin del habla con el texto, sin cortar colas, y medido.
