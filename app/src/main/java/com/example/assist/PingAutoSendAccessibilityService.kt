@@ -85,7 +85,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private var fullscreenCheck: Runnable? = null
   @Volatile private var foregroundIsFullscreen = false
 
-  @Volatile private var captureWindowVersion = 0L
   @Volatile private var checkingScreenshot: String? = null
   private var screenshotPermission: Boolean? = null
 
@@ -112,10 +111,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     val windowChange = type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
     if (windowChange) scheduleFullscreenCheck()
     val pkg = event.packageName?.toString()
-    // The bubble's scale animation emits subtree changes. The privacy scan already excludes its overlay.
-    val externalContentChange = pkg != packageName &&
-      (type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED || type == AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED)
-    if (checkingScreenshot != null && (windowChange || externalContentChange)) captureWindowVersion++
 
     if (pkg == null) return
     if (pkg == ChatGptComposer.PACKAGE && ChatGptHandoff.pending != null) {
@@ -760,67 +755,62 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private fun openFloatingAssistant(record: Boolean = false): Boolean =
     launchPanel(this, if (record) AssistActivity.ACTION_RECORD_AUDIO else Intent.ACTION_ASSIST)
 
-  private fun captureBeforePanel(id: String, transparentWindow: Boolean, open: (android.graphics.Bitmap?) -> Unit) {
-    val windowVersion = captureWindowVersion
-    var candidate: android.graphics.Bitmap? = null
+  /**
+   * Takes the screenshot right before the panel opens. No privacy scan of the screen: only the person's own choices
+   * are honoured (capture on open turned off, apps they excluded), so a heavy or changing screen still gets its image.
+   */
+  private fun captureBeforePanel(id: String, open: (android.graphics.Bitmap?) -> Unit) {
+    var done = false
     val timeout = Runnable {
+      if (done) return@Runnable
+      done = true
       if (checkingScreenshot == id) checkingScreenshot = null
-      candidate?.recycle()
-      candidate = null
       open(null)
     }
     ScreenCapture.handler.postDelayed(timeout, ScreenCapture.remainingMs(id))
-    fun unchanged() = ScreenCapture.waiting(id) && captureWindowVersion == windowVersion
-    fun complete(allowed: Boolean = false) {
+    fun complete(image: android.graphics.Bitmap?) {
       ScreenCapture.handler.removeCallbacks(timeout)
       if (checkingScreenshot == id) checkingScreenshot = null
-      val image = candidate
-      candidate = null
-      if (allowed && unchanged() && ScreenCapture.unlocked(this)) open(image)
-      else {
+      if (done) {
         image?.recycle()
-        open(null)
+        return
       }
-    }
-    fun verifyWindow(after: (Boolean) -> Unit) {
-      serviceScope.launch(Dispatchers.IO) {
-        val allowed = runCatching {
-          val settings = ScreenshotSettings(this@PingAutoSendAccessibilityService)
-          if (!settings.enabled() || !unchanged()) false
-          else {
-            val displays = windowsOnAllDisplays
-            try {
-              ScreenCapture.permits(displays[android.view.Display.DEFAULT_DISPLAY].orEmpty(), packageName,
-                settings.excludedPackages(), transparentWindow, ::unchanged)
-            } finally {
-              for (i in 0 until displays.size()) {
-                @Suppress("DEPRECATION")
-                displays.valueAt(i).forEach { it.recycle() }
-              }
-            }
-          }
-        }.getOrDefault(false)
-        kotlinx.coroutines.withContext(Dispatchers.Main.immediate) { after(allowed) }
-      }
+      done = true
+      open(image)
     }
     checkingScreenshot = id
-    verifyWindow { allowed ->
-      if (!allowed || !unchanged() || !ScreenCapture.unlocked(this)) return@verifyWindow complete()
-      try {
-        takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
-          override fun onSuccess(result: ScreenshotResult) {
-            candidate = result.hardwareBuffer.use { buffer ->
-              if (!unchanged()) null
-              else runCatching { android.graphics.Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) }.getOrNull()
+    serviceScope.launch(Dispatchers.IO) {
+      val allowed = runCatching {
+        val settings = ScreenshotSettings(this@PingAutoSendAccessibilityService)
+        settings.enabled() && run {
+          val displays = windowsOnAllDisplays
+          try {
+            ScreenCapture.permits(displays[android.view.Display.DEFAULT_DISPLAY].orEmpty(), packageName,
+              settings.excludedPackages())
+          } finally {
+            for (i in 0 until displays.size()) {
+              @Suppress("DEPRECATION")
+              displays.valueAt(i).forEach { it.recycle() }
             }
-            if (candidate == null || connectedInstance !== this@PingAutoSendAccessibilityService) complete()
-            else verifyWindow(::complete)
           }
+        }
+      }.getOrDefault(false)
+      kotlinx.coroutines.withContext(Dispatchers.Main.immediate) {
+        if (!allowed || !ScreenCapture.waiting(id)) return@withContext complete(null)
+        try {
+          takeScreenshot(android.view.Display.DEFAULT_DISPLAY, mainExecutor, object : TakeScreenshotCallback {
+            override fun onSuccess(result: ScreenshotResult) {
+              val image = result.hardwareBuffer.use { buffer ->
+                runCatching { android.graphics.Bitmap.wrapHardwareBuffer(buffer, result.colorSpace) }.getOrNull()
+              }
+              complete(image)
+            }
 
-          override fun onFailure(errorCode: Int) = complete()
-        })
-      } catch (_: RuntimeException) {
-        complete()
+            override fun onFailure(errorCode: Int) = complete(null)
+          })
+        } catch (_: RuntimeException) {
+          complete(null)
+        }
       }
     }
   }
@@ -1261,7 +1251,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     internal fun launchPanel(
       context: Context,
       action: String,
-      transparentWindow: Boolean = false,
       capture: Boolean = true,
       waitMs: Long = ScreenCapture.WAIT_MS,
       shouldOpen: () -> Boolean = { true },
@@ -1304,7 +1293,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       if (capture && service?.screenshotPermission == true &&
         service.checkingScreenshot == null && ScreenCapture.waiting(id) && !ScreenCapture.panelVisible &&
         ScreenCapture.unlocked(context)) {
-        service.captureBeforePanel(id, transparentWindow) { open(it) }
+        service.captureBeforePanel(id) { open(it) }
         return true
       }
       return open(null)

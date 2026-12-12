@@ -3,13 +3,10 @@ package com.example.assist
 import android.app.KeyguardManager
 import android.content.Context
 import android.graphics.Bitmap
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.text.InputType
-import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -74,66 +71,22 @@ internal object ScreenCapture {
       context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
 
   /**
-   * Only window identity and Android's sensitivity indicators are read. Inspect all visible app windows since the
-   * image contains the entire display. Stop early, and fail closed when an app window cannot be inspected.
+   * Only the person's own exclusions are honoured: no scan of the screen's content, no sensitive-field check, and a
+   * window that cannot be read is no reason to skip the image. False only when a visible window belongs to an app
+   * they excluded.
    */
-  @Suppress("DEPRECATION")
   fun permits(
     windows: List<AccessibilityWindowInfo>,
     ownPackage: String,
     excluded: Set<String>,
-    transparentLauncher: Boolean,
-    stillWaiting: () -> Boolean,
   ): Boolean {
-    var appFound = false
-    var launcherAllowed = transparentLauncher
-    var remainingNodes = 800
-    fun safe(node: AccessibilityNodeInfo, depth: Int): Boolean {
-      try {
-        if (--remainingNodes < 0 || depth > 40 || !stillWaiting()) return false
-        if (node.isVisibleToUser && (node.isPassword || passwordInput(node.inputType) ||
-            Build.VERSION.SDK_INT >= 34 && node.isAccessibilityDataSensitive)) return false
-        for (index in 0 until node.childCount) {
-          if (!stillWaiting()) return false
-          val child = node.getChild(index) ?: return false
-          if (!safe(child, depth + 1)) return false
-        }
-        return true
-      } finally {
-        node.recycle()
-      }
-    }
-
+    if (excluded.isEmpty()) return true
     for (window in windows) {
-      if (!stillWaiting()) return false
-      val application = window.type == AccessibilityWindowInfo.TYPE_APPLICATION
-      val root = window.root ?: if (application || window.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD)
-        return false else continue
-      val pkg = root.packageName?.toString()
-      if (pkg == ownPackage && (window.type == AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY ||
-          application && window.isFocused && launcherAllowed)) {
-        if (application) launcherAllowed = false
-        root.recycle()
-        continue
-      }
-      if (pkg == null || pkg == ownPackage || pkg in excluded) {
-        root.recycle()
-        return false
-      }
-      if (application) appFound = true
-      if (!safe(root, 0)) return false
+      @Suppress("DEPRECATION")
+      val root = window.root ?: continue
+      val pkg = try { root.packageName?.toString() } finally { @Suppress("DEPRECATION") root.recycle() }
+      if (pkg != null && pkg != ownPackage && pkg in excluded) return false
     }
-    return appFound
-  }
-
-  private fun passwordInput(inputType: Int): Boolean {
-    val variation = inputType and InputType.TYPE_MASK_VARIATION
-    return when (inputType and InputType.TYPE_MASK_CLASS) {
-      InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
-        variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
-        variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-      InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
-      else -> false
-    }
+    return true
   }
 }
