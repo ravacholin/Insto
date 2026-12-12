@@ -88,7 +88,9 @@ una vacilación de 600 ms se corta, en ninguna de las cuatro condiciones.
   `VOICE_RECOGNITION`. Antes de fijar los valores hay que repetir la medición con `scripts/measure-voice-latency.py`
   y personas reales, en silencio y con ruido.
 - Una vacilación de 900 ms o más en una orden breve, antes de cualquier otra pausa, todavía se puede cortar: con
-  silencio solo no se distingue del final. El botón LISTO sigue disponible.
+  silencio solo no se distingue del final. El botón LISTO sigue disponible. Con Gemini Live (1.72.0), una frase que
+  Live ve sin terminar («poné una alarma para») espera hasta 2 s. Una orden completa y cerrada termina tras 800 ms.
+  Ver «Fin del habla y preinterpretación» en `docs/TRANSCRIPCION-GEMINI-LIVE.md`.
 - Pitidos, ráfagas y dos golpes seguidos duran lo mismo que una palabra corta («sí», «pausá») y siguen generando
   una grabación que llega a Whisper.
 

@@ -28,7 +28,7 @@ responden sin abrirla.
 
 | Área | Ejemplos de comprobaciones |
 |---|---|
-| Activación y permisos | asistente predeterminado, accesibilidad, notificaciones, No molestar, cámara, ubicación, batería, superposición |
+| Activación y permisos | asistente predeterminado, preferencias del asistente (1.73.0), accesibilidad, notificaciones, No molestar, cámara, ubicación, batería, superposición |
 | Voz y micrófono | micrófono, reconocimiento de Android, síntesis de voz, modelo de voz local (Vosk) |
 | Inteligencia artificial | Gemini, clave de Groq, router local, frases aprendidas |
 | WhatsApp y pantalla | WhatsApp instalado, envío automático (mensajes a personas), captura de pantalla para el agente (depende de Slack desde 1.67.0) |
@@ -98,6 +98,14 @@ helper `optional(enabled)` en las funciones opcionales:
   `HealthFixes.section`).
 - Las palabras de búsqueda de cada sección salen solo de `SettingsIndex`. `SettingsIndexTest` comprueba que la
   pantalla no las repita.
+
+## Preferencias del asistente (1.73.0)
+
+`assistant.preferences` muestra qué sirve `AssistantPreferencesCache`: las preferencias guardadas (verificada), las
+predeterminadas porque el archivo no se pudo leer antes de cargar nada, o las últimas válidas mientras una lectura
+falla. Una falla no termina la observación: la caché vuelve a leer con espera creciente (0,5 s duplicándose hasta
+30 s, solo mientras falla) y avisa aquí el primer fallo de cada racha y la recuperación, no cada reintento. Un
+arranque espera las preferencias como mucho 3 s.
 
 ## Ids renombrados o quitados
 

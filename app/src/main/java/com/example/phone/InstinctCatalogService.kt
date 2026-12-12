@@ -244,7 +244,7 @@ object InstinctCatalogText {
 class InstinctCatalogJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
     val version = InstinctCatalogPublisher.jobStarted()
-    com.example.BackgroundScope.executor.execute {
+    val queued = com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC) {
       val retry = when (val outcome = runCatching { InstinctCatalogPublisher.publish(applicationContext) }.getOrNull()) {
         is InstinctCatalogPublisher.Outcome.Failed -> outcome.retry
         null -> true
@@ -253,6 +253,8 @@ class InstinctCatalogJobService : JobService() {
       jobFinished(params, retry)
       InstinctCatalogPublisher.jobCompleted(applicationContext, version, retry)
     }
+    // A full queue: the system runs the job again later.
+    if (!queued) { jobFinished(params, true); InstinctCatalogPublisher.jobCompleted(applicationContext, version, true) }
     return true
   }
 

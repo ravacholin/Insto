@@ -33,7 +33,48 @@ object NowStrip {
      * 1.55.0: a timer's whole duration in milliseconds, «+1 min» included (the store adds it to the duration as it adds
      * it to what is left, so what has run never goes back). Null when unknown: then no thread and no bar is drawn.
      */
-    val totalMs: Long? = null)
+    val totalMs: Long? = null,
+    /** 1.73.0: its source could not be read now; this is its last valid reading, shown as such. */
+    val stale: Boolean = false)
+
+  /**
+   * 1.73.0: where each thing comes from. Each source is read on its own; one that fails says so and never hides the
+   * others ([Reading], [merge]).
+   */
+  enum class Source(val label: String, val kinds: Set<Kind>) {
+    CLOCK("temporizadores y cronómetro", setOf(Kind.TIMER, Kind.STOPWATCH)),
+    MODES("modos", setOf(Kind.MODE)),
+    SCENES("escenas", setOf(Kind.SCENE)),
+    PENDING("pendientes", setOf(Kind.PENDING)),
+    REMINDERS("recordatorios", setOf(Kind.PLACE_REMINDER, Kind.STATE_REMINDER)),
+    OUTBOX("envíos al agente", setOf(Kind.OUTBOX));
+
+    companion object {
+      fun of(kind: Kind): Source = entries.first { kind in it.kinds }
+    }
+  }
+
+  /** One pass over the sources: what was read and which sources could not be read. */
+  data class Reading(val items: List<Item>, val failed: Set<Source> = emptySet()) {
+    /** Nothing could be read. */
+    val unavailable: Boolean get() = failed.size == Source.entries.size
+  }
+
+  /**
+   * The rows to show after [reading]: what was read, plus, for each source that failed, its last valid things from
+   * [previous] that are still live, marked [Item.stale]. A source that was read replaces its old rows entirely.
+   */
+  fun merge(previous: List<Item>, reading: Reading, now: Long): List<Item> {
+    if (reading.failed.isEmpty()) return reading.items
+    val kept = previous.filter { Source.of(it.kind) in reading.failed && it.until > now }
+      .map { if (it.stale) it else it.copy(stale = true) }
+    return (reading.items.filter { Source.of(it.kind) !in reading.failed } + kept)
+      .sortedWith(compareBy<Item>({ it.until }, { it.kind.ordinal }))
+  }
+
+  /** «Sin datos de temporizadores y cronómetro y recordatorios.»: the discreet line for sources that failed. */
+  fun unavailableLine(failed: Set<Source>): String? = failed.takeIf { it.isNotEmpty() }
+    ?.let { sources -> "Sin datos de " + sources.sortedBy { it.ordinal }.joinToString(", ") { it.label } + "." }
 
   /** A live reminder of the person, as the sources read it. */
   data class Reminder(val id: String, val title: String, val expiresAt: Long, val place: Boolean)
@@ -171,7 +212,10 @@ object NowStrip {
   }
 
   /** The row of one item, expanded. */
-  fun rowText(item: Item, now: Long, zone: TimeZone = TimeZone.getDefault()): String = item.blind?.let { "${item.label}. $it" }
+  fun rowText(item: Item, now: Long, zone: TimeZone = TimeZone.getDefault()): String =
+    freshRowText(item, now, zone) + if (item.stale) " (sin actualizar)" else ""
+
+  private fun freshRowText(item: Item, now: Long, zone: TimeZone): String = item.blind?.let { "${item.label}. $it" }
     ?: item.condition?.let { "${item.label} hasta que $it (o hasta las ${clock(item.until, zone)})" } ?: when (item.kind) {
     Kind.TIMER -> if (item.paused != null) "${item.label}, pausado" else item.label
     Kind.STOPWATCH -> if (item.paused != null) "Cronómetro, pausado" else "Cronómetro"
@@ -183,9 +227,13 @@ object NowStrip {
   }
 
   /** What «¿qué tengo puesto?» reads aloud: up to [SPOKEN_MAX] things, then «y N más». */
-  fun spoken(items: List<Item>, now: Long, zone: TimeZone = TimeZone.getDefault()): String {
+  fun spoken(items: List<Item>, now: Long, zone: TimeZone = TimeZone.getDefault(), failed: Set<Source> = emptySet()): String {
     val shown = live(items, now)
-    if (shown.isEmpty()) return NOTHING
+    // 1.73.0: what could not be read is never said as «nothing».
+    val unread = failed.takeIf { it.isNotEmpty() }?.let { sources ->
+      "No pude leer " + sources.sortedBy { it.ordinal }.joinToString(", ") { it.label } + "."
+    }
+    if (shown.isEmpty()) return unread ?: NOTHING
     val parts = shown.take(SPOKEN_MAX).map { item ->
       when (item.kind) {
         Kind.TIMER -> item.paused?.let { "${item.label}, pausado con ${com.example.clock.ClockSpeech.duration(it)}" }
@@ -196,7 +244,7 @@ object NowStrip {
       }
     }
     val more = shown.size - parts.size
-    return parts.joinToString(". ") + (if (more > 0) ". Y $more más." else ".")
+    return parts.joinToString(". ") + (if (more > 0) ". Y $more más." else ".") + (unread?.let { " $it" } ?: "")
   }
 
   private fun spokenRemaining(until: Long, now: Long): String {

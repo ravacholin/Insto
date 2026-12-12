@@ -55,15 +55,12 @@ enum class VolumeKeyTrigger(val label: String) {
 
 enum class FloatingPillMode(val label: String) {
   OFF("Off"),
-  CAR_OR_BLUETOOTH_ONLY("Car / BT Only"),
   ALWAYS_ON("Always On"),
   /** Visible, except while an app is in full screen (videos, games, immersive mode). */
   ALWAYS_EXCEPT_FULLSCREEN("Always, except fullscreen"),
 }
 
 data class ContextRuleConfig(
-  val switchToVoiceInCarOrBluetooth: Boolean = true,
-  val drivingContact: PinnedContact? = null,
   val nightWindowEnabled: Boolean = false,
   val nightStartHour: Int = 21,
   val nightEndHour: Int = 7,

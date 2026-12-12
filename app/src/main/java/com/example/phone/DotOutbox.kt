@@ -380,7 +380,8 @@ object DotOutbox {
 /** Drains the outbox on its own thread. Not exported: only the system's JobScheduler binds it. */
 class DotOutboxJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
-    com.example.BackgroundScope.executor.execute {
+    // A pending send: never refused (1.73.0).
+    com.example.BackgroundScope.submit(com.example.WorkPriority.CRITICAL) {
       val next = runCatching { DotOutbox.drain(applicationContext) }.getOrElse { DotOutboxPolicy.BASE_BACKOFF }
       jobFinished(params, false)
       // The next attempt is its own job, after its own wait (backoff or Slack's Retry-After).

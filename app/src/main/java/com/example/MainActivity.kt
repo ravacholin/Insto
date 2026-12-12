@@ -56,7 +56,6 @@ import kotlinx.coroutines.launch
 
 private enum class ContactEditorTarget {
   PRIMARY,
-  DRIVING,
 }
 
 /**
@@ -295,8 +294,6 @@ class MainActivity : ComponentActivity() {
           recording = recording,
           hasAudioPermission = hasAudioPermission,
           onEditContactClick = { editorTarget.value = ContactEditorTarget.PRIMARY },
-          onEditDrivingContactClick = { editorTarget.value = ContactEditorTarget.DRIVING },
-          onClearDrivingContact = { viewModel.clearDrivingContact() },
           onTapOpenChat = { viewModel.openAgentChat() },
           onStartRecording = { viewModel.startRecording(lockedHandsFree = false) },
           onStopAndSend = { viewModel.stopAndSendRecording() },
@@ -313,7 +310,6 @@ class MainActivity : ComponentActivity() {
           onToggleEyesFreeCues = { viewModel.setEyesFreeAudioCues(it) },
           onTestAudioCue = { viewModel.testEyesFreeCue() },
           onToggleBoomerangReturn = { viewModel.setBoomerangReturn(it) },
-          onToggleCarBtAutoVoice = { viewModel.setCarBtAutoVoice(it) },
           onToggleNightWindow = { viewModel.setNightWindowEnabled(it) },
           onSetDefaultAssistantClick = {
             val intent = AssistantRoleHelper.buildSetDefaultAssistantIntent(this@MainActivity)
@@ -343,7 +339,6 @@ class MainActivity : ComponentActivity() {
                 throw cancelled
               }
             }
-            val simple = uiState.effectiveRoute.isCarOrBluetoothActive
             val host = remember {
               com.example.ui.AssistSurfaceHost(
                 // Inicio stays where it is: the result shows here as a card.
@@ -367,7 +362,6 @@ class MainActivity : ComponentActivity() {
               hasMic = hasMic,
               autoSendEnabled = autoSendEnabled,
               motion = panelMotion,
-              simpleMode = simple,
               canCollapse = fromPill.value,
               onCollapse = ::collapseToPill,
               onOpenSettings = openSettings,
@@ -383,7 +377,6 @@ class MainActivity : ComponentActivity() {
             initialContact =
               when (currentEditor) {
                 ContactEditorTarget.PRIMARY -> uiState.preferences.pinnedContact
-                ContactEditorTarget.DRIVING -> uiState.preferences.contextRule.drivingContact
               },
             onDismiss = { editorTarget.value = null },
             onSaveContact = { name, phone ->
@@ -395,7 +388,6 @@ class MainActivity : ComponentActivity() {
                     audioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
                   }
                 }
-                ContactEditorTarget.DRIVING -> viewModel.saveDrivingContact(name, phone)
               }
               editorTarget.value = null
             },

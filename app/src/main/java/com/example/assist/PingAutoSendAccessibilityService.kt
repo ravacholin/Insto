@@ -11,9 +11,6 @@ import android.graphics.Path
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
-import android.media.AudioDeviceCallback
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -34,7 +31,6 @@ import android.widget.ImageView
 import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.audio.EyesFreeFeedbackManager
-import com.example.context.ContextRoutingEngine
 import com.example.data.AssistantPreferences
 import com.example.data.AssistantPreferencesRepository
 import com.example.data.FloatingPillMode
@@ -87,7 +83,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private var fullscreenCheck: Runnable? = null
   @Volatile private var foregroundIsFullscreen = false
 
-  private var audioDeviceCallback: AudioDeviceCallback? = null
   @Volatile private var captureWindowVersion = 0L
   @Volatile private var checkingScreenshot: String? = null
   private var screenshotPermission: Boolean? = null
@@ -105,19 +100,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
       }
     }
 
-    val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    val callback =
-      object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-          syncFloatingPillVisibility()
-        }
-
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-          syncFloatingPillVisibility()
-        }
-      }
-    audioDeviceCallback = callback
-    audioManager?.registerAudioDeviceCallback(callback, mainHandler)
     screenshotPermission = canTakeScreenshot()
     connectedRef = java.lang.ref.WeakReference(this)
   }
@@ -196,13 +178,13 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     if (now < nextSelectorLook) return
     nextSelectorLook = now + 3_000L
     val app = applicationContext
-    com.example.BackgroundScope.executor.execute {
+    com.example.BackgroundScope.submit(com.example.WorkPriority.MAINTENANCE, "selectors:$pkg") {
       val store = AutoSendMetricsStore(app)
-      val installed = AutoSendMetricsStore.versionCode(app, pkg) ?: return@execute
+      val installed = AutoSendMetricsStore.versionCode(app, pkg) ?: return@submit
       val key = "$pkg@$installed"
-      if (key in selectorSettled) return@execute
+      if (key in selectorSettled) return@submit
       val version = runCatching { store.pendingSelectorCheck(pkg) }.getOrNull()
-      if (version == null) { selectorSettled += key; return@execute }
+      if (version == null) { selectorSettled += key; return@submit }
       // The chat's controls appear a moment after the window: look once it settled.
       mainHandler.postDelayed({ runCatching { inspectSelectors(pkg, className, version, key) } }, 700L)
     }
@@ -457,8 +439,6 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
     volumeHoldRunnable = null
     releaseConnection()
-    val audioManager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    audioDeviceCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
     fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
     fullscreenCheck = null
     // The service is going away: no exit animation, the window must be gone now.
@@ -864,13 +844,10 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   private fun syncFloatingPillVisibility() {
     val prefs = cachedPrefs
-    val route = ContextRoutingEngine.resolveRoute(this, prefs)
     val shouldShow =
       when (prefs.floatingPillMode) {
         FloatingPillMode.OFF -> false
         FloatingPillMode.ALWAYS_ON -> true
-        FloatingPillMode.CAR_OR_BLUETOOTH_ONLY ->
-          route.isCarOrBluetoothActive
         FloatingPillMode.ALWAYS_EXCEPT_FULLSCREEN -> !foregroundIsFullscreen
       }
 

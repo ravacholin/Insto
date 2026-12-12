@@ -293,11 +293,13 @@ object InstinctMailbox {
 /** One poll, then the next one is scheduled. Not exported: only the system's JobScheduler binds it. */
 class InstinctMailboxJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
-    com.example.BackgroundScope.executor.execute {
+    val queued = com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC) {
       runCatching { InstinctMailbox.poll(applicationContext, MailboxPollOrigin.BACKUP) }
       jobFinished(params, false)
       InstinctMailbox.rearm(applicationContext)
     }
+    // A full queue: this poll is skipped and the next one is scheduled, as when the system stops the job.
+    if (!queued) { jobFinished(params, false); InstinctMailbox.rearm(applicationContext) }
     return true
   }
 

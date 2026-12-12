@@ -6,9 +6,8 @@ internal fun shouldAutoFocusAssistText(
   standardAssist: Boolean,
   screenInteractiveAtLaunch: Boolean,
   historyOnly: Boolean,
-  carMode: Boolean,
   launchedForProposal: Boolean,
   workflowActive: Boolean,
   showGeminiSetup: Boolean,
-): Boolean = enabled && firstCreation && standardAssist && screenInteractiveAtLaunch && !historyOnly && !carMode &&
+): Boolean = enabled && firstCreation && standardAssist && screenInteractiveAtLaunch && !historyOnly &&
   !launchedForProposal && !workflowActive && !showGeminiSetup

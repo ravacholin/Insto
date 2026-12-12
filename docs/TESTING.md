@@ -69,10 +69,35 @@ Por debajo son propiedades de Gradle (`-PinstoTests=jvm|robolectric|blocking|adv
 `scripts/test.sh`, que agrega el SDK, la clave debug y los repositorios. Una clase es «Robolectric» si su archivo
 menciona `RobolectricTestRunner` o `AndroidJUnit4`; la lista se calcula sola en `app/build.gradle.kts`.
 
-El conjunto bloqueante agrega dos clases Android a las pruebas de lógica: `LocalTranscriptionFallbackFlowTest`
-y `PanelHistoryFlowTest`. Cubren el respaldo activado y desactivado, el comando local confirmado una sola vez,
-la anotación antes del despacho, la recuperación y el cierre antes de la comprobación. El resto de Robolectric sigue
-siendo informativo.
+El conjunto bloqueante agrega clases Android a las pruebas de lógica (`criticalAndroidTestClasses` en
+`app/build.gradle.kts`). Desde 1.71.0, por pedido del dueño, son las de los flujos críticos:
+
+| Área | Clases |
+| --- | --- |
+| Respaldo e historial (desde antes) | `LocalTranscriptionFallbackFlowTest`, `PanelHistoryFlowTest` |
+| Voz | `GeminiLiveTranscriptionFlowTest`, `GeminiTranscriptionFlowTest`, `EarlyTranscriptionFlowTest`, `DoubtfulTranscriptionFlowTest` |
+| Derivación al agente | `VoiceToAgentFlowTest`, `DotSlackPersistenceFlowTest` |
+| Teclado | `HotkeyHoldTrackerTest` (la tecla de mantener para hablar), `TextDispatchIntegrationTest` (un pedido tecleado) |
+| Temporizadores y cronómetros | `TimerAlarmVolumeTest`, `LiveUpdateNotificationTest` |
+
+Las pruebas JVM de esas áreas (`LocalTimersTest`, `LocalStopwatchTest`, `StopwatchCommandsTest`, `DotInboxRoundTest`,
+`DotOutboxSenderTest`, `AgentDeliveryRaceTest`, `ActionTraceCorrelationTest`…) ya eran bloqueantes por ser JVM.
+Antes de promoverlas, cada clase se corrió sola y las doce juntas (dos veces, con `--rerun`); todas usan SDK 33 o 36
+salvo `LiveUpdateNotificationTest` (33, 35 y 36). `DoubtfulTranscriptionFlowTest` fallaba en `main` (esperaba el
+`ACTION_SEND` de WhatsApp de antes de 1.67.0): se actualizó a `AgentTransport`. Y se verificó que detectan lo que
+protegen: con la desgrabación dudosa mandada igual falla `aDoubtfulTranscriptionKeepsTheAudioAndSendsNothing`; con la
+voz al Dot mandada como audio, `caseA_theKeywordSendsTheLiveTextAndNeverTheAudio`. El resto de Robolectric sigue siendo
+informativo; varias de esas clases también esperan todavía el WhatsApp de antes (ver el resumen del job `advisory`).
+
+**Una prueba que reintroduce el bug tiene que fallar.** Para una prueba de regresión nueva, reintroducí el bug a mano
+(una mutación), corré solo esa clase y confirmá que falla; después restaurá. Así se hizo con las de 1.70.0, 1.71.0 y
+1.72.0 (las seis reglas nuevas de Live, ver `docs/TRANSCRIPCION-GEMINI-LIVE.md`).
+
+Con `backgroundScope` de `runTest`, `advanceUntilIdle()` **no** corre las corrutinas de fondo: una prueba que espera
+algo de ahí pasa sin ejercitarlo. Avanzá el reloj (`testScheduler.advanceTimeBy` + `runCurrent`).
+
+Un nombre de prueba con caracteres fuera de ASCII (`«»`) y una clase anónima adentro no carga si la JVM no corre en
+UTF-8, y rompe el reporte HTML: en pruebas nuevas, nombres ASCII.
 
 ## Qué fallaba y cómo se resolvió
 

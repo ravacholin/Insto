@@ -293,4 +293,17 @@ class ConfigurationBackupManagerTest {
     assertFalse(b.manager.restore(plan, emptyMap(), RestoreOptions()).success)
     assertEquals(mapOf("casa" to "Original 1"), b.places.stored)
   }
+
+  @Test fun aFileFromBeforeTheDrivingModeWentRestoresWithoutItsKeys() = runBlocking {
+    // 1.73.0: the driving mode's settings in an older file are skipped and its pill mode restores as «off».
+    val old = JSONObject().put("values", JSONObject()
+      .put("car_bt_auto_voice", true).put("driving_contact_name", "Ana").put("driving_contact_phone", "+447700900555")
+      .put("floating_pill_mode", "CAR_OR_BLUETOOTH_ONLY").put("night_window_enabled", true))
+      .put("cleared", JSONArray(listOf("boomerang_return", "car_bt_auto_voice")))
+    val assistant = FakeAssistant()
+    val section = AssistantSection(assistant)
+    assertEquals("2 ajustes", section.validate(old).description)
+    section.prepare(old, RestoreMode.MERGE, RestoreOptions()).commit()
+    assertEquals(mapOf<String, Any>("floating_pill_mode" to "OFF", "night_window_enabled" to true), assistant.stored)
+  }
 }

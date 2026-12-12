@@ -6,7 +6,6 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import com.example.context.ContextRoutingEngine
-import com.example.data.AssistantActivationMode
 import com.example.data.AssistantPreferences
 import com.example.data.AssistantPreferencesCache
 import kotlinx.coroutines.CoroutineScope
@@ -52,21 +51,9 @@ class PingQuickSettingsTileService : TileService() {
       tile.updateTile()
       return
     }
-    val route = ContextRoutingEngine.resolveRoute(this, prefs)
-    val contact = route.contact
-    if (contact != null) {
-      tile.state = Tile.STATE_ACTIVE
-      tile.label = "Insto: ${contact.displayName}".take(20)
-      tile.subtitle =
-        route.activeContextLabel
-          ?: when (route.activationMode) {
-            AssistantActivationMode.TAP_CHAT_HOLD_AUDIO -> "Tocar: chat · Mantener: audio"
-            AssistantActivationMode.DYNAMIC_VOICE_OR_CHAT -> "Chat o audio"
-            AssistantActivationMode.INSTANT_RECORD_AUDIO -> "Grabar audio"
-            AssistantActivationMode.INSTANT_OPEN_CHAT -> "Abrir chat"
-          }
-    } else if (com.example.phone.DotSlackSettings(this).configured()) {
-      // 1.67.0: without a driving contact, the agent on Slack.
+    val route = ContextRoutingEngine.resolveRoute(prefs)
+    if (com.example.phone.DotSlackSettings(this).configured()) {
+      // 1.67.0: the agent on Slack (1.73.0: always; the driving contact is gone).
       tile.state = Tile.STATE_ACTIVE
       tile.label = "Insto: ${com.example.phone.AgentIdentity.name(this)}".take(20)
       tile.subtitle = route.activeContextLabel ?: "Slack"

@@ -98,7 +98,6 @@ fun PingOrb(
   onRequestAudioPermission: () -> Unit,
   modifier: Modifier = Modifier,
   orbSize: Dp = 192.dp,
-  compactMode: Boolean = false,
 ) {
   val haptic = LocalHapticFeedback.current
   val coroutineScope = rememberCoroutineScope()
@@ -414,7 +413,7 @@ fun PingOrb(
                   if (isRecording || (isFingerDown && contactName != null && holdProgress > 0.72f))
                     Color.White
                   else MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.size(if (compactMode) 34.dp else 44.dp),
+                modifier = Modifier.size(44.dp),
               )
               Spacer(modifier = Modifier.height(6.dp))
               val labelColor =
@@ -494,7 +493,7 @@ fun PingOrb(
       }
     }
 
-    Spacer(modifier = Modifier.height(if (compactMode) 6.dp else 10.dp))
+    Spacer(modifier = Modifier.height(10.dp))
 
     // The same phase as the panel (display only): its glyph next to the hint, and TalkBack hears the change once.
     val phase = orbPhase(recordingState)

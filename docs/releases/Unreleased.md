@@ -1,3 +1,86 @@
+# Insto 1.73.0
+
+Versión Android 105. Sin modo Bluetooth, trabajo en segundo plano ordenado, «Ahora» por fuente y preferencias que se
+recuperan solas.
+
+- **Integridad:** 1.71.0 (#259) y 1.72.0 (#260) se habían fusionado en ramas apiladas después de que #258 entrara a
+  `main`, así que nunca llegaron. Se incorporaron: `ActionTrace` ya no tiene `hint()`/`claim()`; cada fila del
+  historial recibe explícito el pedido (`req-…`) y la sesión.
+- **Se fue el modo de conducción** (modo auto o audio Bluetooth): ya no cambia la activación, no hay «contacto de
+  conducción» por WhatsApp, ni panel simple con micrófono grande, ni botón flotante «solo en el auto o con
+  Bluetooth». El orbe, el widget y «Abrir el chat» van siempre al agente por Slack. Al actualizar, las tres claves del
+  modo se borran una vez y el botón flotante en ese modo queda apagado (lo que hacía sin auto ni Bluetooth); el resto
+  de la configuración no cambia. Un respaldo viejo se restaura igual, sin esas claves. Siguen el horario nocturno,
+  «Volver a Maps o Waze», los auriculares, el micrófono y las órdenes de Bluetooth del teléfono.
+
+- **Preferencias que se recuperan solas:** una falla al leerlas ya no termina la observación. Se conserva la última
+  configuración válida, se vuelve a leer con espera creciente acotada (hasta 30 s) y el Centro de salud muestra
+  «Preferencias del asistente» con el primer fallo y la recuperación. Antes de cargar nada, un archivo ilegible da las
+  predeterminadas (dicho así) y un arranque espera como mucho 3 s.
+
+- **«Ahora» por fuente** (temporizadores y cronómetro, modos, escenas, pendientes, recordatorios, envíos al agente):
+  una que falla ya no oculta las demás. Sus últimas filas válidas siguen, marcadas «sin actualizar», e Inicio y la
+  pill dicen en una línea discreta de qué no hay datos. «¿Qué tengo puesto?» dice qué no pudo leer en lugar de «No
+  dejé nada corriendo». Un «hasta que…» cuya comprobación falla dice «No pude comprobar si veo…» en lugar de darse por
+  vigilado. Sin datos del reloj, la notificación del cronómetro queda como estaba en vez de borrarse. Antes, un fallo
+  al leer la hora del reloj de Insto hacía fallar la lectura entera (`clockNow!!`).
+- Las actualizaciones simultáneas de «Ahora» se agrupan: mientras lee, los pedidos nuevos se vuelven una sola lectura
+  más, y la lectura en curso ya no se cancela. Los ejemplos reutilizan lo que «Ahora» ya leyó.
+
+- **Segundo plano con prioridades y cola acotada:** el ejecutor de fondo ya no tiene una cola sin límite. Cada tarea va
+  como inmediata (lo que alguien espera), crítica (alarmas, temporizadores, pedidos y envíos pendientes),
+  sincronización o mantenimiento; dentro de cada una, en orden de llegada. Las de sincronización y mantenimiento usan
+  a lo sumo dos de los cuatro hilos, así siempre quedan dos para lo urgente, y una que esperó 30 s pasa primero. Hasta
+  64 tareas en espera por prioridad: si se llena, una urgente corre en un hilo propio (no se pierde) y una no urgente
+  se rechaza con su plan B (un trabajo del sistema termina pidiendo reintento; el buzón y el latido esperan a su
+  próxima vez). Las lecturas repetidas del DM del agente y del chequeo de selectores se agrupan mientras esperan. Al
+  arrancar, la limpieza de capturas, la publicación del catálogo y los restos de 1.68.0 van 5 s después, en un solo
+  hilo; alarmas, temporizadores, el modo temporal y el buzón de salida siguen al instante. Los hilos terminan tras
+  30 s sin trabajo; no hay sondeos nuevos ni servicios permanentes. El Centro de salud cuenta, por día, tareas,
+  espera y ejecución totales (ms), esperas de más de 1 s, agrupadas, desbordes y rechazos («Fondo: …»). No se midió
+  todavía en un teléfono: estos contadores son la medición.
+
+Pruebas: `ExampleUnitTest` (ruta solo por horario y migración de claves), `ConfigurationBackupManagerTest` (respaldo
+anterior a 1.73.0), `AssistantPreferencesCacheRecoveryTest`, `NowSourcesTest`, `WorkQueueTest`, JVM.
+
+# Insto 1.72.0
+
+Versión Android 104. Gemini Live: fin del habla con el texto, sin cortar colas, y medido.
+
+- **Fin de la grabación con el texto de Live.** Si Live ya escribió una orden entera y cerrada («Prendé la linterna.»)
+  que el teléfono reconoce, una orden corta termina tras 800 ms de silencio en lugar de 1100 ms. Si la frase quedó
+  colgada («poné una alarma para…»), espera hasta 2 s. Sin Live, nada cambia.
+- **El cierre de Live no corta la cola de un corte manual**: si no llegó texto después del fin, espera 900 ms sin texto
+  además de los 350 ms. Se arregló también una carrera en ese cierre.
+- **Preinterpretación local**: el texto definitivo de Live se lee en el teléfono mientras termina el silencio. Solo se
+  usa si la transcripción final es idéntica, y siempre pasa por todas las validaciones. Lo provisorio nunca se ejecuta.
+- **Vocabulario de Live** con los nombres propios primero y hasta 500 términos (antes, la misma lista de 1000 de
+  Transcribe 1).
+- Contadores nuevos en el Centro de salud: cortes adelantados, esperas alargadas, preinterpretaciones usadas y
+  descartadas.
+
+Medido (simulado, `LiveVoiceBenchmarkTest`): órdenes cortas de 940 a 640 ms de mediana si Live da el texto a 300 ms,
+a 800 ms si lo da a 500 ms, y sin ganancia a 700 ms. Ningún corte nuevo, salvo en el peor caso guionado, que se
+documenta. Ninguna cola perdida en cortes manuales con texto hasta 800 ms después (antes, 5 de 8). Pendiente en un
+teléfono real: los tiempos reales de Live y su puntuación (`docs/TRANSCRIPCION-GEMINI-LIVE.md`).
+
+# Insto 1.71.0
+
+Versión Android 103. Diagnóstico con identificadores y pruebas críticas que bloquean.
+
+- **«¿Por qué?» correlacionado por ids.** Cada pedido del panel tiene su id (`req-…`) y su sesión; el historial lo
+  recibe explícito con cada ejecución (`PanelHistory.Ticket`, cuyo id es el de la fila). Antes había una referencia
+  global al «último pedido» que cualquier fila del minuto siguiente tomaba: una fila de otra sesión, o sin pedido,
+  podía mostrar la frase de otro. Los pasos de una cadena comparten el id de su pedido. Las filas viejas se siguen
+  leyendo (sin id).
+- La espera del panel al mandar al agente (`AgentDeliveryRace`) queda como pieza pura, probada con tiempo virtual:
+  guardado lento, respuesta tardía, rechazo justo en el plazo y panel cancelado.
+- Pasan a la puerta bloqueante de CI las pruebas críticas de voz, derivación al agente, teclado, temporizadores y
+  cronómetros (ver `docs/TESTING.md`). `DoubtfulTranscriptionFlowTest` esperaba el WhatsApp de antes de 1.67.0 y
+  fallaba: se actualizó.
+
+Pruebas: `ActionTraceCorrelationTest`, `AgentDeliveryRaceTest` (JVM). Cada una se verificó reintroduciendo el bug.
+
 # Interno: `MainViewModel` más chico (sin cambios para la persona)
 
 - El procesamiento de un pedido de voz después de la captura (Live, transcripción anticipada, cadena de respaldo,

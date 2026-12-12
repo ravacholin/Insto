@@ -10,9 +10,25 @@ val robolectricTestClasses: List<String> =
     .map { file -> file.relativeTo(file("src/test/java")).invariantSeparatorsPath.removeSuffix(".kt") }
 
 // A small allowlist of Android flows with explicit fixtures. The rest of Robolectric remains advisory.
+// 1.71.0: the critical flows of voice, the hand-off to the agent, the keyboard, timers and stopwatches block too
+// (owner's request); each was run together and on its own before being promoted. See docs/TESTING.md.
 val criticalAndroidTestClasses = setOf(
   "com/example/LocalTranscriptionFallbackFlowTest",
   "com/example/PanelHistoryFlowTest",
+  // Voice: Gemini Live, Transcribe 1, the early interpretation and a doubtful transcript.
+  "com/example/GeminiLiveTranscriptionFlowTest",
+  "com/example/GeminiTranscriptionFlowTest",
+  "com/example/EarlyTranscriptionFlowTest",
+  "com/example/DoubtfulTranscriptionFlowTest",
+  // Hand-off to the agent: what a voice request sends, and what the outbox keeps on the phone.
+  "com/example/VoiceToAgentFlowTest",
+  "com/example/phone/DotSlackPersistenceFlowTest",
+  // Keyboard: the hold-to-talk key and a typed request.
+  "com/example/HotkeyHoldTrackerTest",
+  "com/example/TextDispatchIntegrationTest",
+  // Timers and stopwatches: the alarm's volume and their ongoing notifications.
+  "com/example/clock/TimerAlarmVolumeTest",
+  "com/example/phone/LiveUpdateNotificationTest",
 )
 val advisoryTestClasses: List<String> = (robolectricTestClasses - criticalAndroidTestClasses) + listOf(
   "com/example/TestMainDispatcherRuleTest",
@@ -28,8 +44,8 @@ android {
     applicationId = "com.aistudio.pingassist.qvrtkm"
     minSdk = 33
     targetSdk = 36
-    versionCode = 102
-    versionName = "1.70.0"
+    versionCode = 105
+    versionName = "1.73.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

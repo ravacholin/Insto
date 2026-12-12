@@ -63,6 +63,8 @@ internal class PanelActionResults(
   private val redispatch: ((PhoneCommand, ActionResources.Reservation?) -> PhoneActionResult)? = null,
   /** The dispatch record's last state for a command ([com.example.session.ActionExecutionLedger.lastState]). */
   private val lastDispatch: (PhoneCommand) -> com.example.session.DispatchState? = { null },
+  /** 1.71.0: the trace of the current session's request, for the tickets issued here ([com.example.phone.ActionTrace.Request]). */
+  private val trace: () -> com.example.phone.ActionTrace.Trace? = { null },
 ) {
   private class Probe(val command: PhoneCommand, val before: DeviceReading?, val capture: InstinctUndoActions.Capture?)
   private class PendingUndo(val command: PhoneCommand, val reversal: PanelReversal, val cardId: Long)
@@ -91,7 +93,7 @@ internal class PanelActionResults(
 
   /** A read-only answer (SMN, agenda) that ended: recorded like any action, off the main thread. */
   fun recordAnswered(command: PhoneCommand, observation: Observation) {
-    val ticket = PanelHistory.ticket(command) ?: return
+    val ticket = PanelHistory.ticket(command, trace = trace()) ?: return
     history.launch { PanelHistory.record(app, ticket, observation) }
   }
 
@@ -119,7 +121,7 @@ internal class PanelActionResults(
       if (speakable.size > 32) speakable.remove(speakable.min())
     }
     followUps(id, command)
-    val ticket = if (record) PanelHistory.ticket(command) else null
+    val ticket = if (record) PanelHistory.ticket(command, trace = trace()) else null
     val verificationStarted = SystemClock.elapsedRealtime()
     val first = runCatching { verifier.reread(command, probe?.before, result) }.getOrElse { Observation(OutcomeVerdict.INDETERMINATE) }
     if (OutcomeSettling.conclusive(first) || OutcomeSettling.timeoutMillis(command, result) <= 0 && !mayRecover(command, result, first)) {

@@ -75,6 +75,9 @@ internal enum class HealthCode(
   PROVIDER_DOWN(HealthState.PROVIDER_UNREACHABLE, "El proveedor no respondió correctamente.", transient = true),
   TIMEOUT(HealthState.DEGRADED, "Se agotó el tiempo de espera.", confirmed = false, transient = true),
   PUBLICATION_STORAGE(HealthState.DEGRADED, "No se pudo guardar el estado de publicación de la bitácora.", transient = true),
+  /** 1.73.0: [com.example.data.AssistantPreferencesCache] keeps the last valid preferences and retries by itself. */
+  PREFERENCES_UNREADABLE(HealthState.DEGRADED, "No se pudieron leer las preferencias guardadas: se usan las últimas válidas o las predeterminadas.",
+    "Insto vuelve a intentarlo solo.", transient = true),
   RESPONSE(HealthState.NOT_OPERATIONAL, "La respuesta no cumple el contrato.", "Revisá la compatibilidad del proveedor."),
   INTERPRETATION(HealthState.NOT_OPERATIONAL, "Insto no pudo resolver la interpretación.", confirmed = false),
   VERSION(HealthState.VERSION_MISMATCH, "El proveedor informa una versión del contrato incompatible.", "Actualizá las aplicaciones."),

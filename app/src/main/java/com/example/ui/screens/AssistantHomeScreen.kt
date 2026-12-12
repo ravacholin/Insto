@@ -36,9 +36,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.AccessibilityNew
 import androidx.compose.material.icons.filled.Assistant
-import androidx.compose.material.icons.filled.BluetoothConnected
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.PersonAdd
@@ -114,8 +112,6 @@ fun AssistantHomeScreen(
   uiState: PingAssistUiState,
   hasAudioPermission: Boolean,
   onEditContactClick: () -> Unit,
-  onEditDrivingContactClick: () -> Unit,
-  onClearDrivingContact: () -> Unit,
   onTapOpenChat: () -> Unit,
   onStartRecording: () -> Boolean,
   onStopAndSend: () -> Unit,
@@ -127,7 +123,6 @@ fun AssistantHomeScreen(
   onToggleEyesFreeCues: (Boolean) -> Unit,
   onTestAudioCue: () -> Unit,
   onToggleBoomerangReturn: (Boolean) -> Unit,
-  onToggleCarBtAutoVoice: (Boolean) -> Unit,
   onToggleNightWindow: (Boolean) -> Unit,
   onSetDefaultAssistantClick: () -> Unit,
   onClearLogs: () -> Unit,
@@ -156,15 +151,14 @@ fun AssistantHomeScreen(
   }
 
   val prefs = uiState.preferences
-  val route = uiState.effectiveRoute
-  // 1.67.0: the orb, the widget and «Abrir el chat» are the agent's on Slack; the driving contact's WhatsApp while driving.
+  // 1.67.0: the orb, the widget and «Abrir el chat» are the agent's on Slack (1.73.0: always, without a driving mode).
   // The Instinct contact is only shown until the move.
   val agentSetup = remember(settingsEntry) {
     Triple(com.example.phone.AgentIdentity.name(context), com.example.phone.DotSlackSettings(context).configured(),
       com.example.phone.DotMigration.done(context))
   }
   val (agentName, agentReady, migrated) = agentSetup
-  val displayContact = route.contact ?: prefs.pinnedContact.takeUnless { migrated }
+  val displayContact = prefs.pinnedContact.takeUnless { migrated }
   val openAgentSettings = { settingsEntry = SettingsKeys.AGENT }
   val system = uiState.systemState
   val healthIssues = rememberHealthIssueCount()
@@ -236,10 +230,7 @@ fun AssistantHomeScreen(
           onToggleEyesFreeCues = onToggleEyesFreeCues,
           onTestAudioCue = onTestAudioCue,
           onToggleBoomerangReturn = onToggleBoomerangReturn,
-          onToggleCarBtAutoVoice = onToggleCarBtAutoVoice,
           onToggleNightWindow = onToggleNightWindow,
-          onEditDrivingContactClick = onEditDrivingContactClick,
-          onClearDrivingContact = onClearDrivingContact,
           onSetDefaultAssistantClick = onSetDefaultAssistantClick,
           onClearLogs = onClearLogs,
           healthIssues = healthIssues,
@@ -292,40 +283,35 @@ private fun WhatsAppSettingsContent(
   recording: State<RecordingUiState>? = null,
 ) {
   val prefs = uiState.preferences
-  val route = uiState.effectiveRoute
   val system = uiState.systemState
-  val simple = route.isCarOrBluetoothActive
   Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp),
     horizontalAlignment = Alignment.CenterHorizontally) {
     if (!migrated) PinnedContactCard(
       contact = displayContact,
       hasWhatsApp = system.installedWhatsApp.hasAnyWhatsApp,
-      isCarOrBluetoothActive = route.isCarOrBluetoothActive,
       onEditClick = onEditContactClick,
     )
     ReadinessCard(steps)
     // The orb is the WhatsApp shortcut, and says so.
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
       Text(
-        text = route.contact?.let { stringResource(R.string.home_whatsapp_shortcut_title) + " · " + it.displayName }
-          ?: stringResource(R.string.home_agent_shortcut_title, agentName ?: com.example.phone.AgentIdentity.current),
+        text = stringResource(R.string.home_agent_shortcut_title, agentName ?: com.example.phone.AgentIdentity.current),
         style = MaterialTheme.typography.titleMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
       )
       LiveRecording(recording, uiState.recordingState) { recordingState ->
         PingOrb(
-          contactName = route.contact?.displayName ?: agentName,
+          contactName = agentName,
           recordingState = recordingState,
           hasAudioPermission = hasAudioPermission,
           holdBehavior = prefs.orbHoldBehavior,
-          onTapOpenChat = { if (route.contact == null && agentName == null) onOpenAgentSettings() else onTapOpenChat() },
+          onTapOpenChat = { if (agentName == null) onOpenAgentSettings() else onTapOpenChat() },
           onStartRecording = onStartRecording,
           onStopAndSend = onStopAndSend,
           onCancelRecording = onCancelRecording,
           onRequestAudioPermission = onRequestAudioPermission,
-          orbSize = if (simple) 150.dp else 168.dp,
-          compactMode = simple,
+          orbSize = 168.dp,
         )
       }
     }
@@ -402,7 +388,6 @@ private fun ReadinessCard(steps: List<ReadinessStep>, modifier: Modifier = Modif
 private fun PinnedContactCard(
   contact: PinnedContact?,
   hasWhatsApp: Boolean,
-  isCarOrBluetoothActive: Boolean,
   onEditClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
@@ -462,20 +447,6 @@ private fun PinnedContactCard(
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
           )
-          if (isCarOrBluetoothActive) {
-            Icon(
-              imageVector = Icons.Filled.DirectionsCar,
-              contentDescription = stringResource(R.string.home_car_mode_description),
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(14.dp),
-            )
-            Icon(
-              imageVector = Icons.Filled.BluetoothConnected,
-              contentDescription = null,
-              tint = MaterialTheme.colorScheme.primary,
-              modifier = Modifier.size(14.dp),
-            )
-          }
         }
         Text(
           text = contact?.displayName ?: stringResource(R.string.contact_choose),

@@ -294,7 +294,8 @@ internal object LiveUpdatePublisher {
     val settings = LiveUpdateSettings(context).read()
     val now = System.currentTimeMillis()
     val status = LiveUpdates.status(context, settings.enabled)
-    val items = if (status == LiveUpdatePlan.Status.OK) NowStripSources.read(context, now) else emptyList()
+    val reading = if (status == LiveUpdatePlan.Status.OK) NowStripSources.reading(context, now) else NowStrip.Reading(emptyList())
+    val items = reading.items
     // 1.59.1: the stopwatch first and on its own, so a failure in the other notification never hides it.
     val stopwatch = items.filter { it.kind == NowStrip.Kind.STOPWATCH }
     // 1.60.4: each pass is recorded for the Centro de salud («Notificación del cronómetro»), with its plan and notify()'s
@@ -302,7 +303,10 @@ internal object LiveUpdatePublisher {
     var plan = "sin calcular"
     var notified: String? = null
     var cancelled = false
-    runCatching {
+    // 1.73.0: a source that could not be read leaves its notification as it was (its last valid state), never cancelled
+    // as if nothing were running. The next change of that source posts it again.
+    val clockUnread = NowStrip.Source.CLOCK in reading.failed
+    if (!clockUnread) runCatching {
       val watch = LiveUpdatePlan.plan(stopwatch, now, settings)
       plan = watch?.let { StopwatchNotificationDiagnostics.describe(it) }
         ?: StopwatchNotificationDiagnostics.whyNoPlan(status, settings, stopwatch, now) ?: "sin plan"
@@ -315,7 +319,10 @@ internal object LiveUpdatePublisher {
         error?.let { throw it }
       }
     }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.PROGRAMACION, it) }
+    if (clockUnread) plan = "sin leer: no se pudo leer el cronómetro"
     StopwatchNotificationLog.record(context, StopwatchNotificationDiagnostics.Pass(now, Thread.currentThread().name, plan, notified, cancelled))
+    // The other notification shows timers and scenes («+N en curso» counts the rest): only those freeze it.
+    if (clockUnread || NowStrip.Source.SCENES in reading.failed) return
     // A mode counts in «+N en curso» but never shows here (LiveUpdatePlan.protagonist): only a mode, and this one goes.
     val shown = if (items.isEmpty()) null else LiveUpdatePlan.plan(items - stopwatch.toSet(), now, settings)
 

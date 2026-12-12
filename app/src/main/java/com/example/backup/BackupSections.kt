@@ -167,14 +167,13 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
   /** Must match AssistantPreferencesRepository.BACKUP_KEYS; a test checks it. */
   private val schema: Map<String, Type> = linkedMapOf(
     "contact_name" to Type.Name, "contact_phone" to Type.Phone,
-    "driving_contact_name" to Type.Name, "driving_contact_phone" to Type.Phone,
     "activation_mode" to choices(AssistantActivationMode.entries.toTypedArray()),
     "orb_hold_behavior" to choices(OrbHoldBehavior.entries.toTypedArray()),
     "whatsapp_flavor" to choices(WhatsAppFlavor.entries.toTypedArray()),
     "voice_recording_mode" to choices(VoiceRecordingMode.entries.toTypedArray()),
     "volume_key_trigger" to choices(VolumeKeyTrigger.entries.toTypedArray()),
     "floating_pill_mode" to choices(FloatingPillMode.entries.toTypedArray()),
-    "eyes_free_cues" to Type.Flag, "boomerang_return" to Type.Flag, "car_bt_auto_voice" to Type.Flag,
+    "eyes_free_cues" to Type.Flag, "boomerang_return" to Type.Flag,
     "night_window_enabled" to Type.Flag, "night_start_hour" to Type.Hour, "night_end_hour" to Type.Hour,
     "groq_vocabulary" to Type.Flag, "groq_pinned_contact_hints" to Type.Flag, "early_transcription" to Type.Flag,
     "groq_whisper_model_choice" to choices(com.example.speech.GroqWhisperModel.entries.toTypedArray()),
@@ -188,8 +187,8 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
   )
   val names: Set<String> get() = schema.keys
 
-  private val contacts = listOf("contact_name" to "contact_phone", "driving_contact_name" to "driving_contact_phone")
-  private val labels = mapOf("contact_phone" to "contacto fijado", "driving_contact_phone" to "contacto de conducción")
+  private val contacts = listOf("contact_name" to "contact_phone")
+  private val labels = mapOf("contact_phone" to "contacto fijado")
 
   override suspend fun export(): JSONObject? {
     val values = access.values().filterKeys { it in schema }
@@ -200,8 +199,7 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
   override suspend fun describeCurrent(): String? {
     val values = access.values()
     if (values.isEmpty()) return null
-    val people = listOfNotNull("contacto fijado".takeIf { "contact_phone" in values },
-      "contacto de conducción".takeIf { "driving_contact_phone" in values })
+    val people = listOfNotNull("contacto fijado".takeIf { "contact_phone" in values })
     return "${values.size} ajustes" + if (people.isEmpty()) "" else " · " + people.joinToString(" y ")
   }
 
@@ -211,8 +209,13 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
     val rawValues = json.optJSONObject("values") ?: JSONObject()
     val values = linkedMapOf<String, Any>()
     for (name in rawValues.keys()) {
-      val type = schema[name] ?: continue // A setting from a newer Insto: skipped, never guessed.
-      val value = rawValues.get(name)
+      // A setting from a newer Insto, or one retired (1.73.0: the driving mode's): skipped, never guessed.
+      val type = schema[name] ?: continue
+      // 1.73.0: a pill «only in the car or with Bluetooth» from an older file restores as «off», like the migration.
+      val value = rawValues.get(name).let {
+        if (name == com.example.data.RetiredPreferences.PILL_KEY && it == com.example.data.RetiredPreferences.RETIRED_PILL_MODE)
+          FloatingPillMode.OFF.name else it
+      }
       val valid = when (type) {
         is Type.Choice -> value is String && value in type.names
         Type.Flag -> value is Boolean

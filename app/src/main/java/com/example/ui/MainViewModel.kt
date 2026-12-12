@@ -4,12 +4,7 @@ import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.media.AudioDeviceCallback
-import android.media.AudioDeviceInfo
-import android.media.AudioManager
 import androidx.core.net.toUri
-import android.os.Handler
-import android.os.Looper
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.phone.*
@@ -22,7 +17,6 @@ import com.example.assist.AssistantRoleHelper
 import com.example.assist.PingAssistWidgetProvider
 import com.example.assist.PingAutoSendAccessibilityService
 import com.example.assist.ShortcutHelper
-import com.example.audio.EyesFreeFeedbackManager
 import com.example.assist.ScreenCapture
 import com.example.assist.ScreenshotFiles
 import com.example.audio.FloatingAudioCapture
@@ -49,7 +43,6 @@ import com.example.data.PingActionType
 import com.example.data.VoiceRecordingMode
 import com.example.data.VolumeKeyTrigger
 import com.example.data.WhatsAppFlavor
-import com.example.whatsapp.DispatchResult
 import com.example.whatsapp.InstalledWhatsAppInfo
 import com.example.whatsapp.WhatsAppDispatcher
 import java.util.UUID
@@ -59,6 +52,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flowOn
@@ -103,13 +97,7 @@ data class SystemIntegrationState(
 data class PingAssistUiState(
   val preferences: AssistantPreferences = AssistantPreferences(),
   val effectiveRoute: EffectiveContextRoute =
-    EffectiveContextRoute(
-      contact = null,
-      activationMode = AssistantActivationMode.TAP_CHAT_HOLD_AUDIO,
-      activeContextLabel = null,
-      isCarOrBluetoothActive = false,
-      connectedAudioDeviceName = null,
-    ),
+    EffectiveContextRoute(activationMode = AssistantActivationMode.TAP_CHAT_HOLD_AUDIO, activeContextLabel = null),
   val recordingState: RecordingUiState = RecordingUiState.Idle,
   val systemState: SystemIntegrationState = SystemIntegrationState(),
   val statusBanner: String? = null,
@@ -239,6 +227,8 @@ data class FloatingAssistantState(
   val now: List<NowStrip.Item> = emptyList(),
   /** Its rows are open (a touch on the line, or «¿qué tengo puesto?»). */
   val nowExpanded: Boolean = false,
+  /** 1.73.0: the sources «Ahora» could not read in its last pass ([NowPanel.Status.notice]), or null. */
+  val nowNotice: String? = null,
   /** Ejemplos con tus datos (1.44.0): the example chips, built from this phone's data ([LiveExamples]). */
   val examples: List<String> = emptyList(),
   /** Insto Context (1.47.0): what Insto understood from what was shown, as chips ([ContextPanel]). */
@@ -314,11 +304,6 @@ class MainViewModel @JvmOverloads constructor(
    */
   private fun livePreferences(): AssistantPreferences = preferencesCache.current ?: uiState.value.preferences
 
-  /**
-   * The person the route sends to by WhatsApp now: the driving contact while driving (1.67.0). Null means the agent,
-   * on Slack.
-   */
-  private fun liveContact(prefs: AssistantPreferences) = ContextRoutingEngine.resolveRoute(getApplication(), prefs).contact
   private val vocabularyHints = VocabularyHintProvider(application, learnedPhrases)
   private val remoteTranscriber = audioTranscriber ?: GroqTranscriber(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
@@ -401,12 +386,12 @@ class MainViewModel @JvmOverloads constructor(
     onNextRemote = { source, _ -> if (transcribingAudio) floatingState.value = floatingState.value.copy(status = VoiceRequestProcessor.transcribingWith(source)) },
   )
   /**
-   * Gemini Transcribe Live 1 (docs/TRANSCRIPCION-GEMINI-LIVE.md): same key, vocabulary and languages as Transcribe 1;
+   * Gemini Transcribe Live 1 (docs/TRANSCRIPCION-GEMINI-LIVE.md): same key, vocabulary sources and languages as Transcribe 1;
    * its own circuit. Used only with «Gemini Live + Transcribe» chosen.
    */
   private val geminiLive: com.example.speech.GeminiLiveTranscriber? = liveTranscriber ?: if (audioTranscriber != null) null else
     com.example.speech.GeminiLiveTranscriber(
-      key = { GeminiSettings(application).readKey() }, vocabulary = vocabularyHints::cachedTerms,
+      key = { GeminiSettings(application).readKey() }, vocabulary = vocabularyHints::cachedLiveTerms,
       settings = { com.example.speech.GeminiTranscriptionSettings.of(livePreferences().groqLanguageAuto) },
       configured = { geminiTranscriptionConfigured() }, online = { networkAvailable() }, clock = monotonicClock,
     )
@@ -457,7 +442,7 @@ class MainViewModel @JvmOverloads constructor(
     card = { floatingState.value.resultCard }, show = { floatingState.value = floatingState.value.copy(resultCard = it) },
     io = audioDispatcher, history = executionScope, recordLatency = ::recordAssistantLatency,
     redispatch = { command, reservation -> phoneExecutor.execute(command, reservation = reservation) },
-    lastDispatch = { executions.lastState(it) })
+    lastDispatch = { executions.lastState(it) }, trace = { traceFor() })
   /** Recent actions and quick actions ([RecentActionsController]); running one goes through [runStructured]. */
   private val recentActions = RecentActionsController(application, viewModelScope, audioDispatcher,
     show = { floatingState.value = floatingState.value.copy(recent = it?.copy(blocked = structuredBlock())) })
@@ -523,6 +508,29 @@ class MainViewModel @JvmOverloads constructor(
   internal var transcriptionHealthObserver: ((HealthCode) -> Unit)? = null
   private val shortcutEngine = AndroidShortcutEngine.of(application)
   private val phoneParser = shortcutEngine.parser()
+  /**
+   * 1.72.0: Live's final text read by the local parser while the person is still in the trailing silence
+   * ([com.example.phone.LocalPreinterpretation]). Valid for the same shortcuts, routines and minute the parser reads.
+   */
+  private val preinterpretation = com.example.phone.LocalPreinterpretation(phoneParser::parse,
+    validity = { Triple(shortcutEngine.state.value.entries, com.example.phone.RoutineVoice.names, System.currentTimeMillis() / 60_000) })
+  init {
+    // What Live hears, for the end of the recording only (docs/TRANSCRIPCION-GEMINI-LIVE.md): a final text is read
+    // by the local parser now (off the main thread) and handed to the capture as a hint; provisional text never is.
+    // Nothing here runs an order: the routing gets the prepared route only for the same final text.
+    viewModelScope.launch {
+      liveTranscription.partial.collectLatest { partial ->
+        val text = partial?.text?.trim().orEmpty()
+        if (partial == null || text.isEmpty() || partial.provisional) {
+          preinterpretation.invalidate()
+          floatingCapture.setTextHint(text.takeIf { it.isNotEmpty() }?.let { com.example.audio.TextEndpointHint(it, final = false, recognized = false) })
+          return@collectLatest
+        }
+        val route = withContext(Dispatchers.Default) { preinterpretation.prepare(text) }
+        floatingCapture.setTextHint(com.example.audio.TextEndpointHint(text, final = true, recognized = route is PhoneRoute.Local))
+      }
+    }
+  }
   private val routingSettings = com.example.data.AssistantRoutingSettings(application)
   private val shortcutDecisions = GeminiDecisionsClient({ GeminiSettings(application).readKey() })
   /** Answers read aloud (1.39.0, [com.example.speech.AnswerSpeech]); the Centro de salud reads its reply as before. */
@@ -557,6 +565,7 @@ class MainViewModel @JvmOverloads constructor(
   private val chains: ChainCoordinator by lazy {
     ChainCoordinator(getApplication(), viewModelScope, phoneExecutor, object : ChainCoordinator.Host {
       override val generation: Long get() = floatingGeneration
+      override fun trace() = traceFor()
       override var state: FloatingAssistantState
         get() = floatingState.value
         set(value) { floatingState.value = value }
@@ -853,10 +862,15 @@ class MainViewModel @JvmOverloads constructor(
   /** Ejemplos con tus datos (1.44.0): read off the main thread; [shown] are the chips already on screen. */
   fun refreshExamples(learned: List<String>, shown: List<String>) {
     val app = getApplication<Application>()
+    // 1.73.0: «Ahora» already read the timers: reused, unless it has not yet or could not read them.
+    val strip = nowPanel.loadState.value
+    val known = strip.load != NowPanel.LoadState.LOADING && strip.load != NowPanel.LoadState.UNAVAILABLE &&
+      NowStrip.Source.CLOCK !in strip.failed
+    val stripTimer = floatingState.value.now.any { it.kind == NowStrip.Kind.TIMER && !it.stale }.takeIf { known }
     viewModelScope.launch {
       val examples = withContext(audioDispatcher) {
         runCatching {
-          val timer = NowStripSources.read(app).any { it.kind == NowStrip.Kind.TIMER }
+          val timer = stripTimer ?: NowStripSources.read(app).any { it.kind == NowStrip.Kind.TIMER }
           LiveExamples.build(LiveExamplesSources.read(app, learned, timer),
             exclude = shown + floatingState.value.habits.map { it.label })
         }.getOrDefault(LiveExamples.fallback)
@@ -1178,7 +1192,7 @@ class MainViewModel @JvmOverloads constructor(
    */
   internal fun runStructured(command: PhoneCommand, refreshWeather: Boolean = false): Boolean {
     if (!beginStructured()) return false
-    traceText = null; traceResolver = com.example.phone.ActionTrace.Resolver.REPEAT
+    traceRequest = com.example.phone.ActionTrace.request(null, com.example.phone.ActionTrace.Resolver.REPEAT, floatingGeneration)
     runBegun(command, refreshWeather)
     return true
   }
@@ -1579,12 +1593,20 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  /** «¿Por qué?» (1.63.0): the request's text and who resolved it, for the history row the next action writes. */
-  private var traceText: String? = null
-  private var traceResolver = com.example.phone.ActionTrace.Resolver.PHONE
+  /**
+   * «¿Por qué?» (1.63.0): the request's text and who resolved it. 1.71.0: one [com.example.phone.ActionTrace.Request]
+   * per request, with its own id and session; the history's tickets get it explicitly, only for that same session.
+   */
+  @Volatile private var traceRequest: com.example.phone.ActionTrace.Request? = null
+
+  /** The current session's request trace, for a ticket of [session]; null for any other session. */
+  private fun traceFor(session: Long = floatingGeneration): com.example.phone.ActionTrace.Trace? = traceRequest?.forSession(session)
 
   private fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean = false, learning: InterpretationRequest? = null) {
-    com.example.phone.ActionTrace.hint(traceText, if (learning != null) com.example.phone.ActionTrace.Resolver.AI else traceResolver)
+    // A command reached without a request of this session (a card, a choice) is its own request, resolved on the phone.
+    val request = traceRequest?.takeIf { it.session == floatingGeneration }
+      ?: com.example.phone.ActionTrace.request(null, com.example.phone.ActionTrace.Resolver.PHONE, floatingGeneration)
+    traceRequest = if (learning != null) request.resolvedBy(com.example.phone.ActionTrace.Resolver.AI) else request
     // «Hasta que termine la clase» (1.48.0): the event is chosen first (chips when two fit).
     if (untilPanel.intercept(command)) return
     if (command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command)) {
@@ -1713,7 +1735,7 @@ class MainViewModel @JvmOverloads constructor(
     learning: InterpretationRequest?, writeAhead: Boolean, omniremote: Boolean) {
     val app = getApplication<Application>()
     val command = ticket.command
-    val journalTicket = if (activeWorkflow() == null && proposals.proposalCommand == null) PanelHistory.ticket(command) else null
+    val journalTicket = if (activeWorkflow() == null && proposals.proposalCommand == null) PanelHistory.ticket(command, trace = traceFor(ticket.session)) else null
     val session = ticket.session
     fun current() = session == floatingGeneration && !floatingPaused
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
@@ -1986,7 +2008,7 @@ class MainViewModel @JvmOverloads constructor(
   /** Returns false only when this is a general query for Instinct. */
   private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit, voice: Boolean = false): Boolean {
     // «¿Por qué?» (1.63.0): a new request, resolved on the phone until an AI provider is asked.
-    traceText = text; traceResolver = com.example.phone.ActionTrace.Resolver.PHONE
+    traceRequest = com.example.phone.ActionTrace.request(text, com.example.phone.ActionTrace.Resolver.PHONE, floatingGeneration)
     retainLocalAudio = false
     audioAwaitsAction = false
     earlyInterpretation = null
@@ -2140,7 +2162,10 @@ class MainViewModel @JvmOverloads constructor(
       confirmFloatingAction(normalized != "no"); return true
     }
     val weatherAlias = routingSettings.weather(text)
-    val native = weatherAlias?.let { PhoneRoute.Local(it) } ?: com.example.phone.timedStage(com.example.phone.InterpretationStage.LOCAL) { phoneParser.parse(text) }
+    val native = weatherAlias?.let { PhoneRoute.Local(it) } ?: com.example.phone.timedStage(com.example.phone.InterpretationStage.LOCAL) {
+      // A spoken order Live made final during the trailing silence was already read (same text, same validity).
+      (if (voice) preinterpretation.take(text) else null) ?: phoneParser.parse(text)
+    }
     val remoteOrder = if (native is PhoneRoute.Local) null else OmniremoteCommands.parse(text)
     val local = if (remoteOrder == null) native else {
       val generation = floatingGeneration
@@ -2529,7 +2554,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private suspend fun interpretWithGemini(text: String, local: PhoneRoute, draft: DraftPlan?): Boolean {
-    traceResolver = com.example.phone.ActionTrace.Resolver.AI
+    traceRequest = traceRequest?.takeIf { it.session == floatingGeneration }?.resolvedBy(com.example.phone.ActionTrace.Resolver.AI)
     val generation = floatingGeneration
     sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
     decidingRequest = true
@@ -2934,6 +2959,7 @@ class MainViewModel @JvmOverloads constructor(
     floatingCapture.setInitialListen(if (followUp) com.example.phone.FollowUpPolicy.LISTEN_MILLIS else null)
     dropUnlock()
     cancelEarlyInterpretation()
+    preinterpretation.invalidate()
     val requested = monotonicClock()
     answerSpeech.stop()
     val captureGeneration = beginRequestWithQuery(com.example.session.SessionState.CAPTURING)
@@ -2985,6 +3011,11 @@ class MainViewModel @JvmOverloads constructor(
             return@launch
           }
           VoiceSessionPolicy.State.SEND -> {
+            when (sample.endpoint) {
+              VoiceSessionPolicy.TextEffect.EARLY -> com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LIVE_ENDPOINT_EARLY)
+              VoiceSessionPolicy.TextEffect.LONGER -> com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LIVE_ENDPOINT_LONGER)
+              null -> Unit
+            }
             if (followUp) followUps.heard()
             floatingState.value = floatingState.value.copy(followUp = false)
             sendFloatingAudio(onDispatched)
@@ -3817,40 +3848,26 @@ class MainViewModel @JvmOverloads constructor(
 
   /** The home screen's recording ([MainRecording]); its jobs are still cancelled in [onCleared]. */
   private val mainRecording = MainRecording(application, viewModelScope, recorder, recordingState, bannerState,
-    livePreferences = { livePreferences() }, liveContact = { liveContact(it) },
+    livePreferences = { livePreferences() },
     log = { type, contactName, durationSeconds, statusLabel -> logAction(type, contactName, durationSeconds, statusLabel) },
     transcribe = { file -> this.audioTranscriber.transcribe(file) })
   private var amplitudeJob: Job? by mainRecording::amplitudeJob
   private var stopDispatchJob: Job? by mainRecording::stopDispatchJob
   private var dynamicSessionJob: Job? by mainRecording::dynamicSessionJob
   private var holdSessionJob: Job? by mainRecording::holdSessionJob
-  private var audioCallback: AudioDeviceCallback? = null
 
   init {
     // A waiting proposal is shown as soon as the request in progress ends, whatever ended it.
     viewModelScope.launch { floatingState.collect { if (proposals.waitingProposals.isNotEmpty()) proposals.presentWaitingProposal() } }
-    val audioManager = application.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    val callback =
-      object : AudioDeviceCallback() {
-        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
-          contextRefreshTick.value = System.currentTimeMillis()
-        }
-
-        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
-          contextRefreshTick.value = System.currentTimeMillis()
-        }
-      }
-    audioCallback = callback
-    audioManager?.registerAudioDeviceCallback(callback, Handler(Looper.getMainLooper()))
   }
 
   /**
-   * Preferences with their route. The route asks AudioManager and UiModeManager, so it is resolved only when the
-   * preferences or the context change (not on every recording tick) and off the main thread, with the parsing.
+   * Preferences with their route. 1.73.0: the route reads only the preferences and the hour (the night window), so it
+   * changes with the preferences or [refreshSystemStatus], never with an audio device coming or going.
    */
   private val routedPreferences =
     combine(repository.preferencesFlow, contextRefreshTick) { prefs, _ ->
-        prefs to ContextRoutingEngine.resolveRoute(getApplication(), prefs)
+        prefs to ContextRoutingEngine.resolveRoute(prefs)
       }
       .flowOn(Dispatchers.Default)
 
@@ -3893,8 +3910,6 @@ class MainViewModel @JvmOverloads constructor(
 
   fun markMicPermissionPrompted() = settings.markMicPermissionPrompted()
   fun savePinnedContact(name: String, phone: String) = settings.savePinnedContact(name, phone)
-  fun saveDrivingContact(name: String, phone: String) = settings.saveDrivingContact(name, phone)
-  fun clearDrivingContact() = settings.clearDrivingContact()
   fun setActivationMode(mode: AssistantActivationMode) = settings.setActivationMode(mode)
   fun setOrbHoldBehavior(behavior: OrbHoldBehavior) = settings.setOrbHoldBehavior(behavior)
   fun setPreferredFlavor(flavor: WhatsAppFlavor) = settings.setPreferredFlavor(flavor)
@@ -3903,7 +3918,6 @@ class MainViewModel @JvmOverloads constructor(
   fun setFloatingPillMode(mode: FloatingPillMode) = settings.setFloatingPillMode(mode)
   fun setEyesFreeAudioCues(enabled: Boolean) = settings.setEyesFreeAudioCues(enabled)
   fun setBoomerangReturn(enabled: Boolean) = settings.setBoomerangReturn(enabled)
-  fun setCarBtAutoVoice(enabled: Boolean) = settings.setCarBtAutoVoice(enabled)
   fun setNightWindowEnabled(enabled: Boolean) = settings.setNightWindowEnabled(enabled)
 
   fun testEyesFreeCue() = settings.testEyesFreeCue(uiState.value.preferences.eyesFreeAudioCues)
@@ -3911,23 +3925,9 @@ class MainViewModel @JvmOverloads constructor(
   fun clearLogs() = settings.clearLogs()
 
   /**
-   * «Abrir el chat»: the driving contact's WhatsApp while driving, otherwise the agent's Slack DM (1.67.0).
-   * @param freshPrefs pass freshly loaded preferences when calling right after launch, before
-   *   [uiState] has had time to emit real data.
+   * «Abrir el chat»: the agent's Slack DM (1.67.0; 1.73.0 without the driving contact's WhatsApp).
    */
-  fun openAgentChat(freshPrefs: AssistantPreferences? = null): Boolean {
-    val prefs = freshPrefs ?: livePreferences()
-    // While driving with a driving contact, the shortcut stays that person's WhatsApp chat (unchanged).
-    liveContact(prefs)?.let { contact ->
-      val result = WhatsAppDispatcher.openWhatsAppChat(getApplication(), contact.phoneNumber, prefs.preferredFlavor)
-      if (result is DispatchResult.Error) {
-        EyesFreeFeedbackManager.playErrorCue(getApplication(), prefs.eyesFreeAudioCues)
-        bannerState.value = result.message to true
-        return false
-      }
-      logAction(PingActionType.OPEN_CHAT, contact.displayName, null, "Chat abierto")
-      return true
-    }
+  fun openAgentChat(): Boolean {
     val agent = com.example.phone.AgentIdentity.name(getApplication())
     if (!com.example.phone.AgentTransport.current.openChat(getApplication())) {
       bannerState.value = com.example.phone.AgentDelivery.NOT_CONFIGURED to true
@@ -3973,9 +3973,6 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   override fun onCleared() {
-    val audioManager =
-      getApplication<Application>().getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    audioCallback?.let { audioManager?.unregisterAudioDeviceCallback(it) }
     holdSessionJob?.cancel()
     dynamicSessionJob?.cancel()
     stopDispatchJob?.cancel()

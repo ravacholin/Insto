@@ -109,17 +109,44 @@ object VocabularyHints {
     custom: List<String> = emptyList(),
     music: List<String> = emptyList(),
   ): List<String> {
-    val terms = sequenceOf(fixedTerms, custom, music.take(GEMINI_MUSIC_TERMS), routines, places, learnedPhrases, apps,
-      if (includeContacts) contacts else emptyList()).flatten()
+    return terms(sequenceOf(fixedTerms, custom, music.take(GEMINI_MUSIC_TERMS), routines, places, learnedPhrases, apps,
+      if (includeContacts) contacts else emptyList()).flatten(), GEMINI_MAX_TERMS)
+  }
+
+  /** Gemini Transcribe Live 1's list (1.72.0): at most this many terms, sent in the setup before any audio. */
+  const val LIVE_MAX_TERMS = 500
+
+  /**
+   * The `customVocabulary` of Gemini Transcribe Live 1 (1.72.0): the same sources and cleaning as [geminiVocabulary],
+   * reordered for spoken orders: the person's own names first (fixed words, their dictionary, the allowed contacts,
+   * routines, places and learned phrases, which no model knows), then the music names, then the apps (mostly brands
+   * the model already writes well), up to [LIVE_MAX_TERMS]. The setup that carries it goes before the first audio
+   * chunk, so a shorter list is fewer bytes on the way to `setupComplete`; what is cut first is the apps' tail.
+   */
+  fun liveVocabulary(
+    routines: List<String> = emptyList(),
+    places: List<String> = emptyList(),
+    learnedPhrases: List<String> = emptyList(),
+    apps: List<String> = emptyList(),
+    contacts: List<String> = emptyList(),
+    includeContacts: Boolean = false,
+    fixedTerms: List<String> = fixed,
+    custom: List<String> = emptyList(),
+    music: List<String> = emptyList(),
+  ): List<String> = terms(sequenceOf(fixedTerms, custom, if (includeContacts) contacts else emptyList(), routines, places,
+    learnedPhrases, music.take(GEMINI_MUSIC_TERMS), apps).flatten(), LIVE_MAX_TERMS)
+
+  /** The cleaning shared by both Gemini lists: no control characters, no repeats, no long or number-like terms. */
+  private fun terms(source: Sequence<String>, max: Int): List<String> {
     val seen = mutableSetOf<String>()
     val out = mutableListOf<String>()
-    for (raw in terms) {
+    for (raw in source) {
       val term = unsafeWhitespace.replace(raw, " ").trim()
       if (term.length > GEMINI_TERM_CHARS || digits.findAll(term).take(5).count() == 5) continue
       val normalized = PhoneCommandParser.normalize(term)
       if (normalized.isBlank() || !seen.add(normalized)) continue
       out += term
-      if (out.size == GEMINI_MAX_TERMS) break
+      if (out.size == max) break
     }
     return out
   }

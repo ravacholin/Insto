@@ -225,12 +225,14 @@ object InstinctStatePublisher {
 /** The 30-minute heartbeat. Not exported: only the system's JobScheduler binds it. */
 class InstinctStateJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
-    com.example.BackgroundScope.executor.execute {
+    val queued = com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC) {
       runCatching { InstinctStatePublisher.publish(applicationContext, InstinctState.Reason.HEARTBEAT) }
       runCatching { InstinctCatalogPublisher.changed(applicationContext) }
       // The outbox drains through its own job, armed by the enqueue.
       jobFinished(params, false)
     }
+    // A full queue: this heartbeat is skipped; the next one comes in 30 minutes.
+    if (!queued) jobFinished(params, false)
     return true
   }
 

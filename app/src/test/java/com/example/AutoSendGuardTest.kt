@@ -80,10 +80,6 @@ class AutoSendGuardTest {
     // The main recorder's 1 h sweep never takes the floating capture's recordings.
     assertFalse(com.example.audio.MainRecordingFiles.isOwn("instinct_8812734.m4a"))
     assertFalse(com.example.audio.MainRecordingFiles.isOwn("instinct_spec_12.m4a"))
-    assertTrue(com.example.assist.MainAudioSendPolicy.autoSend(true, true, main))
-    assertFalse(com.example.assist.MainAudioSendPolicy.autoSend(true, false, main))
-    assertFalse(com.example.assist.MainAudioSendPolicy.autoSend(false, true, main))
-    assertFalse(com.example.assist.MainAudioSendPolicy.autoSend(true, true, amr))
   }
   @Test fun `text must exactly match including unicode and newlines`() {
     val text = "Hola 😊\n& café"

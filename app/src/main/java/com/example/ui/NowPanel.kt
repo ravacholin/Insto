@@ -16,6 +16,10 @@ import kotlinx.coroutines.withContext
  * itself, never on a timer. Its buttons go through the panel's usual paths: «Cancelar» and «Terminar ahora» run the
  * same command a spoken order would ([Host.runStructured]: verifier, history, result card and «Deshacer»); the pending
  * requests use 1.43.0's «Hacer ahora» and «Descartar». Nothing goes to Instinct, the log or the mailbox.
+ *
+ * 1.73.0: each source on its own ([NowStrip.Reading]). A source that fails keeps its last valid rows, marked stale
+ * ([NowStrip.merge]), and [status] says which ones failed; the others are shown as read. Refreshes asked while a read
+ * is running are grouped into one more read after it, never a read each, and a read in progress is not cancelled.
  */
 internal class NowPanel(private val app: Application, private val scope: CoroutineScope, private val host: Host) {
   interface Host {
@@ -27,22 +31,37 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
     fun answered(text: String)
   }
 
-  enum class LoadState { LOADING, READY, UNAVAILABLE }
+  /** LOADING: nothing read yet. PARTIAL: some sources failed ([Status.failed]). UNAVAILABLE: none could be read. */
+  enum class LoadState { LOADING, READY, PARTIAL, UNAVAILABLE }
 
-  private val status = MutableStateFlow(LoadState.LOADING)
+  data class Status(val load: LoadState = LoadState.LOADING, val failed: Set<NowStrip.Source> = emptySet()) {
+    /** The discreet line for what could not be read, or null. */
+    val notice: String? get() = if (load == LoadState.UNAVAILABLE) "No se pudo actualizar la actividad."
+      else NowStrip.unavailableLine(failed)
+  }
+
+  private val status = MutableStateFlow(Status())
   val loadState = status.asStateFlow()
-  private var job: Job? = null
+  private val refreshes = CoalescedRefresh(scope) { apply(load()) }
   private var used = false
 
-  fun refresh() {
-    job?.cancel()
-    job = scope.launch {
-      val result = withContext(Dispatchers.IO) { runCatching { NowStripSources.read(app) } }
-      result.onSuccess { items ->
-        host.state = host.state.copy(now = items, nowExpanded = host.state.nowExpanded && items.isNotEmpty())
-      }
-      status.value = if (result.isSuccess) LoadState.READY else LoadState.UNAVAILABLE
-    }
+  fun refresh() = refreshes.request()
+
+  private suspend fun load(): NowStrip.Reading = withContext(Dispatchers.IO) {
+    runCatching { NowStripSources.reading(app) }.getOrElse { NowStrip.Reading(emptyList(), NowStrip.Source.entries.toSet()) }
+  }
+
+  /** The rows after [reading], with each failed source's last valid ones; returns them. */
+  private fun apply(reading: NowStrip.Reading): List<NowStrip.Item> {
+    val items = NowStrip.merge(host.state.now, reading, System.currentTimeMillis())
+    val next = Status(when {
+      reading.unavailable -> LoadState.UNAVAILABLE
+      reading.failed.isNotEmpty() -> LoadState.PARTIAL
+      else -> LoadState.READY
+    }, reading.failed)
+    host.state = host.state.copy(now = items, nowExpanded = host.state.nowExpanded && items.isNotEmpty(), nowNotice = next.notice)
+    status.value = next
+    return items
   }
 
   fun toggle() {
@@ -54,10 +73,11 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
   /** «¿Qué tengo puesto?»: the rows open and up to three things are said. */
   fun answer() {
     markUsed()
-    job?.cancel()
-    job = scope.launch {
-      val items = withContext(Dispatchers.IO) { runCatching { NowStripSources.read(app) }.getOrDefault(emptyList()) }
-      val spoken = NowStrip.spoken(items, System.currentTimeMillis())
+    refreshes.replace {
+      val reading = load()
+      val items = apply(reading)
+      // What could not be read is said as such, never as «nothing»; a stale row is said as not updated.
+      val spoken = NowStrip.spoken(items, System.currentTimeMillis(), failed = reading.failed)
       host.state = host.state.copy(now = items, nowExpanded = items.isNotEmpty(), mode = FloatingMode.IDLE, text = "",
         transcript = null, error = null, status = spoken)
       host.answered(spoken)
@@ -111,6 +131,43 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
   /** The panel closed: the next opening counts again. */
   fun forget() {
     used = false
+    refreshes.cancel()
+  }
+}
+
+/**
+ * 1.73.0: at most one [pass] at a time on [scope] (the main thread for the panel). A [request] during a pass is not a
+ * pass of its own: all of them become one more pass right after it, so a burst of changes reads once or twice, and a
+ * pass in progress is never cancelled by a new request. [replace] cancels and runs its own block (a spoken answer).
+ */
+internal class CoalescedRefresh(private val scope: CoroutineScope, private val pass: suspend () -> Unit) {
+  private var job: Job? = null
+  private var again = false
+
+  fun request() {
+    if (job?.isActive == true) { again = true; return }
+    job = scope.launch {
+      do {
+        again = false
+        pass()
+      } while (again)
+    }
+  }
+
+  fun replace(block: suspend () -> Unit) {
+    cancel()
+    job = scope.launch {
+      block()
+      // A request that came during the block is still read once after it.
+      while (again) {
+        again = false
+        pass()
+      }
+    }
+  }
+
+  fun cancel() {
+    again = false
     job?.cancel()
   }
 }
