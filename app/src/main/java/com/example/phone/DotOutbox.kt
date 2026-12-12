@@ -233,6 +233,8 @@ object DotOutbox {
   private const val FILE = "dot-outbox.json"
   private const val DIR = "dot-outbox"
   private const val JOB_ID = 7_316
+  /** 1.74.0: a late read of the agent's threads (one job, replaced by each send), run by the same service. */
+  internal const val INBOX_JOB_ID = 7_318
   private const val MAX_ITEMS = 100
   private const val CHANNEL_ID = "agent-outbox"
   private const val NOTIFICATION_ID = 7_317
@@ -483,9 +485,28 @@ object DotOutbox {
     runCatching { manager.notify(NOTIFICATION_ID, notification) }
   }
 
-  /** After a boot or an update: the job again, only if something waits. */
+  /**
+   * After a boot or an update: the job again, only if something waits. 1.74.0: a followed thread that is due also
+   * gets its read, so a restart of Android does not leave an answer of the Dot unread until the next notification.
+   */
   fun rearm(context: Context) {
     if (runCatching { pending(context).isNotEmpty() }.getOrDefault(false)) schedule(context.applicationContext, 0)
+    val app = context.applicationContext
+    runCatching {
+      val settings = DotSlackSettings(app)
+      if (settings.configured() && DotThreadPlanner.plan(settings.followedThreads(clock()), clock(), settings.status().restricted).isNotEmpty())
+        scheduleInboxCheck(app, 60_000L)
+    }
+  }
+
+  /** 1.74.0: one read of the inbox after [delayMillis], with a network, by JobScheduler: no service stays running. */
+  fun scheduleInboxCheck(context: Context, delayMillis: Long) {
+    val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
+    val job = JobInfo.Builder(INBOX_JOB_ID, ComponentName(context, DotOutboxJobService::class.java))
+      .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
+      .setMinimumLatency(delayMillis.coerceAtLeast(0))
+      .build()
+    runCatching { scheduler.schedule(job) }
   }
 
   /** «Pendientes 2 · el más viejo de las 10:31»: for the Centro de salud. Never content. */
@@ -567,6 +588,14 @@ object DotOutboxRecovery {
 /** Drains the outbox on its own thread. Not exported: only the system's JobScheduler binds it. */
 class DotOutboxJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
+    // 1.74.0: the late read after a send (or after a restart): a sync, not critical. No key: a merged task would never
+    // finish this job.
+    if (params.jobId == DotOutbox.INBOX_JOB_ID) {
+      val submitted = com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC) {
+        try { runCatching { DotSlackInbox.read(applicationContext) } } finally { jobFinished(params, false) }
+      }
+      return submitted
+    }
     // A pending send: never refused (1.73.0).
     com.example.BackgroundScope.submit(com.example.WorkPriority.CRITICAL) {
       val next = runCatching { DotOutbox.drain(applicationContext) }.getOrElse { DotOutboxPolicy.BASE_BACKOFF }

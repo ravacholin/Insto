@@ -101,16 +101,20 @@ object DotSlackInbox {
   const val SLACK_PACKAGE = "com.Slack"
   private const val MIN_SPACING_MILLIS = 10_000L
   private const val RESTRICTED_SPACING_MILLIS = 60_000L
-  private const val FOLLOW_EVERY_MILLIS = 30_000L
-  private const val FOLLOW_FOR_MILLIS = 3 * 60_000L
+  /**
+   * 1.74.0: after a send, reads at 15 s, 30 s, 1, 2, 4 and 8 minutes (about 16 minutes, the same six reads that
+   * 1.67–1.73 spent in 3 minutes), and one late check by JobScheduler 30 minutes after, for long tasks of the Dot. No
+   * service stays running: a notification of Slack also triggers a read.
+   */
+  val FOLLOW_DELAYS = listOf(15_000L, 15_000L, 30_000L, 60_000L, 120_000L, 240_000L)
+  const val LATE_CHECK_MILLIS = 30 * 60_000L
 
   internal var clock: () -> Long = System::currentTimeMillis
   internal var api: (Context) -> SlackPort = { context -> SlackApi({ DotSlackSettings(context).token() }) }
   private val lock = Any()
   @Volatile private var lastReadAt = 0L
-  @Volatile private var blockedUntil = 0L
   @Volatile private var follow: Job? = null
-  private val threadReadAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
+  internal var scheduleLate: (Context, Long) -> Unit = { context, delay -> DotOutbox.scheduleInboxCheck(context, delay) }
 
   /** Why the inbox did not read, for Settings and the Centro de salud; null when it can. */
   fun blocker(context: Context): InstinctProposalIntake.Diagnosis? {
@@ -141,6 +145,16 @@ object DotSlackInbox {
       (if (status.restricted) " Slack limita la lectura de esta app: Insto lee como mucho una vez por minuto." else "")
     if (status.sendAt > 0) lines += "Último envío a Slack (${ago(status.sendAt)}): " +
       (status.sendError?.let { SlackErrors.describe(SlackError(it)) } ?: "correcto.")
+    // 1.74.0: what reading costs and how far behind it is; counts and times only.
+    val metrics = status.metrics
+    if (metrics.reads > 0) lines += "Lecturas de Slack desde ${ago(metrics.since)}: ${metrics.reads} (${metrics.requests} pedidos a " +
+      "Slack, ${metrics.threadReads} de hilos, ${metrics.limited} con límite 429); la última tardó ${metrics.lastRoundMillis} ms" +
+      (if (metrics.lastAnswerLatencyMillis >= 0) "; la última respuesta de ${AgentIdentity.name(app)} se leyó ${metrics.lastAnswerLatencyMillis / 1000} s después de escrita." else ".")
+    val threads = settings.followedThreads(clock())
+    DotThreadPlanner.oldestPending(threads, clock(), status.restricted)?.let {
+      lines += "Hilos seguidos: ${threads.size}; el pendiente más viejo tuvo actividad ${ago(it)}."
+    }
+    if (clock() < status.inboxBlockedUntil) lines += "Slack pidió esperar: Insto vuelve a leer en ${(status.inboxBlockedUntil - clock() + 999) / 1000} s."
     val (waiting, oldest) = DotOutbox.diagnosis(app)
     if (waiting > 0) lines += "En cola para Slack: $waiting" + (oldest?.let { ", el más viejo ${ago(it)}." } ?: ".")
     return lines
@@ -163,27 +177,28 @@ object DotSlackInbox {
     val app = context.applicationContext
     if (!InstinctProposalSettings(app).isEnabled() || blocker(app) != null) return
     val now = SystemClock.elapsedRealtime()
-    val spacing = if (DotSlackSettings(app).status().restricted) RESTRICTED_SPACING_MILLIS else MIN_SPACING_MILLIS
-    if (lastReadAt != 0L && now - lastReadAt < spacing || now < blockedUntil) return
+    val status = DotSlackSettings(app).status()
+    val spacing = if (status.restricted) RESTRICTED_SPACING_MILLIS else MIN_SPACING_MILLIS
+    // Slack's Retry-After is kept on the wall clock, so it holds after a restart too.
+    if (lastReadAt != 0L && now - lastReadAt < spacing || clock() < status.inboxBlockedUntil) return
     lastReadAt = now
     // A read already waiting covers this one; a full queue leaves it to the next trigger, as the spacing does.
     if (!com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC, "dot.slack.read") { runCatching { read(app) } })
       lastReadAt = 0L
   }
 
-  /** After each send of the person to the agent: a read every 30 s for 3 minutes, so its answer is seen soon. */
+  /** After each send of the person to the agent: reads that space out ([FOLLOW_DELAYS]) and one late check. */
   fun afterSend(context: Context) {
     val app = context.applicationContext
     if (!InstinctProposalSettings(app).isEnabled()) return
     follow?.cancel()
     follow = com.example.BackgroundScope.scope.launch {
-      var waited = 0L
-      while (waited < FOLLOW_FOR_MILLIS) {
-        delay(FOLLOW_EVERY_MILLIS)
-        waited += FOLLOW_EVERY_MILLIS
+      for (wait in FOLLOW_DELAYS) {
+        delay(wait)
         readSoon(app)
       }
     }
+    runCatching { scheduleLate(app, LATE_CHECK_MILLIS) }
   }
 
   sealed interface Result {
@@ -202,14 +217,16 @@ object DotSlackInbox {
     if (!InstinctProposalSettings(app).isEnabled() || blocker(app) != null) return Result.Off
     val settings = DotSlackSettings(app)
     val config = settings.config() ?: return Result.Off
-    val state = settings.readState(config.channelId, clock())
-    val budget = if (settings.status().restricted) DotInboxRound.Budget.RESTRICTED else DotInboxRound.Budget.NORMAL
-    val outcome = DotInboxRound.run(api(app), state, settings.threads(clock()), budget, clock(),
-      InstinctMailboxSignature.MAX_AGE_MILLIS) { thread ->
-      val last = threadReadAt[thread]
-      last == null || SystemClock.elapsedRealtime() - last >= RESTRICTED_SPACING_MILLIS
-    }
-    outcome.threadsRead.forEach { threadReadAt[it] = SystemClock.elapsedRealtime() }
+    val started = clock()
+    val state = settings.readState(config.channelId, started)
+    val restrictedBefore = settings.status().restricted
+    val budget = if (restrictedBefore) DotInboxRound.Budget.RESTRICTED else DotInboxRound.Budget.NORMAL
+    // 1.74.0: the planner chooses which threads are due, fairly ([DotThreadPlanner]); the others keep their cursors.
+    val followed = settings.followedThreads(started)
+    val outcome = DotInboxRound.run(api(app), state, DotThreadPlanner.plan(followed, started, restrictedBefore), budget, started,
+      InstinctMailboxSignature.MAX_AGE_MILLIS, followed = followed.map { it.ts })
+    settings.updateThreads(started) { DotThreadPlanner.after(it, outcome.threadsRead, outcome.threadsPending, outcome.threadsWithReplies, started) }
+    recordMetrics(settings, config, outcome, started)
     val seen = HashSet<String>()
     var accepted = 0
     val now = clock()
@@ -250,9 +267,20 @@ object DotSlackInbox {
   }
 
   private fun failed(app: Context, error: SlackError, restricted: Boolean? = null): Result {
-    error.retryAfterSeconds?.let { blockedUntil = SystemClock.elapsedRealtime() + it * 1000 }
-    DotSlackSettings(app).updateStatus { it.copy(inboxAt = clock(), inboxError = error.code, restricted = restricted ?: it.restricted) }
+    val until = error.retryAfterSeconds?.let { clock() + it * 1000 }
+    DotSlackSettings(app).updateStatus {
+      it.copy(inboxAt = clock(), inboxError = error.code, restricted = restricted ?: it.restricted, inboxBlockedUntil = until ?: it.inboxBlockedUntil)
+    }
     return Result.Failed(error)
+  }
+
+  /** 1.74.0: the read's local metrics; the Dot's latest answer read gives the latency from its message to now. */
+  private fun recordMetrics(settings: DotSlackSettings, config: DotSlackConfig, outcome: DotInboxRound.Outcome, started: Long) {
+    val answer = outcome.candidates.filter { DotInboxFilter.fromDot(it.message, config) }.mapNotNull { SlackText.millis(it.message.ts) }.maxOrNull()
+    settings.updateStatus {
+      it.copy(metrics = it.metrics.plus(clock(), outcome.requests, outcome.threadsRead.size,
+        outcome.error?.code == SlackError.RATE_LIMITED, clock() - started, answer?.let { at -> (clock() - at).coerceAtLeast(0) }))
+    }
   }
 
   private fun diagnoseDrop(why: DotInboxFilter.Skip) {

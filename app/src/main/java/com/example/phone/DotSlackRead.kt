@@ -59,7 +59,8 @@ object DotInboxRound {
   /** How many requests one read may make. With Slack's cap for apps outside the workspace, one per method. */
   data class Budget(val historyPages: Int, val threadReads: Int, val pagesPerThread: Int) {
     companion object {
-      val NORMAL = Budget(historyPages = 5, threadReads = 20, pagesPerThread = 3)
+      // 1.74.0: at most 10 threads per read, chosen by [DotThreadPlanner]; the rest come in the next reads.
+      val NORMAL = Budget(historyPages = 5, threadReads = 10, pagesPerThread = 3)
       val RESTRICTED = Budget(historyPages = 1, threadReads = 1, pagesPerThread = 1)
     }
   }
@@ -76,6 +77,12 @@ object DotInboxRound {
     val restricted: Boolean,
     /** Threads actually read, for the spacing of reads of a thread outside the page. */
     val threadsRead: List<String>,
+    /** 1.74.0: threads whose read stopped with pages left: they come first next time ([DotThreadPlanner]). */
+    val threadsPending: Set<String> = emptySet(),
+    /** 1.74.0: threads where new replies were read: their activity moves. */
+    val threadsWithReplies: Set<String> = emptySet(),
+    /** 1.74.0: requests made to Slack in this read (history pages and thread pages), for the local metrics. */
+    val requests: Int = 0,
   )
 
   /**
@@ -84,7 +91,8 @@ object DotInboxRound {
    * further back.
    */
   fun run(slack: SlackPort, state: DotReadState, threads: List<String>, budget: Budget, now: Long, maxAgeMillis: Long,
-    due: (String) -> Boolean = { true }): Outcome {
+    followed: Collection<String> = threads, due: (String) -> Boolean = { true }): Outcome {
+    var requests = 0
     val read = ArrayList<SlackMessage>()
     var error: SlackError? = null
     var restricted = false
@@ -92,6 +100,7 @@ object DotInboxRound {
     var pageCursor: String? = null
     val latest = state.gap?.below
     for (page in 0 until budget.historyPages) {
+      requests++
       when (val result = slack.history(state.channel, state.cursor, cursor = pageCursor, latest = latest)) {
         is SlackApi.Result.Err -> { error = result.error; break }
         is SlackApi.Result.Ok -> {
@@ -114,6 +123,8 @@ object DotInboxRound {
 
     val threadCursors = LinkedHashMap(state.threads)
     val threadsRead = ArrayList<String>()
+    val pending = HashSet<String>()
+    val withReplies = HashSet<String>()
     var reads = 0
     if (error?.code != SlackError.RATE_LIMITED) for (thread in threads) {
       if (reads >= budget.threadReads) break
@@ -129,11 +140,13 @@ object DotInboxRound {
       var replyPage: String? = null
       var stop = false
       for (page in 0 until budget.pagesPerThread) {
+        requests++
         when (val result = slack.replies(state.channel, thread, from, replyPage)) {
           is SlackApi.Result.Err -> { if (result.error.code == SlackError.RATE_LIMITED) error = result.error; stop = true }
           is SlackApi.Result.Ok -> {
             val replies = result.value.messages.filter { it.ts != thread && SlackText.millis(it.ts) != null && SlackText.compareTs(it.ts, from) > 0 }
             replies.forEach { candidates.putIfAbsent(it.ts, Candidate(it, thread, from)) }
+            if (replies.isNotEmpty()) withReplies += thread
             // Oldest first: the thread's cursor is the newest reply read, never past one that was not.
             replies.map { it.ts }.maxWithOrNull(SlackText::compareTs)?.let { if (SlackText.compareTs(it, cursor) > 0) cursor = it }
             if (!result.value.hasMore || result.value.cursor == null) stop = true else replyPage = result.value.cursor
@@ -141,14 +154,16 @@ object DotInboxRound {
         }
         if (stop) break
       }
+      // The page budget ran out with more replies: the next read starts with this thread.
+      if (!stop) pending += thread
       threadCursors[thread] = cursor
       if (error?.code == SlackError.RATE_LIMITED) break
     }
-    // Threads no longer followed are forgotten with their cursors.
-    val followed = threads.toSet()
-    val kept = threadCursors.filterKeys { it in followed }
+    // Threads no longer followed are forgotten with their cursors; a followed thread not read now keeps its own.
+    val keep = followed.toSet() + threads
+    val kept = threadCursors.filterKeys { it in keep }
     val ordered = candidates.values.sortedWith { a, b -> SlackText.compareTs(a.message.ts, b.message.ts) }
-    return Outcome(ordered, next.copy(threads = kept), error, restricted, threadsRead)
+    return Outcome(ordered, next.copy(threads = kept), error, restricted, threadsRead, pending, withReplies, requests)
   }
 
   /**
@@ -171,4 +186,82 @@ object DotInboxRound {
 
   private fun maxTs(a: String, b: String?) = if (b != null && SlackText.compareTs(b, a) > 0) b else a
   private fun minTs(a: String, b: String) = if (SlackText.compareTs(b, a) < 0) b else a
+}
+
+/**
+ * A thread Insto follows (1.74.0): when it was opened or answered in ([at]), its last activity (a send of Insto, a
+ * reply read), its last read and whether that read stopped with pages left ([more]). Kept in `dot-slack-threads.json`,
+ * so a restart of Android keeps what each thread needs; a file of 1.67–1.73 (only `ts` and `at`) still reads.
+ */
+data class DotThread(val ts: String, val at: Long, val activity: Long = at, val read: Long = 0L, val more: Boolean = false) {
+  fun json(): JSONObject = JSONObject().put("ts", ts).put("at", at).put("activity", activity).put("read", read).put("more", more)
+
+  companion object {
+    fun from(o: JSONObject): DotThread? {
+      val ts = o.optString("ts").takeIf { SlackText.millis(it) != null } ?: return null
+      val at = o.optLong("at").takeIf { it > 0 } ?: return null
+      return DotThread(ts, at, o.optLong("activity", at).coerceAtLeast(at), o.optLong("read"), o.optBoolean("more"))
+    }
+  }
+}
+
+/**
+ * Which followed threads one read asks Slack for (1.74.0). Before, the newest 20 threads came first, every time: with
+ * many recent threads the older ones were never read, and each was read at most once a minute whatever its activity.
+ * Now each thread has an interval from its quiet time (30 s right after activity, up to 30 min after hours of
+ * silence); a thread is due when its interval passed, when it was never read or when its last read left pages. Due
+ * threads are ordered by how overdue they are (a pending cursor first), so an old thread is never starved by recent
+ * ones. Pure.
+ */
+object DotThreadPlanner {
+  /** Followed while there is activity in the last day; never past three days since it was opened (long tasks of the Dot). */
+  const val QUIET_MILLIS = 24 * 60 * 60_000L
+  const val MAX_AGE_MILLIS = 72 * 60 * 60_000L
+  const val MAX_THREADS = 30
+  /** With Slack's cap for apps outside the workspace, never more than once a minute per thread. */
+  const val RESTRICTED_MIN_MILLIS = 60_000L
+
+  fun interval(thread: DotThread, now: Long, restricted: Boolean): Long {
+    val quiet = (now - thread.activity).coerceAtLeast(0)
+    val base = when {
+      quiet < 5 * 60_000L -> 30_000L
+      quiet < 60 * 60_000L -> 2 * 60_000L
+      quiet < 6 * 60 * 60_000L -> 10 * 60_000L
+      else -> 30 * 60_000L
+    }
+    return if (restricted) maxOf(base, RESTRICTED_MIN_MILLIS) else base
+  }
+
+  /** Still followed at [now]. */
+  fun followed(thread: DotThread, now: Long): Boolean =
+    now - thread.activity in -60_000L..QUIET_MILLIS && now - thread.at in -60_000L..MAX_AGE_MILLIS
+
+  /** The threads kept: followed ones, the most recently active first, at most [MAX_THREADS]. */
+  fun kept(threads: List<DotThread>, now: Long): List<DotThread> =
+    threads.filter { followed(it, now) }.distinctBy { it.ts }.sortedByDescending { it.activity }.take(MAX_THREADS)
+
+  fun due(thread: DotThread, now: Long, restricted: Boolean): Boolean =
+    thread.more || thread.read == 0L || now - thread.read >= interval(thread, now, restricted) || now < thread.read
+
+  /** Due threads in the order they should be read: pending pages, never read, then the most overdue. */
+  fun plan(threads: List<DotThread>, now: Long, restricted: Boolean): List<String> =
+    kept(threads, now).filter { due(it, now, restricted) }.sortedWith(
+      compareByDescending<DotThread> { it.more }
+        .thenByDescending { it.read == 0L }
+        .thenByDescending { (now - it.read).toDouble() / interval(it, now, restricted) }
+        .thenByDescending { it.activity },
+    ).map { it.ts }
+
+  /**
+   * The threads after a read: [read] were read at [now] ([pending] of them stopped with pages left); [replies] had
+   * new messages (their activity moves). A thread not followed any more is dropped.
+   */
+  fun after(threads: List<DotThread>, read: Collection<String>, pending: Collection<String>, replies: Collection<String>,
+    now: Long): List<DotThread> = kept(threads.map { t ->
+    if (t.ts !in read) t else t.copy(read = now, more = t.ts in pending, activity = if (t.ts in replies) maxOf(t.activity, now) else t.activity)
+  }, now)
+
+  /** The oldest activity of a followed thread that still waits for a read (due), for the diagnosis; null when none. */
+  fun oldestPending(threads: List<DotThread>, now: Long, restricted: Boolean): Long? =
+    kept(threads, now).filter { due(it, now, restricted) }.minOfOrNull { it.activity }
 }
