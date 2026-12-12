@@ -138,7 +138,6 @@
     <string name="overlay_discard_text">Se pierde lo que escribiste o grabaste.</string>
     <string name="overlay_discard_confirm">Descartar</string>
     <string name="overlay_discard_keep">Seguir</string>
-    <string name="overlay_big_mic">Hablar</string>
 
     <!-- Botón flotante -->
     <string name="pill_description">Insto · botón flotante. Tocá para abrir el asistente.</string>
