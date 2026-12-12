@@ -12,13 +12,12 @@ import org.json.JSONObject
  * detail shows (the action, its parameters, the check and the failure) is already in the journal's row.
  *
  * Light: one small file, at most [LIMIT] rows, written off the main thread by the history's own write; nothing is
- * sent anywhere and nothing new is asked to any AI.
+ * sent anywhere and nothing new is asked to any AI. 1.71.0: each row also keeps its request's id ([Request]), and
+ * the request reaches the row explicitly through the history's ticket, never through a shared «last request».
  */
 object ActionTrace {
   const val LIMIT = 300
   private const val FILE = "action-trace.json"
-  /** A hint older than this belongs to another request. */
-  private const val HINT_MILLIS = 60_000L
 
   enum class Resolver(val key: String, val label: String) {
     PHONE("phone", "En el teléfono, sin IA"),
@@ -28,28 +27,39 @@ object ActionTrace {
     companion object { fun of(key: String?) = entries.firstOrNull { it.key == key } }
   }
 
-  data class Trace(val heard: String?, val resolver: Resolver?)
+  /**
+   * What the journal's row gets. [requestId] (1.71.0) is the request it came from: every execution of one request
+   * (the steps of a chain, a recovery) carries the same one, and no execution carries another request's. Rows written
+   * before 1.71.0 have none.
+   */
+  data class Trace(val heard: String?, val resolver: Resolver?, val requestId: String? = null)
 
-  private data class Hint(val trace: Trace, val at: Long)
-
-  private val lock = Any()
-  @Volatile private var hint: Hint? = null
-  private var cache: LinkedHashMap<String, Trace>? = null
-
-  /** The request about to run: the next history row is stamped with it. */
-  fun hint(heard: String?, resolver: Resolver, now: Long = System.currentTimeMillis()) {
-    hint = Hint(Trace(heard?.trim()?.take(200)?.let { PhoneCommandParser.normalize(it) }?.ifBlank { null }, resolver), now)
+  /**
+   * One request of the panel (1.71.0), created when it starts ([request]) and handed explicitly to the history's
+   * ticket ([PanelHistory.ticket]). Before, the request was a process-wide «hint» any ticket of the next minute
+   * claimed: a ticket of another panel, of an old session or of a request that never set one got the wrong phrase.
+   * [session] is the panel's generation: [forSession] gives the trace only to tickets of that same session.
+   */
+  data class Request(val id: String, val session: Long, val trace: Trace) {
+    fun forSession(current: Long): Trace? = trace.takeIf { session == current }
+    /** The same request, now resolved by [resolver] (an AI provider was asked): the id does not change. */
+    fun resolvedBy(resolver: Resolver): Request = copy(trace = trace.copy(resolver = resolver))
   }
 
-  /** The hint for a history row just issued; kept for the steps of the same chain while it is fresh. */
-  internal fun claim(now: Long = System.currentTimeMillis()): Trace? = hint?.takeIf { now - it.at <= HINT_MILLIS }?.trace
+  /** A new request: its own id, the phrase normalized as the parser reads it, and who resolves it so far. Pure. */
+  fun request(heard: String?, resolver: Resolver, session: Long, id: String = "req-" + java.util.UUID.randomUUID()): Request =
+    Request(id, session, Trace(heard?.trim()?.take(200)?.let { PhoneCommandParser.normalize(it) }?.ifBlank { null }, resolver, id))
 
-  /** Called with the row's id when the history writes it; blocking (the history's own thread). */
+  private val lock = Any()
+  private var cache: LinkedHashMap<String, Trace>? = null
+
+  /** Called with the row's id (the execution) when the history writes it; blocking (the history's own thread). */
   fun stamp(context: Context, id: String, trace: Trace?) {
     if (trace == null) return
     runCatching {
       synchronized(lock) {
         val map = load(context)
+        map.remove(id)
         map[id] = trace
         while (map.size > LIMIT) map.remove(map.keys.first())
         write(context, map)
@@ -60,39 +70,45 @@ object ActionTrace {
   /** Blocking: off the main thread. */
   fun read(context: Context, id: String): Trace? = runCatching { synchronized(lock) { load(context)[id] } }.getOrNull()
 
+  /** The executions (history row ids) of request [requestId], oldest first. Blocking. */
+  fun executions(context: Context, requestId: String): List<String> =
+    runCatching { synchronized(lock) { load(context).filterValues { it.requestId == requestId }.keys.toList() } }.getOrDefault(emptyList())
+
   private fun file(context: Context) = File(context.applicationContext.noBackupFilesDir, FILE)
 
   private fun load(context: Context): LinkedHashMap<String, Trace> {
     cache?.let { return it }
-    val map = LinkedHashMap<String, Trace>()
-    runCatching {
-      val f = file(context)
-      if (f.exists()) {
-        val array = JSONArray(f.readText())
-        for (i in 0 until array.length()) {
-          val o = array.getJSONObject(i)
-          map[o.getString("id")] = Trace(o.optString("heard").ifBlank { null }, Resolver.of(o.optString("by")))
-        }
-      }
-    }
+    val map = runCatching { file(context).takeIf { it.exists() }?.readText()?.let(::decode) }.getOrNull() ?: LinkedHashMap()
     cache = map
     return map
   }
 
-  private fun write(context: Context, map: Map<String, Trace>) {
+  /** The file's rows; a row without `req` (before 1.71.0) still reads. Pure. */
+  internal fun decode(text: String): LinkedHashMap<String, Trace> {
+    val map = LinkedHashMap<String, Trace>()
+    val array = JSONArray(text)
+    for (i in 0 until array.length()) {
+      val o = array.optJSONObject(i) ?: continue
+      val id = o.optString("id").takeIf { it.isNotEmpty() } ?: continue
+      map[id] = Trace(o.optString("heard").ifBlank { null }, Resolver.of(o.optString("by")), o.optString("req").ifBlank { null })
+    }
+    return map
+  }
+
+  internal fun encode(map: Map<String, Trace>): String {
     val array = JSONArray()
     map.forEach { (id, t) ->
       array.put(JSONObject().put("id", id).apply {
         t.heard?.let { put("heard", it) }
         t.resolver?.let { put("by", it.key) }
+        t.requestId?.let { put("req", it) }
       })
     }
-    val target = file(context)
-    val tmp = File(target.parentFile, "$FILE.tmp")
-    tmp.writeText(array.toString())
-    if (!tmp.renameTo(target)) { target.writeText(array.toString()); tmp.delete() }
+    return array.toString()
   }
 
+  private fun write(context: Context, map: Map<String, Trace>) = DurableFiles.writeAtomically(file(context), encode(map))
+
   /** Tests. */
-  internal fun reset() { synchronized(lock) { cache = null }; hint = null }
+  internal fun reset() { synchronized(lock) { cache = null } }
 }

@@ -49,6 +49,8 @@ internal class ChainExecution(
   private val show: (ActionResultCard?) -> Unit,
   private val history: CoroutineScope = com.example.BackgroundScope.scope,
   private val verifier: AndroidActionOutcomeVerifier = AndroidActionOutcomeVerifier(app),
+  /** 1.71.0: the trace of the current session's request: every step of the chain carries it. */
+  private val trace: () -> com.example.phone.ActionTrace.Trace? = { null },
 ) {
   /** How one step ended. */
   data class Step(val command: PhoneCommand, val mark: CompoundChainPolicy.Mark, val message: String, val historyId: String?)
@@ -94,10 +96,12 @@ internal class ChainExecution(
     val reversals = ArrayList<Pair<PhoneCommand, PanelReversal>>()
     var first: String? = null
     var stopped = false
+    val request = trace()
     while (!stopped) {
       val command = runner.next() ?: break
       val index = steps.size
-      val ticket = PanelHistory.chainTicket(command, chain, index, commands.size, parent = if (index == 0) repeatOf else first)
+      val ticket = PanelHistory.chainTicket(command, chain, index, commands.size, parent = if (index == 0) repeatOf else first,
+        trace = request)
       if (index == 0) first = ticket?.id
       val (result, observation, reversal) = step(command, confirmed, session, ticket)
       runner.accept(result)
