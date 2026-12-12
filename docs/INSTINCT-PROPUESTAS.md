@@ -1,5 +1,9 @@
 # Órdenes de Instinct («Instinct con manos», 1.13.0 a 1.23.0)
 
+> **Desde 1.74.0 (Protocolo Insto v12)** una orden puede llevar una línea opcional `#insto-op <id>`, igual por Slack
+> que por el buzón firmado: la misma operación no se ejecuta dos veces aunque llegue por las dos vías, y «estado de
+> operación <id>» informa qué pasó antes de reintentar. Ver [DOT-SLACK.md](DOT-SLACK.md#id-de-operación-protocolo-insto-v12-1740).
+
 > **Desde 1.67.0 (Protocolo Insto v11) el agente es tu Dot de OpenAI y el canal es Slack, no WhatsApp.** Las órdenes
 > llegan como líneas `#insto` en el chat directo de Slack (sin firma, con el tope «Las órdenes por Slack (sin firma)
 > como máximo en») o por el buzón firmado, que no cambia. Los acuses van al hilo del mensaje en Slack, a la bitácora o

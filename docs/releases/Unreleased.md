@@ -1,3 +1,38 @@
+# Insto 1.74.0
+
+Versión Android 106. La integración con el Dot por Slack, más robusta: verificación real de ida y vuelta, pedidos
+que no se pierden, un envío por pedido, lectura de hilos planificada y un id de operación compartido entre Slack y el
+buzón (Protocolo Insto v12). Detalle en [DOT-SLACK.md](../DOT-SLACK.md).
+
+- **Verificar a tu Dot de punta a punta:** «Verificar a <nombre> (ida y vuelta)» publica un código aleatorio y espera
+  que el Dot lo conteste en el hilo; «Verificar que <nombre> lee adjuntos» pone el código solo dentro de un archivo.
+  Cuenta como verificado si la respuesta es del Dot configurado, en ese canal y ese hilo, con ese código y dentro de
+  10 minutos. Se guardan solo fecha, resultado y latencia. Ajustes muestra por separado autenticación, publicación,
+  disponibilidad del Dot y canal de vuelta, y distingue verificado, sin verificar y fallo confirmado. Centro de salud:
+  `agent.slack.echo`. Sin pruebas periódicas: solo al tocar el botón. Reemplaza al «mensaje de prueba», que solo
+  confirmaba que Slack aceptó el mensaje.
+- **Pedidos que no salieron, recuperables:** al vencer, el envío completo (archivo de cualquier tipo, MIME, nombre,
+  instrucciones, id y destino) se guarda en «Pedidos en espera» y se relee **antes** de borrar la copia de la cola. Antes
+  solo quedaba el texto. Estados: llegó, llegó en parte, no se sabe si llegó, no llegó. «Reintentar» lo devuelve a la
+  cola con el mismo id y, si era incierto, busca primero en Slack desde su creación original: no se duplica. «Abrir en
+  Slack» solo con un `ts` válido. La bitácora anota «pedido no entregado» sin contenido.
+- **Un envío, un pedido:** ya no se parte un texto largo en varios mensajes (el Dot podía tomar cada parte como un
+  pedido). Hasta 3900 caracteres, directo; más largo, un solo mensaje (hasta 35 000) o, si el Dot verificó que lee
+  adjuntos, un solo archivo `pedido-<id>.txt` con una instrucción corta. Lo que estaba en cola en partes termina en
+  partes. La voz sigue saliendo como transcripción definitiva.
+- **Lectura de hilos planificada:** un planificador equitativo (páginas pendientes, después nunca leídos, después el
+  más atrasado) con intervalos adaptativos (30 s a 30 min) reemplaza a «los 20 hilos más recientes». Hasta 30 hilos
+  seguidos, 10 lecturas de hilo por ronda (antes 20), 24 horas sin actividad o 72 de antigüedad. Hilos, cursores y
+  `Retry-After` sobreviven a un reinicio; una revisión tardía a los 30 minutos va por JobScheduler, sin servicios
+  permanentes. Métricas locales semanales en el diagnóstico.
+- **Protocolo Insto v12, id de operación:** una línea opcional `#insto-op <id>` (en Slack o entre las líneas firmadas
+  del buzón). El diario (migración 8 → 9) guarda id, resumen de las órdenes, identidad, vía y mensaje en la misma
+  transacción que el reclamo: lo que llegó por una vía no se repite si llega por la otra; el mismo id con otras órdenes
+  se rechaza; «estado de operación <id>» informa antes de reintentar y nunca se repite una acción incierta. El id no
+  reemplaza autor, firma, autorización, confirmación ni freno. Catálogo regenerado.
+- **Pruebas:** las 18 pruebas informativas que seguían fallando desde #261 verifican lo que llega al Dot
+  (`RecordingAgentTransport`) en lugar de intents de WhatsApp, con las mismas assertions de «exactamente una vez».
+
 # Insto 1.73.0
 
 Versión Android 105. Sin modo Bluetooth, trabajo en segundo plano ordenado, «Ahora» por fuente y preferencias que se
