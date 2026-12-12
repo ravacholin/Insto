@@ -33,16 +33,27 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import com.example.ui.theme.Ash
+import com.example.ui.theme.Fog
+import com.example.ui.theme.InstoCarbon
 import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.carbonPlate
 import com.example.ui.theme.rememberReducedMotion
 
-/** The same top bar, with «Volver», on every settings screen (Ajustes, Voz e IA, Frases aprendidas). */
+/**
+ * The same top bar, with «Volver», on every settings screen (Ajustes, Voz e IA, Frases aprendidas).
+ * 1.77.0 (Insto Carbon): the title in the pill's editorial cut, smaller; the icons in Fog, as the pill's header.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsTopBar(title: String, onBack: () -> Unit, actions: @Composable RowScope.() -> Unit = {}) {
   TopAppBar(
-    title = { Text(title) },
-    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+    title = { Text(title, style = InstoCarbon.editorial(20f), maxLines = 1,
+      overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis) },
+    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background,
+      navigationIconContentColor = Fog, actionIconContentColor = Fog),
     navigationIcon = {
       IconButton(onClick = onBack, modifier = Modifier.testTag("settings_back_button")) {
         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Volver")
@@ -52,16 +63,19 @@ fun SettingsTopBar(title: String, onBack: () -> Unit, actions: @Composable RowSc
   )
 }
 
-/** Heading of a settings group (Activación, Voz e IA, …). */
+/** Heading of a settings group: 1.77.0, a mono kicker in capitals, as the pill's states. */
 @Composable
 fun SettingsGroupHeader(title: String, modifier: Modifier = Modifier) {
   Text(
-    title,
-    style = MaterialTheme.typography.labelMedium,
+    title.uppercase(),
+    style = InstoCarbon.kicker(),
     color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = modifier.semantics { heading() }.padding(start = 4.dp, top = 16.dp),
+    modifier = modifier.semantics { heading(); contentDescription = title }.padding(start = 4.dp, top = 20.dp, bottom = 2.dp),
   )
 }
+
+/** The shape of a settings card, for whoever outlines one (the search's highlight). */
+val SettingsCardShape: androidx.compose.ui.graphics.Shape get() = InstoCarbon.card
 
 /**
  * A settings row that unfolds its content below the header (1.40.1): it grows from the top and fades in, and folds
@@ -85,54 +99,49 @@ fun SettingsCategory(
       easing = if (expanded) InstoMotion.Emphasized else InstoMotion.Exit) else snap(),
     label = "settings_chevron",
   )
-  Surface(
-    modifier = modifier.fillMaxWidth(),
-    shape = MaterialTheme.shapes.medium,
-    color = MaterialTheme.colorScheme.surface,
-    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-  ) {
-    Column {
-      Row(
-        Modifier.fillMaxWidth()
-          .clickable(role = Role.Button, onClick = onClick)
-          .semantics { stateDescription = if (expanded) "Expandido" else "Contraído" }
-          .heightIn(min = 56.dp).padding(horizontal = 16.dp, vertical = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-      ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-          Text(
-            title,
-            modifier = Modifier.semantics { heading() },
-            style = MaterialTheme.typography.titleMedium,
-          )
-          // One line of state, readable without expanding the row («Accesibilidad: activa»).
-          status?.let {
-            Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-              maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-          }
-        }
-        Icon(
-          Icons.Filled.ExpandMore,
-          contentDescription = null,
-          tint = MaterialTheme.colorScheme.onSurfaceVariant,
-          modifier = Modifier.graphicsLayer { rotationZ = turn },
+  // 1.77.0 (Insto Carbon): a graphite plate with the pill's card corners, no border and no divider; the content
+  // unfolds inside the same plate, on the pill's clock.
+  Column(modifier.fillMaxWidth().clip(InstoCarbon.card).carbonPlate(InstoCarbon.card)) {
+    Row(
+      Modifier.fillMaxWidth()
+        .clickable(role = Role.Button, onClick = onClick)
+        .semantics { stateDescription = if (expanded) "Expandido" else "Contraído" }
+        .heightIn(min = 64.dp).padding(start = 20.dp, end = 16.dp, top = 14.dp, bottom = 14.dp),
+      horizontalArrangement = Arrangement.spacedBy(12.dp),
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+          title,
+          modifier = Modifier.semantics { heading() },
+          style = MaterialTheme.typography.titleMedium,
         )
-      }
-      AnimatedVisibility(
-        visible = expanded,
-        enter = if (moving) expandVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized),
-          expandFrom = Alignment.Top) + fadeIn(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
-          else EnterTransition.None,
-        exit = if (moving) shrinkVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit),
-          shrinkTowards = Alignment.Top) + fadeOut(tween(InstoMotion.Short, easing = InstoMotion.Exit))
-          else ExitTransition.None,
-      ) {
-        Column {
-          HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-          Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
+        // One line of state, readable without expanding the row («Accesibilidad: activa»).
+        status?.let {
+          Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
         }
       }
+      Icon(
+        Icons.Filled.ExpandMore,
+        contentDescription = null,
+        tint = Ash,
+        modifier = Modifier.graphicsLayer { rotationZ = turn },
+      )
+    }
+    AnimatedVisibility(
+      visible = expanded,
+      enter = if (moving) expandVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized),
+        expandFrom = Alignment.Top) + fadeIn(tween(InstoMotion.Medium, delayMillis = InstoMotion.Stagger,
+        easing = InstoMotion.Emphasized))
+        else EnterTransition.None,
+      // What is inside leaves before the card closes on it, as the pill's content leaves before its slab.
+      exit = if (moving) shrinkVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit),
+        shrinkTowards = Alignment.Top) + fadeOut(tween((InstoMotion.Short * 0.6f).toInt(), easing = InstoMotion.Exit))
+        else ExitTransition.None,
+    ) {
+      Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 4.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp), content = content)
     }
   }
 }
@@ -146,18 +155,11 @@ fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) 
       color = MaterialTheme.colorScheme.onSurface,
       modifier = Modifier.semantics { heading() }.padding(horizontal = 4.dp),
     )
-    Surface(
-      modifier = Modifier.fillMaxWidth(),
-      shape = MaterialTheme.shapes.medium,
-      color = MaterialTheme.colorScheme.surface,
-      border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-    ) {
-      Column(
-        Modifier.padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        content = content,
-      )
-    }
+    Column(
+      Modifier.fillMaxWidth().clip(InstoCarbon.card).carbonPlate(InstoCarbon.card).padding(20.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+      content = content,
+    )
   }
 }
 
@@ -203,12 +205,15 @@ fun <T> SettingsChoices(
     options.forEach { option ->
       val isSelected = option == selected
       val isEnabled = enabled(option)
+      // 1.77.0 (Insto Carbon): the chosen one rises a step in grey, the rest sit in the plate without a border.
+      val fill by androidx.compose.animation.animateColorAsState(
+        if (isSelected) InstoCarbon.raised else androidx.compose.ui.graphics.Color.Transparent,
+        tween(InstoMotion.Medium, easing = InstoMotion.Emphasized), label = "settings_choice")
       Surface(
-        shape = MaterialTheme.shapes.small,
-        color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
-        contentColor = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-        border = BorderStroke(1.dp,
-          if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant),
+        shape = InstoCarbon.choice,
+        color = fill,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
       ) {
         Row(
           Modifier.fillMaxWidth().then(itemModifier(option))

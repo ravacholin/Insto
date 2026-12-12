@@ -62,6 +62,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -270,7 +271,8 @@ internal fun InicioReveal(ready: Boolean, placeholder: @Composable () -> Unit, c
 }
 
 /**
- * Inicio's own menu (1.64.0): a flat sheet in Graphite with the clock sheet's corner, one 56 dp row per option in
+ * Inicio's own menu (1.64.0): a flat sheet in Graphite with the clock sheet's corner (1.77.0: the pill's 28 dp and its
+ * mono kicker for the title), one 56 dp row per option in
  * bodyLarge, the destructive one in Signal. Back, a swipe down or a touch outside closes it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -288,12 +290,14 @@ internal fun InicioOptionsSheet(title: String, options: List<MenuOption>, onDism
     contentColor = colors.onSurface,
     tonalElevation = 0.dp,
     dragHandle = {
-      Box(Modifier.padding(vertical = 12.dp).size(32.dp, 3.dp).background(colors.outline))
+      // 1.77.0 (Insto Carbon): the pill's handle, rounded, on the pill's corners (the theme's extraLarge).
+      Box(Modifier.padding(vertical = 12.dp).size(36.dp, 4.dp).clip(androidx.compose.foundation.shape.CircleShape)
+        .background(colors.outline))
     },
   ) {
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp).testTag("inicio_options")) {
-      Text(title, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant, maxLines = 2,
-        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).semantics { heading() })
+      Text(title.uppercase(), style = com.example.ui.theme.InstoCarbon.kicker(), color = colors.onSurfaceVariant, maxLines = 2,
+        modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).clearAndSetSemantics { heading(); contentDescription = title })
       options.forEach { option ->
         Text(option.label, style = MaterialTheme.typography.bodyLarge,
           color = when {
