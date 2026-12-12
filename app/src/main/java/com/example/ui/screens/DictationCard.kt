@@ -109,11 +109,13 @@ internal fun DictationCard(
           TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_close")) {
             Text(stringResource(R.string.dictation_close), color = colors.onSurfaceVariant)
           }
+          val clipLabel = stringResource(R.string.dictation_title)
+          val copied = stringResource(R.string.dictation_copied)
           TextButton(
             onClick = {
               context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.dictation_title), state.text))
-              Toast.makeText(context, R.string.dictation_copied, Toast.LENGTH_SHORT).show()
+                ?.setPrimaryClip(ClipData.newPlainText(clipLabel, state.text))
+              Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
             },
             enabled = state.text.isNotBlank(),
             modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_copy"),
