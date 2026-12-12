@@ -4,7 +4,7 @@ import java.security.SecureRandom
 import org.json.JSONObject
 
 /**
- * The end-to-end check of the agent (1.74.0). «Mandar un mensaje de prueba» only proved that Slack took the message;
+ * The end-to-end check of the agent (1.76.0). «Mandar un mensaje de prueba» only proved that Slack took the message;
  * this proves the whole loop: Insto publishes a random code ([DotEchoProbe.code]) and the Dot has to answer it in the
  * thread of that message, which Insto reads back through the inbox. Four layers are told apart:
  *

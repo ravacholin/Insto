@@ -46,7 +46,7 @@ object DotOutboxSender {
   }
 
   private fun postPart(slack: SlackPort, channel: String, item: DotOutboxItem): DotOutboxPolicy.Result {
-    // 1.74.0: one message per send (DotOutboxUnit); only items queued before it go on in parts.
+    // 1.76.0: one message per send (DotOutboxUnit); only items queued before it go on in parts.
     val parts = DotOutboxPolicy.messages(item)
     val part = parts.getOrNull(item.sentParts) ?: return DotOutboxPolicy.Result.Sent(item.ts.orEmpty())
     return when (val sent = slack.post(channel, part, item.partId(item.sentParts), item.threadTs)) {

@@ -13,7 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 1.74.0: a failed or expired send kept in «Pedidos en espera» with any file, and sent again with the same id
+ * 1.76.0: a failed or expired send kept in «Pedidos en espera» with any file, and sent again with the same id
  * ([DotOutboxRecovery], [PendingRequestStore.keepSend], [PendingRequestStore.takeForResend]). Restarts are a new
  * store on the same folder; the outbox is the in-memory store of [DotOutboxSender]. JVM only.
  */

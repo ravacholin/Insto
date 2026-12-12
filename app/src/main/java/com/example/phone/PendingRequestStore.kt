@@ -35,7 +35,7 @@ object PendingRequests {
     val text: String? = null,
     val notified: Boolean = false,
     /**
-     * 1.74.0: a send to the agent that failed or expired in [DotOutbox]: the outbox item as it was (its id, kind, text
+     * 1.76.0: a send to the agent that failed or expired in [DotOutbox]: the outbox item as it was (its id, kind, text
      * or instructions, file name, MIME type, destination and how far it got), so «Hacer ahora» sends it again with
      * the same id and never twice ([DotOutbox.resend]). Its file, of any kind, is [audio]. Null for a panel request.
      */
@@ -131,7 +131,7 @@ class PendingRequestStore internal constructor(private val dir: File, private va
   }
 
   /**
-   * 1.74.0: a send of the outbox that failed or expired, with its file of any kind (an audio, a screenshot, a
+   * 1.76.0: a send of the outbox that failed or expired, with its file of any kind (an audio, a screenshot, a
    * document) and its text or instructions. The copy and the record are written before this returns; null when they
    * could not be, and then the outbox keeps its own copy ([DotOutbox.expire] deletes nothing until this succeeded).
    */
@@ -160,7 +160,7 @@ class PendingRequestStore internal constructor(private val dir: File, private va
   }
 
   /**
-   * 1.74.0: «Hacer ahora» of a kept send: [put] hands it (and its file) back to the outbox; only once it says so is the
+   * 1.76.0: «Hacer ahora» of a kept send: [put] hands it (and its file) back to the outbox; only once it says so is the
    * row removed. A failed [put] leaves everything as it was.
    */
   internal fun takeForResend(id: String, put: (PendingRequests.Request, File?) -> Boolean): Boolean = synchronized(DurableFiles.lockFor(file)) {

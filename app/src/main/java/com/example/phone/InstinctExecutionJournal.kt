@@ -28,7 +28,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     /** The id was already claimed (by another transport, an earlier process or 1.19.0). */
     data object Repeated : Admission
     /**
-     * 1.74.0: the message's operation id ([RemoteOperation]) was already used with other orders or another identity.
+     * 1.76.0: the message's operation id ([RemoteOperation]) was already used with other orders or another identity.
      * The message is claimed (never read again) and nothing of it runs.
      */
     data class Conflict(val operation: String) : Admission
@@ -72,7 +72,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
             opened.execSQL("ALTER TABLE executions ADD COLUMN ack_confirmed INTEGER NOT NULL DEFAULT 0")
           opened.execSQL("CREATE INDEX IF NOT EXISTS executions_pending_ack ON executions (received_at, message_id, idx) WHERE $PENDING_ACK")
 
-          // 1.74.0 (v9): Protocolo Insto v12's operation ids, shared by Slack and the mailbox. A migration only adds it.
+          // 1.76.0 (v9): Protocolo Insto v12's operation ids, shared by Slack and the mailbox. A migration only adds it.
           opened.execSQL("""CREATE TABLE IF NOT EXISTS operations (
             op_id TEXT PRIMARY KEY, digest TEXT NOT NULL, identity TEXT NOT NULL, transport TEXT NOT NULL,
             message_id TEXT NOT NULL, at INTEGER NOT NULL)""")
@@ -197,7 +197,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
     operation: RemoteOperation.Key? = null): Admission = transaction { db ->
     val id = messageId.lowercase()
     if (claim && !claimIn(db, id, transport)) return@transaction Admission.Repeated
-    // 1.74.0: the operation id, in the same transaction as the claim: by Slack or by the mailbox, it runs once.
+    // 1.76.0: the operation id, in the same transaction as the claim: by Slack or by the mailbox, it runs once.
     if (operation != null) {
       when (RemoteOperation.decide(operationIn(db, operation.id), operation)) {
         RemoteOperation.Decision.REPEATED -> return@transaction Admission.Repeated
@@ -228,7 +228,7 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
         ExecutionTransport.of(it.getString(3)) ?: ExecutionTransport.LEGACY, it.getString(4), it.getLong(5))
     }
 
-  /** 1.74.0: an operation and the executions of its message, for «estado de operación <id>»; null when unknown. */
+  /** 1.76.0: an operation and the executions of its message, for «estado de operación <id>»; null when unknown. */
   fun operation(id: String): Pair<RemoteOperation.Stored, List<ExecutionRecord>>? {
     val stored = operationIn(database(), id) ?: return null
     return stored to forMessage(stored.messageId)
@@ -919,9 +919,9 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
 
 /** The journal as the one claim registry every transport shares. */
 class JournalClaims(private val journal: InstinctExecutionJournal, private val receivedAt: Long? = null,
-  /** 1.74.0: the agent's identity for operation ids ([RemoteOperation.identity]). */
+  /** 1.76.0: the agent's identity for operation ids ([RemoteOperation.identity]). */
   private val identity: String = RemoteOperation.identity(null),
-  /** 1.74.0: an order refused for its operation id: the log hears why (never its orders). */
+  /** 1.76.0: an order refused for its operation id: the log hears why (never its orders). */
   private val refused: (String, String) -> Unit = { _, _ -> },
 ) : InstinctOrderClaims {
   override fun contains(id: String): Boolean = journal.containsClaim(id)
@@ -930,7 +930,7 @@ class JournalClaims(private val journal: InstinctExecutionJournal, private val r
   /** Claims each order and records its lines in the same transaction, one order per transaction. */
   override fun claimOrders(orders: List<MailboxOrder>, transport: ExecutionTransport): Set<String> = orders.mapNotNullTo(LinkedHashSet()) { order ->
     val lines = InstinctProposalProtocol.orders(order.lines.joinToString("\n"))
-    // 1.74.0: a malformed `#insto-op` line refuses the order: claimed, so it never comes back, and nothing runs.
+    // 1.76.0: a malformed `#insto-op` line refuses the order: claimed, so it never comes back, and nothing runs.
     if (RemoteOperation.malformed(order.lines)) {
       if (journal.claimIds(listOf(order.id), transport).isNotEmpty()) refused(order.id, RemoteOperation.MALFORMED_DETAIL)
       return@mapNotNullTo null

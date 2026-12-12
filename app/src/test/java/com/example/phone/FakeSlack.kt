@@ -79,9 +79,9 @@ internal class FakeSlack(var pageSize: Int = 100) : SlackPort {
 
   override fun uploadBytes(url: String, file: File, mimeType: String): SlackError? { calls += "uploadBytes"; return error("uploadBytes") }
 
-  /** Uploaded files' names with their comment, in order (1.74.0). */
+  /** Uploaded files' names with their comment, in order (1.76.0). */
   val comments = ArrayList<Pair<String, String?>>()
-  /** When false, Slack has not shared the file yet when it answers: no ts (1.74.0). */
+  /** When false, Slack has not shared the file yet when it answers: no ts (1.76.0). */
   var shareTs = true
 
   override fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): SlackApi.Result<String?> {

@@ -1,19 +1,14 @@
 package com.example.ui.screens
 
-import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.filled.CropSquare
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.animateColorAsState
 import com.example.ui.theme.scrollFade
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -174,11 +169,6 @@ import com.example.ui.theme.cascadeIn
 import com.example.ui.theme.shakeOn
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
-
-/** 1.74.0: the pill's outer corners, its field's and its microphone's diameter, in dp. */
-private const val PILL_CORNER = 28f
-private const val PILL_FIELD_CORNER = 16f
-private const val PRIMARY_CIRCLE = 80
 
 /** 1.63.0: the floating pill, or Inicio (the same panel on the whole screen). */
 enum class PanelLayout { PILL, FULL }
@@ -368,9 +358,10 @@ fun AssistOverlayScreen(
   val entrance = remember { Animatable(if (full || handoffEntrance || reducedMotion) 1f else 0f) }
   LaunchedEffect(reducedMotion) {
     if (reducedMotion) entrance.snapTo(1f)
-    else entrance.animateTo(1f, tween(InstoMotion.Long, easing = InstoMotion.Emphasized))
+    // 1.74.0: the pill opens in one precise movement (280 ms), up and out from 0.96, decelerating to rest.
+    else entrance.animateTo(1f, tween(if (full) InstoMotion.Long else PillMotion.OPEN, easing = InstoMotion.Emphasized))
   }
-  val riseDistance = with(LocalDensity.current) { 40.dp.toPx() }
+  val riseDistance = with(LocalDensity.current) { (if (full) 40f else PillMotion.OPEN_RISE).dp.toPx() }
   // The panel builds itself once per opening (1.42.0): the scan line draws in from the centre and header, content and
   // input row come up one after another. Not again on a phase change, a recomposition or a rotation; never with
   // reduced motion. Only drawing: focus, keyboard and microphone start as before.
@@ -381,9 +372,22 @@ fun AssistOverlayScreen(
   // Suggestions at one touch (learned phrases, the history, examples), only with nothing else going on.
   val suggesting = idleControls && (full || state.recent == null) && !state.screenshotSelected && state.instinctChoice == null &&
     !state.needsConfirmation && !state.workflowActive && state.text.isBlank()
-  val pillAsking = suggesting && state.transcript == null && state.liveTranscript == null && shownAnswer(state) == null &&
+  // 1.74.0: notices, an error, an audio to retry or a request kept for later are something on it: the question steps aside.
+  val pillAsking = suggesting && setupItems.isEmpty() && state.proposalsWaiting == 0 && autoSendNotice == null &&
+    state.pendingRequest == null && state.error == null && state.mode != FloatingMode.AUDIO_READY && state.transcript == null && state.liveTranscript == null && shownAnswer(state) == null &&
     !showsResult(state) && state.sourceContext == null && state.appOptions.isEmpty() && state.contactOptions.isEmpty() &&
     state.repeatOptions.isEmpty() && state.routineDraft == null && state.attachment == null
+  // Insto Carbon (1.74.0): who leads the pill, and what its microphone shows, from the states that already exist.
+  val pillFocus = PillFocus.of(
+    capturing = listening || recording,
+    showingResult = showsResult(state) || shownAnswer(state) != null || shownNotes(state) != null,
+    writing = textFocused || state.text.isNotBlank() || state.screenshotSelected,
+  )
+  val micMotion = MicMotion.of(phase)
+  val successKey = state.resultCard?.takeIf { showsResult(state) }?.let {
+    confirmedSuccessKey(it.id, it.verdict == com.example.phone.OutcomeVerdict.VERIFIED, it.verifying)
+  }
+  val errorKey = state.error?.takeIf { phase == AssistPhase.ERROR }
 
   // 1.63.0: the height of the pill and the visible part of Inicio follow the same stretch.
   androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
@@ -391,6 +395,9 @@ fun AssistOverlayScreen(
     val stretch = if (reducedMotion) 0f else motion?.progress ?: 0f
     var restHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val pillHeight = if (restHeight > 0) restHeight.toFloat() else screenHeight * (motion?.pillHeightFraction ?: 0.35f)
+    val pillShape = RoundedCornerShape((PillMetrics.CORNER * (1f - stretch)).dp)
+    // Kept while the stretch holds: typing recomposes the panel, and the slab's cache stays as it was.
+    val slab = remember(stretch) { Modifier.graphiteSlab(pillShape, stretch) }
     // The veil behind the panel (1.41.0): plain Ink up to 0.45, on the panel's own curve and clock instead of the
     // system's dim, which came in at another pace. It is part of the window, so it leaves with it. Read while drawing.
     // 1.42.0: the back gesture and the exit fade it in the same proportion as they move the panel.
@@ -428,16 +435,26 @@ fun AssistOverlayScreen(
           alpha = (p * 1.6f).coerceAtMost(1f) * (1f - exit)
           translationY = (1f - p) * riseDistance +
             (back * PanelMotion.BACK_DROP_DP + exit * PanelMotion.EXIT_DROP_DP) * density
-          val scale = (0.97f + 0.03f * p) * (1f - (1f - PanelMotion.BACK_SCALE) * back) *
-            (1f - (1f - PanelMotion.EXIT_SCALE) * exit)
+          val scale = ((if (full) 0.97f else 0.96f) + (if (full) 0.03f else 0.04f) * p) *
+            (1f - (1f - PanelMotion.BACK_SCALE) * back) * (1f - (1f - PanelMotion.EXIT_SCALE) * exit)
           scaleX = scale
           scaleY = scale
           transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
-
-        },
-      // 1.74.0: the pill is a black slab with discreetly rounded corners and no border; it squares off as it stretches.
-      shape = if (full) androidx.compose.ui.graphics.RectangleShape else RoundedCornerShape((PILL_CORNER * (1f - stretch)).dp),
-      color = if (full) colors.background else com.example.ui.theme.Carbon,
+          // 1.74.0: a soft ambient shadow parts the slab from what is behind (a hardware shadow, no blur); it goes
+          // as the pill stretches into Inicio.
+          if (!full) {
+            shape = pillShape
+            clip = false
+            shadowElevation = PillMetrics.SHADOW.dp.toPx() * (1f - stretch)
+            ambientShadowColor = com.example.ui.theme.Ink
+            spotShadowColor = com.example.ui.theme.Ink
+          }
+        }
+        // 1.74.0: matte graphite, drawn under the content (the Surface itself is transparent in the pill).
+        .then(if (full) Modifier else slab),
+      // 1.74.0: the pill is a slab with discreetly rounded corners and no border; it squares off as it stretches.
+      shape = if (full) androidx.compose.ui.graphics.RectangleShape else pillShape,
+      color = if (full) colors.background else Color.Transparent,
       contentColor = colors.onSurface,
       border = null,
       tonalElevation = 0.dp,
@@ -452,14 +469,23 @@ fun AssistOverlayScreen(
       val floatingLevel = LocalFloatingLevel.current
       val voiceLight = com.example.ui.theme.rememberVoiceLight(capturing = listening || recording, reduced = reducedMotion,
         level = { floatingLevel?.value ?: state.amplitude })
-      androidx.compose.runtime.CompositionLocalProvider(com.example.ui.components.LocalWordFlight provides wordFlight) {
+      androidx.compose.runtime.CompositionLocalProvider(com.example.ui.components.LocalWordFlight provides wordFlight,
+        com.example.ui.components.LocalBareCards provides !full) {
       Column(
         // The panel changes size on the house curve (1.42.0), like everything that comes in.
-        Modifier.voiceLight(voiceLight, lightAnchor).wordFlightLayer(wordFlight, flightMeasurer)
+        // 1.74.0: in the pill the slab draws its own grain, so the light passes none.
+        Modifier.voiceLight(voiceLight, lightAnchor, grain = if (full) 1f else 0f).wordFlightLayer(wordFlight, flightMeasurer)
           .then(if (full) Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
           else if (stretch > 0f) Modifier.fillMaxSize()
+          // 1.74.0: the size follows from the bottom, so the input row and the microphone stay where they are while
+          // the top edge moves; and on the panel's exit the content leaves before the slab, which carries it out.
           else Modifier.heightIn(max = 640.dp).then(if (reducedMotion) Modifier
-          else Modifier.animateContentSize(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))))
+          else Modifier.animateContentSize(tween(PillMotion.RESIZE, easing = InstoMotion.Emphasized),
+            alignment = Alignment.BottomCenter))
+            .graphicsLayer {
+              val exit = motion?.exit?.value ?: 0f
+              alpha = (1f - exit / PillMotion.CONTENT_EXIT).coerceIn(0f, 1f)
+            })
           .padding(start = 16.dp, top = if (full || onExpand == null) 16.dp else 0.dp,
             end = 16.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -477,16 +503,19 @@ fun AssistOverlayScreen(
           modifier = Modifier.testTag("overlay_scan_line"), drawIn = assemble && full)
 
         // 1.74.0: the pill's question, large, only while it waits for a request with nothing else on it.
+        // Carbon: it leaves as the transcript comes in, in the same 240 ms: it fades in the first half (Exit) while its
+        // room closes on the house curve, so the words take its place without a jump.
         if (!full) AnimatedVisibility(
           pillAsking,
           enter = if (reducedMotion) EnterTransition.None else
-            expandVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) + fadeIn(tween(InstoMotion.Medium)),
+            expandVertically(tween(PillMotion.RESIZE, easing = InstoMotion.Emphasized), expandFrom = Alignment.Top) +
+              fadeIn(tween(PillMotion.RESIZE, delayMillis = InstoMotion.Short / 2)),
           exit = if (reducedMotion) ExitTransition.None else
-            shrinkVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) + fadeOut(tween(InstoMotion.Short)),
+            shrinkVertically(tween(PillMotion.RESIZE, easing = InstoMotion.Emphasized), shrinkTowards = Alignment.Top) +
+              fadeOut(tween(InstoMotion.Short / 2 + 50, easing = InstoMotion.Exit)),
         ) {
-          Text(stringResource(R.string.overlay_pill_title), style = MaterialTheme.typography.headlineMedium,
-            fontWeight = androidx.compose.ui.text.font.FontWeight.Medium, color = colors.onSurface,
-            modifier = Modifier.block(1).padding(top = 4.dp).testTag("overlay_pill_title"))
+          Text(stringResource(R.string.overlay_pill_title), style = PillType.question(), color = colors.onSurface,
+            modifier = Modifier.block(1).padding(top = 4.dp).semantics { heading() }.testTag("overlay_pill_title"))
         }
 
         if (busy || (showsResult(state) && state.resultCard?.verifying == true)) {
@@ -577,7 +606,7 @@ fun AssistOverlayScreen(
           // Gemini Transcribe Live 1 while the person speaks: the final segments, then the provisional rest in grey.
           // Display only; the single final transcription replaces it below as the phrase heard.
           state.liveTranscript?.takeIf { state.transcript == null && (recording || listening || busy) && it.text.isNotBlank() }?.let {
-            LiveTranscriptLine(it)
+            LiveTranscriptLine(it, pill = !full, reducedMotion = reducedMotion)
           }
           state.transcript?.let {
             // The phrase itself, quoted; TalkBack still hears «Escuché: …» for context.
@@ -723,6 +752,7 @@ fun AssistOverlayScreen(
           onTouchCard = onTouchCard,
           extras = extras,
           closing = { motion?.closing == true },
+          pill = !full,
         )
 
         if (textFocused && (listening || recording)) {
@@ -760,18 +790,13 @@ fun AssistOverlayScreen(
               Text(if (full) stringResource(R.string.overlay_placeholder, state.contactName)
                 else stringResource(R.string.overlay_pill_placeholder))
             }),
-            enabled = textEnabled, maxLines = 4, shape = if (full) InicioShape.hair else RoundedCornerShape(PILL_FIELD_CORNER.dp),
-            container = if (full) Color.Transparent else com.example.ui.theme.Iron,
+            enabled = textEnabled, maxLines = 4, shape = if (full) InicioShape.hair else RoundedCornerShape(PillMetrics.FIELD_CORNER.dp),
+            // 1.74.0, Carbon: the field is cut into the slab (darker than it, shaded under its upper edge, a lip of
+            // light below). Its send arrow is gone: the circle beside it is the one send button.
+            container = if (full) Color.Transparent else PILL_WELL,
             restOutline = if (full) null else Color.Transparent,
             trace = if (full) com.example.ui.theme.Paper else com.example.ui.theme.Slate,
-            trailingIcon = if (full || state.screenshotSelected) null else ({
-              val sendable = canSend && !busy
-              val tint by animateColorAsState(if (sendable) colors.onSurface else colors.onSurfaceVariant.copy(alpha = 0.6f),
-                tween(InstoMotion.Medium), label = "overlay_field_send_tint")
-              IconButton(onClick = onSend, enabled = sendable, modifier = Modifier.testTag("overlay_field_send")) {
-                Icon(Icons.AutoMirrored.Filled.ArrowForward, stringResource(R.string.overlay_button_send), tint = tint)
-              }
-            }),
+            sunken = !full,
             keyboardOptions = KeyboardOptions(imeAction = if (state.screenshotSelected) ImeAction.Default else ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { if (!state.screenshotSelected && canSend && !busy) onSend() }),
           )
@@ -801,6 +826,11 @@ fun AssistOverlayScreen(
           onCancelBusy = onCancelBusy,
           micAnchor = lightAnchor,
           pill = !full,
+          pillFocus = pillFocus,
+          micMotion = micMotion,
+          micLevel = voiceLight,
+          successKey = successKey,
+          errorKey = errorKey,
           suggestions = if (!full && suggesting) ({
             SuggestionsRow(
               examples = state.examples.ifEmpty { com.example.ui.LiveExamples.fallback },
@@ -1033,13 +1063,13 @@ private fun SuggestionsRow(
   val chips: List<String?> = learned + listOf<String?>(null) + shownExamples + CATALOG_CHIP
   // One cascade per showing of the row (1.42.0): a chip scrolled back into view does not come up again.
   val cascade = com.example.ui.theme.rememberCascade("suggestions")
-  @Composable
-  fun Chip(label: String, onClick: () -> Unit, modifier: Modifier) {
-    if (quiet) QuietSuggestion(label, onClick, modifier)
-    else SuggestionChip(onClick = onClick, label = { Text(label) }, shape = MaterialTheme.shapes.small, modifier = modifier)
+  if (quiet) {
+    EditorialSuggestions(habits, learned, chips, recentLabel, cascade, onPick, onOpenRecent, onOpenCatalog,
+      onHabit, onMuteHabit, onSnoozeHabit)
+    return
   }
   LazyRow(
-    horizontalArrangement = Arrangement.spacedBy(if (quiet) 4.dp else 8.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
     modifier = Modifier.fillMaxWidth().testTag("overlay_suggestions"),
   ) {
     // The habits first, in a tone of their own (1.39.0).
@@ -1048,6 +1078,9 @@ private fun SuggestionsRow(
     }
     itemsIndexed(chips, key = { index, phrase -> phrase ?: "recent:$index" }) { index, phrase ->
       val reveal = Modifier.cascadeIn(cascade, index + habits.size, distance = 8.dp)
+      @Composable
+      fun Chip(label: String, onClick: () -> Unit, modifier: Modifier) =
+        SuggestionChip(onClick = onClick, label = { Text(label) }, shape = MaterialTheme.shapes.small, modifier = modifier)
       if (phrase == null) Chip(recentLabel, onOpenRecent, reveal.testTag("overlay_recent_open"))
       else if (phrase == CATALOG_CHIP) Chip(phrase, onOpenCatalog, reveal.testTag("overlay_catalog_open"))
       else Chip(phrase, { onPick(phrase) }, reveal)
@@ -1055,24 +1088,80 @@ private fun SuggestionsRow(
   }
 }
 
-/** 1.74.0: a suggestion in the pill, a word in grey that lights up on touch; 48 dp to touch, no border. */
+/**
+ * Insto Carbon (1.74.0): the pill's suggestions as an editorial line: each one a mono kicker (what kind it is) over
+ * its phrase, no chip and no border. Two columns fill the width, so the first two (habits first, then the person's
+ * learned phrases) are what shows; the rest, «Recientes» and the catalog included, are a scroll away, the third's edge
+ * showing. Nothing is dropped: the same taps, long presses and menus as the chips.
+ */
 @Composable
-private fun QuietSuggestion(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
-  val interactions = remember { MutableInteractionSource() }
-  val pressed by interactions.collectIsPressedAsState()
-  val color by animateColorAsState(
-    if (pressed) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-    tween(InstoMotion.Short), label = "quiet_suggestion")
-  Box(
-    modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-      .clickable(interactionSource = interactions, indication = null, onClick = onClick)
-      .semantics { role = androidx.compose.ui.semantics.Role.Button }
-      .padding(horizontal = 6.dp),
-    contentAlignment = Alignment.Center,
+private fun EditorialSuggestions(
+  habits: List<com.example.phone.HabitSuggestions.Suggestion>,
+  learned: List<String>,
+  chips: List<String?>,
+  recentLabel: String,
+  cascade: com.example.ui.theme.Cascade,
+  onPick: (String) -> Unit,
+  onOpenRecent: () -> Unit,
+  onOpenCatalog: () -> Unit,
+  onHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit,
+  onMuteHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit,
+  onSnoozeHabit: (com.example.phone.HabitSuggestions.Suggestion) -> Unit,
+) {
+  val habitKicker = stringResource(R.string.overlay_kicker_habit)
+  val sceneKicker = stringResource(R.string.overlay_kicker_scene)
+  val learnedKicker = stringResource(R.string.overlay_kicker_learned)
+  val recentKicker = stringResource(R.string.overlay_kicker_recent)
+  val exampleKicker = stringResource(R.string.overlay_kicker_example)
+  val catalogKicker = stringResource(R.string.overlay_kicker_catalog)
+  // Narrow (a small phone, a large font): one column and the next one's edge, so no phrase breaks inside a word.
+  androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+  val share = if (maxWidth < EDITORIAL_NARROW) EDITORIAL_COLUMN_NARROW else EDITORIAL_COLUMN
+  LazyRow(
+    horizontalArrangement = Arrangement.spacedBy(16.dp),
+    modifier = Modifier.fillMaxWidth().testTag("overlay_suggestions"),
   ) {
-    Text(label, color = color, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+    itemsIndexed(habits, key = { _, habit -> "habit:${habit.key}" }) { index, habit ->
+      var menu by remember { mutableStateOf(false) }
+      val proactive = habit.kind == com.example.phone.HabitSuggestions.Kind.PROACTIVE
+      val muteLabel = if (proactive) "Ahora no" else "No sugerir esto"
+      EditorialSuggestion(
+        kicker = if (proactive) sceneKicker else habitKicker, label = habit.label, primary = index < 2,
+        onClick = { onHabit(habit) }, onLongClick = { menu = true }, onLongClickLabel = muteLabel,
+        modifier = Modifier.fillParentMaxWidth(share).cascadeIn(cascade, index, distance = 8.dp)
+          .testTag("overlay_habit"),
+      ) {
+        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+          habit.reason?.let { reason ->
+            Text(reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+              modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("overlay_habit_reason"))
+          }
+          if (!proactive) com.example.ui.theme.DropdownMenuItem(text = { Text("Ahora no") }, onClick = { menu = false; onSnoozeHabit(habit) })
+          com.example.ui.theme.DropdownMenuItem(text = { Text(muteLabel) }, onClick = { menu = false; onMuteHabit(habit) })
+        }
+      }
+    }
+    itemsIndexed(chips, key = { index, phrase -> phrase ?: "recent:$index" }) { index, phrase ->
+      val position = index + habits.size
+      val column = Modifier.fillParentMaxWidth(share).cascadeIn(cascade, position, distance = 8.dp)
+      when {
+        phrase == null -> EditorialSuggestion(recentKicker, recentLabel, position < 2, onOpenRecent,
+          column.testTag("overlay_recent_open"))
+        phrase == CATALOG_CHIP -> EditorialSuggestion(catalogKicker, phrase, position < 2, onOpenCatalog,
+          column.testTag("overlay_catalog_open"))
+        else -> EditorialSuggestion(if (phrase in learned) learnedKicker else exampleKicker, phrase, position < 2,
+          { onPick(phrase) }, column)
+      }
+    }
+  }
   }
 }
+
+/** Two of these fill the row, with the next one's edge in view (1.74.0). */
+private const val EDITORIAL_COLUMN = 0.46f
+/** Under [EDITORIAL_NARROW] of width, one column and the next one's edge. */
+private const val EDITORIAL_COLUMN_NARROW = 0.82f
+private val EDITORIAL_NARROW = 220.dp
 
 /**
  * «¿Cuál?» (1.54.0): las opciones de Spotify cuando la mejor quedó en duda, con los chips del panel. Tocar una la
@@ -1201,6 +1290,9 @@ private fun HabitChip(
 private fun PanelSizeTransform(clip: Boolean) =
   SizeTransform(clip) { _, _ -> tween(InstoMotion.Medium, easing = InstoMotion.Emphasized) }
 
+/** The pill's field, a well darker than the slab (1.74.0). */
+private val PILL_WELL = androidx.compose.ui.graphics.lerp(com.example.ui.theme.Ink, com.example.ui.theme.Carbon, 0.4f)
+
 /** How dark the veil behind the panel gets (1.41.0). */
 private const val VEIL_ALPHA = 0.45f
 
@@ -1285,6 +1377,11 @@ private fun StatusSpace(
   extras: com.example.ui.PanelExtrasCallbacks = com.example.ui.PanelExtrasCallbacks(),
   /** 1.49.0: the panel is leaving; then the card does not dissolve (the panel's exit is the card's). */
   closing: () -> Boolean = { false },
+  /**
+   * 1.74.0, Insto Carbon: the phase in mono capitals, and a result, answer or list revealed from the top down (a clip
+   * that opens with the house curve) instead of sliding in.
+   */
+  pill: Boolean = false,
 ) {
   val colors = MaterialTheme.colorScheme
   val busy = state.mode == FloatingMode.SENDING
@@ -1338,8 +1435,12 @@ private fun StatusSpace(
       val assemble = com.example.ui.StatusDissolve.assemblesIn((targetState as? StatusContent.Result)?.card?.isUndo == true,
         initialState is StatusContent.Result, closing(), sdk, reducedMotion)
       val delay = if (dissolve) com.example.ui.StatusDissolve.IN_DELAY_MILLIS else 0
-      val enter = if (assemble) EnterTransition.None else
-        slideInVertically(tween(InstoMotion.Medium, delayMillis = delay, easing = InstoMotion.Emphasized)) { it / 2 } +
+      val card = targetState is StatusContent.Result || targetState is StatusContent.Answer || targetState is StatusContent.Notes
+      val enter = if (assemble) EnterTransition.None
+        else if (pill && card && !reducedMotion)
+          expandVertically(tween(PillMotion.RESIZE, delayMillis = delay, easing = InstoMotion.Emphasized), expandFrom = Alignment.Top) +
+            fadeIn(tween(InstoMotion.Short, delayMillis = delay))
+        else slideInVertically(tween(InstoMotion.Medium, delayMillis = delay, easing = InstoMotion.Emphasized)) { it / 2 } +
           fadeIn(tween(InstoMotion.Medium, delayMillis = delay))
       val exit = if (dissolve) ExitTransition.KeepUntilTransitionsFinished else
         slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it / 3 } + fadeOut(tween(InstoMotion.Short))
@@ -1438,7 +1539,9 @@ private fun StatusSpace(
             text = androidx.compose.ui.text.AnnotatedString(shown.line)
           }.testTag("overlay_phase")) {
           shown.phase?.let { PhaseGlyph(it) }
-          Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
+          // The pill: an instrument's readout, mono capitals in the secondary ink (TalkBack keeps the plain words).
+          if (pill) Text(shown.line.uppercase(), color = colors.onSurfaceVariant, style = PillType.status(), maxLines = 2)
+          else Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
         }
         shown.detail?.let {
           Text(it, color = colors.onSurface, style = MaterialTheme.typography.bodyMedium)
@@ -1550,19 +1653,29 @@ private fun InputRow(
   onCancelBusy: () -> Unit = {},
   /** 1.49.0: the microphone, wherever it is, is where the voice light rises from. */
   micAnchor: com.example.ui.theme.VoiceLightAnchor? = null,
-  /** 1.74.0: the pill's layout: [suggestions] and the small tools on the left, a large white circle on the right. */
+  /** 1.74.0: the pill's layout: [suggestions] above, the small tools on the left, the kinetic microphone on the right. */
   pill: Boolean = false,
   suggestions: (@Composable () -> Unit)? = null,
+  /** Insto Carbon (1.74.0): who leads ([PillFocus]) sizes the circle and steps the tools back under a result. */
+  pillFocus: PillFocus = PillFocus.VOICE,
+  micMotion: MicMotion = MicMotion.REST,
+  /** The voice light's smoothed level, read only while drawing. */
+  micLevel: androidx.compose.runtime.State<Float>? = null,
+  successKey: Any? = null,
+  errorKey: Any? = null,
 ) {
   val micEnabled = !busy && !recording && !listening && state.attachment == null
   // The microphone becomes «Enviar» once there is written text.
   val showMic = state.text.isBlank() || state.screenshotSelected
   val role = primaryRole(state, canSend)
   if (pill) {
+    val tools by animateFloatAsState(if (pillFocus == PillFocus.RESULT) 0.55f else 1f,
+      tween(PillMotion.RESIZE), label = "pill_tools")
     Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+      // The editorial suggestions over the small tools, beside the circle: the row is never taller than they are.
       Column(Modifier.weight(1f)) {
         suggestions?.invoke()
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.graphicsLayer { alpha = tools }, verticalAlignment = Alignment.CenterVertically) {
           if (!state.screenshotSelected) {
             IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
               Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach), tint = MaterialTheme.colorScheme.onSurface)
@@ -1590,7 +1703,8 @@ private fun InputRow(
               Text(stringResource(R.string.overlay_cancel_busy), color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
           }
-          if (showMic && role != PrimaryRole.TALK) {
+          // 1.74.0: while capturing, the circle is the microphone (its ring or wave), so no small one beside it.
+          if (showMic && role != PrimaryRole.TALK && role != PrimaryRole.DONE) {
             IconButton(onClick = onMicrophone, enabled = micEnabled,
               modifier = Modifier.size(48.dp).voiceLightOrigin(micAnchor).testTag("overlay_microphone")) {
               Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone))
@@ -1598,12 +1712,21 @@ private fun InputRow(
           }
         }
       }
-      if (role == PrimaryRole.TALK) PrimaryCircle(role, enabled = micEnabled, busy = false, reducedMotion, onMicrophone,
-        modifier = Modifier.voiceLightOrigin(micAnchor))
-      else PrimaryCircle(role, enabled = canSend && !busy, busy = busy, reducedMotion, onSend)
+      val (label, icon) = primaryButton(role)
+      val talk = role == PrimaryRole.TALK
+      KineticMic(
+        label = label, icon = icon,
+        enabled = if (talk) micEnabled else canSend && !busy,
+        motion = micMotion, level = micLevel, diameter = pillFocus.circle.dp, reducedMotion = reducedMotion,
+        tag = if (talk) "overlay_microphone" else "overlay_send_button",
+        onClick = if (talk) onMicrophone else onSend,
+        // The light rises from the circle while it is the microphone: to talk, or «Listo» while capturing.
+        modifier = if (talk || role == PrimaryRole.DONE) Modifier.voiceLightOrigin(micAnchor) else Modifier,
+        successKey = successKey, errorKey = errorKey,
+      )
     }
-    return
   }
+  if (pill) return
   // One block for the opening cascade (1.42.0); the same 12 dp as the panel's column between its two rows.
   Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
@@ -1670,11 +1793,11 @@ internal fun primaryRole(state: FloatingAssistantState, canSend: Boolean): Prima
 }
 
 @Composable
-private fun primaryButton(role: PrimaryRole, agent: String): Pair<String, ImageVector> = when (role) {
+private fun primaryButton(role: PrimaryRole): Pair<String, ImageVector> = when (role) {
   PrimaryRole.TALK -> stringResource(R.string.overlay_button_talk) to Icons.Filled.Mic
   PrimaryRole.DONE -> stringResource(R.string.overlay_button_done) to Icons.Filled.Check
   PrimaryRole.RETRY -> stringResource(R.string.overlay_button_retry) to Icons.Filled.Replay
-  PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send, agent) to Icons.AutoMirrored.Filled.Send
+  PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send) to Icons.AutoMirrored.Filled.Send
   PrimaryRole.SEND -> stringResource(R.string.overlay_button_send) to Icons.AutoMirrored.Filled.Send
 }
 
@@ -1687,7 +1810,7 @@ private fun PrimaryButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val (label, icon) = primaryButton(role, com.example.phone.AgentIdentity.current)
+  val (label, icon) = primaryButton(role)
   Button(onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.small,
     modifier = modifier.height(48.dp).testTag(if (role == PrimaryRole.TALK) "overlay_microphone" else "overlay_send_button")) {
     // Label and icon roll over vertically when the button changes job (talk, send, done, retry).
@@ -1709,52 +1832,6 @@ private fun PrimaryButton(
         Spacer(Modifier.width(8.dp))
         Text(shownLabel, style = MaterialTheme.typography.labelLarge)
       }
-    }
-  }
-}
-
-/**
- * 1.74.0: the pill's primary button, the only large white thing on it: a circle whose icon rolls over when its job
- * changes (talk, send, done, retry). It sinks a little under the finger. The label is its text for TalkBack.
- */
-@Composable
-private fun PrimaryCircle(
-  role: PrimaryRole,
-  enabled: Boolean,
-  busy: Boolean,
-  reducedMotion: Boolean,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val (label, icon) = primaryButton(role, com.example.phone.AgentIdentity.current)
-  val interactions = remember { MutableInteractionSource() }
-  val pressed by interactions.collectIsPressedAsState()
-  val scale by animateFloatAsState(if (pressed && !reducedMotion) 0.94f else 1f,
-    tween(InstoMotion.Short, easing = InstoMotion.Emphasized), label = "overlay_primary_scale")
-  val fill by animateColorAsState(
-    if (enabled || busy) com.example.ui.theme.Paper else com.example.ui.theme.Paper.copy(alpha = 0.38f),
-    tween(InstoMotion.Medium), label = "overlay_primary_fill")
-  Box(
-    modifier.size(PRIMARY_CIRCLE.dp)
-      .graphicsLayer { scaleX = scale; scaleY = scale }
-      .clip(CircleShape).background(fill)
-      .clickable(enabled = enabled, interactionSource = interactions, indication = null, onClick = onClick,
-        role = androidx.compose.ui.semantics.Role.Button)
-      .semantics { text = androidx.compose.ui.text.AnnotatedString(label) }
-      .testTag(if (role == PrimaryRole.TALK) "overlay_microphone" else "overlay_send_button"),
-    contentAlignment = Alignment.Center,
-  ) {
-    AnimatedContent(
-      targetState = icon to busy,
-      transitionSpec = {
-        if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None
-        else (fadeIn(tween(InstoMotion.Medium)) + scaleIn(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized), 0.8f)) togetherWith
-          (fadeOut(tween(InstoMotion.Short)) + scaleOut(tween(InstoMotion.Short, easing = InstoMotion.Exit), 0.8f))
-      },
-      label = "overlay_primary_circle",
-    ) { (shownIcon, shownBusy) ->
-      if (shownBusy) PhaseGlyph(AssistPhase.EXECUTING, size = 28.dp, color = com.example.ui.theme.Ink)
-      else Icon(shownIcon, null, tint = com.example.ui.theme.Ink, modifier = Modifier.size(34.dp))
     }
   }
 }
@@ -1789,23 +1866,28 @@ private fun LearnChip(onLearn: () -> Unit, onNever: () -> Unit, modifier: Modifi
  * rest (which may still change) in grey italics. It never looks like the phrase heard, and nothing is done with it.
  */
 @Composable
-private fun LiveTranscriptLine(partial: com.example.speech.LivePartial) {
+private fun LiveTranscriptLine(partial: com.example.speech.LivePartial, pill: Boolean = false, reducedMotion: Boolean = false) {
   val colors = MaterialTheme.colorScheme
+  // 1.74.0, the pill: the words take the question's place, larger; final ones in Paper, the provisional rest in Ash,
+  // upright (an italic Plus Jakarta Sans would be synthesized): white and grey alone tell them apart.
   val text = androidx.compose.ui.text.buildAnnotatedString {
     if (partial.committed.isNotBlank()) {
-      pushStyle(androidx.compose.ui.text.SpanStyle(color = colors.onSurface))
+      pushStyle(androidx.compose.ui.text.SpanStyle(color = if (pill) com.example.ui.theme.Paper else colors.onSurface))
       append(partial.committed)
       pop()
     }
     if (partial.interim.isNotBlank()) {
       if (partial.committed.isNotBlank()) append(" ")
-      pushStyle(androidx.compose.ui.text.SpanStyle(color = colors.onSurfaceVariant,
-        fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
+      pushStyle(if (pill) androidx.compose.ui.text.SpanStyle(color = com.example.ui.theme.Ash)
+        else androidx.compose.ui.text.SpanStyle(color = colors.onSurfaceVariant,
+          fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
       append(partial.interim)
       pop()
     }
   }
-  Text(text, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis,
-    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+  Text(text, style = if (pill) MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Normal)
+      else MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis,
+    modifier = (if (pill && !reducedMotion) Modifier.revealIn(0, distance = 6.dp, durationMillis = PillMotion.RESIZE) else Modifier)
+      .semantics { liveRegion = LiveRegionMode.Polite }
       .testTag(if (partial.provisional) "overlay_live_transcript_provisional" else "overlay_live_transcript"))
 }

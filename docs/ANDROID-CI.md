@@ -9,10 +9,10 @@ tests → Run workflow**. Tiene tres jobs:
   pruebas del relé.
 - **test** (bloqueante, después de **checks**): `-PinstoTests=blocking
   testDebugUnitTest assembleDebug lintDebug`. Compila, ejecuta lint y comprueba la lógica y los recorridos Android seleccionados.
-- **advisory** (informativo, `continue-on-error`, después de **test**): el resto de los recorridos de
-  Robolectric y las pruebas que escanean código (`advisoryTestClasses`). Las fallas
-  aparecen en el resumen del run; nunca ponen el PR en rojo. Al correrlo a mano
-  sobre `main` suma la cobertura JaCoCo.
+- **advisory** (después de **test**): el resto de los recorridos de Robolectric y las pruebas que escanean código
+  (`advisoryTestClasses`). Las fallas conocidas de `app/src/test/advisory-baseline.txt` aparecen en el resumen y no
+  ponen el job en rojo; una falla nueva sí (ver «Baseline del nivel informativo» en `TESTING.md`). Para que bloquee
+  la fusión, el dueño lo marca como check obligatorio. Al correrlo a mano sobre `main` suma la cobertura JaCoCo.
 
 El artefacto `insto-debug-apk` se publica si el job bloqueante completó todas sus verificaciones.
 El resumen de cada suite distingue un problema de entorno, compilación, lint o una prueba que produjo un fallo.

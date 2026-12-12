@@ -15,7 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 1.74.0 (Protocolo Insto v12): the operation id in the real journal (SQLite): an order that came by Slack and is
+ * 1.76.0 (Protocolo Insto v12): the operation id in the real journal (SQLite): an order that came by Slack and is
  * retried by the mailbox (and the other way round) runs once; another content under the same id is refused; two
  * transports racing on one id admit it once; a restart keeps it; «estado de operación» reads it back.
  */

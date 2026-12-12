@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 1.74.0 (Protocolo Insto v12): the operation id shared by Slack and the mailbox ([RemoteOperation]), pure: the line,
+ * 1.76.0 (Protocolo Insto v12): the operation id shared by Slack and the mailbox ([RemoteOperation]), pure: the line,
  * a malformed one, the digest (the same orders by either transport), the decision and the query. JVM only; the
  * journal's transaction is [RemoteOperationJournalFlowTest].
  */

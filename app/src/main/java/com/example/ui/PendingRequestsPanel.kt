@@ -88,7 +88,7 @@ internal class PendingRequestsPanel(
     }
     preparingRun = true
     scope.launch {
-      // 1.74.0: a send to the agent kept after it failed goes back to the queue with its id: never sent twice.
+      // 1.76.0: a send to the agent kept after it failed goes back to the queue with its id: never sent twice.
       val resent = try {
         withContext(io) { runCatching { resendToAgent(id) }.getOrNull() }
       } catch (error: Throwable) { preparingRun = false; throw error }

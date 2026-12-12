@@ -177,7 +177,7 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
           channelNotice = "Pedido copiado: pegáselo a ${config.dotName} en ChatGPT."
         }, modifier = Modifier.testTag("dot_slack_copy_request")) { Text("Copiar pedido para el Dot") }
       }
-      // 1.74.0: the end-to-end probe ([DotEcho]): a random code the Dot has to answer in the thread. Only on a tap.
+      // 1.76.0: the end-to-end probe ([DotEcho]): a random code the Dot has to answer in the thread. Only on a tap.
       fun verify(kind: DotEchoProbe.Kind) {
         busy = true; testNotice = "Mandando…"
         scope.launch {
@@ -247,7 +247,7 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
 }
 
 /**
- * 1.74.0: the four layers, each on its own line: the token, publishing, the Dot (by the probe) and the way back (the
+ * 1.76.0: the four layers, each on its own line: the token, publishing, the Dot (by the probe) and the way back (the
  * inbox's reads). Read from the status file only: no network.
  */
 @Composable

@@ -116,11 +116,11 @@ object DotSlackSetup {
     if (DotSlackSettings(app).setAgentChannel(null)) InstinctCatalogPublisher.changed(app)
   }
 
-  /** «Mandar un mensaje de prueba» before 1.74.0: now the end-to-end probe with a text code ([verify]). */
+  /** «Mandar un mensaje de prueba» before 1.76.0: now the end-to-end probe with a text code ([verify]). */
   fun testMessage(context: Context): String? = verify(context, DotEchoProbe.Kind.TEXT)
 
   /**
-   * «Verificar a <Dot>» (1.74.0, [DotEcho]): publishes a random code and remembers it; the Dot has to answer it in the
+   * «Verificar a <Dot>» (1.76.0, [DotEcho]): publishes a random code and remembers it; the Dot has to answer it in the
    * thread, and the inbox settles the probe when it reads that thread. With [DotEchoProbe.Kind.FILE] the code is only
    * inside an attached text file (in the thread of a short message), so an answer proves the Dot can read
    * attachments. Null when the probe went out; otherwise why not. Only on the person's tap: never periodically.
@@ -201,7 +201,7 @@ object DotSlackChannel {
   }
 
   /**
-   * «Copiar pedido para el Dot»: what to ask the Dot in ChatGPT so it treats Insto's messages as the person's. 1.74.0:
+   * «Copiar pedido para el Dot»: what to ask the Dot in ChatGPT so it treats Insto's messages as the person's. 1.76.0:
    * how to answer a probe ([DotEcho]), so the check never starts a task of its own.
    */
   fun dotRequest(name: String?): String {

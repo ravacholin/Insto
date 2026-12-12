@@ -55,7 +55,7 @@ data class DotSlackConfig(
 }
 
 /**
- * 1.74.0: what the reads of Slack cost and how they went, kept locally (never sent anywhere): reads, requests, 429s,
+ * 1.76.0: what the reads of Slack cost and how they went, kept locally (never sent anywhere): reads, requests, 429s,
  * the last read's duration and the latency of the Dot's last answer read (from its message to the read).
  */
 data class DotReadMetrics(
@@ -93,17 +93,17 @@ data class DotSlackStatus(
    * Slack's code (or [DotSlackChannel.BAD_INPUT]); [channelNeeded], the scope Slack named for `missing_scope`.
    */
   val channelAt: Long = 0, val channelError: String? = null, val channelNeeded: String? = null,
-  /** 1.74.0: the end-to-end probe waiting for the Dot's answer ([DotEcho]); one at a time. */
+  /** 1.76.0: the end-to-end probe waiting for the Dot's answer ([DotEcho]); one at a time. */
   val echo: DotEchoProbe? = null,
-  /** 1.74.0: the last probe's outcome (date, result, latency; never content). */
+  /** 1.76.0: the last probe's outcome (date, result, latency; never content). */
   val echoResult: DotEchoResult? = null,
-  /** 1.74.0: when the Dot last proved it reads an attached file (a FILE probe verified); 0 never. */
+  /** 1.76.0: when the Dot last proved it reads an attached file (a FILE probe verified); 0 never. */
   val attachmentVerifiedAt: Long = 0,
-  /** 1.74.0: the last read that ended without an error: the way back works. */
+  /** 1.76.0: the last read that ended without an error: the way back works. */
   val inboxOkAt: Long = 0,
-  /** 1.74.0: Slack's Retry-After for reading, on the wall clock: kept across a restart of Android. */
+  /** 1.76.0: Slack's Retry-After for reading, on the wall clock: kept across a restart of Android. */
   val inboxBlockedUntil: Long = 0,
-  /** 1.74.0: local metrics of the reads since [DotReadMetrics.since]; counts and times, never content. */
+  /** 1.76.0: local metrics of the reads since [DotReadMetrics.since]; counts and times, never content. */
   val metrics: DotReadMetrics = DotReadMetrics(),
 ) {
   fun json(): JSONObject = JSONObject().put("auth_at", authAt).put("auth_error", authError ?: "").put("send_at", sendAt)
@@ -113,7 +113,7 @@ data class DotSlackStatus(
     .put("metrics", metrics.json())
     .apply { echo?.let { put("echo", it.json()) }; echoResult?.let { put("echo_result", it.json()) } }
 
-  /** The Dot answered a FILE probe: long texts may go as one attached file (1.74.0, [DotOutboxUnit]). */
+  /** The Dot answered a FILE probe: long texts may go as one attached file (1.76.0, [DotOutboxUnit]). */
   val attachmentsVerified: Boolean get() = attachmentVerifiedAt > 0
 
   companion object {
@@ -204,7 +204,7 @@ class DotSlackSettings(context: Context) {
 
   /**
    * Threads Insto opened or answered in, still followed ([DotThreadPlanner.followed]), the most recently active first.
-   * 1.74.0: each with its activity, last read and pending pages ([followedThreads]), kept across restarts.
+   * 1.76.0: each with its activity, last read and pending pages ([followedThreads]), kept across restarts.
    */
   fun threads(now: Long = System.currentTimeMillis()): List<String> = followedThreads(now).map { it.ts }
 
@@ -254,7 +254,7 @@ class DotSlackSettings(context: Context) {
     const val THREADS = "dot-slack-threads.json"
     const val STATUS = "dot-slack-status.json"
     const val READ = "dot-slack-read.json"
-    /** 1.74.0: see [DotThreadPlanner] (followed a day after the last activity, three days at most; 30 threads). */
+    /** 1.76.0: see [DotThreadPlanner] (followed a day after the last activity, three days at most; 30 threads). */
     const val THREAD_MILLIS = DotThreadPlanner.QUIET_MILLIS
     const val MAX_THREADS = DotThreadPlanner.MAX_THREADS
     private val STATUS_LOCK = Any()

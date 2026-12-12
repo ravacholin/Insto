@@ -234,7 +234,7 @@ private fun NowRow(item: NowStrip.Item, now: Long, clock: () -> Long, enabled: B
         NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> "Pausar"
       })
     }
-    // 1.74.0: the message itself in Slack, when part of it got there (a valid ts).
+    // 1.76.0: the message itself in Slack, when part of it got there (a valid ts).
     item.link?.let { link ->
       val context = androidx.compose.ui.platform.LocalContext.current
       TextButton(onClick = {

@@ -198,7 +198,7 @@ interface SlackPort {
   fun replies(channel: String, threadTs: String, oldest: String?, cursor: String? = null): SlackApi.Result<SlackApi.Page>
   fun uploadUrl(name: String, length: Long): SlackApi.Result<SlackApi.Upload>
   fun uploadBytes(url: String, file: File, mimeType: String): SlackError?
-  /** 1.74.0: the `ts` of the message that shares the file, when Slack already gives it (null otherwise). */
+  /** 1.76.0: the `ts` of the message that shares the file, when Slack already gives it (null otherwise). */
   fun completeUpload(fileId: String, title: String, channel: String, comment: String?, threadTs: String?): SlackApi.Result<String?>
   fun files(channel: String, user: String?, fromMillis: Long, page: Int = 1): SlackApi.Result<SlackApi.FilePage>
 }

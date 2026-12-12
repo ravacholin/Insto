@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 1.74.0: which threads a read asks Slack for ([DotThreadPlanner]), driven with [DotInboxRound] and a fake Slack: old
+ * 1.76.0: which threads a read asks Slack for ([DotThreadPlanner]), driven with [DotInboxRound] and a fake Slack: old
  * threads are not starved by recent ones, pending pages come first, a 429 stops the round, the state survives a
  * restart (a JSON round trip, also from a file of 1.73.0) and the metrics count without content. JVM only.
  */

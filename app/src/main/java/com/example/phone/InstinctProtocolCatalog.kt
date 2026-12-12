@@ -109,7 +109,7 @@ object InstinctProtocolCatalog {
 
   const val VERSION = 12
   /**
-   * 1.74.0 (v12): the operation id shared by Slack and the mailbox ([RemoteOperation]). Optional: a message without
+   * 1.76.0 (v12): the operation id shared by Slack and the mailbox ([RemoteOperation]). Optional: a message without
    * it is read as in v11.
    */
   val OPERATION_LINE = "Id de operación (opcional, recomendado si podés reintentar): agregá al mensaje, o a las líneas firmadas de una orden del buzón, una sola línea \"${RemoteOperation.PREFIX} <id>\" con un id tuyo de 8 a 64 letras, números, guiones o guiones bajos (por ejemplo un UUID). Insto toma cada id una sola vez, venga por Slack o por el buzón: si reintentás por la otra vía con el mismo id y las mismas órdenes, no se repite. Un id ya usado con otras órdenes se rechaza sin ejecutar nada, y una línea \"${RemoteOperation.PREFIX}\" mal formada rechaza el mensaje. Antes de reintentar, preguntá «estado de operación <id>» (o mirá la bitácora): si dice «incierta», no la mandes de nuevo. El id no reemplaza la firma, la autorización ni las confirmaciones."
@@ -346,7 +346,7 @@ object InstinctProtocolCatalog {
       "version_insto" to instoVersion,
       "capturas_slack" to SCREENSHOT_INSTRUCTION,
       "prefijo" to "${InstinctProposalProtocol.PREFIX} ",
-      // 1.74.0 (v12): the operation id shared by Slack and the mailbox.
+      // 1.76.0 (v12): the operation id shared by Slack and the mailbox.
       "operacion" to mapOf("linea" to "${RemoteOperation.PREFIX} <id>", "id" to "[A-Za-z0-9][A-Za-z0-9_-]{7,63}",
         "consulta" to "estado de operación <id>", "transportes" to listOf("slack", "buzón"), "regla" to OPERATION_LINE),
       "capacidades" to InstinctCapabilities.specs.values.filter {

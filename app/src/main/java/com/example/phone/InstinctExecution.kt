@@ -294,7 +294,7 @@ object ExecutionText {
     record?.let { line(it, now, clock = clock) } ?: "No hay ninguna ejecución $shortId en los últimos 7 días."
 
   /**
-   * 1.74.0: «estado de operación <id>»: unknown («no la recibió: podés mandarla»), or how and when it came and each
+   * 1.76.0: «estado de operación <id>»: unknown («no la recibió: podés mandarla»), or how and when it came and each
    * execution's line. An uncertain execution says it is never repeated: the agent must not retry it.
    */
   fun operation(id: String, stored: RemoteOperation.Stored?, records: List<ExecutionRecord>, now: Long, showQuestion: Boolean,

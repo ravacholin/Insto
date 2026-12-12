@@ -15,7 +15,7 @@ object InstinctExecutionQueries {
       else records.joinToString(" | ") { ExecutionText.line(it, now, false, ::clock) }
   }
 
-  /** 1.74.0: «estado de operación <id>»: how it came, when, and each of its executions; or that Insto never got it. */
+  /** 1.76.0: «estado de operación <id>»: how it came, when, and each of its executions; or that Insto never got it. */
   fun operation(context: Context, id: String, showQuestion: Boolean = true): String {
     val found = InstinctExecutions.journal(context).operation(id)
     val now = InstinctExecutionJournal.clock()

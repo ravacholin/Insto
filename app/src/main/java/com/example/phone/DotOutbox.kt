@@ -46,12 +46,12 @@ data class DotOutboxItem(
   val channelId: String? = null,
   val agentId: String? = null,
   /**
-   * 1.74.0: a send handed back from «Pedidos en espera» ([DotOutbox.resend]) keeps its id and how far it got, but is
+   * 1.76.0: a send handed back from «Pedidos en espera» ([DotOutbox.resend]) keeps its id and how far it got, but is
    * queued again now; a doubtful one is searched from its first attempt ([DotOutboxSearch]), not from [createdAt].
    */
   val searchFrom: Long? = null,
   /**
-   * Before 1.74.0 a long text went in [SlackText.chunks], several messages the Dot could take for several requests.
+   * Before 1.76.0 a long text went in [SlackText.chunks], several messages the Dot could take for several requests.
    * Items saved then (no `chunked` key) go on that way; new ones are one message ([DotOutboxUnit]).
    */
   val chunked: Boolean = false,
@@ -93,14 +93,14 @@ data class DotOutboxItem(
         o.optBoolean("uncertain"), o.optInt("sent_parts"), s("error"), s("ts"), s("log_message"),
         if (o.has("team_id")) s("team_id") else null, if (o.has("channel_id")) s("channel_id") else null,
         if (o.has("agent_id")) s("agent_id") else null, o.optLong("search_from", 0L).takeIf { it > 0 },
-        // Saved before 1.74.0: in parts, as it began.
+        // Saved before 1.76.0: in parts, as it began.
         if (o.has("chunked")) o.optBoolean("chunked") else true)
     }
   }
 }
 
 /**
- * 1.74.0: how far a send got, told apart in «Pedidos en espera» and «Ahora». Pure: read from the item's state.
+ * 1.76.0: how far a send got, told apart in «Pedidos en espera» and «Ahora». Pure: read from the item's state.
  */
 enum class DotDelivery(val label: String) {
   /** Slack answered ok:true for every part. */
@@ -122,7 +122,7 @@ enum class DotDelivery(val label: String) {
   }
 }
 
-/** 1.74.0: «Abrir en Slack» on a message or a thread, pure. */
+/** 1.76.0: «Abrir en Slack» on a message or a thread, pure. */
 object DotSlackLinks {
   private val ID = Regex("^[A-Z0-9]{2,32}$")
 
@@ -170,7 +170,7 @@ object DotOutboxPolicy {
   /** How many messages the item takes: the text's parts, or one upload. */
   fun parts(item: DotOutboxItem): Int = if (item.file != null) 1 else messages(item).size
 
-  /** The messages of a text item: one (1.74.0), or the legacy parts of an item queued before. */
+  /** The messages of a text item: one (1.76.0), or the legacy parts of an item queued before. */
   fun messages(item: DotOutboxItem): List<String> {
     val escaped = SlackText.escape(item.text.orEmpty())
     return if (item.chunked) SlackText.chunks(escaped) else listOf(escaped)
@@ -233,7 +233,7 @@ object DotOutbox {
   private const val FILE = "dot-outbox.json"
   private const val DIR = "dot-outbox"
   private const val JOB_ID = 7_316
-  /** 1.74.0: a late read of the agent's threads (one job, replaced by each send), run by the same service. */
+  /** 1.76.0: a late read of the agent's threads (one job, replaced by each send), run by the same service. */
   internal const val INBOX_JOB_ID = 7_318
   private const val MAX_ITEMS = 100
   private const val CHANNEL_ID = "agent-outbox"
@@ -299,7 +299,7 @@ object DotOutbox {
       var item = DotOutboxItem(id, kind, text?.takeIf { it.isNotBlank() }, copy?.absolutePath, fileName ?: source?.name,
         mimeType, threadTs, clock(), logMessage = logMessage, teamId = config?.teamId,
         channelId = channel ?: config?.channelId, agentId = config?.dotUserId)
-      // 1.74.0: one send, one request. A long text goes as one message or, once the Dot proved it reads attachments
+      // 1.76.0: one send, one request. A long text goes as one message or, once the Dot proved it reads attachments
       // (or past Slack's limit for one message), as one text file with its instructions.
       if (source == null && item.text != null &&
         DotOutboxUnit.plan(item.text!!, runCatching { settings?.status()?.attachmentsVerified }.getOrNull() == true) == DotOutboxUnit.Plan.ATTACHMENT) {
@@ -404,7 +404,7 @@ object DotOutbox {
 
   /**
    * Late: a request is kept in «Pedidos en espera» and the person is told; a reply goes to the log as undelivered.
-   * 1.74.0: any file is kept (not only an audio), with its MIME type, name, instructions, id, destination and how far
+   * 1.76.0: any file is kept (not only an audio), with its MIME type, name, instructions, id, destination and how far
    * it got ([DotDelivery]); the outbox's copy is deleted only once «Pedidos en espera» has its own on disk. When that
    * cannot be written, the item stays in the outbox, unsent, and the next round tries to keep it again.
    */
@@ -432,7 +432,7 @@ object DotOutbox {
   }
 
   /**
-   * 1.74.0: «Hacer ahora» on a send kept in «Pedidos en espera»: it goes back to the queue with the same id, the same
+   * 1.76.0: «Hacer ahora» on a send kept in «Pedidos en espera»: it goes back to the queue with the same id, the same
    * destination and what it had already sent, so a doubtful part is searched before anything is posted and a part
    * that arrived is never posted again. The row goes only once the queue has it ([PendingRequestStore.takeForResend]).
    */
@@ -486,7 +486,7 @@ object DotOutbox {
   }
 
   /**
-   * After a boot or an update: the job again, only if something waits. 1.74.0: a followed thread that is due also
+   * After a boot or an update: the job again, only if something waits. 1.76.0: a followed thread that is due also
    * gets its read, so a restart of Android does not leave an answer of the Dot unread until the next notification.
    */
   fun rearm(context: Context) {
@@ -499,7 +499,7 @@ object DotOutbox {
     }
   }
 
-  /** 1.74.0: one read of the inbox after [delayMillis], with a network, by JobScheduler: no service stays running. */
+  /** 1.76.0: one read of the inbox after [delayMillis], with a network, by JobScheduler: no service stays running. */
   fun scheduleInboxCheck(context: Context, delayMillis: Long) {
     val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
     val job = JobInfo.Builder(INBOX_JOB_ID, ComponentName(context, DotOutboxJobService::class.java))
@@ -524,7 +524,7 @@ object DotOutbox {
 }
 
 /**
- * 1.74.0: each send is one logical request. Before, [SlackText.chunks] cut a long text into several messages, and the
+ * 1.76.0: each send is one logical request. Before, [SlackText.chunks] cut a long text into several messages, and the
  * Dot could start one task per message. Now:
  *
  * - [Plan.DIRECT]: a text that fits one message as Slack recommends ([SlackText.MAX_CHARS]): as always.
@@ -561,7 +561,7 @@ object DotOutboxUnit {
   }
 }
 
-/** 1.74.0: the pure part of a send's recovery (expiry, «Pedidos en espera», sending it again). */
+/** 1.76.0: the pure part of a send's recovery (expiry, «Pedidos en espera», sending it again). */
 object DotOutboxRecovery {
   /** Not Slack's: «Pedidos en espera» could not keep the expired send; the outbox keeps it and tries again. */
   const val NOT_KEPT = "pendiente_no_guardado"
@@ -588,7 +588,7 @@ object DotOutboxRecovery {
 /** Drains the outbox on its own thread. Not exported: only the system's JobScheduler binds it. */
 class DotOutboxJobService : JobService() {
   override fun onStartJob(params: JobParameters): Boolean {
-    // 1.74.0: the late read after a send (or after a restart): a sync, not critical. No key: a merged task would never
+    // 1.76.0: the late read after a send (or after a restart): a sync, not critical. No key: a merged task would never
     // finish this job.
     if (params.jobId == DotOutbox.INBOX_JOB_ID) {
       val submitted = com.example.BackgroundScope.submit(com.example.WorkPriority.SYNC) {

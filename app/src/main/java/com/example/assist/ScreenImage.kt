@@ -19,7 +19,7 @@ internal class PendingScreenshot(val invocationId: String, private val image: Bi
     private set
   private var closed = false
 
-  fun writeJpeg(context: Context): File? {
+  fun writeJpeg(context: Context, prefix: String = "captura-"): File? {
     synchronized(this) {
       if (closed || writing) return null
       writing = true
@@ -27,7 +27,7 @@ internal class PendingScreenshot(val invocationId: String, private val image: Bi
     try {
       val directory = ScreenshotFiles.directory(context)
       if (!directory.isDirectory && !directory.mkdirs()) return null
-      val file = File.createTempFile("captura-", ".jpg", directory)
+      val file = File.createTempFile(prefix, ".jpg", directory)
       var written = false
       try {
         written = file.outputStream().use { image.compress(Bitmap.CompressFormat.JPEG, 85, it) }
@@ -52,9 +52,17 @@ internal class PendingScreenshot(val invocationId: String, private val image: Bi
   }
 }
 
-/** Private FileProvider staging for WhatsApp. All filesystem work runs off the main thread. */
+/** Private FileProvider staging for a share (ChatGPT, 1.75.0). All filesystem work runs off the main thread. */
 internal object ScreenshotFiles {
   private const val SHARE_TTL_MS = 180_000L
+  /**
+   * ChatGPT reads the image when its composer takes it, and again if the person sends it later by hand: its copy
+   * lives longer, and nothing deletes it right after the launch. Still bounded, also across a restart of Insto.
+   */
+  const val CHATGPT_PREFIX = "captura-chatgpt-"
+  const val CHATGPT_TTL_MS = 15 * 60_000L
+
+  private fun ttl(file: File) = if (file.name.startsWith(CHATGPT_PREFIX)) CHATGPT_TTL_MS else SHARE_TTL_MS
   private val handler = Handler(Looper.getMainLooper())
   private val io = CoroutineScope(Dispatchers.IO)
 
@@ -63,8 +71,9 @@ internal object ScreenshotFiles {
   fun uri(context: Context, file: File): Uri =
     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
 
-  /** The same cleanup is triggered by confirmed auto-send or by the expiry for a manual/uncertain share. */
+  /** The same cleanup is triggered by a finished send or by the expiry; it also revokes ChatGPT's grant. */
   fun cleanup(context: Context, file: File, uri: Uri): () -> Unit {
+    val ttlMs = ttl(file)
     val done = AtomicBoolean()
     val expire = Runnable {
       if (done.compareAndSet(false, true)) io.launch {
@@ -72,7 +81,7 @@ internal object ScreenshotFiles {
         file.delete()
       }
     }
-    handler.postDelayed(expire, (file.lastModified() + SHARE_TTL_MS - System.currentTimeMillis()).coerceIn(0L, SHARE_TTL_MS))
+    handler.postDelayed(expire, (file.lastModified() + ttlMs - System.currentTimeMillis()).coerceIn(0L, ttlMs))
     return { handler.removeCallbacks(expire); expire.run() }
   }
 

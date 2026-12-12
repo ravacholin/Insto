@@ -11,7 +11,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 1.74.0: one send is one request ([DotOutboxUnit]). Short texts go as before; a long text is one message, or one text
+ * 1.76.0: one send is one request ([DotOutboxUnit]). Short texts go as before; a long text is one message, or one text
  * file once the Dot proved it reads attachments; items queued in parts before the update finish in parts. JVM only.
  */
 class DotOutboxUnitTest {

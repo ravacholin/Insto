@@ -8,7 +8,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 1.74.0: the end-to-end probe ([DotEcho]) against a fake Slack read through [DotInboxRound], as the inbox does. The
+ * 1.76.0: the end-to-end probe ([DotEcho]) against a fake Slack read through [DotInboxRound], as the inbox does. The
  * author, the channel, the thread, the code and the deadline are each checked; a late answer, a read that failed and
  * a changed conversation are not a verification. JVM only.
  */

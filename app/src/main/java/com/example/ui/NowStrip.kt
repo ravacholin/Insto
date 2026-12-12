@@ -36,7 +36,7 @@ object NowStrip {
     val totalMs: Long? = null,
     /** 1.73.0: its source could not be read now; this is its last valid reading, shown as such. */
     val stale: Boolean = false,
-    /** 1.74.0: «Abrir en Slack» on the message or thread of a send that reached Slack, at least in part. */
+    /** 1.76.0: «Abrir en Slack» on the message or thread of a send that reached Slack, at least in part. */
     val link: String? = null)
 
   /**
@@ -100,7 +100,7 @@ object NowStrip {
         else Item("mode:${r.until}", Kind.MODE, r.label, r.until)
     }
     PendingRequests.live(pending, now).forEach { p ->
-      // 1.74.0: a kept send to the agent says how far it got and opens its message in Slack when it has one.
+      // 1.76.0: a kept send to the agent says how far it got and opens its message in Slack when it has one.
       val label = p.text?.takeIf { it.isNotBlank() }?.let { "«${it.take(60)}»" } ?: p.send?.fileName ?: "Audio guardado"
       items += Item("pending:${p.id}", Kind.PENDING, p.delivery?.let { "$label · ${it.label.lowercase()}" } ?: label,
         p.at + PendingRequests.TTL_MILLIS, detail = p.id, link = p.send?.let(com.example.phone.DotSlackLinks::of))

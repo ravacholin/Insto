@@ -59,7 +59,7 @@ object DotInboxRound {
   /** How many requests one read may make. With Slack's cap for apps outside the workspace, one per method. */
   data class Budget(val historyPages: Int, val threadReads: Int, val pagesPerThread: Int) {
     companion object {
-      // 1.74.0: at most 10 threads per read, chosen by [DotThreadPlanner]; the rest come in the next reads.
+      // 1.76.0: at most 10 threads per read, chosen by [DotThreadPlanner]; the rest come in the next reads.
       val NORMAL = Budget(historyPages = 5, threadReads = 10, pagesPerThread = 3)
       val RESTRICTED = Budget(historyPages = 1, threadReads = 1, pagesPerThread = 1)
     }
@@ -77,11 +77,11 @@ object DotInboxRound {
     val restricted: Boolean,
     /** Threads actually read, for the spacing of reads of a thread outside the page. */
     val threadsRead: List<String>,
-    /** 1.74.0: threads whose read stopped with pages left: they come first next time ([DotThreadPlanner]). */
+    /** 1.76.0: threads whose read stopped with pages left: they come first next time ([DotThreadPlanner]). */
     val threadsPending: Set<String> = emptySet(),
-    /** 1.74.0: threads where new replies were read: their activity moves. */
+    /** 1.76.0: threads where new replies were read: their activity moves. */
     val threadsWithReplies: Set<String> = emptySet(),
-    /** 1.74.0: requests made to Slack in this read (history pages and thread pages), for the local metrics. */
+    /** 1.76.0: requests made to Slack in this read (history pages and thread pages), for the local metrics. */
     val requests: Int = 0,
   )
 
@@ -189,7 +189,7 @@ object DotInboxRound {
 }
 
 /**
- * A thread Insto follows (1.74.0): when it was opened or answered in ([at]), its last activity (a send of Insto, a
+ * A thread Insto follows (1.76.0): when it was opened or answered in ([at]), its last activity (a send of Insto, a
  * reply read), its last read and whether that read stopped with pages left ([more]). Kept in `dot-slack-threads.json`,
  * so a restart of Android keeps what each thread needs; a file of 1.67–1.73 (only `ts` and `at`) still reads.
  */
@@ -206,7 +206,7 @@ data class DotThread(val ts: String, val at: Long, val activity: Long = at, val 
 }
 
 /**
- * Which followed threads one read asks Slack for (1.74.0). Before, the newest 20 threads came first, every time: with
+ * Which followed threads one read asks Slack for (1.76.0). Before, the newest 20 threads came first, every time: with
  * many recent threads the older ones were never read, and each was read at most once a minute whatever its activity.
  * Now each thread has an interval from its quiet time (30 s right after activity, up to 30 min after hours of
  * silence); a thread is due when its interval passed, when it was never read or when its last read left pages. Due

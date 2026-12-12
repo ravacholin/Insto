@@ -1,7 +1,7 @@
 package com.example.phone
 
 /**
- * Protocolo Insto v12 (1.74.0): a logical operation id shared by Slack and the signed mailbox. The agent may add one
+ * Protocolo Insto v12 (1.76.0): a logical operation id shared by Slack and the signed mailbox. The agent may add one
  * line `#insto-op <id>` to a message (Slack) or to the signed lines of an order (mailbox, so it is signed too). Insto
  * records the id with a digest of the orders, the authenticated identity of the agent, the transport and the message
  * it came in, in the same transaction that claims the message ([InstinctExecutionJournal.admit]):

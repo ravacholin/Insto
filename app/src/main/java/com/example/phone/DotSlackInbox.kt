@@ -102,7 +102,7 @@ object DotSlackInbox {
   private const val MIN_SPACING_MILLIS = 10_000L
   private const val RESTRICTED_SPACING_MILLIS = 60_000L
   /**
-   * 1.74.0: after a send, reads at 15 s, 30 s, 1, 2, 4 and 8 minutes (about 16 minutes, the same six reads that
+   * 1.76.0: after a send, reads at 15 s, 30 s, 1, 2, 4 and 8 minutes (about 16 minutes, the same six reads that
    * 1.67–1.73 spent in 3 minutes), and one late check by JobScheduler 30 minutes after, for long tasks of the Dot. No
    * service stays running: a notification of Slack also triggers a read.
    */
@@ -136,7 +136,7 @@ object DotSlackInbox {
     fun ago(at: Long) = ((clock() - at) / 60_000L).let { if (it < 1) "hace menos de un minuto" else "hace $it min" }
     val lines = ArrayList<String>()
     blocker(app)?.let { lines += "Slack: ${it.label}" }
-    // 1.74.0: four layers, told apart: the token, publishing, the Dot itself and the way back.
+    // 1.76.0: four layers, told apart: the token, publishing, the Dot itself and the way back.
     if (status.authAt > 0) lines += "Autenticación (${ago(status.authAt)}): " +
       (status.authError?.let { SlackErrors.describe(SlackError(it)) } ?: "correcta.")
     if (settings.config() != null) lines += DotEcho.line(AgentIdentity.name(app), status.echo, status.echoResult, clock(), ::ago)
@@ -145,7 +145,7 @@ object DotSlackInbox {
       (if (status.restricted) " Slack limita la lectura de esta app: Insto lee como mucho una vez por minuto." else "")
     if (status.sendAt > 0) lines += "Último envío a Slack (${ago(status.sendAt)}): " +
       (status.sendError?.let { SlackErrors.describe(SlackError(it)) } ?: "correcto.")
-    // 1.74.0: what reading costs and how far behind it is; counts and times only.
+    // 1.76.0: what reading costs and how far behind it is; counts and times only.
     val metrics = status.metrics
     if (metrics.reads > 0) lines += "Lecturas de Slack desde ${ago(metrics.since)}: ${metrics.reads} (${metrics.requests} pedidos a " +
       "Slack, ${metrics.threadReads} de hilos, ${metrics.limited} con límite 429); la última tardó ${metrics.lastRoundMillis} ms" +
@@ -221,7 +221,7 @@ object DotSlackInbox {
     val state = settings.readState(config.channelId, started)
     val restrictedBefore = settings.status().restricted
     val budget = if (restrictedBefore) DotInboxRound.Budget.RESTRICTED else DotInboxRound.Budget.NORMAL
-    // 1.74.0: the planner chooses which threads are due, fairly ([DotThreadPlanner]); the others keep their cursors.
+    // 1.76.0: the planner chooses which threads are due, fairly ([DotThreadPlanner]); the others keep their cursors.
     val followed = settings.followedThreads(started)
     val outcome = DotInboxRound.run(api(app), state, DotThreadPlanner.plan(followed, started, restrictedBefore), budget, started,
       InstinctMailboxSignature.MAX_AGE_MILLIS, followed = followed.map { it.ts })
@@ -236,7 +236,7 @@ object DotSlackInbox {
         is DotInboxFilter.Decision.Drop -> diagnoseDrop(decision.why)
         is DotInboxFilter.Decision.Accept -> {
           // Admitted first: a failure to record it leaves the state where it was.
-          // 1.74.0: the operation id of Protocolo Insto v12, shared with the mailbox ([RemoteOperation]).
+          // 1.76.0: the operation id of Protocolo Insto v12, shared with the mailbox ([RemoteOperation]).
           val lines = SlackText.plain(message.text).lines()
           if (!admit(app, SlackThread(config.channelId, candidate.thread ?: message.ts), message.ts, decision.orders,
               RemoteOperation.id(lines), RemoteOperation.malformed(lines), RemoteOperation.identity(config))) {
@@ -256,7 +256,7 @@ object DotSlackInbox {
     return Result.Done(accepted)
   }
 
-  /** 1.74.0: whether this read answers the pending probe ([DotEcho]). Only its date, outcome and latency are kept. */
+  /** 1.76.0: whether this read answers the pending probe ([DotEcho]). Only its date, outcome and latency are kept. */
   private fun observeEcho(settings: DotSlackSettings, config: DotSlackConfig, outcome: DotInboxRound.Outcome, now: Long) {
     val probe = settings.status().echo ?: return
     // A thread whose read stopped on an error was not read to the end: it cannot confirm a failure.
@@ -277,7 +277,7 @@ object DotSlackInbox {
     return Result.Failed(error)
   }
 
-  /** 1.74.0: the read's local metrics; the Dot's latest answer read gives the latency from its message to now. */
+  /** 1.76.0: the read's local metrics; the Dot's latest answer read gives the latency from its message to now. */
   private fun recordMetrics(settings: DotSlackSettings, config: DotSlackConfig, outcome: DotInboxRound.Outcome, started: Long) {
     val answer = outcome.candidates.filter { DotInboxFilter.fromDot(it.message, config) }.mapNotNull { SlackText.millis(it.message.ts) }.maxOrNull()
     settings.updateStatus {

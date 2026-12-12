@@ -63,7 +63,7 @@ sealed interface ProposalCheck {
     RULE_DELETE("eliminar regla", readOnly = false, form = "eliminar regla <id>"),
     /** One execution by the short id «ver ejecuciones» gives (1.20.0). Read-only. */
     EXECUTION_STATUS("estado de ejecución", form = "estado de ejecución <id>"),
-    /** 1.74.0 (Protocolo Insto v12): what happened to an operation id ([RemoteOperation]) before retrying it. Read-only. */
+    /** 1.76.0 (Protocolo Insto v12): what happened to an operation id ([RemoteOperation]) before retrying it. Read-only. */
     OPERATION_STATUS("estado de operación", form = "estado de operación <id>"),
     /** Plans of several steps (1.23.0): the latest, one by id, cancel one, resume a suspended one. */
     PLANS("ver planes"),

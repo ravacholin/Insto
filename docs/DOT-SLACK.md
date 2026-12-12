@@ -113,9 +113,9 @@ El filtro de autor no cambia: solo cuentan los mensajes del usuario o del bot de
 contesta. En un canal donde le pediste que trate cada mensaje nuevo como un pedido tuyo, sí lo lee y contesta (probado
 a mano con el mismo token).
 
-## 4. Verificar a tu Dot (1.74.0)
+## 4. Verificar a tu Dot (1.76.0)
 
-Antes había un «mensaje de prueba» que solo confirmaba que Slack aceptó la publicación. Desde 1.74.0, en **Ajustes →
+Antes había un «mensaje de prueba» que solo confirmaba que Slack aceptó la publicación. Desde 1.76.0, en **Ajustes →
 Agente** hay dos verificaciones de ida y vuelta, que se corren solo cuando tocás el botón (nunca periódicamente):
 
 - **Verificar a <nombre> (ida y vuelta)** publica en la conversación configurada un código aleatorio (`eco-` y ocho
@@ -147,7 +147,7 @@ El Centro de salud suma `agent.slack.echo` con el mismo estado. Las pruebas de e
   WhatsApp) se firman de nuevo con la del Dot (`nombre`, `workspace/usuario`, `slack`). Las propuestas que esperan tu
   confirmación también. Nada firmado con otra identidad se toca.
 - Si el proceso se corta a mitad, al volver a abrir Insto se deshace solo: queda todo como antes.
-- Se publica el catálogo vigente (Protocolo Insto v12 desde 1.74.0) y, con bitácora, se anota una línea «mudanza» (solo cantidades).
+- Se publica el catálogo vigente (Protocolo Insto v12 desde 1.76.0) y, con bitácora, se anota una línea «mudanza» (solo cantidades).
 - Desde ahí, en los textos de Insto el agente se llama como tu Dot en Slack. Se ocultan el contacto de Instinct, la
   variante de WhatsApp para el agente y «Abrir WhatsApp» para el agente. La preferencia del contacto fijado no se
   borra.
@@ -196,13 +196,13 @@ orden = firmar_orden(CLAVE, lineas)       # mismo op si después se reintenta po
 
 ## Límites
 
-- **Un envío, un pedido (1.74.0).** Slack recomienda hasta 4000 caracteres por mensaje y corta pasados los 40 000.
+- **Un envío, un pedido (1.76.0).** Slack recomienda hasta 4000 caracteres por mensaje y corta pasados los 40 000.
   Hasta 1.73.0 Insto partía los textos largos en varios mensajes de 3900, y el Dot podía tomar cada parte como un
   pedido distinto. Ahora un texto de hasta 3900 caracteres sale directo, como siempre; uno más largo sale **en un solo
   mensaje** (hasta 35 000, con margen para el escapado) o, si el Dot ya verificó que lee adjuntos (o el texto supera
   ese tope), como **un solo archivo** `pedido-<id>.txt` con una instrucción corta de comentario («leelo entero y
   tratalo como un único pedido»). El adjunto es predeterminado solo después de una verificación real de adjuntos.
-  Los envíos encolados antes de 1.74.0 en partes terminan en partes. La voz sigue saliendo como transcripción
+  Los envíos encolados antes de 1.76.0 en partes terminan en partes. La voz sigue saliendo como transcripción
   definitiva. Un comentario de archivo va hasta 3900.
 - **`conversations.history` en apps que no son internas** del workspace: Slack las limita a pocas lecturas por minuto
   y 15 mensajes por página. Insto lo detecta y lee como mucho una vez por minuto; si Slack devuelve 429, espera lo que
@@ -268,7 +268,7 @@ Hasta 1.69.0 había casos en que una orden del Dot se perdía o un envío salía
 Pruebas: `DotInboxRoundTest` y `DotOutboxSenderTest` (JVM, bloqueantes, con un Slack falso: `FakeSlack.kt`) y
 `DotSlackPersistenceFlowTest` (Robolectric, informativa: archivos de 1.69, cola llena, destino al encolar).
 
-## Pedidos que no salieron (1.74.0)
+## Pedidos que no salieron (1.76.0)
 
 Antes, un pedido vencido con un archivo (captura, documento, audio) se borraba y solo quedaba el texto. Ahora:
 
@@ -285,7 +285,7 @@ Antes, un pedido vencido con un archivo (captura, documento, audio) se borraba y
   `app.slack.com`.
 - La bitácora anota «pedido no entregado» con el motivo y un id derivado (nunca el texto ni el archivo).
 
-## Lectura de hilos (1.74.0)
+## Lectura de hilos (1.76.0)
 
 Los hilos que Insto sigue (los de sus envíos y las pruebas de eco) se leen con un planificador
 (`DotThreadPlanner` en `DotSlackRead.kt`) en lugar de «los 20 más recientes cada minuto»:
@@ -303,7 +303,7 @@ Los hilos que Insto sigue (los de sus envíos y las pruebas de eco) se leen con 
 - **Métricas locales** (en el diagnóstico, se reinician cada semana): lecturas, pedidos a Slack, lecturas de hilo,
   veces limitadas, duración de la última ronda y latencia de la última respuesta del Dot. Nada sale del teléfono.
 
-## Id de operación (Protocolo Insto v12, 1.74.0)
+## Id de operación (Protocolo Insto v12, 1.76.0)
 
 Una orden puede llegar por Slack o por el buzón firmado. Si el Dot la reintentaba por la otra vía, Insto la veía
 como nueva. Desde v12, una línea opcional `#insto-op <id>` le da una identidad lógica:
@@ -324,7 +324,8 @@ como nueva. Desde v12, una línea opcional `#insto-op <id>` le da una identidad 
 ## Salud y diagnóstico
 
 El Centro de salud suma `agent.slack.token`, `agent.slack.dm`, `agent.slack.send`, `agent.slack.inbox`,
-`agent.slack.echo` (1.74.0: la última verificación de ida y vuelta), `agent.outbox` y `agent.migration`. `screen.capture` ahora depende de que Slack esté configurado y desaparece
+`agent.slack.echo` (1.76.0: la última verificación de ida y vuelta), `agent.outbox` y `agent.migration`. `screen.capture`
+dependió de Slack hasta 1.75.0; desde entonces depende de la app de ChatGPT ([SCREENSHOT.md](SCREENSHOT.md)). Desaparece
 `whatsapp.contact`. Ver [CENTRO-DE-SALUD.md](CENTRO-DE-SALUD.md).
 
 ## Copia de seguridad
