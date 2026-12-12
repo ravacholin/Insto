@@ -160,7 +160,11 @@ private val CURRENT_TEMPERATURE = com.example.phone.PhoneCommand.Platform(com.ex
 private val HOURLY_RAIN = com.example.phone.PhoneCommand.Platform(com.example.phone.PlatformAction.WEATHER_RAIN, argument = "hourly")
 
 @Composable
-internal fun rememberDay(active: Boolean, resumed: Int, date: LocalDate, signals: InicioSignals): DayView {
+internal fun rememberDay(
+  active: Boolean, resumed: Int, date: LocalDate, signals: InicioSignals,
+  /** What «Mi día» keeps (Ajustes › Inicio y Mi día). */
+  parts: Set<DayBriefing.Part> = DayBriefing.Part.entries.toSet(),
+): DayView {
   val context = LocalContext.current.applicationContext
   val weather = remember(context) { DeviceWeatherQueries.of(context) }
   val clockRevision by LiveUpdates.updates.collectAsStateWithLifecycle()
@@ -182,8 +186,8 @@ internal fun rememberDay(active: Boolean, resumed: Int, date: LocalDate, signals
     WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))
   val (current, refreshCurrent) = rememberForecast(weather, active, date, location, CURRENT_TEMPERATURE)
   val (rain, refreshRain) = rememberForecast(weather, active, date, location, HOURLY_RAIN)
-  val answer = remember(local, today.reply) {
-    local?.let { DayBriefingPanel.build(BriefingDay.TODAY, it.first, today.reply) }
+  val answer = remember(local, today.reply, parts) {
+    local?.let { DayBriefingPanel.build(BriefingDay.TODAY, it.first, today.reply, parts) }
   }
   return DayView(answer, local?.second, localError, today, tomorrow, current, local?.first, rain, { refreshLocal++ },
     { refreshToday(); refreshCurrent(); refreshRain() }, refreshTomorrow)
@@ -243,7 +247,10 @@ internal fun DayHeader(
   activity: Boolean = false,
   /** 1.67.0: how many pixels of the cover the list has scrolled past (0 at the top); null keeps it still. */
   scroll: (() -> Float)? = null,
+  /** What the person keeps on the cover (Ajustes › Inicio y Mi día). */
+  layout: com.example.ui.InicioLayout.Settings = com.example.ui.InicioLayout.Settings(),
 ) {
+  fun shows(part: com.example.ui.InicioLayout.Part) = layout.shows(part)
   val reduced = rememberReducedMotion()
   var open by rememberSaveable { mutableStateOf(false) }
   val colors = MaterialTheme.colorScheme
@@ -292,7 +299,7 @@ internal fun DayHeader(
             contentDescription = InicioText.spokenDate(date)
           })
       }
-      Column(Modifier.heightIn(min = 48.dp).padding(bottom = 12.dp)
+      if (shows(com.example.ui.InicioLayout.Part.COVER_WEATHER)) Column(Modifier.heightIn(min = 48.dp).padding(bottom = 12.dp)
         .clickable(role = Role.Button, onClickLabel = InicioLinks.weather.label) { onAction(InicioLinks.weather) }
         .testTag("inicio_weather_open"), horizontalAlignment = Alignment.End) {
         CurrentTemperature(temperature, stale = shown.current.error != null, loading = shown.current.loading,
@@ -312,7 +319,7 @@ internal fun DayHeader(
     // The day's headline: the event going on or next opens in the calendar; otherwise the calendar itself.
     val headlineAction = agenda.firstNotNullOfOrNull { (it as? InicioAgenda.Entry.Event)?.event }?.let(InicioLinks::event)
       ?: InicioLinks.calendar
-    InicioReveal(ready = headline != null || shown.localError, placeholder = {
+    if (shows(com.example.ui.InicioLayout.Part.COVER_HEADLINE)) InicioReveal(ready = headline != null || shown.localError, placeholder = {
       InicioPlaceholder(2, listOf(0.85f, 0.5f), type.headlineSmall, Modifier.padding(top = InicioSpacing.row))
     }) {
       Column(Modifier.fillMaxWidth().padding(top = InicioSpacing.row).heightIn(min = 48.dp)
@@ -326,14 +333,14 @@ internal fun DayHeader(
         }
       }
     }
-    DayRule(date, clock, shown.sources, running, Modifier.padding(vertical = InicioSpacing.compact)) { x, tolerance ->
+    if (shows(com.example.ui.InicioLayout.Part.COVER_RULE)) DayRule(date, clock, shown.sources, running, Modifier.padding(vertical = InicioSpacing.compact)) { x, tolerance ->
       onAction(InicioAgenda.pointed(x, date, zone, events, shown.sources?.nextAlarm, tolerance))
     }
-    DayRain(date, shown.rain.reply?.hours.orEmpty())
+    if (shows(com.example.ui.InicioLayout.Part.COVER_RAIN)) DayRain(date, shown.rain.reply?.hours.orEmpty())
     // «Lo próximo» only shows the day; opened, «Tu día» lists the same events and the alarm with their actions, so the
     // rows step aside instead of saying it twice.
-    if (agenda.isNotEmpty() && !open) AgendaRows(agenda, more)
-    Column(Modifier.fillMaxWidth().padding(vertical = InicioSpacing.inline).testTag("inicio_forecast"),
+    if (agenda.isNotEmpty() && !open && shows(com.example.ui.InicioLayout.Part.COVER_NEXT)) AgendaRows(agenda, more)
+    if (shows(com.example.ui.InicioLayout.Part.COVER_FORECAST)) Column(Modifier.fillMaxWidth().padding(vertical = InicioSpacing.inline).testTag("inicio_forecast"),
       verticalArrangement = Arrangement.spacedBy(2.dp)) {
       // Today's line only when the cover has no range to show (no forecast numbers): the weather is said once.
       if (range == null) ForecastLine(shown.todayForecast, "Hoy · ") { onAction(InicioLinks.forecastToday) }

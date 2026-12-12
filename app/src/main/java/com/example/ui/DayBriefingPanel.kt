@@ -38,13 +38,13 @@ internal class DayBriefingPanel(
     scope.launch {
       val forecast = WeatherIntentParser.forecastCommand(if (day == BriefingDay.TODAY) WeatherIntentParser.TODAY else WeatherIntentParser.TOMORROW)
       val pending = async { runCatching { weather.answer(forecast) }.getOrElse { if (it is CancellationException) throw it; null } }
-      val sources = withContext(Dispatchers.IO) {
+      val (sources, parts) = withContext(Dispatchers.IO) {
         DayBriefingSources.noteAsked(app)
-        DayBriefingSources.read(app)
+        DayBriefingSources.read(app) to InicioLayoutStore(app).read().briefing
       }
       val early = withTimeoutOrNull(DayBriefing.WEATHER_WAIT_MILLIS) { pending.await() }
       if (generation() != request) { pending.cancel(); return@launch }
-      val first = build(day, sources, early)
+      val first = build(day, sources, early, parts)
       transition(SessionState.COMPLETED)
       show(state().copy(mode = FloatingMode.IDLE, text = "", transcript = null, status = first.spoken, answer = first, error = null))
       if (early != null) return@launch
@@ -52,7 +52,7 @@ internal class DayBriefingPanel(
       if (line(late) == null) return@launch
       // Only over the same card, for the same request.
       if (generation() != request || state().answer !== first) return@launch
-      val completed = build(day, sources, late)
+      val completed = build(day, sources, late, parts)
       show(state().copy(answer = completed, status = completed.spoken))
     }
   }
@@ -61,9 +61,13 @@ internal class DayBriefingPanel(
     const val LATE_WEATHER_MILLIS = 15_000L
 
     /** The card for [day] (1.63.0: also Inicio's day header, with the same rules and the same words). */
-    fun build(day: BriefingDay, sources: DayBriefing.Sources, weather: SmnWeatherReply?): InfoAnswer =
+    fun build(
+      day: BriefingDay, sources: DayBriefing.Sources, weather: SmnWeatherReply?,
+      /** What the person keeps in «Mi día» (Ajustes › Inicio y Mi día). */
+      parts: Set<DayBriefing.Part> = DayBriefing.Part.entries.toSet(),
+    ): InfoAnswer =
       DayBriefing.build(day, System.currentTimeMillis(), TimeZone.getDefault(),
-        sources.copy(weather = line(weather), weatherNotes = weather?.takeIf { it.answered }?.notes.orEmpty()))
+        sources.copy(weather = line(weather), weatherNotes = weather?.takeIf { it.answered }?.notes.orEmpty()), parts)
 
     /** The SMN's answer in one line, as the summary says it. */
     fun line(reply: SmnWeatherReply?): String? {

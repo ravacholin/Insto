@@ -561,6 +561,9 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
   private val routingSettings = com.example.data.AssistantRoutingSettings(application)
+  /** Replacements taught from «Lo que no entendí»: the whole phrase said becomes the person's own text. */
+  private val phraseRewrites = com.example.data.PhraseRewriteStore(application)
+  private fun rewritten(text: String): String = runCatching { phraseRewrites.rewrite(text) }.getOrNull() ?: text
   private val shortcutDecisions = GeminiDecisionsClient({ GeminiSettings(application).readKey() })
   /** Answers read aloud (1.39.0, [com.example.speech.AnswerSpeech]); the Centro de salud reads its reply as before. */
   private val answerSpeech = com.example.speech.AnswerSpeech(application, viewModelScope,
@@ -3555,7 +3558,7 @@ class MainViewModel @JvmOverloads constructor(
     generation: Long, outcome: VoiceRequestProcessor.Outcome.Text, ready: VoiceRequestProcessor.Finished.Ready,
     onDispatched: () -> Unit,
   ) {
-    val transcript = outcome.text
+    val transcript = rewritten(outcome.text)
     val audio = ready.audio
     val record = !ready.reusedAudio && !outcome.reusedTranscript
     sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
@@ -3900,7 +3903,7 @@ class MainViewModel @JvmOverloads constructor(
     stopFloatingCapture(discard = true)
     dropUnlock()
     cancelEarlyInterpretation()
-    val text = floatingState.value.text
+    val text = rewritten(floatingState.value.text)
     resolvePersistedPending()
     val generation = beginRequestWithQuery(com.example.session.SessionState.INTERPRETING)
     clearResultCard()

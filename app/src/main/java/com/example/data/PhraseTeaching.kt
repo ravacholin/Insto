@@ -32,7 +32,7 @@ object PhraseTeaching {
   }
 
   /** Words the assistant reads as controls of the current request before any lookup. */
-  private val controls = setOf(
+  internal val controls = setOf(
     "si", "no", "dale", "ok", "listo", "acepto", "confirmar", "confirmo", "si confirmo", "ejecutar",
     "cancelar", "cancela", "descartar", "dejalo", "olvidalo", "nada", "continua", "continuar", "ya esta",
     "verificado", "reintenta", "reintentar", "intenta de nuevo", "omiti ese paso",

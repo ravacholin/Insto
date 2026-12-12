@@ -171,6 +171,10 @@ internal fun AssistantSettingsScreen(
   val agent = remember(expanded, providerRevision) { com.example.phone.AgentIdentity.name(context) }
   val agentStatus = remember(expanded, providerRevision) { dotSlackStatus(context) }
   val migrated = remember(expanded, providerRevision) { com.example.phone.DotMigration.done(context) }
+  val inicioLayoutRevision by com.example.ui.InicioLayoutStore.updates.collectAsStateWithLifecycle()
+  val inicioLayoutSummary = remember(expanded, providerRevision, inicioLayoutRevision) {
+    com.example.ui.InicioLayout.summary(com.example.ui.InicioLayoutStore(context).read())
+  }
   val liveUpdatesOn = remember(expanded, providerRevision) { com.example.phone.LiveUpdateSettings(context).read().enabled }
   val alarmVoiceEnabled = remember(expanded, providerRevision) { com.example.alarmvoice.AlarmVoiceSettings(context).isEnabled() }
   val screenshotsEnabled = remember(expanded, providerRevision) { com.example.assist.ScreenshotSettings(context).enabled() }
@@ -236,6 +240,9 @@ internal fun AssistantSettingsScreen(
       },
       SettingsEntry("screen", screenTitle, screenStatus) {
         ScreenshotSettingsSection()
+      },
+      SettingsEntry("inicio", "Inicio y Mi día", inicioLayoutSummary) {
+        InicioLayoutSettingsSection()
       },
       // 1.52.0; 1.60.0: notificaciones en curso comunes (docs/NOTIFICACIONES-EN-CURSO.md).
       SettingsEntry("statusbar", "Notificaciones en curso", if (liveUpdatesOn) "Temporizadores, cronómetro y escenas con fin" else "Apagado") {
