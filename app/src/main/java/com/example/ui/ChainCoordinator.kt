@@ -40,12 +40,14 @@ internal class ChainCoordinator(
     suspend fun demonstrated(name: String): List<PhoneCommand>?
     /** «Mantener para confirmar» (1.49.0) is on in Ajustes. */
     fun confirmHoldEnabled(): Boolean = true
+    /** 1.71.0: the current request's trace, for every step's history row. */
+    fun trace(): com.example.phone.ActionTrace.Trace? = null
   }
 
   private class Pending(val commands: List<PhoneCommand>, val repeatOf: String?, val generation: Long)
 
   private val execution = ChainExecution(app, scope, executor, generation = { host.generation },
-    card = { host.state.resultCard }, show = { host.state = host.state.copy(resultCard = it) })
+    card = { host.state.resultCard }, show = { host.state = host.state.copy(resultCard = it) }, trace = { host.trace() })
   private var pending: Pending? = null
 
   val waiting: Boolean get() = pending != null

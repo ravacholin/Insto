@@ -7,6 +7,8 @@ import android.content.Intent
 import android.net.Uri
 import com.example.BackgroundScope
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -68,36 +70,9 @@ object SlackAgentTransport : AgentTransport {
     val app = context.applicationContext
     val name = AgentIdentity.name(app)
     if (!configured(app)) return AgentDelivery.NotConfigured(name)
-    // 1.70.0: «En cola» only once the send is read back from the outbox's file. The save runs to its end even if the
-    // panel stops waiting (it is local and short); from then on, a dead process or a closed panel loses nothing.
-    val item = BackgroundScope.scope.async { enqueue(app) }.await()
-      ?: return AgentDelivery.Failed(name, "no se pudo guardar el envío en el teléfono.")
-    val waiting = java.util.concurrent.atomic.AtomicBoolean(true)
-    val attempt = BackgroundScope.scope.async {
-      val result = DotOutbox.sendNow(app, item.id)
-      // A definite refusal (a rejected token, a missing scope) while the panel still waits: the panel keeps the
-      // request, so the queue drops it. Once the panel stopped waiting (timeout or cancelled), the queue keeps it
-      // and, if it never goes out, hands it to «Pedidos en espera».
-      if (result is DotOutbox.Attempt.Failed && waiting.compareAndSet(true, false)) DotOutbox.cancel(app, item.id)
-      else if (result !is DotOutbox.Attempt.Failed) DotSlackInbox.afterSend(app)
-      result
-    }
-    val result: DotOutbox.Attempt? = try {
-      withTimeoutOrNull(WAIT_MILLIS) { attempt.await() }
-        ?: if (!waiting.compareAndSet(true, false)) attempt.await() else null
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-      // Nobody keeps the request now: the queue must not drop it on a later refusal.
-      waiting.set(false)
-      throw cancelled
-    }
-    return when (result) {
-      null -> AgentDelivery.Queued(name, null)
-      is DotOutbox.Attempt.Sent -> AgentDelivery.Sent(name)
-      is DotOutbox.Attempt.Failed -> AgentDelivery.Failed(name, SlackErrors.describe(result.error))
-      is DotOutbox.Attempt.Queued -> AgentDelivery.Queued(name, result.error?.let(SlackErrors::describe))
-    }
+    return AgentDeliveryRace.run(name, BackgroundScope.scope, WAIT_MILLIS, store = { enqueue(app)?.id },
+      attempt = { DotOutbox.sendNow(app, it) }, drop = { DotOutbox.cancel(app, it) }, sent = { DotSlackInbox.afterSend(app) })
   }
-
 
   override fun openChat(context: Context, prepared: String?): Boolean {
     val config = DotSlackSettings(context).config() ?: return false
@@ -120,4 +95,43 @@ object SlackAgentTransport : AgentTransport {
 
   /** The notice after copying the prepared text. */
   fun copiedNotice(context: Context): String = "Texto copiado: pegalo en el chat con ${AgentIdentity.name(context)}."
+}
+
+/**
+ * The panel's wait for a send (1.70.0, pure since 1.71.0): JVM tests drive it with virtual time. [store] saves the
+ * send and gives its id once read back (null: nothing was kept); [attempt] is one try; [drop] takes a refused send out
+ * of the queue; [sent] follows a send that is out or queued. Runs [store] and [attempt] in [scope], which outlives the
+ * panel, so a closed panel or a dead wait loses nothing.
+ *
+ * - «En cola» or «Enviado» only after [store] answered: its save has no deadline (it is local).
+ * - A definite refusal while the panel still waits: the panel keeps the request, so the queue drops it ([drop]).
+ * - Once the panel stopped waiting (the [waitMillis] passed, or it was cancelled), a later refusal leaves the send in
+ *   the queue: nobody else has it. A refusal that wins the race with the deadline is still reported as one.
+ */
+internal object AgentDeliveryRace {
+  suspend fun run(name: String, scope: CoroutineScope, waitMillis: Long, store: suspend () -> String?,
+    attempt: suspend (String) -> DotOutbox.Attempt,
+    drop: (String) -> Unit, sent: () -> Unit): AgentDelivery {
+    val id = scope.async { store() }.await() ?: return AgentDelivery.Failed(name, "no se pudo guardar el envío en el teléfono.")
+    val waiting = java.util.concurrent.atomic.AtomicBoolean(true)
+    val running = scope.async {
+      val result = attempt(id)
+      if (result is DotOutbox.Attempt.Failed && waiting.compareAndSet(true, false)) drop(id)
+      else if (result !is DotOutbox.Attempt.Failed) sent()
+      result
+    }
+    val result: DotOutbox.Attempt? = try {
+      withTimeoutOrNull(waitMillis) { running.await() }
+        ?: if (!waiting.compareAndSet(true, false)) running.await() else null
+    } catch (cancelled: CancellationException) {
+      waiting.set(false)
+      throw cancelled
+    }
+    return when (result) {
+      null -> AgentDelivery.Queued(name, null)
+      is DotOutbox.Attempt.Sent -> AgentDelivery.Sent(name)
+      is DotOutbox.Attempt.Failed -> AgentDelivery.Failed(name, SlackErrors.describe(result.error))
+      is DotOutbox.Attempt.Queued -> AgentDelivery.Queued(name, result.error?.let(SlackErrors::describe))
+    }
+  }
 }

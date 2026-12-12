@@ -455,7 +455,7 @@ class MainViewModel @JvmOverloads constructor(
     card = { floatingState.value.resultCard }, show = { floatingState.value = floatingState.value.copy(resultCard = it) },
     io = audioDispatcher, history = executionScope, recordLatency = ::recordAssistantLatency,
     redispatch = { command, reservation -> phoneExecutor.execute(command, reservation = reservation) },
-    lastDispatch = { executions.lastState(it) })
+    lastDispatch = { executions.lastState(it) }, trace = { traceFor() })
   /** Recent actions and quick actions ([RecentActionsController]); running one goes through [runStructured]. */
   private val recentActions = RecentActionsController(application, viewModelScope, audioDispatcher,
     show = { floatingState.value = floatingState.value.copy(recent = it?.copy(blocked = structuredBlock())) })
@@ -555,6 +555,7 @@ class MainViewModel @JvmOverloads constructor(
   private val chains: ChainCoordinator by lazy {
     ChainCoordinator(getApplication(), viewModelScope, phoneExecutor, object : ChainCoordinator.Host {
       override val generation: Long get() = floatingGeneration
+      override fun trace() = traceFor()
       override var state: FloatingAssistantState
         get() = floatingState.value
         set(value) { floatingState.value = value }
@@ -1176,7 +1177,7 @@ class MainViewModel @JvmOverloads constructor(
    */
   internal fun runStructured(command: PhoneCommand, refreshWeather: Boolean = false): Boolean {
     if (!beginStructured()) return false
-    traceText = null; traceResolver = com.example.phone.ActionTrace.Resolver.REPEAT
+    traceRequest = com.example.phone.ActionTrace.request(null, com.example.phone.ActionTrace.Resolver.REPEAT, floatingGeneration)
     runBegun(command, refreshWeather)
     return true
   }
@@ -1577,12 +1578,20 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  /** «¿Por qué?» (1.63.0): the request's text and who resolved it, for the history row the next action writes. */
-  private var traceText: String? = null
-  private var traceResolver = com.example.phone.ActionTrace.Resolver.PHONE
+  /**
+   * «¿Por qué?» (1.63.0): the request's text and who resolved it. 1.71.0: one [com.example.phone.ActionTrace.Request]
+   * per request, with its own id and session; the history's tickets get it explicitly, only for that same session.
+   */
+  @Volatile private var traceRequest: com.example.phone.ActionTrace.Request? = null
+
+  /** The current session's request trace, for a ticket of [session]; null for any other session. */
+  private fun traceFor(session: Long = floatingGeneration): com.example.phone.ActionTrace.Trace? = traceRequest?.forSession(session)
 
   private fun runPhoneCommand(command: PhoneCommand, confirmed: Boolean = false, learning: InterpretationRequest? = null) {
-    com.example.phone.ActionTrace.hint(traceText, if (learning != null) com.example.phone.ActionTrace.Resolver.AI else traceResolver)
+    // A command reached without a request of this session (a card, a choice) is its own request, resolved on the phone.
+    val request = traceRequest?.takeIf { it.session == floatingGeneration }
+      ?: com.example.phone.ActionTrace.request(null, com.example.phone.ActionTrace.Resolver.PHONE, floatingGeneration)
+    traceRequest = if (learning != null) request.resolvedBy(com.example.phone.ActionTrace.Resolver.AI) else request
     // «Hasta que termine la clase» (1.48.0): the event is chosen first (chips when two fit).
     if (untilPanel.intercept(command)) return
     if (command is PhoneCommand.Platform && WorkflowRunner.isWeatherQuery(command)) {
@@ -1711,7 +1720,7 @@ class MainViewModel @JvmOverloads constructor(
     learning: InterpretationRequest?, writeAhead: Boolean, omniremote: Boolean) {
     val app = getApplication<Application>()
     val command = ticket.command
-    val journalTicket = if (activeWorkflow() == null && proposals.proposalCommand == null) PanelHistory.ticket(command) else null
+    val journalTicket = if (activeWorkflow() == null && proposals.proposalCommand == null) PanelHistory.ticket(command, trace = traceFor(ticket.session)) else null
     val session = ticket.session
     fun current() = session == floatingGeneration && !floatingPaused
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
@@ -1984,7 +1993,7 @@ class MainViewModel @JvmOverloads constructor(
   /** Returns false only when this is a general query for Instinct. */
   private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit, voice: Boolean = false): Boolean {
     // «¿Por qué?» (1.63.0): a new request, resolved on the phone until an AI provider is asked.
-    traceText = text; traceResolver = com.example.phone.ActionTrace.Resolver.PHONE
+    traceRequest = com.example.phone.ActionTrace.request(text, com.example.phone.ActionTrace.Resolver.PHONE, floatingGeneration)
     retainLocalAudio = false
     audioAwaitsAction = false
     earlyInterpretation = null
@@ -2527,7 +2536,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   private suspend fun interpretWithGemini(text: String, local: PhoneRoute, draft: DraftPlan?): Boolean {
-    traceResolver = com.example.phone.ActionTrace.Resolver.AI
+    traceRequest = traceRequest?.takeIf { it.session == floatingGeneration }?.resolvedBy(com.example.phone.ActionTrace.Resolver.AI)
     val generation = floatingGeneration
     sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
     decidingRequest = true

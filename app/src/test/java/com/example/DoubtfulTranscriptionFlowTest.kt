@@ -12,6 +12,9 @@ import com.example.audio.RecordedAudio
 import com.example.audio.VoiceSessionPolicy
 import com.example.data.AssistantPreferencesRepository
 import com.example.data.emptyLearnedPhrasesForTest
+import android.content.Context
+import com.example.phone.AgentDelivery
+import com.example.phone.AgentTransport
 import com.example.phone.HealthCode
 import com.example.phone.LocalCounters
 import com.example.speech.AudioTranscriber
@@ -57,9 +60,27 @@ class DoubtfulTranscriptionFlowTest {
     LocalCounters.drain()
   }
 
+  /** Since 1.67.0 the agent is reached through [AgentTransport] (Slack), not a WhatsApp share: a fake one counts it. */
+  private class FakeTransport : AgentTransport {
+    val texts = mutableListOf<String>()
+    val files = mutableListOf<String>()
+    override fun configured(context: Context) = true
+    override suspend fun send(context: Context, text: String): AgentDelivery { texts += text; return AgentDelivery.Sent("Dot") }
+    override suspend fun sendFile(context: Context, file: File, name: String, mimeType: String, comment: String?): AgentDelivery {
+      files += mimeType; return AgentDelivery.Sent("Dot")
+    }
+    override fun openChat(context: Context, prepared: String?) = false
+  }
+
+  private val transport = FakeTransport()
+  private var savedTransport: AgentTransport = AgentTransport.current
   private var disconnect: () -> Unit = {}
-  @Before fun connectAccessibility() { disconnect = ConnectedAccessibility.start(app) }
-  @After fun clear() { LocalCounters.drain(); disconnect() }
+  @Before fun connectAccessibility() {
+    disconnect = ConnectedAccessibility.start(app)
+    savedTransport = AgentTransport.current
+    AgentTransport.current = transport
+  }
+  @After fun clear() { AgentTransport.current = savedTransport; LocalCounters.drain(); disconnect() }
 
   private class Run(val vm: MainViewModel, val audio: File, val dispatched: Boolean, val fallbacks: Int, val health: List<HealthCode>)
 
@@ -95,6 +116,7 @@ class DoubtfulTranscriptionFlowTest {
     try {
       assertFalse("Noise never becomes a turn of the agent", run.dispatched)
       assertNull(shadowOf(app).nextStartedActivity)
+      assertTrue("Nothing reaches the agent", transport.files.isEmpty() && transport.texts.isEmpty())
       assertEquals("The local fallback is not tried", 0, run.fallbacks)
       assertEquals("Groq answered well: success for the Centro de salud", listOf(HealthCode.VERIFIED), run.health)
       val state = run.vm.floatingAssistant.value
@@ -106,15 +128,19 @@ class DoubtfulTranscriptionFlowTest {
     } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
 
-  /** With Internet, Groq failing and the local recognizer finding nothing, the audio goes to Instinct as before. */
+  /**
+   * With Internet, Groq failing and the local recognizer finding nothing, the original audio goes to the agent as
+   * before: since 1.67.0 through [AgentTransport.sendFile] (Slack), once, never as text.
+   */
   @Test fun anOrdinaryFailureStillTriesTheFallbackAndSendsTheAudioAsBefore() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val run = send(AudioTranscriber { throw TranscriptionException("No se pudo transcribir.") })
     try {
       assertEquals(1, run.fallbacks)
       assertEquals(listOf(HealthCode.INTERPRETATION), run.health)
-      assertTrue("Unchanged: the original audio goes to Instinct", run.dispatched)
-      assertEquals(android.content.Intent.ACTION_SEND, shadowOf(app).nextStartedActivity.action)
+      assertTrue("Unchanged: the original audio goes to the agent", run.dispatched)
+      assertEquals(listOf("audio/mp4"), transport.files)
+      assertTrue(transport.texts.isEmpty())
       assertNull(LocalCounters.peek()[LocalCounters.Key.TRANSCRIPTION_DOUBTFUL])
     } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
