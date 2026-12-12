@@ -18,8 +18,17 @@ recuperan solas.
   «Preferencias del asistente» con el primer fallo y la recuperación. Antes de cargar nada, un archivo ilegible da las
   predeterminadas (dicho así) y un arranque espera como mucho 3 s.
 
+- **«Ahora» por fuente** (temporizadores y cronómetro, modos, escenas, pendientes, recordatorios, envíos al agente):
+  una que falla ya no oculta las demás. Sus últimas filas válidas siguen, marcadas «sin actualizar», e Inicio y la
+  pill dicen en una línea discreta de qué no hay datos. «¿Qué tengo puesto?» dice qué no pudo leer en lugar de «No
+  dejé nada corriendo». Un «hasta que…» cuya comprobación falla dice «No pude comprobar si veo…» en lugar de darse por
+  vigilado. Sin datos del reloj, la notificación del cronómetro queda como estaba en vez de borrarse. Antes, un fallo
+  al leer la hora del reloj de Insto hacía fallar la lectura entera (`clockNow!!`).
+- Las actualizaciones simultáneas de «Ahora» se agrupan: mientras lee, los pedidos nuevos se vuelven una sola lectura
+  más, y la lectura en curso ya no se cancela. Los ejemplos reutilizan lo que «Ahora» ya leyó.
+
 Pruebas: `ExampleUnitTest` (ruta solo por horario y migración de claves), `ConfigurationBackupManagerTest` (respaldo
-anterior a 1.73.0), `AssistantPreferencesCacheRecoveryTest`, JVM.
+anterior a 1.73.0), `AssistantPreferencesCacheRecoveryTest`, `NowSourcesTest`, JVM.
 
 # Insto 1.72.0
 

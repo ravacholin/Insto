@@ -637,15 +637,13 @@ private fun MainSection(
   val status by viewModel.nowLoadState.collectAsStateWithLifecycle()
   rows.onRefresh(viewModel::refreshNowStrip)
   // 1.64.0: AHORA only when something is in progress, its place while loading, a line when it failed.
-  if (status != com.example.ui.NowPanel.LoadState.READY || now.isNotEmpty()) rows.section("now") { number ->
+  // 1.73.0: a line per pass that lists the sources it could not read; their last rows stay, marked «sin actualizar».
+  if (status.load != com.example.ui.NowPanel.LoadState.READY || now.isNotEmpty()) rows.section("now") { number ->
     Column(verticalArrangement = Arrangement.spacedBy(InicioSpacing.row)) {
       SectionLabel("AHORA", InicioText.count(now.size) { "$it en curso" }, number = number)
-      when (status) {
-        com.example.ui.NowPanel.LoadState.LOADING ->
-          InicioPlaceholder(2, listOf(0.8f, 0.5f), MaterialTheme.typography.bodyMedium)
-        com.example.ui.NowPanel.LoadState.UNAVAILABLE -> InicioDescription("No se pudo actualizar la actividad.")
-        com.example.ui.NowPanel.LoadState.READY -> Unit
-      }
+      if (status.load == com.example.ui.NowPanel.LoadState.LOADING)
+        InicioPlaceholder(2, listOf(0.8f, 0.5f), MaterialTheme.typography.bodyMedium)
+      status.notice?.let { InicioDescription(it) }
       val idle by remember(assistant) { derivedStateOf { assistant.value.mode in inicioIdleModes } }
       val context = LocalContext.current
       // 1.66.0: instruments; touching one opens it (the clock sheet for a timer or the stopwatch, the reminders).

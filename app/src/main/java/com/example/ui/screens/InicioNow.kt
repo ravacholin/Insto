@@ -157,7 +157,9 @@ internal object InicioNow {
   }
 
   /** «TEMPORIZADOR · PASTA», «CRONÓMETRO · PAUSADO», «MODO», «RECORDATORIO · LUGAR». */
-  fun kicker(item: NowStrip.Item): String {
+  fun kicker(item: NowStrip.Item): String = freshKicker(item) + if (item.stale) " · SIN ACTUALIZAR" else ""
+
+  private fun freshKicker(item: NowStrip.Item): String {
     val upper = { text: String -> text.uppercase(Locale.forLanguageTag("es")) }
     return when (item.kind) {
       NowStrip.Kind.TIMER -> listOfNotNull("TEMPORIZADOR", item.label.takeIf { it.isNotBlank() && !it.equals("Timer", true) }

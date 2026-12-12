@@ -227,6 +227,8 @@ data class FloatingAssistantState(
   val now: List<NowStrip.Item> = emptyList(),
   /** Its rows are open (a touch on the line, or «¿qué tengo puesto?»). */
   val nowExpanded: Boolean = false,
+  /** 1.73.0: the sources «Ahora» could not read in its last pass ([NowPanel.Status.notice]), or null. */
+  val nowNotice: String? = null,
   /** Ejemplos con tus datos (1.44.0): the example chips, built from this phone's data ([LiveExamples]). */
   val examples: List<String> = emptyList(),
   /** Insto Context (1.47.0): what Insto understood from what was shown, as chips ([ContextPanel]). */
@@ -860,10 +862,15 @@ class MainViewModel @JvmOverloads constructor(
   /** Ejemplos con tus datos (1.44.0): read off the main thread; [shown] are the chips already on screen. */
   fun refreshExamples(learned: List<String>, shown: List<String>) {
     val app = getApplication<Application>()
+    // 1.73.0: «Ahora» already read the timers: reused, unless it has not yet or could not read them.
+    val strip = nowPanel.loadState.value
+    val known = strip.load != NowPanel.LoadState.LOADING && strip.load != NowPanel.LoadState.UNAVAILABLE &&
+      NowStrip.Source.CLOCK !in strip.failed
+    val stripTimer = floatingState.value.now.any { it.kind == NowStrip.Kind.TIMER && !it.stale }.takeIf { known }
     viewModelScope.launch {
       val examples = withContext(audioDispatcher) {
         runCatching {
-          val timer = NowStripSources.read(app).any { it.kind == NowStrip.Kind.TIMER }
+          val timer = stripTimer ?: NowStripSources.read(app).any { it.kind == NowStrip.Kind.TIMER }
           LiveExamples.build(LiveExamplesSources.read(app, learned, timer),
             exclude = shown + floatingState.value.habits.map { it.label })
         }.getOrDefault(LiveExamples.fallback)

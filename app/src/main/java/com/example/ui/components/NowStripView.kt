@@ -87,6 +87,8 @@ fun NowStripView(
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
   flat: Boolean = false,
+  /** 1.73.0: the sources that could not be read, said once under the rows; never drawn on its own. */
+  notice: String? = null,
 ) {
   val clock = remember { mutableLongStateOf(System.currentTimeMillis()) }
   var now by clock
@@ -168,6 +170,10 @@ fun NowStripView(
             androidx.compose.runtime.key(item.id) {
               NowRow(item, now, { clock.longValue }, enabled, actions.onAct, flash?.takeIf { it.first == item.id }?.second) { discarding = item }
             }
+          }
+          notice?.let {
+            Text(it, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+              modifier = Modifier.padding(vertical = 6.dp).testTag("now_strip_notice"))
           }
         }
       }

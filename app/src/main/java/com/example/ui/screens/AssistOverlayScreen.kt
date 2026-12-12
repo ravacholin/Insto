@@ -583,7 +583,7 @@ fun AssistOverlayScreen(
           // La franja «Ahora» (1.44.0): one line above the chips, at rest; in the car only its first thing.
           // In Inicio «Ahora» has its own section, open.
           if (!full && idleControls && state.recent == null && state.instinctChoice == null && !state.needsConfirmation && state.now.isNotEmpty()) {
-            com.example.ui.components.NowStripView(state.now, state.nowExpanded, extras.now)
+            com.example.ui.components.NowStripView(state.now, state.nowExpanded, extras.now, notice = state.nowNotice)
           }
           if (suggesting) {
             SuggestionsRow(

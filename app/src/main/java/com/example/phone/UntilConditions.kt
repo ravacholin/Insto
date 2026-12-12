@@ -177,6 +177,15 @@ object UntilText {
     UntilKind.HEADPHONES_OFF -> "cuándo te sacás los auriculares"
   } + "; termina ${clock(capAt, zone)}."
 
+  /** 1.73.0: the check itself failed: «No pude comprobar si veo cuándo llegás; termina 18:40.» Never «watched». */
+  fun unchecked(until: UntilCondition, capAt: Long, zone: TimeZone = TimeZone.getDefault()): String =
+    "No pude comprobar si veo " + when (until.kind) {
+      UntilKind.EVENT_END -> "el evento"
+      UntilKind.ARRIVE -> "cuándo llegás"
+      UntilKind.LEAVE -> "cuándo salís"
+      UntilKind.HEADPHONES_OFF -> "cuándo te sacás los auriculares"
+    } + "; termina ${clock(capAt, zone)}."
+
   /** A chip to choose the event: «Clase · hasta las 18:30». */
   fun choice(row: SceneSuggestionRules.CalendarRow, zone: TimeZone = TimeZone.getDefault()): String =
     "${row.title.ifBlank { "Evento" }.take(40)} · hasta las ${clock(row.end, zone)}"
