@@ -27,6 +27,13 @@ interface FloatingAudioCapture {
    * ignore it.
    */
   fun setPcmTap(tap: PcmTap?) {}
+
+  /**
+   * What Gemini Live heard of the current session's utterance (1.72.0): read by [VoiceSessionPolicy] on every frame to
+   * move the end of the recording; null removes it. Applies to the session running now and is cleared when a new one
+   * starts. Captures that do not support it ignore it.
+   */
+  fun setTextHint(hint: TextEndpointHint?) {}
 }
 
 /**

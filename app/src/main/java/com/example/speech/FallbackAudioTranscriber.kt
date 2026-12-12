@@ -101,6 +101,13 @@ object TranscriptionFallbackPolicy {
    */
   const val LIVE_SETTLE_MILLIS = 350L
   /**
+   * Live without `turnComplete` and no text after `activityEnd` (1.72.0): the last text came before the end, so the
+   * server may not have heard the last chunk yet. The turn then also needs this long without text since that last
+   * text, so a final still in flight (a manual cut mid-word) is not cut off. When the text came during the trailing
+   * silence (the usual end by silence) this window has already passed and the wait stays [LIVE_SETTLE_MILLIS].
+   */
+  const val LIVE_SETTLE_QUIET_MILLIS = 900L
+  /**
    * A manual cut (the person pressed the button while Live still heard something): Live gets this long to make its text
    * final; then the text on screen is used, instead of sending the recording to Transcribe 1.
    */

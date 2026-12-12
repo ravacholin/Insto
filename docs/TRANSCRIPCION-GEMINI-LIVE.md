@@ -40,8 +40,9 @@ Verificado el 11/12/2026 en aistudio.google.com/docs/live-api/live-transcribe, /
     "inputAudioTranscription":{"mode":"VERBATIM","languageCodes":["es","en"],"customVocabulary":[…]},
     "realtimeInputConfig":{"automaticActivityDetection":{"disabled":true}}}}
   ```
-  `languageCodes` vacío equivale a detección automática (el mismo interruptor que Groq). `customVocabulary` es la lista
-  de Transcribe 1 (`VocabularyHintProvider.cachedTerms()`, hasta 1000 términos). VERBATIM es el modo predeterminado y
+  `languageCodes` vacío equivale a detección automática (el mismo interruptor que Groq). `customVocabulary` sale de las
+  mismas fuentes que la lista de Transcribe 1, con su propio orden y tamaño desde 1.72.0
+  (`VocabularyHintProvider.cachedLiveTerms()`, hasta 500 términos; ver «Fin del habla y preinterpretación»). VERBATIM es el modo predeterminado y
   se pide explícitamente.
 - **Endpointing manual**: con la detección automática desactivada, Insto manda `{"realtimeInput":{"activityStart":{}}}`
   antes del primer audio y `{"realtimeInput":{"activityEnd":{}}}` cuando la captura decide el final. El VAD WebRTC, el
@@ -120,14 +121,94 @@ Verificado el 11/12/2026 en aistudio.google.com/docs/live-api/live-transcribe, /
   vez. Los finales o `turnComplete` tardíos o duplicados se ignoran, y un `turnComplete` anterior a `activityEnd` no
   cierra nada.
 
+## Fin del habla y preinterpretación (1.72.0)
+
+Tres cambios, todos sobre piezas existentes (`VoiceSessionPolicy`, `LiveTranscriptionSession`, el parser del panel,
+`VocabularyHints`, `LocalCounters`). No hay pedidos nuevos a ninguna API: todo lo nuevo corre en el teléfono.
+
+- **Asentamiento de Live sin `turnComplete`.** Dos problemas revisados en `LiveTranscriptionSession`:
+  - *Carrera*: el trabajo de los 350 ms podía estar ya cerrando el turno cuando llegaba un texto nuevo (cancelarlo no
+    lo detiene). Ahora cada evento de texto sube un número de generación bajo el lock, y el cierre comprueba la
+    generación, lee el texto y fija el resultado en el mismo paso. Un texto que llega antes queda incluido; uno que llega
+    después se ignora como tardío. Esta ventana es de microsegundos entre hilos y no se puede reproducir con tiempo
+    virtual: está cubierta por revisión, no por una prueba.
+  - *Asentamiento prematuro*: si el último texto había llegado antes de `activityEnd` y después no llegaba nada, los
+    350 ms contaban desde `activityEnd` aunque el servidor todavía no hubiera contestado por el último fragmento (corte
+    manual a mitad de frase). Ahora, en ese caso, el turno espera además 900 ms sin texto desde el último texto
+    (`LIVE_SETTLE_QUIET_MILLIS`). Cuando el texto llegó durante el silencio final (el corte por silencio normal), esa
+    ventana ya pasó y la espera sigue siendo de 350 ms. Si llega texto después de `activityEnd`, la regla es la de
+    antes.
+- **Endpointing con el texto de Live** (`TextEndpointHint`, leída por `VoiceSessionPolicy` en cada frame). La
+  política adaptativa (duración, pausas) sigue siendo la base. Lo que agrega el texto:
+  - una frase que termina donde una oración no puede terminar (preposición, artículo, conjunción, clítico o coma:
+    «poné una alarma para») espera hasta `MAX_ADAPTIVE_MS` (2 s);
+  - un texto definitivo, que cierra la oración («.», «!», «?»), estable 300 ms (`TEXT_STABLE_MS`), llegado después de
+    la última voz y que el parser local ya reconoce como una orden entera, en una intervención corta (menos de 4 s) y
+    sin vacilaciones, termina tras 800 ms de silencio (`TEXT_TRAILING_MS`) en lugar de 1100 ms;
+  - sin Live, sin texto, con texto provisorio o en cualquier otro caso, nada cambia.
+
+  El texto solo mueve el fin de la grabación; nunca se ejecuta desde ahí. Contadores: «Live: cortes adelantados por
+  una orden completa» y «Live: esperas alargadas por una frase sin terminar».
+- **Preinterpretación local especulativa** (`LocalPreinterpretation`). Cuando Live da texto definitivo sin nada
+  provisorio, el parser local del panel (el mismo `PhoneCommandParser` con atajos) lo lee fuera del hilo principal.
+  Eso alimenta la pista anterior («la reconoce como orden») y, si la definitiva de Live es exactamente ese texto,
+  con los mismos atajos, rutinas y el mismo minuto que lee el parser, el ruteo usa esa lectura en lugar de repetirla.
+  Después pasa por todas las reglas de siempre: rectificaciones, prohibiciones, confirmaciones, chequeos de
+  seguridad y la verificación final. Cualquier cambio de texto, texto provisorio, una captura nueva o una
+  cancelación descartan lo preparado. Lo provisorio nunca se interpreta para ejecutar. Contadores: usadas y
+  descartadas.
+- **Vocabulario de Live** (`VocabularyHints.liveVocabulary`). Las mismas fuentes y la misma limpieza que la lista de
+  Transcribe 1, en la misma pasada. El orden pone primero los nombres propios de la persona: palabras fijas, su
+  diccionario, los contactos permitidos, rutinas, lugares y frases aprendidas. Después van hasta 200 nombres
+  musicales y al final las apps, en total hasta 500 términos (`LIVE_MAX_TERMS`). El setup va antes del primer audio:
+  con muchas apps, la lista de Transcribe 1 llegaba a 1000 términos. Lo que se corta primero es la cola de las apps,
+  que en su mayoría son marcas que el modelo ya escribe bien. Transcribe 1 conserva su lista. El efecto en el tiempo
+  de conexión no se midió.
+
+### Benchmark (`LiveVoiceBenchmarkTest`, reproducible)
+
+Imprime líneas `LIVE_BENCH`. Las decisiones VAD (`vad-traces-es.json`, 160 sesiones con voz de habla real) y los
+textos (`gemini-es-corpus.json`) son reales. **Los tiempos de Live son guionados**: no son grabaciones de respuestas
+de Gemini. Resultados de esta versión:
+
+| Fin de la grabación (latencia desde la última voz) | p50 corta | p95 corta | Cortes prematuros |
+|---|---|---|---|
+| Sin texto (hoy, y sin Live) | 940 ms | 1020 ms | 30 (pausas de 900 y 1200 ms, como antes) |
+| Orden completa al final, Live a 300 ms | 640 ms | 720 ms | 30 (los mismos) |
+| Ídem, Live a 500 ms | 800 ms | 800 ms | 30 (los mismos) |
+| Ídem, Live a 700 ms | 940 ms | 1000 ms | 30 (los mismos) |
+| Frase sin terminar antes de cada pausa | igual | igual | 0 |
+| Peor caso: cada tramo es una orden y Live lo cierra con punto | igual | igual | 49 a 300 ms (9 de 20 con pausa de 600 ms) |
+
+Sin el requisito de oración cerrada, el peor caso cortaba esas pausas de 600 ms («poné música… de Coldplay»). Por eso
+se exige. Que Live puntúe solo al final de la oración está pendiente de verificar en un teléfono (ver abajo). Las
+órdenes largas y las de pausas no cambian de latencia.
+
+| Fin del turno de Live (sin `turnComplete`) | Silencio final: espera | Corte manual: colas de 100 a 800 ms perdidas |
+|---|---|---|
+| Solo 350 ms (antes) | 350 ms | 5 de 8 (todas las de 400 ms o más) |
+| 350 ms + ventana quieta de 900 ms (1.72.0) | 350 ms | 0 de 8 (espera 450–1150 ms) |
+
+Corpus (131 textos y turnos, 422 prefijos de palabras):
+
+- ninguna orden entera se toma por frase sin terminar;
+- 181 prefijos sí (alargarían la espera, nunca cortan);
+- 46 prefijos son una orden local por sí mismos, y 37 de ellos distinta de la orden entera. Por eso lo provisorio
+  nunca se ejecuta y el corte adelantado pide oración cerrada.
+
+El parser tarda 162 µs de mediana y 479 µs de p95 en la JVM de CI, no en un teléfono: la preinterpretación ahorra
+poco tiempo de interpretación. Su valor está en la pista de fin del habla.
+
 ## UX
 
 - `FloatingAssistantState.liveTranscript` lleva lo que Live escucha, con `committed` (definitivo) e `interim`
   (provisional). `AssistOverlayScreen` lo muestra en el mismo lugar donde aparece «Escuché», solo mientras se escucha,
   graba o transcribe y no hay transcripción. Lo definitivo se ve en el color del texto y lo provisional en gris y
   cursiva. Es la misma pantalla para la pill y para Insto Main, sin rediseño.
-- Lo parcial **nunca** se interpreta, se envía ni se ejecuta: solo `LiveResult.Text` se vuelve `transcript` y pasa al
-  router, igual que la respuesta de Transcribe 1.
+- Lo parcial **nunca** se ejecuta ni se envía: solo `LiveResult.Text` se vuelve `transcript` y pasa al router, igual
+  que la respuesta de Transcribe 1. Desde 1.72.0, el texto definitivo que Live ya dio se lee localmente para decidir el
+  fin de la grabación («Fin del habla y preinterpretación»). Esa lectura solo se reutiliza si la definitiva es idéntica,
+  y después pasa por todas las validaciones.
 - **Corte manual**: si la persona aprieta el botón mientras la captura todavía oye voz (un ruido de fondo la mantiene
   abierta), lo que vio en pantalla es lo que quiso decir. Live tiene 1 s (`LIVE_MANUAL_CUT_MILLIS`) para cerrar el
   texto; si no lo cierra, se usa el texto en pantalla (definitivo y provisorio) como transcripción de Live, en lugar de
@@ -155,7 +236,10 @@ Verificado el 11/12/2026 en aistudio.google.com/docs/live-api/live-transcribe, /
 - Centro de salud: chequeo nuevo **«Transcripción · Gemini Transcribe Live 1»** (`ai.transcription_gemini_live`). Cada
   falla de Live se registra ahí aunque después otro motor transcriba.
 - Contadores diarios: definitivas, vacías, desconexiones y cuotas de Live, y grabaciones que pasaron de Live a la
-  cadena.
+  cadena (frecuencia de respaldo). Desde 1.72.0 también se cuentan cortes adelantados, esperas alargadas y
+  preinterpretaciones usadas y descartadas. Las demoras de finalización («tiempo agotado») siguen en `LiveStats` y en
+  el Centro de salud. Los p50/p95 de «Live · fin del habla a texto definitivo» y de cada motor son los de
+  `VoiceLatencyStore`: no se agregó ninguna métrica paralela.
 - Nunca se registran la clave, el audio, el vocabulario ni el texto.
 
 ## Pruebas
@@ -170,6 +254,11 @@ Verificado el 11/12/2026 en aistudio.google.com/docs/live-api/live-transcribe, /
   - cancelación;
   - controlador: una definitiva por intervención y por generación, clave rechazada → Groq, cuota, circuito propio,
     límite de finalización dentro del presupuesto.
+- 1.72.0 (JVM): `GeminiLiveTranscriberTest` (ventana quieta, cola de un corte manual), `TextEndpointingTest`,
+  `LocalPreinterpretationTest`, `GeminiVocabularyTest` (lista de Live) y `LiveVoiceBenchmarkTest`. Cada regla se
+  verificó reintroduciendo el bug (`docs/TESTING.md`): sin ventana quieta, corte sin oración cerrada, texto viejo que
+  cubre voz nueva, sin alargar, preinterpretación sin validez y preinterpretación que no se consume. Todos fueron
+  detectados.
 - `TranscriptionChainTest`: la cadena después de Live (Transcribe 1, salto directo a Groq, Vosk sin red) y el
   presupuesto descontado.
 - `FloatingVoiceCaptureTest`: el tap recibe exactamente los frames grabados con el pre-roll; termina incompleto al
@@ -193,6 +282,13 @@ Desde este entorno no hay clave de Gemini ni micrófono. Queda por verificar con
    `liveFinalizationMillis`.
 4. Si `turnComplete` llega después de `activityEnd` (también con «pausá» o en silencio) y si 350 ms de espera alcanzan
    para que un final tardío no corte la frase. En el Centro de salud, los tiempos agotados de Live tienen que ser raros.
+   Desde 1.72.0: cuánto tarda en llegar el texto de la cola tras un corte manual (la ventana quieta es de 900 ms).
+8. 1.72.0: cuánto tarda Live en hacer definitivo el texto tras la última voz (el benchmark supone de 300 a 700 ms; a
+   700 ms el corte adelantado casi no gana nada) y si puntúa solo al final de la oración. Si puntuara a mitad de frase,
+   el peor caso del benchmark corta pausas de 600 ms. Mirar «Live: cortes adelantados» frente a las correcciones con
+   «No, …» y los reintentos.
+9. 1.72.0: el tiempo hasta `setupComplete` con la lista de 500 términos frente a la de 1000 (p50/p95 de «Live ·
+   conexión» antes y después de actualizar) y si se reconocen igual los nombres de apps que quedaron afuera.
 5. Que con ruido de fondo y corte manual el texto en pantalla sea el que se ejecuta, sin pasar por Transcribe 1.
 6. El comportamiento con `goAway` y con cortes de red al cambiar de wifi a datos.
 7. Los textos parciales en la pill e Insto Main con TalkBack (región viva educada).

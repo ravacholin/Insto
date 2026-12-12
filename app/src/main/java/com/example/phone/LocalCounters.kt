@@ -62,6 +62,11 @@ object LocalCounters {
     TRANSCRIPTION_LIVE_QUOTA("transcription.live_quota", "Cuotas agotadas de Gemini Transcribe Live 1"),
     TRANSCRIPTION_LIVE_FALLBACK("transcription.live_fallback", "Grabaciones que pasaron de Live a la cadena de respaldo"),
     TRANSCRIPTION_LOCAL_SELECTED("transcription.local_selected", "Transcripciones locales por elección (sin subir audio)"),
+    // 1.72.0 (docs/TRANSCRIPCION-GEMINI-LIVE.md, «Fin del habla y preinterpretación»). Counts only, never the texts.
+    LIVE_PREINTERPRETATION_USED("live.preinterpretation_used", "Live: preinterpretaciones locales usadas"),
+    LIVE_PREINTERPRETATION_DISCARDED("live.preinterpretation_discarded", "Live: preinterpretaciones descartadas (cambió el texto)"),
+    LIVE_ENDPOINT_EARLY("live.endpoint_early", "Live: cortes adelantados por una orden completa"),
+    LIVE_ENDPOINT_LONGER("live.endpoint_longer", "Live: esperas alargadas por una frase sin terminar"),
     // The Instinct choice shown before Gemini answers (docs/releases/Unreleased.md, «Menos espera»).
     EARLY_INSTINCT_SHOWN("early_instinct.shown", "Elecciones del agente mostradas antes de Gemini"),
     EARLY_INSTINCT_SENT("early_instinct.sent", "Enviadas al agente antes de que terminara Gemini (Gemini cancelado)"),
