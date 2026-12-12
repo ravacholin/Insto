@@ -421,8 +421,11 @@ class MainViewModel @JvmOverloads constructor(
    * Dictado (the pencil): the panel's microphone and transcription chain, phrase after phrase, until the pencil is
    * touched again; nothing is interpreted, run or sent ([com.example.speech.DictationController]).
    */
+  private val dictationRewriter = com.example.speech.DictationRewriter(
+    { GeminiSettings(application).readKey() }, { GroqKeyStore(application).readValue() })
   private val dictationController = com.example.speech.DictationController(viewModelScope, floatingCapture,
-    transcribe = { file -> this.audioTranscriber.transcribe(file) }, io = audioDispatcher)
+    transcribe = { file -> this.audioTranscriber.transcribe(file) }, io = audioDispatcher,
+    rewriter = dictationRewriter::rewrite)
   val dictation: StateFlow<com.example.speech.DictationController.State> = dictationController.state
 
   /**
@@ -445,6 +448,15 @@ class MainViewModel @JvmOverloads constructor(
 
   /** «Cerrar» or «Descartar» on the dictation: its text goes. */
   fun closeDictation() = dictationController.close()
+
+  /** «Editar», saved: the finished dictation's text as the person left it. */
+  fun editDictation(text: String) = dictationController.edit(text)
+
+  /** «IA»: the finished dictation reworked following [instruction] (Gemini, then Groq). */
+  fun rewriteDictation(instruction: String) = dictationController.rewrite(instruction)
+
+  /** «Deshacer»: the dictation's text before the last edit or «IA». */
+  fun undoDictation() = dictationController.undo()
   /** A voice request from the end of its capture to its transcript ([VoiceRequestProcessor]); the router stays here. */
   private val voiceRequests = VoiceRequestProcessor(floatingSession, liveTranscription, this.audioTranscriber, latencies,
     floatingState, monotonicClock, { geminiTranscriptionConfigured() }, { transcriptionHealthObserver })

@@ -5,6 +5,8 @@ import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,14 +18,22 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -36,22 +46,43 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.speech.DictationController
+import com.example.ui.theme.AssistChip
 import com.example.ui.theme.carbonPlate
+
+/** What the finished dictation's card is doing: showing the text, editing it, or asking «IA» what to do. */
+private enum class DictationMode { SHOW, EDIT, ASK }
 
 /**
  * Dictado on the panel (the pill and Insto Main): what has been transcribed so far while the person speaks, and once
- * the pencil is touched again the whole text, selectable and with «Copiar».
+ * the pencil is touched again the whole text, selectable, with «Editar» (the text in a field, to change it), «IA» (the
+ * person says what to do with it and a model reworks it), «Deshacer» after either, and «Copiar».
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DictationCard(
   state: DictationController.State,
   onFinish: () -> Unit,
   onClose: () -> Unit,
   modifier: Modifier = Modifier,
+  onEdit: (String) -> Unit = {},
+  onRewrite: (String) -> Unit = {},
+  onUndo: () -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
   val context = LocalContext.current
   val done = state.phase == DictationController.Phase.DONE
+  var mode by rememberSaveable { mutableStateOf(DictationMode.SHOW) }
+  var draft by rememberSaveable { mutableStateOf("") }
+  var instruction by rememberSaveable { mutableStateOf("") }
+  var asked by rememberSaveable { mutableStateOf(false) }
+  // A new dictation, or one closed, starts showing its text again.
+  LaunchedEffect(done) { if (!done) mode = DictationMode.SHOW }
+  // «IA» answered: the new text is shown; a failure keeps the question open with its reason.
+  LaunchedEffect(state.rewriting) {
+    if (state.rewriting || !asked) return@LaunchedEffect
+    asked = false
+    if (state.rewriteError == null) { mode = DictationMode.SHOW; instruction = "" }
+  }
   val scroll = rememberScrollState()
   // The newest words stay in sight while the text grows.
   LaunchedEffect(state.text) { if (!done) scroll.animateScrollTo(scroll.maxValue) }
@@ -76,7 +107,11 @@ internal fun DictationCard(
         modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }.testTag("overlay_dictation_status"),
       )
     }
-    SelectionContainer {
+    if (mode == DictationMode.EDIT && done) {
+      OutlinedTextField(draft, { draft = it },
+        textStyle = MaterialTheme.typography.bodyLarge,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp, max = 260.dp).testTag("overlay_dictation_edit_field"))
+    } else SelectionContainer {
       Text(
         state.text.ifBlank {
           stringResource(if (done) R.string.dictation_empty_done else R.string.dictation_empty_listening)
@@ -94,6 +129,37 @@ internal fun DictationCard(
       Text(pluralStringResource(R.plurals.dictation_failed, state.failed, state.failed) +
         (state.error?.let { " $it" } ?: ""), style = MaterialTheme.typography.bodySmall, color = colors.error)
     } else state.error?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error) }
+    if (mode == DictationMode.ASK && done) {
+      Text(stringResource(R.string.dictation_ai_question), style = MaterialTheme.typography.labelLarge,
+        color = colors.onSurface)
+      OutlinedTextField(instruction, { instruction = it },
+        enabled = !state.rewriting,
+        placeholder = { Text(stringResource(R.string.dictation_ai_hint)) },
+        modifier = Modifier.fillMaxWidth().testTag("overlay_dictation_ai_field"))
+      FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(
+          R.string.dictation_ai_suggestion_fillers to SUGGESTION_FILLERS,
+          R.string.dictation_ai_suggestion_formal to SUGGESTION_FORMAL,
+          R.string.dictation_ai_suggestion_punctuation to SUGGESTION_PUNCTUATION,
+        ).forEach { (label, prompt) ->
+          AssistChip(onClick = { instruction = prompt }, enabled = !state.rewriting,
+            label = { Text(stringResource(label)) })
+        }
+      }
+    }
+    if (state.rewriting) {
+      Row(verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("overlay_dictation_ai_working")) {
+        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        Spacer(Modifier.size(8.dp))
+        Text(stringResource(R.string.dictation_ai_working), style = MaterialTheme.typography.bodySmall,
+          color = colors.onSurfaceVariant)
+      }
+    }
+    state.rewriteError?.let {
+      Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error,
+        modifier = Modifier.testTag("overlay_dictation_ai_error"))
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
       when (state.phase) {
         DictationController.Phase.LISTENING -> {
@@ -105,27 +171,76 @@ internal fun DictationCard(
           }
         }
         DictationController.Phase.FINISHING -> Unit
-        else -> {
-          TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_close")) {
-            Text(stringResource(R.string.dictation_close), color = colors.onSurfaceVariant)
+        else -> when (mode) {
+          DictationMode.EDIT -> {
+            TextButton(onClick = { mode = DictationMode.SHOW },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit_cancel")) {
+              Text(stringResource(R.string.dictation_edit_cancel), color = colors.onSurfaceVariant)
+            }
+            TextButton(onClick = { onEdit(draft); mode = DictationMode.SHOW },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit_save")) {
+              Text(stringResource(R.string.dictation_edit_save))
+            }
           }
-          val clipLabel = stringResource(R.string.dictation_title)
-          val copied = stringResource(R.string.dictation_copied)
-          TextButton(
-            onClick = {
-              context.getSystemService(ClipboardManager::class.java)
-                ?.setPrimaryClip(ClipData.newPlainText(clipLabel, state.text))
-              Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
-            },
-            enabled = state.text.isNotBlank(),
-            modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_copy"),
-          ) {
-            Icon(Icons.Filled.ContentCopy, null, modifier = Modifier.size(18.dp))
-            Spacer(Modifier.size(8.dp))
-            Text(stringResource(R.string.dictation_copy))
+          DictationMode.ASK -> {
+            TextButton(onClick = { mode = DictationMode.SHOW }, enabled = !state.rewriting,
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_ai_cancel")) {
+              Text(stringResource(R.string.dictation_edit_cancel), color = colors.onSurfaceVariant)
+            }
+            TextButton(onClick = { asked = true; onRewrite(instruction) },
+              enabled = !state.rewriting && instruction.isNotBlank() && state.text.isNotBlank(),
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_ai_apply")) {
+              Text(stringResource(R.string.dictation_ai_apply))
+            }
+          }
+          DictationMode.SHOW -> FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_close")) {
+              Text(stringResource(R.string.dictation_close), color = colors.onSurfaceVariant)
+            }
+            if (state.previous != null) {
+              TextButton(onClick = onUndo, enabled = state.editable,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_undo")) {
+                Icon(Icons.AutoMirrored.Filled.Undo, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
+                Text(stringResource(R.string.dictation_undo))
+              }
+            }
+            TextButton(onClick = { draft = state.text; mode = DictationMode.EDIT }, enabled = state.editable,
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_edit")) {
+              Icon(Icons.Filled.Edit, null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.size(8.dp))
+              Text(stringResource(R.string.dictation_edit))
+            }
+            TextButton(onClick = { mode = DictationMode.ASK }, enabled = state.editable && state.text.isNotBlank(),
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_ai")) {
+              Icon(Icons.Filled.AutoAwesome, null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.size(8.dp))
+              Text(stringResource(R.string.dictation_ai))
+            }
+            val clipLabel = stringResource(R.string.dictation_title)
+            val copied = stringResource(R.string.dictation_copied)
+            TextButton(
+              onClick = {
+                context.getSystemService(ClipboardManager::class.java)
+                  ?.setPrimaryClip(ClipData.newPlainText(clipLabel, state.text))
+                Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
+              },
+              enabled = state.text.isNotBlank() && !state.rewriting,
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_copy"),
+            ) {
+              Icon(Icons.Filled.ContentCopy, null, modifier = Modifier.size(18.dp))
+              Spacer(Modifier.size(8.dp))
+              Text(stringResource(R.string.dictation_copy))
+            }
           }
         }
       }
     }
   }
 }
+
+/** What the suggestions write in the field: the person can still change it before «Aplicar». */
+private const val SUGGESTION_FILLERS =
+  "Sacale las muletillas y las marcas de oralidad (eh, este, o sea, bueno, repeticiones), sin cambiar el sentido."
+private const val SUGGESTION_FORMAL = "Hacelo más formal, conservando el contenido."
+private const val SUGGESTION_PUNCTUATION = "Corregí la puntuación, las mayúsculas y la ortografía, sin cambiar las palabras."

@@ -13,8 +13,8 @@ import android.widget.Toast
  * focused app window, it writes the query if ChatGPT ignored EXTRA_TEXT and, only with the automatic send on and
  * everything verified ([ChatGptComposer.Inspection.readyToSend]), taps Send once through the node's own click action.
  * Never by coordinates, never twice: the handoff ends before the click, and an unconfirmed click is not repeated.
- * Anything it cannot verify leaves the message ready for the person, with the query in the clipboard when it is not
- * in the box. Nothing of the screen or the query is logged.
+ * Anything it cannot verify leaves the message for the person. The query never goes to the clipboard. Nothing of the
+ * screen or the query is logged.
  */
 internal class ChatGptHandoffDriver(private val service: AccessibilityService, private val handler: Handler) {
   private var poll: Runnable? = null
@@ -39,11 +39,10 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
     handler.postDelayed(runnable, EVENT_DEBOUNCE_MS)
   }
 
-  /** The person touched ChatGPT while Insto waited: it is theirs now. Insto stops, leaving the query at hand. */
+  /** The person touched ChatGPT while Insto waited: it is theirs now. Insto stops quietly. */
   fun tookOver() {
     val pending = ChatGptHandoff.pending ?: return
-    if (!ChatGptHandoff.end(pending.id)) return
-    if (!pending.placed) copyToClipboard(pending.text, Messages.QUERY_COPIED)
+    ChatGptHandoff.end(pending.id)
   }
 
   fun stop() {
@@ -66,13 +65,13 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
       when (inspection.text) {
         ChatGptComposer.Text.OTHER -> {
           // Something else is in the box (an earlier draft, a reworded text): never overwritten, never sent.
-          if (ChatGptHandoff.end(pending.id)) copyToClipboard(pending.text, Messages.OTHER_TEXT)
+          if (ChatGptHandoff.end(pending.id)) toast(Messages.OTHER_TEXT)
           return false
         }
         ChatGptComposer.Text.EMPTY -> {
           if (pending.textWritten) {
             // Written once and gone again: uncertain. Not written a second time.
-            if (ChatGptHandoff.end(pending.id)) copyToClipboard(pending.text, Messages.QUERY_COPIED)
+            if (ChatGptHandoff.end(pending.id)) toast(Messages.NOT_WRITTEN)
             return false
           }
           if (pending.composerSeenAt == 0L) { pending.composerSeenAt = now; return true }
@@ -83,7 +82,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, pending.text)
           }
           if (!live[composer].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-            if (ChatGptHandoff.end(pending.id)) copyToClipboard(pending.text, Messages.QUERY_COPIED)
+            if (ChatGptHandoff.end(pending.id)) toast(Messages.NOT_WRITTEN)
             return false
           }
           return true
@@ -136,7 +135,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
 
   private fun giveUp(pending: ChatGptHandoff.Pending) {
     if (!ChatGptHandoff.end(pending.id)) return
-    if (pending.placed) toast(Messages.PREPARED) else copyToClipboard(pending.text, Messages.QUERY_COPIED)
+    if (pending.placed) toast(Messages.PREPARED) else toast(Messages.NOT_WRITTEN)
   }
 
   /** The focused application window, only when it is ChatGPT's (the keyboard may own the active window). */
@@ -168,18 +167,13 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
     return result
   }
 
-  private fun copyToClipboard(text: String, message: String) {
-    ChatGptImageDispatcher.copyQuery(service, text)
-    toast(message)
-  }
-
   private fun toast(message: String) = Toast.makeText(service, message, Toast.LENGTH_LONG).show()
 
   /** The texts it shows. «Consulta preparada» never says the message was sent. */
   object Messages {
     const val PREPARED = "Consulta preparada en ChatGPT. Revisala y tocá Enviar."
-    const val QUERY_COPIED = "Consulta preparada: está en el portapapeles para pegarla en ChatGPT."
-    const val OTHER_TEXT = "ChatGPT ya tenía otro texto. No se tocó: tu consulta está en el portapapeles."
+    const val NOT_WRITTEN = "No se pudo escribir la consulta en ChatGPT. Revisala antes de enviar."
+    const val OTHER_TEXT = "ChatGPT ya tenía otro texto. No se tocó."
     const val UNCONFIRMED = "No se pudo confirmar el envío en ChatGPT. No se repetirá el toque para evitar duplicados."
   }
 
