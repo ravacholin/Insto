@@ -134,7 +134,7 @@ data class DotSlackStatus(
  */
 class DotSlackSettings(context: Context) {
   private val app = context.applicationContext
-  private val keys = GroqKeyStore(app, "slack")
+  private val keys = keyStore(app)
   private fun file(name: String) = File(app.noBackupFilesDir, name)
 
   internal fun token(): String? = keys.readValue()?.takeIf(::validToken)
@@ -257,6 +257,8 @@ class DotSlackSettings(context: Context) {
     /** 1.76.0: see [DotThreadPlanner] (followed a day after the last activity, three days at most; 30 threads). */
     const val THREAD_MILLIS = DotThreadPlanner.QUIET_MILLIS
     const val MAX_THREADS = DotThreadPlanner.MAX_THREADS
+    /** Allows Android flow tests to use the same encrypted store with a software key. */
+    internal var keyStore: (Context) -> GroqKeyStore = { GroqKeyStore(it, "slack") }
     private val STATUS_LOCK = Any()
     private val TOKEN = Regex("^xoxp-[A-Za-z0-9-]{10,250}$")
 

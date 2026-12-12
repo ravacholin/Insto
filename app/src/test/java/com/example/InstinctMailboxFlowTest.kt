@@ -4,13 +4,11 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
-import android.app.Person
-import android.app.RemoteInput
-import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.media.AudioManager
+import android.os.UserHandle
+import android.service.notification.StatusBarNotification
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AssistantPreferencesRepository
 import com.example.phone.*
@@ -26,11 +24,12 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** «Buzón firmado» on Android: the same execution path as WhatsApp, the shared brake, the log and «avisarme». */
+/** «Buzón firmado» on Android: the same execution path as Slack, the shared brake, the log and «avisarme». */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class InstinctMailboxFlowTest {
@@ -51,6 +50,11 @@ class InstinctMailboxFlowTest {
 
   /** Restored in @After: a background hook left behind made other test classes pass or fail by run order. */
   private val savedPublisherBackground = InstinctStatePublisher.background
+  private val savedMailboxBackground = InstinctMailbox.background
+  private val savedMailboxSchedule = InstinctMailbox.schedule
+  private val savedMailboxClient = InstinctMailbox.client
+  private val savedMailboxClock = InstinctMailbox.clock
+  private val savedPollTime = InstinctMailbox.lastPollAt
 
   @Before fun setUp() {
     InstinctProposalCenter.clock = { fakeNow }
@@ -109,7 +113,11 @@ class InstinctMailboxFlowTest {
     InstinctProposalCenter.accessibilityConnected = { com.example.assist.PingAutoSendAccessibilityService.isConnected() }
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime
     InstinctScheduler.wallClock = System::currentTimeMillis
-    InstinctMailbox.clock = { InstinctScheduler.wallClock() }
+    InstinctMailbox.background = savedMailboxBackground
+    InstinctMailbox.schedule = savedMailboxSchedule
+    InstinctMailbox.client = savedMailboxClient
+    InstinctMailbox.clock = savedMailboxClock
+    InstinctMailbox.lastPollAt = savedPollTime
   }
 
   private fun order(vararg lines: String, id: String = UUID.randomUUID().toString(), at: Long = wall, signWith: String = key): MailboxOrder {
@@ -117,17 +125,6 @@ class InstinctMailboxFlowTest {
     return MailboxOrder(id, iso, lines.toList(), InstinctMailboxSignature.sign(signWith, InstinctMailboxSignature.canonical(id, iso, lines.toList())))
   }
 
-  private fun whatsApp(text: String): Notification {
-    val intent = PendingIntent.getBroadcast(app, 1, Intent("com.whatsapp.REPLY").setPackage(app.packageName), PendingIntent.FLAG_MUTABLE)
-    val reply = Notification.Action.Builder(null, "Responder", intent)
-      .addRemoteInput(RemoteInput.Builder("android.intent.extra.text").setLabel("Responder").build()).build()
-    val style = Notification.MessagingStyle(Person.Builder().setName("Yo").build())
-      .addMessage(text, System.currentTimeMillis(), Person.Builder().setName("Instinct").build())
-    return Notification.Builder(app, "whatsapp").setSmallIcon(android.R.drawable.ic_dialog_info)
-      .setContentTitle("Instinct").setContentText(text).setStyle(style).addAction(reply).build()
-  }
-
-  private companion object { var nextId = 140_000 }
   private fun post(text: String) { SlackFlow.post(app, text) }
 
   private fun events() = InstinctLog.outbox(app).batch(500).filter { it.kind != "estado" }
@@ -233,11 +230,61 @@ class InstinctMailboxFlowTest {
     assertTrue(volume() > 0)
   }
 
-  @Test fun `a WhatsApp message of Instinct triggers a poll at once`() {
-    inbox += order("#insto poner el volumen al 40 por ciento")
+  @Test fun `only a Slack notification triggers a mailbox poll without reading its text`() {
+    val pending = order("#insto poner el volumen al 40 por ciento")
+    inbox += pending
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
-    post("Hola, ¿cómo va?")
-    assertTrue(volume() > 0)
+    val controller = Robolectric.buildService(NotificationAccessService::class.java).create()
+    try {
+      val listener = controller.get()
+      fun notifyFrom(packageName: String) {
+        val sbn = object : StatusBarNotification(packageName, packageName, 1, null, 10_001, 0, 0,
+          Notification.Builder(app, "private").setContentText("private notification").build(), UserHandle.getUserHandleForUid(10_001), wall) {
+          var bodyReads = 0
+          override fun getNotification(): Notification { bodyReads++; return super.getNotification() }
+        }
+        sbn.bodyReads = 0
+        listener.onNotificationPosted(sbn)
+        assertEquals(0, sbn.bodyReads)
+      }
+      notifyFrom("com.whatsapp")
+      assertEquals(0, volume())
+      assertTrue(taken.isEmpty())
+      notifyFrom(DotSlackInbox.SLACK_PACKAGE)
+      assertTrue(volume() > 0)
+      assertEquals(listOf(pending.id), taken)
+    } finally { controller.destroy() }
+  }
+
+  @Test fun `a signed mailbox retry of an operation already executed by Slack does not run again`() {
+    val operation = "#insto-op volumen-mismos-transportes"
+    val command = "#insto poner el volumen al 40 por ciento"
+    withSlackOutbox(app) { slack, _, _ ->
+      val savedApi = DotSlackInbox.api
+      val savedClock = DotSlackInbox.clock
+      DotSlackInbox.api = { slack }
+      DotSlackInbox.clock = { wall }
+      try {
+        DotSlackSettings(app).setCursor(SlackText.ts(wall - 2_000))
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+        slack.say("$operation\n$command", at = SlackText.ts(wall - 1_000))
+        assertEquals(DotSlackInbox.Result.Done(1), DotSlackInbox.read(app))
+        assertTrue(volume() > 0)
+
+        audio.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0)
+        val retry = order(operation, command)
+        inbox += retry
+        assertTrue(InstinctMailbox.poll(app) is InstinctMailbox.Result.Done)
+        assertEquals(0, volume())
+        assertEquals(listOf(retry.id), taken)
+        val (stored, executions) = checkNotNull(InstinctExecutions.journal(app).operation("volumen-mismos-transportes"))
+        assertEquals(ExecutionTransport.SLACK, stored.transport)
+        assertEquals(ExecutionState.VERIFIED, executions.single().state)
+      } finally {
+        DotSlackInbox.api = savedApi
+        DotSlackInbox.clock = savedClock
+      }
+    }
   }
 
   @Test fun `turning off Recibir ordenes cancels the mailbox job`() {

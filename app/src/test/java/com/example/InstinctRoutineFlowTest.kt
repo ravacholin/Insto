@@ -4,15 +4,9 @@ import android.Manifest
 import android.app.Application
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
-import android.app.Person
-import android.app.RemoteInput
-import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.media.AudioManager
-import android.os.UserHandle
-import android.service.notification.StatusBarNotification
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.AssistantPreferencesRepository
 import com.example.phone.*
@@ -24,7 +18,6 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
@@ -80,17 +73,6 @@ class InstinctRoutineFlowTest {
     InstinctProposalCenter.clock = android.os.SystemClock::elapsedRealtime
   }
 
-  private fun whatsApp(text: String): Notification {
-    val intent = PendingIntent.getBroadcast(app, 1, Intent("com.whatsapp.REPLY").setPackage(app.packageName), PendingIntent.FLAG_MUTABLE)
-    val reply = Notification.Action.Builder(null, "Responder", intent)
-      .addRemoteInput(RemoteInput.Builder("android.intent.extra.text").setLabel("Responder").build()).build()
-    val style = Notification.MessagingStyle(Person.Builder().setName("Yo").build())
-      .addMessage(text, System.currentTimeMillis(), Person.Builder().setName("Instinct").build())
-    return Notification.Builder(app, "whatsapp").setSmallIcon(android.R.drawable.ic_dialog_info)
-      .setContentTitle("Instinct").setContentText(text).setStyle(style).addAction(reply).build()
-  }
-
-  private companion object { var nextId = 50_000 }
   private fun post(text: String) { SlackFlow.post(app, text) }
 
   private fun titles() = shadowOf(app.getSystemService(NotificationManager::class.java)).allNotifications
@@ -158,16 +140,28 @@ class InstinctRoutineFlowTest {
     assertEquals(2, sent.size)
   }
 
-  @Test fun `the catalog is sent marked, through the newest valid reply action`() {
-    post("#insto ver catálogo")
-    assertTrue(InstinctProposalCenter.sendCatalog(app))
-    val catalog = sent.last()
-    assertTrue(catalog.contains("› #insto poner una alarma a las 07:00"))
-    assertEquals(emptyList<String>(), InstinctProposalProtocol.orders(catalog))
-    fakeNow += ProposalBook.TTL_MILLIS + 1
-    assertFalse(InstinctProposalCenter.sendCatalog(app))
+  @Test fun `the configured Slack DM gets a marked catalog with valid capabilities and no executable lines`() {
+    withSlackOutbox(app) { slack, config, _ ->
+      // The user can send instructions without a prior request or a valid reply handle.
+      assertNull(InstinctProposalCenter.acks.latestHandle())
+      assertTrue(InstinctProposalCenter.sendCatalog(app))
+      val item = DotOutbox.pending(app).single()
+      assertEquals(DotOutboxItem.Kind.INFO, item.kind)
+      assertEquals(config.channelId, item.channelId)
+      assertNull(item.threadTs)
+      assertEquals(DotOutbox.Attempt.Sent, DotOutbox.sendNow(app, item.id))
+      val catalog = slack.channel.single().text
+      assertTrue(catalog.contains(InstinctProtocolCatalog.TITLE))
+      assertTrue(InstinctProposalProtocol.orders(catalog).isEmpty())
+      val marked = InstinctProtocolCatalog.CHAT_MARK + InstinctProposalProtocol.PREFIX + " "
+      val examples = catalog.lineSequence().filter { it.startsWith(marked) }.map { it.removePrefix(marked) }
+      assertTrue(examples.any { example ->
+        val check = InstinctProposalValidator.check(example, PhoneCommandParser())
+        check is ProposalCheck.Valid && check.command is PhoneCommand.Alarm
+      })
+      assertEquals(1, slack.count("post:${config.channelId}"))
+    }
   }
-
   @Test fun `routine grants live outside backups and an ineligible routine cannot be enabled`() {
     val call = ConfiguredRoutine("Llamar", listOf(PhoneCommand.Dial("+541112345678")))
     assertFalse(InstinctRoutineGrants(app).set(call, true))

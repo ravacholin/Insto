@@ -1,20 +1,22 @@
 package com.example
 
 import android.app.Application
-import com.example.testsupport.awaitCachedPreferences
 import android.content.ClipData
 import android.content.Intent
-import android.content.pm.ApplicationInfo
-import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
+import com.example.assist.AssistActivity
 import com.example.assist.AutoSendCoordinator
 import com.example.assist.ShareToInstinctActivity
-import com.example.data.AssistantPreferencesRepository
-import com.example.testsupport.ConnectedAccessibility
+import com.example.testsupport.RecordingAgentTransport
+import com.example.testsupport.resetMainForTest
+import com.example.testsupport.setMainForTest
 import com.example.ui.MainViewModel
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
@@ -23,80 +25,93 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLooper
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33])
 class InstinctEntryPointsTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
+  private val scheduler = TestCoroutineScheduler()
+  private val dispatcher = StandardTestDispatcher(scheduler)
+  private val transport = RecordingAgentTransport().apply { canOpenChat = true }
+  private var restoreTransport: () -> Unit = {}
 
-  @Before fun configureInstinct() {
+  @Before fun setUp() {
     AutoSendCoordinator.disarm()
-    runBlocking { AssistantPreferencesRepository(app).savePinnedContact("Instinct", "+447700900123") }
-    awaitCachedPreferences(app) { it.pinnedContact?.phoneNumber == "+447700900123" }
-    shadowOf(app.packageManager).installPackage(PackageInfo().apply {
-      packageName = "com.whatsapp"
-      applicationInfo = ApplicationInfo().apply { packageName = "com.whatsapp" }
-    })
+    setMainForTest(dispatcher)
+    restoreTransport = transport.install()
   }
 
-  @Test fun blankFloatingIconOpensTheDefaultChat() {
-    val vm = MainViewModel(app)
-    var opened = false
+  @After fun tearDown() {
+    resetMainForTest()
+    restoreTransport()
+    AutoSendCoordinator.disarm()
+  }
+
+  @Test fun blankFloatingIconOpensTheAgentChatWithoutSending() {
+    val vm = MainViewModel(app, audioDispatcher = dispatcher)
     try {
-      vm.openFloatingInstinct { opened = true }
-      assertTrue(opened)
-      val intent = shadowOf(app).nextStartedActivity
-      assertEquals("com.whatsapp", intent.`package`)
-      assertEquals("447700900123", intent.data?.getQueryParameter("phone"))
-      assertNull(intent.data?.getQueryParameter("text"))
+      var opened = 0
+      vm.openFloatingInstinct { opened++ }
+      assertEquals(1, opened)
+      assertEquals(listOf<String?>(null), transport.preparedChats)
+      assertEquals(0, transport.requests)
+      assertNoLocalLaunch()
     } finally { vm.dismissFloatingAssistant() }
   }
 
-  @Test fun floatingIconPassesTypedTextToInstinctEvenWhenItLooksLikeAPhoneCommand() {
-    val vm = MainViewModel(app)
-    val disconnect = ConnectedAccessibility.start(app)
+  @Test fun floatingIconSendsTheLiteralDraftEvenWhenItLooksLikeAPhoneCommand() {
+    val vm = MainViewModel(app, audioDispatcher = dispatcher)
     val text = "Abrí Spotify, por favor 🎵"
     try {
+      var sent = 0
       vm.updateFloatingText(text)
-      vm.openFloatingInstinct {}
-      val intent = shadowOf(app).nextStartedActivity
-      assertEquals("com.whatsapp", intent.`package`)
-      assertEquals("447700900123", intent.data?.getQueryParameter("phone"))
-      assertEquals(text, intent.data?.getQueryParameter("text"))
-      assertTrue(AutoSendCoordinator.isArmedFor("com.whatsapp"))
-    } finally { AutoSendCoordinator.disarm(); vm.dismissFloatingAssistant(); disconnect() }
+      vm.openFloatingInstinct { sent++ }
+      scheduler.runCurrent()
+      assertEquals(1, sent)
+      assertEquals(listOf(text), transport.texts)
+      assertEquals(1, transport.requests)
+      assertTrue(transport.preparedChats.isEmpty())
+      assertNoLocalLaunch()
+    } finally { vm.dismissFloatingAssistant() }
   }
 
-  @Test fun androidSharesResolveToTheDirectInstinctEntryPoint() {
+  @Test fun androidSharesResolveToTheAgentAndSupportedContentAlsoOffersUnderstanding() {
+    val direct = ShareToInstinctActivity::class.java.name
+    val understand = "${AssistActivity::class.java.packageName}.UnderstandShareAlias"
     for (mimeType in listOf("text/plain", "image/jpeg", "application/pdf")) {
       val share = Intent(Intent.ACTION_SEND).setType(mimeType).setPackage(app.packageName)
       val targets = app.packageManager.queryIntentActivities(share, PackageManager.MATCH_DEFAULT_ONLY)
-      assertEquals(listOf(ShareToInstinctActivity::class.java.name), targets.map { it.activityInfo.name })
-      assertEquals("Insto", targets.single().loadLabel(app.packageManager).toString())
+      val expected = if (mimeType == "application/pdf") setOf(direct) else setOf(direct, understand)
+      assertEquals(mimeType, expected, targets.map { it.activityInfo.name }.toSet())
+      assertEquals(app.getString(R.string.share_to_agent_label),
+        targets.single { it.activityInfo.name == direct }.loadLabel(app.packageManager).toString())
+      targets.find { it.activityInfo.name == understand }?.let {
+        assertEquals(AssistActivity::class.java.name, it.activityInfo.targetActivity)
+        assertEquals(app.getString(R.string.understand_share_label), it.loadLabel(app.packageManager).toString())
+      }
     }
   }
 
-  @Test fun sharedLinkOpensInTheDefaultChatWithoutArmingAnExternalSend() {
-    val disconnect = ConnectedAccessibility.start(app)
+  @Test fun sharedLinkIsDeliveredOnceAsTextWithoutItsPreviewThumbnail() {
     val link = "https://example.com/nota?lang=es&ref=Insto"
     val share = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, link).apply {
       clipData = ClipData.newRawUri("Link preview", Uri.parse("content://example/thumbnail.jpg"))
     }
     val controller = Robolectric.buildActivity(ShareToInstinctActivity::class.java, share).setup()
     try {
-      val activity = controller.get()
-      val deadline = System.nanoTime() + 5_000_000_000L
-      while (!activity.isFinishing && System.nanoTime() < deadline) {
-        ShadowLooper.shadowMainLooper().idle()
-        Thread.sleep(10)
-      }
-      assertTrue(activity.isFinishing)
-      val intent = shadowOf(activity).nextStartedActivity
-      assertEquals("com.whatsapp", intent.`package`)
-      assertEquals("447700900123", intent.data?.getQueryParameter("phone"))
-      assertEquals(link, intent.data?.getQueryParameter("text"))
-      assertFalse(AutoSendCoordinator.isArmedFor("com.whatsapp"))
-    } finally { controller.pause().stop().destroy(); disconnect() }
+      scheduler.runCurrent()
+      assertTrue(controller.get().isFinishing)
+      assertEquals(listOf(link), transport.texts)
+      assertEquals(1, transport.requests)
+      assertTrue(transport.preparedChats.isEmpty())
+      assertNull(shadowOf(controller.get()).nextStartedActivity)
+      assertNoLocalLaunch()
+    } finally { controller.pause().stop().destroy() }
+  }
+
+  private fun assertNoLocalLaunch() {
+    assertNull(shadowOf(app).nextStartedActivity)
+    assertFalse(AutoSendCoordinator.isArmedFor("com.whatsapp"))
   }
 }

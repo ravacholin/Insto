@@ -149,11 +149,17 @@ class FloatingLocalLearningTest {
     try {
       now += 30_000
       send(second, "Ahora poné Soda Stereo")
-      val started = shadowOf(app).nextStartedActivity
-      assertEquals("android.media.action.MEDIA_PLAY_FROM_SEARCH", started.action)
-      assertEquals(MediaApp.SPOTIFY.packageName, started.`package`)
+      // Spotify Web API keeps the result in the panel, including on an unlinked phone.
+      // The old play-from-search intent would close the panel as a foreground handoff.
+      assertNull(shadowOf(app).nextStartedActivity)
+      val command = PanelHistory.lastIssued?.command as? PhoneCommand.MusicSearch
+      assertNotNull(command)
+      assertEquals(MediaApp.SPOTIFY, command?.app)
+      assertEquals("soda stereo", PhoneCommandParser.normalize(checkNotNull(command).query))
+      assertNotNull(second.floatingAssistant.value.resultCard)
+      assertNull(second.consumePhoneActionCompletion())
+      assertEquals(MediaApp.SPOTIFY.packageName, context.preferredMediaPackage())
       assertEquals(0, decisions + groq)
-      assertNotNull(second.consumePhoneActionCompletion())
 
       send(second, "Bajá un poco el volumen")
       assertEquals("Volumen multimedia ajustado.", second.consumePhoneActionCompletion())

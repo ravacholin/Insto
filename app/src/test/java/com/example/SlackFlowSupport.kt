@@ -2,6 +2,8 @@ package com.example
 
 import android.content.Context
 import com.example.phone.DotSlackInbox
+import com.example.phone.DotSlackSettings
+import com.example.phone.RemoteOperation
 import com.example.phone.InstinctProposalProtocol
 import com.example.phone.SlackThread
 import java.util.concurrent.atomic.AtomicLong
@@ -14,9 +16,10 @@ internal object SlackFlow {
   const val DM = "D0TESTDM"
   private val next = AtomicLong(1_800_000_000L)
 
-  fun post(context: Context, text: String, thread: String? = null): String {
-    val ts = "${next.incrementAndGet()}.000100"
-    DotSlackInbox.admit(context.applicationContext, SlackThread(DM, thread ?: ts), ts, InstinctProposalProtocol.orders(text))
+  fun post(context: Context, text: String, thread: String? = null, ts: String = "${next.incrementAndGet()}.000100"): String {
+    DotSlackInbox.admit(context.applicationContext, SlackThread(DM, thread ?: ts), ts, InstinctProposalProtocol.orders(text),
+      operation = RemoteOperation.idOf(text), malformed = RemoteOperation.malformed(text),
+      identity = RemoteOperation.identity(DotSlackSettings(context).config()))
     return ts
   }
 }

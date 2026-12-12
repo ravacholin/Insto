@@ -17,7 +17,9 @@ class RecordingAgentTransport : AgentTransport {
 
   val texts = mutableListOf<String>()
   val files = mutableListOf<SentFile>()
-  var opened = 0
+  val preparedChats = mutableListOf<String?>()
+  val opened get() = preparedChats.size
+  var canOpenChat = false
   /** Reasons Slack gives for the next deliveries, one per attempt: a refused attempt records nothing. */
   val refusals = ArrayDeque<String>()
 
@@ -34,7 +36,10 @@ class RecordingAgentTransport : AgentTransport {
     refusals.removeFirstOrNull()?.let { return AgentDelivery.Failed("Dot", it) }
     files += SentFile(file.readBytes(), name, mimeType, comment); return AgentDelivery.Sent("Dot")
   }
-  override fun openChat(context: Context, prepared: String?): Boolean { opened++; return false }
+  override fun openChat(context: Context, prepared: String?): Boolean {
+    preparedChats += prepared
+    return canOpenChat
+  }
 
   fun install(): () -> Unit {
     val saved = AgentTransport.current
