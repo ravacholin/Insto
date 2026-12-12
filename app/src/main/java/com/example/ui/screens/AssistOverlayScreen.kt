@@ -205,6 +205,8 @@ fun AssistOverlayScreen(
   onCancelWorkflow: () -> Unit = {},
   /** «Cancelar» while the panel works (transcribing, interpreting, waiting for an order): it stops waiting. */
   onCancelBusy: () -> Unit = {},
+  /** «Descartar audio»: the recorded audio waiting to be sent goes, and the panel is free again. */
+  onDiscardAudio: () -> Unit = {},
   onInstinct: () -> Unit = {},
   onManualSend: () -> Unit = {},
   /** The answer when a voice request was not a phone action: send its text, its audio, or edit the text. */
@@ -847,6 +849,7 @@ fun AssistOverlayScreen(
             onMicrophone = { focus.clearFocus(); keyboard?.hide(); onMicrophone() },
             onSend = onSend,
             onCancelBusy = onCancelBusy,
+            onDiscardAudio = onDiscardAudio,
             micAnchor = lightAnchor,
             // 1.77.0: Inicio takes the pill's input row and kinetic microphone, a size smaller.
             compactCircle = full,
@@ -1676,6 +1679,7 @@ private fun InputRow(
   onSend: () -> Unit,
   modifier: Modifier = Modifier,
   onCancelBusy: () -> Unit = {},
+  onDiscardAudio: () -> Unit = {},
   /** 1.49.0: the microphone, wherever it is, is where the voice light rises from. */
   micAnchor: com.example.ui.theme.VoiceLightAnchor? = null,
   /**
@@ -1729,6 +1733,11 @@ private fun InputRow(
         if (state.mode == FloatingMode.SENDING) {
           TextButton(onClick = onCancelBusy, modifier = Modifier.height(48.dp).testTag("overlay_cancel_busy")) {
             Text(stringResource(R.string.overlay_cancel_busy), color = MaterialTheme.colorScheme.onSurfaceVariant)
+          }
+        }
+        if (state.mode == FloatingMode.AUDIO_READY) {
+          TextButton(onClick = onDiscardAudio, modifier = Modifier.height(48.dp).testTag("overlay_discard_audio")) {
+            Text(stringResource(R.string.overlay_discard_audio), color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
         }
         // 1.74.0: while capturing, the circle is the microphone (its ring or wave), so no small one beside it.

@@ -3286,6 +3286,18 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /**
+   * «Descartar audio»: the recorded audio waiting to be sent (or kept after a failure or a cancel) goes, so the panel
+   * is free again: screenshot, typing and a new recording. A copy stored for later («Pendientes») stays there.
+   */
+  fun discardFloatingAudio() {
+    val state = floatingState.value
+    if (state.mode != FloatingMode.AUDIO_READY) return
+    floatingSession.discardPending()
+    floatingState.value = state.copy(mode = FloatingMode.IDLE, amplitude = 0f, transcript = null, error = null,
+      needsGroqKey = false, status = "Audio descartado.")
+  }
+
+  /**
    * [endOperationalContext] is true when the user closes the assistant. The panel also closes itself after a
    * handoff (the ViewModel is cleared), and then the brief context remains for the next order until it expires.
    */
