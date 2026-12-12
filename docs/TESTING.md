@@ -79,6 +79,7 @@ El conjunto bloqueante agrega clases Android a las pruebas de lógica (`critical
 | Derivación al agente | `VoiceToAgentFlowTest`, `DotSlackPersistenceFlowTest` |
 | Teclado | `HotkeyHoldTrackerTest` (la tecla de mantener para hablar), `TextDispatchIntegrationTest` (un pedido tecleado) |
 | Temporizadores y cronómetros | `TimerAlarmVolumeTest`, `LiveUpdateNotificationTest` |
+| Pill, sesión y planes (2026-12) | `PillCriticalFlowsTest`, `AssistantSessionFlowTest`, `FloatingSessionTest`, `FloatingSessionIsolationTest`, `InstinctPlanFlowTest` |
 
 Las pruebas JVM de esas áreas (`LocalTimersTest`, `LocalStopwatchTest`, `StopwatchCommandsTest`, `DotInboxRoundTest`,
 `DotOutboxSenderTest`, `AgentDeliveryRaceTest`, `ActionTraceCorrelationTest`…) ya eran bloqueantes por ser JVM.
@@ -88,6 +89,44 @@ salvo `LiveUpdateNotificationTest` (33, 35 y 36). `DoubtfulTranscriptionFlowTest
 protegen: con la desgrabación dudosa mandada igual falla `aDoubtfulTranscriptionKeepsTheAudioAndSendsNothing`; con la
 voz al Dot mandada como audio, `caseA_theKeywordSendsTheLiveTextAndNeverTheAudio`. El resto de Robolectric sigue siendo
 informativo; varias de esas clases también esperan todavía el WhatsApp de antes (ver el resumen del job `advisory`).
+
+### Baseline del nivel informativo (desde la auditoría de 2026-12, etapa 1)
+
+El job `advisory` ya no es solo informativo: compara sus resultados con
+[`app/src/test/advisory-baseline.txt`](../app/src/test/advisory-baseline.txt), la lista de fallas conocidas
+(`paquete.Clase.método`, con categoría y motivo después de `#`). `scripts/summarize-android-tests.py --baseline …
+--fail-on-new` separa tres grupos en el resumen del job:
+
+- **Nuevas** (fallan y no están en la lista): el job queda en rojo. Es una regresión: se corrige el código o, si el
+  comportamiento cambió a propósito, la expectativa. No se agrega a la baseline.
+- **Conocidas** (fallan y están en la lista): se informan, no ponen nada en rojo.
+- **Arregladas** (están en la lista y pasaron en esta corrida): se listan para sacarlas de la baseline.
+
+Una falla de infraestructura sin resultados (por ejemplo, Robolectric sin poder bajar sus imágenes) no se toma como
+regresión. Para que bloquee la fusión, el dueño marca `advisory` como check obligatorio en la protección de `main`.
+Categorías de la baseline: `obsoleta-agente` (esperan la actividad o el `ACTION_SEND` de WhatsApp anterior a
+`AgentTransport`, 1.67.0), `obsoleta-ui`, `obsoleta`, `entorno`, `intermitente` e `investigar`. Al 2026-12-12 hay 39.
+
+Auditoría de la etapa 1 (CI de `d054bea`: 524 pruebas informativas, 64 fallas):
+
+| Grupo | Fallas | Causa | Qué se hizo |
+| --- | --- | --- | --- |
+| `InstinctPlanFlowTest` | 17 | el gancho de prueba `InstinctPlanEngine.execute` no recibía la reserva del paso (`ActionResources`) y el ejecutor la pedía de nuevo: «Ese ajuste tiene otra acción en curso» | el gancho recibe la reserva; producción ya la pasaba |
+| `NoBlockingCallsInProductionTest` | 1 | bug real: `runBlocking` en `AndroidActionOutcomeVerifier` y `ProactiveScheduler` | `WorkerThreadAwait`, que se niega en el hilo principal |
+| temporizador «abre una pantalla» (`InstinctAutonomyFlowTest`, `InstinctExecutionFlowTest`, `InstinctRoutineFlowTest`) | 3 | el temporizador es de Insto y corre bloqueado (`LockScreenPolicy.runsLocked`) | el ejemplo pasa a una alarma, que sí abre el reloj |
+| textos del agente (`InstinctRoutineFlowTest`) | 2 | «Se ejecutó…» y «el agente pidió…» (f20b28f, a propósito) | expectativas actualizadas |
+| `EverydayActionExecutorTest` | 1 | Spotify va por su Web API (`MediaPlaybackCoordinator`) | el caso de intent pasa a YouTube, que sigue ese camino |
+| `WhatsAppHealthChecksTest` | 1 | `minSdk = 33` (1.58.0): el caso de Android 10 ya no existe | prueba que el Android más viejo admitido no da «límite del dispositivo» |
+| resto | 39 | ver la baseline | quedan como conocidas |
+
+Pruebas nuevas: `PillCriticalFlowsTest` (temporizador y cronómetro desde la pill, micrófono a través del traspaso a
+Inicio, cierre en Inicio sin envío, traspaso que Inicio no toma) y `PillPipelineBenchmarkTest` (`PILL_BENCH`:
+apertura, interpretación local sobre `gemini-es-corpus.json` y ejecución local de un temporizador; tiempos de JVM con
+Robolectric, mediana y p90, para comparar commits en la misma máquina, nunca como latencias del teléfono; la
+transcripción la mide `LiveVoiceBenchmarkTest`). Pasan a la puerta bloqueante `PillCriticalFlowsTest`,
+`AssistantSessionFlowTest`, `FloatingSessionTest`, `FloatingSessionIsolationTest` e `InstinctPlanFlowTest`: cada una
+se corrió sola y las cinco juntas dos veces (`--rerun`). `PillCriticalFlowsTest` se verificó con una mutación (sin el
+cierre de `dismissHomeRequest` falla `theMicrophoneGoesOnInInicioAndClosingItThereStopsItWithoutSending`).
 
 **Una prueba que reintroduce el bug tiene que fallar.** Para una prueba de regresión nueva, reintroducí el bug a mano
 (una mutación), corré solo esa clase y confirmá que falla; después restaurá. Así se hizo con las de 1.70.0, 1.71.0 y

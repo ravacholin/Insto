@@ -43,8 +43,10 @@ class WhatsAppHealthChecksTest {
     assertFalse(HealthCode.DISABLED.state.isProblem)
   }
 
+  // 1.58.0 raised minSdk to 33: every phone that runs Insto can capture the screen, so the oldest supported Android
+  // reports what is missing (the permission), never a device limit. The Android 10 case no longer exists.
   @Config(sdk = [33])
-  @Test fun `before Android 11 the capture is a device limit`() {
-    assertEquals(HealthCode.UNSUPPORTED, code("screen.capture"))
+  @Test fun `on the oldest supported Android the capture is never a device limit`() {
+    assertEquals(HealthCode.PERMISSION, code("screen.capture"))
   }
 }

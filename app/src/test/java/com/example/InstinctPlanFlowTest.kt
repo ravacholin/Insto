@@ -68,11 +68,11 @@ class InstinctPlanFlowTest {
           actual.read(command)?.let { if (command is PhoneCommand.Volume) it.copy(audioRoute = "speaker") else it }
       }
     }
-    InstinctPlanEngine.execute = { context, command ->
+    InstinctPlanEngine.execute = { context, command, reservation ->
       ran += command
       // Robolectric has no media session: Android takes the command and its effect cannot be observed.
       if (command is PhoneCommand.Media) PhoneActionResult("Pausé la música.", outcome = PhoneActionOutcome.HANDOFF)
-      else PhoneActionExecutor(context).execute(command, confirmed = InstinctConfirmations.preAuthorized(command))
+      else PhoneActionExecutor(context).execute(command, confirmed = InstinctConfirmations.preAuthorized(command), reservation = reservation)
     }
     InstinctProposalCenter.budget.reset()
     InstinctProposalCenter.acks.clear()
@@ -265,9 +265,9 @@ class InstinctPlanFlowTest {
   }
 
   @Test fun `an uncertain absolute set that took effect lets dependents proceed without replay`() {
-    InstinctPlanEngine.execute = { context, command ->
+    InstinctPlanEngine.execute = { context, command, reservation ->
       ran += command
-      val result = PhoneActionExecutor(context).execute(command)
+      val result = PhoneActionExecutor(context).execute(command, reservation = reservation)
       if (command == PhoneCommand.Volume(VolumeOp.SET, 20))
         result.copy(outcome = PhoneActionOutcome.UNCERTAIN) else result
     }
@@ -283,7 +283,7 @@ class InstinctPlanFlowTest {
   }
 
   @Test fun `an unchanged absolute set receives one recorded retry across repeated recovery`() {
-    InstinctPlanEngine.execute = { _, command ->
+    InstinctPlanEngine.execute = { _, command, reservation ->
       ran += command
       PhoneActionResult("Android no confirmó.", outcome = PhoneActionOutcome.UNCERTAIN)
     }
@@ -299,14 +299,14 @@ class InstinctPlanFlowTest {
 
   @Test fun `an uncertain step is never repeated and its dependents are skipped on resume`() {
     val invoked = mutableListOf<Int>()
-    InstinctPlanEngine.execute = { context, command ->
+    InstinctPlanEngine.execute = { context, command, reservation ->
       val volume = command as PhoneCommand.Volume
       invoked += volume.percent
       if (volume.percent == 10) {
         audio.setStreamVolume(AudioManager.STREAM_MUSIC, percent(50), 0)
         PhoneActionResult("Sin comprobación", outcome = PhoneActionOutcome.UNCERTAIN)
       }
-      else PhoneActionExecutor(context).execute(command)
+      else PhoneActionExecutor(context).execute(command, reservation = reservation)
     }
     val payload = """#insto plan-json {"version":1,"steps":[
       {"id":"a","kind":"action","capability":"volume","params":{"percent":10}},
@@ -382,10 +382,10 @@ class InstinctPlanFlowTest {
   }
 
   @Test fun `an uncertain step is never repeated - the plan is suspended and resumes past it`() {
-    InstinctPlanEngine.execute = { _, command ->
+    InstinctPlanEngine.execute = { _, command, reservation ->
       ran += command
       if (command is PhoneCommand.Media) PhoneActionResult("Android no confirmó.", outcome = PhoneActionOutcome.UNCERTAIN)
-      else PhoneActionExecutor(app).execute(command)
+      else PhoneActionExecutor(app).execute(command, reservation = reservation)
     }
     val incoming = order("#insto plan: pausar la música; poner el volumen al 20 por ciento")
     push(incoming)

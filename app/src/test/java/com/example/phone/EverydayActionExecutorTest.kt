@@ -60,17 +60,19 @@ class EverydayActionExecutorTest {
     assertEquals("Björk", launched.getStringExtra("query"))
     assertNull(shadowOf(app).nextStartedActivity)
   }
+  // Spotify now goes through its Web API (MediaPlaybackCoordinator, docs/SPOTIFY.md) and offers its search there; the
+  // intent path this test protects is the one YouTube still takes.
   @Test fun missingPlaybackHandlerOpensTheNamedAppsSearchInsteadOfAnotherPlayer() {
     installHandler("other.player", "android.media.action.MEDIA_PLAY_FROM_SEARCH")
-    installHandler("com.spotify.music", Intent.ACTION_VIEW, "https")
-    val command = (PhoneCommandParser().parse("Reproducir Miles Davis en Spotify") as PhoneRoute.Local).command
+    installHandler("com.google.android.youtube", Intent.ACTION_VIEW, "https")
+    val command = (PhoneCommandParser().parse("Reproducir Miles Davis en YouTube") as PhoneRoute.Local).command
     val result = PhoneActionExecutor(app).execute(command)
     // 1.50.0: the search is offered, never presented as playback.
     assertEquals(PhoneActionOutcome.REJECTED, result.outcome)
     assertTrue(result.message, result.message.contains("búsqueda"))
     val launched = shadowOf(app).nextStartedActivity
-    assertEquals("com.spotify.music", launched.`package`)
-    assertEquals("https://open.spotify.com/search/Miles%20Davis", launched.dataString)
+    assertEquals("com.google.android.youtube", launched.`package`)
+    assertEquals("https://www.youtube.com/results?search_query=Miles+Davis", launched.dataString)
     assertNull(shadowOf(app).nextStartedActivity)
   }
   @Test fun spotifyWithoutAnyHandlerKeepsTheRequestLocal() {
