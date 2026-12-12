@@ -1,0 +1,22 @@
+# Overrides shared by Gradle, the bootstrap and the independent JUnit inventory.
+# By default JVM tests block and Robolectric runs in advisory.
+blocking com/example/LocalTranscriptionFallbackFlowTest
+blocking com/example/PanelHistoryFlowTest
+blocking com/example/GeminiLiveTranscriptionFlowTest
+blocking com/example/GeminiTranscriptionFlowTest
+blocking com/example/EarlyTranscriptionFlowTest
+blocking com/example/DoubtfulTranscriptionFlowTest
+blocking com/example/VoiceToAgentFlowTest
+blocking com/example/phone/DotSlackPersistenceFlowTest
+blocking com/example/HotkeyHoldTrackerTest
+blocking com/example/TextDispatchIntegrationTest
+blocking com/example/clock/TimerAlarmVolumeTest
+blocking com/example/phone/LiveUpdateNotificationTest
+blocking com/example/PillCriticalFlowsTest
+blocking com/example/ui/AssistantSessionFlowTest
+blocking com/example/FloatingSessionTest
+blocking com/example/FloatingSessionIsolationTest
+blocking com/example/InstinctPlanFlowTest
+advisory com/example/TestMainDispatcherRuleTest
+advisory com/example/NoBlockingCallsInProductionTest
+advisory com/example/AndroidRegexSyntaxTest

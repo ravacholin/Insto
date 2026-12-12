@@ -5,11 +5,11 @@ detalle.
 
 ## Pruebas: lo justo en local, la validación completa en CI
 
-El workflow **Android tests** corre en cada PR. El job **`test`** es la puerta bloqueante: compila (`assembleDebug`),
-corre `lintDebug`, las pruebas de lógica (`-PinstoTests=blocking`) y los chequeos rápidos del job `checks`. El job
-**`advisory`** (flujos con Robolectric y reglas que escanean el código, `advisoryTestClasses` en
-`app/build.gradle.kts`) informa las fallas conocidas de `app/src/test/advisory-baseline.txt` sin ponerse en rojo, y
-**se pone en rojo con una falla nueva** (que no está en esa lista): eso es una regresión.
+El workflow **Android tests** exige tres resultados completos para fusionar un PR. `checks` verifica los scripts,
+la biblioteca VAD, la bitácora y el relé. `test` compila, ejecuta lint y las pruebas bloqueantes. `advisory`
+comprueba los demás recorridos y las reglas de código. Solo admite fallas ya registradas en la rama base.
+Una ejecución parcial, omitida, sin XML válido o con errores de infraestructura bloquea la integración.
+La clasificación compartida está en `app/src/test/test-tiers.txt`.
 
 1. Usá siempre `scripts/test.sh`, no `./gradlew` directo: prepara el SDK, la clave debug y los repositorios.
 2. En local corré **solo** las pruebas del cambio: `scripts/test.sh` (= `changed`) o `scripts/test.sh MiClaseTest`.
@@ -18,14 +18,25 @@ corre `lintDebug`, las pruebas de lógica (`-PinstoTests=blocking`) y los cheque
 3. **No** corras `ci`, `all`, `advisory`, `isolated` ni `robolectric` salvo que el usuario lo pida. La validación
    completa es la de CI, no un paso previo a cada push.
 4. No repitas una compilación o una prueba que ya pasó sobre el mismo código.
-5. Después del push, mirá el job `test` del PR. Si falla, arreglá lo que falló (solo esas clases en local) y volvé a
+5. Después del push, mirá el resultado de los tres jobs del PR. Si falla, arreglá lo que falló (solo esas clases en local) y volvé a
    empujar. No se fusiona con checks obligatorios fallidos o pendientes. Una prueba bloqueante que falla no se arregla
    con `@Ignore`.
-6. Si `advisory` se pone en rojo, es una falla nueva: arreglala (el código o, si el comportamiento cambió a propósito,
+6. Si `advisory` se pone en rojo, verificá primero la integridad de la corrida. Ante una falla nueva, arreglala (el código o, si el comportamiento cambió a propósito,
    la expectativa). No la agregues a la baseline. Si el resumen lista una prueba de la baseline que ya pasa, sacala.
 7. Pruebas nuevas: preferí una prueba chica de la lógica en JVM (sin Robolectric, sin textos de UI ni intents exactos).
    Como mucho una prueba de flujo con Robolectric por funcionalidad (va sola al nivel informativo). No pases pruebas
    del nivel informativo al bloqueante sin que el dueño lo pida.
+
+## Límites de arquitectura y pruebas
+
+- `MainViewModel` coordina la interfaz. La lógica de negocio pertenece al componente que decide o ejecuta cada
+  operación. Revisá primero los controladores existentes y conservá una sola fuente de verdad por responsabilidad.
+- Sustituí transporte, reloj, permisos y almacenamiento externo en las pruebas deterministas. Usá tiempo virtual
+  para esperas y restaurá cada dependencia en el desmontaje. La evaluación con proveedores reales es optativa.
+- Para cambios de sesión, entrega o ejecución, verificá cancelación, resultados tardíos, concurrencia y ejecución
+  única. Comprobá que una entrega durable sobreviva al cierre de la interfaz.
+- En refactorizaciones relevantes medí antes y después en el mismo entorno con `PillPipelineBenchmarkTest`.
+  Registrá mediana, p90, revisión y condiciones de ejecución. No amplíes ninguna baseline.
 
 ## Entorno y errores externos
 

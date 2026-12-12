@@ -1,8 +1,9 @@
 # Pruebas de Insto
 
-Hay unas 1.430 pruebas unitarias: unas 920 JVM puras y unas 500 con Robolectric (Android simulado). Con las
-imágenes de Android ya descargadas, la suite entera tarda alrededor de un minuto y medio en una máquina de 4 núcleos.
-No son demasiadas: lo que la volvía lenta y poco confiable era el entorno (ver «Qué fallaba» abajo).
+El inventario determinista del 12 de diciembre de 2026 reúne 2.753 casos, incluidas las variantes de SDK.
+`python3 -I scripts/android_test_inventory.py` calcula los totales vigentes a partir de las fuentes.
+La evaluación externa de `GeminiCorpusTest` se ejecuta solo con `INSTO_GEMINI_LIVE=1` y las credenciales locales
+de ambos proveedores. La instrumentación vive en `app/src/androidTest` y queda fuera de estos totales.
 
 ## Qué correr
 
@@ -55,7 +56,7 @@ infraestructura transitoria (429, 5xx, error de red) se reintenta, **una** vez, 
 `INSTO_RECOVERY_BUDGET` (120 s; `Retry-After` si aparece). La misma causa reintentada hace menos de 10 minutos no se
 vuelve a reintentar. Un 403, una dependencia inexistente o un SDK incompleto no se reintentan. Al agotarse, imprime la
 causa y lo pendiente para CI. Código, memoria y desconocido: se informan y nada más (desconocido no se toma como red).
-El código de salida siempre es el de Gradle. Gradle ya reintenta cada pedido unas pocas veces en segundos; con el
+El verificador también puede rechazar una ejecución incompleta que Gradle haya dado por buena. Gradle ya reintenta cada pedido unas pocas veces en segundos; con el
 reintento del script, el agente no agrega otro.
 
 En local alcanza con las pruebas del cambio: la validación completa la hace CI en cada PR (la puerta bloqueante es la
@@ -69,8 +70,7 @@ Por debajo son propiedades de Gradle (`-PinstoTests=jvm|robolectric|blocking|adv
 `scripts/test.sh`, que agrega el SDK, la clave debug y los repositorios. Una clase es «Robolectric» si su archivo
 menciona `RobolectricTestRunner` o `AndroidJUnit4`; la lista se calcula sola en `app/build.gradle.kts`.
 
-El conjunto bloqueante agrega clases Android a las pruebas de lógica (`criticalAndroidTestClasses` en
-`app/build.gradle.kts`). Desde 1.71.0, por pedido del dueño, son las de los flujos críticos:
+El conjunto bloqueante agrega clases Android a las pruebas de lógica según `app/src/test/test-tiers.txt`. Desde 1.71.0, por pedido del dueño, son las de los flujos críticos.
 
 | Área | Clases |
 | --- | --- |
@@ -87,8 +87,7 @@ Antes de promoverlas, cada clase se corrió sola y las doce juntas (dos veces, c
 salvo `LiveUpdateNotificationTest` (33, 35 y 36). `DoubtfulTranscriptionFlowTest` fallaba en `main` (esperaba el
 `ACTION_SEND` de WhatsApp de antes de 1.67.0): se actualizó a `AgentTransport`. Y se verificó que detectan lo que
 protegen: con la desgrabación dudosa mandada igual falla `aDoubtfulTranscriptionKeepsTheAudioAndSendsNothing`; con la
-voz al Dot mandada como audio, `caseA_theKeywordSendsTheLiveTextAndNeverTheAudio`. El resto de Robolectric sigue siendo
-informativo; varias de esas clases también esperan todavía el WhatsApp de antes (ver el resumen del job `advisory`).
+voz al Dot mandada como audio, `caseA_theKeywordSendsTheLiveTextAndNeverTheAudio`. El resto de Robolectric queda en `advisory` y bloquea regresiones nuevas. Varias de esas clases también esperan todavía el WhatsApp de antes (ver el resumen del job `advisory`).
 
 ### Baseline del nivel informativo (desde la auditoría de 2026-12, etapa 1)
 
@@ -102,10 +101,14 @@ El job `advisory` ya no es solo informativo: compara sus resultados con
 - **Conocidas** (fallan y están en la lista): se informan, no ponen nada en rojo.
 - **Arregladas** (están en la lista y pasaron en esta corrida): se listan para sacarlas de la baseline.
 
-Una falla de infraestructura sin resultados (por ejemplo, Robolectric sin poder bajar sus imágenes) no se toma como
-regresión. Para que bloquee la fusión, el dueño marca `advisory` como check obligatorio en la protección de `main`.
-Categorías de la baseline: `obsoleta-agente` (esperan la actividad o el `ACTION_SEND` de WhatsApp anterior a
-`AgentTransport`, 1.67.0), `obsoleta-ui`, `obsoleta`, `entorno`, `intermitente` e `investigar`. Al 2026-12-12 hay 39.
+Los comandos de suite completa verifican resultados frescos y únicos por clase y método. Se incluyen las
+variantes de SDK de Robolectric y se rechazan omisiones, duplicados, XML inconsistentes, errores de infraestructura
+y cualquier entrada de la baseline ausente de `advisory`. Para nuevos formatos de declaraciones Kotlin o runners,
+actualizá el inventario y sus pruebas. Cada clase Robolectric debe tener un archivo propio con su nombre.
+`changed` sigue siendo una selección aproximada, mientras que los filtros explícitos deben ejecutar pruebas.
+
+La baseline de `2f5b967` contiene 20 entradas. La tabla siguiente corresponde a la medición histórica de
+`d054bea`. Las instrucciones para exigir los tres checks están en [ANDROID-CI.md](ANDROID-CI.md).
 
 Auditoría de la etapa 1 (CI de `d054bea`: 524 pruebas informativas, 64 fallas):
 

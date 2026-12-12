@@ -60,7 +60,8 @@ def report(*cases):
     body = "".join(
         f'<testcase classname="com.example.FooTest" name="{name}">' + ('<failure message="boom"/>' if failed else "") +
         "</testcase>" for name, failed in cases)
-    return f"<testsuite>{body}</testsuite>"
+    return (f'<testsuite name="com.example.FooTest" tests="{len(cases)}" errors="0" skipped="0" '
+            f'failures="{sum(failed for _, failed in cases)}">{body}</testsuite>')
 
 
 class BaselineTest(unittest.TestCase):
@@ -75,10 +76,16 @@ class BaselineTest(unittest.TestCase):
     def tearDown(self):
         self.directory.cleanup()
 
-    def run_with(self, *cases):
+    def run_with(self, *cases, outcome="failure", extra=""):
+        log = self.root / "gradle.log"
+        log.write_text(f"{len(cases)} tests completed, {sum(failed for _, failed in cases)} failed\n"
+                       "> Task :app:testDebugUnitTest FAILED\n"
+                       "Execution failed for task ':app:testDebugUnitTest'.\n"
+                       "> There were failing tests. See the report at: file:///tmp/tests\n"
+                       "BUILD FAILED in 1s\n" + extra)
         (self.reports / "TEST-com.example.FooTest.xml").write_text(report(*cases))
         return subprocess.run([sys.executable, "-I", str(SCRIPT), "--baseline", str(self.baseline), "--fail-on-new",
-                               "T", "failure", "/dev/null", str(self.reports)], capture_output=True, text=True)
+                               "T", outcome, str(log), str(self.reports)], capture_output=True, text=True)
 
     def test_a_known_failure_does_not_fail(self):
         result = self.run_with(("known", True), ("other", False))
@@ -99,6 +106,73 @@ class BaselineTest(unittest.TestCase):
     def test_an_entry_that_did_not_run_is_not_called_fixed(self):
         result = self.run_with(("known", True))
         self.assertIn("0 fixed", result.stdout)
+
+
+
+    def test_known_failure_does_not_hide_another_failed_task_or_infrastructure(self):
+        for extra in ("Could not resolve dependencies", "> Task :app:lintDebug FAILED",
+                      "Gradle build daemon disappeared", "OutOfMemoryError"):
+            with self.subTest(extra=extra):
+                self.assertEqual(1, self.run_with(("known", True), extra=extra).returncode)
+
+    def test_skipped_job_and_unexplained_failure_block(self):
+        self.assertEqual(1, self.run_with(("known", True), outcome="skipped").returncode)
+        self.assertEqual(1, self.run_with(("works", False)).returncode)
+
+    def test_missing_empty_or_mixed_invalid_results_block_both_gates(self):
+        xml = self.reports / "TEST-bad.xml"
+        for flags in (("--require-results",), ("--baseline", str(self.baseline), "--fail-on-new")):
+            with self.subTest(flags=flags):
+                self.assertEqual(1, summarize(self.reports, *flags).returncode)
+                good = self.reports / "TEST-com.example.FooTest.xml"
+                good.write_text(report(("other", False)))
+                for bad in ("<testsuite", "<other/>", "<testsuite/>", report(("other", False)),
+                            report(("x", False)).replace('tests="1"', 'tests="2"'),
+                            report(("x", False)).replace('name="x"', ''),
+                            report(("x", False)).replace('</testcase>', '<skipped/></testcase>')):
+                    xml.write_text(bad)
+                    self.assertEqual(1, summarize(self.reports, *flags).returncode, bad)
+                xml.unlink()
+                good.unlink()
+
+    def test_only_removals_or_comments_are_allowed_in_the_baseline(self):
+        new = self.root / "new"
+        command = [sys.executable, "-I", str(SCRIPT), "--check-baseline", str(self.baseline), str(new)]
+        new.write_text("com.example.FooTest.known # updated\n")
+        self.assertEqual(0, subprocess.run(command).returncode)
+        new.write_text("com.example.FooTest.regression\n")
+        self.assertEqual(1, subprocess.run(command, capture_output=True).returncode)
+
+    def test_suite_checks_methods_sdk_variants_and_baseline_coverage(self):
+        src = self.root / "app/src/test"
+        (src / "java").mkdir(parents=True)
+        (src / "test-tiers.txt").write_text("")
+        (src / "java/FooTest.kt").write_text("""package com.example
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33, 36])
+class FooTest {
+  @Test fun known() {}
+  @Test
+  @Config(sdk = [36])
+  fun fixed() {}
+}
+""")
+        log = self.root / "log"
+        log.write_text("> Task :app:testDebugUnitTest\nBUILD SUCCESSFUL in 1s\n")
+        def run(*names):
+            xml = self.reports / "TEST-com.example.FooTest.xml"
+            xml.write_text(report(*[(name, False) for name in names]))
+            return subprocess.run([sys.executable, "-I", str(SCRIPT), "--suite", "advisory",
+                                   "--baseline", str(self.baseline), "--fail-on-new",
+                                   "T", "success", str(log), str(self.reports)], cwd=self.root,
+                                  capture_output=True, text=True)
+        result = run("known", "fixed", "known[33]")
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(1, run("known", "fixed").returncode)
+        self.assertEqual(1, run("known", "fixed", "extra").returncode)
+        self.assertEqual(1, run("known", "fixed", "known[33]", "fixed").returncode)
+        self.baseline.write_text("com.example.FooTest.notRun\n")
+        self.assertEqual(1, run("known", "fixed", "known[33]").returncode)
 
 
 if __name__ == "__main__":

@@ -10,8 +10,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: android-tests-${{ github.head_ref || github.ref_name }}
+  group: android-tests-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
+
+env:
+  INSTO_MAVEN_MIRROR: '0'
+  INSTO_GEMINI_LIVE: '0'
 
 jobs:
   # Fast checks without the Android SDK: they fail in a minute instead of after the whole Gradle build.
@@ -20,6 +24,20 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - name: Check test inventory and prevent baseline growth
+        run: |
+          python3 -I scripts/android_test_inventory.py
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git show HEAD^1:app/src/test/advisory-baseline.txt > "$RUNNER_TEMP/baseline.txt"
+            python3 -I scripts/summarize-android-tests.py --check-baseline "$RUNNER_TEMP/baseline.txt" app/src/test/advisory-baseline.txt
+          fi
+      - name: Test verification scripts
+        run: |
+          python3 -I scripts/test-summarize-android-tests.py
+          bash scripts/test-test-sh.sh
+          bash scripts/test-bootstrap-dev.sh
       - name: Verify vendored VAD library checksum
         run: |
           expected=$(grep -oE 'SHA-256: `[0-9a-f]{64}`' app/libs/README.md | grep -oE '[0-9a-f]{64}')
@@ -37,9 +55,8 @@ jobs:
         working-directory: relay/insto-webpush-relay
         run: npm test
 
-  # Blocking tests, build and lint. The advisory suite runs after the gate can save its build cache.
+  # Independent runners: reuse dependency caches, always rerun the selected tests.
   test:
-    needs: checks
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -69,26 +86,18 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}-blocking
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'app/src/test/test-tiers.txt') }}-blocking
           restore-keys: robolectric-${{ runner.os }}-
-      - name: Create ephemeral debug signing key
-        run: >-
-          keytool -genkeypair -noprompt -keystore debug.keystore
-          -storepass android -keypass android -alias androiddebugkey
-          -dname 'CN=Android Debug,O=Android,C=US'
-          -keyalg RSA -keysize 2048 -validity 10000
       - name: Blocking tests, debug APK and lint
         id: blocking
-        run: |
-          set -o pipefail
-          ./gradlew --continue --stacktrace -PinstoTests=blocking testDebugUnitTest assembleDebug lintDebug 2>&1 | tee "$RUNNER_TEMP/insto-blocking.log"
-      - name: Summarize blocking tests and build
+        run: scripts/test.sh blocking
+      - name: Upload blocking test reports
         if: ${{ !cancelled() }}
-        env:
-          GRADLE_OUTCOME: ${{ steps.blocking.outcome || 'skipped' }}
-        run: |
-          python3 scripts/summarize-android-tests.py --require-results 'Blocking Android checks' "$GRADLE_OUTCOME" \
-            "$RUNNER_TEMP/insto-blocking.log" app/build/test-results/testDebugUnitTest >> "$GITHUB_STEP_SUMMARY"
+        uses: actions/upload-artifact@v5
+        with:
+          name: blocking-test-reports
+          path: app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: error
       - name: Upload verified debug APK
         if: ${{ success() && steps.blocking.outcome == 'success' }}
         uses: actions/upload-artifact@v5
@@ -102,13 +111,11 @@ jobs:
         with:
           name: android-lint-report
           path: app/build/reports/lint-results-debug.*
-          if-no-files-found: ignore
+          if-no-files-found: error
 
   # Robolectric flows and source-scanning rules. The known failures live in app/src/test/advisory-baseline.txt and do
   # not fail the job; a failure that is not there (a new regression) does. See docs/TESTING.md.
   advisory:
-    needs: test
-    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -141,31 +148,10 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.m2/repository/org/robolectric
-          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml') }}-advisory
+          key: robolectric-${{ runner.os }}-${{ hashFiles('gradle/libs.versions.toml', 'app/src/test/test-tiers.txt') }}-advisory
           restore-keys: robolectric-${{ runner.os }}-
-      - name: Create ephemeral debug signing key
-        run: >-
-          keytool -genkeypair -noprompt -keystore debug.keystore
-          -storepass android -keypass android -alias androiddebugkey
-          -dname 'CN=Android Debug,O=Android,C=US'
-          -keyalg RSA -keysize 2048 -validity 10000
-      - name: Advisory tests
-        id: advisory
-        continue-on-error: true
-        run: |
-          set -o pipefail
-          ./gradlew --continue ${{ github.ref == 'refs/heads/main' && '-PinstoCoverage' || '' }} \
-            -PinstoTests=advisory testDebugUnitTest ${{ github.ref == 'refs/heads/main' && ':app:createDebugUnitTestCoverageReport' || '' }} \
-            2>&1 | tee "$RUNNER_TEMP/insto-advisory.log"
-      - name: Summarize advisory results and fail on new regressions
-        if: ${{ !cancelled() }}
-        env:
-          GRADLE_OUTCOME: ${{ steps.advisory.outcome || 'skipped' }}
-        run: |
-          set -o pipefail
-          python3 scripts/summarize-android-tests.py --baseline app/src/test/advisory-baseline.txt --fail-on-new \
-            'Advisory tests (known failures in the baseline)' "$GRADLE_OUTCOME" \
-            "$RUNNER_TEMP/insto-advisory.log" app/build/test-results/testDebugUnitTest | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Advisory tests and baseline verification
+        run: scripts/test.sh advisory
       - name: Upload advisory test reports
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v5
@@ -173,6 +159,6 @@ jobs:
           name: advisory-test-reports
           path: |
             app/build/reports/tests/testDebugUnitTest/
-            app/build/test-results/testDebugUnitTest/
+            app/build/test-results/testDebugUnitTest/TEST-*.xml
             app/build/reports/coverage/
-          if-no-files-found: ignore
+          if-no-files-found: error

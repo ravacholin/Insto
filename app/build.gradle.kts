@@ -9,40 +9,11 @@ val robolectricTestClasses: List<String> =
     .filter { file -> file.readText().let { "RobolectricTestRunner" in it || "AndroidJUnit4" in it } }
     .map { file -> file.relativeTo(file("src/test/java")).invariantSeparatorsPath.removeSuffix(".kt") }
 
-// A small allowlist of Android flows with explicit fixtures. The rest of Robolectric remains advisory.
-// 1.71.0: the critical flows of voice, the hand-off to the agent, the keyboard, timers and stopwatches block too
-// (owner's request); each was run together and on its own before being promoted. See docs/TESTING.md.
-val criticalAndroidTestClasses = setOf(
-  "com/example/LocalTranscriptionFallbackFlowTest",
-  "com/example/PanelHistoryFlowTest",
-  // Voice: Gemini Live, Transcribe 1, the early interpretation and a doubtful transcript.
-  "com/example/GeminiLiveTranscriptionFlowTest",
-  "com/example/GeminiTranscriptionFlowTest",
-  "com/example/EarlyTranscriptionFlowTest",
-  "com/example/DoubtfulTranscriptionFlowTest",
-  // Hand-off to the agent: what a voice request sends, and what the outbox keeps on the phone.
-  "com/example/VoiceToAgentFlowTest",
-  "com/example/phone/DotSlackPersistenceFlowTest",
-  // Keyboard: the hold-to-talk key and a typed request.
-  "com/example/HotkeyHoldTrackerTest",
-  "com/example/TextDispatchIntegrationTest",
-  // Timers and stopwatches: the alarm's volume and their ongoing notifications.
-  "com/example/clock/TimerAlarmVolumeTest",
-  "com/example/phone/LiveUpdateNotificationTest",
-  // 2026-12 audit, stage 1: the pill's timer, stopwatch, microphone and hand-off to Inicio; cancelling a request in
-  // flight; and multi-step plans, which failed in main only because the test's executor hook lost the reservation.
-  // Each ran alone and the five together twice (--rerun) before being promoted. See docs/TESTING.md.
-  "com/example/PillCriticalFlowsTest",
-  "com/example/ui/AssistantSessionFlowTest",
-  "com/example/FloatingSessionTest",
-  "com/example/FloatingSessionIsolationTest",
-  "com/example/InstinctPlanFlowTest",
-)
-val advisoryTestClasses: List<String> = (robolectricTestClasses - criticalAndroidTestClasses) + listOf(
-  "com/example/TestMainDispatcherRuleTest",
-  "com/example/NoBlockingCallsInProductionTest",
-  "com/example/AndroidRegexSyntaxTest",
-)
+// Keep the exceptions in one place. The verifier checks each entry against the test sources.
+val testTiers = file("src/test/test-tiers.txt").readLines().filterNot { it.isBlank() || it.startsWith("#") }
+val criticalAndroidTestClasses = testTiers.filter { it.startsWith("blocking ") }.map { it.substringAfter(' ') }
+val advisoryTestClasses = (robolectricTestClasses - criticalAndroidTestClasses.toSet()) +
+  testTiers.filter { it.startsWith("advisory ") }.map { it.substringAfter(' ') }
 
 android {
   namespace = "com.example"
@@ -126,6 +97,10 @@ android {
           "blocking" -> it.exclude(classes(advisoryTestClasses))
           "advisory" -> it.include(classes(advisoryTestClasses))
           else -> throw GradleException("instoTests must be all, jvm, robolectric, blocking or advisory, not '$set'")
+        }
+        // Real providers require a separate, explicit evaluation. Never count a skipped network call as a test.
+        if (providers.environmentVariable("INSTO_GEMINI_LIVE").orNull != "1") {
+          it.filter.excludeTestsMatching("com.example.phone.GeminiCorpusTest.liveProviderEvaluationIsExplicitAndDoesNotExecuteCommands")
         }
         // scripts/test.sh changed: a changed file without a test of its own is not an error.
         if (providers.gradleProperty("instoLenientFilter").isPresent) it.filter.isFailOnNoMatchingTests = false
