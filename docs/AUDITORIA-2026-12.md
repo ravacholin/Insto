@@ -37,3 +37,45 @@ teléfono:
 - **Baseline.** 39 fallas conocidas: 23 esperan el WhatsApp anterior a `AgentTransport` (1.67.0) y se convierten de a
   una; 10 por investigar; 2 de UI cambiada (a confirmar); 2 de entorno; 1 obsoleta (un alias nuevo de compartir);
   1 intermitente (`FloatingContextTest.replacingContextInvalidatesAnUnconfirmedCalendar`).
+
+## Continuación desde el PR #273
+
+El [PR #273](https://github.com/ravacholin/Insto/pull/273) completó la regularización inicial de CI. La secuencia
+vigente tiene siete etapas. Cada una se verifica en un PR propio sobre el último `main`.
+
+| Etapa | Trabajo |
+| --- | --- |
+| 1 | Integridad de CI, inventario de pruebas y medición de referencia |
+| 2 | Migración de contratos de prueba a Slack, AgentTransport y Spotify |
+| 3 | Fallas de seguridad, permisos, reinicio y avisos de la pill |
+| 4 | Modelos de interfaz y ciclo de vida compartido |
+| 5 | Ejecución, reservas, resultados, recuperación y persistencia |
+| 6 | Enrutamiento, interpretación y derivación |
+| 7 | Entregas, permisos y consolidación |
+
+### Contratos actualizados en la etapa 2
+
+- La pill del agente deja `autoSendHealth` vacío. Los casos de apertura manual comprueban que el texto se prepara,
+  el borrador permanece en el panel y se producen cero entregas automáticas, incluso con evidencia incierta de un
+  envío personal de WhatsApp. La salud del envío personal sigue cubierta en `AutoSendMetricsTest`.
+- Los accesos al agente verifican el envío literal y la apertura del DM con `RecordingAgentTransport`. El selector
+  de Android ofrece también «Entender con Insto» en texto e imágenes. El enlace compartido se entrega una vez y
+  excluye su miniatura.
+- El catálogo pasa por `DotOutbox` a `FakeSlack`. Los ejemplos están marcados y el parser puede validar sus acciones
+  tras retirar la marca. Los acuses se envían al hilo correspondiente. El catálogo y los acuses excluyen las
+  credenciales. La copia para el prompt conserva la dirección y el token de bitácora.
+- El buzón se activa a partir del paquete de la notificación de Slack sin leer su contenido. Los casos v12
+  cubren la repetición de un mensaje, una operación repetida en mensajes distintos y el reintento firmado por el
+  buzón de una operación ya ejecutada por Slack.
+- La continuación de música comprueba el comando resuelto para Spotify, su tarjeta en el panel y la ausencia de
+  llamadas a Gemini y Groq. Se conserva el contexto entre aperturas hasta que el usuario lo cancela.
+
+Las 107 pruebas seleccionadas pasaron en Cloud. Se retiraron 14 de las 20 entradas de la baseline. Siete clases
+que comprueban privacidad, acceso al agente y ejecución única pasaron a `test`. El inventario espera 2.324 casos
+en `test` y 430 en `advisory`. Los seis casos pendientes corresponden a avisos de la pill (2), reactivación
+del respaldo (2), prohibiciones (1) y simulación de reinicio de un modo temporal (1).
+
+Al revisar la reactivación se encontró que `InstinctReactivation.run` registra los permisos faltantes y continúa,
+pero para activar «Recibir órdenes» consulta `fingerprint`, que devuelve `null` mientras la recepción está apagada.
+La etapa 3 debe separar la comprobación de la identidad configurada de la autorización para recibir órdenes y
+verificar los permisos especiales con un doble.

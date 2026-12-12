@@ -2,11 +2,6 @@ package com.example
 
 import android.Manifest
 import android.app.Application
-import android.app.Notification
-import android.app.PendingIntent
-import android.app.Person
-import android.app.RemoteInput
-import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import androidx.test.core.app.ApplicationProvider
@@ -26,7 +21,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** «Canal de estados» and the log on Android: WhatsApp's «Responder» is never touched with «Bitácora», and secrets stay put. */
+/** Routing of acknowledgements to Slack and the log, with credential privacy. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class InstinctLogFlowTest {
@@ -79,19 +74,6 @@ class InstinctLogFlowTest {
     InstinctLog.client = { InstinctLogClient() }
   }
 
-  private fun whatsApp(text: String): Notification {
-    val intent = PendingIntent.getBroadcast(app, 1, Intent("com.whatsapp.REPLY").setPackage(app.packageName), PendingIntent.FLAG_MUTABLE)
-    val reply = Notification.Action.Builder(null, "Responder", intent)
-      .addRemoteInput(RemoteInput.Builder("android.intent.extra.text").setLabel("Responder").build()).build()
-    val style = Notification.MessagingStyle(Person.Builder().setName("Yo").build())
-      .addMessage(text, System.currentTimeMillis(), Person.Builder().setName("Instinct").build())
-    return Notification.Builder(app, "whatsapp").setSmallIcon(android.R.drawable.ic_dialog_info)
-      .setContentTitle("Instinct").setContentText(text).setStyle(style).addAction(reply).build()
-  }
-
-  private companion object { var nextId = 120_000 }
-
-  /** Posts through the intake with a reply handle that counts every read. */
   private fun post(text: String) { SlackFlow.post(app, text) }
 
   private fun pending() = InstinctLog.outbox(app).batch(500)
@@ -104,7 +86,7 @@ class InstinctLogFlowTest {
     assertFalse(File(app.noBackupFilesDir, "instinct-proposals-ack-channel").exists())
   }
 
-  @Test fun `with Bitácora WhatsApp's Responder is never read nor used, and the events go to the outbox`() {
+  @Test fun `with Bitácora the events go to the log and no reply goes to Slack`() {
     InstinctProposalSettings(app).setChannel(InstinctAckChannel.BITACORA)
     post("Te ajusto el teléfono.\n#insto poner el volumen al 30 por ciento\n#insto llamar a Ana")
     assertTrue(sent.isEmpty())
@@ -129,7 +111,7 @@ class InstinctLogFlowTest {
     assertEquals(listOf("ok"), pending().map { it.kind })
   }
 
-  @Test fun `with WhatsApp nothing is written to the log`() {
+  @Test fun `with Slack alone nothing is written to the log`() {
     post("#insto poner el volumen al 25 por ciento")
     assertEquals(1, sent.size)
     assertTrue(pending().isEmpty())
@@ -159,21 +141,37 @@ class InstinctLogFlowTest {
     assertTrue(log.configured())
   }
 
-  @Test fun `the copy for the prompt carries the URL and token, the WhatsApp copy never does`() {
-    InstinctLogSettings(app).save(url, token)
+  @Test fun `the prompt includes local log credentials but the Slack catalog and acknowledgements omit secrets`() {
+    val mailboxKey = "fixture-mailbox-key-0123456789-abcdef"
+    assertTrue(InstinctLogSettings(app).save(url, token))
+    assertTrue(InstinctMailboxSettings(app).saveKey(mailboxKey))
     InstinctProposalSettings(app).setChannel(InstinctAckChannel.AMBOS)
-    val copy = InstinctProposalCenter.catalog(app)
-    assertTrue(copy.contains("GET $url?token=$token&since=<ISO>&limit=50"))
-    post("#insto poner el volumen al 15 por ciento")
-    sent.clear()
-    assertTrue(InstinctProposalCenter.sendCatalog(app))
-    val chat = sent.single()
-    assertFalse(chat.contains(token))
-    assertFalse(chat.contains(url))
-    assertTrue(chat.contains(InstinctCatalogLog.ASK))
-    // No acknowledgement in the chat carries them either.
-    post("#insto poner el volumen al 16 por ciento")
-    assertTrue(sent.none { it.contains(token) || it.contains(url) })
+    assertTrue(InstinctProposalCenter.catalog(app).contains("GET $url?token=$token&since=<ISO>&limit=50"))
+
+    withSlackOutbox(app) { slack, config, slackToken ->
+      InstinctProposalCenter.replySender = InstinctProposalCenter.outboxReplySender
+      assertTrue(InstinctProposalCenter.sendCatalog(app))
+      val catalog = DotOutbox.pending(app).single()
+      assertEquals(DotOutboxItem.Kind.INFO, catalog.kind)
+      assertEquals(config.channelId, catalog.channelId)
+      assertEquals(DotOutbox.Attempt.Sent, DotOutbox.sendNow(app, catalog.id))
+      val chat = slack.channel.single().text
+      assertTrue(chat.contains(InstinctCatalogLog.ASK))
+
+      // The real reply sender must also keep credentials out of the thread.
+      val order = "#insto poner el volumen al 16 por ciento"
+      val parent = slack.say(order)
+      SlackFlow.post(app, order, ts = parent.ts)
+      val ack = DotOutbox.pending(app).single()
+      assertEquals(DotOutboxItem.Kind.ACK, ack.kind)
+      assertEquals(parent.ts, ack.threadTs)
+      assertEquals(DotOutbox.Attempt.Sent, DotOutbox.sendNow(app, ack.id))
+      val reply = slack.threads.getValue(parent.ts).single().text
+      assertTrue(reply.startsWith("#insto-ok poner el volumen al 16 por ciento"))
+      for (message in listOf(chat, reply)) {
+        for (secret in listOf(url, token, mailboxKey, slackToken)) assertFalse(message.contains(secret))
+      }
+    }
   }
 
   @Test fun `draining removes only what the script accepted and records the result without content`() {

@@ -1,6 +1,6 @@
 # Pruebas de Insto
 
-El inventario determinista del 12 de diciembre de 2026 reúne 2.753 casos, incluidas las variantes de SDK.
+El inventario determinista al terminar la etapa 2 reúne 2.754 casos, incluidas las variantes de SDK.
 `python3 -I scripts/android_test_inventory.py` calcula los totales vigentes a partir de las fuentes.
 La evaluación externa de `GeminiCorpusTest` se ejecuta solo con `INSTO_GEMINI_LIVE=1` y las credenciales locales
 de ambos proveedores. La instrumentación vive en `app/src/androidTest` y queda fuera de estos totales.
@@ -80,6 +80,7 @@ El conjunto bloqueante agrega clases Android a las pruebas de lógica según `ap
 | Teclado | `HotkeyHoldTrackerTest` (la tecla de mantener para hablar), `TextDispatchIntegrationTest` (un pedido tecleado) |
 | Temporizadores y cronómetros | `TimerAlarmVolumeTest`, `LiveUpdateNotificationTest` |
 | Pill, sesión y planes (2026-12) | `PillCriticalFlowsTest`, `AssistantSessionFlowTest`, `FloatingSessionTest`, `FloatingSessionIsolationTest`, `InstinctPlanFlowTest` |
+| Acceso, privacidad y ejecución única (etapa 2) | `AutoSendHealthPanelTest`, `InstinctEntryPointsTest`, `InstinctLogFlowTest`, `InstinctMailboxFlowTest`, `InstinctProposalFlowTest`, `InstinctRoutineFlowTest`, `RemoteOperationJournalFlowTest` |
 
 Las pruebas JVM de esas áreas (`LocalTimersTest`, `LocalStopwatchTest`, `StopwatchCommandsTest`, `DotInboxRoundTest`,
 `DotOutboxSenderTest`, `AgentDeliveryRaceTest`, `ActionTraceCorrelationTest`…) ya eran bloqueantes por ser JVM.
@@ -107,7 +108,7 @@ y cualquier entrada de la baseline ausente de `advisory`. Para nuevos formatos d
 actualizá el inventario y sus pruebas. Cada clase Robolectric debe tener un archivo propio con su nombre.
 `changed` sigue siendo una selección aproximada, mientras que los filtros explícitos deben ejecutar pruebas.
 
-La baseline de `2f5b967` contiene 20 entradas. La tabla siguiente corresponde a la medición histórica de
+La baseline de `2f5b967` contenía 20 entradas. Tras actualizar los contratos de prueba de la etapa 2 quedan seis. La tabla siguiente corresponde a la medición histórica de
 `d054bea`. Las instrucciones para exigir los tres checks están en [ANDROID-CI.md](ANDROID-CI.md).
 
 Auditoría de la etapa 1 (CI de `d054bea`: 524 pruebas informativas, 64 fallas):

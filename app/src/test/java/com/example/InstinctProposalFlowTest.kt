@@ -142,7 +142,8 @@ class InstinctProposalFlowTest {
     enable()
     val audio = app.getSystemService(android.media.AudioManager::class.java)
     audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0)
-    SlackFlow.post(app, "Te bajo un poco la música.\n#insto poner el volumen al 30 por ciento")
+    val message = "Te bajo un poco la música.\n#insto-op volumen-prueba-01\n#insto poner el volumen al 30 por ciento"
+    val timestamp = SlackFlow.post(app, message)
     val max = audio.getStreamMaxVolume(android.media.AudioManager.STREAM_MUSIC)
     assertEquals(max * 30 / 100, mediaVolume())
     val done = posted().single()
@@ -151,11 +152,17 @@ class InstinctProposalFlowTest {
     // Its only action is «Deshacer» (1.14.0): the volume is a reversible state.
     assertEquals(listOf("Deshacer"), done.actions.map { it.title.toString() })
     assertEquals(InstinctProposalIntake.Diagnosis.EXECUTED, InstinctProposalIntake.lastDiagnosis)
-    // The same notification again (WhatsApp re-posting it) runs nothing more.
+    // Re-reading a Slack message or delivering the same logical operation in a new message cannot run it twice.
     audio.setStreamVolume(android.media.AudioManager.STREAM_MUSIC, 0, 0)
-    SlackFlow.post(app, "Te bajo un poco la música.\n#insto poner el volumen al 30 por ciento")
+    SlackFlow.post(app, message, ts = timestamp)
     assertEquals(0, mediaVolume())
     assertEquals(1, posted().size)
+    SlackFlow.post(app, message)
+    assertEquals(0, mediaVolume())
+    assertEquals(1, posted().size)
+    // The same text with a new operation still describes an intentional request.
+    SlackFlow.post(app, message.replace("volumen-prueba-01", "volumen-prueba-02"))
+    assertEquals(max * 30 / 100, mediaVolume())
   }
 
   @Test fun `opening another app from the background needs accessibility, otherwise it waits for Confirmar`() {
