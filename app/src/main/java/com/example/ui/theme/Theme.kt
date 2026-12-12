@@ -95,7 +95,7 @@ fun PingAssistTheme(
 ) {
   // 1.78.0: the motion profile is read once per process, before the first animation of any window is set up.
   val context = androidx.compose.ui.platform.LocalContext.current
-  androidx.compose.runtime.remember(context) { MotionProfiles.ensureLoaded(context) }
+  MotionProfiles.ensureLoaded(context)
   MaterialTheme(
     colorScheme = InstoColorScheme,
     typography = AppTypography,
