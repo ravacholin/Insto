@@ -1,7 +1,6 @@
 package com.example
 
 import android.app.Application
-import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import androidx.test.core.app.ApplicationProvider
@@ -17,6 +16,7 @@ import com.example.phone.HybridPhoneRouter
 import com.example.phone.StructuredCommandExtractor
 import com.example.speech.AudioTranscriber
 import com.example.testsupport.ConnectedAccessibility
+import com.example.testsupport.RecordingAgentTransport
 import com.example.testsupport.awaitCachedPreferences
 import com.example.testsupport.resetMainForTest
 import com.example.testsupport.setMainForTest
@@ -54,9 +54,13 @@ class InstinctChoiceAfterRejectionFlowTest {
       packageName = "com.whatsapp"; applicationInfo = ApplicationInfo().apply { packageName = "com.whatsapp" }
     })
     disconnect = ConnectedAccessibility.start(app)
+    restoreTransport = transport.install()
   }
 
-  @After fun clear() { disconnect() }
+  private val transport = RecordingAgentTransport()
+  private var restoreTransport: () -> Unit = {}
+
+  @After fun clear() { disconnect(); restoreTransport() }
 
   /** Gemini and the fallback both fail: the interpretation ends without a phone action. */
   private fun TestScope.viewModel(
@@ -87,13 +91,13 @@ class InstinctChoiceAfterRejectionFlowTest {
       assertNull("«Escuché» is only for voice", state.transcript)
       assertEquals(FloatingMode.TYPING, state.mode)
       assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(0, transport.requests)
 
       var dispatched = false
       vm.chooseInstinctSend(MainViewModel.InstinctChoice.TEXT) { dispatched = true }
       advanceUntilIdle()
-      val sent = shadowOf(app).nextStartedActivity
-      assertEquals(Intent.ACTION_VIEW, sent.action)
-      assertEquals("pedido desconocido", sent.data?.getQueryParameter("text"))
+      assertEquals(listOf("pedido desconocido"), transport.texts)
+      assertEquals(0, transport.files.size)
       assertTrue(dispatched)
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
@@ -112,10 +116,12 @@ class InstinctChoiceAfterRejectionFlowTest {
       assertEquals("pedido desconocido", editing.text)
       assertNull(editing.instinctChoice)
       assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(0, transport.requests)
 
       vm.sendFloatingText { }
       advanceUntilIdle()
-      assertEquals("pedido desconocido", shadowOf(app).nextStartedActivity.data?.getQueryParameter("text"))
+      assertEquals(listOf("pedido desconocido"), transport.texts)
+      assertEquals(0, transport.files.size)
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
@@ -144,10 +150,13 @@ class InstinctChoiceAfterRejectionFlowTest {
       assertEquals(FloatingMode.AUDIO_READY, state.mode)
       assertEquals("The audio is kept for «Enviar audio»", "original", audio.readText())
       assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(0, transport.requests)
 
       vm.chooseInstinctSend(MainViewModel.InstinctChoice.AUDIO) { }
       advanceUntilIdle()
-      assertEquals(Intent.ACTION_SEND, shadowOf(app).nextStartedActivity.action)
+      assertEquals(listOf("original"), transport.files.map { it.content })
+      assertEquals("audio/mp4", transport.files.single().mimeType)
+      assertEquals(emptyList<String>(), transport.texts)
     } finally { vm.dismissFloatingAssistant(); audio.delete(); resetMainForTest() }
   }
 }

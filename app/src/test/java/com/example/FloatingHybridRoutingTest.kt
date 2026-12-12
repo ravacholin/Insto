@@ -9,7 +9,6 @@ import android.app.Application
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
-import android.net.Uri
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.*
 import com.example.phone.*
@@ -17,6 +16,7 @@ import com.example.speech.AudioTranscriber
 import com.example.ui.*
 import com.example.data.AssistantPreferencesRepository
 import com.example.testsupport.ConnectedAccessibility
+import com.example.testsupport.RecordingAgentTransport
 import java.io.File
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
@@ -182,6 +182,8 @@ class FloatingHybridRoutingTest {
     val directory = File(app.cacheDir, "voice_notes").apply { mkdirs() }
     val file = File.createTempFile("instinct_hybrid", ".m4a", directory).apply { writeText("original bytes") }
     val disconnect = ConnectedAccessibility.start(app)
+    val transport = RecordingAgentTransport()
+    val restoreTransport = transport.install()
     val capture = object : FloatingAudioCapture {
       override val snapshot = FloatingVoiceCapture.Snapshot(VoiceSessionPolicy.State.RECORDING, 1500, .5f)
       override fun start() = Result.success(Unit)
@@ -211,14 +213,14 @@ class FloatingHybridRoutingTest {
       advanceUntilIdle()
       assertEquals(1, decisions)
       assertEquals(1, dispatched)
-      val intent = shadowOf(app).nextStartedActivity
-      assertEquals(Intent.ACTION_SEND, intent.action)
-      val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)!!
-      assertEquals("original bytes", app.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
+      // The recording itself reached the agent, once: not the transcript.
+      assertEquals(listOf("original bytes"), transport.files.map { it.content })
+      assertEquals(emptyList<String>(), transport.texts)
       vm.sendFloatingAudio { dispatched++ }
       runCurrent()
       assertEquals(1, dispatched)
-    } finally { vm.dismissFloatingAssistant(); disconnect(); file.delete(); resetMainForTest() }
+      assertEquals(1, transport.requests)
+    } finally { vm.dismissFloatingAssistant(); disconnect(); restoreTransport(); file.delete(); resetMainForTest() }
   }
 
   @Test fun clarificationRepliesStayLocalEvenWithHybridEnabled() = runTest {

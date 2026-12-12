@@ -1,14 +1,13 @@
 package com.example
 
+import com.example.testsupport.RecordingAgentTransport
 import com.example.testsupport.resetMainForTest
 import com.example.testsupport.setMainForTest
 import android.app.Application
 import android.app.KeyguardManager
-import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.graphics.Bitmap
-import android.net.Uri
 import android.os.PowerManager
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
@@ -19,7 +18,6 @@ import com.example.audio.FloatingVoiceCapture
 import com.example.audio.RecordedAudio
 import com.example.audio.VoiceSessionPolicy
 import com.example.data.AssistantPreferencesRepository
-import com.example.data.WhatsAppFlavor
 import com.example.speech.AudioTranscriber
 import com.example.testsupport.awaitCachedPreferences
 import com.example.testsupport.installGoogleClock
@@ -61,7 +59,12 @@ class FloatingScreenshotFlowTest {
     installGoogleClock(app, listOf("com.android.deskclock.action.START_STOPWATCH"))
   }
 
-  @After fun clearCapture() = ScreenCapture.clear()
+  private val transport = RecordingAgentTransport()
+  private var restoreTransport: () -> Unit = {}
+
+  @Before fun installTransport() { restoreTransport = transport.install() }
+
+  @After fun clearCapture() { ScreenCapture.clear(); restoreTransport() }
 
   @Test fun normalCommandDiscardsTheImageWithoutStagingOrSharingIt() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
@@ -107,26 +110,20 @@ class FloatingScreenshotFlowTest {
       assertEquals(FloatingMode.TYPING, vm.floatingAssistant.value.mode)
       assertEquals(instruction, vm.floatingAssistant.value.text)
       assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(0, transport.requests)
       assertFalse(ScreenshotFiles.directory(app).exists())
 
       vm.sendFloatingAttachment { handoffs++ }
       vm.sendFloatingAttachment { handoffs++ }
       advanceUntilIdle()
       assertEquals(1, handoffs)
-      val send = shadowOf(app).nextStartedActivity
-      assertEquals(Intent.ACTION_SEND, send.action)
-      assertEquals("com.whatsapp", send.`package`)
-      assertEquals("image/jpeg", send.type)
-      assertEquals(instruction, send.getStringExtra(Intent.EXTRA_TEXT))
-      assertEquals("447700900123@s.whatsapp.net", send.getStringExtra("jid"))
-      val uri = send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)!!
-      assertEquals("content", uri.scheme)
-      assertEquals(uri, send.clipData!!.getItemAt(0).uri)
-      assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
-      app.contentResolver.openInputStream(uri)!!.use { jpeg ->
-        assertEquals(0xff, jpeg.read())
-        assertEquals(0xd8, jpeg.read())
-      }
+      // One image reached the agent, with the dictated instruction as its caption, and nothing else.
+      val image = transport.files.single()
+      assertEquals("image/jpeg", image.mimeType)
+      assertEquals(instruction, image.comment)
+      assertEquals(0xff, image.bytes[0].toInt() and 0xff)
+      assertEquals(0xd8, image.bytes[1].toInt() and 0xff)
+      assertEquals(emptyList<String>(), transport.texts)
       assertTrue(bitmap.isRecycled)
       assertNull(shadowOf(app).nextStartedActivity)
     } finally { vm.dismissFloatingAssistant(); audio.delete(); resetMainForTest() }
@@ -138,26 +135,24 @@ class FloatingScreenshotFlowTest {
     val vm = MainViewModel(app, audioDispatcher = dispatcher, hybridRouter = localActionDecisions())
     try {
       saveContact()
-      withContext(Dispatchers.IO) { AssistantPreferencesRepository(app).setPreferredFlavor(WhatsAppFlavor.WHATSAPP_BUSINESS) }
-      awaitCachedPreferences(app) { it.preferredFlavor == WhatsAppFlavor.WHATSAPP_BUSINESS }
-      installWhatsApp()
       val bitmap = attach(vm)
       vm.toggleScreenshot()
       vm.updateFloatingText("Describí la imagen.")
-      vm.sendFloatingAttachment { fail("The configured WhatsApp flavor is not installed") }
+      // Slack refuses the first attempt: the capture stays selected for one explicit retry.
+      transport.refusals += "Slack no respondió."
+      vm.sendFloatingAttachment { fail("Slack refused the image") }
       advanceUntilIdle()
       assertTrue(vm.floatingAssistant.value.screenshotSelected)
       assertNotNull(vm.floatingAssistant.value.error)
       assertFalse(bitmap.isRecycled)
-      assertNull(shadowOf(app).nextStartedActivity)
-      installWhatsApp("com.whatsapp.w4b")
+      assertEquals(0, transport.requests)
       var handoffs = 0
       vm.sendFloatingAttachment { handoffs++ }
       advanceUntilIdle()
       assertEquals(1, handoffs)
-      val send = shadowOf(app).nextStartedActivity
-      assertEquals(Intent.ACTION_SEND, send?.action)
-      assertEquals("com.whatsapp.w4b", send?.`package`)
+      val image = transport.files.single()
+      assertEquals("image/jpeg", image.mimeType)
+      assertEquals("Describí la imagen.", image.comment)
 
       val next = attach(vm)
       vm.toggleScreenshot()

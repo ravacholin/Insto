@@ -14,7 +14,6 @@ import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
-import android.net.Uri
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
 import com.example.audio.*
@@ -22,6 +21,7 @@ import com.example.data.AssistantPreferencesRepository
 import com.example.phone.*
 import com.example.speech.AudioTranscriber
 import com.example.testsupport.ConnectedAccessibility
+import com.example.testsupport.RecordingAgentTransport
 import com.example.ui.MainViewModel
 import java.io.File
 import java.text.SimpleDateFormat
@@ -30,6 +30,7 @@ import java.util.Locale
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
 import org.junit.Assert.*
+import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -43,7 +44,15 @@ import org.robolectric.annotation.Config
 @Config(sdk = [33])
 class FloatingAvailabilityRegressionTest {
   private val app: Application get() = ApplicationProvider.getApplicationContext()
-  @Before fun attachProvider() { Robolectric.buildContentProvider(FileProvider::class.java).create() }
+  private val transport = RecordingAgentTransport()
+  private var restoreTransport: () -> Unit = {}
+
+  @Before fun attachProvider() {
+    Robolectric.buildContentProvider(FileProvider::class.java).create()
+    restoreTransport = transport.install()
+  }
+
+  @After fun restore() { restoreTransport() }
 
   @Test fun abrirSpotifyLaunchesTheInstalledAppWithoutWaitingForGemini() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
@@ -85,6 +94,8 @@ class FloatingAvailabilityRegressionTest {
   @Test fun aDottedClockTimeReachesTheSilenceConfirmationFromTextAndVoice() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     shadowOf(app.getSystemService(NotificationManager::class.java)).setNotificationPolicyAccessGranted(true)
+    // A temporary mode shows its restore button in a notification: without the permission the flow asks for it first.
+    shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
     val deadline = Date(System.currentTimeMillis() + 1_200_000)
     val clock = SimpleDateFormat("h.mm a", Locale.US).format(deadline)
     val request = "silenciar teléfono hasta $clock"
@@ -142,14 +153,12 @@ class FloatingAvailabilityRegressionTest {
     try {
       vm.updateFloatingText("ayudame a estudiar"); vm.sendFloatingText { sent++ }; advanceUntilIdle()
       assertEquals(1, sent)
-      val intent = shadowOf(app).nextStartedActivity
-      assertEquals("com.whatsapp", intent.`package`)
-      assertEquals("ayudame a estudiar", intent.data!!.getQueryParameter("text"))
+      assertEquals(listOf("ayudame a estudiar"), transport.texts)
       assertEquals(com.example.ui.FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       assertEquals("", vm.floatingAssistant.value.text)
       vm.sendFloatingText { sent++ }; runCurrent()
       assertEquals(1, sent)
-      assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(1, transport.requests)
     } finally { vm.dismissFloatingAssistant(); disconnect(); resetMainForTest() }
   }
 
@@ -178,8 +187,8 @@ class FloatingAvailabilityRegressionTest {
       vm.confirmFloatingAction(true) { dispatched++ }
       vm.confirmFloatingAction(true) { dispatched++ }
       advanceUntilIdle()
-      assertEquals(request, shadowOf(app).nextStartedActivity.data!!.getQueryParameter("text"))
-      assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(listOf(request), transport.texts)
+      assertEquals(0, transport.files.size)
       assertEquals(1, interpretations)
       assertEquals(1, dispatched)
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
@@ -233,13 +242,13 @@ class FloatingAvailabilityRegressionTest {
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
       assertFalse(vm.floatingAssistant.value.queryPreview)
       assertNull(vm.floatingAssistant.value.error)
-      val intent = shadowOf(app).nextStartedActivity
-      assertEquals(Intent.ACTION_SEND, intent.action)
-      val uri = intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)!!
-      assertEquals("original audio bytes", app.contentResolver.openInputStream(uri)!!.bufferedReader().use { it.readText() })
+      // The original audio reached the agent once, as the recording itself: no transcript text instead of it.
+      assertEquals(listOf("original audio bytes"), transport.files.map { it.content })
+      assertEquals("audio/mp4", transport.files.single().mimeType)
+      assertEquals(emptyList<String>(), transport.texts)
       vm.sendFloatingAudio { sent++ }; runCurrent()
       assertEquals(1, sent)
-      assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(1, transport.requests)
     } finally { vm.dismissFloatingAssistant(); disconnect(); file.delete(); resetMainForTest() }
   }
 }
