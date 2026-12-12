@@ -109,6 +109,17 @@ internal object PlaceRules {
   fun nextCheck(state: WifiState, now: Long): Long? =
     if (!state.connected && now - state.changedAt < LEAVE_MARGIN_MILLIS) state.changedAt + LEAVE_MARGIN_MILLIS else null
 
+  /**
+   * Whether the phone is on [saved] now. Off every wifi: not there. On a wifi whose name Android hides (no precise
+   * location, or Insto in the background without location «todo el tiempo»): unknown, null, so a hidden name is
+   * never read as having left the place.
+   */
+  fun onSavedWifi(onWifi: Boolean?, ssid: String?, saved: String): Boolean? = when {
+    ssid != null -> ssid == saved
+    onWifi == false -> false
+    else -> null
+  }
+
   /** «"Casa 5G"» → «Casa 5G»; Android's unknown network is no network. */
   fun ssid(raw: String?): String? = raw?.trim()?.removeSurrounding("\"")?.takeIf { it.isNotBlank() && it != "<unknown ssid>" && it.length <= 64 }
 }
@@ -179,12 +190,21 @@ internal object PlaceTriggers {
     PlaceRules.ssid(context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.ssid)
   }.getOrNull()
 
+  /** Connected to any wifi now (its name may be hidden); null when Android does not say. */
+  @Suppress("DEPRECATION")
+  fun onWifi(context: Context): Boolean? = runCatching {
+    val manager = context.applicationContext.getSystemService(android.net.ConnectivityManager::class.java) ?: return@runCatching null
+    manager.allNetworks.any { manager.getNetworkCapabilities(it)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true }
+  }.getOrNull()
+
   /** What stops a reminder at [place] from working; null when nothing does. */
   fun blocker(context: Context, place: Place): String? {
     val address = SavedPlacesRepository(context).address(place.alias)
     if (source(context, place) == WIFI && wifi(context, place) != null) {
-      if (!locationGranted(context)) return "Falta el permiso de ubicación para reconocer el wifi ${place.from}. Concedelo en Ajustes → Lugares."
+      if (!locationGranted(context)) return "Falta el permiso de ubicación precisa para reconocer el wifi ${place.from}. Concedelo en Ajustes → Lugares."
       if (!locationOn(context)) return "La ubicación del teléfono está apagada: sin ella Android no dice el nombre del wifi."
+      if (!backgroundGranted(context))
+        return "Para reconocer el wifi ${place.from} con Insto cerrado, Android pide la ubicación «todo el tiempo». Activala en Ajustes → Lugares."
       return null
     }
     if (address == null) return "Primero guardá la dirección ${place.from} o su wifi en Ajustes → Lugares."
@@ -199,11 +219,18 @@ internal object PlaceTriggers {
     val state = read(context)
     val out = HashMap<Int, Boolean>()
     val ssid = if (locationGranted(context)) currentSsid(context) else null
+    val onWifi = onWifi(context)
     for (place in Place.entries) {
       if (source(context, place) == WIFI) {
         val saved = wifi(context, place) ?: continue
         if (!locationGranted(context) || !locationOn(context)) continue
-        val wifi = PlaceRules.step(state.wifi[place], ssid == saved, now)
+        // A name Android hid is no departure: the place keeps what was last seen of it.
+        val connected = PlaceRules.onSavedWifi(onWifi, ssid, saved)
+        if (connected == null) {
+          state.wifi[place]?.let { out[place.code] = PlaceRules.present(it, now) }
+          continue
+        }
+        val wifi = PlaceRules.step(state.wifi[place], connected, now)
         state.wifi[place] = wifi
         out[place.code] = PlaceRules.present(wifi, now)
       } else state.geo[place]?.let { out[place.code] = it }

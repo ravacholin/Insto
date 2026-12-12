@@ -39,6 +39,16 @@ internal object InicioLinks {
   val forecastTomorrow: InfoAction =
     InfoAction.Run("Ver el pronóstico de mañana", WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))
 
+  /**
+   * «Clima de hoy» / «Clima de mañana» under «Tu día»: they used to only refresh the cover's lines in the background,
+   * so touching them showed nothing. They open the day's forecast card, asking the SMN again instead of the cache.
+   */
+  val refreshForecastToday: InfoAction =
+    InfoAction.Run("Clima de hoy", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), refreshWeather = true)
+
+  val refreshForecastTomorrow: InfoAction =
+    InfoAction.Run("Clima de mañana", WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW), refreshWeather = true)
+
   val reminders: InfoAction = InfoAction.ShowReminders("Ver recordatorios")
 
   /**

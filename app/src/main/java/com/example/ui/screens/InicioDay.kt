@@ -355,8 +355,10 @@ internal fun DayHeader(
       ForecastSource(shown.todayForecast, shown.tomorrowForecast, zone)
       FlowRow(horizontalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
         TextButton(onClick = shown.refreshLocal, modifier = Modifier.heightIn(min = 48.dp)) { Text("Actualizar agenda") }
-        TextButton(onClick = shown.refreshToday, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clima de hoy") }
-        TextButton(onClick = shown.refreshTomorrow, modifier = Modifier.heightIn(min = 48.dp)) { Text("Clima de mañana") }
+        TextButton(onClick = { shown.refreshToday(); onAction(InicioLinks.refreshForecastToday) },
+          modifier = Modifier.heightIn(min = 48.dp)) { Text(InicioLinks.refreshForecastToday.label) }
+        TextButton(onClick = { shown.refreshTomorrow(); onAction(InicioLinks.refreshForecastTomorrow) },
+          modifier = Modifier.heightIn(min = 48.dp)) { Text(InicioLinks.refreshForecastTomorrow.label) }
       }
     }
   }

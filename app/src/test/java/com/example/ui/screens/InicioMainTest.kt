@@ -73,6 +73,14 @@ class InicioMainTest {
     assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW), (InicioLinks.forecastTomorrow as InfoAction.Run).command)
   }
 
+  @Test fun tuDiasWeatherButtonsOpenAFreshForecastCard() {
+    val today = InicioLinks.refreshForecastToday as InfoAction.Run
+    val tomorrow = InicioLinks.refreshForecastTomorrow as InfoAction.Run
+    assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), today.command)
+    assertEquals(WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW), tomorrow.command)
+    assertTrue(today.refreshWeather && tomorrow.refreshWeather)
+  }
+
   @Test fun instrumentsSayWhatTheyAreAndWhatTouchingThemOpens() {
     val timer = NowStrip.Item("timer:1", NowStrip.Kind.TIMER, "Pasta", noon + 60_000L, totalMs = 120_000L)
     assertEquals("TEMPORIZADOR · PASTA", InicioNow.kicker(timer))
