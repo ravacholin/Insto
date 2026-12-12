@@ -47,6 +47,19 @@ class FloatingOverlayTest {
 
   @get:Rule val composeRule = createComposeRule()
 
+  private fun revealNoticeAction(tag: String): SemanticsNodeInteraction {
+    val action = composeRule.onNodeWithTag(tag)
+    val notices = composeRule.onNode(
+      SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(tag)),
+      useUnmergedTree = true,
+    )
+    repeat(10) {
+      if (action.isDisplayed()) return action
+      notices.performTouchInput { swipeUp(durationMillis = 500) }
+    }
+    throw AssertionError("$tag is outside the scrollable viewport.\n${composeRule.onRoot(useUnmergedTree = true).printToString()}")
+  }
+
   @Test fun instinctIconCallsTheDirectActionInsteadOfAutomaticRouting() {
     var instinctOpened = false
     composeRule.setContent {
@@ -114,7 +127,7 @@ class FloatingOverlayTest {
     // Let both the strip and the enclosing pill finish resizing before scrolling the expanded content.
     composeRule.mainClock.advanceTimeBy(500)
     setup.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expandido"))
-    composeRule.onNodeWithTag("overlay_enable_auto_send").performScrollTo().assertIsDisplayed().assertHasClickAction()
+    revealNoticeAction("overlay_enable_auto_send").assertHasClickAction()
   }
 
   @Test fun `text remains editable while Gemini decides but sending stays disabled`() {
@@ -205,7 +218,7 @@ class FloatingOverlayTest {
     composeRule.mainClock.advanceTimeBy(500)
     composeRule.onNodeWithTag("overlay_setup_chip").assert(hasText("2 avisos"))
     composeRule.onNodeWithTag("overlay_proposals_waiting", useUnmergedTree = true).assertExists()
-    composeRule.onNodeWithTag("overlay_manual_send").performScrollTo().assertIsDisplayed().performTouchInput { click() }
+    revealNoticeAction("overlay_manual_send").performTouchInput { click() }
     composeRule.runOnIdle { assertTrue(manual) }
   }
 
