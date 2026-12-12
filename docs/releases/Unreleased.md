@@ -1,3 +1,40 @@
+# Insto 1.75.0
+
+Versión Android 107. «Insto Carbon» sale de la pill: Inicio, Ajustes, diálogos y hojas toman sus materiales, su
+tipografía y su reloj, y Ajustes se reordena en siete categorías. La pill no cambia. Nada cambia en el ViewModel, la
+voz, el enrutamiento ni el envío al agente; las claves de Ajustes (las que abren Inicio, la voz y el Centro de salud)
+son las mismas.
+
+- **Ajustes, de una lista a un índice:** las 31 secciones ya no van en un acordeón de cinco grupos con un orden
+  heredado («Voz e IA» tenía catorce filas, entre ellas Spotify y Notas). Ahora hay un índice con siete categorías,
+  cada una una página propia: Puesta en marcha (asistente, WhatsApp, accesibilidad, panel, captura, notificaciones en
+  curso), Voz e IA (reconocimiento, respuestas, frases, sonido, horario nocturno, alarmas por voz), Agente (Slack y el
+  Dot, envío directo, propuestas), Personal (contactos, lugares, notas, recordatorios), Automatización (escenas,
+  rutinas, sugerencias proactivas, accesos directos), Servicios (clima, cómo llegar, Spotify, Omniremote, volver a la
+  navegación) y Mantenimiento (Centro de salud, copia, actividad). Dentro de cada una, lo más usado primero. La
+  categoría que tiene un aviso del Centro de salud dice «Revisar» en el índice.
+- **Búsqueda igual que antes, desde el índice:** el campo (hundido, como el de la pill) muestra los resultados y las
+  secciones que coinciden en el lugar; tocar un resultado abre su categoría con la sección desplegada y resaltada. Una
+  sección abierta desde afuera (Inicio, la voz, un arreglo del Centro de salud) abre su categoría. El gesto de volver,
+  desde una categoría, vuelve al índice.
+- **Páginas Carbon:** cada página abre con una etiqueta mono («AJUSTES · 03») sobre su título en el corte editorial de
+  la pill; el título pasa a la barra cuando se desplaza. Las filas son placas de grafito con esquinas de 20 dp, sin
+  borde ni divisor, y su contenido se despliega dentro de la misma placa; lo de adentro se va antes de que cierre. Las
+  páginas entran desde la derecha en 280 ms y la que sale se va primero. Con movimiento reducido, sin animaciones.
+- **Componentes compartidos:** `SettingsCategory`, `SettingsSection`, `SettingsGroupHeader` (mono en mayúsculas),
+  `SettingsChoices` (la opción elegida sube un gris, sin contorno) y `SettingsTopBar` toman la estética, así que la
+  pantalla de Voz e IA, Frases aprendidas y el Centro de salud cambian con ellos.
+- **Inicio:** el compositor es la pill acoplada al borde inferior: una placa de grafito con las esquinas superiores de
+  la pill, el campo hundido y el micrófono cinético (64 dp como mucho, 56 escribiendo o con un resultado) en lugar del
+  botón blanco plano. La línea de estado en mono queda como estaba. La hoja de opciones toma la manija y las esquinas
+  de la pill y su título en mono.
+- **Diálogos y hojas:** la forma `extraLarge` del tema pasa de 4 a 28 dp, la de la pill.
+- Tokens nuevos en `theme/Carbon.kt` (`InstoCarbon`, `carbonPlate`): una placa sin sombreador ni grano, para que una
+  lista de veinte filas no dibuje un shader cada una.
+
+Pruebas: `SettingsIndexTest` y `PillStatesTest` (JVM), con la compilación del módulo. No se corrieron las pruebas con
+Robolectric ni se probó en un teléfono.
+
 # Insto 1.74.0
 
 Versión Android 106. La pill nueva (#263) y su evolución, «Insto Carbon»: grafito mate, micrófono cinético, tipografía

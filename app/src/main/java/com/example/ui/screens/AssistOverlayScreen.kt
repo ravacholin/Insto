@@ -70,7 +70,6 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Replay
-import androidx.compose.material.icons.filled.Screenshot
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.AlertDialog
@@ -78,10 +77,8 @@ import com.example.ui.theme.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import com.example.ui.theme.Button
 import com.example.ui.theme.FilledTonalButton
-import com.example.ui.theme.FilledTonalIconButton
 import com.example.ui.theme.IconToggleButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import com.example.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
@@ -115,6 +112,8 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -755,101 +754,127 @@ fun AssistOverlayScreen(
           pill = !full,
         )
 
-        if (textFocused && (listening || recording)) {
-          Text(stringResource(R.string.overlay_type_or_speak), color = colors.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall)
-        }
-        // 1.66.0: Insto Main's composer says its state in one mono word over the field, with the voice's waveform.
-        if (full) InicioComposerLine(
-          ComposerState.of(phase, typed = state.text.isNotBlank(), focused = textFocused),
-          level = { floatingLevel?.value ?: state.amplitude }, reduced = reducedMotion,
-          modifier = Modifier.block(2))
-        // Always there: the keyboard is never taken away.
-        // 1.42.0: Insto's own field (Material's outlined field, built the same way) whose outline traces itself on focus.
-        run {
-          com.example.ui.components.TracedTextField(
-            value = state.text, onValueChange = onTextChange,
-            modifier = Modifier.fillMaxWidth().block(2).testTag("overlay_text_input")
-              .focusRequester(textFocusRequester)
-              .onFocusChanged {
-                val gainedFocus = it.isFocused && !textFocused
-                textFocused = it.isFocused
-                if (gainedFocus) {
-                  autoFocusConsumed = true
-                  if (!requestingAutoFocus) onTextFocus()
-                }
-              },
-            interactionSource = textInteractions,
-            moveCursorToEnd = state.focusRequest,
-            label = if (state.screenshotSelected) ({ Text(stringResource(R.string.screenshot_instruction)) }) else null,
-            supportingText = if (state.screenshotSelected) ({
-              Text(stringResource(R.string.screenshot_attached), style = MaterialTheme.typography.labelSmall,
-                modifier = Modifier.testTag("overlay_screenshot_attached"))
-            }) else null,
-            placeholder = if (state.screenshotSelected) null else ({
-              Text(if (full) stringResource(R.string.overlay_placeholder, state.contactName)
-                else stringResource(R.string.overlay_pill_placeholder))
-            }),
-            enabled = textEnabled, maxLines = 4, shape = if (full) InicioShape.hair else RoundedCornerShape(PillMetrics.FIELD_CORNER.dp),
-            // 1.74.0, Carbon: the field is cut into the slab (darker than it, shaded under its upper edge, a lip of
-            // light below). Its send arrow is gone: the circle beside it is the one send button.
-            container = if (full) Color.Transparent else PILL_WELL,
-            restOutline = if (full) null else Color.Transparent,
-            trace = if (full) com.example.ui.theme.Paper else com.example.ui.theme.Slate,
-            sunken = !full,
-            keyboardOptions = KeyboardOptions(imeAction = if (state.screenshotSelected) ImeAction.Default else ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { if (!state.screenshotSelected && canSend && !busy) onSend() }),
-          )
-        }
-        state.attachment?.let { attachment ->
-          Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(attachment.name, modifier = Modifier.weight(1f).testTag("overlay_attachment"),
-              maxLines = 2, overflow = TextOverflow.Ellipsis)
-            IconButton(onClick = onRemoveAttachment, enabled = !busy) {
-              Icon(Icons.Filled.Close, stringResource(R.string.overlay_remove_attachment))
+        // 1.75.0, Insto Carbon in Inicio: the composer is the pill docked to the bottom edge: a graphite plate with the
+        // pill's upper corners, the field cut into it and the kinetic microphone. In the pill this column changes
+        // nothing (the same 12 dp as the panel's own).
+        Column(
+          if (full) Modifier.drawBehind {
+            // Out to the screen's edges and down under the navigation bar; the panel's own clip trims it.
+            val side = 16.dp.toPx()
+            // Up to the end of what is above it (the column's 12 dp gap), never over it.
+            val top = -12.dp.toPx()
+            val shape = com.example.ui.theme.InstoCarbon.dock.createOutline(
+              androidx.compose.ui.geometry.Size(size.width + side * 2, size.height - top + 400.dp.toPx()), layoutDirection, this)
+            translate(-side, top) {
+              drawOutline(shape, androidx.compose.ui.graphics.Brush.verticalGradient(
+                0f to com.example.ui.theme.InstoCarbon.plateTop, 0.5f to com.example.ui.theme.InstoCarbon.plateBottom))
+              drawLine(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color.Transparent,
+                0.5f to com.example.ui.theme.Paper.copy(alpha = 0.11f), 1f to Color.Transparent,
+                startX = 14.dp.toPx(), endX = size.width + side * 2 - 14.dp.toPx()),
+                androidx.compose.ui.geometry.Offset(14.dp.toPx(), 0.5f),
+                androidx.compose.ui.geometry.Offset(size.width + side * 2 - 14.dp.toPx(), 0.5f), strokeWidth = 1f)
+            }
+          }.padding(top = 8.dp) else Modifier,
+          verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+          if (textFocused && (listening || recording)) {
+            Text(stringResource(R.string.overlay_type_or_speak), color = colors.onSurfaceVariant,
+              style = MaterialTheme.typography.labelSmall)
+          }
+          // 1.66.0: Insto Main's composer says its state in one mono word over the field, with the voice's waveform.
+          if (full) InicioComposerLine(
+            ComposerState.of(phase, typed = state.text.isNotBlank(), focused = textFocused),
+            level = { floatingLevel?.value ?: state.amplitude }, reduced = reducedMotion,
+            modifier = Modifier.block(2))
+          // Always there: the keyboard is never taken away.
+          // 1.42.0: Insto's own field (Material's outlined field, built the same way) whose outline traces itself on focus.
+          run {
+            com.example.ui.components.TracedTextField(
+              value = state.text, onValueChange = onTextChange,
+              modifier = Modifier.fillMaxWidth().block(2).testTag("overlay_text_input")
+                .focusRequester(textFocusRequester)
+                .onFocusChanged {
+                  val gainedFocus = it.isFocused && !textFocused
+                  textFocused = it.isFocused
+                  if (gainedFocus) {
+                    autoFocusConsumed = true
+                    if (!requestingAutoFocus) onTextFocus()
+                  }
+                },
+              interactionSource = textInteractions,
+              moveCursorToEnd = state.focusRequest,
+              label = if (state.screenshotSelected) ({ Text(stringResource(R.string.screenshot_instruction)) }) else null,
+              supportingText = if (state.screenshotSelected) ({
+                Text(stringResource(R.string.screenshot_attached), style = MaterialTheme.typography.labelSmall,
+                  modifier = Modifier.testTag("overlay_screenshot_attached"))
+              }) else null,
+              placeholder = if (state.screenshotSelected) null else ({
+                Text(if (full) stringResource(R.string.overlay_placeholder, state.contactName)
+                  else stringResource(R.string.overlay_pill_placeholder))
+              }),
+              enabled = textEnabled, maxLines = 4, shape = RoundedCornerShape(PillMetrics.FIELD_CORNER.dp),
+              // 1.74.0, Carbon: the field is cut into the slab (darker than it, shaded under its upper edge, a lip of
+              // light below). Its send arrow is gone: the circle beside it is the one send button.
+              // 1.75.0: Inicio's field is the same well, in the composer's plate.
+              container = PILL_WELL,
+              restOutline = Color.Transparent,
+              trace = com.example.ui.theme.Slate,
+              sunken = true,
+              keyboardOptions = KeyboardOptions(imeAction = if (state.screenshotSelected) ImeAction.Default else ImeAction.Send),
+              keyboardActions = KeyboardActions(onSend = { if (!state.screenshotSelected && canSend && !busy) onSend() }),
+            )
+          }
+          state.attachment?.let { attachment ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+              Text(attachment.name, modifier = Modifier.weight(1f).testTag("overlay_attachment"),
+                maxLines = 2, overflow = TextOverflow.Ellipsis)
+              IconButton(onClick = onRemoveAttachment, enabled = !busy) {
+                Icon(Icons.Filled.Close, stringResource(R.string.overlay_remove_attachment))
+              }
             }
           }
-        }
 
-        InputRow(
-          modifier = Modifier.block(2),
-          state = state,
-          busy = busy,
-          recording = recording,
-          listening = listening,
-          canSend = canSend,
-          reducedMotion = reducedMotion,
-          onAttach = { focus.clearFocus(); keyboard?.hide(); onAttach() },
-          onScreenshot = onScreenshot,
-          onMicrophone = { focus.clearFocus(); keyboard?.hide(); onMicrophone() },
-          onSend = onSend,
-          onCancelBusy = onCancelBusy,
-          micAnchor = lightAnchor,
-          pill = !full,
-          pillFocus = pillFocus,
-          micMotion = micMotion,
-          micLevel = voiceLight,
-          successKey = successKey,
-          errorKey = errorKey,
-          suggestions = if (!full && suggesting) ({
-            SuggestionsRow(
-              examples = state.examples.ifEmpty { com.example.ui.LiveExamples.fallback },
-              onOpenCatalog = extras.onOpenCatalog,
-              learnedPhrases = learnedPhrases,
-              habits = state.habits,
-              onHabit = onHabit,
-              onMuteHabit = onMuteHabit,
-              onSnoozeHabit = onSnoozeHabit,
-              reducedMotion = reducedMotion,
-              onOpenRecent = onOpenRecent,
-              quiet = true,
-              onPick = { phrase ->
-                onTextFocus()
-                onTextChange(phrase)
-              },
-            )
-          }) else null,
-        )
+          InputRow(
+            modifier = Modifier.block(2),
+            state = state,
+            busy = busy,
+            recording = recording,
+            listening = listening,
+            canSend = canSend,
+            reducedMotion = reducedMotion,
+            onAttach = { focus.clearFocus(); keyboard?.hide(); onAttach() },
+            onScreenshot = onScreenshot,
+            onMicrophone = { focus.clearFocus(); keyboard?.hide(); onMicrophone() },
+            onSend = onSend,
+            onCancelBusy = onCancelBusy,
+            micAnchor = lightAnchor,
+            // 1.75.0: Inicio takes the pill's input row and kinetic microphone, a size smaller.
+            compactCircle = full,
+            pillFocus = pillFocus,
+            micMotion = micMotion,
+            micLevel = voiceLight,
+            successKey = successKey,
+            errorKey = errorKey,
+            suggestions = if (!full && suggesting) ({
+              SuggestionsRow(
+                examples = state.examples.ifEmpty { com.example.ui.LiveExamples.fallback },
+                onOpenCatalog = extras.onOpenCatalog,
+                learnedPhrases = learnedPhrases,
+                habits = state.habits,
+                onHabit = onHabit,
+                onMuteHabit = onMuteHabit,
+                onSnoozeHabit = onSnoozeHabit,
+                reducedMotion = reducedMotion,
+                onOpenRecent = onOpenRecent,
+                quiet = true,
+                onPick = { phrase ->
+                  onTextFocus()
+                  onTextChange(phrase)
+                },
+              )
+            }) else null,
+          )
+        }
       }
       }
     }
@@ -1653,11 +1678,15 @@ private fun InputRow(
   onCancelBusy: () -> Unit = {},
   /** 1.49.0: the microphone, wherever it is, is where the voice light rises from. */
   micAnchor: com.example.ui.theme.VoiceLightAnchor? = null,
-  /** 1.74.0: the pill's layout: [suggestions] above, the small tools on the left, the kinetic microphone on the right. */
-  pill: Boolean = false,
+  /**
+   * 1.74.0: the pill's layout: [suggestions] above, the small tools on the left, the kinetic microphone on the right.
+   * 1.75.0: Inicio's too (the flat white button is gone).
+   */
   suggestions: (@Composable () -> Unit)? = null,
   /** Insto Carbon (1.74.0): who leads ([PillFocus]) sizes the circle and steps the tools back under a result. */
   pillFocus: PillFocus = PillFocus.VOICE,
+  /** 1.75.0, Inicio: the circle at most [PillMetrics.CIRCLE_DOCKED] dp, so the docked composer stays low. */
+  compactCircle: Boolean = false,
   micMotion: MicMotion = MicMotion.REST,
   /** The voice light's smoothed level, read only while drawing. */
   micLevel: androidx.compose.runtime.State<Float>? = null,
@@ -1668,109 +1697,63 @@ private fun InputRow(
   // The microphone becomes «Enviar» once there is written text.
   val showMic = state.text.isBlank() || state.screenshotSelected
   val role = primaryRole(state, canSend)
-  if (pill) {
-    val tools by animateFloatAsState(if (pillFocus == PillFocus.RESULT) 0.55f else 1f,
-      tween(PillMotion.RESIZE), label = "pill_tools")
-    Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-      // The editorial suggestions over the small tools, beside the circle: the row is never taller than they are.
-      Column(Modifier.weight(1f)) {
-        suggestions?.invoke()
-        Row(Modifier.graphicsLayer { alpha = tools }, verticalAlignment = Alignment.CenterVertically) {
-          if (!state.screenshotSelected) {
-            IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
-              Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach), tint = MaterialTheme.colorScheme.onSurface)
-            }
+  val tools by animateFloatAsState(if (pillFocus == PillFocus.RESULT) 0.55f else 1f,
+    tween(PillMotion.RESIZE), label = "pill_tools")
+  Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    // The editorial suggestions over the small tools, beside the circle: the row is never taller than they are.
+    Column(Modifier.weight(1f)) {
+      suggestions?.invoke()
+      Row(Modifier.graphicsLayer { alpha = tools }, verticalAlignment = Alignment.CenterVertically) {
+        if (!state.screenshotSelected) {
+          IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
+            Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach), tint = MaterialTheme.colorScheme.onSurface)
           }
-          IconToggleButton(
-            checked = state.screenshotSelected,
-            onCheckedChange = { onScreenshot() },
-            enabled = state.screenshotSelected || state.canSelectScreenshot,
-            modifier = Modifier.size(48.dp).testTag("overlay_screenshot"),
-          ) {
-            Icon(Icons.Filled.CropSquare, stringResource(when {
-              state.screenshotSelected -> R.string.screenshot_remove
-              state.screenshotAvailable -> R.string.screenshot_add
-              else -> R.string.screenshot_unavailable
-            }), tint = when {
-              state.screenshotSelected -> MaterialTheme.colorScheme.primary
-              state.screenshotAvailable -> MaterialTheme.colorScheme.onSurfaceVariant
-              else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-            })
+        }
+        IconToggleButton(
+          checked = state.screenshotSelected,
+          onCheckedChange = { onScreenshot() },
+          enabled = state.screenshotSelected || state.canSelectScreenshot,
+          modifier = Modifier.size(48.dp).testTag("overlay_screenshot"),
+        ) {
+          Icon(Icons.Filled.CropSquare, stringResource(when {
+            state.screenshotSelected -> R.string.screenshot_remove
+            state.screenshotAvailable -> R.string.screenshot_add
+            else -> R.string.screenshot_unavailable
+          }), tint = when {
+            state.screenshotSelected -> MaterialTheme.colorScheme.primary
+            state.screenshotAvailable -> MaterialTheme.colorScheme.onSurfaceVariant
+            else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+          })
+        }
+        Spacer(Modifier.weight(1f))
+        if (state.mode == FloatingMode.SENDING) {
+          TextButton(onClick = onCancelBusy, modifier = Modifier.height(48.dp).testTag("overlay_cancel_busy")) {
+            Text(stringResource(R.string.overlay_cancel_busy), color = MaterialTheme.colorScheme.onSurfaceVariant)
           }
-          Spacer(Modifier.weight(1f))
-          if (state.mode == FloatingMode.SENDING) {
-            TextButton(onClick = onCancelBusy, modifier = Modifier.height(48.dp).testTag("overlay_cancel_busy")) {
-              Text(stringResource(R.string.overlay_cancel_busy), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-          }
-          // 1.74.0: while capturing, the circle is the microphone (its ring or wave), so no small one beside it.
-          if (showMic && role != PrimaryRole.TALK && role != PrimaryRole.DONE) {
-            IconButton(onClick = onMicrophone, enabled = micEnabled,
-              modifier = Modifier.size(48.dp).voiceLightOrigin(micAnchor).testTag("overlay_microphone")) {
-              Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone))
-            }
+        }
+        // 1.74.0: while capturing, the circle is the microphone (its ring or wave), so no small one beside it.
+        if (showMic && role != PrimaryRole.TALK && role != PrimaryRole.DONE) {
+          IconButton(onClick = onMicrophone, enabled = micEnabled,
+            modifier = Modifier.size(48.dp).voiceLightOrigin(micAnchor).testTag("overlay_microphone")) {
+            Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone))
           }
         }
       }
-      val (label, icon) = primaryButton(role, com.example.phone.AgentIdentity.current)
-      val talk = role == PrimaryRole.TALK
-      KineticMic(
-        label = label, icon = icon,
-        enabled = if (talk) micEnabled else canSend && !busy,
-        motion = micMotion, level = micLevel, diameter = pillFocus.circle.dp, reducedMotion = reducedMotion,
-        tag = if (talk) "overlay_microphone" else "overlay_send_button",
-        onClick = if (talk) onMicrophone else onSend,
-        // The light rises from the circle while it is the microphone: to talk, or «Listo» while capturing.
-        modifier = if (talk || role == PrimaryRole.DONE) Modifier.voiceLightOrigin(micAnchor) else Modifier,
-        successKey = successKey, errorKey = errorKey,
-      )
     }
-  }
-  if (pill) return
-  // One block for the opening cascade (1.42.0); the same 12 dp as the panel's column between its two rows.
-  Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-      horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-      if (!state.screenshotSelected) {
-        IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
-          Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach))
-        }
-      }
-      IconToggleButton(
-        checked = state.screenshotSelected,
-        onCheckedChange = { onScreenshot() },
-        enabled = state.screenshotSelected || state.canSelectScreenshot,
-        modifier = Modifier.size(48.dp).testTag("overlay_screenshot"),
-      ) {
-        Icon(Icons.Filled.Screenshot, stringResource(when {
-          state.screenshotSelected -> R.string.screenshot_remove
-          state.screenshotAvailable -> R.string.screenshot_add
-          else -> R.string.screenshot_unavailable
-        }), tint = when {
-          state.screenshotSelected -> MaterialTheme.colorScheme.primary
-          state.screenshotAvailable -> MaterialTheme.colorScheme.onSurfaceVariant
-          else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-        })
-      }
-      Spacer(Modifier.weight(1f))
-      // Busy: the request can always be stopped, so a slow step never leaves the panel stuck.
-      if (state.mode == FloatingMode.SENDING) {
-        OutlinedButton(onClick = onCancelBusy, shape = MaterialTheme.shapes.small,
-          modifier = Modifier.height(48.dp).testTag("overlay_cancel_busy")) {
-          Text(stringResource(R.string.overlay_cancel_busy))
-        }
-      }
-      // With the microphone as the primary button, the small one would only repeat it.
-      if (showMic && role != PrimaryRole.TALK) {
-        FilledTonalIconButton(
-          onClick = onMicrophone, enabled = micEnabled,
-          modifier = Modifier.size(48.dp).voiceLightOrigin(micAnchor).testTag("overlay_microphone"),
-        ) { Icon(Icons.Filled.Mic, stringResource(R.string.overlay_microphone)) }
-      }
-      if (role == PrimaryRole.TALK) PrimaryButton(role, enabled = micEnabled, busy = false, reducedMotion, onMicrophone,
-        modifier = Modifier.voiceLightOrigin(micAnchor))
-      else PrimaryButton(role, enabled = canSend && !busy, busy = busy, reducedMotion, onSend)
-    }
+    val (label, icon) = primaryButton(role, com.example.phone.AgentIdentity.current)
+    val talk = role == PrimaryRole.TALK
+    KineticMic(
+      label = label, icon = icon,
+      enabled = if (talk) micEnabled else canSend && !busy,
+      motion = micMotion, level = micLevel,
+      diameter = (if (compactCircle) minOf(pillFocus.circle, PillMetrics.CIRCLE_DOCKED) else pillFocus.circle).dp,
+      reducedMotion = reducedMotion,
+      tag = if (talk) "overlay_microphone" else "overlay_send_button",
+      onClick = if (talk) onMicrophone else onSend,
+      // The light rises from the circle while it is the microphone: to talk, or «Listo» while capturing.
+      modifier = if (talk || role == PrimaryRole.DONE) Modifier.voiceLightOrigin(micAnchor) else Modifier,
+      successKey = successKey, errorKey = errorKey,
+    )
   }
 }
 
@@ -1799,41 +1782,6 @@ private fun primaryButton(role: PrimaryRole, agent: String): Pair<String, ImageV
   PrimaryRole.RETRY -> stringResource(R.string.overlay_button_retry) to Icons.Filled.Replay
   PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send, agent) to Icons.AutoMirrored.Filled.Send
   PrimaryRole.SEND -> stringResource(R.string.overlay_button_send) to Icons.AutoMirrored.Filled.Send
-}
-
-@Composable
-private fun PrimaryButton(
-  role: PrimaryRole,
-  enabled: Boolean,
-  busy: Boolean,
-  reducedMotion: Boolean,
-  onClick: () -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val (label, icon) = primaryButton(role, com.example.phone.AgentIdentity.current)
-  Button(onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.small,
-    modifier = modifier.height(48.dp).testTag(if (role == PrimaryRole.TALK) "overlay_microphone" else "overlay_send_button")) {
-    // Label and icon roll over vertically when the button changes job (talk, send, done, retry).
-    AnimatedContent(
-      targetState = Triple(label, icon, busy),
-      transitionSpec = {
-        if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None using PanelSizeTransform(clip = true)
-        else (slideInVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) { it } + fadeIn()) togetherWith
-          (slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it } + fadeOut()) using
-          PanelSizeTransform(clip = true)
-      },
-      contentKey = { (shownLabel, _, shownBusy) -> shownLabel to shownBusy },
-      label = "overlay_primary_button",
-    ) { (shownLabel, shownIcon, shownBusy) ->
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        // Working: the EXECUTING rail in the button's own ink, never a spinner (1.40.1). Still with reduced motion.
-        if (shownBusy) PhaseGlyph(AssistPhase.EXECUTING, size = 18.dp, color = LocalContentColor.current)
-        else Icon(shownIcon, null, modifier = Modifier.size(18.dp))
-        Spacer(Modifier.width(8.dp))
-        Text(shownLabel, style = MaterialTheme.typography.labelLarge)
-      }
-    }
-  }
 }
 
 /** The chip under a result the model resolved (1.40.0). A long press: «No preguntar por esto». */

@@ -55,14 +55,17 @@ private val InstoColorScheme =
     onErrorContainer = Signal,
   )
 
-/** Esquinas casi rectas: lo justo para que el borde no se vea dentado. */
+/**
+ * Esquinas casi rectas: lo justo para que el borde no se vea dentado. 1.75.0 (Insto Carbon): lo que flota sobre la
+ * app (diálogos, hojas) toma las esquinas de la pill.
+ */
 val AppShapes =
   Shapes(
     extraSmall = RoundedCornerShape(0.dp),
     small = RoundedCornerShape(0.dp),
     medium = RoundedCornerShape(2.dp),
     large = RoundedCornerShape(2.dp),
-    extraLarge = RoundedCornerShape(4.dp),
+    extraLarge = RoundedCornerShape(28.dp),
   )
 
 /** El toque de la casa (1.42.0): uno solo, compartido, para que nada lo vuelva a crear en cada recomposición. */
