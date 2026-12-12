@@ -923,6 +923,10 @@
       "solo_lectura": true
     },
     {
+      "orden": "estado de operación <id>",
+      "solo_lectura": true
+    },
+    {
       "orden": "ver planes",
       "solo_lectura": true
     },
@@ -1010,7 +1014,7 @@
       }
     ]
   },
-  "hash": "aa1ee3ab720867f0bf39d0b03a4b5ba87b7bb0e793bf896d0f9e9571fdc12a35",
+  "hash": "04f6ff7d2d24c51686e372248fa5dc51d3671a65c73580a268f73e17ea94094b",
   "horas_de_silencio": null,
   "integraciones": {
     "appfunctions": "sin proveedor autorizado",
@@ -1054,6 +1058,16 @@
     "regla_dias_max": 30,
     "reglas_contextuales": 12,
     "rutina_pasos_max": 6
+  },
+  "operacion": {
+    "consulta": "estado de operación <id>",
+    "id": "[A-Za-z0-9][A-Za-z0-9_-]{7,63}",
+    "linea": "#insto-op <id>",
+    "regla": "Id de operación (opcional, recomendado si podés reintentar): agregá al mensaje, o a las líneas firmadas de una orden del buzón, una sola línea \"#insto-op <id>\" con un id tuyo de 8 a 64 letras, números, guiones o guiones bajos (por ejemplo un UUID). Insto toma cada id una sola vez, venga por Slack o por el buzón: si reintentás por la otra vía con el mismo id y las mismas órdenes, no se repite. Un id ya usado con otras órdenes se rechaza sin ejecutar nada, y una línea \"#insto-op\" mal formada rechaza el mensaje. Antes de reintentar, preguntá «estado de operación <id>» (o mirá la bitácora): si dice «incierta», no la mandes de nuevo. El id no reemplaza la firma, la autorización ni las confirmaciones.",
+    "transportes": [
+      "slack",
+      "buzón"
+    ]
   },
   "plan_json": {
     "action": "{capability, params, fallback?: {capability,params}, eventFrom?: id de calendar_query}",
@@ -1131,7 +1145,7 @@
     "rutinas que no están habilitadas",
     "varias acciones juntas fuera de un plan"
   ],
-  "protocolo": "Protocolo Insto v11",
+  "protocolo": "Protocolo Insto v12",
   "reglas": [
     "Para algo que depende de un momento del día o del teléfono, preferí dejar un disparador antes que vigilar el estado y mandar la orden después.",
     "Si no estás seguro de una forma o de si va a quedar esperando, probala antes con \"probar <orden>\"."
@@ -1161,5 +1175,5 @@
   },
   "rutinas": [],
   "version_insto": "1.35.0",
-  "version_protocolo": 11
+  "version_protocolo": 12
 }

@@ -114,7 +114,7 @@ class InstinctLogFlowTest {
     assertEquals("poner el volumen al 30 por ciento", events[0].order)
     assertEquals("esa acción no está permitida por este canal.", events[1].detail)
     assertTrue(events.all { it.message.matches(Regex("[0-9a-f]{12}")) && it.message == events[0].message })
-    assertTrue(events.all { it.protocol == "Protocolo Insto v11" })
+    assertTrue(events.all { it.protocol == "Protocolo Insto v12" })
     assertEquals(0, scheduled)
     assertTrue(InstinctLogSettings(app).save(url, token))
     assertTrue(scheduled > 0)

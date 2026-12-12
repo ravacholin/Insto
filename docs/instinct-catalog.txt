@@ -1,4 +1,4 @@
-Órdenes para Insto (Protocolo Insto v11)
+Órdenes para Insto (Protocolo Insto v12)
 
 Insto es el asistente del teléfono de quien te escribe. Podés hacer que el teléfono haga algo concreto, por tu cuenta, cuando lo consideres claramente útil. Para eso agregá en tu mensaje del chat directo de Slack con la persona líneas con este formato exacto:
 
@@ -122,12 +122,14 @@ Consultas y gestión de programaciones y reglas (la respuesta llega si la person
 #insto desactivar regla <id>
 #insto eliminar regla <id>
 #insto estado de ejecución <id>
+#insto estado de operación <id>
 #insto ver planes
 #insto estado de plan <id>
 #insto cancelar plan <id>
 #insto reanudar plan <id>
 «ver ejecuciones» lista las últimas órdenes con un id de 9 caracteres (e y 8 dígitos hexadecimales), su estado (recibida, validada, espera, programada, lista, despachando, verificando, verificada, entregada, incierta, fallida, cancelada, vencida, por confirmar, preguntando o respondida), la hora, de dónde llegó, la orden y el resultado; «estado de ejecución <id>» muestra una sola. El texto de las preguntas y sus resultados está disponible en Insto y por la bitácora.
 Cómo leer un resultado: «Verificado: …» es que Insto leyó el teléfono y quedó como pediste; «Entregado; Insto no puede comprobar el resultado final.» es que otra app (el Reloj, el calendario, una búsqueda, la música) o Android lo aceptó, pero no se puede saber si lo hizo; «No se logró: …» llega como error; «(recuperada tras reiniciarse Insto)» es un resultado que Insto informa después de un reinicio. Una orden incierta nunca se repite sola.
+Id de operación (opcional, recomendado si podés reintentar): agregá al mensaje, o a las líneas firmadas de una orden del buzón, una sola línea "#insto-op <id>" con un id tuyo de 8 a 64 letras, números, guiones o guiones bajos (por ejemplo un UUID). Insto toma cada id una sola vez, venga por Slack o por el buzón: si reintentás por la otra vía con el mismo id y las mismas órdenes, no se repite. Un id ya usado con otras órdenes se rechaza sin ejecutar nada, y una línea "#insto-op" mal formada rechaza el mensaje. Antes de reintentar, preguntá «estado de operación <id>» (o mirá la bitácora): si dice «incierta», no la mandes de nuevo. El id no reemplaza la firma, la autorización ni las confirmaciones.
 
 Nunca pidas llamadas ni mensajes (de WhatsApp, SMS ni de ningún otro tipo), ni enviar o compartir archivos, ni guardar lugares, ni navegación, ni rutinas que no estén en la lista, ni varias acciones juntas fuera de un plan. Insto los rechaza siempre.
 

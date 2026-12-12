@@ -121,7 +121,8 @@ object InstinctMailboxSignature {
 
   private fun validLines(lines: List<String>): Boolean {
     if (lines.size !in 1..InstinctProposalProtocol.MAX_LINES * 3) return false
-    if (lines.any(InstinctStructuredPlan::isWireLine) && lines.size > InstinctProposalProtocol.MAX_LINES) return false
+    // 1.74.0: the `#insto-op` line (signed with the rest) does not count against a structured plan's lines.
+    if (lines.any(InstinctStructuredPlan::isWireLine) && lines.count { !RemoteOperation.isLine(it) } > InstinctProposalProtocol.MAX_LINES) return false
     var bytes = 0
     for (line in lines) {
       if (line.length > InstinctStructuredPlan.MAX_LINE_BYTES || line.any { it == '\n' || it == '\r' }) return false

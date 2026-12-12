@@ -633,6 +633,7 @@ object InstinctProposalCenter {
     ProposalCheck.QueryKind.PLAN_CANCEL -> runCatching { InstinctPlanEngine.cancel(context, argument.orEmpty()) }.getOrDefault(JOURNAL_UNREADABLE)
     ProposalCheck.QueryKind.PLAN_RESUME -> runCatching { InstinctPlanEngine.resume(context, argument.orEmpty()) }.getOrDefault(JOURNAL_UNREADABLE)
     ProposalCheck.QueryKind.EXECUTION_STATUS -> runCatching { InstinctExecutionQueries.status(context, argument.orEmpty(), showQuestions) }.getOrDefault(JOURNAL_UNREADABLE)
+    ProposalCheck.QueryKind.OPERATION_STATUS -> runCatching { InstinctExecutionQueries.operation(context, argument.orEmpty(), showQuestions) }.getOrDefault(JOURNAL_UNREADABLE)
   }
 
   /** «probar»'s own brake (1.18.0): 20 every 10 minutes. Never the anti-loop one, never the trust ledger. */

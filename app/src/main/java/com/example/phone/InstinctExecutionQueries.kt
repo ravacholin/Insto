@@ -15,6 +15,13 @@ object InstinctExecutionQueries {
       else records.joinToString(" | ") { ExecutionText.line(it, now, false, ::clock) }
   }
 
+  /** 1.74.0: «estado de operación <id>»: how it came, when, and each of its executions; or that Insto never got it. */
+  fun operation(context: Context, id: String, showQuestion: Boolean = true): String {
+    val found = InstinctExecutions.journal(context).operation(id)
+    val now = InstinctExecutionJournal.clock()
+    return ExecutionText.operation(id, found?.first, found?.second.orEmpty(), now, showQuestion, ::clock)
+  }
+
   fun status(context: Context, shortId: String, showQuestion: Boolean = true): String {
     val short = ExecutionIds.parseShort(shortId) ?: return "«$shortId» no es un id de ejecución: son 8 caracteres de «ver ejecuciones»."
     val row = InstinctExecutions.journal(context).byShort(short)

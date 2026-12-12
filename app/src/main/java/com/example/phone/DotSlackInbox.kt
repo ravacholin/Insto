@@ -236,7 +236,10 @@ object DotSlackInbox {
         is DotInboxFilter.Decision.Drop -> diagnoseDrop(decision.why)
         is DotInboxFilter.Decision.Accept -> {
           // Admitted first: a failure to record it leaves the state where it was.
-          if (!admit(app, SlackThread(config.channelId, candidate.thread ?: message.ts), message.ts, decision.orders)) {
+          // 1.74.0: the operation id of Protocolo Insto v12, shared with the mailbox ([RemoteOperation]).
+          val lines = SlackText.plain(message.text).lines()
+          if (!admit(app, SlackThread(config.channelId, candidate.thread ?: message.ts), message.ts, decision.orders,
+              RemoteOperation.id(lines), RemoteOperation.malformed(lines), RemoteOperation.identity(config))) {
             return failed(app, SlackError(SlackError.JOURNAL))
           }
           accepted++
@@ -299,14 +302,23 @@ object DotSlackInbox {
    * One accepted message of the agent: journal first, then the same validation, autonomy, brake and execution as
    * any order, with [ProposalSource.SLACK]. False only when the journal could not record it.
    */
-  internal fun admit(app: Context, thread: SlackThread, ts: String, orders: List<String>): Boolean {
+  internal fun admit(app: Context, thread: SlackThread, ts: String, orders: List<String>, operation: String? = null,
+    malformed: Boolean = false, identity: String = RemoteOperation.identity(null)): Boolean {
     val reply = SlackThread(thread.channel, thread.ts)
     val messageId = "slack:${thread.channel}:$ts".lowercase()
     val logMessage = InstinctLogEvents.messageId(sha256(messageId))
     val records = try {
-      when (val admission = InstinctExecutions.journal(app).admit(messageId, ExecutionTransport.SLACK, orders, logMessage)) {
+      val journal = InstinctExecutions.journal(app)
+      if (malformed) {
+        // Claimed so it is never read again; nothing runs, and only the log hears why (no message to the channel).
+        if (journal.claimIds(listOf(messageId), ExecutionTransport.SLACK).isNotEmpty()) refuse(app, RemoteOperation.MALFORMED_DETAIL, logMessage)
+        return true
+      }
+      val key = operation?.let { RemoteOperation.key(it, orders, identity) }
+      when (val admission = journal.admit(messageId, ExecutionTransport.SLACK, orders, logMessage, operation = key)) {
         is InstinctExecutionJournal.Admission.Admitted -> admission.records
-        else -> { InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.DUPLICATE); return true }
+        is InstinctExecutionJournal.Admission.Conflict -> { refuse(app, RemoteOperation.conflictDetail(admission.operation), logMessage); return true }
+        InstinctExecutionJournal.Admission.Repeated -> { InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.DUPLICATE); return true }
       }
     } catch (_: Throwable) {
       InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.FAILED, InstinctProposalIntake.JOURNAL_FAILED)
@@ -314,5 +326,11 @@ object DotSlackInbox {
     }
     InstinctProposalIntake.onSlack(app, records, logMessage, reply)
     return true
+  }
+
+  /** A refused operation id: diagnosed, and the log hears why. Never a message to the channel (it would wake the Dot). */
+  private fun refuse(app: Context, detail: String, logMessage: String) {
+    InstinctProposalIntake.diagnose(InstinctProposalIntake.Diagnosis.DUPLICATE)
+    InstinctLog.enqueue(app, listOf(AckEntry(AckKind.ERROR, "", detail, informative = true)), logMessage)
   }
 }
