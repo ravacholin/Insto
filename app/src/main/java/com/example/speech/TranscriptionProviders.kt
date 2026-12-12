@@ -43,6 +43,9 @@ enum class TranscriptionProvider(val id: String, val label: String) {
 object TranscriptionHealth {
   const val GEMINI = "ai.transcription_gemini"
   const val GEMINI_LIVE = "ai.transcription_gemini_live"
+  /** The active tests ([TranscriptionHealthProbe]) that verify [GEMINI] and [GEMINI_LIVE] with the real model. */
+  const val GEMINI_TEST = "ai.transcription_gemini.test"
+  const val GEMINI_LIVE_TEST = "ai.transcription_gemini_live.test"
   const val GROQ = "ai.transcription"
   const val LOCAL = "voice.local_transcription"
 

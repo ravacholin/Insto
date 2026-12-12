@@ -47,7 +47,8 @@ internal object HealthFixes {
   private val exactAlarms = setOf("system.exact_alarms", "insto_timer", "insto_alarm", "clock.insto")
   private val accessibility = setOf("system.accessibility", "whatsapp.autosend", "screen.capture")
   private val gemini = setOf("ai.gemini", "ai.llm", "ai.breaker", com.example.speech.TranscriptionHealth.GEMINI,
-    com.example.speech.TranscriptionHealth.GEMINI_LIVE)
+    com.example.speech.TranscriptionHealth.GEMINI_LIVE, com.example.speech.TranscriptionHealth.GEMINI_TEST,
+    com.example.speech.TranscriptionHealth.GEMINI_LIVE_TEST)
   private val credentials = setOf(HealthCode.CREDENTIAL_MISSING, HealthCode.CREDENTIAL_UNREADABLE,
     HealthCode.CREDENTIAL_REJECTED, HealthCode.QUOTA, HealthCode.MODEL, HealthCode.SCOPES)
 

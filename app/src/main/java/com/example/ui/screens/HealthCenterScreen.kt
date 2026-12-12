@@ -330,7 +330,11 @@ private fun IssueCard(
       if (first.consecutiveFailures > 1) Text("Falló ${first.consecutiveFailures} veces seguidas.", style = MaterialTheme.typography.bodySmall)
       Row(verticalAlignment = Alignment.CenterVertically) {
         fix?.let { Button(onClick = { onFix(it) }, enabled = idle || it !is HealthFix.Repair) { Text(it.label) } }
-        checks[first.id]?.let { spec -> TextButton(enabled = idle, onClick = { onCheck(spec) }) { Text("Comprobar") } }
+        // The active test that verifies this function, when there is one: a key or permission check cannot disprove
+        // a failure seen while using it, so «Comprobar» would keep showing the failure even with the function working.
+        (checks.values.firstOrNull { it.verifies == first.id } ?: checks[first.id])?.let { spec ->
+          TextButton(enabled = idle, onClick = { onCheck(spec) }) { Text("Comprobar") }
+        }
       }
     }
   }

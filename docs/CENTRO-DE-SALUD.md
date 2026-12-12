@@ -11,7 +11,9 @@ responden sin abrirla.
    comprobar, apagadas por vos) y la hora de la última comprobación. Botones: **Arreglar lo que se pueda**,
    **Diagnóstico completo** y **Probar IA**.
 2. **Para revisar**: los avisos vigentes agrupados por área (`HealthArea`). Cada uno tiene su botón de arreglo y
-   «Comprobar».
+   «Comprobar». Si la función tiene una prueba activa (`HealthCheck.verifies`), «Comprobar» corre esa prueba (con
+   el aviso de lo que consume) y no el chequeo de solo lectura: un chequeo de clave o de permiso no puede desmentir
+   una falla vista al usar la función, así que la dejaba en rojo aunque la función ya anduviera.
 3. **Desactivadas por vos** (plegado): funciones apagadas en Ajustes. No son avisos.
 4. **Funciones** (plegado, por área): todo lo que funciona o todavía no se comprobó. Una fila «con limitaciones» que
    tiene arreglo (por ejemplo, la ubicación todo el tiempo) muestra su botón ahí.
@@ -77,6 +79,23 @@ Cuando la persona vuelve de otra pantalla, se comprueban otra vez las filas afec
 
 Nunca abre pantallas ni concede nada por su cuenta. Tampoco toca los planificadores con efectos laterales:
 `InstinctScheduler.rearm` marcaría como inciertas órdenes en curso, así que solo corre al arrancar.
+
+## Pruebas de transcripción con Gemini
+
+«Transcripción · Gemini Transcribe 1» y «Transcripción · Gemini Transcribe Live 1» solo leen la clave; su estado real
+sale del uso (cada falla se anota aunque después otro motor transcriba). Para comprobarlos de verdad están
+**«Probar Gemini Transcribe 1»** (`ai.transcription_gemini.test`) y **«Probar Gemini Transcribe Live 1»**
+(`ai.transcription_gemini_live.test`), pruebas activas (`HealthEffect.RESOURCE`, hasta 30 s) que verifican esos
+chequeos (`TranscriptionHealthProbe`):
+
+- Mandan al modelo real, con la clave de Gemini, una frase corta de voz sintética («avisame en diez minutos», PCM
+  mono de 16 kHz en `assets/health/transcription-sample.pcm`). Transcribe 1 la recibe codificada en AAC como una
+  grabación del panel; Live, en frames de 20 ms con `activityStart`/`activityEnd`, como el micrófono.
+- Cuenta que el modelo respondió, no lo que entendió: un texto o una respuesta vacía es «verificada». Solo fallan con
+  un problema del proveedor (clave, cuota, modelo no disponible, red, demora). Live tiene 10 s para el texto
+  definitivo, más que un pedido: se prueba que responda, no su latencia.
+- No tocan los circuitos, los contadores ni los diagnósticos de transcripción; no guardan el audio ni el texto. Con
+  Gemini apagado quedan como «desactivadas por vos».
 
 ## «Desactivada por vos»
 

@@ -239,7 +239,8 @@ poco tiempo de interpretación. Su valor está en la pista de fin del habla.
   conexión», «Live · primer texto parcial», «Live · fin del habla a texto definitivo» y «Transcripción · Gemini
   Live / Gemini Transcribe 1 / Groq» (p50/p95 por día) para comparar la latencia total por motor.
 - Centro de salud: chequeo nuevo **«Transcripción · Gemini Transcribe Live 1»** (`ai.transcription_gemini_live`). Cada
-  falla de Live se registra ahí aunque después otro motor transcriba.
+  falla de Live se registra ahí aunque después otro motor transcriba. «Probar Gemini Transcribe Live 1» manda una frase
+  de muestra al modelo real y, si responde, lo marca verificado ([CENTRO-DE-SALUD.md](CENTRO-DE-SALUD.md)).
 - Contadores diarios: definitivas, vacías, desconexiones y cuotas de Live, y grabaciones que pasaron de Live a la
   cadena (frecuencia de respaldo). Desde 1.72.0 también se cuentan cortes adelantados, esperas alargadas y
   preinterpretaciones usadas y descartadas. Las demoras de finalización («tiempo agotado») siguen en `LiveStats` y en
