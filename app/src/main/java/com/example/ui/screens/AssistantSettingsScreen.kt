@@ -189,7 +189,7 @@ internal fun AssistantSettingsScreen(
   // first, then the voice, the agent, what Insto knows about you, what runs by itself, the outside services and,
   // last, maintenance. Inside each one, the most used first.
   val groups = listOf(
-    SettingsGroup("start", "Puesta en marcha", "Asistente, accesibilidad, panel y captura", listOfNotNull(
+    SettingsGroup("start", "Puesta en marcha", "Asistente, accesibilidad, panel, apariencia y captura", listOfNotNull(
       SettingsEntry(SettingsKeys.ASSISTANT, "Asistente predeterminado",
         if (system.isDefaultAssistant) "Asistente: Insto activo" else "Asistente: sin elegir") {
         SettingsDescription(
@@ -229,6 +229,10 @@ internal fun AssistantSettingsScreen(
       SettingsEntry("panel", "Panel",
         if (prefs.confirmHold) "Mantener para confirmar: activo" else "Mantener para confirmar: desactivado") {
         PanelSettingsSection(prefs)
+      },
+      // 1.78.0, Carbon Interaction: the motion profile.
+      SettingsEntry("appearance", "Apariencia", "Movimiento: ${com.example.ui.theme.rememberMotionProfile().title}") {
+        AppearanceSettingsSection()
       },
       SettingsEntry("screen", screenTitle, screenStatus) {
         ScreenshotSettingsSection()
@@ -653,7 +657,7 @@ private fun SettingsGroupCard(
 ) {
   val shape = com.example.ui.theme.InstoCarbon.card
   Row(
-    modifier.fillMaxWidth().clip(shape).carbonPlate(shape)
+    modifier.fillMaxWidth().clip(shape).carbonPlate(shape, interactive = true)
       .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
       .semantics(mergeDescendants = true) { if (attention) stateDescription = "Requiere atención" }
       .heightIn(min = 88.dp).padding(start = 20.dp, end = 12.dp, top = 16.dp, bottom = 16.dp),
@@ -678,6 +682,28 @@ private fun SettingsGroupCard(
     }
     Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = com.example.ui.theme.Ash)
   }
+}
+
+/**
+ * Apariencia (1.78.0): the three motion profiles in Carbon's segmented selector, what the chosen one does, and, when
+ * Android's animations are off, that Insto stays still whatever is chosen here.
+ */
+@Composable
+private fun AppearanceSettingsSection() {
+  val context = LocalContext.current
+  val profile = com.example.ui.theme.rememberMotionProfile()
+  val androidStill = com.example.ui.theme.rememberReducedMotion()
+  SettingsDescription("La misma estética con más o menos movimiento. Se aplica a toda la app y al panel.")
+  com.example.ui.components.CarbonSegmented(
+    options = com.example.ui.theme.MotionProfile.entries,
+    selected = profile,
+    onSelect = { com.example.ui.theme.MotionProfiles.set(context, it) },
+    label = { it.title.removePrefix("Carbon ") },
+    tag = { "appearance_motion_${it.key}" },
+  )
+  Text(profile.title, style = MaterialTheme.typography.titleSmall)
+  SettingsDescription(profile.summary)
+  if (androidStill) SettingsDescription("Android tiene las animaciones desactivadas: Insto no se mueve, sea cual sea el perfil.")
 }
 
 @Composable

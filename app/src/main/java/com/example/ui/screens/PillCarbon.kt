@@ -85,6 +85,7 @@ import com.example.ui.theme.Graphite
 import com.example.ui.theme.Ink
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.Paper
+import com.example.ui.CarbonActivity
 import kotlin.math.PI
 import kotlin.math.sin
 
@@ -95,15 +96,15 @@ import kotlin.math.sin
 
 /** The pill's own clock: openings, resizes and reveals between 120 and 280 ms, on the house curves. */
 internal object PillMotion {
-  /** The pill rises, grows from 0.96 and settles: [InstoMotion.Emphasized]. */
-  const val OPEN = 280
+  /** The pill rises, grows from 0.96 and settles: [InstoMotion.Emphasized]. 1.78.0: at the profile's pace. */
+  val OPEN: Int get() = InstoMotion.scaled(280)
   /** How far it rises while it opens (dp). */
   const val OPEN_RISE = 24f
   /** A change of height, a vertical reveal, the circle's change of size. */
-  const val RESIZE = InstoMotion.Medium
+  val RESIZE: Int get() = InstoMotion.Medium
   /** What leaves before the slab: the content is gone at this fraction of the exit. */
   const val CONTENT_EXIT = 0.6f
-  /** The microphone: an error's inversion holds this long between its way in and out. */
+  /** The microphone: an error's inversion holds this long between its way in and out (never shortened: it says). */
   const val INVERT_HOLD = 360
   /** One turn of the processing arc. */
   const val ARC_TURN = 1100
@@ -183,6 +184,9 @@ private val SLAB_GRAIN_AGSL = """
 """.trimIndent()
 
 /**
+ * 1.78.0, Carbon Alive: the edge follows [activity] ([CarbonEdge]): the voice, transcribing, interpreting, working on
+ * the phone, sending to the agent, waiting for you, verifying, confirmed or unconfirmed each have their geometry.
+ *
  * The kinetic microphone (1.74.0), the pill's primary button: a white circle whose job ([label], [icon]) is always the
  * one it shows, and whose edge says what Insto is doing ([motion]):
  * - [MicMotion.REST]: solid, still; nothing runs.
@@ -209,13 +213,17 @@ internal fun KineticMic(
   modifier: Modifier = Modifier,
   successKey: Any? = null,
   errorKey: Any? = null,
+  /** 1.78.0, Carbon Alive: what the edge draws; null derives it from [motion] (rest, listening, working). */
+  activity: CarbonActivity? = null,
 ) {
   val interactions = remember { MutableInteractionSource() }
   val pressed by interactions.collectIsPressedAsState()
   val size by animateDpAsState(diameter, if (reducedMotion) tween(0) else
     tween(PillMotion.RESIZE, easing = InstoMotion.Emphasized), label = "pill_mic_size")
-  val press by animateFloatAsState(if (pressed && !reducedMotion) 0.94f else 1f,
-    tween(InstoMotion.Short, easing = InstoMotion.Emphasized), label = "pill_mic_press")
+  // 1.78.0: as deep as the profile's press (0.94 in Fluid), on the house spring.
+  val profile = com.example.ui.theme.rememberMotionProfile()
+  val press by animateFloatAsState(if (pressed && !reducedMotion) (1f - (1f - profile.pressScale) * 2.4f).coerceAtLeast(0.91f) else 1f,
+    InstoMotion.settle(stiffness = 1_400f), label = "pill_mic_press")
   // At rest a circle that can do nothing dims whole. While Insto listens or works the circle stays white (it is what is
   // going on) and only its icon steps back when its job is not available yet («Listo» before there is audio).
   val dim by animateFloatAsState(if (enabled || motion != MicMotion.REST) 1f else 0.38f,
@@ -248,11 +256,8 @@ internal fun KineticMic(
 
   Box(modifier.size(size), contentAlignment = Alignment.Center) {
     // The edge: outside the circle, never clipped by it (the pill's 16 dp margin holds it).
-    when (motion) {
-      MicMotion.LISTENING -> ListeningRing(level, reducedMotion)
-      MicMotion.PROCESSING -> ProcessingArc(reducedMotion)
-      else -> Unit
-    }
+    CarbonEdge(activity ?: CarbonActivity.ofMotion(motion), level, reducedMotion,
+      calm = reducedMotion || !com.example.ui.theme.rememberMotionProfile().loops)
     Canvas(Modifier.fillMaxSize()) {
       val h = halo.value
       if (h <= 0f || h >= 1f) return@Canvas
@@ -305,6 +310,43 @@ internal fun KineticMic(
 }
 
 /**
+ * Carbon Alive (1.78.0): the edge outside the circle, one geometry per [CarbonActivity], never clipped by it (the pill's
+ * 16 dp margin holds it). One edge at a time, crossfaded over [InstoMotion.Short]; a looping edge owns its clock only
+ * while it is composed, so at rest nothing runs. With calm motion ([calm]) each loop holds its still form, which is
+ * still unlike the others: the states are told by their shape, not only by their movement. The listening ring follows
+ * the voice in every profile; only reduced motion ([reduced]) stills it.
+ */
+@Composable
+private fun CarbonEdge(activity: CarbonActivity, level: State<Float>?, reduced: Boolean, calm: Boolean) {
+  androidx.compose.animation.Crossfade(activity, animationSpec = tween(if (reduced) 0 else InstoMotion.Short),
+    label = "pill_edge") { shown ->
+    when (shown) {
+      CarbonActivity.LISTENING -> ListeningRing(level, reduced)
+      CarbonActivity.TRANSCRIBING -> TranscribingDial(calm)
+      CarbonActivity.INTERPRETING -> InterpretingArcs(calm)
+      CarbonActivity.EXECUTING -> ProcessingArc(calm)
+      CarbonActivity.SENDING -> SendingWake(calm)
+      CarbonActivity.AWAITING -> AwaitingOutline(calm)
+      CarbonActivity.VERIFYING -> VerifyingRing(calm)
+      CarbonActivity.CONFIRMED -> ConfirmedRing(calm)
+      CarbonActivity.UNCERTAIN -> UncertainRing()
+      CarbonActivity.AVAILABLE, CarbonActivity.ERROR -> Unit
+    }
+  }
+}
+
+/** One clock from 0 to 1 every [period] ms while composed, or null (the still form) when [calm]. */
+@Composable
+private fun edgeClock(calm: Boolean, period: Int, label: String): State<Float>? =
+  if (calm) null else rememberInfiniteTransition(label = label).animateFloat(0f, 1f,
+    infiniteRepeatable(tween(period, easing = LinearEasing), RepeatMode.Restart), label = "${label}_t")
+
+/** The edge's radius: [EDGE_GAP] outside the circle. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.edgeRadius(): Float = size.minDimension / 2f + EDGE_GAP.dp.toPx()
+
+private const val EDGE_GAP = 5f
+
+/**
  * Listening: a 1.5 dp ring a few dp outside the circle. With the voice it moves out by up to 6 dp and brightens from
  * 0.22 to 0.8; silent, it rests close. Reduced motion: still, at rest.
  */
@@ -318,11 +360,138 @@ private fun ListeningRing(level: State<Float>?, reduced: Boolean) {
   }
 }
 
-/** Working: a 2 dp arc that runs round the circle's edge, its length breathing; still, a quarter at the top, reduced. */
+/**
+ * Transcribing: sixteen short ticks round the circle, lit one after the other clockwise like a line being written; a
+ * directional sweep, not a spinner. Still: every other tick lit.
+ */
 @Composable
-private fun ProcessingArc(reduced: Boolean) {
-  val t = if (reduced) null else rememberInfiniteTransition(label = "pill_arc").animateFloat(0f, 1f,
-    infiniteRepeatable(tween(PillMotion.ARC_TURN, easing = LinearEasing), RepeatMode.Restart), label = "pill_arc_t")
+private fun TranscribingDial(calm: Boolean) {
+  val t = edgeClock(calm, TRANSCRIBE_PERIOD, "pill_dial")
+  Canvas(Modifier.fillMaxSize()) {
+    val p = t?.value
+    val r = edgeRadius()
+    val tick = 3.dp.toPx()
+    val stroke = 1.5.dp.toPx()
+    for (i in 0 until DIAL_TICKS) {
+      val a = (i / DIAL_TICKS.toFloat()) * 2f * PI.toFloat() - PI.toFloat() / 2f
+      val lit = if (p == null) (if (i % 2 == 0) 0.8f else 0.2f) else {
+        val head = p * DIAL_TICKS
+        val behind = ((head - i) + DIAL_TICKS) % DIAL_TICKS
+        (1f - behind / (DIAL_TICKS * 0.6f)).coerceIn(0.15f, 1f)
+      }
+      val dir = Offset(kotlin.math.cos(a), sin(a))
+      drawLine(Paper.copy(alpha = lit), center + dir * r, center + dir * (r + tick), strokeWidth = stroke,
+        cap = StrokeCap.Butt)
+    }
+  }
+}
+
+private const val DIAL_TICKS = 16
+private const val TRANSCRIBE_PERIOD = 1_200
+
+/** Interpreting: two arcs that turn the opposite way to each other, a long and a short one. Still: top and bottom. */
+@Composable
+private fun InterpretingArcs(calm: Boolean) {
+  val t = edgeClock(calm, PillMotion.ARC_TURN + 500, "pill_twin")
+  Canvas(Modifier.fillMaxSize()) {
+    val p = t?.value
+    val r = edgeRadius()
+    val box = Size(r * 2, r * 2)
+    val tl = Offset(center.x - r, center.y - r)
+    val stroke = Stroke(1.5.dp.toPx(), cap = StrokeCap.Round)
+    drawCircle(Paper.copy(alpha = 0.1f), radius = r, style = Stroke(1.dp.toPx()))
+    val a = if (p == null) -120f else p * 360f - 90f
+    val b = if (p == null) 60f else -p * 360f + 90f
+    drawArc(Paper, a, 70f, useCenter = false, topLeft = tl, size = box, style = stroke)
+    drawArc(Paper.copy(alpha = 0.55f), b, 32f, useCenter = false, topLeft = tl, size = box, style = stroke)
+  }
+}
+
+/**
+ * Sending to the agent: waves that leave the circle and rise as they open and fade, one after another: the request is
+ * on its way out. Nothing turns round the circle (that is the phone working). Still: two rings, the outer one higher.
+ */
+@Composable
+private fun SendingWake(calm: Boolean) {
+  val t = edgeClock(calm, SEND_PERIOD, "pill_wake")
+  Canvas(Modifier.fillMaxSize()) {
+    val p = t?.value
+    val r = size.minDimension / 2f
+    val reach = 14.dp.toPx()
+    val rise = 6.dp.toPx()
+    val stroke = Stroke(1.5.dp.toPx())
+    val waves = if (p == null) floatArrayOf(0.25f, 0.75f) else floatArrayOf(p, (p + 0.5f) % 1f)
+    waves.forEach { k ->
+      val eased = InstoMotion.Emphasized.transform(k)
+      val alpha = if (p == null) 0.6f - 0.3f * k else (1f - k) * 0.75f
+      drawCircle(Paper.copy(alpha = alpha), radius = r + 3.dp.toPx() + reach * eased,
+        center = Offset(center.x, center.y - rise * eased), style = stroke)
+    }
+  }
+}
+
+private const val SEND_PERIOD = 1_400
+
+/** Awaiting you: a ring that breathes slowly with a point at the top, nothing turns. Still: half bright. */
+@Composable
+private fun AwaitingOutline(calm: Boolean) {
+  val t = edgeClock(calm, AWAIT_PERIOD, "pill_await")
+  Canvas(Modifier.fillMaxSize()) {
+    val p = t?.value
+    val r = edgeRadius()
+    val k = if (p == null) 0.5f else 0.5f - 0.5f * kotlin.math.cos(2f * PI.toFloat() * p)
+    drawCircle(Paper.copy(alpha = 0.25f + 0.45f * k), radius = r, style = Stroke(1.5.dp.toPx()))
+    drawCircle(Paper, radius = 2.dp.toPx(), center = Offset(center.x, center.y - r))
+  }
+}
+
+private const val AWAIT_PERIOD = 1_800
+
+/** Verifying: a dashed ring that turns slowly, Android is being asked. Still: the dashed ring. */
+@Composable
+private fun VerifyingRing(calm: Boolean) {
+  val t = edgeClock(calm, VERIFY_PERIOD, "pill_verify")
+  Canvas(Modifier.fillMaxSize()) {
+    val r = edgeRadius()
+    val dash = 2f * PI.toFloat() * r / 24f
+    val turn = (t?.value ?: 0f) * 360f
+    drawContext.transform.rotate(turn, center)
+    drawCircle(Paper.copy(alpha = 0.8f), radius = r,
+      style = Stroke(1.5.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(
+        floatArrayOf(dash * 0.5f, dash * 0.5f))))
+    drawContext.transform.rotate(-turn, center)
+  }
+}
+
+private const val VERIFY_PERIOD = 2_400
+
+/** Confirmed: the ring closes once round the circle and settles, faint; finite. Still: closed. */
+@Composable
+private fun ConfirmedRing(calm: Boolean) {
+  val closed = remember { Animatable(if (calm) 1f else 0f) }
+  LaunchedEffect(Unit) { closed.animateTo(1f, tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) }
+  Canvas(Modifier.fillMaxSize()) {
+    val r = edgeRadius()
+    val k = closed.value
+    drawArc(Paper.copy(alpha = 0.9f - 0.55f * k), -90f, 360f * k, useCenter = false,
+      topLeft = Offset(center.x - r, center.y - r), size = Size(r * 2, r * 2), style = Stroke(1.5.dp.toPx()))
+  }
+}
+
+/** Unconfirmed: an open ring, still, with its gap where a check would have closed. Neither success nor error. */
+@Composable
+private fun UncertainRing() {
+  Canvas(Modifier.fillMaxSize()) {
+    val r = edgeRadius()
+    drawArc(Paper.copy(alpha = 0.5f), -20f, 290f, useCenter = false,
+      topLeft = Offset(center.x - r, center.y - r), size = Size(r * 2, r * 2), style = Stroke(1.5.dp.toPx()))
+  }
+}
+
+/** Working on the phone: a 2 dp arc that runs round the circle's edge, its length breathing; still, a quarter at the top. */
+@Composable
+private fun ProcessingArc(calm: Boolean) {
+  val t = edgeClock(calm, PillMotion.ARC_TURN, "pill_arc")
   Canvas(Modifier.fillMaxSize()) {
     val p = t?.value
     val inset = -5.dp.toPx()

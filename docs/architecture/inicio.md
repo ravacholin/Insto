@@ -265,3 +265,21 @@ una consulta en vuelo, recreación, permisos de un solo uso, reclamo concurrente
 del SMN, búsqueda, filtros, navegación a 360 dp con fuente al 130 %, deshacer y regresiones de cronómetro,
 temporizadores, notificaciones, teclado y captura. Pasaron `assembleDebug` y `lintDebug`. El APK debug 1.63.0
 (`versionCode 93`) verificó su firma v2 con `apksigner`.
+
+## 1.78.0, Insto Carbon 2.0
+
+Ver [`docs/CARBON.md`](../CARBON.md) para materiales, estados y perfiles. En Inicio:
+
+- **Encabezado progresivo.** `InicioTopBar.headerProgress` (0 → 1 en los primeros 160 dp de desplazamiento, 1 en las
+  otras pestañas) pasa el reloj de tinta secundaria a primaria y lo agranda hasta 1,125× desde la izquierda. Se lee al
+  dibujar: el desplazamiento no recompone la barra.
+- **Densidad adaptable (`InicioDensity`).** Hasta 10 filas, 40 dp entre secciones y 12 entre filas; hasta 18, 32 dp;
+  más, 24 y 8 dp.
+- **Reordenamiento animado.** Las filas de `InicioList` usan `animateItem` (aparece en `Medium`, se acomoda con
+  `InstoMotion.settle`, se va en `Short`); las claves son las mismas, así que la posición de lectura se conserva cuando
+  llegan actualizaciones. Sin animación con movimiento reducido.
+- **Estado en las filas.** AHORA y las decisiones muestran su `CarbonActivity` (enviando, esperando, sin confirmar).
+- **Descartar con gesto.** El deslizamiento resiste pasado el 55 % del ancho, vibra al cruzar el 40 % y el fondo
+  «Descartar» se invierte a Paper; la acción de TalkBack «Descartar» sigue igual.
+- **Compositor.** La línea superior del dock se ilumina con el foco del teclado o una confirmación pendiente y muestra
+  un barrido mientras hay actividad. No cambia el manejo del teclado ni los insets.

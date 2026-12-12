@@ -230,7 +230,15 @@ fun InicioScreen(
     layout = PanelLayout.FULL,
     fullHeader = {
       Box(Modifier.inicioExpand(motion, reduced).padding(horizontal = LocalInicioGutter.current)) {
+        val hoyList = lists[InicioTab.INICIO.ordinal]
+        val coverHeight = with(androidx.compose.ui.platform.LocalDensity.current) { CLOCK_HANDOFF.toPx() }
         InicioTopBar(
+          // 1.78.0: how far Hoy's cover has gone under the bar (1 on the other tabs, which have no cover); read while
+          // drawing, so scrolling recomposes nothing.
+          headerProgress = {
+            if (pager.currentPage != InicioTab.INICIO.ordinal || hoyList.firstVisibleItemIndex > 0) 1f
+            else (hoyList.firstVisibleItemScrollOffset / coverHeight).coerceIn(0f, 1f)
+          },
           searching = searching,
           query = query,
           onQuery = { query = it },
@@ -355,6 +363,7 @@ private fun rememberMissedCount(visible: Boolean, resumed: Int): Int {
 
 @Composable
 private fun InicioTopBar(
+  headerProgress: () -> Float,
   searching: Boolean,
   query: String,
   onQuery: (String) -> Unit,
@@ -411,7 +420,7 @@ private fun InicioTopBar(
           modifier = Modifier.weight(1f).testTag("inicio_search_field"))
         IconButton(onClick = onCloseSearch) { InstoGlyphs.Close("Cerrar la búsqueda") }
       } else {
-        InicioClock(clock, Modifier.weight(1f))
+        InicioClock(clock, headerProgress, reduced, Modifier.weight(1f))
         IconButton(onClick = onSearch, modifier = Modifier.testTag("inicio_search")) {
           InstoGlyphs.Search("Buscar", tint = InicioInk.secondary)
         }
@@ -440,15 +449,39 @@ private fun CollapseHandle(motion: PanelMotion, reduced: Boolean) {
   }
 }
 
-/** The time in mono where «Insto» was (1.64.0); TalkBack reads «Insto, son las 18:05». Only this recomposes. */
+/**
+ * The time in mono where «Insto» was (1.64.0); TalkBack reads «Insto, son las 18:05». Only this recomposes.
+ *
+ * 1.78.0 (Inicio Editorial): the clock takes over from the cover. While the day's monumental number is on screen the
+ * clock is a quiet secondary readout; as the cover goes under the bar ([progress], 0 to 1) it grows by an eighth from
+ * its left edge and turns to the primary ink, so the page always has one headline. Drawn only (two layers crossfade);
+ * still, in the secondary ink, with reduced motion.
+ */
 @Composable
-private fun InicioClock(clock: State<Long>, modifier: Modifier) {
+private fun InicioClock(clock: State<Long>, progress: () -> Float, reduced: Boolean, modifier: Modifier) {
   val shown = InicioText.clock(clock.value, ZoneId.systemDefault())
-  Text(shown, style = MaterialTheme.typography.labelLarge.copy(fontFamily = com.example.ui.theme.JetBrainsMono),
-    color = InicioInk.secondary,
-    modifier = modifier.testTag("inicio_clock")
-      .clearAndSetSemantics { contentDescription = InicioText.clockDescription(shown) })
+  val style = MaterialTheme.typography.labelLarge.copy(fontFamily = com.example.ui.theme.JetBrainsMono)
+  Box(modifier.testTag("inicio_clock")
+    .clearAndSetSemantics { contentDescription = InicioText.clockDescription(shown) }
+    .graphicsLayer {
+      if (reduced) return@graphicsLayer
+      val k = InstoMotion.Emphasized.transform(progress())
+      val scale = 1f + CLOCK_GROWTH * k
+      scaleX = scale
+      scaleY = scale
+      transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+    }) {
+    Text(shown, style = style, color = InicioInk.secondary,
+      modifier = Modifier.graphicsLayer { alpha = if (reduced) 1f else 1f - progress() })
+    if (!reduced) Text(shown, style = style, color = InicioInk.primary,
+      modifier = Modifier.graphicsLayer { alpha = progress() })
+  }
 }
+
+/** How much the clock grows once it leads (1.78.0). */
+private const val CLOCK_GROWTH = 0.125f
+/** How much of the cover has to go under the bar for the clock to lead. */
+private val CLOCK_HANDOFF = 160.dp
 
 /**
  * 1.64.0: once HOY's front page leaves the view, a fixed line under the tabs keeps the day («Jue 10 · 28° · 2 en
@@ -553,6 +586,9 @@ private fun InicioList(
     }
     marked = null
   }
+  // 1.78.0: the air between sections follows how much the tab holds ([InicioDensity]).
+  val sectionGap = InicioDensity.sectionGap(rows.items.size).dp
+  val rowGap = InicioDensity.rowGap(rows.items.size).dp
   LazyColumn(
     Modifier.fillMaxSize().scrollFade(list),
     state = list,
@@ -562,6 +598,9 @@ private fun InicioList(
       bottom = InicioSpacing.section),
   ) {
     itemsIndexed(rows.items, key = { _, row -> row.key }, contentType = { _, row -> row.type }) { index, row ->
+      // 1.78.0: a row whose place changes (a decision that rises, AHORA that appears above) travels there on the
+      // profile's spring, and one that comes or goes fades, so the page reorders in view instead of jumping. The list
+      // keeps the row being read by its key, so an update above it does not move what is under the eye.
       val reveal = remember(cascade, row.key, showSections) {
         showSections && row.cascade && index < Cascade.MAX_DELAYED && revealed.add(row.key)
       }
@@ -572,8 +611,12 @@ private fun InicioList(
       val nextStarts = rows.items.getOrNull(index + 1)?.starts ?: false
       Box(
         Modifier.fillMaxWidth()
-          .padding(top = if (row.starts && index > 0) InicioSpacing.section else 0.dp,
-            bottom = if (row.gap && !nextStarts) InicioSpacing.row else 0.dp)
+          .then(if (reduced) Modifier else Modifier.animateItem(
+            fadeInSpec = tween(InstoMotion.Medium, easing = InstoMotion.Emphasized),
+            placementSpec = InstoMotion.settle(stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow),
+            fadeOutSpec = tween(InstoMotion.Short, easing = InstoMotion.Exit)))
+          .padding(top = if (row.starts && index > 0) sectionGap else 0.dp,
+            bottom = if (row.gap && !nextStarts) rowGap else 0.dp)
           .then(if (reveal) Modifier.cascadeIn(cascade, index) else Modifier)
           .then(if (row.cascade && !showSections) Modifier.graphicsLayer { alpha = 0f } else Modifier)
           .drawBehind { if (marked == row.key && !reduced) drawRect(highlight, alpha = tint.value) },

@@ -174,6 +174,6 @@ private const val WORD_STEP_MS = 30
 /** Words that come in one by one; the rest come in together. */
 internal const val REVEAL_MAX_WORDS = 20
 /** The latest a piece starts, so the phrase is whole by about 600 ms. */
-internal const val REVEAL_LAST_START_MS = 600 - InstoMotion.Medium
+internal const val REVEAL_LAST_START_MS = 600 - InstoMotion.MEDIUM_MS
 /** How far a word rises as it comes in. */
 private val WORD_RISE = 4.dp

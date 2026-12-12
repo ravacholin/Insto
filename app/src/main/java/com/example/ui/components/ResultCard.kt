@@ -52,8 +52,8 @@ import com.example.phone.ActionResultCard
 import com.example.phone.OutcomeVerdict
 import com.example.phone.ResultCardText
 import com.example.phone.ResultUndoPolicy
-import com.example.ui.AssistPhase
 import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.carbonPlate
 import com.example.ui.theme.cascadeIn
 import com.example.ui.theme.rememberCascade
 import com.example.ui.theme.rememberReducedMotion
@@ -156,14 +156,18 @@ fun ResultCard(
   }
   val titleText = flight?.card(card.id, line = false)
   val lineText = flight?.card(card.id, line = true)
-  val shape = MaterialTheme.shapes.medium
+  // 1.78.0 (Carbon Materials): outside the pill, an informational plate with the card corners; only a failure keeps an
+  // outline, in Signal, and a success flashes one in Paper over the plate's edge.
+  val shape = com.example.ui.theme.InstoCarbon.card
   val bare = LocalBareCards.current
   Surface(
     shape = shape,
-    color = if (bare) androidx.compose.ui.graphics.Color.Transparent else colors.surface,
+    color = androidx.compose.ui.graphics.Color.Transparent,
     contentColor = colors.onSurface,
-    border = if (bare) null else BorderStroke(1.dp, if (failed) colors.error else colors.outline),
-    modifier = modifier.fillMaxWidth().then(if (spotifyFailure) Modifier.heightIn(min = CARD_HEIGHT) else Modifier.height(CARD_HEIGHT)).testTag("overlay_result").drawWithContent {
+    border = if (bare || !failed) null else BorderStroke(1.dp, colors.error),
+    modifier = modifier.fillMaxWidth()
+      .then(if (bare) Modifier else Modifier.carbonPlate(shape))
+      .then(if (spotifyFailure) Modifier.heightIn(min = CARD_HEIGHT) else Modifier.height(CARD_HEIGHT)).testTag("overlay_result").drawWithContent {
       drawContent()
       val alpha = flash.value
       // Bare (the pill): no outline to flash; the microphone flashes instead.
@@ -184,7 +188,9 @@ fun ResultCard(
           contentDescription = listOfNotNull(media?.let(::mediaTitle) ?: card.title, media?.line ?: card.line,
             card.reason ?: card.note ?: countdown).joinToString(". ")
         }) {
-        (if (card.verifying) AssistPhase.EXECUTING else glyphOf(card.verdict))?.let { PhaseGlyph(it) }
+        // 1.78.0, Carbon Alive: «Comprobando…» is a dashed ring that turns, not the phone's working rail; handed over
+        // or unconfirmed is an open ring (neither check nor cross); confirmed the check; failed the cross.
+        CarbonGlyph(com.example.ui.CarbonActivity.ofResult(card.verdict, card.verifying))
         Column(Modifier.weight(1f)) {
           // «Comprobando…» is discreet: the secondary color until Android reports the new state.
           Text(media?.let(::mediaTitle) ?: card.title, style = MaterialTheme.typography.titleSmall,
@@ -275,9 +281,4 @@ private const val FLASH_MILLIS = 600
 /** «Spotify · Sonando». */
 private fun mediaTitle(media: com.example.phone.MediaSnapshot): String = media.app + " · " + if (media.playing) "Sonando" else "En pausa"
 
-private fun glyphOf(verdict: OutcomeVerdict): AssistPhase? = when (verdict) {
-  OutcomeVerdict.VERIFIED -> AssistPhase.DONE
-  OutcomeVerdict.NOT_ACHIEVED -> AssistPhase.ERROR
-  // Handed over or unconfirmed: no check, no cross.
-  OutcomeVerdict.NOT_OBSERVABLE, OutcomeVerdict.INDETERMINATE -> null
-}
+

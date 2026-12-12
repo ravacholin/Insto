@@ -1,3 +1,36 @@
+# Insto 1.78.0
+
+Versión Android 110. «Insto Carbon 2.0»: materiales con jerarquía, estados reales visibles en toda la app, un Inicio
+más editorial y una interacción más táctil, con tres perfiles de movimiento. Nada cambia en el ViewModel, el
+enrutamiento, los motores de transcripción, la integración con el Dot ni la captura hacia ChatGPT; las claves de
+Ajustes existentes son las mismas (se suma `appearance`). Referencia: [`docs/CARBON.md`](../CARBON.md).
+
+- **Materiales Carbon:** cinco profundidades (negro mate, carbono, grafito, elevada, hundida) con luz siempre desde
+  arriba. Lo interactivo (filas de AHORA, categorías de Ajustes) se apoya con un borde de contacto; lo informativo
+  (respuestas, resultados, secciones) no. Los divisores pasan a filetes que se desvanecen (`carbonRule`), los campos
+  y pistas a pozos hundidos (`carbonWell`). Espaciados y radios en `InstoCarbon.Space` y `InstoCarbon.choice`. Sin
+  sombreadores nuevos.
+- **Carbon Alive:** `CarbonActivity` lee los estados que ya existen y distingue Disponible, Escuchando,
+  Transcribiendo, Interpretando, Ejecutando en el teléfono, Enviando a <agente>, Esperando tu respuesta, Comprobando,
+  Confirmado, Sin confirmar y Error. El micrófono tiene un borde propio para cada uno y el mismo lenguaje aparece como
+  glifo en resultados, AHORA, decisiones de Inicio y la línea de estado. Un envío al agente nunca se muestra como
+  ejecución ni como verificación; «Confirmado» exige veredicto verificado. Las vibraciones siguen al estado, no a la
+  fase.
+- **Inicio editorial:** el reloj del encabezado crece y se aclara con el desplazamiento; el espacio entre secciones se
+  ajusta a la cantidad de filas; las filas se reordenan animadas conservando la posición de lectura; descartar con
+  gesto resiste, vibra al cruzar el umbral e invierte el fondo; la línea del compositor se ilumina con el teclado o
+  una confirmación pendiente.
+- **Interacción:** todo lo tocable se hunde según el perfil; selectores con indicador que se desliza (`CarbonSegmented`
+  y `SettingsChoices`); la hoja del reloj resiste hacia arriba, vibra al cruzar el umbral de cierre y vuelve con un
+  resorte si se suelta antes; las insignias de la navegación cambian con dígitos que ruedan; vibraciones de selección
+  y de arrastre.
+- **Apariencia (Ajustes › Puesta en marcha):** Carbon Pure (mínimo e inmediato), Carbon Fluid (predeterminado) y
+  Carbon Kinetic (más expresivo). Misma estética; cambian duraciones, hundimiento, resortes, bucles y vibraciones. La
+  opción de Android de quitar animaciones gana siempre.
+
+Pruebas: `CarbonActivityTest`, `MotionProfileTest` e `InicioEditorialTest` (nuevas, JVM), más `PillStatesTest`,
+`ScrollMotionTest`, `AssistPhaseTest`, `SettingsIndexTest` y `PanelMotionPlansTest`, con la compilación del módulo. No
+se corrieron `lintDebug` ni las pruebas con Robolectric en local (quedan para CI) ni se probó en un teléfono.
 # Insto 1.77.0
 
 Versión Android 109. «Insto Carbon» sale de la pill: Inicio, Ajustes, diálogos y hojas toman sus materiales, su

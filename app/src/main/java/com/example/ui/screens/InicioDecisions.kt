@@ -29,6 +29,8 @@ import kotlin.math.roundToInt
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.ui.draw.drawBehind
+import com.example.ui.playHapticNow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
@@ -169,7 +171,30 @@ private fun workdayWithoutAlarm(context: android.content.Context, tomorrow: Loca
 private data class Decision(
   val id: String, val title: String, val detail: String, val actions: List<Pair<String, suspend () -> Unit>>,
   val undo: (suspend () -> Unit)? = null,
+  /** 1.78.0, Carbon Alive: what the row is waiting on, as a mark beside its title. */
+  val mark: com.example.ui.CarbonActivity? = null,
 )
+
+/**
+ * A row's swipe with resistance (1.78.0): the offset after the finger moved [delta] px from [current] on a row [width]
+ * px wide, towards the left only. Up to [SWIPE_FREE] of the width it follows the finger; past it, every pixel counts
+ * [SWIPE_RESIST] of one, so the row feels like it is held, and it never goes past the whole width. Pure.
+ */
+internal fun swipeResist(current: Float, delta: Float, width: Float): Float {
+  if (width <= 0f) return 0f
+  val free = -width * SWIPE_FREE
+  val next = when {
+    current + delta >= free -> current + delta
+    current > free -> free + (current + delta - free) * SWIPE_RESIST
+    else -> current + delta * SWIPE_RESIST
+  }
+  return next.coerceIn(-width, 0f)
+}
+
+/** Where a swipe discards, as a fraction of the row's width. */
+internal const val SWIPE_DISCARD = 0.4f
+internal const val SWIPE_FREE = 0.55f
+internal const val SWIPE_RESIST = 0.35f
 
 private const val DISCARD = "Descartar"
 private const val UNDO_MILLIS = 5_000L
@@ -207,20 +232,22 @@ internal fun DecisionRows(
           label to suspend { withContext(Dispatchers.IO) { InstinctQuestionNotifications.answer(context, open.id, position) } }
         }
       add(Decision("question:${open.id}", open.question.text, "${com.example.phone.AgentIdentity.current} · pregunta pendiente",
-        actions + (DISCARD to suspend { withContext(Dispatchers.IO) { InstinctQuestionNotifications.discard(context, open.id) } })))
+        actions + (DISCARD to suspend { withContext(Dispatchers.IO) { InstinctQuestionNotifications.discard(context, open.id) } }),
+        mark = com.example.ui.CarbonActivity.AWAITING))
     }
     sources.proposals.forEach { proposal ->
       val source = when (proposal.source) { ProposalSource.SLACK -> "Slack"; ProposalSource.WHATSAPP -> "WhatsApp"; ProposalSource.BUZON -> "Buzón" }
       add(Decision("proposal:${proposal.id}", proposal.summary, "${com.example.phone.AgentIdentity.current} · $source · ${proposal.order.take(80)}",
         listOf("Confirmar" to { viewModel.confirmInstinctProposalFromNotification(proposal.id, proposal.token) },
-          DISCARD to { withContext(Dispatchers.IO) { InstinctProposalCenter.discard(context, proposal.id) }; Unit })))
+          DISCARD to { withContext(Dispatchers.IO) { InstinctProposalCenter.discard(context, proposal.id) }; Unit }),
+        mark = com.example.ui.CarbonActivity.AWAITING))
     }
     sources.unverified.forEach { entry ->
       val key = "u:${entry.id}"
       add(Decision("unverified:${entry.id}", entry.title, "Bitácora · no se pudo comprobar",
         listOf("Revisar" to { viewModel.checkRecentAction(entry.id) },
           DISCARD to { dismiss(key, entry.at + UNVERIFIED_KEEP) }),
-        undo = { restore(key) }))
+        undo = { restore(key) }, mark = com.example.ui.CarbonActivity.UNCERTAIN))
     }
     sources.workdayWithoutAlarm?.let { date ->
       val key = "alarm:$date"
@@ -302,6 +329,15 @@ private fun DecisionRow(decision: Decision, changed: () -> Unit, onSwiped: () ->
     }
   }
   val main = decision.actions.indexOfFirst { it.first != DISCARD }
+  val view = androidx.compose.ui.platform.LocalView.current
+  // Whether letting go now would discard: derived, so the row recomposes only when it crosses the line.
+  val armed by remember { androidx.compose.runtime.derivedStateOf { width > 0 && -offset.value > width * SWIPE_DISCARD } }
+  val invert = remember { Animatable(0f) }
+  LaunchedEffect(armed) {
+    if (offset.value != 0f) view.playHapticNow(if (armed) com.example.ui.PhaseHaptic.THRESHOLD_ON else com.example.ui.PhaseHaptic.THRESHOLD_OFF)
+    if (reduced) invert.snapTo(if (armed) 1f else 0f)
+    else invert.animateTo(if (armed) 1f else 0f, tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
+  }
   Box(Modifier.fillMaxWidth().onSizeChanged { width = it.width }
     .semantics {
       if (discard != null) customActions = listOf(CustomAccessibilityAction(DISCARD) {
@@ -309,9 +345,14 @@ private fun DecisionRow(decision: Decision, changed: () -> Unit, onSwiped: () ->
         true
       })
     }) {
-    if (swipe) Box(Modifier.matchParentSize().background(Graphite).clearAndSetSemantics {},
+    // 1.78.0: under the row, «Descartar» inverts (Paper, Ink letters) once the swipe would discard, with a touch at the
+    // threshold each way; the row resists past half its width and settles back on the profile's spring.
+    if (swipe) Box(Modifier.matchParentSize().drawBehind {
+        drawRect(androidx.compose.ui.graphics.lerp(Graphite, com.example.ui.theme.Paper, invert.value))
+      }.clearAndSetSemantics {},
       contentAlignment = Alignment.CenterEnd) {
-      Text(DISCARD, style = MaterialTheme.typography.labelMedium, color = colors.onSurface,
+      Text(DISCARD, style = MaterialTheme.typography.labelMedium,
+        color = if (armed) com.example.ui.theme.Ink else colors.onSurface,
         modifier = Modifier.padding(end = InicioSpacing.row + InicioSpacing.inline))
     }
     // 1.65.0: flat, over a hairline in Iron; the main action keeps its Paper fill, the rest is plain text.
@@ -322,25 +363,29 @@ private fun DecisionRow(decision: Decision, changed: () -> Unit, onSwiped: () ->
       .padding(vertical = InicioSpacing.row)
       .then(if (discard == null || !swipe) Modifier else Modifier.pointerInput(decision.id, reduced) {
         detectHorizontalDragGestures(
+          onDragStart = { view.playHapticNow(com.example.ui.PhaseHaptic.DRAG) },
           onDragEnd = {
-            if (-offset.value > width * 0.4f && !working) {
+            if (-offset.value > width * SWIPE_DISCARD && !working) {
               scope.launch {
                 if (reduced) offset.snapTo(-width.toFloat())
                 else offset.animateTo(-width.toFloat(), tween(InstoMotion.Short, easing = InstoMotion.Exit))
               }
               perform(discard.second, after = onSwiped)
             } else scope.launch {
-              if (reduced) offset.snapTo(0f) else offset.animateTo(0f, tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
+              if (reduced) offset.snapTo(0f) else offset.animateTo(0f, InstoMotion.settle(stiffness = 900f))
             }
           },
-          onDragCancel = { scope.launch { offset.snapTo(0f) } },
+          onDragCancel = { scope.launch { if (reduced) offset.snapTo(0f) else offset.animateTo(0f, InstoMotion.settle(900f)) } },
         ) { change, amount ->
           change.consume()
-          scope.launch { offset.snapTo((offset.value + amount).coerceIn(-width.toFloat(), 0f)) }
+          scope.launch { offset.snapTo(swipeResist(offset.value, amount, width.toFloat())) }
         }
       }),
       verticalArrangement = Arrangement.spacedBy(InicioSpacing.inline)) {
-      Text(decision.title, style = MaterialTheme.typography.titleSmall, color = InicioInk.primary)
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        decision.mark?.let { com.example.ui.components.CarbonGlyph(it, Modifier.padding(end = InicioSpacing.inline), size = 14.dp) }
+        Text(decision.title, style = MaterialTheme.typography.titleSmall, color = InicioInk.primary)
+      }
       Text(decision.detail, style = MaterialTheme.typography.bodySmall, color = InicioInk.secondary)
       if (failed) Text("No se pudo guardar la decisión.", style = MaterialTheme.typography.bodySmall, color = colors.error)
       FlowRow(horizontalArrangement = Arrangement.spacedBy(InicioSpacing.inline), itemVerticalAlignment = Alignment.CenterVertically) {

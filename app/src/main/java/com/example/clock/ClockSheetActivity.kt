@@ -314,7 +314,18 @@ private fun ClockSheetScreen(
   LaunchedEffect(Unit) { entrance.animateTo(1f, tween(InstoMotion.Long, easing = InstoMotion.Emphasized)) }
   val drag = remember { Animatable(0f) }
   val dismissPx = with(screen) { DISMISS_DRAG_DP.dp.toPx() }
-  val dragState = rememberDraggableState { delta -> scope.launch { drag.snapTo((drag.value + delta).coerceAtLeast(0f)) } }
+  // 1.78.0: pushed up, the sheet resists (a quarter of the finger, 12 dp at most); pulled down past the line that closes
+  // it, a touch says so, and another if it is brought back over it: letting go closes it only on the far side.
+  val upLimit = with(screen) { 12.dp.toPx() }
+  val dragState = rememberDraggableState { delta ->
+    scope.launch { drag.snapTo(PanelMotion.sheetDrag(drag.value, delta, upLimit)) }
+  }
+  val view = androidx.compose.ui.platform.LocalView.current
+  val beyond by remember { androidx.compose.runtime.derivedStateOf { drag.value > dismissPx } }
+  var dragging by remember { mutableStateOf(false) }
+  LaunchedEffect(beyond) {
+    if (dragging) view.playHapticNow(if (beyond) com.example.ui.PhaseHaptic.THRESHOLD_ON else com.example.ui.PhaseHaptic.THRESHOLD_OFF)
+  }
   val rise = with(screen) { 40.dp.toPx() }
 
   val items = shown?.let { listOf(it.focus) + it.others }.orEmpty()
@@ -352,9 +363,14 @@ private fun ClockSheetScreen(
           scaleY = scale
           transformOrigin = TransformOrigin(0.5f, 1f)
         }
-        .draggable(dragState, Orientation.Vertical, onDragStopped = { velocity ->
+        .draggable(dragState, Orientation.Vertical, onDragStarted = {
+          dragging = true
+          view.playHapticNow(com.example.ui.PhaseHaptic.DRAG)
+        }, onDragStopped = { velocity ->
+          dragging = false
           if (drag.value > dismissPx || velocity > DISMISS_VELOCITY_DP * screen.density) onDismiss()
-          else drag.animateTo(0f, tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
+          else if (reduced) drag.snapTo(0f)
+          else drag.animateTo(0f, InstoMotion.settle(stiffness = 900f), initialVelocity = velocity)
         })
         .testTag("clock_sheet"),
       shape = MaterialTheme.shapes.extraLarge,

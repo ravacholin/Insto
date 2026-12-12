@@ -41,6 +41,11 @@ import com.example.ui.theme.InstoCarbon
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.carbonPlate
 import com.example.ui.theme.rememberReducedMotion
+import com.example.ui.playHapticNow
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.layout.positionInParent
+import kotlinx.coroutines.launch
 
 /**
  * The same top bar, with «Volver», on every settings screen (Ajustes, Voz e IA, Frases aprendidas).
@@ -101,7 +106,8 @@ fun SettingsCategory(
   )
   // 1.77.0 (Insto Carbon): a graphite plate with the pill's card corners, no border and no divider; the content
   // unfolds inside the same plate, on the pill's clock.
-  Column(modifier.fillMaxWidth().clip(InstoCarbon.card).carbonPlate(InstoCarbon.card)) {
+  // 1.78.0 (Carbon Materials): its header is a button, so the plate stands on the page (top light, contact line).
+  Column(modifier.fillMaxWidth().clip(InstoCarbon.card).carbonPlate(InstoCarbon.card, interactive = true)) {
     Row(
       Modifier.fillMaxWidth()
         .clickable(role = Role.Button, onClick = onClick)
@@ -156,6 +162,7 @@ fun SettingsSection(title: String, content: @Composable ColumnScope.() -> Unit) 
       modifier = Modifier.semantics { heading() }.padding(horizontal = 4.dp),
     )
     Column(
+      // 1.78.0: a group, not a button: the informational plate, only a faint light along its top.
       Modifier.fillMaxWidth().clip(InstoCarbon.card).carbonPlate(InstoCarbon.card).padding(20.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
       content = content,
@@ -191,6 +198,11 @@ fun SettingsSwitch(
   }
 }
 
+/**
+ * A list of options, one chosen (1.40.0). 1.77.0 (Insto Carbon): the chosen one rises a step in grey. 1.78.0 (Carbon
+ * Interaction): that raised step is one indicator that slides from the old choice to the new one on the profile's spring,
+ * interruptible, with a selector's tick; the choice itself is made at once. With reduced motion it jumps.
+ */
 @Composable
 fun <T> SettingsChoices(
   options: List<T>,
@@ -201,23 +213,51 @@ fun <T> SettingsChoices(
   itemModifier: (T) -> Modifier = { Modifier },
   enabled: (T) -> Boolean = { true },
 ) {
-  Column(Modifier.fillMaxWidth().selectableGroup(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    options.forEach { option ->
+  val reduced = rememberReducedMotion()
+  val view = androidx.compose.ui.platform.LocalView.current
+  // Each option's top and height in the column, as laid out; the indicator goes from one to the other.
+  val bounds = androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateMapOf<Int, Pair<Float, Float>>() }
+  val top = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+  val height = androidx.compose.runtime.remember { androidx.compose.animation.core.Animatable(0f) }
+  val index = options.indexOf(selected)
+  val target = bounds[index]
+  androidx.compose.runtime.LaunchedEffect(index, target, reduced) {
+    val (y, h) = target ?: return@LaunchedEffect
+    // The first placement (or reduced motion) sets it where it is; afterwards it travels.
+    if (reduced || height.value == 0f) {
+      top.snapTo(y); height.snapTo(h)
+      return@LaunchedEffect
+    }
+    kotlinx.coroutines.coroutineScope {
+      launch { top.animateTo(y, InstoMotion.settle(stiffness = 700f)) }
+      launch { height.animateTo(h, InstoMotion.settle(stiffness = 700f)) }
+    }
+  }
+  Column(
+    Modifier.fillMaxWidth().selectableGroup().drawBehind {
+      if (index < 0 || height.value <= 0f) return@drawBehind
+      drawRoundRect(InstoCarbon.raised, androidx.compose.ui.geometry.Offset(0f, top.value),
+        androidx.compose.ui.geometry.Size(size.width, height.value),
+        androidx.compose.ui.geometry.CornerRadius(InstoCarbon.CHOICE_RADIUS.dp.toPx()))
+    },
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    options.forEachIndexed { i, option ->
       val isSelected = option == selected
       val isEnabled = enabled(option)
-      // 1.77.0 (Insto Carbon): the chosen one rises a step in grey, the rest sit in the plate without a border.
-      val fill by androidx.compose.animation.animateColorAsState(
-        if (isSelected) InstoCarbon.raised else androidx.compose.ui.graphics.Color.Transparent,
-        tween(InstoMotion.Medium, easing = InstoMotion.Emphasized), label = "settings_choice")
       Surface(
         shape = InstoCarbon.choice,
-        color = fill,
+        color = androidx.compose.ui.graphics.Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
         border = if (isSelected) null else BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.onPlaced { bounds[i] = it.positionInParent().y to it.size.height.toFloat() },
       ) {
         Row(
           Modifier.fillMaxWidth().then(itemModifier(option))
-            .selectable(isSelected, enabled = isEnabled, role = Role.RadioButton, onClick = { onSelect(option) })
+            .selectable(isSelected, enabled = isEnabled, role = Role.RadioButton, onClick = {
+              if (!isSelected) view.playHapticNow(com.example.ui.PhaseHaptic.SEGMENT)
+              onSelect(option)
+            })
             .graphicsLayer { alpha = if (isEnabled) 1f else 0.5f }
             .heightIn(min = 48.dp).padding(horizontal = 10.dp, vertical = 8.dp),
           horizontalArrangement = Arrangement.spacedBy(10.dp),

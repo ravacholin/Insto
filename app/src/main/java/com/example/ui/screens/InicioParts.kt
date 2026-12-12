@@ -124,6 +124,25 @@ internal object InicioInk {
  * Inicio's rhythm (1.65.0): [inline] 4, [compact] 8, [row] 12 between rows of a section, [section] 40 between
  * sections. [gutter] is added to the panel's own 16 dp so Inicio's margin is 24 dp; [hours] is the hanging time column.
  */
+/**
+ * Inicio's density (1.78.0): with little on the page the sections breathe; as it fills, the air between them closes, so
+ * a busy day still reads as one page instead of a long scroll. In dp, by the number of rows of the tab. Pure.
+ */
+internal object InicioDensity {
+  /** Up to this many rows the page keeps all its air. */
+  const val ROOMY = 10
+  /** Past this many rows the page is at its tightest. */
+  const val DENSE = 18
+
+  fun sectionGap(rows: Int): Float = when {
+    rows <= ROOMY -> 40f
+    rows <= DENSE -> 32f
+    else -> 24f
+  }
+
+  fun rowGap(rows: Int): Float = if (rows > DENSE) 8f else 12f
+}
+
 internal object InicioSpacing {
   val inline = 4.dp
   val compact = 8.dp
@@ -406,8 +425,9 @@ internal fun InicioWords(
           Text(label, style = style, maxLines = 1, softWrap = false,
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
             color = if (active) colors.onSurface else colors.onSurfaceVariant)
-          if (badge > 0) Text(badge.toString(), style = badgeStyle, color = colors.onSurfaceVariant, maxLines = 1,
-            softWrap = false, modifier = Modifier.padding(start = 2.dp).clearAndSetSemantics {})
+          // 1.78.0: a count that changes rolls vertically, as the timers' digits (the tab's state says it once).
+          if (badge > 0) com.example.ui.theme.RollingDigits(badge.toString(), badgeStyle, colors.onSurfaceVariant,
+            modifier = Modifier.padding(start = 2.dp).clearAndSetSemantics {})
         }
       }
     }

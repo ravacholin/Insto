@@ -78,7 +78,7 @@ internal class InstinctChatPanel(private val app: Application, private val scope
    */
   suspend fun deliver(failureMode: FloatingMode, send: suspend () -> AgentDelivery): Boolean {
     val generation = host.generation
-    host.state = host.state.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a ${AgentIdentity.name(app)}…")
+    host.state = host.state.copy(mode = FloatingMode.SENDING, error = null, status = AgentSendStatus.of(AgentIdentity.name(app)))
     val delivery = send()
     if (generation != host.generation) return delivery.ok
     if (!delivery.ok) {

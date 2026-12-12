@@ -19,6 +19,7 @@ object SettingsIndex {
     Section("whatsapp", "WhatsApp y puesta a punto", "Puesta en marcha", "whatsapp contacto fijado orbe audio grabar mantener permisos microfono todo listo puesta a punto"),
     Section("assistant", "Asistente predeterminado", "Puesta en marcha", "asistente predeterminado boton inicio mantener apretado rol android gesto digital panel flotante"),
     Section("panel", "Panel", "Puesta en marcha", "panel confirmar mantener apretado llamadas mensajes borrados"),
+    Section("appearance", "Apariencia", "Puesta en marcha", "apariencia movimiento animaciones perfil carbon pure fluid kinetic vibracion tactil reducir movimiento"),
     Section("screen", "Captura de pantalla", "Puesta en marcha", "captura pantalla screenshot leer pantalla imagen apps excluidas"),
     Section("accessibility", "Accesibilidad", "Puesta en marcha", "accesibilidad reloj alarma servicio permisos envio automatico whatsapp cronometro"),
     Section("statusbar", "Notificaciones en curso", "Puesta en marcha", "notificacion notificaciones en curso temporizador cronometro escena"),
@@ -52,6 +53,7 @@ object SettingsIndex {
   val settings: List<Setting> = listOf(
     Setting("assistant", "Usar Insto como asistente", "predeterminado"),
     Setting("screen", "Leer la pantalla", "captura"),
+    Setting("appearance", "Perfil de movimiento", "carbon pure fluid kinetic animaciones menos movimiento"),
     Setting("panel", "Mantener para confirmar llamadas, mensajes y borrados", "confirmacion apretar sostener seguridad"),
     Setting("accessibility", "Servicio de accesibilidad", "reloj alarma timer"),
     Setting("statusbar", "Mostrar notificaciones en curso", "notificacion en curso temporizador cronometro escena"),
