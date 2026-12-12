@@ -23,6 +23,9 @@ import com.example.phone.PlaceTriggers
 import com.example.phone.SavedPlacesRepository
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsGroupHeader
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 /**
  * Ajustes → Lugares (1.39.0): the addresses of «casa» and «trabajo» and, for the reminders «cuando llegue a casa…», the
@@ -36,14 +39,30 @@ internal fun PlacesSettingsSection() {
   LifecycleResumeEffect(Unit) { revision++; onPauseOrDispose { } }
   var message by remember { mutableStateOf<String?>(null) }
   var pending by remember { mutableStateOf<Place?>(null) }
+  val scope = androidx.compose.runtime.rememberCoroutineScope()
+  // Android can take a moment to give the wifi's name: it is read off the main thread.
+  fun useWifi(place: Place) {
+    message = "Leyendo el wifi…"
+    scope.launch {
+      message = withContext(Dispatchers.IO) {
+        runCatching { PlaceTriggers.useCurrentWifi(context, place) ?: "Listo: uso el wifi ${place.from}." }
+          .getOrDefault("No pude leer el wifi.")
+      }
+      revision++
+    }
+  }
+  var current by remember { mutableStateOf<PlaceTriggers.WifiReading?>(null) }
+  androidx.compose.runtime.LaunchedEffect(revision) {
+    current = if (!PlaceTriggers.locationGranted(context)) null
+      else withContext(Dispatchers.IO) { runCatching { PlaceTriggers.readWifi(context) }.getOrNull() }
+  }
   // Android 12+ ignores a request for the precise location alone: both go together, and the person may still
   // choose «aproximada», which does not say the wifi's name.
   val location = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
     val place = pending
     pending = null
     message = when {
-      granted[Manifest.permission.ACCESS_FINE_LOCATION] == true ->
-        place?.let { PlaceTriggers.useCurrentWifi(context, it) ?: "Listo: uso el wifi ${it.from}." }
+      granted[Manifest.permission.ACCESS_FINE_LOCATION] == true -> { place?.let(::useWifi); message }
       granted[Manifest.permission.ACCESS_COARSE_LOCATION] == true ->
         "Elegiste ubicación aproximada: Android solo dice el nombre del wifi con la ubicación precisa."
       else -> "Sin el permiso de ubicación Android no dice el nombre del wifi."
@@ -63,17 +82,18 @@ internal fun PlacesSettingsSection() {
     val wifi = PlaceTriggers.wifi(context, place)
     SettingsDescription(if (wifi != null) "Wifi: $wifi" else "Sin wifi: uso la dirección y la ubicación.")
     // What Insto sees right now, so a name that does not match (another band, a renamed network) shows here.
-    if (wifi != null && PlaceTriggers.locationGranted(context)) {
-      val now = PlaceTriggers.currentSsid(context)
+    val reading = current
+    if (wifi != null && reading != null) {
+      val now = reading.ssid
       SettingsDescription(when {
         now == wifi -> "Ahora: conectado a ese wifi."
         now != null -> "Ahora: conectado a «$now», no a ese."
-        PlaceTriggers.onWifi(context) == true -> "Ahora: Android no dice el nombre del wifi (revisá la ubicación precisa)."
+        reading.connected -> "Ahora: Android no dice el nombre del wifi (revisá la ubicación precisa)."
         else -> "Ahora: sin wifi."
       })
     }
     OutlinedButton(onClick = {
-      if (PlaceTriggers.locationGranted(context)) { message = PlaceTriggers.useCurrentWifi(context, place) ?: "Listo: uso el wifi ${place.from}."; revision++ }
+      if (PlaceTriggers.locationGranted(context)) useWifi(place)
       else {
         pending = place
         location.launch(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION, Manifest.permission.ACCESS_FINE_LOCATION))

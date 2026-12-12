@@ -8,7 +8,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.LocationManager
+import android.net.ConnectivityManager
+import android.net.ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.net.wifi.WifiInfo
 import android.net.wifi.WifiManager
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import java.io.File
 import java.util.Locale
 import org.json.JSONObject
@@ -153,7 +162,10 @@ internal object PlaceTriggers {
   fun useCurrentWifi(context: Context, place: Place): String? {
     if (!locationGranted(context)) return "Falta el permiso de ubicación: Android lo pide para leer el nombre del wifi."
     if (!locationOn(context)) return "La ubicación del teléfono está apagada: Android la necesita para leer el nombre del wifi."
-    val ssid = currentSsid(context) ?: return "No estás conectado a un wifi ahora."
+    val reading = readWifi(context)
+    val ssid = reading.ssid ?: return if (reading.connected)
+      "Estás en un wifi, pero Android no me dio su nombre. Revisá que Insto tenga la ubicación precisa y probá de nuevo."
+      else "No estás conectado a un wifi ahora."
     saveWifi(context, place, ssid)
     return null
   }
@@ -185,10 +197,54 @@ internal object PlaceTriggers {
     context.getSystemService(LocationManager::class.java)?.isLocationEnabled
   }.getOrNull() == true
 
+  /** The connected wifi's name; null off wifi or when Android hides it. Blocks a moment: see [readWifi]. */
+  fun currentSsid(context: Context): String? = readWifi(context).ssid
+
+  /** Whether a wifi network is connected, and its name when Android gives it. */
+  data class WifiReading(val connected: Boolean, val ssid: String?)
+
+  /** How long to wait for Android to tell the connected wifi; it answers in milliseconds when there is one. */
+  private const val SSID_WAIT_MILLIS = 1_500L
+  private val callbacks by lazy { android.os.Handler(android.os.HandlerThread("insto-wifi-name").apply { start() }.looper) }
+
+  /**
+   * The network connected now. Since Android 12, [WifiManager.getConnectionInfo] gives «<unknown ssid>» to an app that
+   * targets it; the name comes through a network callback that asks for the location info (with the precise location
+   * permission). Waits up to [SSID_WAIT_MILLIS] off the main thread; on it, only the old reading.
+   */
+  fun readWifi(context: Context): WifiReading {
+    val app = context.applicationContext
+    val connectivity = app.getSystemService(ConnectivityManager::class.java) ?: return legacyWifi(app)
+    if (onWifi(app) == false) return WifiReading(false, null)
+    if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return WifiReading(true, legacyWifi(app).ssid)
+    val found = AtomicReference<String?>(null)
+    val done = CountDownLatch(1)
+    val callback = object : ConnectivityManager.NetworkCallback(FLAG_INCLUDE_LOCATION_INFO) {
+      override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+        val ssid = PlaceRules.ssid((capabilities.transportInfo as? WifiInfo)?.ssid) ?: return
+        found.compareAndSet(null, ssid)
+        done.countDown()
+      }
+    }
+    val registered = runCatching {
+      connectivity.registerNetworkCallback(
+        NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(), callback, callbacks)
+    }.isSuccess
+    if (registered) try {
+      done.await(SSID_WAIT_MILLIS, TimeUnit.MILLISECONDS)
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+    } finally {
+      runCatching { connectivity.unregisterNetworkCallback(callback) }
+    }
+    return WifiReading(true, found.get() ?: legacyWifi(app).ssid)
+  }
+
   @Suppress("DEPRECATION")
-  fun currentSsid(context: Context): String? = runCatching {
-    PlaceRules.ssid(context.applicationContext.getSystemService(WifiManager::class.java)?.connectionInfo?.ssid)
-  }.getOrNull()
+  private fun legacyWifi(app: Context): WifiReading {
+    val ssid = runCatching { PlaceRules.ssid(app.getSystemService(WifiManager::class.java)?.connectionInfo?.ssid) }.getOrNull()
+    return WifiReading(ssid != null, ssid)
+  }
 
   /** Connected to any wifi now (its name may be hidden); null when Android does not say. */
   @Suppress("DEPRECATION")
