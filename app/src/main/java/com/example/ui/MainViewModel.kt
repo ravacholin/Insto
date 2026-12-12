@@ -67,6 +67,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -397,7 +398,7 @@ class MainViewModel @JvmOverloads constructor(
     },
     onCircuitOpened = { com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.TRANSCRIPTION_CIRCUIT_OPENED) },
     // Discreet: the pill's status names the engine that took the recording over.
-    onNextRemote = { source, _ -> if (transcribingAudio) floatingState.value = floatingState.value.copy(status = transcribingWith(source)) },
+    onNextRemote = { source, _ -> if (transcribingAudio) floatingState.value = floatingState.value.copy(status = VoiceRequestProcessor.transcribingWith(source)) },
   )
   /**
    * Gemini Transcribe Live 1 (docs/TRANSCRIPCION-GEMINI-LIVE.md): same key, vocabulary and languages as Transcribe 1;
@@ -412,8 +413,6 @@ class MainViewModel @JvmOverloads constructor(
   /** The panel's Live session, bound to the capture's generation; independent of this view model. */
   private val liveTranscription = com.example.speech.LiveTranscriptionController(
     { geminiLive?.takeIf { livePreferences().transcriptionProvider.streams } }, monotonicClock)
-  /** The last transcription made on the phone, to recognize its text when a retry reuses it. */
-  private var lastLocalTranscription: com.example.speech.Transcription? = null
   /** The request in progress came from the local recognizer: confidence rules and metrics apply. */
   private var localRequest: com.example.speech.Transcription? = null
   /** The request in progress came from the local recognizer without Internet: nothing remote is tried. */
@@ -433,6 +432,9 @@ class MainViewModel @JvmOverloads constructor(
   /** Whether to speculate (early transcription, interpretation and extractions), from local evidence of their use. */
   private val speculationGate: com.example.phone.SpeculationGate = com.example.phone.AdaptiveSpeculation.of(application)
   private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher, speculationGate, liveTranscription)
+  /** A voice request from the end of its capture to its transcript ([VoiceRequestProcessor]); the router stays here. */
+  private val voiceRequests = VoiceRequestProcessor(floatingSession, liveTranscription, this.audioTranscriber, latencies,
+    floatingState, monotonicClock, { geminiTranscriptionConfigured() }, { transcriptionHealthObserver })
   init {
     // What Live hears while the person speaks: display only, in the pill and in Inicio. Never a command.
     viewModelScope.launch {
@@ -3314,222 +3316,134 @@ class MainViewModel @JvmOverloads constructor(
     floatingPaused = false
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = if (attachingScreenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false, voiceLatency = latency, instinctChoice = null, instinctChecking = false)
     floatingJob = viewModelScope.launch {
-      val reusedAudio = pendingFloatingAudio != null
       val health = CapabilityHealthRuntime.current()
-      val executionRef = health?.localRef(generation)
-      val finalizationStarted = monotonicClock()
-      val audio = pendingFloatingAudio ?: finishFloatingCapture()
-      val finalLastSpeechMs = floatingCapture.snapshot.lastSpeechMs
-      if (generation != floatingGeneration) {
-        audio?.file?.delete(); speculation?.let(floatingSession::dropSpeculation); live?.let(liveTranscription::drop); return@launch
+      val request = VoiceRequestProcessor.Request(generation, speculation, live, manualCut, latency, sendStarted,
+        health, health?.localRef(generation))
+      val ready = when (val finished = voiceRequests.finish(request)) {
+        VoiceRequestProcessor.Finished.Stale -> return@launch
+        VoiceRequestProcessor.Finished.Missing -> {
+          sessions.transition(generation, com.example.session.SessionState.FAILED)
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE,
+            error = floatingCapture.snapshot.error ?: "No se pudo finalizar el audio. Activá el micrófono para volver a grabar.")
+          return@launch
+        }
+        VoiceRequestProcessor.Finished.Paused -> {
+          sessions.transition(generation, com.example.session.SessionState.IDLE)
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, status = "Audio guardado.")
+          return@launch
+        }
+        is VoiceRequestProcessor.Finished.Ready -> finished
       }
-      if (audio == null) {
-        speculation?.let(floatingSession::dropSpeculation)
-        live?.let(liveTranscription::drop)
-        health?.report("microphone", HealthCode.MICROPHONE,
-          stage = HealthStage.CAPTURE, executionRef = executionRef)
-        sessions.transition(generation, com.example.session.SessionState.FAILED)
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE,
-          error = floatingCapture.snapshot.error ?: "No se pudo finalizar el audio. Activá el micrófono para volver a grabar.")
-        return@launch
-      }
-      pendingFloatingAudio = audio
-      if (!reusedAudio) CapabilityHealthRuntime.current()?.report("microphone",
-        HealthCode.VERIFIED, monotonicClock() - finalizationStarted, HealthStage.CAPTURE)
-      if (!reusedAudio) updateVoiceLatency(latency.copy(finalizationMs = monotonicClock() - finalizationStarted))
-      if (floatingPaused) {
-        speculation?.let(floatingSession::dropSpeculation)
-        live?.let(liveTranscription::drop)
-        sessions.transition(generation, com.example.session.SessionState.IDLE)
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, status = "Audio guardado.")
-        return@launch
-      }
-      transcribingAudio = true
-      val reusedTranscript = pendingTranscript != null
-      // From the cut on: with a speculation this is only what is still left to wait, so the gain shows in latency.
-      val transcriptionStarted = monotonicClock()
       offlinePipeline = false
       localRequest = null
-      val fallbackActive = audioTranscriber.active()
-      var result: com.example.speech.Transcription? = null
-      // The recording whose transcription is used: the early copy when its answer replaces the final upload.
-      var transcribedFile = audio.file
-      val transcript = try {
-        pendingTranscript ?: speculation?.let { taken ->
-          floatingSession.awaitSpeculation(taken, finalLastSpeechMs)?.also { transcribedFile = taken.file }
-        } ?: try {
-          // Live first: its final transcription, or the reason the recording goes to the chain instead.
-          var fallback: com.example.speech.LiveResult.Fallback? = null
-          val heard = live?.let { taken ->
-            when (val outcome = awaitLiveFinal(taken, audio, latency.endpointMs, sendStarted, manualCut)) {
-              is com.example.speech.LiveResult.Text -> com.example.speech.Transcription(outcome.text,
-                com.example.speech.TranscriptionSource.GEMINI_LIVE, remoteMillis = outcome.millis)
-              // Live worked and heard nothing: doubtful, like an empty Transcribe 1 answer; nobody else is asked.
-              is com.example.speech.LiveResult.Doubtful -> throw TranscriptionException.doubtful().also {
-                it.provider = com.example.speech.TranscriptionSource.GEMINI_LIVE
-              }
-              com.example.speech.LiveResult.Cancelled -> throw kotlinx.coroutines.CancellationException("Live cancelado")
-              is com.example.speech.LiveResult.Fallback -> { fallback = outcome; null }
-            }
-          }
-          (heard ?: audioTranscriber.transcribeDetailed(audio.file, fallback?.spentMillis ?: 0,
-            fallback?.skip.orEmpty(), listOfNotNull(fallback?.attempt))).also {
-            require(it.text.isNotBlank()) { "La grabación no produjo una transcripción." }
-            result = it
-            // A provider failed and the next one (or the phone) took over: each failure still counts for its own
-            // check in the Centro de salud (Gemini Transcribe 1 or Groq).
-            reportTranscriptionAttempts(it.attempts, executionRef)
-            com.example.speech.TranscriptionDiagnostics.safely {
-              chain(it.source.takeIf { source -> source != com.example.speech.TranscriptionSource.LOCAL }, it.remoteMillis, it.attempts)
-            }
-          }.text
-        } catch (failure: Exception) {
-          if (failure is kotlinx.coroutines.CancellationException && failure !is kotlinx.coroutines.TimeoutCancellationException) throw failure
-          val transcriptionFailure = failure as? TranscriptionException
-          transcriptionFailure?.let { error ->
-            reportTranscriptionAttempts(error.attempts, executionRef)
-            com.example.speech.TranscriptionDiagnostics.safely {
-              chain(null, null, error.attempts + listOfNotNull(error.provider?.takeIf { !error.doubtful }?.let { source ->
-                com.example.speech.RemoteAttempt(source, failure = error) }))
-            }
-          }
-          val failedProvider = transcriptionFailure?.provider ?: com.example.speech.TranscriptionSource.GROQ
-          // Low confidence (Part B, TranscriptionConfidence): the provider answered well, so the health records success
-          // and no other recognizer runs; the audio is kept below and never sent on its own.
-          if (failure is TranscriptionException && failure.doubtful) {
-            transcriptionHealthObserver?.invoke(HealthCode.VERIFIED)
-            health?.report(com.example.speech.TranscriptionHealth.id(failedProvider), HealthCode.VERIFIED,
-              monotonicClock() - transcriptionStarted, HealthStage.TRANSCRIPTION, executionRef = executionRef)
-            com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.TRANSCRIPTION_DOUBTFUL)
-            throw failure
-          }
-          val code = when (failure) {
-            is TranscriptionException -> failure.healthCode
-            is kotlinx.coroutines.TimeoutCancellationException -> HealthCode.TIMEOUT
-            else -> HealthCode.INTERPRETATION
-          }
-          // Every provider skipped (no network, open circuits, local not installed): no provider failure to report.
-          if ((failure as? TranscriptionException)?.remoteSkipped != true) {
-            transcriptionHealthObserver?.invoke(code)
-            health?.report(com.example.speech.TranscriptionHealth.id(failedProvider), code, monotonicClock() - transcriptionStarted,
-              HealthStage.TRANSCRIPTION, executionRef = executionRef)
-          }
-          (failure as? TranscriptionException)?.localFailure?.let { local -> reportLocalFailure(local, executionRef) }
-          throw failure
+      when (val outcome = voiceRequests.transcribe(request, ready)) {
+        VoiceRequestProcessor.Outcome.Interrupted -> {
+          if (generation == floatingGeneration) floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY,
+            error = "La interpretación se interrumpió. El audio se conserva para reintentar.", status = null)
         }
-      } catch (cancelled: kotlinx.coroutines.CancellationException) {
-        liveTranscription.clearPartial()
-        if (generation == floatingGeneration) transcribingAudio = false
-        if (generation == floatingGeneration) floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY,
-          error = "La interpretación se interrumpió. El audio se conserva para reintentar.", status = null)
-        return@launch
-      } catch (failure: Exception) {
-        liveTranscription.clearPartial()
-        if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
-        transcribingAudio = false
-        sessions.transition(generation, com.example.session.SessionState.IDLE)
-        val transcriptionError = failure as? TranscriptionException
-        floatingState.value = floatingState.value.copy(needsGroqKey = transcriptionError?.needsKey == true)
-        val state = floatingState.value
-        if (transcriptionError?.doubtful == true) {
-          // Noise or an invented text must not become a turn of the agent: the audio waits for a retry or a discard.
-          retainDecisionRequest(doubtfulTranscriptionMessage(state))
-        } else if (fallbackActive && !networkAvailable()) {
-          // Without Internet WhatsApp could only queue the audio: it stays here, with what went wrong on the phone.
-          retainDecisionRequest(transcriptionError?.localFailure?.message ?: TranscriptionException.OFFLINE_MESSAGE)
-        } else if (!attachingScreenshot && state.sourceContext == null && activeWorkflow() == null && workflowLoadError == null &&
-          semanticDraft == null && clarification == null && confirmation == null && pendingQuery == null &&
-          retryLocalCommand == null && state.appOptions.isEmpty() && state.contactOptions.isEmpty() &&
-          !state.needsCamera && !state.needsContacts && !state.needsNotifications && !state.needsCalendarRead) {
-          dispatchFloatingAudio(audio, onDispatched)
-        } else {
-          retainDecisionRequest(transcriptionError?.message ?: "No se pudo interpretar. El audio se conserva.")
-        }
-        return@launch
-      }
-      liveTranscription.clearPartial()
-      if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
-      transcribingAudio = false
-      // A retry of a local transcript is still a local request (same text, same confidence).
-      val local = result?.takeIf { it.source == com.example.speech.TranscriptionSource.LOCAL }
-        ?: lastLocalTranscription?.takeIf { reusedTranscript && it.text == transcript }
-      if (local != null) {
-        lastLocalTranscription = local
-        localRequest = local
-        offlinePipeline = !networkAvailable()
-      }
-      if (!reusedTranscript && local == null) transcriptionHealthObserver?.invoke(HealthCode.VERIFIED)
-      // The remote provider that wrote the text: the chain's answer, or for an early transcription the one recorded
-      // as having accepted that copy (Groq when unknown, as before Gemini).
-      val remoteSource = result?.source?.takeIf { local == null }
-        ?: com.example.speech.TranscriptionDiagnostics.sourceOf(transcribedFile) ?: com.example.speech.TranscriptionSource.GROQ
-      if (!reusedTranscript) CapabilityHealthRuntime.current()?.report(
-        if (local != null) AndroidHealthChecks.LOCAL_TRANSCRIPTION else com.example.speech.TranscriptionHealth.id(remoteSource),
-        HealthCode.VERIFIED, local?.localMillis ?: (monotonicClock() - transcriptionStarted), HealthStage.TRANSCRIPTION)
-      if (!reusedTranscript && result == null && local == null) com.example.speech.TranscriptionDiagnostics.safely {
-        chain(remoteSource, monotonicClock() - transcriptionStarted, emptyList())
-      }
-      if (!reusedTranscript && local != null) {
-        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.TRANSCRIPTION_LOCAL)
-        local.fallbackReason?.let { com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.fallback(it)) }
-      }
-      if (!reusedTranscript) updateVoiceLatency(floatingState.value.voiceLatency!!.copy(transcriptionMs = monotonicClock() - transcriptionStarted))
-      // «Calidad y latencia»: which recognizer wrote the text used (Groq Turbo, Groq Large V3 or Vosk). Count only.
-      if (!reusedTranscript) com.example.speech.TranscriptionDiagnostics.safely { used(transcribedFile, local = local != null) }
-      if (attachingScreenshot) {
-        audio.file.delete()
-        pendingFloatingAudio = null
-        pendingTranscript = null
-        if (ScreenCapture.image(screenshotInvocation) == null) clearScreenshot()
-        else {
+        VoiceRequestProcessor.Outcome.Abandoned -> Unit
+        is VoiceRequestProcessor.Outcome.Failed -> {
           sessions.transition(generation, com.example.session.SessionState.IDLE)
-          floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = transcript,
-            transcript = null, status = null, amplitude = 0f)
+          retainOrSendFailedVoice(outcome, ready.audio, attachingScreenshot, onDispatched)
         }
-        return@launch
-      }
-      sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
-      pendingTranscript = transcript
-      floatingState.value = floatingState.value.copy(transcript = transcript)
-      if (routingSettings.goesToInstinct(transcript)) {
-        // 1.69.0: the agent's keyword was said. The live transcript goes as text, like a typed request with the keyword:
-        // the agent does not transcribe the recording again. No interpretation runs, so none is recorded.
-        if (!reusedAudio && !reusedTranscript) recordVoiceLatency(floatingState.value.voiceLatency!!,
-          com.example.phone.InterpretationTimings(), local, remoteSource)
-        dispatchFloatingVoiceText(transcript, audio, onDispatched)
-        return@launch
-      }
-      val interpretationStarted = monotonicClock()
-      val timings = com.example.phone.InterpretationTimings()
-      val handled = try { withContext(timings) { routeFloatingRequest(transcript, onDispatched, voice = true) } } finally {
-        if (generation == floatingGeneration && isActive && !floatingPaused) {
-          updateVoiceLatency(floatingState.value.voiceLatency!!.copy(interpretationMs = monotonicClock() - interpretationStarted))
-          if (!reusedAudio && !reusedTranscript) recordVoiceLatency(floatingState.value.voiceLatency!!, timings, local, remoteSource)
+        is VoiceRequestProcessor.Outcome.Text -> {
+          outcome.local?.let { local ->
+            localRequest = local
+            offlinePipeline = !networkAvailable()
+          }
+          if (attachingScreenshot) {
+            // The screenshot's request: the transcript becomes its text, edited before it is sent.
+            floatingSession.release(ready.audio)
+            if (ScreenCapture.image(screenshotInvocation) == null) clearScreenshot()
+            else {
+              sessions.transition(generation, com.example.session.SessionState.IDLE)
+              floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = outcome.text,
+                transcript = null, status = null, amplitude = 0f)
+            }
+            return@launch
+          }
+          routeVoiceTranscript(generation, outcome, ready, onDispatched)
         }
       }
-      if (handled && local != null) com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_RESOLVED)
-      if (handled) {
-        if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
-        if (!retainLocalAudio) {
-          audio.file.delete()
-          pendingFloatingAudio = null
-          pendingTranscript = null
-        }
-        return@launch
-      }
-      if (floatingState.value.sourceContext != null) {
-        dispatchFloatingTextQuery(transcript, onDispatched)
-        return@launch
-      }
-      // Not one of the phone's actions: ask whether the transcript is right before anything reaches Instinct.
-      // Routed early, Gemini has not answered yet: the choice shows now and Gemini goes on in the background.
-      val early = earlyInterpretation?.takeIf { it.first == transcript }
-      earlyInterpretation = null
-      // Always interpreted: no performance policy decides whether a request can be a phone action
-      // ([com.example.phone.SpeculativeOp.EARLY_INTERPRETATION] is measured, never reduced).
-      offerInstinctChoice(transcript, checking = early != null)
-      if (early != null && floatingState.value.instinctChoice == transcript) startEarlyInterpretation(early.first, early.second)
     }
+  }
+
+  /**
+   * A transcription that failed or was doubtful ([VoiceRequestProcessor.Outcome.Failed]): noise or an invented text is
+   * kept, as is a request without Internet or one the panel is still asking about; otherwise the original audio goes
+   * to the agent.
+   */
+  private suspend fun retainOrSendFailedVoice(
+    outcome: VoiceRequestProcessor.Outcome.Failed, audio: RecordedAudio, attachingScreenshot: Boolean, onDispatched: () -> Unit,
+  ) {
+    val transcriptionError = outcome.transcriptionError
+    floatingState.value = floatingState.value.copy(needsGroqKey = transcriptionError?.needsKey == true)
+    val state = floatingState.value
+    if (transcriptionError?.doubtful == true) {
+      // Noise or an invented text must not become a turn of the agent: the audio waits for a retry or a discard.
+      retainDecisionRequest(doubtfulTranscriptionMessage(state))
+    } else if (outcome.fallbackActive && !networkAvailable()) {
+      // Without Internet WhatsApp could only queue the audio: it stays here, with what went wrong on the phone.
+      retainDecisionRequest(transcriptionError?.localFailure?.message ?: TranscriptionException.OFFLINE_MESSAGE)
+    } else if (!attachingScreenshot && state.sourceContext == null && activeWorkflow() == null && workflowLoadError == null &&
+      semanticDraft == null && clarification == null && confirmation == null && pendingQuery == null &&
+      retryLocalCommand == null && state.appOptions.isEmpty() && state.contactOptions.isEmpty() &&
+      !state.needsCamera && !state.needsContacts && !state.needsNotifications && !state.needsCalendarRead) {
+      dispatchFloatingAudio(audio, onDispatched)
+    } else {
+      retainDecisionRequest(transcriptionError?.message ?: "No se pudo interpretar. El audio se conserva.")
+    }
+  }
+
+  /**
+   * The transcript of a voice request, to the agent (its keyword was said), the router (a phone action) or the
+   * panel's choice between the text and the original audio. The interpretation's latency is recorded here.
+   */
+  private suspend fun routeVoiceTranscript(
+    generation: Long, outcome: VoiceRequestProcessor.Outcome.Text, ready: VoiceRequestProcessor.Finished.Ready,
+    onDispatched: () -> Unit,
+  ) {
+    val transcript = outcome.text
+    val audio = ready.audio
+    val record = !ready.reusedAudio && !outcome.reusedTranscript
+    sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
+    pendingTranscript = transcript
+    floatingState.value = floatingState.value.copy(transcript = transcript)
+    if (routingSettings.goesToInstinct(transcript)) {
+      // 1.69.0: the agent's keyword was said. The live transcript goes as text, like a typed request with the keyword:
+      // the agent does not transcribe the recording again. No interpretation runs, so none is recorded.
+      if (record) recordVoiceLatency(floatingState.value.voiceLatency!!,
+        com.example.phone.InterpretationTimings(), outcome.local, outcome.remoteSource)
+      dispatchFloatingVoiceText(transcript, audio, onDispatched)
+      return
+    }
+    val interpretationStarted = monotonicClock()
+    val timings = com.example.phone.InterpretationTimings()
+    val context = currentCoroutineContext()
+    val stillCurrent = { generation == floatingGeneration && context.isActive && !floatingPaused }
+    val handled = try { withContext(timings) { routeFloatingRequest(transcript, onDispatched, voice = true) } } finally {
+      if (stillCurrent()) {
+        updateVoiceLatency(floatingState.value.voiceLatency!!.copy(interpretationMs = monotonicClock() - interpretationStarted))
+        if (record) recordVoiceLatency(floatingState.value.voiceLatency!!, timings, outcome.local, outcome.remoteSource)
+      }
+    }
+    if (handled && outcome.local != null) com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_RESOLVED)
+    if (handled) {
+      if (stillCurrent() && !retainLocalAudio) floatingSession.release(audio)
+      return
+    }
+    if (floatingState.value.sourceContext != null) {
+      dispatchFloatingTextQuery(transcript, onDispatched)
+      return
+    }
+    // Not one of the phone's actions: ask whether the transcript is right before anything reaches Instinct.
+    // Routed early, Gemini has not answered yet: the choice shows now and Gemini goes on in the background.
+    val early = earlyInterpretation?.takeIf { it.first == transcript }
+    earlyInterpretation = null
+    // Always interpreted: no performance policy decides whether a request can be a phone action
+    // ([com.example.phone.SpeculativeOp.EARLY_INTERPRETATION] is measured, never reduced).
+    offerInstinctChoice(transcript, checking = early != null)
+    if (early != null && floatingState.value.instinctChoice == transcript) startEarlyInterpretation(early.first, early.second)
   }
 
   /**
@@ -3735,31 +3649,6 @@ class MainViewModel @JvmOverloads constructor(
     retainDecisionRequest(GeminiCoordinator.OFFLINE_MESSAGE)
   }
 
-  /** What the local recognizer could not do, for the Centro de salud and the counters. No audio, no text. */
-  /** Each remote provider that failed before another recognizer answered, on its own Centro de salud check. */
-  private fun reportTranscriptionAttempts(attempts: List<com.example.speech.RemoteAttempt>, executionRef: String?) {
-    for (attempt in attempts) {
-      val failure = attempt.failure ?: continue
-      transcriptionHealthObserver?.invoke(failure.healthCode)
-      CapabilityHealthRuntime.current()?.report(com.example.speech.TranscriptionHealth.id(attempt.source), failure.healthCode,
-        attempt.millis, null, executionRef = executionRef)
-    }
-  }
-
-  private fun reportLocalFailure(failure: com.example.speech.LocalTranscriptionException, executionRef: String?) {
-    val code = when (failure.kind) {
-      com.example.speech.LocalTranscriptionException.Kind.NOT_INSTALLED -> HealthCode.MODEL_FILES
-      com.example.speech.LocalTranscriptionException.Kind.MODEL_LOAD -> HealthCode.MODEL_LOAD
-      com.example.speech.LocalTranscriptionException.Kind.TIMEOUT -> HealthCode.TIMEOUT
-      else -> HealthCode.NO_RESULT
-    }
-    com.example.phone.LocalCounters.add(if (failure.kind == com.example.speech.LocalTranscriptionException.Kind.TOO_LONG)
-      com.example.phone.LocalCounters.Key.LOCAL_TOO_LONG
-      else com.example.phone.LocalCounters.Key.LOCAL_FAILED)
-    CapabilityHealthRuntime.current()?.report(AndroidHealthChecks.LOCAL_TRANSCRIPTION, code, stage = HealthStage.TRANSCRIPTION,
-      executionRef = executionRef)
-  }
-
   /**
    * The panel offers «Abrir el chat y enviar a mano» only while the auto-send health is not ready (and not after an
    * uncertain send, when it only opens the chat): the message names it only when that button is on screen.
@@ -3891,43 +3780,6 @@ class MainViewModel @JvmOverloads constructor(
     latency: VoiceLatency, timings: com.example.phone.InterpretationTimings, local: com.example.speech.Transcription? = null,
     source: com.example.speech.TranscriptionSource? = null,
   ) = latencies.recordVoiceLatency(latency, timings, local, source)
-
-  /**
-   * Waits for the single final transcription of the Live session [taken] (at most the finalization limit, inside the
-   * chain's global budget), records its latencies and, when Live fails, says discreetly which engine takes the
-   * recording. Never blocks the main thread: the wait suspends.
-   */
-  private suspend fun awaitLiveFinal(
-    taken: com.example.speech.LiveTranscriptionController.Taken, audio: RecordedAudio, endpointMs: Long?, sendStarted: Long,
-    manualCut: Boolean,
-  ): com.example.speech.LiveResult {
-    val limit = com.example.speech.TranscriptionFallbackPolicy.liveFinalizationMillis(taken.session.audioMillis, audio.file.length())
-    val outcome = liveTranscription.finish(taken, limit, manualCut) { endpointMs?.let { it + monotonicClock() - sendStarted } }
-    val timings = when (outcome) {
-      is com.example.speech.LiveResult.Text -> outcome.timings
-      is com.example.speech.LiveResult.Doubtful -> outcome.timings
-      is com.example.speech.LiveResult.Fallback -> outcome.timings
-      com.example.speech.LiveResult.Cancelled -> null
-    }
-    val speechToFinal = if (outcome is com.example.speech.LiveResult.Text || outcome is com.example.speech.LiveResult.Doubtful)
-      endpointMs?.let { it + monotonicClock() - sendStarted } else null
-    if (timings != null) floatingState.value.voiceLatency?.let {
-      updateVoiceLatency(it.copy(liveConnectMs = timings.connectMillis, liveFirstPartialMs = timings.firstPartialMillis,
-        liveFinalMs = speechToFinal))
-    }
-    if (outcome is com.example.speech.LiveResult.Text) com.example.speech.TranscriptionDiagnostics.safely {
-      acceptedBy(audio.file, com.example.speech.TranscriptionDiagnostics.Source.GEMINI_LIVE)
-    }
-    if (outcome is com.example.speech.LiveResult.Fallback && outcome.attempt.failure != null && transcribingAudio) {
-      val next = if (com.example.speech.TranscriptionSource.GEMINI in outcome.skip || !geminiTranscriptionConfigured())
-        com.example.speech.TranscriptionSource.GROQ else com.example.speech.TranscriptionSource.GEMINI
-      floatingState.value = floatingState.value.copy(status = transcribingWith(next))
-    }
-    return outcome
-  }
-
-  /** The discreet line of a fallback: which engine transcribes the recording now. */
-  private fun transcribingWith(source: com.example.speech.TranscriptionSource) = "Transcribiendo con ${source.label}…"
 
   private fun updateVoiceLatency(latency: VoiceLatency) = latencies.updateVoiceLatency(latency)
 

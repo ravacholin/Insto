@@ -50,6 +50,7 @@ internal class PanelLatencies(
 
   fun updateVoiceLatency(latency: VoiceLatency) {
     floatingState.value = floatingState.value.copy(voiceLatency = latency)
-    if (com.example.BuildConfig.DEBUG) android.util.Log.d("InstoVoiceLatency", latency.summary())
+    // A debug line only: never a failure of the request (nor of a JVM test, where Log is a stub).
+    if (com.example.BuildConfig.DEBUG) runCatching { android.util.Log.d("InstoVoiceLatency", latency.summary()) }
   }
 }
