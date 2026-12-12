@@ -427,7 +427,8 @@ class MainViewModel @JvmOverloads constructor(
 
   /**
    * The pencil: starts a dictation with the panel free, or ends the one in progress (its text stays on screen to be
-   * copied). False when it could not start: the panel is capturing, working or holds an attachment.
+   * copied). Touched while the panel listens or records, that capture stops and is discarded (never transcribed nor
+   * sent) and the dictation starts at once. False when it could not start: the panel is working or holds an attachment.
    */
   fun toggleDictation(): Boolean {
     when (dictationController.state.value.phase) {
@@ -436,8 +437,8 @@ class MainViewModel @JvmOverloads constructor(
       else -> Unit
     }
     val now = floatingState.value
-    if (now.mode == FloatingMode.SENDING || now.mode == FloatingMode.LISTENING || now.mode == FloatingMode.RECORDING ||
-      now.attachment != null) return false
+    if (now.mode == FloatingMode.SENDING || now.attachment != null) return false
+    if (now.mode == FloatingMode.LISTENING || now.mode == FloatingMode.RECORDING) discardFloatingCapture()
     answerSpeech.stop()
     return dictationController.start()
   }
@@ -3270,6 +3271,11 @@ class MainViewModel @JvmOverloads constructor(
    */
   fun discardCaptureForExpand() {
     dictationController.close()
+    discardFloatingCapture()
+  }
+
+  /** The pill's listening or recording stops and goes: nothing is transcribed nor sent, no follow-up reopens. */
+  private fun discardFloatingCapture() {
     val mode = floatingState.value.mode
     if (mode != FloatingMode.LISTENING && mode != FloatingMode.RECORDING) return
     floatingJob?.cancel()

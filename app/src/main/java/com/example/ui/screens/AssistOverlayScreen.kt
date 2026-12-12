@@ -1817,7 +1817,8 @@ private fun InputRow(
           IconToggleButton(
             checked = dictating,
             onCheckedChange = { onDictation() },
-            enabled = dictating || micEnabled,
+            // Also while listening or recording: the pencil stops that capture and goes straight to dictation.
+            enabled = dictating || (!busy && state.attachment == null),
             modifier = Modifier.size(48.dp).testTag("overlay_dictation"),
           ) {
             Icon(Icons.Filled.Edit, stringResource(if (dictating) R.string.dictation_stop else R.string.dictation_start),
