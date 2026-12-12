@@ -1,0 +1,194 @@
+package com.example.assist
+
+import android.accessibilityservice.AccessibilityService
+import android.os.Bundle
+import android.os.Handler
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Toast
+
+/**
+ * Finishes a ChatGPT handoff from Insto's accessibility service ([ChatGptHandoff]): when ChatGPT's own composer is the
+ * focused app window, it writes the query if ChatGPT ignored EXTRA_TEXT and, only with the automatic send on and
+ * everything verified ([ChatGptComposer.Inspection.readyToSend]), taps Send once through the node's own click action.
+ * Never by coordinates, never twice: the handoff ends before the click, and an unconfirmed click is not repeated.
+ * Anything it cannot verify leaves the message ready for the person, with the query in the clipboard when it is not
+ * in the box. Nothing of the screen or the query is logged.
+ */
+internal class ChatGptHandoffDriver(private val service: AccessibilityService, private val handler: Handler) {
+  private var poll: Runnable? = null
+
+  fun start(id: Long) {
+    poll?.let { handler.removeCallbacks(it) }
+    val runnable = object : Runnable {
+      override fun run() {
+        val pending = ChatGptHandoff.pending?.takeIf { it.id == id } ?: return
+        if (step(pending)) handler.postDelayed(this, POLL_MS)
+      }
+    }
+    poll = runnable
+    handler.postDelayed(runnable, FIRST_POLL_MS)
+  }
+
+  /** ChatGPT changed its window: look sooner than the next tick. */
+  fun kick() {
+    val runnable = poll ?: return
+    if (ChatGptHandoff.pending == null) return
+    handler.removeCallbacks(runnable)
+    handler.postDelayed(runnable, EVENT_DEBOUNCE_MS)
+  }
+
+  /** The person touched ChatGPT while Insto waited: it is theirs now. Insto stops, leaving the query at hand. */
+  fun tookOver() {
+    val pending = ChatGptHandoff.pending ?: return
+    if (!ChatGptHandoff.end(pending.id)) return
+    if (!pending.placed) copyToClipboard(pending.text, Messages.QUERY_COPIED)
+  }
+
+  fun stop() {
+    poll?.let { handler.removeCallbacks(it) }
+    poll = null
+  }
+
+  /** One look. Returns whether to look again. */
+  private fun step(pending: ChatGptHandoff.Pending): Boolean {
+    val now = SystemClock.uptimeMillis()
+    if (now > pending.deadline) {
+      giveUp(pending)
+      return false
+    }
+    val root = chatGptRoot() ?: return true
+    val live = collect(root)
+    try {
+      val inspection = ChatGptComposer.inspect(live.map { AccessibilityUiTree.snapshot(it) }, pending.text)
+      val composer = inspection.composer ?: return true
+      when (inspection.text) {
+        ChatGptComposer.Text.OTHER -> {
+          // Something else is in the box (an earlier draft, a reworded text): never overwritten, never sent.
+          if (ChatGptHandoff.end(pending.id)) copyToClipboard(pending.text, Messages.OTHER_TEXT)
+          return false
+        }
+        ChatGptComposer.Text.EMPTY -> {
+          if (pending.textWritten) {
+            // Written once and gone again: uncertain. Not written a second time.
+            if (ChatGptHandoff.end(pending.id)) copyToClipboard(pending.text, Messages.QUERY_COPIED)
+            return false
+          }
+          if (pending.composerSeenAt == 0L) { pending.composerSeenAt = now; return true }
+          // A moment for a late EXTRA_TEXT, so the query is never in the box twice.
+          if (now - pending.composerSeenAt < SETTLE_MS) return true
+          pending.textWritten = true
+          val args = Bundle().apply {
+            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, pending.text)
+          }
+          if (!live[composer].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
+            if (ChatGptHandoff.end(pending.id)) copyToClipboard(pending.text, Messages.QUERY_COPIED)
+            return false
+          }
+          return true
+        }
+        ChatGptComposer.Text.MATCHES -> {
+          pending.placed = true
+          if (pending.matchedAt == 0L) pending.matchedAt = now
+          if (!pending.autoSend) {
+            if (ChatGptHandoff.end(pending.id)) toast(Messages.PREPARED)
+            return false
+          }
+          if (inspection.readyToSend) {
+            send(pending, live[inspection.send!!])
+            return false
+          }
+          // The image may still be uploading (Send disabled): wait a little, then leave it for the person.
+          if (now - pending.matchedAt >= READY_WAIT_MS) {
+            if (ChatGptHandoff.end(pending.id)) toast(Messages.PREPARED)
+            return false
+          }
+          return true
+        }
+      }
+    } finally {
+      live.forEach { runCatching { it.recycle() } }
+    }
+  }
+
+  private fun send(pending: ChatGptHandoff.Pending, button: AccessibilityNodeInfo) {
+    // Ended first: whatever happens next, this handoff never taps again.
+    if (!ChatGptHandoff.end(pending.id)) return
+    if (!button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+      toast(Messages.PREPARED)
+      return
+    }
+    handler.postDelayed({
+      val sent = runCatching {
+        val root = chatGptRoot() ?: return@runCatching null
+        val live = collect(root)
+        try {
+          val inspection = ChatGptComposer.inspect(live.map { AccessibilityUiTree.snapshot(it) }, pending.text)
+          inspection.composer != null && inspection.text == ChatGptComposer.Text.EMPTY
+        } finally {
+          live.forEach { runCatching { it.recycle() } }
+        }
+      }.getOrNull()
+      if (sent != true) toast(Messages.UNCONFIRMED)
+    }, CONFIRM_MS)
+  }
+
+  private fun giveUp(pending: ChatGptHandoff.Pending) {
+    if (!ChatGptHandoff.end(pending.id)) return
+    if (pending.placed) toast(Messages.PREPARED) else copyToClipboard(pending.text, Messages.QUERY_COPIED)
+  }
+
+  /** The focused application window, only when it is ChatGPT's (the keyboard may own the active window). */
+  private fun chatGptRoot(): AccessibilityNodeInfo? {
+    val window = runCatching { service.windows }.getOrNull().orEmpty()
+      .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && (it.isFocused || it.isActive) }
+      .maxByOrNull { it.layer }
+    val root = window?.root ?: return null
+    if (root.packageName?.toString() != ChatGptComposer.PACKAGE) {
+      root.recycle()
+      return null
+    }
+    return root
+  }
+
+  /** Live nodes of one window, bounded as [AccessibilityUiTree]; the caller recycles them all. */
+  private fun collect(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+    val result = mutableListOf<AccessibilityNodeInfo>()
+    fun visit(node: AccessibilityNodeInfo, depth: Int) {
+      result += node
+      if (result.size >= AccessibilityUiTree.MAX_NODES || depth >= AccessibilityUiTree.MAX_DEPTH) return
+      for (i in 0 until node.childCount) {
+        if (result.size >= AccessibilityUiTree.MAX_NODES) return
+        val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
+        visit(child, depth + 1)
+      }
+    }
+    visit(root, 0)
+    return result
+  }
+
+  private fun copyToClipboard(text: String, message: String) {
+    ChatGptImageDispatcher.copyQuery(service, text)
+    toast(message)
+  }
+
+  private fun toast(message: String) = Toast.makeText(service, message, Toast.LENGTH_LONG).show()
+
+  /** The texts it shows. «Consulta preparada» never says the message was sent. */
+  object Messages {
+    const val PREPARED = "Consulta preparada en ChatGPT. Revisala y tocá Enviar."
+    const val QUERY_COPIED = "Consulta preparada: está en el portapapeles para pegarla en ChatGPT."
+    const val OTHER_TEXT = "ChatGPT ya tenía otro texto. No se tocó: tu consulta está en el portapapeles."
+    const val UNCONFIRMED = "No se pudo confirmar el envío en ChatGPT. No se repetirá el toque para evitar duplicados."
+  }
+
+  private companion object {
+    const val FIRST_POLL_MS = 500L
+    const val POLL_MS = 250L
+    const val EVENT_DEBOUNCE_MS = 80L
+    const val SETTLE_MS = 1_200L
+    const val READY_WAIT_MS = 5_000L
+    const val CONFIRM_MS = 1_500L
+  }
+}

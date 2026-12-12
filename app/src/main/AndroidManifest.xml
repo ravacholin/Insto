@@ -43,6 +43,8 @@
         <package android:name="com.aistudio.omnitvremote.qvrtm" />
         <package android:name="com.google.android.youtube" />
         <package android:name="com.spotify.music" />
+        <!-- 1.75.0: a screenshot's query goes to the ChatGPT app by ACTION_SEND (image/jpeg). -->
+        <package android:name="com.openai.chatgpt" />
         <!-- 1.67.0: a Slack notification only wakes the reader of the agent's DM; nothing of Slack is read here. -->
         <package android:name="com.Slack" />
         <intent><action android:name="android.intent.action.VIEW" /><data android:scheme="slack" /></intent>

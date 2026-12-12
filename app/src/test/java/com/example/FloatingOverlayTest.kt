@@ -215,7 +215,7 @@ class FloatingOverlayTest {
     composeRule.onNodeWithText("¿Qué querés hacer con esta imagen?").assertExists()
     composeRule.onNodeWithTag("overlay_screenshot_attached", useUnmergedTree = true).assertExists()
     val send = composeRule.onNodeWithTag("overlay_send_button")
-    send.assertIsNotEnabled().assert(hasText("Enviar a Instinct"))
+    send.assertIsNotEnabled().assert(hasText("Enviar a ChatGPT"))
     composeRule.runOnIdle { state.value = state.value.copy(text = "Describí la imagen") }
     send.assertIsEnabled().performClick()
     composeRule.runOnIdle { assertEquals(1, sends) }

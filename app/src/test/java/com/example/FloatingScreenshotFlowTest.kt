@@ -18,10 +18,7 @@ import com.example.audio.FloatingAudioCapture
 import com.example.audio.FloatingVoiceCapture
 import com.example.audio.RecordedAudio
 import com.example.audio.VoiceSessionPolicy
-import com.example.data.AssistantPreferencesRepository
-import com.example.data.WhatsAppFlavor
 import com.example.speech.AudioTranscriber
-import com.example.testsupport.awaitCachedPreferences
 import com.example.testsupport.installGoogleClock
 import com.example.testsupport.localActionDecisions
 import com.example.ui.FloatingMode
@@ -77,7 +74,8 @@ class FloatingScreenshotFlowTest {
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
-  @Test fun voiceBecomesAnEditableCaptionAndOneTapSharesOnlyOneImage() = runTest {
+  /** 1.75.0: the screenshot's query goes to the ChatGPT app with the original image, never to Slack. */
+  @Test fun voiceBecomesAnEditableQueryAndOneTapOpensChatGptOnce() = runTest {
     val dispatcher = StandardTestDispatcher(testScheduler)
     setMainForTest(dispatcher)
     val audio = File.createTempFile("screenshot-voice", ".m4a")
@@ -93,8 +91,7 @@ class FloatingScreenshotFlowTest {
     val vm = MainViewModel(app, capture, dispatcher, AudioTranscriber { transcriptions++; instruction },
       hybridRouter = localActionDecisions())
     try {
-      saveContact()
-      installWhatsApp()
+      installChatGpt()
       val bitmap = attach(vm)
       vm.toggleScreenshot()
       vm.startFloatingListening { fail("Dictation waits for explicit send") }
@@ -115,49 +112,50 @@ class FloatingScreenshotFlowTest {
       assertEquals(1, handoffs)
       val send = shadowOf(app).nextStartedActivity
       assertEquals(Intent.ACTION_SEND, send.action)
-      assertEquals("com.whatsapp", send.`package`)
+      assertEquals("com.openai.chatgpt", send.`package`)
       assertEquals("image/jpeg", send.type)
       assertEquals(instruction, send.getStringExtra(Intent.EXTRA_TEXT))
-      assertEquals("447700900123@s.whatsapp.net", send.getStringExtra("jid"))
       val uri = send.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)!!
       assertEquals("content", uri.scheme)
       assertEquals(uri, send.clipData!!.getItemAt(0).uri)
       assertTrue(send.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+      // The file outlives the closed pill, so ChatGPT can still read it.
       app.contentResolver.openInputStream(uri)!!.use { jpeg ->
         assertEquals(0xff, jpeg.read())
         assertEquals(0xd8, jpeg.read())
       }
+      // Without the accessibility service, the query waits in the clipboard (ChatGPT may ignore EXTRA_TEXT).
+      val clip = app.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!
+      assertEquals(instruction, clip.getItemAt(0).text.toString())
       assertTrue(bitmap.isRecycled)
       assertNull(shadowOf(app).nextStartedActivity)
     } finally { vm.dismissFloatingAssistant(); audio.delete(); resetMainForTest() }
   }
 
-  @Test fun failedHandoffAllowsOneExplicitRetryAndCancelDiscardsTheCapture() = runTest {
+  @Test fun withoutChatGptTheQueryAndCaptureStayForOneExplicitRetry() = runTest {
     val dispatcher = StandardTestDispatcher(testScheduler)
     setMainForTest(dispatcher)
     val vm = MainViewModel(app, audioDispatcher = dispatcher, hybridRouter = localActionDecisions())
     try {
-      saveContact()
-      withContext(Dispatchers.IO) { AssistantPreferencesRepository(app).setPreferredFlavor(WhatsAppFlavor.WHATSAPP_BUSINESS) }
-      awaitCachedPreferences(app) { it.preferredFlavor == WhatsAppFlavor.WHATSAPP_BUSINESS }
-      installWhatsApp()
       val bitmap = attach(vm)
       vm.toggleScreenshot()
       vm.updateFloatingText("Describí la imagen.")
-      vm.sendFloatingAttachment { fail("The configured WhatsApp flavor is not installed") }
+      vm.sendFloatingAttachment { fail("ChatGPT is not installed") }
       advanceUntilIdle()
       assertTrue(vm.floatingAssistant.value.screenshotSelected)
-      assertNotNull(vm.floatingAssistant.value.error)
+      assertEquals("Describí la imagen.", vm.floatingAssistant.value.text)
+      assertEquals(MainViewModel.CHATGPT_MISSING, vm.floatingAssistant.value.error)
       assertFalse(bitmap.isRecycled)
+      // Never routed silently to Slack or anywhere else.
       assertNull(shadowOf(app).nextStartedActivity)
-      installWhatsApp("com.whatsapp.w4b")
+      installChatGpt()
       var handoffs = 0
       vm.sendFloatingAttachment { handoffs++ }
       advanceUntilIdle()
       assertEquals(1, handoffs)
       val send = shadowOf(app).nextStartedActivity
       assertEquals(Intent.ACTION_SEND, send?.action)
-      assertEquals("com.whatsapp.w4b", send?.`package`)
+      assertEquals("com.openai.chatgpt", send?.`package`)
 
       val next = attach(vm)
       vm.toggleScreenshot()
@@ -178,15 +176,14 @@ class FloatingScreenshotFlowTest {
     return bitmap
   }
 
-  private suspend fun saveContact() {
-    withContext(Dispatchers.IO) { AssistantPreferencesRepository(app).savePinnedContact("Instinct", "+447700900123") }
-    awaitCachedPreferences(app) { it.pinnedContact?.phoneNumber == "+447700900123" }
-  }
-
-  private fun installWhatsApp(pkg: String = "com.whatsapp") {
-    shadowOf(app.packageManager).installPackage(PackageInfo().apply {
-      packageName = pkg
-      applicationInfo = ApplicationInfo().apply { packageName = pkg }
+  private fun installChatGpt() {
+    val pm = shadowOf(app.packageManager)
+    val component = android.content.ComponentName("com.openai.chatgpt", "com.openai.chatgpt.MainActivity")
+    pm.installPackage(PackageInfo().apply {
+      packageName = component.packageName
+      applicationInfo = ApplicationInfo().apply { packageName = component.packageName }
     })
+    pm.addActivityIfNotPresent(component)
+    pm.addIntentFilterForActivity(component, android.content.IntentFilter(Intent.ACTION_SEND).apply { addDataType("image/*") })
   }
 }

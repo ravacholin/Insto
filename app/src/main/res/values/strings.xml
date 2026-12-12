@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Insto</string>
     <string name="accessibility_service_label">Insto · accesibilidad</string>
-    <string name="accessibility_service_description">Asistente de Insto para enviar mensajes y audios por WhatsApp, activar el panel con la burbuja o las teclas de volumen y controlar el cronómetro de Reloj de Google cuando lo pedís. Si está activada la captura automática, guarda temporalmente una imagen de la pantalla al abrir el panel. Solo se comparte cuando elegís adjuntarla y enviarla a tu agente.</string>
+    <string name="accessibility_service_description">Asistente de Insto para enviar mensajes y audios por WhatsApp, activar el panel con la burbuja o las teclas de volumen y controlar el cronómetro de Reloj de Google cuando lo pedís. Si está activada la captura automática, guarda temporalmente una imagen de la pantalla al abrir el panel. Solo se comparte cuando elegís adjuntarla y enviarla a ChatGPT. Con el envío automático, escribe tu consulta en ChatGPT y toca Enviar solo si comprobó el texto y la imagen.</string>
     <string name="widget_choose_contact">Elegir contacto</string>
     <string name="widget_description">Insto: tocá para abrir el chat con tu agente o tocá el micrófono para grabar y enviar un audio.</string>
     <string name="qs_tile_label">Insto</string>
@@ -158,7 +158,9 @@
     <string name="settings_screen_on">Captura automática: activa</string>
     <string name="settings_screen_off">Captura automática: desactivada</string>
     <string name="settings_screen_switch">Capturar al abrir Insto</string>
-    <string name="settings_screen_switch_description">Requiere la Accesibilidad de Insto en Android 11 o posterior. La imagen queda temporalmente en memoria. Solo se comparte por Slack si la adjuntás y tocás Enviar a %1$s.</string>
+    <string name="settings_screen_switch_description">Requiere la Accesibilidad de Insto en Android 11 o posterior. La imagen queda temporalmente en memoria. Solo se comparte con la app de ChatGPT si la adjuntás y tocás Enviar a ChatGPT.</string>
+    <string name="settings_screen_chatgpt_auto">Enviar automáticamente en ChatGPT</string>
+    <string name="settings_screen_chatgpt_auto_description">Con la Accesibilidad de Insto, toca Enviar en ChatGPT una sola vez y solo si comprobó que ChatGPT está en primer plano, que la imagen está adjunta y que el texto es tu consulta. Si no puede comprobarlo, la deja preparada para que la envíes vos.</string>
     <string name="settings_screen_excluded">Apps excluidas de la captura</string>
     <string name="settings_screen_excluded_empty">Ninguna app en la lista. Android protege las ventanas seguras e Insto descarta pantallas con campos sensibles visibles.</string>
     <string name="settings_screen_excluded_add">Agregar app</string>
@@ -166,7 +168,7 @@
     <string name="settings_screen_pick_search">Buscar app</string>
     <string name="screenshot_instruction">¿Qué querés hacer con esta imagen?</string>
     <string name="screenshot_attached">Captura adjunta</string>
-    <string name="screenshot_send">Enviar a %1$s</string>
+    <string name="screenshot_send">Enviar a ChatGPT</string>
     <string name="screenshot_add">Adjuntar captura de pantalla</string>
     <string name="screenshot_remove">Quitar captura de pantalla</string>
     <string name="screenshot_unavailable">Captura de pantalla no disponible</string>

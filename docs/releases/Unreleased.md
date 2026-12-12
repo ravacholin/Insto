@@ -1,3 +1,34 @@
+# Insto 1.75.0
+
+Versión Android 107. La captura de pantalla vuelve a servir: va directo a la app de ChatGPT.
+
+- **Captura → ChatGPT.** Doto no puede leer imágenes adjuntas en Slack. Un pedido con la captura seleccionada ahora
+  abre la app oficial de ChatGPT (`com.openai.chatgpt`) con un `ACTION_SEND` nativo: la imagen original
+  (`image/jpeg`, `EXTRA_STREAM` y `ClipData` del `FileProvider`, con permiso de lectura) y la consulta en
+  `EXTRA_TEXT`. Sin Gemini Vision, OCR, APIs ni servidores. El botón dice «Enviar a ChatGPT»; la pill muestra
+  «Preparando consulta…» y «Abriendo ChatGPT…» y nunca dice que se envió si solo abrió la app. Los pedidos sin
+  captura (ejecución local, Decisiones, Doto por Slack) y los demás adjuntos no cambian. Componente nuevo:
+  `ChatGptImageDispatcher` (fuera de `MainViewModel`).
+- **Texto y envío automático por Accesibilidad.** Si ChatGPT no toma `EXTRA_TEXT`, Insto escribe la consulta una vez
+  en su caja (acción del campo, no teclado ni coordenadas). Con «Enviar automáticamente en ChatGPT» (Ajustes →
+  Activación → Captura de pantalla, activo de fábrica) toca Enviar una sola vez y solo si comprobó que ChatGPT está
+  en primer plano, que hay una única caja con exactamente la consulta, que se ve la imagen adjunta y que hay un
+  único Enviar habilitado. Sin todo eso, deja la consulta preparada. Otro texto en la caja no se pisa. Sin
+  Accesibilidad, la consulta va al portapapeles (marcada sensible) y se avisa. Sin reintentos ante un envío dudoso.
+  `ChatGptComposer` (lógica pura) y `ChatGptHandoffDriver` (Accesibilidad).
+- **Errores:** sin ChatGPT instalado, o si no abre, la consulta y la captura quedan para reintentar; nunca se deriva
+  a Slack. El Centro de salud muestra «Captura de pantalla para ChatGPT» (antes dependía de Slack).
+- **Archivo temporal:** `captura-chatgpt-*.jpg` ya no se borra al cerrarse la pill; el permiso se da al paquete de
+  ChatGPT y archivo y permiso se van a los 15 minutos (también tras un reinicio). Un fallo o una cancelación lo
+  borran enseguida. Siguen las apps excluidas, los campos sensibles, la pantalla bloqueada, el aislamiento entre
+  invocaciones y el bloqueo contra doble toque.
+- **Gemini Transcribe Live con captura.** Ya no se apaga: el texto definitivo queda en la caja para editar antes de
+  enviar y no se ejecuta como orden (una orden reconocida tampoco acorta la grabación). La transcripción
+  anticipada por archivo sigue apagada con captura.
+- **Verificado:** `ChatGptComposerTest` (JVM, bloqueante) y `FloatingScreenshotFlowTest` (Robolectric, informativa,
+  adaptada a ChatGPT). **Pendiente en un teléfono:** si la versión actual de ChatGPT toma `EXTRA_TEXT` junto con la
+  imagen, y si los selectores del envío automático (caja, «Send»/«Enviar», indicio de imagen) reconocen su pantalla.
+
 # Insto 1.74.0
 
 Versión Android 106. La pill nueva (#263) y su evolución, «Insto Carbon»: grafito mate, micrófono cinético, tipografía

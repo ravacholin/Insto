@@ -1712,7 +1712,7 @@ private fun InputRow(
           }
         }
       }
-      val (label, icon) = primaryButton(role, com.example.phone.AgentIdentity.current)
+      val (label, icon) = primaryButton(role)
       val talk = role == PrimaryRole.TALK
       KineticMic(
         label = label, icon = icon,
@@ -1793,11 +1793,11 @@ internal fun primaryRole(state: FloatingAssistantState, canSend: Boolean): Prima
 }
 
 @Composable
-private fun primaryButton(role: PrimaryRole, agent: String): Pair<String, ImageVector> = when (role) {
+private fun primaryButton(role: PrimaryRole): Pair<String, ImageVector> = when (role) {
   PrimaryRole.TALK -> stringResource(R.string.overlay_button_talk) to Icons.Filled.Mic
   PrimaryRole.DONE -> stringResource(R.string.overlay_button_done) to Icons.Filled.Check
   PrimaryRole.RETRY -> stringResource(R.string.overlay_button_retry) to Icons.Filled.Replay
-  PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send, agent) to Icons.AutoMirrored.Filled.Send
+  PrimaryRole.SEND_SCREENSHOT -> stringResource(R.string.screenshot_send) to Icons.AutoMirrored.Filled.Send
   PrimaryRole.SEND -> stringResource(R.string.overlay_button_send) to Icons.AutoMirrored.Filled.Send
 }
 
@@ -1810,7 +1810,7 @@ private fun PrimaryButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  val (label, icon) = primaryButton(role, com.example.phone.AgentIdentity.current)
+  val (label, icon) = primaryButton(role)
   Button(onClick = onClick, enabled = enabled, shape = MaterialTheme.shapes.small,
     modifier = modifier.height(48.dp).testTag(if (role == PrimaryRole.TALK) "overlay_microphone" else "overlay_send_button")) {
     // Label and icon roll over vertically when the button changes job (talk, send, done, retry).
