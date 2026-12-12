@@ -37,6 +37,7 @@ import kotlinx.coroutines.withContext
  * Frases aprendidas → «Lo que no entendí»: the option (off by default) and, when on, the requests Insto could not
  * resolve, by day, to teach them as phrases or ignore them. Everything stays on the phone.
  */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
 internal fun MissedRequestsSection(
   onTeach: (MissedRequests.Entry) -> Unit,
@@ -52,6 +53,8 @@ internal fun MissedRequestsSection(
   // 1.54.0: «Era…» en un pedido de música: el nombre que se oyó y el que era, como alias de Spotify.
   var naming by remember { mutableStateOf<String?>(null) }
   var named by remember { mutableStateOf("") }
+  // «Reemplazar»: the request becomes a text the person writes, taken as is the next time.
+  var rewriting by remember { mutableStateOf<RewriteEditor?>(null) }
   LaunchedEffect(store) {
     // Opening the list marks what is there as seen: the home indicator counts only what comes later.
     withContext(Dispatchers.IO) {
@@ -97,8 +100,10 @@ internal fun MissedRequestsSection(
             entry.proposal?.let { add("propuesta descartada: $it") }
           }
           SettingsDescription(detail.joinToString(" · "))
-          Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+          androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { onTeach(entry) }) { Text("Enseñar") }
+            TextButton(onClick = { rewriting = RewriteEditor(from = entry.text, missed = entry.canonical) },
+              modifier = Modifier.testTag("missed_rewrite")) { Text("Reemplazar") }
             val heard = remember(entry.text) { com.example.phone.MusicLearning.heardIn(entry.text) }
             if (heard != null) TextButton(onClick = { naming = heard; named = "" }) { Text("Era…") }
             TextButton(onClick = {
@@ -159,6 +164,8 @@ internal fun MissedRequestsSection(
       dismissButton = { TextButton(onClick = { naming = null }) { Text("Cancelar") } },
     )
   }
+
+  rewriting?.let { editor -> PhraseRewriteDialog(editor, onDismiss = { rewriting = null }, onMessage = onMessage) }
 
   if (confirmClear) AlertDialog(
     onDismissRequest = { confirmClear = false },

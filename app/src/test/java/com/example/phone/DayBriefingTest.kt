@@ -25,6 +25,23 @@ class DayBriefingTest {
       .forEach { assertNull(it, DayBriefingParser.parse(it)) }
   }
 
+  @Test fun `the parts the person hides are left out of Mi dia`() {
+    val now = at(7, 8)
+    val sources = DayBriefing.Sources(
+      weather = "Máxima 28 °C", weatherNotes = listOf("Alerta amarilla por tormentas"),
+      agenda = DayBriefing.Agenda.Events(listOf(event(1, "Dentista", 7, 10))),
+      nextAlarm = at(7, 9, 30),
+      reminders = listOf("Sacar la ropa"))
+    val all = DayBriefing.build(BriefingDay.TODAY, now, zone, sources)
+    assertEquals(listOf("Clima", null, "10:00", "Alarma", "Recordatorios"), all.rows.map { it.lead })
+    val some = DayBriefing.build(BriefingDay.TODAY, now, zone, sources,
+      DayBriefing.Part.entries.toSet() - DayBriefing.Part.WEATHER_NOTES - DayBriefing.Part.AGENDA - DayBriefing.Part.ALARM)
+    assertEquals(listOf("Clima", "Recordatorios"), some.rows.map { it.lead })
+    assertFalse(some.spoken, some.spoken.contains("Dentista"))
+    val none = DayBriefing.build(BriefingDay.TODAY, now, zone, sources, emptySet())
+    assertEquals("No tengo nada anotado para hoy.", none.spoken)
+  }
+
   @Test fun `every section from the sources, empty ones left out`() {
     val now = at(7, 8)
     val card = DayBriefing.build(BriefingDay.TODAY, now, zone, DayBriefing.Sources(
