@@ -14,9 +14,9 @@ class InicioLogFilterTest {
     RecentActions.Primary.REPEAT, canPin = false, pinnedRoutineId = null, fields = emptyList(), stale = false, query = true)
 
   @Test fun errorsRemainFindableAfterASuccessfulRepeatAndFavoritesFollowQuickMarks() {
-    assertTrue(LogFilter.QUERIES.includes(group))
+    assertTrue(LogFilter.ALL.includes(group))
     assertTrue(LogFilter.ERRORS.includes(group))
-    assertFalse(LogFilter.ACTIONS.includes(group))
+    assertFalse(LogFilter.INSTINCT.includes(group))
     assertFalse(LogFilter.PINNED.includes(group))
     assertTrue(LogFilter.PINNED.includes(group.copy(pinnedRoutineId = "quick")))
   }

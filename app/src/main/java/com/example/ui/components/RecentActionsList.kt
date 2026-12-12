@@ -111,6 +111,7 @@ import com.example.ui.screens.InicioSpacing
 import com.example.ui.screens.InicioText
 import com.example.ui.screens.InicioTimedRow
 import com.example.ui.screens.inicioHairline
+import com.example.ui.screens.rememberHoursWidth
 import com.example.ui.theme.InstoGlyphs
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.rememberReducedMotion
@@ -496,9 +497,9 @@ private fun groupOptions(
 }
 
 /**
- * A log row in Inicio (1.65.0; 1.67.0 as an editorial list): flat between 1 dp hairlines, its time hanging in mono and
- * Ash, the title in titleMedium and Paper, under it where the action went («Música», «Reloj») in Fog with the count
- * and «FIJADA», and on the right its state as a mark over a word («✓ / OK», «↗ / ENVIADO», «✕ / FALLÓ» in Signal).
+ * A log row in Inicio (1.65.0; simplified): flat between 1 dp hairlines, its time hanging in mono and Ash, the title
+ * in bodyLarge and Paper, under it one line in Fog with where the action went («Música», «Reloj»), the count and
+ * «FIJADA», and on the right its state as one mark («✓», «↗», «✕» in Signal, «◌»).
  * Touching the row opens its options in Inicio's sheet, the main action («Repetir», «Reintentar») first. A repeated
  * row opens its runs with «+ 3 ejecuciones» / «− ocultar». TalkBack reads the row as title, time, state.
  */
@@ -535,7 +536,7 @@ private fun InicioRecentRow(
       InicioTimedRow(
         time = group.time,
         description = InicioText.logRow(group.title, group.time, group.status.label, group.count, group.stale, pinned),
-        modifier = Modifier.heightIn(min = 64.dp)
+        modifier = Modifier.heightIn(min = 56.dp)
           .clickable(enabled = !leaving, role = Role.Button, onClickLabel = "Opciones de ${group.title}") {
             if (onOptions != null) onOptions(group.title, options) else menu = true
           }
@@ -543,15 +544,11 @@ private fun InicioRecentRow(
           .testTag("overlay_recent_menu"),
         trailing = { InicioStatusMark(group.status, Modifier.padding(start = InicioSpacing.row)) },
       ) {
-        Text(group.title, style = type.titleMedium, color = InicioInk.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-        if (source != null || extras.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) {
-          source?.let {
-            Text(it, style = type.bodyMedium, color = InicioInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
-              modifier = Modifier.weight(1f, fill = false))
-          }
-          if (extras.isNotEmpty()) Text(extras.joinToString(" · "), style = type.labelSmall, color = InicioInk.meta,
-            maxLines = 1, modifier = Modifier.padding(start = if (source != null) InicioSpacing.compact else 0.dp))
-        }
+        Text(group.title, style = type.bodyLarge, color = InicioInk.primary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        // One quiet line under it: where it went and its marks, «Música · ×3 · FIJADA».
+        val meta = listOfNotNull(source) + extras
+        if (meta.isNotEmpty()) Text(meta.joinToString(" · "), style = type.bodySmall, color = InicioInk.secondary,
+          maxLines = 1, overflow = TextOverflow.Ellipsis)
       }
       if (onOptions == null) DropdownMenu(expanded = menu && !leaving, onDismissRequest = { menu = false }) {
         options.forEach { option ->
@@ -562,7 +559,7 @@ private fun InicioRecentRow(
       }
     }
     if (group.count > 1) Text(InicioText.runsToggle(group.count, expanded), style = type.labelSmall, color = InicioInk.meta,
-      modifier = Modifier.padding(start = InicioSpacing.hours).heightIn(min = 48.dp)
+      modifier = Modifier.padding(start = rememberHoursWidth()).heightIn(min = 48.dp)
         .clickable(enabled = !leaving, role = Role.Button) { expanded = !expanded }
         .wrapContentHeight(Alignment.CenterVertically)
         .semantics { contentDescription = if (expanded) "Ocultar ejecuciones" else "Ver ejecuciones" })
@@ -576,24 +573,22 @@ private fun InicioRecentRow(
 }
 
 /**
- * 1.67.0: a log row's state on its right edge, a mark over its word in mono: «✓» over «OK», the drawn «↗» over
- * «ENVIADO», «✕» over «FALLÓ» (Signal), «◌» over «SIN VERIFICAR». Never colour alone. Read with the row.
+ * A log row's state on its right edge, one mark: «✓», the drawn «↗», «✕» (Signal), «◌». Each state has its own
+ * shape, never colour alone; the word («OK», «FALLÓ») is read with the row by TalkBack.
  */
 @Composable
 private fun InicioStatusMark(status: RecentActions.Status, modifier: Modifier = Modifier) {
-  val style = MaterialTheme.typography.labelSmall
+  val style = MaterialTheme.typography.labelMedium
   val color = when (status) {
     RecentActions.Status.FAILED -> MaterialTheme.colorScheme.error
     RecentActions.Status.DONE -> InicioInk.secondary
     else -> InicioInk.meta
   }
-  Column(modifier.clearAndSetSemantics {}.testTag("inicio_log_status"), horizontalAlignment = Alignment.End,
-    verticalArrangement = Arrangement.spacedBy(2.dp)) {
+  Box(modifier.clearAndSetSemantics {}.testTag("inicio_log_status"), contentAlignment = Alignment.Center) {
     if (status == RecentActions.Status.HANDED_OFF) {
       val size = with(androidx.compose.ui.platform.LocalDensity.current) { style.fontSize.toDp() }
       InstoGlyphs.ArrowUpRight(null, tint = color, size = size)
     } else InicioText.statusGlyph(status)?.let { Text(it, style = style, color = color) }
-    Text(InicioText.statusMark(status), style = style, color = color, maxLines = 1)
   }
 }
 

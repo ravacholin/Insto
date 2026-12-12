@@ -55,13 +55,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.withContext
 
+/** Four filters, short enough to fit in one line: everything, what failed, the favourites and the agent's orders. */
 internal enum class LogFilter(val label: String) {
-  ALL("Todo"), ACTIONS("Acciones"), QUERIES("Consultas"), ERRORS("Errores"), INSTINCT("${com.example.phone.AgentIdentity.current}"), PINNED("Favoritos");
+  ALL("Todo"), ERRORS("Errores"), PINNED("Favoritos"), INSTINCT("${com.example.phone.AgentIdentity.current}");
 
   fun includes(group: RecentActions.Group): Boolean = when (this) {
     ALL -> true
-    ACTIONS -> !group.query
-    QUERIES -> group.query
     ERRORS -> group.runs.any { it.status == RecentActions.Status.FAILED }
     PINNED -> group.pinnedRoutineId != null
     INSTINCT -> false
@@ -159,7 +158,7 @@ internal fun LogSection(
             onDetail = { details = !details }, onOptions = { title, list -> options = title to list },
             inicio = true) { editing = group }
           if (filter == LogFilter.ERRORS && group.status != RecentActions.Status.FAILED) {
-            InicioDescription("Incluye un intento fallido.", Modifier.padding(start = InicioSpacing.hours))
+            InicioDescription("Incluye un intento fallido.", Modifier.padding(start = rememberHoursWidth()))
           }
           WhyDetail(group, details, onRetry = { callbacks.onRepeat(group.id) })
         }
@@ -220,7 +219,7 @@ private fun WhyDetail(group: RecentActions.Group, open: Boolean, onRetry: () -> 
     if (!open || why != null) return@LaunchedEffect
     why = withContext(Dispatchers.IO) { runCatching { readWhy(context, group) } }
   }
-  Column(Modifier.padding(start = InicioSpacing.hours)) {
+  Column(Modifier.padding(start = rememberHoursWidth())) {
     val reduced = rememberReducedMotion()
     AnimatedVisibility(open, enter = if (reduced) EnterTransition.None else fadeIn(tween(InstoMotion.Short)) + expandVertically(tween(InstoMotion.Short)),
       exit = if (reduced) ExitTransition.None else fadeOut(tween(InstoMotion.Short)) + shrinkVertically(tween(InstoMotion.Short))) {

@@ -222,15 +222,32 @@ internal fun InicioEmpty(text: String, modifier: Modifier = Modifier) {
   }
 }
 
+/**
+ * The hanging time column's width: [InicioText.HANGING_WIDTH] mono characters at labelMedium, measured at the
+ * person's font size, plus [InicioSpacing.row] of air before the text; never narrower than [InicioSpacing.hours].
+ * A fixed 48 dp no longer held «18:05» once the font grew. Rows and their details indent by the same width.
+ */
+@Composable
+internal fun rememberHoursWidth(): androidx.compose.ui.unit.Dp {
+  val measurer = rememberTextMeasurer()
+  val style = MaterialTheme.typography.labelMedium
+  val density = LocalDensity.current
+  return remember(measurer, style, density.density, density.fontScale) {
+    val text = measurer.measure("0".repeat(InicioText.HANGING_WIDTH), style, softWrap = false, maxLines = 1)
+    maxOf(with(density) { text.size.width.toDp() } + InicioSpacing.row, InicioSpacing.hours)
+  }
+}
+
 /** A 1 dp hairline in Iron over the row: flat rows are told apart by it, never by a box. */
 internal fun Modifier.inicioHairline(): Modifier = drawBehind {
   drawRect(InicioInk.hairline, size = Size(size.width, 1.dp.toPx()))
 }
 
 /**
- * A row with a hanging time (1.65.0): a fixed [InicioSpacing.hours] column with [time] in mono and Ash, aligned to the
- * first line of [body]; a long time («ayer 18:05») breaks in two lines inside the column, never widening it. TalkBack
- * reads [description] (text, time, state, in that order) as one node; [trailing] (buttons) stays apart.
+ * A row with a hanging time (1.65.0): a [rememberHoursWidth] column with [time] in mono and Ash, aligned to the
+ * first line of [body]; a long time («ayer 18:05») breaks in two lines inside the column, never widening it, and a
+ * line is never cut nor wrapped mid-word. TalkBack reads [description] (text, time, state, in that order) as one
+ * node; [trailing] (buttons) stays apart.
  */
 @Composable
 internal fun InicioTimedRow(
@@ -242,9 +259,10 @@ internal fun InicioTimedRow(
 ) {
   Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
     Row(Modifier.weight(1f).clearAndSetSemantics { contentDescription = description }) {
-      Column(Modifier.width(InicioSpacing.hours).alignByBaseline()) {
+      Column(Modifier.width(rememberHoursWidth()).alignByBaseline()) {
         InicioText.hangingLines(time).forEach { line ->
-          Text(line, style = MaterialTheme.typography.labelMedium, color = InicioInk.meta)
+          Text(line, style = MaterialTheme.typography.labelMedium, color = InicioInk.meta, maxLines = 1,
+            softWrap = false)
         }
       }
       Column(Modifier.weight(1f).alignByBaseline(), verticalArrangement = Arrangement.spacedBy(2.dp)) { body() }

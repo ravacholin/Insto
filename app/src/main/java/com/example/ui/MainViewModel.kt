@@ -3260,6 +3260,27 @@ class MainViewModel @JvmOverloads constructor(
 
   private suspend fun finishFloatingCapture(): RecordedAudio? = floatingSession.finishCapture()
 
+  /**
+   * «Ampliar» towards Inicio: whatever the microphone was capturing in the pill (a listening, a recording, a
+   * dictation) is discarded, never transcribed nor sent, and Inicio opens quiet: recording again takes the microphone.
+   * A request already transcribing or deciding, a typed text, a card or kept audio go on as they are.
+   */
+  fun discardCaptureForExpand() {
+    dictationController.close()
+    val mode = floatingState.value.mode
+    if (mode != FloatingMode.LISTENING && mode != FloatingMode.RECORDING) return
+    floatingJob?.cancel()
+    floatingJob = null
+    liveTranscription.cancel()
+    stopFloatingCapture(discard = true)
+    sessions.cancel()
+    // No follow-up listening reopens by itself in Inicio either.
+    followUpExcluded = true
+    followUps.ended()
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, amplitude = 0f, followUp = false,
+      transcript = null, elapsedMs = 0, status = null)
+  }
+
   fun pauseFloatingAssistant(error: String? = null) {
     // A dictation ends when the panel leaves the screen; what was said is transcribed and kept to be copied.
     dictationController.stop()
