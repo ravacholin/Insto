@@ -417,6 +417,33 @@ class MainViewModel @JvmOverloads constructor(
   /** Whether to speculate (early transcription, interpretation and extractions), from local evidence of their use. */
   private val speculationGate: com.example.phone.SpeculationGate = com.example.phone.AdaptiveSpeculation.of(application)
   private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher, speculationGate, liveTranscription)
+  /**
+   * Dictado (the pencil): the panel's microphone and transcription chain, phrase after phrase, until the pencil is
+   * touched again; nothing is interpreted, run or sent ([com.example.speech.DictationController]).
+   */
+  private val dictationController = com.example.speech.DictationController(viewModelScope, floatingCapture,
+    transcribe = { file -> this.audioTranscriber.transcribe(file) }, io = audioDispatcher)
+  val dictation: StateFlow<com.example.speech.DictationController.State> = dictationController.state
+
+  /**
+   * The pencil: starts a dictation with the panel free, or ends the one in progress (its text stays on screen to be
+   * copied). False when it could not start: the panel is capturing, working or holds an attachment.
+   */
+  fun toggleDictation(): Boolean {
+    when (dictationController.state.value.phase) {
+      com.example.speech.DictationController.Phase.LISTENING -> { dictationController.stop(); return true }
+      com.example.speech.DictationController.Phase.FINISHING -> return true
+      else -> Unit
+    }
+    val now = floatingState.value
+    if (now.mode == FloatingMode.SENDING || now.mode == FloatingMode.LISTENING || now.mode == FloatingMode.RECORDING ||
+      now.attachment != null) return false
+    answerSpeech.stop()
+    return dictationController.start()
+  }
+
+  /** «Cerrar» or «Descartar» on the dictation: its text goes. */
+  fun closeDictation() = dictationController.close()
   /** A voice request from the end of its capture to its transcript ([VoiceRequestProcessor]); the router stays here. */
   private val voiceRequests = VoiceRequestProcessor(floatingSession, liveTranscription, this.audioTranscriber, latencies,
     floatingState, monotonicClock, { geminiTranscriptionConfigured() }, { transcriptionHealthObserver })
@@ -761,6 +788,26 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null,
       status = spoken, openCatalog = ask.categoryKey.orEmpty())
     answerSpeech.answer(spoken)
+    return true
+  }
+
+  /**
+   * «¿Cuánto es 25 por 4?», «raíz cuadrada de 144», «el 15 % de 2300»: answered on the phone by
+   * [com.example.phone.MathQuery], with no model and nothing sent. Anything that is not a whole calculation is not
+   * taken.
+   */
+  private fun answerMath(text: String): Boolean {
+    val answer = when (val result = com.example.phone.MathQuery.parse(text) ?: return false) {
+      is com.example.phone.MathQuery.Result.Value -> com.example.phone.InfoAnswer(
+        com.example.phone.InfoAnswer.Kind.TEXT, "Cuenta", headline = result.value, caption = result.expression,
+        source = "Calculado en el teléfono", spoken = result.spoken + ".")
+      is com.example.phone.MathQuery.Result.Undefined -> com.example.phone.InfoAnswer.text("Cuenta", result.reason)
+    }
+    com.example.phone.ActionRepeatMemory.markOther()
+    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null,
+      status = answer.spoken, answer = answer)
+    answerSpeech.answer(answer.spoken)
     return true
   }
 
@@ -2073,6 +2120,8 @@ class MainViewModel @JvmOverloads constructor(
       else retainDecisionRequest("No hay ninguna acción pendiente. No se ejecutó ni se envió nada.")
       return true
     }
+    // «¿Cuánto es 25 por 4?»: a calculation is answered on the phone, never with a pending action waiting.
+    if (!pendingAction && answerMath(text)) return true
     // «No, mejor a las 7:30» (1.38.0): a local correction of the last panel action, without a new action nor a model.
     // Anything that is not clearly one ends the correctable action and follows the usual circuit.
     val lastAction = if (pendingAction || activeWorkflow() != null) null else correctable.current()
@@ -2955,6 +3004,8 @@ class MainViewModel @JvmOverloads constructor(
    */
   private fun startFloatingListening(onDispatched: () -> Unit, followUp: Boolean) {
     if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
+    // A dictation holds the microphone until the pencil is touched again.
+    if (dictationController.active) return
     followUpDispatched = onDispatched
     if (!followUp) followUps.manual()
     com.example.phone.MusicAudio.revoke()
@@ -3210,6 +3261,8 @@ class MainViewModel @JvmOverloads constructor(
   private suspend fun finishFloatingCapture(): RecordedAudio? = floatingSession.finishCapture()
 
   fun pauseFloatingAssistant(error: String? = null) {
+    // A dictation ends when the panel leaves the screen; what was said is transcribed and kept to be copied.
+    dictationController.stop()
     floatingPaused = true
     floatingSession.discardSpeculation()
     if (transcribingAudio || decidingRequest) {
@@ -3303,6 +3356,7 @@ class MainViewModel @JvmOverloads constructor(
    */
   fun dismissFloatingAssistant(endOperationalContext: Boolean = true) {
     if (endOperationalContext) {
+      dictationController.close()
       operationalContext.clear()
       correctable.clear()
       // The person closed the assistant: the local model's short keep-alive ends now (a ringing alarm keeps its own).
@@ -4024,6 +4078,7 @@ class MainViewModel @JvmOverloads constructor(
     stopDispatchJob?.cancel()
     amplitudeJob?.cancel()
     recorder.release()
+    dictationController.close()
     dismissFloatingAssistant(endOperationalContext = false)
     detachInstinctProposals()
     super.onCleared()

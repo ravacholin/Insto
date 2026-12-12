@@ -1,3 +1,12 @@
+# Sin versión todavía: dictado y cuentas
+
+- **Dictado (lápiz):** en la pill y en Insto Main, el lápiz junto a la captura transcribe todo lo que decís, frase
+  por frase, hasta que lo tocás de nuevo; entonces aparece el texto completo, seleccionable y con «Copiar» al
+  portapapeles. Usa el mismo micrófono y el motor de transcripción elegido en Ajustes; no interpreta, no ejecuta ni
+  envía nada. Ver [`docs/DICTADO-Y-CUENTAS.md`](../DICTADO-Y-CUENTAS.md).
+- **Cuentas en el teléfono:** «¿cuánto es 25 por 4?», «raíz cuadrada de 144», «el 15 % de 2300», «2^10» se
+  resuelven al instante, sin IA ni red, y se muestran como respuesta («Cuenta»).
+
 # Insto 1.78.0
 
 Versión Android 110. «Insto Carbon 2.0»: materiales con jerarquía, estados reales visibles en toda la app, un Inicio

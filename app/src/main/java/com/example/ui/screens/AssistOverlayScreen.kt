@@ -67,6 +67,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Mic
@@ -245,6 +246,12 @@ fun AssistOverlayScreen(
   onExpand: (() -> Unit)? = null,
   fullHeader: (@Composable () -> Unit)? = null,
   fullContent: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? = null,
+  /** Dictado: the pencil's continuous transcription, its text and its state ([com.example.speech.DictationController]). */
+  dictation: com.example.speech.DictationController.State = com.example.speech.DictationController.State(),
+  /** The pencil: starts a dictation, or ends the one in progress. */
+  onDictation: () -> Unit = {},
+  /** «Descartar» or «Cerrar» on the dictation. */
+  onCloseDictation: () -> Unit = {},
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) { WithInstoTouch {
   var confirmDiscard by remember { mutableStateOf(false) }
   val context = LocalContext.current
@@ -864,6 +871,9 @@ fun AssistOverlayScreen(
             }
           }
 
+          if (dictation.phase != com.example.speech.DictationController.Phase.OFF || dictation.error != null) {
+            DictationCard(dictation, onFinish = onDictation, onClose = onCloseDictation)
+          }
           InputRow(
             modifier = Modifier.block(2),
             state = state,
@@ -878,6 +888,8 @@ fun AssistOverlayScreen(
             onSend = onSend,
             onCancelBusy = onCancelBusy,
             onDiscardAudio = onDiscardAudio,
+            dictating = dictation.active,
+            onDictation = { focus.clearFocus(); keyboard?.hide(); onDictation() },
             micAnchor = lightAnchor,
             // 1.77.0: Inicio takes the pill's input row and kinetic microphone, a size smaller.
             compactCircle = full,
@@ -1746,6 +1758,9 @@ private fun InputRow(
   modifier: Modifier = Modifier,
   onCancelBusy: () -> Unit = {},
   onDiscardAudio: () -> Unit = {},
+  /** A dictation holds the microphone: the pencil ends it and the other ways to capture wait. */
+  dictating: Boolean = false,
+  onDictation: () -> Unit = {},
   /** 1.49.0: the microphone, wherever it is, is where the voice light rises from. */
   micAnchor: com.example.ui.theme.VoiceLightAnchor? = null,
   /**
@@ -1765,7 +1780,7 @@ private fun InputRow(
   successKey: Any? = null,
   errorKey: Any? = null,
 ) {
-  val micEnabled = !busy && !recording && !listening && state.attachment == null
+  val micEnabled = !busy && !recording && !listening && state.attachment == null && !dictating
   // The microphone becomes «Enviar» once there is written text.
   val showMic = state.text.isBlank() || state.screenshotSelected
   val role = primaryRole(state, canSend)
@@ -1777,7 +1792,7 @@ private fun InputRow(
       suggestions?.invoke()
       Row(Modifier.graphicsLayer { alpha = tools }, verticalAlignment = Alignment.CenterVertically) {
         if (!state.screenshotSelected) {
-          IconButton(onClick = onAttach, enabled = !busy, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
+          IconButton(onClick = onAttach, enabled = !busy && !dictating, modifier = Modifier.size(48.dp).testTag("overlay_attach_button")) {
             Icon(Icons.Filled.Add, stringResource(R.string.overlay_attach), tint = MaterialTheme.colorScheme.onSurface)
           }
         }
@@ -1796,6 +1811,18 @@ private fun InputRow(
             state.screenshotAvailable -> MaterialTheme.colorScheme.onSurfaceVariant
             else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
           })
+        }
+        // Dictado: the pencil transcribes everything said until it is touched again.
+        if (!state.screenshotSelected) {
+          IconToggleButton(
+            checked = dictating,
+            onCheckedChange = { onDictation() },
+            enabled = dictating || micEnabled,
+            modifier = Modifier.size(48.dp).testTag("overlay_dictation"),
+          ) {
+            Icon(Icons.Filled.Edit, stringResource(if (dictating) R.string.dictation_stop else R.string.dictation_start),
+              tint = if (dictating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+          }
         }
         Spacer(Modifier.weight(1f))
         if (state.mode == FloatingMode.SENDING) {
