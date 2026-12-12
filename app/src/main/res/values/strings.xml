@@ -139,6 +139,28 @@
     <string name="overlay_manual_send">Abrir el chat y enviar a mano</string>
     <string name="overlay_attach">Adjuntar imagen o documento</string>
     <string name="overlay_microphone">Activar escucha</string>
+    <string name="dictation_start">Dictar: transcribir todo lo que digas</string>
+    <string name="dictation_stop">Terminar el dictado</string>
+    <string name="dictation_title">Dictado</string>
+    <string name="dictation_listening">Dictando. Hablá cuando quieras.</string>
+    <string name="dictation_hearing">Te escucho…</string>
+    <string name="dictation_finishing">Transcribiendo lo último…</string>
+    <string name="dictation_done">Listo</string>
+    <string name="dictation_empty_listening">Lo que digas aparece acá. Tocá el lápiz para terminar.</string>
+    <string name="dictation_empty_done">No se transcribió nada.</string>
+    <plurals name="dictation_pending">
+        <item quantity="one">Transcribiendo %1$d parte…</item>
+        <item quantity="other">Transcribiendo %1$d partes…</item>
+    </plurals>
+    <plurals name="dictation_failed">
+        <item quantity="one">No se pudo transcribir %1$d parte.</item>
+        <item quantity="other">No se pudieron transcribir %1$d partes.</item>
+    </plurals>
+    <string name="dictation_copy">Copiar</string>
+    <string name="dictation_copied">Texto copiado</string>
+    <string name="dictation_finish">Terminar</string>
+    <string name="dictation_discard">Descartar</string>
+    <string name="dictation_close">Cerrar</string>
     <string name="overlay_button_talk">Hablar</string>
     <string name="overlay_button_send">Enviar</string>
     <string name="overlay_button_done">Listo</string>
