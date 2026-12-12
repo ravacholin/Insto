@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.height
+import com.example.ui.theme.carbonPlate
+import com.example.ui.theme.carbonRule
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.Surface
@@ -65,12 +68,16 @@ fun AnswerCard(
   val openAction = answer.openAction
   // 1.74.0: bare in the pill ([LocalBareCards]): the type alone, no container.
   val bare = LocalBareCards.current
+  // 1.78.0 (Carbon Materials): outside the pill the answer is an informational plate (no outline): the datum and its
+  // rows carry the hierarchy, and the light along the top says it is laid on the page, not a button.
+  val plate = com.example.ui.theme.InstoCarbon.card
   Surface(
-    shape = MaterialTheme.shapes.medium,
-    color = if (bare) androidx.compose.ui.graphics.Color.Transparent else colors.surface,
+    shape = plate,
+    color = androidx.compose.ui.graphics.Color.Transparent,
     contentColor = colors.onSurface,
-    border = if (bare) null else BorderStroke(1.dp, colors.outline),
-    modifier = modifier.fillMaxWidth().testTag("overlay_answer"),
+    modifier = modifier.fillMaxWidth()
+      .then(if (bare) Modifier else Modifier.clip(plate).carbonPlate(plate))
+      .testTag("overlay_answer"),
   ) {
     Column(Modifier.padding(horizontal = if (bare) 0.dp else 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       Column(
@@ -116,7 +123,9 @@ fun AnswerCard(
           }
         }
         if (answer.rows.isNotEmpty()) {
-          if (answer.headline != null || answer.caption != null) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = colors.outlineVariant)
+          // 1.78.0: a hairline that fades at its ends instead of a full divider.
+          if (answer.headline != null || answer.caption != null) Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)
+            .height(1.dp).carbonRule())
           val rowsScroll = rememberScrollState()
           val rowsCascade = com.example.ui.theme.rememberCascade("answer:${answer.label}:${answer.spoken}")
           Column(

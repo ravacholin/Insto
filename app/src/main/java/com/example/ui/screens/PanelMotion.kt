@@ -51,6 +51,22 @@ class PanelMotion(expanded: Float = 0f) {
      * The gesture's progress, decelerated (like Android's own back preview): it answers the first centimetres of the
      * finger and settles towards the end, never linear.
      */
+    /**
+     * A sheet's drag with resistance (1.78.0): the sheet's offset (px, positive down) after the finger moved [delta]
+     * from [current]. Down it follows the finger; up, past its resting place, it gives only [SHEET_RESIST] of each
+     * pixel and never more than [upLimit], like something held at its top. Pure.
+     */
+    fun sheetDrag(current: Float, delta: Float, upLimit: Float): Float {
+      val raw = current + delta
+      if (raw >= 0f) return raw
+      val over = if (current > 0f) raw else delta
+      val base = if (current > 0f) 0f else current
+      return (base + over * SHEET_RESIST).coerceAtLeast(-upLimit)
+    }
+
+    /** Of each pixel a sheet is pushed up past its rest, how much it moves. */
+    const val SHEET_RESIST = 0.25f
+
     fun easeBack(progress: Float): Float {
       val p = progress.coerceIn(0f, 1f)
       return 1f - (1f - p) * (1f - p)

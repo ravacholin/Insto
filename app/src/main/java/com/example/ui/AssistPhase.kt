@@ -22,7 +22,12 @@ enum class AssistPhase(val label: String) {
  * REJECT where Android has them); [TOGGLE_ON]/[TOGGLE_OFF] cross out or bring back a list item; [THRESHOLD_ON]/
  * [THRESHOLD_OFF] the back gesture crossing its middle, forwards or back.
  */
-enum class PhaseHaptic { TICK, DOUBLE, LONG, TOGGLE_ON, TOGGLE_OFF, THRESHOLD_ON, THRESHOLD_OFF }
+enum class PhaseHaptic { TICK, DOUBLE, LONG, TOGGLE_ON, TOGGLE_OFF, THRESHOLD_ON, THRESHOLD_OFF,
+  /** 1.78.0: a selector's indicator lands on another option. */
+  SEGMENT,
+  /** 1.78.0: a drag took hold of something (a sheet, a row that is swiped). */
+  DRAG,
+}
 
 /**
  * What the phase is read from: the panel's state reduced to plain facts, so the rule stays free of Android.
@@ -86,6 +91,23 @@ object AssistPhases {
     PhaseHaptic.TOGGLE_OFF -> listOf(if (sdk >= 34) TOGGLE_OFF else CLOCK_TICK)
     PhaseHaptic.THRESHOLD_ON -> if (sdk >= 34) listOf(GESTURE_THRESHOLD_ACTIVATE) else emptyList()
     PhaseHaptic.THRESHOLD_OFF -> if (sdk >= 34) listOf(GESTURE_THRESHOLD_DEACTIVATE) else emptyList()
+    PhaseHaptic.SEGMENT -> listOf(if (sdk >= 34) SEGMENT_TICK else CLOCK_TICK)
+    PhaseHaptic.DRAG -> when {
+      sdk >= 34 -> listOf(DRAG_START)
+      sdk >= 30 -> listOf(GESTURE_START)
+      else -> emptyList()
+    }
+  }
+
+  /**
+   * 1.78.0 (Carbon Interaction): whether [haptic] plays with [profile]. What says something (a state, a success, an
+   * error, a toggle, a threshold) plays in all three; the touches that only
+   * accompany a movement are the profile's: a selector's step from Fluid, a drag taking hold only in Kinetic.
+   */
+  fun allowed(haptic: PhaseHaptic, profile: com.example.ui.theme.MotionProfile): Boolean = when (haptic) {
+    PhaseHaptic.SEGMENT -> profile != com.example.ui.theme.MotionProfile.PURE
+    PhaseHaptic.DRAG -> profile == com.example.ui.theme.MotionProfile.KINETIC
+    else -> true
   }
 
   /**
@@ -110,6 +132,9 @@ object AssistPhases {
   private const val TOGGLE_OFF = 22
   private const val GESTURE_THRESHOLD_ACTIVATE = 23
   private const val GESTURE_THRESHOLD_DEACTIVATE = 24
+  private const val GESTURE_START = 12
+  private const val DRAG_START = 25
+  private const val SEGMENT_TICK = 26
 
   /** What TalkBack hears once when the phase changes; [detail] only where it is the point (the result, the error). */
   fun announcement(phase: AssistPhase, detail: String?): String =

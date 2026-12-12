@@ -81,8 +81,14 @@ private fun Instrument(item: NowStrip.Item, enabled: Boolean, onAct: (NowStrip.I
           .testTag("inicio_now_open"),
         verticalArrangement = Arrangement.spacedBy(2.dp),
       ) {
-        Text(InicioNow.kicker(item), style = type.labelSmall, color = InicioInk.meta, maxLines = 1,
-          overflow = TextOverflow.Ellipsis)
+        // 1.78.0, Carbon Alive: the kicker carries the mark of a send still on its way, or of a stale reading.
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          com.example.ui.CarbonActivity.ofNow(item)?.let {
+            com.example.ui.components.CarbonGlyph(it, Modifier.padding(end = 6.dp), size = 12.dp, color = InicioInk.secondary)
+          }
+          Text(InicioNow.kicker(item), style = type.labelSmall, color = InicioInk.meta, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+        }
         when (item.kind) {
           NowStrip.Kind.TIMER, NowStrip.Kind.STOPWATCH -> {
             // Stable for TalkBack: what it is and whether it is paused, never the seconds.

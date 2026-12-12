@@ -51,11 +51,34 @@ object InstoMotion {
   /** Para lo que sale: acelera y se va. */
   val Exit = CubicBezierEasing(0.3f, 0f, 1f, 1f)
 
-  const val Short = 140
-  const val Medium = 240
-  const val Long = 420
+  /** The house clock at [MotionProfile.FLUID], for constants that must be known at compile time. */
+  const val SHORT_MS = 140
+  const val MEDIUM_MS = 240
+  const val LONG_MS = 420
+  const val STAGGER_MS = 45
+
+  /**
+   * 1.78.0 (Carbon Interaction): the motion profile chosen in Ajustes ([MotionProfiles]). A plain copy, read when an
+   * animation is set up, so a change of profile applies to the next movement and recomposes nothing by itself.
+   */
+  @Volatile var profile: MotionProfile = MotionProfile.DEFAULT
+    internal set
+
+  /** [millis] at the profile's pace. */
+  fun scaled(millis: Int): Int = (millis * profile.durationScale).toInt()
+
+  val Short: Int get() = scaled(SHORT_MS)
+  val Medium: Int get() = scaled(MEDIUM_MS)
+  val Long: Int get() = scaled(LONG_MS)
   /** Entre bloque y bloque cuando una pantalla aparece en cascada. */
-  const val Stagger = 45
+  val Stagger: Int get() = scaled(STAGGER_MS)
+
+  /**
+   * The house spring (1.78.0) for what settles where the finger left it (a press, a reorder, a sheet): critically
+   * damped in Pure, a touch of give in Fluid, a small overshoot in Kinetic. [stiffness] keeps its meaning.
+   */
+  fun <T> settle(stiffness: Float = androidx.compose.animation.core.Spring.StiffnessMediumLow) =
+    spring<T>(dampingRatio = profile.damping, stiffness = stiffness)
 
   /** [Exit] for Android's view animations (the launch splash's exit, 1.42.0): the same curve, not a new one. */
   val ExitInterpolator = android.animation.TimeInterpolator { Exit.transform(it) }
@@ -148,7 +171,8 @@ class Cascade internal constructor(private val startedAt: Long, private val acti
  */
 @Composable
 fun rememberCascade(key: Any): Cascade {
-  val reduced = rememberReducedMotion()
+  // 1.78.0: Carbon Pure plays no cascade either.
+  val reduced = rememberReducedMotion() || !rememberMotionProfile().cascades
   val startedAt = androidx.compose.runtime.saveable.rememberSaveable(key.toString()) {
     android.os.SystemClock.uptimeMillis()
   }
@@ -161,13 +185,19 @@ fun Modifier.cascadeIn(cascade: Cascade, index: Int, distance: Dp = 14.dp): Modi
   if (delay == null) Modifier else Modifier.revealIn(index, distance, delayMillis = delay)
 }
 
-/** Al apretar, el bloque se hunde apenas. Usa el mismo [interaction] que el clic. */
-fun Modifier.pressSink(interaction: MutableInteractionSource, pressedScale: Float = 0.97f): Modifier =
+/**
+ * Al apretar, el bloque se hunde apenas. Usa el mismo [interaction] que el clic. 1.78.0: by default as deep as the
+ * profile's press ([MotionProfile.pressScale]); nothing with reduced motion.
+ */
+fun Modifier.pressSink(interaction: MutableInteractionSource, pressedScale: Float? = null): Modifier =
   composed {
     val pressed by interaction.collectIsPressedAsState()
+    val reduced = rememberReducedMotion()
+    val profile = rememberMotionProfile()
+    val target = if (reduced) 1f else pressedScale ?: profile.pressScale
     val scale by animateFloatAsState(
-      targetValue = if (pressed) pressedScale else 1f,
-      animationSpec = spring(dampingRatio = 0.6f, stiffness = 900f),
+      targetValue = if (pressed) target else 1f,
+      animationSpec = spring(dampingRatio = profile.damping.coerceAtMost(0.8f), stiffness = 900f),
       label = "press_sink",
     )
     graphicsLayer {
@@ -187,7 +217,7 @@ fun Modifier.outlineSheen(
   highlight: Color = Paper,
   periodMs: Int = 3200,
 ): Modifier = composed {
-  if (!enabled || rememberReducedMotion()) return@composed this
+  if (!enabled || rememberCalmMotion()) return@composed this
   val transition = rememberInfiniteTransition(label = "outline_sheen")
   val phase by transition.animateFloat(
     initialValue = -0.4f,
@@ -225,19 +255,22 @@ fun Modifier.outlineSheen(
 /** Un temblor horizontal corto cada vez que cambia [key] (y no es null): el «no» del error. */
 fun Modifier.shakeOn(key: Any?, amplitude: Dp = 6.dp): Modifier = composed {
   val offset = remember { Animatable(0f) }
-  val amplitudePx = with(LocalDensity.current) { amplitude.toPx() }
+  // 1.78.0: as wide as the profile asks; with reduced motion the error says itself without moving.
+  val amplitudePx = with(LocalDensity.current) { amplitude.toPx() } *
+    (if (rememberReducedMotion()) 0f else rememberMotionProfile().shake)
   LaunchedEffect(key) {
     if (key == null) return@LaunchedEffect
     offset.snapTo(0f)
     offset.animateTo(
       0f,
       keyframes {
-        durationMillis = 360
-        -amplitudePx at 45
-        amplitudePx at 105
-        -amplitudePx * 0.6f at 165
-        amplitudePx * 0.4f at 225
-        -amplitudePx * 0.2f at 285
+        val k = InstoMotion::scaled
+        durationMillis = k(360)
+        -amplitudePx at k(45)
+        amplitudePx at k(105)
+        -amplitudePx * 0.6f at k(165)
+        amplitudePx * 0.4f at k(225)
+        -amplitudePx * 0.2f at k(285)
       },
     )
   }
@@ -264,7 +297,8 @@ fun ScanLine(
    */
   drawIn: Boolean = false,
 ) {
-  val reduced = rememberReducedMotion()
+  // 1.78.0: Carbon Pure does not sweep either: the whole line brightens and dims, as with reduced motion.
+  val reduced = rememberCalmMotion()
   val presence = remember { Animatable(0f) }
   val sweep = remember { Animatable(0f) }
   val drawn = remember { Animatable(if (drawIn && !reduced) 0f else 1f) }

@@ -19,6 +19,7 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -316,12 +317,16 @@ fun AssistOverlayScreen(
   // One readable phase for the whole panel (display only), and one touch per phase change: a tick when listening
   // starts, a double one when it ends well, a long one on an error. The view's haptics honour the system setting.
   val phase = assistPhase(state)
+  // 1.78.0, Carbon Alive: the same phase, told apart where it matters: sending to the agent is not executing, and a
+  // result is confirmed, unconfirmed or failed by its card's verdict. Read from what the state already says.
+  val activity = carbonActivity(state, phase)
   val view = LocalView.current
-  var hapticPhase by remember { mutableStateOf<AssistPhase?>(null) }
-  LaunchedEffect(phase) {
+  var hapticActivity by remember { mutableStateOf<com.example.ui.CarbonActivity?>(null) }
+  LaunchedEffect(activity) {
     // 1.42.0: success is CONFIRM (with the «Hecho» flash) and an error REJECT (as the shake starts) from Android 11.
-    val haptic = AssistPhases.haptic(hapticPhase, phase)
-    hapticPhase = phase
+    // 1.78.0: the success touch only once Android confirmed; handed over or unconfirmed ends with a plain tick.
+    val haptic = com.example.ui.CarbonActivity.haptic(hapticActivity, activity)
+    hapticActivity = activity
     haptic?.let { view.playHaptic(it) }
   }
 
@@ -740,6 +745,7 @@ fun AssistOverlayScreen(
           modifier = Modifier.block(1),
           state = state,
           phase = phase,
+          activity = activity,
           hasAudioPermission = hasAudioPermission,
           onRetry = when {
             state.mode == FloatingMode.AUDIO_READY && !busy -> onSend
@@ -759,6 +765,13 @@ fun AssistOverlayScreen(
         // 1.77.0, Insto Carbon in Inicio: the composer is the pill docked to the bottom edge: a graphite plate with the
         // pill's upper corners, the field cut into it and the kinetic microphone. In the pill this column changes
         // nothing (the same 12 dp as the panel's own).
+        // 1.78.0, Carbon Alive in Inicio: the dock's upper edge is where the composer says it is working. While Insto
+        // transcribes, interprets, runs, sends or verifies, a stretch of light runs along it from left to right (one
+        // clock, only while it lasts; still and whole with calm motion); waiting for you, or with the field focused, the
+        // edge is simply brighter.
+        val dockSweep = rememberDockSweep(full && activity.loops && activity != com.example.ui.CarbonActivity.AWAITING,
+          calm = reducedMotion || !com.example.ui.theme.rememberMotionProfile().loops)
+        val dockLit = full && (textFocused || activity == com.example.ui.CarbonActivity.AWAITING)
         Column(
           if (full) Modifier.drawBehind {
             // Out to the screen's edges and down under the navigation bar; the panel's own clip trims it.
@@ -770,11 +783,26 @@ fun AssistOverlayScreen(
             translate(-side, top) {
               drawOutline(shape, androidx.compose.ui.graphics.Brush.verticalGradient(
                 0f to com.example.ui.theme.InstoCarbon.plateTop, 0.5f to com.example.ui.theme.InstoCarbon.plateBottom))
+              val sweep = dockSweep?.value
+              val light = when {
+                sweep != null && sweep < 0f -> 0.24f
+                dockLit -> 0.2f
+                else -> 0.11f
+              }
+              val left = 14.dp.toPx()
+              val right = size.width + side * 2 - 14.dp.toPx()
               drawLine(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color.Transparent,
-                0.5f to com.example.ui.theme.Paper.copy(alpha = 0.11f), 1f to Color.Transparent,
-                startX = 14.dp.toPx(), endX = size.width + side * 2 - 14.dp.toPx()),
-                androidx.compose.ui.geometry.Offset(14.dp.toPx(), 0.5f),
-                androidx.compose.ui.geometry.Offset(size.width + side * 2 - 14.dp.toPx(), 0.5f), strokeWidth = 1f)
+                0.5f to com.example.ui.theme.Paper.copy(alpha = light), 1f to Color.Transparent,
+                startX = left, endX = right),
+                androidx.compose.ui.geometry.Offset(left, 0.5f), androidx.compose.ui.geometry.Offset(right, 0.5f), strokeWidth = 1f)
+              if (sweep != null && sweep >= 0f) {
+                val span = (right - left) * 0.28f
+                val head = left - span + (right - left + span) * InstoMotion.Emphasized.transform(sweep)
+                drawLine(androidx.compose.ui.graphics.Brush.horizontalGradient(0f to Color.Transparent,
+                  1f to com.example.ui.theme.Paper.copy(alpha = 0.7f), startX = head, endX = head + span),
+                  androidx.compose.ui.geometry.Offset(head.coerceAtLeast(left), 0.5f),
+                  androidx.compose.ui.geometry.Offset((head + span).coerceAtMost(right), 0.5f), strokeWidth = 1.5f)
+              }
             }
           }.padding(top = 8.dp) else Modifier,
           verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -855,6 +883,7 @@ fun AssistOverlayScreen(
             compactCircle = full,
             pillFocus = pillFocus,
             micMotion = micMotion,
+            micActivity = activity,
             micLevel = voiceLight,
             successKey = successKey,
             errorKey = errorKey,
@@ -1346,7 +1375,9 @@ private sealed interface StatusContent {
   data class Result(val card: com.example.phone.ActionResultCard) : StatusContent
   data class Answer(val answer: com.example.phone.InfoAnswer) : StatusContent
   data class Notes(val card: com.example.ui.NotesCard) : StatusContent
-  data class Info(val line: String, val detail: String?, val wave: Boolean, val phase: AssistPhase? = null) : StatusContent
+  data class Info(val line: String, val detail: String?, val wave: Boolean, val phase: AssistPhase? = null,
+    /** 1.78.0: Carbon Alive's reading of [phase], for the mark and the announcement. */
+    val activity: com.example.ui.CarbonActivity? = null) : StatusContent
 }
 
 /** The panel's state as plain facts for [AssistPhases.of]: nothing in the pipeline changes. */
@@ -1374,6 +1405,31 @@ internal fun assistPhase(state: FloatingAssistantState): AssistPhase? {
   ))
 }
 
+/**
+ * The clock of the dock's sweep (1.78.0): 0 to 1 once per pass while [active]; -1 (the whole edge brighter, still)
+ * with [calm]; null when nothing is working. The infinite transition exists only while [active].
+ */
+@Composable
+private fun rememberDockSweep(active: Boolean, calm: Boolean): androidx.compose.runtime.State<Float>? {
+  if (!active) return null
+  if (calm) return remember { mutableStateOf(-1f) }
+  return rememberInfiniteTransition(label = "dock_sweep").animateFloat(0f, 1f,
+    infiniteRepeatable(tween(DOCK_SWEEP_MS, easing = LinearEasing), RepeatMode.Restart), label = "dock_sweep_t")
+}
+
+private const val DOCK_SWEEP_MS = 1_300
+
+/**
+ * Carbon Alive's reading of the panel (1.78.0): [phase], plus whether the status is the send to the agent and the
+ * verdict of the result card on screen. Display only.
+ */
+internal fun carbonActivity(state: FloatingAssistantState, phase: AssistPhase?): com.example.ui.CarbonActivity {
+  val card = state.resultCard?.takeIf { showsResult(state) }
+  return com.example.ui.CarbonActivity.of(phase,
+    sendingToAgent = state.mode == FloatingMode.SENDING && com.example.ui.AgentSendStatus.matches(state.status),
+    verdict = card?.verdict, verifying = card?.verifying == true)
+}
+
 /** The answer with data is on screen: idle, and the status still is that answer (nothing newer replaced it). */
 internal fun shownAnswer(state: FloatingAssistantState): com.example.phone.InfoAnswer? =
   state.answer?.takeIf { state.mode == FloatingMode.IDLE && state.error == null && state.status == it.spoken }
@@ -1396,6 +1452,8 @@ private fun StatusSpace(
   phase: AssistPhase?,
   hasAudioPermission: Boolean,
   onRetry: (() -> Unit)?,
+  /** 1.78.0, Carbon Alive: the line and its mark; null keeps the phase's. */
+  activity: com.example.ui.CarbonActivity? = null,
   onConfigureContact: (() -> Unit)?,
   modifier: Modifier = Modifier,
   onUndo: () -> Unit = {},
@@ -1415,6 +1473,7 @@ private fun StatusSpace(
   val busy = state.mode == FloatingMode.SENDING
   val reducedMotion = rememberReducedMotion()
   val sdk = android.os.Build.VERSION.SDK_INT
+  val agent = state.contactName
   // One sampler for the whole status area: the wave keeps its history when the line above it changes.
   val waveClock = rememberWaveClock(
     capturing = state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING,
@@ -1442,8 +1501,12 @@ private fun StatusSpace(
     // «Seguir escuchando» (1.40.0): its own line while the microphone reopened by itself; a touch closes it.
     ?: StatusContent.Info("Te sigo escuchando…", "Decí lo que sigue o tocá para cerrar.", true, AssistPhase.LISTENING)
       .takeIf { state.followUp && state.mode == FloatingMode.LISTENING }
-    ?: StatusContent.Info(phase?.label ?: modeLine, if (phase != null) state.status else state.status.takeIf { !busy },
-      state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING, phase)
+    ?: StatusContent.Info(phase?.let { activity?.line(it, agent) ?: it.label } ?: modeLine,
+      // While sending, the line already says where: the status («Enviando a Dot…») is not repeated under it.
+      (if (phase != null) state.status else state.status.takeIf { !busy })
+        ?.takeUnless { activity == com.example.ui.CarbonActivity.SENDING && com.example.ui.AgentSendStatus.matches(it) },
+      state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING, phase,
+      activity?.takeIf { phase != null })
 
   AnimatedContent(
     targetState = content,
@@ -1563,10 +1626,13 @@ private fun StatusSpace(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
           modifier = Modifier.clearAndSetSemantics {
             liveRegion = LiveRegionMode.Polite
-            contentDescription = shown.phase?.let { AssistPhases.announcement(it, shown.detail) } ?: shown.line
+            contentDescription = shown.activity?.announcement(shown.phase, agent, shown.detail)
+              ?: shown.phase?.let { AssistPhases.announcement(it, shown.detail) } ?: shown.line
             text = androidx.compose.ui.text.AnnotatedString(shown.line)
           }.testTag("overlay_phase")) {
-          shown.phase?.let { PhaseGlyph(it) }
+          val mark = shown.activity
+          if (mark != null) com.example.ui.components.CarbonGlyph(mark, phase = shown.phase)
+          else shown.phase?.let { PhaseGlyph(it) }
           // The pill: an instrument's readout, mono capitals in the secondary ink (TalkBack keeps the plain words).
           if (pill) Text(shown.line.uppercase(), color = colors.onSurfaceVariant, style = PillType.status(), maxLines = 2)
           else Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
@@ -1692,6 +1758,8 @@ private fun InputRow(
   /** 1.77.0, Inicio: the circle at most [PillMetrics.CIRCLE_DOCKED] dp, so the docked composer stays low. */
   compactCircle: Boolean = false,
   micMotion: MicMotion = MicMotion.REST,
+  /** 1.78.0, Carbon Alive: what the microphone's edge draws. */
+  micActivity: com.example.ui.CarbonActivity? = null,
   /** The voice light's smoothed level, read only while drawing. */
   micLevel: androidx.compose.runtime.State<Float>? = null,
   successKey: Any? = null,
@@ -1762,6 +1830,7 @@ private fun InputRow(
       // The light rises from the circle while it is the microphone: to talk, or «Listo» while capturing.
       modifier = if (talk || role == PrimaryRole.DONE) Modifier.voiceLightOrigin(micAnchor) else Modifier,
       successKey = successKey, errorKey = errorKey,
+      activity = micActivity,
     )
   }
 }

@@ -1428,7 +1428,7 @@ class MainViewModel @JvmOverloads constructor(
       }
       sessions.transition(query.generation, com.example.session.SessionState.EXECUTING)
       floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, text = query.text,
-        status = "Enviando a ${com.example.phone.AgentIdentity.current}…")
+        status = AgentSendStatus.of(com.example.phone.AgentIdentity.current))
       floatingJob = viewModelScope.launch {
         dispatchFloatingTextQuery(query.text, onDispatched)
       }
@@ -3652,7 +3652,7 @@ class MainViewModel @JvmOverloads constructor(
           status = "Corregí el texto y envialo.")
       }
       InstinctChoice.TEXT -> {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = "Enviando a ${com.example.phone.AgentIdentity.current}…")
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = AgentSendStatus.of(com.example.phone.AgentIdentity.current))
         floatingJob = viewModelScope.launch {
           dispatchFloatingTextQuery(text, onDispatched)
           // A failed send keeps the choice on screen with its error, to retry with the text or the audio.
@@ -3763,7 +3763,7 @@ class MainViewModel @JvmOverloads constructor(
    */
   private suspend fun dispatchFloatingVoiceText(transcript: String, audio: RecordedAudio, onDispatched: () -> Unit) {
     if (offlinePipeline) { needsInternet(); return }
-    floatingState.value = floatingState.value.copy(status = "Enviando a ${com.example.phone.AgentIdentity.name(getApplication())}…")
+    floatingState.value = floatingState.value.copy(status = AgentSendStatus.of(com.example.phone.AgentIdentity.name(getApplication())))
     if (!prepareFloatingAssistantWithPrefs()) return
     com.example.phone.ActionRepeatMemory.markOther()
     val payload = floatingState.value.sourceContext?.query(transcript) ?: transcript
@@ -3834,7 +3834,7 @@ class MainViewModel @JvmOverloads constructor(
     localRequest = null; offlinePipeline = false
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
       if (routingSettings.goesToInstinct(text)) {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Enviando a ${com.example.phone.AgentIdentity.current}…")
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = AgentSendStatus.of(com.example.phone.AgentIdentity.current))
         dispatchFloatingTextQuery(text, onDispatched)
         return@launch
       }

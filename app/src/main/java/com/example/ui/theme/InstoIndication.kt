@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
 import androidx.compose.ui.node.DelegatableNode
@@ -29,6 +30,11 @@ import kotlinx.coroutines.launch
  * [InstoMotion.Short] with [InstoMotion.Emphasized] and leaves over [InstoMotion.Short] with [InstoMotion.Exit]; no
  * circle and nothing grows from the finger. A quick tap still shows the whole entrance before it leaves; a cancelled
  * press (a scroll) leaves at once. With reduced motion the change is instant. Only drawing: no semantics, no layout.
+ *
+ * 1.78.0 (Carbon Interaction): the block also sinks, drawn only. Its content scales towards its centre so that no
+ * edge moves in more than the profile's depth ([MotionProfile.pressDepthDp]) and nothing gets smaller than
+ * [MotionProfile.pressScale]: a 48 dp icon and a full-width card answer the finger with the same physical give
+ * ([sinkScale]). None with reduced motion. It never delays the click: the click is the clickable's, this only draws.
  *
  * [PingAssistTheme] provides it as `LocalIndication`, so every foundation `clickable`, `toggleable` and
  * `combinedClickable` takes it. Material's own buttons draw `ripple()` themselves: the theme turns that off and
@@ -50,6 +56,18 @@ class InstoIndication(private val shape: Shape = PressShape) : IndicationNodeFac
      * grey scale (Carbon → Graphite, Graphite → Iron), and on a Paper block the same step towards black.
      */
     const val STEP_ALPHA = 0.045f
+
+    /**
+     * The scale of a pressed block of [width] × [height] px at [pressed] (0..1) with [profile], [depthPx] being the
+     * profile's depth in pixels: the edge moves in at most [depthPx], and the block never goes under the profile's
+     * scale. Pure, for the tests.
+     */
+    fun sinkScale(width: Float, height: Float, pressed: Float, profile: MotionProfile, depthPx: Float): Float {
+      val longest = maxOf(width, height)
+      if (longest <= 0f || pressed <= 0f) return 1f
+      val full = maxOf(profile.pressScale, 1f - 2f * depthPx / longest)
+      return 1f - (1f - full) * pressed.coerceIn(0f, 1f)
+    }
   }
 }
 
@@ -58,6 +76,9 @@ private class InstoPressNode(
   private val shape: Shape,
 ) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode {
   private val pressed = Animatable(0f)
+  /** The profile and the stillness of the last press, read once per press (not per frame). */
+  private var profile: MotionProfile = MotionProfile.DEFAULT
+  private var still = false
   private var entering: Job? = null
   private var leaving: Job? = null
 
@@ -73,6 +94,8 @@ private class InstoPressNode(
             presses += interaction
             leaving?.cancel()
             val reduced = reducedMotion()
+            profile = InstoMotion.profile
+            still = reduced
             entering = launch {
               if (reduced) pressed.snapTo(1f)
               else pressed.animateTo(1f, tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
@@ -100,15 +123,22 @@ private class InstoPressNode(
   }
 
   override fun ContentDrawScope.draw() {
-    drawContent()
     val p = pressed.value
-    if (p <= 0f) return
-    // One grey step over whatever is there (read while drawing: a press never recomposes anything).
-    drawOutline(shape.createOutline(size, layoutDirection, this), Paper, alpha = InstoIndication.STEP_ALPHA * p,
-      blendMode = BlendMode.Difference)
-    // The 1 dp outline, inset like a border so it lies exactly over one.
-    val stroke = 1.dp.toPx()
-    val inset = shape.createOutline(Size(size.width - stroke, size.height - stroke), layoutDirection, this)
-    translate(stroke / 2, stroke / 2) { drawOutline(inset, Paper, alpha = p, style = Stroke(stroke)) }
+    if (p <= 0f) {
+      drawContent()
+      return
+    }
+    val sink = if (still) 1f
+      else InstoIndication.sinkScale(size.width, size.height, p, profile, profile.pressDepthDp.dp.toPx())
+    scale(sink, pivot = center) {
+      this@draw.drawContent()
+      // One grey step over whatever is there (read while drawing: a press never recomposes anything).
+      drawOutline(shape.createOutline(size, layoutDirection, this), Paper, alpha = InstoIndication.STEP_ALPHA * p,
+        blendMode = BlendMode.Difference)
+      // The 1 dp outline, inset like a border so it lies exactly over one.
+      val stroke = 1.dp.toPx()
+      val inset = shape.createOutline(Size(size.width - stroke, size.height - stroke), layoutDirection, this)
+      translate(stroke / 2, stroke / 2) { drawOutline(inset, Paper, alpha = p, style = Stroke(stroke)) }
+    }
   }
 }

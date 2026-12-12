@@ -8,7 +8,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -60,6 +59,8 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.drawText
 import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.carbonPlate
+import androidx.compose.ui.draw.clip
 import com.example.ui.theme.RollingDigits
 import com.example.ui.theme.TextButton
 import com.example.ui.theme.rememberReducedMotion
@@ -116,12 +117,15 @@ fun NowStripView(
   val ruled = !reduced && NowRuler.horizon(shown, now) != null
   // A touch on the ruler: the row it points at flashes once (its id and a counter, so the same row can flash again).
   var flash by remember { mutableStateOf<Pair<String, Int>?>(null) }
+  // 1.78.0 (Carbon Materials): a graphite plate instead of an outlined box; its line is the button that opens it.
+  val plate = com.example.ui.theme.InstoCarbon.card
   Surface(
-    shape = MaterialTheme.shapes.medium,
-    color = if (flat) androidx.compose.ui.graphics.Color.Transparent else colors.surface,
+    shape = plate,
+    color = androidx.compose.ui.graphics.Color.Transparent,
     contentColor = colors.onSurface,
-    border = if (flat) null else BorderStroke(1.dp, colors.outlineVariant),
-    modifier = modifier.fillMaxWidth().testTag("now_strip"),
+    modifier = modifier.fillMaxWidth()
+      .then(if (flat) Modifier else Modifier.clip(plate).carbonPlate(plate, interactive = true))
+      .testTag("now_strip"),
   ) {
     Column {
       if (!flat) Row(
@@ -219,6 +223,8 @@ private fun NowRow(item: NowStrip.Item, now: Long, clock: () -> Long, enabled: B
     if (alpha > 0f) drawRoundRect(colors.onSurface.copy(alpha = alpha), style = Stroke(1.dp.toPx()),
       cornerRadius = CornerRadius(2.dp.toPx()))
   }.testTag("now_row"), verticalAlignment = Alignment.CenterVertically) {
+    // 1.78.0, Carbon Alive: a send still on its way to the agent, or a row kept from a reading that failed.
+    com.example.ui.CarbonActivity.ofNow(item)?.let { CarbonGlyph(it, Modifier.padding(end = 8.dp), size = 14.dp) }
     Text(NowStrip.rowText(item, now), style = MaterialTheme.typography.bodyMedium, maxLines = 2,
       overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
     if (item.kind == NowStrip.Kind.TIMER || item.kind == NowStrip.Kind.STOPWATCH) {
