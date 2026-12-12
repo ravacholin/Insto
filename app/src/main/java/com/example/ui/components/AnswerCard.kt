@@ -63,14 +63,16 @@ fun AnswerCard(
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
   val openAction = answer.openAction
+  // 1.74.0: bare in the pill ([LocalBareCards]): the type alone, no container.
+  val bare = LocalBareCards.current
   Surface(
     shape = MaterialTheme.shapes.medium,
-    color = colors.surface,
+    color = if (bare) androidx.compose.ui.graphics.Color.Transparent else colors.surface,
     contentColor = colors.onSurface,
-    border = BorderStroke(1.dp, colors.outline),
+    border = if (bare) null else BorderStroke(1.dp, colors.outline),
     modifier = modifier.fillMaxWidth().testTag("overlay_answer"),
   ) {
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.padding(horizontal = if (bare) 0.dp else 16.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
       Column(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         modifier = Modifier.fillMaxWidth().clearAndSetSemantics {
