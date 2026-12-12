@@ -74,7 +74,7 @@ class FloatingScreenshotFlowTest {
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
-  /** 1.74.0: the screenshot's query goes to the ChatGPT app with the original image, never to Slack. */
+  /** 1.75.0: the screenshot's query goes to the ChatGPT app with the original image, never to Slack. */
   @Test fun voiceBecomesAnEditableQueryAndOneTapOpensChatGptOnce() = runTest {
     val dispatcher = StandardTestDispatcher(testScheduler)
     setMainForTest(dispatcher)

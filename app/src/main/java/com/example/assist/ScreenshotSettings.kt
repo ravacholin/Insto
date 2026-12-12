@@ -19,7 +19,7 @@ internal class ScreenshotSettings(context: Context) {
   }
 
   /**
-   * 1.74.0: whether Insto taps Send in ChatGPT once it verified the box holds exactly the query and the image is
+   * 1.75.0: whether Insto taps Send in ChatGPT once it verified the box holds exactly the query and the image is
    * attached ([ChatGptHandoffDriver]). Off: the message is left ready for the person.
    */
   fun chatGptAutoSend(): Boolean = prefs.getBoolean(KEY_CHATGPT_AUTO_SEND, true)

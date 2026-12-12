@@ -6,7 +6,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What Insto reads of ChatGPT's composer before it writes or sends (1.74.0): fail closed on every doubt. */
+/** What Insto reads of ChatGPT's composer before it writes or sends (1.75.0): fail closed on every doubt. */
 class ChatGptComposerTest {
   private val query = "¿Qué dice este error?"
   private fun box(text: String?, hint: Boolean = false, top: Int = 900) =

@@ -112,6 +112,12 @@
     <string name="overlay_type_or_speak">Escribí o hablá</string>
     <string name="overlay_pill_title">¿Qué necesitás?</string>
     <string name="overlay_pill_placeholder">Escribí algo…</string>
+    <string name="overlay_kicker_habit">Hábito</string>
+    <string name="overlay_kicker_scene">Escena</string>
+    <string name="overlay_kicker_learned">Aprendida</string>
+    <string name="overlay_kicker_recent">Historial</string>
+    <string name="overlay_kicker_example">Ejemplo</string>
+    <string name="overlay_kicker_catalog">Catálogo</string>
     <string name="overlay_placeholder">Pedime algo del teléfono o consultá a %1$s</string>
     <string name="overlay_remove_attachment">Quitar adjunto</string>
     <string name="overlay_heard">Escuché: %1$s</string>

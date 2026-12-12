@@ -2972,7 +2972,7 @@ class MainViewModel @JvmOverloads constructor(
     // unknown (cold start), so it never costs a request the user turned off.
     // The adaptive policy decides per capture whether the pauses are transcribed ahead ([SpeculativeOp.EARLY_TRANSCRIPTION]).
     // Gemini Transcribe Live 1: the connection starts now, off this thread, so the microphone opens without waiting;
-    // the capture hands it the same PCM frames it records. Also with a screenshot (1.74.0): its final text only
+    // the capture hands it the same PCM frames it records. Also with a screenshot (1.75.0): its final text only
     // becomes the query in the box, edited before it is sent; it is never routed as an order.
     val liveTap = liveTranscription.begin(viewModelScope, captureGeneration)
     floatingCapture.setPcmTap(liveTap)
@@ -3148,7 +3148,7 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   /**
-   * A screenshot's request goes to the ChatGPT app with the original image (1.74.0), never to Slack: ChatGPT reads
+   * A screenshot's request goes to the ChatGPT app with the original image (1.75.0), never to Slack: ChatGPT reads
    * the image, the agent cannot. A failure keeps the query and the capture for a retry and is never routed elsewhere.
    * The JPEG stays for ChatGPT after the pill closes, until its expiry ([ScreenshotFiles.CHATGPT_TTL_MS]).
    */
@@ -4022,7 +4022,7 @@ class MainViewModel @JvmOverloads constructor(
   companion object {
     /** How long a pause waits for the recorder to hand over the audio before the panel stops being busy. */
     private const val PAUSE_FINISH_TIMEOUT_MS = 5_000L
-    /** A screenshot's request that could not reach ChatGPT: the query and the capture stay (1.74.0). */
+    /** A screenshot's request that could not reach ChatGPT: the query and the capture stay (1.75.0). */
     internal const val CHATGPT_MISSING =
       "No se pudo abrir ChatGPT: no está instalado o no acepta imágenes. La consulta y la captura se conservan."
     internal const val CHATGPT_FAILED = "No se pudo abrir ChatGPT. La consulta y la captura se conservan para reintentar."

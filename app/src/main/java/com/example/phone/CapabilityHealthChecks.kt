@@ -275,7 +275,7 @@ internal class AiHealthChecks(private val app: Context) : CapabilityHealthContri
 
 /**
  * WhatsApp is how Insto sends messages and voice notes to people. Since 1.67.0 the agent is on Slack ([AgentHealthChecks]):
- * the pinned contact is no longer a check. Since 1.74.0 the screen capture goes to the ChatGPT app, which must be
+ * the pinned contact is no longer a check. Since 1.75.0 the screen capture goes to the ChatGPT app, which must be
  * installed and take an image share (Slack is not involved). These probes only
  * read local state. A real send is still the only evidence that WhatsApp accepted it.
  */

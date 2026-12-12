@@ -1,6 +1,6 @@
 # Una captura con tu pedido, directo a ChatGPT
 
-Desde 1.74.0, la captura y tu consulta van a la **app oficial de ChatGPT para Android** (`com.openai.chatgpt`), no
+Desde 1.75.0, la captura y tu consulta van a la **app oficial de ChatGPT para Android** (`com.openai.chatgpt`), no
 al agente por Slack: Doto no puede leer imágenes adjuntas en Slack y ChatGPT sí. No hay otro proveedor, ni OCR, ni
 servidor intermedio: es un intent nativo de Android. Los pedidos sin captura siguen exactamente igual (ejecución
 local, Decisiones y el agente por Slack), y los demás adjuntos también siguen yendo al agente.

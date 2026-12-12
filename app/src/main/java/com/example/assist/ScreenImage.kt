@@ -52,7 +52,7 @@ internal class PendingScreenshot(val invocationId: String, private val image: Bi
   }
 }
 
-/** Private FileProvider staging for a share (ChatGPT, 1.74.0). All filesystem work runs off the main thread. */
+/** Private FileProvider staging for a share (ChatGPT, 1.75.0). All filesystem work runs off the main thread. */
 internal object ScreenshotFiles {
   private const val SHARE_TTL_MS = 180_000L
   /**

@@ -15,7 +15,7 @@ cadena de [`TRANSCRIPCION-GEMINI.md`](TRANSCRIPCION-GEMINI.md).
 | Clave de Gemini rechazada o cuota agotada en Live | Directo a Groq (Transcribe 1 se saltea en ese pedido) → Vosk |
 | Sin conexión | Vosk, si está instalado y activado; Live ni se conecta |
 | Reintentos, audios guardados o compartidos, segunda escucha de música | Gemini Transcribe 1 → Groq → Vosk |
-| Captura con captura de pantalla adjunta | Live como siempre (1.74.0); el texto definitivo queda en la caja para editarlo y nunca se ejecuta como orden |
+| Captura con captura de pantalla adjunta | Live como siempre (1.75.0); el texto definitivo queda en la caja para editarlo y nunca se ejecuta como orden |
 
 Un pedido para el agente (el Dot) va como texto: la transcripción definitiva, tal cual. La grabación se sube solo si
 fallan todos los motores o si en la tarjeta tocás «Mandar el audio» (1.69.0).

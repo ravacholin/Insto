@@ -12,7 +12,7 @@ import android.os.SystemClock
 import android.widget.Toast
 
 /**
- * A screenshot's request goes straight to the official ChatGPT app (1.74.0): one native ACTION_SEND with the original
+ * A screenshot's request goes straight to the official ChatGPT app (1.75.0): one native ACTION_SEND with the original
  * JPEG (EXTRA_STREAM, from Insto's FileProvider) and the query (EXTRA_TEXT). No other provider, API or server.
  *
  * ChatGPT may ignore EXTRA_TEXT next to an image: then the accessibility service writes the query in its box

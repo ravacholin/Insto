@@ -85,6 +85,8 @@ fun Modifier.revealIn(
   index: Int,
   distance: Dp = 14.dp,
   delayMillis: Int = index * InstoMotion.Stagger,
+  /** 1.74.0: the pill's own reveals are shorter ([com.example.ui.screens.PillMotion.RESIZE]). */
+  durationMillis: Int = InstoMotion.Long,
 ): Modifier = composed {
   val progress = remember { Animatable(0f) }
   val distancePx = with(LocalDensity.current) { distance.toPx() }
@@ -94,7 +96,7 @@ fun Modifier.revealIn(
     gate?.let { open -> snapshotFlow { open.value }.first { it } }
     progress.animateTo(
       1f,
-      tween(InstoMotion.Long, delayMillis = delayMillis, easing = InstoMotion.Emphasized),
+      tween(durationMillis, delayMillis = delayMillis, easing = InstoMotion.Emphasized),
     )
   }
   graphicsLayer {

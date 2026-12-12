@@ -59,7 +59,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private var pollingRequestId = -1L
   private var textAttempt: TextSendAttempt? = null
   private var shareAttempt: ShareSendAttempt? = null
-  /** A screenshot's query handed to ChatGPT (1.74.0): its own driver, never armed by WhatsApp's coordinator. */
+  /** A screenshot's query handed to ChatGPT (1.75.0): its own driver, never armed by WhatsApp's coordinator. */
   private val chatGpt by lazy { ChatGptHandoffDriver(this, mainHandler) }
 
 

@@ -1,6 +1,6 @@
-# Insto 1.74.0
+# Insto 1.75.0
 
-Versión Android 106. La captura de pantalla vuelve a servir: va directo a la app de ChatGPT.
+Versión Android 107. La captura de pantalla vuelve a servir: va directo a la app de ChatGPT.
 
 - **Captura → ChatGPT.** Doto no puede leer imágenes adjuntas en Slack. Un pedido con la captura seleccionada ahora
   abre la app oficial de ChatGPT (`com.openai.chatgpt`) con un `ACTION_SEND` nativo: la imagen original
@@ -28,6 +28,53 @@ Versión Android 106. La captura de pantalla vuelve a servir: va directo a la ap
 - **Verificado:** `ChatGptComposerTest` (JVM, bloqueante) y `FloatingScreenshotFlowTest` (Robolectric, informativa,
   adaptada a ChatGPT). **Pendiente en un teléfono:** si la versión actual de ChatGPT toma `EXTRA_TEXT` junto con la
   imagen, y si los selectores del envío automático (caja, «Send»/«Enviar», indicio de imagen) reconocen su pantalla.
+
+# Insto 1.74.0
+
+Versión Android 106. La pill nueva (#263) y su evolución, «Insto Carbon»: grafito mate, micrófono cinético, tipografía
+de instrumento y movimiento de una sola pieza. Solo la pill (`PanelLayout.PILL`); Insto Main queda como estaba. Nada
+cambia en el ViewModel, la voz, Gemini Live, el enrutamiento ni el envío al agente.
+
+- **Pill (#263):** superficie negra con esquinas de 28 dp que se enderezan al estirarse hacia Inicio, cabecera
+  discreta, «¿Qué necesitás?» con el panel vacío y el micrófono como círculo blanco de 80 dp.
+- **Micrófono cinético:** el círculo dice lo que hace Insto, leído de la fase que ya existe (`AssistPhase`). En
+  reposo, blanco y quieto. Escuchando, un anillo alrededor que se abre y se aclara con la voz (el mismo nivel suavizado
+  de la luz de voz: sin otro observador). Grabando, una onda negra bajo el ícono. Transcribiendo, pensando o
+  ejecutando, un arco que recorre el borde (sin spinner). Solo ante un éxito confirmado por Android, un destello breve
+  y una contracción leve, una vez por resultado. Ante un error, se invierte desde el centro (negro, ícono blanco) y
+  vuelve. El ícono sigue diciendo la acción disponible; si todavía no se puede («Listo» antes de que haya audio), se
+  atenúa el ícono, no el círculo.
+- **Grafito mate:** degradado negro casi imperceptible, el grano de siempre (el mismo hash de la luz de voz, más fino y
+  más suave, ahora en la losa y no en la luz), un filo de luz en el borde superior y una sombra ambiental de hardware
+  (sin desenfoque). El campo de texto se ve hundido: más oscuro que la losa, sombreado bajo su borde superior y con un
+  labio de luz abajo. Todo se cachea por tamaño y forma; en reposo se dibuja una vez. Al estirarse hacia Inicio los
+  materiales se funden en Carbon y la sombra se va, sin costura.
+- **Tipografía de instrumento:** «¿Qué necesitás?» en SemiBold apretado, con escala de fuente. La fase («ESCUCHANDO»,
+  «EJECUTANDO»…) en JetBrains Mono, mayúsculas y espaciado amplio; TalkBack sigue oyendo las palabras normales. Lo que
+  Live ya fijó va en blanco y lo provisorio en gris, derecho (la itálica de Plus Jakarta Sans era sintetizada), más
+  grande, en el lugar del título. Los resultados y respuestas pierden su borde y su fondo dentro de la pill: la
+  jerarquía la llevan el veredicto, el dato y la línea.
+- **Movimiento de una sola pieza:** apertura de 280 ms (sube 24 dp y crece desde 0,96, desacelerando). Los cambios de
+  alto se anclan abajo, así el micrófono y la fila de entrada no se mueven mientras el borde superior sube o baja. El
+  título y la transcripción se reemplazan en los mismos 240 ms. Resultados, respuestas y listas aparecen con un
+  revelado vertical. Al cerrar, el contenido se va antes que la losa, que lo lleva. Duraciones entre 120 y 280 ms, sin
+  rebotes; nada de esto demora el teclado, la escucha, la transcripción ni las acciones. Con movimiento reducido:
+  sin animaciones decorativas (el anillo y el arco quedan quietos; la inversión de error se muestra sin iris).
+- **Composición según el estado:** con la voz, el micrófono de 80 dp manda. Escribiendo (campo con foco, texto o
+  captura), el campo manda y el círculo baja a 56 dp: es el único botón de enviar (se fue la flecha dentro del campo,
+  que lo repetía). Con un resultado en pantalla, el círculo también baja y las herramientas se atenúan. El título no
+  aparece con avisos, un error, un audio para reintentar o un pedido en espera. Mientras se graba, el círculo es el
+  micrófono: ya no hay uno chico deshabilitado al lado.
+- **Sugerencias editoriales:** sin chips ni bordes, cada una con una etiqueta mono (HÁBITO, ESCENA, APRENDIDA,
+  HISTORIAL, EJEMPLO, CATÁLOGO) sobre su frase en dos líneas como mucho. Se ven dos (hábitos primero, después las
+  frases aprendidas) y el borde de la tercera; el resto, a un deslizamiento. En una pantalla angosta o con fuente
+  grande, una y el borde de la siguiente. Se conservan los toques, las pulsaciones largas y los menús de los hábitos.
+- Componentes nuevos en `PillCarbon.kt` (losa, micrófono, sugerencia) y `PillStates.kt` (qué muestra el micrófono,
+  quién manda, cuándo destella), fuera de `AssistOverlayScreen.kt`. Sin dependencias nuevas.
+
+Pruebas: `PillStatesTest` (JVM) y `FloatingOverlayTest`. Dos casos de `FloatingOverlayTest` (avisos que se despliegan
+en una pantalla de 320 × 470 dp) ya fallaban desde #263 y siguen fallando: no los arregla este cambio. Capturas con
+Robolectric en varios estados, en pantalla chica y con fuente al 130 %; no se probó en un teléfono.
 
 # Insto 1.73.0
 
