@@ -139,15 +139,18 @@ class AutoSendHealthPanelTest {
   }
 
   private fun verifyManualOpen(vm: MainViewModel) {
-    var completed = 0
-    vm.updateFloatingText("Hola")
-    vm.openFloatingInstinctManually { completed++ }
-    assertEquals(1, completed)
-    assertEquals(listOf("Hola"), transport.preparedChats)
-    assertEquals(0, transport.requests)
-    assertEquals("Hola", vm.floatingAssistant.value.text)
-    assertNull(vm.floatingAssistant.value.autoSendHealth)
-    assertNull(shadowOf(app).nextStartedActivity)
-    assertFalse(AutoSendCoordinator.isArmedFor("com.whatsapp"))
+    val disconnect = ConnectedAccessibility.start(app)
+    try {
+      var completed = 0
+      vm.updateFloatingText("Hola")
+      vm.openFloatingInstinctManually { completed++ }
+      assertEquals(1, completed)
+      assertEquals(listOf("Hola"), transport.preparedChats)
+      assertEquals(0, transport.requests)
+      assertEquals("Hola", vm.floatingAssistant.value.text)
+      assertNull(vm.floatingAssistant.value.autoSendHealth)
+      assertNull(shadowOf(app).nextStartedActivity)
+      assertFalse(AutoSendCoordinator.isArmedFor("com.whatsapp"))
+    } finally { disconnect() }
   }
 }
