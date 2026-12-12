@@ -101,7 +101,6 @@ class NegationRegressionTest {
     Case("falsos positivos", "No, ¿qué hora es?", Expect.Interpreted, model = "instinct" to emptyList()),
     Case("falsos positivos", "No sé qué hora es", Expect.Interpreted, model = "instinct" to emptyList()),
     Case("falsos positivos", "No tengo ganas de música", Expect.Interpreted, model = "instinct" to emptyList()),
-    Case("falsos positivos", "No me molestes", one(dndOn), model = "dnd_on" to emptyList()),
 
     // Words that merely contain «no», «ni», «nunca».
     Case("secuencias", "Abrí Notion", app("Notion")),
@@ -116,6 +115,7 @@ class NegationRegressionTest {
     Case("secuencias", "Abrí Nintendo", app("Nintendo")),
 
     // Explicit prohibitions: nothing runs, even when the model is wrong.
+    Case("prohibiciones", "No me molestes", Expect.Nothing, model = "dnd_on" to emptyList(), forbidden = { it == dndOn }),
     Case("prohibiciones", "No abras WhatsApp", Expect.Nothing, model = "open_app" to listOf(PhoneCommand.OpenApp("WhatsApp")),
       forbidden = { isApp(it, "WhatsApp") }),
     Case("prohibiciones", "No pongas ninguna alarma", Expect.Nothing, model = "alarm" to listOf(PhoneCommand.Alarm(9, 0)), forbidden = anyAlarm),

@@ -28,3 +28,7 @@ blocking com/example/InstinctMailboxFlowTest
 blocking com/example/InstinctProposalFlowTest
 blocking com/example/InstinctRoutineFlowTest
 blocking com/example/phone/RemoteOperationJournalFlowTest
+# Stage 3: prohibitions, reactivation after restore and execution recovery after restart.
+blocking com/example/FloatingRectificationTest
+blocking com/example/InstinctBackupFlowTest
+blocking com/example/InstinctExecutionFlowTest

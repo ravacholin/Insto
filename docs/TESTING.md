@@ -1,6 +1,7 @@
 # Pruebas de Insto
 
-El inventario determinista al terminar la etapa 2 reúne 2.754 casos, incluidas las variantes de SDK.
+El inventario determinista de la etapa 3 reúne 2.756 casos, incluidas las variantes de SDK.
+El job `test` verifica 2.387 y `advisory` verifica 369.
 `python3 -I scripts/android_test_inventory.py` calcula los totales vigentes a partir de las fuentes.
 La evaluación externa de `GeminiCorpusTest` se ejecuta solo con `INSTO_GEMINI_LIVE=1` y las credenciales locales
 de ambos proveedores. La instrumentación vive en `app/src/androidTest` y queda fuera de estos totales.
@@ -81,6 +82,7 @@ El conjunto bloqueante agrega clases Android a las pruebas de lógica según `ap
 | Temporizadores y cronómetros | `TimerAlarmVolumeTest`, `LiveUpdateNotificationTest` |
 | Pill, sesión y planes (2026-12) | `PillCriticalFlowsTest`, `AssistantSessionFlowTest`, `FloatingSessionTest`, `FloatingSessionIsolationTest`, `InstinctPlanFlowTest` |
 | Acceso, privacidad y ejecución única (etapa 2) | `AutoSendHealthPanelTest`, `InstinctEntryPointsTest`, `InstinctLogFlowTest`, `InstinctMailboxFlowTest`, `InstinctProposalFlowTest`, `InstinctRoutineFlowTest`, `RemoteOperationJournalFlowTest` |
+| Prohibiciones, respaldo y reinicio (etapa 3) | `FloatingRectificationTest`, `InstinctBackupFlowTest`, `InstinctExecutionFlowTest` |
 
 Las pruebas JVM de esas áreas (`LocalTimersTest`, `LocalStopwatchTest`, `StopwatchCommandsTest`, `DotInboxRoundTest`,
 `DotOutboxSenderTest`, `AgentDeliveryRaceTest`, `ActionTraceCorrelationTest`…) ya eran bloqueantes por ser JVM.
@@ -88,7 +90,8 @@ Antes de promoverlas, cada clase se corrió sola y las doce juntas (dos veces, c
 salvo `LiveUpdateNotificationTest` (33, 35 y 36). `DoubtfulTranscriptionFlowTest` fallaba en `main` (esperaba el
 `ACTION_SEND` de WhatsApp de antes de 1.67.0): se actualizó a `AgentTransport`. Y se verificó que detectan lo que
 protegen: con la desgrabación dudosa mandada igual falla `aDoubtfulTranscriptionKeepsTheAudioAndSendsNothing`; con la
-voz al Dot mandada como audio, `caseA_theKeywordSendsTheLiveTextAndNeverTheAudio`. El resto de Robolectric queda en `advisory` y bloquea regresiones nuevas. Varias de esas clases también esperan todavía el WhatsApp de antes (ver el resumen del job `advisory`).
+voz al Dot mandada como audio, `caseA_theKeywordSendsTheLiveTextAndNeverTheAudio`. El resto de Robolectric queda en
+`advisory` y bloquea regresiones nuevas.
 
 ### Baseline del nivel informativo (desde la auditoría de 2026-12, etapa 1)
 
@@ -108,8 +111,10 @@ y cualquier entrada de la baseline ausente de `advisory`. Para nuevos formatos d
 actualizá el inventario y sus pruebas. Cada clase Robolectric debe tener un archivo propio con su nombre.
 `changed` sigue siendo una selección aproximada, mientras que los filtros explícitos deben ejecutar pruebas.
 
-La baseline de `2f5b967` contenía 20 entradas. Tras actualizar los contratos de prueba de la etapa 2 quedan seis. La tabla siguiente corresponde a la medición histórica de
-`d054bea`. Las instrucciones para exigir los tres checks están en [ANDROID-CI.md](ANDROID-CI.md).
+La baseline de `2f5b967` contenía 20 entradas. La etapa 2 resolvió 14 y la etapa 3 deja la lista vacía al
+resolver los seis casos de avisos, prohibiciones, reactivación y reinicio. Las causas y verificaciones están en
+[AUDITORIA-2026-12.md](AUDITORIA-2026-12.md). Las instrucciones para exigir los tres checks están en
+[ANDROID-CI.md](ANDROID-CI.md).
 
 Auditoría de la etapa 1 (CI de `d054bea`: 524 pruebas informativas, 64 fallas):
 

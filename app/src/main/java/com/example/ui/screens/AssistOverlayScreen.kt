@@ -56,6 +56,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
@@ -127,8 +129,10 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -378,8 +382,9 @@ fun AssistOverlayScreen(
   // Suggestions at one touch (learned phrases, the history, examples), only with nothing else going on.
   val suggesting = idleControls && (full || state.recent == null) && !state.screenshotSelected && state.instinctChoice == null &&
     !state.needsConfirmation && !state.workflowActive && state.text.isBlank()
+  val hasNotices = setupItems.isNotEmpty() || state.proposalsWaiting > 0 || autoSendNotice != null
   // 1.74.0: notices, an error, an audio to retry or a request kept for later are something on it: the question steps aside.
-  val pillAsking = suggesting && setupItems.isEmpty() && state.proposalsWaiting == 0 && autoSendNotice == null &&
+  val pillAsking = suggesting && !hasNotices &&
     state.pendingRequest == null && state.error == null && state.mode != FloatingMode.AUDIO_READY && state.transcript == null && state.liveTranscript == null && shownAnswer(state) == null &&
     !showsResult(state) && state.sourceContext == null && state.appOptions.isEmpty() && state.contactOptions.isEmpty() &&
     state.repeatOptions.isEmpty() && state.routineDraft == null && state.attachment == null
@@ -398,6 +403,9 @@ fun AssistOverlayScreen(
   // 1.63.0: the height of the pill and the visible part of Inicio follow the same stretch.
   androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
     val screenHeight = constraints.maxHeight
+    val availableHeight = with(LocalDensity.current) { (screenHeight - WindowInsets.ime.getBottom(this)).toDp() }
+    // Leave room to scroll the notices above the fixed composer in a short pill or above the keyboard.
+    val compactNotices = !full && hasNotices && availableHeight <= 400.dp
     val stretch = if (reducedMotion) 0f else motion?.progress ?: 0f
     var restHeight by remember { androidx.compose.runtime.mutableIntStateOf(0) }
     val pillHeight = if (restHeight > 0) restHeight.toFloat() else screenHeight * (motion?.pillHeightFraction ?: 0.35f)
@@ -537,6 +545,46 @@ fun AssistOverlayScreen(
         val consulting = full && (shownAnswer(state) != null || showsResult(state) && state.resultCard != null)
         val fullMax = if (consulting) with(LocalDensity.current) { (screenHeight * 0.7f).toDp() }.coerceAtLeast(360.dp)
           else 360.dp
+        val statusSpace: @Composable () -> Unit = {
+          StatusSpace(
+            modifier = Modifier.block(1),
+            state = state,
+            phase = phase,
+            activity = activity,
+            hasAudioPermission = hasAudioPermission,
+            onRetry = when {
+              state.mode == FloatingMode.AUDIO_READY && !busy -> onSend
+              state.workflowCanRetry && idleControls -> onRetryWorkflow
+              else -> null
+            },
+            onConfigureContact = onConfigureContact.takeIf { state.error == com.example.phone.AgentDelivery.NOT_CONFIGURED },
+            onUndo = onUndo,
+            onInfoAction = onInfoAction,
+            onClose = onDismissOverlay,
+            onTouchCard = onTouchCard,
+            extras = extras,
+            closing = { motion?.closing == true },
+            pill = !full,
+          )
+        }
+        val pillSuggestions: (@Composable () -> Unit)? = if (!full && suggesting) ({
+          SuggestionsRow(
+            examples = state.examples.ifEmpty { com.example.ui.LiveExamples.fallback },
+            onOpenCatalog = extras.onOpenCatalog,
+            learnedPhrases = learnedPhrases,
+            habits = state.habits,
+            onHabit = onHabit,
+            onMuteHabit = onMuteHabit,
+            onSnoozeHabit = onSnoozeHabit,
+            reducedMotion = reducedMotion,
+            onOpenRecent = onOpenRecent,
+            quiet = true,
+            onPick = { phrase ->
+              onTextFocus()
+              onTextChange(phrase)
+            },
+          )
+        }) else null
         Column(
           Modifier.then(if (full) Modifier.heightIn(max = fullMax) else Modifier.weight(1f, fill = stretch > 0f)).block(1)
             .scrollFade(contentScroll).wordFlightViewport(wordFlight)
@@ -568,7 +616,7 @@ fun AssistOverlayScreen(
 
           ContextUnderstanding(state, extras, enabled = !busy)
 
-          if (setupItems.isNotEmpty() || state.proposalsWaiting > 0 || autoSendNotice != null) {
+          if (hasNotices) {
             NoticesStrip(
               setupItems = setupItems,
               proposalsWaiting = state.proposalsWaiting,
@@ -739,28 +787,13 @@ fun AssistOverlayScreen(
             TextButton(onClick = extras.onRechooseContact, modifier = Modifier.heightIn(min = 48.dp)
               .testTag("overlay_contact_rechoose")) { Text(label) }
           }
+          if (compactNotices) {
+            statusSpace()
+            pillSuggestions?.invoke()
+          }
         }
 
-        StatusSpace(
-          modifier = Modifier.block(1),
-          state = state,
-          phase = phase,
-          activity = activity,
-          hasAudioPermission = hasAudioPermission,
-          onRetry = when {
-            state.mode == FloatingMode.AUDIO_READY && !busy -> onSend
-            state.workflowCanRetry && idleControls -> onRetryWorkflow
-            else -> null
-          },
-          onConfigureContact = onConfigureContact.takeIf { state.error == com.example.phone.AgentDelivery.NOT_CONFIGURED },
-          onUndo = onUndo,
-          onInfoAction = onInfoAction,
-          onClose = onDismissOverlay,
-          onTouchCard = onTouchCard,
-          extras = extras,
-          closing = { motion?.closing == true },
-          pill = !full,
-        )
+        if (!compactNotices) statusSpace()
 
         // 1.77.0, Insto Carbon in Inicio: the composer is the pill docked to the bottom edge: a graphite plate with the
         // pill's upper corners, the field cut into it and the kinetic microphone. In the pill this column changes
@@ -887,24 +920,7 @@ fun AssistOverlayScreen(
             micLevel = voiceLight,
             successKey = successKey,
             errorKey = errorKey,
-            suggestions = if (!full && suggesting) ({
-              SuggestionsRow(
-                examples = state.examples.ifEmpty { com.example.ui.LiveExamples.fallback },
-                onOpenCatalog = extras.onOpenCatalog,
-                learnedPhrases = learnedPhrases,
-                habits = state.habits,
-                onHabit = onHabit,
-                onMuteHabit = onMuteHabit,
-                onSnoozeHabit = onSnoozeHabit,
-                reducedMotion = reducedMotion,
-                onOpenRecent = onOpenRecent,
-                quiet = true,
-                onPick = { phrase ->
-                  onTextFocus()
-                  onTextChange(phrase)
-                },
-              )
-            }) else null,
+            suggestions = pillSuggestions.takeUnless { compactNotices },
           )
         }
       }
@@ -1042,7 +1058,8 @@ private fun NoticesStrip(
     modifier = Modifier.fillMaxWidth()) {
     Column {
       Row(
-        Modifier.fillMaxWidth().clickable(onClick = onToggle).heightIn(min = 48.dp)
+        Modifier.fillMaxWidth().clickable(role = Role.Button, onClick = onToggle).heightIn(min = 48.dp)
+          .semantics { stateDescription = if (expanded) "Expandido" else "Contraído" }
           .padding(horizontal = 12.dp).testTag("overlay_setup_chip"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),

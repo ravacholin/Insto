@@ -167,10 +167,7 @@ object RequestSafetyPolicy {
       // Rioplatense forms too: «suponete que…», «imaginate…», «supongamos…».
       hypotheticalHead.containsMatchIn(s))
       return Refusal("El pedido parece una cita o una hipótesis. Indicá qué querés hacer ahora.", RejectionReason.UNSAFE_OR_HYPOTHETICAL)
-    // A negation is not a refusal: «No encuentro WhatsApp, abrilo» or «No me molestes durante una hora» are orders.
-    // Only a request that asks for nothing to be done ends here: it takes back the order, or only prohibits.
-    if (retracts(text)) return Refusal(RETRACTED, RejectionReason.CANCELLED)
-    if (onlyProhibits(text) || forbidsTheOrder(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED)
+    prohibitionRefusal(text)?.let { return it }
     val command = PhoneCommandParser.canonicalRequest(s)
     // «Avisale a Laura cuándo llego» (1.46.0) asks for the time of arrival: that «cuando» is not a condition.
     // «No molestar hasta que llegue a casa» (1.48.0): only that exact form, with a known condition, is not refused.
@@ -182,6 +179,14 @@ object RequestSafetyPolicy {
     return null
   }
 
+  /** Commands explicitly withdrawn or forbidden. Apply before a local action or an automatic delegation. */
+  internal fun prohibitionRefusal(text: String): Refusal? {
+    if (isExplicitQuery(text) || isQuestion(text)) return null
+    if (retracts(text)) return Refusal(RETRACTED, RejectionReason.CANCELLED)
+    if (onlyProhibits(text) || forbidsTheOrder(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED)
+    return null
+  }
+
   const val RETRACTED = "Listo, no hago nada: retiraste el pedido."
   const val PROHIBITED = "Listo, no lo hago. No se ejecutó nada."
 
@@ -189,15 +194,14 @@ object RequestSafetyPolicy {
   // here is that an explicit prohibition («no abras WhatsApp») never becomes the action it forbids. A prohibition is
   // a negative imperative of a command verb the grammar already knows (PhoneCommandParser's verb table, which holds
   // the subjunctive forms): «no abras», «nunca apagues», «no me pongas», «ni se te ocurra prender», «no quiero que
-  // prendas». Anything else with «no» («no encuentro WhatsApp», «no quiero escuchar más música», «no me molestes»)
-  // is an ordinary request, interpreted by its meaning on the usual path.
+  // prendas». «No encuentro WhatsApp» states a problem. «No me molestes por una hora» names a timed mode.
 
   private val clauseBreak = Regex("\\s*(?:[,;]|[.!…:]+(?=\\s|$))\\s*|\\s+(?:y|e|pero|sino)\\s+(?=(?:no|nunca|jam[aá]s|tampoco|ni)\\b)",
     RegexOption.IGNORE_CASE)
   private val prohibitionLead = Regex("^(?:(?:che|dale|bueno|eh|ah|uy|ok|okey|a ver|pero|y|e|sino)\\s+)*" +
     "(?:quiero que )?(?:no|nunca|jamas|tampoco|ni)(?: mas)?(?: se te ocurra| quiero que| hace falta que)?((?: (?:me|te|se|le|les|lo|la|los|las|nos))*) ([a-z]+)\\b")
   private val negatedLead = Regex("^(?:no|nunca|jamas|tampoco|ni)\\b")
-  private val filler = Regex("^(?:(?:no|che|dale|bueno|eh|ah|uy|ok|okey|a ver|mejor|pero)\\s*)*$")
+  private val filler = Regex("^(?:(?:no|che|dale|bueno|eh|ah|uy|ok|okey|a ver|mejor|pero|por favor)\\s*)*$")
   private val retraction = Regex("^(?:(?:mejor|che|bueno|eh|ah|uy)\\s+)*no(?:\\s+no)*$")
 
   /** The clauses of [text] as written (outside quotes), split at punctuation and before a coordinated negation. */
@@ -219,6 +223,8 @@ object RequestSafetyPolicy {
   // tiempo» (the stopwatch), «no tires una alarma» (a learned phrase).
   private val prohibitionOnlyVerbs = mapOf("sigas" to "segui", "siga" to "segui", "tires" to "tira", "tire" to "tira")
 
+  private val timedDisturbance = Regex("^(?:(?:durante|por) .+ (?:segundos?|minutos?|horas?)\\b|hasta )")
+
   private fun prohibitedVerb(word: String): String? = PhoneCommandParser.canonicalVerb(word) ?: prohibitionOnlyVerbs[word]
 
   /** «No abras WhatsApp», «Ni se te ocurra prender la linterna»: an explicit prohibition of a command verb. */
@@ -227,6 +233,11 @@ object RequestSafetyPolicy {
     val s = syntax(clause)
     val match = prohibitionLead.find(s) ?: return false
     val verb = match.groupValues[2]
+    // The bare imperative forbids interruption. A duration or condition can specify a Do Not Disturb request.
+    if (verb == "molestes" || verb == "moleste") {
+      val rest = s.substring(match.range.last + 1).trimStart()
+      return !timedDisturbance.containsMatchIn(rest)
+    }
     // «No dejes de avisarme» asks to do it.
     if (verb.startsWith("dej") && s.substring(match.range.last + 1).trimStart().startsWith("de ")) return false
     return prohibitedVerb(verb) != null

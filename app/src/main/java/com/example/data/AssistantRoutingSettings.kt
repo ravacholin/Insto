@@ -19,5 +19,7 @@ internal class AssistantRoutingSettings(context: Context) {
 
   fun goesToInstinct(text: String) = AssistantRouting.goesToInstinct(text, read(AssistantRouting.INSTINCT))
 
+  fun constrainedAgentRequest(text: String) = AssistantRouting.constrainedAgentRequest(text, read(AssistantRouting.INSTINCT))
+
   fun weather(text: String) = AssistantRouting.weather(text) { read(it.name) }
 }
