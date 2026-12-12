@@ -13,8 +13,13 @@ recuperan solas.
   de la configuración no cambia. Un respaldo viejo se restaura igual, sin esas claves. Siguen el horario nocturno,
   «Volver a Maps o Waze», los auriculares, el micrófono y las órdenes de Bluetooth del teléfono.
 
+- **Preferencias que se recuperan solas:** una falla al leerlas ya no termina la observación. Se conserva la última
+  configuración válida, se vuelve a leer con espera creciente acotada (hasta 30 s) y el Centro de salud muestra
+  «Preferencias del asistente» con el primer fallo y la recuperación. Antes de cargar nada, un archivo ilegible da las
+  predeterminadas (dicho así) y un arranque espera como mucho 3 s.
+
 Pruebas: `ExampleUnitTest` (ruta solo por horario y migración de claves), `ConfigurationBackupManagerTest` (respaldo
-anterior a 1.73.0), JVM.
+anterior a 1.73.0), `AssistantPreferencesCacheRecoveryTest`, JVM.
 
 # Insto 1.72.0
 

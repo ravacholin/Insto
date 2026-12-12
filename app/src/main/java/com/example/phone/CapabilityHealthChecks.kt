@@ -46,6 +46,15 @@ internal class AndroidHealthChecks(private val app: Context) : CapabilityHealthC
       configured(com.example.assist.AssistantRoleHelper.isDefaultAssistant(app))
     }
     add("assistant.activation", "Botones y accesos de activación") { status(HealthCode.DECLARATION) }
+    // 1.73.0: what the preferences cache is serving now (it reports its own failures and recoveries as they happen).
+    add(com.example.data.AssistantPreferencesCache.HEALTH_ID, "Preferencias del asistente") {
+      when (com.example.data.AssistantPreferencesCache.of(app).status.value) {
+        com.example.data.AssistantPreferencesCache.Status.STORED -> status(HealthCode.VERIFIED)
+        com.example.data.AssistantPreferencesCache.Status.LOADING -> status(HealthCode.UNKNOWN)
+        com.example.data.AssistantPreferencesCache.Status.DEFAULTS,
+        com.example.data.AssistantPreferencesCache.Status.UNAVAILABLE -> status(HealthCode.PREFERENCES_UNREADABLE)
+      }
+    }
     permission("microphone.permission", "Permiso de micrófono", Manifest.permission.RECORD_AUDIO)
     add("microphone", "Acceso efectivo al micrófono") {
       when {
