@@ -4,6 +4,9 @@
   por frase, hasta que lo tocás de nuevo; entonces aparece el texto completo, seleccionable y con «Copiar» al
   portapapeles. Usa el mismo micrófono y el motor de transcripción elegido en Ajustes; no interpreta, no ejecuta ni
   envía nada. Ver [`docs/DICTADO-Y-CUENTAS.md`](../DICTADO-Y-CUENTAS.md).
+- **Dictado sin texto inventado:** una frase en la que Gemini Live no escuchó ninguna palabra (ruido, una tos) ya no
+  se «recupera» con otro motor, que inventaba frases como «Gracias por ver el video». Ver
+  [`docs/TRANSCRIPCION-GEMINI-LIVE.md`](../TRANSCRIPCION-GEMINI-LIVE.md).
 - **Cuentas en el teléfono:** «¿cuánto es 25 por 4?», «raíz cuadrada de 144», «el 15 % de 2300», «2^10» se
   resuelven al instante, sin IA ni red, y se muestran como respuesta («Cuenta»).
 

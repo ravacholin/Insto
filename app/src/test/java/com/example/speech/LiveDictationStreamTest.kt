@@ -101,17 +101,36 @@ class LiveDictationStreamTest {
     assertNull(live.gaveUp)
   }
 
-  @Test fun aTurnWithoutTextInTimeFailsAndItsLateTextNeverReachesTheNextPhrase() = runTest {
+  @Test fun aTurnWhereLiveHeardWordsButGaveNoFinalInTimeFailsAndItsLateTextNeverReachesTheNextPhrase() = runTest {
     val sockets = FakeSockets()
     val live = stream(sockets)
     val first = live.phrase()!!
     runCurrent(); sockets.ready(); runCurrent()
-    first.speak(); first.onEnd(true); runCurrent()
+    first.speak(); sockets.interim("hola"); first.onEnd(true); runCurrent()
     val old = sockets.listener
     testScheduler.advanceTimeBy(LiveDictationStream.FINALIZE_MILLIS + 1); runCurrent()
     assertEquals(LiveDictationStream.Outcome.Failed(LiveFailure.FINAL_TIMEOUT), first.outcome.await())
     val second = live.phrase()!!
     second.speak(); second.onEnd(true); runCurrent()
+    sockets.ready(); runCurrent()
+    sockets.final("tarde, de la primera", to = old); runCurrent()
+    sockets.final("segunda"); sockets.turnComplete(); runCurrent()
+    assertEquals("segunda", (second.outcome.await() as LiveDictationStream.Outcome.Text).text)
+  }
+
+  @Test fun aTurnWhereLiveHeardNoWordIsEmptyNotFailedAndIsNotACut() = runTest {
+    // Noise the VAD took for a voice: no text and no turnComplete. Recovering that audio only invented text.
+    val sockets = FakeSockets()
+    val live = stream(sockets, maxReconnects = 0)
+    val first = live.phrase()!!
+    runCurrent(); sockets.ready(); runCurrent()
+    first.speak(); first.onEnd(true); runCurrent()
+    val old = sockets.listener
+    testScheduler.advanceTimeBy(LiveDictationStream.FINALIZE_MILLIS + 1); runCurrent()
+    assertEquals(LiveDictationStream.Outcome.Empty, first.outcome.await())
+    val second = live.phrase()!!
+    second.speak(); second.onEnd(true); runCurrent()
+    assertNull("a silent turn does not make Live give up", live.gaveUp)
     sockets.ready(); runCurrent()
     sockets.final("tarde, de la primera", to = old); runCurrent()
     sockets.final("segunda"); sockets.turnComplete(); runCurrent()
