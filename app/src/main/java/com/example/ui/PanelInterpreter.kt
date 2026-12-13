@@ -1,0 +1,133 @@
+package com.example.ui
+
+import android.app.Application
+import com.example.data.LearnedPhraseStore
+import com.example.phone.ActivatedRules
+import com.example.phone.AiOutcomeTracker
+import com.example.phone.AiStage
+import com.example.phone.AndroidShortcutEngine
+import com.example.phone.GeminiCoordinator
+import com.example.phone.GeminiDecisionsClient
+import com.example.phone.GeminiDiagnostics
+import com.example.phone.GeminiSettings
+import com.example.phone.GroqIntentVerifier
+import com.example.phone.HybridPhoneRouter
+import com.example.phone.InterpretationRequest
+import com.example.phone.InterpretationResult
+import com.example.phone.InterpretationTimings
+import com.example.phone.LocalCounters
+import com.example.phone.LocalRules
+import com.example.phone.MissedRequests
+import com.example.phone.OperationalContext
+import com.example.phone.PhrasePatterns
+import com.example.phone.PhoneActionResult
+import com.example.phone.PhoneCommand
+import com.example.phone.PhoneCommandParser
+import com.example.phone.PhoneRoute
+import com.example.phone.ShortcutAccess
+import com.example.phone.ShortcutResolver
+import com.example.phone.SpeculationGate
+import com.example.phone.StructuredCommandExtractor
+import com.example.speech.GroqKeyStore
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
+
+/** Connects Gemini Decisions to the phone's catalog and tracks interpretation through review and execution. */
+internal class PanelInterpreter(
+  app: Application,
+  private val hybrid: HybridPhoneRouter,
+  extractor: StructuredCommandExtractor,
+  fallback: StructuredCommandExtractor?,
+  private val learned: LearnedPhraseStore,
+  context: OperationalContext,
+  parser: PhoneCommandParser,
+  private val shortcuts: AndroidShortcutEngine,
+  private val online: () -> Boolean,
+  gate: SpeculationGate,
+  private val clock: () -> Long,
+  private val origin: () -> MissedRequests.Origin,
+  private val keepOutcomes: (List<AiOutcomeTracker.Event>) -> Unit,
+) {
+  private val shortcutDecisions = GeminiDecisionsClient({ GeminiSettings(app).readKey() })
+  private val verifier = GroqIntentVerifier({ GroqKeyStore(app).readValue() })
+  private val coordinator = GeminiCoordinator(hybrid, extractor, verifier = verifier, fallback = fallback ?: verifier,
+    lookupLearnedPhrase = learned::lookup, lookupLearnedPattern = learned::lookupPattern,
+    operationalContext = context, parseWithShortcuts = parser::parse, resolveShortcutWithDecisions = ::resolveShortcut,
+    online = online, speculationGate = gate, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) })
+  private val outcomes = AiOutcomeTracker()
+  private var patternExample: Pair<InterpretationRequest, PhoneCommand>? = null
+  var preview: InterpretationRequest? = null
+  var learnedConfirmation = false
+
+  fun clearLearning() {
+    preview = null
+    patternExample = null
+  }
+
+  fun abandoned() = keepOutcomes(outcomes.abandon())
+
+  fun executed(command: PhoneCommand, result: PhoneActionResult): List<AiOutcomeTracker.Event> =
+    outcomes.executed(command, result).also(keepOutcomes)
+
+  fun recordPattern(command: PhoneCommand, result: PhoneActionResult, inWorkflow: Boolean) {
+    val (request, proposed) = patternExample ?: return
+    if (proposed != command || result.confirmation != null) return
+    patternExample = null
+    if (!inWorkflow) learned.savePatternExample(request, command, result)
+  }
+
+  suspend fun offersEarly(text: String, local: PhoneRoute): Boolean =
+    local == PhoneRoute.Instinct && online() && hybrid.isEnabled() &&
+      coordinator.offersInstinctEarly(InterpretationRequest(text), local)
+
+  suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
+    val timings = currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
+    val began = clock()
+    val result = withContext(timings) { coordinator.interpret(request, local, stage) }
+    val latency = clock() - began
+    val aiStage = AiStage.of(timings.snapshot().keys)
+    LocalCounters.add(LocalCounters.Key.REQUESTS_INTERPRETED)
+    if (aiStage != null) LocalCounters.add(LocalCounters.Key.REQUESTS_NEEDED_AI)
+    val proposal = if (local !is PhoneRoute.Local && request.draft == null && request.sourceContext == null)
+      runCatching { LocalRules.propose(request, ActivatedRules.effective()) }.getOrNull() else null
+    keepOutcomes(outcomes.interpreted(request, result, aiStage, latency, proposal, origin()))
+    return result
+  }
+
+  /** Records use while leaving execution and confirmation to the caller. */
+  fun prepareLearning(request: InterpretationRequest, local: PhoneRoute, result: InterpretationResult): InterpretationRequest? {
+    val direct = (result as? InterpretationResult.Direct)
+    val inferred = direct?.takeIf { !it.learned && !it.contextual && local !is PhoneRoute.Local }
+    val proposed = (result as? InterpretationResult.Plan)?.commands?.singleOrNull() ?: inferred?.command
+    if (direct?.learned == true) {
+      direct.pattern?.let(learned::savePatternUse) ?: learned.saveUse(request, direct.command)
+    }
+    patternExample = inferred?.takeIf { PhrasePatterns.actionFor(it.command) != null }?.let { request to it.command }
+    return request.takeIf { proposed != null && LearnedPhraseStore.allows(proposed) && LearnedPhraseStore.key(it) != null }
+  }
+
+  private suspend fun resolveShortcut(text: String): PhoneRoute? {
+    val target = ShortcutResolver.explicitTarget(text) ?: return null
+    val catalog = shortcuts.state.value
+    when (catalog.access) {
+      ShortcutAccess.DENIED, ShortcutAccess.LOCKED, ShortcutAccess.ERROR ->
+        return PhoneRoute.Unsupported("Los accesos directos no están disponibles. Revisá el diagnóstico en Configuración → Accesos directos.")
+      ShortcutAccess.CHECKING -> return null
+      ShortcutAccess.GRANTED -> if (!hybrid.isEnabled()) return null
+    }
+    val candidates = withContext(Dispatchers.Default) { ShortcutResolver.candidates(target, catalog.entries) }
+    val input = ShortcutResolver.providerInput(text, candidates) ?: return null
+    return try {
+      shortcutDecisions.chooseShortcut(input, candidates)?.let { selected ->
+        shortcuts.state.value.entries.singleOrNull { it.key == selected.key && it.usable && it.revision == selected.revision }
+          ?.let { PhoneRoute.Local(it.command()) }
+      }
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
+  }
+}
