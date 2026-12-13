@@ -95,6 +95,12 @@ fun AssistSurface(
       viewModel.startFloatingListening(host.onListeningDispatched)
     }
   }
+  // Dictado: with the microphone allowed, the pencil's touch goes on where it was asked.
+  val dictationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+    hasMic.value = granted
+    if (granted) viewModel.toggleDictation()
+  }
+  val dictation by viewModel.dictation.collectAsStateWithLifecycle()
   val groqSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
     if (result.resultCode == Activity.RESULT_OK && viewModel.floatingAssistant.value.needsGroqKey) {
       viewModel.sendFloatingAudio(host.onDispatched)
@@ -249,6 +255,19 @@ fun AssistSurface(
       onExpand = onExpand,
       fullHeader = fullHeader,
       fullContent = fullContent,
+      dictation = dictation,
+      onDictation = {
+        hasMic.value = hasMicrophonePermission(context)
+        if (hasMic.value || dictation.active) viewModel.toggleDictation()
+        else try {
+          dictationPermission.launch(Manifest.permission.RECORD_AUDIO)
+        } catch (_: IllegalStateException) {
+        }
+      },
+      onCloseDictation = viewModel::closeDictation,
+      onEditDictation = { viewModel.editDictation(it) },
+      onRewriteDictation = { viewModel.rewriteDictation(it) },
+      onUndoDictation = viewModel::undoDictation,
     )
   }
 }

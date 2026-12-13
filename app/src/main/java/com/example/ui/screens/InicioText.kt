@@ -72,7 +72,7 @@ internal object InicioText {
     return listOf(time.substring(0, space), time.substring(space + 1))
   }
 
-  /** How many mono characters fit in the 48 dp time column at labelMedium. */
+  /** How many mono characters the hanging time column holds ([rememberHoursWidth] measures them). */
   const val HANGING_WIDTH = 6
 
   /** «Jue 10»: the first three letters, without the abbreviation's dot some locales add. */

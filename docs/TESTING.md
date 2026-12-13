@@ -1,7 +1,7 @@
 # Pruebas de Insto
 
-El inventario determinista de la etapa 3 reúne 2.756 casos, incluidas las variantes de SDK.
-El job `test` verifica 2.387 y `advisory` verifica 369.
+El inventario determinista de la etapa 3, actualizado con `main` en `bfb828e`, reúne 2.795 casos, incluidas las
+variantes de SDK. El job `test` verifica 2.425 y `advisory` verifica 370.
 `python3 -I scripts/android_test_inventory.py` calcula los totales vigentes a partir de las fuentes.
 La evaluación externa de `GeminiCorpusTest` se ejecuta solo con `INSTO_GEMINI_LIVE=1` y las credenciales locales
 de ambos proveedores. La instrumentación vive en `app/src/androidTest` y queda fuera de estos totales.

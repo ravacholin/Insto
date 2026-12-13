@@ -136,6 +136,20 @@ enum class InicioTab(private val fixed: String?) {
   val label: String get() = fixed ?: com.example.phone.AgentIdentity.current
 }
 
+/** The tabs Inicio shows, in order (Ajustes › Inicio y Mi día). Hoy is never hidden. */
+internal object InicioTabs {
+  fun part(tab: InicioTab): com.example.ui.InicioLayout.Part? = when (tab) {
+    InicioTab.INICIO -> null
+    InicioTab.NOTAS -> com.example.ui.InicioLayout.Part.TAB_NOTES
+    InicioTab.RUTINAS -> com.example.ui.InicioLayout.Part.TAB_ROUTINES
+    InicioTab.INSTINCT -> com.example.ui.InicioLayout.Part.TAB_AGENT
+    InicioTab.APRENDER -> com.example.ui.InicioLayout.Part.TAB_LEARN
+  }
+
+  fun visible(layout: com.example.ui.InicioLayout.Settings): List<InicioTab> =
+    InicioTab.entries.filter { tab -> part(tab)?.let(layout::shows) ?: true }
+}
+
 /**
  * Inicio (1.63.0): the pill stretched to the whole screen. The request's own part (field, microphone, chips, the
  * result card, confirmations, the follow-up) is [AssistSurface] itself, on the same session as the pill; above it,
@@ -167,12 +181,18 @@ fun InicioScreen(
   val assistant = viewModel.floatingAssistant.collectAsStateWithLifecycle()
   val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
   val visible = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
-  val pager = rememberPagerState { InicioTab.entries.size }
+  // Ajustes › Inicio y Mi día: the tabs, sections and parts the person keeps; Hoy is always there, first.
+  val layoutRevision by com.example.ui.InicioLayoutStore.updates.collectAsStateWithLifecycle()
+  val layoutContext = LocalContext.current
+  val layout = remember(layoutRevision, resumed) { com.example.ui.InicioLayoutStore(layoutContext).read() }
+  val tabs = remember(layout) { InicioTabs.visible(layout) }
+  val pager = rememberPagerState { tabs.size }
   val reduced = rememberReducedMotion()
   val scope = rememberCoroutineScope()
   suspend fun select(tab: InicioTab) {
-    if (reduced) pager.scrollToPage(tab.ordinal)
-    else pager.animateScrollToPage(tab.ordinal, animationSpec = tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
+    val index = tabs.indexOf(tab).takeIf { it >= 0 } ?: return
+    if (reduced) pager.scrollToPage(index)
+    else pager.animateScrollToPage(index, animationSpec = tween(InstoMotion.Medium, easing = InstoMotion.Emphasized))
   }
   LaunchedEffect(tabRequest.value) {
     tabRequest.value?.let {
@@ -188,6 +208,7 @@ fun InicioScreen(
   val searchScroll = rememberScrollState()
   var decisionsChanged by remember { mutableIntStateOf(0) }
   val settled = pager.settledPage
+  val settledTab = tabs.getOrNull(settled)
   val expanded by remember(motion, reduced) { derivedStateOf { reduced || motion.progress >= 1f } }
   var entered by rememberSaveable { mutableStateOf(expanded) }
   LaunchedEffect(expanded) { if (expanded) entered = true }
@@ -200,7 +221,7 @@ fun InicioScreen(
   val missed = rememberMissedCount(visible, resumed)
   val pendingHome by remember(assistant) { derivedStateOf { assistant.value.pendingRequest != null } }
   val proposalsWaiting by remember(assistant) { derivedStateOf { assistant.value.proposalsWaiting } }
-  val historyVisible = visible && (settled == InicioTab.INICIO.ordinal || settled == InicioTab.RUTINAS.ordinal)
+  val historyVisible = visible && (settledTab == InicioTab.INICIO || settledTab == InicioTab.RUTINAS)
   DisposableEffect(viewModel, ownerId, historyVisible) {
     viewModel.inicioHistoryVisible(ownerId, historyVisible)
     onDispose { if (historyVisible) viewModel.inicioHistoryVisible(ownerId, false) }
@@ -210,7 +231,7 @@ fun InicioScreen(
     combine(PanelHistory.updates, com.example.phone.ConfiguredRoutineStore.updates) { _, _ -> Unit }
       .collect { viewModel.refreshInicioHistory() }
   }
-  val notes = rememberInicioNotes(visible && settled == InicioTab.NOTAS.ordinal && !(searching && query.isNotBlank()), resumed)
+  val notes = rememberInicioNotes(visible && settledTab == InicioTab.NOTAS && !(searching && query.isNotBlank()), resumed)
   val showInHoy: (String) -> Unit = { key ->
     destination = key
     scope.launch { select(InicioTab.INICIO) }
@@ -236,7 +257,7 @@ fun InicioScreen(
           // 1.78.0: how far Hoy's cover has gone under the bar (1 on the other tabs, which have no cover); read while
           // drawing, so scrolling recomposes nothing.
           headerProgress = {
-            if (pager.currentPage != InicioTab.INICIO.ordinal || hoyList.firstVisibleItemIndex > 0) 1f
+            if (tabs.getOrNull(pager.currentPage) != InicioTab.INICIO || hoyList.firstVisibleItemIndex > 0) 1f
             else (hoyList.firstVisibleItemScrollOffset / coverHeight).coerceIn(0f, 1f)
           },
           searching = searching,
@@ -273,15 +294,15 @@ fun InicioScreen(
         // 1.66.0: the pages take the room; the sections' navigation goes to the bottom, over the composer.
         Box(Modifier.weight(1f).fillMaxWidth()) {
           HorizontalPager(state = pager, modifier = Modifier.fillMaxSize(),
-            key = { InicioTab.entries[it].name }) { page ->
-            val tab = InicioTab.entries[page]
+            key = { tabs[it].name }) { page ->
+            val tab = tabs[page]
             val selected = page == settled
             val active = selected && visible
-            val rows = InicioRows()
+            val rows = InicioRows(layout.hiddenTypes)
             when (tab) {
               InicioTab.INICIO -> MainSection(rows, viewModel, assistant, active, resumed, date, signals, decisionsChanged,
                 changed = { decisionsChanged++ }, motion = motion, reduced = reduced, destination = destination,
-                badges = badges, clock = clock, list = lists[page])
+                badges = badges, clock = clock, list = lists[tab.ordinal], layout = layout)
               InicioTab.NOTAS -> NotesSection(rows, notes)
               InicioTab.RUTINAS -> RoutinesSection(rows, viewModel, assistant, active, resumed)
               InicioTab.INSTINCT -> InstinctSection(rows, active, resumed, decisionsChanged, clock, badges,
@@ -289,14 +310,15 @@ fun InicioScreen(
               InicioTab.APRENDER -> LearnSection(rows, viewModel, assistant, active, resumed)
             }
             InicioRefreshPage(rows.refreshers) {
-              InicioList(rows, lists[page], if (active) cascade else Cascade.Still,
+              InicioList(rows, lists[tab.ordinal], if (active) cascade else Cascade.Still,
                 showSections = showSections, active = selected, target = destination, onReached = { reached ->
                   if (destination == reached) destination = null
                 })
             }
           }
-          InicioCompactDay(lists[InicioTab.INICIO.ordinal], onHoy = { settled == InicioTab.INICIO.ordinal &&
-            pager.currentPage == InicioTab.INICIO.ordinal }, date = date, badges = badges, reduced = reduced)
+          if (layout.shows(com.example.ui.InicioLayout.Part.COMPACT_DAY))
+            InicioCompactDay(lists[InicioTab.INICIO.ordinal], onHoy = { settledTab == InicioTab.INICIO &&
+            tabs.getOrNull(pager.currentPage) == InicioTab.INICIO }, date = date, badges = badges, reduced = reduced)
         }
         // 1.66.0: Hoy, Notas, Rutinas, Instinct, Aprender at the thumb, typographic. While the keyboard is up they step
         // aside, so the field keeps its place right over it.
@@ -304,18 +326,18 @@ fun InicioScreen(
           .getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
         if (!keyboard) Box(Modifier.inicioExpand(motion, reduced)) {
           InicioBottomNav(
-            labels = remember { InicioTab.entries.map { it.label } },
+            labels = remember(tabs) { tabs.map { it.label } },
             selected = pager.currentPage,
             position = { if (reduced) pager.currentPage.toFloat() else pager.currentPage + pager.currentPageOffsetFraction },
-            tag = { "inicio_tab_${InicioTab.entries[it].name.lowercase()}" },
+            tag = { "inicio_tab_${tabs[it].name.lowercase()}" },
             onSelect = { index ->
               destination = null
-              scope.launch { select(InicioTab.entries[index]) }
+              scope.launch { select(tabs[index]) }
             },
             compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 360 ||
               androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.5f,
             badges = { index ->
-              when (InicioTab.entries[index]) {
+              when (tabs[index]) {
                 InicioTab.INICIO -> maxOf(badges.decisions, if (pendingHome) 1 else 0)
                 InicioTab.INSTINCT -> proposalsWaiting + badges.questions
                 InicioTab.APRENDER -> missed
@@ -526,7 +548,10 @@ private fun InicioCompactDay(
  * tab) or goes inside the one above ([row]: [InicioSpacing.row] after it when [Row.gap], nothing when the next row opens
  * a section).
  */
-internal class InicioRows {
+internal class InicioRows(
+  /** Row types the person hid (Ajustes › Inicio y Mi día): such a row is never added, nor counted as a section. */
+  private val hidden: Set<String> = emptySet(),
+) {
   data class Row(
     val key: String, val cascade: Boolean, val gap: Boolean, val aliases: List<String>,
     val type: String, val starts: Boolean = false, val content: @Composable () -> Unit,
@@ -539,6 +564,7 @@ internal class InicioRows {
     key: String, cascade: Boolean = true, gap: Boolean = true, aliases: List<String> = emptyList(),
     type: String = key.substringBefore(':'), content: @Composable () -> Unit,
   ) {
+    if (type in hidden) return
     items += Row(key, cascade, gap, aliases, type, starts = false, content = content)
   }
 
@@ -550,6 +576,7 @@ internal class InicioRows {
     key: String, cascade: Boolean = true, gap: Boolean = true, aliases: List<String> = emptyList(),
     type: String = key.substringBefore(':'), content: @Composable (Int) -> Unit,
   ) {
+    if (type in hidden) return
     val number = InicioText.sectionNumbers(items.map { it.starts } + true).last() ?: 1
     items += Row(key, cascade, gap, aliases, type, starts = true) { content(number) }
   }
@@ -644,8 +671,9 @@ private fun MainSection(
   resumed: Int, date: LocalDate, signals: InicioSignals, decisionsChanged: Int, changed: () -> Unit,
   motion: PanelMotion, reduced: Boolean, destination: String?, badges: InicioBadges, clock: State<Long>,
   list: LazyListState? = null,
+  layout: com.example.ui.InicioLayout.Settings = com.example.ui.InicioLayout.Settings(),
 ) {
-  val day = rememberDay(active, resumed, date, signals)
+  val day = rememberDay(active, resumed, date, signals, layout.briefing)
   val history by viewModel.inicioHistory.collectAsStateWithLifecycle()
   val unverified = remember(history?.days) {
     history?.days.orEmpty().flatMap { day ->
@@ -669,7 +697,8 @@ private fun MainSection(
           { if (state.firstVisibleItemIndex == 0) state.firstVisibleItemScrollOffset.toFloat() else Float.MAX_VALUE }
         }
       }
-      DayHeader(viewModel, day, date, temperature, clock, now, activity = now.isNotEmpty(), scroll = scroll)
+      DayHeader(viewModel, day, date, temperature, clock, now, activity = now.isNotEmpty(), scroll = scroll,
+        layout = layout)
     }
   }
   val pending by remember(assistant) { derivedStateOf { assistant.value.pendingRequest } }

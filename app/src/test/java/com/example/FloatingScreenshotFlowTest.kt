@@ -124,9 +124,8 @@ class FloatingScreenshotFlowTest {
         assertEquals(0xff, jpeg.read())
         assertEquals(0xd8, jpeg.read())
       }
-      // Without the accessibility service, the query waits in the clipboard (ChatGPT may ignore EXTRA_TEXT).
-      val clip = app.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!
-      assertEquals(instruction, clip.getItemAt(0).text.toString())
+      // The query is never copied to the clipboard.
+      assertNull(app.getSystemService(android.content.ClipboardManager::class.java).primaryClip)
       assertTrue(bitmap.isRecycled)
       assertNull(shadowOf(app).nextStartedActivity)
     } finally { vm.dismissFloatingAssistant(); audio.delete(); resetMainForTest() }

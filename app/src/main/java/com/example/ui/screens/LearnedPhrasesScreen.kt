@@ -51,6 +51,7 @@ fun LearnedPhrasesContent(
   val settings by store.uiSettings.collectAsStateWithLifecycle(initialValue = null)
   var editing by remember { mutableStateOf(teach?.let { (text, canonical) -> PhraseEditor(text, missed = canonical) }) }
   var confirmDeleteAll by remember { mutableStateOf(false) }
+  var rewriting by remember { mutableStateOf<RewriteEditor?>(null) }
   var query by rememberSaveable { mutableStateOf("") }
 
   val exporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
@@ -153,6 +154,7 @@ fun LearnedPhrasesContent(
   }
 
   MissedRequestsSection(onTeach = { entry -> editing = PhraseEditor(entry.text, missed = entry.canonical) }, onMessage = onMessage)
+  PhraseRewritesSection(onMessage = onMessage)
   AiResolvedSection(onMessage = onMessage)
 
   PatternsSection(settings, store, scope, onMessage)
@@ -167,6 +169,8 @@ fun LearnedPhrasesContent(
       TextButton(onClick = { confirmDeleteAll = true }) { Text("Borrar todas", color = MaterialTheme.colorScheme.error) }
     }
   }
+
+  rewriting?.let { editor -> PhraseRewriteDialog(editor, onDismiss = { rewriting = null }, onMessage = onMessage) }
 
   if (confirmDeleteAll) AlertDialog(
     onDismissRequest = { confirmDeleteAll = false },
@@ -186,6 +190,11 @@ fun LearnedPhrasesContent(
       editor = editor,
       existing = settings?.entries.orEmpty().map { it.phrase },
       onDismiss = { editing = null },
+      // «Enseñar» a request Insto did not understand: instead of an action, the text it stands for.
+      onRewrite = if (editor.original != null) null else { said ->
+        editing = null
+        rewriting = RewriteEditor(from = said, missed = editor.missed)
+      },
       onSave = { key, command, target, written, generalize ->
         scope.launch {
           val saved = try {
@@ -297,6 +306,8 @@ private fun PhraseEditorDialog(
   existing: List<String>,
   onDismiss: () -> Unit,
   onSave: (key: String, command: PhoneCommand, target: String?, written: String, generalize: Boolean) -> Unit,
+  /** «Reemplazar por un texto» with the phrase written so far; null while editing a saved phrase. */
+  onRewrite: ((String) -> Unit)? = null,
 ) {
   val context = androidx.compose.ui.platform.LocalContext.current
   val engine = remember(context) { com.example.phone.AndroidShortcutEngine.of(context) }
@@ -338,6 +349,10 @@ private fun PhraseEditorDialog(
           Text(command?.let(PhoneCommandCodec::summary) ?: "Elegir acción")
         }
         if (command != null) TextButton(onClick = { picking = true }) { Text("Cambiar acción") }
+        if (onRewrite != null) {
+          OutlinedButton(onClick = { onRewrite(phrase) }, modifier = Modifier.fillMaxWidth()) { Text("Reemplazar por un texto") }
+          SettingsDescription("Escribís el texto que quisiste decir e Insto lo toma tal cual, sin elegir una acción.")
+        }
         when (val state = check) {
           is PhraseTeaching.Phrase.Invalid -> Text(state.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
           is PhraseTeaching.Phrase.Valid -> if (state.replaces) SettingsDescription("Ya existe esa frase. Se reemplaza su acción.")

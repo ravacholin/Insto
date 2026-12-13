@@ -42,6 +42,8 @@ object BackupInventory {
     f("scene-active.json", Class.DEVICE_BOUND, null, "escena activa y la foto del estado previo para restaurarlo"),
     // 1.46.0: sugerencias proactivas y «avisale a X que llego».
     // 1.52.0: «Notificaciones en curso» (before 1.60.0, «En la barra de estado»).
+    Item("inicio_layout", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "qué pestañas, secciones y partes muestran Inicio y «Mi día»"),
+    Item("phrase_rewrites", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "reemplazos de texto enseñados desde «Lo que no entendí»"),
     Item("live_updates", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores de las notificaciones en curso: general y cronómetro"),
     Item("live_updates_diag", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null,
       "diagnóstico de la notificación del cronómetro: última publicación y lectura de las activas (Centro de salud)"),

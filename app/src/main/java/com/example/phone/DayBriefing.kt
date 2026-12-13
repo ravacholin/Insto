@@ -53,6 +53,9 @@ object DayBriefing {
 
   data class Event(val id: Long, val title: String, val begin: Long, val end: Long, val allDay: Boolean = false)
 
+  /** The parts of the card the person can hide (Ajustes › Inicio y Mi día); all of them by default. */
+  enum class Part { WEATHER, WEATHER_NOTES, AGENDA, ALARM, RUNNING, REMINDERS, TOMORROW }
+
   /** Something Insto left running: a timer, or a temporary mode until [until]. */
   data class Running(val label: String, val until: Long, val timer: Boolean,
     /** 1.51.0: the Insto timer it is, for its «Cancelar»; [paused] is what is left of a paused one ([until] is then open). */
@@ -83,7 +86,7 @@ object DayBriefing {
 
   fun isBriefing(answer: InfoAnswer): Boolean = answer.label == LABEL_TODAY || answer.label == LABEL_TOMORROW
 
-  fun build(day: BriefingDay, now: Long, zone: TimeZone, sources: Sources): InfoAnswer {
+  fun build(day: BriefingDay, now: Long, zone: TimeZone, sources: Sources, parts: Set<Part> = Part.entries.toSet()): InfoAnswer {
     val rows = ArrayList<InfoAnswer.Row>()
     val spoken = ArrayList<String>()
     val evening = day == BriefingDay.TODAY && hour(now, zone) >= EVENING_HOUR
@@ -92,18 +95,18 @@ object DayBriefing {
     val (allDayStart, allDayEnd) = bounds(date, ZoneOffset.UTC)
     val forecast = WeatherIntentParser.forecastCommand(if (day == BriefingDay.TODAY) WeatherIntentParser.TODAY else WeatherIntentParser.TOMORROW)
 
-    sources.weather?.trim()?.takeIf { it.isNotEmpty() }?.let {
+    sources.weather?.trim()?.takeIf { it.isNotEmpty() && Part.WEATHER in parts }?.let {
       val seeForecast = InfoAction.Run("Ver pronóstico", forecast)
       rows += InfoAnswer.Row("Clima", it, action = seeForecast)
       spoken += it.trimEnd('.') + "."
       // A warning, the rain or the gusts open the same forecast card that carries them.
-      sources.weatherNotes.forEach { note ->
+      if (Part.WEATHER_NOTES in parts) sources.weatherNotes.forEach { note ->
         rows += InfoAnswer.Row(null, note, action = seeForecast)
         spoken += note.replace("~", "").trimEnd('.') + "."
       }
     }
 
-    when (val agenda = sources.agenda) {
+    if (Part.AGENDA in parts) when (val agenda = sources.agenda) {
       Agenda.NoAccess -> {
         rows += InfoAnswer.Row("Agenda", NO_CALENDAR, action = openCalendar)
         spoken += "$NO_CALENDAR."
@@ -134,27 +137,27 @@ object DayBriefing {
       }
     }
 
-    sources.nextAlarm?.takeIf { it > now && it - now <= DAY && (day == BriefingDay.TODAY || it in start until end) }?.let { at ->
+    sources.nextAlarm?.takeIf { Part.ALARM in parts && it > now && it - now <= DAY && (day == BriefingDay.TODAY || it in start until end) }?.let { at ->
       val sameDay = dayOf(at, zone) == dayOf(now, zone)
       val text = "Alarma " + (if (sameDay) "hoy" else "mañana") + " a las ${clock(at, zone)}"
       rows += InfoAnswer.Row("Alarma", text, action = InfoAction.Run("Ver alarmas", PhoneCommand.ClockList(true)))
       spoken += "$text."
     }
 
-    if (day == BriefingDay.TODAY) sources.running.filter { it.until > now }.forEach { running ->
+    if (day == BriefingDay.TODAY && Part.RUNNING in parts) sources.running.filter { it.until > now }.forEach { running ->
       val text = running.paused?.let { "${running.label}, pausado" } ?: "${running.label} hasta las ${clock(running.until, zone)}"
       rows += InfoAnswer.Row("En curso", text,
         action = if (running.timer) InfoAction.Run("Ver temporizadores", PhoneCommand.ClockList(false)) else null)
       spoken += "$text."
     }
 
-    if (sources.reminders.isNotEmpty()) {
+    if (Part.REMINDERS in parts && sources.reminders.isNotEmpty()) {
       val text = if (sources.reminders.size == 1) sources.reminders.single() else "${sources.reminders.size} recordatorios activos"
       rows += InfoAnswer.Row("Recordatorios", text, action = InfoAction.ShowReminders("Ver recordatorios"))
       spoken += if (sources.reminders.size == 1) "Recordatorio: $text." else "Tenés $text."
     }
 
-    if (evening) firstTomorrow(date.plusDays(1), zone, sources)?.let {
+    if (evening && Part.TOMORROW in parts) firstTomorrow(date.plusDays(1), zone, sources)?.let {
       rows += InfoAnswer.Row("Mañana", it.first, action = it.second)
       spoken += "Mañana: ${it.first}."
     }

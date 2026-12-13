@@ -39,6 +39,16 @@ internal object InicioLinks {
   val forecastTomorrow: InfoAction =
     InfoAction.Run("Ver el pronóstico de mañana", WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW))
 
+  /**
+   * «Clima de hoy» / «Clima de mañana» under «Tu día»: they used to only refresh the cover's lines in the background,
+   * so touching them showed nothing. They open the day's forecast card, asking the SMN again instead of the cache.
+   */
+  val refreshForecastToday: InfoAction =
+    InfoAction.Run("Clima de hoy", WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY), refreshWeather = true)
+
+  val refreshForecastTomorrow: InfoAction =
+    InfoAction.Run("Clima de mañana", WeatherIntentParser.forecastCommand(WeatherIntentParser.TOMORROW), refreshWeather = true)
+
   val reminders: InfoAction = InfoAction.ShowReminders("Ver recordatorios")
 
   /**
@@ -84,6 +94,12 @@ internal object InicioAgenda {
       override val title = if (tomorrow) "Alarma de mañana" else "Alarma"
       override val spoken = "$title a las $time"
     }
+  }
+
+  /** What touching a row of «Lo próximo» opens: the event itself in the calendar, or the clock's alarms. */
+  fun action(entry: Entry): InfoAction = when (entry) {
+    is Entry.Event -> InicioLinks.event(entry.event)
+    is Entry.Alarm -> InicioLinks.alarms
   }
 
   fun build(sources: DayBriefing.Sources?, date: LocalDate, zone: ZoneId, now: Long, max: Int = MAX): List<Entry> {

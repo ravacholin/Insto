@@ -106,6 +106,8 @@ class InstinctExecutionFlowTest {
   }
 
   @After fun tearDown() {
+    // A reservation held by a failed run (a temporary volume mode, say) would answer «busy» to other classes.
+    ActionResources.forgetForTest()
     InstinctStatePublisher.background = savedPublisherBackground
     InstinctExecutionJournal.owner = live
     box.setEnabled(false)

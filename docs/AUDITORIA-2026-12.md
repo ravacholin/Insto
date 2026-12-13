@@ -90,6 +90,11 @@ verificar los permisos especiales con un doble.
 | Reactivación de respaldo | 2 | La recepción apagada impedía consultar su identidad. La reactivación explícita exige la configuración y el token de Slack, y registra la identidad local sin reasignar órdenes heredadas. Una prueba con el diagnóstico de permisos sustituido comprueba la nueva alta en UnifiedPush y la recurrencia única. También se verifican los pendientes al faltar el distribuidor o el token. |
 | Reinicio de modo temporal | 1 | La prueba conservaba el indicador de arranque del proceso inicial. Dos estados de proceso sobre el mismo archivo simulan un reinicio y comprueban la restauración del volumen cuando corresponde y la conservación de un cambio manual. |
 
+Al actualizar el PR #275 sobre `main` en `bfb828e` se incorporó el aislamiento de reservas del PR #277.
+Esa corrección cubre el `REJECTED` intermitente de `PlatformActionExecutorTest` al ejecutar el ajuste de volumen
+después de otras clases. La resolución del merge conserva el enrutamiento local de cálculos después del control
+de prohibiciones.
+
 Para la comprobación en dispositivo quedan el recorrido de TalkBack y el teclado con altura reducida, la restauración
 en otro teléfono con permisos especiales y un distribuidor UnifiedPush instalado, y la expiración de un modo temporal
 tras matar y volver a iniciar el proceso o reiniciar el teléfono. El benchmark de JVM/Robolectric no mide esos casos.

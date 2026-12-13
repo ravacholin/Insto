@@ -37,7 +37,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class AssistantSessionFlowTest {
-  @Test fun captureAndInFlightRequestSurviveHandoffAndRecreationWithoutReplay() = runTest {
+  @Test fun expandDiscardsCaptureWhileInFlightRequestSurvivesHandoffAndRecreationWithoutReplay() = runTest {
     val dispatcher = StandardTestDispatcher(testScheduler)
     setMainForTest(dispatcher)
     val app = ApplicationProvider.getApplicationContext<Application>()
@@ -64,14 +64,19 @@ class AssistantSessionFlowTest {
       runCurrent()
       assertEquals(FloatingMode.RECORDING, vm.floatingAssistant.value.mode)
 
+      // «Ampliar»: what the pill was recording is discarded before Inicio takes the session; nothing is transcribed.
+      vm.discardCaptureForExpand()
       session.beginHandoff(HOME)
       assertFalse(session.release("pill"))
       session.acquire("home", HOME)
       assertTrue(session.completeHandoff(HOME))
       assertSame(vm, session.viewModel())
-      assertEquals(FloatingMode.RECORDING, session.viewModel().floatingAssistant.value.mode)
+      assertEquals(FloatingMode.IDLE, session.viewModel().floatingAssistant.value.mode)
+      assertTrue(capture.cancelled)
+      advanceTimeBy(5_000)
+      runCurrent()
+      assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       assertEquals(1, capture.starts)
-      assertFalse(capture.cancelled)
 
       vm.dismissHomeRequest()
       assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)

@@ -52,6 +52,14 @@ class PlaceRulesTest {
     assertNull(PlaceRules.nextCheck(state, t0 + 600_000 + PlaceRules.LEAVE_MARGIN_MILLIS))
   }
 
+  @Test fun `a wifi name Android hides is unknown, never a departure`() {
+    assertEquals(true, PlaceRules.onSavedWifi(onWifi = true, ssid = "Casa", saved = "Casa"))
+    assertEquals(false, PlaceRules.onSavedWifi(onWifi = true, ssid = "Bar", saved = "Casa"))
+    assertEquals(false, PlaceRules.onSavedWifi(onWifi = false, ssid = null, saved = "Casa"))
+    assertNull(PlaceRules.onSavedWifi(onWifi = true, ssid = null, saved = "Casa"))
+    assertNull(PlaceRules.onSavedWifi(onWifi = null, ssid = null, saved = "Casa"))
+  }
+
   @Test fun `a short drop of the wifi is not leaving`() {
     val t0 = 1_000_000_000L
     var state = PlaceRules.step(PlaceRules.WifiState(true, t0), connected = false, now = t0 + 1_000)
