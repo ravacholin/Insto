@@ -133,6 +133,12 @@ internal fun AssistantSettingsScreen(
   val system = uiState.systemState
 
   var confirmClearLogs by rememberSaveable { mutableStateOf(false) }
+  val scope = androidx.compose.runtime.rememberCoroutineScope()
+  // 1.79.0: off by default; read off the main thread.
+  var whatsappReply by remember { mutableStateOf(com.example.phone.WhatsAppReplySettings.enabledNow) }
+  LaunchedEffect(Unit) {
+    whatsappReply = withContext(Dispatchers.IO) { com.example.phone.WhatsAppReplySettings.isEnabled(context) }
+  }
   // «?clima»: opened by voice with a search typed (1.40.0); otherwise the row to open.
   // 1.53.0: the Centro de salud is its own screen; «health» (the badge of Inicio, a fix, the voice) opens it at once.
   var healthOpen by rememberSaveable { mutableStateOf(initialEntry == SettingsKeys.HEALTH) }
@@ -208,6 +214,17 @@ internal fun AssistantSettingsScreen(
       whatsapp?.let { content ->
         SettingsEntry(SettingsKeys.WHATSAPP, "WhatsApp y puesta a punto",
           if (migrated) "Destino: $agent por Slack" else prefs.pinnedContact?.displayName?.let { "Contacto: $it" } ?: "Sin contacto elegido", content)
+      },
+      SettingsEntry("whatsapp_reply", "Responder WhatsApp desde Insto",
+        if (whatsappReply) "Respuesta directa: activa" else "Respuesta directa: desactivada") {
+        SettingsSwitch("Responder WhatsApp desde Insto", whatsappReply, { enabled ->
+          whatsappReply = enabled
+          scope.launch(Dispatchers.IO) { com.example.phone.WhatsAppReplySettings.setEnabled(context, enabled) }
+        }, "«Respondele a Juan que sí»: si hay una notificación de WhatsApp de esa persona, la respuesta sale desde ahí, " +
+          "sin abrir WhatsApp; si no, se manda por WhatsApp como siempre. Siempre te pide confirmación.")
+        SettingsDescription("Privacidad: solo para WhatsApp, Insto guarda en memoria el nombre de la conversación y su botón " +
+          "de responder, como mucho 20 y por 6 horas. Nunca lee ni guarda el texto de los mensajes, y nada de esto va a " +
+          "una IA ni al Dot. Necesita el acceso a notificaciones. Los grupos solo se responden si decís su nombre exacto.")
       },
       SettingsEntry(SettingsKeys.ACCESSIBILITY, "Accesibilidad",
         when {

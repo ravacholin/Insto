@@ -99,6 +99,11 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
           refresh()
         }
       }
+      // 1.80.0: «Actualizar» asks the Slack reader for a read now; it never sends the request again.
+      NowStrip.Kind.DOT_REQUEST -> scope.launch {
+        withContext(Dispatchers.IO) { com.example.phone.DotSlackInbox.readSoon(app) }
+        refresh()
+      }
       NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> item.detail?.let { id ->
         scope.launch {
           val line = withContext(Dispatchers.IO) { NowStripSources.pauseReminder(app, id) }
@@ -113,6 +118,8 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
   fun discard(item: NowStrip.Item) {
     LocalCounters.add(LocalCounters.Key.NOW_STRIP_ACTION)
     if (item.kind == NowStrip.Kind.OUTBOX) item.detail?.let { id -> scope.launch(Dispatchers.IO) { com.example.phone.DotOutbox.cancel(app, id) } }
+    else if (item.kind == NowStrip.Kind.DOT_REQUEST) item.detail?.let { id ->
+      scope.launch(Dispatchers.IO) { com.example.phone.DotRequestTracker.of(app).archive(id) } }
     else item.detail?.let(host::discardPending)
     host.state = host.state.copy(now = host.state.now - item)
   }

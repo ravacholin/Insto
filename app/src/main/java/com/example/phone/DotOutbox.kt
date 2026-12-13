@@ -264,6 +264,8 @@ object DotOutbox {
     val kept = pending + values.filter { it.state != DotOutboxItem.State.PENDING }.sortedByDescending { it.createdAt }
       .take(20.coerceAtMost((MAX_ITEMS - pending.size).coerceAtLeast(0)))
     DurableFiles.writeAtomically(file(context), JSONArray(kept.map { it.json() }).toString())
+    // 1.80.0: what happened to each request, for «Seguimiento de pedidos». A failure there never touches the queue.
+    runCatching { DotRequestTracker.of(context).sync(kept) }.onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
     // A file whose item left the outbox is deleted with it.
     val alive = kept.mapNotNull { it.file?.takeIf { _ -> it.state == DotOutboxItem.State.PENDING } }.toSet()
     dir(context).listFiles()?.filter { it.absolutePath !in alive }?.forEach { it.delete() }
@@ -360,9 +362,12 @@ object DotOutbox {
    */
   fun cancel(context: Context, id: String): Boolean {
     val app = context.applicationContext
-    return update(app, id) {
+    return (update(app, id) {
       if (DotOutboxPolicy.cancellable(it)) it.copy(state = DotOutboxItem.State.FAILED) else it
-    }?.state == DotOutboxItem.State.FAILED
+    }?.state == DotOutboxItem.State.FAILED).also { discarded ->
+      // Discarded before reaching Slack: there is nothing left to follow.
+      if (discarded) runCatching { DotRequestTracker.of(app).discard(id) }
+    }
   }
 
   /** The job: expires what is late, then tries every item whose time came. Returns the wait until the next one. */
@@ -386,9 +391,14 @@ object DotOutbox {
   private fun attempt(app: Context, start: DotOutboxItem): DotOutboxItem {
     val settings = DotSlackSettings(app)
     val store = DotOutboxSender.Store { id, change -> update(app, id, change) }
-    val item = DotOutboxSender.attempt(api(app), settings.config(), store, start, clock) { failed ->
-      settings.updateStatus { status -> status.copy(sendAt = clock(), sendError = failed?.code) }
-      if (failed?.code == SlackError.RATE_LIMITED) failed.retryAfterSeconds?.let { blockedUntil = clock() + it * 1000 }
+    DotRequestTracker.inFlight += start.id
+    val item = try {
+      DotOutboxSender.attempt(api(app), settings.config(), store, start, clock) { failed ->
+        settings.updateStatus { status -> status.copy(sendAt = clock(), sendError = failed?.code) }
+        if (failed?.code == SlackError.RATE_LIMITED) failed.retryAfterSeconds?.let { blockedUntil = clock() + it * 1000 }
+      }
+    } finally {
+      DotRequestTracker.inFlight -= start.id
     }
     if (item.error == SlackError.DESTINATION_CHANGED && item.state == DotOutboxItem.State.PENDING) {
       expire(app, item)

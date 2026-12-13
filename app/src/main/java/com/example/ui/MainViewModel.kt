@@ -10,7 +10,6 @@ import androidx.lifecycle.viewModelScope
 import com.example.phone.*
 import com.example.ui.RequestRoutingCoordinator.Outcome
 import com.example.speech.AudioTranscriber
-import com.example.speech.GroqKeyStore
 import com.example.speech.TranscriptionException
 import com.example.audio.FloatingAudioCapture
 import com.example.audio.FloatingVoiceCapture
@@ -115,37 +114,12 @@ class MainViewModel @JvmOverloads constructor(
   /** Whether to speculate (early transcription, interpretation and extractions), from local evidence of their use. */
   private val speculationGate: com.example.phone.SpeculationGate = com.example.phone.AdaptiveSpeculation.of(application)
   private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher, speculationGate, liveTranscription)
-  /**
-   * Dictado (the pencil): the panel's microphone and transcription chain, phrase after phrase, until the pencil is
-   * touched again; nothing is interpreted, run or sent ([com.example.speech.DictationController]).
-   */
-  private val dictationRewriter = com.example.speech.DictationRewriter(
-    { GeminiSettings(application).readKey() }, { GroqKeyStore(application).readValue() })
-  private val dictationController = com.example.speech.DictationController(viewModelScope, floatingCapture,
-    transcribe = { file -> transcription.files.transcribe(file) }, io = audioDispatcher,
-    rewriter = dictationRewriter::rewrite)
+  private val dictationController = transcription.dictation(viewModelScope, floatingCapture, monotonicClock)
   val dictation: StateFlow<com.example.speech.DictationController.State> = dictationController.state
-
-  /**
-   * The pencil: starts a dictation with the panel free, or ends the one in progress (its text stays on screen to be
-   * copied). Touched while the panel listens or records, that capture stops and is discarded (never transcribed nor
-   * sent) and the dictation starts at once. False when it could not start: the panel is working or holds an attachment.
-   */
-  fun toggleDictation(): Boolean {
-    when (dictationController.state.value.phase) {
-      com.example.speech.DictationController.Phase.LISTENING -> { dictationController.stop(); return true }
-      com.example.speech.DictationController.Phase.FINISHING -> return true
-      else -> Unit
-    }
-    val now = floatingState.value
-    if (now.mode == FloatingMode.SENDING || now.attachment != null) return false
-    if (now.mode == FloatingMode.LISTENING || now.mode == FloatingMode.RECORDING) discardFloatingCapture()
-    answerSpeech.stop()
-    return dictationController.start()
-  }
+  fun toggleDictation() = dictationDelivery.toggle(::discardFloatingCapture, answerSpeech::stop)
 
   /** «Cerrar» or «Descartar» on the dictation: its text goes. */
-  fun closeDictation() = dictationController.close()
+  fun closeDictation() { dictationDelivery.clear(); dictationController.close() }
 
   /** «Editar», saved: the finished dictation's text as the person left it. */
   fun editDictation(text: String) = dictationController.edit(text)
@@ -155,6 +129,20 @@ class MainViewModel @JvmOverloads constructor(
 
   /** «Deshacer»: the dictation's text before the last edit or «IA». */
   fun undoDictation() = dictationController.undo()
+
+  private val dictationDelivery = PanelDictationDelivery(application, viewModelScope, floatingSession, floatingState,
+    dictationController, { phoneParser.parse(it) }, { notesPanel.saveNote(it) }, { instinctChat.deliverText(FloatingMode.IDLE, it) },
+    { runPhoneCommand(it) })
+
+  fun chooseDictationDestination(destination: com.example.speech.DictationController.Destination) {
+    if (destination != com.example.speech.DictationController.Destination.COPY &&
+      destination != com.example.speech.DictationController.Destination.SEND && !beginStructured()) {
+      floatingState.value = floatingState.value.copy(error = structuredBlock() ?: "Terminá lo que está en curso primero.", status = null)
+      return
+    }
+    dictationDelivery.choose(destination)
+  }
+
   /** A voice request from the end of its capture to its transcript ([VoiceRequestProcessor]); the router stays here. */
   private val voiceRequests = VoiceRequestProcessor(floatingSession, liveTranscription, transcription.files, latencies,
     floatingState, monotonicClock, { geminiTranscriptionConfigured() }, { transcriptionHealthObserver })
@@ -567,6 +555,7 @@ class MainViewModel @JvmOverloads constructor(
 
   /** Ends what is pending without counting it as a cancellation of the person (a failed check, a rectification). */
   private fun cancelWorkflowState() {
+    dictationDelivery.clear()
     interpreter.abandoned()
     clearScreenshot()
     interpreter.clearLearning()
@@ -867,6 +856,11 @@ class MainViewModel @JvmOverloads constructor(
 
   fun confirmFloatingAction(accept: Boolean, onDispatched: () -> Unit = {}) {
     pendingReminder?.let { draft -> resolveReminder(draft, accept); return }
+    if (dictationDelivery.rejectsConfirmation(accept, confirmation)) {
+      confirmation = null
+      confirmations.clearReview()
+      return
+    }
     if (chains.resolve(accept)) return
     if (notesPanel.resolveClear(accept)) return
     if (routinePanel.resolveDelete(accept)) return
@@ -1145,8 +1139,16 @@ class MainViewModel @JvmOverloads constructor(
   /** Another request or a closed panel: nothing held runs later. */
   private fun dropUnlock() = unlock.dropUnlock()
 
-  /** Presents the resolved turn or returns an explicit handoff to its caller. */
-  private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit, voice: Boolean = false): Outcome {
+  /**
+   * Presents the resolved turn or returns an explicit handoff to its caller. The one place where a panel turn, typed or
+   * spoken, ends: whatever its exit, the last correctable action ends unless the turn corrected it
+   * ([RequestRoutingCoordinator.closingTurn]).
+   */
+  private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit, voice: Boolean = false): Outcome =
+    requestRouting.closingTurn { scope -> routeTurn(text, onDispatched, voice, scope) }
+
+  private suspend fun routeTurn(text: String, onDispatched: () -> Unit, voice: Boolean,
+    scope: RequestRoutingCoordinator.TurnScope): Outcome {
     // «¿Por qué?» (1.63.0): a new request, resolved on the phone until an AI provider is asked.
     traceRequest = com.example.phone.ActionTrace.request(text, com.example.phone.ActionTrace.Resolver.PHONE, floatingGeneration)
     retainLocalAudio = false
@@ -1170,6 +1172,7 @@ class MainViewModel @JvmOverloads constructor(
     }
     if (chains.answer(normalized)) return Outcome.Handled
     if (notesPanel.answer(text, normalized)) return Outcome.Handled
+    if (dictationDelivery.handle(text, turn.normalized)) return Outcome.Handled
     if (workflowLoadError != null) {
       if (normalized in listOf("cancelar", "descartar") && plans.discardUnreadable()) Unit
       else { retainDecisionRequest(workflowLoadError + " Decí cancelar para descartar el registro dañado."); return Outcome.Handled }
@@ -1182,7 +1185,7 @@ class MainViewModel @JvmOverloads constructor(
       null -> Unit
     }
     if (!pending.hasAction && panelLocal.math(text)) return Outcome.Handled
-    requestRouting.correction(turn, pending)?.let { return runCorrection(it.edit, it.historyId, text) }
+    requestRouting.correction(turn, pending)?.let { scope.corrected = true; return runCorrection(it.edit, it.historyId, text) }
     val sharedContext = floatingState.value.sourceContext != null
     requestRouting.repeat(turn, pending, sharedContext)?.let {
       spokenRepeat.offer(it, ::confirmRepeat) { entries -> chains.offerRepeat(entries) }
@@ -1193,8 +1196,14 @@ class MainViewModel @JvmOverloads constructor(
       // «¿Y mañana?» after the weather or the agenda (1.40.0): with a context of the last 2 minutes, in memory only.
       when (val next = followUps.resolve(text)) {
         is com.example.phone.FollowUp.Weather -> { runPhoneCommand(next.command); return Outcome.Handled }
-        is com.example.phone.FollowUp.Request -> return routeFloatingRequest(next.text, onDispatched, voice)
+        is com.example.phone.FollowUp.Request -> return routeTurn(next.text, onDispatched, voice, scope)
         null -> Unit
+      }
+      // «Respondele a Juan que sí» (1.79.0): only with its setting on; off, today's WhatsApp send reads it.
+      when (dictationDelivery.reply(text)) {
+        PanelDictationDelivery.Reply.PASS -> Unit
+        PanelDictationDelivery.Reply.HANDLED -> return Outcome.Handled
+        PanelDictationDelivery.Reply.RECORDING -> { retainLocalAudio = false; return Outcome.Handled }
       }
       // «Guardá eso como modo cine», «borrá la rutina modo cine» (1.48.0): the whole phrase, on the phone.
       if (routinePanel.handle(text)) return Outcome.Handled
@@ -1229,7 +1238,7 @@ class MainViewModel @JvmOverloads constructor(
     }) {
       is RequestRoutingCoordinator.Rectification.Reroute -> {
         if (rectification.cancelPending) cancelWorkflowState()
-        return routeFloatingRequest(rectification.order, onDispatched, voice && rectification.keepVoice)
+        return routeTurn(rectification.order, onDispatched, voice && rectification.keepVoice, scope)
       }
       is RequestRoutingCoordinator.Rectification.Retain -> { retainDecisionRequest(rectification.message); return Outcome.Handled }
       null -> Unit
@@ -1837,7 +1846,7 @@ class MainViewModel @JvmOverloads constructor(
    */
   fun dismissFloatingAssistant(endOperationalContext: Boolean = true) {
     val previousMode = floatingState.value.mode
-    if (endOperationalContext || dictationController.active) dictationController.close()
+    if (endOperationalContext || dictationController.active) closeDictation() else dictationDelivery.clear()
     if (endOperationalContext) {
       operationalContext.clear()
       correctable.clear()

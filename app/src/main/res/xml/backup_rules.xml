@@ -10,4 +10,5 @@
     <exclude domain="file" path="captures"/>
     <exclude domain="sharedpref" path="screen_context.xml"/>
     <exclude domain="sharedpref" path="insto_floating_pill.xml"/>
+    <exclude domain="sharedpref" path="dot-tracking.xml"/>
 </full-backup-content>

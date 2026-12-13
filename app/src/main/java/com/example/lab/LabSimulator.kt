@@ -146,7 +146,7 @@ class LabSimulator(
     }
 
     private fun needsUser(command: PhoneCommand): Boolean =
-      command is PhoneCommand.Platform && command.action in setOf(PlatformAction.MESSAGE_SEND, PlatformAction.CALL_DIRECT, PlatformAction.FILE_DELETE,
+      command is PhoneCommand.Platform && command.action in setOf(PlatformAction.MESSAGE_SEND, PlatformAction.MESSAGE_REPLY, PlatformAction.CALL_DIRECT, PlatformAction.FILE_DELETE,
         PlatformAction.FILE_MOVE, PlatformAction.FILE_RENAME, PlatformAction.CALENDAR_DELETE, PlatformAction.CALENDAR_UPDATE)
 
     /** The commands as compared: their codec form, so the order of fields or a default never makes a difference. */

@@ -175,6 +175,7 @@ internal object InicioNow {
       NowStrip.Kind.SCENE -> "ESCENA · " + upper(item.label)
       NowStrip.Kind.PENDING -> "PENDIENTE"
       NowStrip.Kind.OUTBOX -> "EN COLA"
+      NowStrip.Kind.DOT_REQUEST -> "PEDIDO · " + upper(com.example.phone.AgentIdentity.current)
       NowStrip.Kind.PLACE_REMINDER -> "RECORDATORIO · LUGAR"
       NowStrip.Kind.STATE_REMINDER -> "RECORDATORIO · ESTADO"
     }
@@ -202,6 +203,7 @@ internal object InicioNow {
     NowStrip.Kind.MODE, NowStrip.Kind.SCENE -> "Terminar"
     NowStrip.Kind.PENDING -> "Enviar ahora"
     NowStrip.Kind.OUTBOX -> "Reintentar"
+    NowStrip.Kind.DOT_REQUEST -> "Actualizar"
     NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> "Pausar"
   }
 

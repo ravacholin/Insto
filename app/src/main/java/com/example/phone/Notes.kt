@@ -193,7 +193,8 @@ data class NotesBook(
     const val MAX_ITEMS = 100
     const val MAX_NOTES = 100
     const val MAX_ITEM_CHARS = 80
-    const val MAX_NOTE_CHARS = 280
+    /** 1.79.0: a dictation fits whole (it was 280). */
+    const val MAX_NOTE_CHARS = 2000
 
     fun expired(item: NoteItem, now: Long) = item.checkedAt != null && now - item.checkedAt >= CHECKED_KEEP_MILLIS
 

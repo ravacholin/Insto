@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
-import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -38,7 +34,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -70,9 +65,10 @@ internal fun DictationCard(
   onEdit: (String) -> Unit = {},
   onRewrite: (String) -> Unit = {},
   onUndo: () -> Unit = {},
+  /** 1.79.0: where the finished text goes ([DictationController.Destination]). */
+  onDestination: (DictationController.Destination) -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
-  val context = LocalContext.current
   val done = state.phase == DictationController.Phase.DONE
   var mode by rememberSaveable { mutableStateOf(DictationMode.SHOW) }
   var draft by rememberSaveable { mutableStateOf("") }
@@ -102,13 +98,21 @@ internal fun DictationCard(
       Icon(Icons.Filled.Edit, null, tint = if (state.active) colors.primary else colors.onSurfaceVariant,
         modifier = Modifier.size(16.dp))
       Spacer(Modifier.size(8.dp))
-      Text(stringResource(R.string.dictation_title), style = MaterialTheme.typography.labelLarge, color = colors.onSurface)
+      Text(state.replyTo?.let { stringResource(R.string.dictation_reply_title, it) } ?: stringResource(R.string.dictation_title),
+        style = MaterialTheme.typography.labelLarge, color = colors.onSurface, maxLines = 1,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.testTag("overlay_dictation_title"))
       Spacer(Modifier.size(8.dp))
       Text(
-        stringResource(when (state.phase) {
-          DictationController.Phase.LISTENING ->
+        // 1.80.0: the real state; a change of engine that works out shows no error.
+        stringResource(when {
+          state.recovering > 0 -> R.string.dictation_recovering
+          state.phase == DictationController.Phase.LISTENING && state.switched && state.pending > 0 -> R.string.dictation_switching
+          state.phase == DictationController.Phase.LISTENING && state.engine == DictationController.Engine.LIVE ->
+            if (state.hearing) R.string.dictation_live_hearing else R.string.dictation_live
+          state.phase == DictationController.Phase.LISTENING ->
             if (state.hearing) R.string.dictation_hearing else R.string.dictation_listening
-          DictationController.Phase.FINISHING -> R.string.dictation_finishing
+          state.phase == DictationController.Phase.FINISHING -> R.string.dictation_finishing
+          state.incomplete -> R.string.dictation_incomplete
           else -> R.string.dictation_done
         }),
         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1,
@@ -142,12 +146,23 @@ internal fun DictationCard(
         textStyle = MaterialTheme.typography.bodyLarge,
         modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 220.dp).testTag("overlay_dictation_edit_field"))
     } else SelectionContainer {
+      // 1.80.0: what Live still hears follows the consolidated text, lighter and in italics; it is never copied nor sent.
+      val shown = if (state.text.isBlank() && (done || state.interim.isBlank()))
+        androidx.compose.ui.text.AnnotatedString(stringResource(if (done) R.string.dictation_empty_done else R.string.dictation_empty_listening))
+      else androidx.compose.ui.text.buildAnnotatedString {
+        append(state.text)
+        if (!done && state.interim.isNotBlank()) {
+          if (state.text.isNotBlank()) append(' ')
+          pushStyle(androidx.compose.ui.text.SpanStyle(color = colors.onSurfaceVariant,
+            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
+          append(state.interim)
+          pop()
+        }
+      }
       Text(
-        state.text.ifBlank {
-          stringResource(if (done) R.string.dictation_empty_done else R.string.dictation_empty_listening)
-        },
+        shown,
         style = MaterialTheme.typography.bodyLarge,
-        color = if (state.text.isBlank()) colors.onSurfaceVariant else colors.onSurface,
+        color = if (state.text.isBlank() && state.interim.isBlank()) colors.onSurfaceVariant else colors.onSurface,
         modifier = Modifier.fillMaxWidth().heightIn(max = if (mode == DictationMode.ASK && done) 96.dp else 260.dp)
           .verticalScroll(scroll).testTag("overlay_dictation_text"),
       )
@@ -195,6 +210,19 @@ internal fun DictationCard(
       Text(it, style = MaterialTheme.typography.bodySmall, color = colors.error,
         modifier = Modifier.testTag("overlay_dictation_ai_error"))
     }
+    // Where the text goes: never while it is edited or «IA» works on it; the last one used goes first.
+    if (mode == DictationMode.SHOW && state.choosable) {
+      FlowRow(Modifier.fillMaxWidth().testTag("overlay_dictation_destinations"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        state.destinations.forEach { destination ->
+          AssistChip(
+            onClick = { onDestination(destination) },
+            label = { Text(destinationLabel(destination, state.replyTo)) },
+            modifier = Modifier.heightIn(min = 48.dp).testTag(destinationTag(destination)),
+          )
+        }
+      }
+    }
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
       when (state.phase) {
         DictationController.Phase.LISTENING -> {
@@ -232,26 +260,26 @@ internal fun DictationCard(
               Spacer(Modifier.size(8.dp))
               Text(stringResource(R.string.dictation_ai))
             }
-            val clipLabel = stringResource(R.string.dictation_title)
-            val copied = stringResource(R.string.dictation_copied)
-            TextButton(
-              onClick = {
-                context.getSystemService(ClipboardManager::class.java)
-                  ?.setPrimaryClip(ClipData.newPlainText(clipLabel, state.text))
-                Toast.makeText(context, copied, Toast.LENGTH_SHORT).show()
-              },
-              enabled = state.text.isNotBlank() && !state.rewriting,
-              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_copy"),
-            ) {
-              Icon(Icons.Filled.ContentCopy, null, modifier = Modifier.size(18.dp))
-              Spacer(Modifier.size(8.dp))
-              Text(stringResource(R.string.dictation_copy))
-            }
           }
         }
       }
     }
   }
+}
+
+@Composable
+private fun destinationLabel(destination: DictationController.Destination, replyTo: String?): String = when (destination) {
+  DictationController.Destination.SEND -> stringResource(R.string.dictation_send)
+  DictationController.Destination.NOTE -> stringResource(R.string.dictation_note)
+  DictationController.Destination.AGENT -> stringResource(R.string.dictation_agent, com.example.phone.AgentIdentity.current
+    .takeIf { it != com.example.phone.AgentIdentity.LEGACY } ?: "Dot")
+  DictationController.Destination.COPY -> stringResource(R.string.dictation_copy)
+  DictationController.Destination.REPLY -> stringResource(R.string.dictation_reply, replyTo.orEmpty())
+}
+
+private fun destinationTag(destination: DictationController.Destination) = when (destination) {
+  DictationController.Destination.COPY -> "overlay_dictation_copy"
+  else -> "overlay_dictation_to_${destination.name.lowercase()}"
 }
 
 /** What the suggestions write in the field: the person can still change it before «Aplicar». */

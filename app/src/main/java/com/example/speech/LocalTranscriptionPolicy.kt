@@ -60,7 +60,7 @@ object LocalTranscriptionPolicy {
   }
 
   private val SENSITIVE_ACTIONS = setOf(
-    PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.TEXT_SHARE, PlatformAction.FILE_SHARE,
+    PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.MESSAGE_REPLY, PlatformAction.TEXT_SHARE, PlatformAction.FILE_SHARE,
     PlatformAction.FILE_RENAME, PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE,
     PlatformAction.CALENDAR_UPDATE, PlatformAction.CALENDAR_DELETE, PlatformAction.ROUTINE_RUN,
     PlatformAction.ROUTINE_IMPORT, PlatformAction.INSTINCT_CAPABILITY,

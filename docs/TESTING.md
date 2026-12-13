@@ -1,12 +1,13 @@
 # Pruebas de Insto
 
-El inventario determinista de la etapa 7 reúne 2.817 casos, incluidas las variantes de SDK.
-El job `test` verifica 2.449 y `advisory` verifica 368. `WorkflowStoreTest` está en `test` por su cobertura del
+El inventario determinista de la etapa 7 reúne 2.884 casos, incluidas las variantes de SDK.
+El job `test` verifica 2.516 y `advisory` verifica 368. `WorkflowStoreTest` está en `test` por su cobertura del
 registro previo al despacho y la recuperación sin repetir un paso.
 `RequestRoutingCoordinatorTest` cubre en JVM la precedencia entre prohibiciones, rectificaciones, opciones,
 destinos explícitos y contexto. `AssistantRoutingTest` verifica el ingreso compartido por texto y voz.
 `FloatingRectificationTest` y `FloatingSessionIsolationTest` mantienen los recorridos reales bloqueantes.
 `PanelContinuationLifetimeTest` verifica permisos, opciones y validaciones de confirmación entre generaciones.
+`PanelDictationDeliveryTest` comprueba que editar el texto invalida el envío personal pendiente.
 `PendingRequestStoreTest` es bloqueante y cubre la admisión única y la recuperación de los mismos bytes e identidad
 si se cierra el panel antes de empezar un pedido guardado.
 `python3 -I scripts/android_test_inventory.py` calcula los totales vigentes a partir de las fuentes.

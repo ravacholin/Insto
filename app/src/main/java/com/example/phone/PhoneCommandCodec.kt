@@ -82,7 +82,7 @@ object PhoneCommandCodec {
       return PhoneCommand.Platform(action, argument, content = content)
     }
     val targetActions = setOf(
-      PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.ROUTINE_RUN,
+      PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.MESSAGE_REPLY, PlatformAction.ROUTINE_RUN,
       PlatformAction.CALENDAR_QUERY, PlatformAction.CALENDAR_UPDATE, PlatformAction.CALENDAR_DELETE,
       PlatformAction.FILE_OPEN, PlatformAction.FILE_SEARCH, PlatformAction.FILE_SHARE, PlatformAction.FILE_RENAME,
       PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE, PlatformAction.ALARM_DISMISS,
@@ -98,7 +98,7 @@ object PhoneCommandCodec {
       PlatformAction.FILE_SHARE, PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE,
     )
     require(if (action in optionalTargets) true else (argument != null) == (action in targetActions))
-    val requiredContent = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.TEXT_SHARE, PlatformAction.FILE_RENAME)
+    val requiredContent = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.MESSAGE_REPLY, PlatformAction.TEXT_SHARE, PlatformAction.FILE_RENAME)
     val weatherQueries = setOf(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_FORECAST)
     val optionalContent = CalendarSelection.actions + weatherQueries
     if (action in weatherQueries && content != null)
@@ -111,6 +111,9 @@ object PhoneCommandCodec {
     if (action == PlatformAction.MESSAGE_SEND) require(
       PhoneNumbers.canonical(argument!!) == argument || ExtendedLocalIntents.whatsappRecipient(argument) == argument ||
         ExtendedLocalIntents.isUnsplitWhatsApp(PhoneCommand.Platform(action, argument, content = content)))
+    // 1.79.0: a reply goes to a person as said, never to a number or to a name still to split.
+    if (action == PlatformAction.MESSAGE_REPLY) require(ExtendedLocalIntents.whatsappRecipient(argument!!) == argument &&
+      content!!.isNotBlank())
     PhoneCommand.Platform(action, argument, percent, content).also { command ->
       if (action in CalendarSelection.actions) CalendarSelection.decode(command)
     }

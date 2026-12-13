@@ -8,7 +8,7 @@ package com.example.phone
  */
 object ConfirmHoldPolicy {
   private val risky = setOf(
-    PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.FILE_DELETE, PlatformAction.FILE_MOVE,
+    PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.MESSAGE_REPLY, PlatformAction.FILE_DELETE, PlatformAction.FILE_MOVE,
     PlatformAction.CALENDAR_DELETE, PlatformAction.NOTIFICATION_DISMISS,
   )
 

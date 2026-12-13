@@ -18,7 +18,9 @@ import android.provider.Settings
 
 /** Public Android adapters. No arbitrary components, URIs or executable model output. */
 internal class PlatformActionExecutor(private val context: Context) {
-  fun execute(command: PhoneCommand.Platform, confirmed: Boolean = false, canLaunch: () -> Boolean = { true }): PhoneActionResult {
+  /** [session]: the panel request that runs [command]; a direct reply's confirmation is bound to it (1.80.0). */
+  fun execute(command: PhoneCommand.Platform, confirmed: Boolean = false, canLaunch: () -> Boolean = { true },
+    session: Long? = null): PhoneActionResult {
     // Revalidate even when commands originate from disk or another caller.
     PhoneCommandCodec.decode(PhoneCommandCodec.encode(command))
     return when(command.action) {
@@ -42,6 +44,7 @@ internal class PlatformActionExecutor(private val context: Context) {
           else PhoneActionResult("Solicitud de envío entregada a WhatsApp. Revisá allí el resultado.",outcome=PhoneActionOutcome.HANDOFF)
         }
       }
+      PlatformAction.MESSAGE_REPLY -> reply(command, confirmed, canLaunch, session)
       PlatformAction.CAPTURE_PHOTO,PlatformAction.CAPTURE_VIDEO,PlatformAction.CAPTURE_AUDIO -> localActivity(command,CaptureActionActivity::class.java)
       PlatformAction.FILE_OPEN,PlatformAction.FILE_SEARCH,PlatformAction.FILE_SHARE,PlatformAction.FILE_RENAME,PlatformAction.FILE_COPY,PlatformAction.FILE_MOVE,PlatformAction.FILE_DELETE -> localActivity(command,FileActionActivity::class.java)
       PlatformAction.CALENDAR_QUERY,PlatformAction.CALENDAR_UPDATE,PlatformAction.CALENDAR_DELETE -> localActivity(command,CalendarActionActivity::class.java)
@@ -198,6 +201,30 @@ internal class PlatformActionExecutor(private val context: Context) {
   private fun localActivity(command:PhoneCommand.Platform,type:Class<out LocalActionActivity>):PhoneActionResult = handoff(
     Intent(context,type).putExtra(LocalActionActivity.EXTRA_COMMAND,PhoneCommandCodec.encode(command).toString()),
     "Pedido abierto en Insto para resolver permisos, seleccionar el recurso y revisar la operación. El resultado se informa allí.")
+
+  /**
+   * «Respondele a X» (1.79.0): X's live notification when the setting is on and one fits, else the usual WhatsApp send.
+   * Matching is local: the name as said and, through [ContactMemory], the contact a nickname stands for. 1.80.0: only
+   * the preparation matches; the confirmation is bound to the conversation it showed ([WhatsAppReplyBindings]) and the
+   * send looks that conversation up by its identity, never by name again.
+   */
+  private fun reply(command:PhoneCommand.Platform,confirmed:Boolean,canLaunch:()->Boolean,session:Long?):PhoneActionResult {
+    val store=WhatsAppReplyStore.shared
+    if(confirmed) {
+      val check=WhatsAppReplyBindings.shared.consume(command,session)
+      return WhatsAppReplyExecution.confirm(command,check,store::current)
+    }
+    val entry=if(WhatsAppReplySettings.isEnabled(context)) {
+      val names=runCatching {
+        (AndroidContactMemoryAccess(context).lookup(command.argument!!) as? AndroidContactMemoryAccess.Lookup.Found)?.entry?.name
+      }.getOrNull()
+      // Not rebuilt since the listener connected or the switch went on: rebuilt once before matching.
+      if(store.needsReconcile()) NotificationAccessService.connected?.reconcileWhatsApp()
+      store.find(command.argument!!,listOfNotNull(names))
+    } else null
+    return WhatsAppReplyExecution.prepare(command,entry) { WhatsAppReplyBindings.shared.bind(command,it,session) }
+      ?: execute(WhatsAppReplyExecution.fallback(command),false,canLaunch,session)
+  }
 
   private fun whatsappContact(command:PhoneCommand.Platform):PhoneActionResult {
     if(context.checkSelfPermission(Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED)

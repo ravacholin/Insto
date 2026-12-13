@@ -145,7 +145,12 @@
     <string name="dictation_listening">Dictando. Hablá cuando quieras.</string>
     <string name="dictation_hearing">Te escucho…</string>
     <string name="dictation_finishing">Transcribiendo lo último…</string>
-    <string name="dictation_done">Listo</string>
+    <string name="dictation_done">Dictado listo</string>
+    <string name="dictation_live">Transcribiendo en vivo</string>
+    <string name="dictation_live_hearing">Te escucho · en vivo</string>
+    <string name="dictation_recovering">Recuperando fragmento…</string>
+    <string name="dictation_switching">Cambiando de motor…</string>
+    <string name="dictation_incomplete">Dictado incompleto</string>
     <string name="dictation_empty_listening">Lo que digas aparece acá. Tocá el lápiz para terminar.</string>
     <string name="dictation_empty_done">No se transcribió nada.</string>
     <plurals name="dictation_pending">
@@ -158,6 +163,11 @@
     </plurals>
     <string name="dictation_copy">Copiar</string>
     <string name="dictation_copied">Texto copiado</string>
+    <string name="dictation_send">Mandar a…</string>
+    <string name="dictation_note">Nota</string>
+    <string name="dictation_agent">Al %1$s</string>
+    <string name="dictation_reply">Responder a %1$s</string>
+    <string name="dictation_reply_title">Respuesta a %1$s</string>
     <string name="dictation_edit">Editar</string>
     <string name="dictation_edit_save">Guardar</string>
     <string name="dictation_edit_cancel">Cancelar</string>

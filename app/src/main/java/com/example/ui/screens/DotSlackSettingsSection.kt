@@ -194,6 +194,13 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
       OutlinedButton(enabled = !busy && status.echo == null, onClick = { verify(DotEchoProbe.Kind.FILE) },
         modifier = Modifier.testTag("dot_slack_test_file")) { Text("Verificar que ${config.dotName} lee adjuntos") }
       DotSlackLayers(status, config.dotName)
+      // 1.80.0: after how long a delivered request without a verified answer gets a discreet note. Never a resend.
+      SettingsDescription("Seguimiento de pedidos: avisar cuando un pedido entregado lleva este tiempo sin una " +
+        "respuesta verificada de ${config.dotName}. Insto no lo vuelve a mandar.")
+      val delay = remember(revision) { com.example.phone.DotRequestTracker.delayMinutes(context) }
+      SettingsChoices(com.example.phone.DotTracking.DELAY_CHOICES, delay, { minutes ->
+        com.example.phone.DotRequestTracker.setDelayMinutes(context, minutes); revision++
+      }, { "$it minutos" }, itemModifier = { Modifier.testTag("dot_tracking_delay_$it") })
       testNotice?.let { SettingsDescription(it, modifier = Modifier.testTag("dot_slack_test_notice")) }
       if (migration == null) {
         SettingsDescription("Mientras no mudes Insto, las órdenes programadas, los planes y las propuestas siguen atados " +

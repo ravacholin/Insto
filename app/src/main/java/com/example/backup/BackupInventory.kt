@@ -137,6 +137,8 @@ object BackupInventory {
     f("alarm-voice-log.txt", Class.HISTORY, null, "registro local de la función: detectada, estrategia, cómo terminó"),
     Item("vosk", Kind.DIRECTORY, Class.DEVICE_BOUND, null, "modelo de voz de Vosk descargado; se baja de nuevo en cada teléfono"),
     // Instinct
+    f("whatsapp-reply-enabled", Class.DEVICE_BOUND, null, "«Responder WhatsApp desde Insto»: se activa a mano en cada teléfono"),
+    Item("dictation-destination", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "último destino elegido para un dictado (solo su nombre)"),
     f("instinct-proposals-enabled", Class.CONFIG, BackupCategory.INSTINCT, "«Recibir órdenes»: se restaura apagado y se pide reactivar"),
     f("instinct-proposals-reply-mode", Class.CONFIG, BackupCategory.INSTINCT, "«Responderle al agente»"),
     f("instinct-proposals-ack-channel", Class.CONFIG, BackupCategory.INSTINCT, "canal de estados y acuses"),
@@ -185,6 +187,10 @@ object BackupInventory {
     f("dot-slack-status.json", Class.TRANSIENT, null, "último resultado de cada operación de Slack, sin contenido"),
     f("dot-outbox.json", Class.TRANSIENT, null, "cola de envíos al agente: nunca se importa como trabajo pendiente"),
     Item("dot-outbox", Kind.DIRECTORY, Class.TRANSIENT, null, "copias de los archivos que esperan subirse a Slack"),
+    // 1.80.0: «Seguimiento de pedidos» to the agent.
+    f("dot-tracking.json", Class.HISTORY, null,
+      "seguimiento de pedidos al agente: estado verificado, ts y respuesta detectada; 7 días, nunca sale del teléfono"),
+    Item("dot-tracking", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null, "minutos sin respuesta verificada antes de avisar la demora"),
     Item("agent-attachments", Kind.DIRECTORY, Class.TRANSIENT, null, "caché: adjuntos copiados antes de pasar a la cola de Slack"),
     f("dot-migration.json", Class.DEVICE_BOUND, null, "mudanza al Dot hecha en este teléfono: una restauración nunca muda ni deshace"),
     f("dot-migration-progress.json", Class.TRANSIENT, null, "mudanza en curso, para deshacerla si se cortó"),

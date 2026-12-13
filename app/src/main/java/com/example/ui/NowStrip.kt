@@ -14,7 +14,12 @@ import java.util.TimeZone
 object NowStrip {
   enum class Kind { TIMER, MODE, PENDING, PLACE_REMINDER, STATE_REMINDER, SCENE, STOPWATCH,
     /** 1.67.0: a send to the agent that Slack has not accepted yet ([com.example.phone.DotOutbox]). */
-    OUTBOX }
+    OUTBOX,
+    /**
+     * 1.80.0: a request Slack accepted that is followed ([com.example.phone.DotRequestTracker]): delayed without a
+     * verified answer, or with an answer detected in its thread in the last hour.
+     */
+    DOT_REQUEST }
 
   /** A scene without a duration (1.45.0): on until it is ended. */
   const val OPEN_ENDED = Long.MAX_VALUE
@@ -49,7 +54,7 @@ object NowStrip {
     SCENES("escenas", setOf(Kind.SCENE)),
     PENDING("pendientes", setOf(Kind.PENDING)),
     REMINDERS("recordatorios", setOf(Kind.PLACE_REMINDER, Kind.STATE_REMINDER)),
-    OUTBOX("envíos al agente", setOf(Kind.OUTBOX));
+    OUTBOX("envíos al agente", setOf(Kind.OUTBOX, Kind.DOT_REQUEST));
 
     companion object {
       fun of(kind: Kind): Source = entries.first { kind in it.kinds }
@@ -173,6 +178,7 @@ object NowStrip {
     var pendingDone = false
     var remindersDone = false
     var outboxDone = false
+    var trackedDone = false
     for (item in shown) when (item.kind) {
       Kind.TIMER -> pieces += Piece(item.paused?.let { Segment("Timer pausado ${time(item, now)}") }
         ?: Segment("Timer", countdownUntil = item.until), 1)
@@ -190,6 +196,11 @@ object NowStrip {
         outboxDone = true
         val n = shown.count { it.kind == Kind.OUTBOX }
         pieces += Piece(Segment("$n en cola"), n)
+      }
+      Kind.DOT_REQUEST -> if (!trackedDone) {
+        trackedDone = true
+        val n = shown.count { it.kind == Kind.DOT_REQUEST }
+        pieces += Piece(Segment(if (n == 1) "1 pedido en seguimiento" else "$n pedidos en seguimiento"), n)
       }
       Kind.PLACE_REMINDER, Kind.STATE_REMINDER -> if (!remindersDone) {
         remindersDone = true
@@ -227,6 +238,7 @@ object NowStrip {
     Kind.SCENE -> if (item.until == OPEN_ENDED) "${item.label} activo" else "${item.label} hasta las ${clock(item.until, zone)}"
     Kind.PENDING -> "Pendiente: ${item.label}"
     Kind.OUTBOX -> "En cola: ${item.label}"
+    Kind.DOT_REQUEST -> item.label
     Kind.PLACE_REMINDER, Kind.STATE_REMINDER -> item.label
   }
 

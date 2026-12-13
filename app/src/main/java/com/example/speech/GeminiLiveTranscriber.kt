@@ -496,6 +496,38 @@ class GeminiLiveTranscriber(
   }
 
   /**
+   * 1.80.0: one Live stream for a whole dictation ([LiveDictationStream]): the same key, vocabulary, languages, sockets
+   * and circuits as the panel's sessions. Null when Live must not even connect (its circuit open, or the key restricted
+   * in Gemini Transcribe 1's): the dictation then takes the usual chain from its first phrase. The circuit attempt ends
+   * once, when the stream ends: a key, quota or model failure opens it as for a panel session; a dictation that heard
+   * nothing and failed nothing does not count.
+   */
+  fun dictation(scope: CoroutineScope): LiveDictationStream? {
+    if (shared.sharedRestriction() != null) return null
+    val attempt = breaker.acquire(null) ?: return null
+    val recorded = java.util.concurrent.atomic.AtomicBoolean(false)
+    lateinit var stream: LiveDictationStream
+    stream = LiveDictationStream(scope, sockets, key,
+      setupMessage = { GeminiLiveProtocol.setup(settings().languageCodes, vocabulary()) },
+      configured = configured, online = online, clock = clock, dispatcher = dispatcher,
+      onEnded = { failure, heard ->
+        if (recorded.compareAndSet(false, true)) when {
+          failure == null || failure.skipped -> if (heard) breaker.complete(attempt, null) else breaker.abandon(attempt)
+          failure == LiveFailure.AUTH -> {
+            breaker.complete(attempt, ProviderHttp.FailureKind.UNAVAILABLE, null, null, exception(failure))
+            shared.keyRejectedElsewhere(stream.keyFingerprint, exception(failure))
+          }
+          failure in setOf(LiveFailure.QUOTA, LiveFailure.UNAVAILABLE) ->
+            breaker.complete(attempt, failure.kind, null, null, exception(failure))
+          // A cut that reconnecting did not fix: the phrases went to the next engine; a technical failure for the circuit.
+          else -> if (heard) breaker.complete(attempt, null) else breaker.complete(attempt, failure.kind, null, null, exception(failure))
+        }
+      })
+    stream.start()
+    return stream
+  }
+
+  /**
    * Records how [started] ended in the circuits and the diagnostics. A rejected key opens Gemini Transcribe 1's
    * circuit too (same key); a quota is Live's only: Transcribe 1 is skipped for this request by the caller.
    */

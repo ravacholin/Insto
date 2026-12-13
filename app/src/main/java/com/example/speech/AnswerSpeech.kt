@@ -74,7 +74,7 @@ object AnswerSpeechPolicy {
 
 /** Which panel answers may be read at all (pure). Never a message, a notification, a shared text nor Instinct. */
 object AnswerSpeechContent {
-  private val silent = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.TEXT_SHARE, PlatformAction.CALL_DIRECT,
+  private val silent = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.MESSAGE_REPLY, PlatformAction.TEXT_SHARE, PlatformAction.CALL_DIRECT,
     PlatformAction.NOTIFICATION_LIST, PlatformAction.NOTIFICATION_OPEN, PlatformAction.NOTIFICATION_DISMISS,
     PlatformAction.FILE_OPEN, PlatformAction.FILE_SEARCH, PlatformAction.FILE_SHARE, PlatformAction.FILE_RENAME,
     PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE, PlatformAction.CONTACT_SEARCH,

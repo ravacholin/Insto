@@ -77,7 +77,7 @@ internal class RequestContinuation(
       listOfNotNull(PhoneCommand.Volume(VolumeOp.SET).takeIf { clarification == "volume" })
 
   fun editsDraft(candidate: RequestRoutingCoordinator.Candidate): Boolean =
-    candidate.search == null && draft != null &&
+    candidate.search == null && draft != null && !candidate.turn.asksAnew() &&
       (candidate.local !is PhoneRoute.Local || candidate.turn.isCorrection())
 
   fun replyToDraft(text: String): Reply {

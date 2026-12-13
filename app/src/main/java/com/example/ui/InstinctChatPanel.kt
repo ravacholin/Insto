@@ -51,7 +51,7 @@ internal class InstinctChatPanel(
     session.interrupt(discardAudio = false)
     session.job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
       val failureMode = if (session.pendingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING
-      if (deliver(failureMode) { transport.send(app, text) }) {
+      if (deliverText(failureMode, text)) {
         com.example.phone.ActionRepeatMemory.markOther()
         host.finishDispatch(onDispatched)
       }
@@ -107,7 +107,7 @@ internal class InstinctChatPanel(
     val sent = when (request) {
       is Request.Text -> {
         val text = host.state.sourceContext?.query(request.text) ?: request.text
-        deliver(failureMode) { transport.send(app, text) }
+        deliverText(failureMode, text)
       }
       is Request.Audio -> {
         val recording = request.recording
@@ -128,6 +128,9 @@ internal class InstinctChatPanel(
     }
     finished()
   }
+
+  suspend fun deliverText(failureMode: FloatingMode, text: String): Boolean =
+    deliver(failureMode) { transport.send(app, text) }
 
   /** An audio or a file for the agent: uploaded to the DM, with [comment] as its message. */
   suspend fun deliverFile(failureMode: FloatingMode, file: File, name: String, mimeType: String, comment: String?): Boolean =

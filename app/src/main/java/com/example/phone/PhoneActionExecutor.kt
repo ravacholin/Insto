@@ -39,7 +39,7 @@ class PhoneActionExecutor(
   private fun executeAdmitted(command: PhoneCommand, confirmed: Boolean, executionId: String?, foreground: Boolean,
     healthSession: Long?, canLaunch: () -> Boolean, temporaryEdit: TemporaryModeEdit?, timerEdit: TimerEdit?): PhoneActionResult {
     val started = android.os.SystemClock.elapsedRealtime()
-    val result = executeAction(command, confirmed, executionId, foreground, canLaunch, temporaryEdit, timerEdit)
+    val result = executeAction(command, confirmed, executionId, foreground, canLaunch, temporaryEdit, timerEdit, healthSession)
     CapabilityHealthRuntime.current()?.let { health ->
       health.commandResult(command, result, android.os.SystemClock.elapsedRealtime() - started,
         healthSession?.let(health::localRef) ?: executionId?.let { sha256("instinct:$it").take(20) })
@@ -48,7 +48,8 @@ class PhoneActionExecutor(
   }
 
   private fun executeAction(command: PhoneCommand, confirmed: Boolean, executionId: String?, foreground: Boolean,
-    canLaunch: () -> Boolean, temporaryEdit: TemporaryModeEdit? = null, timerEdit: TimerEdit? = null): PhoneActionResult {
+    canLaunch: () -> Boolean, temporaryEdit: TemporaryModeEdit? = null, timerEdit: TimerEdit? = null,
+    healthSession: Long? = null): PhoneActionResult {
     // 1.20.0: only what needs a screen waits for the phone to be unlocked; settings and reads run locked.
     if (!LockScreenPolicy.runsLocked(command) && context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true)
       return PhoneActionResult(LOCKED, outcome = PhoneActionOutcome.REJECTED, healthCode = HealthCode.UNLOCK.name)
@@ -58,7 +59,7 @@ class PhoneActionExecutor(
       when (command) {
         is PhoneCommand.Platform -> if (command.action == PlatformAction.INSTINCT_CAPABILITY)
           InstinctDeviceCapabilities.execute(context, command, executionId, foreground, canLaunch)
-        else PlatformActionExecutor(context).execute(command, confirmed, canLaunch)
+        else PlatformActionExecutor(context).execute(command, confirmed, canLaunch, healthSession)
         // 1.50.0: any media order makes a playback request still being checked stale: it no longer acts.
         is PhoneCommand.Media -> {
           if (command.usesSpotifyPlayer())

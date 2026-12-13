@@ -260,6 +260,8 @@ fun AssistOverlayScreen(
   onEditDictation: (String) -> Unit = {},
   onRewriteDictation: (String) -> Unit = {},
   onUndoDictation: () -> Unit = {},
+  /** 1.79.0: a destination chip of the finished dictation. */
+  onDictationDestination: (com.example.speech.DictationController.Destination) -> Unit = {},
 ) = MaterialTheme(typography = overlayTypography(MaterialTheme.typography)) { WithInstoTouch {
   var confirmDiscard by remember { mutableStateOf(false) }
   val context = LocalContext.current
@@ -910,7 +912,7 @@ fun AssistOverlayScreen(
 
           if (dictation.phase != com.example.speech.DictationController.Phase.OFF || dictation.error != null) {
             DictationCard(dictation, onFinish = onDictation, onClose = onCloseDictation, onEdit = onEditDictation,
-              onRewrite = onRewriteDictation, onUndo = onUndoDictation)
+              onRewrite = onRewriteDictation, onUndo = onUndoDictation, onDestination = onDictationDestination)
           }
           InputRow(
             modifier = Modifier.block(2),

@@ -36,3 +36,4 @@ blocking com/example/InstinctExecutionFlowTest
 blocking com/example/phone/WorkflowStoreTest
 # Stage 7: claiming a retained request must preserve its bytes and its execution identity.
 blocking com/example/phone/PendingRequestStoreTest
+blocking com/example/ui/PanelDictationDeliveryTest

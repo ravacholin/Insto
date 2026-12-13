@@ -245,4 +245,71 @@ class DictationControllerTest {
     settle()
     assertEquals(DictationController.State(), dictation.state.value)
   }
+
+  @Test fun aDestinationGetsTheTextOnScreenAndTheLastOneGoesFirst() = runTest {
+    val memory = DictationController.DestinationMemory.InMemory()
+    val capture = Capture()
+    val dictation = DictationController(backgroundScope, capture, { "hola mundo" }, StandardTestDispatcher(testScheduler),
+      pollMillis = 10, destinations = memory)
+    assertEquals(DictationController.Destination.DEFAULT, dictation.state.value.destinations)
+    dictation.start()
+    capture.state = VoiceSessionPolicy.State.RECORDING
+    runCurrent()
+    assertEquals("nothing goes while listening", null, dictation.choose(DictationController.Destination.NOTE))
+    dictation.stop()
+    settle()
+    assertTrue(dictation.edit("Hola, mundo."))
+    val delivery = dictation.choose(DictationController.Destination.NOTE)!!
+    assertEquals("Hola, mundo.", delivery.text)
+    assertTrue(dictation.isCurrent(delivery))
+    assertEquals(DictationController.Destination.NOTE, memory.read())
+    assertEquals(listOf(DictationController.Destination.NOTE, DictationController.Destination.SEND,
+      DictationController.Destination.AGENT, DictationController.Destination.COPY), dictation.state.value.destinations)
+    // Remembered across dictations.
+    dictation.close()
+    assertEquals(DictationController.Destination.NOTE, dictation.state.value.destinations.first())
+    assertEquals(null, dictation.choose(DictationController.Destination.REPLY))
+  }
+
+  @Test fun aLateRewriteNeverChangesADestinationAlreadyChosen() = runTest {
+    val answer = CompletableDeferred<DictationRewriter.Outcome>()
+    val dictation = finished("hola mundo") { _, _ -> answer.await() }
+    val send = dictation.choose(DictationController.Destination.SEND)!!
+    assertEquals("hola mundo", send.text)
+    assertTrue(dictation.rewrite("hacelo formal"))
+    assertFalse("the chips are gone while «IA» works", dictation.state.value.choosable)
+    assertEquals(null, dictation.choose(DictationController.Destination.SEND))
+    answer.complete(DictationRewriter.Outcome.Done("Hola, mundo.", "Gemini"))
+    settle()
+    assertEquals("Hola, mundo.", dictation.state.value.text)
+    assertEquals("what was chosen keeps its own text", "hola mundo", send.text)
+    assertFalse("and it is no longer the text on screen", dictation.isCurrent(send))
+    val again = dictation.choose(DictationController.Destination.SEND)!!
+    assertEquals("Hola, mundo.", again.text)
+    assertTrue(dictation.isCurrent(again))
+    dictation.undo()
+    assertFalse(dictation.isCurrent(again))
+  }
+
+  @Test fun aNewDictationInvalidatesASendInProgress() = runTest {
+    val dictation = finished("hola mundo")
+    val send = dictation.choose(DictationController.Destination.SEND)!!
+    dictation.close()
+    assertFalse(dictation.isCurrent(send))
+  }
+
+  @Test fun aReplyDictationOffersItsReplyFirst() = runTest {
+    val capture = Capture()
+    val dictation = controller(capture) { "sí, llego a las 8" }
+    assertTrue(dictation.start(replyTo = "Juan"))
+    assertEquals("Juan", dictation.state.value.replyTo)
+    capture.state = VoiceSessionPolicy.State.RECORDING
+    runCurrent()
+    dictation.stop()
+    settle()
+    assertEquals(DictationController.Destination.REPLY, dictation.state.value.destinations.first())
+    val reply = dictation.choose(DictationController.Destination.REPLY)!!
+    assertEquals("Juan", reply.replyTo)
+    assertEquals("sí, llego a las 8", reply.text)
+  }
 }

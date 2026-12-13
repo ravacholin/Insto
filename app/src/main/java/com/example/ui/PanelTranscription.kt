@@ -124,6 +124,15 @@ internal class PanelTranscription(
   /** The panel's Live session, bound to the capture's generation; independent of other panel work. */
   val live = com.example.speech.LiveTranscriptionController(
     { geminiLive?.takeIf { livePreferences().transcriptionProvider.streams } }, monotonicClock)
+  fun dictation(scope: CoroutineScope, capture: com.example.audio.FloatingAudioCapture, clock: () -> Long):
+    com.example.speech.DictationController {
+    val rewriter = com.example.speech.DictationRewriter(
+      { GeminiSettings(application).readKey() }, { GroqKeyStore(application).readValue() })
+    return com.example.speech.DictationController(scope, capture, transcribe = files::transcribe, io = audioDispatcher,
+      rewriter = rewriter::rewrite, destinations = DictationDestinationMemory(application),
+      live = { scope -> geminiLive?.takeIf { livePreferences().transcriptionProvider.streams }?.dictation(scope) }, clock = clock)
+  }
+
   /** «Recordar cómo se escribe»: the word joins the person's vocabulary, used from the next request. */
   fun remember(word: String, viewModelScope: CoroutineScope, show: (String) -> Unit) {
     val app = application
