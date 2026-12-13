@@ -116,8 +116,8 @@ object DestinationCues {
   }
 
   /**
-   * «¿Podés averiguar si tengo facturas impagas?», «a ver si me conseguís mesa»: that «si» introduces what to find
-   * out, not a condition on an action. Only without a phone action after it.
+   * «¿Podés averiguar si tengo facturas impagas?», «a ver si me conseguís mesa», «consultá cuándo es mi turno»: that
+   * «si» or «cuándo» introduces what to find out, not a condition on an action. Only without a phone action after it.
    */
   fun indirectQuestion(text: String): Boolean {
     val folded = fold(text)
@@ -166,7 +166,7 @@ object DestinationCues {
     "notifica(?:me|nos)|alerta(?:me|nos)|decime)$")
   private val indirectLead = Regex("^(?:(?:che|bueno|dale) )*(?:(?:me )?(?:podes|podrias|puedes) )?" +
     "(?:averigua(?:r|me|rme)?|fija(?:te|rte)|ver|cheque(?:a|ar|ame)|revisa(?:r|me)?|consulta(?:r|me)?|a ver|" +
-    "quiero saber|necesito saber) si\\b")
+    "quiero saber|necesito saber) (?:si|cuando)\\b")
   private val negatedDelivery = Regex("^(?:(?:che|bueno|pero|y) )*(?:no|nunca|jamas|ni se te ocurra)" +
     "(?: (?:le|les|se|lo|la|me))* (?:preguntes|consultes|pidas|mandes|envies|pases|delegues|encargues|digas|" +
     "preguntar|consultar|pedir|mandar|enviar|pasar)\\b")

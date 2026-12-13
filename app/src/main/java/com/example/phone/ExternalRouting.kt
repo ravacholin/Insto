@@ -71,36 +71,15 @@ object ExternalChoices {
 }
 
 /**
- * Confidence policy for external destinations only; local actions keep [DecisionsPolicy]. Probabilities are the
- * model's own, not a guarantee of accuracy: the thresholds are starting values to tune with evidence
- * (docs/metrics/external-routing.md), and the margin over the competing category guards near ties.
+ * Delivery policy for external destinations only; local actions keep [DecisionsPolicy]. When Gemini Decisions chooses
+ * ChatGPT or the agent, the request goes there without another step: the person asked not to confirm a destination the
+ * classifier already chose. Only a choice without a destination (ambiguous, unsupported, a local intent) asks which
+ * one. The panel still applies settings, the transcription and the destination's availability ([ExternalDelivery]).
  */
-class ExternalRoutingPolicy(
-  val autoThreshold: Double = .95,
-  val confirmThreshold: Double = .85,
-  /** The chosen category must lead the runner-up by this much to deliver unasked. */
-  val autoMargin: Double = .5,
-) {
-  init {
-    require(confirmThreshold in 0.0..autoThreshold && autoThreshold <= 1.0 && autoMargin in 0.0..1.0)
-  }
-
+class ExternalRoutingPolicy {
   data class Verdict(val mode: DeliveryMode, val reason: ExternalReason)
 
-  fun decide(decision: SemanticDecision): Verdict {
-    val confidence = minOf(decision.probability, decision.confidence)
-    val safe = decision.unconditional >= SAFETY && decision.safetyConfidence >= SAFETY
-    return when {
-      ExternalChoices.destination(decision.choice) == null -> Verdict(DeliveryMode.CHOOSE, ExternalReason.AMBIGUOUS)
-      confidence < confirmThreshold -> Verdict(DeliveryMode.CHOOSE, ExternalReason.LOW_CONFIDENCE)
-      confidence >= autoThreshold && decision.probability - decision.runnerUp >= autoMargin && safe ->
-        Verdict(DeliveryMode.AUTO, ExternalReason.CLASSIFIED)
-      !safe -> Verdict(DeliveryMode.CONFIRM, ExternalReason.UNVERIFIED_SAFETY)
-      else -> Verdict(DeliveryMode.CONFIRM, ExternalReason.LOW_CONFIDENCE)
-    }
-  }
-
-  private companion object {
-    const val SAFETY = .95
-  }
+  fun decide(decision: SemanticDecision): Verdict =
+    if (ExternalChoices.destination(decision.choice) == null) Verdict(DeliveryMode.CHOOSE, ExternalReason.AMBIGUOUS)
+    else Verdict(DeliveryMode.AUTO, ExternalReason.CLASSIFIED)
 }

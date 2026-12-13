@@ -8,33 +8,17 @@ class ExternalRoutingPolicyTest {
   private fun verdict(choice: String, p: Double, unconditional: Double = .99, safety: Double = .99, runnerUp: Double = 0.0) =
     policy.decide(SemanticDecision(choice, p, p, unconditional, safety, runnerUp))
 
-  @Test fun thresholdsSeparateAutomaticConfirmedAndChosenDelivery() {
-    assertEquals(ExternalRoutingPolicy.Verdict(DeliveryMode.AUTO, ExternalReason.CLASSIFIED), verdict("general_query", .95))
-    assertEquals(ExternalRoutingPolicy.Verdict(DeliveryMode.CONFIRM, ExternalReason.LOW_CONFIDENCE), verdict("delegated_task", .949))
-    assertEquals(ExternalRoutingPolicy.Verdict(DeliveryMode.CONFIRM, ExternalReason.LOW_CONFIDENCE), verdict("delegated_task", .85))
-    assertEquals(ExternalRoutingPolicy.Verdict(DeliveryMode.CHOOSE, ExternalReason.LOW_CONFIDENCE), verdict("general_query", .849))
-  }
-
-  @Test fun theLowerOfProbabilityAndConfidenceCounts() {
-    assertEquals(DeliveryMode.CONFIRM, policy.decide(SemanticDecision("general_query", .99, .9, .99, .99)).mode)
-  }
-
-  @Test fun aNearTieOrAnUnverifiedNowNeverDeliversUnasked() {
-    assertEquals(DeliveryMode.CONFIRM, verdict("general_query", .99, runnerUp = .5).mode)
-    assertEquals(DeliveryMode.AUTO, verdict("general_query", .99, runnerUp = .49).mode)
-    assertEquals(ExternalRoutingPolicy.Verdict(DeliveryMode.CONFIRM, ExternalReason.UNVERIFIED_SAFETY), verdict("general_query", .99, unconditional = .9))
-    assertEquals(ExternalRoutingPolicy.Verdict(DeliveryMode.CONFIRM, ExternalReason.UNVERIFIED_SAFETY), verdict("general_query", .99, safety = .9))
+  @Test fun aChosenDestinationIsDeliveredWithoutConfirmation() {
+    val auto = ExternalRoutingPolicy.Verdict(DeliveryMode.AUTO, ExternalReason.CLASSIFIED)
+    assertEquals(auto, verdict("general_query", .99))
+    assertEquals(auto, verdict("delegated_task", .9))
+    assertEquals(auto, verdict("general_query", .6, runnerUp = .4))
+    assertEquals(auto, verdict("general_query", .99, unconditional = .5, safety = .5))
   }
 
   @Test fun categoriesWithoutADestinationAlwaysAsk() {
     for (choice in listOf("ambiguous", "unsupported", "torch_on"))
       assertEquals(choice, ExternalRoutingPolicy.Verdict(DeliveryMode.CHOOSE, ExternalReason.AMBIGUOUS), verdict(choice, .99))
-  }
-
-  @Test fun thresholdsAreAdjustableButCoherent() {
-    val strict = ExternalRoutingPolicy(autoThreshold = .99, confirmThreshold = .9)
-    assertEquals(DeliveryMode.CONFIRM, strict.decide(SemanticDecision("general_query", .97, .97, .99, .99)).mode)
-    assertThrows(IllegalArgumentException::class.java) { ExternalRoutingPolicy(autoThreshold = .8, confirmThreshold = .9) }
   }
 
   @Test fun aTypedExternalResultCannotDeliverAFailureOrAGuess() {

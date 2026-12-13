@@ -53,6 +53,18 @@ object RequestSafetyPolicy {
     }
   }
 
+  /**
+   * Whether a phone action starts at some word of [syntax] (normalized, outside quotes): «si llueve prendé la luz»,
+   * «prendé la luz cuando llegue». A condition without one has nothing on the phone to delay.
+   */
+  internal fun holdsPhoneAction(syntax: String): Boolean {
+    val words = syntax.split(' ').filter { it.isNotBlank() }
+    return words.indices.any { i ->
+      val rest = words.subList(i, words.size).joinToString(" ")
+      startsAction(rest) || isDoNotDisturbRequest(rest)
+    }
+  }
+
   fun isExplicitQuery(text: String): Boolean = explicitQuery.containsMatchIn(PhoneCommandParser.normalize(text))
   // A question may contain «cuando» or «si». It still goes through intent selection:
   // for example «cuánta batería queda» has a native answer.
@@ -176,7 +188,10 @@ object RequestSafetyPolicy {
     val command = PhoneCommandParser.canonicalRequest(s)
     // «Avisale a Laura cuándo llego» (1.46.0) asks for the time of arrival: that «cuando» is not a condition.
     // «No molestar hasta que llegue a casa» (1.48.0): only that exact form, with a known condition, is not refused.
-    if (conditionClause.containsMatchIn(withoutArrivalWhen(command, s)) && !UntilParser.accepts(command))
+    // A condition only blocks what it could delay: a phone action. Without one («consultá cuándo es mi turno»), the
+    // «cuando» or «si» is part of what to ask or delegate, and classification decides the destination.
+    if (conditionClause.containsMatchIn(withoutArrivalWhen(command, s)) && !UntilParser.accepts(command) &&
+      holdsPhoneAction(command))
       return Refusal("El pedido contiene una condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.",
         RejectionReason.BLOCKING_CONDITION)
     if (routeRestriction.containsMatchIn(s))

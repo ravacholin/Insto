@@ -75,15 +75,11 @@ clasificación inexistente nunca es `AUTO`.
 
 ## Política de confianza
 
-`ExternalRoutingPolicy` (solo destinos externos; las acciones locales siguen con `DecisionsPolicy`). La confianza es
-el mínimo entre probabilidad y confianza de Decisions:
-
-- **≥ 0,95**, con margen ≥ 0,5 sobre la segunda categoría (`SemanticDecision.runnerUp`) y la pregunta incondicional
-  y la de seguridad ≥ 0,95 → `AUTO`.
-- **0,85 a 0,95**, o empate cercano, o seguridad sin verificar → `CONFIRM`.
-- **< 0,85** → `CHOOSE`, con el destino de Decisions solo como sugerencia.
-
-Son valores iniciales: se ajustan con evidencia ([métricas](metrics/external-routing.md)). Respaldo, cortes de
+`ExternalRoutingPolicy` (solo destinos externos; las acciones locales siguen con `DecisionsPolicy`). Si Decisions
+elige `general_query` o `delegated_task`, el pedido va a ChatGPT o al agente sin confirmación (`AUTO`), sea cual sea
+la probabilidad: el dueño pidió no confirmar un destino que el clasificador ya eligió. Solo una elección sin destino
+(`ambiguous`, `unsupported`) pide elegir (`CHOOSE`). El panel sigue aplicando los ajustes de enrutamiento automático,
+el reconocimiento local, el dictado y la disponibilidad del destino (`ExternalDelivery`). Respaldo, cortes de
 circuito y presupuestos son los de siempre; no hay segunda llamada sistemática a Decisions.
 
 ## Fallos
