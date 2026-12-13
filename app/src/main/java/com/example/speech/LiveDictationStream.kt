@@ -25,8 +25,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - a phrase starts its turn only once the previous turn is finished, so a final text always belongs to the turn being
  *   transcribed; meanwhile its frames wait, bounded ([bufferFrames]);
  * - a turn ends with `turnComplete` or with its final text settled ([settleMillis] after `activityEnd`, nothing
- *   provisional pending), and fails past [finalizeMillis]: then the connection is replaced, so a late text of that turn
- *   can never be read as the next one's;
+ *   provisional pending). Past [finalizeMillis] it fails if Live heard words in it, and is [Outcome.Empty] if Live
+ *   heard none (`turnComplete` is not promised for a turn without speech). Either way the connection is replaced, so
+ *   a late text of that turn can never be read as the next one's;
  * - a cut connection fails the phrase in progress only; the next phrase reconnects, at most [maxReconnects] times. A
  *   connection older than [sessionMillis] is replaced between phrases (the provider closes a session at 10 minutes);
  *   an idle connection the provider closes (120 s without audio) is opened again without counting as a cut;
@@ -180,9 +181,14 @@ class LiveDictationStream internal constructor(
       is Item.ConnectDeadline -> if (item.connection == connection && connecting && !ready) lost(LiveFailure.CONNECT_TIMEOUT)
       is Item.Settle -> settle(item.phrase, item.generation)
       is Item.FinalDeadline -> if (item.phrase === turn && !item.phrase.outcome.isCompleted) {
-        finish(item.phrase, Outcome.Failed(LiveFailure.FINAL_TIMEOUT))
-        // Its text may still come: on a new connection it cannot be read as the next phrase's.
-        cuts++
+        val phrase = item.phrase
+        // Live got the whole phrase and heard no word in it (a cough, a door, noise the VAD took for a voice): there
+        // is nothing to recover. Sending that audio to the next engine only invents text («Gracias por ver el video»).
+        val silent = phrase.committed.isBlank() && phrase.interim.isEmpty() && phrase.firstPartialAt == null
+        finish(phrase, if (silent) Outcome.Empty else Outcome.Failed(LiveFailure.FINAL_TIMEOUT))
+        // Its text may still come: on a new connection it cannot be read as the next phrase's. A silent turn is not
+        // a cut: it does not bring Live closer to giving up.
+        if (!silent) cuts++
         drop()
         advance()
       }

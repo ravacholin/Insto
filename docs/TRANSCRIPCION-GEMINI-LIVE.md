@@ -239,6 +239,11 @@ reutiliza el protocolo, el cliente, la clave y el circuito de `GeminiLiveTranscr
   8 s sin definitiva, 4 s para finalizar), solo **ese** audio se transcribe con la cadena (Gemini Transcribe 1 → Groq →
   Vosk) y el texto se inserta en su lugar. Un texto tardío de Live después de eso se descarta (conexión nueva). Si
   ningún motor puede, el dictado termina como «Dictado incompleto».
+- **Sin palabras no se recupera.** Si Live recibió la frase entera y en 4 s no escuchó ninguna palabra (ni parcial ni
+  definitiva: una tos, un golpe, ruido que el VAD tomó por voz), la frase queda vacía y su audio no va a la cadena.
+  Mandarlo solo hacía que Transcribe 1 o Whisper inventaran texto («Gracias por ver el video»). Ese turno tampoco
+  cuenta como corte, así que no acerca a Live al abandono. Si Live escuchó algo y no lo consolidó, se recupera igual
+  que antes.
 - **Cambio de motor.** Clave rechazada, cuota, servicio no disponible, sin clave o sin red: Live se abandona para el
   resto del dictado y sigue la cadena de siempre, sin mostrar error. Hasta 3 reconexiones por cortes; un cierre por
   inactividad del servidor no cuenta.
