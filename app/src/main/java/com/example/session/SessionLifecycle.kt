@@ -52,8 +52,14 @@ class SessionLifecycle {
    * action already dispatched is not undone and keeps its recorded outcome.
    */
   fun cancel(): Long {
-    if (!state.terminal) state = SessionState.CANCELLED
     return begin(SessionState.IDLE)
+  }
+
+  /** A deadline or callback may end only the request that scheduled it. */
+  fun cancelIfCurrent(id: Long): Boolean {
+    if (!isCurrent(id)) return false
+    cancel()
+    return true
   }
 
   /** Applies [to] to request [id]. False when [id] is stale or the transition is not allowed. */

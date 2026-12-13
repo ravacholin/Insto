@@ -127,7 +127,7 @@ class LiveTranscriptionController(
     if (this.taken === taken) this.taken = null
     taken.session.cancel()
     taken.started.owner.complete(taken.started, LiveOutcome.Cancelled(taken.session.timings), null)
-    if (current == null) partialState.value = null
+    if (current == null && this.taken == null) partialState.value = null
   }
 
   /** The utterance's text was used or dropped: nothing provisional stays on screen (unless a new capture streams). */

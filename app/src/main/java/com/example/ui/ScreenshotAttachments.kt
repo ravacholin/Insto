@@ -16,10 +16,6 @@ internal class ScreenshotAttachments(
   private val floatingState: MutableStateFlow<FloatingAssistantState>,
   private val enterFloatingTextMode: () -> Unit,
 ) {
-  private val sessions get() = floatingSession.lifecycle
-  private var transcribingAudio: Boolean by floatingSession::transcribing
-  private fun stopFloatingCapture(discard: Boolean) = floatingSession.stopCapture(discard)
-
   var screenshotInvocation: String? = null
     private set
 
@@ -51,12 +47,9 @@ internal class ScreenshotAttachments(
     if (id != null) ScreenCapture.clear(id)
     val state = floatingState.value
     if (state.screenshotSelected) {
-      sessions.cancel()
-      stopFloatingCapture(discard = true)
-      transcribingAudio = false
-      floatingSession.discardPending()
-      floatingState.value = state.copy(mode = FloatingMode.TYPING, text = "", transcript = null, status = null,
-        amplitude = 0f, error = null, needsGroqKey = false, screenshotAvailable = false, screenshotSelected = false)
+      floatingSession.interrupt(discardAudio = true)
+      floatingState.value = state.withoutVoiceCapture().copy(mode = FloatingMode.TYPING, text = "", status = null,
+        error = null, deciding = false, needsGroqKey = false, screenshotAvailable = false, screenshotSelected = false)
     } else if (state.screenshotAvailable) {
       floatingState.value = state.copy(screenshotAvailable = false)
     }

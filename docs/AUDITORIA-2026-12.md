@@ -98,3 +98,23 @@ de prohibiciones.
 Para la comprobación en dispositivo quedan el recorrido de TalkBack y el teclado con altura reducida, la restauración
 en otro teléfono con permisos especiales y un distribuidor UnifiedPush instalado, y la expiración de un modo temporal
 tras matar y volver a iniciar el proceso o reiniciar el teléfono. El benchmark de JVM/Robolectric no mide esos casos.
+
+### Modelos y ciclo de vida compartido en la etapa 4
+
+La etapa parte del merge `bbe7821` del PR #275. `MainViewModel.kt` pasa de 4.174 a 3.944 líneas. Los modelos de
+grabación, integración, Inicio y pill conservan sus tipos y valores iniciales en `AssistantUiState.kt` y
+`FloatingAssistantState.kt`.
+
+- `FloatingSessionController` invalida la generación antes de cancelar la espera de la interfaz. El cierre de la pill y
+  de Inicio limpia el modo, la transcripción y el nivel del micrófono. Al descartar audio se limpia también la opción
+  de enviarlo al agente.
+- Al pausar una grabación, la finalización retiene el audio para reintentar. La vuelta al panel durante ese intervalo
+  sigue ofreciendo la grabación. El plazo de cinco segundos libera la interfaz. El archivo que llega tarde se elimina y
+  un plazo vencido solo puede cancelar su propia generación.
+- La captura reclama su sesión de micrófono antes de pasar al codificador. La finalización anterior puede terminar
+  mientras ya existe otra captura. Cada una conserva su audio y su estado de captura. El dictado usa la misma operación.
+- El botón del agente usa la espera de la sesión y el cierre común de entregas. Tras un cierre, la cola conserva el envío
+  guardado y termina su intento. La respuesta tardía no cierra ni altera el siguiente pedido.
+- Las pruebas cubren el traspaso y la recreación entre pill e Inicio, el cierre del dictado activo y la continuidad de
+  acciones durables. La comprobación física pendiente incluye interrumpir el micrófono desde otra aplicación, volver
+  mientras el codificador termina y repetir estos recorridos durante un cambio de superficie.

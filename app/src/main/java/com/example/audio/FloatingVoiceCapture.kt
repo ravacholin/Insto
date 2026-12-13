@@ -81,7 +81,7 @@ class FloatingVoiceCapture internal constructor(
   private class Speculation(val lastSpeechMs: Long, val file: File) { var delivered = false }
   private class Session(
     val input: CaptureInput, val listener: SpeculationListener?, val initialListenMs: Long = VoiceSessionPolicy.INITIAL_LISTEN_MS,
-    val tap: PcmTap? = null,
+    val tap: PcmTap? = null, val id: Long,
   ) {
     var output: File? = null
     var directory: File? = null
@@ -102,6 +102,7 @@ class FloatingVoiceCapture internal constructor(
   }
   @Volatile private var active: Session? = null
   @Volatile private var lastSnapshot = Snapshot()
+  private var latestCapture = 0L
   @Volatile private var speculationListener: SpeculationListener? = null
 
   override fun setSpeculationListener(listener: SpeculationListener?) { speculationListener = listener }
@@ -114,10 +115,13 @@ class FloatingVoiceCapture internal constructor(
 
   override fun start(): Result<Unit> = runCatching {
     cancel()
-    lastSnapshot = Snapshot()
+    val id = synchronized(this) {
+      lastSnapshot = Snapshot()
+      ++latestCapture
+    }
     // Other audio pauses before the microphone opens; a denied focus still records.
     audioFocus(true)
-    val session = Session(openInput(), speculationListener, initialListen ?: VoiceSessionPolicy.INITIAL_LISTEN_MS, pcmTap)
+    val session = Session(openInput(), speculationListener, initialListen ?: VoiceSessionPolicy.INITIAL_LISTEN_MS, pcmTap, id)
     active = session
     val detector = newDetector()
     try {
@@ -238,14 +242,20 @@ class FloatingVoiceCapture internal constructor(
     detector.close()
   }
 
-  /** Blocking finalization: the ViewModel must call this on Dispatchers.IO. */
-  override fun finish(): RecordedAudio? {
-    val session = detach() ?: return null
-    audioFocus(false)
+  override fun finish(): RecordedAudio? = takeFinalization()()
+
+  override fun takeFinalization(): () -> RecordedAudio? {
+    val session = synchronized(this) {
+      detach()?.also { audioFocus(false) }
+    } ?: return { null }
     session.keepPending = true
     stopInput(session)
+    return { finish(session) }
+  }
+
+  private fun finish(session: Session): RecordedAudio? {
     awaitRelease(session)
-    lastSnapshot = session.snapshot
+    synchronized(this) { if (session.id == latestCapture) lastSnapshot = session.snapshot }
     val file = session.output
     return if (session.hasSpeech && session.finalized && file != null && file.length() > 0) {
       RecordedAudio(file, "audio/mp4")

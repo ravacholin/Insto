@@ -111,6 +111,28 @@ class FloatingVoiceCaptureTest {
     audio.file.delete()
   }
 
+  @Test fun aDetachedFinalizationCannotTakeTheNewMicrophoneOrReplaceItsSnapshot() {
+    val oldInput = ScriptedInput(script(50 to true))
+    val newInput = ScriptedInput(script(5 to false))
+    val capture = capture(oldInput, newInput)
+    try {
+      assertTrue(capture.start().isSuccess)
+      awaitState(capture, VoiceSessionPolicy.State.RECORDING)
+      val finishOldRecording = capture.takeFinalization()
+      assertTrue(oldInput.stopped)
+      assertTrue(capture.start().isSuccess)
+      assertFalse(newInput.stopped)
+      assertNull(capture.finish())
+      val newSnapshot = capture.snapshot
+      val oldAudio = checkNotNull(finishOldRecording())
+      assertTrue(oldInput.released)
+      assertTrue(newInput.released)
+      assertEquals(VoiceSessionPolicy.State.LISTENING, newSnapshot.state)
+      assertEquals(newSnapshot, capture.snapshot)
+      oldAudio.file.delete()
+    } finally { capture.cancel() }
+  }
+
   /** Live transcription's tap: what it received and how the capture ended. */
   private class RecordingTap : PcmTap {
     val frames = java.util.Collections.synchronizedList(mutableListOf<Int>())

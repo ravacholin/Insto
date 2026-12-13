@@ -1,6 +1,12 @@
 package com.example.audio
 
 import java.io.File
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 
 /** Hardware boundary permits session behavior tests without opening a microphone. */
 interface FloatingAudioCapture {
@@ -8,6 +14,9 @@ interface FloatingAudioCapture {
   fun start(): Result<Unit>
   fun finish(): RecordedAudio?
   fun cancel()
+
+  /** Claims the current recording before dispatching its blocking finalization. Run the returned operation once. */
+  fun takeFinalization(): () -> RecordedAudio? = ::finish
 
   /**
    * «Transcripción anticipada»: who hears about speculative copies of the utterance. Read when a session starts;
@@ -34,6 +43,21 @@ interface FloatingAudioCapture {
    * starts. Captures that do not support it ignore it.
    */
   fun setTextHint(hint: TextEndpointHint?) {}
+}
+
+/** After claiming a recording, finish releasing the codec even if its caller stops waiting. */
+internal suspend fun FloatingAudioCapture.finishOn(dispatcher: CoroutineDispatcher): RecordedAudio? {
+  currentCoroutineContext().ensureActive()
+  val finish = takeFinalization()
+  var audio: RecordedAudio? = null
+  try {
+    withContext(dispatcher + NonCancellable) { audio = finish() }
+    currentCoroutineContext().ensureActive()
+    return audio
+  } catch (cancelled: CancellationException) {
+    audio?.file?.delete()
+    throw cancelled
+  }
 }
 
 /**

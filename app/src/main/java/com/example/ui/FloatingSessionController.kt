@@ -2,17 +2,22 @@ package com.example.ui
 
 import com.example.audio.FloatingAudioCapture
 import com.example.audio.RecordedAudio
+import com.example.audio.finishOn
 import com.example.session.SessionLifecycle
+import com.example.session.SessionState
 import com.example.phone.LocalCounters
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 
 /**
  * The voice and text session of the floating panel, on top of [SessionLifecycle]: which request is current, the
@@ -43,6 +48,7 @@ internal class FloatingSessionController(
   var pendingTranscript: String? = null
   var transcribing = false
   var deciding = false
+  private var retainFinalization: Long? = null
 
   /**
    * «Transcripción anticipada»: a transcription of a copy of the utterance made during a pause, for the capture of
@@ -140,25 +146,77 @@ internal class FloatingSessionController(
     taken.track?.discarded()
   }
 
-  /** Stops the capture loop and the microphone, discarding what was being recorded. */
-  fun stopCapture(discard: Boolean) {
-    check(discard) { "Use asynchronous finalization when retaining audio" }
+  private fun cancelWork() {
     discardSpeculation()
-    job?.cancel()
+    val currentJob = job
     job = null
+    transcribing = false
+    deciding = false
+    currentJob?.cancel()
+  }
+
+  /** Stops the capture loop and the microphone, discarding what was being recorded. */
+  fun stopCapture() {
+    cancelWork()
     capture.cancel()
   }
 
-  /** Finishes the recording off the main thread; a cancelled caller leaves no file behind. */
-  suspend fun finishCapture(): RecordedAudio? {
-    var audio: RecordedAudio? = null
-    try {
-      return withContext(audioDispatcher) { capture.finish().also { audio = it } }
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-      audio?.file?.delete()
-      throw cancelled
+  /** Invalidates UI results before stopping their jobs. Delivered work owns its own lifetime. */
+  fun interrupt(discardAudio: Boolean, paused: Boolean = false) {
+    lifecycle.cancel()
+    this.paused = paused
+    retainFinalization = null
+    stopCapture()
+    if (discardAudio) discardPending()
+  }
+
+  /** True when interpretation was stopped and the draft can be retried. */
+  fun pause(): Boolean {
+    paused = true
+    if (transcribing || deciding) {
+      interrupt(discardAudio = false, paused = true)
+      return true
+    }
+    // Finalization may still be waiting on the codec. Returning to the panel never authorizes this audio to be sent.
+    if (lifecycle.state == SessionState.TRANSCRIBING) retainFinalization = generation
+    discardSpeculation()
+    return false
+  }
+
+  fun shouldRetainFinalizedAudio(id: Long): Boolean = paused || retainFinalization == id
+
+  /** The paused recording is kept for manual retry. Only its generation may publish the result or time out. */
+  fun finishForPause(scope: CoroutineScope, onFinished: (RecordedAudio?) -> Unit) {
+    val id = lifecycle.begin(SessionState.CAPTURING)
+    cancelWork()
+    job = scope.launch finish@{
+      val deadline = launch {
+        delay(PAUSE_FINISH_TIMEOUT_MS)
+        if (lifecycle.cancelIfCurrent(id)) onFinished(null)
+        this@finish.cancel()
+      }
+      try {
+        val audio = try {
+          finishCapture()
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        }
+        if (!lifecycle.transition(id, SessionState.IDLE)) {
+          audio?.file?.delete()
+          return@finish
+        }
+        pendingAudio = audio
+        onFinished(audio)
+      } finally {
+        deadline.cancel()
+      }
     }
   }
+
+  /** Finishes the recording off the main thread; a cancelled caller leaves no file behind. */
+  suspend fun finishCapture(): RecordedAudio? = capture.finishOn(audioDispatcher)
 
   /** Forgets the audio and transcript of the previous request. */
   fun discardPending() {
@@ -170,13 +228,19 @@ internal class FloatingSessionController(
   /** The request of [audio] is done with it (handled, or its transcript became a screenshot's text): it goes. */
   fun release(audio: RecordedAudio) {
     audio.file.delete()
-    pendingAudio = null
-    pendingTranscript = null
+    if (pendingAudio === audio) {
+      pendingAudio = null
+      pendingTranscript = null
+    }
   }
 
   /** A new capture or text: the microphone stops and the previous request's audio is discarded. */
   fun discardCapture() {
-    stopCapture(discard = true)
+    stopCapture()
     discardPending()
+  }
+
+  private companion object {
+    const val PAUSE_FINISH_TIMEOUT_MS = 5_000L
   }
 }

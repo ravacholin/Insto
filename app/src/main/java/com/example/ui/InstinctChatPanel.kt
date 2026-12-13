@@ -2,13 +2,14 @@ package com.example.ui
 
 import android.app.Application
 import android.widget.Toast
-import com.example.audio.RecordedAudio
 import com.example.phone.AgentDelivery
 import com.example.phone.AgentIdentity
 import com.example.phone.AgentTransport
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -17,17 +18,16 @@ import kotlinx.coroutines.launch
  * send goes through [AgentTransport]: queued first, then one attempt the panel waits for (about 8 s). «Enviado» only
  * when Slack accepted it; otherwise «En cola» and the row in «Ahora». A definite refusal keeps the request here.
  */
-internal class InstinctChatPanel(private val app: Application, private val scope: CoroutineScope, private val host: Host) {
+internal class InstinctChatPanel(
+  private val app: Application,
+  private val scope: CoroutineScope,
+  private val session: FloatingSessionController,
+  private val host: Host,
+) {
   interface Host {
     var state: FloatingAssistantState
-    var pendingAudio: RecordedAudio?
-    var pendingTranscript: String?
-    val generation: Long
     fun clearScreenshot()
-    fun discardCapture()
-    fun stopCapture()
-    /** The transcript was sent as text: its retained audio is no longer needed. */
-    fun dropSentRequest()
+    fun finishDispatch(onDispatched: () -> Unit)
     /** «Ahora» changed: a send waits in the queue. */
     fun refreshNow()
   }
@@ -42,18 +42,16 @@ internal class InstinctChatPanel(private val app: Application, private val scope
     val text = text(state)
     if (text.isBlank()) {
       if (!transport.openChat(app)) { host.state = state.copy(error = notConfigured()); return }
-      host.discardCapture()
       com.example.phone.ActionRepeatMemory.markOther()
-      onDispatched()
+      host.finishDispatch(onDispatched)
       return
     }
-    scope.launch(start = CoroutineStart.UNDISPATCHED) {
-      val failureMode = if (host.pendingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING
+    session.interrupt(discardAudio = false)
+    session.job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+      val failureMode = if (session.pendingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING
       if (deliver(failureMode) { transport.send(app, text) }) {
-        host.discardCapture()
-        host.dropSentRequest()
         com.example.phone.ActionRepeatMemory.markOther()
-        onDispatched()
+        host.finishDispatch(onDispatched)
       }
     }
   }
@@ -73,14 +71,14 @@ internal class InstinctChatPanel(private val app: Application, private val scope
   }
 
   /**
-   * One send to the agent, with the panel waiting for its first attempt. True when Slack accepted it or it waits in
-   * the queue (the request has left the panel); false when it stays here with the reason.
+   * One send to the agent, with the panel waiting for its first attempt. True when the current request left the panel.
+   * The outbox owns a saved delivery even when the panel has stopped waiting for it.
    */
   suspend fun deliver(failureMode: FloatingMode, send: suspend () -> AgentDelivery): Boolean {
-    val generation = host.generation
+    val generation = session.generation
     host.state = host.state.copy(mode = FloatingMode.SENDING, error = null, status = AgentSendStatus.of(AgentIdentity.name(app)))
     val delivery = send()
-    if (generation != host.generation) return delivery.ok
+    if (!session.lifecycle.isCurrent(generation) || !currentCoroutineContext().isActive) return false
     if (!delivery.ok) {
       host.state = host.state.copy(mode = failureMode, error = delivery.message(), status = null)
       return false
@@ -99,5 +97,5 @@ internal class InstinctChatPanel(private val app: Application, private val scope
 
   /** What the agent buttons send: the typed text or, after a voice request, its transcript. */
   private fun text(state: FloatingAssistantState): String =
-    state.text.ifBlank { state.transcript ?: host.pendingTranscript.orEmpty() }
+    state.text.ifBlank { state.transcript ?: session.pendingTranscript.orEmpty() }
 }

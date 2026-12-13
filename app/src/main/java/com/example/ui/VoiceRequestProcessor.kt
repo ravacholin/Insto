@@ -100,9 +100,17 @@ internal class VoiceRequestProcessor(
 
   /** The recording to transcribe: the retained one, or the capture finished off the main thread. */
   suspend fun finish(request: Request): Finished {
+    if (!session.lifecycle.isCurrent(request.generation)) { drop(request); return Finished.Stale }
     val reusedAudio = session.pendingAudio != null
     val finalizationStarted = clock()
-    val audio = session.pendingAudio ?: session.finishCapture()
+    val audio = try {
+      session.pendingAudio ?: session.finishCapture()
+    } catch (cancelled: CancellationException) {
+      drop(request)
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
     val finalLastSpeechMs = session.capture.snapshot.lastSpeechMs
     if (request.generation != session.generation) {
       audio?.file?.delete(); drop(request); return Finished.Stale
@@ -117,7 +125,7 @@ internal class VoiceRequestProcessor(
     if (!reusedAudio) CapabilityHealthRuntime.current()?.report("microphone",
       HealthCode.VERIFIED, clock() - finalizationStarted, HealthStage.CAPTURE)
     if (!reusedAudio) latencies.updateVoiceLatency(request.latency.copy(finalizationMs = clock() - finalizationStarted))
-    if (session.paused) {
+    if (session.shouldRetainFinalizedAudio(request.generation)) {
       drop(request)
       return Finished.Paused
     }
@@ -176,17 +184,19 @@ internal class VoiceRequestProcessor(
         throw failure
       }
     } catch (cancelled: CancellationException) {
-      live.clearPartial()
-      if (request.generation == session.generation) session.transcribing = false
+      if (session.lifecycle.isCurrent(request.generation)) {
+        live.clearPartial()
+        session.transcribing = false
+      }
       return Outcome.Interrupted
     } catch (failure: Exception) {
-      live.clearPartial()
       if (!current(request)) return Outcome.Abandoned
+      live.clearPartial()
       session.transcribing = false
       return Outcome.Failed(failure, fallbackActive)
     }
-    live.clearPartial()
     if (!current(request)) return Outcome.Abandoned
+    live.clearPartial()
     session.transcribing = false
     // A retry of a local transcript is still a local request (same text, same confidence).
     val local = result?.takeIf { it.source == TranscriptionSource.LOCAL }

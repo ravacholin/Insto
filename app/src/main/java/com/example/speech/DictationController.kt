@@ -1,6 +1,7 @@
 package com.example.speech
 
 import com.example.audio.FloatingAudioCapture
+import com.example.audio.finishOn
 import com.example.audio.RecordedAudio
 import com.example.audio.VoiceSessionPolicy
 import kotlinx.coroutines.CancellationException
@@ -204,7 +205,13 @@ class DictationController(
 
   /** Blocking finalization off the caller's thread; a recording handed over after a [close] is deleted. */
   private suspend fun finishCapture(dictation: Int): RecordedAudio? {
-    val audio = withContext(io + NonCancellable) { runCatching { capture.finish() }.getOrNull() }
+    val audio = try {
+      capture.finishOn(io)
+    } catch (cancelled: CancellationException) {
+      throw cancelled
+    } catch (_: Exception) {
+      null
+    }
     if (dictation != generation) { audio?.file?.delete(); return null }
     return audio
   }

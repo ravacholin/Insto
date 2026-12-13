@@ -38,7 +38,6 @@ internal class HistoryActions(
     fun previewWorkflow(commands: List<PhoneCommand>)
   }
 
-  private val sessions get() = floatingSession.lifecycle
   private val floatingGeneration: Long get() = floatingSession.generation
   private var structuredStarting by host::structuredStarting
   private var confirmationSource by host::confirmationSource
@@ -47,7 +46,6 @@ internal class HistoryActions(
   private fun reviewStructured(command: PhoneCommand, note: String) = host.reviewStructured(command, note)
   private fun beginStructured() = host.beginStructured()
   private fun previewWorkflow(commands: List<PhoneCommand>) = host.previewWorkflow(commands)
-  private fun stopFloatingCapture(discard: Boolean) = floatingSession.stopCapture(discard)
 
   /** Recent actions and quick actions, from the panel's discreet button. */
   fun openRecentActions() = recentActions.open()
@@ -59,9 +57,8 @@ internal class HistoryActions(
    */
   fun openRecentActionsFromHome() {
     if (floatingState.value.mode == FloatingMode.LISTENING) {
-      sessions.cancel()
-      stopFloatingCapture(discard = true)
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, amplitude = 0f)
+      floatingSession.interrupt(discardAudio = false)
+      floatingState.value = floatingState.value.withoutVoiceCapture().copy(mode = FloatingMode.IDLE)
     }
     recentActions.open()
   }

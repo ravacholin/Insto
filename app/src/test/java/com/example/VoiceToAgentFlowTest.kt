@@ -14,8 +14,10 @@ import com.example.audio.VoiceSessionPolicy
 import com.example.data.AssistantPreferencesRepository
 import com.example.data.emptyLearnedPhrasesForTest
 import com.example.phone.AgentDelivery
+import com.example.phone.AgentDeliveryRace
 import com.example.phone.AgentTransport
 import com.example.phone.DecisionClassifier
+import com.example.phone.DotOutbox
 import com.example.phone.HybridPhoneRouter
 import com.example.phone.LocalCounters
 import com.example.phone.SemanticDecision
@@ -50,9 +52,10 @@ class VoiceToAgentFlowTest {
 
   private class Capture(val file: File) : FloatingAudioCapture {
     override var snapshot = FloatingVoiceCapture.Snapshot()
+    var cancels = 0
     override fun start() = Result.success(Unit)
     override fun finish() = RecordedAudio(file, "audio/mp4")
-    override fun cancel() {}
+    override fun cancel() { cancels++ }
   }
 
   private class FakeTransport : AgentTransport {
@@ -134,6 +137,62 @@ class VoiceToAgentFlowTest {
       assertNull(run.vm.floatingAssistant.value.instinctChoice)
       assertEquals(com.example.phone.RequestSafetyPolicy.PROHIBITED, run.vm.floatingAssistant.value.error)
     } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
+  }
+
+  @Test fun closingTheAgentPanelKeepsTheSavedDeliveryWithoutStoppingTheNextCapture() = runTest {
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    setMainForTest(dispatcher)
+    val outbox = File.createTempFile("outbox_session", ".txt", app.cacheDir)
+    val release = CompletableDeferred<Unit>()
+    val deliveryScope = backgroundScope
+    var attempts = 0
+    var acknowledgements = 0
+    var callbacks = 0
+    AgentTransport.current = object : AgentTransport by transport {
+      override suspend fun send(context: Context, text: String): AgentDelivery = withContext(NonCancellable) {
+        // Even a late result from a transport that ignores cancellation must stay outside the next request.
+        AgentDeliveryRace.run("Dot", deliveryScope, 8_000,
+          store = { outbox.writeText(text); "saved" },
+          attempt = { attempts++; release.await(); DotOutbox.Attempt.Sent },
+          drop = { fail("A delivered item must not be dropped") }, sent = { acknowledgements++ })
+      }
+    }
+    val capture = Capture(outbox)
+    val vm = MainViewModel(app, capture, dispatcher, learnedPhrases = emptyLearnedPhrasesForTest())
+    try {
+      vm.updateFloatingText("Primer pedido")
+      vm.openFloatingInstinct { callbacks++ }
+      runCurrent()
+      assertEquals("Primer pedido", outbox.readText())
+      assertEquals(1, attempts)
+      vm.dismissFloatingAssistant()
+      vm.startFloatingListening { fail("The second capture was never sent") }
+      capture.snapshot = FloatingVoiceCapture.Snapshot(VoiceSessionPolicy.State.RECORDING, 1_000)
+      runCurrent()
+      val cancelsBeforeReply = capture.cancels
+      release.complete(Unit)
+      runCurrent()
+      assertEquals(1, acknowledgements)
+      assertEquals(1, attempts)
+      assertEquals(0, callbacks)
+      assertEquals(FloatingMode.RECORDING, vm.floatingAssistant.value.mode)
+      assertEquals(cancelsBeforeReply, capture.cancels)
+      assertEquals("Primer pedido", outbox.readText())
+    } finally { release.complete(Unit); vm.dismissFloatingAssistant(); outbox.delete(); resetMainForTest() }
+  }
+
+  @Test fun theAgentButtonFinishesTheRequestWhenInicioStaysOpen() = runTest {
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    setMainForTest(dispatcher)
+    val vm = MainViewModel(app, audioDispatcher = dispatcher, learnedPhrases = emptyLearnedPhrasesForTest())
+    try {
+      vm.updateFloatingText("Texto para el agente")
+      vm.openFloatingInstinct {}
+      runCurrent()
+      assertEquals(listOf("Texto para el agente"), transport.texts)
+      assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
+      assertEquals("", vm.floatingAssistant.value.text)
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
   @Test fun caseB_theCardSendsTheTextOrTheAudio() = runTest {
