@@ -6,9 +6,9 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -104,9 +104,9 @@ private fun SceneEditor(scene: SceneDefinition, onCancel: () -> Unit, onSave: (S
   var keywords by remember { mutableStateOf(scene.suggest.keywords.joinToString(", ")) }
   var minutes by remember { mutableStateOf(scene.defaultMinutes.takeIf { it > 0 }?.toString().orEmpty()) }
   Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-    OutlinedTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth().testTag("scene_name"), singleLine = true,
+    CarbonTextField(name, { name = it.take(60) }, Modifier.fillMaxWidth().testTag("scene_name"), singleLine = true,
       label = { Text("Nombre (por ejemplo, clase)") })
-    OutlinedTextField(aliases, { aliases = it.take(200) }, Modifier.fillMaxWidth(), singleLine = true,
+    CarbonTextField(aliases, { aliases = it.take(200) }, Modifier.fillMaxWidth(), singleLine = true,
       label = { Text("Alias, separados por coma") })
     SettingsGroupHeader("Pasos, en orden")
     if (steps.isEmpty()) SettingsDescription("Todavía no tiene pasos.")
@@ -141,9 +141,9 @@ private fun SceneEditor(scene: SceneDefinition, onCancel: () -> Unit, onSave: (S
           label = { Text("Llego a " + place) })
       }
     }
-    OutlinedTextField(keywords, { keywords = it.take(200) }, Modifier.fillMaxWidth().testTag("scene_keywords"), singleLine = true,
+    CarbonTextField(keywords, { keywords = it.take(200) }, Modifier.fillMaxWidth().testTag("scene_keywords"), singleLine = true,
       label = { Text("Palabras del evento, separadas por coma (por ejemplo, clase)") })
-    OutlinedTextField(minutes, { minutes = it.filter(Char::isDigit).take(4) }, Modifier.fillMaxWidth(), singleLine = true,
+    CarbonTextField(minutes, { minutes = it.filter(Char::isDigit).take(4) }, Modifier.fillMaxWidth(), singleLine = true,
       label = { Text("Duración por defecto, en minutos (opcional)") })
     SettingsDescription("Si el evento tiene hora de fin, dura hasta esa hora; si no, esta duración.")
     error?.let { SettingsDescription(it) }
@@ -187,7 +187,7 @@ private fun StepForm(kind: String, onAdd: (SceneStep?) -> Unit, resolveApp: (Str
     options.forEachIndexed { i, option -> FilterChip(selected = choice == i, onClick = { choice = i }, label = { Text(option) }) }
   }
   @Composable fun field(value: String, label: String, onChange: (String) -> Unit) =
-    OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true, label = { Text(label) })
+    CarbonTextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true, label = { Text(label) })
   Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
     when (kind) {
       "No molestar" -> chips(listOf("Con excepciones", "Sin excepciones", "Apagado"))
@@ -245,7 +245,7 @@ internal fun RouteSettingsSection() {
   }
   SettingsGroupHeader("Clave de Google Routes")
   SettingsDescription(when (hasKey) { true -> "Guardada, cifrada en el teléfono."; false -> "Sin clave."; null -> "…" })
-  OutlinedTextField(key, { key = it.trim().take(200) }, Modifier.fillMaxWidth().testTag("routes_key"), singleLine = true,
+  CarbonTextField(key, { key = it.trim().take(200) }, Modifier.fillMaxWidth().testTag("routes_key"), singleLine = true,
     label = { Text("Pegá la clave") })
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     OutlinedButton(onClick = {

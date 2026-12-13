@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.draw.clip
+import com.example.ui.theme.carbonPlate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -53,11 +55,11 @@ internal fun DoorbellMutedCard(modifier: Modifier = Modifier) {
   if (!muted) return
   val colors = MaterialTheme.colorScheme
   Surface(
-    shape = MaterialTheme.shapes.large,
-    color = colors.surface,
+    shape = com.example.ui.theme.InstoCarbon.card,
+    color = androidx.compose.ui.graphics.Color.Transparent,
     contentColor = colors.onSurface,
-    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.55f)),
-    modifier = modifier.fillMaxWidth().testTag("doorbell_muted"),
+    border = null,
+    modifier = modifier.fillMaxWidth().clip(com.example.ui.theme.InstoCarbon.card).carbonPlate(com.example.ui.theme.InstoCarbon.card, interactive = true).testTag("doorbell_muted"),
   ) {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Text(InstinctDoorbellText.MUTED_TITLE, style = MaterialTheme.typography.titleMedium)

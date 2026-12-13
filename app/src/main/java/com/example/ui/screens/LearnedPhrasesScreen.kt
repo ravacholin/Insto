@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.HorizontalDivider
+import com.example.ui.theme.CarbonDialog
+import com.example.ui.components.CarbonTextField
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -129,7 +132,7 @@ fun LearnedPhrasesContent(
     }
     if (settings != null && entries.isEmpty()) SettingsDescription("Todavía no hay frases. Agregá una o usá Insto y va a aprender las que confirmes.")
     if (entries.size > 6) {
-      OutlinedTextField(query, { query = it }, label = { Text("Buscar") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+      CarbonTextField(query, { query = it }, label = { Text("Buscar") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     }
     val needle = com.example.phone.PhoneCommandParser.normalize(query)
     val visible = entries.filter { entry ->
@@ -172,7 +175,7 @@ fun LearnedPhrasesContent(
 
   rewriting?.let { editor -> PhraseRewriteDialog(editor, onDismiss = { rewriting = null }, onMessage = onMessage) }
 
-  if (confirmDeleteAll) AlertDialog(
+  if (confirmDeleteAll) CarbonDialog(
     onDismissRequest = { confirmDeleteAll = false },
     title = { Text("¿Borrar todas las frases?") },
     text = { Text("Se borran las aprendidas, las que agregaste y las estructuras aprendidas. No se puede deshacer.") },
@@ -337,12 +340,12 @@ private fun PhraseEditorDialog(
     return
   }
 
-  AlertDialog(
+  CarbonDialog(
     onDismissRequest = onDismiss,
     title = { Text(if (editor.original == null) "Agregar frase" else "Editar frase") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(phrase, { phrase = it }, label = { Text("Cuando diga") }, placeholder = { Text("luz") },
+        CarbonTextField(phrase, { phrase = it }, label = { Text("Cuando diga") }, placeholder = { Text("luz") },
           singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Insto hace", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
         OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
@@ -421,7 +424,7 @@ private fun ActionPickerDialog(current: PhoneCommand?, onDismiss: () -> Unit, on
     else -> null
   }
 
-  AlertDialog(
+  CarbonDialog(
     onDismissRequest = onDismiss,
     title = { Text(title) },
     text = {
@@ -455,7 +458,7 @@ private fun ActionPickerDialog(current: PhoneCommand?, onDismiss: () -> Unit, on
           else -> {
             val numeric = option.input == PhraseActions.Input.PERCENT || option.input == PhraseActions.Input.MINUTES ||
               option.input == PhraseActions.Input.SECONDS
-            OutlinedTextField(
+            CarbonTextField(
               value, { value = it },
               label = { Text(when (option.input) {
                 PhraseActions.Input.PERCENT -> "Porcentaje (0 a 100)"
@@ -488,7 +491,7 @@ private fun ActionPickerDialog(current: PhoneCommand?, onDismiss: () -> Unit, on
 
 @Composable
 private fun WrittenRequest(value: String, onValue: (String) -> Unit, resolved: PhraseTeaching.Target?) {
-  OutlinedTextField(value, onValue, label = { Text("Pedido") }, placeholder = { Text("prendé la linterna") },
+  CarbonTextField(value, onValue, label = { Text("Pedido") }, placeholder = { Text("prendé la linterna") },
     singleLine = true, modifier = Modifier.fillMaxWidth())
   when (resolved) {
     null -> SettingsDescription("Escribilo como se lo pedirías a Insto.")
@@ -508,7 +511,7 @@ private fun AppChooser(onPick: (String, String) -> Unit) {
         .getOrDefault(emptyList())
     }
   }
-  OutlinedTextField(query, { query = it }, label = { Text("Buscar app") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+  CarbonTextField(query, { query = it }, label = { Text("Buscar app") }, singleLine = true, modifier = Modifier.fillMaxWidth())
   val list = apps
   when {
     list == null -> SettingsDescription("Cargando apps…")
@@ -541,7 +544,7 @@ private fun RoutineChooser(value: String, onValue: (String) -> Unit, onPick: (St
     list == null -> SettingsDescription("Cargando rutinas…")
     list.isEmpty() -> {
       SettingsDescription("Todavía no hay rutinas configuradas. Podés importarlas pidiéndole a Insto «importá rutinas», o escribir el nombre de una que vas a importar.")
-      OutlinedTextField(value, onValue, label = { Text("Nombre de la rutina") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+      CarbonTextField(value, onValue, label = { Text("Nombre de la rutina") }, singleLine = true, modifier = Modifier.fillMaxWidth())
       TextButton(enabled = value.isNotBlank(), onClick = { onPick(value) }) { Text("Usar este nombre") }
     }
     else -> for (name in list) {

@@ -1,11 +1,12 @@
 package com.example.ui.screens
 
+import com.example.ui.components.CarbonTextField
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.CarbonDialog
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
 import androidx.compose.material3.Text
@@ -139,11 +140,11 @@ internal fun MissedRequestsSection(
   }
 
   naming?.let { heard ->
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { naming = null },
       title = { Text("¿Qué nombre era «$heard»?") },
       text = {
-        androidx.compose.material3.OutlinedTextField(named, { named = it.take(120) }, singleLine = true,
+        CarbonTextField(named, { named = it.take(120) }, singleLine = true,
           label = { Text("Artista, tema, álbum o playlist") }, modifier = Modifier.testTag("missed_music_name"))
       },
       confirmButton = {
@@ -167,7 +168,7 @@ internal fun MissedRequestsSection(
 
   rewriting?.let { editor -> PhraseRewriteDialog(editor, onDismiss = { rewriting = null }, onMessage = onMessage) }
 
-  if (confirmClear) AlertDialog(
+  if (confirmClear) CarbonDialog(
     onDismissRequest = { confirmClear = false },
     title = { Text("¿Borrar todo lo que no entendí?") },
     text = { Text("Se borran los pedidos guardados. La opción sigue encendida.") },
@@ -252,7 +253,7 @@ internal fun AiResolvedSection(onMessage: (String) -> Unit) {
     }
   }
 
-  if (confirmClear) AlertDialog(
+  if (confirmClear) CarbonDialog(
     onDismissRequest = { confirmClear = false },
     title = { Text("¿Borrar lo que resolvió la IA?") },
     text = { Text("Se borran los pedidos guardados. La opción sigue encendida.") },

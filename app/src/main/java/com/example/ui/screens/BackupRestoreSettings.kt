@@ -11,12 +11,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import com.example.ui.theme.CarbonDialog
 import com.example.ui.theme.Checkbox
 import com.example.ui.theme.FilterChip
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
@@ -193,7 +193,7 @@ fun BackupRestoreSettings(onImported: () -> Unit = {}) {
   }
 
   report?.let { (result, permissions) ->
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { report = null },
       title = { Text(if (result.success) "Configuración restaurada" else "No se restauró") },
       text = {
@@ -220,7 +220,7 @@ private fun ExportDialog(current: Map<BackupCategory, String?>, onDismiss: () ->
   var confirm by remember { mutableStateOf("") }
   var busy by remember { mutableStateOf(false) }
   val valid = password.length >= BackupCrypto.MIN_PASSWORD && password == confirm && selection.isNotEmpty()
-  AlertDialog(
+  CarbonDialog(
     onDismissRequest = { if (!busy) onDismiss() },
     title = { Text("Exportar configuración") },
     text = {
@@ -236,10 +236,10 @@ private fun ExportDialog(current: Map<BackupCategory, String?>, onDismiss: () ->
         }
         if (BackupCategory.CREDENTIALS in selection || BackupCategory.INSTINCT in selection)
           SettingsDescription("La copia completa incluye cifrados las claves de API, el token de la bitácora y la clave del buzón. Nunca se muestran.")
-        OutlinedTextField(password, { password = it }, label = { Text("Contraseña (mínimo ${BackupCrypto.MIN_PASSWORD} caracteres)") },
+        CarbonTextField(password, { password = it }, label = { Text("Contraseña (mínimo ${BackupCrypto.MIN_PASSWORD} caracteres)") },
           singleLine = true, visualTransformation = PasswordVisualTransformation(),
           keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth().testTag("backup_password"))
-        OutlinedTextField(confirm, { confirm = it }, label = { Text("Repetí la contraseña") }, singleLine = true,
+        CarbonTextField(confirm, { confirm = it }, label = { Text("Repetí la contraseña") }, singleLine = true,
           visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
           isError = confirm.isNotEmpty() && confirm != password, modifier = Modifier.fillMaxWidth().testTag("backup_password_confirm"))
         Text("Si perdés la contraseña, no hay forma de recuperar esta copia. Insto no la guarda.",
@@ -268,12 +268,12 @@ private fun PasswordDialog(onDismiss: () -> Unit, onOpen: (CharArray, (String) -
   var password by remember { mutableStateOf("") }
   var error by remember { mutableStateOf<String?>(null) }
   var busy by remember { mutableStateOf(false) }
-  AlertDialog(
+  CarbonDialog(
     onDismissRequest = { if (!busy) onDismiss() },
     title = { Text("Contraseña de la copia") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        OutlinedTextField(password, { password = it; error = null }, label = { Text("Contraseña") }, singleLine = true,
+        CarbonTextField(password, { password = it; error = null }, label = { Text("Contraseña") }, singleLine = true,
           visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
           modifier = Modifier.fillMaxWidth().testTag("backup_open_password"))
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
@@ -307,7 +307,7 @@ private fun RestoreDialog(
   val warnings = preview.values.flatMap { it.warnings }
   val blocked = preview.values.any { it.error != null }
 
-  AlertDialog(
+  CarbonDialog(
     onDismissRequest = { if (!busy) onDismiss() },
     title = { Text(if (confirming) "¿Restaurar la configuración?" else "Importar configuración") },
     text = {

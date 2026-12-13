@@ -5,8 +5,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Checkbox
+import com.example.ui.theme.CarbonDialog
+import com.example.ui.theme.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -90,7 +90,7 @@ internal fun CustomVocabularySection() {
   }
   editing?.let { original ->
     var value by remember(original) { mutableStateOf(original) }
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { editing = null },
       title = { Text(if (original.isEmpty()) "Agregar palabra" else "Editar palabra") },
       text = {

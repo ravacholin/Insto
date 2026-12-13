@@ -1,5 +1,6 @@
 package com.example.speech
 
+import com.example.ui.components.CarbonTextField
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import android.content.Intent
 import androidx.core.net.toUri
@@ -163,7 +164,7 @@ class GroqSettingsActivity : ComponentActivity() {
                       geminiUnreadable -> GroqKeyStore.UNREADABLE_MESSAGE
                       else -> "Agregá tu clave de Google AI Studio para activar Gemini."
                     })
-                    OutlinedTextField(geminiValue, { geminiValue = it }, label = { Text("Clave de Gemini") }, singleLine = true,
+                    CarbonTextField(geminiValue, { geminiValue = it }, label = { Text("Clave de Gemini") }, singleLine = true,
                       visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
                     Button(onClick = {
                       runCatching { gemini.saveKey(geminiValue) }.onSuccess {
@@ -223,7 +224,7 @@ class GroqSettingsActivity : ComponentActivity() {
                         groqUnreadable -> GroqKeyStore.UNREADABLE_MESSAGE
                         else -> "Agregá tu clave personal de Groq."
                       })
-                      OutlinedTextField(value, { value = it }, label = { Text("Clave de Groq") }, singleLine = true,
+                      CarbonTextField(value, { value = it }, label = { Text("Clave de Groq") }, singleLine = true,
                         visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password), modifier = Modifier.fillMaxWidth())
                       Button(onClick = {
                         runCatching { store.save(value) }.onSuccess {

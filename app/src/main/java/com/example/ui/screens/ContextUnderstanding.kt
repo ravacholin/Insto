@@ -9,11 +9,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
+import com.example.ui.theme.CarbonDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -70,7 +70,7 @@ private fun ContextChipView(chip: ContextChip, extras: PanelExtrasCallbacks, ena
       Text(chip.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp))
     }
-    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+    com.example.ui.theme.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
       com.example.ui.theme.DropdownMenuItem(text = { Text(if (chip.kept) "Olvidar" else "Conservar") },
         onClick = { menu = false; extras.onContextKeep(chip) })
       com.example.ui.theme.DropdownMenuItem(text = { Text("Descartar") }, onClick = { menu = false; extras.onContextDiscard(chip) })
@@ -79,7 +79,7 @@ private fun ContextChipView(chip: ContextChip, extras: PanelExtrasCallbacks, ena
   }
   if (correcting) {
     var value by remember { mutableStateOf(chip.label.substringAfter(" · ")) }
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { correcting = false },
       title = { Text("Corregir") },
       text = {

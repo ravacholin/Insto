@@ -6,11 +6,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.CarbonDialog
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -90,7 +90,7 @@ internal fun ContextSettingsSection() {
   editing?.let { entity ->
     var value by remember(entity.id) { mutableStateOf(if (entity.type == com.example.context.EntityType.EVENT) entity.name.orEmpty() else entity.value) }
     var invalid by remember(entity.id) { mutableStateOf(false) }
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { editing = null },
       title = { Text("Corregir ${entity.type.noun}") },
       text = {

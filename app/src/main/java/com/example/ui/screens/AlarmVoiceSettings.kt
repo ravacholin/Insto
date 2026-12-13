@@ -17,10 +17,10 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import com.example.ui.theme.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
@@ -252,7 +252,7 @@ private fun KeywordsEditor(settings: AlarmVoiceSettings, revision: Int, onChange
   Text("Palabras para apagar", style = MaterialTheme.typography.bodyLarge)
   SettingsDescription("Separadas por comas, una palabra cada una (máximo ${KeywordMatcher.MAX_KEYWORDS}). Tiene que " +
     "reconocerse la palabra completa: «basta» no se activa con «bastante». Se comparan sin tildes.")
-  OutlinedTextField(text, { text = it }, Modifier.fillMaxWidth().testTag("alarm_voice_keywords"), singleLine = true,
+  CarbonTextField(text, { text = it }, Modifier.fillMaxWidth().testTag("alarm_voice_keywords"), singleLine = true,
     label = { Text("Palabras") })
   FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     OutlinedButton(enabled = parsed.isNotEmpty() && parsed != current, onClick = { settings.setKeywords(parsed); onChanged() }) {

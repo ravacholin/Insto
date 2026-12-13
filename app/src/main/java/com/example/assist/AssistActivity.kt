@@ -20,7 +20,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.AlertDialog
+import com.example.ui.theme.CarbonDialog
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.LaunchedEffect
@@ -358,7 +358,7 @@ class AssistActivity : ComponentActivity() {
           showGeminiSetup = setupShownAtLaunch || showGeminiSetup,
         )
         if (showGeminiSetup) {
-          AlertDialog(
+          CarbonDialog(
             onDismissRequest = { showGeminiSetup = false },
             title = { Text("Configurá Gemini Decisions") },
             text = { Text("Gemini Decisions ayuda a interpretar pedidos nuevos. Podés configurar la clave ahora o seguir usando las acciones locales y el envío a ${com.example.phone.AgentIdentity.current}.") },

@@ -3,7 +3,7 @@ package com.example.ui.screens
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -115,7 +115,7 @@ private fun OmniremoteAliasesEditor(
   var saving by remember { mutableStateOf(false) }
   var error by remember { mutableStateOf<String?>(null) }
 
-  OutlinedTextField(
+  CarbonTextField(
     value = input,
     onValueChange = { input = it; error = null },
     modifier = Modifier.fillMaxWidth(),

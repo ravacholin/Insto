@@ -18,11 +18,11 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
@@ -97,7 +97,7 @@ internal fun AppShortcutSettings() {
   feedback?.let { SettingsDescription(it) }
   if (catalog.access != ShortcutAccess.GRANTED) return
   if (catalog.partial) SettingsDescription("Android no permitió consultar todos los perfiles. Revisá si hay alguno bloqueado o pausado.")
-  OutlinedTextField(search, { search = it }, label = { Text("Buscar accesos directos") },
+  CarbonTextField(search, { search = it }, label = { Text("Buscar accesos directos") },
     modifier = Modifier.fillMaxWidth(), singleLine = true)
   if (groups.isEmpty()) SettingsDescription(if (search.isBlank()) "Android no devolvió accesos directos." else "Sin resultados.")
   else {
@@ -160,7 +160,7 @@ private fun ShortcutSettingsRow(entry: AppShortcut, engine: AndroidShortcutEngin
       TextButton(onClick = toggle) { Text(if (expanded) "Cerrar" else "Opciones") }
     }
     if (expanded) {
-      OutlinedTextField(alias, { if (it.length <= 100) alias = it }, label = { Text("Alias de voz") },
+      CarbonTextField(alias, { if (it.length <= 100) alias = it }, label = { Text("Alias de voz") },
         modifier = Modifier.fillMaxWidth(), singleLine = true)
       TextButton(enabled = !busy && alias.trim() != entry.preferences.alias && validShortcutAlias(alias.trim()), onClick = {
         runChange { engine.setPreferences(entry) { it.copy(alias = alias.trim()) } }

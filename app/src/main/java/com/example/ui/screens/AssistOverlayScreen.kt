@@ -76,7 +76,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.WarningAmber
-import androidx.compose.material3.AlertDialog
+import com.example.ui.theme.CarbonDialog
 import com.example.ui.theme.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import com.example.ui.theme.Button
@@ -956,7 +956,7 @@ fun AssistOverlayScreen(
   }
 
   if (confirmDiscard) {
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { confirmDiscard = false },
       title = { Text(stringResource(R.string.overlay_discard_title)) },
       text = { Text(stringResource(R.string.overlay_discard_text)) },
@@ -1224,7 +1224,7 @@ private fun EditorialSuggestions(
         modifier = Modifier.fillParentMaxWidth(share).cascadeIn(cascade, index, distance = 8.dp)
           .testTag("overlay_habit"),
       ) {
-        androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        com.example.ui.theme.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
           habit.reason?.let { reason ->
             Text(reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
               modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("overlay_habit_reason"))
@@ -1310,7 +1310,7 @@ private fun HeardPhraseEditor(
       onTap = if (editable) ({ extras.onEditHeard(phrase) }) else null,
       onLongPressWord = if (editable) ({ menuWord = it }) else null,
       underline = colors.outline)
-    androidx.compose.material3.DropdownMenu(expanded = menuWord != null, onDismissRequest = { menuWord = null }) {
+    com.example.ui.theme.DropdownMenu(expanded = menuWord != null, onDismissRequest = { menuWord = null }) {
       com.example.ui.theme.DropdownMenuItem(text = { Text("Corregir esta palabra") },
         onClick = { editing = menuWord?.let { it to true }; menuWord = null })
       com.example.ui.theme.DropdownMenuItem(text = { Text("Recordar cómo se escribe") },
@@ -1319,7 +1319,7 @@ private fun HeardPhraseEditor(
   }
   editing?.let { (word, replace) ->
     var value by remember(word) { mutableStateOf(word.text) }
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { editing = null },
       title = { Text(if (replace) "Corregir «${word.text}»" else "Recordar cómo se escribe") },
       text = {
@@ -1368,7 +1368,7 @@ private fun HabitChip(
       Text(habit.label, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
         modifier = Modifier.widthIn(max = 220.dp).padding(horizontal = 12.dp, vertical = 7.dp))
     }
-    androidx.compose.material3.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+    com.example.ui.theme.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
       habit.reason?.let { reason ->
         Text(reason, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
           modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).testTag("overlay_habit_reason"))
@@ -1384,7 +1384,8 @@ private fun PanelSizeTransform(clip: Boolean) =
   SizeTransform(clip) { _, _ -> tween(InstoMotion.Medium, easing = InstoMotion.Emphasized) }
 
 /** The pill's field, a well darker than the slab (1.74.0). */
-private val PILL_WELL = androidx.compose.ui.graphics.lerp(com.example.ui.theme.Ink, com.example.ui.theme.Carbon, 0.4f)
+/** 1.81.0: Carbon's own well, not a copy of it. */
+private val PILL_WELL = com.example.ui.theme.InstoCarbon.well
 
 /** How dark the veil behind the panel gets (1.41.0). */
 private const val VEIL_ALPHA = 0.45f

@@ -17,10 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.CarbonDialog
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -36,6 +34,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import com.example.ui.components.CarbonStatus
+import com.example.ui.theme.InstoCarbon
+import com.example.ui.theme.carbonPlate
+import com.example.ui.theme.carbonRule
+import com.example.ui.theme.carbonWell
 import androidx.core.app.ActivityCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.phone.CapabilityHealthRuntime
@@ -181,19 +192,9 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           .scrollFade(scroll).verticalScroll(scroll).padding(start = 16.dp, end = 16.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
       ) {
-        // 1. Summary and the general actions.
-        Card(Modifier.fillMaxWidth().testTag("health_summary"), colors = CardDefaults.cardColors(
-          containerColor = if (overview.issues.isEmpty()) MaterialTheme.colorScheme.secondaryContainer
-            else MaterialTheme.colorScheme.errorContainer)) {
-          Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            val count = overview.issues.size
-            Text(if (count == 0) "Todo en orden" else if (count == 1) "1 cosa para revisar" else "$count cosas para revisar",
-              style = MaterialTheme.typography.titleLarge)
-            Text("Verificadas ${overview.verified} · Disponibles ${overview.available} · Sin comprobar ${overview.pendingOrLimited}" +
-              if (overview.off.isEmpty()) "" else " · Apagadas por vos ${overview.off.size}", style = MaterialTheme.typography.bodyMedium)
-            lastCheck?.let { Text("Última comprobación ${formatHealthTime(it)}", style = MaterialTheme.typography.bodySmall) }
-          }
-        }
+        // 1. Summary and the general actions. 1.81.0 (Carbon 3.0): an instrument, not a coloured card: the count of
+        // what needs a look as the page's figure, the state as Carbon Alive draws it, and four readouts below.
+        HealthSummary(overview, lastCheck, working = job != null)
         Button(onClick = { work { runtime.repairAll().sentence } }, enabled = job == null,
           modifier = Modifier.fillMaxWidth().testTag("health_repair_all")) { Text("Arreglar lo que se pueda") }
         SettingsDescription("Repara lo que Insto puede arreglar solo (reprogramar temporizadores, reconectar servicios, " +
@@ -211,14 +212,16 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           } }, enabled = job == null) { Text("Probar IA") }
         }
         if (job != null) TextButton(onClick = { job?.cancel() }) { Text("Cancelar") }
-        note?.let { Text(it, modifier = Modifier.testTag("health_note")) }
+        note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = InstoCarbon.Content.secondary,
+          modifier = Modifier.testTag("health_note")) }
         DoorbellMutedCard()
 
         // 2. What needs attention, by area, each with its fix.
         if (overview.issues.isNotEmpty()) {
           SettingsGroupHeader("Para revisar")
           overview.issues.groupBy { HealthCatalog.area(it.capabilities.first().id) }.toSortedMap().forEach { (area, issues) ->
-            Text(area.label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+            Text(area.label, style = MaterialTheme.typography.labelLarge, color = InstoCarbon.Content.secondary,
+              modifier = Modifier.padding(top = InstoCarbon.Space.s))
             issues.forEach { issue ->
               IssueCard(issue, ::label, job == null, checks, onFix = { fix -> apply(fix, issue.capabilities.map { it.id }) },
                 onCheck = { spec ->
@@ -302,12 +305,49 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
       HealthEffect.EXTERNAL -> "La prueba produce un efecto en un sistema externo."
       HealthEffect.READ_ONLY -> "La prueba lee el estado de la función."
     }
-    AlertDialog(onDismissRequest = { consent = null }, title = { Text(spec.label) }, text = { Text(effect) },
+    CarbonDialog(onDismissRequest = { consent = null }, title = { Text(spec.label) }, text = { Text(effect) },
       confirmButton = { TextButton(onClick = {
         consent = null
         work { engine.check(spec.id, refresh = true, authorized = true).observation.code.detail }
       }) { Text("Autorizar prueba") } },
       dismissButton = { TextButton(onClick = { consent = null }) { Text("Cancelar") } })
+  }
+}
+
+/**
+ * The summary as an instrument (1.81.0): a status line (checking while a task runs, an error while something needs a
+ * look, nothing when all is in order: «en orden» is not «verificado»), the editorial sentence, and the four counts as
+ * mono readouts on a well. The same words as before, for TalkBack and for whoever looks for them.
+ */
+@Composable
+private fun HealthSummary(overview: HealthOverview, lastCheck: Long?, working: Boolean) {
+  val count = overview.issues.size
+  val activity = when {
+    working -> com.example.ui.CarbonActivity.VERIFYING
+    count > 0 -> com.example.ui.CarbonActivity.ERROR
+    else -> com.example.ui.CarbonActivity.AVAILABLE
+  }
+  Column(Modifier.fillMaxWidth().padding(top = InstoCarbon.Space.s, bottom = InstoCarbon.Space.m).testTag("health_summary"),
+    verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.m)) {
+    CarbonStatus(activity, if (working) "Comprobando" else "Estado", time = lastCheck?.let { "Última comprobación ${formatHealthTime(it)}" })
+    Text(if (count == 0) "Todo en orden" else if (count == 1) "1 cosa para revisar" else "$count cosas para revisar",
+      style = InstoCarbon.editorial(30f), color = if (count == 0) InstoCarbon.Content.primary else InstoCarbon.Content.signal)
+    val readouts = buildList {
+      add("Verificadas" to overview.verified)
+      add("Disponibles" to overview.available)
+      add("Sin comprobar" to overview.pendingOrLimited)
+      if (overview.off.isNotEmpty()) add("Apagadas por vos" to overview.off.size)
+    }
+    Row(Modifier.fillMaxWidth().carbonWell(InstoCarbon.field).padding(InstoCarbon.Space.m)
+      .semantics(mergeDescendants = true) {},
+      horizontalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s)) {
+      readouts.forEach { (label, value) ->
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.hair)) {
+          Text(value.toString(), style = InstoCarbon.figure(26f), color = InstoCarbon.Content.primary, maxLines = 1)
+          Text(label, style = MaterialTheme.typography.labelSmall, color = InstoCarbon.Content.tertiary, maxLines = 2)
+        }
+      }
+    }
   }
 }
 
@@ -324,16 +364,22 @@ private fun IssueCard(
   val code = first.observation.code
   val fix = HealthFixes.fixFor(first.id, code, repairable = checks[first.id]?.recovery != null,
     sdk = android.os.Build.VERSION.SDK_INT)
-  Card(Modifier.fillMaxWidth().testTag("health_issue_${issue.id}")) {
-    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-      Text(issue.label ?: label(first.id), style = MaterialTheme.typography.titleSmall)
+  // 1.81.0: an interactive plate (it holds the fix), its state as Carbon Alive reads it, the detail in Fog.
+  Column(Modifier.fillMaxWidth().clip(InstoCarbon.card).carbonPlate(InstoCarbon.card, interactive = true)
+    .padding(InstoCarbon.Space.l).testTag("health_issue_${issue.id}"),
+    verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.xs)) {
+      CarbonStatus(com.example.ui.CarbonActivity.ofHealth(first.state), first.state.label,
+        time = first.checkedAt.takeIf { it > 0 }?.let(::formatHealthTime))
+      Text(issue.label ?: label(first.id), style = MaterialTheme.typography.titleMedium)
       if (issue.capabilities.size > 1) Text(issue.capabilities.joinToString(" · ") { label(it.id) },
-        style = MaterialTheme.typography.bodySmall)
-      Text("${first.state.label}. ${code.detail}", style = MaterialTheme.typography.bodyMedium)
-      if (!code.confirmed) Text("Causa sin confirmar", style = MaterialTheme.typography.bodySmall)
-      if (fix == null) code.action?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-      if (first.consecutiveFailures > 1) Text("Falló ${first.consecutiveFailures} veces seguidas.", style = MaterialTheme.typography.bodySmall)
-      Row(verticalAlignment = Alignment.CenterVertically) {
+        style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.tertiary)
+      Text("${first.state.label}. ${code.detail}", style = MaterialTheme.typography.bodyMedium, color = InstoCarbon.Content.secondary)
+      if (!code.confirmed) Text("Causa sin confirmar", style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.tertiary)
+      if (fix == null) code.action?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.secondary) }
+      if (first.consecutiveFailures > 1) Text("Falló ${first.consecutiveFailures} veces seguidas.",
+        style = InstoCarbon.datum(), color = InstoCarbon.Content.tertiary)
+      Row(Modifier.padding(top = InstoCarbon.Space.xs), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s)) {
         fix?.let { Button(onClick = { onFix(it) }, enabled = idle || it !is HealthFix.Repair) { Text(it.label) } }
         // The active test that verifies this function, when there is one: a key or permission check cannot disprove
         // a failure seen while using it, so «Comprobar» would keep showing the failure even with the function working.
@@ -341,7 +387,6 @@ private fun IssueCard(
           TextButton(enabled = idle, onClick = { onCheck(spec) }) { Text("Comprobar") }
         }
       }
-    }
   }
 }
 
@@ -355,22 +400,25 @@ private fun AreaRows(
 ) {
   var open by rememberSaveable(area) { mutableStateOf(false) }
   val verified = entries.count { it.second.state == HealthState.VERIFIED }
-  TextButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth()) {
-    Text("${area.label} · ${entries.size}" + if (verified > 0) " ($verified verificadas)" else "", Modifier.fillMaxWidth())
+  FoldHeader("${area.label} · ${entries.size}" + if (verified > 0) " ($verified verificadas)" else "", open, kicker = false) {
+    open = !open
   }
   if (!open) return
   entries.sortedBy { it.first.label }.forEach { (spec, row) ->
-    Column(Modifier.fillMaxWidth().padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(Modifier.fillMaxWidth().padding(start = InstoCarbon.Space.m, bottom = InstoCarbon.Space.s),
+      verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.hair)) {
       Text(spec.label, style = MaterialTheme.typography.titleSmall)
-      Text(if (row.state == HealthState.UNKNOWN) "Sin comprobar todavía" else row.state.label, style = MaterialTheme.typography.bodySmall)
-      if (row.state == HealthState.LIMITED) Text(row.observation.code.detail, style = MaterialTheme.typography.bodySmall)
+      CarbonStatus(com.example.ui.CarbonActivity.ofHealth(row.state),
+        if (row.state == HealthState.UNKNOWN) "Sin comprobar todavía" else row.state.label, glyph = 12.dp)
+      if (row.state == HealthState.LIMITED) Text(row.observation.code.detail, style = MaterialTheme.typography.bodySmall,
+        color = InstoCarbon.Content.secondary)
       // Limited is not a notice, but when it has a fix (location all the time) the button is here.
       val fix = if (row.state == HealthState.LIMITED) HealthFixes.fixFor(spec.id, row.observation.code,
         spec.recovery != null, android.os.Build.VERSION.SDK_INT) else null
       fix?.let { OutlinedButton(onClick = { onFix(it, spec.id) }) { Text(it.label) } }
       Row(verticalAlignment = Alignment.CenterVertically) {
         if (row.checkedAt > 0) Text("Comprobada ${formatHealthTime(row.checkedAt)}", Modifier.weight(1f),
-          style = MaterialTheme.typography.bodySmall)
+          style = InstoCarbon.datum(), color = InstoCarbon.Content.tertiary)
         TextButton(enabled = idle, onClick = { onCheck(spec) }) { Text("Comprobar") }
       }
     }
@@ -380,19 +428,56 @@ private fun AreaRows(
 @Composable
 private fun Folded(title: String, tag: String, content: @Composable ColumnScope.() -> Unit) {
   var open by rememberSaveable(tag) { mutableStateOf(false) }
-  HorizontalDivider()
-  TextButton(onClick = { open = !open }, modifier = Modifier.fillMaxWidth().testTag(tag)) {
-    Text((if (open) "Ocultar · " else "") + title, Modifier.fillMaxWidth())
+  FoldHeader(title, open, Modifier.padding(top = InstoCarbon.Space.s).testTag(tag)) { open = !open }
+  androidx.compose.animation.AnimatedVisibility(open, enter = foldEnter(), exit = foldExit()) {
+    Column(Modifier.padding(bottom = InstoCarbon.Space.m), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
   }
-  if (open) Column(verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
 }
+
+/**
+ * A fold's header (1.81.0): a rule cut across the column, the title (a mono kicker for a section, plain for an area)
+ * and a chevron that turns; a button for TalkBack with its state. Replaces a divider and a text button.
+ */
+@Composable
+private fun FoldHeader(title: String, open: Boolean, modifier: Modifier = Modifier, kicker: Boolean = true, onClick: () -> Unit) {
+  val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f,
+    androidx.compose.animation.core.tween(com.example.ui.theme.InstoMotion.Short, easing = com.example.ui.theme.InstoMotion.Emphasized),
+    label = "health_fold")
+  Row(
+    modifier.fillMaxWidth().then(if (kicker) Modifier.carbonRule(top = true) else Modifier)
+      .clickable(role = androidx.compose.ui.semantics.Role.Button, onClick = onClick)
+      .semantics { stateDescription = if (open) "Expandido" else "Contraído" }
+      .heightIn(min = 48.dp).padding(horizontal = InstoCarbon.Space.xs),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Text(if (kicker) title.uppercase() else title, Modifier.weight(1f).semantics { contentDescription = title },
+      style = if (kicker) InstoCarbon.kicker() else MaterialTheme.typography.bodyLarge,
+      color = if (kicker) InstoCarbon.Content.secondary else InstoCarbon.Content.primary)
+    androidx.compose.material3.Icon(androidx.compose.material.icons.Icons.Filled.ExpandMore, null,
+      tint = InstoCarbon.Content.tertiary, modifier = Modifier.graphicsLayer { rotationZ = turn })
+  }
+}
+
+@Composable
+private fun foldEnter(): androidx.compose.animation.EnterTransition =
+  if (com.example.ui.theme.rememberReducedMotion()) androidx.compose.animation.EnterTransition.None
+  else androidx.compose.animation.expandVertically(androidx.compose.animation.core.tween(com.example.ui.theme.InstoMotion.Medium,
+    easing = com.example.ui.theme.InstoMotion.Emphasized), expandFrom = Alignment.Top) +
+    androidx.compose.animation.fadeIn(androidx.compose.animation.core.tween(com.example.ui.theme.InstoMotion.Medium))
+
+@Composable
+private fun foldExit(): androidx.compose.animation.ExitTransition =
+  if (com.example.ui.theme.rememberReducedMotion()) androidx.compose.animation.ExitTransition.None
+  else androidx.compose.animation.shrinkVertically(androidx.compose.animation.core.tween(com.example.ui.theme.InstoMotion.Short,
+    easing = com.example.ui.theme.InstoMotion.Exit), shrinkTowards = Alignment.Top) +
+    androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(com.example.ui.theme.InstoMotion.Short))
 
 @Composable
 private fun IncidentHistory(groups: List<List<com.example.phone.HealthIncident>>, label: (String) -> String) {
   var open by rememberSaveable { mutableStateOf(false) }
   TextButton(onClick = { open = !open }) { Text(if (open) "Ocultar incidentes" else "Historial de incidentes") }
   if (!open) return
-  if (groups.isEmpty()) Text("Todavía no hay incidentes registrados.")
+  if (groups.isEmpty()) com.example.ui.components.CarbonEmptyState("Todavía no hay incidentes registrados.")
   groups.takeLast(12).asReversed().forEach { entries ->
     val details = entries.joinToString("\n") { entry ->
       val result = when (entry.recovery) {
@@ -402,7 +487,7 @@ private fun IncidentHistory(groups: List<List<com.example.phone.HealthIncident>>
       }
       "${label(entry.id)} · $result"
     }
-    Text("${formatHealthTime(entries.last().at)} · $details", style = MaterialTheme.typography.bodySmall)
+    Text("${formatHealthTime(entries.last().at)} · $details", style = InstoCarbon.datum(), color = InstoCarbon.Content.secondary)
   }
 }
 

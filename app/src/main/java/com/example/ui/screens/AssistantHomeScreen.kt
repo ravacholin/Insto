@@ -1,5 +1,7 @@
 package com.example.ui.screens
 
+import com.example.ui.theme.InstoCarbon
+import com.example.ui.theme.carbonPlate
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -44,8 +46,6 @@ import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.WarningAmber
 import com.example.ui.theme.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import com.example.ui.theme.FilledIconButton
 import androidx.compose.material3.Icon
 import com.example.ui.theme.IconButton
@@ -326,14 +326,15 @@ private fun ReadinessCard(steps: List<ReadinessStep>, modifier: Modifier = Modif
   var showAll by rememberSaveable { mutableStateOf(false) }
   val colors = MaterialTheme.colorScheme
   Surface(
-    shape = MaterialTheme.shapes.large,
+    shape = InstoCarbon.card,
     // Listo: un bloque más, en silencio. Pendiente: contorno blanco, para que se vea primero.
-    color = colors.surface,
+    // 1.81.0: an interactive plate; the white outline only while something is pending.
+    color = androidx.compose.ui.graphics.Color.Transparent,
     contentColor = colors.onSurface,
-    border = BorderStroke(1.dp, if (ready) colors.outlineVariant else colors.primary.copy(alpha = 0.55f)),
+    border = if (ready) null else BorderStroke(1.dp, colors.primary.copy(alpha = 0.55f)),
     // Something pending: a light runs along the outline every few seconds, asking to be looked at.
-    modifier = modifier.fillMaxWidth()
-      .outlineSheen(enabled = !ready, cornerRadius = 2.dp, base = colors.primary)
+    modifier = modifier.fillMaxWidth().clip(InstoCarbon.card).carbonPlate(InstoCarbon.card, interactive = true)
+      .outlineSheen(enabled = !ready, cornerRadius = InstoCarbon.Radius.PLATE.dp, base = colors.primary)
       .testTag("readiness_card"),
   ) {
     Column(Modifier.animateContentSize()) {
@@ -392,20 +393,12 @@ private fun PinnedContactCard(
   modifier: Modifier = Modifier,
 ) {
   val interaction = remember { MutableInteractionSource() }
-  Card(
-    shape = MaterialTheme.shapes.large,
-    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-    border =
-      BorderStroke(
-        width = 1.dp,
-        color =
-          if (contact != null) MaterialTheme.colorScheme.outline
-          else MaterialTheme.colorScheme.outlineVariant,
-      ),
+  // 1.81.0 (Carbon 3.0): an interactive plate, not an outlined card.
+  Box(
     modifier =
       modifier.pressSink(interaction, 0.98f).fillMaxWidth()
-        .clip(MaterialTheme.shapes.large)
-        .clickable(interactionSource = interaction, indication = InstoIndication(MaterialTheme.shapes.large)) { onEditClick() }
+        .clip(InstoCarbon.card).carbonPlate(InstoCarbon.card, interactive = true)
+        .clickable(interactionSource = interaction, indication = InstoIndication(InstoCarbon.card)) { onEditClick() }
         .testTag("pinned_contact_card"),
   ) {
     Row(
