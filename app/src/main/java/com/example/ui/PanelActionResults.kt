@@ -80,6 +80,8 @@ internal class PanelActionResults(
 
   fun speakable(id: Long): Boolean = id in speakable
 
+  data class Presentation(val card: ActionResultCard?, val historyId: String?)
+
   /**
    * Read before running, once: the state before is what the verifier compares, what tells whether anything changed
    * and what «Deshacer» puts back ([InstinctUndoActions.captureFrom]). A second read happens only where the undo needs
@@ -101,11 +103,11 @@ internal class PanelActionResults(
    * The card of a finished action, worded by what was observed (a handoff is never «Hecho»), or «Comprobando…» while
    * Android has not reported it yet. Null while the action still waits for the person.
    */
-  fun cardFor(command: PhoneCommand, result: PhoneActionResult, record: Boolean = true,
+  fun present(command: PhoneCommand, result: PhoneActionResult, record: Boolean = true,
     reservation: ActionResources.Reservation? = null,
     afterVerification: ((Observation) -> Unit)? = null,
     /** A voice correction (1.38.0): the card shows the change, its remark and a «Deshacer» to the value before it. */
-    correction: com.example.phone.ActionCorrection? = null): ActionResultCard? {
+    correction: com.example.phone.ActionCorrection? = null): Presentation {
     val probe = probe?.takeIf { it.command == command }
     this.probe = null
     forget()
@@ -113,7 +115,7 @@ internal class PanelActionResults(
       result.needsCamera || result.needsContacts || result.needsNotifications || result.appOptions.isNotEmpty() ||
       result.contactOptions.isNotEmpty()) {
       reservation?.close()
-      return null
+      return Presentation(null, null)
     }
     val id = ++nextId
     if (com.example.speech.AnswerSpeechContent.speakable(command)) {
@@ -132,7 +134,7 @@ internal class PanelActionResults(
         ticket?.let { PanelHistory.record(app, it, first) }
         afterVerification?.invoke(first)
       }
-      return finalCard(id, command, result, probe, first, correction)
+      return Presentation(finalCard(id, command, result, probe, first, correction), ticket?.id)
     }
     val request = generation()
     val settled = history.async {
@@ -177,7 +179,7 @@ internal class PanelActionResults(
         show(completed.copy(actions = completed.actions + shown!!.actions))
       } else com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ASSURANCE_LATE_RESULT)
     }
-    return ResultCardText.checking(command, correction?.summary ?: result.message, id)
+    return Presentation(ResultCardText.checking(command, correction?.summary ?: result.message, id), ticket?.id)
   }
 
   /** Whether an automatic recovery could follow [first] (decided for real in [recover], with fresh readings). */

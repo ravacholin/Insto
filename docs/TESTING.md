@@ -1,7 +1,8 @@
 # Pruebas de Insto
 
-El inventario determinista de la etapa 4 reúne 2.801 casos, incluidas las variantes de SDK.
-El job `test` verifica 2.431 y `advisory` verifica 370.
+El inventario determinista de la etapa 5 reúne 2.806 casos, incluidas las variantes de SDK.
+El job `test` verifica 2.437 y `advisory` verifica 369. `WorkflowStoreTest` está en `test` por su cobertura del
+registro previo al despacho y la recuperación sin repetir un paso.
 `python3 -I scripts/android_test_inventory.py` calcula los totales vigentes a partir de las fuentes.
 La evaluación externa de `GeminiCorpusTest` se ejecuta solo con `INSTO_GEMINI_LIVE=1` y las credenciales locales
 de ambos proveedores. La instrumentación vive en `app/src/androidTest` y queda fuera de estos totales.

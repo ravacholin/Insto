@@ -118,3 +118,22 @@ grabación, integración, Inicio y pill conservan sus tipos y valores iniciales 
 - Las pruebas cubren el traspaso y la recreación entre pill e Inicio, el cierre del dictado activo y la continuidad de
   acciones durables. La comprobación física pendiente incluye interrumpir el micrófono desde otra aplicación, volver
   mientras el codificador termina y repetir estos recorridos durante un cambio de superficie.
+
+### Ejecución, reservas y persistencia en la etapa 5
+
+La etapa parte de `c10d470`, el merge del #284. `ActionExecutionCoordinator` admite y completa un ticket por despacho.
+Conecta el ejecutor y `ActionResources` con `PanelHistory`, `WorkflowRunner` y el verificador. `MainViewModel` abre la
+ejecución de la sesión y presenta los resultados. `ActionResultFlow` lleva la atribución del resultado al pedido y
+las decisiones de historial y corrección posteriores. El vínculo de una corrección usa el identificador del resultado
+presentado o de su admisión durable.
+
+- El registro previo al despacho conserva la identidad y la traza de la acción. Si el panel se cierra durante el
+  intento, el proceso completa ese ticket y su fila sin llevar el resultado a otra sesión.
+- Una excepción durante un intento o una lectura de verificación deja el efecto como incierto. La reserva se libera y
+  un paso incierto requiere revisión antes de repetirlo o continuar la secuencia.
+- `WorkflowStore` comparte el bloqueo por archivo y el commit atómico de `DurableFiles`. Un archivo dañado exige
+  revisión. Restaurar un estado previo de la secuencia podría volver a habilitar un paso que ya se despachó. Abrir el
+  panel sin un plan evita abrir un archivo inexistente y conserva la recuperación de los commits atómicos heredados.
+- Un paso admitido por `WorkflowRunner.next()` reutiliza esa escritura cuando se despacha el mismo comando. Una
+  sustitución sigue escribiéndose antes de ejecutar.
+- `ProactiveReceiver` usa el fondo compartido para los broadcasts. Conserva el plazo de finalización de `goAsync()`.

@@ -82,6 +82,22 @@ class WorkflowRunnerTest {
     assertEquals(StepStatus.PENDING,r.snapshot!!.steps.single().status)
   }
 
+  @Test fun anAlreadyAdmittedStepWritesOnlyWhenTheCommandChanges() {
+    val saved = mutableListOf<WorkflowSnapshot?>()
+    val runner = WorkflowRunner(save = { saved += it })
+    val timer = PhoneCommand.Timer(60)
+    runner.prepare(listOf(timer))
+    runner.confirm()
+    assertEquals(timer, runner.next())
+    assertEquals(3, saved.size)
+    runner.beginReplacement(timer)
+    assertEquals(3, saved.size)
+    val replacement = timer.copy(seconds = 90)
+    runner.beginReplacement(replacement)
+    assertEquals(4, saved.size)
+    assertEquals(WorkflowStep(replacement, StepStatus.EXECUTING), saved.last()?.steps?.single())
+  }
+
   @Test fun invalidatedPreviewCannotBeConfirmed() {
     val r=WorkflowRunner();r.prepare(listOf(PhoneCommand.Timer(60)))
     r.invalidatePreview();r.confirm()

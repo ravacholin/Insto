@@ -2,8 +2,18 @@ package com.example.ui
 
 import android.app.Application
 import com.example.phone.ArrivalMemory
+import com.example.phone.ActionCorrectionPolicy
+import com.example.phone.ActionRepeatMemory
+import com.example.phone.ActionRepeatPolicy
+import com.example.phone.CorrectableAction
+import com.example.phone.InstinctAck
+import com.example.phone.InstinctProposalCenter
 import com.example.phone.InterpretationRequest
 import com.example.phone.LocalCounters
+import com.example.phone.MusicLearning
+import com.example.phone.Observation
+import com.example.phone.OperationalContext
+import com.example.phone.OutcomeSettling
 import com.example.phone.PhoneActionOutcome
 import com.example.phone.PhoneActionResult
 import com.example.phone.PhoneCommand
@@ -23,6 +33,9 @@ import kotlinx.coroutines.launch
 internal class ActionResultFlow(
   private val app: Application,
   private val scope: CoroutineScope,
+  private val proposals: ProposalCoordinator,
+  private val operationalContext: OperationalContext,
+  private val correctable: CorrectableAction,
   private val host: Host,
 ) {
   interface Host {
@@ -91,6 +104,36 @@ internal class ActionResultFlow(
       (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF))
       LocalCounters.add(LocalCounters.Key.LOCAL_EXECUTED)
     host.aiExecuted(command, result)
+  }
+
+  class Attribution(val fromAgent: Boolean, val agentRoutine: Boolean, val reportVerified: ((Observation) -> Unit)?)
+
+  /** Only the user's actions become references for the next request. Proposals use their own acknowledgement. */
+  fun attribute(command: PhoneCommand, result: PhoneActionResult, inWorkflow: Boolean): Attribution {
+    val proposal = proposals.runningProposal
+    val fromAgent = command == proposals.proposalCommand
+    val routine = proposal?.let { InstinctProposalCenter.isRoutine(it.command) } == true
+    if (!inWorkflow && !routine && fromAgent && proposal != null && OutcomeSettling.timeoutMillis(command, result) > 0) {
+      proposals.runningProposal = null
+      return Attribution(fromAgent, routine) { observation -> InstinctProposalCenter.report(app, proposal, result, observation) }
+    }
+    if (!fromAgent && !routine) operationalContext.record(command, result)
+    else if (!routine && proposal != null) {
+      InstinctProposalCenter.report(app, proposal, result)
+      if (InstinctAck.kindOf(result).final) proposals.runningProposal = null
+    }
+    return Attribution(fromAgent, routine, null)
+  }
+
+  fun remember(command: PhoneCommand, result: PhoneActionResult, inWorkflow: Boolean, attribution: Attribution,
+    historyId: String?) {
+    val userAction = !attribution.fromAgent && !attribution.agentRoutine && !inWorkflow
+    if (result.confirmation == null && result.outcome != PhoneActionOutcome.NEEDS_INPUT &&
+      (!userAction || !ActionRepeatPolicy.repeatable(command))) ActionRepeatMemory.markOther()
+    if (command !is PhoneCommand.MusicSearch) MusicLearning.clear()
+    if (userAction && result.confirmation == null && ActionCorrectionPolicy.correctable(command, result.outcome)) {
+      correctable.remember(command, historyId, result.modeLease?.id, result.timerId)
+    }
   }
 
   private companion object {

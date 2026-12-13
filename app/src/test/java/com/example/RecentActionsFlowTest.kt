@@ -214,7 +214,7 @@ class RecentActionsFlowTest {
     val results = PanelActionResults(app, this, generation = { generation }, card = { shown }, show = { shown = it },
       io = dispatcher, history = CoroutineScope(SupervisorJob() + dispatcher))
     val pause = PhoneCommand.Media(MediaOp.PAUSE)
-    shown = results.cardFor(pause, PhoneActionResult("Pausado.", outcome = PhoneActionOutcome.HANDOFF))
+    shown = results.present(pause, PhoneActionResult("Pausado.", outcome = PhoneActionOutcome.HANDOFF)).card
     assertTrue("still checking", shown!!.verifying)
     runCurrent()
     val journal = InstinctExecutions.journal(app)
