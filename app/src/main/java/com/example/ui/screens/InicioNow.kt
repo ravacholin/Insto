@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.theme.carbonWell
 import com.example.ui.NowStrip
 import com.example.ui.components.TimerDigits
 import com.example.ui.theme.Steel
@@ -56,7 +57,9 @@ internal fun InicioNowPanel(
   onOpen: (NowStrip.Item) -> Unit,
   modifier: Modifier = Modifier,
 ) {
-  Column(modifier.fillMaxWidth().testTag("inicio_now_panel")) {
+  // 1.82.0 (Carbon Main): each instrument is a readout sunk into the page (Carbon's well), a step apart.
+  Column(modifier.fillMaxWidth().testTag("inicio_now_panel"),
+    verticalArrangement = Arrangement.spacedBy(InicioSpacing.compact)) {
     items.forEach { item ->
       key(item.id) { Instrument(item, enabled, onAct, onOpen) }
     }
@@ -71,7 +74,9 @@ private fun Instrument(item: NowStrip.Item, enabled: Boolean, onAct: (NowStrip.I
     item.kind == NowStrip.Kind.STOPWATCH && item.since != null
   val clock = rememberSecondClock(ticking)
   val opens = InicioNow.opens(item.kind)
-  Column(Modifier.fillMaxWidth().inicioHairline().padding(top = InicioSpacing.compact).testTag("now_row")) {
+  Column(Modifier.fillMaxWidth().carbonWell(com.example.ui.theme.InstoCarbon.field)
+    .padding(start = InicioSpacing.row + InicioSpacing.inline, end = InicioSpacing.inline, top = InicioSpacing.compact)
+    .testTag("now_row")) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Column(
         Modifier.weight(1f).heightIn(min = 48.dp)

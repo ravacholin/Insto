@@ -98,6 +98,18 @@ internal object InicioText {
   fun spokenTemperature(shown: String): String =
     "Temperatura actual, " + shown.removeSuffix("°").replace('−', '-').let { if (it == "1") "1 grado" else "$it grados" }
 
+  /** 1.82.0 (Carbon Main): the masthead's date beside the clock, in mono capitals: «DOM 13 DIC». */
+  fun mastheadDate(date: LocalDate): String =
+    "${weekday(date).take(3)} ${date.dayOfMonth} ${month(date).take(3)}".uppercase(spanish)
+
+  /**
+   * 1.82.0: the masthead's context under its date, from what the page already counts: «2 EN CURSO · 1 POR DECIDIR»;
+   * «SIN PENDIENTES» when nothing runs and nothing waits. The same words, in lower case, for TalkBack.
+   */
+  fun mastheadContext(running: Int, deciding: Int): String =
+    listOfNotNull(running.takeIf { it > 0 }?.let { "$it en curso" }, deciding.takeIf { it > 0 }?.let { "$it por decidir" })
+      .joinToString(" · ").ifEmpty { "sin pendientes" }
+
   /** The line that stays under the tabs once HOY scrolls away: «Jue 10 · 28° · 2 en curso». */
   fun compactLine(date: LocalDate, temperature: String?, running: Int): String =
     listOfNotNull(dayShort(date), temperature, running.takeIf { it > 0 }?.let { "$it en curso" }).joinToString(" · ")

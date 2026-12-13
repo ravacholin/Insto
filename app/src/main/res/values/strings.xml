@@ -183,6 +183,10 @@
     <string name="dictation_finish">Terminar</string>
     <string name="dictation_discard">Descartar</string>
     <string name="dictation_close">Cerrar</string>
+    <plurals name="dictation_words">
+        <item quantity="one">%1$d palabra</item>
+        <item quantity="other">%1$d palabras</item>
+    </plurals>
     <string name="overlay_button_talk">Hablar</string>
     <string name="overlay_button_send">Enviar</string>
     <string name="overlay_button_done">Listo</string>

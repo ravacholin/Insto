@@ -7,6 +7,28 @@
 - **Cuentas en el teléfono:** «¿cuánto es 25 por 4?», «raíz cuadrada de 144», «el 15 % de 2300», «2^10» se
   resuelven al instante, sin IA ni red, y se muestran como respuesta («Cuenta»).
 
+# Insto 1.82.0
+
+Versión Android 114. Insto Carbon 3.1: Insto Main y el transcriptor rediseñados con los fundamentos de Carbon 3.0, sin
+tokens ni componentes nuevos. Sin cambios de comportamiento: mismas acciones, destinos, permisos y `testTag`; los
+motores de transcripción, el enrutamiento, Slack y el Dot no cambian. Detalle en [`docs/CARBON.md`](../CARBON.md)
+(«Carbon Main» y «Carbon Dictation») y capturas antes/después en
+[`docs/screenshots/carbon-3.1`](../screenshots/carbon-3.1/README.md).
+
+- **Cabecera de instrumento.** La hora en mono grande, la fecha corta y lo pendiente («2 EN CURSO · 1 POR DECIDIR»)
+  en una sola fila; búsqueda y Ajustes juntos en un pozo. TalkBack la lee como una frase.
+- **Navegación en el compositor.** Las cinco pestañas bajan al compositor, sobre un pozo con una placa que sigue a la
+  página; la palabra se achica antes de cortarse con letra grande. Se ocultan con el teclado y al dictar.
+- **Ritmo de profundidades.** Leyendas de sección con filete e índice; AHORA en pozos, decisiones y última respuesta
+  en placas, estados vacíos en un pozo con guion. El estado del compositor pasa a la fila de herramientas y el
+  compositor queda más bajo.
+- **Carbon Dictation.** En Main el dictado toma la página: el texto manda (22 sp, interlínea 1,5), se captura en un
+  pozo con la traza de la voz real y una cabeza de escritura, lo provisional va aparte en cursiva, y al terminar el
+  pozo se disuelve y el texto queda en la placa para revisar. «Terminar» es la acción principal; el primer destino
+  también. Conteo de palabras, edición en pozo, «IA» con el texto atenuado y una línea de luz, falla con barra roja y
+  la frase de recuperación.
+- **Movimiento.** Transiciones según el perfil Carbon; con movimiento reducido, instantáneas y la traza quieta.
+
 # Insto 1.81.0
 
 Versión Android 113. Insto Carbon 3.0: un solo sistema de diseño para toda la app. Sin cambios de comportamiento: las

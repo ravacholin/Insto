@@ -71,6 +71,8 @@ fun AssistSurface(
   onExpand: (() -> Unit)? = null,
   fullHeader: (@Composable () -> Unit)? = null,
   fullContent: (@Composable ColumnScope.() -> Unit)? = null,
+  /** 1.82.0: Insto Main's sections track, docked on the composer's slab ([AssistOverlayScreen]'s `fullDock`). */
+  fullDock: (@Composable () -> Unit)? = null,
 ) {
   val context = LocalContext.current
   val activity = context as? ComponentActivity
@@ -255,6 +257,7 @@ fun AssistSurface(
       onExpand = onExpand,
       fullHeader = fullHeader,
       fullContent = fullContent,
+      fullDock = fullDock,
       dictation = dictation,
       onDictation = {
         hasMic.value = hasMicrophonePermission(context)

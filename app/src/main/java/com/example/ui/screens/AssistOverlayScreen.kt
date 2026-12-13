@@ -250,6 +250,11 @@ fun AssistOverlayScreen(
   onExpand: (() -> Unit)? = null,
   fullHeader: (@Composable () -> Unit)? = null,
   fullContent: (@Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit)? = null,
+  /**
+   * 1.82.0 (Carbon Main): what Insto Main docks at the top of its composer's slab (the sections' track), so the
+   * navigation and the request are one piece, like the pill. Null: nothing.
+   */
+  fullDock: (@Composable () -> Unit)? = null,
   /** Dictado: the pencil's continuous transcription, its text and its state ([com.example.speech.DictationController]). */
   dictation: com.example.speech.DictationController.State = com.example.speech.DictationController.State(),
   /** The pencil: starts a dictation, or ends the one in progress. */
@@ -334,6 +339,8 @@ fun AssistOverlayScreen(
   // One readable phase for the whole panel (display only), and one touch per phase change: a tick when listening
   // starts, a double one when it ends well, a long one on an error. The view's haptics honour the system setting.
   val phase = assistPhase(state)
+  // 1.82.0 (Carbon Dictation): a dictation on screen. In Insto Main it takes the page above the composer.
+  val dictationShown = dictation.phase != com.example.speech.DictationController.Phase.OFF || dictation.error != null
   // 1.78.0, Carbon Alive: the same phase, told apart where it matters: sending to the agent is not executing, and a
   // result is confirmed, unconfirmed or failed by its card's verdict. Read from what the state already says.
   val activity = carbonActivity(state, phase)
@@ -393,7 +400,7 @@ fun AssistOverlayScreen(
   LaunchedEffect(Unit) { assembled = true }
   fun Modifier.block(index: Int): Modifier = if (assemble) revealIn(index) else this
   // Suggestions at one touch (learned phrases, the history, examples), only with nothing else going on.
-  val suggesting = idleControls && (full || state.recent == null) && !state.screenshotSelected && state.instinctChoice == null &&
+  val suggesting = idleControls && !(full && dictationShown) && (full || state.recent == null) && !state.screenshotSelected && state.instinctChoice == null &&
     !state.needsConfirmation && !state.workflowActive && state.text.isBlank()
   val hasNotices = setupItems.isNotEmpty() || state.proposalsWaiting > 0 || autoSendNotice != null
   // 1.74.0: notices, an error, an audio to retry or a request kept for later are something on it: the question steps aside.
@@ -551,7 +558,26 @@ fun AssistOverlayScreen(
 
         // Everything transient sits here, above the fixed input row. Its edges fade while there is more (1.42.0).
         // Inicio (1.63.0): its sections take the room the screen gives, above the request's own content.
-        if (full && fullContent != null) Column(Modifier.weight(1f)) { fullContent() }
+        // 1.82.0 (Carbon Dictation): while a dictation is on screen, Insto Main's page is the transcriber; the sections
+        // come back when it closes. The two cross on the house curve (in place with reduced motion).
+        if (full && fullContent != null) androidx.compose.animation.AnimatedContent(
+          targetState = dictationShown,
+          modifier = Modifier.weight(1f).fillMaxWidth(),
+          transitionSpec = {
+            if (reducedMotion) EnterTransition.None togetherWith ExitTransition.None
+            else (fadeIn(tween(InstoMotion.Medium, delayMillis = InstoMotion.Short / 2)) +
+              slideInVertically(tween(InstoMotion.Medium, easing = InstoMotion.Emphasized)) { it / 12 }) togetherWith
+              (fadeOut(tween(InstoMotion.Short, easing = InstoMotion.Exit)) +
+                slideOutVertically(tween(InstoMotion.Short, easing = InstoMotion.Exit)) { -it / 24 })
+          },
+          label = "inicio_dictation_page",
+        ) { dictating ->
+          if (dictating) Column(Modifier.fillMaxSize().padding(top = 4.dp)) {
+            DictationCard(dictation, onFinish = onDictation, onClose = onCloseDictation, onEdit = onEditDictation,
+              onRewrite = onRewriteDictation, onUndo = onUndoDictation, onDestination = onDictationDestination,
+              expanded = true, modifier = Modifier.weight(1f))
+          } else Column(Modifier.fillMaxSize()) { fullContent() }
+        }
         val contentScroll = rememberScrollState()
         // 1.66.0, Insto Main's consultation: a long answer or result may take up to 70 % of the screen instead of
         // 360 dp. Decided by what is shown, never by typing, so the field does not jump while the person writes.
@@ -629,7 +655,8 @@ fun AssistOverlayScreen(
 
           ContextUnderstanding(state, extras, enabled = !busy)
 
-          if (hasNotices) {
+          // 1.82.0: while a dictation has Main's page, the notices wait (they come back when it closes).
+          if (hasNotices && !(full && dictationShown)) {
             NoticesStrip(
               setupItems = setupItems,
               proposalsWaiting = state.proposalsWaiting,
@@ -720,7 +747,9 @@ fun AssistOverlayScreen(
           }
           // 1.74.0: in the pill they sit at the bottom, beside the microphone ([InputRow]).
           if (suggesting && full) {
+            // 1.82.0 (Carbon Main): the pill's editorial suggestions (a kicker over the phrase), not chips.
             SuggestionsRow(
+              quiet = true,
               examples = state.examples.ifEmpty { com.example.ui.LiveExamples.fallback },
               onOpenCatalog = extras.onOpenCatalog,
               learnedPhrases = learnedPhrases,
@@ -806,7 +835,12 @@ fun AssistOverlayScreen(
           }
         }
 
-        if (!compactNotices) statusSpace()
+        // 1.82.0 (Carbon Main): at rest or typing, Insto Main's composer already says its state over the field; the
+        // same sentence above it was said twice. Anything else (a phase, a status, a card, an error) still shows.
+        val quietStatus = full && hasAudioPermission && phase == null && state.status == null && state.error == null &&
+          !showsResult(state) && shownAnswer(state) == null && shownNotes(state) == null && !state.followUp &&
+          (state.mode == FloatingMode.IDLE || state.mode == FloatingMode.TYPING)
+        if (!compactNotices && !quietStatus) statusSpace()
 
         // 1.77.0, Insto Carbon in Inicio: the composer is the pill docked to the bottom edge: a graphite plate with the
         // pill's upper corners, the field cut into it and the kinetic microphone. In the pill this column changes
@@ -853,15 +887,20 @@ fun AssistOverlayScreen(
           }.padding(top = 8.dp) else Modifier,
           verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+          // 1.82.0 (Carbon Main): the sections' track rides on the slab, above the request.
+          if (full && fullDock != null && !dictationShown) Box(Modifier.block(2)) { fullDock() }
           if (textFocused && (listening || recording)) {
             Text(stringResource(R.string.overlay_type_or_speak), color = colors.onSurfaceVariant,
               style = MaterialTheme.typography.labelSmall)
           }
           // 1.66.0: Insto Main's composer says its state in one mono word over the field, with the voice's waveform.
-          if (full) InicioComposerLine(
-            ComposerState.of(phase, typed = state.text.isNotBlank(), focused = textFocused),
-            level = { floatingLevel?.value ?: state.amplitude }, reduced = reducedMotion,
-            modifier = Modifier.block(2))
+          // 1.82.0 (Carbon Main): the composer says its state in the tool row, between the tools and the microphone
+          // (see [InputRow]'s status); while the dictation has the page, its head says it and the row is quiet.
+          val composerLine: (@Composable () -> Unit)? = if (full && !dictationShown) ({
+            InicioComposerLine(
+              ComposerState.of(phase, typed = state.text.isNotBlank(), focused = textFocused),
+              level = { floatingLevel?.value ?: state.amplitude }, reduced = reducedMotion, activity = activity)
+          }) else null
           // Always there: the keyboard is never taken away.
           // 1.42.0: Insto's own field (Material's outlined field, built the same way) whose outline traces itself on focus.
           run {
@@ -910,7 +949,7 @@ fun AssistOverlayScreen(
             }
           }
 
-          if (dictation.phase != com.example.speech.DictationController.Phase.OFF || dictation.error != null) {
+          if (dictationShown && !full) {
             DictationCard(dictation, onFinish = onDictation, onClose = onCloseDictation, onEdit = onEditDictation,
               onRewrite = onRewriteDictation, onUndo = onUndoDictation, onDestination = onDictationDestination)
           }
@@ -940,6 +979,7 @@ fun AssistOverlayScreen(
             successKey = successKey,
             errorKey = errorKey,
             suggestions = pillSuggestions.takeUnless { compactNotices },
+            status = composerLine,
           )
         }
       }
@@ -1804,6 +1844,8 @@ private fun InputRow(
   micLevel: androidx.compose.runtime.State<Float>? = null,
   successKey: Any? = null,
   errorKey: Any? = null,
+  /** 1.82.0 (Carbon Main): Insto Main's state line, in the room between the tools and the circle. */
+  status: (@Composable () -> Unit)? = null,
 ) {
   val micEnabled = !busy && !recording && !listening && state.attachment == null && !dictating
   // The microphone becomes «Enviar» once there is written text.
@@ -1850,7 +1892,8 @@ private fun InputRow(
               tint = if (dictating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
           }
         }
-        Spacer(Modifier.weight(1f))
+        if (status != null) Box(Modifier.weight(1f).padding(horizontal = 8.dp)) { status() }
+        else Spacer(Modifier.weight(1f))
         if (state.mode == FloatingMode.SENDING) {
           TextButton(onClick = onCancelBusy, modifier = Modifier.height(48.dp).testTag("overlay_cancel_busy")) {
             Text(stringResource(R.string.overlay_cancel_busy), color = MaterialTheme.colorScheme.onSurfaceVariant)

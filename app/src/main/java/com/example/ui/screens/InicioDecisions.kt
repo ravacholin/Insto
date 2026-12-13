@@ -47,6 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import com.example.ui.theme.carbonPlate
 import com.example.phone.InstinctExecutionJournal
 import com.example.phone.InstinctProposalCenter
 import com.example.phone.InstinctQuestionNotifications
@@ -338,7 +340,9 @@ private fun DecisionRow(decision: Decision, changed: () -> Unit, onSwiped: () ->
     if (reduced) invert.snapTo(if (armed) 1f else 0f)
     else invert.animateTo(if (armed) 1f else 0f, tween(InstoMotion.Short, easing = InstoMotion.Emphasized))
   }
-  Box(Modifier.fillMaxWidth().onSizeChanged { width = it.width }
+  // 1.82.0 (Carbon Main): a decision is taken by the finger, so it is a raised plate (Carbon's interactive plate: top
+  // light, contact edge), a step from the next; the swipe band sits under it in the same cut.
+  Box(Modifier.fillMaxWidth().padding(bottom = InicioSpacing.compact).onSizeChanged { width = it.width }
     .semantics {
       if (discard != null) customActions = listOf(CustomAccessibilityAction(DISCARD) {
         perform(discard.second, after = { if (swipe) onSwiped() })
@@ -347,7 +351,7 @@ private fun DecisionRow(decision: Decision, changed: () -> Unit, onSwiped: () ->
     }) {
     // 1.78.0: under the row, «Descartar» inverts (Paper, Ink letters) once the swipe would discard, with a touch at the
     // threshold each way; the row resists past half its width and settles back on the profile's spring.
-    if (swipe) Box(Modifier.matchParentSize().drawBehind {
+    if (swipe) Box(Modifier.matchParentSize().clip(com.example.ui.theme.InstoCarbon.card).drawBehind {
         drawRect(androidx.compose.ui.graphics.lerp(Graphite, com.example.ui.theme.Paper, invert.value))
       }.clearAndSetSemantics {},
       contentAlignment = Alignment.CenterEnd) {
@@ -358,9 +362,8 @@ private fun DecisionRow(decision: Decision, changed: () -> Unit, onSwiped: () ->
     // 1.65.0: flat, over a hairline in Iron; the main action keeps its Paper fill, the rest is plain text.
     Column(Modifier.fillMaxWidth()
       .offset { IntOffset(offset.value.roundToInt(), 0) }
-      .background(colors.background)
-      .inicioHairline()
-      .padding(vertical = InicioSpacing.row)
+      .carbonPlate(com.example.ui.theme.InstoCarbon.card, interactive = true)
+      .padding(horizontal = InicioSpacing.row + InicioSpacing.inline, vertical = InicioSpacing.row)
       .then(if (discard == null || !swipe) Modifier else Modifier.pointerInput(decision.id, reduced) {
         detectHorizontalDragGestures(
           onDragStart = { view.playHapticNow(com.example.ui.PhaseHaptic.DRAG) },

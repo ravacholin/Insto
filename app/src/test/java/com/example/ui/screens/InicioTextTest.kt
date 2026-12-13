@@ -126,4 +126,12 @@ class InicioTextTest {
     assertEquals("+ 3 ejecuciones", InicioText.runsToggle(3, expanded = false))
     assertEquals("− ocultar", InicioText.runsToggle(3, expanded = true))
   }
+
+  @Test fun mastheadSaysTheDateShortAndWhatIsPending() {
+    assertEquals("DOM 13 DIC", InicioText.mastheadDate(LocalDate.of(2026, 12, 13)))
+    assertEquals("sin pendientes", InicioText.mastheadContext(0, 0))
+    assertEquals("2 en curso", InicioText.mastheadContext(2, 0))
+    assertEquals("2 en curso · 1 por decidir", InicioText.mastheadContext(2, 1))
+    assertEquals("1 por decidir", InicioText.mastheadContext(0, 1))
+  }
 }
