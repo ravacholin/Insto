@@ -31,8 +31,21 @@ enum class CarbonActivity(
   SENDING(null, true),
   /** Insto waits for the person: a confirmation, a choice, a step of a routine. */
   AWAITING("Esperando tu respuesta", true),
-  /** It ran; Android is being asked whether it happened («Comprobando…»). */
+  /**
+   * Evidence is being looked for: it ran and Android is being asked («Comprobando…»), a health check is running, or a
+   * request's thread is being read for the agent's answer.
+   */
   VERIFYING("Comprobando", true),
+  /**
+   * 1.81.0: handed over and acknowledged by the transport (Slack accepted the request), and nothing more can be seen
+   * from here. Not done, not confirmed: the point left the ring and rests above it.
+   */
+  DELIVERED("Entregado", false),
+  /**
+   * 1.81.0: the other side answered (a message of the agent in the request's thread). An answer is not proof that the
+   * task was done, so it is never drawn as [CONFIRMED]: a ring with a point inside, still.
+   */
+  REPLIED("Respuesta detectada", false),
   /** Android confirmed it. */
   CONFIRMED("Confirmado", false),
   /** Handed to an app, or the evidence was not enough: not confirmed, not failed. */
@@ -83,7 +96,7 @@ enum class CarbonActivity(
       next == previous -> null
       next == ERROR -> PhaseHaptic.LONG
       next == CONFIRMED -> PhaseHaptic.DOUBLE
-      next == UNCERTAIN -> PhaseHaptic.TICK
+      next == UNCERTAIN || next == REPLIED -> PhaseHaptic.TICK
       next == LISTENING -> PhaseHaptic.TICK
       else -> null
     }
@@ -106,6 +119,51 @@ enum class CarbonActivity(
       item.stale -> UNCERTAIN
       item.kind == NowStrip.Kind.OUTBOX -> SENDING
       else -> null
+    }
+
+    /**
+     * 1.81.0: a request followed to the agent ([com.example.phone.DotTrackState]), one form per state: waiting in the
+     * queue or on its way is [SENDING] (as AHORA's outbox row), accepted by Slack is [DELIVERED], its thread read with
+     * no answer yet is [VERIFYING], an answer of the agent is [REPLIED] (never [CONFIRMED]: an answer does not prove the
+     * task), a doubtful send is [UNCERTAIN] and a refused one [ERROR].
+     */
+    fun ofDot(state: com.example.phone.DotTrackState): CarbonActivity = when (state) {
+      com.example.phone.DotTrackState.QUEUED, com.example.phone.DotTrackState.SENDING -> SENDING
+      com.example.phone.DotTrackState.DELIVERED -> DELIVERED
+      com.example.phone.DotTrackState.AWAITING_REPLY -> VERIFYING
+      com.example.phone.DotTrackState.REPLIED -> REPLIED
+      com.example.phone.DotTrackState.UNCERTAIN -> UNCERTAIN
+      com.example.phone.DotTrackState.FAILED -> ERROR
+    }
+
+    /**
+     * 1.81.0: a function in the Centro de salud. Only a check that passed is [CONFIRMED]; available but unchecked,
+     * limited or without a current check is [UNCERTAIN]; a problem is [ERROR]; what the person turned off or the phone
+     * cannot do draws nothing ([AVAILABLE]). [checking]: a check of it is running now ([VERIFYING]).
+     */
+    internal fun ofHealth(state: com.example.phone.HealthState, checking: Boolean = false): CarbonActivity = when {
+      checking -> VERIFYING
+      state == com.example.phone.HealthState.VERIFIED -> CONFIRMED
+      state == com.example.phone.HealthState.OFF || state == com.example.phone.HealthState.UNSUPPORTED -> AVAILABLE
+      state.isProblem -> ERROR
+      else -> UNCERTAIN
+    }
+
+    /**
+     * 1.81.0: the dictation card. The microphone open is [LISTENING]; phrases still being written, recovered or the last
+     * ones while it finishes are [TRANSCRIBING]; «IA» reworking the text is [INTERPRETING]. Once done, a dictation with
+     * phrases that could not be recovered is [UNCERTAIN] (the text is partial), an error with no text is [ERROR], and a
+     * complete one draws nothing: a dictation is not an action, there is nothing to confirm.
+     */
+    fun ofDictation(state: com.example.speech.DictationController.State): CarbonActivity = when {
+      state.rewriting -> INTERPRETING
+      state.phase == com.example.speech.DictationController.Phase.LISTENING ->
+        if (state.recovering > 0 || (state.pending > 0 && !state.hearing)) TRANSCRIBING else LISTENING
+      state.phase == com.example.speech.DictationController.Phase.FINISHING -> TRANSCRIBING
+      state.phase == com.example.speech.DictationController.Phase.OFF -> AVAILABLE
+      state.incomplete || state.failed > 0 -> if (state.text.isBlank()) ERROR else UNCERTAIN
+      state.error != null && state.text.isBlank() -> ERROR
+      else -> AVAILABLE
     }
   }
 }
