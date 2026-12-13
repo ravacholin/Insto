@@ -10,7 +10,8 @@ import com.example.alarmvoice.AlarmVolumeDucker
  * Separate opt-in from media access. Content is queried for an explicit notification intent. Since 1.67.0, with the
  * switch «Recibir órdenes» on, a notification from Slack is only a trigger: its package is read, never its text, and
  * Insto then reads the agent's DM through the Slack API ([DotSlackInbox]). With that switch off a posted notification
- * is not read at all.
+ * is not read at all. 1.79.0: with «Responder WhatsApp desde Insto» on, a WhatsApp notification's conversation title
+ * and reply action are kept in memory to answer it ([WhatsAppReplyStore]); its messages are never read.
  */
 class NotificationAccessService : NotificationListenerService() {
   /** The phone's state for the agent (1.16.0): system changes signal a publication; nothing is read from notifications. */
@@ -36,6 +37,11 @@ class NotificationAccessService : NotificationListenerService() {
     // With its switch off nothing runs; on, only the package is read first, and only a known clock's category,
     // structural flags and action titles after that.
     if (sbn != null && AlarmVoiceSettings(this).isEnabled()) runCatching { AlarmVoiceCoordinator.onPosted(this, sbn) }
+    // «Responder WhatsApp desde Insto» (1.79.0): its own branch. The switch is checked first and the package next; off,
+    // nothing of a WhatsApp notification is read. On, only its conversation title, group flags and reply action are
+    // kept, in memory ([WhatsAppReplyStore]); never the messages' text.
+    if (sbn != null && WhatsAppReplySettings.isEnabled(this) && sbn.packageName in WhatsAppReplyStore.PACKAGES)
+      runCatching { WhatsAppReplyStore.shared.capture(AndroidReplyNotifications.of(sbn, this), enabled = true) }
     // Checked before touching the notification: with the switch off nothing of it is read.
     if (sbn == null || !InstinctProposalSettings(this).isEnabled()) return
     // Only the package: a Slack notification wakes the Slack reader; its title and text are never read.
@@ -45,6 +51,8 @@ class NotificationAccessService : NotificationListenerService() {
   override fun onNotificationRemoved(sbn: StatusBarNotification?) {
     // Only compares the key with the ringing alarm kept in memory; nothing of the notification is read.
     val key = sbn?.key ?: return
+    if (WhatsAppReplySettings.enabledNow && sbn.packageName in WhatsAppReplyStore.PACKAGES)
+      runCatching { WhatsAppReplyStore.shared.removed(AndroidReplyNotifications.conversation(sbn)) }
     if (AlarmVoiceCoordinator.active != null) runCatching { AlarmVoiceCoordinator.onRemoved(this, key) }
   }
 

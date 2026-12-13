@@ -241,14 +241,15 @@ object SemanticCommandGuard {
     is PhoneCommand.Platform -> when {
       command.action !in messageActions -> emptyList()
       // A recipient by name must be the one the user said, never one the provider proposed.
-      command.action == PlatformAction.MESSAGE_SEND && command.argument?.let(PhoneNumbers::canonical) == null ->
+      (command.action == PlatformAction.MESSAGE_SEND || command.action == PlatformAction.MESSAGE_REPLY) &&
+        command.argument?.let(PhoneNumbers::canonical) == null ->
         listOfNotNull(command.argument, command.content)
       else -> listOfNotNull(command.content)
     }
     else -> emptyList()
   }
 
-  private val messageActions = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.TEXT_SHARE)
+  private val messageActions = setOf(PlatformAction.MESSAGE_SEND, PlatformAction.MESSAGE_REPLY, PlatformAction.TEXT_SHARE)
 
   /** Calendar and weather queries carry their own validated time structure. */
   private fun opaqueTemporal(command: PhoneCommand): Boolean = command is PhoneCommand.Platform &&

@@ -42,6 +42,7 @@ internal class PlatformActionExecutor(private val context: Context) {
           else PhoneActionResult("Solicitud de envío entregada a WhatsApp. Revisá allí el resultado.",outcome=PhoneActionOutcome.HANDOFF)
         }
       }
+      PlatformAction.MESSAGE_REPLY -> reply(command, confirmed, canLaunch)
       PlatformAction.CAPTURE_PHOTO,PlatformAction.CAPTURE_VIDEO,PlatformAction.CAPTURE_AUDIO -> localActivity(command,CaptureActionActivity::class.java)
       PlatformAction.FILE_OPEN,PlatformAction.FILE_SEARCH,PlatformAction.FILE_SHARE,PlatformAction.FILE_RENAME,PlatformAction.FILE_COPY,PlatformAction.FILE_MOVE,PlatformAction.FILE_DELETE -> localActivity(command,FileActionActivity::class.java)
       PlatformAction.CALENDAR_QUERY,PlatformAction.CALENDAR_UPDATE,PlatformAction.CALENDAR_DELETE -> localActivity(command,CalendarActionActivity::class.java)
@@ -198,6 +199,21 @@ internal class PlatformActionExecutor(private val context: Context) {
   private fun localActivity(command:PhoneCommand.Platform,type:Class<out LocalActionActivity>):PhoneActionResult = handoff(
     Intent(context,type).putExtra(LocalActionActivity.EXTRA_COMMAND,PhoneCommandCodec.encode(command).toString()),
     "Pedido abierto en Insto para resolver permisos, seleccionar el recurso y revisar la operación. El resultado se informa allí.")
+
+  /**
+   * «Respondele a X» (1.79.0): X's live notification when the setting is on and one fits, else the usual WhatsApp send.
+   * Matching is local: the name as said and, through [ContactMemory], the contact a nickname stands for.
+   */
+  private fun reply(command:PhoneCommand.Platform,confirmed:Boolean,canLaunch:()->Boolean):PhoneActionResult {
+    val entry=if(WhatsAppReplySettings.isEnabled(context)) {
+      val names=runCatching {
+        (AndroidContactMemoryAccess(context).lookup(command.argument!!) as? AndroidContactMemoryAccess.Lookup.Found)?.entry?.name
+      }.getOrNull()
+      WhatsAppReplyStore.shared.find(command.argument!!,listOfNotNull(names))
+    } else null
+    if(!confirmed) return WhatsAppReplyExecution.prepare(command,entry) ?: execute(WhatsAppReplyExecution.fallback(command),false,canLaunch)
+    return WhatsAppReplyExecution.send(command,entry)
+  }
 
   private fun whatsappContact(command:PhoneCommand.Platform):PhoneActionResult {
     if(context.checkSelfPermission(Manifest.permission.READ_CONTACTS)!=PackageManager.PERMISSION_GRANTED)

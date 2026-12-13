@@ -158,6 +158,11 @@
     </plurals>
     <string name="dictation_copy">Copiar</string>
     <string name="dictation_copied">Texto copiado</string>
+    <string name="dictation_send">Mandar a…</string>
+    <string name="dictation_note">Nota</string>
+    <string name="dictation_agent">Al %1$s</string>
+    <string name="dictation_reply">Responder a %1$s</string>
+    <string name="dictation_reply_title">Respuesta a %1$s</string>
     <string name="dictation_edit">Editar</string>
     <string name="dictation_edit_save">Guardar</string>
     <string name="dictation_edit_cancel">Cancelar</string>

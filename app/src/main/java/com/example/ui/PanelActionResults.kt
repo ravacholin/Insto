@@ -303,6 +303,9 @@ internal class PanelActionResults(
         ?.let { card.copy(timerId = it) } ?: card
       is PhoneCommand.TimerControl -> command.id.takeIf { it.isNotBlank() && command.operation != com.example.phone.TimerOp.CANCEL &&
         observation.verdict != OutcomeVerdict.NOT_ACHIEVED }?.let { card.copy(timerId = it) } ?: card
+      // 1.79.0: a direct reply that may not have left offers the usual WhatsApp send, one touch and confirmed again.
+      is PhoneCommand.Platform -> com.example.phone.WhatsAppReplyExecution.recovery(command, result)
+        ?.let { card.copy(actions = listOf(it)) } ?: card
       else -> card
     }
 

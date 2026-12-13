@@ -225,6 +225,9 @@ internal class NotesPanel(
     }
   }
 
+  /** «Nota» on a finished dictation (1.79.0): the text as a note, with the notes card and its «Deshacer». */
+  fun saveNote(text: String) = run(NotesCommand.AddNote(NotesBook.clean(text, NotesBook.MAX_NOTE_CHARS)))
+
   /** A new request: what waited goes. */
   fun forget() {
     pendingShare = null

@@ -120,8 +120,16 @@ class CorrectableAction(
   /** Milliseconds since the action ran (a timer's elapsed time); null when nothing is correctable. */
   @Synchronized fun elapsed(): Long? = current()?.let { clock() - it.at }
 
-  /** A new request: a correction keeps the entry until it runs, any other request ends it. */
-  @Synchronized fun newRequest(isCorrection: Boolean) { if (!isCorrection) entry = null }
+  /** The entry as it is now, without its time check: what a turn starts with ([newRequest]'s [seen]). */
+  @Synchronized fun snapshot(): Entry? = entry
+
+  /**
+   * A request ended: a correction keeps the entry, any other request ends it. With [seen] (the entry when the request
+   * began), an entry remembered during the request is a new action and stays.
+   */
+  @Synchronized fun newRequest(isCorrection: Boolean, seen: Entry? = entry) {
+    if (!isCorrection && entry === seen) entry = null
+  }
 
   @Synchronized fun clear() { entry = null }
 

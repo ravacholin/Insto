@@ -137,6 +137,8 @@ object BackupInventory {
     f("alarm-voice-log.txt", Class.HISTORY, null, "registro local de la función: detectada, estrategia, cómo terminó"),
     Item("vosk", Kind.DIRECTORY, Class.DEVICE_BOUND, null, "modelo de voz de Vosk descargado; se baja de nuevo en cada teléfono"),
     // Instinct
+    f("whatsapp-reply-enabled", Class.DEVICE_BOUND, null, "«Responder WhatsApp desde Insto»: se activa a mano en cada teléfono"),
+    Item("dictation-destination", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "último destino elegido para un dictado (solo su nombre)"),
     f("instinct-proposals-enabled", Class.CONFIG, BackupCategory.INSTINCT, "«Recibir órdenes»: se restaura apagado y se pide reactivar"),
     f("instinct-proposals-reply-mode", Class.CONFIG, BackupCategory.INSTINCT, "«Responderle al agente»"),
     f("instinct-proposals-ack-channel", Class.CONFIG, BackupCategory.INSTINCT, "canal de estados y acuses"),

@@ -4,7 +4,11 @@ La auditoría de `d054bea` (PR #259 a #263) propuso cinco etapas. El seguimiento
 reorganiza el trabajo en siete PR independientes y secuenciales, cada uno desde `main` actualizado.
 Cada etapa verifica la baseline, las pruebas, la compilación y lint antes de integrarse.
 
-| Etapa | Tema | Estado |
+**Histórica.** Esta tabla es el plan original de cinco etapas, con el estado que tenía al abrirse el primer PR. Quedó
+reemplazada por la secuencia de siete etapas de [Continuación desde el PR #273](#continuación-desde-el-pr-273); sus
+«este PR» y «pendiente» ya no describen el estado actual.
+
+| Etapa (plan original) | Tema | Estado al abrir el primer PR |
 | --- | --- | --- |
 | 1 | Prevención de regresiones: baseline del nivel informativo, triage, pruebas de la pill, benchmarks, promociones | este PR |
 | 2 | Robustez de la ejecución: `dispatchBackgroundAction()`, `ActionExecutionLedger`, `PanelHistory`, `ActionResources` | pendiente |
@@ -155,3 +159,24 @@ determinista pasa de 2.806 a 2.811 casos y la baseline de `advisory` se mantiene
   generación de la sesión.
 - Las respuestas internas, la enseñanza de frases y las repeticiones habladas conservan sus recorridos locales.
   El ViewModel coordina los cambios de interfaz y las confirmaciones y usa el ejecutor existente.
+
+## Arreglos posteriores a la etapa 6
+
+Sobre `2a03da1` (merge del #286), en 1.79.0:
+
+- **A1. Léxico único de sí/no.** `phone/ReplyLexicon.kt` clasifica un turno normalizado como sí, no o ninguno.
+  Acepta combinaciones cortas («sí, dale», «dale sí», «sí, mandalo», «no, dejalo») y devuelve null ante una mezcla o
+  contenido nuevo («sí, pero a las 9»). Las respuestas a consultas, recordatorios, acciones y secuencias lo usan
+  con sus particularidades: «guardalo» solo vale para recordatorios y «listo» nunca confirma una secuencia, solo la
+  continúa. `cancelsWorkflow` usa el mismo «no» con algo pendiente. «Cancelar», «dejalo» y «olvidalo» solos siguen
+  cancelando siempre.
+- **A2. Pedidos nuevos con opciones abiertas.** `freshLead` ya no incluye «instinct». Suma «dot», el nombre visible
+  del agente (leído de memoria, sin I/O) y los imperativos rioplatenses comunes, con y sin enclíticos. Un número o
+  un ordinal sigue eligiendo una opción. «Para» solo cuenta como «pará» («pará la música»), no como preposición.
+  `correctionLead` toma «a la/a las» solo con una hora o una franja del día. Una frase como «a la casa de mamá
+  cómo llego» ya no edita un borrador abierto.
+- **A3. Fin del turno en un solo lugar.** `correction()` es pura. `RequestRoutingCoordinator.closingTurn` envuelve
+  cada turno del panel (texto y voz) y, en un `finally`, termina la última acción corregible salvo que el turno
+  haya sido su corrección. Una acción ejecutada durante el turno queda como la nueva corregible. Un «mejor a las 9»
+  posterior a una salida temprana ya no corrige una acción vieja. La ventana de tiempo y el vínculo con
+  `historyId`, `leaseId` y `timerId` no cambian.

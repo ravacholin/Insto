@@ -36,8 +36,41 @@ class DictationController(
   private val pollMillis: Long = POLL_MILLIS,
   /** «IA»: the finished text reworked by a model following the person's instruction ([DictationRewriter]). */
   private val rewriter: (suspend (text: String, instruction: String) -> DictationRewriter.Outcome)? = null,
+  /** Where the last finished dictation went, shown first next time ([Destination]). */
+  private val destinations: DestinationMemory = DestinationMemory.InMemory(),
 ) {
   enum class Phase { OFF, LISTENING, FINISHING, DONE }
+
+  /**
+   * Where a finished dictation goes (1.79.0): «Mandar a…» (WhatsApp, always confirmed), «Nota», «Al Dot» (the agent's
+   * channel) and «Copiar», the only one that touches the clipboard. [REPLY]: the answer to «respondele a X», only for a
+   * dictation started for it.
+   */
+  enum class Destination { SEND, NOTE, AGENT, COPY, REPLY;
+    companion object {
+      /** The order without a last destination. */
+      val DEFAULT = listOf(SEND, NOTE, AGENT, COPY)
+    }
+  }
+
+  /** Remembers the last destination used. Small and local; the text itself is never stored here. */
+  interface DestinationMemory {
+    fun read(): Destination?
+    fun write(destination: Destination)
+
+    class InMemory(private var last: Destination? = null) : DestinationMemory {
+      override fun read() = last
+      override fun write(destination: Destination) { last = destination }
+    }
+  }
+
+  /**
+   * A destination chosen for the text on screen at that moment. It stays valid only while that same text is shown:
+   * an edit, an «IA» answer, an undo, a new dictation or a close invalidates it ([isCurrent]), so a late rewrite never
+   * changes what is about to be sent.
+   */
+  data class Delivery(val destination: Destination, val text: String, val replyTo: String?,
+    internal val generation: Int, internal val revision: Int)
 
   data class State(
     val phase: Phase = Phase.OFF,
@@ -56,10 +89,23 @@ class DictationController(
     val previous: String? = null,
     /** Why «IA» could not work the text; the text is untouched. */
     val rewriteError: String? = null,
+    /** «Respondele a X» without a text: the dictation is the answer to X («Respuesta a X»). */
+    val replyTo: String? = null,
+    /** The last destination used, shown first. */
+    val lastDestination: Destination? = null,
   ) {
     val active: Boolean get() = phase == Phase.LISTENING || phase == Phase.FINISHING
     /** The finished text can be edited, reworked with «IA» or restored. */
     val editable: Boolean get() = phase == Phase.DONE && !rewriting
+
+    /** The destination chips: only for a finished text, never while «IA» works. */
+    val choosable: Boolean get() = editable && text.isNotBlank()
+
+    /** The chips in order: the reply first when there is one, then the last one used, then the usual order. */
+    val destinations: List<Destination> get() {
+      val usual = listOfNotNull(lastDestination?.takeIf { it != Destination.REPLY }) + Destination.DEFAULT
+      return (listOfNotNull(Destination.REPLY.takeIf { replyTo != null }) + usual).distinct()
+    }
   }
 
   private val mutableState = MutableStateFlow(State())
@@ -74,17 +120,22 @@ class DictationController(
   private var stopRequested = false
   /** Bumped by [start] and [close]: a transcription of an older dictation changes nothing. */
   private var generation = 0
+  /** Bumped by every change of the finished text (an edit, «IA», an undo): a chosen destination keeps its own text. */
+  private var revision = 0
 
-  /** Starts listening. False when the microphone could not be opened ([State.error] says so). */
-  fun start(): Boolean {
+  /**
+   * Starts listening. False when the microphone could not be opened ([State.error] says so). [replyTo]: the dictation
+   * is the answer to that person («respondele a Juan»).
+   */
+  fun start(replyTo: String? = null): Boolean {
     if (active) return true
     close()
     val dictation = generation
     if (!openMicrophone()) {
-      mutableState.value = State(error = MICROPHONE_UNAVAILABLE)
+      mutableState.value = State(error = MICROPHONE_UNAVAILABLE, lastDestination = destinations.read())
       return false
     }
-    mutableState.value = State(phase = Phase.LISTENING)
+    mutableState.value = State(phase = Phase.LISTENING, replyTo = replyTo, lastDestination = destinations.read())
     loop = scope.launch { listen(dictation) }
     return true
   }
@@ -111,7 +162,27 @@ class DictationController(
     nextPhrase = 0
     stopRequested = false
     if (owned) capture.cancel()
-    mutableState.value = State()
+    mutableState.value = State(lastDestination = destinations.read())
+  }
+
+  /**
+   * The person chose where the finished text goes: the text on screen now. Null while it cannot go (not finished,
+   * «IA» working, nothing written). [REPLY][Destination.REPLY] only for a dictation started as an answer.
+   */
+  fun choose(destination: Destination): Delivery? {
+    val now = mutableState.value
+    if (!now.choosable) return null
+    if (destination == Destination.REPLY && now.replyTo == null) return null
+    if (destination != Destination.REPLY) destinations.write(destination)
+    mutableState.value = now.copy(lastDestination = destinations.read())
+    return Delivery(destination, now.text, now.replyTo, generation, revision)
+  }
+
+  /** Whether [delivery] still holds the text on screen: same dictation, no edit, «IA» or undo since it was chosen. */
+  fun isCurrent(delivery: Delivery): Boolean {
+    val now = mutableState.value
+    return delivery.generation == generation && delivery.revision == revision && now.phase == Phase.DONE &&
+      !now.rewriting && now.text == delivery.text
   }
 
   /** «Editar», saved: the finished text becomes [text]. Only once the dictation is done; nothing changes otherwise. */
@@ -119,6 +190,7 @@ class DictationController(
     val now = mutableState.value
     if (!now.editable) return false
     if (text == now.text) return true
+    revision++
     mutableState.value = now.copy(text = text, previous = now.text, rewriteError = null)
     return true
   }
@@ -128,6 +200,7 @@ class DictationController(
     val now = mutableState.value
     val previous = now.previous ?: return
     if (!now.editable) return
+    revision++
     mutableState.value = now.copy(text = previous, previous = null, rewriteError = null)
   }
 
@@ -145,6 +218,8 @@ class DictationController(
     }
     val dictation = generation
     val source = now.text
+    // A destination chosen before «IA» no longer holds the text on screen.
+    revision++
     mutableState.value = now.copy(rewriting = true, rewriteError = null)
     rewrite = scope.launch {
       val outcome = try {
@@ -157,8 +232,10 @@ class DictationController(
       if (dictation != generation) return@launch
       val current = mutableState.value
       mutableState.value = when (outcome) {
-        is DictationRewriter.Outcome.Done ->
+        is DictationRewriter.Outcome.Done -> {
+          revision++
           current.copy(text = outcome.text, previous = source, rewriting = false, rewriteError = null)
+        }
         is DictationRewriter.Outcome.Failed -> current.copy(rewriting = false, rewriteError = outcome.message)
       }
       rewrite = null
