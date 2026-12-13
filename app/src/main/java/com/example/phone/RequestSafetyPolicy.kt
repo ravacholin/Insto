@@ -167,7 +167,7 @@ object RequestSafetyPolicy {
       // Rioplatense forms too: «suponete que…», «imaginate…», «supongamos…».
       hypotheticalHead.containsMatchIn(s))
       return Refusal("El pedido parece una cita o una hipótesis. Indicá qué querés hacer ahora.", RejectionReason.UNSAFE_OR_HYPOTHETICAL)
-    prohibitionRefusal(text)?.let { return it }
+    commandProhibition(text)?.let { return it }
     val command = PhoneCommandParser.canonicalRequest(s)
     // «Avisale a Laura cuándo llego» (1.46.0) asks for the time of arrival: that «cuando» is not a condition.
     // «No molestar hasta que llegue a casa» (1.48.0): only that exact form, with a known condition, is not refused.
@@ -180,8 +180,10 @@ object RequestSafetyPolicy {
   }
 
   /** Commands explicitly withdrawn or forbidden. Apply before a local action or an automatic delegation. */
-  internal fun prohibitionRefusal(text: String): Refusal? {
-    if (isExplicitQuery(text) || isQuestion(text)) return null
+  internal fun prohibitionRefusal(text: String): Refusal? =
+    if (isExplicitQuery(text) || isQuestion(text)) null else commandProhibition(text)
+
+  private fun commandProhibition(text: String): Refusal? {
     if (retracts(text)) return Refusal(RETRACTED, RejectionReason.CANCELLED)
     if (onlyProhibits(text) || forbidsTheOrder(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED)
     return null
