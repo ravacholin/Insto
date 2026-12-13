@@ -127,13 +127,14 @@ internal class ChainCoordinator(
   }
 
   private fun start(commands: List<PhoneCommand>, confirmed: Boolean, repeatOf: String?) {
-    val session = session.generation
-    if (!session.lifecycle.canExecute(session.generation) || !session.lifecycle.transition(session.generation, SessionState.EXECUTING)) return
+    val generation = session.generation
+    if (!session.lifecycle.canExecute(generation) || !session.lifecycle.transition(generation, SessionState.EXECUTING)) return
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, text = "", transcript = null, error = null, status = null,
       needsConfirmation = false, confirmHold = false)
     LocalCounters.add(LocalCounters.Key.CHAIN_LOCAL)
-    execution.run(commands, confirmed, session, repeatOf) { outcome ->
-      session.lifecycle.transition(session.generation, if (outcome.failed != null) SessionState.FAILED else SessionState.COMPLETED)
+    execution.run(commands, confirmed, generation, repeatOf) { outcome ->
+      if (!session.lifecycle.isCurrent(generation)) return@run
+      session.lifecycle.transition(generation, if (outcome.failed != null) SessionState.FAILED else SessionState.COMPLETED)
       floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE)
     }
   }

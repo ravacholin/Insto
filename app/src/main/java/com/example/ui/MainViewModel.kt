@@ -227,7 +227,7 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  private val floatingPrefs get() = setup.preferences
+  private val floatingPrefs: AssistantPreferences? get() = setup.preferences
 
   /** «Mantener para confirmar» (1.49.0): the switch of Ajustes (on until the preferences are read) and the policy. */
   private fun holdFor(commands: List<PhoneCommand>): Boolean =
@@ -456,7 +456,7 @@ class MainViewModel @JvmOverloads constructor(
       { floatingState.value = it }, { sessions.transition(floatingGeneration, it) })
   }
   /** «Sugerencias según tus hábitos» (1.39.0): [HabitSuggestionsPanel]. */
-  private val habits by lazy {
+  private val habits: HabitSuggestionsPanel by lazy {
     HabitSuggestionsPanel(getApplication(), viewModelScope, enabled = { floatingPrefs?.habitSuggestions != false },
       muted = { floatingPrefs?.habitSuggestionsMuted.orEmpty() }, show = { floatingState.value = floatingState.value.copy(habits = it) })
   }
@@ -1627,7 +1627,7 @@ class MainViewModel @JvmOverloads constructor(
     vocabularyHints.invalidate()
   }
 
-  private val setup by lazy {
+  private val setup: PanelSetup by lazy {
     PanelSetup(application, viewModelScope, floatingSession, floatingState, preferencesCache, vocabularyHints,
       { habits.refresh(); contextPanel.warm() }, {
         renderStoredPlan()
