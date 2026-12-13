@@ -1,0 +1,211 @@
+package com.example.ui.screens
+
+import android.app.Application
+import android.graphics.Bitmap
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.unit.Density
+import androidx.test.core.app.ApplicationProvider
+import com.example.phone.InfoAnswer
+import com.example.speech.DictationController
+import com.example.ui.AssistSurfaceHost
+import com.example.ui.FloatingAssistantState
+import com.example.ui.FloatingMode
+import com.example.ui.MainViewModel
+import com.example.ui.NowStrip
+import com.example.ui.theme.PingAssistTheme
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Carbon 3.1's visual evidence (not part of the suite): renders Insto Main and the dictation in their real states with
+ * Robolectric's native graphics and writes PNGs to `insto.screens.out` (default build/carbon-screens/<label>).
+ * Copied into app/src/test only while capturing; see docs/screenshots/carbon-3.1/README.md.
+ */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
+open class CarbonScreensCapture(private val variant: String, private val fontScale: Float) {
+  protected open val size: String = ""
+  companion object {
+    @JvmStatic
+    @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+    fun data() = listOf(arrayOf<Any>("base", 1f), arrayOf<Any>("font130", 1.3f))
+  }
+
+  @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+  private val out: File by lazy {
+    val label = System.getenv("INSTO_SCREENS_LABEL") ?: "now"
+    File(System.getenv("INSTO_SCREENS_OUT") ?: "build/carbon-screens", "$label").apply { mkdirs() }
+  }
+
+  private fun shoot(name: String) {
+    repeat(30) { compose.mainClock.advanceTimeByFrame() }
+    compose.mainClock.advanceTimeBy(2_500, ignoreFrameDuration = true)
+    repeat(4) { compose.mainClock.advanceTimeByFrame() }
+    var shot: Bitmap? = null
+    compose.runOnUiThread {
+      val view = compose.activity.window.decorView
+      shot = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
+        view.draw(android.graphics.Canvas(it))
+      }
+    }
+    val bitmap = shot!!
+    File(out, "${name}_$variant$size.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+  }
+
+  @Suppress("UNCHECKED_CAST")
+  private fun MainViewModel.floating(): MutableStateFlow<FloatingAssistantState> =
+    MainViewModel::class.java.getDeclaredField("floatingState").apply { isAccessible = true }.get(this)
+      as MutableStateFlow<FloatingAssistantState>
+
+  @Suppress("UNCHECKED_CAST")
+  private fun MainViewModel.dictationFlow(): MutableStateFlow<DictationController.State> {
+    val controller = MainViewModel::class.java.getDeclaredField("dictationController").apply { isAccessible = true }.get(this)
+    return controller.javaClass.getDeclaredField("mutableState").apply { isAccessible = true }.get(controller)
+      as MutableStateFlow<DictationController.State>
+  }
+
+  private fun main(vm: MainViewModel) {
+    compose.mainClock.autoAdvance = false
+    compose.setContent {
+      val density = LocalDensity.current
+      CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale = fontScale)) {
+        PingAssistTheme {
+          InicioScreen(viewModel = vm,
+            host = remember { AssistSurfaceHost({}, {}, {}, {}, {}, {}, {}) },
+            ownerId = "shots", hasMic = remember { mutableStateOf(true) }, autoSendEnabled = false,
+            motion = remember { PanelMotion(expanded = 1f) }, canCollapse = true,
+            onCollapse = {}, onOpenSettings = {}, resumed = 1, tabRequest = remember { mutableStateOf<InicioTab?>(null) })
+        }
+      }
+    }
+  }
+
+  private fun vm() = MainViewModel(ApplicationProvider.getApplicationContext<Application>())
+
+  private val longText = "Bueno, la idea para la reunión del jueves es arrancar por el presupuesto del segundo semestre, " +
+    "porque Mariana todavía no cerró los números de marketing y sin eso no podemos decidir nada sobre la campaña. " +
+    "Después quiero que repasemos el calendario de entregas: el prototipo tiene que estar listo el 15 y la versión " +
+    "para probar con usuarios a fin de mes. Si alguien ve un riesgo, que lo diga ahora y no la semana que viene. " +
+    "Por último, acordate de pedirle a Tomás el informe de soporte con los tiempos de respuesta de noviembre, y de " +
+    "reservar la sala grande, porque vamos a ser por lo menos doce personas y la chica no alcanza. " +
+    "También habría que mandar la minuta el viernes temprano, así todos llegan al lunes con las tareas claras."
+
+  @Test fun mainRest() { val v = vm(); main(v); shoot("01_main_reposo"); v.dismissFloatingAssistant() }
+
+  @Test fun mainContext() {
+    val v = vm()
+    val now = System.currentTimeMillis()
+    v.floating().value = v.floating().value.copy(
+      now = listOf(
+        NowStrip.Item("t1", NowStrip.Kind.TIMER, "Fideos", now + 7 * 60_000, totalMs = 10 * 60_000),
+        NowStrip.Item("m1", NowStrip.Kind.MODE, "No molestar", now + 50 * 60_000, detail = "hasta las 18:40"),
+      ),
+      pendingRequest = com.example.ui.PendingRequestRow("p1", "Mandale a Laura que llego 20 minutos tarde"),
+    )
+    main(v); shoot("02_main_contexto"); v.dismissFloatingAssistant()
+  }
+
+  @Test fun mainTyping() {
+    val v = vm()
+    v.floating().value = v.floating().value.copy(mode = FloatingMode.TYPING, text = "Poné una alarma a las 7 y")
+    main(v); shoot("03_main_escribiendo"); v.dismissFloatingAssistant()
+  }
+
+  @Test fun mainAnswer() {
+    val v = vm()
+    v.floating().value = v.floating().value.copy(mode = FloatingMode.IDLE, transcript = "¿Va a llover esta tarde?",
+      status = "Entre 20 y 40 por ciento esta tarde.",
+      answer = InfoAnswer(InfoAnswer.Kind.RAIN, "Probabilidad de lluvia", headline = "20–40 %",
+        caption = "esta tarde, de 12 a 18 h", source = "SMN · pronóstico de las 12:00",
+        spoken = "Entre 20 y 40 por ciento esta tarde.",
+        rows = listOf(InfoAnswer.Row("15 h", "Nublado, 24 °C"), InfoAnswer.Row("18 h", "Chaparrones aislados, 21 °C"))))
+    main(v); shoot("04_main_respuesta"); v.dismissFloatingAssistant()
+  }
+
+  @Test fun mainListening() {
+    val v = vm()
+    v.floating().value = v.floating().value.copy(mode = FloatingMode.LISTENING, status = "Escuchando…")
+    main(v); shoot("05_main_escuchando"); v.dismissFloatingAssistant()
+  }
+
+  private fun dictation(name: String, state: DictationController.State, after: (() -> Unit)? = null) {
+    val v = vm()
+    v.dictationFlow().value = state
+    main(v)
+    after?.invoke()
+    shoot(name)
+    v.dictationFlow().value = DictationController.State()
+    v.dismissFloatingAssistant()
+  }
+
+  @Test fun dictRecording() = dictation("10_dictado_grabando",
+    DictationController.State(DictationController.Phase.LISTENING, hearing = true, engine = DictationController.Engine.LIVE))
+
+  @Test fun dictInterim() = dictation("11_dictado_provisional",
+    DictationController.State(DictationController.Phase.LISTENING, text = "Bueno, la idea para la reunión del jueves es arrancar por el presupuesto",
+      interim = "del segundo semestre porque Mariana", hearing = true, engine = DictationController.Engine.LIVE))
+
+  @Test fun dictTranscribing() = dictation("12_dictado_transcribiendo",
+    DictationController.State(DictationController.Phase.LISTENING, text = "Bueno, la idea para la reunión del jueves",
+      pending = 2, hearing = false))
+
+  @Test fun dictFinishing() = dictation("13_dictado_finalizando",
+    DictationController.State(DictationController.Phase.FINISHING, text = "Bueno, la idea para la reunión del jueves es arrancar por el presupuesto."))
+
+  @Test fun dictDone() = dictation("14_dictado_final",
+    DictationController.State(DictationController.Phase.DONE,
+      text = "La idea para la reunión del jueves es arrancar por el presupuesto del segundo semestre, porque Mariana todavía no cerró los números de marketing."))
+
+  @Test fun dictEdit() = dictation("15_dictado_edicion",
+    DictationController.State(DictationController.Phase.DONE,
+      text = "La idea para la reunión del jueves es arrancar por el presupuesto del segundo semestre.")) {
+    compose.mainClock.advanceTimeBy(1_000)
+    compose.onNode(androidx.compose.ui.test.hasTestTag("overlay_dictation_edit")).performClickSafe()
+  }
+
+  @Test fun dictAi() = dictation("16_dictado_ia",
+    DictationController.State(DictationController.Phase.DONE, rewriting = true,
+      text = "eh bueno la idea para la reunión del jueves es este arrancar por el presupuesto"))
+
+  @Test fun dictAsk() = dictation("17_dictado_instruccion",
+    DictationController.State(DictationController.Phase.DONE,
+      text = "eh bueno la idea para la reunión del jueves es este arrancar por el presupuesto")) {
+    compose.mainClock.advanceTimeBy(1_000)
+    compose.onNode(androidx.compose.ui.test.hasTestTag("overlay_dictation_ai")).performClickSafe()
+  }
+
+  @Test fun dictLong() = dictation("18_dictado_extenso",
+    DictationController.State(DictationController.Phase.DONE, text = longText))
+
+  @Test fun dictError() = dictation("19_dictado_error",
+    DictationController.State(DictationController.Phase.DONE, text = "Bueno, la idea para la reunión del jueves",
+      failed = 1, error = "Revisá la conexión y probá de nuevo."))
+
+  private fun androidx.compose.ui.test.SemanticsNodeInteraction.performClickSafe() {
+    runCatching { performScrollTo() }
+    performClick()
+  }
+}
+
+/** Same captures on a narrow phone (360 dp, xhdpi). */
+@Config(sdk = [36], qualifiers = "w360dp-h760dp-xhdpi")
+class CarbonScreensCaptureNarrow(variant: String, fontScale: Float) : CarbonScreensCapture(variant, fontScale) {
+  override val size: String = "_360"
+}

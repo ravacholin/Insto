@@ -86,6 +86,7 @@ import com.example.ui.theme.Iron
 import com.example.ui.theme.Steel
 import com.example.ui.theme.rememberReducedMotion
 import com.example.ui.theme.scrollFade
+import com.example.ui.theme.carbonWell
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -188,12 +189,27 @@ internal fun SectionLabel(text: String, count: InicioText.Count? = null, modifie
     heading()
     contentDescription = InicioText.spokenLabel(text, count)
   }) {
-    Canvas(Modifier.fillMaxWidth().height(1.dp).testTag("inicio_section_rule")) {
+    // 1.82.0 (Carbon Main): the rule carries an index mark (16 × 2 dp of Paper) where it starts, as a scale's zero;
+    // both draw from the left on the row's turn.
+    Canvas(Modifier.fillMaxWidth().height(2.dp).testTag("inicio_section_rule")) {
       val shown = drawn.value
-      if (shown > 0f) drawRect(InicioInk.rule, size = Size(size.width * shown, size.height))
+      if (shown <= 0f) return@Canvas
+      val line = 1.dp.toPx()
+      drawRect(InicioInk.rule, Offset(0f, size.height - line), Size(size.width * shown, line))
+      drawRect(Paper, size = Size(minOf(16.dp.toPx(), size.width * shown), size.height))
     }
-    Text(InicioText.numberedLabel(number, text, count), style = MaterialTheme.typography.labelMedium,
-      color = InicioInk.meta, modifier = Modifier.padding(top = InicioSpacing.row))
+    // The number as a figure, the name as a kicker, the count as a datum on the right: an instrument's legend.
+    Row(Modifier.fillMaxWidth().padding(top = InicioSpacing.row), verticalAlignment = Alignment.CenterVertically) {
+      Text(InicioText.sectionNumber(number), style = com.example.ui.theme.InstoCarbon.figure(15f), color = InicioInk.primary,
+        maxLines = 1)
+      Box(Modifier.padding(horizontal = InicioSpacing.row).width(8.dp).height(1.dp).background(Steel))
+      Text(text, style = com.example.ui.theme.InstoCarbon.kicker(), color = InicioInk.meta, maxLines = 1,
+        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+      count?.let {
+        Text(it.shown, style = com.example.ui.theme.InstoCarbon.datum(), color = InicioInk.secondary, maxLines = 1,
+          modifier = Modifier.padding(start = InicioSpacing.compact))
+      }
+    }
   }
 }
 
@@ -216,10 +232,14 @@ internal fun InicioDescription(text: String, modifier: Modifier = Modifier) {
  */
 @Composable
 internal fun InicioEmpty(text: String, modifier: Modifier = Modifier) {
-  Column(modifier.fillMaxWidth().testTag("inicio_empty")) {
-    Text("—", style = MaterialTheme.typography.displaySmall, color = InicioInk.rule,
-      modifier = Modifier.clearAndSetSemantics {})
-    Text(text, style = MaterialTheme.typography.bodySmall, color = InicioInk.secondary)
+  // 1.82.0 (Carbon Main): an empty slot, sunk into the page (a well waiting for what will come), the sentence inside
+  // with a short zero mark before it. TalkBack reads only the sentence.
+  Row(modifier.fillMaxWidth().heightIn(min = 56.dp).carbonWell(com.example.ui.theme.InstoCarbon.field)
+    .padding(horizontal = InicioSpacing.row + InicioSpacing.inline, vertical = InicioSpacing.row)
+    .testTag("inicio_empty"), verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.width(12.dp).height(1.dp).background(Steel).clearAndSetSemantics {})
+    Text(text, style = MaterialTheme.typography.bodyMedium, color = InicioInk.secondary,
+      modifier = Modifier.padding(start = InicioSpacing.row))
   }
 }
 

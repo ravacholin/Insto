@@ -1,13 +1,14 @@
-# Insto Carbon 3.0
+# Insto Carbon 3.1
 
-Referencia canónica del sistema visual, de movimiento y de háptica de Insto (1.81.0). Carbon no es una capa sobre las
+Referencia canónica del sistema visual, de movimiento y de háptica de Insto (1.82.0). Carbon no es una capa sobre las
 pantallas: es la única forma de dibujar Insto. Todo vive en `ui/theme` y en `ui/components`; las pantallas consumen
 roles, no valores. Nada de esto toca el ViewModel, el enrutamiento, los motores de transcripción, la integración con
 el Dot, el transporte de Slack ni la verificación de resultados: es presentación.
 
 Historia: 1.74.0 (la pill), 1.77.0 (Carbon en toda la app), 1.78.0 (Carbon 2.0: materiales, estados reales,
 perfiles de movimiento), 1.81.0 (Carbon 3.0: una sola fuente de verdad, componentes de Carbon en todas las pantallas,
-Carbon Alive universal y reglas que lo sostienen).
+Carbon Alive universal y reglas que lo sostienen), 1.82.0 (Carbon 3.1: Insto Main y el transcriptor rediseñados
+con esos mismos fundamentos, sin tokens ni componentes nuevos).
 
 ## Principios
 
@@ -183,6 +184,62 @@ Dependencia de texto conocida: el envío al agente se reconoce por el estado «E
 `AgentSendStatus` (una función escribe, otra lee). No hay hoy un estado tipado equivalente fuera de `MainViewModel`, y
 agregarlo ahí agrandaría el ViewModel; queda así, centralizado.
 
+## Carbon Main (3.1: `InicioScreen`, `InicioDesign`, `InicioParts`, `AssistOverlayScreen` en `full`)
+
+Insto Main es un instrumento de precisión sobre grafito mate: una cabecera de datos, un cuerpo editorial que alterna
+profundidades y un compositor que es la pill estirada. Ninguna pieza nueva: son los materiales y roles de arriba.
+
+- **Cabecera (masthead).** Una sola fila de 56 dp: la hora en `figure(24)` (mono, tabular), a su lado la fecha corta
+  («DOM 13 DIC», `InicioText.mastheadDate`) y el contexto («2 EN CURSO · 1 POR DECIDIR» o «SIN PENDIENTES»,
+  `InicioText.mastheadContext`, de los mismos conteos que las pestañas) en `kicker()`, y las teclas de búsqueda y
+  Ajustes juntas en un pozo compacto. TalkBack lee la fecha completa y el contexto en una frase (`inicio_masthead`).
+  La búsqueda sigue reemplazando la fila (`inicio_search_field`).
+- **Navegación en el compositor.** Las cinco pestañas pasaron de la cabecera al compositor (`fullDock` de
+  `AssistOverlayScreen`, arriba del campo): un pozo `choice` con una placa Iron que sigue a la página al dibujar (luz
+  arriba, línea de contacto abajo), sin recomponer. Número en `labelSmall`, palabra que se achica hasta 9 sp antes de
+  cortarse. Se oculta con el teclado arriba, con resultados de búsqueda y mientras se dicta.
+- **Ritmo de profundidades.** Página mate; la leyenda de cada sección es un filete Steel con la marca Paper del índice
+  y el número en `figure(15)` (`SectionLabel`, `inicio_section_rule`); AHORA en pozos `field` (instrumentos que
+  miden); decisiones y la última respuesta en placas `card` interactivas (lo que se toca); el estado vacío es un pozo
+  con un guion, no una tarjeta (`InicioEmpty`). Nunca dos placas seguidas sin una leyenda o un pozo entre ellas.
+- **Compositor.** El estado del compositor (`ComposerState`) va en la fila de herramientas, entre las teclas y el
+  micrófono, con el glifo de `CarbonActivity` cuando algo está en curso; en reposo dice «LISTO». La fila de sugerencias
+  es editorial (sin chips). Sin permiso de micrófono, con error, resultado o respuesta, el espacio de estado vuelve.
+- **Teclado.** El campo sigue siempre compuesto (su `FocusRequester` no se pierde); con el teclado arriba se van la
+  navegación y las sugerencias, y el compositor queda en campo + herramientas.
+
+## Carbon Dictation (3.1: `DictationCard`)
+
+El transcriptor es un instrumento de escritura: el texto manda y todo lo demás lo sirve. En la pill vive en el
+compositor; en Insto Main toma la página entera (`expanded`, `inicio_dictation_page`) sobre una placa `card` y el
+compositor queda en campo + micrófono. Al terminar vuelve el contenido de Main sin perder la posición de lectura.
+
+`DictationSurface.of(state, mode)` es una lectura pura de `DictationController.State` y del modo de la tarjeta; no
+agrega estados:
+
+| Superficie | Cuándo | Forma |
+|---|---|---|
+| Captura | `LISTENING` o `FINISHING` | texto en un pozo, traza de voz arriba, cabeza de escritura al final |
+| Revisión | `DONE`, modo mostrar | el pozo se disuelve y el texto queda sobre la placa; destinos y barra de acciones |
+| Edición | `DONE`, «Editar» | el campo vuelve a ser un pozo; «Guardar» primaria, «Cancelar» terciaria |
+| Instrucción | `DONE`, «IA» | el texto se reduce a 96 dp de alto y el campo de instrucción va debajo |
+| Procesando IA | `rewriting` | el texto al 45 % con una línea de luz que lo recorre (quieta con movimiento calmo) |
+| Falla | sin texto y con `error` o frases fallidas | barra Signal de 2 dp y la frase de recuperación |
+
+- **Cabeza.** Glifo de `CarbonActivity.ofDictation`, título en `kicker()`, estado en `datum()` (región viva) y conteo
+  de palabras («24 PAL.», `DictationReadout.words`, plural para TalkBack) salvo en edición e instrucción.
+- **Provisional y consolidado.** Lo consolidado en Paper; lo provisional (`interim`) a continuación en Ash y cursiva,
+  nunca mezclado. La cabeza de escritura (un cursor de 2 dp) se dibuja con el `TextLayoutResult`, sin recomponer.
+- **Lectura.** 22/19 sp con interlínea 1,5 (17 sp con fuente grande en la pill); el desplazamiento sigue al final
+  solo mientras se captura; en revisión el texto no salta.
+- **Voz real.** La traza es `VoiceWave` sobre `LocalFloatingLevel`: Ash en silencio, Paper cuando `hearing`. Con
+  movimiento reducido, barras quietas en el nivel actual. Decorativa para TalkBack (la cabeza dice el estado).
+- **Acción primaria.** Capturando: «Terminar» (botón Paper con un cuadrado de 10 dp, mínimo 148 dp) y «Descartar»
+  terciaria. En revisión, el primer destino es el primario; los demás, secundarios; «Cerrar», «Deshacer», «Editar»
+  e «IA» en una barra con filete.
+- Todos los `testTag` anteriores (`overlay_dictation_*`) se conservan; se agregan `overlay_dictation_trace`,
+  `overlay_dictation_text` y `overlay_dictation_words`.
+
 ## Movimiento (`theme/Motion.kt`, `theme/MotionProfile.kt`)
 
 En **Ajustes › Puesta en marcha › Apariencia**. Se guarda en `insto_appearance/motion_profile`.
@@ -259,6 +316,11 @@ Siempre por `View.playHaptic`/`playHapticNow` (respeta el ajuste del sistema y e
   su contorno fino para distinguirse del campo.
 
 ## Pendiente de verificar en un teléfono
+
+Carbon 3.1 (capturas de Robolectric en [`docs/screenshots/carbon-3.1`](screenshots/carbon-3.1/README.md)): el
+compositor con el teclado real arriba (Robolectric no simula los insets del IME), la placa de la navegación siguiendo
+el deslizamiento entre páginas, la traza de voz con niveles reales del micrófono, la línea de luz de «IA» en los tres
+perfiles y la transición de Main al dictado con TalkBack activo.
 
 Contraste real de las placas sobre pantallas OLED con brillo bajo; el campo con etiqueta interna en Ajustes y en las
 hojas con el teclado abierto; la entrada de `CarbonDialog` en Carbon Kinetic; los nuevos glifos «Entregado» y

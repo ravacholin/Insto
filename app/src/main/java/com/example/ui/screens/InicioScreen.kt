@@ -33,6 +33,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import com.example.ui.theme.carbonWell
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
@@ -271,6 +273,9 @@ fun InicioScreen(
           motion = motion,
           reduced = reduced,
           clock = clock,
+          date = date,
+          // 1.82.0: what the page already counts, read when it changes.
+          context = { InicioText.mastheadContext(badges.running, maxOf(badges.decisions, if (pendingHome) 1 else 0)) },
         )
       }
     },
@@ -320,32 +325,35 @@ fun InicioScreen(
             InicioCompactDay(lists[InicioTab.INICIO.ordinal], onHoy = { settledTab == InicioTab.INICIO &&
             tabs.getOrNull(pager.currentPage) == InicioTab.INICIO }, date = date, badges = badges, reduced = reduced)
         }
-        // 1.66.0: Hoy, Notas, Rutinas, Instinct, Aprender at the thumb, typographic. While the keyboard is up they step
-        // aside, so the field keeps its place right over it.
-        val keyboard = androidx.compose.foundation.layout.WindowInsets.ime
-          .getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
-        if (!keyboard) Box(Modifier.inicioExpand(motion, reduced)) {
-          InicioBottomNav(
-            labels = remember(tabs) { tabs.map { it.label } },
-            selected = pager.currentPage,
-            position = { if (reduced) pager.currentPage.toFloat() else pager.currentPage + pager.currentPageOffsetFraction },
-            tag = { "inicio_tab_${tabs[it].name.lowercase()}" },
-            onSelect = { index ->
-              destination = null
-              scope.launch { select(tabs[index]) }
-            },
-            compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 360 ||
-              androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.5f,
-            badges = { index ->
-              when (tabs[index]) {
-                InicioTab.INICIO -> maxOf(badges.decisions, if (pendingHome) 1 else 0)
-                InicioTab.INSTINCT -> proposalsWaiting + badges.questions
-                InicioTab.APRENDER -> missed
-                else -> 0
-              }
-            },
-          )
-        }
+      }
+    },
+    fullDock = {
+      // 1.66.0: Hoy, Notas, Rutinas, Instinct, Aprender at the thumb. 1.82.0 (Carbon Main): a track on the composer's
+      // slab, so the sections and the request are one instrument. While the keyboard is up, or a search shows its
+      // results, it steps aside, so the field keeps its place right over the keyboard.
+      val keyboard = androidx.compose.foundation.layout.WindowInsets.ime
+        .getBottom(androidx.compose.ui.platform.LocalDensity.current) > 0
+      if (!keyboard && !(searching && query.isNotBlank())) Box(Modifier.inicioExpand(motion, reduced)) {
+        InicioBottomNav(
+          labels = remember(tabs) { tabs.map { it.label } },
+          selected = pager.currentPage,
+          position = { if (reduced) pager.currentPage.toFloat() else pager.currentPage + pager.currentPageOffsetFraction },
+          tag = { "inicio_tab_${tabs[it].name.lowercase()}" },
+          onSelect = { index ->
+            destination = null
+            scope.launch { select(tabs[index]) }
+          },
+          compact = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 360 ||
+            androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.5f,
+          badges = { index ->
+            when (tabs[index]) {
+              InicioTab.INICIO -> maxOf(badges.decisions, if (pendingHome) 1 else 0)
+              InicioTab.INSTINCT -> proposalsWaiting + badges.questions
+              InicioTab.APRENDER -> missed
+              else -> 0
+            }
+          },
+        )
       }
     },
   )
@@ -366,9 +374,10 @@ private fun InicioAssistantSurface(
   layout: PanelLayout,
   fullHeader: @Composable () -> Unit,
   fullContent: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+  fullDock: @Composable () -> Unit,
 ) {
   AssistSurface(viewModel, assistant.value, host, ownerId, hasMic, autoSendEnabled, autoFocusText,
-    motion, layout, fullHeader = fullHeader, fullContent = fullContent)
+    motion, layout, fullHeader = fullHeader, fullContent = fullContent, fullDock = fullDock)
 }
 
 /** «Lo que no entendí» still to review (Aprender's number): the store's own small file, read when Inicio is seen. */
@@ -397,6 +406,9 @@ private fun InicioTopBar(
   motion: PanelMotion,
   reduced: Boolean,
   clock: State<Long>,
+  /** 1.82.0: the masthead's date and its context line («2 en curso · 1 por decidir»). */
+  date: LocalDate,
+  context: () -> String,
 ) {
   val collapseNow by rememberUpdatedState(onCollapse)
   val scope = rememberCoroutineScope()
@@ -435,20 +447,36 @@ private fun InicioTopBar(
     ) {
       CollapseHandle(motion, reduced)
     }
-    Row(verticalAlignment = Alignment.CenterVertically) {
+    // 1.82.0 (Carbon Main): the masthead. The time as an instrument's figure; beside it the date and what the page
+    // holds (running, waiting), in mono; the keys sunk in one well on the right, as the pill's tools sit in its slab.
+    Row(Modifier.heightIn(min = 56.dp), verticalAlignment = Alignment.CenterVertically) {
       if (searching) {
         TracedTextField(value = query, onValueChange = onQuery, maxLines = 1,
           placeholder = { Text("Buscar en notas, bitácora, rutinas, ajustes…") },
           modifier = Modifier.weight(1f).testTag("inicio_search_field"))
-        IconButton(onClick = onCloseSearch) { InstoGlyphs.Close("Cerrar la búsqueda") }
+        Spacer(Modifier.width(com.example.ui.theme.InstoCarbon.Space.s))
       } else {
-        InicioClock(clock, headerProgress, reduced, Modifier.weight(1f))
-        IconButton(onClick = onSearch, modifier = Modifier.testTag("inicio_search")) {
-          InstoGlyphs.Search("Buscar", tint = InicioInk.secondary)
+        InicioClock(clock, headerProgress, reduced, Modifier)
+        Spacer(Modifier.width(com.example.ui.theme.InstoCarbon.Space.m))
+        val line = context()
+        val shownDate = InicioText.mastheadDate(date)
+        Column(Modifier.weight(1f).testTag("inicio_masthead")
+          .clearAndSetSemantics { contentDescription = "${InicioText.spokenDate(date)}, $line" },
+          verticalArrangement = Arrangement.spacedBy(2.dp)) {
+          Text(shownDate, style = com.example.ui.theme.InstoCarbon.kicker(), color = InicioInk.meta, maxLines = 1,
+            overflow = TextOverflow.Ellipsis)
+          Text(line.uppercase(java.util.Locale.forLanguageTag("es")), style = com.example.ui.theme.InstoCarbon.kicker(),
+            color = InicioInk.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
       }
-      IconButton(onClick = onSettings, modifier = Modifier.testTag("inicio_settings")) {
-        InstoGlyphs.Settings("Ajustes", tint = InicioInk.secondary)
+      Row(Modifier.carbonWell(com.example.ui.theme.InstoCarbon.compact), verticalAlignment = Alignment.CenterVertically) {
+        if (searching) IconButton(onClick = onCloseSearch) { InstoGlyphs.Close("Cerrar la búsqueda") }
+        else IconButton(onClick = onSearch, modifier = Modifier.testTag("inicio_search")) {
+          InstoGlyphs.Search("Buscar", tint = InicioInk.secondary)
+        }
+        IconButton(onClick = onSettings, modifier = Modifier.testTag("inicio_settings")) {
+          InstoGlyphs.Settings("Ajustes", tint = InicioInk.secondary)
+        }
       }
     }
   }
@@ -482,7 +510,8 @@ private fun CollapseHandle(motion: PanelMotion, reduced: Boolean) {
 @Composable
 private fun InicioClock(clock: State<Long>, progress: () -> Float, reduced: Boolean, modifier: Modifier) {
   val shown = InicioText.clock(clock.value, ZoneId.systemDefault())
-  val style = MaterialTheme.typography.labelLarge.copy(fontFamily = com.example.ui.theme.JetBrainsMono)
+  // 1.82.0 (Carbon Main): an instrument's figure, as AHORA's timers.
+  val style = com.example.ui.theme.InstoCarbon.figure(24f)
   Box(modifier.testTag("inicio_clock")
     .clearAndSetSemantics { contentDescription = InicioText.clockDescription(shown) }
     .graphicsLayer {

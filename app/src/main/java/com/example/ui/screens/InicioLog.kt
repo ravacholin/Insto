@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.clickable
+import com.example.ui.theme.carbonPlate
+import androidx.compose.ui.draw.clip
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -194,9 +199,25 @@ internal fun LastAnswerRow(rows: InicioRows, viewModel: MainViewModel, assistant
         }
         InicioDescription("Consultado $time")
         AnswerCard(item.answer, onClose = { expanded = false }, onAction = viewModel::runInfoAction)
-      } else TextButton(onClick = { expanded = true }, modifier = Modifier.heightIn(min = 48.dp)
-        .testTag("inicio_last_answer")) {
-        Text("Última respuesta · ${item.answer.label}")
+      } else {
+        // 1.82.0 (Carbon Main): a graphite plate that holds what was consulted (informational, it is opened, not run):
+        // the kicker, the answer's subject and its datum, as the pill's answer card reads.
+        Row(Modifier.fillMaxWidth().heightIn(min = 56.dp)
+          .clip(com.example.ui.theme.InstoCarbon.card)
+          .carbonPlate(com.example.ui.theme.InstoCarbon.card)
+          .clickable(role = androidx.compose.ui.semantics.Role.Button, onClickLabel = "Ver la última respuesta") { expanded = true }
+          .padding(horizontal = InicioSpacing.row + InicioSpacing.inline, vertical = InicioSpacing.row)
+          .testTag("inicio_last_answer"), verticalAlignment = Alignment.CenterVertically) {
+          Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("ÚLTIMA RESPUESTA", style = com.example.ui.theme.InstoCarbon.kicker(), color = InicioInk.meta, maxLines = 1)
+            Text(item.answer.label, style = MaterialTheme.typography.titleMedium, color = InicioInk.primary, maxLines = 1,
+              overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+          }
+          item.answer.headline?.let {
+            Text(it, style = com.example.ui.theme.InstoCarbon.figure(20f), color = InicioInk.primary, maxLines = 1,
+              modifier = Modifier.padding(start = InicioSpacing.row))
+          }
+        }
       }
     }
   }

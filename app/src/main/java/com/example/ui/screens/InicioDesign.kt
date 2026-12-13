@@ -21,6 +21,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import com.example.ui.theme.carbonWell
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.testTag
@@ -109,10 +113,11 @@ internal val InicioInstrumentDigits = com.example.ui.theme.InstoCarbon.figure(40
 // ---- Navegación inferior ----
 
 /**
- * Insto Main's bottom navigation (1.66.0): words with a discreet number («01 Hoy»), the selected one in Paper and
- * SemiBold with a 2 dp line under it that follows the pager ([position], read while drawing); no bubbles, no icons.
- * A 1 dp rule in Steel on top. The words share the width; on a narrow screen or with big text the numbers go first
- * and then the words shrink to fit (maxLines 1), never under 48 dp of touch. [badges] go as a superscript.
+ * Insto Main's sections (1.82.0, Carbon Main): a track cut into the composer's slab ([carbonWell]) with a raised plate
+ * under the selected section that follows the pager ([position], read while drawing), as a selector's indicator rides
+ * its track. Each cell: the number in mono over the word; the selected one in Paper and SemiBold. [badges] go as a
+ * superscript datum. The words share the width; on a narrow screen or with big text the numbers go first ([compact])
+ * and the words shrink to fit (maxLines 1), never under 48 dp of touch. Tabs for TalkBack, with their pending count.
  */
 @Composable
 internal fun InicioBottomNav(
@@ -125,19 +130,32 @@ internal fun InicioBottomNav(
   modifier: Modifier = Modifier,
   compact: Boolean = false,
 ) {
-  val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
+  val track = com.example.ui.theme.InstoCarbon.choice
   Row(
     modifier.fillMaxWidth().testTag("inicio_bottom_nav")
-      .drawBehind {
-        drawRect(Steel, size = Size(size.width, 1.dp.toPx()))
-        val count = labels.size
-        if (count == 0) return@drawBehind
-        val cell = size.width / count
-        val at = position().coerceIn(0f, (count - 1).toFloat())
-        val inset = 8.dp.toPx()
-        val line = 2.dp.toPx()
-        drawRect(colors.onSurface, Offset(at * cell + inset, size.height - line), Size(cell - inset * 2, line))
+      .carbonWell(track)
+      .drawWithCache {
+        val inset = 4.dp.toPx()
+        val corner = androidx.compose.ui.geometry.CornerRadius(com.example.ui.theme.InstoCarbon.Radius.COMPACT.dp.toPx())
+        onDrawBehind {
+          val count = labels.size
+          if (count == 0) return@onDrawBehind
+          val cell = size.width / count
+          val at = position().coerceIn(0f, (count - 1).toFloat())
+          val left = at * cell + inset
+          val width = cell - inset * 2
+          val top = inset
+          val height = size.height - inset * 2
+          // The raised plate: Iron, a hairline of light on its upper edge and a contact line at its foot.
+          drawRoundRect(com.example.ui.theme.InstoCarbon.raised, Offset(left, top), Size(width, height), corner)
+          val light = Brush.horizontalGradient(0f to Color.Transparent,
+            0.5f to Paper.copy(alpha = com.example.ui.theme.InstoCarbon.LIGHT_INTERACTIVE * 1.6f), 1f to Color.Transparent,
+            startX = left + corner.x, endX = left + width - corner.x)
+          drawLine(light, Offset(left + corner.x, top + 0.5f), Offset(left + width - corner.x, top + 0.5f), strokeWidth = 1f)
+          drawLine(Ink.copy(alpha = com.example.ui.theme.InstoCarbon.CONTACT_ALPHA),
+            Offset(left + corner.x, top + height - 0.5f), Offset(left + width - corner.x, top + height - 0.5f), strokeWidth = 1f)
+        }
       },
   ) {
     labels.forEachIndexed { index, label ->
@@ -155,13 +173,17 @@ internal fun InicioBottomNav(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
       ) {
-        if (!compact) Text(InicioText.sectionNumber(index + 1), style = type.labelSmall,
+        if (!compact) Text(InicioText.sectionNumber(index + 1), style = type.labelSmall.copy(letterSpacing = 0.8.sp),
           color = if (active) Fog else Ash, maxLines = 1, modifier = Modifier.clearAndSetSemantics {})
         Row(verticalAlignment = Alignment.Top) {
+          // 1.82.0: on a narrow phone with large text the word shrinks (down to 9 sp) instead of being cut.
           Text(label, style = type.labelLarge, maxLines = 1, softWrap = false, overflow = TextOverflow.Clip,
+            autoSize = androidx.compose.foundation.text.TextAutoSize.StepBased(
+              minFontSize = 9.sp, maxFontSize = type.labelLarge.fontSize, stepSize = 0.5.sp),
             fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (active) colors.onSurface else colors.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
-          if (badge > 0) Text(badge.toString(), style = type.labelSmall, color = colors.onSurfaceVariant, maxLines = 1,
+            color = if (active) Paper else Fog, modifier = Modifier.weight(1f, fill = false))
+          if (badge > 0) Text(badge.toString(), style = com.example.ui.theme.InstoCarbon.datum(),
+            color = if (active) Paper else Fog, maxLines = 1,
             modifier = Modifier.padding(start = 2.dp).clearAndSetSemantics {})
         }
       }
@@ -178,6 +200,9 @@ internal fun InicioBottomNav(
 internal enum class ComposerState(val label: String) {
   REST("LISTO PARA ESCUCHAR"), TYPING("ESCRIBIENDO"), LISTENING("ESCUCHANDO"), TRANSCRIBING("TRANSCRIBIENDO"),
   PROCESSING("PROCESANDO"), CONFIRMING("CONFIRMÁ"), EXECUTING("EJECUTANDO"), DONE("HECHO"), ERROR("NO SE PUDO");
+
+  /** 1.82.0: what the composer's tool row shows (it is narrower than the old line): at rest only «LISTO». */
+  val shown: String get() = if (this == REST) "LISTO" else label
 
   /** Capturing voice: the waveform is drawn. */
   val capturing: Boolean get() = this == LISTENING
@@ -203,7 +228,11 @@ internal enum class ComposerState(val label: String) {
  * TalkBack hears the state once per change (polite live region).
  */
 @Composable
-internal fun InicioComposerLine(state: ComposerState, level: () -> Float, reduced: Boolean, modifier: Modifier = Modifier) {
+internal fun InicioComposerLine(
+  state: ComposerState, level: () -> Float, reduced: Boolean, modifier: Modifier = Modifier,
+  /** 1.82.0: Carbon Alive's reading of the session; its mark replaces the square while something is going on. */
+  activity: com.example.ui.CarbonActivity = com.example.ui.CarbonActivity.AVAILABLE,
+) {
   val colors = MaterialTheme.colorScheme
   val ink = when (state) {
     ComposerState.ERROR -> colors.error
@@ -225,8 +254,14 @@ internal fun InicioComposerLine(state: ComposerState, level: () -> Float, reduce
     .drawBehind { if (flash.value > 0f) drawRect(InicioInverse.surface, alpha = flash.value) }
     .semantics { liveRegion = LiveRegionMode.Polite; contentDescription = state.label.lowercase().replaceFirstChar { it.uppercase() } },
     verticalAlignment = Alignment.CenterVertically) {
-    Box(Modifier.width(6.dp).height(6.dp).background(if (state == ComposerState.REST) Steel else letters))
-    Text(state.label, style = MaterialTheme.typography.labelSmall, color = letters, maxLines = 1,
+    // 1.82.0 (Carbon Main): the same mark the pill's microphone edge and the status line draw for what is going on.
+    Box(Modifier.width(14.dp).height(14.dp), contentAlignment = Alignment.Center) {
+      if (activity == com.example.ui.CarbonActivity.AVAILABLE || inverted)
+        Box(Modifier.width(6.dp).height(6.dp).background(if (state == ComposerState.REST) Steel else letters))
+      else com.example.ui.components.CarbonGlyph(activity, size = 14.dp, color = letters)
+    }
+    Text(state.shown, style = com.example.ui.theme.InstoCarbon.kicker(), color = letters, maxLines = 1,
+      overflow = TextOverflow.Ellipsis,
       modifier = Modifier.padding(start = 8.dp).clearAndSetSemantics {})
     if (state.capturing) Canvas(Modifier.weight(1f).height(16.dp).padding(start = 12.dp).clearAndSetSemantics {}) {
       val value = level().coerceIn(0f, 1f)
