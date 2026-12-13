@@ -34,7 +34,7 @@ Con el dictado en DONE, debajo del texto, una fila de chips:
 
 - Ajustes → Puesta en marcha → **Responder WhatsApp desde Insto**, apagado por defecto (archivo de bandera en
   `noBackupFilesDir`, leído una vez y cacheado en memoria).
-- **Apagado:** `NotificationAccessService` compara el paquete y no lee nada más de una notificación de WhatsApp,
+- **Apagado:** `NotificationAccessService` mira primero el interruptor y no lee nada de la notificación, ni el paquete,
   como antes. El parser de respuestas no se consulta: «decile a Juan que llego tarde» sigue su camino de hoy (el
   envío común por WhatsApp). Apagarlo borra en el momento lo que hubiera en memoria.
 - **Encendido**, solo para `com.whatsapp` y `com.whatsapp.w4b`, `WhatsAppReplyStore` guarda **solo en memoria**:

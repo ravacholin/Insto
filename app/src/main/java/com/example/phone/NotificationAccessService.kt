@@ -37,10 +37,10 @@ class NotificationAccessService : NotificationListenerService() {
     // With its switch off nothing runs; on, only the package is read first, and only a known clock's category,
     // structural flags and action titles after that.
     if (sbn != null && AlarmVoiceSettings(this).isEnabled()) runCatching { AlarmVoiceCoordinator.onPosted(this, sbn) }
-    // «Responder WhatsApp desde Insto» (1.79.0): its own branch. The package is compared first and the switch next; off,
+    // «Responder WhatsApp desde Insto» (1.79.0): its own branch. The switch is checked first and the package next; off,
     // nothing of a WhatsApp notification is read. On, only its conversation title, group flags and reply action are
     // kept, in memory ([WhatsAppReplyStore]); never the messages' text.
-    if (sbn != null && sbn.packageName in WhatsAppReplyStore.PACKAGES && WhatsAppReplySettings.isEnabled(this))
+    if (sbn != null && WhatsAppReplySettings.isEnabled(this) && sbn.packageName in WhatsAppReplyStore.PACKAGES)
       runCatching { WhatsAppReplyStore.shared.capture(AndroidReplyNotifications.of(sbn, this), enabled = true) }
     // Checked before touching the notification: with the switch off nothing of it is read.
     if (sbn == null || !InstinctProposalSettings(this).isEnabled()) return
@@ -51,7 +51,7 @@ class NotificationAccessService : NotificationListenerService() {
   override fun onNotificationRemoved(sbn: StatusBarNotification?) {
     // Only compares the key with the ringing alarm kept in memory; nothing of the notification is read.
     val key = sbn?.key ?: return
-    if (sbn.packageName in WhatsAppReplyStore.PACKAGES && WhatsAppReplySettings.enabledNow)
+    if (WhatsAppReplySettings.enabledNow && sbn.packageName in WhatsAppReplyStore.PACKAGES)
       runCatching { WhatsAppReplyStore.shared.removed(AndroidReplyNotifications.conversation(sbn)) }
     if (AlarmVoiceCoordinator.active != null) runCatching { AlarmVoiceCoordinator.onRemoved(this, key) }
   }
