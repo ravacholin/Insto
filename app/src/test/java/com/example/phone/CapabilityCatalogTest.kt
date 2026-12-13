@@ -15,13 +15,14 @@ class CapabilityCatalogTest {
   @Test fun classifierCatalogKeepsEveryIdAndUsesCompactDescriptions() {
     val criteria = GeminiDecisionsClient.buildRequest("pedido").getJSONObject("questions")
       .getJSONObject("action").getJSONObject("criteria")
+    // 1.83.0: the agent's generic «instinct» became general_query (ChatGPT), delegated_task (Dot) and ambiguous.
     val baselineIds = """
-      accessibility_settings alarm alarm_dismiss alarm_snooze alarm_update alarms_show app_open
+      accessibility_settings alarm ambiguous alarm_dismiss alarm_snooze alarm_update alarms_show app_open
       app_settings battery bluetooth_off bluetooth_on brightness_set calendar calendar_agenda
       calendar_delete calendar_query calendar_update call_direct camera_capture camera_photo
       camera_record camera_video contact_phones contact_search dial dialer_open display_settings dnd_off
-      dnd_on end_mode file_copy file_delete file_move file_open file_rename file_search file_share
-      files_browse instinct maps media_next media_pause media_pause_spotify media_pause_youtube
+      delegated_task dnd_on end_mode file_copy file_delete file_move file_open file_rename file_search file_share
+      files_browse general_query maps media_next media_pause media_pause_spotify media_pause_youtube
       media_play media_previous media_status media_stop media_stop_spotify media_stop_youtube
       message_send music navigate notification_dismiss notification_list
       notification_open open_app place_save recorder_open recorder_start recorder_stop routine_import
