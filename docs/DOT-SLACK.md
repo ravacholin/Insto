@@ -303,6 +303,37 @@ Los hilos que Insto sigue (los de sus envíos y las pruebas de eco) se leen con 
 - **Métricas locales** (en el diagnóstico, se reinician cada semana): lecturas, pedidos a Slack, lecturas de hilo,
   veces limitadas, duración de la última ronda y latencia de la última respuesta del Dot. Nada sale del teléfono.
 
+## Seguimiento de pedidos (1.80.0)
+
+Insto no es un cliente de chat: muestra qué pasó con cada pedido según lo que puede verificar, y para leer o seguir la
+conversación abre Slack. No hay otra cola, otro sondeo ni otra deduplicación: el seguimiento (`DotRequestTracking.kt`)
+lo alimentan la cola (`DotOutbox`, al guardar cada envío) y la lectura de hilos (`DotSlackInbox`, al leer).
+
+- **Identidad:** cada pedido se sigue por el **id de operación** de su envío (el mismo de la metadata
+  `insto_envio`). Un reintento conserva el id; la cola busca en Slack antes de repetir algo incierto.
+- **Estados, solo con evidencia:** *Guardado en cola*, *Enviando* (la cola está hablando con Slack ahora), *Entregado
+  a Slack* (Slack respondió `ok:true` con un `ts`), *Pendiente de respuesta* (se lee su hilo y el agente no escribió),
+  *Respuesta detectada*, *Error de entrega* y *Entrega incierta*. «Preparado sin enviar» es la tarjeta «¿Se lo mando
+  a…?» del panel: antes de guardarse en la cola no se sigue nada. Nunca dice «Trabajando», «Leído» ni «Completado».
+- **Respuesta detectada** exige, a la vez: la misma conversación, el mismo hilo del pedido, un mensaje posterior al
+  pedido, escrito por el usuario o bot del agente configurado (por id, nunca por nombre) y sin editar. Nunca por
+  cercanía en el tiempo. Una respuesta del agente **no es una orden**: las órdenes siguen el circuito de siempre.
+- **Demora:** pasado el intervalo elegido en Ajustes › Agente › Slack y tu Dot (5, 10 o 30 minutos; 10 por omisión)
+  sin respuesta verificada, la tarjeta dice «Entregado a Slack hace 12 minutos. Todavía no hay una respuesta
+  verificada.» y aparece en «Ahora» (respetando sus preferencias en Inicio). No supone nada sobre el agente ni reenvía.
+- **Acciones:** *Abrir en Slack* (el mensaje, el hilo o la respuesta), *Actualizar* (una lectura de Slack, la misma
+  de siempre), *Reintentar* solo para un error definitivo (el mismo envío y el mismo id, desde «Pedidos en espera»),
+  *Revisar en Slack* para una entrega incierta (no se reintenta solo), *Descartar* lo que todavía no salió y *Ocultar*.
+- **Dónde:** una tarjeta compacta «<AGENTE> · PEDIDO» en la pestaña del agente y una fila en «Ahora» para lo demorado
+  o lo respondido en la última hora. No hay pestaña nueva.
+- **Persistencia y privacidad:** `dot-tracking.json` (sin copia de seguridad, en `noBackupFilesDir`) guarda el id, un
+  título corto del pedido, el estado de la cola, `ts`, hilo, workspace, canal y el `ts` de la respuesta. Nunca el
+  texto de Slack, tokens ni credenciales; nada va a la bitácora exportable. Se conservan 7 días y como mucho 30
+  pedidos; un envío todavía en cola no se descarta. Sobrevive al cierre de la pill y a un reinicio del proceso.
+
+Pruebas: `DotRequestTrackingTest` (JVM): estados, demora, acciones, correlación por hilo y por id del agente (otro
+hilo, otro autor, mensaje editado, otra conversación), retención y el archivo.
+
 ## Id de operación (Protocolo Insto v12, 1.76.0)
 
 Una orden puede llegar por Slack o por el buzón firmado. Si el Dot la reintentaba por la otra vía, Insto la veía

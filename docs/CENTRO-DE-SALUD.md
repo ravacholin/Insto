@@ -24,7 +24,8 @@ responden sin abrirla.
    y, si están bloqueadas, el arreglo en una línea), pedidos que no entendió, uso de IA, contadores del router y de
    acuses, latencias, contadores locales, fuentes del clima, especulación, reglas en prueba, historial de incidentes y
    exportación del informe técnico sanitizado. Desde la 1.59.0, los contadores «Acciones: …» de
-   [ASSURANCE.md](ASSURANCE.md) y «Laboratorio: …».
+   [ASSURANCE.md](ASSURANCE.md) y «Laboratorio: …». Desde la 1.80.0, «Responder WhatsApp: …» (servicio, función,
+   cantidad de conversaciones, última revisión; nunca nombres) y «Dictado en vivo / por fragmentos: …» (p50/p90).
 
 ## Áreas
 

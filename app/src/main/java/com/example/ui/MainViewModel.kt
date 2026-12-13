@@ -236,7 +236,9 @@ class MainViewModel @JvmOverloads constructor(
     { GeminiSettings(application).readKey() }, { GroqKeyStore(application).readValue() })
   private val dictationController = com.example.speech.DictationController(viewModelScope, floatingCapture,
     transcribe = { file -> this.audioTranscriber.transcribe(file) }, io = audioDispatcher,
-    rewriter = dictationRewriter::rewrite, destinations = DictationDestinationMemory(application))
+    rewriter = dictationRewriter::rewrite, destinations = DictationDestinationMemory(application),
+    live = { scope -> geminiLive?.takeIf { livePreferences().transcriptionProvider.streams }?.dictation(scope) },
+    clock = monotonicClock)
   val dictation: StateFlow<com.example.speech.DictationController.State> = dictationController.state
 
   /**

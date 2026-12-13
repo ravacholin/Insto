@@ -55,7 +55,7 @@ class WhatsAppRepliesTest {
     assertFalse("no title", store.capture(posted(null), enabled = true))
     assertEquals(listOf("Juan Pérez", "Ana"), store.titles())
     // The entry holds a title, a flag, a time and the reply action: no field for a message's text exists.
-    assertEquals(setOf("conversation", "title", "group", "reply", "at"),
+    assertEquals(setOf("recipient", "notificationKey", "reply", "at"),
       WhatsAppReplyStore.Entry::class.java.declaredFields.map { it.name }.filterNot { it.startsWith("$") }.toSet())
   }
 
@@ -108,12 +108,14 @@ class WhatsAppRepliesTest {
     val failed = WhatsAppReplyExecution.send(command, store.find("Juan"))
     assertEquals(PhoneActionOutcome.UNCERTAIN, failed.outcome)
     assertEquals(1, attempts)
+    // 1.80.0: a vanished notification is certainly not sent, not uncertain.
     val gone = WhatsAppReplyExecution.send(command, null) { _, _ -> error("nothing to send through") }
-    assertEquals(PhoneActionOutcome.UNCERTAIN, gone.outcome)
+    assertEquals(PhoneActionOutcome.REJECTED, gone.outcome)
     val recovery = WhatsAppReplyExecution.recovery(command, failed) as InfoAction.Run
     assertEquals("Mandar por WhatsApp", recovery.label)
     assertEquals(PhoneCommand.Platform(PlatformAction.MESSAGE_SEND, "Juan", content = "Sí"), recovery.command)
     assertNull(WhatsAppReplyExecution.recovery(command, failed.copy(outcome = PhoneActionOutcome.HANDOFF)))
+    assertEquals("Mandar por WhatsApp", (WhatsAppReplyExecution.recovery(command, gone) as InfoAction.Run).label)
   }
 
   @Test fun theReplyCommandIsValidatedLikeAMessage() {

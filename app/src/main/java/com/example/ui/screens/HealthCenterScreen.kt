@@ -268,6 +268,9 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
           StopwatchNotificationHealthRow()
           MissedRequestsHealthRow()
           AiShareHealthRow()
+          Text(com.example.phone.WhatsAppReplyHealth.summary(com.example.phone.WhatsAppReplySettings.enabledNow,
+            com.example.phone.WhatsAppReplyStore.shared.status(), System.currentTimeMillis()),
+            style = MaterialTheme.typography.bodySmall)
           HolidaysHealthRow()
           rows.entries.firstOrNull { it.key.id == "ai.router" }?.value?.let { row ->
             Text("Router local: ${row.resolvedInterpretations} interpretaciones resueltas · ${row.semanticRejections} " +
@@ -277,6 +280,8 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
             Text("Acuses de ${com.example.phone.AgentIdentity.current}: ${row.successes} lotes confirmados · ${row.failures} fallos", style = MaterialTheme.typography.bodySmall)
           }
           VoiceLatencySection()
+          // 1.80.0: Live and the chain of recordings in dictation, measured on this phone; no text.
+          com.example.speech.DictationMetrics.shared.lines().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
           LocalCountersSection()
           WeatherSourcesSection()
           SpeculationSection()

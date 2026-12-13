@@ -224,6 +224,40 @@ poco tiempo de interpretación. Su valor está en la pista de fin del habla.
 - Sin estados bloqueados: toda espera de Live tiene límite, y «Cancelar», pausa y cierre cancelan la sesión. Se
   mantienen las correcciones de #246 y #247: el estado vuelve a «Audio listo» con la grabación o a reposo.
 
+## Dictado continuo (1.80.0)
+
+El dictado del lápiz (`DictationController`) usa Live cuando el motor elegido es Gemini Transcribe Live 1. Es solo
+transcripción: nada se interpreta ni se ejecuta. No hay otra infraestructura de WebSocket: `LiveDictationStream`
+reutiliza el protocolo, el cliente, la clave y el circuito de `GeminiLiveTranscriber` (`dictation(scope)`).
+
+- **Una sola sesión por dictado.** La conexión se abre al empezar y cada frase (lo que la captura corta por pausa) es
+  un turno (`activityStart`/`activityEnd`) en la misma conexión; no se reconecta por pausa. Un turno espera a que
+  termine el anterior. A los 9 minutos se rota la conexión, solo entre frases con audio.
+- **Texto provisional y consolidado.** Lo parcial se ve en cursiva y gris debajo de lo consolidado; nunca se usa como
+  resultado ni se duplica: cada frase se consolida una vez.
+- **Recuperación de fragmentos.** Cada frase se sigue grabando en un archivo como siempre. Si Live no la confirma (corte,
+  8 s sin definitiva, 4 s para finalizar), solo **ese** audio se transcribe con la cadena (Gemini Transcribe 1 → Groq →
+  Vosk) y el texto se inserta en su lugar. Un texto tardío de Live después de eso se descarta (conexión nueva). Si
+  ningún motor puede, el dictado termina como «Dictado incompleto».
+- **Cambio de motor.** Clave rechazada, cuota, servicio no disponible, sin clave o sin red: Live se abandona para el
+  resto del dictado y sigue la cadena de siempre, sin mostrar error. Hasta 3 reconexiones por cortes; un cierre por
+  inactividad del servidor no cuenta.
+- Un solo dueño del micrófono (la captura del dictado), generación invalidada al cerrar o empezar otro, y todo lo del
+  dictado con destino (editar, IA, deshacer, copiar, nota, mandar, Dot, invalidación de entregas) sin cambios: los
+  destinos aparecen solo con el texto consolidado.
+- **Estados:** Escuchando, Transcribiendo en vivo, Recuperando fragmento, Cambiando de motor, Finalizando, Dictado
+  listo y Dictado incompleto. Sin animaciones decorativas.
+- **Métricas** (`DictationMetrics`, Centro de salud › Métricas): por motor (en vivo o por fragmentos), p50/p90 de
+  tiempo al primer parcial, a cada consolidación y de finalización, duración, reconexiones, cambios de motor y
+  fragmentos recuperados y perdidos, de los últimos 30 dictados. **No hay mediciones en un teléfono todavía**: no se
+  afirma que Live sea más rápido que el dictado por fragmentos hasta compararlos con estas líneas.
+- Pruebas: `LiveDictationStreamTest` (JVM, tiempo virtual y servidor falso): una conexión para varias frases, parcial
+  que se reemplaza, corte y reconexión, final tardío ignorado, clave rechazada, rotación, y con el controlador:
+  texto de Live sin llamar a la cadena, frase perdida recuperada en su lugar, «Dictado incompleto» y cierre.
+- Pendiente en el teléfono: un dictado de varios minutos con pausas largas (que el servidor no cierre la sesión
+  ociosa antes de los 120 s), cambio de red a mitad de dictado y la latencia real comparada con el dictado por
+  fragmentos.
+
 ## Diagnósticos
 
 - `TranscriptionSource.GEMINI_LIVE` y `TranscriptionDiagnostics.Source.GEMINI_LIVE`: la cadena por proveedor y los

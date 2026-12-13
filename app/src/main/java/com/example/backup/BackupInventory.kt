@@ -187,6 +187,10 @@ object BackupInventory {
     f("dot-slack-status.json", Class.TRANSIENT, null, "último resultado de cada operación de Slack, sin contenido"),
     f("dot-outbox.json", Class.TRANSIENT, null, "cola de envíos al agente: nunca se importa como trabajo pendiente"),
     Item("dot-outbox", Kind.DIRECTORY, Class.TRANSIENT, null, "copias de los archivos que esperan subirse a Slack"),
+    // 1.80.0: «Seguimiento de pedidos» to the agent.
+    f("dot-tracking.json", Class.HISTORY, null,
+      "seguimiento de pedidos al agente: estado verificado, ts y respuesta detectada; 7 días, nunca sale del teléfono"),
+    Item("dot-tracking", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null, "minutos sin respuesta verificada antes de avisar la demora"),
     Item("agent-attachments", Kind.DIRECTORY, Class.TRANSIENT, null, "caché: adjuntos copiados antes de pasar a la cola de Slack"),
     f("dot-migration.json", Class.DEVICE_BOUND, null, "mudanza al Dot hecha en este teléfono: una restauración nunca muda ni deshace"),
     f("dot-migration-progress.json", Class.TRANSIENT, null, "mudanza en curso, para deshacerla si se cortó"),
