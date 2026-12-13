@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.playHapticNow
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -55,11 +56,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -99,7 +98,8 @@ fun PingOrb(
   modifier: Modifier = Modifier,
   orbSize: Dp = 192.dp,
 ) {
-  val haptic = LocalHapticFeedback.current
+  // 1.81.0: Carbon's touch vocabulary (PhaseHaptic): starting to listen and letting go are a tick, as in the pill.
+  val view = androidx.compose.ui.platform.LocalView.current
   val coroutineScope = rememberCoroutineScope()
   var isFingerDown by remember { mutableStateOf(false) }
   var holdElapsedMs by remember { mutableLongStateOf(0L) }
@@ -315,11 +315,11 @@ fun PingOrb(
                     when {
                       !currentHasContact -> currentOnTapOpenChat()
                       !currentHasPermission -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        view.playHapticNow(com.example.ui.PhaseHaptic.TICK)
                         currentOnRequestAudioPermission()
                       }
                       currentRecordingState is RecordingUiState.Idle -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        view.playHapticNow(com.example.ui.PhaseHaptic.TICK)
                         recordingStarted = currentOnStartRecording()
                       }
                     }
@@ -364,13 +364,13 @@ fun PingOrb(
                   } else {
                     when (currentRecordingState) {
                       is RecordingUiState.Recording -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        view.playHapticNow(com.example.ui.PhaseHaptic.TICK)
                         currentOnStopAndSend()
                       }
                       is RecordingUiState.Idle,
                       is RecordingUiState.HoldPending,
                       is RecordingUiState.ListeningWindow -> {
-                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        view.playHapticNow(com.example.ui.PhaseHaptic.TICK)
                         currentOnTapOpenChat()
                       }
                       RecordingUiState.Sending -> Unit

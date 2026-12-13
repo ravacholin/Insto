@@ -60,17 +60,46 @@ internal object InstoCarbon {
   /** The contact line at the foot of what can be pressed. */
   const val CONTACT_ALPHA = 0.55f
 
+  /**
+   * Carbon 3.0 (1.81.0): one geometry, by role. Every corner Insto draws is one of these; Material reads them through
+   * [AppShapes], so a Material component takes the same role it plays here. Radii nest: a plate inside a slab with
+   * 16 dp of margin has 28 − 16 = 12 dp, a choice's corner. Near-square corners are deliberate where the cut is
+   * editorial (Inicio's rules, the pill's buttons): what acts is cut, what holds is rounded.
+   */
+  object Radius {
+    /** The pill, dialogs, sheets: what floats over the app. */
+    const val SURFACE = 28f
+    /** A plate on a page (Ajustes' categories, a result, a health notice). */
+    const val PLATE = 20f
+    /** A field or a well cut into a plate. */
+    const val FIELD = 16f
+    /** A choice inside a plate, a selector's indicator, a menu. */
+    const val CHOICE = 12f
+    /** Small informational pieces: a tag, a quick tile, a badge. */
+    const val COMPACT = 8f
+    /** Buttons and chips: the pill's cut, just enough for the edge not to look jagged. */
+    const val CONTROL = 2f
+  }
+
   /** A slab's outer corners: the pill, sheets, dialogs. */
-  val slab = RoundedCornerShape(28.dp)
+  val slab = RoundedCornerShape(Radius.SURFACE.dp)
   /** Only the upper corners (a slab docked to the bottom edge: Inicio's composer, a sheet). */
-  val dock = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+  val dock = RoundedCornerShape(topStart = Radius.SURFACE.dp, topEnd = Radius.SURFACE.dp)
   /** A card on a page (Ajustes' rows and categories). */
-  val card = RoundedCornerShape(20.dp)
+  val card = RoundedCornerShape(Radius.PLATE.dp)
   /** A field cut into a slab, a choice inside a card. */
-  val field = RoundedCornerShape(16.dp)
+  val field = RoundedCornerShape(Radius.FIELD.dp)
   val choice = RoundedCornerShape(CHOICE_RADIUS.dp)
   /** A choice's corner in dp, for what draws a choice by hand (a selector's indicator). */
-  const val CHOICE_RADIUS = 12f
+  const val CHOICE_RADIUS = Radius.CHOICE
+  /** 1.81.0: a tag, a tile, a badge. */
+  val compact = RoundedCornerShape(Radius.COMPACT.dp)
+  /** 1.81.0: a button or a chip: the pill's cut. */
+  val control = RoundedCornerShape(Radius.CONTROL.dp)
+  /** 1.81.0: the editorial cut (Inicio's blocks and rules): square. */
+  val editorialCut: Shape = androidx.compose.ui.graphics.RectangleShape
+  /** 1.81.0: an instrument (the microphone, a dial, a glyph's well). */
+  val instrument: Shape = androidx.compose.foundation.shape.CircleShape
 
   /** The well a field is cut into: darker than the plate. */
   val well: Color = lerp(Ink, Carbon, 0.4f)
@@ -91,6 +120,30 @@ internal object InstoCarbon {
   /** A kicker or a state: mono capitals with wide tracking, as the pill's phase. */
   @Composable
   fun kicker(): TextStyle = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium, letterSpacing = 1.6.sp)
+
+  /**
+   * 1.81.0: a datum: a time, a count, an id, a measure, read beside text. JetBrains Mono at body size, tabular, no
+   * tracking: it is read, not announced (that is [kicker]).
+   */
+  @Composable
+  fun datum(): TextStyle = MaterialTheme.typography.bodySmall.copy(fontFamily = JetBrainsMono,
+    fontFeatureSettings = "tnum", letterSpacing = 0.sp)
+
+  /** 1.81.0: an instrument's figure (AHORA's timers, a health count): mono, tabular, big. [size] in sp. */
+  fun figure(size: Float = 40f): TextStyle = TextStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium,
+    fontSize = size.sp, lineHeight = (size * 1.1f).sp, letterSpacing = (-size / 40f).sp, fontFeatureSettings = "tnum")
+
+  /**
+   * 1.81.0: semantic inks. Hierarchy comes from these four steps of grey, never from a hue; Signal is only for an
+   * error, a critical warning or a destructive action.
+   */
+  object Content {
+    val primary: Color = Paper
+    val secondary: Color = Fog
+    val tertiary: Color = Ash
+    val disabled: Color = Slate
+    val signal: Color = Signal
+  }
 }
 
 /**

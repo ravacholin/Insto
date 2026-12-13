@@ -6,10 +6,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.CarbonDialog
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -60,14 +60,14 @@ internal fun PhraseRewriteDialog(editor: RewriteEditor, onDismiss: () -> Unit, o
     if (from.isBlank() || to.isBlank()) null
     else PhraseRewrites.check(from, to, rules, editor.original, System.currentTimeMillis())
   }
-  AlertDialog(
+  CarbonDialog(
     onDismissRequest = onDismiss,
     title = { Text(if (editor.original == null) "Reemplazar por un texto" else "Editar reemplazo") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        OutlinedTextField(from, { from = it.take(PhraseRewrites.MAX_LENGTH) }, label = { Text("Cuando diga") },
+        CarbonTextField(from, { from = it.take(PhraseRewrites.MAX_LENGTH) }, label = { Text("Cuando diga") },
           singleLine = true, modifier = Modifier.fillMaxWidth().testTag("rewrite_from"))
-        OutlinedTextField(to, { to = it.take(PhraseRewrites.MAX_LENGTH) }, label = { Text("Entender") },
+        CarbonTextField(to, { to = it.take(PhraseRewrites.MAX_LENGTH) }, label = { Text("Entender") },
           placeholder = { Text("prendé la linterna") }, modifier = Modifier.fillMaxWidth().testTag("rewrite_to"))
         when (check) {
           null -> SettingsDescription("Insto toma el texto tal cual, como si lo hubieras dicho vos, y lo resuelve como cualquier pedido.")

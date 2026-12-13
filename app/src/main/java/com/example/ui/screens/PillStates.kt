@@ -60,9 +60,9 @@ internal fun confirmedSuccessKey(cardId: Long?, verified: Boolean, verifying: Bo
 /** Insto Carbon's measures (1.74.0), in dp. */
 internal object PillMetrics {
   /** The pill's outer corners; they square off as it stretches into Inicio. */
-  const val CORNER = 28f
+  const val CORNER = com.example.ui.theme.InstoCarbon.Radius.SURFACE
   /** The field's corners, sunk into the slab. */
-  const val FIELD_CORNER = 16f
+  const val FIELD_CORNER = com.example.ui.theme.InstoCarbon.Radius.FIELD
   /** The microphone while the voice leads. */
   const val CIRCLE = 80
   /** The circle while the field or a result leads. */

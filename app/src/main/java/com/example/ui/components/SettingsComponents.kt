@@ -191,7 +191,7 @@ fun SettingsSwitch(
     verticalAlignment = Alignment.CenterVertically,
   ) {
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-      Text(title, style = MaterialTheme.typography.bodyLarge)
+      Text(title, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
       description?.let { SettingsDescription(it) }
     }
     Switch(checked = checked, onCheckedChange = null, enabled = enabled)

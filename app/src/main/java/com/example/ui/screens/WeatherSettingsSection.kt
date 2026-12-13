@@ -7,7 +7,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import com.example.ui.theme.FilterChip
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
@@ -68,7 +68,7 @@ internal fun WeatherHomeSection() {
   SettingsDescription("En modo Habitual Insto consulta el clima de esta localidad, sin leer la ubicación del teléfono. " +
     "Las condiciones del clima de ${com.example.phone.AgentIdentity.current} también la usan.")
   Text("Actual: ${home ?: "…"}", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.testTag("weather_home"))
-  OutlinedTextField(
+  CarbonTextField(
     value = draft,
     onValueChange = { draft = it.take(100) },
     label = { Text("Localidad («Córdoba, Córdoba»)") },

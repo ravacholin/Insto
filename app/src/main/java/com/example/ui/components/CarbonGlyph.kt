@@ -35,6 +35,8 @@ import kotlin.math.sin
  * - [CarbonActivity.SENDING]: a ring with a point leaving it upwards, again and again: it left, nothing ran.
  * - [CarbonActivity.VERIFYING]: a dashed ring that turns slowly: Android is being asked.
  * - [CarbonActivity.UNCERTAIN]: an open ring, still: neither check nor cross.
+ * - [CarbonActivity.DELIVERED] (1.81.0): the sending ring, still, with its point resting above it: it arrived.
+ * - [CarbonActivity.REPLIED] (1.81.0): a closed thin ring with a point at its centre: something came back.
  * [CarbonActivity.AVAILABLE] draws nothing. Decorative for TalkBack (the line says it). With calm motion
  * ([rememberCalmMotion]) the loops hold a still form; nothing loops at all while the mark is not composed.
  */
@@ -55,7 +57,8 @@ fun CarbonGlyph(
     CarbonActivity.AWAITING -> AssistPhase.AWAITING_CONFIRMATION
     CarbonActivity.CONFIRMED -> AssistPhase.DONE
     CarbonActivity.ERROR -> AssistPhase.ERROR
-    CarbonActivity.SENDING, CarbonActivity.VERIFYING, CarbonActivity.UNCERTAIN -> null
+    CarbonActivity.SENDING, CarbonActivity.VERIFYING, CarbonActivity.UNCERTAIN, CarbonActivity.DELIVERED,
+    CarbonActivity.REPLIED -> null
   }
   if (mapped != null) {
     PhaseGlyph(mapped, modifier, size, color)
@@ -100,6 +103,14 @@ private fun DrawScope.drawCarbonMark(activity: CarbonActivity, p: Float?, ink: C
         style = Stroke(stroke, cap = StrokeCap.Butt))
       drawCircle(ink, radius = stroke * 0.9f, center = Offset(c.x + r * 0.8f * cos(-PI.toFloat() / 4f),
         c.y + r * 0.8f * sin(-PI.toFloat() / 4f)))
+    }
+    CarbonActivity.DELIVERED -> {
+      drawCircle(ink.copy(alpha = 0.45f), radius = r * 0.55f, center = Offset(c.x, c.y + r * 0.2f), style = Stroke(stroke))
+      drawCircle(ink, radius = stroke * 1.1f, center = Offset(c.x, c.y - r * 0.75f))
+    }
+    CarbonActivity.REPLIED -> {
+      drawCircle(ink.copy(alpha = 0.75f), radius = r * 0.8f, center = c, style = Stroke(stroke))
+      drawCircle(ink, radius = stroke * 1.3f, center = c)
     }
     else -> Unit
   }

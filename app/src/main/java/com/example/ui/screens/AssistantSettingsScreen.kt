@@ -37,13 +37,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.CarbonDialog
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.Icon
 import com.example.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
@@ -636,7 +636,7 @@ internal fun AssistantSettingsScreen(
   }
 
   if (confirmClearLogs) {
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { confirmClearLogs = false },
       title = { Text("¿Borrar la actividad reciente?") },
       dismissButton = { TextButton(onClick = { confirmClearLogs = false }) { Text("Cancelar") } },
@@ -746,7 +746,7 @@ private fun RoutingAliasesSection(weather: Boolean) {
     "Escribí una palabra o frase por línea. Si aparece en un pedido, se le envía al agente el texto desgrabado. Dejá el campo vacío para desactivar el envío directo."
   })
   fields.forEachIndexed { index, (_, label) ->
-    OutlinedTextField(
+    CarbonTextField(
       value = draft[index],
       onValueChange = { value -> draft = ArrayList(draft).apply { set(index, value) } },
       label = { Text(label) },

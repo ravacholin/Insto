@@ -7,6 +7,33 @@
 - **Cuentas en el teléfono:** «¿cuánto es 25 por 4?», «raíz cuadrada de 144», «el 15 % de 2300», «2^10» se
   resuelven al instante, sin IA ni red, y se muestran como respuesta («Cuenta»).
 
+# Insto 1.81.0
+
+Versión Android 113. Insto Carbon 3.0: un solo sistema de diseño para toda la app. Sin cambios de comportamiento: las
+pantallas conservan sus acciones, sus `testTag` y su lógica; cambia cómo se ven y cómo cuentan el estado real.
+
+- **Una sola fuente de verdad.** Radios por rol (`InstoCarbon.Radius`: superficie 28, placa 20, campo 16, elección
+  12, compacto 8, control 2) y `AppShapes` construido con ellos; tinta (`InstoCarbon.Content`), espaciado y roles
+  tipográficos (`datum`, `figure`) en `Carbon.kt`. La pill e Inicio dejan de tener copias propias y delegan.
+- **Componentes.** Jerarquía de acciones: primaria Paper/Ink, secundaria en placa de grafito con filete, terciaria
+  solo texto; Signal solo para errores y acciones destructivas. `CarbonTextField` (el campo trazado con todas las
+  capacidades de `OutlinedTextField`, error accesible), `CarbonDialog`, `CarbonSheet`, menú, divisor y barra de
+  progreso Carbon, `CarbonStatus` y `CarbonEmptyState`. Unos 40 archivos migrados de Material directo a estos.
+- **Carbon Alive con integridad.** Estados nuevos «Entregado» y «Respuesta detectada»: enviado no es ejecutado ni
+  verificado, y una respuesta de Dot no es una tarea hecha. Adaptadores únicos para Dot, Centro de salud y dictado; un
+  dictado parcial nunca se muestra como final y lo incierto no es ni éxito ni error.
+- **Pantallas.** Centro de salud como panel de instrumentos (resumen, lecturas, estado por área, historial plegable);
+  seguimiento de Dot con glifo, hora y acciones jerarquizadas; dictado con glifo de estado y «Terminar» como acción
+  principal; placas en lugar de tarjetas Material en Inicio, notas, rutinas y acciones recientes.
+- **Movimiento y hápticos.** Entradas de diálogos y pliegues según el perfil (Pure, Fluid, Kinetic), instantáneas
+  con movimiento reducido; ninguna operación espera una animación. El orbe usa `PhaseHaptic`.
+- **Reglas.** [`docs/CARBON.md`](../CARBON.md) reescrito como referencia canónica. `CarbonSourceRulesTest` (informativa)
+  detecta componentes Material directos, colores fijos y radios sueltos fuera de sus excepciones documentadas.
+
+Pruebas: `CarbonFoundationTest` y `CarbonSourceRulesTest` (nuevas, JVM) y casos nuevos en `CarbonActivityTest`.
+Pendiente en el teléfono: contraste en OLED, etiquetas de campo con teclado abierto, entrada de diálogos en Kinetic,
+glifos nuevos a 14 dp y el resumen del Centro de salud con TalkBack.
+
 # Insto 1.80.0
 
 Versión Android 112. Cuatro mejoras independientes: identidad inequívoca al responder WhatsApp, recuperación de las

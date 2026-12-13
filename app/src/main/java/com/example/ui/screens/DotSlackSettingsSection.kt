@@ -4,9 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import com.example.ui.theme.CarbonDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -80,7 +80,7 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
       "User OAuth Token de la app de Insto en tu espacio de trabajo (empieza con xoxp-). Se guarda cifrado en este " +
       "teléfono y nunca se muestra entero.")
     SettingsDescription("Token: $masked")
-    OutlinedTextField(value = token, onValueChange = { token = it.trim() }, singleLine = true,
+    CarbonTextField(value = token, onValueChange = { token = it.trim() }, singleLine = true,
       label = { Text("User OAuth Token") }, visualTransformation = PasswordVisualTransformation(),
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
       modifier = Modifier.fillMaxWidth().testTag("dot_slack_token"))
@@ -154,7 +154,7 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
       if (channelMode) {
         SettingsDescription("Pegá el enlace del canal (en Slack: el nombre del canal → Copiar enlace) o su ID (empieza con " +
           "C). ${config.dotName} tiene que estar en el canal.")
-        OutlinedTextField(value = channelInput, onValueChange = { channelInput = it.trim() }, singleLine = true,
+        CarbonTextField(value = channelInput, onValueChange = { channelInput = it.trim() }, singleLine = true,
           label = { Text("Enlace o ID del canal") }, modifier = Modifier.fillMaxWidth().testTag("dot_slack_channel"))
         OutlinedButton(enabled = !busy && channelInput.isNotEmpty(), onClick = {
           busy = true; channelNotice = "Revisando el canal con Slack…"
@@ -224,7 +224,7 @@ internal fun DotSlackSettingsSection(onChanged: () -> Unit = {}) {
     notice?.let { SettingsDescription(it, modifier = Modifier.testTag("dot_slack_notice")) }
   }
 
-  if (confirmMove && config != null) AlertDialog(
+  if (confirmMove && config != null) CarbonDialog(
     onDismissRequest = { confirmMove = false },
     title = { Text("¿Mudar Insto a ${config.dotName}?") },
     text = { Text("Las órdenes programadas y recurrentes, los planes activos y las propuestas pendientes pasan a " +

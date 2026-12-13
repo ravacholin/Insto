@@ -31,7 +31,6 @@ import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.pulltorefresh.PullToRefreshState
@@ -113,10 +112,11 @@ internal class InicioBadges {
  * about 6:1, so it holds 4,5:1 even at labelSmall. [rule] draws the section rules, [hairline] separates flat rows.
  */
 internal object InicioInk {
-  val primary = Paper
-  val secondary = Fog
-  val meta = Ash
-  val rule = Steel
+  // 1.81.0: Carbon's semantic inks (InstoCarbon.Content), under Inicio's names.
+  val primary = com.example.ui.theme.InstoCarbon.Content.primary
+  val secondary = com.example.ui.theme.InstoCarbon.Content.secondary
+  val meta = com.example.ui.theme.InstoCarbon.Content.tertiary
+  val rule = com.example.ui.theme.InstoCarbon.hairline
   val hairline = Iron
 }
 
@@ -144,11 +144,12 @@ internal object InicioDensity {
 }
 
 internal object InicioSpacing {
-  val inline = 4.dp
-  val compact = 8.dp
-  val row = 12.dp
-  val section = 40.dp
-  val gutter = 8.dp
+  // 1.81.0: the steps of Carbon's one scale (InstoCarbon.Space); [hours] is Inicio's own hanging column.
+  val inline = com.example.ui.theme.InstoCarbon.Space.xs
+  val compact = com.example.ui.theme.InstoCarbon.Space.s
+  val row = com.example.ui.theme.InstoCarbon.Space.m
+  val section = com.example.ui.theme.InstoCarbon.Space.section
+  val gutter = com.example.ui.theme.InstoCarbon.Space.s
   val hours = 48.dp
 }
 
@@ -308,7 +309,7 @@ internal fun InicioReveal(ready: Boolean, placeholder: @Composable () -> Unit, c
 }
 
 /**
- * Inicio's own menu (1.64.0): a flat sheet in Graphite with the clock sheet's corner (1.77.0: the pill's 28 dp and its
+ * Inicio's own menu (1.64.0): a flat sheet in Graphite ([com.example.ui.theme.CarbonSheet] since 1.81.0) with the clock sheet's corner (1.77.0: the pill's 28 dp and its
  * mono kicker for the title), one 56 dp row per option in
  * bodyLarge, the destructive one in Signal. Back, a swipe down or a touch outside closes it.
  */
@@ -319,19 +320,8 @@ internal fun InicioOptionsSheet(title: String, options: List<MenuOption>, onDism
   val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
   val scope = rememberCoroutineScope()
   val reduced = rememberReducedMotion()
-  ModalBottomSheet(
-    onDismissRequest = onDismiss,
-    sheetState = state,
-    shape = MaterialTheme.shapes.extraLarge,
-    containerColor = Graphite,
-    contentColor = colors.onSurface,
-    tonalElevation = 0.dp,
-    dragHandle = {
-      // 1.77.0 (Insto Carbon): the pill's handle, rounded, on the pill's corners (the theme's extraLarge).
-      Box(Modifier.padding(vertical = 12.dp).size(36.dp, 4.dp).clip(androidx.compose.foundation.shape.CircleShape)
-        .background(colors.outline))
-    },
-  ) {
+  // 1.81.0: Carbon's sheet (CarbonSheet), the shell this one was drawn by hand with.
+  com.example.ui.theme.CarbonSheet(onDismissRequest = onDismiss, sheetState = state) {
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 8.dp).testTag("inicio_options")) {
       Text(title.uppercase(), style = com.example.ui.theme.InstoCarbon.kicker(), color = colors.onSurfaceVariant, maxLines = 2,
         modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp).clearAndSetSemantics { heading(); contentDescription = title })

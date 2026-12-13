@@ -98,11 +98,72 @@ private fun Pressable(
   modifier: Modifier,
   source: InteractionSource,
   shape: Shape,
+  /** 1.81.0: drawn on the control's visible box (inside the touch target), under its content: a secondary's plate. */
+  decoration: Modifier = Modifier,
   control: @Composable (Modifier) -> Unit,
 ) {
   val minimum = LocalMinimumInteractiveComponentSize.current
-  val wrapped = modifier.then(MinimumTouchSize(minimum)).indication(source, InstoIndication(shape))
+  val wrapped = modifier.then(MinimumTouchSize(minimum)).then(decoration).indication(source, InstoIndication(shape))
   CompositionLocalProvider(LocalMinimumInteractiveComponentSize provides 0.dp) { control(wrapped) }
+}
+
+/**
+ * Carbon 3.0's controls (1.81.0): three levels of action and one look for every chip and switch, set here as the
+ * defaults of the wrappers below, so every call site takes them by importing the wrapper.
+ * - Primary ([Button]): the selective inversion, Paper with Ink letters. One per context, where one action leads.
+ * - Secondary ([OutlinedButton], [FilledTonalButton]): a graphite plate standing on the page (top light, contact line),
+ *   Paper letters. No outline.
+ * - Tertiary ([TextButton]): only its words.
+ * All of them in the control's cut ([InstoCarbon.control]). Signal is passed by the call site, only for a destructive
+ * action or an error.
+ */
+object CarbonControls {
+  val shape: Shape get() = InstoCarbon.control
+
+  @Composable
+  fun primaryColors(): ButtonColors = ButtonDefaults.buttonColors(containerColor = Paper, contentColor = Ink,
+    disabledContainerColor = Iron, disabledContentColor = Slate)
+
+  @Composable
+  fun secondaryColors(): ButtonColors = ButtonDefaults.buttonColors(containerColor = androidx.compose.ui.graphics.Color.Transparent,
+    contentColor = Paper, disabledContainerColor = androidx.compose.ui.graphics.Color.Transparent, disabledContentColor = Slate)
+
+  @Composable
+  fun tertiaryColors(): ButtonColors = ButtonDefaults.textButtonColors(contentColor = Paper, disabledContentColor = Slate)
+
+  /** A secondary's plate in [shape]: interactive while [enabled], only a faint light when not; none with [plate] false. */
+  /** The secondary edge: graphite controls carry it so they stay visible on a graphite plate. */
+  val hairline = BorderStroke(1.dp, Steel)
+
+  fun secondaryPlate(shape: Shape, enabled: Boolean, plate: Boolean): Modifier =
+    // The hairline keeps the edge when the plate sits on another graphite plate (a card, the dictation sheet).
+    if (plate) Modifier.carbonPlate(shape, interactive = enabled).border(hairline, shape) else Modifier
+
+  @Composable
+  fun chipColors(): ChipColors = AssistChipDefaults.assistChipColors(containerColor = Graphite, labelColor = Paper,
+    leadingIconContentColor = Fog, trailingIconContentColor = Fog, disabledContainerColor = Carbon,
+    disabledLabelColor = Slate)
+
+  @Composable
+  fun suggestionColors(): ChipColors = SuggestionChipDefaults.suggestionChipColors(containerColor = Graphite,
+    labelColor = Paper, iconContentColor = Fog, disabledContainerColor = Carbon, disabledLabelColor = Slate)
+
+  /** A filter chip is a choice: unselected, a hairline on the page; selected, the raised step without a line. */
+  @Composable
+  fun filterColors(): SelectableChipColors = FilterChipDefaults.filterChipColors(
+    containerColor = androidx.compose.ui.graphics.Color.Transparent, labelColor = Fog, iconColor = Ash,
+    selectedContainerColor = InstoCarbon.raised, selectedLabelColor = Paper, selectedLeadingIconColor = Paper,
+    selectedTrailingIconColor = Paper, disabledLabelColor = Slate)
+
+  fun filterBorder(selected: Boolean): BorderStroke? = if (selected) null else BorderStroke(1.dp, InstoCarbon.hairline)
+
+  /** On: a Paper track with an Ink thumb. Off: a sunken track ([InstoCarbon.well]) with an Ash thumb and a hairline. */
+  @Composable
+  fun switchColors(): SwitchColors = SwitchDefaults.colors(
+    checkedThumbColor = Ink, checkedTrackColor = Paper, checkedBorderColor = Paper, checkedIconColor = Paper,
+    uncheckedThumbColor = Ash, uncheckedTrackColor = InstoCarbon.well, uncheckedBorderColor = Slate,
+    disabledCheckedThumbColor = Graphite, disabledCheckedTrackColor = Slate, disabledCheckedBorderColor = Slate,
+    disabledUncheckedThumbColor = Slate, disabledUncheckedTrackColor = Carbon, disabledUncheckedBorderColor = Steel)
 }
 
 @Composable
@@ -110,9 +171,9 @@ fun Button(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
-  shape: Shape = ButtonDefaults.shape,
-  colors: ButtonColors = ButtonDefaults.buttonColors(),
-  elevation: ButtonElevation? = ButtonDefaults.buttonElevation(),
+  shape: Shape = CarbonControls.shape,
+  colors: ButtonColors = CarbonControls.primaryColors(),
+  elevation: ButtonElevation? = null,
   border: BorderStroke? = null,
   contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
   interactionSource: MutableInteractionSource? = null,
@@ -129,8 +190,8 @@ fun TextButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
-  shape: Shape = ButtonDefaults.textShape,
-  colors: ButtonColors = ButtonDefaults.textButtonColors(),
+  shape: Shape = CarbonControls.shape,
+  colors: ButtonColors = CarbonControls.tertiaryColors(),
   elevation: ButtonElevation? = null,
   border: BorderStroke? = null,
   contentPadding: PaddingValues = ButtonDefaults.TextButtonContentPadding,
@@ -148,16 +209,17 @@ fun OutlinedButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
-  shape: Shape = ButtonDefaults.outlinedShape,
-  colors: ButtonColors = ButtonDefaults.outlinedButtonColors(),
+  shape: Shape = CarbonControls.shape,
+  colors: ButtonColors = CarbonControls.secondaryColors(),
   elevation: ButtonElevation? = null,
-  border: BorderStroke? = ButtonDefaults.outlinedButtonBorder(enabled),
+  border: BorderStroke? = null,
   contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
   interactionSource: MutableInteractionSource? = null,
   content: @Composable RowScope.() -> Unit,
 ) {
   val source = interactionSource ?: remember { MutableInteractionSource() }
-  Pressable(modifier, source, shape) {
+  // 1.81.0: the secondary action is a graphite plate, not an outline (an explicit [border] still draws).
+  Pressable(modifier, source, shape, CarbonControls.secondaryPlate(shape, enabled, border == null)) {
     M3OutlinedButton(onClick, it, enabled, shape, colors, elevation, border, contentPadding, source, content)
   }
 }
@@ -167,16 +229,17 @@ fun FilledTonalButton(
   onClick: () -> Unit,
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
-  shape: Shape = ButtonDefaults.filledTonalShape,
-  colors: ButtonColors = ButtonDefaults.filledTonalButtonColors(),
-  elevation: ButtonElevation? = ButtonDefaults.filledTonalButtonElevation(),
+  shape: Shape = CarbonControls.shape,
+  colors: ButtonColors = CarbonControls.secondaryColors(),
+  elevation: ButtonElevation? = null,
   border: BorderStroke? = null,
   contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
   interactionSource: MutableInteractionSource? = null,
   content: @Composable RowScope.() -> Unit,
 ) {
   val source = interactionSource ?: remember { MutableInteractionSource() }
-  Pressable(modifier, source, shape) {
+  // 1.81.0: the same secondary as [OutlinedButton]: one secondary, not two.
+  Pressable(modifier, source, shape, CarbonControls.secondaryPlate(shape, enabled, true)) {
     M3FilledTonalButton(onClick, it, enabled, shape, colors, elevation, border, contentPadding, source, content)
   }
 }
@@ -254,10 +317,10 @@ fun AssistChip(
   enabled: Boolean = true,
   leadingIcon: @Composable (() -> Unit)? = null,
   trailingIcon: @Composable (() -> Unit)? = null,
-  shape: Shape = AssistChipDefaults.shape,
-  colors: ChipColors = AssistChipDefaults.assistChipColors(),
-  elevation: ChipElevation? = AssistChipDefaults.assistChipElevation(),
-  border: BorderStroke? = AssistChipDefaults.assistChipBorder(enabled),
+  shape: Shape = CarbonControls.shape,
+  colors: ChipColors = CarbonControls.chipColors(),
+  elevation: ChipElevation? = null,
+  border: BorderStroke? = CarbonControls.hairline,
   interactionSource: MutableInteractionSource? = null,
 ) {
   val source = interactionSource ?: remember { MutableInteractionSource() }
@@ -273,10 +336,10 @@ fun SuggestionChip(
   modifier: Modifier = Modifier,
   enabled: Boolean = true,
   icon: @Composable (() -> Unit)? = null,
-  shape: Shape = SuggestionChipDefaults.shape,
-  colors: ChipColors = SuggestionChipDefaults.suggestionChipColors(),
-  elevation: ChipElevation? = SuggestionChipDefaults.suggestionChipElevation(),
-  border: BorderStroke? = SuggestionChipDefaults.suggestionChipBorder(enabled),
+  shape: Shape = CarbonControls.shape,
+  colors: ChipColors = CarbonControls.suggestionColors(),
+  elevation: ChipElevation? = null,
+  border: BorderStroke? = CarbonControls.hairline,
   interactionSource: MutableInteractionSource? = null,
 ) {
   val source = interactionSource ?: remember { MutableInteractionSource() }
@@ -294,10 +357,10 @@ fun FilterChip(
   enabled: Boolean = true,
   leadingIcon: @Composable (() -> Unit)? = null,
   trailingIcon: @Composable (() -> Unit)? = null,
-  shape: Shape = FilterChipDefaults.shape,
-  colors: SelectableChipColors = FilterChipDefaults.filterChipColors(),
-  elevation: SelectableChipElevation? = FilterChipDefaults.filterChipElevation(),
-  border: BorderStroke? = FilterChipDefaults.filterChipBorder(enabled, selected),
+  shape: Shape = CarbonControls.shape,
+  colors: SelectableChipColors = CarbonControls.filterColors(),
+  elevation: SelectableChipElevation? = null,
+  border: BorderStroke? = CarbonControls.filterBorder(selected),
   interactionSource: MutableInteractionSource? = null,
 ) {
   val source = interactionSource ?: remember { MutableInteractionSource() }
@@ -336,7 +399,7 @@ fun Switch(
   modifier: Modifier = Modifier,
   thumbContent: (@Composable () -> Unit)? = null,
   enabled: Boolean = true,
-  colors: SwitchColors = SwitchDefaults.colors(),
+  colors: SwitchColors = CarbonControls.switchColors(),
   interactionSource: MutableInteractionSource? = null,
 ) {
   if (onCheckedChange == null) {
@@ -415,7 +478,7 @@ fun HoldToConfirmButton(
   label: String,
   onConfirm: () -> Unit,
   modifier: Modifier = Modifier,
-  shape: Shape = ButtonDefaults.shape,
+  shape: Shape = CarbonControls.shape,
 ) {
   val colors = androidx.compose.material3.MaterialTheme.colorScheme
   val view = androidx.compose.ui.platform.LocalView.current

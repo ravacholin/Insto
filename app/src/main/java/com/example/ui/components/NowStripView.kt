@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.AlertDialog
+import com.example.ui.theme.CarbonDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -185,7 +185,7 @@ fun NowStripView(
     }
   }
   discarding?.let { item ->
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { discarding = null },
       title = { Text("¿Descartar el pedido?") },
       text = { Text("${item.label} se borra y no se hace.") },

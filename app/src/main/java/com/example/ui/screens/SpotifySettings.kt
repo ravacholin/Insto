@@ -5,7 +5,7 @@ import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -93,7 +93,7 @@ internal fun SpotifySettingsSection() {
   SettingsGroupHeader("Conectar cuenta")
   SettingsDescription("En developer.spotify.com/dashboard, abrí o creá tu app de Spotify con Web API y registrá " +
     "${SpotifyPkce.REDIRECT} como Redirect URI. Copiá el Client ID acá.")
-  OutlinedTextField(clientId, { clientId = it.trim().take(64) }, Modifier.fillMaxWidth().testTag("spotify_client_id"),
+  CarbonTextField(clientId, { clientId = it.trim().take(64) }, Modifier.fillMaxWidth().testTag("spotify_client_id"),
     singleLine = true, label = { Text("Client ID") })
   val expired = check?.let { it.error?.problem == SpotifyProblem.EXPIRED } ?: (status?.expired == true)
   val needsScopes = status?.missingScopes == true || check?.error?.problem == SpotifyProblem.SCOPES

@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -20,12 +19,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,6 +43,10 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.speech.DictationController
 import com.example.ui.theme.AssistChip
+import com.example.ui.CarbonActivity
+import com.example.ui.components.CarbonGlyph
+import com.example.ui.theme.Button
+import com.example.ui.theme.InstoCarbon
 import com.example.ui.theme.carbonPlate
 
 /** What the finished dictation's card is doing: showing the text, editing it, or asking «IA» what to do. */
@@ -91,12 +93,17 @@ internal fun DictationCard(
     if (canApply) { keyboard?.hide(); asked = true; onRewrite(instruction) }
   }
   Column(
-    modifier.fillMaxWidth().carbonPlate(RoundedCornerShape(16.dp)).padding(16.dp).testTag("overlay_dictation_card"),
+    // 1.81.0: a plate nested in the slab (a choice's corners: 28 − 16) with Carbon's spacing.
+    modifier.fillMaxWidth().carbonPlate(InstoCarbon.choice).padding(InstoCarbon.Space.l).testTag("overlay_dictation_card"),
     verticalArrangement = Arrangement.spacedBy(8.dp),
   ) {
     Row(verticalAlignment = Alignment.CenterVertically) {
-      Icon(Icons.Filled.Edit, null, tint = if (state.active) colors.primary else colors.onSurfaceVariant,
+      // 1.81.0 (Carbon Alive): what the dictation is really doing (listening, writing phrases, «IA» working, partial);
+      // at rest, the pencil. Nothing here draws a success: a dictation is not an action.
+      val activity = CarbonActivity.ofDictation(state)
+      if (activity == CarbonActivity.AVAILABLE) Icon(Icons.Filled.Edit, null, tint = colors.onSurfaceVariant,
         modifier = Modifier.size(16.dp))
+      else CarbonGlyph(activity, size = 16.dp)
       Spacer(Modifier.size(8.dp))
       Text(state.replyTo?.let { stringResource(R.string.dictation_reply_title, it) } ?: stringResource(R.string.dictation_title),
         style = MaterialTheme.typography.labelLarge, color = colors.onSurface, maxLines = 1,
@@ -115,7 +122,7 @@ internal fun DictationCard(
           state.incomplete -> R.string.dictation_incomplete
           else -> R.string.dictation_done
         }),
-        style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1,
+        style = InstoCarbon.datum(), color = colors.onSurfaceVariant, maxLines = 1,
         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite }.testTag("overlay_dictation_status"),
       )
@@ -142,7 +149,7 @@ internal fun DictationCard(
       }
     }
     if (mode == DictationMode.EDIT && done) {
-      OutlinedTextField(draft, { draft = it },
+      CarbonTextField(draft, { draft = it },
         textStyle = MaterialTheme.typography.bodyLarge,
         modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 220.dp).testTag("overlay_dictation_edit_field"))
     } else SelectionContainer {
@@ -178,7 +185,7 @@ internal fun DictationCard(
     if (mode == DictationMode.ASK && done) {
       Text(stringResource(R.string.dictation_ai_question), style = MaterialTheme.typography.labelLarge,
         color = colors.onSurface)
-      OutlinedTextField(instruction, { instruction = it },
+      CarbonTextField(instruction, { instruction = it },
         enabled = !state.rewriting,
         placeholder = { Text(stringResource(R.string.dictation_ai_hint)) },
         // Enter applies it: an instruction needs no new lines.
@@ -200,7 +207,7 @@ internal fun DictationCard(
     if (state.rewriting) {
       Row(verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("overlay_dictation_ai_working")) {
-        CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
+        CarbonGlyph(CarbonActivity.INTERPRETING, size = 16.dp)
         Spacer(Modifier.size(8.dp))
         Text(stringResource(R.string.dictation_ai_working), style = MaterialTheme.typography.bodySmall,
           color = colors.onSurfaceVariant)
@@ -229,7 +236,8 @@ internal fun DictationCard(
           TextButton(onClick = onClose, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_discard")) {
             Text(stringResource(R.string.dictation_discard), color = colors.onSurfaceVariant)
           }
-          TextButton(onClick = onFinish, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_finish")) {
+          // 1.81.0: the one action that leads while listening.
+          Button(onClick = onFinish, modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_dictation_finish")) {
             Text(stringResource(R.string.dictation_finish))
           }
         }

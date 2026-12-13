@@ -1,8 +1,7 @@
 package com.example.ui.screens
 
 import android.content.Context
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.LinearProgressIndicator
+import com.example.ui.theme.CarbonDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
@@ -95,7 +94,7 @@ internal fun rememberLocalSpeechModelDownload(): LocalSpeechModelDownload {
 internal fun LocalSpeechModelDownloadProgress(download: LocalSpeechModelDownload) {
   download.progress?.let { p ->
     Text("Descargando el modelo: ${(p * 100).toInt()} %", style = MaterialTheme.typography.bodyMedium)
-    LinearProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+    com.example.ui.theme.CarbonProgress(progress = { p })
     TextButton(onClick = download::cancel) { Text("Cancelar descarga") }
   }
   download.error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
@@ -104,7 +103,7 @@ internal fun LocalSpeechModelDownloadProgress(download: LocalSpeechModelDownload
 /** Asks before downloading: size, source, that it stays on the phone. [confirmLabel] says what happens after. */
 @Composable
 internal fun LocalSpeechModelDownloadDialog(confirmLabel: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-  AlertDialog(
+  CarbonDialog(
     onDismissRequest = onDismiss,
     title = { Text("Descargar el modelo de voz") },
     text = {

@@ -9,8 +9,8 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.theme.HorizontalDivider
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -163,7 +163,7 @@ private fun Fixes(fixes: List<PanelFix>, onFix: (PanelFix) -> Unit) {
 @Composable
 private fun ClockField(minute: Int, label: String, tag: String, modifier: Modifier = Modifier.fillMaxWidth(), onTime: (Int) -> Unit) {
   var text by remember(minute) { mutableStateOf(RainAlertRules.clock(minute)) }
-  OutlinedTextField(text, { value ->
+  CarbonTextField(text, { value ->
     text = value.filter { it.isDigit() || it == ':' }.take(5)
     parseClock(text)?.let { if (it != minute) onTime(it) }
   }, modifier.testTag(tag), singleLine = true, label = { Text(label) },

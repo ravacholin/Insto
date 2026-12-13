@@ -2,7 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.material3.AlertDialog
+import com.example.ui.theme.CarbonDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
@@ -50,7 +50,7 @@ fun AutoSendDiagnostics(flavor: WhatsAppFlavor) {
     TextButton(onClick = { confirmClear = true }, enabled = metrics.rows.isNotEmpty() || metrics.lastAttempt != null,
       modifier = Modifier.testTag("autosend_clear_metrics")) { Text("Borrar métricas", color = MaterialTheme.colorScheme.error) }
   }
-  if (confirmClear) AlertDialog(
+  if (confirmClear) CarbonDialog(
     onDismissRequest = { confirmClear = false },
     title = { Text("¿Borrar las métricas del auto-envío?") },
     text = { Text("Se borran los contadores de envíos automáticos. El envío sigue funcionando igual.") },

@@ -8,10 +8,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.CarbonDialog
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -107,7 +107,7 @@ internal fun LabSection(onMessage: (String) -> Unit) {
     "como el panel, pero se detiene antes de ejecutar: no toca el teléfono, ni ${com.example.phone.AgentIdentity.current}, ni lo que aprendiste.")
 
   // Try a phrase.
-  OutlinedTextField(phrase, { phrase = it }, Modifier.fillMaxWidth().testTag("lab_phrase"), singleLine = true,
+  CarbonTextField(phrase, { phrase = it }, Modifier.fillMaxWidth().testTag("lab_phrase"), singleLine = true,
     label = { Text("Probar una frase") })
   Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
     OutlinedButton(onClick = {
@@ -220,7 +220,7 @@ internal fun LabSection(onMessage: (String) -> Unit) {
     }
   }
 
-  if (askReal) AlertDialog(onDismissRequest = { askReal = false },
+  if (askReal) CarbonDialog(onDismissRequest = { askReal = false },
     title = { Text("¿Usar IA real?") },
     text = { Text("Las pruebas van a usar ${LabRealProviders.NAMES}. Puede consumir cuota de tus claves. Solo se " +
       "interpreta: no se ejecuta nada. Vale mientras estés en esta pantalla.") },
@@ -236,7 +236,7 @@ internal fun LabSection(onMessage: (String) -> Unit) {
     }.onFailure { onMessage("No hay una app para compartir el texto.") }
   } }
 
-  if (confirmClear) AlertDialog(onDismissRequest = { confirmClear = false },
+  if (confirmClear) CarbonDialog(onDismissRequest = { confirmClear = false },
     title = { Text("¿Borrar todos los casos?") },
     text = { Text("Se borran del teléfono. No afecta frases aprendidas ni el historial.") },
     confirmButton = { TextButton(onClick = {
@@ -284,7 +284,7 @@ private fun CaseDetail(case: LabCase, busy: Boolean, onReplay: () -> Unit, onExp
       TextButton(onClick = { onExpect(LabOutcome(LabDecision.REJECTED)) }) { Text("Esperado: rechazo") }
       TextButton(onClick = { onExpect(LabOutcome(LabDecision.INSTINCT)) }) { Text("Esperado: ${com.example.phone.AgentIdentity.current}") }
     }
-    OutlinedTextField(other, { other = it }, Modifier.fillMaxWidth(), singleLine = true,
+    CarbonTextField(other, { other = it }, Modifier.fillMaxWidth(), singleLine = true,
       label = { Text("Esperado: lo que Insto entiende con…") })
     TextButton(onClick = {
       val text = other.trim()
@@ -297,7 +297,7 @@ private fun CaseDetail(case: LabCase, busy: Boolean, onReplay: () -> Unit, onExp
       }
     }) { Text("Usar como esperado") }
     if (case.kind == LabKind.NOT_UNDERSTOOD || case.kind == LabKind.WRONG_TRANSCRIPTION) {
-      OutlinedTextField(corrected, { corrected = it }, Modifier.fillMaxWidth(), singleLine = true,
+      CarbonTextField(corrected, { corrected = it }, Modifier.fillMaxWidth(), singleLine = true,
         label = { Text("Lo que dijiste en realidad (transcripción)") })
       TextButton(onClick = { corrected.trim().takeIf { it.isNotEmpty() }?.let(onCorrectText) }) { Text("Guardar transcripción") }
     }
@@ -313,7 +313,7 @@ private fun CaseDetail(case: LabCase, busy: Boolean, onReplay: () -> Unit, onExp
 private fun ExportDialog(cases: List<LabCase>, onDismiss: () -> Unit, onShare: (String) -> Unit) {
   var anonymize by remember { mutableStateOf(true) }
   val text = remember(cases, anonymize) { LabExport.export(cases, anonymize) }
-  AlertDialog(onDismissRequest = onDismiss,
+  CarbonDialog(onDismissRequest = onDismiss,
     title = { Text("Exportar ${cases.size} ${if (cases.size == 1) "caso" else "casos"}") },
     text = {
       Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {

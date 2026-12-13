@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.ui.draw.clip
+import com.example.ui.theme.carbonPlate
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -11,7 +13,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,15 +47,15 @@ fun RoutineDraftCard(draft: RoutineDraft, actions: RoutineDraftActions, enabled:
   val colors = MaterialTheme.colorScheme
   val type = MaterialTheme.typography
   Surface(
-    shape = MaterialTheme.shapes.medium,
-    color = colors.surface,
+    shape = com.example.ui.theme.InstoCarbon.choice,
+    color = androidx.compose.ui.graphics.Color.Transparent,
     contentColor = colors.onSurface,
-    border = BorderStroke(1.dp, colors.outline),
-    modifier = modifier.fillMaxWidth().testTag("overlay_routine_draft"),
+    border = null,
+    modifier = modifier.fillMaxWidth().clip(com.example.ui.theme.InstoCarbon.choice).carbonPlate(com.example.ui.theme.InstoCarbon.choice).testTag("overlay_routine_draft"),
   ) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Text("RUTINA", style = type.labelMedium, color = colors.onSurfaceVariant)
-      OutlinedTextField(draft.name, actions.onRename, singleLine = true, enabled = enabled && !draft.saving,
+      CarbonTextField(draft.name, actions.onRename, singleLine = true, enabled = enabled && !draft.saving,
         isError = draft.problem != null, label = { Text("Nombre") },
         modifier = Modifier.fillMaxWidth().testTag("overlay_routine_name"))
       draft.problem?.let { Text(it, style = type.bodySmall, color = colors.error) }

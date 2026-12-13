@@ -4,9 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -77,7 +77,7 @@ internal fun RoutinesSettingsSection() {
     }
     if (renaming == routine.id) {
       Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        OutlinedTextField(name, { name = it.take(RoutineDemonstration.MAX_NAME) }, Modifier.fillMaxWidth().testTag("routine_rename"),
+        CarbonTextField(name, { name = it.take(RoutineDemonstration.MAX_NAME) }, Modifier.fillMaxWidth().testTag("routine_rename"),
           singleLine = true, label = { Text("Nombre nuevo") })
         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
           TextButton(onClick = {

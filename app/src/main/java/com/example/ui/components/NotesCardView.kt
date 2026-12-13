@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.ui.draw.clip
+import com.example.ui.theme.carbonPlate
 import android.os.SystemClock
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -70,11 +72,11 @@ fun NotesCardView(
     undoOpen = false
   }
   Surface(
-    shape = MaterialTheme.shapes.medium,
-    color = colors.surface,
+    shape = com.example.ui.theme.InstoCarbon.choice,
+    color = androidx.compose.ui.graphics.Color.Transparent,
     contentColor = colors.onSurface,
-    border = BorderStroke(1.dp, colors.outline),
-    modifier = modifier.fillMaxWidth().testTag("overlay_notes"),
+    border = null,
+    modifier = modifier.fillMaxWidth().clip(com.example.ui.theme.InstoCarbon.choice).carbonPlate(com.example.ui.theme.InstoCarbon.choice).testTag("overlay_notes"),
   ) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       Text(

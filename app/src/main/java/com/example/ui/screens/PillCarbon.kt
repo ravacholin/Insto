@@ -110,17 +110,18 @@ internal object PillMotion {
   const val ARC_TURN = 1100
 }
 
-/** The pill's type (1.74.0): the question in an editorial cut, mono capitals for states and operational data. */
+/**
+ * The pill's type (1.74.0): the question in an editorial cut, mono capitals for states and operational data.
+ * 1.81.0: both are [com.example.ui.theme.InstoCarbon]'s own roles, the same everywhere.
+ */
 internal object PillType {
   /** «¿Qué necesitás?»: large, SemiBold and tight, like a magazine's deck. Scales with the font size. */
   @Composable
-  fun question(): TextStyle = MaterialTheme.typography.headlineMedium.copy(
-    fontWeight = FontWeight.SemiBold, fontSize = 30.sp, lineHeight = 34.sp, letterSpacing = (-1.1).sp)
+  fun question(): TextStyle = com.example.ui.theme.InstoCarbon.editorial(30f)
 
   /** A state or a kicker: JetBrains Mono capitals with wide tracking, 13 sp at least (the panel's floor). */
   @Composable
-  fun status(): TextStyle = MaterialTheme.typography.labelSmall.copy(
-    fontWeight = FontWeight.Medium, letterSpacing = 1.6.sp)
+  fun status(): TextStyle = com.example.ui.theme.InstoCarbon.kicker()
 }
 
 /**
@@ -329,7 +330,9 @@ private fun CarbonEdge(activity: CarbonActivity, level: State<Float>?, reduced: 
       CarbonActivity.AWAITING -> AwaitingOutline(calm)
       CarbonActivity.VERIFYING -> VerifyingRing(calm)
       CarbonActivity.CONFIRMED -> ConfirmedRing(calm)
-      CarbonActivity.UNCERTAIN -> UncertainRing()
+      // 1.81.0: delivered and replied are read only by a followed request's card; were they ever here, they are
+      // neither success nor error.
+      CarbonActivity.UNCERTAIN, CarbonActivity.DELIVERED, CarbonActivity.REPLIED -> UncertainRing()
       CarbonActivity.AVAILABLE, CarbonActivity.ERROR -> Unit
     }
   }
@@ -547,7 +550,7 @@ internal fun EditorialSuggestion(
   val ink = if (pressed) Paper else if (primary) Bone else Fog
   Box(modifier) {
     Column(
-      Modifier.heightIn(min = 48.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(8.dp))
+      Modifier.heightIn(min = 48.dp).clip(com.example.ui.theme.InstoCarbon.compact)
         .combinedClickable(interactionSource = interactions, indication = null, role = Role.Button,
           onLongClickLabel = onLongClickLabel, onLongClick = onLongClick, onClick = onClick)
         .padding(vertical = 6.dp),

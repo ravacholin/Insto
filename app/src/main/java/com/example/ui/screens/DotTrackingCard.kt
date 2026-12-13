@@ -28,13 +28,19 @@ import com.example.phone.DotTrackState
 import com.example.phone.DotTrackedRequest
 import com.example.phone.DotTracking
 import com.example.ui.theme.TextButton
+import androidx.compose.foundation.layout.Arrangement
+import com.example.ui.CarbonActivity
+import com.example.ui.components.CarbonStatus
+import com.example.ui.theme.Button
+import com.example.ui.theme.InstoCarbon
+import com.example.ui.theme.carbonRule
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** One followed request, as the card shows it: computed off the main thread. */
 internal data class DotTrackingRow(val agent: String, val entry: DotTrackedRequest, val state: DotTrackState,
-  val lines: List<String>, val actions: List<DotTracking.Action>)
+  val lines: List<String>, val actions: List<DotTracking.Action>, val time: String? = null)
 
 /**
  * «Seguimiento de pedidos» in the agent's tab (1.80.0): one compact, monochrome card per request followed in the last
@@ -53,29 +59,51 @@ internal fun DotTrackingCards(active: Boolean, revision: Int, modifier: Modifier
   }
   if (rows.isEmpty()) return
   val colors = MaterialTheme.colorScheme
+  // 1.81.0 (Carbon 3.0): an editorial list cut by rules, not a chat: per request its state as Carbon Alive reads it
+  // (sent, delivered, read and waiting, answered, doubtful, refused: each its own form), the time of the last thing
+  // verified, the request, what is known of it, and its actions with one leading when one does.
   Column(modifier.fillMaxWidth().testTag("dot_tracking")) {
     rows.take(5).forEach { row ->
-      Column(Modifier.fillMaxWidth().padding(vertical = 8.dp).testTag("dot_tracking_card")) {
-        Text("${row.agent.uppercase()} · PEDIDO", style = MaterialTheme.typography.labelSmall,
-          color = colors.onSurfaceVariant)
+      Column(Modifier.fillMaxWidth().carbonRule(top = true).padding(vertical = InstoCarbon.Space.m).testTag("dot_tracking_card"),
+        verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.xs)) {
+        CarbonStatus(CarbonActivity.ofDot(row.state), "${row.agent} · ${row.state.label}", time = row.time)
         Text(row.entry.title, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
         row.lines.forEach { line ->
-          Text("· $line", style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+          Text(line, style = MaterialTheme.typography.bodySmall, color = InstoCarbon.Content.secondary)
         }
-        FlowRow {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s)) {
           row.actions.forEach { action ->
-            TextButton(onClick = {
+            val run: () -> Unit = {
               scope.launch {
                 note = withContext(Dispatchers.IO) { act(context, row, action) }
                 refresh++
               }
-            }, modifier = Modifier.heightIn(min = 48.dp)) { Text(label(action)) }
+            }
+            when (rank(action)) {
+              ActionRank.LEAD -> Button(onClick = run, modifier = Modifier.heightIn(min = 48.dp)) { Text(label(action)) }
+              ActionRank.DESTRUCTIVE -> TextButton(onClick = run, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(label(action), color = InstoCarbon.Content.signal)
+              }
+              ActionRank.PLAIN -> TextButton(onClick = run, modifier = Modifier.heightIn(min = 48.dp)) { Text(label(action)) }
+            }
           }
         }
       }
     }
     note?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant) }
   }
+}
+
+private enum class ActionRank { LEAD, PLAIN, DESTRUCTIVE }
+
+/**
+ * Which action leads (1.81.0): what the state asks of the person (retry a refused send, check a doubtful one in
+ * Slack) is primary; discarding what never left is destructive; the rest are plain words.
+ */
+private fun rank(action: DotTracking.Action) = when (action) {
+  DotTracking.Action.RETRY, DotTracking.Action.REVIEW -> ActionRank.LEAD
+  DotTracking.Action.DISCARD -> ActionRank.DESTRUCTIVE
+  else -> ActionRank.PLAIN
 }
 
 private fun label(action: DotTracking.Action) = when (action) {
@@ -96,7 +124,9 @@ private fun load(context: android.content.Context): List<DotTrackingRow> {
   return DotRequestTracker.of(context).visible().map { entry ->
     val state = DotTracking.state(entry, now, entry.id in DotRequestTracker.inFlight, reading)
     DotTrackingRow(agent, entry, state, DotTracking.lines(entry, state, now, delay) { format.format(java.util.Date(it)) },
-      DotTracking.actions(entry, state))
+      DotTracking.actions(entry, state),
+      // The time of the last verified fact: the answer, the delivery, or when it was saved.
+      format.format(java.util.Date(entry.replyAt ?: entry.sentAt ?: entry.createdAt)))
   }
 }
 

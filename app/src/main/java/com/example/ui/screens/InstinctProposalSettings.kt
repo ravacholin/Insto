@@ -10,10 +10,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import com.example.ui.theme.CarbonDialog
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
@@ -126,7 +126,7 @@ fun InstinctProposalSettingsSection(@Suppress("UNUSED_PARAMETER") contact: Pinne
     }
   }
   if (explain) {
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { explain = false },
       title = { Text("¿Recibir órdenes de $agent?") },
       text = { Text(proposalReadingExplanation(agent), modifier = Modifier.testTag("instinct_proposals_explanation")) },
@@ -277,9 +277,9 @@ private fun InstinctAutonomySection(revision: Int, onChange: () -> Unit) {
     }, "En ese rango, lo que haría solo espera tu confirmación. Se evalúa cuando se ejecuta: una orden programada, cuando se dispara.")
     if (policy.quiet != null) {
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedTextField(start, { start = it; notice = null }, label = { Text("Desde") }, singleLine = true,
+        CarbonTextField(start, { start = it; notice = null }, label = { Text("Desde") }, singleLine = true,
           isError = QuietHours.parse(start) == null, modifier = Modifier.weight(1f).testTag("instinct_quiet_start"))
-        OutlinedTextField(end, { end = it; notice = null }, label = { Text("Hasta") }, singleLine = true,
+        CarbonTextField(end, { end = it; notice = null }, label = { Text("Hasta") }, singleLine = true,
           isError = QuietHours.parse(end) == null, modifier = Modifier.weight(1f).testTag("instinct_quiet_end"))
       }
       OutlinedButton(onClick = {
@@ -544,10 +544,10 @@ private fun InstinctLogConfiguration(revision: Int, onChange: () -> Unit) {
     Text("Bitácora", style = MaterialTheme.typography.bodyLarge)
     SettingsDescription("URL de la implementación de tu Apps Script (empieza con ${InstinctLogConfig.URL_PREFIX} y termina en " +
       "${InstinctLogConfig.URL_SUFFIX}) y el token que definiste en el script. Se guardan solo en este teléfono, fuera de las copias de seguridad.")
-    OutlinedTextField(url, { url = it; notice = null }, label = { Text("URL del Apps Script") }, singleLine = true, isError = urlError,
+    CarbonTextField(url, { url = it; notice = null }, label = { Text("URL del Apps Script") }, singleLine = true, isError = urlError,
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri), modifier = Modifier.fillMaxWidth().testTag("instinct_log_url"))
     if (urlError) SettingsDescription("La URL tiene que empezar con ${InstinctLogConfig.URL_PREFIX} y terminar en ${InstinctLogConfig.URL_SUFFIX}.")
-    OutlinedTextField(token, { token = it; notice = null }, label = { Text("Token (guardado: $masked)") }, singleLine = true,
+    CarbonTextField(token, { token = it; notice = null }, label = { Text("Token (guardado: $masked)") }, singleLine = true,
       visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
       modifier = Modifier.fillMaxWidth().testTag("instinct_log_token"))
     OutlinedButton(onClick = {
@@ -690,7 +690,7 @@ private fun InstinctMailboxSection(replyMode: InstinctReplyMode, revision: Int, 
         !hasKey -> "Generá o pegá la clave antes de encenderlo."
         else -> "Clave guardada: $masked."
       }, enabled = enabled || (logReady && hasKey))
-    OutlinedTextField(key, { key = it; notice = null }, label = { Text("Clave (guardada: $masked)") }, singleLine = true,
+    CarbonTextField(key, { key = it; notice = null }, label = { Text("Clave (guardada: $masked)") }, singleLine = true,
       visualTransformation = PasswordVisualTransformation(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
       modifier = Modifier.fillMaxWidth().testTag("instinct_mailbox_key"))
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

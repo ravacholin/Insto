@@ -10,11 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.CarbonDialog
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import com.example.ui.theme.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
@@ -86,12 +86,12 @@ internal fun ScreenshotSettingsSection() {
 
   if (picking) {
     var query by remember { mutableStateOf("") }
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { picking = false },
       title = { Text(stringResource(R.string.settings_screen_pick_title)) },
       text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-          OutlinedTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
+          CarbonTextField(query, { query = it }, singleLine = true, modifier = Modifier.fillMaxWidth(),
             label = { Text(stringResource(R.string.settings_screen_pick_search)) })
           val shown = apps.filter { it.packageName !in excluded && (query.isBlank() || it.label.contains(query, ignoreCase = true)) }
           val listState = rememberLazyListState()

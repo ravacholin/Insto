@@ -4,9 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.material3.AlertDialog
+import com.example.ui.theme.CarbonDialog
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Text
 import com.example.ui.theme.TextButton
 import androidx.compose.runtime.Composable
@@ -74,10 +74,10 @@ internal fun NotesSettingsSection() {
   }
   editing?.let { edit ->
     var text by remember(edit) { mutableStateOf(edit.text) }
-    AlertDialog(
+    CarbonDialog(
       onDismissRequest = { editing = null },
       title = { Text("Editar") },
-      text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
+      text = { CarbonTextField(value = text, onValueChange = { text = it }, singleLine = true, modifier = Modifier.fillMaxWidth()) },
       dismissButton = { TextButton(onClick = { editing = null }) { Text("Cancelar") } },
       confirmButton = {
         TextButton(enabled = text.isNotBlank(), onClick = {

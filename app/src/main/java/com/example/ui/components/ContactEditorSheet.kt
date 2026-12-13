@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import com.example.ui.theme.carbonWell
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -26,9 +28,8 @@ import com.example.ui.theme.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import com.example.ui.theme.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -83,11 +84,8 @@ fun ContactEditorSheet(
   val isPhoneValid = PhoneNumberUtils.isValidPhoneNumber(phone)
   val jidPreview = PhoneNumberUtils.toWhatsAppJid(phone)
 
-  ModalBottomSheet(
-    onDismissRequest = onDismiss,
-    sheetState = sheetState,
-    containerColor = MaterialTheme.colorScheme.surface,
-  ) {
+  // 1.81.0 (Carbon 3.0): Carbon's sheet, its fields, its secondary and primary actions.
+  com.example.ui.theme.CarbonSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
     Column(
       modifier =
         Modifier.fillMaxWidth()
@@ -98,7 +96,7 @@ fun ContactEditorSheet(
     ) {
       Text(
         text = "Pinned WhatsApp Contact",
-        style = MaterialTheme.typography.headlineMedium,
+        style = com.example.ui.theme.InstoCarbon.editorial(24f),
         color = MaterialTheme.colorScheme.onSurface,
       )
 
@@ -118,8 +116,7 @@ fun ContactEditorSheet(
               pickerNotice = "No contacts app available. Enter the number manually below."
             }
         },
-        shape = MaterialTheme.shapes.medium,
-        modifier = Modifier.fillMaxWidth().height(52.dp).testTag("pick_from_contacts_button"),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("pick_from_contacts_button"),
       ) {
         Icon(Icons.Filled.Contacts, contentDescription = null, modifier = Modifier.size(20.dp))
         Spacer(modifier = Modifier.width(10.dp))
@@ -134,7 +131,7 @@ fun ContactEditorSheet(
         )
       }
 
-      OutlinedTextField(
+      CarbonTextField(
         value = name,
         onValueChange = { name = it },
         label = { Text("Contact Name") },
@@ -142,11 +139,10 @@ fun ContactEditorSheet(
         leadingIcon = { Icon(Icons.Filled.Person, contentDescription = null) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth().testTag("contact_name_input"),
       )
 
-      OutlinedTextField(
+      CarbonTextField(
         value = phone,
         onValueChange = { phone = it },
         label = { Text("WhatsApp Phone Number") },
@@ -162,23 +158,19 @@ fun ContactEditorSheet(
           }
         },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-        shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth().testTag("contact_phone_input"),
       )
 
       if (jidPreview != null) {
-        Surface(
-          shape = MaterialTheme.shapes.small,
-          color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f),
-        ) {
+        run {
           Row(
-            modifier = Modifier.fillMaxWidth().padding(12.dp),
+            modifier = Modifier.fillMaxWidth().carbonWell(com.example.ui.theme.InstoCarbon.compact).padding(12.dp),
             verticalAlignment = Alignment.CenterVertically,
           ) {
             Text(
               text = "Chat route: wa.me/${PhoneNumberUtils.normalizeDigits(phone)}",
-              style = MaterialTheme.typography.labelMedium,
-              color = MaterialTheme.colorScheme.onPrimaryContainer,
+              style = com.example.ui.theme.InstoCarbon.datum(),
+              color = com.example.ui.theme.InstoCarbon.Content.secondary,
             )
           }
         }
@@ -190,8 +182,7 @@ fun ContactEditorSheet(
       ) {
         OutlinedButton(
           onClick = onDismiss,
-          shape = MaterialTheme.shapes.medium,
-          modifier = Modifier.weight(1f).height(50.dp).testTag("cancel_contact_button"),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("cancel_contact_button"),
         ) {
           Text("Cancel")
         }
@@ -199,8 +190,7 @@ fun ContactEditorSheet(
         Button(
           onClick = { onSaveContact(name.ifBlank { phone }, phone) },
           enabled = isPhoneValid,
-          shape = MaterialTheme.shapes.medium,
-          modifier = Modifier.weight(1f).height(50.dp).testTag("save_contact_button"),
+          modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag("save_contact_button"),
         ) {
           Text("Save Contact")
         }

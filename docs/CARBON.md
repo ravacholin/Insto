@@ -1,77 +1,265 @@
-# Insto Carbon 2.0
+# Insto Carbon 3.0
 
-Referencia del sistema visual y de movimiento de Insto (1.78.0). Todo vive en `ui/theme` y en dos clases de `ui`;
-las pantallas solo consumen tokens. Nada de esto toca el ViewModel, el enrutamiento, los motores de transcripción, la
-integración con el Dot ni la captura hacia ChatGPT.
+Referencia canónica del sistema visual, de movimiento y de háptica de Insto (1.81.0). Carbon no es una capa sobre las
+pantallas: es la única forma de dibujar Insto. Todo vive en `ui/theme` y en `ui/components`; las pantallas consumen
+roles, no valores. Nada de esto toca el ViewModel, el enrutamiento, los motores de transcripción, la integración con
+el Dot, el transporte de Slack ni la verificación de resultados: es presentación.
 
-## Materiales (`theme/Carbon.kt`)
+Historia: 1.74.0 (la pill), 1.77.0 (Carbon en toda la app), 1.78.0 (Carbon 2.0: materiales, estados reales,
+perfiles de movimiento), 1.81.0 (Carbon 3.0: una sola fuente de verdad, componentes de Carbon en todas las pantallas,
+Carbon Alive universal y reglas que lo sostienen).
 
-Cinco profundidades, todas monocromas y sin sombras:
+## Principios
 
-| Profundidad | Uso | Cómo se dibuja |
+Brutalismo suavizado, monocromo, austeridad editorial, instrumento de precisión. La jerarquía sale del contraste, del
+espacio negativo y de la composición; nunca de un color. La pill es la expresión más concentrada de este lenguaje, no
+una excepción. Consolidar antes que agregar; refinar antes que ornamentar; reutilizar antes que duplicar.
+
+## Fundamentos (`theme/Carbon.kt`, `theme/Color.kt`, `theme/Type.kt`, `theme/Theme.kt`)
+
+### Materiales
+
+Cinco profundidades, todas monocromas. Cada una dice qué es la superficie:
+
+| Profundidad | Rol | Cómo se dibuja |
 |---|---|---|
-| Negro mate | fondo, espacio negativo | `Ink` |
-| Carbono | superficies de base | `Carbon` |
-| Grafito | placas (`carbonPlate`) | `Graphite` + luz superior |
-| Elevada | placa interactiva (`carbonPlate(interactive = true)`) | luz superior más marcada (`LIGHT_INTERACTIVE`) + borde de contacto `Ink` abajo |
-| Hundida | campos, pistas de selectores (`carbonWell`) | sombra interior superior, sin luz |
+| Mate (`InstoCarbon.matte`, `Ink`) | fondo y espacio negativo; la información vive acá, separada por reglas | nada |
+| Carbono (`InstoCarbon.carbon`) | relleno de lo que se apoya en la página (cuerpo de una hoja) | color plano |
+| Grafito (`carbonPlate`) | placa informativa: agrupa (secciones de Ajustes, resumen) | gradiente apenas visible + luz superior `LIGHT_INFORMATIONAL` |
+| Elevada (`carbonPlate(interactive = true)`, `InstoCarbon.raised`) | lo que el dedo toma: una placa que se toca, una opción elegida, el indicador de un selector, la acción secundaria | luz superior `LIGHT_INTERACTIVE` + borde de contacto `Ink` abajo |
+| Hundida (`carbonWell`, `InstoCarbon.well`) | campos, pistas de selectores, lecturas de instrumentos, barras de progreso | sombra bajo el labio superior, labio de luz abajo |
 
-- La luz viene siempre de arriba. Lo **informativo** (respuestas, resultados, secciones de Ajustes) usa
-  `LIGHT_INFORMATIONAL` y no tiene borde de contacto; lo **interactivo** (filas de AHORA, categorías de Ajustes) se
-  apoya sobre el fondo con ese borde, para que se lea como algo que se toca.
-- `carbonRule` reemplaza divisores: una línea de 1 dp que se desvanece en los extremos.
-- `InstoCarbon.Space` (2/4/8/12/16/24/40 dp) y `InstoCarbon.choice` (12 dp) unifican espaciados y radios.
-- Ningún material usa sombreadores ni grano: una lista de veinte filas no dibuja veinte shaders.
+- La luz viene siempre de arriba. `carbonRule` reemplaza divisores y contenedores: 1 dp que se desvanece en las
+  puntas (también como `HorizontalDivider` de `theme`).
+- La placa de la pill (`graphiteSlab`: gradiente, grano AGSL, sombra) es solo de la pill. Las listas y los
+  componentes repetidos usan `carbonPlate`/`carbonWell`: una ruta y dos pinceles por tamaño (`drawWithCache`), sin
+  sombreadores ni grano, así una lista de veinte filas no dibuja veinte shaders.
 
-## Estados reales (`ui/CarbonActivity.kt`)
+### Tinta
 
-`CarbonActivity` es una **lectura** de estados que ya existen (`AssistPhase`, `FloatingMode.SENDING`, el veredicto de
-`ResultCard`, `NowStrip.Kind`); no agrega estados operativos ni cambia el enrutamiento.
+`theme/Color.kt` es el único lugar con colores literales (`Color(0x…)`). Para el contenido, los roles semánticos de
+`InstoCarbon.Content`:
+
+| Rol | Color | Uso |
+|---|---|---|
+| `primary` | Paper | lo que se lee |
+| `secondary` | Fog | lo que lo explica |
+| `tertiary` | Ash | metadatos: horas, conteos, etiquetas de sección (≈ 6:1 sobre Ink) |
+| `disabled` | Slate | controles deshabilitados |
+| `signal` | Signal | solo errores, advertencias críticas y acciones destructivas |
+
+`InicioInk` es el mismo vocabulario con los nombres de Inicio. El tema de Material (`InstoColorScheme`) proyecta la
+misma escala: todos sus contenedores son grises, salvo `errorContainer`.
+
+### Geometría
+
+Un solo juego de radios (`InstoCarbon.Radius`), por rol. Lo que actúa es cortado; lo que contiene es redondeado:
+
+| Rol | dp | Forma | Para |
+|---|---|---|---|
+| Superficie | 28 | `slab`, `dock` (solo arriba) | la pill, diálogos, hojas |
+| Placa | 20 | `card` | placas sobre una página |
+| Campo | 16 | `field` | campos y pozos |
+| Opción | 12 | `choice` | una opción dentro de una placa, el indicador de un selector, menús, placas anidadas en la pill (28 − 16) |
+| Compacto | 8 | `compact` | etiquetas, mosaicos, insignias |
+| Control | 2 | `control` | botones y chips: el corte de la pill |
+| Editorial | 0 | `editorialCut` | bloques y reglas de Inicio |
+| Instrumento | — | `instrument` (círculo) | micrófono, diales, glifos |
+
+`AppShapes` es la proyección de esos roles para Material (`extraSmall`/`small` = control, `medium` = opción,
+`large` = placa, `extraLarge` = superficie), así un componente de Material nunca contradice uno de Insto.
+`PillMetrics.CORNER`/`FIELD_CORNER`, `InicioShape` y el pozo de la pill leen estos mismos tokens; no hay copias.
+
+### Tipografía
+
+Dos familias: **Plus Jakarta Sans** para leer y para títulos; **JetBrains Mono** para estados, tiempos, métricas,
+identificadores y datos. Roles:
+
+| Rol | Estilo | Uso |
+|---|---|---|
+| Editorial | `InstoCarbon.editorial(size)` | la pregunta de la pill (30), títulos de páginas, diálogos (22), resúmenes |
+| Kicker | `InstoCarbon.kicker()` | estados y etiquetas de sección en mayúsculas mono con aire |
+| Dato | `InstoCarbon.datum()` | horas, conteos, ids, medidas junto al texto (tabular) |
+| Cifra | `InstoCarbon.figure(size)` | instrumentos: cronómetros de AHORA (40), conteos del Centro de salud (26) |
+| Contenido | `AppTypography` (`title*`, `body*`, `label*`) | todo lo demás |
+
+`PillType.question/status` e `InicioInstrumentDigits` son alias de estos roles. El panel flotante agranda los tamaños
+chicos con `overlayTypography` (nada por debajo de 13 sp). Los tamaños de `InicioDay`/`InicioDayRuler` se calculan
+para encajar y son la única tipografía con medida propia.
+
+### Espaciado
+
+`InstoCarbon.Space`: 2 / 4 / 8 / 12 / 16 / 24 / 40 dp (`hair`, `xs`, `s`, `m`, `l`, `xl`, `section`). `InicioSpacing`
+usa los mismos pasos; `InicioDensity` cierra el aire entre secciones cuando la página se llena.
+
+## Componentes
+
+Material sigue dando comportamiento, accesibilidad y ventanas; Carbon da la presentación. Las pantallas importan los
+de Insto (`CarbonSourceRulesTest` lo controla).
+
+| Necesidad | Componente | Dónde |
+|---|---|---|
+| Acción primaria | `Button` | `theme/InstoControls.kt` |
+| Acción secundaria | `OutlinedButton`, `FilledTonalButton` | idem |
+| Acción terciaria | `TextButton`, `IconButton` | idem |
+| Confirmación riesgosa | `HoldToConfirmButton` | idem |
+| Chips | `FilterChip` (es una elección), `AssistChip`, `SuggestionChip` | idem |
+| Interruptor, casilla | `Switch`, `Checkbox` | idem |
+| Selector | `CarbonSegmented` (pocas opciones), `SettingsChoices` (lista) | `components/` |
+| Campo | `CarbonTextField` (sobre `TracedTextField`) | `components/TracedTextField.kt` |
+| Diálogo | `CarbonDialog` | `theme/CarbonComponents.kt` |
+| Hoja inferior | `CarbonSheet` | idem |
+| Menú contextual | `DropdownMenu` + `DropdownMenuItem` | idem / `InstoControls.kt` |
+| Regla | `HorizontalDivider`, `Modifier.carbonRule` | idem / `Carbon.kt` |
+| Progreso medible | `CarbonProgress` | `theme/CarbonComponents.kt` |
+| Estado | `CarbonStatus` (glifo + kicker + dato) | `components/CarbonStatus.kt` |
+| Estado vacío | `CarbonEmptyState` | idem |
+| Glifo de actividad | `CarbonGlyph` | `components/CarbonGlyph.kt` |
+| Cabeceras | `SettingsTopBar`, `SettingsPageHeader`, `SettingsGroupHeader`, `SectionLabel` (Inicio) | `components/SettingsComponents.kt`, `screens/InicioParts.kt` |
+| Placas y filas | `carbonPlate`, `SettingsCategory`, `SettingsSection`, `SettingsSwitch` | `theme/Carbon.kt`, `components/` |
+
+### Jerarquía de acciones (`CarbonControls`)
+
+- **Primaria** (`Button`): inversión selectiva, Paper con letras Ink. Una por contexto cuando una acción lidera
+  (Terminar el dictado, Arreglar lo que se pueda, Reintentar un envío rechazado).
+- **Secundaria** (`OutlinedButton`, `FilledTonalButton`): placa de grafito elevada, letras Paper y un filete
+  Steel de 1 dp (`CarbonControls.hairline`): sin él, sobre otra placa de grafito (una tarjeta, el dictado) el botón
+  desaparecía. Los `AssistChip` y `SuggestionChip` llevan el mismo filete por defecto. Un `border` explícito lo
+  reemplaza.
+- **Terciaria** (`TextButton`): solo las palabras.
+- Todas con el corte de control (2 dp), 48 dp de toque y el hundimiento del perfil. Signal lo pasa el sitio, solo en
+  una acción destructiva (Descartar un pedido) o un error.
+
+### Campos (`CarbonTextField`)
+
+Los parámetros del `OutlinedTextField` de Material (línea única, `isError`, `visualTransformation` para contraseñas,
+ícono inicial y final, texto de ayuda, `readOnly`, `minLines`, acciones IME), en un pozo sin contorno en reposo, con la
+etiqueta adentro. Al enfocarse, una línea Paper se traza alrededor (`TracedTextField`); con error queda en Signal y
+TalkBack lo anuncia. Cursor Paper (Signal con error), selección Paper sobre Steel. La pill y el buscador de Ajustes
+usan `TracedTextField` directamente con su propio pozo.
+
+### Diálogos y hojas
+
+`CarbonDialog` (misma API de ranuras que `AlertDialog`): losa de grafito de 28 dp, título editorial, texto en Fog,
+acciones a la derecha (la que descarta primero). Entra desde 0,97 y unos dp abajo en `InstoMotion.Medium`; con
+movimiento reducido, aparece. `CarbonSheet`: la hoja modal de Material (arrastre, scrim, atrás) como losa anclada
+abajo, con la manija de la pill y la luz superior.
+
+## Carbon Alive (`ui/CarbonActivity.kt`)
+
+`CarbonActivity` es una **lectura** de estados que ya existen; no agrega estados operativos ni cambia el enrutamiento.
 
 | Estado | De dónde sale | Forma |
 |---|---|---|
-| Disponible | sin fase ni resultado | nada |
-| Escuchando | `LISTENING`, `RECORDING` | anillo que respira con el nivel |
-| Transcribiendo | `TRANSCRIBING` | dial de 16 marcas con barrido |
-| Interpretando | `THINKING` | dos arcos que giran en sentidos opuestos |
+| Disponible | nada en curso | nada |
+| Escuchando | `LISTENING`, `RECORDING`; dictado escuchando | anillo que respira con el nivel |
+| Transcribiendo | `TRANSCRIBING`; frases pendientes o recuperándose, dictado finalizando | dial de 16 marcas con barrido |
+| Interpretando | `THINKING`; «IA» reescribiendo el dictado | dos arcos en sentidos opuestos |
 | Ejecutando en el teléfono | `EXECUTING` sin envío al agente | arco de proceso |
-| Enviando a <agente> | `FloatingMode.SENDING` con «Enviando a …», o un `OUTBOX` de AHORA | anillos que suben y se abren |
-| Esperando tu respuesta | `AWAITING_CONFIRMATION`, preguntas y propuestas de Inicio | contorno que respira con un punto arriba |
-| Comprobando | `ResultCard.verifying` | anillo punteado que gira |
-| Confirmado | veredicto `VERIFIED` | el anillo se cierra una vez |
-| Sin confirmar | `NOT_OBSERVABLE`, `INDETERMINATE`, pendientes viejos | arco abierto con un punto |
-| Error | `ERROR`, `NOT_ACHIEVED` | contorno de error |
+| Enviando a <agente> | `FloatingMode.SENDING` con «Enviando a …», `OUTBOX` de AHORA, pedido en cola o enviándose | anillos que suben y se abren |
+| Entregado (3.0) | pedido aceptado por Slack, hilo no legible | anillo quieto con el punto apoyado arriba |
+| Esperando tu respuesta | `AWAITING_CONFIRMATION`, preguntas y propuestas | contorno que respira con un punto arriba |
+| Comprobando | `ResultCard.verifying`; una prueba de salud en curso; hilo leído sin respuesta | anillo punteado que gira |
+| Respuesta detectada (3.0) | mensaje del agente en el hilo del pedido | anillo con un punto al centro |
+| Confirmado | veredicto `VERIFIED`; prueba de salud verificada | el anillo se cierra una vez |
+| Sin confirmar | `NOT_OBSERVABLE`, `INDETERMINATE`, entrega incierta, salud sin verificar, dictado incompleto | arco abierto con un punto |
+| Error | `ERROR`, `NOT_ACHIEVED`, entrega rechazada, función con problema | contorno de error |
 
-Regla: **enviar no es ejecutar ni verificar**. Un pedido al agente nunca se dibuja como ejecución local, y nada se
-muestra como confirmado sin veredicto `VERIFIED`. `AgentSendStatus` centraliza el texto «Enviando a …» que ya usaban
-`MainViewModel` e `InstinctChatPanel` (mismo texto) para que la lectura no dependa de una copia.
+Adaptadores puros: `of` (el panel), `ofResult`, `ofNow`, `ofDot` (`DotTrackState`), `ofHealth` (`HealthState`),
+`ofDictation` (`DictationController.State`). `CarbonStatus` los muestra en el Centro de salud, el seguimiento del
+Dot y el dictado; `CarbonGlyph` en resultados, AHORA y decisiones; `CarbonEdge` alrededor del micrófono de la pill.
 
-Las formas están en `PillCarbon.kt` (`CarbonEdge`, alrededor del micrófono) y en `components/CarbonGlyph.kt` (glifo
-de 12–18 dp para resultados, AHORA, decisiones de Inicio y la línea de estado). Los bucles corren solo mientras el
-estado está en pantalla; con movimiento reducido o en Carbon Pure las formas quedan quietas.
+Integridad semántica:
 
-## Perfiles de movimiento (`theme/MotionProfile.kt`)
+- **Enviado no es ejecutado** (`SENDING` nunca es `EXECUTING`); **ejecutado no es verificado** (`CONFIRMED` solo con
+  veredicto `VERIFIED`).
+- **Una respuesta del Dot no demuestra la tarea**: `REPLIED` nunca es `CONFIRMED` y vibra como un tic, no como éxito.
+- **Lo incierto es incierto**: ni marca ni cruz.
+- **Una transcripción parcial no es definitiva**: el texto provisional va en cursiva y aparte; un dictado incompleto es
+  `UNCERTAIN`; un dictado terminado no dibuja éxito (no es una acción).
+- «Todo en orden» en el Centro de salud no se dibuja como confirmado: no es lo mismo que «verificado».
 
-En **Ajustes › Puesta en marcha › Apariencia** (`appearance`). Se guarda en `insto_appearance/motion_profile`.
+Dependencia de texto conocida: el envío al agente se reconoce por el estado «Enviando a …» que escribe
+`AgentSendStatus` (una función escribe, otra lee). No hay hoy un estado tipado equivalente fuera de `MainViewModel`, y
+agregarlo ahí agrandaría el ViewModel; queda así, centralizado.
 
-| Perfil | Duraciones | Hundimiento al tocar | Cascadas y bucles | Resorte | Vibraciones |
+## Movimiento (`theme/Motion.kt`, `theme/MotionProfile.kt`)
+
+En **Ajustes › Puesta en marcha › Apariencia**. Se guarda en `insto_appearance/motion_profile`.
+
+| Perfil | Duraciones | Hundimiento | Cascadas y bucles | Resorte | Vibraciones de acompañamiento |
 |---|---|---|---|---|---|
-| Carbon Pure | ×0,6 | 1 dp, 0,99 | no | sin rebote | sin selección ni arrastre |
-| Carbon Fluid (predeterminado) | ×1 | 2,5 dp, 0,975 | sí | 0,85 | + selección |
-| Carbon Kinetic | ×1,12 | 4 dp, 0,955 | sí | 0,62 | + selección y arrastre |
+| Carbon Pure | ×0,6 | 1 dp, 0,99 | no | sin rebote | ninguna |
+| Carbon Fluid (predeterminado) | ×1 | 2,5 dp, 0,975 | sí | 0,85 | selección |
+| Carbon Kinetic | ×1,12 | 4 dp, 0,955 | sí | 0,62 | selección y arrastre |
 
-`InstoMotion.Short/Medium/Long/Stagger`, `InstoMotion.settle`, `pressSink`, `shakeOn`, `rememberCascade` y
-`PillMotion` leen el perfil; las constantes `*_MS` siguen siendo los valores base. La preferencia de Android de quitar
-animaciones gana siempre sobre el perfil. Las acciones reales nunca esperan a una animación: todo es interrumpible y
-la mayoría se dibuja en la fase de dibujo (`graphicsLayer`, `drawBehind`).
+- `InstoMotion.Short/Medium/Long/Stagger`, `settle`, `pressSink`, `shakeOn`, `rememberCascade`, `PillMotion` y los
+  componentes nuevos (`CarbonDialog`, pliegues del Centro de salud) leen el perfil.
+- Curvas: `Emphasized` para lo que entra, `Exit` para lo que sale. Lo que aparece se revela de arriba hacia abajo
+  (`expandVertically` desde arriba + fundido); lo que se va sale antes que su contenedor.
+- La preferencia de Android de quitar animaciones gana siempre (`rememberReducedMotion`); `rememberCalmMotion` además
+  aquieta bucles en Carbon Pure. Los bucles existen solo mientras su estado está compuesto.
+- Ninguna operación real espera a una animación: todo es interrumpible y casi todo se dibuja en la fase de dibujo.
 
-## Interacción
+## Háptica (`PhaseHaptic`, `PhaseHapticPlayer.kt`)
 
-- **Toque:** `InstoIndication` hunde cualquier `clickable` según el perfil (en la fase de dibujo, sin recomponer).
-- **Selectores:** `CarbonSegmented` (pista hundida con un indicador elevado que se desliza) y `SettingsChoices`
-  (indicador vertical que sigue a la opción). Rol de radio, 48 dp mínimos.
-- **Hojas y gestos:** `PanelMotion.sheetDrag` y `swipeResist` (Inicio) agregan resistencia pasado el límite; cruzar el
-  umbral de cierre o descarte vibra al entrar y al salir, y soltar antes vuelve con un resorte.
-- **Números:** las insignias de la navegación inferior cambian con `RollingDigits`.
-- **Vibraciones (`PhaseHaptic`):** `SEGMENT` (SEGMENT_TICK en Android 14+, CLOCK_TICK antes) y `DRAG` (DRAG_START o
-  GESTURE_START), filtradas por perfil en `AssistPhases.allowed`.
+Siempre por `View.playHaptic`/`playHapticNow` (respeta el ajuste del sistema y el perfil); nunca `Vibrator` ni
+`LocalHapticFeedback` en la interfaz.
+
+| Momento | Toque |
+|---|---|
+| Selección (selector, opción) | `SEGMENT` (desde Fluid) |
+| Inicio de escucha | `TICK` |
+| Cruce de umbral (atrás, descarte, cierre de hoja) | `THRESHOLD_ON` / `THRESHOLD_OFF` |
+| Arrastre que toma algo | `DRAG` (Kinetic) |
+| Confirmación por sostener | `TICK` a un tercio y dos tercios, `DOUBLE` al completar |
+| Resultado verificado | `DOUBLE` |
+| Resultado incierto, respuesta detectada | `TICK` |
+| Error | `LONG` |
+| Tachar o recuperar un ítem | `TOGGLE_ON` / `TOGGLE_OFF` |
+
+`CarbonActivity.haptic` decide uno por cambio de actividad, así no hay vibraciones duplicadas.
+
+## Accesibilidad y rendimiento
+
+- 48 dp de toque en todo control (`MinimumTouchSize` en los envoltorios), roles semánticos (botón, radio, interruptor,
+  pestaña), estados (`stateDescription`), regiones vivas educadas para estados que cambian.
+- Glifos y mayúsculas decorativas fuera de TalkBack; `CarbonStatus` se lee «estado, hora».
+- Contraste: Ash sobre Ink ≈ 6:1; Fog y Paper más. Signal nunca es el único indicio de un error (hay texto).
+- Escalado de fuente: los selectores pasan a dos líneas, las lecturas permiten dos líneas.
+- `drawWithCache` para materiales; nada de shaders por fila; bucles infinitos solo compuestos; el nivel de voz se lee
+  al dibujar.
+
+## Cómo construir una pantalla o un componente nuevo
+
+1. Elegí la profundidad de cada superficie por su rol (mate, placa informativa, placa interactiva, pozo). Si no
+   contiene controles, probablemente no necesita placa: usá espacio negativo y `carbonRule`.
+2. Usá los roles de `InstoCarbon` (radio, espacio, tipografía, tinta). Ningún `RoundedCornerShape(n.dp)` ni
+   `Color(0x…)` fuera de `theme/`.
+3. Usá los componentes de la tabla. Si falta uno, extendé el existente antes de crear otro; si hace falta uno nuevo,
+   va en `theme/CarbonComponents.kt` o `components/` y se agrega acá.
+4. Una acción primaria por contexto como mucho; lo demás secundario o terciario. Signal solo para destruir o fallar.
+5. Si muestra un estado operativo, pasalo por `CarbonActivity` (un adaptador puro desde el estado tipado) y
+   `CarbonStatus`/`CarbonGlyph`. No inventes estados para animar.
+6. Movimiento: duraciones de `InstoMotion`, curvas `Emphasized`/`Exit`, respetar movimiento reducido. Vibraciones por
+   `PhaseHaptic`.
+7. 48 dp, roles semánticos, estado para TalkBack, prueba con fuente grande y teclado abierto.
+
+## Reglas y excepciones (`CarbonSourceRulesTest`, nivel informativo)
+
+- Ningún sitio importa ni llama directo a los componentes de Material que Carbon reemplaza (`OutlinedTextField`,
+  `AlertDialog`, `ModalBottomSheet`, botones, chips, `Switch`, `Checkbox`, menús, `HorizontalDivider`, `Card`,
+  indicadores de progreso). Solo los archivos que construyen los de Carbon (`InstoControls.kt`,
+  `CarbonComponents.kt`, `TracedTextField.kt`).
+- Colores literales solo en `theme/Color.kt`.
+- Radios literales solo en `theme/` y en `AssistOverlayScreen.kt` (la esquina de la pill se reduce al estirarse hacia
+  Inicio, calculada desde `PillMetrics.CORNER`).
+- Excepciones de presentación que no son reglas: los tamaños tipográficos calculados de `InicioDay` y
+  `InicioDayRuler`; el grano y la sombra de la pill (`graphiteSlab`); `LearnChip` y los chips de la pill, que conservan
+  su contorno fino para distinguirse del campo.
+
+## Pendiente de verificar en un teléfono
+
+Contraste real de las placas sobre pantallas OLED con brillo bajo; el campo con etiqueta interna en Ajustes y en las
+hojas con el teclado abierto; la entrada de `CarbonDialog` en Carbon Kinetic; los nuevos glifos «Entregado» y
+«Respuesta detectada» a 14 dp; TalkBack en el resumen del Centro de salud.

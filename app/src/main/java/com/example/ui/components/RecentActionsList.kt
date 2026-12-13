@@ -1,5 +1,7 @@
 package com.example.ui.components
 
+import androidx.compose.ui.draw.clip
+import com.example.ui.theme.carbonPlate
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterExitState
 import androidx.compose.animation.EnterTransition
@@ -64,15 +66,15 @@ import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.SettingsRemote
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.WbSunny
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import com.example.ui.theme.CarbonDialog
+import com.example.ui.theme.DropdownMenu
 import com.example.ui.theme.DropdownMenuItem
 import com.example.ui.theme.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
+import com.example.ui.theme.HorizontalDivider
 import androidx.compose.material3.Icon
 import com.example.ui.theme.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
+import com.example.ui.components.CarbonTextField
 import androidx.compose.material3.Surface
 import com.example.ui.theme.Switch
 import androidx.compose.material3.Text
@@ -151,8 +153,8 @@ fun RecentActionsList(
   val reduced = rememberReducedMotion()
   val colors = MaterialTheme.colorScheme
   var editing by remember { mutableStateOf<RecentActions.Group?>(null) }
-  Surface(shape = MaterialTheme.shapes.medium, color = colors.surface, contentColor = colors.onSurface,
-    border = BorderStroke(1.dp, colors.outline), modifier = modifier.fillMaxWidth().testTag("overlay_recent")) {
+  Surface(shape = com.example.ui.theme.InstoCarbon.choice, color = androidx.compose.ui.graphics.Color.Transparent, contentColor = colors.onSurface,
+    border = null, modifier = modifier.fillMaxWidth().clip(com.example.ui.theme.InstoCarbon.choice).carbonPlate(com.example.ui.theme.InstoCarbon.choice).testTag("overlay_recent")) {
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       RecentActionsHeading(recent, callbacks)
       Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
@@ -632,7 +634,7 @@ private fun statusColor(status: RecentActions.Status) = when (status) {
 @Composable
 private fun EditDialog(group: RecentActions.Group, enabled: Boolean, onDismiss: () -> Unit, onRun: (Map<String, String>) -> Unit) {
   val values = remember(group.id) { mutableStateMapOf<String, String>().apply { group.fields.forEach { put(it.key, it.value) } } }
-  AlertDialog(
+  CarbonDialog(
     onDismissRequest = onDismiss,
     title = { Text("Editar y ejecutar") },
     text = {
@@ -642,7 +644,7 @@ private fun EditDialog(group: RecentActions.Group, enabled: Boolean, onDismiss: 
           if (field.kind == CommandEditor.Kind.SWITCH) Row(verticalAlignment = Alignment.CenterVertically) {
             Text(field.label, modifier = Modifier.weight(1f))
             Switch(checked = values[field.key] == "true", onCheckedChange = { values[field.key] = it.toString() })
-          } else OutlinedTextField(
+          } else CarbonTextField(
             value = values[field.key].orEmpty(), onValueChange = { values[field.key] = it },
             label = { Text(field.label) }, singleLine = true,
             supportingText = when (field.kind) {
