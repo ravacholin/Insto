@@ -3,11 +3,13 @@ package com.example
 import com.example.testsupport.resetMainForTest
 import com.example.testsupport.setMainForTest
 import android.app.Application
+import android.app.NotificationManager
 import android.media.AudioManager
 import androidx.test.core.app.ApplicationProvider
 import com.example.data.emptyLearnedPhrasesForTest
 import com.example.phone.*
 import com.example.testsupport.ConnectedAccessibility
+import com.example.testsupport.RecordingAgentTransport
 import com.example.ui.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.test.*
@@ -15,6 +17,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Rectifications reach the phone through the normal flow; prohibitions and cancellations never run anything. */
@@ -27,8 +30,9 @@ class FloatingRectificationTest {
   private val volume get() = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
 
   private fun TestScope.viewModel(proposal: List<PhoneCommand> = listOf(PhoneCommand.Torch(true))): MainViewModel {
-    setMainForTest(StandardTestDispatcher(testScheduler))
-    return MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(),
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    setMainForTest(dispatcher)
+    return MainViewModel(app, audioDispatcher = dispatcher, learnedPhrases = emptyLearnedPhrasesForTest(),
       hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier { error("Recognized locally or by extraction") }),
       structuredExtractor = StructuredCommandExtractor { proposal })
   }
@@ -58,14 +62,32 @@ class FloatingRectificationTest {
     val disconnect = ConnectedAccessibility.start(app)
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, 5, 0)
     val vm = viewModel()
+    val transport = RecordingAgentTransport()
+    val restoreTransport = transport.install()
+    val notifications = app.getSystemService(NotificationManager::class.java)
+    shadowOf(notifications).setNotificationPolicyAccessGranted(true)
+    val initialFilter = notifications.currentInterruptionFilter
     try {
-      for (text in listOf("No bajes el volumen al 20", "No quiero que bajes el volumen", "No, no bajes el volumen al 20", "No molestes")) {
+      for (text in listOf("No bajes el volumen al 20", "No quiero que bajes el volumen",
+        "No, no bajes el volumen al 20", "No molestes", "No me molestes, por favor", "Fidelo, no bajes el volumen al 20",
+        "No actives No molestar, Fidelo")) {
         say(vm, text)
         assertEquals(text, 5, volume)
+        assertEquals(text, initialFilter, notifications.currentInterruptionFilter)
         assertNotNull(text, vm.floatingAssistant.value.error)
         assertFalse(text, vm.floatingAssistant.value.needsConfirmation)
+        assertNull(text, vm.consumePhoneActionCompletion())
+        assertEquals(text, 0, transport.requests)
       }
-    } finally { vm.dismissFloatingAssistant(); disconnect(); resetMainForTest() }
+      say(vm, "Activá No molestar")
+      assertEquals(NotificationManager.INTERRUPTION_FILTER_PRIORITY, notifications.currentInterruptionFilter)
+      assertEquals(0, transport.requests)
+    } finally {
+      vm.dismissFloatingAssistant()
+      restoreTransport()
+      disconnect()
+      resetMainForTest()
+    }
   }
 
   @Test fun noLoHagasCancelaLaConfirmacionPendiente() = runTest {

@@ -29,6 +29,43 @@ internal object AssistantRouting {
     return aliases(keywords).any { " $it " in words }
   }
 
+  private val word = Regex("[\\p{L}\\p{N}\\p{M}]+")
+  private val addressSeparators = setOf(',', ':', ';', '.', '!', '¡', '—')
+
+  /**
+   * A keyword can name the agent in an instruction to cancel or forbid an action. Keep routing such requests locally,
+   * including a bare address at either end of the phrase. The original text of every allowed delivery is preserved.
+   */
+  fun constrainedAgentRequest(text: String, keywords: String): String? {
+    if (!goesToInstinct(text, keywords)) return null
+    fun constrained(body: String) = RequestSafetyPolicy.cancelsPending(body) ||
+      RequestSafetyPolicy.prohibitionRefusal(body) != null || RequestSafetyPolicy.withoutProhibitions(body) != null
+    val addresses = aliases(keywords)
+    val clauses = RequestSafetyPolicy.clauses(text)
+    val requestClauses = clauses.filterNot { fold(it) in addresses }
+    if (requestClauses.size < clauses.size) {
+      val body = requestClauses.joinToString(", ")
+      if (constrained(body)) return body
+    }
+    val tokens = word.findAll(text).toList()
+    for (alias in addresses.sortedByDescending(String::length)) {
+      val parts = alias.split(' ')
+      if (tokens.size <= parts.size) continue
+      val head = tokens.take(parts.size)
+      val tail = tokens.takeLast(parts.size)
+      fun matches(words: List<MatchResult>) = words.map { fold(it.value) } == parts
+      if (text.take(head.first().range.first).all { it.isWhitespace() || it == '¡' } && matches(head)) {
+        val body = text.substring(head.last().range.last + 1).trimStart { it.isWhitespace() || it in addressSeparators }
+        if (constrained(body)) return body
+      }
+      if (matches(tail) && text.substring(tail.last().range.last + 1).all { it.isWhitespace() || it in addressSeparators }) {
+        val body = text.substring(0, tail.first().range.first).trimEnd { it.isWhitespace() || it in addressSeparators }
+        if (constrained(body)) return body
+      }
+    }
+    return text.takeIf(::constrained)
+  }
+
   fun weather(text: String, read: (WeatherQuery) -> String): PhoneCommand.Platform? {
     val phrase = fold(text)
     return WeatherQuery.entries.singleOrNull { phrase in aliases(read(it)) }?.command

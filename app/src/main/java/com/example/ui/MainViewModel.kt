@@ -2136,6 +2136,11 @@ class MainViewModel @JvmOverloads constructor(
       else retainDecisionRequest("No hay ninguna acción pendiente. No se ejecutó ni se envió nada.")
       return true
     }
+    RequestSafetyPolicy.prohibitionRefusal(text)?.let {
+      GeminiDiagnostics.routerResult(it.asResult())
+      retainDecisionRequest(it.message)
+      return true
+    }
     // «¿Cuánto es 25 por 4?»: a calculation is answered on the phone, never with a pending action waiting.
     if (!pendingAction && answerMath(text)) return true
     // «No, mejor a las 7:30» (1.38.0): a local correction of the last panel action, without a new action nor a model.
@@ -3582,7 +3587,9 @@ class MainViewModel @JvmOverloads constructor(
     sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
     pendingTranscript = transcript
     floatingState.value = floatingState.value.copy(transcript = transcript)
-    if (routingSettings.goesToInstinct(transcript)) {
+    val directToAgent = routingSettings.goesToInstinct(transcript)
+    val constrainedRequest = if (directToAgent) routingSettings.constrainedAgentRequest(transcript) else null
+    if (directToAgent && constrainedRequest == null) {
       // 1.69.0: the agent's keyword was said. The live transcript goes as text, like a typed request with the keyword:
       // the agent does not transcribe the recording again. No interpretation runs, so none is recorded.
       if (record) recordVoiceLatency(floatingState.value.voiceLatency!!,
@@ -3594,7 +3601,7 @@ class MainViewModel @JvmOverloads constructor(
     val timings = com.example.phone.InterpretationTimings()
     val context = currentCoroutineContext()
     val stillCurrent = { generation == floatingGeneration && context.isActive && !floatingPaused }
-    val handled = try { withContext(timings) { routeFloatingRequest(transcript, onDispatched, voice = true) } } finally {
+    val handled = try { withContext(timings) { routeFloatingRequest(constrainedRequest ?: transcript, onDispatched, voice = true) } } finally {
       if (stillCurrent()) {
         updateVoiceLatency(floatingState.value.voiceLatency!!.copy(interpretationMs = monotonicClock() - interpretationStarted))
         if (record) recordVoiceLatency(floatingState.value.voiceLatency!!, timings, outcome.local, outcome.remoteSource)
@@ -3603,6 +3610,11 @@ class MainViewModel @JvmOverloads constructor(
     if (handled && outcome.local != null) com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_RESOLVED)
     if (handled) {
       if (stillCurrent() && !retainLocalAudio) floatingSession.release(audio)
+      return
+    }
+    if (!stillCurrent()) return
+    if (constrainedRequest != null) {
+      retainDecisionRequest(RequestSafetyPolicy.PROHIBITED)
       return
     }
     if (floatingState.value.sourceContext != null) {
@@ -3929,18 +3941,24 @@ class MainViewModel @JvmOverloads constructor(
     // Typed text is the person's own: no local-transcription rules, the usual remote interpretation.
     localRequest = null; offlinePipeline = false
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-      if (routingSettings.goesToInstinct(text)) {
+      val directToAgent = routingSettings.goesToInstinct(text)
+      val constrainedRequest = if (directToAgent) routingSettings.constrainedAgentRequest(text) else null
+      if (directToAgent && constrainedRequest == null) {
         floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = AgentSendStatus.of(com.example.phone.AgentIdentity.current))
         dispatchFloatingTextQuery(text, onDispatched)
         return@launch
       }
       val timings = InterpretationTimings()
       val began = monotonicClock()
-      val handled = withContext(timings) { routeFloatingRequest(text, onDispatched) }
+      val handled = withContext(timings) { routeFloatingRequest(constrainedRequest ?: text, onDispatched) }
       voiceLatencyStore.record(mapOf(VoiceLatencyStage.INTERPRETATION to monotonicClock() - began,
         VoiceLatencyStage.EXTERNAL_CALLS to timings.callCount().toLong()))
       if (handled) return@launch
       if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
+      if (constrainedRequest != null) {
+        retainDecisionRequest(RequestSafetyPolicy.PROHIBITED)
+        return@launch
+      }
       dispatchFloatingTextQuery(text, onDispatched)
     }
   }

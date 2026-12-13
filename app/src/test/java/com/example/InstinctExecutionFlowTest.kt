@@ -780,14 +780,28 @@ class InstinctExecutionFlowTest {
 
   @Test fun `a new process keeps a temporary mode it can still restore, and drops one that was changed by hand`() {
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, 3, 0)
-    val manager = TemporaryModeManager(app)
-    manager.execute(PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 60, percent = 80, approximate = true), confirmed = true)
-    manager.markUnobserved()
-    assertTrue(manager.read()!!.owned)
+    val command = PhoneCommand.TemporaryMode(ModeKind.MEDIA_VOLUME, 60, percent = 80, approximate = true)
+    val oldProcess = TemporaryModeManager(app, TemporaryModeProcessState())
+    val applied = oldProcess.execute(command, confirmed = true)
+    assertEquals(applied.message, PhoneActionOutcome.COMPLETED, applied.outcome)
+    val lease = checkNotNull(oldProcess.read())
+
+    val unchangedProcess = TemporaryModeManager(app, TemporaryModeProcessState())
+    unchangedProcess.markUnobserved()
+    assertEquals(lease, unchangedProcess.read())
+    assertEquals(lease.applied, volume())
+    TemporaryModeRestorations.restore(app, unchangedProcess, lease)
+    assertEquals(3, volume())
+
+    assertEquals(PhoneActionOutcome.COMPLETED, unchangedProcess.execute(command, confirmed = true).outcome)
+    val changedLease = checkNotNull(unchangedProcess.read())
     audio.setStreamVolume(AudioManager.STREAM_MUSIC, 9, 0)
-    manager.markUnobserved()
-    assertFalse(manager.read()!!.owned)
-    manager.end(force = true)
+    val afterManualChange = TemporaryModeManager(app, TemporaryModeProcessState())
+    afterManualChange.markUnobserved()
+    assertEquals(changedLease.copy(owned = false), afterManualChange.read())
+    TemporaryModeRestorations.restore(app, afterManualChange, checkNotNull(afterManualChange.read()))
+    assertEquals(9, volume())
+    assertNull(afterManualChange.read())
   }
 
   // ---------------------------------------------------------------------------------------------------------------

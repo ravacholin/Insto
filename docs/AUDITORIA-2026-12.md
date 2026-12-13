@@ -1,7 +1,8 @@
-# Auditoría 2026-12: plan en cinco etapas
+# Auditoría y saneamiento de Insto (2026-12)
 
-Referencia: `d054bea` (PR #259 a #263). Cinco PR independientes y secuenciales, cada uno desde `main` actualizado,
-con su baseline antes y sus pruebas, compilación y lint después. Ninguna etapa se integra con regresiones nuevas.
+La auditoría de `d054bea` (PR #259 a #263) propuso cinco etapas. El seguimiento iniciado con el PR #273
+reorganiza el trabajo en siete PR independientes y secuenciales, cada uno desde `main` actualizado.
+Cada etapa verifica la baseline, las pruebas, la compilación y lint antes de integrarse.
 
 | Etapa | Tema | Estado |
 | --- | --- | --- |
@@ -79,3 +80,21 @@ Al revisar la reactivación se encontró que `InstinctReactivation.run` registra
 pero para activar «Recibir órdenes» consulta `fingerprint`, que devuelve `null` mientras la recepción está apagada.
 La etapa 3 debe separar la comprobación de la identidad configurada de la autorización para recibir órdenes y
 verificar los permisos especiales con un doble.
+
+### Seguridad, recuperación y avisos en la etapa 3
+
+| Recorrido | Casos de la baseline | Causa y cobertura de regresión |
+| --- | ---: | --- |
+| Avisos de la pill | 2 | A 320 × 360 dp el encabezado, el compositor y las sugerencias dejaban el contenido desplazable con altura cero. El estado y las sugerencias pasan al área desplazable con altura reducida y avisos activos. Las pruebas comprueban el control accesible de expansión y el toque real sobre el envío manual después de desplazar. |
+| Prohibiciones | 1 | «No me molestes» podía llegar a interpretación y un alias del agente podía saltarse la revisión. La política local resuelve las prohibiciones, incluidas las que llegan por voz. Se comprueba que no cambie el volumen ni «No molestar» y que no salga ningún envío. Se conservan la orden afirmativa y la temporal. |
+| Reactivación de respaldo | 2 | La recepción apagada impedía consultar su identidad. La reactivación explícita exige la configuración y el token de Slack, y registra la identidad local sin reasignar órdenes heredadas. Una prueba con el diagnóstico de permisos sustituido comprueba la nueva alta en UnifiedPush y la recurrencia única. También se verifican los pendientes al faltar el distribuidor o el token. |
+| Reinicio de modo temporal | 1 | La prueba conservaba el indicador de arranque del proceso inicial. Dos estados de proceso sobre el mismo archivo simulan un reinicio y comprueban la restauración del volumen cuando corresponde y la conservación de un cambio manual. |
+
+Al actualizar el PR #275 sobre `main` en `bfb828e` se incorporó el aislamiento de reservas del PR #277.
+Esa corrección cubre el `REJECTED` intermitente de `PlatformActionExecutorTest` al ejecutar el ajuste de volumen
+después de otras clases. La resolución del merge conserva el enrutamiento local de cálculos después del control
+de prohibiciones.
+
+Para la comprobación en dispositivo quedan el recorrido de TalkBack y el teclado con altura reducida, la restauración
+en otro teléfono con permisos especiales y un distribuidor UnifiedPush instalado, y la expiración de un modo temporal
+tras matar y volver a iniciar el proceso o reiniciar el teléfono. El benchmark de JVM/Robolectric no mide esos casos.

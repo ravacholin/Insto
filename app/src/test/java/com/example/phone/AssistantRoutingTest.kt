@@ -13,6 +13,18 @@ class AssistantRoutingTest {
     assertFalse(AssistantRouting.goesToInstinct("Fidelo", ""))
   }
 
+  @Test fun anAgentAddressDoesNotOverrideProhibitionsOrCancellations() {
+    val keywords = "fidelo\nequipo técnico"
+    val constrained = { text: String -> AssistantRouting.constrainedAgentRequest(text, keywords) }
+    assertEquals("no me molestes", constrained("FÍDELO no me molestes"))
+    assertEquals("No lo hagas", constrained("No lo hagas, EQUIPO—TÉCNICO"))
+    assertEquals("No, no bajes el volumen", constrained("No, Fidelo, no bajes el volumen"))
+    assertEquals("no abras Spotify, abrí YouTube", constrained("Fidelo, no abras Spotify, abrí YouTube"))
+    assertNull(constrained("Fidelo, explicame por qué no abre Spotify"))
+    assertNull(constrained("Activá No molestar, Fidelo"))
+    assertNull(constrained("Fidelo, no me molestes durante una hora"))
+  }
+
   @Test fun weatherAliasesMatchCompleteRequestsAndKeepTheirAction() {
     val aliases = mapOf(
       WeatherQuery.TEMPERATURE to "mis grados\nel termómetro",

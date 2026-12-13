@@ -125,6 +125,17 @@ class VoiceToAgentFlowTest {
     } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
   }
 
+  @Test fun anAgentKeywordInAVoiceProhibitionDoesNotSendTextOrAudio() = runTest {
+    setMainForTest(StandardTestDispatcher(testScheduler))
+    val run = send(AudioTranscriber { "Fidelo, no me molestes" })
+    try {
+      assertTrue(transport.texts.isEmpty() && transport.files.isEmpty())
+      assertFalse(run.dispatched())
+      assertNull(run.vm.floatingAssistant.value.instinctChoice)
+      assertEquals(com.example.phone.RequestSafetyPolicy.PROHIBITED, run.vm.floatingAssistant.value.error)
+    } finally { run.vm.dismissFloatingAssistant(); run.audio.delete(); resetMainForTest() }
+  }
+
   @Test fun caseB_theCardSendsTheTextOrTheAudio() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val text = send(AudioTranscriber { "¿Cómo abro Spotify?" }, notAPhoneAction())

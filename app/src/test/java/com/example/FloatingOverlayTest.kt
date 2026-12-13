@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
@@ -44,6 +46,19 @@ class FloatingOverlayTest {
   }
 
   @get:Rule val composeRule = createComposeRule()
+
+  private fun revealNoticeAction(tag: String): SemanticsNodeInteraction {
+    val action = composeRule.onNodeWithTag(tag)
+    val notices = composeRule.onNode(
+      SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange) and hasAnyDescendant(hasTestTag(tag)),
+      useUnmergedTree = true,
+    )
+    repeat(10) {
+      if (action.isDisplayed()) return action
+      notices.performTouchInput { swipeUp(durationMillis = 500) }
+    }
+    throw AssertionError("$tag is outside the scrollable viewport.\n${composeRule.onRoot(useUnmergedTree = true).printToString()}")
+  }
 
   @Test fun instinctIconCallsTheDirectActionInsteadOfAutomaticRouting() {
     var instinctOpened = false
@@ -98,13 +113,21 @@ class FloatingOverlayTest {
   @Test fun `enabled but disconnected auto send service still exposes accessibility settings`() {
     composeRule.setContent {
       PingAssistTheme {
-        AssistOverlayScreen(FloatingAssistantState(mode = FloatingMode.TYPING,
-          needsWhatsAppAccessibility = true), true, true, {}, {}, {}, {}, {})
+        Box(Modifier.size(width = 320.dp, height = 360.dp)) {
+          AssistOverlayScreen(FloatingAssistantState(mode = FloatingMode.TYPING,
+            needsWhatsAppAccessibility = true), true, true, {}, {}, {}, {}, {})
+        }
       }
     }
-    // Pending setup is grouped in one chip that expands.
-    composeRule.onNodeWithTag("overlay_setup_chip").performScrollTo().performClick()
-    composeRule.onNodeWithTag("overlay_enable_auto_send").performScrollTo().assertIsDisplayed()
+    val setup = composeRule.onNodeWithTag("overlay_setup_chip")
+    composeRule.mainClock.advanceTimeBy(500)
+    setup.assertIsDisplayed().assert(SemanticsMatcher.expectValue(SemanticsProperties.Role, Role.Button))
+      .assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Contraído"))
+      .performTouchInput { click() }
+    // Let both the strip and the enclosing pill finish resizing before scrolling the expanded content.
+    composeRule.mainClock.advanceTimeBy(500)
+    setup.assert(SemanticsMatcher.expectValue(SemanticsProperties.StateDescription, "Expandido"))
+    revealNoticeAction("overlay_enable_auto_send").assertHasClickAction()
   }
 
   @Test fun `text remains editable while Gemini decides but sending stays disabled`() {
@@ -184,15 +207,18 @@ class FloatingOverlayTest {
     var manual = false
     composeRule.setContent {
       PingAssistTheme {
-        AssistOverlayScreen(FloatingAssistantState(proposalsWaiting = 1, geminiConfigured = true,
-          autoSendHealth = com.example.assist.AutoSendHealth.Status(
-            com.example.assist.AutoSendHealth.State.NEEDS_REVIEW, "No se confirmó el último envío")),
-          true, true, {}, {}, {}, {}, {}, onManualSend = { manual = true })
+        Box(Modifier.size(width = 320.dp, height = 360.dp)) {
+          AssistOverlayScreen(FloatingAssistantState(proposalsWaiting = 1, geminiConfigured = true,
+            autoSendHealth = com.example.assist.AutoSendHealth.Status(
+              com.example.assist.AutoSendHealth.State.NEEDS_REVIEW, "No se confirmó el último envío")),
+            true, true, {}, {}, {}, {}, {}, onManualSend = { manual = true })
+        }
       }
     }
+    composeRule.mainClock.advanceTimeBy(500)
     composeRule.onNodeWithTag("overlay_setup_chip").assert(hasText("2 avisos"))
     composeRule.onNodeWithTag("overlay_proposals_waiting", useUnmergedTree = true).assertExists()
-    composeRule.onNodeWithTag("overlay_manual_send").performScrollTo().performClick()
+    revealNoticeAction("overlay_manual_send").performTouchInput { click() }
     composeRule.runOnIdle { assertTrue(manual) }
   }
 

@@ -29,8 +29,9 @@ class ConversationalNegationTest {
       assertNull(text, RequestSafetyPolicy.rectification(text))
       assertNotNull(text, RequestSafetyPolicy.rejection(text))
     }
-    // Neither rectifications nor refusals: «no molestes», an elliptic «no» or a question are interpreted as written.
-    for (text in listOf("No molestes", "No, ¿qué hora es?")) {
+    assertEquals(RejectionReason.PROHIBITED, RequestSafetyPolicy.refusal("No molestes")?.reason)
+    // A question or an explicit timed mode keeps its usual interpretation.
+    for (text in listOf("No me molestes durante una hora", "No, ¿qué hora es?")) {
       assertNull(text, RequestSafetyPolicy.rectification(text))
       assertNull(text, RequestSafetyPolicy.rejection(text))
     }
@@ -81,8 +82,8 @@ class ConversationalNegationTest {
       assertTrue(text, RequestSafetyPolicy.cancelsPending(text))
     for (text in listOf("No prendas la linterna", "No molestes", "No, prendé la linterna", "Activá No molestar"))
       assertFalse(text, RequestSafetyPolicy.cancelsPending(text))
-    // «No molestes» is not refused: its meaning is for interpretation, never the local grammar's Do Not Disturb.
-    assertNull(RequestSafetyPolicy.rejection("No molestes"))
+    // A bare prohibition never activates Do Not Disturb. Its explicit name continues to work.
+    assertEquals(RejectionReason.PROHIBITED, RequestSafetyPolicy.refusal("No molestes")?.reason)
     assertEquals(PhoneRoute.Instinct, parser.parse("No molestes"))
     assertNull(RequestSafetyPolicy.rejection("Activá No molestar"))
     assertEquals(PhoneRoute.Local(PhoneCommand.Platform(PlatformAction.DND_ON)), parser.parse("Activá No molestar"))
@@ -98,7 +99,7 @@ class ConversationalNegationTest {
       "No envíes ese mensaje", "No lo hagas", "Ni se te ocurra prender la linterna", "Nunca apagues la alarma",
       "No bajes el volumen", "Che, no prendas la linterna", "No, apagá la linterna si llueve",
       "No prendé la linterna", "Prendé la linterna no", "Tampoco prendas la linterna", "No. No subas el volumen",
-      "Jamás pongas una alarma", "No, no, no", "Prendé la linterna, no.",
+      "Jamás pongas una alarma", "No, no, no", "Prendé la linterna, no.", "No molestes",
     )
     val mustExecute = listOf(
       "No, prendé la linterna", "No, bajá el volumen al 20", "No. Subí el volumen", "Bueno, no, apagá la linterna",
@@ -106,7 +107,7 @@ class ConversationalNegationTest {
       "No, abrí Spotify", "Perdón, no, poné una alarma a las 7:30", "Activá No molestar",
       "Mandá un mensaje a Juan que diga “no voy a ir”", "Prendé la linterna",
       "No encuentro WhatsApp, abrilo", "No quiero escuchar más música", "No me molestes durante una hora",
-      "No hay luz, prendé la linterna", "No molestes", "No quiero la linterna", "No, ¿qué hora es?",
+      "No hay luz, prendé la linterna", "No quiero la linterna", "No, ¿qué hora es?",
     )
     fun before(text: String) = RequestSafetyPolicy.rejection(text) == null
     fun after(text: String) = RequestSafetyPolicy.rejection(text) == null || RequestSafetyPolicy.rectification(text) != null

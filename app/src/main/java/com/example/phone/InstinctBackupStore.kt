@@ -139,11 +139,14 @@ object InstinctReactivation {
   internal var logTest: (Context) -> String = { InstinctLog.test(it) }
   internal var mailboxTest: (Context) -> String = { InstinctMailbox.test(it) }
 
-  fun run(context: Context): List<Step> {
+  fun run(context: Context): List<Step> = run(context, InstinctReadiness::missing)
+
+  @Synchronized
+  internal fun run(context: Context, missingPermissions: (Context) -> List<InstinctReadiness.Item>): List<Step> {
     val app = context.applicationContext
     val request = pending(app) ?: return listOf(Step("Reactivación", true, "No había nada para reactivar."))
     val steps = ArrayList<Step>()
-    val missing = InstinctReadiness.missing(app).filter { it.capability != InstinctReadiness.Capability.ACCESSIBILITY }
+    val missing = missingPermissions(app).filter { it.capability != InstinctReadiness.Capability.ACCESSIBILITY }
     steps += Step("Permisos de Android", missing.isEmpty(), if (missing.isEmpty()) "todo concedido."
       else "faltan: ${missing.joinToString { it.capability.label }}. Concedelos en «Funcionar con el teléfono bloqueado».")
     var leftRecurrences = request.recurrences
@@ -152,11 +155,22 @@ object InstinctReactivation {
     var leftPlans = request.plans.filter { it.deadline > InstinctExecutionJournal.clock() }
     if (request.proposals || request.mailbox || request.doorbell || request.recurrences.isNotEmpty() || leftPlans.isNotEmpty()) {
       val settings = InstinctProposalSettings(app)
-      proposals = when {
-        settings.isEnabled() -> true
-        InstinctProposalCenter.fingerprint(app) == null ->
-          false.also { steps += Step("Recibir órdenes", false, "falta configurar el agente en Ajustes → Agente; después volvé a reactivar.") }
-        else -> { settings.setEnabled(true); true.also { steps += Step("Recibir órdenes", true, "encendido.") } }
+      proposals = settings.isEnabled()
+      if (!proposals) {
+        val slack = DotSlackSettings(app)
+        val activated = when {
+          !slack.configured() -> Step("Recibir órdenes", false,
+            "Falta configurar el agente en Ajustes → Agente. Después volvé a reactivar.")
+          else -> when (val migration = DotMigration.run(app, legacy = null)) {
+            is DotMigration.Outcome.Failed -> Step("Recibir órdenes", false, migration.why)
+            DotMigration.Outcome.Already, is DotMigration.Outcome.Moved -> {
+              settings.setEnabled(true)
+              Step("Recibir órdenes", true, "encendido.")
+            }
+          }
+        }
+        steps += activated
+        proposals = activated.ok
       }
     }
     if (InstinctLogSettings(app).configured()) {
