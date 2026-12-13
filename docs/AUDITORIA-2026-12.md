@@ -132,7 +132,8 @@ presentado o de su admisión durable.
 - Una excepción durante un intento o una lectura de verificación deja el efecto como incierto. La reserva se libera y
   un paso incierto requiere revisión antes de repetirlo o continuar la secuencia.
 - `WorkflowStore` comparte el bloqueo por archivo y el commit atómico de `DurableFiles`. Un archivo dañado exige
-  revisión. Restaurar un estado previo de la secuencia podría volver a habilitar un paso que ya se despachó.
+  revisión. Restaurar un estado previo de la secuencia podría volver a habilitar un paso que ya se despachó. Abrir el
+  panel sin un plan evita abrir un archivo inexistente y conserva la recuperación de los commits atómicos heredados.
 - Un paso admitido por `WorkflowRunner.next()` reutiliza esa escritura cuando se despacha el mismo comando. Una
   sustitución sigue escribiéndose antes de ejecutar.
 - `ProactiveReceiver` usa el fondo compartido para los broadcasts. Conserva el plazo de finalización de `goAsync()`.

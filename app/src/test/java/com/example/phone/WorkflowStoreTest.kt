@@ -47,4 +47,22 @@ class WorkflowStoreTest {
    archived.delete()
   }
  }
+
+ @Test fun anEmptyStoreAndAnInterruptedLegacyAtomicWriteRemainReadable() {
+  val app = ApplicationProvider.getApplicationContext<Application>()
+  val name = "workflow-legacy-test.json"
+  val file = java.io.File(app.noBackupFilesDir, name)
+  val legacy = java.io.File(app.noBackupFilesDir, "$name.bak")
+  val store = WorkflowStore(app, name)
+  val snapshot = WorkflowSnapshot(steps = listOf(WorkflowStep(PhoneCommand.Timer(60), StepStatus.EXECUTING)))
+  try {
+   store.write(null)
+   assertNull(store.read())
+   store.write(snapshot)
+   assertTrue(file.renameTo(legacy))
+   assertEquals(snapshot, store.read())
+   assertTrue(file.isFile)
+   assertFalse(legacy.exists())
+  } finally { store.write(null) }
+ }
 }

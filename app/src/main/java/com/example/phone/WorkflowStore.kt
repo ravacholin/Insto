@@ -3,7 +3,6 @@ package com.example.phone
 import android.content.Context
 import androidx.core.util.AtomicFile
 import java.io.File
-import java.io.FileNotFoundException
 import java.io.IOException
 import org.json.JSONArray
 import org.json.JSONObject
@@ -11,10 +10,12 @@ import org.json.JSONObject
 /** [name] separates the panel's workflow from a routine Instinct runs in the background. */
 class WorkflowStore(context: Context, name: String = "phone-workflow.json") {
   private val file = File(context.noBackupFilesDir, name)
+  private val legacyBackup = File(file.path + ".bak")
   private val atomic = AtomicFile(file)
   private val lock = DurableFiles.lockFor(file)
 
   fun read(): WorkflowSnapshot? = synchronized(lock) {
+    if (!file.exists() && !legacyBackup.exists()) return@synchronized null
     try {
       val json = JSONObject(atomic.openRead().bufferedReader().use { it.readText() })
       val list = json.getJSONArray("steps")
@@ -27,9 +28,6 @@ class WorkflowStore(context: Context, name: String = "phone-workflow.json") {
       val cursor = json.getInt("cursor")
       require(cursor in 0..steps.size)
       WorkflowSnapshot(json.getString("id"), steps, cursor, json.getBoolean("confirmed"), json.getBoolean("cancelled"))
-    } catch (missing: FileNotFoundException) {
-      if (file.exists() || File(file.path + ".bak").exists()) throw unreadable(missing)
-      null
     } catch (error: Exception) {
       throw unreadable(error)
     }
@@ -38,7 +36,7 @@ class WorkflowStore(context: Context, name: String = "phone-workflow.json") {
   fun write(snapshot: WorkflowSnapshot?) = synchronized(lock) {
     if (snapshot == null) {
       atomic.delete()
-      if (file.exists() || File(file.path + ".bak").exists()) throw IOException("No se pudo borrar la secuencia")
+      if (file.exists() || legacyBackup.exists()) throw IOException("No se pudo borrar la secuencia")
       return@synchronized
     }
     val steps = snapshot.steps.map { step ->
