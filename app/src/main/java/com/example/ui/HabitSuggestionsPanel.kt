@@ -41,6 +41,43 @@ internal class HabitSuggestionsPanel(
   /** The suggested scene still valid (1.46.0), first and on its own: never cached, never muted like a habit. */
   private var proactive: HabitSuggestions.Suggestion? = null
 
+  fun choose(suggestion: HabitSuggestions.Suggestion, state: kotlinx.coroutines.flow.MutableStateFlow<FloatingAssistantState>,
+    canStart: () -> Boolean, run: (com.example.phone.PhoneCommand) -> Boolean,
+    review: (com.example.phone.PhoneCommand) -> Boolean, briefing: () -> Unit) {
+    if (suggestion !in state.value.habits) return
+    scope.launch {
+      if (!stillValid(suggestion)) {
+        stale(suggestion.key)
+        state.value = state.value.copy(status = "Esa sugerencia ya no aplica.", error = null)
+        return@launch
+      }
+      if (suggestion !in state.value.habits) return@launch
+      val command = suggestion.command
+      if (suggestion.kind == HabitSuggestions.Kind.PROACTIVE && command != null) {
+        if (!canStart()) return@launch
+        scope.launch(Dispatchers.IO) { runCatching { ProactiveScheduler.accepted(app) } }
+        mute(suggestion.key)
+        run(command)
+      } else {
+        val started = if (command == null) canStart().also { if (it) briefing() } else review(command)
+        if (started) used(suggestion.key)
+      }
+    }
+  }
+
+  fun snoozeSuggestion(suggestion: HabitSuggestions.Suggestion, saveMute: suspend (String) -> Unit) {
+    if (suggestion.kind == HabitSuggestions.Kind.PROACTIVE) muteSuggestion(suggestion, saveMute)
+    else snooze(suggestion.key)
+  }
+
+  fun muteSuggestion(suggestion: HabitSuggestions.Suggestion, saveMute: suspend (String) -> Unit) {
+    mute(suggestion.key)
+    if (suggestion.kind == HabitSuggestions.Kind.PROACTIVE) {
+      val scene = (suggestion.command as? com.example.phone.PhoneCommand.Scene)?.name ?: return
+      scope.launch(Dispatchers.IO) { runCatching { ProactiveScheduler.dismissed(app, scene) } }
+    } else scope.launch { runCatching { saveMute(suggestion.key) } }
+  }
+
   /** The panel opened: the chips of this slot and circumstances, from the cache or computed now in the background. */
   fun refresh() {
     val habitsOn = enabled()

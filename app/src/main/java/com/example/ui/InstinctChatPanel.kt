@@ -2,6 +2,8 @@ package com.example.ui
 
 import android.app.Application
 import android.widget.Toast
+import com.example.audio.RecordedAudio
+import com.example.session.SessionState
 import com.example.phone.AgentDelivery
 import com.example.phone.AgentIdentity
 import com.example.phone.AgentTransport
@@ -87,6 +89,44 @@ internal class InstinctChatPanel(
     Toast.makeText(app, delivery.message(), Toast.LENGTH_SHORT).show()
     if (delivery is AgentDelivery.Queued) host.refreshNow()
     return true
+  }
+
+  sealed interface Request {
+    data class Text(val text: String, val recording: RecordedAudio? = null) : Request
+    data class Audio(val recording: RecordedAudio) : Request
+  }
+
+  /** One handoff for typed text, a transcript or the original recording. The outbox owns accepted bytes. */
+  suspend fun submit(request: Request, ready: suspend () -> Boolean, refused: (String) -> Unit,
+    finished: () -> Unit) {
+    val generation = session.generation
+    if (!ready() || !session.lifecycle.isCurrent(generation) || !currentCoroutineContext().isActive) return
+    com.example.phone.ActionRepeatMemory.markOther()
+    val failureMode = if (session.pendingAudio != null || request is Request.Audio ||
+      request is Request.Text && request.recording != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING
+    val sent = when (request) {
+      is Request.Text -> {
+        val text = host.state.sourceContext?.query(request.text) ?: request.text
+        deliver(failureMode) { transport.send(app, text) }
+      }
+      is Request.Audio -> {
+        val recording = request.recording
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date())
+        deliverFile(failureMode, recording.file, "audio-$stamp.m4a", recording.mimeType.ifBlank { "audio/mp4" }, "Audio de Insto")
+      }
+    }
+    if (!session.lifecycle.isCurrent(generation) || !currentCoroutineContext().isActive) return
+    if (!sent) {
+      if (request is Request.Audio || request is Request.Text && request.recording != null)
+        refused(host.state.error ?: AgentDelivery.NOT_CONFIGURED)
+      return
+    }
+    session.lifecycle.transition(generation, SessionState.COMPLETED)
+    when (request) {
+      is Request.Text -> request.recording?.let(session::release)
+      is Request.Audio -> session.release(request.recording)
+    }
+    finished()
   }
 
   /** An audio or a file for the agent: uploaded to the DM, with [comment] as its message. */

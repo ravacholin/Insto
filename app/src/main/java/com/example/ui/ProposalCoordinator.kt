@@ -179,6 +179,18 @@ internal class ProposalCoordinator(private val app: Application, private val hos
   }
 
   /** «Confirmar» in an Instinct proposal notification. Never replaces a request in progress. */
+  fun reviewNotification(id: Long, token: String?, unlock: UnlockController) {
+    val proposal = InstinctProposalCenter.book.pending().firstOrNull { it.id == id && it.token == token }
+    if (proposal != null && app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true &&
+      !com.example.phone.LockScreenPolicy.runsLocked(proposal.command)) {
+      host.transition(SessionState.AWAITING_CONFIRMATION)
+      unlock.holdForUnlock("Desbloqueá el teléfono para revisar la propuesta de ${com.example.phone.AgentIdentity.current}.",
+        cancelled = { InstinctProposalCenter.handBack(app, proposal) }) { confirmInstinctProposalFromNotification(id, token) }
+      return
+    }
+    confirmInstinctProposalFromNotification(id, token)
+  }
+
   fun confirmInstinctProposalFromNotification(id: Long, token: String?) {
     if (proposalBusy()) {
       val proposal = InstinctProposalCenter.book.pending().firstOrNull { it.id == id && it.token == token }

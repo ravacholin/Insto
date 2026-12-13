@@ -1,12 +1,15 @@
 package com.example.ui
 
 import com.example.audio.RecordedAudio
+import com.example.audio.VoiceCaptureAudioFocus
+import com.example.audio.VoiceSessionPolicy
 import com.example.audio.VoiceLatency
 import com.example.phone.AndroidHealthChecks
 import com.example.phone.CapabilityHealthRuntime
 import com.example.phone.HealthCode
 import com.example.phone.HealthStage
 import com.example.phone.LocalCounters
+import com.example.session.SessionState
 import com.example.speech.FallbackAudioTranscriber
 import com.example.speech.LiveResult
 import com.example.speech.LiveTranscriptionController
@@ -19,10 +22,12 @@ import com.example.speech.TranscriptionFallbackPolicy
 import com.example.speech.TranscriptionHealth
 import com.example.speech.TranscriptionSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /**
  * What happens to a floating voice request after the capture ends, up to its transcript: the recording is finished
@@ -46,6 +51,60 @@ internal class VoiceRequestProcessor(
   /** Tests: the code each remote transcription reports (read at each report: the hook is set after construction). */
   private val healthObserver: () -> ((HealthCode) -> Unit)?,
 ) {
+  /** Finalizes the current capture, reports its status and hands a current transcription to routing. */
+  fun submit(scope: CoroutineScope, screenshot: Boolean, begin: () -> Long, resetRecognition: () -> Unit,
+    route: suspend (Long, Outcome, Finished.Ready) -> Unit) {
+    session.job?.cancel()
+    session.job = null
+    VoiceCaptureAudioFocus.extend(VoiceCaptureAudioFocus.Owner.INTERACTION)
+    val reused = session.pendingAudio != null
+    val speculation = if (!reused && !screenshot) session.takeSpeculation(session.generation)
+      else { session.discardSpeculation(); null }
+    val streamed = if (reused) null else live.take(session.generation)
+    val capture = session.capture
+    val manualCut = streamed != null && capture.snapshot.state == VoiceSessionPolicy.State.RECORDING
+    val generation = begin()
+    val started = clock()
+    val endpoint = capture.snapshot.speechEndAtMs?.let { (started - it).coerceAtLeast(0) }
+    val latency = if (reused) floatingState.value.voiceLatency ?: VoiceLatency() else VoiceLatency(endpointMs = endpoint)
+    session.paused = false
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null,
+      status = if (screenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false,
+      voiceLatency = latency, instinctChoice = null, instinctChecking = false)
+    session.job = scope.launch {
+      val health = CapabilityHealthRuntime.current()
+      val request = Request(generation, speculation, streamed, manualCut, latency, started, health, health?.localRef(generation))
+      val ready = when (val finished = finish(request)) {
+        Finished.Stale -> return@launch
+        Finished.Missing -> {
+          session.lifecycle.transition(generation, SessionState.FAILED)
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE,
+            error = capture.snapshot.error ?: "No se pudo finalizar el audio. Activá el micrófono para volver a grabar.")
+          return@launch
+        }
+        Finished.Paused -> {
+          session.lifecycle.transition(generation, SessionState.IDLE)
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, status = "Audio guardado.")
+          return@launch
+        }
+        is Finished.Ready -> finished
+      }
+      resetRecognition()
+      when (val outcome = transcribe(request, ready)) {
+        Outcome.Interrupted -> if (generation == session.generation) {
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY,
+            error = "La interpretación se interrumpió. El audio se conserva para reintentar.", status = null)
+        }
+        Outcome.Abandoned -> Unit
+        is Outcome.Failed -> {
+          session.lifecycle.transition(generation, SessionState.IDLE)
+          route(generation, outcome, ready)
+        }
+        is Outcome.Text -> route(generation, outcome, ready)
+      }
+    }
+  }
+
   /**
    * One voice request, as [MainViewModel.sendFloatingAudio] prepared it before launching: the early transcription and
    * the Live session taken for this capture (null for a retry of retained audio or a screenshot), whether the button

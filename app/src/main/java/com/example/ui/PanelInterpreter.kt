@@ -32,6 +32,8 @@ import com.example.speech.GroqKeyStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
 /** Connects Gemini Decisions to the phone's catalog and tracks interpretation through review and execution. */
@@ -94,6 +96,35 @@ internal class PanelInterpreter(
       runCatching { LocalRules.propose(request, ActivatedRules.effective()) }.getOrNull() else null
     keepOutcomes(outcomes.interpreted(request, result, aiStage, latency, proposal, origin()))
     return result
+  }
+
+  sealed interface Reading {
+    data class Decision(val request: InterpretationRequest, val result: InterpretationResult) : Reading
+    data object Interrupted : Reading
+    data object Stale : Reading
+  }
+
+  suspend fun forSession(session: FloatingSessionController, state: MutableStateFlow<FloatingAssistantState>,
+    text: String, local: PhoneRoute, draft: com.example.phone.DraftPlan?): Reading {
+    val id = session.generation
+    session.lifecycle.transition(id, com.example.session.SessionState.INTERPRETING)
+    session.deciding = true
+    state.value = state.value.copy(mode = FloatingMode.SENDING, deciding = true, error = null)
+    val request = InterpretationRequest(text, draft, sourceContext = state.value.sourceContext)
+    return try {
+      val result = interpret(request, local) { stage ->
+        if (session.lifecycle.isCurrent(id) && !session.paused) state.value = state.value.copy(status = stage)
+      }
+      if (session.lifecycle.isCurrent(id) && currentCoroutineContext().isActive && !session.paused)
+        Reading.Decision(request, result) else Reading.Stale
+    } catch (_: CancellationException) {
+      if (session.lifecycle.isCurrent(id) && !session.paused) Reading.Interrupted else Reading.Stale
+    } finally {
+      if (session.lifecycle.isCurrent(id)) {
+        session.deciding = false
+        state.value = state.value.copy(deciding = false)
+      }
+    }
   }
 
   /** Records use while leaving execution and confirmation to the caller. */

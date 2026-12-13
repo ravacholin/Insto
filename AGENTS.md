@@ -31,6 +31,9 @@ La clasificación compartida está en `app/src/test/test-tiers.txt`.
 
 - `MainViewModel` coordina la interfaz. La lógica de negocio pertenece al componente que decide o ejecuta cada
   operación. Revisá primero los controladores existentes y conservá una sola fuente de verdad por responsabilidad.
+  La generación de `FloatingSessionController` identifica permisos, confirmaciones, capturas y entregas de la interfaz.
+  Las entregas que ya aceptó el outbox conservan su propio ciclo de vida. Usá `AgentTransport` para el agente y el
+  despachador de ChatGPT para las capturas.
 - Sustituí transporte, reloj, permisos y almacenamiento externo en las pruebas deterministas. Usá tiempo virtual
   para esperas y restaurá cada dependencia en el desmontaje. La evaluación con proveedores reales es optativa.
 - Para cambios de sesión, entrega o ejecución, verificá cancelación, resultados tardíos, concurrencia y ejecución

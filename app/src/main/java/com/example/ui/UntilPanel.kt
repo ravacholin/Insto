@@ -8,6 +8,7 @@ import com.example.phone.UntilKind
 import com.example.phone.UntilRules
 import com.example.phone.UntilText
 import com.example.phone.UntilWatch
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -21,15 +22,13 @@ import kotlinx.coroutines.withContext
 internal class UntilPanel(
   private val app: Application,
   private val scope: CoroutineScope,
-  private val host: Host,
+  private val session: FloatingSessionController,
+  private val floatingState: MutableStateFlow<FloatingAssistantState>,
+  private val run: (PhoneCommand) -> Unit,
+  private val refuse: (String) -> Unit,
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
-  interface Host {
-    val generation: Long
-    var state: FloatingAssistantState
-    fun run(command: PhoneCommand)
-    fun refuse(message: String)
-  }
+
 
   private class Pending(val command: PhoneCommand, val rows: List<SceneSuggestionRules.CalendarRow>, val generation: Long)
   private var pending: Pending? = null
@@ -37,17 +36,17 @@ internal class UntilPanel(
   /** True when [command] waits for an event still to choose: then this panel runs it (or refuses it). */
   fun intercept(command: PhoneCommand): Boolean {
     val until = until(command)?.takeIf { it.kind == UntilKind.EVENT_END && !it.bound } ?: return false
-    val generation = host.generation
-    host.state = host.state.copy(mode = FloatingMode.SENDING, error = null)
+    val generation = session.generation
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
     scope.launch {
       val binding = withContext(Dispatchers.IO) { UntilWatch.bind(app, until, clock()) }
-      if (generation != host.generation) return@launch
+      if (generation != session.generation) return@launch
       when (binding) {
-        is UntilRules.Binding.Bound -> host.run(with(command, binding.until))
-        is UntilRules.Binding.Rejected -> host.refuse(binding.message)
+        is UntilRules.Binding.Bound -> run(with(command, binding.until))
+        is UntilRules.Binding.Rejected -> refuse(binding.message)
         is UntilRules.Binding.Choose -> {
           pending = Pending(command, binding.rows, generation)
-          host.state = host.state.copy(mode = FloatingMode.IDLE, status = UntilText.CHOOSE, error = null,
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = UntilText.CHOOSE, error = null,
             repeatOptions = binding.rows.map { RepeatOption(PREFIX + it.key, UntilText.choice(it)) })
         }
       }
@@ -60,11 +59,11 @@ internal class UntilPanel(
     if (!option.id.startsWith(PREFIX)) return false
     val waiting = pending ?: return true
     pending = null
-    host.state = host.state.copy(repeatOptions = emptyList())
+    floatingState.value = floatingState.value.copy(repeatOptions = emptyList())
     val row = waiting.rows.firstOrNull { PREFIX + it.key == option.id }
-    if (row == null || waiting.generation != host.generation) return true
+    if (row == null || waiting.generation != session.generation) return true
     val until = until(waiting.command) ?: return true
-    host.run(with(waiting.command, UntilRules.bindTo(until, row)))
+    run(with(waiting.command, UntilRules.bindTo(until, row)))
     return true
   }
 

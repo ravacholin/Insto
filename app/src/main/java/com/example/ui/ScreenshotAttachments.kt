@@ -1,23 +1,27 @@
 package com.example.ui
 
 import android.app.Application
+import com.example.assist.PendingScreenshot
 import com.example.assist.ScreenCapture
+import com.example.assist.ScreenshotFiles
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 
-/**
- * The panel's screenshot and file attachment before they are sent, extracted from [MainViewModel] without changing
- * behaviour: which capture this opening may attach ([screenshotInvocation]), its selection, and the chosen file.
- * Writes the view model's own [floatingState]; the session it stops is [floatingSession]. Sending stays in the view
- * model ([MainViewModel.sendFloatingAttachment]).
- */
+/** Owns the chosen document or screenshot and the preparing and handoff of its bytes. */
 internal class ScreenshotAttachments(
   private val application: Application,
   private val floatingSession: FloatingSessionController,
   private val floatingState: MutableStateFlow<FloatingAssistantState>,
   private val enterFloatingTextMode: () -> Unit,
 ) {
-  var screenshotInvocation: String? = null
-    private set
+  private var screenshotInvocation: String? = null
+
+  fun hasScreenshot() = ScreenCapture.image(screenshotInvocation) != null
 
   fun attachScreenshot(invocation: String?) {
     clearScreenshot()
@@ -77,4 +81,103 @@ internal class ScreenshotAttachments(
     if (floatingState.value.mode != FloatingMode.SENDING)
       floatingState.value = floatingState.value.copy(attachment = null)
   }
+
+  fun send(scope: CoroutineScope, io: CoroutineDispatcher, ready: suspend () -> Boolean, chat: InstinctChatPanel,
+    finish: () -> Unit) {
+    val state = floatingState.value
+    if (state.mode == FloatingMode.SENDING) return
+    if (state.screenshotSelected) {
+      if (state.text.isBlank() || state.mode != FloatingMode.TYPING) return
+      val screenshot = ScreenCapture.image(screenshotInvocation) ?: return clearScreenshot()
+      sendScreenshot(scope, io, state.text, screenshot, finish)
+      return
+    }
+    val attachment = state.attachment ?: return
+    clearScreenshot()
+    // Lock before any suspension, so a second tap cannot start another share.
+    val generation = floatingSession.generation
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
+    floatingSession.job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+      if (!ready() || !floatingSession.lifecycle.isCurrent(generation)) return@launch
+      var staging: java.io.File? = null
+      try {
+        val local = withContext(io) {
+          runCatching { AttachmentFiles.copy(application, attachment.uri, attachment.name).also { staging = it } }
+            .getOrNull()
+        }
+        if (!isActive || !floatingSession.lifecycle.isCurrent(generation)) return@launch
+        if (local == null) {
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING,
+            error = application.getString(com.example.R.string.screenshot_prepare_failed))
+          return@launch
+        }
+        val comment = state.text.takeIf { it.isNotBlank() }
+        if (chat.deliverFile(FloatingMode.TYPING, local, attachment.name, attachment.mimeType, comment)) finish()
+      } finally {
+        staging?.delete()
+      }
+    }
+  }
+
+  /**
+   * A screenshot's request goes to the ChatGPT app with the original image (1.75.0), never to Slack: ChatGPT reads
+   * the image, the agent cannot. A failure keeps the query and the capture for a retry and is never routed elsewhere.
+   * The JPEG stays for ChatGPT after the pill closes, until its expiry ([ScreenshotFiles.CHATGPT_TTL_MS]).
+   */
+  private fun sendScreenshot(scope: CoroutineScope, io: CoroutineDispatcher, text: String, screenshot: PendingScreenshot,
+    finish: () -> Unit) {
+    // Lock before any suspension, so a second tap cannot open ChatGPT twice.
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Preparando consulta…")
+    val generation = floatingSession.generation
+    floatingSession.job = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+      val app = application
+      fun failed(message: String) {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, status = null, error = message)
+      }
+      if (!com.example.assist.ChatGptImageDispatcher.available(app)) {
+        failed(MainViewModel.CHATGPT_MISSING)
+        return@launch
+      }
+      var cleanup: (() -> Unit)? = null
+      var handedOff = false
+      try {
+        val uri = withContext(io) {
+          runCatching {
+            val file = screenshot.writeJpeg(app, ScreenshotFiles.CHATGPT_PREFIX) ?: return@runCatching null
+            try {
+              ScreenshotFiles.uri(app, file).also { cleanup = ScreenshotFiles.cleanup(app, file, it) }
+            } catch (failure: Exception) {
+              file.delete()
+              throw failure
+            }
+          }.getOrNull()
+        }
+        if (!floatingSession.lifecycle.isCurrent(generation) || !isActive) return@launch
+        // Another invocation, a close, or a locked screen meanwhile: this capture is not sent.
+        if (ScreenCapture.image(screenshotInvocation) !== screenshot || !ScreenCapture.unlocked(app)) {
+          clearScreenshot()
+          return@launch
+        }
+        if (uri == null) {
+          failed(app.getString(com.example.R.string.screenshot_prepare_failed))
+          return@launch
+        }
+        com.example.phone.ActionRepeatMemory.markOther()
+        floatingState.value = floatingState.value.copy(status = "Abriendo ChatGPT…")
+        val autoSend = com.example.assist.ScreenshotSettings(app).chatGptAutoSend()
+        when (com.example.assist.ChatGptImageDispatcher.open(app, uri, text, autoSend)) {
+          is com.example.assist.ChatGptImageDispatcher.Result.Opened -> {
+            handedOff = true
+            finish()
+          }
+          com.example.assist.ChatGptImageDispatcher.Result.NotInstalled -> failed(MainViewModel.CHATGPT_MISSING)
+          com.example.assist.ChatGptImageDispatcher.Result.Failed -> failed(MainViewModel.CHATGPT_FAILED)
+        }
+      } finally {
+        // Only a launched ChatGPT keeps the file (until its expiry); a failure or a cancellation deletes it now.
+        if (!handedOff) cleanup?.invoke()
+      }
+    }
+  }
+
 }

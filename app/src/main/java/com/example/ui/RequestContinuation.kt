@@ -55,6 +55,10 @@ internal class RequestContinuation(
     conversation.accept(source)
   }
 
+  fun seedPlan(commands: List<PhoneCommand>) {
+    if (draft == null && commands.size > 1) draft = runCatching { DraftPlan.fromCommands(commands) }.getOrNull()
+  }
+
   fun plan(result: InterpretationResult.Plan) {
     clarification = null
     conversation.clear()

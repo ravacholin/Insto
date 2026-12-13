@@ -183,6 +183,25 @@ internal class ContextPanel(
 
   // ------------------------------------------------------------------ the request path
 
+  fun attachShared(read: com.example.context.SharedContentIntents.Read,
+    replace: (SharedTextContext?, String?) -> Unit) {
+    when (read) {
+      is com.example.context.SharedContentIntents.Read.Image -> {
+        if (!enabled()) {
+          replace(null, "Activá Context en Ajustes › Voz e IA para que entienda imágenes.")
+          return
+        }
+        replace(null, null)
+        if (state().error == null) receiveImage(read.image)
+      }
+      is com.example.context.SharedContentIntents.Read.Refused -> {
+        LocalCounters.add(LocalCounters.Key.CONTEXT_REJECTED)
+        replace(null, read.message)
+      }
+      is com.example.context.SharedContentIntents.Read.Text -> replace(read.context, null)
+    }
+  }
+
   sealed interface Request {
     data class Resolved(val resolution: ReferenceResolver.Resolution) : Request
     data object ImageNeedsReference : Request
