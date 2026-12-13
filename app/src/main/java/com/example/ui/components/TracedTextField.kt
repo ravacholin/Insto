@@ -47,7 +47,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.semantics.error
+import com.example.ui.theme.Ash
+import com.example.ui.theme.Fog
+import com.example.ui.theme.InstoCarbon
 import com.example.ui.theme.InstoMotion
+import com.example.ui.theme.Signal
 import com.example.ui.theme.Paper
 import com.example.ui.theme.Steel
 import com.example.ui.theme.rememberReducedMotion
@@ -88,20 +95,38 @@ fun TracedTextField(
    * on its lower lip, over [container]. Drawn with the outline, so a label's notch never shifts it.
    */
   sunken: Boolean = false,
+  // 1.81.0 (Carbon 3.0): what Material's outlined field offers and [CarbonTextField] passes on.
+  singleLine: Boolean = false,
+  isError: Boolean = false,
+  visualTransformation: VisualTransformation = VisualTransformation.None,
+  readOnly: Boolean = false,
+  minLines: Int = 1,
+  leadingIcon: @Composable (() -> Unit)? = null,
+  textStyle: TextStyle = LocalTextStyle.current,
+  /**
+   * 1.81.0: the label inside the well, over the text (Material's filled layout) instead of on the outline's notch.
+   * A well has no outline at rest to notch, so Carbon's fields use it.
+   */
+  filled: Boolean = false,
 ) {
   val source = interactionSource ?: remember { MutableInteractionSource() }
-  val colors = OutlinedTextFieldDefaults.colors()
+  val colors = OutlinedTextFieldDefaults.colors(errorCursorColor = Signal, errorLabelColor = Signal,
+    errorSupportingTextColor = Signal, errorTrailingIconColor = Signal)
+  val filledColors = TextFieldDefaults.colors(focusedLabelColor = Fog, unfocusedLabelColor = Ash, errorLabelColor = Signal,
+    errorSupportingTextColor = Signal, errorTrailingIconColor = Signal, focusedSupportingTextColor = Ash,
+    unfocusedSupportingTextColor = Ash, focusedPlaceholderColor = Ash, unfocusedPlaceholderColor = Ash)
   val focused by source.collectIsFocusedAsState()
   val textColor = when {
     !enabled -> colors.disabledTextColor
     focused -> colors.focusedTextColor
     else -> colors.unfocusedTextColor
   }
-  val textStyle = LocalTextStyle.current.merge(TextStyle(color = textColor))
+  val mergedStyle = textStyle.merge(TextStyle(color = textColor))
   // Like Material: with a label, the field leaves room for it to sit on the outline, and TalkBack reads them as one.
   val labelRoom = if (label != null) {
-    Modifier.semantics(mergeDescendants = true) {}.padding(top = minimizedLabelHalfHeight())
+    Modifier.semantics(mergeDescendants = true) {}.then(if (filled) Modifier else Modifier.padding(top = minimizedLabelHalfHeight()))
   } else Modifier
+  val errorSemantics = if (isError) Modifier.semantics { error(FIELD_ERROR) } else Modifier
   // 1.44.0: a text put in from outside (a chip, the phrase heard to correct) leaves the cursor at its end; what the
   // person types keeps its own cursor and selection.
   var field by remember { mutableStateOf(TextFieldValue(value, TextRange(value.length))) }
@@ -122,43 +147,117 @@ fun TracedTextField(
         field = it
         if (it.text != value) onValueChange(it.text)
       },
-      modifier = modifier.then(labelRoom),
+      modifier = modifier.then(labelRoom).then(errorSemantics),
       enabled = enabled,
-      textStyle = textStyle,
-      cursorBrush = SolidColor(Paper),
+      readOnly = readOnly,
+      textStyle = mergedStyle,
+      cursorBrush = SolidColor(if (isError) Signal else Paper),
       keyboardOptions = keyboardOptions,
       keyboardActions = keyboardActions,
       interactionSource = source,
-      singleLine = false,
-      maxLines = maxLines,
+      singleLine = singleLine,
+      maxLines = if (singleLine) 1 else maxLines,
+      minLines = minLines,
+      visualTransformation = visualTransformation,
       decorationBox = { innerTextField ->
-        OutlinedTextFieldDefaults.DecorationBox(
+        val outline: @Composable () -> Unit = {
+          TracedOutline(
+            focused = focused,
+            rest = when {
+              isError -> Signal
+              restOutline != null -> restOutline
+              enabled -> colors.unfocusedIndicatorColor
+              else -> colors.disabledIndicatorColor
+            },
+            shape = shape,
+            fill = container,
+            trace = if (isError) Signal else trace,
+            sunken = sunken,
+          )
+        }
+        if (filled) TextFieldDefaults.DecorationBox(
           value = field.text,
           innerTextField = innerTextField,
           enabled = enabled,
-          singleLine = false,
-          visualTransformation = VisualTransformation.None,
+          singleLine = singleLine,
+          visualTransformation = visualTransformation,
           interactionSource = source,
+          isError = isError,
           label = label,
           placeholder = placeholder,
+          leadingIcon = leadingIcon,
+          trailingIcon = trailingIcon,
+          supportingText = supportingText,
+          shape = shape,
+          colors = filledColors,
+          container = outline,
+        ) else OutlinedTextFieldDefaults.DecorationBox(
+          value = field.text,
+          innerTextField = innerTextField,
+          enabled = enabled,
+          singleLine = singleLine,
+          visualTransformation = visualTransformation,
+          interactionSource = source,
+          isError = isError,
+          label = label,
+          placeholder = placeholder,
+          leadingIcon = leadingIcon,
           supportingText = supportingText,
           trailingIcon = trailingIcon,
           colors = colors,
-          container = {
-            TracedOutline(
-              focused = focused,
-              rest = restOutline ?: if (enabled) colors.unfocusedIndicatorColor else colors.disabledIndicatorColor,
-              shape = shape,
-              fill = container,
-              trace = trace,
-              sunken = sunken,
-            )
-          },
+          container = outline,
         )
       },
     )
   }
 }
+
+/**
+ * Carbon's text field (1.81.0, Carbon 3.0): Material's outlined field's parameters, Insto's field. A well cut into
+ * the page or the plate ([InstoCarbon.well], shaded under its upper lip, a lip of light below), no outline at rest,
+ * the label inside it; on focus a Paper line traces itself round it ([TracedTextField]); with [isError] the line is
+ * Signal and stays, and the supporting text says why. Same layout, sizes, keyboard, IME actions, password
+ * transformation and semantics as Material's [androidx.compose.material3.OutlinedTextField], so replacing one with
+ * this keeps the call site's behaviour.
+ */
+@Composable
+fun CarbonTextField(
+  value: String,
+  onValueChange: (String) -> Unit,
+  modifier: Modifier = Modifier,
+  enabled: Boolean = true,
+  readOnly: Boolean = false,
+  textStyle: TextStyle = LocalTextStyle.current,
+  label: @Composable (() -> Unit)? = null,
+  placeholder: @Composable (() -> Unit)? = null,
+  leadingIcon: @Composable (() -> Unit)? = null,
+  trailingIcon: @Composable (() -> Unit)? = null,
+  supportingText: @Composable (() -> Unit)? = null,
+  isError: Boolean = false,
+  visualTransformation: VisualTransformation = VisualTransformation.None,
+  keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+  keyboardActions: KeyboardActions = KeyboardActions.Default,
+  singleLine: Boolean = false,
+  maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+  minLines: Int = 1,
+  interactionSource: MutableInteractionSource? = null,
+  shape: Shape = InstoCarbon.field,
+) {
+  TracedTextField(
+    value = value, onValueChange = onValueChange,
+    modifier = modifier.defaultMinSize(minWidth = OutlinedTextFieldDefaults.MinWidth,
+      minHeight = OutlinedTextFieldDefaults.MinHeight),
+    enabled = enabled, label = label, placeholder = placeholder, supportingText = supportingText, maxLines = maxLines,
+    shape = shape, keyboardOptions = keyboardOptions, keyboardActions = keyboardActions,
+    interactionSource = interactionSource, container = InstoCarbon.well, restOutline = Color.Transparent,
+    trace = Paper, trailingIcon = trailingIcon, sunken = true, singleLine = singleLine, isError = isError,
+    visualTransformation = visualTransformation, readOnly = readOnly, minLines = minLines, leadingIcon = leadingIcon,
+    textStyle = textStyle, filled = true,
+  )
+}
+
+/** What TalkBack says of a field marked as wrong, when its supporting text does not say more. */
+private const val FIELD_ERROR = "Dato no válido"
 
 /** Half the floating label's line, as Material leaves above an outlined field with a label. */
 @Composable

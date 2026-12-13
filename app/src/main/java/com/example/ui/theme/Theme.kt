@@ -1,7 +1,6 @@
 package com.example.ui.theme
 
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
@@ -56,16 +55,19 @@ private val InstoColorScheme =
   )
 
 /**
- * Esquinas casi rectas: lo justo para que el borde no se vea dentado. 1.77.0 (Insto Carbon): lo que flota sobre la
- * app (diálogos, hojas) toma las esquinas de la pill.
+ * Carbon 3.0 (1.81.0): Material's sizes are Carbon's roles ([InstoCarbon.Radius]), so a Material component and an
+ * Insto one never disagree on a corner. extraSmall and small are the control's cut (buttons, chips, menus, the pill's
+ * actions: almost square); medium is a choice inside a plate (12 dp, Material's cards); large a plate on a page;
+ * extraLarge what floats (dialogs, sheets, the pill). Before 1.81.0 medium and large were 2 dp and the Carbon plates
+ * 20 dp: two geometries side by side.
  */
 val AppShapes =
   Shapes(
-    extraSmall = RoundedCornerShape(0.dp),
-    small = RoundedCornerShape(0.dp),
-    medium = RoundedCornerShape(2.dp),
-    large = RoundedCornerShape(2.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+    extraSmall = InstoCarbon.control,
+    small = InstoCarbon.control,
+    medium = InstoCarbon.choice,
+    large = InstoCarbon.card,
+    extraLarge = InstoCarbon.slab,
   )
 
 /** El toque de la casa (1.42.0): uno solo, compartido, para que nada lo vuelva a crear en cada recomposición. */

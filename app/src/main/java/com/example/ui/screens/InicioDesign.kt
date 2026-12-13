@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,7 +23,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -46,7 +44,6 @@ import com.example.ui.theme.Ash
 import com.example.ui.theme.Fog
 import com.example.ui.theme.Ink
 import com.example.ui.theme.InstoIndication
-import com.example.ui.theme.JetBrainsMono
 import com.example.ui.theme.Paper
 import com.example.ui.theme.PlusJakartaSans
 import com.example.ui.theme.Steel
@@ -61,9 +58,10 @@ import com.example.ui.theme.bayer4
 
 /** Corners: square by default, 2 dp for touch surfaces, 8 dp at most (sheets, the composer's field). */
 internal object InicioShape {
-  val square = RectangleShape
-  val hair = RoundedCornerShape(2.dp)
-  val soft = RoundedCornerShape(8.dp)
+  /** 1.81.0: Carbon's roles under Inicio's names. */
+  val square = com.example.ui.theme.InstoCarbon.editorialCut
+  val hair = com.example.ui.theme.InstoCarbon.control
+  val soft = com.example.ui.theme.InstoCarbon.compact
 }
 
 /**
@@ -106,8 +104,7 @@ internal fun inicioDayNumberStyle(size: TextUnit): TextStyle = TextStyle(
 )
 
 /** Instruments' digits (AHORA): mono, tabular, big. */
-internal val InicioInstrumentDigits = TextStyle(fontFamily = JetBrainsMono, fontWeight = FontWeight.Medium,
-  fontSize = 40.sp, lineHeight = 44.sp, letterSpacing = (-1).sp)
+internal val InicioInstrumentDigits = com.example.ui.theme.InstoCarbon.figure(40f)
 
 // ---- Navegación inferior ----
 
