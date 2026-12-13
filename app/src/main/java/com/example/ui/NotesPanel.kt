@@ -19,6 +19,7 @@ import com.example.phone.PlatformAction
 import com.example.phone.RequestSafetyPolicy
 import com.example.phone.ResultUndoPolicy
 import com.example.session.SessionState
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -46,24 +47,16 @@ data class NotesCard(
 internal class NotesPanel(
   private val app: Application,
   private val scope: CoroutineScope,
-  private val host: Host,
+  private val session: FloatingSessionController,
+  private val floatingState: MutableStateFlow<FloatingAssistantState>,
+  private val speak: (String) -> Unit,
+  private val runCommand: (PhoneCommand) -> Unit,
+  private val runChain: suspend (String) -> Boolean,
+  private val parsePart: suspend (String) -> Pair<PhoneRoute, Boolean>,
+  private val shownList: (String) -> Unit,
   private val clock: () -> Long = System::currentTimeMillis,
 ) {
-  interface Host {
-    val generation: Long
-    var state: FloatingAssistantState
-    fun transition(to: SessionState): Boolean
-    /** Reads [text] aloud if the setting allows it; it is the person's own content, never a message. */
-    fun speak(text: String)
-    /** Runs one local command through the panel's usual path (checks, confirmations, result card). */
-    fun runCommand(command: PhoneCommand)
-    /** Runs a chain of local orders ([ChainCoordinator.tryChain]); false when it is not one. */
-    suspend fun runChain(text: String): Boolean
-    /** One part read on its own: the learned phrase if any (true), else the local parser (false). Never a model. */
-    suspend fun parsePart(text: String): Pair<PhoneRoute, Boolean>
-    /** A list was shown or changed: «agregá también café» may follow ([FollowUpContext]). */
-    fun shownList(key: String) {}
-  }
+
 
   private val store by lazy { NotesStore.of(app) }
   private var nextCard = 0L
@@ -95,24 +88,24 @@ internal class NotesPanel(
     val notes = parts.map { NotesCommandParser.parse(it) }
     if (notes.all { it == null }) return false
     if (notes.any { it != null && !it.chainable }) {
-      host.state = host.state.copy(mode = FloatingMode.IDLE, error = "Vaciar o compartir una lista va solo, no en una cadena. No hice nada.",
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, error = "Vaciar o compartir una lista va solo, no en una cadena. No hice nada.",
         status = null)
       return true
     }
     val others = parts.filterIndexed { i, _ -> notes[i] == null }
     val commands = ArrayList<PhoneCommand>()
     for (part in others) {
-      val command = (host.parsePart(part).first as? PhoneRoute.Local)?.command ?: return false
+      val command = (parsePart(part).first as? PhoneRoute.Local)?.command ?: return false
       if (!CompoundChainPolicy.allowed(command)) return false
       commands += command
     }
-    if (others.size >= 2 && !host.runChain(others.joinToString(" y "))) return false
+    if (others.size >= 2 && !runChain(others.joinToString(" y "))) return false
     val lines = ArrayList<String>()
     for (command in notes.filterNotNull()) lines += apply(command, show = others.isEmpty())
     if (others.size == 1) {
       chainNote = lines.joinToString(" ")
-      host.runCommand(commands.single())
-    } else if (others.size >= 2) host.state = host.state.copy(resultCard = host.state.resultCard?.let { decorate(it, lines.joinToString(" ")) })
+      runCommand(commands.single())
+    } else if (others.size >= 2) floatingState.value = floatingState.value.copy(resultCard = floatingState.value.resultCard?.let { decorate(it, lines.joinToString(" ")) })
     return true
   }
 
@@ -130,7 +123,7 @@ internal class NotesPanel(
   /** «Sí» / «No» to «¿Vacío la lista?», or the name for «Compartir». True when it was an answer. */
   fun answer(text: String, normalized: String): Boolean {
     pendingClear?.let { (_, generation) ->
-      if (generation != host.generation) { pendingClear = null; return false }
+      if (generation != session.generation) { pendingClear = null; return false }
       if (normalized in YES) { resolveClear(true); return true }
       if (normalized in NO) { resolveClear(false); return true }
       dropClear()
@@ -138,9 +131,9 @@ internal class NotesPanel(
     }
     pendingShare?.let { (key, generation) ->
       pendingShare = null
-      if (generation != host.generation) return false
+      if (generation != session.generation) return false
       if (normalized in NO) {
-        host.state = host.state.copy(mode = FloatingMode.IDLE, status = "No compartí la lista.", error = null)
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = "No compartí la lista.", error = null)
         return true
       }
       if (RequestSafetyPolicy.refusal(text) != null || text.isBlank() || text.length > 60) return false
@@ -154,9 +147,9 @@ internal class NotesPanel(
   fun resolveClear(accept: Boolean): Boolean {
     val (key, generation) = pendingClear ?: return false
     dropClear()
-    if (!accept || generation != host.generation) {
-      host.transition(SessionState.CANCELLED)
-      host.state = host.state.copy(mode = FloatingMode.IDLE, status = "No vacié la lista.", error = null)
+    if (!accept || generation != session.generation) {
+      session.lifecycle.transition(session.generation, SessionState.CANCELLED)
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = "No vacié la lista.", error = null)
       return true
     }
     scope.launch {
@@ -166,7 +159,7 @@ internal class NotesPanel(
       ActionRepeatMemory.markOther()
       val name = book.list(key)?.name ?: key
       val card = listCard(book, key, undoFrom = before.takeIf { change.done.isNotEmpty() }, name = name)
-      if (generation == host.generation) show(card.copy(spoken = "${NotesSpeech.change(NotesCommand.Clear(key), change, name)} ${card.spoken}"))
+      if (generation == session.generation) show(card.copy(spoken = "${NotesSpeech.change(NotesCommand.Clear(key), change, name)} ${card.spoken}"))
     }
     return true
   }
@@ -174,7 +167,7 @@ internal class NotesPanel(
   private fun dropClear() {
     if (pendingClear == null) return
     pendingClear = null
-    host.state = host.state.copy(needsConfirmation = false, confirmHold = false)
+    floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
   }
 
   /** A touch on an item's box. */
@@ -203,9 +196,9 @@ internal class NotesPanel(
   /** «Compartir»: asks to whom; the message then goes through the usual WhatsApp flow, always confirmed. */
   fun askShare(card: NotesCard) {
     val key = card.listKey ?: return
-    pendingShare = key to host.generation
-    host.transition(SessionState.AWAITING_CLARIFICATION)
-    host.state = host.state.copy(mode = FloatingMode.IDLE, notes = null, error = null,
+    pendingShare = key to session.generation
+    session.lifecycle.transition(session.generation, SessionState.AWAITING_CLARIFICATION)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, notes = null, error = null,
       status = "¿A quién le mando ${NotesLists.phrase(card.title)}? Decí o escribí el nombre.")
   }
 
@@ -215,13 +208,13 @@ internal class NotesPanel(
       val list = book.list(key)
       val pending = list?.items?.filter { it.checkedAt == null }.orEmpty()
       if (list == null || pending.isEmpty()) {
-        host.state = host.state.copy(mode = FloatingMode.IDLE, error = "La lista está vacía; no hay nada para compartir.", status = null)
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, error = "La lista está vacía; no hay nada para compartir.", status = null)
         return@launch
       }
       val body = "Lista ${if (list.name == NotesLists.DEFAULT_NAME) "del súper" else "de ${list.name}"}:\n" +
         pending.joinToString("\n") { "• ${it.text}" }
       // The usual message flow: the contact is chosen there and the message is always confirmed before it goes.
-      host.runCommand(PhoneCommand.Platform(PlatformAction.MESSAGE_SEND, argument = contact, content = body))
+      runCommand(PhoneCommand.Platform(PlatformAction.MESSAGE_SEND, argument = contact, content = body))
     }
   }
 
@@ -235,30 +228,30 @@ internal class NotesPanel(
   }
 
   private fun run(command: NotesCommand) {
-    val generation = host.generation
-    host.state = host.state.copy(mode = FloatingMode.SENDING, error = null, status = "Anotando…")
+    val generation = session.generation
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Anotando…")
     scope.launch {
       if (command is NotesCommand.Clear) {
         val book = withContext(Dispatchers.IO) { store.read() }
         val key = resolve(book, command.list).first
         val list = book.list(key)
-        if (generation != host.generation) return@launch
+        if (generation != session.generation) return@launch
         if (list == null || list.items.isEmpty()) {
-          host.transition(SessionState.COMPLETED)
-          host.state = host.state.copy(mode = FloatingMode.IDLE, status = "${NotesLists.phrase(list?.name ?: NotesLists.displayOf(command.list ?: NotesLists.DEFAULT_NAME)).replaceFirstChar { it.uppercase() }} ya está vacía.")
+          session.lifecycle.transition(session.generation, SessionState.COMPLETED)
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = "${NotesLists.phrase(list?.name ?: NotesLists.displayOf(command.list ?: NotesLists.DEFAULT_NAME)).replaceFirstChar { it.uppercase() }} ya está vacía.")
           return@launch
         }
         pendingClear = key to generation
-        host.transition(SessionState.AWAITING_CONFIRMATION)
-        host.state = host.state.copy(mode = FloatingMode.IDLE, notes = null, needsConfirmation = true, confirmHold = false, text = "", transcript = null,
+        session.lifecycle.transition(session.generation, SessionState.AWAITING_CONFIRMATION)
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, notes = null, needsConfirmation = true, confirmHold = false, text = "", transcript = null,
           status = "¿Vacío ${NotesLists.phrase(list.name)}? Tiene ${list.items.size} ${if (list.items.size == 1) "ítem" else "ítems"}.")
         return@launch
       }
       val line = withContext(Dispatchers.IO) { runCatching { applyNow(command) }.getOrNull() }
-      if (generation != host.generation) return@launch
+      if (generation != session.generation) return@launch
       if (line == null) {
-        host.transition(SessionState.FAILED)
-        host.state = host.state.copy(mode = FloatingMode.IDLE, error = "No pude guardar la nota. Volvé a intentarlo.", status = null)
+        session.lifecycle.transition(session.generation, SessionState.FAILED)
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, error = "No pude guardar la nota. Volvé a intentarlo.", status = null)
       }
     }
   }
@@ -285,25 +278,25 @@ internal class NotesPanel(
         val (key, name) = resolve(before, command.list)
         LocalCounters.add(LocalCounters.Key.NOTES_READ)
         val card = listCard(before, key, undoFrom = null, name = name)
-        withContext(Dispatchers.Main) { show(card); host.speak(card.spoken) }
+        withContext(Dispatchers.Main) { show(card); speak(card.spoken) }
         return card.spoken
       }
       NotesCommand.ReadNotes -> {
         LocalCounters.add(LocalCounters.Key.NOTES_READ)
         val card = notesCard(before, undoFrom = null)
-        withContext(Dispatchers.Main) { show(card); host.speak(card.spoken) }
+        withContext(Dispatchers.Main) { show(card); speak(card.spoken) }
         return card.spoken
       }
       NotesCommand.Lists -> {
         LocalCounters.add(LocalCounters.Key.NOTES_READ)
         val spoken = NotesSpeech.lists(before)
         withContext(Dispatchers.Main) {
-          host.transition(SessionState.COMPLETED)
-          host.state = host.state.copy(mode = FloatingMode.IDLE, text = "", transcript = null, status = spoken, error = null,
+          session.lifecycle.transition(session.generation, SessionState.COMPLETED)
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, status = spoken, error = null,
             answer = com.example.phone.InfoAnswer(com.example.phone.InfoAnswer.Kind.TEXT, "Tus listas",
               rows = before.lists.map { l -> com.example.phone.InfoAnswer.Row(l.name, "${l.items.count { it.checkedAt == null }} pendientes") },
               spoken = spoken))
-          host.speak(spoken)
+          speak(spoken)
         }
         return spoken
       }
@@ -366,9 +359,9 @@ internal class NotesPanel(
   }
 
   private fun show(card: NotesCard) {
-    if (card.listKey != null) { listShownAt = clock(); host.shownList(card.listKey) }
-    host.transition(SessionState.COMPLETED)
-    host.state = host.state.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null, answer = null,
+    if (card.listKey != null) { listShownAt = clock(); shownList(card.listKey) }
+    session.lifecycle.transition(session.generation, SessionState.COMPLETED)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", transcript = null, error = null, answer = null,
       notes = card, status = card.spoken)
   }
 

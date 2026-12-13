@@ -7,6 +7,7 @@ import com.example.phone.AiOutcomeTracker
 import com.example.phone.InterpretationRequest
 import com.example.phone.LocalCounters
 import com.example.phone.PhoneCommand
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -22,13 +23,10 @@ internal class AiLearnOffers(
   app: Application,
   private val scope: CoroutineScope,
   private val phrases: LearnedPhraseStore,
-  private val host: Host,
+  private val floatingState: MutableStateFlow<FloatingAssistantState>,
+  private val excluded: () -> Boolean,
 ) {
-  interface Host {
-    var state: FloatingAssistantState
-    /** The current card belongs to a chain, a correction or shared text: never offered. */
-    fun excluded(): Boolean
-  }
+
 
   private data class Candidate(val text: String, val key: String, val command: PhoneCommand)
 
@@ -40,7 +38,7 @@ internal class AiLearnOffers(
   /** Events of one execution; a [AiOutcomeTracker.Event.Resolved] may become an offer. */
   fun consider(events: List<AiOutcomeTracker.Event>) {
     val resolved = events.filterIsInstance<AiOutcomeTracker.Event.Resolved>().lastOrNull() ?: return
-    if (host.excluded()) return
+    if (excluded()) return
     if (!AiLearnPolicy.eligible(resolved.command, resolved.origin, chain = false, correction = false)) return
     val key = LearnedPhraseStore.key(InterpretationRequest(resolved.text)) ?: return
     scope.launch {
@@ -51,7 +49,7 @@ internal class AiLearnOffers(
             known == null
         }.getOrDefault(false)
       }
-      if (offers) { candidate = Candidate(resolved.text, key, resolved.command); observe(host.state) }
+      if (offers) { candidate = Candidate(resolved.text, key, resolved.command); observe(floatingState.value) }
     }
   }
 
@@ -65,17 +63,17 @@ internal class AiLearnOffers(
       scope.launch(Dispatchers.IO) { runCatching { declines.update { it.ignore(key) } } }
     }
     val next = candidate ?: return
-    if (card == null || host.excluded()) return
+    if (card == null || excluded()) return
     candidate = null
     shown = card.id to next
-    if (host.state.resultCard?.id == card.id) host.state = host.state.copy(learnOffer = LearnOffer(card.id, next.text))
+    if (floatingState.value.resultCard?.id == card.id) floatingState.value = floatingState.value.copy(learnOffer = LearnOffer(card.id, next.text))
   }
 
   /** The chip was tapped: the phrase resolves on the phone from now on. */
   fun accept(): Boolean {
     val (_, offer) = shown ?: return false
     shown = null
-    host.state = host.state.copy(learnOffer = null)
+    floatingState.value = floatingState.value.copy(learnOffer = null)
     scope.launch {
       val saved = withContext(Dispatchers.IO) {
         runCatching {
@@ -94,7 +92,7 @@ internal class AiLearnOffers(
   fun never(): Boolean {
     val (_, offer) = shown ?: return false
     shown = null
-    host.state = host.state.copy(learnOffer = null)
+    floatingState.value = floatingState.value.copy(learnOffer = null)
     scope.launch(Dispatchers.IO) { runCatching { declines.update { it.neverAsk(offer.key) } } }
     return true
   }

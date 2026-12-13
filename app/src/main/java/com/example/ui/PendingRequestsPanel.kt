@@ -4,6 +4,9 @@ import android.app.Application
 import com.example.audio.RecordedAudio
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -15,36 +18,35 @@ internal class PendingRequestsPanel(
   private val app: Application,
   private val scope: CoroutineScope,
   private val io: CoroutineDispatcher,
-  private val host: Host,
+  private val session: FloatingSessionController,
+  private val stateFlow: MutableStateFlow<FloatingAssistantState>,
+  private val store: () -> com.example.phone.PendingRequestStore,
+  private val online: () -> Boolean,
+  private val busy: () -> Boolean,
+  private val refreshNow: () -> Unit,
+  private val sendAudio: (() -> Unit) -> Unit,
+  private val sendText: (() -> Unit) -> Unit,
 ) {
-  interface Host {
-    var state: FloatingAssistantState
-    var pendingAudio: RecordedAudio?
-    var pendingTranscript: String?
-    fun store(): com.example.phone.PendingRequestStore
-    fun online(): Boolean
-    /** A request of the panel is in progress (transcribing, deciding, confirming or a workflow). */
-    fun busy(): Boolean
-    fun refreshNow()
-    fun sendAudio(onDispatched: () -> Unit)
-    fun sendText(onDispatched: () -> Unit)
-  }
-
   /** The stored copy of the request on screen, once kept; [PERSISTING] while its copy is being written. */
   var persistedId: String? = null
+  private var persistence: Any? = null
   private var preparingRun = false
 
   fun persist(reason: String) {
     if (persistedId != null) return
-    val audio = host.pendingAudio
-    val text = host.state.text.takeIf { audio == null && it.isNotBlank() }
+    val audio = session.pendingAudio
+    val text = stateFlow.value.text.takeIf { audio == null && it.isNotBlank() }
     if (audio == null && text == null) return
     persistedId = PERSISTING
+    val ticket = Any().also { persistence = it }
     scope.launch {
       val saved = withContext(io) {
-        runCatching { host.store().add(audio?.file, audio?.mimeType, text, reason) }.getOrNull()
+        runCatching { store().add(audio?.file, audio?.mimeType, text, reason) }.getOrNull()
       }
-      if (persistedId == PERSISTING) persistedId = saved?.id
+      if (persistence === ticket && persistedId == PERSISTING) {
+        persistedId = saved?.id
+        persistence = null
+      }
       if (saved != null) withContext(io) { runCatching { com.example.phone.PendingRequestNotice.watch(app) } }
     }
   }
@@ -53,9 +55,9 @@ internal class PendingRequestsPanel(
   fun resolvePersisted() {
     val id = persistedId ?: return
     // Without Internet it stays stored (a new retention will not store it twice); a copy still being written stays too.
-    if (id == PERSISTING || !host.online()) return
+    if (id == PERSISTING || !online()) return
     persistedId = null
-    scope.launch { withContext(io) { runCatching { host.store().remove(id) } } }
+    scope.launch { withContext(io) { runCatching { store().remove(id) } } }
   }
 
   /** The row in the panel, without the request already on screen. Also makes sure the network is watched. */
@@ -65,13 +67,13 @@ internal class PendingRequestsPanel(
       val notice = withContext(io) {
         runCatching {
           val now = System.currentTimeMillis()
-          val list = host.store().list().filterNot { it.id == shown }
+          val list = store().list().filterNot { it.id == shown }
           com.example.phone.PendingRequestNotice.watch(app)
           com.example.phone.PendingRequests.notice(list, now)
         }.getOrNull()
       }
-      host.refreshNow()
-      host.state = host.state.copy(pendingRequest = notice?.let {
+      refreshNow()
+      stateFlow.value = stateFlow.value.copy(pendingRequest = notice?.let {
         PendingRequestRow(it.firstId, com.example.phone.PendingRequests.sentence(it, com.example.phone.PendingRequestNotice::clock))
       })
     }
@@ -80,56 +82,73 @@ internal class PendingRequestsPanel(
   /** «Hacer ahora»: a tap of the person. The request runs again as if said now: transcription, then the router. */
   fun run(id: String, onDispatched: () -> Unit) {
     if (preparingRun) return
-    val state = host.state
+    val state = stateFlow.value
     if (state.mode == FloatingMode.SENDING || state.mode == FloatingMode.RECORDING || state.mode == FloatingMode.LISTENING ||
-      host.pendingAudio != null || host.busy()) {
-      host.state = state.copy(error = "Terminá el pedido en curso antes de hacer el que quedó en espera.")
+      session.pendingAudio != null || busy()) {
+      stateFlow.value = state.copy(error = "Terminá el pedido en curso antes de hacer el que quedó en espera.")
       return
     }
     preparingRun = true
+    val generation = session.generation
     scope.launch {
       // 1.76.0: a send to the agent kept after it failed goes back to the queue with its id: never sent twice.
       val resent = try {
-        withContext(io) { runCatching { resendToAgent(id) }.getOrNull() }
+        withContext(io) {
+          if (session.lifecycle.isCurrent(generation)) runCatching { resendToAgent(id) }.getOrNull() else null
+        }
       } catch (error: Throwable) { preparingRun = false; throw error }
       if (resent != null) {
         preparingRun = false
         refresh()
-        host.state = host.state.copy(error = null, status = resent)
+        if (session.lifecycle.isCurrent(generation)) stateFlow.value = stateFlow.value.copy(error = null, status = resent)
         return@launch
       }
+      // Keep the original row if the panel stops waiting while its audio is staged.
+      var claimed: Pair<com.example.phone.PendingRequests.Request, java.io.File?>? = null
+      val current = { session.lifecycle.isCurrent(generation) }
       val prepared = try {
         withContext(io) {
-          runCatching { host.store().takeForRun(id, java.io.File(app.cacheDir, "voice_notes")) }.getOrNull().also {
-            com.example.phone.PendingRequestNotice.cancel(app)
-            runCatching { com.example.phone.PendingRequestNotice.watch(app) }
-          }
+          if (current()) runCatching {
+            store().takeForRun(id, java.io.File(app.cacheDir, "voice_notes"), current).also { claimed = it }
+          }.getOrNull() else null
         }
       } finally {
         preparingRun = false
+        if (!isActive || !current()) {
+          claimed?.let { (request, copied) ->
+            withContext(NonCancellable + io) {
+              if (runCatching { store().restoreForRun(request, copied) }.getOrDefault(false)) copied?.delete()
+            }
+          }
+        }
+        refresh()
       }
-      refresh()
+      if (!current() || !isActive) return@launch
       if (prepared == null) {
-        host.state = host.state.copy(error = "Ese pedido ya no está disponible.")
+        stateFlow.value = stateFlow.value.copy(error = "Ese pedido ya no está disponible.")
         return@launch
       }
       val (request, audio) = prepared
+      scope.launch(io) {
+        com.example.phone.PendingRequestNotice.cancel(app)
+        runCatching { com.example.phone.PendingRequestNotice.watch(app) }
+      }
       persistedId = null
       if (audio != null) {
-        host.pendingTranscript = null
-        host.pendingAudio = RecordedAudio(audio, request.mimeType ?: "audio/mp4")
-        host.state = host.state.copy(mode = FloatingMode.AUDIO_READY, error = null, status = null)
-        host.sendAudio(onDispatched)
+        session.pendingTranscript = null
+        session.pendingAudio = RecordedAudio(audio, request.mimeType ?: "audio/mp4")
+        stateFlow.value = stateFlow.value.copy(mode = FloatingMode.AUDIO_READY, error = null, status = null)
+        sendAudio(onDispatched)
       } else {
-        host.state = host.state.copy(mode = FloatingMode.TYPING, text = request.text.orEmpty(), error = null, status = null)
-        host.sendText(onDispatched)
+        stateFlow.value = stateFlow.value.copy(mode = FloatingMode.TYPING, text = request.text.orEmpty(), error = null, status = null)
+        sendText(onDispatched)
       }
     }
   }
 
   /** The panel's line when [id] was a kept send to the agent and went back to the queue; null when it is not one. */
   private fun resendToAgent(id: String): String? {
-    val request = host.store().list().firstOrNull { it.id == id }?.takeIf { it.send != null } ?: return null
+    val request = store().list().firstOrNull { it.id == id }?.takeIf { it.send != null } ?: return null
     val name = com.example.phone.AgentIdentity.name(app)
     val queued = com.example.phone.DotOutbox.resend(app, request.id)
     com.example.phone.PendingRequestNotice.cancel(app)
@@ -143,12 +162,12 @@ internal class PendingRequestsPanel(
   fun discard(id: String) {
     scope.launch {
       val removed = withContext(io) {
-        val removed = runCatching { host.store().remove(id) }.isSuccess
+        val removed = runCatching { store().remove(id) }.isSuccess
         com.example.phone.PendingRequestNotice.cancel(app)
         runCatching { com.example.phone.PendingRequestNotice.watch(app) }
         removed
       }
-      if (!removed) host.state = host.state.copy(error = "No se pudo descartar el pedido.")
+      if (!removed) stateFlow.value = stateFlow.value.copy(error = "No se pudo descartar el pedido.")
       refresh()
     }
   }

@@ -154,3 +154,20 @@ internal fun FloatingAssistantState.withoutVoiceCapture() = copy(
 
 /** One action from the history offered for «lo de ayer»; [id] is its history row, read again when chosen. */
 data class RepeatOption(val id: String, val label: String)
+
+
+/** The draft and attachment can remain visible after either surface releases the request. */
+internal fun FloatingAssistantState.afterClose(previousMode: FloatingMode): FloatingAssistantState {
+  val interrupted = previousMode != FloatingMode.TYPING && previousMode != FloatingMode.IDLE
+  return withoutVoiceCapture().copy(
+    mode = if (text.isNotBlank() || attachment != null) FloatingMode.TYPING else FloatingMode.IDLE,
+    status = status.takeUnless { interrupted }, error = error.takeUnless { interrupted },
+    contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null,
+    sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false,
+    instinctEarly = false, instinctReason = null, instinctHasAudio = false, needsNotifications = false,
+    workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false,
+    needsConfirmation = false, confirmHold = false, needsCamera = false, appOptions = emptyList(),
+    repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false,
+    contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null,
+  )
+}

@@ -34,3 +34,6 @@ blocking com/example/InstinctBackupFlowTest
 blocking com/example/InstinctExecutionFlowTest
 # Stage 5: a recovered workflow must never replay a step that was already dispatched.
 blocking com/example/phone/WorkflowStoreTest
+# Stage 7: claiming a retained request must preserve its bytes and its execution identity.
+blocking com/example/phone/PendingRequestStoreTest
+blocking com/example/ui/PanelDictationDeliveryTest

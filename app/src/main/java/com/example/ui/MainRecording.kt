@@ -35,10 +35,18 @@ internal class MainRecording(
   /** The panel's transcription chain; null when nothing usable came out. */
   private val transcribe: suspend (java.io.File) -> String? = { null },
 ) {
-  var amplitudeJob: Job? = null
-  var stopDispatchJob: Job? = null
-  var dynamicSessionJob: Job? = null
-  var holdSessionJob: Job? = null
+  private var amplitudeJob: Job? = null
+  private var stopDispatchJob: Job? = null
+  private var dynamicSessionJob: Job? = null
+  private var holdSessionJob: Job? = null
+
+  fun close() {
+    holdSessionJob?.cancel()
+    dynamicSessionJob?.cancel()
+    stopDispatchJob?.cancel()
+    amplitudeJob?.cancel()
+    recorder.release()
+  }
 
   private fun logAction(
     type: PingActionType,

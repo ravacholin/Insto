@@ -10,25 +10,12 @@ import androidx.lifecycle.viewModelScope
 import com.example.phone.*
 import com.example.ui.RequestRoutingCoordinator.Outcome
 import com.example.speech.AudioTranscriber
-import com.example.speech.GroqKeyStore
-import com.example.speech.GroqTranscriber
 import com.example.speech.TranscriptionException
-import com.example.speech.VocabularyHintProvider
-import com.example.assist.AssistantRoleHelper
-import com.example.assist.PingAssistWidgetProvider
-import com.example.assist.PingAutoSendAccessibilityService
-import com.example.assist.ShortcutHelper
-import com.example.assist.ScreenCapture
-import com.example.assist.ScreenshotFiles
 import com.example.audio.FloatingAudioCapture
 import com.example.audio.FloatingVoiceCapture
 import com.example.audio.RecordedAudio
-import com.example.audio.VoiceLatency
 import com.example.audio.VoiceLatencyStage
-import com.example.audio.VoiceSessionPolicy
-import com.example.audio.VoiceRecorderManager
 import com.example.context.SharedTextContext
-import com.example.context.ContextRoutingEngine
 import com.example.data.AssistantActivationMode
 import com.example.data.AssistantPreferences
 import com.example.data.AssistantPreferencesRepository
@@ -37,24 +24,14 @@ import com.example.data.PhraseVoiceCommand
 import com.example.data.PhraseVoiceCommands
 import com.example.data.FloatingPillMode
 import com.example.data.OrbHoldBehavior
-import com.example.data.PingActionLog
-import com.example.data.PingActionType
 import com.example.data.VoiceRecordingMode
 import com.example.data.VolumeKeyTrigger
 import com.example.data.WhatsAppFlavor
-import com.example.whatsapp.WhatsAppDispatcher
-import java.util.UUID
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.isActive
@@ -64,9 +41,6 @@ import kotlinx.coroutines.launch
 /** «Corregí el texto y envialo.»: the line after a touch on the phrase heard (1.44.0). */
 internal const val HEARD_EDIT_STATUS = "Corregí el texto y envialo."
 internal const val MUSIC_REJECT_STATUS = "Corregí el nombre y envialo. Si lo mandás igual, te muestro otras opciones."
-
-/** The pill's status while the local recognizer transcribes (Groq failed or there is no Internet). */
-private const val LOCAL_RECOGNITION_STATUS = "Reconocimiento local…"
 
 class MainViewModel @JvmOverloads constructor(
   application: Application,
@@ -103,11 +77,8 @@ class MainViewModel @JvmOverloads constructor(
 ) : AndroidViewModel(application) {
 
   private val repository = AssistantPreferencesRepository(application)
-  /** The preference setters of the main screen; see [SettingsActions]. */
-  private val settings = SettingsActions(application, viewModelScope, repository) { message, error -> bannerState.value = message to error }
   /** Never read on the main thread through DataStore: the cached value, or a suspension during a cold start. */
   private val preferencesCache = com.example.data.AssistantPreferencesCache.of(application)
-  private suspend fun currentPrefs(): AssistantPreferences = preferencesCache.awaitCurrent()
 
   /**
    * The saved preferences now, for a user action. [uiState] only follows DataStore while the home screen collects
@@ -115,107 +86,22 @@ class MainViewModel @JvmOverloads constructor(
    */
   private fun livePreferences(): AssistantPreferences = preferencesCache.current ?: uiState.value.preferences
 
-  private val vocabularyHints = VocabularyHintProvider(application, learnedPhrases)
-  private val remoteTranscriber = audioTranscriber ?: GroqTranscriber(
-    { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
-    settings = { livePreferences().let { com.example.speech.GroqTranscriptionSettings.of(it.groqWhisperModel, it.groqLanguageAuto) } },
-  )
-  /**
-   * 1.57.0: la segunda escucha de un pedido de música que quedó sin resolver: el mismo Groq, modelo, idioma y circuito,
-   * solo con un prompt musical. Null cuando una prueba reemplazó al transcriptor (no se sube nada de verdad).
-   */
-  private val musicRehearer: com.example.phone.MusicRehearer? = if (audioTranscriber != null) null else
-    com.example.speech.MusicRehearTranscriber(
-      { GroqKeyStore(application).readValue() },
-      { livePreferences().let { com.example.speech.GroqTranscriptionSettings.of(it.groqWhisperModel, it.groqLanguageAuto) } },
-      transcriptionBreaker,
-      geminiEnabled = {
-        livePreferences().transcriptionProvider.usesGeminiFiles && geminiTranscriptionConfigured()
-      },
-      geminiKey = { GeminiSettings(application).readKey() },
-      geminiSettings = { com.example.speech.GeminiTranscriptionSettings.of(livePreferences().groqLanguageAuto) },
-      geminiBreaker = geminiTranscriptionBreaker,
-    ).let { groq ->
-      com.example.phone.MusicRehearer { file, prompt ->
-        val started = monotonicClock()
-        val result = groq.transcribe(file, prompt)
-        com.example.phone.MusicRehearing(result.text, result.model, monotonicClock() - started, result.failure)
-      }
-    }
-  /** The local recognizer used when Groq fails («Transcripción de respaldo»). A seam for tests. */
-  internal var localTranscriber: com.example.speech.LocalTranscriber = com.example.speech.VoskLocalTranscriber(application)
-  /** Validated Internet now. A seam for tests. */
-  internal var networkAvailable: () -> Boolean = { application.internetValidated() }
-  /** Gemini is switched on with a usable key: Gemini Transcribe 1 can be called. A seam for tests. */
-  internal var geminiTranscriptionConfigured: () -> Boolean = { GeminiSettings(application).isEnabled() }
-  private val groqTranscription = com.example.speech.RemoteTranscriptionProvider(
-    com.example.speech.TranscriptionSource.GROQ, remoteTranscriber, transcriptionBreaker,
-    keyFingerprint = { GroqKeyStore(application).readValue()?.trim().orEmpty().hashCode() },
-  )
-  private val geminiTranscription: com.example.speech.RemoteTranscriptionProvider? =
-    (geminiTranscriber ?: if (audioTranscriber != null) null else com.example.speech.GeminiTranscriber(
-      { GeminiSettings(application).readKey() }, vocabularyHints::cachedTerms,
-      { com.example.speech.GeminiTranscriptionSettings.of(livePreferences().groqLanguageAuto) },
-    ))?.let { gemini ->
-      com.example.speech.RemoteTranscriptionProvider(com.example.speech.TranscriptionSource.GEMINI, gemini,
-        geminiTranscriptionBreaker,
-        keyFingerprint = { GeminiSettings(application).readKey()?.trim().orEmpty().hashCode() },
-        configured = { geminiTranscriptionConfigured() })
-    }
+  private val transcription = PanelTranscription(application, audioDispatcher, audioTranscriber, geminiTranscriber,
+    liveTranscriber, transcriptionBreaker, geminiTranscriptionBreaker, learnedPhrases, ::livePreferences, monotonicClock) { status ->
+    if (transcribingAudio) floatingState.value = floatingState.value.copy(status = status)
+  }
+  internal var localTranscriber by transcription::localTranscriber
+  internal var networkAvailable by transcription::networkAvailable
+  internal var geminiTranscriptionConfigured by transcription::geminiTranscriptionConfigured
+  private val vocabularyHints get() = transcription.vocabularyHints
+  private val liveTranscription get() = transcription.live
 
-  /**
-   * The chosen chain (Ajustes → Voz e IA → Transcripción): Gemini Transcribe 1 then Groq Whisper (default), Groq alone,
-   * or the phone alone; the local model after the remote ones only when Groq or the network fails, as before. With
-   * Groq selected, the switch off or without the model it is exactly [remoteTranscriber]. See
-   * docs/TRANSCRIPCION-GEMINI.md and docs/TRANSCRIPCION-RESPALDO.md.
-   */
-  private val audioTranscriber = com.example.speech.FallbackAudioTranscriber(
-    chain = {
-      when (livePreferences().transcriptionProvider) {
-        // Gemini Live + Transcribe: the recording and every file take Gemini Transcribe 1's chain.
-        com.example.speech.TranscriptionProvider.GEMINI_LIVE, com.example.speech.TranscriptionProvider.GEMINI ->
-          listOfNotNull(geminiTranscription, groqTranscription)
-        com.example.speech.TranscriptionProvider.GROQ -> listOf(groqTranscription)
-        com.example.speech.TranscriptionProvider.LOCAL -> emptyList()
-      }
-    },
-    localOnly = { livePreferences().transcriptionProvider == com.example.speech.TranscriptionProvider.LOCAL },
-    local = object : com.example.speech.LocalTranscriber {
-      override fun isReady() = localTranscriber.isReady()
-      // Decoding and recognition are CPU work: off the main thread.
-      override suspend fun transcribe(file: java.io.File) = withContext(audioDispatcher) { localTranscriber.transcribe(file) }
-    },
-    enabled = { livePreferences().localTranscriptionFallbackEnabled },
-    online = { networkAvailable() },
-    clock = monotonicClock,
-    onLocal = {
-      // Discreet: the pill's status says which recognizer is listening.
-      if (transcribingAudio) floatingState.value = floatingState.value.copy(status = LOCAL_RECOGNITION_STATUS)
-    },
-    onCircuitOpened = { com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.TRANSCRIPTION_CIRCUIT_OPENED) },
-    // Discreet: the pill's status names the engine that took the recording over.
-    onNextRemote = { source, _ -> if (transcribingAudio) floatingState.value = floatingState.value.copy(status = VoiceRequestProcessor.transcribingWith(source)) },
-  )
-  /**
-   * Gemini Transcribe Live 1 (docs/TRANSCRIPCION-GEMINI-LIVE.md): same key, vocabulary sources and languages as Transcribe 1;
-   * its own circuit. Used only with «Gemini Live + Transcribe» chosen.
-   */
-  private val geminiLive: com.example.speech.GeminiLiveTranscriber? = liveTranscriber ?: if (audioTranscriber != null) null else
-    com.example.speech.GeminiLiveTranscriber(
-      key = { GeminiSettings(application).readKey() }, vocabulary = vocabularyHints::cachedLiveTerms,
-      settings = { com.example.speech.GeminiTranscriptionSettings.of(livePreferences().groqLanguageAuto) },
-      configured = { geminiTranscriptionConfigured() }, online = { networkAvailable() }, clock = monotonicClock,
-    )
-  /** The panel's Live session, bound to the capture's generation; independent of this view model. */
-  private val liveTranscription = com.example.speech.LiveTranscriptionController(
-    { geminiLive?.takeIf { livePreferences().transcriptionProvider.streams } }, monotonicClock)
   /** The request in progress came from the local recognizer: confidence rules and metrics apply. */
   private var localRequest: com.example.speech.Transcription? = null
   /** The request in progress came from the local recognizer without Internet: nothing remote is tried. */
   private var offlinePipeline = false
   /** A command waiting for the confirmation that [com.example.speech.LocalTranscriptionPolicy] asked for. */
   private var localCheckCommand: PhoneCommand? = null
-  private val recorder = VoiceRecorderManager(application)
   private val voiceLatencyStore by lazy { com.example.audio.VoiceLatencyStore(getApplication()) }
   private val floatingState = MutableStateFlow(FloatingAssistantState())
   val floatingAssistant: StateFlow<FloatingAssistantState> = floatingState
@@ -228,39 +114,12 @@ class MainViewModel @JvmOverloads constructor(
   /** Whether to speculate (early transcription, interpretation and extractions), from local evidence of their use. */
   private val speculationGate: com.example.phone.SpeculationGate = com.example.phone.AdaptiveSpeculation.of(application)
   private val floatingSession = FloatingSessionController(floatingCapture, audioDispatcher, speculationGate, liveTranscription)
-  /**
-   * Dictado (the pencil): the panel's microphone and transcription chain, phrase after phrase, until the pencil is
-   * touched again; nothing is interpreted, run or sent ([com.example.speech.DictationController]).
-   */
-  private val dictationRewriter = com.example.speech.DictationRewriter(
-    { GeminiSettings(application).readKey() }, { GroqKeyStore(application).readValue() })
-  private val dictationController = com.example.speech.DictationController(viewModelScope, floatingCapture,
-    transcribe = { file -> this.audioTranscriber.transcribe(file) }, io = audioDispatcher,
-    rewriter = dictationRewriter::rewrite, destinations = DictationDestinationMemory(application),
-    live = { scope -> geminiLive?.takeIf { livePreferences().transcriptionProvider.streams }?.dictation(scope) },
-    clock = monotonicClock)
+  private val dictationController = transcription.dictation(viewModelScope, floatingCapture, monotonicClock)
   val dictation: StateFlow<com.example.speech.DictationController.State> = dictationController.state
-
-  /**
-   * The pencil: starts a dictation with the panel free, or ends the one in progress (its text stays on screen to be
-   * copied). Touched while the panel listens or records, that capture stops and is discarded (never transcribed nor
-   * sent) and the dictation starts at once. False when it could not start: the panel is working or holds an attachment.
-   */
-  fun toggleDictation(): Boolean {
-    when (dictationController.state.value.phase) {
-      com.example.speech.DictationController.Phase.LISTENING -> { dictationController.stop(); return true }
-      com.example.speech.DictationController.Phase.FINISHING -> return true
-      else -> Unit
-    }
-    val now = floatingState.value
-    if (now.mode == FloatingMode.SENDING || now.attachment != null) return false
-    if (now.mode == FloatingMode.LISTENING || now.mode == FloatingMode.RECORDING) discardFloatingCapture()
-    answerSpeech.stop()
-    return dictationController.start()
-  }
+  fun toggleDictation() = dictationDelivery.toggle(::discardFloatingCapture, answerSpeech::stop)
 
   /** «Cerrar» or «Descartar» on the dictation: its text goes. */
-  fun closeDictation() = dictationController.close()
+  fun closeDictation() { dictationDelivery.clear(); dictationController.close() }
 
   /** «Editar», saved: the finished dictation's text as the person left it. */
   fun editDictation(text: String) = dictationController.edit(text)
@@ -271,164 +130,22 @@ class MainViewModel @JvmOverloads constructor(
   /** «Deshacer»: the dictation's text before the last edit or «IA». */
   fun undoDictation() = dictationController.undo()
 
-  init {
-    // «Responder WhatsApp desde Insto»: read once off the main thread; the panel then reads it from memory.
-    viewModelScope.launch(Dispatchers.IO) { runCatching { com.example.phone.WhatsAppReplySettings.isEnabled(application) } }
-  }
+  private val dictationDelivery = PanelDictationDelivery(application, viewModelScope, floatingSession, floatingState,
+    dictationController, { phoneParser.parse(it) }, { notesPanel.saveNote(it) }, { instinctChat.deliverText(FloatingMode.IDLE, it) },
+    { runPhoneCommand(it) })
 
-  /** «Mandar a…» waiting for a name: the dictation chosen for it ([chooseDictationDestination]). */
-  private var dictationRecipient: com.example.speech.DictationController.Delivery? = null
-  /** The dictation a WhatsApp send or reply came from: confirmed only while the card still shows that same text. */
-  private var dictationDelivery: com.example.speech.DictationController.Delivery? = null
-
-  /**
-   * A destination chip of the finished dictation (1.79.0): the text on the card now goes to WhatsApp (contact chosen
-   * and confirmed as always), to the notes, to the agent, or to the clipboard.
-   */
   fun chooseDictationDestination(destination: com.example.speech.DictationController.Destination) {
     if (destination != com.example.speech.DictationController.Destination.COPY &&
       destination != com.example.speech.DictationController.Destination.SEND && !beginStructured()) {
       floatingState.value = floatingState.value.copy(error = structuredBlock() ?: "Terminá lo que está en curso primero.", status = null)
       return
     }
-    val delivery = dictationController.choose(destination) ?: return
-    deliverDictation(delivery)
+    dictationDelivery.choose(destination)
   }
 
-  private fun deliverDictation(delivery: com.example.speech.DictationController.Delivery, name: String? = null) {
-    val app = getApplication<Application>()
-    when (delivery.destination) {
-      com.example.speech.DictationController.Destination.COPY -> {
-        app.getSystemService(android.content.ClipboardManager::class.java)
-          ?.setPrimaryClip(android.content.ClipData.newPlainText(app.getString(com.example.R.string.dictation_title), delivery.text))
-        android.widget.Toast.makeText(app, com.example.R.string.dictation_copied, android.widget.Toast.LENGTH_SHORT).show()
-      }
-      com.example.speech.DictationController.Destination.NOTE -> notesPanel.saveNote(delivery.text)
-      com.example.speech.DictationController.Destination.AGENT -> viewModelScope.launch {
-        // Like an explicit request to the agent: the same transport and outbox. Its answers stay in Slack.
-        com.example.phone.ActionRepeatMemory.markOther()
-        if (instinctChat.deliver(FloatingMode.IDLE) { com.example.phone.AgentTransport.current.send(app, delivery.text) })
-          sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
-      }
-      com.example.speech.DictationController.Destination.SEND -> if (name == null) {
-        dictationRecipient = delivery
-        sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CLARIFICATION)
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, error = null,
-          status = "¿A quién se lo mando? Decí o escribí el nombre.")
-      } else {
-        val recipient = com.example.phone.ExtendedLocalIntents.whatsappRecipient(name)
-        if (recipient == null) {
-          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null,
-            error = "Decime solo el nombre o el número de a quién se lo mando. No se envió nada.")
-          return
-        }
-        runDictationCommand(delivery, PhoneCommand.Platform(PlatformAction.MESSAGE_SEND, recipient, content = delivery.text))
-      }
-      com.example.speech.DictationController.Destination.REPLY -> {
-        val command = replyCommand(delivery.replyTo ?: return, delivery.text) ?: return
-        runDictationCommand(delivery, command)
-      }
-    }
-  }
-
-  private fun runDictationCommand(delivery: com.example.speech.DictationController.Delivery, command: PhoneCommand.Platform) {
-    dictationDelivery = delivery
-    runPhoneCommand(command)
-  }
-
-  /** A WhatsApp send or reply confirmed after its dictation changed (an edit, «IA», a new dictation): nothing goes. */
-  private fun staleDictationConfirmation(accept: Boolean): Boolean {
-    val delivery = dictationDelivery ?: return false
-    val pending = confirmation as? PhoneCommand.Platform
-    if (pending == null || pending.content != delivery.text) { dictationDelivery = null; return false }
-    if (!accept || dictationController.isCurrent(delivery)) return false
-    dictationDelivery = null
-    confirmation = null
-    floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, mode = FloatingMode.IDLE,
-      status = null, error = DICTATION_CHANGED)
-    sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
-    return true
-  }
-
-  /** «Respondele a X»: the command, or null with the reason on screen when X is not a person's name or number. */
-  private fun replyCommand(contact: String, body: String): PhoneCommand.Platform? {
-    val command = PhoneCommand.Platform(PlatformAction.MESSAGE_REPLY, contact.trim(), content = body.trim())
-    return runCatching { com.example.phone.PhoneCommandCodec.decode(com.example.phone.PhoneCommandCodec.encode(command)) as PhoneCommand.Platform }
-      .getOrElse {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null,
-          error = "No entendí a quién responderle. Decí el nombre, por ejemplo «respondele a Juan que sí».")
-        null
-      }
-  }
-
-  /**
-   * A turn about the finished dictation (1.79.0), on the phone only: the name «Mandar a…» asked for, or «mandáselo a
-   * X», «guardalo como nota», «mandáselo al Dot». Null when the turn is not about it.
-   */
-  private fun dictationTurn(text: String, turn: RequestRoutingCoordinator.Turn): Outcome? {
-    dictationRecipient?.let { delivery ->
-      dictationRecipient = null
-      if (com.example.phone.ReplyLexicon.classify(turn.normalized) == com.example.phone.ReplyLexicon.Reply.NO) {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = "No mandé el dictado.", error = null)
-        return Outcome.Handled
-      }
-      if (text.isBlank() || text.length > 60 || RequestSafetyPolicy.refusal(text) != null) return null
-      if (!dictationController.isCurrent(delivery)) {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null, error = DICTATION_CHANGED)
-        return Outcome.Handled
-      }
-      deliverDictation(delivery, text.trim().trimEnd('.', '!'))
-      return Outcome.Handled
-    }
-    val state = dictationController.state.value
-    if (!state.choosable) return null
-    val agent = com.example.phone.AgentIdentity.current.takeIf { it != com.example.phone.AgentIdentity.LEGACY }
-    val order = com.example.speech.DictationVoice.parse(text, agent, replying = state.replyTo != null) ?: return null
-    val destination = when (order) {
-      is com.example.speech.DictationVoice.Order.Send -> com.example.speech.DictationController.Destination.SEND
-      com.example.speech.DictationVoice.Order.Note -> com.example.speech.DictationController.Destination.NOTE
-      com.example.speech.DictationVoice.Order.Agent -> com.example.speech.DictationController.Destination.AGENT
-      com.example.speech.DictationVoice.Order.Reply -> com.example.speech.DictationController.Destination.REPLY
-    }
-    val delivery = dictationController.choose(destination) ?: return null
-    deliverDictation(delivery, (order as? com.example.speech.DictationVoice.Order.Send)?.name)
-    return Outcome.Handled
-  }
-
-  /**
-   * «Respondele a X (que …)» (1.79.0), only with «Responder WhatsApp desde Insto» on. With a text, the reply goes to
-   * its confirmation; without one, the panel dictates it («Respuesta a X»).
-   */
-  private fun replyTurn(text: String): Outcome? {
-    val request = com.example.phone.WhatsAppReplyParser.route(text, com.example.phone.WhatsAppReplySettings.enabledNow) ?: return null
-    // «Decile a mamá que estoy llegando a casa» stays «Avisar cuándo llegás».
-    if ((phoneParser.parse(text) as? PhoneRoute.Local)?.command is PhoneCommand.Arrival) return null
-    val body = request.body
-    if (body != null) {
-      replyCommand(request.contact, body)?.let { runPhoneCommand(it) }
-      return Outcome.Handled
-    }
-    if (!dictationController.start(replyTo = request.contact)) {
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null,
-        error = dictationController.state.value.error ?: "No pude abrir el micrófono para la respuesta.")
-      return Outcome.Handled
-    }
-    retainLocalAudio = false
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null,
-      status = "Dictá la respuesta a ${request.contact}. Tocá el lápiz para terminar.")
-    return Outcome.Handled
-  }
   /** A voice request from the end of its capture to its transcript ([VoiceRequestProcessor]); the router stays here. */
-  private val voiceRequests = VoiceRequestProcessor(floatingSession, liveTranscription, this.audioTranscriber, latencies,
+  private val voiceRequests = VoiceRequestProcessor(floatingSession, liveTranscription, transcription.files, latencies,
     floatingState, monotonicClock, { geminiTranscriptionConfigured() }, { transcriptionHealthObserver })
-  init {
-    // What Live hears while the person speaks: display only, in the pill and in Inicio. Never a command.
-    viewModelScope.launch {
-      liveTranscription.partial.collect { partial ->
-        if (floatingState.value.liveTranscript != partial) floatingState.value = floatingState.value.copy(liveTranscript = partial)
-      }
-    }
-  }
   private var floatingJob: Job? by floatingSession::job
   private val sessions get() = floatingSession.lifecycle
   private val floatingGeneration: Long get() = floatingSession.generation
@@ -498,8 +215,7 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  private var floatingReturnPackage: String? = null
-  private var floatingPrefs: AssistantPreferences? = null
+  private val floatingPrefs: AssistantPreferences? get() = setup.preferences
 
   /** «Mantener para confirmar» (1.49.0): the switch of Ajustes (on until the preferences are read) and the policy. */
   private fun holdFor(commands: List<PhoneCommand>): Boolean =
@@ -522,25 +238,8 @@ class MainViewModel @JvmOverloads constructor(
    */
   private val preinterpretation = com.example.phone.LocalPreinterpretation(phoneParser::parse,
     validity = { Triple(shortcutEngine.state.value.entries, com.example.phone.RoutineVoice.names, System.currentTimeMillis() / 60_000) })
-  init {
-    // What Live hears, for the end of the recording only (docs/TRANSCRIPCION-GEMINI-LIVE.md): a final text is read
-    // by the local parser now (off the main thread) and handed to the capture as a hint; provisional text never is.
-    // Nothing here runs an order: the routing gets the prepared route only for the same final text.
-    viewModelScope.launch {
-      liveTranscription.partial.collectLatest { partial ->
-        val text = partial?.text?.trim().orEmpty()
-        if (partial == null || text.isEmpty() || partial.provisional) {
-          preinterpretation.invalidate()
-          floatingCapture.setTextHint(text.takeIf { it.isNotEmpty() }?.let { com.example.audio.TextEndpointHint(it, final = false, recognized = false) })
-          return@collectLatest
-        }
-        val route = withContext(Dispatchers.Default) { preinterpretation.prepare(text) }
-        // With a screenshot the text is a query, not an order: a recognized command never shortens its capture.
-        val recognized = route is PhoneRoute.Local && !floatingState.value.screenshotSelected
-        floatingCapture.setTextHint(com.example.audio.TextEndpointHint(text, final = true, recognized = recognized))
-      }
-    }
-  }
+  private val capturePanel = PanelCapture(viewModelScope, floatingSession, liveTranscription, preinterpretation,
+    floatingState, floatingLevel, speculationGate, transcription.files, monotonicClock, ::recordAssistantLatency)
   private val routingSettings = com.example.data.AssistantRoutingSettings(application)
   private val requestRouting = RequestRoutingCoordinator(phoneParser, preinterpretation, routingSettings::weather, correctable)
   private val continuation = RequestContinuation(phoneParser, hybridRouter, { shortcutEngine.state.value.entries })
@@ -581,47 +280,21 @@ class MainViewModel @JvmOverloads constructor(
       override fun panelOpen() = !floatingPaused
     })
   }
-  /** Chained requests (1.39.0): detection, one confirmation, the run and its «Deshacer» live in [ChainCoordinator]. */
   private val chains: ChainCoordinator by lazy {
-    ChainCoordinator(getApplication(), viewModelScope, phoneExecutor, object : ChainCoordinator.Host {
-      override val generation: Long get() = floatingGeneration
-      override fun trace() = traceFor()
-      override var state: FloatingAssistantState
-        get() = floatingState.value
-        set(value) { floatingState.value = value }
-      override fun transition(to: com.example.session.SessionState) = sessions.transition(floatingGeneration, to)
-      override fun canExecute() = sessions.canExecute(floatingGeneration)
-      override suspend fun parsePart(text: String) = learnedPhrases.lookup(InterpretationRequest(text))
-        ?.let { PhoneRoute.Local(it) to true } ?: (phoneParser.parse(text) to false)
-      override fun refuse(message: String) = endRepeat(message)
-      override fun arrival(command: PhoneCommand.Arrival) = info.queryArrival(command)
-      override fun confirmHoldEnabled() = floatingPrefs?.confirmHold != false
-      override suspend fun demonstrated(name: String): List<PhoneCommand>? = demonstratedSteps(name)
-    })
+    ChainCoordinator(application, viewModelScope, phoneExecutor, floatingSession, floatingState,
+      ::parseLocalPart, ::endRepeat, { info.queryArrival(it) }, ::demonstratedSteps, { floatingPrefs?.confirmHold != false }, { traceFor() })
   }
-  /** «Guardá eso como…» (1.48.0): [RoutinePanel]. */
-  private val routinePanel: RoutinePanel by lazy {
-    RoutinePanel(getApplication(), viewModelScope, object : RoutinePanel.Host {
-      override val generation: Long get() = floatingGeneration
-      override var state: FloatingAssistantState
-        get() = floatingState.value
-        set(value) { floatingState.value = value }
-      override fun transition(to: com.example.session.SessionState) = sessions.transition(floatingGeneration, to)
-      override fun meaning(text: String) = phoneParser.parse(text)
-      override suspend fun learned(text: String) = learnedPhrases.lookup(InterpretationRequest(text)) != null
-    })
+  private val routinePanel by lazy {
+    RoutinePanel(application, viewModelScope, floatingSession, floatingState, phoneParser::parse,
+      learned = { learnedPhrases.lookup(InterpretationRequest(it)) != null })
   }
-  /** «Hasta que termine la clase» (1.48.0): which event, before the mode runs ([UntilPanel]). */
-  private val untilPanel: UntilPanel by lazy {
-    UntilPanel(getApplication(), viewModelScope, object : UntilPanel.Host {
-      override val generation: Long get() = floatingGeneration
-      override var state: FloatingAssistantState
-        get() = floatingState.value
-        set(value) { floatingState.value = value }
-      override fun run(command: PhoneCommand) = runPhoneCommand(command)
-      override fun refuse(message: String) = endRepeat(message)
-    })
+  private val untilPanel by lazy {
+    UntilPanel(application, viewModelScope, floatingSession, floatingState, { runPhoneCommand(it) }, ::endRepeat)
   }
+
+  private suspend fun parseLocalPart(text: String): Pair<PhoneRoute, Boolean> =
+    learnedPhrases.lookup(InterpretationRequest(text))
+      ?.let { PhoneRoute.Local(it) to true } ?: (phoneParser.parse(text) to false)
 
   /** The steps of a routine saved with «guardá eso como…» (1.48.0); null for any other routine or none. */
   private suspend fun demonstratedSteps(name: String): List<PhoneCommand>? = withContext(Dispatchers.IO) {
@@ -634,37 +307,17 @@ class MainViewModel @JvmOverloads constructor(
   fun toggleRoutineDraftStep(index: Int) = routinePanel.toggle(index)
   fun saveRoutineDraft() = routinePanel.save()
   fun cancelRoutineDraft() = routinePanel.cancel()
-  /** Notas y listas (1.40.0): [NotesPanel], on the phone only. */
   private val notesPanel: NotesPanel by lazy {
-    NotesPanel(getApplication(), viewModelScope, object : NotesPanel.Host {
-      override val generation: Long get() = floatingGeneration
-      override var state: FloatingAssistantState
-        get() = floatingState.value
-        set(value) { floatingState.value = value }
-      override fun transition(to: com.example.session.SessionState) = sessions.transition(floatingGeneration, to)
-      override fun speak(text: String) { answerSpeech.answer(text, onDone = followUps::afterSpoken) }
-      override fun runCommand(command: PhoneCommand) = runPhoneCommand(command)
-      override suspend fun runChain(text: String) = chains.tryChain(text)
-      override suspend fun parsePart(text: String) = learnedPhrases.lookup(InterpretationRequest(text))
-        ?.let { PhoneRoute.Local(it) to true } ?: (phoneParser.parse(text) to false)
-      override fun shownList(key: String) = followUps.remember(com.example.phone.FollowUpContext.list(key, System.currentTimeMillis()))
-    })
+    NotesPanel(application, viewModelScope, floatingSession, floatingState,
+      { answerSpeech.answer(it, onDone = followUps::afterSpoken) }, { runPhoneCommand(it) }, { chains.tryChain(it) },
+      ::parseLocalPart, { followUps.remember(FollowUpContext.list(it, System.currentTimeMillis())) })
   }
-  /** Contactos con apodo y memoria de la elección (1.40.0): [ContactMemoryPanel]. */
   private val contactMemory: ContactMemoryPanel by lazy {
-    ContactMemoryPanel(getApplication(), viewModelScope, object : ContactMemoryPanel.Host {
-      override val generation: Long get() = floatingGeneration
-      override var state: FloatingAssistantState
-        get() = floatingState.value
-        set(value) { floatingState.value = value }
-      override fun transition(to: com.example.session.SessionState) = sessions.transition(floatingGeneration, to)
-      override fun rerun(command: PhoneCommand) = runPhoneCommand(command)
-      override fun dropConfirmation() {
-        confirmation = null
-        confirmationSource = null
-        floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
-      }
-    })
+    ContactMemoryPanel(application, viewModelScope, floatingSession, floatingState, { runPhoneCommand(it) }) {
+      confirmation = null
+      confirmations.source = null
+      floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
+    }
   }
   fun consumeSettingsRequest(expected: String) = panelLocal.consumeSettings(expected)
 
@@ -711,7 +364,7 @@ class MainViewModel @JvmOverloads constructor(
         floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = request, error = null)
         sendFloatingText(fixDispatched)
       }
-      override fun keepPending() = persistPendingRequest(GeminiCoordinator.OFFLINE_MESSAGE)
+      override fun keepPending() = pendingRequests.persist(GeminiCoordinator.OFFLINE_MESSAGE)
       override fun online() = networkAvailable()
     })
   }
@@ -751,113 +404,34 @@ class MainViewModel @JvmOverloads constructor(
 
   fun consumeCatalogRequest(expected: String) = panelLocal.consumeCatalog(expected)
 
-  /**
-   * Opened with an example from the catalog or a phrase to finish (1.44.0): the phrase goes in the field, as if typed,
-   * and nothing runs until the person sends it.
-   */
-  fun prefillFloatingText(text: String) = prefillFloatingText(text, requestFocus = false)
-
-  private var nextFocusRequest = 0L
-
-  fun prefillFloatingText(text: String, requestFocus: Boolean) {
-    if (text.isBlank()) return
-    val mode = floatingState.value.mode
-    if (mode !in listOf(FloatingMode.LISTENING, FloatingMode.IDLE, FloatingMode.TYPING)) return
-    enterFloatingTextMode()
-    floatingState.value = floatingState.value.copy(text = text, amplitude = 0f, followUp = false,
-      focusRequest = if (requestFocus) ++nextFocusRequest else null)
+  private val composer by lazy {
+    PanelComposer(application, viewModelScope, audioDispatcher, floatingSession, floatingState, ::enterFloatingTextMode)
   }
+  fun prefillFloatingText(text: String) = composer.prefill(text)
+  fun prefillFloatingText(text: String, requestFocus: Boolean) = composer.prefill(text, requestFocus)
+  fun consumeTextFocusRequest(id: Long) = composer.consumeFocus(id)
+  private fun prefillRejected(text: String) = composer.prefillRejected(text)
 
-  fun consumeTextFocusRequest(id: Long): Boolean {
-    val state = floatingState.value
-    if (state.focusRequest != id) return false
-    floatingState.value = state.copy(focusRequest = null)
-    return true
-  }
-
-  /**
-   * A card's text back in the field («Otro…», «No era esto»). For a music request (1.54.0) what played was not it: a
-   * corrected name is learned as an alias, and the same name again offers the other options.
-   */
-  private fun prefillRejected(text: String) {
-    prefillFloatingText(text)
-    val heard = com.example.phone.MusicLearning.heardIn(text) ?: return
-    val played = com.example.phone.MusicLearning.reject(heard)
-    // 1.57.0: lo que sonó queda como candidato rechazado para ese nombre; los demás alias del nombre siguen valiendo.
-    if (played != null) {
-      val app = getApplication<Application>()
-      viewModelScope.launch(Dispatchers.IO) {
-        runCatching {
-          if (com.example.phone.MusicRecognitionSettings.read(app).learning)
-            com.example.phone.MusicAliasStore(app).reject(heard, played, System.currentTimeMillis())
-        }
-      }
-    }
-    if (floatingState.value.mode == FloatingMode.TYPING)
-      floatingState.value = floatingState.value.copy(status = MUSIC_REJECT_STATUS, resultCard = null)
-  }
-
-  /**
-   * Tocar la frase escuchada (1.44.0): the phrase goes back to the field to be corrected. Whatever waited for an answer
-   * (a confirmation, options, a draft) is dropped; nothing that already ran is undone. Not while listening, recording
-   * or running an action. False when it did nothing.
-   */
   fun editHeardPhrase(text: String): Boolean {
     val state = floatingState.value
     if (text.isBlank() || state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING) return false
     if (state.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return false
     val waiting = confirmation != null || continuation.draft != null || continuation.clarification != null || activeWorkflow()?.confirmed == false ||
       state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty() || state.repeatOptions.isNotEmpty() ||
-      pendingReminder != null || pendingQuery != null
+      pendingReminder != null || confirmations.query != null
     if (waiting) cancelWorkflowState()
     answerSpeech.stop()
     fixPanel.drop()
     enterFloatingTextMode()
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    pendingTranscript = null
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
-      status = HEARD_EDIT_STATUS, error = null, instinctChoice = null, needsConfirmation = false, confirmHold = false, followUp = false)
-    com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.PHRASE_TAP_CORRECTED)
-    // 1.54.0: si era un pedido de música, el nombre oído espera el corregido para aprenderlo como alias.
-    com.example.phone.MusicLearning.heardIn(text)?.let { com.example.phone.MusicLearning.expect(it) }
+    composer.showCorrection(text)
     return true
   }
 
-  /** «Recordar cómo se escribe»: the word joins the person's vocabulary, used from the next request. */
-  fun rememberWord(word: String) {
-    val app = getApplication<Application>()
-    viewModelScope.launch {
-      val added = withContext(audioDispatcher) { runCatching { com.example.speech.CustomVocabularyStore.of(app).add(word) }.getOrDefault(false) }
-      if (added) {
-        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.VOCABULARY_ADDED)
-        vocabularyHints.invalidate()
-        floatingPrefs?.let { vocabularyHints.refresh(viewModelScope, it) }
-      }
-      val clean = com.example.speech.CustomVocabularyStore.clean(word) ?: word
-      floatingState.value = floatingState.value.copy(status = if (added) "Listo, recuerdo cómo se escribe «$clean»." else "«$clean» ya estaba en tu vocabulario.")
-    }
+  fun rememberWord(word: String) = transcription.remember(word, viewModelScope) { status ->
+    floatingState.value = floatingState.value.copy(status = status)
   }
 
-  /** Ejemplos con tus datos (1.44.0): read off the main thread; [shown] are the chips already on screen. */
-  fun refreshExamples(learned: List<String>, shown: List<String>) {
-    val app = getApplication<Application>()
-    // 1.73.0: «Ahora» already read the timers: reused, unless it has not yet or could not read them.
-    val strip = nowPanel.loadState.value
-    val known = strip.load != NowPanel.LoadState.LOADING && strip.load != NowPanel.LoadState.UNAVAILABLE &&
-      NowStrip.Source.CLOCK !in strip.failed
-    val stripTimer = floatingState.value.now.any { it.kind == NowStrip.Kind.TIMER && !it.stale }.takeIf { known }
-    viewModelScope.launch {
-      val examples = withContext(audioDispatcher) {
-        runCatching {
-          val timer = stripTimer ?: NowStripSources.read(app).any { it.kind == NowStrip.Kind.TIMER }
-          LiveExamples.build(LiveExamplesSources.read(app, learned, timer),
-            exclude = shown + floatingState.value.habits.map { it.label })
-        }.getOrDefault(LiveExamples.fallback)
-      }
-      floatingState.value = floatingState.value.copy(examples = examples)
-    }
-  }
+  fun refreshExamples(learned: List<String>, shown: List<String>) = composer.refreshExamples(learned, shown, nowPanel.loadState.value)
 
   /** «¿Cómo viene el día?» (1.39.0): one card built on the phone ([DayBriefingPanel]). */
   private val briefings by lazy {
@@ -870,7 +444,7 @@ class MainViewModel @JvmOverloads constructor(
       { floatingState.value = it }, { sessions.transition(floatingGeneration, it) })
   }
   /** «Sugerencias según tus hábitos» (1.39.0): [HabitSuggestionsPanel]. */
-  private val habits by lazy {
+  private val habits: HabitSuggestionsPanel by lazy {
     HabitSuggestionsPanel(getApplication(), viewModelScope, enabled = { floatingPrefs?.habitSuggestions != false },
       muted = { floatingPrefs?.habitSuggestionsMuted.orEmpty() }, show = { floatingState.value = floatingState.value.copy(habits = it) })
   }
@@ -893,8 +467,10 @@ class MainViewModel @JvmOverloads constructor(
   private val interpreter = PanelInterpreter(application, hybridRouter, structuredExtractor, groqFallback,
     learnedPhrases, operationalContext, phoneParser, shortcutEngine, { !offlinePipeline }, speculationGate, monotonicClock,
     { missed.missedOrigin() }, { missed.keepAiOutcomes(it) })
-  /** The card shown while Gemini is still checking a voice request. */
-  private val earlyInstinct by lazy { EarlyInstinctChoice(viewModelScope, speculationGate) }
+  private val agentChoice by lazy {
+    PanelAgentChoice(application, floatingSession, floatingState, EarlyInstinctChoice(viewModelScope, speculationGate),
+      { request, local -> interpreter.interpret(request, local) }, shortcutEngine::summary)
+  }
 
   /** «Recordame … cuando …» (1.38.0): the draft, its answer and the list ([ReminderPanel]). */
   private val reminders = ReminderPanel(application, viewModelScope, floatingSession, floatingState)
@@ -921,89 +497,48 @@ class MainViewModel @JvmOverloads constructor(
     override fun startConfirmedWorkflow(commands: List<PhoneCommand>) {
       previewWorkflow(commands)
       if (activeWorkflow()?.confirmed == false) {
-        try { workflow.confirm() } catch (_: Exception) { retainDecisionRequest("No se pudo guardar el plan. No se ejecutó ninguna acción."); return }
+        if (!plans.confirm()) { retainDecisionRequest("No se pudo guardar el plan. No se ejecutó ninguna acción."); return }
         advanceWorkflow()
       }
     }
     override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
     override fun confirmHoldEnabled() = floatingPrefs?.confirmHold != false
   })
-  private data class QueryPreview(val text: String, val generation: Long)
-  private var pendingQuery: QueryPreview? = null
+  private val confirmations = PanelConfirmations(viewModelScope, floatingSession, floatingState)
 
   private fun beginRequestWithQuery(initial: com.example.session.SessionState): Long {
-    val query = pendingQuery
-    val current = floatingGeneration
-    val generation = sessions.begin(initial)
-    pendingQuery = query?.takeIf { it.generation == current }?.copy(generation = generation)
-    if (query != null && pendingQuery == null) {
-      floatingState.value = floatingState.value.copy(queryPreview = false, needsConfirmation = false, confirmHold = false)
-    }
-    return generation
+    val previous = floatingGeneration
+    return confirmations.begin(initial).also { prompts.carryChoices(previous) }
   }
   /** The screenshot and the file attachment before they are sent ([ScreenshotAttachments]). */
   private val screenshots = ScreenshotAttachments(application, floatingSession, floatingState) { enterFloatingTextMode() }
-  private val screenshotInvocation: String? get() = screenshots.screenshotInvocation
-  private var approvedQueryText: String? = null
-  private var previewInvalidatedByEdit = false
-  private val workflowStore = WorkflowStore(application)
-  private var workflowLoadError: String? = null
-  private val workflow = WorkflowRunner(runCatching { workflowStore.read() }.getOrElse {
-    workflowLoadError = it.message; null
-  }, workflowStore::write)
-  private fun activeWorkflow() = workflow.snapshot?.takeUnless { it.finished }
-
-  private fun syncWorkflow() {
-    val snapshot = workflow.snapshot
-    val active = activeWorkflow()
-    val step = active?.steps?.getOrNull(active.cursor)
-    floatingState.value = floatingState.value.copy(
-      workflowLines = snapshot?.steps?.mapIndexed { index, item -> "${index + 1}. ${shortcutEngine.summary(item.command)}${CapabilityRequirements.missing(getApplication(),item.command).takeIf {it.isNotEmpty()}?.joinToString(prefix=" · ",separator=" · ") ?: ""} · ${when(item.status){StepStatus.PENDING->"pendiente";StepStatus.EXECUTING->"en curso";StepStatus.COMPLETED->"completado";StepStatus.HANDED_OFF->"entregado · revisá la app";StepStatus.WAITING_INPUT->"requiere tu respuesta";StepStatus.FAILED->"falló";StepStatus.UNCERTAIN->"resultado incierto · revisá antes de seguir";StepStatus.CANCELLED->"cancelado"}}" } ?: emptyList(),
-      workflowActive = active != null,
-      needsConfirmation = active?.confirmed == false || confirmation != null,
-      confirmHold = if (active?.confirmed == false) holdFor(active.steps.map { it.command }) else holdFor(listOfNotNull(confirmation)),
-      workflowCanContinue = step?.status in listOf(StepStatus.HANDED_OFF, StepStatus.UNCERTAIN) || active?.confirmed == true && step?.status == StepStatus.PENDING,
-      workflowCanRetry = step?.status in listOf(StepStatus.FAILED, StepStatus.WAITING_INPUT),
-    )
+  private val plans by lazy {
+    PanelWorkflows(application, floatingState, shortcutEngine::summary, { phoneExecutor.matchingApps(it).isNotEmpty() })
   }
-
+  private val workflow get() = plans.runner
+  private val workflowLoadError get() = plans.loadError
+  private fun activeWorkflow() = plans.active()
+  private fun syncWorkflow() = plans.render(confirmation, ::holdFor)
   private fun previewWorkflow(commands: List<PhoneCommand>) {
-    if (commands.any(WorkflowRunner::isWeatherQuery)) {
-      retainDecisionRequest("Las consultas al SMN se hacen de a una, fuera de secuencias. Pedila sola.")
-      return
-    }
-    try {
-      if (commands.size > 1) {
-        val missing = commands.filterIsInstance<PhoneCommand.OpenApp>().firstOrNull { phoneExecutor.matchingApps(it.name).isEmpty() }
-        if (missing != null) {
-          retainDecisionRequest("No encontré la aplicación «${missing.name}». Revisá ese paso antes de confirmar el plan.")
-          return
-        }
-      }
-      workflow.prepare(commands)
-      if (continuation.draft == null && commands.size > 1) continuation.draft = runCatching { DraftPlan.fromCommands(commands) }.getOrNull()
-      previewInvalidatedByEdit = false
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null,
-        status = "Revisá los pasos. Podés corregir el pedido o decir dale para ejecutarlo.", phoneActionCompletion = null)
-      retainLocalAudio = true
-      syncWorkflow()
-    } catch (_: Exception) {
-      retainDecisionRequest("No se pudo guardar el plan. No se ejecutó ninguna acción.")
-    }
+    val failure = plans.prepare(commands)
+    if (failure != null) { retainDecisionRequest(failure); return }
+    continuation.seedPlan(commands)
+    retainLocalAudio = true
+    syncWorkflow()
   }
 
-  fun continueFloatingWorkflow() {
-    val active = activeWorkflow() ?: return
-    val step = active.steps[active.cursor]
-    if (step.status == StepStatus.UNCERTAIN) workflow.acknowledgeUncertain() else workflow.resumeHandoff()
-    if (workflow.snapshot?.finished == true) finishWorkflow() else advanceWorkflow()
-  }
+  fun continueFloatingWorkflow() = followWorkflow(plans.continueCurrent())
 
-  fun retryFloatingWorkflow() {
-    if (activeWorkflow() == null) return
-    // 1.59.0: a step whose last dispatch is uncertain is never sent again from here.
-    if (!workflow.retry { !executionLedger.needsReconfirmation(it) }) { syncWorkflow(); return }
-    advanceWorkflow()
+  fun retryFloatingWorkflow() = followWorkflow(plans.retry { !executionLedger.needsReconfirmation(it) })
+
+  private fun followWorkflow(next: PanelWorkflows.Progress) {
+    when (next) {
+      PanelWorkflows.Progress.None -> Unit
+      PanelWorkflows.Progress.Advance -> advanceWorkflow()
+      PanelWorkflows.Progress.Finished -> finishWorkflow()
+      PanelWorkflows.Progress.Pending -> syncWorkflow()
+      is PanelWorkflows.Progress.Refused -> retainDecisionRequest(next.message)
+    }
   }
 
   /** The person cancelled (a button, «cancelar», «no lo hagas»). */
@@ -1020,6 +555,7 @@ class MainViewModel @JvmOverloads constructor(
 
   /** Ends what is pending without counting it as a cancellation of the person (a failed check, a rectification). */
   private fun cancelWorkflowState() {
+    dictationDelivery.clear()
     interpreter.abandoned()
     clearScreenshot()
     interpreter.clearLearning()
@@ -1037,8 +573,8 @@ class MainViewModel @JvmOverloads constructor(
     cancelEarlyInterpretation()
     cancelWeatherRequest()
     val saved = cancelWorkflowPlan()
-    continuation.clear(); pendingQuery = null; approvedQueryText = null
-    confirmation = null; cameraCommand = null; contactsCommand = null; notificationsCommand = null; calendarQuery = null
+    continuation.clear(); confirmations.clear()
+    confirmation = null; prompts.cameraCommand = null; prompts.contactsCommand = null; prompts.notificationsCommand = null; calendarQuery = null
     floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, confirmHold = false, instinctChoice = null, instinctChecking = false,
       appOptions = emptyList(), contactOptions = emptyList(), repeatOptions = emptyList(), needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false, needsWeatherLocation = false,
       status = if (hadWorkflow) "Se detuvieron los pasos pendientes. Los ya realizados no se revierten." else "Pedido cancelado.",
@@ -1046,15 +582,17 @@ class MainViewModel @JvmOverloads constructor(
     syncWorkflow()
   }
 
-  private fun cancelWorkflowPlan(): Boolean = runCatching { workflow.cancel() }
-    .onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }.isSuccess
+  private fun cancelWorkflowPlan() = plans.cancel()
 
   private fun advanceWorkflow(learning: InterpretationRequest? = null) {
-    try {
-      val command = workflow.next()
-      syncWorkflow()
-      if (command != null) runPhoneCommand(command, learning = learning)
-    } catch (_: Exception) { retainDecisionRequest("No se pudo guardar el progreso. Revisá la app antes de continuar.") }
+    val command = try {
+      workflow.next()
+    } catch (_: Exception) {
+      retainDecisionRequest("No se pudo guardar el progreso. Revisá la app antes de continuar.")
+      return
+    }
+    syncWorkflow()
+    if (command != null) runPhoneCommand(command, learning = learning)
   }
 
   private fun finishWorkflow() {
@@ -1074,8 +612,6 @@ class MainViewModel @JvmOverloads constructor(
     syncWorkflow()
   }
   private var confirmation: PhoneCommand? = null
-  private var cameraCommand: PhoneCommand? = null
-  private var contactsCommand: PhoneCommand? = null
   /** The agenda, the SMN and the actions of their cards ([PanelInfoQueries]). */
   private val info = PanelInfoQueries(application, viewModelScope, floatingSession, floatingState, weather, proposals,
     object : PanelInfoQueries.Host {
@@ -1213,7 +749,7 @@ class MainViewModel @JvmOverloads constructor(
     listening = state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING,
     sending = state.mode == FloatingMode.SENDING || transcribingAudio || decidingRequest,
     proposal = proposals.activeProposal != null,
-    confirmation = activeWorkflow() != null || confirmation != null || pendingQuery != null || continuation.draft != null ||
+    confirmation = activeWorkflow() != null || confirmation != null || confirmations.query != null || continuation.draft != null ||
       continuation.clarification != null || state.needsConfirmation || state.repeatOptions.isNotEmpty(),
     audio = pendingFloatingAudio != null || state.mode == FloatingMode.AUDIO_READY,
     draft = state.text.isNotBlank() || state.attachment != null || state.screenshotSelected,
@@ -1246,19 +782,11 @@ class MainViewModel @JvmOverloads constructor(
     // The command's own confirmation, not a one-step plan: confirmed, it runs as the panel's action (with its card and
     // its row in the history), after its date and time are validated again ([confirmFloatingAction]).
     confirmation = command
-    reviewedReplay = command
-    repeatParent = null
+    confirmations.review(command)
     floatingState.value = floatingState.value.copy(needsConfirmation = true, confirmHold = holdFor(listOf(command)), mode = FloatingMode.IDLE,
       status = "$note: ${runCatching { shortcutEngine.summary(command) }.getOrDefault(PanelHistoryPolicy.name(command))}.")
     return true
   }
-
-  /** A repeat waiting for «Confirmar»: validated again when confirmed (time passes while it is on screen). */
-  private var reviewedReplay: PhoneCommand? = null
-  /** «Otra vez» waiting for «Confirmar»: the command and the history row the new execution is linked to. */
-  private var repeatParent: Pair<PhoneCommand, String>? = null
-  private var confirmationSource: Pair<Long, suspend () -> Boolean>? = null
-  private var checkingConfirmation: Long? = null
 
   /** The history's taps ([HistoryActions]); a run starts here, through [runStructured]. */
   private val history = HistoryActions(application, viewModelScope, audioDispatcher, floatingSession, floatingState,
@@ -1268,8 +796,8 @@ class MainViewModel @JvmOverloads constructor(
         get() = this@MainViewModel.structuredStarting
         set(value) { this@MainViewModel.structuredStarting = value }
       override var confirmationSource: Pair<Long, suspend () -> Boolean>?
-        get() = this@MainViewModel.confirmationSource
-        set(value) { this@MainViewModel.confirmationSource = value }
+        get() = confirmations.source
+        set(value) { confirmations.source = value }
       override fun runStructured(command: PhoneCommand) = this@MainViewModel.runStructured(command)
       override fun reviewStructured(command: PhoneCommand, note: String) = this@MainViewModel.reviewStructured(command, note)
       override fun beginStructured() = this@MainViewModel.beginStructured()
@@ -1310,9 +838,6 @@ class MainViewModel @JvmOverloads constructor(
   /** A finished SMN or agenda answer goes to the history too: read-only, repeatable as it was asked. */
   private fun recordAnswered(command: PhoneCommand) = history.recordAnswered(command)
 
-  private var appChoiceCommand: PhoneCommand? = null
-  private var contactChoiceCommand: PhoneCommand? = null
-  private var notificationsCommand: PhoneCommand? = null
   private var retainLocalAudio = false
   /**
    * A background action is running for the current request: its result, not the route that dispatched it, decides
@@ -1331,57 +856,25 @@ class MainViewModel @JvmOverloads constructor(
 
   fun confirmFloatingAction(accept: Boolean, onDispatched: () -> Unit = {}) {
     pendingReminder?.let { draft -> resolveReminder(draft, accept); return }
-    if (staleDictationConfirmation(accept)) return
+    if (dictationDelivery.rejectsConfirmation(accept, confirmation)) {
+      confirmation = null
+      confirmations.clearReview()
+      return
+    }
     if (chains.resolve(accept)) return
     if (notesPanel.resolveClear(accept)) return
     if (routinePanel.resolveDelete(accept)) return
-    val current = floatingGeneration
-    if (checkingConfirmation == current) return
-    val source = confirmationSource?.takeIf { it.first == current }?.second
-    confirmationSource = null
-    if (!accept || source == null) {
-      applyFloatingConfirmation(accept, onDispatched)
-      return
-    }
-    checkingConfirmation = current
-    viewModelScope.launch {
-      val valid = try { source() } finally {
-        if (checkingConfirmation == current) checkingConfirmation = null
-      }
-      if (current != floatingGeneration || floatingPaused) return@launch
-      if (valid) applyFloatingConfirmation(true, onDispatched)
-      else {
-        if (activeWorkflow()?.confirmed == false) cancelWorkflowState()
-        confirmation = null
-        reviewedReplay = null
-        floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
-        if (current == floatingGeneration) sessions.transition(current, com.example.session.SessionState.CANCELLED)
-        retainDecisionRequest("La acción original ya no está disponible. Volvé a elegirla.")
-      }
+    confirmations.verify(accept, apply = { applyFloatingConfirmation(it, onDispatched) }) {
+      if (activeWorkflow()?.confirmed == false) cancelWorkflowState()
+      confirmation = null
+      floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
+      retainDecisionRequest("La acción original ya no está disponible. Volvé a elegirla.")
     }
   }
 
   private fun applyFloatingConfirmation(accept: Boolean, onDispatched: () -> Unit) {
     clearScreenshot()
-    pendingQuery?.let { query ->
-      pendingQuery = null
-      floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, queryPreview = false)
-      if (!accept || query.generation != floatingGeneration) {
-        sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
-        floatingState.value = floatingState.value.copy(
-          mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY
-            else if (floatingState.value.text.isNotBlank()) FloatingMode.TYPING else FloatingMode.IDLE,
-          status = "Consulta cancelada.")
-        return
-      }
-      sessions.transition(query.generation, com.example.session.SessionState.EXECUTING)
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, text = query.text,
-        status = AgentSendStatus.of(com.example.phone.AgentIdentity.current))
-      floatingJob = viewModelScope.launch {
-        dispatchFloatingTextQuery(query.text, onDispatched)
-      }
-      return
-    }
+    if (confirmations.answerQuery(accept) { dispatchFloatingTextQuery(it, onDispatched) }) return
     proposals.activeProposal?.let { proposal ->
       proposals.activeProposal = null
       if (confirmation == proposal.command) {
@@ -1400,10 +893,10 @@ class MainViewModel @JvmOverloads constructor(
     val learning = interpreter.preview
     interpreter.preview = null
     if (activeWorkflow()?.confirmed == false) {
-      if (previewInvalidatedByEdit) { retainDecisionRequest("El pedido cambió. Enviá la corrección y revisá el nuevo plan antes de confirmar."); return }
+      if (plans.invalidated) { retainDecisionRequest("El pedido cambió. Enviá la corrección y revisá el nuevo plan antes de confirmar."); return }
       continuation.draft = null
       if (accept) {
-        workflow.confirm()
+        if (!plans.confirm()) { retainDecisionRequest("No se pudo guardar el plan. No se ejecutó ninguna acción."); return }
         advanceWorkflow(learning)
       } else {
         learning?.let { noteMissed(it.text, com.example.phone.MissedRequests.Ending.PROPOSAL_DISCARDED, null, proposal = "un pedido de varios pasos") }
@@ -1414,20 +907,9 @@ class MainViewModel @JvmOverloads constructor(
     val command = confirmation ?: return
     interpreter.learnedConfirmation = false
     confirmation = null
-    val parent = repeatParent?.takeIf { it.first == command }?.second
-    repeatParent = null
-    if (accept && command == reviewedReplay) {
-      reviewedReplay = null
-      // Validated again now, not only when the history loaded: its date and time may have passed meanwhile.
-      val replay = PanelHistoryPolicy.replay(command, System.currentTimeMillis())
-      if (replay is PanelHistoryPolicy.Replay.Stale) {
-        floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, status = null, error = replay.reason)
-        sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
-        return
-      }
-      // «Otra vez»: a new execution, linked in the history to the one it repeats (that row is not rewritten).
-      if (parent != null) PanelHistory.linkNext(command, parent)
-    } else if (command == reviewedReplay) reviewedReplay = null
+    val replay = confirmations.takeReplay(command, accept)
+    if (replay is PanelConfirmations.Replay.Stale) return
+    val parent = (replay as? PanelConfirmations.Replay.Ready)?.parent
     // The confirmation of a local transcription checks the text only: the command's own confirmations still follow.
     val localCheck = localCheckCommand == command
     localCheckCommand = null
@@ -1442,87 +924,22 @@ class MainViewModel @JvmOverloads constructor(
     else floatingState.value = floatingState.value.copy(status = "Pedido cancelado.")
   }
 
-  fun chooseFloatingApp(option: AppOption) {
-    if (option !in floatingState.value.appOptions || floatingState.value.mode == FloatingMode.SENDING) return
-    floatingState.value = floatingState.value.copy(appOptions = emptyList())
-    val media = appChoiceCommand as? PhoneCommand.Media
-    val settings = (appChoiceCommand as? PhoneCommand.Platform)?.takeIf { it.action == PlatformAction.APP_SETTINGS }
-    appChoiceCommand = null
-    runPhoneCommand(media?.copy(packageName = option.packageName) ?: settings?.copy(argument=option.packageName) ?: PhoneCommand.OpenApp(option.packageName))
+  private val prompts by lazy {
+    PanelActionPrompts(floatingSession, floatingState, { runPhoneCommand(it) }, { info.onFloatingCalendarPermission(it) },
+      { info.onFloatingWeatherPermission() }, { option, pending -> contactMemory.chosen(option, pending) })
   }
 
-  private val surfacePermissions = SurfacePermissionRequests()
-
-  internal fun claimMicrophonePermission(owner: String): String? =
-    surfacePermissions.claim(SurfacePermission.MICROPHONE, owner, floatingGeneration)
-
-  internal fun consumeMicrophonePermission(owner: String, token: String): Boolean =
-    surfacePermissions.consume(SurfacePermission.MICROPHONE, owner, token, floatingGeneration)
-
-  internal fun claimSurfacePermission(kind: SurfacePermission, owner: String): String? =
-    if (kind.pending(floatingState.value)) surfacePermissions.claim(kind, owner, floatingGeneration) else null
-
-  internal fun completeSurfacePermission(kind: SurfacePermission, owner: String, token: String, granted: Boolean) {
-    if (surfacePermissions.consume(kind, owner, token, floatingGeneration) && kind.pending(floatingState.value)) {
-      resolveSurfacePermission(kind, granted)
-    }
-  }
-
-  internal fun abandonSurfacePermissions(owner: String) {
-    surfacePermissions.abandon(owner, floatingGeneration).forEach {
-      if (it.pending(floatingState.value)) resolveSurfacePermission(it, false)
-    }
-  }
-
-  internal fun surfaceDialogOpen(): Boolean = surfacePermissions.hasPrompt(floatingGeneration) ||
-    floatingState.value.unlockRequest != null
-
-  private fun resolveSurfacePermission(kind: SurfacePermission, granted: Boolean) {
-    when (kind) {
-      SurfacePermission.MICROPHONE -> Unit
-      SurfacePermission.CAMERA -> onFloatingCameraPermission(granted)
-      SurfacePermission.NOTIFICATIONS -> onFloatingNotificationsPermission(granted)
-      SurfacePermission.CONTACTS -> onFloatingContactsPermission(granted)
-      SurfacePermission.CALENDAR -> onFloatingCalendarPermission(granted)
-      SurfacePermission.WEATHER -> onFloatingWeatherPermission()
-    }
-  }
-
-  fun onFloatingCameraPermission(granted: Boolean) {
-    val command = cameraCommand ?: return
-    cameraCommand = null
-    floatingState.value = floatingState.value.copy(needsCamera = false)
-    if (granted) runPhoneCommand(command)
-    else floatingState.value = floatingState.value.copy(error = "No se habilitó la cámara. El pedido se conserva; la linterna no se cambió.", status = null)
-  }
-
-  fun onFloatingNotificationsPermission(granted: Boolean) {
-    val command=notificationsCommand?:return
-    notificationsCommand=null
-    floatingState.value=floatingState.value.copy(needsNotifications=false)
-    if(granted)runPhoneCommand(command)
-    else floatingState.value=floatingState.value.copy(error="Sin notificaciones no se aplicó el modo temporal. Podés habilitarlas en Ajustes y reintentar.")
-  }
-
-  fun onFloatingContactsPermission(granted: Boolean) {
-    val command = contactsCommand ?: return
-    contactsCommand = null
-    floatingState.value = floatingState.value.copy(needsContacts = false)
-    if (granted) runPhoneCommand(command)
-    else floatingState.value = floatingState.value.copy(error = "No se habilitaron los contactos. El pedido se conserva; podés indicar el número.", status = null)
-  }
-
-  fun chooseFloatingContact(option: ContactOption) {
-    if (option !in floatingState.value.contactOptions || floatingState.value.mode == FloatingMode.SENDING) return
-    floatingState.value = floatingState.value.copy(contactOptions = emptyList())
-    val pending = contactChoiceCommand
-    contactChoiceCommand = null
-    if (contactMemory.chosen(option, pending)) return
-    val number = PhoneNumbers.canonical(option.number) ?: return
-    // The chosen number replaces the name; a WhatsApp message still goes through its confirmation.
-    runPhoneCommand(if (pending is PhoneCommand.Platform && pending.action == PlatformAction.MESSAGE_SEND)
-      pending.copy(argument = number) else PhoneCommand.Dial(option.number))
-  }
+  fun chooseFloatingApp(option: AppOption) = prompts.chooseFloatingApp(option)
+  internal fun claimMicrophonePermission(owner: String) = prompts.claimMicrophonePermission(owner)
+  internal fun consumeMicrophonePermission(owner: String, token: String) = prompts.consumeMicrophonePermission(owner, token)
+  internal fun claimSurfacePermission(kind: SurfacePermission, owner: String) = prompts.claimSurfacePermission(kind, owner)
+  internal fun completeSurfacePermission(kind: SurfacePermission, owner: String, token: String, granted: Boolean) = prompts.completeSurfacePermission(kind, owner, token, granted)
+  internal fun abandonSurfacePermissions(owner: String) = prompts.abandonSurfacePermissions(owner)
+  internal fun surfaceDialogOpen() = prompts.surfaceDialogOpen()
+  fun onFloatingCameraPermission(granted: Boolean) = prompts.onFloatingCameraPermission(granted)
+  fun onFloatingNotificationsPermission(granted: Boolean) = prompts.onFloatingNotificationsPermission(granted)
+  fun onFloatingContactsPermission(granted: Boolean) = prompts.onFloatingContactsPermission(granted)
+  fun chooseFloatingContact(option: ContactOption) = prompts.chooseFloatingContact(option)
 
   /**
    * 1.57.0: un pedido de música hablado presta su audio original a la resolución de Spotify, que puede escucharlo una
@@ -1532,7 +949,7 @@ class MainViewModel @JvmOverloads constructor(
   private fun lendMusicAudio(session: Long, command: PhoneCommand) {
     val music = command as? PhoneCommand.MusicSearch
     val audio = pendingFloatingAudio?.file
-    val rehearer = musicRehearer
+    val rehearer = transcription.musicRehearer
     val app = getApplication<Application>()
     if (music == null || audio == null || rehearer == null || !com.example.phone.MusicRecognitionSettings.read(app).rehear) {
       com.example.phone.MusicAudio.revoke()
@@ -1572,24 +989,7 @@ class MainViewModel @JvmOverloads constructor(
       return
     }
     if (command is PhoneCommand.Platform && command.action == PlatformAction.ROUTINE_RUN) {
-      val generation = floatingGeneration
-      val app = getApplication<Application>()
-      val name = PhoneCommandParser.normalize(command.argument.orEmpty())
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
-      viewModelScope.launch {
-        val loaded = withContext(Dispatchers.IO) {
-          runCatching { PanelHistory.routines(app).read().singleOrNull { PhoneCommandParser.normalize(it.name) == name } }
-        }
-        if (generation != floatingGeneration || floatingPaused) return@launch
-        val routine = loaded.getOrElse {
-          retainDecisionRequest("No se pudo leer la configuración de rutinas. No se ejecutó ningún paso.")
-          return@launch
-        }
-        // 1.48.0: a routine saved with «guardá eso como…» runs like a chained request (its card and «Deshacer»).
-        if (routine?.origin == com.example.phone.RoutineOrigin.USER_DEMONSTRATED) chains.runSteps(routine.commands)
-        else if (routine != null) previewWorkflow(routine.commands)
-        else retainDecisionRequest("No encontré esa rutina configurada. Podés consultar tus rutinas o importar plantillas revisadas.")
-      }
+      routinePanel.runConfigured(command.argument.orEmpty(), { chains.runSteps(it) }, ::previewWorkflow, ::retainDecisionRequest)
       return
     }
     val session = floatingGeneration
@@ -1625,9 +1025,9 @@ class MainViewModel @JvmOverloads constructor(
     continuation.request = null
     continuation.clarification = null
     confirmation = null
-    cameraCommand = null
-    contactsCommand = null
-    notificationsCommand = null
+    prompts.cameraCommand = null
+    prompts.contactsCommand = null
+    prompts.notificationsCommand = null
     return true
   }
 
@@ -1641,74 +1041,24 @@ class MainViewModel @JvmOverloads constructor(
 
   /** A finished (or cancelled) plan only describes the request that produced it: it never outlives it. */
   private fun dropFinishedWorkflow() {
-    if (workflow.snapshot?.finished != true) return
-    runCatching { workflow.clear() }
-    syncWorkflow()
+    if (plans.discardFinished()) syncWorkflow()
   }
 
   /** «Deshacer» on the result card: once, within its window, through the journal and the same verifier. */
   fun undoFloatingResult() { if (!chains.undo()) actionResults.undo() }
 
-  /**
-   * A habit chip: never run by itself. An action is shown to confirm, as a reviewed repeat; «¿Cómo viene el día?» is
-   * a read and is answered.
-   */
-  fun chooseHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
-    if (suggestion !in floatingState.value.habits) return
-    // Ambient (1.47.0): checked again off the main thread; a chip whose moment passed goes and nothing runs.
-    viewModelScope.launch {
-      if (!habits.stillValid(suggestion)) {
-        habits.stale(suggestion.key)
-        floatingState.value = floatingState.value.copy(status = "Esa sugerencia ya no aplica.", error = null)
-        return@launch
-      }
-      if (suggestion in floatingState.value.habits) runHabit(suggestion)
-    }
-  }
+  fun chooseHabit(suggestion: HabitSuggestions.Suggestion) =
+    habits.choose(suggestion, floatingState, { structuredBusy() == null }, { runStructured(it) },
+      { reviewStructured(it, "Sugerencia según tus hábitos") }, { briefings.answer(BriefingDay.TODAY) })
 
-  private fun runHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
-    val command = suggestion.command
-    if (suggestion.kind == com.example.phone.HabitSuggestions.Kind.PROACTIVE && command != null) {
-      // A suggested scene (1.46.0): the chip is the person's tap; it runs as if said, with its card and «Deshacer».
-      if (structuredBusy() != null) return
-      val app = getApplication<Application>()
-      viewModelScope.launch(Dispatchers.IO) { runCatching { com.example.phone.ProactiveScheduler.accepted(app) } }
-      habits.mute(suggestion.key)
-      runStructured(command)
-      return
-    }
-    val started = if (command == null) {
-      if (structuredBusy() != null) false else { briefings.answer(com.example.phone.BriefingDay.TODAY); true }
-    } else reviewStructured(command, "Sugerencia según tus hábitos")
-    if (started) habits.used(suggestion.key)
-  }
-
-  /** «Ahora no» (1.47.0): hidden for some hours; dismissed again and again, Ambient stops suggesting it. */
-  fun snoozeHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
-    if (suggestion.kind == com.example.phone.HabitSuggestions.Kind.PROACTIVE) { muteHabit(suggestion); return }
-    habits.snooze(suggestion.key)
-  }
-
-  /** «No sugerir esto»: kept on the phone (and in backups, only its key). */
-  fun muteHabit(suggestion: com.example.phone.HabitSuggestions.Suggestion) {
-    habits.mute(suggestion.key)
-    if (suggestion.kind == com.example.phone.HabitSuggestions.Kind.PROACTIVE) {
-      val app = getApplication<Application>()
-      val scene = (suggestion.command as? PhoneCommand.Scene)?.name ?: return
-      viewModelScope.launch(Dispatchers.IO) { runCatching { com.example.phone.ProactiveScheduler.dismissed(app, scene) } }
-      return
-    }
-    viewModelScope.launch { runCatching { repository.muteHabitSuggestion(suggestion.key) } }
-  }
+  fun snoozeHabit(suggestion: HabitSuggestions.Suggestion) = habits.snoozeSuggestion(suggestion, repository::muteHabitSuggestion)
+  fun muteHabit(suggestion: HabitSuggestions.Suggestion) = habits.muteSuggestion(suggestion, repository::muteHabitSuggestion)
 
   /** «¿La próxima vez lo hago sin IA?» (1.40.0). */
   private val aiLearn by lazy {
-    AiLearnOffers(getApplication(), viewModelScope, learnedPhrases, object : AiLearnOffers.Host {
-      override var state: FloatingAssistantState
-        get() = floatingState.value
-        set(value) { floatingState.value = value }
-      override fun excluded() = floatingState.value.sourceContext != null || chains.owns(floatingState.value.resultCard)
-    })
+    AiLearnOffers(application, viewModelScope, learnedPhrases, floatingState) {
+      floatingState.value.sourceContext != null || chains.owns(floatingState.value.resultCard)
+    }
   }
 
   init {
@@ -1737,11 +1087,11 @@ class MainViewModel @JvmOverloads constructor(
     val correction = pendingCorrection?.takeIf { it.command == command }
     if (result.confirmation == null) pendingCorrection = null
     confirmation = result.confirmation
-    if (result.needsCamera) cameraCommand = command
-    if (result.needsContacts) contactsCommand = command
-    if (result.needsNotifications) notificationsCommand = command
-    appChoiceCommand = command.takeIf {result.appOptions.isNotEmpty()}
-    contactChoiceCommand = (result.pendingCommand ?: command).takeIf {result.contactOptions.isNotEmpty()}
+    if (result.needsCamera) prompts.cameraCommand = command
+    if (result.needsContacts) prompts.contactsCommand = command
+    if (result.needsNotifications) prompts.notificationsCommand = command
+    prompts.appChoiceCommand = command.takeIf {result.appOptions.isNotEmpty()}
+    prompts.contactChoiceCommand = (result.pendingCommand ?: command).takeIf {result.contactOptions.isNotEmpty()}
     retainLocalAudio = result.retainRequest
     // A background action's recording was kept until now: a result that does not keep the request lets it go.
     if (audioAwaitsAction) {
@@ -1750,27 +1100,12 @@ class MainViewModel @JvmOverloads constructor(
     }
     retryLocalCommand = if (result.retainRequest) command to confirmed else null
     retryLocalText = if (result.retainRequest) routedRequestText else null
-    val nextMode = if (result.retainRequest && pendingFloatingAudio != null) FloatingMode.AUDIO_READY
-      else if (result.retainRequest && floatingState.value.text.isNotBlank()) FloatingMode.TYPING else FloatingMode.IDLE
     val card = if (inWorkflow) null else actionResults.present(command, result,
       record = completion.history == null && !attribution.fromAgent,
       reservation = completion.reservation,
       afterVerification = attribution.reportVerified ?: missedMusic(command, routedRequestText),
       correction = correction)
-    floatingState.value = floatingState.value.copy(mode = nextMode,
-      text = if (result.retainRequest) floatingState.value.text else "",
-      error = if (result.outcome == PhoneActionOutcome.REJECTED) result.message else null,
-      status = if (result.outcome == PhoneActionOutcome.REJECTED) null else result.message, needsWhatsAppAccessibility = false, needsConfirmation = result.confirmation != null,
-      confirmHold = holdFor(listOfNotNull(result.confirmation)),
-      accessSettingsAction = result.accessSettingsAction,
-      appOptions = result.appOptions, needsCamera = result.needsCamera, needsGroqKey = false,
-      needsContacts = result.needsContacts, needsNotifications = result.needsNotifications, contactOptions = result.contactOptions,
-      // Spotify Web API has no foreground handoff. Keep its result card and recovery actions until dismissed.
-      phoneActionCompletion = result.message.takeIf {
-        !inWorkflow && (result.outcome == PhoneActionOutcome.COMPLETED || result.outcome == PhoneActionOutcome.HANDOFF) &&
-          com.example.phone.PlaybackDispatch.of(result.executionData)?.mechanism != com.example.phone.PlaybackMechanism.SPOTIFY_API
-      },
-      resultCard = notesPanel.decorate(card?.card))
+    prompts.showResult(result, inWorkflow, notesPanel.decorate(card?.card), holdFor(listOfNotNull(result.confirmation)))
     if (!inWorkflow) contactMemory.offered(result.rechoose, if (result.rechoose != null) result.pendingCommand ?: command else null)
     resultFlow.remember(command, result, inWorkflow, attribution, completion.history?.id ?: card?.historyId)
     sessions.transition(floatingGeneration, completion.sessionState)
@@ -1822,15 +1157,14 @@ class MainViewModel @JvmOverloads constructor(
     val turn = RequestRoutingCoordinator.Turn(text)
     val normalized = turn.normalized
     turn.diagnostic()?.let { panelLocal.diagnostic(it); return Outcome.Handled }
-    if (approvedQueryText == text) { approvedQueryText = null; return Outcome.AgentQuery }
-    pendingQuery?.let {
+    if (confirmations.takeApprovedText(text)) return Outcome.AgentQuery
+    confirmations.query?.let {
       turn.queryReply()?.let { accept ->
         if (voice) floatingSession.discardPending()
         confirmFloatingAction(accept, onDispatched)
         return Outcome.Handled
       }
-      pendingQuery = null
-      floatingState.value = floatingState.value.copy(queryPreview = false, needsConfirmation = false, confirmHold = false)
+      confirmations.clearPreview()
     }
     pendingReminder?.let { draft ->
       turn.reminderReply()?.let { accept -> resolveReminder(draft, accept); return Outcome.Handled }
@@ -1838,9 +1172,9 @@ class MainViewModel @JvmOverloads constructor(
     }
     if (chains.answer(normalized)) return Outcome.Handled
     if (notesPanel.answer(text, normalized)) return Outcome.Handled
-    dictationTurn(text, turn)?.let { return it }
+    if (dictationDelivery.handle(text, turn.normalized)) return Outcome.Handled
     if (workflowLoadError != null) {
-      if (normalized in listOf("cancelar", "descartar")) { workflow.clear(); workflowLoadError = null }
+      if (normalized in listOf("cancelar", "descartar") && plans.discardUnreadable()) Unit
       else { retainDecisionRequest(workflowLoadError + " Decí cancelar para descartar el registro dañado."); return Outcome.Handled }
     }
     val pending = routingPending()
@@ -1866,7 +1200,11 @@ class MainViewModel @JvmOverloads constructor(
         null -> Unit
       }
       // «Respondele a Juan que sí» (1.79.0): only with its setting on; off, today's WhatsApp send reads it.
-      replyTurn(text)?.let { return it }
+      when (dictationDelivery.reply(text)) {
+        PanelDictationDelivery.Reply.PASS -> Unit
+        PanelDictationDelivery.Reply.HANDLED -> return Outcome.Handled
+        PanelDictationDelivery.Reply.RECORDING -> { retainLocalAudio = false; return Outcome.Handled }
+      }
       // «Guardá eso como modo cine», «borrá la rutina modo cine» (1.48.0): the whole phrase, on the phone.
       if (routinePanel.handle(text)) return Outcome.Handled
       // «¿Qué podés hacer?» and «¿qué tengo puesto?» (1.44.0): the whole phrase only, on the phone.
@@ -1964,7 +1302,10 @@ class MainViewModel @JvmOverloads constructor(
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona hizo otro pedido; no se ejecutó."); proposals.proposalCommand = null
     // A new request has one classification gateway. Continuations above retain their selected intent.
     continuation.clear()
-    confirmation=null; cameraCommand=null; contactsCommand=null; notificationsCommand=null; appChoiceCommand=null; contactChoiceCommand=null; calendarQuery=null
+    confirmations.clearReview()
+    confirmation = null
+    prompts.clear()
+    calendarQuery = null
     workflow.invalidatePreview(); syncWorkflow()
     routinePanel.drop(); untilPanel.drop()
     floatingState.value = floatingState.value.copy(needsConfirmation=false, confirmHold = false,appOptions=emptyList(),contactOptions=emptyList(),repeatOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false,needsWeatherLocation=false)
@@ -2065,11 +1406,10 @@ class MainViewModel @JvmOverloads constructor(
     if (replay is PanelHistoryPolicy.Replay.Stale) { endRepeat(replay.reason); return }
     sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
     confirmation = command
-    reviewedReplay = command
-    repeatParent = command to entry.id
+    confirmations.review(command, entry.id)
     val app = getApplication<Application>()
     val stillCurrent: suspend () -> Boolean = { withContext(Dispatchers.IO) { runCatching { PanelHistory.entry(app, entry.id)?.command == command }.getOrDefault(false) } }
-    confirmationSource = floatingGeneration to stillCurrent
+    confirmations.source = floatingGeneration to stillCurrent
     floatingState.value = floatingState.value.copy(needsConfirmation = true, confirmHold = holdFor(listOf(command)),
       mode = FloatingMode.IDLE, text = "", error = null,
       repeatOptions = emptyList(), status = com.example.phone.ActionRepeatPolicy.prompt(
@@ -2142,25 +1482,13 @@ class MainViewModel @JvmOverloads constructor(
 
   private suspend fun interpretWithGemini(text: String, local: PhoneRoute, draft: DraftPlan?): Outcome {
     traceRequest = traceRequest?.takeIf { it.session == floatingGeneration }?.resolvedBy(com.example.phone.ActionTrace.Resolver.AI)
-    val generation = floatingGeneration
-    sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
-    decidingRequest = true
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, deciding = true, error = null)
-    return try {
-      val request = InterpretationRequest(text, draft, sourceContext = floatingState.value.sourceContext)
-      val result = interpreter.interpret(request, local) { stage ->
-        if (generation == floatingGeneration && !floatingPaused) floatingState.value = floatingState.value.copy(status = stage)
+    return when (val reading = interpreter.forSession(floatingSession, floatingState, text, local, draft)) {
+      is PanelInterpreter.Reading.Decision -> applyGeminiResult(reading.request, local, text, reading.result)
+      PanelInterpreter.Reading.Interrupted -> {
+        retainDecisionRequest("Interpretación cancelada. El pedido se conserva.")
+        Outcome.Handled
       }
-      if (generation != floatingGeneration || !kotlinx.coroutines.currentCoroutineContext().isActive || floatingPaused) Outcome.Handled
-      else applyGeminiResult(request, local, text, result)
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-      if (generation == floatingGeneration) retainDecisionRequest("Interpretación cancelada. El pedido se conserva.")
-      Outcome.Handled
-    } finally {
-      if (generation == floatingGeneration) {
-        decidingRequest = false
-        floatingState.value = floatingState.value.copy(deciding = false)
-      }
+      PanelInterpreter.Reading.Stale -> Outcome.Handled
     }
   }
 
@@ -2170,7 +1498,7 @@ class MainViewModel @JvmOverloads constructor(
     val routing = applyInterpretation(result, text, alreadyRecorded = true)
     interpreter.learnedConfirmation = result is InterpretationResult.Direct && result.learned && confirmation != null
     interpreter.preview = learning.takeIf { confirmation != null ||
-      result is InterpretationResult.Plan && activeWorkflow()?.confirmed == false && !previewInvalidatedByEdit }
+      result is InterpretationResult.Plan && activeWorkflow()?.confirmed == false && !plans.invalidated }
     return routing
   }
 
@@ -2179,13 +1507,8 @@ class MainViewModel @JvmOverloads constructor(
     when (result) {
       is InterpretationResult.Query -> {
         if (!result.needsConfirmation) return Outcome.AgentQuery
-        sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-        pendingQuery = QueryPreview(text, floatingGeneration)
+        confirmations.previewQuery(text)
         retainLocalAudio = true
-        floatingState.value = floatingState.value.copy(
-          mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
-          status = "Groq propone enviar esta consulta a ${com.example.phone.AgentIdentity.current}. Confirmá para enviar.",
-          needsConfirmation = true, confirmHold = false, queryPreview = true, error = null)
       }
       is InterpretationResult.Direct -> {
         continuation.clear()
@@ -2245,33 +1568,18 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  /**
-   * A command whose text came from the local recognizer, sensitive or with uncertain parameters: the recognized
-   * text is shown and nothing runs until it is confirmed. The audio stays to retry or edit; after the confirmation
-   * the command's own confirmations (a message, a temporary mode) still apply.
-   */
   private fun confirmLocalTranscription(command: PhoneCommand) {
-    com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_CONFIRMATION)
     localCheckCommand = command
     confirmation = command
     retainLocalAudio = true
-    sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-    val heard = localRequest?.text?.let { " Entendí «$it»." } ?: ""
-    floatingState.value = floatingState.value.copy(
-      mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
-      needsConfirmation = true, confirmHold = holdFor(listOf(command)), error = null,
-      status = "Reconocimiento local, sin Groq.$heard ${PhoneCommandCodec.summary(command)}. " +
-        "Confirmá si es correcto, o editá o reintentá el pedido.")
+    confirmations.reviewTranscription(command, localRequest?.text, holdFor(listOf(command)))
   }
 
   private fun confirmRepeat(command: PhoneCommand) {
-    retryLocalCommand = null; retryLocalText = null
+    retryLocalCommand = null
+    retryLocalText = null
     confirmation = command
-    sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = true,
-      confirmHold = holdFor(listOf(command)), error = null,
-      status = "El intento anterior pudo haberse realizado: ${PhoneCommandCodec.summary(command)}. " +
-        "Revisalo antes de repetir. Confirmá solo si querés hacerlo de nuevo.")
+    confirmations.reviewUncertain(command, holdFor(listOf(command)))
   }
 
   /** The floating assistant is visible: Instinct's proposals go to this session instead of a notification. */
@@ -2286,36 +1594,17 @@ class MainViewModel @JvmOverloads constructor(
    */
   private fun floatingBusy(state: FloatingAssistantState = floatingState.value): Boolean {
     return activeWorkflow() != null || continuation.draft != null || continuation.clarification != null ||
-      confirmation != null || pendingQuery != null || pendingFloatingAudio != null || decidingRequest || transcribingAudio ||
-      cameraCommand != null || contactsCommand != null || notificationsCommand != null || calendarQuery != null ||
+      confirmation != null || confirmations.query != null || pendingFloatingAudio != null || decidingRequest || transcribingAudio ||
+      prompts.cameraCommand != null || prompts.contactsCommand != null || prompts.notificationsCommand != null || calendarQuery != null ||
       state.text.isNotBlank() || state.attachment != null || state.screenshotSelected || state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty() ||
       state.mode != FloatingMode.IDLE && state.mode != FloatingMode.TYPING
   }
 
   internal fun receiveInstinctProposal(proposal: ProposalBook.Proposal) = proposals.receiveInstinctProposal(proposal)
 
-  /** «Confirmar» in an Instinct proposal notification. Never replaces a request in progress. */
-  /**
-   * «Confirmar» on an Instinct proposal's notification. Locked, with an action that needs the screen: the panel asks to
-   * unlock first and then follows the proposal's usual flow, with its confirmation. Cancelled, the proposal goes back
-   * to its notification. Its autonomy and what Instinct may do locked do not change.
-   */
-  fun confirmInstinctProposalFromNotification(id: Long, token: String?) {
-    val app = getApplication<Application>()
-    val proposal = InstinctProposalCenter.book.pending().firstOrNull { it.id == id && it.token == token }
-    if (proposal != null && app.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true &&
-      !com.example.phone.LockScreenPolicy.runsLocked(proposal.command)) {
-      sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-      holdForUnlock("Desbloqueá el teléfono para revisar la propuesta de ${com.example.phone.AgentIdentity.current}.",
-        cancelled = { InstinctProposalCenter.handBack(app, proposal) }) {
-        proposals.confirmInstinctProposalFromNotification(id, token)
-      }
-      return
-    }
-    proposals.confirmInstinctProposalFromNotification(id, token)
-  }
+  fun confirmInstinctProposalFromNotification(id: Long, token: String?) =
+    proposals.reviewNotification(id, token, unlock)
 
-  /** «Lo que no entendí» ([MissedRequestsRecorder.noteMissed]). */
   /**
    * 1.54.0: un pedido de música que Spotify no encontró va a «Lo que no entendí» (si está activado), para enseñar el
    * nombre correcto desde ahí ([com.example.phone.MusicAliasStore]).
@@ -2336,7 +1625,7 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun retainDecisionRequest(message: String) {
     // 1.43.0: a request kept only because Internet is missing also survives the panel and the process.
-    if (message == GeminiCoordinator.OFFLINE_MESSAGE || message == TranscriptionException.OFFLINE_MESSAGE) persistPendingRequest(message)
+    if (message == GeminiCoordinator.OFFLINE_MESSAGE || message == TranscriptionException.OFFLINE_MESSAGE) pendingRequests.persist(message)
     retainLocalAudio = true
     floatingState.value = floatingState.value.copy(
       mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
@@ -2348,55 +1637,23 @@ class MainViewModel @JvmOverloads constructor(
     vocabularyHints.invalidate()
   }
 
-  fun prepareFloatingAssistant() {
-    // Reads a file under a lock and may reschedule an alarm: never on the main thread. Nothing in the panel waits on it.
-    val app = getApplication<Application>()
-    com.example.BackgroundScope.scope.launch { runCatching { TemporaryModeManager(app).reconcile() } }
-    // The torch reports its state a moment after its callback is registered: known before any order.
-    com.example.BackgroundScope.scope.launch { runCatching { com.example.phone.TorchState.prime(app) } }
-    floatingReturnPackage = com.example.assist.AutoSendCoordinator.lastKnownForegroundPackage
-    val cached = preferencesCache.current
-    if (cached != null) applyFloatingPrefs(cached)
-    else if (floatingPrefsLoad?.isActive != true) {
-      // Cold start: the panel shows "Instinct" until the first value arrives; nothing waits on the main thread.
-      floatingPrefsLoad = viewModelScope.launch { applyFloatingPrefs(currentPrefs()) }
-    }
+  private val setup: PanelSetup by lazy {
+    PanelSetup(application, viewModelScope, floatingSession, floatingState, preferencesCache, vocabularyHints,
+      { habits.refresh(); contextPanel.warm() }, {
+        renderStoredPlan()
+        pendingRequests.refresh()
+        nowPanel.refresh()
+      })
+  }
+
+  fun prepareFloatingAssistant() = setup.prepare()
+  private suspend fun prepareFloatingAssistantWithPrefs() = setup.await()
+  private fun renderStoredPlan() {
     if (activeWorkflow() != null) {
       syncWorkflow()
       floatingState.value = floatingState.value.copy(status = "Hay una secuencia pendiente. Revisá los pasos antes de continuar.")
     }
-    workflowLoadError?.let {floatingState.value = floatingState.value.copy(error = it)}
-    refreshPendingRequests()
-    nowPanel.refresh()
-    val gemini = com.example.phone.GeminiSettings(getApplication())
-    // From the process cache computed at start (no Keystore decryption on the main thread); before that, one read.
-    val configured = gemini.hasUsableKey()
-    floatingState.value = floatingState.value.copy(geminiConfigured = configured, geminiEnabled = configured && gemini.enabledFlag())
-  }
-
-  private var floatingPrefsLoad: Job? = null
-
-  private fun applyFloatingPrefs(prefs: AssistantPreferences) {
-    vocabularyHints.refresh(viewModelScope, prefs)
-    floatingPrefs = prefs
-    habits.refresh()
-    contextPanel.warm()
-    // Loading routing preferences during a send must not erase the active text/recording state. Since 1.67.0 the
-    // panel's agent is the Dot on Slack (its name after the move); WhatsApp's auto-send health is not the agent's.
-    floatingState.value = floatingState.value.copy(contactName = com.example.phone.AgentIdentity.name(getApplication()),
-      autoSendHealth = null)
-  }
-
-  /**
-   * [prepareFloatingAssistant] for code that reads [floatingPrefs] right after it. With the cache loaded this never
-   * suspends, so the request runs exactly as before; during a cold start it waits for the first value inside the
-   * request's own coroutine, so cancelling the request also cancels the wait.
-   */
-  private suspend fun prepareFloatingAssistantWithPrefs(): Boolean {
-    val generation = floatingGeneration
-    prepareFloatingAssistant()
-    if (preferencesCache.current == null) applyFloatingPrefs(currentPrefs())
-    return generation == floatingGeneration
+    workflowLoadError?.let { floatingState.value = floatingState.value.copy(error = it) }
   }
 
   fun attachScreenshot(invocation: String?) = screenshots.attachScreenshot(invocation)
@@ -2416,8 +1673,9 @@ class MainViewModel @JvmOverloads constructor(
     }
     enterFloatingTextMode() // Invalidates generations, pending queries, audio and unconfirmed plans.
     continuation.clear()
+    confirmations.clear()
     confirmation = null; retryLocalCommand = null; retryLocalText = null
-    cameraCommand = null; contactsCommand = null; notificationsCommand = null; appChoiceCommand = null; contactChoiceCommand = null
+    prompts.clear()
     floatingState.value = floatingState.value.copy(sourceContext = context, attachment = if (context != null || error != null) null else floatingState.value.attachment,
       text = if (context != null) "" else floatingState.value.text,
       error = error, status = null, needsConfirmation = false, confirmHold = false, contactOptions = emptyList(), appOptions = emptyList(), repeatOptions = emptyList(),
@@ -2426,25 +1684,8 @@ class MainViewModel @JvmOverloads constructor(
     if (floatingState.value.sourceContext === context) { if (context != null) contextPanel.receiveText(context) else contextPanel.clear() }
   }
 
-  /** «Entender con Insto» with an image (1.47.0): checked and reduced already; Context reads it if allowed. */
-  fun setFloatingImage(read: com.example.context.SharedContentIntents.Read) {
-    when (read) {
-      is com.example.context.SharedContentIntents.Read.Image -> {
-        if (!contextPanel.enabled()) {
-          setFloatingContext(null, "Activá Context en Ajustes › Voz e IA para que entienda imágenes.")
-          return
-        }
-        setFloatingContext(null)
-        if (floatingState.value.error != null) return
-        contextPanel.receiveImage(read.image)
-      }
-      is com.example.context.SharedContentIntents.Read.Refused -> {
-        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CONTEXT_REJECTED)
-        setFloatingContext(null, read.message)
-      }
-      is com.example.context.SharedContentIntents.Read.Text -> setFloatingContext(read.context)
-    }
-  }
+  fun setFloatingImage(read: com.example.context.SharedContentIntents.Read) =
+    contextPanel.attachShared(read, ::setFloatingContext)
 
   fun tapContextChip(chip: ContextChip) {
     if (chip.action != ContextChip.Action.READ_AI) structuredBusy()?.let {
@@ -2471,110 +1712,28 @@ class MainViewModel @JvmOverloads constructor(
    * recording that started is the usual one.
    */
   private fun startFloatingListening(onDispatched: () -> Unit, followUp: Boolean) {
-    if (floatingState.value.mode == FloatingMode.SENDING || floatingState.value.attachment != null) return
-    // A dictation holds the microphone until the pencil is touched again.
-    if (dictationController.active) return
+    val state = floatingState.value
+    if (state.mode == FloatingMode.SENDING || state.attachment != null || dictationController.active) return
     followUpDispatched = onDispatched
     if (!followUp) followUps.manual()
-    com.example.phone.MusicAudio.revoke()
-    floatingCapture.setInitialListen(if (followUp) com.example.phone.FollowUpPolicy.LISTEN_MILLIS else null)
     dropUnlock()
     cancelEarlyInterpretation()
-    preinterpretation.invalidate()
-    val requested = monotonicClock()
     answerSpeech.stop()
-    val captureGeneration = beginRequestWithQuery(com.example.session.SessionState.CAPTURING)
+    val generation = beginRequestWithQuery(com.example.session.SessionState.CAPTURING)
     if (!followUp) clearResultCard()
-    approvedQueryText = null
-    floatingSession.discardCapture()
-    // «Transcripción anticipada»: off with a screenshot (its transcript becomes the text) and while the setting is
-    // unknown (cold start), so it never costs a request the user turned off.
-    // The adaptive policy decides per capture whether the pauses are transcribed ahead ([SpeculativeOp.EARLY_TRANSCRIPTION]).
-    // Gemini Transcribe Live 1: the connection starts now, off this thread, so the microphone opens without waiting;
-    // the capture hands it the same PCM frames it records. Also with a screenshot (1.75.0): its final text only
-    // becomes the query in the box, edited before it is sent; it is never routed as an order.
-    val liveTap = liveTranscription.begin(viewModelScope, captureGeneration)
-    floatingCapture.setPcmTap(liveTap)
-    // With Live streaming, the speculative transcription by file stays off: it would only upload the same audio twice.
-    val early = liveTap == null && !floatingState.value.screenshotSelected &&
-      (preferencesCache.current ?: floatingPrefs)?.earlyTranscriptionEnabled == true &&
-      speculationGate.allow(com.example.phone.SpeculativeOp.EARLY_TRANSCRIPTION)
-    floatingCapture.setSpeculationListener(if (early) speculationListener(captureGeneration) else null)
-    // The microphone opens first: the preparation (Keystore, auto-send health, temporary modes) only adjusts the panel
-    // and used to delay the first captured frame by its reads.
-    val result = floatingCapture.start()
-    if (result.isSuccess) recordAssistantLatency(VoiceLatencyStage.MIC_READY, monotonicClock() - requested)
-    if (!floatingState.value.screenshotSelected) prepareFloatingAssistant()
-    if (result.isFailure) {
-      floatingSession.interrupt(discardAudio = true)
-      CapabilityHealthRuntime.current()?.report("microphone", HealthCode.MICROPHONE,
-        stage = HealthStage.CAPTURE)
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE,
-        error = "Micrófono no disponible. Podés escribir o volver a intentarlo.")
-      return
-    }
-    if (!followUp) actionResults.forget()
-    // Listening was asked for: the history closes (it is opened again from its button).
-    recentActions.close()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.LISTENING, text = "", elapsedMs = 0, error = null, status = null, needsGroqKey = false, transcript = null, voiceLatency = null, needsWhatsAppAccessibility = false,
-      resultCard = if (followUp) floatingState.value.resultCard else null, followUp = followUp)
-    floatingJob = viewModelScope.launch {
-      while (isActive) {
-        val sample = floatingCapture.snapshot
-        if (sample.error != null) {
-          pauseFloatingAssistant(sample.error)
-          return@launch
+    confirmations.approvedText = null
+    capturePanel.start(generation, followUp, (preferencesCache.current ?: floatingPrefs)?.earlyTranscriptionEnabled == true,
+      prepare = ::prepareFloatingAssistant, opened = {
+        if (!followUp) actionResults.forget()
+        recentActions.close()
+      }) { event ->
+      when (event) {
+        is PanelCapture.Event.Failed -> pauseFloatingAssistant(event.message)
+        PanelCapture.Event.FollowUpEnded -> followUps.ended()
+        PanelCapture.Event.Ready -> {
+          if (followUp) followUps.heard()
+          sendFloatingAudio(onDispatched)
         }
-        when (sample.state) {
-          VoiceSessionPolicy.State.IDLE -> {
-            floatingSession.stopCapture()
-            if (followUp) followUps.ended()
-            floatingLevel.value = 0f
-            floatingState.value = floatingState.value.withoutVoiceCapture().copy(mode = FloatingMode.IDLE)
-            return@launch
-          }
-          VoiceSessionPolicy.State.SEND -> {
-            when (sample.endpoint) {
-              VoiceSessionPolicy.TextEffect.EARLY -> com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LIVE_ENDPOINT_EARLY)
-              VoiceSessionPolicy.TextEffect.LONGER -> com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LIVE_ENDPOINT_LONGER)
-              null -> Unit
-            }
-            if (followUp) followUps.heard()
-            floatingState.value = floatingState.value.copy(followUp = false)
-            sendFloatingAudio(onDispatched)
-            return@launch
-          }
-          else -> {
-            // The level changes every frame and only the waveform draws it; the panel's state changes only with the
-            // mode or the second it shows, instead of copying the whole state 25 times a second.
-            floatingLevel.value = sample.amplitude
-            val mode = if (sample.state == VoiceSessionPolicy.State.RECORDING) FloatingMode.RECORDING else FloatingMode.LISTENING
-            val current = floatingState.value
-            if (current.mode != mode || current.elapsedMs / 1000 != sample.elapsedMs / 1000)
-              floatingState.value = current.copy(mode = mode, elapsedMs = sample.elapsedMs, amplitude = sample.amplitude)
-          }
-        }
-        delay(40)
-      }
-    }
-  }
-
-  /**
-   * Speculative copies of the capture of [generation] (from the capture's threads): each starts a transcription
-   * with [audioTranscriber], tied to that capture; any other state deletes the copy.
-   */
-  private fun speculationListener(generation: Long) = object : com.example.audio.SpeculationListener {
-    override fun onSpeculation(file: java.io.File, lastSpeechMs: Long) {
-      viewModelScope.launch {
-        val mode = floatingState.value.mode
-        if (generation != floatingGeneration || floatingPaused ||
-          mode != FloatingMode.LISTENING && mode != FloatingMode.RECORDING) { file.delete(); return@launch }
-        floatingSession.speculate(viewModelScope, generation, file, lastSpeechMs) { audioTranscriber.transcribeSpeculation(it) }
-      }
-    }
-    override fun onSpeculationInvalidated(lastSpeechMs: Long) {
-      viewModelScope.launch {
-        if (sessions.isCurrent(generation)) floatingSession.invalidateSpeculation(lastSpeechMs)
       }
     }
   }
@@ -2584,11 +1743,11 @@ class MainViewModel @JvmOverloads constructor(
     followUps.touched()
     if (floatingState.value.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return
     invalidatePreviewForEditing()
-    if (pendingQuery != null) {
-      pendingQuery = null; approvedQueryText = null
-      floatingState.value = floatingState.value.copy(queryPreview = false, needsConfirmation = false, confirmHold = false)
+    if (confirmations.query != null) {
+      confirmations.clearQuery()
+      confirmations.clearPreview()
     }
-    sessions.begin(com.example.session.SessionState.CAPTURING)
+    beginRequestWithQuery(com.example.session.SessionState.CAPTURING)
     clearResultCard()
     cancelEarlyInterpretation()
     floatingSession.discardCapture()
@@ -2599,9 +1758,9 @@ class MainViewModel @JvmOverloads constructor(
 
   fun updateFloatingText(text: String) {
     if (text != floatingState.value.text) invalidatePreviewForEditing()
-    if (pendingQuery != null && text != pendingQuery?.text) {
-      pendingQuery = null; approvedQueryText = null
-      floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, queryPreview = false)
+    if (confirmations.query != null && text != confirmations.query?.text) {
+      confirmations.clearQuery()
+      confirmations.clearPreview()
     }
     if (floatingState.value.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return
     if (floatingState.value.mode != FloatingMode.TYPING) enterFloatingTextMode()
@@ -2616,10 +1775,7 @@ class MainViewModel @JvmOverloads constructor(
     interpreter.learnedConfirmation = false
     interpreter.preview = null
     if (activeWorkflow()?.confirmed != false) return
-    previewInvalidatedByEdit = true
-    runCatching { workflow.invalidatePreview() }.onFailure {
-      floatingState.value = floatingState.value.copy(error = "No se pudo guardar la edición. El plan anterior no se ejecutará.")
-    }
+    plans.invalidateEdited()
     syncWorkflow()
     floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false)
   }
@@ -2628,101 +1784,10 @@ class MainViewModel @JvmOverloads constructor(
 
   fun removeFloatingAttachment() = screenshots.removeFloatingAttachment()
 
-  fun sendFloatingAttachment(onDispatched: () -> Unit) {
-    val state = floatingState.value
-    if (state.mode == FloatingMode.SENDING) return
-    if (state.screenshotSelected) {
-      if (state.text.isBlank() || state.mode != FloatingMode.TYPING) return
-      val screenshot = ScreenCapture.image(screenshotInvocation) ?: return clearScreenshot()
-      sendScreenshotToChatGpt(state.text, screenshot, onDispatched)
-      return
+  fun sendFloatingAttachment(onDispatched: () -> Unit) =
+    screenshots.send(viewModelScope, audioDispatcher, ::prepareFloatingAssistantWithPrefs, instinctChat) {
+      finishInstinctDispatch(onDispatched)
     }
-    val attachment = state.attachment ?: return
-    clearScreenshot()
-    // Lock before any suspension, so a second tap cannot start another share.
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null)
-    floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-      val app = getApplication<Application>()
-      fun failed(message: String) {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, error = message,
-          needsWhatsAppAccessibility = message.contains("Accesibilidad"))
-      }
-      if (!prepareFloatingAssistantWithPrefs()) return@launch
-      if (floatingPrefs == null) return@launch
-      com.example.phone.ActionRepeatMemory.markOther()
-      // The bytes go to a file of the outbox first (a picked document may live behind a content URI).
-      val local = withContext(audioDispatcher) { runCatching { AttachmentFiles.copy(app, attachment.uri, attachment.name) }.getOrNull() }
-      if (local == null) {
-        failed(app.getString(com.example.R.string.screenshot_prepare_failed))
-        return@launch
-      }
-      try {
-        if (instinctChat.deliverFile(FloatingMode.TYPING, local, attachment.name, attachment.mimeType, state.text.takeIf { it.isNotBlank() })) {
-          finishInstinctDispatch(onDispatched)
-        }
-      } finally {
-        local.delete()
-      }
-    }
-  }
-
-  /**
-   * A screenshot's request goes to the ChatGPT app with the original image (1.75.0), never to Slack: ChatGPT reads
-   * the image, the agent cannot. A failure keeps the query and the capture for a retry and is never routed elsewhere.
-   * The JPEG stays for ChatGPT after the pill closes, until its expiry ([ScreenshotFiles.CHATGPT_TTL_MS]).
-   */
-  private fun sendScreenshotToChatGpt(text: String, screenshot: com.example.assist.PendingScreenshot, onDispatched: () -> Unit) {
-    // Lock before any suspension, so a second tap cannot open ChatGPT twice.
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = "Preparando consulta…")
-    floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-      val app = getApplication<Application>()
-      fun failed(message: String) {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, status = null, error = message)
-      }
-      if (!com.example.assist.ChatGptImageDispatcher.available(app)) {
-        failed(CHATGPT_MISSING)
-        return@launch
-      }
-      var cleanup: (() -> Unit)? = null
-      var handedOff = false
-      try {
-        val uri = withContext(audioDispatcher) {
-          runCatching {
-            val file = screenshot.writeJpeg(app, ScreenshotFiles.CHATGPT_PREFIX) ?: return@runCatching null
-            try {
-              ScreenshotFiles.uri(app, file).also { cleanup = ScreenshotFiles.cleanup(app, file, it) }
-            } catch (failure: Exception) {
-              file.delete()
-              throw failure
-            }
-          }.getOrNull()
-        }
-        // Another invocation, a close, or a locked screen meanwhile: this capture is not sent.
-        if (ScreenCapture.image(screenshotInvocation) !== screenshot || !ScreenCapture.unlocked(app)) {
-          clearScreenshot()
-          return@launch
-        }
-        if (uri == null) {
-          failed(app.getString(com.example.R.string.screenshot_prepare_failed))
-          return@launch
-        }
-        com.example.phone.ActionRepeatMemory.markOther()
-        floatingState.value = floatingState.value.copy(status = "Abriendo ChatGPT…")
-        val autoSend = com.example.assist.ScreenshotSettings(app).chatGptAutoSend()
-        when (com.example.assist.ChatGptImageDispatcher.open(app, uri, text, autoSend)) {
-          is com.example.assist.ChatGptImageDispatcher.Result.Opened -> {
-            handedOff = true
-            finishInstinctDispatch(onDispatched)
-          }
-          com.example.assist.ChatGptImageDispatcher.Result.NotInstalled -> failed(CHATGPT_MISSING)
-          com.example.assist.ChatGptImageDispatcher.Result.Failed -> failed(CHATGPT_FAILED)
-        }
-      } finally {
-        // Only a launched ChatGPT keeps the file (until its expiry); a failure or a cancellation deletes it now.
-        if (!handedOff) cleanup?.invoke()
-      }
-    }
-  }
 
   /**
    * «Ampliar» towards Inicio: whatever the microphone was capturing in the pill (a listening, a recording, a
@@ -2734,39 +1799,18 @@ class MainViewModel @JvmOverloads constructor(
     discardFloatingCapture()
   }
 
-  /** The pill's listening or recording stops and goes: nothing is transcribed nor sent, no follow-up reopens. */
-  private fun discardFloatingCapture() {
-    val state = floatingState.value
-    if (state.mode != FloatingMode.LISTENING && state.mode != FloatingMode.RECORDING) return
-    floatingSession.interrupt(discardAudio = true)
+  private fun discardFloatingCapture() = capturePanel.discardActive {
     followUpExcluded = true
     followUps.ended()
-    floatingLevel.value = 0f
-    floatingState.value = state.withoutVoiceCapture().copy(mode = FloatingMode.IDLE, status = null)
   }
 
   fun pauseFloatingAssistant(error: String? = null) {
-    // A dictation ends when the panel leaves the screen; what was said is transcribed and kept to be copied.
     dictationController.stop()
-    if (floatingSession.pause()) {
-      cancelEarlyInterpretation()
-      floatingState.value = floatingState.value.copy(
-        mode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
-        deciding = false, status = "Pedido guardado. Podés reintentar cuando vuelvas.")
-      return
-    }
-    val state = floatingState.value
-    if (state.mode != FloatingMode.LISTENING && state.mode != FloatingMode.RECORDING) return
-    clearResultCard()
-    followUps.ended()
-    followUpExcluded = true
-    floatingLevel.value = 0f
-    floatingState.value = floatingState.value.withoutVoiceCapture().copy(mode = FloatingMode.SENDING, status = null)
-    floatingSession.finishForPause(viewModelScope) { audio ->
-      floatingState.value = floatingState.value.copy(
-        mode = if (audio != null) FloatingMode.AUDIO_READY else FloatingMode.IDLE,
-        error = error ?: floatingCapture.snapshot.error)
-    }
+    capturePanel.pause(error, stopInterpretation = ::cancelEarlyInterpretation, beforeRetaining = {
+      clearResultCard()
+      followUps.ended()
+      followUpExcluded = true
+    })
   }
 
   /**
@@ -2794,20 +1838,7 @@ class MainViewModel @JvmOverloads constructor(
       })
   }
 
-  /**
-   * «Descartar audio»: the recorded audio waiting to be sent (or kept after a failure or a cancel) goes, so the panel
-   * is free again: screenshot, typing and a new recording. A copy stored for later («Pendientes») stays there.
-   */
-  fun discardFloatingAudio() {
-    val state = floatingState.value
-    if (state.mode != FloatingMode.AUDIO_READY) return
-    floatingSession.interrupt(discardAudio = true)
-    cancelEarlyInterpretation()
-    floatingLevel.value = 0f
-    floatingState.value = floatingState.value.withoutVoiceCapture().copy(
-      mode = FloatingMode.IDLE, error = null, needsGroqKey = false, status = "Audio descartado.",
-      instinctChoice = null, instinctChecking = false, instinctEarly = false, instinctReason = null, instinctHasAudio = false)
-  }
+  fun discardFloatingAudio() = capturePanel.discardRetained(::cancelEarlyInterpretation)
 
   /**
    * [endOperationalContext] is true when the user closes the assistant. The panel also closes itself after a
@@ -2815,7 +1846,7 @@ class MainViewModel @JvmOverloads constructor(
    */
   fun dismissFloatingAssistant(endOperationalContext: Boolean = true) {
     val previousMode = floatingState.value.mode
-    if (endOperationalContext || dictationController.active) dictationController.close()
+    if (endOperationalContext || dictationController.active) closeDictation() else dictationDelivery.clear()
     if (endOperationalContext) {
       operationalContext.clear()
       correctable.clear()
@@ -2824,7 +1855,7 @@ class MainViewModel @JvmOverloads constructor(
     }
     localRequest = null; offlinePipeline = false; localCheckCommand = null
     // A kept request stays stored for later; the next request on screen is a new one (1.43.0).
-    persistedPendingId = null
+    pendingRequests.persistedId = null
     dropUnlock()
     cancelEarlyInterpretation()
     proposals.handBackProposals()
@@ -2834,15 +1865,13 @@ class MainViewModel @JvmOverloads constructor(
     interpreter.clearLearning()
     floatingSession.interrupt(discardAudio = true)
     audioAwaitsAction = false
-    notificationsCommand=null
+    prompts.clear()
     calendarQuery = null
-    continuation.clear(); pendingQuery = null; approvedQueryText = null
+    continuation.clear(); confirmations.clear()
     // Explicit close cancels future steps; effects already handed off are never replayed.
     if (activeWorkflow() != null) cancelWorkflowPlan()
     dropFinishedWorkflow()
     confirmation = null
-    cameraCommand = null
-    contactsCommand = null
     clearScreenshot()
     dropReminder()
     chains.drop()
@@ -2856,19 +1885,7 @@ class MainViewModel @JvmOverloads constructor(
     com.example.audio.VoiceCaptureAudioFocus.releaseAll()
     contextPanel.detach()
     floatingLevel.value = 0f
-    val state = floatingState.value
-    val interrupted = previousMode != FloatingMode.TYPING && previousMode != FloatingMode.IDLE
-    floatingState.value = state.withoutVoiceCapture().copy(
-      mode = if (state.text.isNotBlank() || state.attachment != null) FloatingMode.TYPING else FloatingMode.IDLE,
-      status = state.status.takeUnless { interrupted }, error = state.error.takeUnless { interrupted },
-      contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null,
-      sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false,
-      instinctEarly = false, instinctReason = null, instinctHasAudio = false, needsNotifications = false,
-      workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false,
-      needsConfirmation = false, confirmHold = false, needsCamera = false, appOptions = emptyList(),
-      repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false,
-      contactOptions = emptyList(), phoneActionCompletion = null, resultCard = null,
-    )
+    floatingState.value = floatingState.value.afterClose(previousMode)
     actionResults.forget()
   }
 
@@ -2884,78 +1901,30 @@ class MainViewModel @JvmOverloads constructor(
     cancelEarlyInterpretation()
     val attachingScreenshot = floatingState.value.screenshotSelected
     if (!attachingScreenshot) clearScreenshot()
-    floatingJob?.cancel()
-    floatingJob = null
-    // The capture's audio focus stays while the request is interpreted and answered (released at rest).
-    com.example.audio.VoiceCaptureAudioFocus.extend(com.example.audio.VoiceCaptureAudioFocus.Owner.INTERACTION)
-    // A speculation of this capture may replace the final upload; a retry of retained audio, or a voice request for
-    // a screenshot, never uses one.
-    val speculation = if (pendingFloatingAudio == null && !attachingScreenshot) floatingSession.takeSpeculation(floatingGeneration)
-      else { floatingSession.discardSpeculation(); null }
-    // The Live session of this capture, taken once: its single final transcription is the only one used.
-    val live = if (pendingFloatingAudio == null) liveTranscription.take(floatingGeneration) else null
-    // Cut with the button while the capture still heard voice (background noise keeps it open): what Live showed is
-    // what the person meant, so it is used rather than sending the recording to Transcribe 1.
-    val manualCut = live != null && floatingCapture.snapshot.state == VoiceSessionPolicy.State.RECORDING
-    // A kept request done again with Internet: its stored copy is no longer needed (1.43.0).
-    if (pendingFloatingAudio != null) resolvePersistedPending()
-    val generation = beginRequestWithQuery(com.example.session.SessionState.TRANSCRIBING)
-    clearResultCard()
-    val sendStarted = monotonicClock()
-    val previousLatency = floatingState.value.voiceLatency
-    val endpoint = floatingCapture.snapshot.speechEndAtMs?.let { (sendStarted - it).coerceAtLeast(0) }
-    val latency = if (pendingFloatingAudio != null) previousLatency ?: VoiceLatency() else VoiceLatency(endpointMs = endpoint)
-    floatingPaused = false
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = if (attachingScreenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false, voiceLatency = latency, instinctChoice = null, instinctChecking = false)
-    floatingJob = viewModelScope.launch {
-      val health = CapabilityHealthRuntime.current()
-      val request = VoiceRequestProcessor.Request(generation, speculation, live, manualCut, latency, sendStarted,
-        health, health?.localRef(generation))
-      val ready = when (val finished = voiceRequests.finish(request)) {
-        VoiceRequestProcessor.Finished.Stale -> return@launch
-        VoiceRequestProcessor.Finished.Missing -> {
-          sessions.transition(generation, com.example.session.SessionState.FAILED)
-          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE,
-            error = floatingCapture.snapshot.error ?: "No se pudo finalizar el audio. Activá el micrófono para volver a grabar.")
-          return@launch
-        }
-        VoiceRequestProcessor.Finished.Paused -> {
-          sessions.transition(generation, com.example.session.SessionState.IDLE)
-          floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, status = "Audio guardado.")
-          return@launch
-        }
-        is VoiceRequestProcessor.Finished.Ready -> finished
-      }
+    if (pendingFloatingAudio != null) pendingRequests.resolvePersisted()
+    voiceRequests.submit(viewModelScope, attachingScreenshot, begin = {
+      beginRequestWithQuery(com.example.session.SessionState.TRANSCRIBING).also { clearResultCard() }
+    }, resetRecognition = {
       offlinePipeline = false
       localRequest = null
-      when (val outcome = voiceRequests.transcribe(request, ready)) {
-        VoiceRequestProcessor.Outcome.Interrupted -> {
-          if (generation == floatingGeneration) floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY,
-            error = "La interpretación se interrumpió. El audio se conserva para reintentar.", status = null)
-        }
-        VoiceRequestProcessor.Outcome.Abandoned -> Unit
-        is VoiceRequestProcessor.Outcome.Failed -> {
-          sessions.transition(generation, com.example.session.SessionState.IDLE)
+    }) { generation, outcome, ready ->
+      when (outcome) {
+        is VoiceRequestProcessor.Outcome.Failed ->
           retainOrSendFailedVoice(outcome, ready.audio, attachingScreenshot, onDispatched)
-        }
         is VoiceRequestProcessor.Outcome.Text -> {
-          outcome.local?.let { local ->
-            localRequest = local
-            offlinePipeline = !networkAvailable()
-          }
+          localRequest = outcome.local
+          offlinePipeline = outcome.local != null && !networkAvailable()
           if (attachingScreenshot) {
-            // The screenshot's request: the transcript becomes its text, edited before it is sent.
             floatingSession.release(ready.audio)
-            if (ScreenCapture.image(screenshotInvocation) == null) clearScreenshot()
+            if (!screenshots.hasScreenshot()) clearScreenshot()
             else {
               sessions.transition(generation, com.example.session.SessionState.IDLE)
               floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = outcome.text,
                 transcript = null, status = null, amplitude = 0f)
             }
-            return@launch
-          }
-          routeVoiceTranscript(generation, outcome, ready, onDispatched)
+          } else routeVoiceTranscript(generation, outcome, ready, onDispatched)
         }
+        else -> Unit
       }
     }
   }
@@ -2978,7 +1947,7 @@ class MainViewModel @JvmOverloads constructor(
       // Without Internet WhatsApp could only queue the audio: it stays here, with what went wrong on the phone.
       retainDecisionRequest(transcriptionError?.localFailure?.message ?: TranscriptionException.OFFLINE_MESSAGE)
     } else if (!attachingScreenshot && state.sourceContext == null && activeWorkflow() == null && workflowLoadError == null &&
-      continuation.draft == null && continuation.clarification == null && confirmation == null && pendingQuery == null &&
+      continuation.draft == null && continuation.clarification == null && confirmation == null && confirmations.query == null &&
       retryLocalCommand == null && state.appOptions.isEmpty() && state.contactOptions.isEmpty() &&
       !state.needsCamera && !state.needsContacts && !state.needsNotifications && !state.needsCalendarRead) {
       dispatchFloatingAudio(audio, onDispatched)
@@ -2987,243 +1956,90 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  /**
-   * The transcript of a voice request, to the agent (its keyword was said), the router (a phone action) or the
-   * panel's choice between the text and the original audio. The interpretation's latency is recorded here.
-   */
+  private val deliveryInput by lazy {
+    PanelDeliveryInput(floatingSession, floatingState, routingSettings, latencies, monotonicClock)
+  }
+
   private suspend fun routeVoiceTranscript(
     generation: Long, outcome: VoiceRequestProcessor.Outcome.Text, ready: VoiceRequestProcessor.Finished.Ready,
     onDispatched: () -> Unit,
   ) {
     val transcript = rewritten(outcome.text)
-    val audio = ready.audio
-    val record = !ready.reusedAudio && !outcome.reusedTranscript
-    sessions.transition(generation, com.example.session.SessionState.INTERPRETING)
-    pendingTranscript = transcript
-    floatingState.value = floatingState.value.copy(transcript = transcript)
-    val address = routingSettings.address(transcript)
-    if (address is AssistantRouting.Address.Agent) {
-      // 1.69.0: the agent's keyword was said. The live transcript goes as text, like a typed request with the keyword:
-      // the agent does not transcribe the recording again. No interpretation runs, so none is recorded.
-      if (record) recordVoiceLatency(floatingState.value.voiceLatency!!,
-        com.example.phone.InterpretationTimings(), outcome.local, outcome.remoteSource)
-      dispatchFloatingVoiceText(transcript, audio, onDispatched)
-      return
+    val delivery = deliveryInput.route(PanelDeliveryInput.Source.Voice(transcript, outcome, ready), generation) { text, voice ->
+      routeFloatingRequest(text, onDispatched, voice)
     }
-    check(address is AssistantRouting.Address.Panel)
-    val interpretationStarted = monotonicClock()
-    val timings = com.example.phone.InterpretationTimings()
-    val context = currentCoroutineContext()
-    val stillCurrent = { generation == floatingGeneration && context.isActive && !floatingPaused }
-    val routing = try {
-      withContext(timings) { routeFloatingRequest(address.text, onDispatched, voice = true) }
-    } finally {
-      if (stillCurrent()) {
-        updateVoiceLatency(floatingState.value.voiceLatency!!.copy(interpretationMs = monotonicClock() - interpretationStarted))
-        if (record) recordVoiceLatency(floatingState.value.voiceLatency!!, timings, outcome.local, outcome.remoteSource)
-      }
-    }
-    if (routing == Outcome.Handled && outcome.local != null) com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.LOCAL_RESOLVED)
-    if (routing == Outcome.Handled) {
-      if (stillCurrent() && !retainLocalAudio) floatingSession.release(audio)
-      return
-    }
-    if (!stillCurrent()) return
-    if (address.constrained) {
-      retainDecisionRequest(RequestSafetyPolicy.PROHIBITED)
-      return
-    }
-    if (floatingState.value.sourceContext != null) {
-      dispatchFloatingTextQuery(transcript, onDispatched)
-      return
-    }
-    // Not one of the phone's actions: ask whether the transcript is right before anything reaches Instinct.
-    // Routed early, Gemini has not answered yet: the choice shows now and Gemini goes on in the background.
-    val early = (routing as? Outcome.CheckForPhoneAction)?.takeIf { it.text == transcript }
-    // Always interpreted: no performance policy decides whether a request can be a phone action
-    // ([com.example.phone.SpeculativeOp.EARLY_INTERPRETATION] is measured, never reduced).
-    offerInstinctChoice(transcript, checking = early != null)
-    if (early != null && floatingState.value.instinctChoice == transcript) startEarlyInterpretation(early.text, early.local)
+    if (delivery == PanelDeliveryInput.Next.Handled && !retainLocalAudio && sessions.isCurrent(generation) &&
+      currentCoroutineContext().isActive && !floatingPaused) floatingSession.release(ready.audio)
+    finishRouting(delivery, onDispatched)
   }
 
-  /**
-   * Asks whether [transcript] goes to Instinct (the text, or the original audio when there is one) or is edited
-   * first. With [reason], an interpretation already said it is not a phone action: the reason shows in grey.
-   */
+  private suspend fun finishRouting(delivery: PanelDeliveryInput.Next, onDispatched: () -> Unit) {
+    when (delivery) {
+      is PanelDeliveryInput.Next.Send -> dispatchToAgent(delivery.request, onDispatched)
+      is PanelDeliveryInput.Next.Choice -> {
+        offerInstinctChoice(delivery.transcript, checking = delivery.early != null)
+        if (delivery.early != null && floatingState.value.instinctChoice == delivery.transcript)
+          agentChoice.startCheck(delivery.early.text, delivery.early.local)
+      }
+      PanelDeliveryInput.Next.Prohibited -> retainDecisionRequest(RequestSafetyPolicy.PROHIBITED)
+      PanelDeliveryInput.Next.Handled, PanelDeliveryInput.Next.Stale -> Unit
+    }
+  }
+
   private fun offerInstinctChoice(transcript: String, checking: Boolean = false, reason: String? = null) {
     if (offlinePipeline) { needsInternet(); return }
-    sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CONFIRMATION)
-    val hasAudio = pendingFloatingAudio != null
-    // The audio stays for «Enviar audio» even when the interpretation handled the request.
     retainLocalAudio = true
-    floatingState.value = floatingState.value.copy(mode = if (hasAudio) FloatingMode.AUDIO_READY else FloatingMode.TYPING,
-      instinctChoice = transcript, transcript = if (hasAudio) transcript else null, error = null,
-      needsConfirmation = false, confirmHold = false, queryPreview = false, instinctChecking = checking, instinctEarly = checking,
-      instinctLocalAction = null, instinctReason = reason, instinctHasAudio = hasAudio,
-      status = com.example.phone.AgentIdentity.name(getApplication()).let { agent ->
-        when {
-          reason != null -> if (hasAudio) unrecognizedAudioStatus(agent) else unrecognizedTextStatus(agent)
-          checking -> "¿Envío a $agent este texto o el audio original?"
-          else -> choiceStatus(agent)
-        }
-      })
+    agentChoice.show(transcript, checking, reason)
   }
 
-  /**
-   * Gemini's interpretation of a request whose Instinct choice is already on screen. Its answer only matters if it
-   * comes before a button: a phone action is offered in the slot the card reserved below its buttons (never run by
-   * itself, never moving the buttons); anything else leaves the card as it is. See [com.example.phone.EarlyInstinctChoice].
-   */
-  private fun startEarlyInterpretation(text: String, local: PhoneRoute) {
-    val request = InterpretationRequest(text)
-    earlyOffer = null
-    earlyInstinct.start(floatingGeneration,
-      interpret = { interpreter.interpret(request, local) },
-      isCurrent = { generation ->
-        generation == floatingGeneration && !floatingPaused && floatingState.value.instinctChoice == text &&
-          floatingState.value.mode != FloatingMode.SENDING
-      },
-      deliver = { outcome ->
-        floatingState.value = floatingState.value.copy(instinctChecking = false)
-        when (outcome) {
-          // The slot below the buttons now says it is not a phone action; the status stays, so nothing moves.
-          com.example.phone.EarlyInstinctChoice.Outcome.Keep -> Unit
-          is com.example.phone.EarlyInstinctChoice.Outcome.Offer -> {
-            earlyOffer = EarlyOffer(request, local, text)
-            floatingState.value = floatingState.value.copy(instinctLocalAction =
-              outcome.plan.commands.joinToString(" · ") { shortcutEngine.summary(it) })
-          }
-        }
-      })
-  }
-
-  /** What [runInstinctLocalAction] needs to apply the offered plan like any interpretation of [text]. */
-  private class EarlyOffer(val request: InterpretationRequest, val local: PhoneRoute, val text: String)
-  private var earlyOffer: EarlyOffer? = null
-
-  /**
-   * The person touched the phone action offered on the Instinct choice. The touch is the plan's confirmation, the same
-   * path as «Confirmar»: each command still asks its own confirmations, permissions and checks. Accepted once; after it,
-   * no Instinct button or late answer for this card counts.
-   */
   fun runInstinctLocalAction() {
-    val state = floatingState.value
-    val text = state.instinctChoice ?: return
-    if (state.mode == FloatingMode.SENDING) return
-    val offer = earlyOffer?.takeIf { it.text == text } ?: return
-    val plan = earlyInstinct.takeOffer(floatingGeneration) ?: return
-    earlyOffer = null
-    floatingState.value = state.copy(instinctChoice = null, instinctChecking = false, instinctEarly = false,
-      instinctLocalAction = null, status = null)
+    val offer = agentChoice.takePlan() ?: return
     retainLocalAudio = false
-    applyGeminiResult(offer.request, offer.local, text, plan)
+    applyGeminiResult(offer.request, offer.local, offer.request.text, offer.plan)
     if (activeWorkflow()?.confirmed == false && floatingState.value.needsConfirmation) confirmFloatingAction(true)
-    // As after any interpretation that handled the request: the audio goes unless the result keeps it.
-    if (!retainLocalAudio) {
-      pendingFloatingAudio?.file?.delete()
-      pendingFloatingAudio = null
-      pendingTranscript = null
-    }
+    if (!retainLocalAudio) floatingSession.discardPending()
   }
 
-  /** Closing the panel, editing or a new request: Gemini's answer for the shown card is no longer wanted. */
-  private fun cancelEarlyInterpretation() {
-    earlyOffer = null
-    earlyInstinct.cancel()
-    if (floatingState.value.instinctChecking || floatingState.value.instinctLocalAction != null)
-      floatingState.value = floatingState.value.copy(instinctChecking = false, instinctLocalAction = null)
-  }
+  private fun cancelEarlyInterpretation() = agentChoice.cancel()
 
   enum class InstinctChoice { TEXT, AUDIO, EDIT }
 
-  /** The answer to [offerInstinctChoice]: send the transcript, send the original audio, or edit the text first. */
   fun chooseInstinctSend(choice: InstinctChoice, onDispatched: () -> Unit) {
-    val state = floatingState.value
-    val text = state.instinctChoice ?: return
-    if (state.mode == FloatingMode.SENDING) return
-    // A touch before Gemini answers: its interpretation is cancelled and the choice goes on as before.
-    earlyInstinct.chosen(sent = choice != InstinctChoice.EDIT)
-    if (choice != InstinctChoice.EDIT) { forgetMissed(text); com.example.phone.ActionRepeatMemory.markOther() }
-    earlyOffer = null
-    floatingState.value = state.copy(instinctChoice = null, instinctChecking = false, instinctEarly = false,
-      instinctLocalAction = null, status = null)
-    when (choice) {
-      InstinctChoice.EDIT -> {
-        pendingFloatingAudio?.file?.delete()
-        pendingFloatingAudio = null; pendingTranscript = null
-        sessions.begin(com.example.session.SessionState.CAPTURING)
-        // Sent unchanged, the text goes straight to Instinct; edited, it is interpreted again.
-        approvedQueryText = text
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
-          status = "Corregí el texto y envialo.")
-      }
-      InstinctChoice.TEXT -> {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, status = AgentSendStatus.of(com.example.phone.AgentIdentity.current))
-        floatingJob = viewModelScope.launch {
-          dispatchFloatingTextQuery(text, onDispatched)
-          // A failed send keeps the choice on screen with its error, to retry with the text or the audio.
-          if (floatingState.value.error != null) floatingState.value = floatingState.value.copy(instinctChoice = text)
-        }
-      }
-      InstinctChoice.AUDIO -> {
-        val audio = pendingFloatingAudio ?: run {
-          floatingState.value = floatingState.value.copy(instinctChoice = text, instinctHasAudio = false, error = "El audio ya no está disponible. Enviá el texto.")
-          return
-        }
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
-        floatingJob = viewModelScope.launch {
-          pendingTranscript = null
-          dispatchFloatingAudio(audio, onDispatched)
-          if (floatingState.value.error != null) floatingState.value = floatingState.value.copy(mode = FloatingMode.AUDIO_READY, instinctChoice = text)
-        }
-      }
+    val text = agentChoice.take(choice) ?: return
+    if (choice == InstinctChoice.EDIT) {
+      floatingSession.discardPending()
+      sessions.begin(com.example.session.SessionState.CAPTURING)
+      confirmations.approvedText = text
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
+        status = "Corregí el texto y envialo.")
+      return
+    }
+    forgetMissed(text)
+    ActionRepeatMemory.markOther()
+    val request = if (choice == InstinctChoice.TEXT) InstinctChatPanel.Request.Text(text) else {
+      val recording = pendingFloatingAudio
+      if (recording == null) { agentChoice.missingAudio(text); return }
+      InstinctChatPanel.Request.Audio(recording)
+    }
+    val generation = floatingGeneration
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
+    floatingJob = viewModelScope.launch {
+      if (request is InstinctChatPanel.Request.Audio) pendingTranscript = null
+      dispatchToAgent(request, onDispatched)
+      if (sessions.isCurrent(generation) && isActive) agentChoice.retryAfterFailure(text, choice)
     }
   }
 
-  /**
-   * A local transcription without Internet that the phone cannot resolve: nothing is sent (WhatsApp would only queue
-   * it) and the audio stays for a retry once there is a connection.
-   */
-  // Pedidos en espera (1.43.0). Never run by themselves: only «Hacer ahora» runs one, through the usual pipeline.
-
   internal var pendingRequestStore: (Application) -> com.example.phone.PendingRequestStore =
     { com.example.phone.PendingRequestStore.of(it) }
-  /** Pedidos en espera (1.43.0): [PendingRequestsPanel]. */
-  private val pendingRequests: PendingRequestsPanel by lazy {
-    PendingRequestsPanel(getApplication(), viewModelScope, audioDispatcher, object : PendingRequestsPanel.Host {
-      override var state: FloatingAssistantState
-        get() = floatingState.value
-        set(value) { floatingState.value = value }
-      override var pendingAudio: RecordedAudio?
-        get() = pendingFloatingAudio
-        set(value) { pendingFloatingAudio = value }
-      override var pendingTranscript: String?
-        get() = this@MainViewModel.pendingTranscript
-        set(value) { this@MainViewModel.pendingTranscript = value }
-      override fun store() = pendingRequestStore(getApplication())
-      override fun online() = networkAvailable()
-      override fun busy() = transcribingAudio || decidingRequest || confirmation != null || activeWorkflow() != null
-      override fun refreshNow() = nowPanel.refresh()
-      override fun sendAudio(onDispatched: () -> Unit) = sendFloatingAudio(onDispatched)
-      override fun sendText(onDispatched: () -> Unit) = sendFloatingText(onDispatched)
-    })
+  private val pendingRequests by lazy {
+    PendingRequestsPanel(application, viewModelScope, audioDispatcher, floatingSession, floatingState,
+      { pendingRequestStore(application) }, { networkAvailable() },
+      { transcribingAudio || decidingRequest || confirmation != null || activeWorkflow() != null },
+      { nowPanel.refresh() }, ::sendFloatingAudio, ::sendFloatingText)
   }
-  private var persistedPendingId: String?
-    get() = pendingRequests.persistedId
-    set(value) { pendingRequests.persistedId = value }
 
-  private fun persistPendingRequest(reason: String) = pendingRequests.persist(reason)
-
-  /** The kept request is being done again with Internet in the panel: its stored copy goes. */
-  private fun resolvePersistedPending() = pendingRequests.resolvePersisted()
-
-  /** The row in the panel, without the request already on screen. Also makes sure the network is watched. */
-  private fun refreshPendingRequests() = pendingRequests.refresh()
-
-  /** «Hacer ahora»: a tap of the person. The request runs again as if said now: transcription, then the router. */
   fun runPendingRequest(id: String, onDispatched: () -> Unit) = pendingRequests.run(id, onDispatched)
-
-  /** «Descartar»: the request and its audio are deleted; nothing runs. */
   fun discardPendingRequest(id: String) = pendingRequests.discard(id)
 
   private fun needsInternet() {
@@ -3244,53 +2060,17 @@ class MainViewModel @JvmOverloads constructor(
     else TranscriptionException.DOUBTFUL_MESSAGE
   }
 
-  /** The original audio to the agent: uploaded to the Slack DM as .m4a, with «Audio de Insto» as its message. */
-  private suspend fun dispatchFloatingAudio(audio: RecordedAudio, onDispatched: () -> Unit) {
-    if (offlinePipeline) { needsInternet(); return }
-    val generation = floatingGeneration
-    if (!prepareFloatingAssistantWithPrefs() || !sessions.isCurrent(generation)) return
-    com.example.phone.ActionRepeatMemory.markOther()
-    val name = "audio-" + java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date()) + ".m4a"
-    val sent = instinctChat.deliverFile(FloatingMode.AUDIO_READY, audio.file, name, audio.mimeType.ifBlank { "audio/mp4" }, AUDIO_COMMENT)
-    if (!sessions.isCurrent(generation) || !currentCoroutineContext().isActive) return
-    if (!sent) {
-      retainDecisionRequest(floatingState.value.error ?: com.example.phone.AgentDelivery.NOT_CONFIGURED)
-      return
-    }
-    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
-    // The outbox keeps its own copy: the recording can go.
-    pendingFloatingAudio?.file?.delete()
-    pendingFloatingAudio = null
-    finishInstinctDispatch(onDispatched)
-  }
+  private suspend fun dispatchFloatingAudio(audio: RecordedAudio, onDispatched: () -> Unit) =
+    dispatchToAgent(InstinctChatPanel.Request.Audio(audio), onDispatched)
 
-  /**
-   * 1.69.0: a voice request for the agent goes as its transcript (Live's single final one, or the chain's), unchanged,
-   * like typed text. The recording goes only once the text was delivered or queued; when the send fails the request is
-   * kept with its audio, as for an audio send.
-   */
-  private suspend fun dispatchFloatingVoiceText(transcript: String, audio: RecordedAudio, onDispatched: () -> Unit) {
+  private suspend fun dispatchToAgent(request: InstinctChatPanel.Request, onDispatched: () -> Unit) {
     if (offlinePipeline) { needsInternet(); return }
-    val generation = floatingGeneration
-    floatingState.value = floatingState.value.copy(status = AgentSendStatus.of(com.example.phone.AgentIdentity.name(getApplication())))
-    if (!prepareFloatingAssistantWithPrefs() || !sessions.isCurrent(generation)) return
-    com.example.phone.ActionRepeatMemory.markOther()
-    val payload = floatingState.value.sourceContext?.query(transcript) ?: transcript
-    val sent = instinctChat.deliver(FloatingMode.AUDIO_READY) {
-      com.example.phone.AgentTransport.current.send(getApplication(), payload)
+    if (request is InstinctChatPanel.Request.Text && request.recording != null)
+      floatingState.value = floatingState.value.copy(status = AgentSendStatus.of(com.example.phone.AgentIdentity.name(getApplication())))
+    instinctChat.submit(request, ::prepareFloatingAssistantWithPrefs, ::retainDecisionRequest) {
+      if (request is InstinctChatPanel.Request.Text && request.recording != null) followUpExcluded = true
+      finishInstinctDispatch(onDispatched)
     }
-    if (!sessions.isCurrent(generation) || !currentCoroutineContext().isActive) return
-    if (!sent) {
-      retainDecisionRequest(floatingState.value.error ?: com.example.phone.AgentDelivery.NOT_CONFIGURED)
-      return
-    }
-    sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
-    audio.file.delete()
-    if (pendingFloatingAudio === audio) pendingFloatingAudio = null
-    pendingTranscript = null
-    // Sent to the agent: no follow-up listening after it (1.40.0), as for the other sends to the agent.
-    followUpExcluded = true
-    finishInstinctDispatch(onDispatched)
   }
 
   /** The panel's Instinct buttons: [InstinctChatPanel]. */
@@ -3321,57 +2101,24 @@ class MainViewModel @JvmOverloads constructor(
     dropUnlock()
     cancelEarlyInterpretation()
     val text = rewritten(floatingState.value.text)
-    resolvePersistedPending()
+    pendingRequests.resolvePersisted()
     val generation = beginRequestWithQuery(com.example.session.SessionState.INTERPRETING)
     clearResultCard()
     floatingPaused = false
     // Typed text is the person's own: no local-transcription rules, the usual remote interpretation.
     localRequest = null; offlinePipeline = false
     floatingJob = viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-      val address = routingSettings.address(text)
-      if (address is AssistantRouting.Address.Agent) {
-        floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = AgentSendStatus.of(com.example.phone.AgentIdentity.current))
-        dispatchFloatingTextQuery(text, onDispatched)
-        return@launch
+      val delivery = deliveryInput.route(PanelDeliveryInput.Source.Text(text), generation) { turn, voice ->
+        routeFloatingRequest(turn, onDispatched, voice)
       }
-      check(address is AssistantRouting.Address.Panel)
-      val timings = InterpretationTimings()
-      val began = monotonicClock()
-      val routing = withContext(timings) { routeFloatingRequest(address.text, onDispatched) }
-      voiceLatencyStore.record(mapOf(VoiceLatencyStage.INTERPRETATION to monotonicClock() - began,
-        VoiceLatencyStage.EXTERNAL_CALLS to timings.callCount().toLong()))
-      if (routing == Outcome.Handled) return@launch
-      if (generation != floatingGeneration || !isActive || floatingPaused) return@launch
-      if (address.constrained) {
-        retainDecisionRequest(RequestSafetyPolicy.PROHIBITED)
-        return@launch
-      }
-      dispatchFloatingTextQuery(text, onDispatched)
+      finishRouting(delivery, onDispatched)
     }
   }
-
 
   internal fun recordAssistantLatency(stage: VoiceLatencyStage, millis: Long) = latencies.recordAssistantLatency(stage, millis)
 
-  /** Centro de salud: one complete voice request, by stage ([PanelLatencies.recordVoiceLatency]). */
-  private fun recordVoiceLatency(
-    latency: VoiceLatency, timings: com.example.phone.InterpretationTimings, local: com.example.speech.Transcription? = null,
-    source: com.example.speech.TranscriptionSource? = null,
-  ) = latencies.recordVoiceLatency(latency, timings, local, source)
-
-  private fun updateVoiceLatency(latency: VoiceLatency) = latencies.updateVoiceLatency(latency)
-
-  private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit) {
-    if (offlinePipeline) { needsInternet(); return }
-    if (!prepareFloatingAssistantWithPrefs()) return
-    val failureMode = if (pendingFloatingAudio != null) FloatingMode.AUDIO_READY else FloatingMode.TYPING
-    val payload = floatingState.value.sourceContext?.query(text) ?: text
-    com.example.phone.ActionRepeatMemory.markOther()
-    if (instinctChat.deliver(failureMode) { com.example.phone.AgentTransport.current.send(getApplication(), payload) }) {
-      sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
-      finishInstinctDispatch(onDispatched)
-    }
-  }
+  private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit) =
+    dispatchToAgent(InstinctChatPanel.Request.Text(text), onDispatched)
 
   private fun finishInstinctDispatch(onDispatched: () -> Unit) {
     // The same request can finish after a pill/Inicio handoff, with its original window's callback.
@@ -3383,77 +2130,19 @@ class MainViewModel @JvmOverloads constructor(
 
 
 
-  private val recordingState = MutableStateFlow<RecordingUiState>(RecordingUiState.Idle)
-  /**
-   * The orb's recording state on its own: it changes every 65 ms while recording (elapsed time, amplitudes), and as
-   * part of [uiState] it rebuilt and recomposed the whole home screen at that rate. Only the orb reads it.
-   */
-  val recordingUi: StateFlow<RecordingUiState> = recordingState
-  private val systemState = MutableStateFlow(readSystemState(application))
-  private val contextRefreshTick = MutableStateFlow(0L)
-  private val bannerState = MutableStateFlow<Pair<String?, Boolean>>(null to false)
-
-  /** The home screen's recording ([MainRecording]); its jobs are still cancelled in [onCleared]. */
-  private val mainRecording = MainRecording(application, viewModelScope, recorder, recordingState, bannerState,
-    livePreferences = { livePreferences() },
-    log = { type, contactName, durationSeconds, statusLabel -> logAction(type, contactName, durationSeconds, statusLabel) },
-    transcribe = { file -> this.audioTranscriber.transcribe(file) })
-  private var amplitudeJob: Job? by mainRecording::amplitudeJob
-  private var stopDispatchJob: Job? by mainRecording::stopDispatchJob
-  private var dynamicSessionJob: Job? by mainRecording::dynamicSessionJob
-  private var holdSessionJob: Job? by mainRecording::holdSessionJob
-
   init {
     // A waiting proposal is shown as soon as the request in progress ends, whatever ended it.
     viewModelScope.launch { floatingState.collect { if (proposals.waitingProposals.isNotEmpty()) proposals.presentWaitingProposal() } }
   }
 
-  /**
-   * Preferences with their route. 1.73.0: the route reads only the preferences and the hour (the night window), so it
-   * changes with the preferences or [refreshSystemStatus], never with an audio device coming or going.
-   */
-  private val routedPreferences =
-    combine(repository.preferencesFlow, contextRefreshTick) { prefs, _ ->
-        prefs to ContextRoutingEngine.resolveRoute(prefs)
-      }
-      .flowOn(Dispatchers.Default)
-
-  val uiState: StateFlow<PingAssistUiState> =
-    combine(
-        routedPreferences,
-        systemState,
-        bannerState,
-      ) { (prefs, route), sys, banner ->
-        PingAssistUiState(
-          preferences = prefs,
-          effectiveRoute = route,
-          systemState = sys,
-          statusBanner = banner.first,
-          isBannerError = banner.second,
-        )
-      }
-      .stateIn(
-        scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
-        initialValue = PingAssistUiState(systemState = systemState.value),
-      )
-
-  fun refreshSystemStatus() {
-    systemState.value = readSystemState(getApplication())
-    contextRefreshTick.value = System.currentTimeMillis()
-  }
-
-  fun clearBanner() {
-    bannerState.value = null to false
-  }
-
-  fun showInfoBanner(message: String) {
-    bannerState.value = message to false
-  }
-
-  fun showErrorBanner(message: String) {
-    bannerState.value = message to true
-  }
+  private val home = HomePanel(application, viewModelScope, repository, ::livePreferences, transcription.files::transcribe)
+  private val settings get() = home.settings
+  val recordingUi: StateFlow<RecordingUiState> get() = home.recordingUi
+  val uiState: StateFlow<PingAssistUiState> get() = home.uiState
+  fun refreshSystemStatus() = home.refreshSystemStatus()
+  fun clearBanner() = home.clearBanner()
+  fun showInfoBanner(message: String) = home.showInfoBanner(message)
+  fun showErrorBanner(message: String) = home.showErrorBanner(message)
 
   fun markMicPermissionPrompted() = settings.markMicPermissionPrompted()
   fun savePinnedContact(name: String, phone: String) = settings.savePinnedContact(name, phone)
@@ -3471,60 +2160,13 @@ class MainViewModel @JvmOverloads constructor(
 
   fun clearLogs() = settings.clearLogs()
 
-  /**
-   * «Abrir el chat»: the agent's Slack DM (1.67.0; 1.73.0 without the driving contact's WhatsApp).
-   */
-  fun openAgentChat(): Boolean {
-    val agent = com.example.phone.AgentIdentity.name(getApplication())
-    if (!com.example.phone.AgentTransport.current.openChat(getApplication())) {
-      bannerState.value = com.example.phone.AgentDelivery.NOT_CONFIGURED to true
-      return false
-    }
-    logAction(PingActionType.OPEN_CHAT, agent, null, "Chat de Slack abierto")
-    return true
-  }
-
-  fun startRecording(lockedHandsFree: Boolean = false): Boolean = mainRecording.startRecording(lockedHandsFree)
-
-  fun cancelRecording() = mainRecording.cancelRecording()
-
-  fun stopAndSendRecording(onComplete: (Boolean) -> Unit = {}) = mainRecording.stopAndSendRecording(onComplete)
-
-  private fun logAction(
-    type: PingActionType,
-    contactName: String,
-    durationSeconds: Int?,
-    statusLabel: String,
-  ) {
-    viewModelScope.launch {
-      repository.appendActionLog(
-        PingActionLog(
-          id = UUID.randomUUID().toString(),
-          type = type,
-          contactName = contactName,
-          timestampMillis = System.currentTimeMillis(),
-          durationSeconds = durationSeconds,
-          statusLabel = statusLabel,
-        )
-      )
-    }
-  }
-
-  private fun readSystemState(context: Context): SystemIntegrationState {
-    return SystemIntegrationState(
-      isDefaultAssistant = AssistantRoleHelper.isDefaultAssistant(context),
-      isAutoSendEnabled = PingAutoSendAccessibilityService.isEnabled(context),
-      needsAccessibilityReactivation = PingAutoSendAccessibilityService.needsReactivationForImages(),
-      installedWhatsApp = WhatsAppDispatcher.detectInstalledFlavors(context),
-    )
-  }
+  fun openAgentChat() = home.openAgentChat()
+  fun startRecording(lockedHandsFree: Boolean = false) = home.startRecording(lockedHandsFree)
+  fun cancelRecording() = home.cancelRecording()
+  fun stopAndSendRecording(onComplete: (Boolean) -> Unit = {}) = home.stopAndSendRecording(onComplete)
 
   override fun onCleared() {
-    holdSessionJob?.cancel()
-    dynamicSessionJob?.cancel()
-    stopDispatchJob?.cancel()
-    amplitudeJob?.cancel()
-    recorder.release()
+    home.close()
     dictationController.close()
     dismissFloatingAssistant(endOperationalContext = false)
     detachInstinctProposals()
@@ -3534,23 +2176,12 @@ class MainViewModel @JvmOverloads constructor(
   init { live.add(this) }
 
   companion object {
-    internal const val DICTATION_CHANGED = "El dictado cambió desde que elegiste el destino. Elegilo de nuevo; no se envió nada."
-    /** How long a pause waits for the recorder to hand over the audio before the panel stops being busy. */
     /** A screenshot's request that could not reach ChatGPT: the query and the capture stay (1.75.0). */
     internal const val CHATGPT_MISSING =
       "No se pudo abrir ChatGPT: no está instalado o no acepta imágenes. La consulta y la captura se conservan."
     internal const val CHATGPT_FAILED = "No se pudo abrir ChatGPT. La consulta y la captura se conservan para reintentar."
-    /** The sent message's card stays on screen this long before the chained steps start. */
     /** How long the hotkey must stay down, after the assistant fires, to count as a hold. */
     const val HOLD_GRACE_MS = 350L
-    /** The agent choice once the phone, and Gemini if it was asked, found no action of their own. */
-    private fun choiceStatus(agent: String) = "No es una orden del teléfono. ¿Envío a $agent este texto o el audio original?"
-    private fun unrecognizedTextStatus(agent: String) = "No lo reconocí como orden del teléfono. ¿Lo envío a $agent o lo editás?"
-    private fun unrecognizedAudioStatus(agent: String) =
-      "No lo reconocí como orden del teléfono. ¿Envío a $agent la transcripción o el audio, o la editás?"
-    /** The message of an original audio uploaded to the agent. */
-    private const val AUDIO_COMMENT = "Audio de Insto"
-
     /**
      * The view models still alive, weakly held. Tests stop their coroutines before restoring Dispatchers.Main
      * (testsupport/TestMain.kt): one resuming from Dispatchers.IO while Main is swapped fails the test at random.

@@ -183,7 +183,7 @@ class PendingRequestStore internal constructor(private val dir: File, private va
   }
 
   /** Claims a waiting request and copies its audio under the same lock as discard. */
-  internal fun takeForRun(id: String, workDir: File): Pair<PendingRequests.Request, File?>? =
+  internal fun takeForRun(id: String, workDir: File, stillRequested: () -> Boolean = { true }): Pair<PendingRequests.Request, File?>? =
     synchronized(DurableFiles.lockFor(file)) {
       val all = list()
       val request = PendingRequests.toRun(all, id, clock(), confirmedByTap = true) ?: return null
@@ -194,6 +194,7 @@ class PendingRequestStore internal constructor(private val dir: File, private va
       }
       try {
         if (source != null && copy != null) source.copyTo(copy, overwrite = true)
+        if (!stillRequested()) { copy?.delete(); return null }
         val kept = all.filterNot { it.id == id }
         save(kept)
         sweep(kept)
@@ -201,6 +202,30 @@ class PendingRequestStore internal constructor(private val dir: File, private va
       } catch (error: Exception) {
         copy?.delete()
         throw error
+      }
+    }
+
+  /** Restores the same waiting request if its panel closed after the claim but before it could start. */
+  internal fun restoreForRun(request: PendingRequests.Request, copy: File?): Boolean =
+    synchronized(DurableFiles.lockFor(file)) {
+      val current = list()
+      if (current.any { it.id == request.id }) return true
+      if (!PendingRequests.live(listOf(request), clock()).contains(request)) return true
+      val target = request.audio?.let { File(audioDir, it) }
+      try {
+        if (target != null) {
+          if (copy == null) return false
+          audioDir.mkdirs()
+          copy.copyTo(target, overwrite = true)
+        }
+        val (kept, _) = PendingRequests.add(current, request, clock())
+        save(kept)
+        sweep(kept)
+        true
+      } catch (error: Exception) {
+        target?.delete()
+        SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+        false
       }
     }
 

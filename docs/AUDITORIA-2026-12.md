@@ -10,7 +10,7 @@ reemplazada por la secuencia de siete etapas de [Continuación desde el PR #273]
 
 | Etapa (plan original) | Tema | Estado al abrir el primer PR |
 | --- | --- | --- |
-| 1 | Prevención de regresiones: baseline del nivel informativo, triage, pruebas de la pill, benchmarks, promociones | este PR |
+| 1 | Prevención de regresiones: baseline del nivel informativo, triage, pruebas de la pill, benchmarks, promociones | antecedente |
 | 2 | Robustez de la ejecución: `dispatchBackgroundAction()`, `ActionExecutionLedger`, `PanelHistory`, `ActionResources` | pendiente |
 | 3 | Segundo plano: `BackgroundScope.kt`, `BackgroundWork.kt` y consumidores | pendiente |
 | 4 | Persistencia: `DurableFiles.kt` y consumidores | pendiente |
@@ -180,3 +180,29 @@ Sobre `2a03da1` (merge del #286), en 1.79.0:
   haya sido su corrección. Una acción ejecutada durante el turno queda como la nueva corregible. Un «mejor a las 9»
   posterior a una salida temprana ya no corrige una acción vieja. La ventana de tiempo y el vínculo con
   `historyId`, `leaseId` y `timerId` no cambian.
+
+### Entregas, permisos y consolidación en la etapa 7
+
+La etapa parte del merge del #286 y se actualizó sobre `40b81e6` para incorporar los PR #288 y #289. El ViewModel pasó de 4.059 líneas en la referencia `2f5b967`
+a 2.192 en esta etapa. El inventario final es de 2.884 casos JVM y Robolectric. La baseline de `advisory` permanece vacía.
+
+- `PanelDeliveryInput` usa las mismas decisiones para un texto escrito y un texto proveniente de voz.
+  `VoiceRequestProcessor` prepara y finaliza su captura. `PanelCapture` coordina el micrófono, su forma de onda,
+  las pausas y las pistas locales de Gemini Live con `FloatingSessionController`.
+- `InstinctChatPanel` entrega texto, transcripciones, audio y archivos mediante `AgentTransport`. El outbox conserva
+  sus entregas una vez recibidas. `ScreenshotAttachments` cede las capturas directamente a ChatGPT, valida la sesión
+  antes de abrir el destino y elimina sus archivos temporales si el usuario interrumpe la preparación.
+- `PanelActionPrompts` liga a una generación la acción pendiente de permisos y la elección de contacto o aplicación.
+  `PanelConfirmations` conserva el borrador de consulta y la validación de su fuente. Una respuesta tardía queda
+  invalidada al cerrar el pedido. La edición y captura explícitas pueden continuar una elección pendiente.
+- `PendingRequestsPanel` permite reclamar un pedido guardado una vez. Si la sesión se invalida al copiar el audio,
+  conserva el pedido. Si el cierre ocurre después de reclamarlo y antes de iniciarlo, restaura su identidad y contenido.
+- `PanelWorkflows` presenta el estado del registro durable y conserva la revisión de un paso incierto.
+  `PanelTranscription` configura Gemini Live, Gemini Transcribe 1, Groq y Vosk para la pill y el orb sin duplicar la cadena.
+  `HomePanel` conserva el ciclo de vida del orb y el estado de Inicio.
+- `PanelDictationDelivery` conserva los destinos del dictado de los PR #288 y #289. El texto y el destinatario
+  pendientes pasan por la confirmación de WhatsApp personal. El dictado al agente reutiliza `InstinctChatPanel`.
+
+La instrumentación de Android y la medición del recorrido con micrófono, permisos del sistema, ChatGPT y Slack
+requieren un dispositivo. Las instrucciones administrativas para exigir los tres resultados en GitHub están
+documentadas en [protección de main](ANDROID-CI.md#protección-de-main).

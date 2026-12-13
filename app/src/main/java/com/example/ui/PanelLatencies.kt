@@ -19,6 +19,11 @@ internal class PanelLatencies(
     voiceLatencyStore.record(mapOf(stage to millis))
   }
 
+  fun recordTextInterpretation(millis: Long, timings: com.example.phone.InterpretationTimings) {
+    voiceLatencyStore.record(mapOf(VoiceLatencyStage.INTERPRETATION to millis,
+      VoiceLatencyStage.EXTERNAL_CALLS to timings.callCount().toLong()))
+  }
+
   /** Centro de salud: one complete voice request, from the end of speech to the result, by stage. Durations only. */
   fun recordVoiceLatency(
     latency: VoiceLatency, timings: com.example.phone.InterpretationTimings, local: com.example.speech.Transcription? = null,
