@@ -15,14 +15,16 @@ class AssistantRoutingTest {
 
   @Test fun anAgentAddressDoesNotOverrideProhibitionsOrCancellations() {
     val keywords = "fidelo\nequipo técnico"
-    val constrained = { text: String -> AssistantRouting.constrainedAgentRequest(text, keywords) }
-    assertEquals("no me molestes", constrained("FÍDELO no me molestes"))
-    assertEquals("No lo hagas", constrained("No lo hagas, EQUIPO—TÉCNICO"))
-    assertEquals("No, no bajes el volumen", constrained("No, Fidelo, no bajes el volumen"))
-    assertEquals("no abras Spotify, abrí YouTube", constrained("Fidelo, no abras Spotify, abrí YouTube"))
-    assertNull(constrained("Fidelo, explicame por qué no abre Spotify"))
-    assertNull(constrained("Activá No molestar, Fidelo"))
-    assertNull(constrained("Fidelo, no me molestes durante una hora"))
+    fun address(text: String) = AssistantRouting.address(text, keywords)
+    fun constrained(text: String) = AssistantRouting.Address.Panel(text, constrained = true)
+    assertEquals(constrained("no me molestes"), address("FÍDELO no me molestes"))
+    assertEquals(constrained("No lo hagas"), address("No lo hagas, EQUIPO—TÉCNICO"))
+    assertEquals(constrained("No, no bajes el volumen"), address("No, Fidelo, no bajes el volumen"))
+    assertEquals(constrained("no abras Spotify, abrí YouTube"), address("Fidelo, no abras Spotify, abrí YouTube"))
+    assertEquals(AssistantRouting.Address.Agent, address("Fidelo, explicame por qué no abre Spotify"))
+    assertEquals(AssistantRouting.Address.Agent, address("Activá No molestar, Fidelo"))
+    assertEquals(AssistantRouting.Address.Agent, address("Fidelo, no me molestes durante una hora"))
+    assertEquals(AssistantRouting.Address.Panel("¿Llueve?"), address("¿Llueve?"))
   }
 
   @Test fun weatherAliasesMatchCompleteRequestsAndKeepTheirAction() {

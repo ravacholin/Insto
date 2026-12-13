@@ -183,14 +183,23 @@ internal class ContextPanel(
 
   // ------------------------------------------------------------------ the request path
 
-  /** An image is on the panel: requests that are not phone actions must refer to what it shows. */
-  fun imageInView(): Boolean = image != null
+  sealed interface Request {
+    data class Resolved(val resolution: ReferenceResolver.Resolution) : Request
+    data object ImageNeedsReference : Request
+  }
+
+  /** An existing choice precedes a fresh reference. An image in view limits unrelated requests. */
+  suspend fun route(text: String, local: Boolean): Request? {
+    val resolution = choose(text) ?: resolve(text)
+    if (resolution != null) return Request.Resolved(resolution)
+    return Request.ImageNeedsReference.takeIf { image != null && !local }
+  }
 
   /**
    * A reference in [text] resolved, or null to let the usual path decide. In memory only (no disk, no network); if
    * an image is still being read and the request refers to it, waits for that reading (at most 10 s).
    */
-  suspend fun resolve(text: String): ReferenceResolver.Resolution? {
+  private suspend fun resolve(text: String): ReferenceResolver.Resolution? {
     if (!on) return null
     val reading = job?.isActive == true
     // Nothing in view and nothing kept: no reading at all, not even the marker's regex.
@@ -206,12 +215,36 @@ internal class ContextPanel(
   }
 
   /** «La primera», «2»: the answer to the pending question, or null (and the question is dropped). */
-  fun choose(text: String): ReferenceResolver.Resolution? {
+  private fun choose(text: String): ReferenceResolver.Resolution? {
     val question = pending ?: return null
     pending = null
     val index = PhoneCommandParser.choiceIndex(text) ?: return null
     return question.options.getOrNull(index)?.let { ReferenceResolver.choose(question, it, System.currentTimeMillis()) }
   }
+
+  /** Renders the Context parts of a resolution. A command is returned to the usual review path. */
+  fun present(resolution: ReferenceResolver.Resolution, review: (PhoneCommand) -> Unit, keepAudio: () -> Unit,
+    retain: (String) -> Unit) {
+    when (resolution) {
+      is ReferenceResolver.Resolution.Command -> {
+        used(resolution.entity, resolution.command)
+        review(resolution.command)
+      }
+      is ReferenceResolver.Resolution.Handoff -> showResolution(handoff(resolution))
+      is ReferenceResolver.Resolution.Ambiguous -> {
+        ask(resolution)
+        keepAudio()
+        showResolution(resolution.prompt)
+      }
+      is ReferenceResolver.Resolution.Missing -> {
+        unresolved()
+        retain(resolution.message)
+      }
+    }
+  }
+
+  private fun showResolution(message: String) =
+    setState(state().copy(mode = FloatingMode.IDLE, text = "", status = message, error = null))
 
   fun ask(question: ReferenceResolver.Resolution.Ambiguous) {
     pending = question

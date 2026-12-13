@@ -29,6 +29,17 @@ internal object AssistantRouting {
     return aliases(keywords).any { " $it " in words }
   }
 
+  sealed interface Address {
+    data object Agent : Address
+    data class Panel(val text: String, val constrained: Boolean = false) : Address
+  }
+
+  fun address(text: String, keywords: String): Address {
+    if (!goesToInstinct(text, keywords)) return Address.Panel(text)
+    val constrained = constraint(text, keywords) ?: return Address.Agent
+    return Address.Panel(constrained, constrained = true)
+  }
+
   private val word = Regex("[\\p{L}\\p{N}\\p{M}]+")
   private val addressSeparators = setOf(',', ':', ';', '.', '!', '¡', '—')
 
@@ -36,8 +47,7 @@ internal object AssistantRouting {
    * A keyword can name the agent in an instruction to cancel or forbid an action. Keep routing such requests locally,
    * including a bare address at either end of the phrase. The original text of every allowed delivery is preserved.
    */
-  fun constrainedAgentRequest(text: String, keywords: String): String? {
-    if (!goesToInstinct(text, keywords)) return null
+  private fun constraint(text: String, keywords: String): String? {
     fun constrained(body: String) = RequestSafetyPolicy.cancelsPending(body) ||
       RequestSafetyPolicy.prohibitionRefusal(body) != null || RequestSafetyPolicy.withoutProhibitions(body) != null
     val addresses = aliases(keywords)

@@ -137,3 +137,21 @@ presentado o de su admisión durable.
 - Un paso admitido por `WorkflowRunner.next()` reutiliza esa escritura cuando se despacha el mismo comando. Una
   sustitución sigue escribiéndose antes de ejecutar.
 - `ProactiveReceiver` usa el fondo compartido para los broadcasts. Conserva el plazo de finalización de `goAsync()`.
+
+### Enrutamiento e interpretación en la etapa 6
+
+La etapa parte de `8231630`, el merge del #285. `MainViewModel.kt` pasa de 3.810 a 3.398 líneas. El inventario
+determinista pasa de 2.806 a 2.811 casos y la baseline de `advisory` se mantiene vacía.
+
+- `RequestRoutingCoordinator` reúne la revisión de seguridad, la rectificación, la clasificación local y la precedencia
+  entre opciones, búsqueda, clima y contexto. Devuelve decisiones tipadas para la presentación, la interpretación
+  o la consulta al agente. Texto y voz usan la misma clasificación de la invocación explícita del agente.
+- `RequestContinuation` conserva el borrador y su aclaración en la sesión. Reutiliza el parser, la conversación
+  local y la revisión semántica para contestar un turno sobre el mismo pedido.
+- `PanelInterpreter` reutiliza `GeminiCoordinator`, las preferencias y el catálogo de accesos directos. Concentra
+  las métricas y el aprendizaje que dependen de una interpretación, su revisión y el resultado posterior.
+- `ContextPanel` resuelve y presenta las referencias. Las acciones obtenidas de una referencia pasan por la
+  confirmación habitual. La sugerencia de acción local que acompaña la elección del agente sigue ligada a la
+  generación de la sesión.
+- Las respuestas internas, la enseñanza de frases y las repeticiones habladas conservan sus recorridos locales.
+  El ViewModel coordina los cambios de interfaz y las confirmaciones y usa el ejecutor existente.
