@@ -15,6 +15,7 @@ import com.example.phone.PhoneCommandParser
 import com.example.phone.PhoneNumbers
 import com.example.phone.PhoneRoute
 import com.example.phone.RejectionReason
+import com.example.phone.ReplyLexicon
 import com.example.phone.RequestSafetyPolicy
 import com.example.phone.WorkflowSnapshot
 import com.example.phone.timedStage
@@ -43,36 +44,38 @@ internal class RequestRoutingCoordinator(
       return CapabilityHealthCommand.of(route?.command)
     }
 
-    fun queryReply(): Boolean? = when (normalized) {
-      "si", "dale", "confirmar", "confirmo", "ok" -> true
-      "no", "cancelar" -> false
-      else -> null
-    }
+    /** The reply to a query the panel is about to send ([ReplyLexicon]). */
+    fun queryReply(): Boolean? = ReplyLexicon.accepts(normalized)
 
-    fun reminderReply(): Boolean? = when (normalized) {
-      "si", "dale", "guardar", "guarda", "guardalo", "confirmar", "confirmo", "ok" -> true
-      "no", "cancelar", "cancela", "dejalo" -> false
-      else -> null
-    }
+    /** «Guardar» and «guardalo» say yes only to a reminder. */
+    fun reminderReply(): Boolean? = ReplyLexicon.accepts(normalized, extraYes = reminderYes)
 
-    fun cancelsWorkflow(pending: Pending): Boolean =
-      normalized in cancelWords || normalized == "no" && (pending.workflow != null || pending.hasAction)
+    /**
+     * The lexicon's «no» cancels while a plan or an action waits. «Cancelar», «cancelá», «dejalo» and «olvidalo» on
+     * their own cancel whatever waits, as always (an offer, a routine, an unlock).
+     */
+    fun cancelsWorkflow(pending: Pending): Boolean = ReplyLexicon.classify(normalized) == ReplyLexicon.Reply.NO &&
+      (normalized in cancelWords || pending.workflow != null || pending.hasAction)
 
+    /**
+     * A plan's confirmation, continuation or retry. «Listo», «continuar» and «verificado» continue only a plan already
+     * confirmed: they never confirm one.
+     */
     fun workflowReply(workflow: WorkflowSnapshot?): WorkflowReply? = when {
       workflow == null -> null
-      !workflow.confirmed && normalized in workflowYes -> WorkflowReply.CONFIRM
+      !workflow.confirmed && ReplyLexicon.classify(normalized, extraYes = workflowYes, excludeYes = workflowContinue) ==
+        ReplyLexicon.Reply.YES -> WorkflowReply.CONFIRM
       workflow.confirmed && normalized in workflowContinue -> WorkflowReply.CONTINUE
       normalized in workflowRetry -> WorkflowReply.RETRY
       else -> null
     }
 
-    fun actionReply(): Boolean? = when (normalized) {
-      "si", "si confirmo", "confirmo", "dale", "acepto" -> true
-      "no" -> false
-      else -> null
-    }
+    fun actionReply(): Boolean? = ReplyLexicon.accepts(normalized)
 
     fun isCorrection() = correctionLead.containsMatchIn(normalized)
+
+    /** «A la casa de mamá cómo llego»: a place and a question, a new request; never an answer to a draft. */
+    fun asksAnew() = !isCorrection() && placeQuestion.containsMatchIn(normalized)
   }
 
   data class Pending(
@@ -111,12 +114,34 @@ internal class RequestRoutingCoordinator(
 
   data class Correction(val edit: ActionCorrection, val historyId: String?)
 
+  /**
+   * The correction of the last action that [turn] asks for, or null. Pure: it changes nothing. The turn ends the last
+   * correctable action, whatever its exit, through [closingTurn].
+   */
   fun correction(turn: Turn, pending: Pending): Correction? {
     val previous = if (pending.hasAction || pending.workflow != null) null else correctable.current()
     val change = previous?.let { actionCorrections.parse(turn.text, it.command, correctable.elapsed() ?: 0) }
-    correctable.newRequest(isCorrection = change != null)
     if (change == null || previous == null) return null
     return Correction(change.copy(leaseId = previous.leaseId, timerId = previous.timerId), previous.historyId)
+  }
+
+  /** One panel turn in progress: [corrected] once it was resolved as a correction of the last action. */
+  class TurnScope internal constructor(internal val seen: CorrectableAction.Entry?) {
+    var corrected: Boolean = false
+  }
+
+  /**
+   * Runs one panel turn ([body]), typed or spoken. When it ends, by any exit (an early answer, a choice, a refusal, an
+   * error), the last correctable action ends unless the turn was its correction: «mejor a las 9» two turns later never
+   * corrects an old action. An action that ran during the turn is not touched: it is the new correctable one.
+   */
+  suspend fun <T> closingTurn(body: suspend (TurnScope) -> T): T {
+    val scope = TurnScope(correctable.snapshot())
+    try {
+      return body(scope)
+    } finally {
+      correctable.newRequest(isCorrection = scope.corrected, seen = scope.seen)
+    }
   }
 
   fun repeat(turn: Turn, pending: Pending, sharedContext: Boolean) =
@@ -159,7 +184,8 @@ internal class RequestRoutingCoordinator(
   fun classify(turn: Turn, local: PhoneRoute): Candidate {
     val search = parser.chatGptSearchQuery(turn.text, local)
     val fresh = search != null || local is PhoneRoute.Local || RequestSafetyPolicy.isQuestion(turn.text) ||
-      turn.text.trimStart().startsWith("¿") || freshLead.containsMatchIn(turn.normalized)
+      turn.text.trimStart().startsWith("¿") || freshLead.containsMatchIn(turn.normalized) ||
+      agentLead(turn.normalized)
     return Candidate(turn, local, search, fresh)
   }
 
@@ -230,10 +256,37 @@ internal class RequestRoutingCoordinator(
     private const val WORKFLOW_RUNNING = "Hay una secuencia en curso. Continuá o cancelala antes de iniciar otra acción."
     private const val CHOOSE_OPTION = "Elegí una de las opciones disponibles o decí cancelar."
     private val cancelWords = setOf("cancelar", "cancela", "dejalo", "olvidalo")
-    private val workflowYes = setOf("si", "dale", "ejecutar", "confirmar", "confirmo", "ok")
+    private val reminderYes = setOf("guardar", "guarda", "guardalo")
+    private val workflowYes = setOf("ejecutar")
     private val workflowContinue = setOf("continua", "continuar", "listo", "ya esta", "verificado", "omiti ese paso")
     private val workflowRetry = setOf("reintenta", "reintentar", "intenta de nuevo")
-    private val freshLead = Regex("^(?:que|como|por que|donde|cual|instinct|explica|conta|ayuda|necesito|quiero|abri|busca|pone|agenda|llama)\\b")
-    private val correctionLead = Regex("^(?:mejor|cambia|cambiale|que dure|durante|a las?|de la|el segundo|la segunda|el primero|la primera)\\b")
+    /**
+     * How a new request starts: a question, an explicit ask, a Rioplatense imperative (with or without its clitics) or
+     * the agent's name. A bare number or ordinal never matches: it stays a choice among the options.
+     */
+    private val freshLead = Regex("^(?:que|como|por que|donde|cual|cuanto|cuando|quien|dot|explica|conta|ayuda|necesito|" +
+      "quiero|abri|busca|pone|agenda|llama|" +
+      "manda(?:le|les|lo|la|me|selo|sela)?|avisa(?:le|les|me)?|deci(?:le|les|me)|escribi(?:le|les|me)|" +
+      "responde(?:le|les)|contesta(?:le|les)|recorda(?:me|le)|anota(?:me|lo|la)?|agrega(?:le|me|lo|la)?|" +
+      "saca(?:le|me|lo|la)?|prende(?:lo|la|me)?|apaga(?:lo|la|me)?|activa(?:lo|la|me)?|desactiva(?:lo|la)?|" +
+      "subi(?:le|lo|la|me)?|baja(?:le|lo|la|me)?|para(?:lo|la)|frena(?:lo|la)?|dicta(?:me|le)?)\\b|" +
+      // «Pará», «pará la música»; «para el martes» or «para las 9» answer a question instead.
+      "^para(?:$| (?:la (?:musica|alarma|cancion|radio)|el (?:temporizador|timer|cronometro|video|audio)|todo|de ))")
+
+    /** The agent's visible name, from memory only ([AgentIdentity.current]): no I/O on the main thread. */
+    private fun agentLead(normalized: String): Boolean {
+      val name = com.example.phone.AgentIdentity.current.takeIf { it != com.example.phone.AgentIdentity.LEGACY }
+        ?.let(PhoneCommandParser::normalize)?.takeIf { it.isNotBlank() } ?: return false
+      return normalized == name || normalized.startsWith("$name ")
+    }
+
+    /**
+     * A correction of what is pending. «A la/a las» only with a time of day: «a la noche», «a las 9» correct; «a la casa
+     * de mamá cómo llego» does not.
+     */
+    private val placeQuestion = Regex("^a (?:la|las|lo|los|el) .*\\b(?:como|donde|cuanto|cuando|que hora|por donde)\\b")
+    private val correctionLead = Regex("^(?:mejor|cambia|cambiale|que dure|durante|de la|el segundo|la segunda|" +
+      "el primero|la primera|al mediodia|a la (?:noche|tarde|manana|madrugada|siesta|medianoche|una)|" +
+      "a las (?:\\d|una|dos|tres|cuatro|cinco|seis|siete|ocho|nueve|diez|once|doce))\\b")
   }
 }

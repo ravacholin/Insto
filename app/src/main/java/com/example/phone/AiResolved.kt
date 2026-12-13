@@ -63,7 +63,7 @@ internal object AiResolved {
   }
 
   private val neverKept = setOf(
-    PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.TEXT_SHARE,
+    PlatformAction.CALL_DIRECT, PlatformAction.MESSAGE_SEND, PlatformAction.MESSAGE_REPLY, PlatformAction.TEXT_SHARE,
     PlatformAction.FILE_OPEN, PlatformAction.FILE_SEARCH, PlatformAction.FILE_SHARE, PlatformAction.FILE_RENAME,
     PlatformAction.FILE_COPY, PlatformAction.FILE_MOVE, PlatformAction.FILE_DELETE, PlatformAction.FILES_BROWSE,
     PlatformAction.CONTACT_SEARCH, PlatformAction.CONTACT_PHONES, PlatformAction.DIALER_OPEN,

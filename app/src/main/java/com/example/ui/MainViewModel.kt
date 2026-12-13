@@ -236,7 +236,7 @@ class MainViewModel @JvmOverloads constructor(
     { GeminiSettings(application).readKey() }, { GroqKeyStore(application).readValue() })
   private val dictationController = com.example.speech.DictationController(viewModelScope, floatingCapture,
     transcribe = { file -> this.audioTranscriber.transcribe(file) }, io = audioDispatcher,
-    rewriter = dictationRewriter::rewrite)
+    rewriter = dictationRewriter::rewrite, destinations = DictationDestinationMemory(application))
   val dictation: StateFlow<com.example.speech.DictationController.State> = dictationController.state
 
   /**
@@ -268,6 +268,154 @@ class MainViewModel @JvmOverloads constructor(
 
   /** «Deshacer»: the dictation's text before the last edit or «IA». */
   fun undoDictation() = dictationController.undo()
+
+  init {
+    // «Responder WhatsApp desde Insto»: read once off the main thread; the panel then reads it from memory.
+    viewModelScope.launch(Dispatchers.IO) { runCatching { com.example.phone.WhatsAppReplySettings.isEnabled(application) } }
+  }
+
+  /** «Mandar a…» waiting for a name: the dictation chosen for it ([chooseDictationDestination]). */
+  private var dictationRecipient: com.example.speech.DictationController.Delivery? = null
+  /** The dictation a WhatsApp send or reply came from: confirmed only while the card still shows that same text. */
+  private var dictationDelivery: com.example.speech.DictationController.Delivery? = null
+
+  /**
+   * A destination chip of the finished dictation (1.79.0): the text on the card now goes to WhatsApp (contact chosen
+   * and confirmed as always), to the notes, to the agent, or to the clipboard.
+   */
+  fun chooseDictationDestination(destination: com.example.speech.DictationController.Destination) {
+    if (destination != com.example.speech.DictationController.Destination.COPY &&
+      destination != com.example.speech.DictationController.Destination.SEND && !beginStructured()) {
+      floatingState.value = floatingState.value.copy(error = structuredBlock() ?: "Terminá lo que está en curso primero.", status = null)
+      return
+    }
+    val delivery = dictationController.choose(destination) ?: return
+    deliverDictation(delivery)
+  }
+
+  private fun deliverDictation(delivery: com.example.speech.DictationController.Delivery, name: String? = null) {
+    val app = getApplication<Application>()
+    when (delivery.destination) {
+      com.example.speech.DictationController.Destination.COPY -> {
+        app.getSystemService(android.content.ClipboardManager::class.java)
+          ?.setPrimaryClip(android.content.ClipData.newPlainText(app.getString(com.example.R.string.dictation_title), delivery.text))
+        android.widget.Toast.makeText(app, com.example.R.string.dictation_copied, android.widget.Toast.LENGTH_SHORT).show()
+      }
+      com.example.speech.DictationController.Destination.NOTE -> notesPanel.saveNote(delivery.text)
+      com.example.speech.DictationController.Destination.AGENT -> viewModelScope.launch {
+        // Like an explicit request to the agent: the same transport and outbox. Its answers stay in Slack.
+        com.example.phone.ActionRepeatMemory.markOther()
+        if (instinctChat.deliver(FloatingMode.IDLE) { com.example.phone.AgentTransport.current.send(app, delivery.text) })
+          sessions.transition(floatingGeneration, com.example.session.SessionState.COMPLETED)
+      }
+      com.example.speech.DictationController.Destination.SEND -> if (name == null) {
+        dictationRecipient = delivery
+        sessions.transition(floatingGeneration, com.example.session.SessionState.AWAITING_CLARIFICATION)
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, error = null,
+          status = "¿A quién se lo mando? Decí o escribí el nombre.")
+      } else {
+        val recipient = com.example.phone.ExtendedLocalIntents.whatsappRecipient(name)
+        if (recipient == null) {
+          floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null,
+            error = "Decime solo el nombre o el número de a quién se lo mando. No se envió nada.")
+          return
+        }
+        runDictationCommand(delivery, PhoneCommand.Platform(PlatformAction.MESSAGE_SEND, recipient, content = delivery.text))
+      }
+      com.example.speech.DictationController.Destination.REPLY -> {
+        val command = replyCommand(delivery.replyTo ?: return, delivery.text) ?: return
+        runDictationCommand(delivery, command)
+      }
+    }
+  }
+
+  private fun runDictationCommand(delivery: com.example.speech.DictationController.Delivery, command: PhoneCommand.Platform) {
+    dictationDelivery = delivery
+    runPhoneCommand(command)
+  }
+
+  /** A WhatsApp send or reply confirmed after its dictation changed (an edit, «IA», a new dictation): nothing goes. */
+  private fun staleDictationConfirmation(accept: Boolean): Boolean {
+    val delivery = dictationDelivery ?: return false
+    val pending = confirmation as? PhoneCommand.Platform
+    if (pending == null || pending.content != delivery.text) { dictationDelivery = null; return false }
+    if (!accept || dictationController.isCurrent(delivery)) return false
+    dictationDelivery = null
+    confirmation = null
+    floatingState.value = floatingState.value.copy(needsConfirmation = false, confirmHold = false, mode = FloatingMode.IDLE,
+      status = null, error = DICTATION_CHANGED)
+    sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
+    return true
+  }
+
+  /** «Respondele a X»: the command, or null with the reason on screen when X is not a person's name or number. */
+  private fun replyCommand(contact: String, body: String): PhoneCommand.Platform? {
+    val command = PhoneCommand.Platform(PlatformAction.MESSAGE_REPLY, contact.trim(), content = body.trim())
+    return runCatching { com.example.phone.PhoneCommandCodec.decode(com.example.phone.PhoneCommandCodec.encode(command)) as PhoneCommand.Platform }
+      .getOrElse {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null,
+          error = "No entendí a quién responderle. Decí el nombre, por ejemplo «respondele a Juan que sí».")
+        null
+      }
+  }
+
+  /**
+   * A turn about the finished dictation (1.79.0), on the phone only: the name «Mandar a…» asked for, or «mandáselo a
+   * X», «guardalo como nota», «mandáselo al Dot». Null when the turn is not about it.
+   */
+  private fun dictationTurn(text: String, turn: RequestRoutingCoordinator.Turn): Outcome? {
+    dictationRecipient?.let { delivery ->
+      dictationRecipient = null
+      if (com.example.phone.ReplyLexicon.classify(turn.normalized) == com.example.phone.ReplyLexicon.Reply.NO) {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = "No mandé el dictado.", error = null)
+        return Outcome.Handled
+      }
+      if (text.isBlank() || text.length > 60 || RequestSafetyPolicy.refusal(text) != null) return null
+      if (!dictationController.isCurrent(delivery)) {
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null, error = DICTATION_CHANGED)
+        return Outcome.Handled
+      }
+      deliverDictation(delivery, text.trim().trimEnd('.', '!'))
+      return Outcome.Handled
+    }
+    val state = dictationController.state.value
+    if (!state.choosable) return null
+    val agent = com.example.phone.AgentIdentity.current.takeIf { it != com.example.phone.AgentIdentity.LEGACY }
+    val order = com.example.speech.DictationVoice.parse(text, agent, replying = state.replyTo != null) ?: return null
+    val destination = when (order) {
+      is com.example.speech.DictationVoice.Order.Send -> com.example.speech.DictationController.Destination.SEND
+      com.example.speech.DictationVoice.Order.Note -> com.example.speech.DictationController.Destination.NOTE
+      com.example.speech.DictationVoice.Order.Agent -> com.example.speech.DictationController.Destination.AGENT
+      com.example.speech.DictationVoice.Order.Reply -> com.example.speech.DictationController.Destination.REPLY
+    }
+    val delivery = dictationController.choose(destination) ?: return null
+    deliverDictation(delivery, (order as? com.example.speech.DictationVoice.Order.Send)?.name)
+    return Outcome.Handled
+  }
+
+  /**
+   * «Respondele a X (que …)» (1.79.0), only with «Responder WhatsApp desde Insto» on. With a text, the reply goes to
+   * its confirmation; without one, the panel dictates it («Respuesta a X»).
+   */
+  private fun replyTurn(text: String): Outcome? {
+    val request = com.example.phone.WhatsAppReplyParser.route(text, com.example.phone.WhatsAppReplySettings.enabledNow) ?: return null
+    // «Decile a mamá que estoy llegando a casa» stays «Avisar cuándo llegás».
+    if ((phoneParser.parse(text) as? PhoneRoute.Local)?.command is PhoneCommand.Arrival) return null
+    val body = request.body
+    if (body != null) {
+      replyCommand(request.contact, body)?.let { runPhoneCommand(it) }
+      return Outcome.Handled
+    }
+    if (!dictationController.start(replyTo = request.contact)) {
+      floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null,
+        error = dictationController.state.value.error ?: "No pude abrir el micrófono para la respuesta.")
+      return Outcome.Handled
+    }
+    retainLocalAudio = false
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, text = "", error = null,
+      status = "Dictá la respuesta a ${request.contact}. Tocá el lápiz para terminar.")
+    return Outcome.Handled
+  }
   /** A voice request from the end of its capture to its transcript ([VoiceRequestProcessor]); the router stays here. */
   private val voiceRequests = VoiceRequestProcessor(floatingSession, liveTranscription, this.audioTranscriber, latencies,
     floatingState, monotonicClock, { geminiTranscriptionConfigured() }, { transcriptionHealthObserver })
@@ -1181,6 +1329,7 @@ class MainViewModel @JvmOverloads constructor(
 
   fun confirmFloatingAction(accept: Boolean, onDispatched: () -> Unit = {}) {
     pendingReminder?.let { draft -> resolveReminder(draft, accept); return }
+    if (staleDictationConfirmation(accept)) return
     if (chains.resolve(accept)) return
     if (notesPanel.resolveClear(accept)) return
     if (routinePanel.resolveDelete(accept)) return
@@ -1653,8 +1802,16 @@ class MainViewModel @JvmOverloads constructor(
   /** Another request or a closed panel: nothing held runs later. */
   private fun dropUnlock() = unlock.dropUnlock()
 
-  /** Presents the resolved turn or returns an explicit handoff to its caller. */
-  private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit, voice: Boolean = false): Outcome {
+  /**
+   * Presents the resolved turn or returns an explicit handoff to its caller. The one place where a panel turn, typed or
+   * spoken, ends: whatever its exit, the last correctable action ends unless the turn corrected it
+   * ([RequestRoutingCoordinator.closingTurn]).
+   */
+  private suspend fun routeFloatingRequest(text: String, onDispatched: () -> Unit, voice: Boolean = false): Outcome =
+    requestRouting.closingTurn { scope -> routeTurn(text, onDispatched, voice, scope) }
+
+  private suspend fun routeTurn(text: String, onDispatched: () -> Unit, voice: Boolean,
+    scope: RequestRoutingCoordinator.TurnScope): Outcome {
     // «¿Por qué?» (1.63.0): a new request, resolved on the phone until an AI provider is asked.
     traceRequest = com.example.phone.ActionTrace.request(text, com.example.phone.ActionTrace.Resolver.PHONE, floatingGeneration)
     retainLocalAudio = false
@@ -1679,6 +1836,7 @@ class MainViewModel @JvmOverloads constructor(
     }
     if (chains.answer(normalized)) return Outcome.Handled
     if (notesPanel.answer(text, normalized)) return Outcome.Handled
+    dictationTurn(text, turn)?.let { return it }
     if (workflowLoadError != null) {
       if (normalized in listOf("cancelar", "descartar")) { workflow.clear(); workflowLoadError = null }
       else { retainDecisionRequest(workflowLoadError + " Decí cancelar para descartar el registro dañado."); return Outcome.Handled }
@@ -1691,7 +1849,7 @@ class MainViewModel @JvmOverloads constructor(
       null -> Unit
     }
     if (!pending.hasAction && panelLocal.math(text)) return Outcome.Handled
-    requestRouting.correction(turn, pending)?.let { return runCorrection(it.edit, it.historyId, text) }
+    requestRouting.correction(turn, pending)?.let { scope.corrected = true; return runCorrection(it.edit, it.historyId, text) }
     val sharedContext = floatingState.value.sourceContext != null
     requestRouting.repeat(turn, pending, sharedContext)?.let {
       spokenRepeat.offer(it, ::confirmRepeat) { entries -> chains.offerRepeat(entries) }
@@ -1702,9 +1860,11 @@ class MainViewModel @JvmOverloads constructor(
       // «¿Y mañana?» after the weather or the agenda (1.40.0): with a context of the last 2 minutes, in memory only.
       when (val next = followUps.resolve(text)) {
         is com.example.phone.FollowUp.Weather -> { runPhoneCommand(next.command); return Outcome.Handled }
-        is com.example.phone.FollowUp.Request -> return routeFloatingRequest(next.text, onDispatched, voice)
+        is com.example.phone.FollowUp.Request -> return routeTurn(next.text, onDispatched, voice, scope)
         null -> Unit
       }
+      // «Respondele a Juan que sí» (1.79.0): only with its setting on; off, today's WhatsApp send reads it.
+      replyTurn(text)?.let { return it }
       // «Guardá eso como modo cine», «borrá la rutina modo cine» (1.48.0): the whole phrase, on the phone.
       if (routinePanel.handle(text)) return Outcome.Handled
       // «¿Qué podés hacer?» and «¿qué tengo puesto?» (1.44.0): the whole phrase only, on the phone.
@@ -1738,7 +1898,7 @@ class MainViewModel @JvmOverloads constructor(
     }) {
       is RequestRoutingCoordinator.Rectification.Reroute -> {
         if (rectification.cancelPending) cancelWorkflowState()
-        return routeFloatingRequest(rectification.order, onDispatched, voice && rectification.keepVoice)
+        return routeTurn(rectification.order, onDispatched, voice && rectification.keepVoice, scope)
       }
       is RequestRoutingCoordinator.Rectification.Retain -> { retainDecisionRequest(rectification.message); return Outcome.Handled }
       null -> Unit
@@ -3372,6 +3532,7 @@ class MainViewModel @JvmOverloads constructor(
   init { live.add(this) }
 
   companion object {
+    internal const val DICTATION_CHANGED = "El dictado cambió desde que elegiste el destino. Elegilo de nuevo; no se envió nada."
     /** How long a pause waits for the recorder to hand over the audio before the panel stops being busy. */
     /** A screenshot's request that could not reach ChatGPT: the query and the capture stay (1.75.0). */
     internal const val CHATGPT_MISSING =

@@ -100,7 +100,7 @@ object OutcomeSettling {
           p(Capability.SOUND_MODE, "modo de timbre leído en AudioManager", true, Retry.AUTOMATIC_ONCE)
         command.action in setOf(PlatformAction.DND_ON, PlatformAction.DND_OFF) ->
           p(Capability.DND, "filtro de interrupciones de Android", true, Retry.AUTOMATIC_ONCE)
-        command.action == PlatformAction.MESSAGE_SEND -> p(Capability.MESSAGE, "ninguna: el envío lo hace otra app", false, Retry.NEVER, needsUser = true)
+        command.action == PlatformAction.MESSAGE_SEND || command.action == PlatformAction.MESSAGE_REPLY -> p(Capability.MESSAGE, "ninguna: el envío lo hace otra app", false, Retry.NEVER, needsUser = true)
         command.action == PlatformAction.CALL_DIRECT -> p(Capability.CALL, "ninguna: la llamada la hace el marcador", false, Retry.NEVER)
         command.action in setOf(PlatformAction.CALENDAR_UPDATE, PlatformAction.CALENDAR_DELETE) ->
           p(Capability.CALENDAR, "fila del calendario", true, Retry.NEVER)

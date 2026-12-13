@@ -51,6 +51,10 @@ object UserCapabilityCatalog {
     ROUTINE,
     /** 1.58.0: a holiday question, read by [com.example.phone.HolidayQuestion.parse]. */
     HOLIDAYS,
+    /** 1.79.0: «respondele a X», read by [com.example.phone.WhatsAppReplyParser] (with its setting on). */
+    REPLY,
+    /** 1.79.0: where a finished dictation goes, read by [com.example.speech.DictationVoice]. */
+    DICTATION,
     /** Goes to the model: excluded from the parser test. */
     AI,
     /** Goes to Instinct: excluded from the parser test. */
@@ -104,7 +108,13 @@ object UserCapabilityCatalog {
       // 1.46.0: a draft with the time of arrival, reviewed on its card; nothing is sent without «Enviar».
       Capability("Avisar cuándo llegás", listOf("Avisale a Laura que llego", "Mandale a Juan a qué hora llego en colectivo",
         "Decile a mamá que estoy llegando a casa"), Requirement.LOCATION, accepts = { it is PhoneCommand.Arrival }),
-      Capability("Mensajes a tu agente por Slack", listOf("Instinct, ayudame a estudiar"), path = Path.INSTINCT),
+      // 1.79.0: from the person's live notification when «Responder WhatsApp desde Insto» is on; else WhatsApp as always.
+      Capability("Responder un WhatsApp", listOf("Respondele a Juan que sí, que llego a las 8", "Contestale a mamá",
+        "Decile a Juan que llego tarde"), Requirement.NOTIFICATION_ACCESS, Path.REPLY),
+      // 1.79.0: with a finished dictation on the panel.
+      Capability("Mandar o guardar un dictado", listOf("Mandáselo a Juan", "Guardalo como nota", "Mandáselo al Dot"),
+        path = Path.DICTATION),
+      Capability("Mensajes a tu agente por Slack", listOf("Dot, ayudame a estudiar"), path = Path.INSTINCT),
     )),
     Category("media", "Música y multimedia", "musica cancion canciones multimedia youtube spotify volumen reproducir pausar adelantar atrasar sonando escuchando", listOf(
       Capability("Buscar música", listOf("Poné música de Soda Stereo", "Buscá jazz en YouTube"),

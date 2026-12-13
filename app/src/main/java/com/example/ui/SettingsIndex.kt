@@ -17,6 +17,7 @@ object SettingsIndex {
 
   val sections: List<Section> = listOf(
     Section("whatsapp", "WhatsApp y puesta a punto", "Puesta en marcha", "whatsapp contacto fijado orbe audio grabar mantener permisos microfono todo listo puesta a punto"),
+    Section("whatsapp_reply", "Responder WhatsApp desde Insto", "Puesta en marcha", "responder contestar respuesta directa whatsapp notificacion respondele contestale decile privacidad"),
     Section("assistant", "Asistente predeterminado", "Puesta en marcha", "asistente predeterminado boton inicio mantener apretado rol android gesto digital panel flotante"),
     Section("panel", "Panel", "Puesta en marcha", "panel confirmar mantener apretado llamadas mensajes borrados"),
     Section("appearance", "Apariencia", "Puesta en marcha", "apariencia movimiento animaciones perfil carbon pure fluid kinetic vibracion tactil reducir movimiento"),
@@ -83,6 +84,7 @@ object SettingsIndex {
     Setting("reminders", "Recordatorios guardados", "avisos"),
     Setting("notes", "Listas", "super compras"),
     Setting("notes", "Notas sueltas", "anotar"),
+    Setting("whatsapp_reply", "Responder WhatsApp desde Insto", "respondele contestale respuesta directa"),
     Setting("contacts", "Apodos", "mama papa contador"),
     Setting("contacts", "Contactos elegidos", "recordar eleccion"),
     Setting("shortcuts", "Atajos de apps", "shortcuts"),

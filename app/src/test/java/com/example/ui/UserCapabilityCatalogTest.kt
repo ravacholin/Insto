@@ -50,6 +50,8 @@ class UserCapabilityCatalogTest {
     UserCapabilityCatalog.Path.CATALOG -> UserCapabilityCatalog.parseVoice(example) != null
     UserCapabilityCatalog.Path.NOW -> NowStrip.parseVoice(example)
     UserCapabilityCatalog.Path.HOLIDAYS -> com.example.phone.HolidayQuestion.parse(example) != null
+    UserCapabilityCatalog.Path.REPLY -> com.example.phone.WhatsAppReplyParser.parse(example) != null
+    UserCapabilityCatalog.Path.DICTATION -> com.example.speech.DictationVoice.parse(example) != null
     UserCapabilityCatalog.Path.SCENE -> SceneParser.parse(PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(example)),
       listOf(SceneParser.Entry("clase", setOf("clase")))) is PhoneRoute.Local
     UserCapabilityCatalog.Path.ROUTINE -> com.example.phone.RoutineVoice.request(example) is com.example.phone.RoutineVoiceRequest.Save
