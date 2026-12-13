@@ -95,7 +95,7 @@ class LocalRulesTest {
     assertNull(ShadowComparison.interpretation(pause, InterpretationResult.Plan(listOf(pause))))
     assertEquals(Verdict.DIFFER, ShadowComparison.interpretation(pause, InterpretationResult.Direct(PhoneCommand.Media(MediaOp.STOP))))
     assertEquals(Verdict.DIFFER, ShadowComparison.interpretation(pause, InterpretationResult.Clarification("¿Qué?", "action")))
-    assertEquals(Verdict.DIFFER, ShadowComparison.interpretation(pause, InterpretationResult.Query()))
+    assertEquals(Verdict.DIFFER, ShadowComparison.interpretation(pause, InterpretationResult.External()))
     assertEquals(Verdict.DIFFER, ShadowComparison.interpretation(pause, InterpretationResult.Rejected("no")))
     assertEquals(Verdict.NO_VERDICT, ShadowComparison.interpretation(pause,
       InterpretationResult.Failure(GeminiFailureKind.NETWORK, "sin red")))

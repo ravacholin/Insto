@@ -119,7 +119,11 @@ class LabSimulator(
     fun outcomeOf(result: InterpretationResult, now: Calendar): LabOutcome = when (result) {
       is InterpretationResult.Direct -> LabOutcome(decisionOf(listOf(result.command), now), listOf(result.command))
       is InterpretationResult.Plan -> LabOutcome(decisionOf(result.commands, now), result.commands)
-      is InterpretationResult.Query -> LabOutcome(LabDecision.INSTINCT)
+      is InterpretationResult.External -> LabOutcome(when {
+        result.mode == com.example.phone.DeliveryMode.CHOOSE -> LabDecision.DESTINATION
+        result.destination == com.example.phone.Destination.CHATGPT -> LabDecision.CHATGPT
+        else -> LabDecision.INSTINCT
+      })
       is InterpretationResult.Rejected -> LabOutcome(LabDecision.REJECTED)
       is InterpretationResult.Clarification, is InterpretationResult.Incomplete -> LabOutcome(LabDecision.CLARIFICATION)
       is InterpretationResult.Failure -> LabOutcome(LabDecision.FAILURE)

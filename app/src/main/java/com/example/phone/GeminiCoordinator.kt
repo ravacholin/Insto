@@ -48,6 +48,13 @@ class GeminiCoordinator(
   private val onTerminal: (InterpretationResult, Long) -> Unit = { _, _ -> },
   /** Local rules ([LocalRules]): only the ACTIVE ones resolve a request here; SHADOW ones are compared elsewhere. */
   private val localRules: List<LocalRules.Rule>? = null,
+  /** Thresholds for ChatGPT and the Dot; local actions keep [DecisionsPolicy]. */
+  private val externalPolicy: ExternalRoutingPolicy = ExternalRoutingPolicy(),
+  /**
+   * A destination the person authorized for this exact request ([DestinationPreferences]): consulted after learned
+   * phrases and rules, before any provider. It never overrides a safety refusal, a local action or an explicit address.
+   */
+  private val lookupDestination: suspend (InterpretationRequest) -> Destination? = { null },
 ) {
   /** Without [localRules], the registry with the rules the person activated in the Centro de salud ([ActivatedRules]). */
   private val activeRules: List<LocalRules.Rule>
@@ -127,6 +134,7 @@ class GeminiCoordinator(
     stage: (String) -> Unit,
   ): InterpretationResult {
     RequestSafetyPolicy.refusal(request.text)?.let { return it.asResult() }
+    mixedRequest(request)?.let { return it }
     val canDeferToInstinct = canDeferToInstinct(request, local)
     val indirectPhoneRequest = RequestSafetyPolicy.isIndirectPhoneRequest(request.text)
     val steps = ConversationSession.splitSteps(request.text)
@@ -188,8 +196,14 @@ class GeminiCoordinator(
             return InterpretationResult.Clarification(local.prompt, if (datedAlarm) "intent:alarm" else local.context)
           }
         }
-        PhoneRoute.Instinct -> if (PhoneCommandParser.isExplicitGeneralRequest(request.text) ||
-          canDeferToInstinct && RequestSafetyPolicy.isExplicitQuery(request.text)) return InterpretationResult.Query()
+        // «Instinct, …»: the agent's legacy address, sent whole as it always was.
+        PhoneRoute.Instinct -> if (legacyAgentAddress.containsMatchIn(PhoneCommandParser.normalize(request.text)))
+          return InterpretationResult.External.recognized(Destination.DOT, DestinationBasis.EXPLICIT)
+          // An unequivocal general request («¿cómo se prende la linterna?», «escribime un cuento…») needs no model.
+          else if (PhoneCommandParser.isExplicitGeneralRequest(request.text) ||
+            canDeferToInstinct && RequestSafetyPolicy.isExplicitQuery(request.text))
+            return InterpretationResult.External.recognized(
+              DestinationCues.recognized(request.text) ?: Destination.CHATGPT, DestinationBasis.LOCAL_RULE)
         else -> Unit
       }
     }
@@ -197,21 +211,28 @@ class GeminiCoordinator(
     if (isSingleNewTurn && (local == PhoneRoute.Instinct || local is PhoneRoute.Unsupported && local.recoverable))
       activeRules.takeIf { it.isNotEmpty() }?.let { rules -> LocalRules.active(request, rules)?.let { return it } }
     learnedOrContextual(request, local, isSingleNewTurn)?.let { return it }
+    if (isSingleNewTurn && request.sourceContext == null && canGoExternal(request, local, steps)) {
+      // A destination the person taught (precedence 6), then unequivocal local readings (precedence 7).
+      lookupDestination(request)?.let {
+        currentCoroutineContext().ensureActive()
+        return InterpretationResult.External.recognized(it, DestinationBasis.LEARNED)
+      }
+      DestinationCues.recognized(request.text)?.let {
+        return InterpretationResult.External.recognized(it, DestinationBasis.LOCAL_RULE)
+      }
+    }
     // Without Internet only what the phone resolves by itself remains; a query still goes on, so the caller can say
     // that it needs Internet instead of sending it.
     if (!online()) return when (local) {
       is PhoneRoute.Local -> if (isSingleNewTurn) InterpretationResult.Direct(local.command)
         else InterpretationResult.Rejected(OFFLINE_MESSAGE, RejectionReason.UNAVAILABLE)
       PhoneRoute.Instinct -> if (request.draft != null) InterpretationResult.Incomplete(request.draft, OFFLINE_MESSAGE)
-        else InterpretationResult.Query()
+        else InterpretationResult.External.undecided(ExternalReason.OFFLINE)
       is PhoneRoute.Clarify -> InterpretationResult.Clarification(local.prompt, local.context)
       is PhoneRoute.Unsupported -> InterpretationResult.Rejected(if (local.recoverable) OFFLINE_MESSAGE else local.message,
         if (local.recoverable) RejectionReason.UNAVAILABLE else local.reason)
       PhoneRoute.Cancel -> InterpretationResult.Rejected("Pedido cancelado.", RejectionReason.CANCELLED)
     }
-    // A general-knowledge question needs no classifier: it goes to Instinct as any query would (see OpenQuestionFilter).
-    if (isSingleNewTurn && local == PhoneRoute.Instinct && request.sourceContext == null && canDeferToInstinct &&
-      router.isEnabled() && OpenQuestionFilter.matches(request.text)) return InterpretationResult.Query()
     if (isSingleNewTurn && local == PhoneRoute.Instinct && resolveShortcutWithDecisions != null && ShortcutResolver.explicitTarget(request.text) != null) {
       return when (val route = timedStage(InterpretationStage.DECISIONS) { resolveShortcutWithDecisions.invoke(request.text) }) {
         is PhoneRoute.Local -> InterpretationResult.Direct(route.command)
@@ -228,7 +249,8 @@ class GeminiCoordinator(
         request.draft != null -> InterpretationResult.Incomplete(request.draft)
         indirectPhoneRequest -> InterpretationResult.Rejected("Indicá la acción concreta del teléfono. En IA podés activar Gemini para interpretar pedidos menos directos.", RejectionReason.NOT_UNDERSTOOD)
         steps.size > 1 -> InterpretationResult.Rejected("No pude interpretar todos los pasos del pedido")
-        else -> InterpretationResult.Query()
+        // Nothing classifies it (automatic routing or Decisions off): the person chooses the destination.
+        else -> InterpretationResult.External.undecided(ExternalReason.UNCLASSIFIED)
       }
       is PhoneRoute.Clarify -> InterpretationResult.Clarification(local.prompt, local.context)
       is PhoneRoute.Unsupported -> InterpretationResult.Rejected(local.message, local.reason)
@@ -275,6 +297,9 @@ class GeminiCoordinator(
             if (error.kind == GeminiFailureKind.INVALID_REQUEST && error.operationalCode != HealthCode.HTTP_REQUEST_REJECTED) throw error
             return@withTimeoutOrNull interpretWithFallback(request, local, steps, stage, error.asFailure(), speculative)
           }
+          // ChatGPT, the Dot, ambiguity and unsupported come from the same classification: never a second call.
+          if (decision.choice in ExternalChoices.ids)
+            return@withTimeoutOrNull external(decision, request, local, steps, stage, speculative)
           val simpleTurn = isSingleNewTurn && request.sourceContext == null &&
             !RequestSafetyPolicy.fixedActionHasExtraParameters(request.text)
           var verifiedByGroq = false
@@ -283,7 +308,8 @@ class GeminiCoordinator(
               if (router.policy.hasAffirmativeSafety(decision) && fallback != null && !canDeferToInstinct) {
                 return@withTimeoutOrNull interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative)
               }
-              if (canDeferToInstinct) return@withTimeoutOrNull InterpretationResult.Query()
+              if (canDeferToInstinct)
+                return@withTimeoutOrNull InterpretationResult.External.undecided(ExternalReason.LOW_CONFIDENCE)
               return@withTimeoutOrNull InterpretationResult.Rejected(invalidDecision().message)
             }
             DecisionAction.VERIFY -> {
@@ -315,8 +341,6 @@ class GeminiCoordinator(
             DecisionAction.ACCEPT -> Unit
           }
           currentCoroutineContext().ensureActive()
-          if (request.draft == null && decision.choice in setOf("instinct", "unsupported"))
-            router.recoverSearch(request.text)?.let { return@withTimeoutOrNull InterpretationResult.Direct(it.command) }
           if (request.draft == null && steps.size > 1 && decision.choice != "workflow")
             return@withTimeoutOrNull InterpretationResult.Rejected("No pude interpretar todos los pasos del pedido")
           if (request.draft == null && router.hasIntent(decision.choice)) {
@@ -333,12 +357,6 @@ class GeminiCoordinator(
             }
           }
           when {
-            decision.choice == "unsupported" && canDeferToInstinct -> InterpretationResult.Query()
-            decision.choice == "unsupported" && fallback != null ->
-              interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative)
-            decision.choice == "instinct" -> if (request.draft != null || local != PhoneRoute.Instinct || indirectPhoneRequest)
-              InterpretationResult.Rejected("Hay un pedido del teléfono pendiente. Completalo o cancelalo; no se envió a ${AgentIdentity.current}.", RejectionReason.BLOCKING_CONDITION)
-              else InterpretationResult.Query()
             decision.choice in CapabilityCatalog.fixed && request.draft == null -> {
               if (RequestSafetyPolicy.fixedActionHasExtraParameters(request.text) || RequestSafetyPolicy.isQuestion(request.text)) InterpretationResult.Rejected("La acción simple no representa todos los datos del pedido. No se ejecutó ni se envió.")
               else {
@@ -349,7 +367,7 @@ class GeminiCoordinator(
             decision.choice in CapabilityCatalog.parameterChoices || decision.choice in setOf("app_open", "spotify") -> {
               resolveStructured(request, local, steps, stage, decision.choice, speculative, prefetched)
             }
-            else -> if (canDeferToInstinct && !verifiedByGroq) InterpretationResult.Query()
+            else -> if (canDeferToInstinct && !verifiedByGroq) InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS)
               else InterpretationResult.Rejected("Ese pedido no está disponible o tiene restricciones no admitidas. No se ejecutó ni se envió.", RejectionReason.UNAVAILABLE)
           }
         } finally {
@@ -425,30 +443,91 @@ class GeminiCoordinator(
     return null
   }
 
-  /**
-   * Whether the Instinct choice may be shown before any provider answers: a new, single general request the phone
-   * did not recognize ([canDeferToInstinct]: the requests that go to Instinct today when no provider turns them into
-   * a phone action) that no safety refusal, learned phrase or structure, or operational context resolves on the
-   * phone. Those stay on the usual path, so they keep running, asking or refusing as before.
-   * Reads only local stores; never calls a provider.
-   */
-  suspend fun offersInstinctEarly(request: InterpretationRequest, local: PhoneRoute): Boolean {
-    if (!canDeferToInstinct(request, local) || request.sourceContext != null) return false
-    if (RequestSafetyPolicy.refusal(request.text) != null) return false
-    // Already answered without a provider (see interpretUnchecked): the card shows at once on the usual path.
-    if (!router.isEnabled() || PhoneCommandParser.isExplicitGeneralRequest(request.text) ||
-      RequestSafetyPolicy.isExplicitQuery(request.text) || OpenQuestionFilter.matches(request.text) ||
-      !router.needsDecision(request.text, local)) return false
-    val steps = ConversationSession.splitSteps(request.text)
-      .let { if (operationalContext != null) OperationalContext.withoutDiscourseLead(it) else it }
-    return learnedOrContextual(request, local, isSingleNewTurn = steps.size == 1) == null
-  }
-
   companion object {
     /** A request the phone cannot resolve by itself, while a local transcription has no Internet. */
     const val OFFLINE_MESSAGE = "Para eso hace falta Internet. El audio se conserva para reintentar."
     /** The whole interpretation with providers, from the first request to the last answer. */
     private const val TOTAL_MILLIS = 12_000L
+    private val legacyAgentAddress = Regex("^instinct\\b")
+    const val MIXED_MESSAGE = "El pedido mezcla una acción del teléfono con una consulta o una tarea. No se ejecutó ni se " +
+      "envió nada: pedilo en dos partes."
+    const val PENDING_PHONE_MESSAGE = "Hay un pedido del teléfono pendiente. Completalo o cancelalo; no se envió a otro destino."
+  }
+
+  /**
+   * «Bajá el volumen y revisá mis correos»: a phone step joined to an unequivocal query or task. Nothing runs
+   * partially and nothing is delegated whole (docs/ENRUTAMIENTO-SEMANTICO.md).
+   */
+  private val mixedBreak = Regex("\\s*(?:[,;]\\s*(?:y\\s+)?(?:despu[eé]s\\s+|luego\\s+)?|\\s+y\\s+(?:despu[eé]s\\s+|luego\\s+)?|\\s+(?:despu[eé]s|luego)\\s+)",
+    RegexOption.IGNORE_CASE)
+
+  private fun mixedRequest(request: InterpretationRequest): InterpretationResult? {
+    if (request.draft != null) return null
+    // The step splitter only cuts before verbs the phone knows; «bajá el volumen y revisá mis correos» also splits
+    // before a ChatGPT or Dot request.
+    val steps = ConversationSession.splitSteps(request.text).flatMap { step ->
+      step.split(mixedBreak).map(String::trim).filter(String::isNotEmpty)
+    }
+    if (steps.size < 2) return null
+    val parser = PhoneCommandParser { request.now }
+    val phone = steps.any { step ->
+      val route = parser.parse(step)
+      (route is PhoneRoute.Local || route is PhoneRoute.Clarify) && !DestinationCues.futureTask(step) &&
+        RequestSafetyPolicy.startsAction(PhoneCommandParser.normalize(step))
+    }
+    val external = steps.any { DestinationCues.recognized(it) != null || DestinationCues.explicit(it) != null }
+    return if (phone && external) InterpretationResult.Rejected(MIXED_MESSAGE, RejectionReason.MIXED) else null
+  }
+
+  /**
+   * Whether a request may leave for ChatGPT or the Dot: new, not a phone order (no step the local grammar reads as
+   * one), no draft pending, not an indirect phone request («avisame en 10 minutos»).
+   */
+  private fun canGoExternal(request: InterpretationRequest, local: PhoneRoute, steps: List<String>): Boolean {
+    if (request.draft != null || local != PhoneRoute.Instinct || RequestSafetyPolicy.isIndirectPhoneRequest(request.text)) return false
+    if (steps.size == 1) return true
+    val parser = PhoneCommandParser { request.now }
+    return steps.none { val route = parser.parse(it); route is PhoneRoute.Local || route is PhoneRoute.Clarify }
+  }
+
+  /** A Decisions answer outside the local catalogue ([ExternalChoices]). */
+  private suspend fun external(
+    decision: SemanticDecision, request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
+    stage: (String) -> Unit, speculative: Speculative?,
+  ): InterpretationResult {
+    currentCoroutineContext().ensureActive()
+    // A search the local grammar can still run («buscá en YouTube…»), as before for queries and unsupported requests.
+    if (request.draft == null && decision.choice != ExternalChoices.AMBIGUOUS)
+      router.recoverSearch(request.text)?.let { return InterpretationResult.Direct(it.command) }
+    val open = canGoExternal(request, local, steps)
+    val confidence = minOf(decision.probability, decision.confidence)
+    return when (decision.choice) {
+      ExternalChoices.UNSUPPORTED -> when {
+        !open && fallback != null && router.policy.hasAffirmativeSafety(decision) ->
+          interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative)
+        // A plain question nobody can execute is still a question: it is kept for the person to send, never lost.
+        canDeferToInstinct(request, local) ->
+          InterpretationResult.External(null, DeliveryMode.CHOOSE, DestinationBasis.DECISIONS, confidence, ExternalReason.AMBIGUOUS)
+        else -> InterpretationResult.Rejected(
+          "Eso no es algo que Insto pueda hacer así. No se ejecutó ni se envió.", RejectionReason.UNAVAILABLE)
+      }
+      ExternalChoices.AMBIGUOUS -> when {
+        request.draft != null -> InterpretationResult.Incomplete(request.draft)
+        open -> InterpretationResult.External(null, DeliveryMode.CHOOSE, DestinationBasis.DECISIONS, confidence, ExternalReason.AMBIGUOUS)
+        steps.size > 1 -> InterpretationResult.Rejected(MIXED_MESSAGE, RejectionReason.MIXED)
+        else -> InterpretationResult.Rejected("No pude saber qué querés hacer. Revisá el pedido.")
+      }
+      else -> {
+        if (!open) return if (request.draft != null || local != PhoneRoute.Instinct ||
+          RequestSafetyPolicy.isIndirectPhoneRequest(request.text))
+          InterpretationResult.Rejected(PENDING_PHONE_MESSAGE, RejectionReason.BLOCKING_CONDITION)
+        else InterpretationResult.Rejected(MIXED_MESSAGE, RejectionReason.MIXED)
+        val verdict = externalPolicy.decide(decision)
+        val destination = ExternalChoices.destination(decision.choice)
+        if (destination == null) InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS)
+        else InterpretationResult.External(destination, verdict.mode, DestinationBasis.DECISIONS, confidence, verdict.reason)
+      }
+    }
   }
 
   private suspend fun classify(request: InterpretationRequest, attempt: CircuitAttempt): SemanticDecision {
@@ -565,9 +644,6 @@ class GeminiCoordinator(
     }
     val validated = when {
       result is InterpretationResult.Failure -> unavailableRoute(request, local, result)
-      result is InterpretationResult.Query && choice == null && request.draft == null &&
-        local == PhoneRoute.Instinct && steps.size == 1 && !RequestSafetyPolicy.isIndirectPhoneRequest(request.text) &&
-        !canDeferToInstinct(request, local) -> InterpretationResult.Query(needsConfirmation = true)
       else -> validateProposal(request, local, steps, result, choice)
     }
     currentCoroutineContext()[FallbackTiming]?.millis = (System.nanoTime() - started) / 1_000_000
@@ -579,8 +655,10 @@ class GeminiCoordinator(
     request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
     result: InterpretationResult, choice: String?,
   ): InterpretationResult {
-    if (result is InterpretationResult.Query) return if (canDeferToInstinct(request, local))
-      InterpretationResult.Query()
+    // A fallback provider's destination has no calibrated probability: at most a suggestion to confirm.
+    if (result is InterpretationResult.External) return if (choice == null && canGoExternal(request, local, steps))
+      if (result.destination != null) result.copy(mode = DeliveryMode.CONFIRM, basis = DestinationBasis.FALLBACK,
+        reason = ExternalReason.FALLBACK) else result
     else InterpretationResult.Rejected("El intérprete no identificó una acción válida del teléfono. Revisá la acción y los datos.")
     val commands = (result as? InterpretationResult.Plan)?.commands
     val drafts = when (result) {
@@ -606,7 +684,7 @@ class GeminiCoordinator(
     val matches = commands?.getOrNull(index)?.let { CapabilityCatalog.accepts(choice, it) }
       ?: drafts?.getOrNull(index)?.let { CapabilityCatalog.acceptsDraft(choice, it) } ?: false
     return if (matches) result
-    else if (canDeferToInstinct(request, local)) InterpretationResult.Query()
+    else if (canDeferToInstinct(request, local)) InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS)
     else InterpretationResult.Rejected("La clasificación y los datos no coinciden. Revisá el pedido.")
   }
 
@@ -661,7 +739,9 @@ class GeminiCoordinator(
     unavailableRoute(request, local, InterpretationResult.Failure(kind, message))
 
   private fun unavailableRoute(request: InterpretationRequest, local: PhoneRoute, failure: InterpretationResult.Failure): InterpretationResult =
-    if (canDeferToInstinct(request, local)) InterpretationResult.Query(failure = failure)
+    // A technical failure never delivers anywhere: the request stays for a manual decision.
+    if (canDeferToInstinct(request, local))
+      InterpretationResult.External.undecided(ExternalReason.TECHNICAL_FAILURE, failure)
     else if (request.draft != null) InterpretationResult.Incomplete(request.draft, failure.message, failure = failure)
     else failure
 
@@ -676,7 +756,7 @@ class GeminiCoordinator(
     } ?: throw DecisionException("Interpretation timeout", GeminiFailureKind.TIMEOUT)
     currentCoroutineContext().ensureActive()
     return when (result) {
-      is InterpretationResult.Query -> if (request.draft == null) InterpretationResult.Query()
+      is InterpretationResult.External -> if (request.draft == null) result
         else InterpretationResult.Rejected("Hay un pedido pendiente. Completalo o cancelalo antes de enviar una consulta.", RejectionReason.BLOCKING_CONDITION)
       is InterpretationResult.Plan -> {
         require(result.commands.size in 1..10)

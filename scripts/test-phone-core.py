@@ -135,7 +135,7 @@ def main():
              "ClockTime", "CommandDuration", "HybridPhoneRouter", "GeminiDecisionsClient", "GroqIntentVerifier", "StructuredCommandClient",
              "ConversationSession", "WorkflowRunner", "TemporaryModePolicy", "MediaSessionPolicy",
              "GeminiSetupPolicy", "StopwatchUiPolicy", "NativeIntentSpec", "ContactSelection", "ProviderHttp", "ProviderCircuit", "GeminiTransport", "CapabilityCatalog", "InstinctCapabilities", "InstinctPlan", "InstinctStructuredPlan",
-             "DecisionsPolicy", "DecisionsCircuitBreaker", "Interpretation", "CommandDraft", "RequestSafetyPolicy", "GeminiCoordinator", "EarlyInstinctChoice", "GeminiDiagnostics", "InterpretationTimings", "LocalCounters", "OpenQuestionFilter",
+             "DecisionsPolicy", "DecisionsCircuitBreaker", "Interpretation", "CommandDraft", "RequestSafetyPolicy", "GeminiCoordinator", "ExternalRouting", "DestinationCues", "DestinationPreferences", "GeminiDiagnostics", "InterpretationTimings", "LocalCounters", "OpenQuestionFilter",
              "LocalIntentRegistry", "LocalIntentPhrases", "ExtendedLocalIntents", "NativeActionParameters",
              "DocumentNamePolicy", "ConfiguredRoutineStore", "PhrasePatterns", "OperationalContext",
              "PhraseCanonicalizer", "LearnedPhraseIndex", "WeatherIntentParser", "AssistantRouting", "SemanticCommandGuard", "InstinctProposals",

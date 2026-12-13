@@ -65,13 +65,13 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
       when (inspection.text) {
         ChatGptComposer.Text.OTHER -> {
           // Something else is in the box (an earlier draft, a reworded text): never overwritten, never sent.
-          if (ChatGptHandoff.end(pending.id)) toast(Messages.OTHER_TEXT)
+          if (ChatGptHandoff.end(pending.id)) finish(pending, ChatGptHandoff.Outcome.OTHER_TEXT)
           return false
         }
         ChatGptComposer.Text.EMPTY -> {
           if (pending.textWritten) {
             // Written once and gone again: uncertain. Not written a second time.
-            if (ChatGptHandoff.end(pending.id)) toast(Messages.NOT_WRITTEN)
+            if (ChatGptHandoff.end(pending.id)) finish(pending, ChatGptHandoff.Outcome.NOT_WRITTEN)
             return false
           }
           if (pending.composerSeenAt == 0L) { pending.composerSeenAt = now; return true }
@@ -82,7 +82,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, pending.text)
           }
           if (!live[composer].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)) {
-            if (ChatGptHandoff.end(pending.id)) toast(Messages.NOT_WRITTEN)
+            if (ChatGptHandoff.end(pending.id)) finish(pending, ChatGptHandoff.Outcome.NOT_WRITTEN)
             return false
           }
           return true
@@ -91,16 +91,16 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
           pending.placed = true
           if (pending.matchedAt == 0L) pending.matchedAt = now
           if (!pending.autoSend) {
-            if (ChatGptHandoff.end(pending.id)) toast(Messages.PREPARED)
+            if (ChatGptHandoff.end(pending.id)) finish(pending, ChatGptHandoff.Outcome.PREPARED)
             return false
           }
-          if (inspection.readyToSend) {
+          if (inspection.readyToSend(pending.requiresImage)) {
             send(pending, live[inspection.send!!])
             return false
           }
           // The image may still be uploading (Send disabled): wait a little, then leave it for the person.
           if (now - pending.matchedAt >= READY_WAIT_MS) {
-            if (ChatGptHandoff.end(pending.id)) toast(Messages.PREPARED)
+            if (ChatGptHandoff.end(pending.id)) finish(pending, ChatGptHandoff.Outcome.PREPARED)
             return false
           }
           return true
@@ -115,7 +115,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
     // Ended first: whatever happens next, this handoff never taps again.
     if (!ChatGptHandoff.end(pending.id)) return
     if (!button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-      toast(Messages.PREPARED)
+      finish(pending, ChatGptHandoff.Outcome.PREPARED)
       return
     }
     handler.postDelayed({
@@ -129,13 +129,26 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
           live.forEach { runCatching { it.recycle() } }
         }
       }.getOrNull()
-      if (sent != true) toast(Messages.UNCONFIRMED)
+      if (sent == true) ChatGptHandoff.report(ChatGptHandoff.Outcome.SENT, !pending.requiresImage)
+      else finish(pending, ChatGptHandoff.Outcome.UNCONFIRMED)
     }, CONFIRM_MS)
   }
 
   private fun giveUp(pending: ChatGptHandoff.Pending) {
     if (!ChatGptHandoff.end(pending.id)) return
-    if (pending.placed) toast(Messages.PREPARED) else toast(Messages.NOT_WRITTEN)
+    finish(pending, if (pending.placed) ChatGptHandoff.Outcome.PREPARED else ChatGptHandoff.Outcome.NOT_WRITTEN)
+  }
+
+  /** Tells the person how it ended (never «enviada» unless verified) and reports it for diagnostics. */
+  private fun finish(pending: ChatGptHandoff.Pending, outcome: ChatGptHandoff.Outcome) {
+    ChatGptHandoff.report(outcome, !pending.requiresImage)
+    toast(when (outcome) {
+      ChatGptHandoff.Outcome.PREPARED -> Messages.PREPARED
+      ChatGptHandoff.Outcome.NOT_WRITTEN -> Messages.NOT_WRITTEN
+      ChatGptHandoff.Outcome.OTHER_TEXT -> Messages.OTHER_TEXT
+      ChatGptHandoff.Outcome.UNCONFIRMED -> Messages.UNCONFIRMED
+      ChatGptHandoff.Outcome.SENT -> return
+    })
   }
 
   /** The focused application window, only when it is ChatGPT's (the keyboard may own the active window). */

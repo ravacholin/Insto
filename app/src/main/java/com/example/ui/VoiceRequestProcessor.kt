@@ -70,7 +70,7 @@ internal class VoiceRequestProcessor(
     session.paused = false
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null,
       status = if (screenshot) "Transcribiendo…" else "Interpretando tu audio…", needsGroqKey = false,
-      voiceLatency = latency, instinctChoice = null, instinctChecking = false)
+      voiceLatency = latency, instinctChoice = null)
     session.job = scope.launch {
       val health = CapabilityHealthRuntime.current()
       val request = Request(generation, speculation, streamed, manualCut, latency, started, health, health?.localRef(generation))

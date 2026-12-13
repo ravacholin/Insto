@@ -6,7 +6,7 @@ import org.junit.Test
 
 @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class GeneralQueryRoutingRegressionTest {
-  @Test fun questionsWithCuandoOrSiReachInstinctWithoutConfirmation() = runTest {
+  @Test fun questionsWithCuandoOrSiStayAvailableForTheirDestination() = runTest {
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier {
       SemanticDecision("unsupported", .99, .99, .99, .99)
     }), StructuredCommandExtractor { error("No extraction") })
@@ -19,20 +19,24 @@ class GeneralQueryRoutingRegressionTest {
       "Qué pasa si no llueve mañana",
       "Dónde puedo ver cuándo juega Boca",
     )) {
-      assertEquals(text, InterpretationResult.Query(), coordinator.interpret(InterpretationRequest(text), PhoneCommandParser().parse(text)))
+      // «unsupported» for a plain question never loses it: it is kept for the person to send, never delivered alone.
+      val result = coordinator.interpret(InterpretationRequest(text), PhoneCommandParser().parse(text)) as InterpretationResult.External
+      if (result.basis == DestinationBasis.LOCAL_RULE) assertEquals(text, InterpretationResult.External.recognized(Destination.CHATGPT, DestinationBasis.LOCAL_RULE), result)
+      else assertEquals(text, InterpretationResult.External(null, DeliveryMode.CHOOSE, DestinationBasis.DECISIONS, .99, ExternalReason.AMBIGUOUS), result)
     }
   }
 
   @Test fun unavailableDecisionsDoesNotAddConfirmationToAnUnmatchedQuery() = runTest {
     val extractor = object : StructuredCommandExtractor {
       override suspend fun extract(text: String): List<PhoneCommand> = error("Typed boundary")
-      override suspend fun interpret(request: InterpretationRequest) = InterpretationResult.Query()
+      override suspend fun interpret(request: InterpretationRequest) = InterpretationResult.External(com.example.phone.Destination.CHATGPT)
     }
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier {
       throw DecisionException("unavailable", GeminiFailureKind.UNAVAILABLE)
     }), StructuredCommandExtractor { error("Gemini extraction") }, fallback = extractor)
-    assertEquals(InterpretationResult.Query(), coordinator.interpret(
-      InterpretationRequest("ayudame a estudiar"), PhoneRoute.Instinct))
+    // The fallback's destination is only a suggestion to confirm.
+    assertEquals(InterpretationResult.External(Destination.CHATGPT, DeliveryMode.CONFIRM, DestinationBasis.FALLBACK, reason = ExternalReason.FALLBACK),
+      coordinator.interpret(InterpretationRequest("ayudame a estudiar"), PhoneRoute.Instinct))
   }
 
   @Test fun questionsDoNotReplaceNativeBatteryQueriesOrAuthorizeConditionalActions() = runTest {

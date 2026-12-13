@@ -39,7 +39,7 @@ class GeminiTransportTest {
       }
       val client = StructuredCommandClient({ "key" }, http)
       val result = runCatching { client.interpret(InterpretationRequest("pedido")) }
-      assertEquals(retries || status == 200, result.getOrNull() is InterpretationResult.Query)
+      assertEquals(retries || status == 200, result.getOrNull() is InterpretationResult.External)
       val expected = listOf("/v1beta/models/gemini-3.5-flash-lite:generateContent")
       assertEquals(if (retries) expected + "/v1beta/models/gemini-3.1-flash-lite:generateContent" else expected,
         http.exchanges.map { it.path })
@@ -232,7 +232,7 @@ class GeminiTransportTest {
       """{"kind":"plan","steps":[{"id":"s1","command":{"type":"timer","seconds":600}}]}""" to InterpretationResult.Plan::class.java,
       """{"kind":"draft","steps":[{"id":"s1","command":{"type":"timer","label":"Fideos"}}]}""" to InterpretationResult.Incomplete::class.java,
       """{"kind":"unsupported","steps":[]}""" to InterpretationResult.Rejected::class.java,
-      """{"kind":"instinct","steps":[]}""" to InterpretationResult.Query::class.java,
+      """{"kind":"instinct","steps":[]}""" to InterpretationResult.External::class.java,
       """{"kind":"draft","steps":[{"id":"s1","command":{"type":"timer","seconds":600}}]}""" to null,
       """{"kind":"plan","steps":[{"id":"s1","command":{"type":"shell","command":"anything"}}]}""" to null
     )
@@ -251,6 +251,24 @@ class GeminiTransportTest {
       assertEquals("Bearer groq-key", http.last.header("Authorization"))
       assertNull(http.last.header("x-goog-api-key"))
       assertTrue(http.closed)
+    }
+  }
+
+  /** 1.83.0: a fallback provider names a destination only as a suggestion to confirm, never one to deliver. */
+  @Test fun fallbackDestinationKindsAreSuggestionsOnly() = runBlocking {
+    fun completion(payload: String) = JSONObject().put("choices", org.json.JSONArray().put(JSONObject()
+      .put("finish_reason", "stop").put("message", JSONObject().put("content", payload)))).toString()
+    val fallback = { destination: Destination ->
+      InterpretationResult.External(destination, DeliveryMode.CONFIRM, DestinationBasis.FALLBACK, reason = ExternalReason.FALLBACK)
+    }
+    for ((kind, expected) in listOf(
+      "general_query" to fallback(Destination.CHATGPT),
+      "instinct" to fallback(Destination.CHATGPT),
+      "delegated_task" to fallback(Destination.DOT),
+      "ambiguous" to InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS),
+    )) {
+      val client = GroqIntentVerifier({ "groq-key" }, FakeHttp.json(200, completion("""{"kind":"$kind","steps":[]}""")))
+      assertEquals(kind, expected, client.interpret(InterpretationRequest("algo para consultar")))
     }
   }
 

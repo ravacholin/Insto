@@ -418,7 +418,7 @@ class MainViewModel @JvmOverloads constructor(
     if (state.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return false
     val waiting = confirmation != null || continuation.draft != null || continuation.clarification != null || activeWorkflow()?.confirmed == false ||
       state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty() || state.repeatOptions.isNotEmpty() ||
-      pendingReminder != null || confirmations.query != null
+      pendingReminder != null || destinationChoice.pending != null
     if (waiting) cancelWorkflowState()
     answerSpeech.stop()
     fixPanel.drop()
@@ -467,10 +467,8 @@ class MainViewModel @JvmOverloads constructor(
   private val interpreter = PanelInterpreter(application, hybridRouter, structuredExtractor, groqFallback,
     learnedPhrases, operationalContext, phoneParser, shortcutEngine, { !offlinePipeline }, speculationGate, monotonicClock,
     { missed.missedOrigin() }, { missed.keepAiOutcomes(it) })
-  private val agentChoice by lazy {
-    PanelAgentChoice(application, floatingSession, floatingState, EarlyInstinctChoice(viewModelScope, speculationGate),
-      { request, local -> interpreter.interpret(request, local) }, shortcutEngine::summary)
-  }
+  /** The destination card of a request that is not a phone action (1.83.0, [PanelDestinationChoice]). */
+  private val destinationChoice by lazy { PanelDestinationChoice(application, floatingSession, floatingState) }
 
   /** «Recordame … cuando …» (1.38.0): the draft, its answer and the list ([ReminderPanel]). */
   private val reminders = ReminderPanel(application, viewModelScope, floatingSession, floatingState)
@@ -508,7 +506,8 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun beginRequestWithQuery(initial: com.example.session.SessionState): Long {
     val previous = floatingGeneration
-    return confirmations.begin(initial).also { prompts.carryChoices(previous) }
+    // A spoken answer to the destination card is a new capture: the card's request moves with it (1.83.0).
+    return confirmations.begin(initial).also { prompts.carryChoices(previous); destinationChoice.carry(previous, it) }
   }
   /** The screenshot and the file attachment before they are sent ([ScreenshotAttachments]). */
   private val screenshots = ScreenshotAttachments(application, floatingSession, floatingState) { enterFloatingTextMode() }
@@ -570,12 +569,12 @@ class MainViewModel @JvmOverloads constructor(
     val hadWorkflow = activeWorkflow() != null
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona canceló el pedido; no se ejecutó."); proposals.proposalCommand = null
     floatingSession.interrupt(discardAudio = false)
-    cancelEarlyInterpretation()
+    dropDestinationCard()
     cancelWeatherRequest()
     val saved = cancelWorkflowPlan()
     continuation.clear(); confirmations.clear()
     confirmation = null; prompts.cameraCommand = null; prompts.contactsCommand = null; prompts.notificationsCommand = null; calendarQuery = null
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, confirmHold = false, instinctChoice = null, instinctChecking = false,
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, needsConfirmation = false, confirmHold = false, instinctChoice = null,
       appOptions = emptyList(), contactOptions = emptyList(), repeatOptions = emptyList(), needsCamera = false, needsContacts = false, needsNotifications = false, needsCalendarRead = false, needsWeatherLocation = false,
       status = if (hadWorkflow) "Se detuvieron los pasos pendientes. Los ya realizados no se revierten." else "Pedido cancelado.",
       error = if (saved) null else "No se pudo guardar la cancelación. Revisá la secuencia antes de retomarla.")
@@ -749,7 +748,7 @@ class MainViewModel @JvmOverloads constructor(
     listening = state.mode == FloatingMode.LISTENING || state.mode == FloatingMode.RECORDING,
     sending = state.mode == FloatingMode.SENDING || transcribingAudio || decidingRequest,
     proposal = proposals.activeProposal != null,
-    confirmation = activeWorkflow() != null || confirmation != null || confirmations.query != null || continuation.draft != null ||
+    confirmation = activeWorkflow() != null || confirmation != null || destinationChoice.pending != null || continuation.draft != null ||
       continuation.clarification != null || state.needsConfirmation || state.repeatOptions.isNotEmpty(),
     audio = pendingFloatingAudio != null || state.mode == FloatingMode.AUDIO_READY,
     draft = state.text.isNotBlank() || state.attachment != null || state.screenshotSelected,
@@ -760,14 +759,14 @@ class MainViewModel @JvmOverloads constructor(
   private fun beginStructured(): Boolean {
     if (structuredBusy() != null) return false
     dropUnlock()
-    cancelEarlyInterpretation()
+    dropDestinationCard()
     sessions.begin(com.example.session.SessionState.INTERPRETING)
     clearResultCard()
     floatingPaused = false
     localRequest = null; offlinePipeline = false
     routedRequestText = ""
     floatingState.value = floatingState.value.copy(answer = null, error = null, status = null, instinctChoice = null,
-      instinctChecking = false, instinctEarly = false, instinctLocalAction = null, needsConfirmation = false, confirmHold = false, transcript = null,
+      needsConfirmation = false, confirmHold = false, transcript = null,
       recent = null)
     return true
   }
@@ -874,7 +873,6 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun applyFloatingConfirmation(accept: Boolean, onDispatched: () -> Unit) {
     clearScreenshot()
-    if (confirmations.answerQuery(accept) { dispatchFloatingTextQuery(it, onDispatched) }) return
     proposals.activeProposal?.let { proposal ->
       proposals.activeProposal = null
       if (confirmation == proposal.command) {
@@ -1157,15 +1155,14 @@ class MainViewModel @JvmOverloads constructor(
     val turn = RequestRoutingCoordinator.Turn(text)
     val normalized = turn.normalized
     turn.diagnostic()?.let { panelLocal.diagnostic(it); return Outcome.Handled }
-    if (confirmations.takeApprovedText(text)) return Outcome.AgentQuery
-    confirmations.query?.let {
-      turn.queryReply()?.let { accept ->
-        if (voice) floatingSession.discardPending()
-        confirmFloatingAction(accept, onDispatched)
-        return Outcome.Handled
-      }
-      confirmations.clearPreview()
+    // «Mandáselo al Dot», «preguntale a ChatGPT», «es una orden del teléfono», «no, dejalo» (1.83.0): the answer to
+    // the destination card, bound to its request. Anything else is a new request and the card goes away below.
+    if (destinationChoice.pending != null) DestinationCues.reply(text)?.let { reply ->
+      if (voice) floatingSession.discardPending()
+      answerDestinationCard(reply, onDispatched)
+      return Outcome.Handled
     }
+    dropDestinationCard()
     pendingReminder?.let { draft ->
       turn.reminderReply()?.let { accept -> resolveReminder(draft, accept); return Outcome.Handled }
       dropReminder()
@@ -1258,6 +1255,12 @@ class MainViewModel @JvmOverloads constructor(
       null -> Unit
     }
     if (confirmation != null) turn.actionReply()?.let { confirmFloatingAction(it); return Outcome.Handled }
+    // An explicit destination (precedence 3): before the phone's own reading, never over what is pending.
+    requestRouting.explicitDestination(turn, routingPending(active))?.let { explicit ->
+      RequestSafetyPolicy.refusal(explicit.body)?.let { refuseRoute(it); return Outcome.Handled }
+      dropDestinationCard()
+      return Outcome.External(InterpretationResult.External.recognized(explicit.destination, DestinationBasis.EXPLICIT), explicit.body)
+    }
     val reading = requestRouting.readLocal(turn, voice)
     val remoteOrder = reading.remote
     val local = if (remoteOrder == null) reading.route else {
@@ -1302,6 +1305,7 @@ class MainViewModel @JvmOverloads constructor(
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona hizo otro pedido; no se ejecutó."); proposals.proposalCommand = null
     // A new request has one classification gateway. Continuations above retain their selected intent.
     continuation.clear()
+    dropDestinationCard()
     confirmations.clearReview()
     confirmation = null
     prompts.clear()
@@ -1332,11 +1336,8 @@ class MainViewModel @JvmOverloads constructor(
       }
       RequestRoutingCoordinator.Next.Interpret -> routedRequestText = text
     }
-    // A new voice request the phone did not recognize: the Instinct choice shows now and Gemini goes on in the
-    // background (startEarlyInterpretation). Learned phrases, refusals and context readings keep the usual path.
-    if (voice && floatingState.value.sourceContext == null && interpreter.offersEarly(text, local)) {
-      return Outcome.CheckForPhoneAction(text, local)
-    }
+    // 1.83.0: no destination is suggested before it is resolved; the transcript and «Interpretando…» show meanwhile.
+    if (voice) floatingState.value = floatingState.value.copy(status = DestinationStatus.INTERPRETING)
     return interpretWithGemini(text,local,null)
   }
 
@@ -1477,7 +1478,7 @@ class MainViewModel @JvmOverloads constructor(
       retainDecisionRequest(route.message); Outcome.Handled
     }
     PhoneRoute.Cancel -> { cancelFloatingWorkflow(); Outcome.Handled }
-    PhoneRoute.Instinct -> Outcome.AgentQuery
+    PhoneRoute.Instinct -> Outcome.External(InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS), text)
   }
 
   private suspend fun interpretWithGemini(text: String, local: PhoneRoute, draft: DraftPlan?): Outcome {
@@ -1505,11 +1506,7 @@ class MainViewModel @JvmOverloads constructor(
   private fun applyInterpretation(result: InterpretationResult, text: String, alreadyRecorded: Boolean = false): Outcome {
     if (!alreadyRecorded) GeminiDiagnostics.routerResult(result)
     when (result) {
-      is InterpretationResult.Query -> {
-        if (!result.needsConfirmation) return Outcome.AgentQuery
-        confirmations.previewQuery(text)
-        retainLocalAudio = true
-      }
+      is InterpretationResult.External -> return Outcome.External(result, text)
       is InterpretationResult.Direct -> {
         continuation.clear()
         routedRequestText = text
@@ -1561,7 +1558,7 @@ class MainViewModel @JvmOverloads constructor(
 
   private fun retainOrOfferAgent(text: String, message: String, reason: RejectionReason? = null) {
     if (requestRouting.allowsAgentOffer(text, reason, message, offlinePipeline, routingPending(), workflowLoadError != null)) {
-      offerInstinctChoice(text, reason = message)
+      offerDestinations(text, InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS), reason = message)
     } else {
       sessions.transition(floatingGeneration, com.example.session.SessionState.FAILED)
       retainDecisionRequest(message)
@@ -1594,7 +1591,7 @@ class MainViewModel @JvmOverloads constructor(
    */
   private fun floatingBusy(state: FloatingAssistantState = floatingState.value): Boolean {
     return activeWorkflow() != null || continuation.draft != null || continuation.clarification != null ||
-      confirmation != null || confirmations.query != null || pendingFloatingAudio != null || decidingRequest || transcribingAudio ||
+      confirmation != null || destinationChoice.pending != null || pendingFloatingAudio != null || decidingRequest || transcribingAudio ||
       prompts.cameraCommand != null || prompts.contactsCommand != null || prompts.notificationsCommand != null || calendarQuery != null ||
       state.text.isNotBlank() || state.attachment != null || state.screenshotSelected || state.contactOptions.isNotEmpty() || state.appOptions.isNotEmpty() ||
       state.mode != FloatingMode.IDLE && state.mode != FloatingMode.TYPING
@@ -1717,11 +1714,10 @@ class MainViewModel @JvmOverloads constructor(
     followUpDispatched = onDispatched
     if (!followUp) followUps.manual()
     dropUnlock()
-    cancelEarlyInterpretation()
+    // The destination card stays for a spoken or typed answer; the next turn drops it otherwise (routeTurn).
     answerSpeech.stop()
     val generation = beginRequestWithQuery(com.example.session.SessionState.CAPTURING)
     if (!followUp) clearResultCard()
-    confirmations.approvedText = null
     capturePanel.start(generation, followUp, (preferencesCache.current ?: floatingPrefs)?.earlyTranscriptionEnabled == true,
       prepare = ::prepareFloatingAssistant, opened = {
         if (!followUp) actionResults.forget()
@@ -1743,25 +1739,17 @@ class MainViewModel @JvmOverloads constructor(
     followUps.touched()
     if (floatingState.value.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return
     invalidatePreviewForEditing()
-    if (confirmations.query != null) {
-      confirmations.clearQuery()
-      confirmations.clearPreview()
-    }
     beginRequestWithQuery(com.example.session.SessionState.CAPTURING)
     clearResultCard()
-    cancelEarlyInterpretation()
+    // The destination card stays for a spoken or typed answer; the next turn drops it otherwise (routeTurn).
     floatingSession.discardCapture()
     com.example.audio.VoiceCaptureAudioFocus.releaseAll()
     actionResults.forget()
-    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null, instinctChoice = null, instinctChecking = false)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, deciding = false, amplitude = 0f, error = null, status = null, needsWhatsAppAccessibility = false, resultCard = null, instinctChoice = null)
   }
 
   fun updateFloatingText(text: String) {
     if (text != floatingState.value.text) invalidatePreviewForEditing()
-    if (confirmations.query != null && text != confirmations.query?.text) {
-      confirmations.clearQuery()
-      confirmations.clearPreview()
-    }
     if (floatingState.value.mode == FloatingMode.SENDING && !decidingRequest && !transcribingAudio) return
     if (floatingState.value.mode != FloatingMode.TYPING) enterFloatingTextMode()
     floatingState.value = floatingState.value.copy(text = text)
@@ -1806,7 +1794,7 @@ class MainViewModel @JvmOverloads constructor(
 
   fun pauseFloatingAssistant(error: String? = null) {
     dictationController.stop()
-    capturePanel.pause(error, stopInterpretation = ::cancelEarlyInterpretation, beforeRetaining = {
+    capturePanel.pause(error, stopInterpretation = ::dropDestinationCard, beforeRetaining = {
       clearResultCard()
       followUps.ended()
       followUpExcluded = true
@@ -1838,7 +1826,7 @@ class MainViewModel @JvmOverloads constructor(
       })
   }
 
-  fun discardFloatingAudio() = capturePanel.discardRetained(::cancelEarlyInterpretation)
+  fun discardFloatingAudio() = capturePanel.discardRetained(::dropDestinationCard)
 
   /**
    * [endOperationalContext] is true when the user closes the assistant. The panel also closes itself after a
@@ -1857,7 +1845,7 @@ class MainViewModel @JvmOverloads constructor(
     // A kept request stays stored for later; the next request on screen is a new one (1.43.0).
     pendingRequests.persistedId = null
     dropUnlock()
-    cancelEarlyInterpretation()
+    dropDestinationCard()
     proposals.handBackProposals()
     proposals.endRunningProposal("se cerró el asistente antes de confirmarla; no se ejecutó.")
     proposals.proposalCommand = null
@@ -1898,7 +1886,7 @@ class MainViewModel @JvmOverloads constructor(
   fun sendFloatingAudio(onDispatched: () -> Unit) {
     if (floatingState.value.mode !in listOf(FloatingMode.RECORDING, FloatingMode.AUDIO_READY)) return
     dropUnlock()
-    cancelEarlyInterpretation()
+    // The destination card stays for a spoken or typed answer; the next turn drops it otherwise (routeTurn).
     val attachingScreenshot = floatingState.value.screenshotSelected
     if (!attachingScreenshot) clearScreenshot()
     if (pendingFloatingAudio != null) pendingRequests.resolvePersisted()
@@ -1947,7 +1935,7 @@ class MainViewModel @JvmOverloads constructor(
       // Without Internet WhatsApp could only queue the audio: it stays here, with what went wrong on the phone.
       retainDecisionRequest(transcriptionError?.localFailure?.message ?: TranscriptionException.OFFLINE_MESSAGE)
     } else if (!attachingScreenshot && state.sourceContext == null && activeWorkflow() == null && workflowLoadError == null &&
-      continuation.draft == null && continuation.clarification == null && confirmation == null && confirmations.query == null &&
+      continuation.draft == null && continuation.clarification == null && confirmation == null && destinationChoice.pending == null &&
       retryLocalCommand == null && state.appOptions.isEmpty() && state.contactOptions.isEmpty() &&
       !state.needsCamera && !state.needsContacts && !state.needsNotifications && !state.needsCalendarRead) {
       dispatchFloatingAudio(audio, onDispatched)
@@ -1976,57 +1964,153 @@ class MainViewModel @JvmOverloads constructor(
   private suspend fun finishRouting(delivery: PanelDeliveryInput.Next, onDispatched: () -> Unit) {
     when (delivery) {
       is PanelDeliveryInput.Next.Send -> dispatchToAgent(delivery.request, onDispatched)
-      is PanelDeliveryInput.Next.Choice -> {
-        offerInstinctChoice(delivery.transcript, checking = delivery.early != null)
-        if (delivery.early != null && floatingState.value.instinctChoice == delivery.transcript)
-          agentChoice.startCheck(delivery.early.text, delivery.early.local)
-      }
+      is PanelDeliveryInput.Next.External -> routeExternal(delivery.text, delivery.result, onDispatched)
       PanelDeliveryInput.Next.Prohibited -> retainDecisionRequest(RequestSafetyPolicy.PROHIBITED)
       PanelDeliveryInput.Next.Handled, PanelDeliveryInput.Next.Stale -> Unit
     }
   }
 
-  private fun offerInstinctChoice(transcript: String, checking: Boolean = false, reason: String? = null) {
+  /** ChatGPT, the agent or the destination card (docs/ENRUTAMIENTO-SEMANTICO.md): [ExternalDelivery] decides. */
+  private suspend fun routeExternal(text: String, result: InterpretationResult.External, onDispatched: () -> Unit) {
+    ExternalDelivery.record(result)
+    if (offlinePipeline) { needsInternet(); return }
+    val decision = ExternalDelivery.decide(result, ExternalDelivery.Context(
+      allowsAuto = routingSettings::allowsAuto,
+      chatGptInstalled = { com.example.assist.ChatGptTextDispatcher.available(getApplication()) },
+      localTranscription = localRequest != null,
+      dictation = dictationController.active,
+    ))
+    when (decision) {
+      is ExternalDelivery.Decision.Deliver -> {
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ROUTE_AUTO)
+        deliverExternal(text, decision.destination, onDispatched, retain = { error ->
+          offerDestinations(text, result, error = error)
+        })
+      }
+      is ExternalDelivery.Decision.Ask -> offerDestinations(text, result, reason = decision.reason)
+    }
+  }
+
+  private fun offerDestinations(text: String, result: InterpretationResult.External, reason: String? = null, error: String? = null) {
     if (offlinePipeline) { needsInternet(); return }
     retainLocalAudio = true
-    agentChoice.show(transcript, checking, reason)
+    val remember = routingSettings.destinationPreferences.offer(text)
+    destinationChoice.show(text, result, reason ?: result.failure?.message, remember)
+    error?.let { floatingState.value = floatingState.value.copy(error = it) }
   }
 
-  fun runInstinctLocalAction() {
-    val offer = agentChoice.takePlan() ?: return
-    retainLocalAudio = false
-    applyGeminiResult(offer.request, offer.local, offer.request.text, offer.plan)
-    if (activeWorkflow()?.confirmed == false && floatingState.value.needsConfirmation) confirmFloatingAction(true)
-    if (!retainLocalAudio) floatingSession.discardPending()
-  }
+  private fun dropDestinationCard() = destinationChoice.cancel()
 
-  private fun cancelEarlyInterpretation() = agentChoice.cancel()
-
-  enum class InstinctChoice { TEXT, AUDIO, EDIT }
-
-  fun chooseInstinctSend(choice: InstinctChoice, onDispatched: () -> Unit) {
-    val text = agentChoice.take(choice) ?: return
-    if (choice == InstinctChoice.EDIT) {
-      floatingSession.discardPending()
-      sessions.begin(com.example.session.SessionState.CAPTURING)
-      confirmations.approvedText = text
-      floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
-        status = "Corregí el texto y envialo.")
-      return
-    }
+  /** Sends [text] to [destination] by the existing channels: the ChatGPT app, or the agent's outbox by Slack. */
+  private suspend fun deliverExternal(text: String, destination: Destination, onDispatched: () -> Unit,
+    retain: (String) -> Unit) {
     forgetMissed(text)
     ActionRepeatMemory.markOther()
-    val request = if (choice == InstinctChoice.TEXT) InstinctChatPanel.Request.Text(text) else {
-      val recording = pendingFloatingAudio
-      if (recording == null) { agentChoice.missingAudio(text); return }
-      InstinctChatPanel.Request.Audio(recording)
+    when (destination) {
+      Destination.CHATGPT -> openChatGptQuery(text, onDispatched, retain)
+      Destination.DOT -> {
+        val generation = floatingGeneration
+        dispatchToAgent(InstinctChatPanel.Request.Text(text), onDispatched)
+        if (sessions.isCurrent(generation) && currentCoroutineContext().isActive) floatingState.value.error?.let(retain)
+      }
     }
+  }
+
+  /**
+   * The ChatGPT app with the whole query ([com.example.assist.ChatGptTextDispatcher]). «Abierta» is never «enviada»:
+   * the accessibility handoff reports whether the send was verified. A failure keeps the request for another choice.
+   */
+  private fun openChatGptQuery(text: String, onDispatched: () -> Unit, retain: (String) -> Unit) {
+    if (offlinePipeline) { needsInternet(); return }
+    val query = floatingState.value.sourceContext?.query(text) ?: text
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = DestinationStatus.OPENING_CHATGPT)
+    val app = getApplication<Application>()
+    val autoSend = com.example.assist.ScreenshotSettings(app).chatGptAutoSend()
+    when (val opened = com.example.assist.ChatGptTextDispatcher.open(app, query, autoSend)) {
+      is com.example.assist.ChatGptTextDispatcher.Result.Opened -> {
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_OPENED)
+        if (!opened.handoff) android.widget.Toast.makeText(app, if (autoSend) DestinationStatus.CHATGPT_HANDOFF
+          else DestinationStatus.CHATGPT_PREPARED, android.widget.Toast.LENGTH_SHORT).show()
+        finishHandoff(onDispatched)
+      }
+      com.example.assist.ChatGptTextDispatcher.Result.NotInstalled -> {
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_FAILED)
+        retain(DestinationStatus.CHATGPT_MISSING)
+      }
+      com.example.assist.ChatGptTextDispatcher.Result.Failed -> {
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_FAILED)
+        retain(DestinationStatus.CHATGPT_FAILED)
+      }
+    }
+  }
+
+  /** «Mandáselo al Dot», «preguntale a ChatGPT», «es una orden del teléfono», «no, dejalo», «mejor te explico». */
+  private fun answerDestinationCard(reply: DestinationCues.Reply, onDispatched: () -> Unit) {
+    val choice = when (reply) {
+      DestinationCues.Reply.CHATGPT -> InstinctChoice.CHATGPT
+      DestinationCues.Reply.DOT -> InstinctChoice.TEXT
+      DestinationCues.Reply.CANCEL -> InstinctChoice.CANCEL
+      DestinationCues.Reply.EDIT, DestinationCues.Reply.PHONE -> InstinctChoice.EDIT
+    }
+    chooseInstinctSend(choice, onDispatched, spoken = true,
+      prompt = if (reply == DestinationCues.Reply.PHONE) "Decilo como orden del teléfono, por ejemplo «poné una alarma a las 7»." else null)
+  }
+
+  /**
+   * The destination card's buttons. TEXT and AUDIO go to the agent; CHATGPT to the ChatGPT app; EDIT reopens the text
+   * (to reword it or say it as a phone order: it is interpreted again); CANCEL drops it; REMEMBER saves the offered
+   * destination, with the person's authorization, and delivers there.
+   */
+  enum class InstinctChoice { TEXT, AUDIO, EDIT, CHATGPT, CANCEL, REMEMBER }
+
+  fun chooseInstinctSend(choice: InstinctChoice, onDispatched: () -> Unit) = chooseInstinctSend(choice, onDispatched, false, null)
+
+  private fun chooseInstinctSend(choice: InstinctChoice, onDispatched: () -> Unit, spoken: Boolean, prompt: String?) {
+    val card = destinationChoice.take(spoken) ?: return
+    val text = card.text
+    when (choice) {
+      InstinctChoice.EDIT -> {
+        floatingSession.discardPending()
+        sessions.begin(com.example.session.SessionState.CAPTURING)
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.TYPING, text = text, transcript = null,
+          status = prompt ?: "Corregí el pedido y envialo.")
+        return
+      }
+      InstinctChoice.CANCEL -> {
+        floatingSession.discardPending()
+        sessions.transition(floatingGeneration, com.example.session.SessionState.CANCELLED)
+        floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, transcript = null, error = null,
+          status = "Pedido cancelado. No se envió nada.")
+        return
+      }
+      else -> Unit
+    }
+    val destination = when (choice) {
+      InstinctChoice.CHATGPT -> Destination.CHATGPT
+      InstinctChoice.REMEMBER -> card.remember ?: return
+      else -> Destination.DOT
+    }
+    ExternalDelivery.chosen(card, destination)
+    if (choice == InstinctChoice.REMEMBER) {
+      if (routingSettings.destinationPreferences.remember(text, destination, System.currentTimeMillis()))
+        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ROUTE_LEARNED_SAVED)
+    } else if (card.suggested != destination) routingSettings.destinationPreferences.noteCorrection(text, destination)
     val generation = floatingGeneration
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
     floatingJob = viewModelScope.launch {
-      if (request is InstinctChatPanel.Request.Audio) pendingTranscript = null
-      dispatchToAgent(request, onDispatched)
-      if (sessions.isCurrent(generation) && isActive) agentChoice.retryAfterFailure(text, choice)
+      if (choice == InstinctChoice.AUDIO) {
+        val recording = pendingFloatingAudio
+        if (recording == null) { destinationChoice.missingAudio(card); return@launch }
+        pendingTranscript = null
+        forgetMissed(text)
+        ActionRepeatMemory.markOther()
+        dispatchToAgent(InstinctChatPanel.Request.Audio(recording), onDispatched)
+        if (sessions.isCurrent(generation) && isActive) floatingState.value.error?.let { destinationChoice.retain(card, it) }
+        return@launch
+      }
+      deliverExternal(text, destination, onDispatched) { error ->
+        if (sessions.isCurrent(generation)) destinationChoice.retain(card, error)
+      }
     }
   }
 
@@ -2099,7 +2183,7 @@ class MainViewModel @JvmOverloads constructor(
     clearScreenshot()
     floatingSession.stopCapture()
     dropUnlock()
-    cancelEarlyInterpretation()
+    // The destination card stays for a spoken or typed answer; the next turn drops it otherwise (routeTurn).
     val text = rewritten(floatingState.value.text)
     pendingRequests.resolvePersisted()
     val generation = beginRequestWithQuery(com.example.session.SessionState.INTERPRETING)
@@ -2116,9 +2200,6 @@ class MainViewModel @JvmOverloads constructor(
   }
 
   internal fun recordAssistantLatency(stage: VoiceLatencyStage, millis: Long) = latencies.recordAssistantLatency(stage, millis)
-
-  private suspend fun dispatchFloatingTextQuery(text: String, onDispatched: () -> Unit) =
-    dispatchToAgent(InstinctChatPanel.Request.Text(text), onDispatched)
 
   private fun finishInstinctDispatch(onDispatched: () -> Unit) {
     // The same request can finish after a pill/Inicio handoff, with its original window's callback.
@@ -2173,7 +2254,19 @@ class MainViewModel @JvmOverloads constructor(
     super.onCleared()
   }
 
-  init { live.add(this) }
+  init {
+    live.add(this)
+    // How text queries ended in ChatGPT (1.83.0): verified, prepared or uncertain. Counts only.
+    com.example.assist.ChatGptHandoff.observer = { outcome, textOnly ->
+      if (textOnly) com.example.phone.LocalCounters.add(when (outcome) {
+        com.example.assist.ChatGptHandoff.Outcome.SENT -> com.example.phone.LocalCounters.Key.CHATGPT_SENT
+        com.example.assist.ChatGptHandoff.Outcome.PREPARED -> com.example.phone.LocalCounters.Key.CHATGPT_PREPARED
+        com.example.assist.ChatGptHandoff.Outcome.UNCONFIRMED -> com.example.phone.LocalCounters.Key.CHATGPT_UNCERTAIN
+        com.example.assist.ChatGptHandoff.Outcome.NOT_WRITTEN, com.example.assist.ChatGptHandoff.Outcome.OTHER_TEXT ->
+          com.example.phone.LocalCounters.Key.CHATGPT_FAILED
+      })
+    }
+  }
 
   companion object {
     /** A screenshot's request that could not reach ChatGPT: the query and the capture stay (1.75.0). */

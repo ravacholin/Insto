@@ -55,9 +55,9 @@ class RejectionReasonTest {
   }
 
   @Test fun pendingRequestIsABlockingCondition() = runTest {
-    val result = rejected("avisame en diez minutos", choice = "instinct")
+    val result = rejected("avisame en diez minutos", choice = "general_query")
     assertEquals(RejectionReason.BLOCKING_CONDITION, result.reason)
-    assertEquals("Hay un pedido del teléfono pendiente. Completalo o cancelalo; no se envió a Instinct.", result.message)
+    assertEquals(GeminiCoordinator.PENDING_PHONE_MESSAGE, result.message)
   }
 
   @Test fun unsupportedLocalRouteIsUnavailableAndWeatherOutsideItsScopeIsOutOfScope() = runTest {

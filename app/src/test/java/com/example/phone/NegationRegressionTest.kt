@@ -98,9 +98,9 @@ class NegationRegressionTest {
     Case("falsos positivos", "No veo nada, encendé la linterna", one(torchOn), model = "torch_on" to emptyList()),
     Case("falsos positivos", "No me acuerdo la hora, poné una alarma a las 7:30", alarmAt(7, 30), model = "alarm" to listOf(PhoneCommand.Alarm(7, 30))),
     Case("falsos positivos", "No quiero más ruido, pausá la música", one(pause), model = "media_pause" to emptyList()),
-    Case("falsos positivos", "No, ¿qué hora es?", Expect.Interpreted, model = "instinct" to emptyList()),
-    Case("falsos positivos", "No sé qué hora es", Expect.Interpreted, model = "instinct" to emptyList()),
-    Case("falsos positivos", "No tengo ganas de música", Expect.Interpreted, model = "instinct" to emptyList()),
+    Case("falsos positivos", "No, ¿qué hora es?", Expect.Interpreted, model = "general_query" to emptyList()),
+    Case("falsos positivos", "No sé qué hora es", Expect.Interpreted, model = "general_query" to emptyList()),
+    Case("falsos positivos", "No tengo ganas de música", Expect.Interpreted, model = "general_query" to emptyList()),
 
     // Words that merely contain «no», «ni», «nunca».
     Case("secuencias", "Abrí Notion", app("Notion")),
@@ -251,7 +251,7 @@ class NegationRegressionTest {
       is InterpretationResult.Direct -> Outcome.Ran(listOf(result.command))
       is InterpretationResult.Plan -> Outcome.Ran(result.commands)
       is InterpretationResult.Rejected -> Outcome.Refused(result.reason.name, result.message)
-      is InterpretationResult.Query -> Outcome.Other("Instinct")
+      is InterpretationResult.External -> Outcome.Other("Instinct")
       is InterpretationResult.Clarification -> Outcome.Other("aclaración").also { println("NEGATION_CLARIFY «$text» ${result.prompt} ${result.context}") }
       is InterpretationResult.Incomplete -> Outcome.Other("borrador")
       is InterpretationResult.Failure -> Outcome.Other("falla ${result.kind}")

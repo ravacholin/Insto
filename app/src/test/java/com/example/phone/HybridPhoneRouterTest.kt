@@ -14,7 +14,7 @@ class HybridPhoneRouterTest {
 
   @Test fun everyNewRequestClassifiesIncludingLiteralCommandsAndGeneralQueries() = runBlocking {
     var calls = 0
-    val hybrid = router("instinct", called = { calls++ })
+    val hybrid = router("general_query", called = { calls++ })
     for (text in listOf("prendé la linterna", "poné una alarma", "explicame física", "Instinct hola", "bajá el volumen y abrí Spotify")) {
       assertEquals(text, PhoneRoute.Instinct, hybrid.route(text, parser.parse(text)))
     }
@@ -34,7 +34,7 @@ class HybridPhoneRouterTest {
       router("media_next").route("pasá al tema que sigue", PhoneRoute.Instinct))
   }
   @Test fun lowConfidenceUnsafeAndNoMatchForwardOriginalInsteadOfBlocking() = runBlocking {
-    for (hybrid in listOf(router("torch_on", .94), router("torch_on", safe = .01), router("unsupported"), router("instinct"))) {
+    for (hybrid in listOf(router("torch_on", .94), router("torch_on", safe = .01), router("unsupported"), router("general_query"))) {
       assertEquals(PhoneRoute.Instinct, hybrid.route("pedido original", PhoneRoute.Unsupported("parser viejo")))
     }
   }
@@ -62,7 +62,7 @@ class HybridPhoneRouterTest {
   }
   @Test fun explicitPlatformSearchesStayLocalAfterUncertainOrUnmatchedDecisions() = runBlocking {
     for ((text, type) in listOf("buscar rebord en YouTube" to "youtube", "buscar rebord en spotify" to "spotify")) {
-      for (hybrid in listOf(router("instinct"), router("unsupported"), router("youtube", .8))) {
+      for (hybrid in listOf(router("general_query"), router("unsupported"), router("youtube", .8))) {
         val route = hybrid.route(text)
         assertTrue("$text must not forward to Instinct: $route", route is PhoneRoute.Local)
         val encoded = PhoneCommandCodec.encode((route as PhoneRoute.Local).command)
@@ -73,7 +73,7 @@ class HybridPhoneRouterTest {
   }
   @Test fun searchRecoveryDoesNotExecuteNegationsQueriesConditionsOrOtherActions() = runBlocking {
     for (text in listOf("no buscar rebord en YouTube", "cómo buscar rebord en spotify", "si tengo wifi buscar rebord en YouTube", "buscar rebord en YouTube y apagá la linterna", "Instinct buscar rebord en YouTube", "buscá rebord si hay wifi en YouTube", "prendé la linterna")) {
-      assertEquals(text, PhoneRoute.Instinct, router("instinct").route(text))
+      assertEquals(text, PhoneRoute.Instinct, router("general_query").route(text))
     }
   }
   @Test fun recognizedSearchStillNeedsAQueryAndKeepsItsPlatform() = runBlocking {

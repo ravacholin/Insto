@@ -283,6 +283,7 @@ private fun CaseDetail(case: LabCase, busy: Boolean, onReplay: () -> Unit, onExp
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
       TextButton(onClick = { onExpect(LabOutcome(LabDecision.REJECTED)) }) { Text("Esperado: rechazo") }
       TextButton(onClick = { onExpect(LabOutcome(LabDecision.INSTINCT)) }) { Text("Esperado: ${com.example.phone.AgentIdentity.current}") }
+      TextButton(onClick = { onExpect(LabOutcome(LabDecision.CHATGPT)) }) { Text("Esperado: ChatGPT") }
     }
     CarbonTextField(other, { other = it }, Modifier.fillMaxWidth(), singleLine = true,
       label = { Text("Esperado: lo que Insto entiende con…") })

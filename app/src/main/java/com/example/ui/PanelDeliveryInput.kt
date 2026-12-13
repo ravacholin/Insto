@@ -31,7 +31,8 @@ internal class PanelDeliveryInput(
 
   sealed interface Next {
     data class Send(val request: InstinctChatPanel.Request) : Next
-    data class Choice(val transcript: String, val early: Outcome.CheckForPhoneAction?) : Next
+    /** Not a phone action: ChatGPT, the agent or the destination card ([ExternalDelivery]). */
+    data class External(val text: String, val result: com.example.phone.InterpretationResult.External) : Next
     data object Handled : Next
     data object Stale : Next
     data object Prohibited : Next
@@ -72,9 +73,9 @@ internal class PanelDeliveryInput(
     }
     if (!current()) return Next.Stale
     if (address.constrained) return Next.Prohibited
-    if (voice == null || state.value.sourceContext != null) return Next.Send(InstinctChatPanel.Request.Text(source.text))
-    val early = (outcome as? Outcome.CheckForPhoneAction)?.takeIf { it.text == source.text }
-    return Next.Choice(source.text, early)
+    // 1.83.0: typed or spoken, the same typed destination decides; nothing goes to the agent by default.
+    val external = outcome as Outcome.External
+    return Next.External(external.text, external.result)
   }
 
   private fun recordVoice(voice: Source.Voice, timings: InterpretationTimings) {

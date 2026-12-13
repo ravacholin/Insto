@@ -24,7 +24,7 @@ class FloatingWorkflowTest {
  @Test fun newFreeSequenceDoesNotCreateOrExecuteLocalWorkflow() = runTest {
   setMainForTest(StandardTestDispatcher(testScheduler))
   val app=ApplicationProvider.getApplicationContext<Application>()
-  val vm=MainViewModel(app,learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter=router("instinct"))
+  val vm=MainViewModel(app,learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter=router("general_query"))
   try {
    vm.updateFloatingText("bajá el volumen y abrí AplicacionInexistente")
    vm.sendFloatingText {}

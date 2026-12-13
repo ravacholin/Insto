@@ -137,7 +137,7 @@ object ShadowComparison {
   fun interpretation(proposal: PhoneCommand, result: InterpretationResult): Verdict? = when (result) {
     is InterpretationResult.Direct -> if (same(proposal, result.command)) null else Verdict.DIFFER
     is InterpretationResult.Plan -> if (result.commands.size == 1 && same(proposal, result.commands[0])) null else Verdict.DIFFER
-    is InterpretationResult.Clarification, is InterpretationResult.Query, is InterpretationResult.Rejected,
+    is InterpretationResult.Clarification, is InterpretationResult.External, is InterpretationResult.Rejected,
     is InterpretationResult.Incomplete -> Verdict.DIFFER
     is InterpretationResult.Failure -> Verdict.NO_VERDICT
   }

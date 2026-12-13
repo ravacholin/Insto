@@ -111,67 +111,6 @@ class SpeculationPolicyTest {
   private suspend fun viaDecisions(millis: Long, result: InterpretationResult): InterpretationResult =
     timedStage(InterpretationStage.DECISIONS) { delay(millis); result }
 
-  @Test fun `an interpretation thrown away by a touch is measured as a discarded call`() = runTest {
-    val gate = Recorder()
-    val race = EarlyInstinctChoice(this, gate)
-    race.start(1, { viaDecisions(3_000, InterpretationResult.Query()) }, { true }, {})
-    runCurrent()
-    race.chosen(sent = true)
-    advanceUntilIdle()
-    assertEquals(listOf(SpeculationSample.Cancel.AFTER_CALL), gate.reported.map { it.cancelled })
-    // Cancelled before any provider was reached (still local): no call counted.
-    race.start(2, { delay(3_000); InterpretationResult.Query() }, { true }, {})
-    runCurrent()
-    race.cancel()
-    advanceUntilIdle()
-    assertEquals(SpeculationSample.Cancel.BEFORE_CALL, gate.reported.last().cancelled)
-    assertFalse(gate.reported.last().call)
-    LocalCounters.drain()
-  }
-
-  @Test fun `an offered phone action counts as used only when chosen`() = runTest {
-    val gate = Recorder()
-    val race = EarlyInstinctChoice(this, gate)
-    race.start(1, { viaDecisions(100, InterpretationResult.Direct(PhoneCommand.Torch(true))) }, { true }, {})
-    advanceUntilIdle()
-    assertTrue("found and offered: nothing reported yet", gate.reported.isEmpty())
-    assertNotNull(race.takeOffer(1))
-    assertEquals(1, gate.reported.size)
-    assertTrue(gate.reported.single().used)
-    assertTrue(gate.reported.single().offered)
-    // Offered and left for Instinct: offered, not used, not a cancellation of a call.
-    race.start(2, { viaDecisions(100, InterpretationResult.Direct(PhoneCommand.Torch(false))) }, { true }, {})
-    advanceUntilIdle()
-    race.chosen(sent = true)
-    advanceUntilIdle()
-    assertEquals(2, gate.reported.size)
-    with(gate.reported.last()) { assertFalse(used); assertTrue(offered); assertEquals(SpeculationSample.Cancel.NONE, cancelled) }
-    val summary = SpeculationPolicy.summary(SpeculationState(samples = gate.reported))
-    assertEquals(1, summary.used)
-    assertEquals(2, summary.offered)
-    assertEquals(1, summary.unused)
-    LocalCounters.drain()
-  }
-
-  @Test fun `every early interpretation ends with exactly one result, also a quota refusal or one never started`() = runTest {
-    val gate = Recorder()
-    val race = EarlyInstinctChoice(this, gate)
-    race.start(1, { viaDecisions(10, InterpretationResult.Failure(GeminiFailureKind.QUOTA, "cuota")) }, { true }, {})
-    advanceUntilIdle()
-    assertTrue(gate.reported.single().quota)
-    // Cancelled before its body could run (another card at once): one «discarded», before the call.
-    race.start(2, { viaDecisions(10, InterpretationResult.Query()) }, { true }, {})
-    race.start(3, { error("boom") }, { true }, {})
-    advanceUntilIdle()
-    assertEquals(3, gate.reported.size)
-    assertEquals(SpeculationSample.Cancel.BEFORE_CALL, gate.reported[1].cancelled)
-    assertTrue("an exception is a failure, reported once", gate.reported[2].error)
-    race.cancel()
-    advanceUntilIdle()
-    assertEquals(3, gate.reported.size)
-    LocalCounters.drain()
-  }
-
   @Test fun `the early interpretation is measured but never reduced, whatever the evidence or an old file says`() {
     val op = SpeculativeOp.EARLY_INTERPRETATION
     assertFalse(op.adaptive)

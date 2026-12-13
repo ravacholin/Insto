@@ -239,7 +239,6 @@ fun AssistSurface(
       onInstinct = { viewModel.openFloatingInstinct(dispatched) },
       onManualSend = { viewModel.openFloatingInstinctManually(dispatched) },
       onInstinctChoice = { choice -> viewModel.chooseInstinctSend(choice, dispatched) },
-      onInstinctLocalAction = viewModel::runInstinctLocalAction,
       onOpenRecent = viewModel::openRecentActions,
       recentCallbacks = rememberRecentCallbacks(viewModel),
       onDismissOverlay = host.onDismiss,

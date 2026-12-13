@@ -10,6 +10,37 @@
 - **Cuentas en el teléfono:** «¿cuánto es 25 por 4?», «raíz cuadrada de 144», «el 15 % de 2300», «2^10» se
   resuelven al instante, sin IA ni red, y se muestran como respuesta («Cuenta»).
 
+# Insto 1.83.0
+
+Versión Android 115. Enrutamiento semántico universal: todo pedido que no es una orden del teléfono va a **ChatGPT**
+(consulta), al **Dot** (tarea) o queda **por decidir**, con la misma llamada a Gemini Decisions que ya elegía la acción
+local. Detalle en [`docs/ENRUTAMIENTO-SEMANTICO.md`](../ENRUTAMIENTO-SEMANTICO.md) y cifras en
+[`docs/metrics/external-routing.md`](../metrics/external-routing.md).
+
+- **Categorías nuevas en Decisions:** `general_query`, `delegated_task`, `ambiguous` y `unsupported` reemplazan a la
+  categoría genérica del agente. Un aviso sobre un evento futuro («avisame cuando anuncien una muestra nueva») ya no
+  se rechaza como condición; una condición sobre una acción del teléfono, sí.
+- **El teléfono primero:** seguridad, confirmaciones, destino explícito («Preguntale a ChatGPT…», «Mandáselo al
+  Dot…»), acciones locales, frases aprendidas, destinos aprendidos y consultas o tareas inequívocas se resuelven sin
+  Gemini. Un pedido mixto («bajá el volumen y revisá mis correos») no se ejecuta a medias ni se delega entero.
+- **Resultado tipado** (`InterpretationResult.External`) con destino, modo, base, confianza y motivo, en lugar de la
+  consulta genérica. Un timeout o un error nunca se entregan solos.
+- **Confianza:** entrega directa desde 0,95 con margen, confirmación entre 0,85 y 0,95, elección por debajo.
+- **ChatGPT con texto:** la consulta completa se abre en la app oficial y, con el envío automático activado, se envía
+  solo si Accesibilidad verifica el compositor. Sin portapapeles ni API. «Abierta», «preparada», «enviada» e
+  «incierta» son estados distintos.
+- **Tarjeta de destino:** ChatGPT, el Dot, mandar el audio, editar o cancelar, también por voz («Mandáselo al Dot»,
+  «Preguntale a ChatGPT», «No, dejalo», «Mejor te explico», «Es una orden del teléfono»). Ya no aparece una oferta
+  de mandar al agente mientras Gemini interpreta.
+- **Ajustes → Agente → Enrutamiento automático:** interruptores general, de ChatGPT y del Dot, y los destinos
+  aprendidos («Siempre a …», solo con autorización), con «Olvidar» y copia de seguridad.
+- **Centro de salud:** contadores por destino, base, entregas automáticas, confirmadas y corregidas, fallos y estados
+  de ChatGPT, sin texto.
+
+Pruebas: `SemanticRoutingTest`, `DestinationCuesTest`, `ExternalRoutingPolicyTest`, `DestinationPreferencesTest`,
+`ExternalDeliveryTest` (JVM) y `DestinationRoutingFlowTest` (Robolectric). Pendiente en el teléfono: la entrega de
+texto a la app real de ChatGPT y la verificación de su compositor sin imagen.
+
 # Insto 1.82.0
 
 Versión Android 114. Insto Carbon 3.1: Insto Main y el transcriptor rediseñados con los fundamentos de Carbon 3.0, sin

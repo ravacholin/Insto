@@ -102,7 +102,8 @@ class InstinctChoiceAfterRejectionFlowTest {
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
-  @Test fun editingPutsTheTextInTheFieldAndSendingItUnchangedGoesToInstinct() = runTest {
+  /** 1.83.0: editing is not choosing a destination; the unchanged text comes back to the card, and one choice sends. */
+  @Test fun editingPutsTheTextInTheFieldAndSendingItUnchangedAsksForTheDestinationAgain() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val vm = viewModel()
     try {
@@ -118,8 +119,15 @@ class InstinctChoiceAfterRejectionFlowTest {
       assertNull(shadowOf(app).nextStartedActivity)
       assertEquals(0, transport.requests)
 
-      vm.sendFloatingText { }
+      var sent = 0
+      vm.sendFloatingText { sent++ }
       advanceUntilIdle()
+      assertEquals("pedido desconocido", vm.floatingAssistant.value.instinctChoice)
+      assertEquals(0, transport.requests)
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.TEXT) { sent++ }
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.TEXT) { sent++ }
+      advanceUntilIdle()
+      assertEquals(1, sent)
       assertEquals(listOf("pedido desconocido"), transport.texts)
       assertEquals(0, transport.files.size)
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }

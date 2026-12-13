@@ -492,8 +492,8 @@ Pruebas: `InstinctProposalsTest` (protocolo, validación, filtros, freno y regis
 - La tarjeta de resultado se emite apenas termina la acción; si Android informa el cambio después, dice
   «Comprobando…» y se completa con el aviso del sistema (`OutcomeSettling`, `PanelActionResults`). Solo se reemplaza
   la tarjeta de esa acción y en ese mismo pedido.
-- La elección de Instinct mostrada antes de Gemini reserva un espacio fijo bajo sus botones para la respuesta de
-  Gemini; una acción del teléfono se ofrece ahí y solo corre si se toca (`EarlyInstinctChoice.takeOffer`).
+- Desde 1.83.0 no se ofrece enviar al agente mientras Gemini todavía interpreta: el panel muestra «Interpretando…» y
+  después la tarjeta de destino solo si hace falta ([enrutamiento semántico](ENRUTAMIENTO-SEMANTICO.md)).
 - Las tarjetas de clima y agenda, y la de resultado de Omniremote, traen pocas acciones tipadas (`InfoActions`) que
   entran por `runStructured`: sin IA, con validaciones, permisos y confirmaciones.
 - «Acciones recientes» repite comandos estructurados del diario (`PanelHistory`) y fija accesos rápidos como rutinas

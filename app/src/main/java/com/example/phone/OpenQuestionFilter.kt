@@ -16,7 +16,7 @@ package com.example.phone
  */
 object OpenQuestionFilter {
   private val head = Regex("^(?:que|como|quien(?:es)?|cual(?:es)?|por que|para que)\\b")
-  private val phoneDomain = Regex(
+  internal val phoneDomain = Regex(
     "\\b(?:bateri|carga|alarm|despert|temporiz|timer|cronometr|calendari|agenda|event|reunion|turno|cita|recorda|" +
       "aviso|avisa|volumen|sonido|suena|sonando|silencio|vibra|linterna|luz|luces|wifi|wi fi|bluetooth|datos|internet|red|" +
       "conexion|notificacion|mensaje|whatsapp|chat|llam|contacto|telefono|celular|numero|archivo|carpeta|document|" +

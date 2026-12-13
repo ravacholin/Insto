@@ -67,11 +67,25 @@ object LocalCounters {
     LIVE_PREINTERPRETATION_DISCARDED("live.preinterpretation_discarded", "Live: preinterpretaciones descartadas (cambió el texto)"),
     LIVE_ENDPOINT_EARLY("live.endpoint_early", "Live: cortes adelantados por una orden completa"),
     LIVE_ENDPOINT_LONGER("live.endpoint_longer", "Live: esperas alargadas por una frase sin terminar"),
-    // The Instinct choice shown before Gemini answers (docs/releases/Unreleased.md, «Menos espera»).
-    EARLY_INSTINCT_SHOWN("early_instinct.shown", "Elecciones del agente mostradas antes de Gemini"),
-    EARLY_INSTINCT_SENT("early_instinct.sent", "Enviadas al agente antes de que terminara Gemini (Gemini cancelado)"),
-    EARLY_INSTINCT_REPLACED("early_instinct.replaced", "Elecciones del agente con una acción del teléfono ofrecida"),
-    EARLY_INSTINCT_LOCAL_RUN("early_instinct.local_run", "Acciones del teléfono elegidas desde la elección del agente"),
+    // Semantic routing (1.83.0, docs/ENRUTAMIENTO-SEMANTICO.md): how the destination was decided and how delivery
+    // ended. Counts only, never the texts. A query correctly sent to ChatGPT is never a failed local command.
+    ROUTE_EXPLICIT("route.explicit", "Destinos externos pedidos explícitamente"),
+    ROUTE_LEARNED("route.learned", "Destinos externos por preferencia aprendida"),
+    ROUTE_LOCAL_RULE("route.local_rule", "Destinos externos reconocidos en el teléfono, sin Decisions"),
+    ROUTE_CHATGPT("route.chatgpt", "Consultas clasificadas para ChatGPT por Decisions"),
+    ROUTE_DOT("route.dot", "Tareas clasificadas para el agente por Decisions"),
+    ROUTE_AMBIGUOUS("route.ambiguous", "Pedidos ambiguos: destino por decidir (no es una falla)"),
+    ROUTE_FALLBACK("route.fallback", "Destinos sugeridos por el respaldo (siempre con confirmación)"),
+    ROUTE_FAILURE("route.failure", "Fallos técnicos que dejaron el destino a elección"),
+    ROUTE_AUTO("route.auto", "Entregas externas sin confirmación"),
+    ROUTE_CONFIRMED("route.confirmed", "Destinos sugeridos confirmados en la tarjeta"),
+    ROUTE_CORRECTED("route.corrected", "Destinos corregidos a mano"),
+    ROUTE_LEARNED_SAVED("route.learned_saved", "Preferencias de destino guardadas con autorización"),
+    CHATGPT_OPENED("chatgpt.opened", "ChatGPT abierto con una consulta de texto"),
+    CHATGPT_SENT("chatgpt.sent", "Consultas de texto enviadas y comprobadas en ChatGPT"),
+    CHATGPT_PREPARED("chatgpt.prepared", "Consultas de texto preparadas en ChatGPT, sin enviar"),
+    CHATGPT_UNCERTAIN("chatgpt.uncertain", "Envíos inciertos en ChatGPT (no se repiten)"),
+    CHATGPT_FAILED("chatgpt.failed", "Consultas que no llegaron a ChatGPT (se conservan)"),
     // An extraction started alongside Groq's confirmation and thrown away because Groq did not confirm.
     EXTRACTION_DISCARDED_UNVERIFIED("extraction.discarded_unverified", "Extracciones descartadas porque Groq no confirmó"),
     // Which source answered each weather query (docs/WEATHER-SMN.md, «Indicador de fuente»). Counts only.

@@ -21,7 +21,11 @@ internal object ChatGptComposer {
     val send: Int?,
   ) {
     /** Everything the automatic send needs: one box with exactly the query, the image, and one enabled Send. */
-    val readyToSend: Boolean get() = composer != null && text == Text.MATCHES && imageAttached && send != null
+    val readyToSend: Boolean get() = readyToSend(requiresImage = true)
+
+    /** A text-only query (1.83.0) needs no image: one box with exactly the query and one enabled Send. */
+    fun readyToSend(requiresImage: Boolean): Boolean =
+      composer != null && text == Text.MATCHES && (imageAttached || !requiresImage) && send != null
   }
 
   private val sendLabel = Regex("^(send|send message|send prompt|enviar|enviar mensaje|enviar prompt)$", RegexOption.IGNORE_CASE)
@@ -71,7 +75,16 @@ internal object ChatGptHandoff {
   /** How long the driver looks for ChatGPT's composer before leaving the query in the clipboard. */
   const val WINDOW_MS = 12_000L
 
-  class Pending(val id: Long, val text: String, val autoSend: Boolean, val deadline: Long) {
+  /**
+   * How a handoff ended, as far as Insto can see. Only [SENT] says the message left: an opened ChatGPT is never «sent».
+   * [UNCONFIRMED]: Send was tapped once and its effect could not be verified; it is never tapped again.
+   */
+  enum class Outcome { SENT, PREPARED, NOT_WRITTEN, OTHER_TEXT, UNCONFIRMED }
+
+  /**
+   * [requiresImage]: a screenshot's handoff waits for the image before sending; a text query (1.83.0) does not.
+   */
+  class Pending(val id: Long, val text: String, val autoSend: Boolean, val deadline: Long, val requiresImage: Boolean = true) {
     /** Insto wrote the query into the box itself (ChatGPT ignored EXTRA_TEXT): never written twice. */
     var textWritten = false
     /** When the composer was first seen: a late EXTRA_TEXT gets a moment before Insto writes. */
@@ -86,8 +99,16 @@ internal object ChatGptHandoff {
     private set
   private var next = 0L
 
-  @Synchronized fun arm(text: String, autoSend: Boolean, now: Long): Pending =
-    Pending(++next, text, autoSend, now + WINDOW_MS).also { pending = it }
+  @Synchronized fun arm(text: String, autoSend: Boolean, now: Long, requiresImage: Boolean = true): Pending =
+    Pending(++next, text, autoSend, now + WINDOW_MS, requiresImage).also { pending = it }
+
+  /** Observes how each handoff ended (diagnostics only; never the text). Set once by the app. */
+  @Volatile var observer: ((Outcome, Boolean) -> Unit)? = null
+
+  /** Reports [outcome] of a handoff; [textOnly] tells a text query from a screenshot's. */
+  fun report(outcome: Outcome, textOnly: Boolean) {
+    runCatching { observer?.invoke(outcome, textOnly) }
+  }
 
   /** Ends [id] only: a newer handoff is never ended by an older check. Returns whether it was still current. */
   @Synchronized fun end(id: Long): Boolean {

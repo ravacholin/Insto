@@ -173,7 +173,7 @@ internal class ProposalCoordinator(private val app: Application, private val hos
     // 1.49.0: held when the proposal (a routine: any of its steps) leaves the phone or cannot be undone.
     val hold = host.confirmHoldEnabled() && com.example.phone.ConfirmHoldPolicy.requiresHold(
       runCatching { InstinctProposalCenter.steps(app, proposal.command) }.getOrNull() ?: listOf(proposal.command))
-    host.state = host.state.copy(needsConfirmation = true, confirmHold = hold, queryPreview = false, error = null,
+    host.state = host.state.copy(needsConfirmation = true, confirmHold = hold, error = null,
       proposalsWaiting = waitingProposals.size,
       status = "${com.example.phone.AgentIdentity.current} propone: ${proposal.summary}. $blocker Confirmá o decí dale para hacerlo; si no, cancelala.")
   }

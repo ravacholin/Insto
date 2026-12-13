@@ -217,7 +217,6 @@ fun AssistOverlayScreen(
   onManualSend: () -> Unit = {},
   /** The answer when a voice request was not a phone action: send its text, its audio, or edit the text. */
   onInstinctChoice: (com.example.ui.MainViewModel.InstinctChoice) -> Unit = {},
-  onInstinctLocalAction: () -> Unit = {},
   onOpenRecent: () -> Unit = {},
   recentCallbacks: com.example.ui.components.RecentActionsCallbacks = com.example.ui.components.RecentActionsCallbacks(),
   /** A few of the person's learned phrases, offered next to the built-in examples. */
@@ -773,36 +772,50 @@ fun AssistOverlayScreen(
             style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_reason"))
         }
         if (state.instinctChoice != null && idleControls) {
-          Row(Modifier.revealIn(0).testTag("overlay_instinct_choice"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            // 1.69.0: the transcript is the main action (it is shown above, as the phrase heard); the original audio
-            // is a discreet last choice, «Mandar el audio».
-            Button(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.TEXT) },
-              shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                .testTag("overlay_instinct_send_text")) {
-              Text(stringResource(R.string.overlay_instinct_send, state.contactName), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.EDIT) },
-              modifier = Modifier.heightIn(min = 48.dp)) { Text(stringResource(R.string.overlay_instinct_edit)) }
-            if (state.instinctHasAudio) TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.AUDIO) },
-              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_instinct_send_audio")) {
-              Text(stringResource(R.string.overlay_instinct_send_audio))
-            }
-          }
-          // Shown before Gemini answered: a slot of fixed height BELOW the buttons keeps Gemini's answer, so the
-          // buttons never move while the person is choosing. Checking, «not a phone action», or the phone action
-          // found, offered as one more choice (it never runs by itself).
-          if (state.instinctEarly) Box(Modifier.fillMaxWidth().height(48.dp).testTag("overlay_instinct_slot"),
-            contentAlignment = Alignment.CenterStart) {
-            val action = state.instinctLocalAction
-            when {
-              action != null -> OutlinedButton(onClick = onInstinctLocalAction, shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("overlay_instinct_local")) {
-                Text(stringResource(R.string.overlay_instinct_local, action), maxLines = 1, overflow = TextOverflow.Ellipsis)
+          // 1.83.0: the destination card. The suggested destination comes first; undetermined, ChatGPT and the agent
+          // weigh the same. Nothing leaves the phone until a button (or a spoken «mandáselo al Dot») chooses it.
+          val chatGpt = com.example.ui.MainViewModel.InstinctChoice.CHATGPT
+          val agent = com.example.ui.MainViewModel.InstinctChoice.TEXT
+          val first = if (state.destinationSuggestion == com.example.phone.Destination.DOT) agent else chatGpt
+          val second = if (first == chatGpt) agent else chatGpt
+          @Composable fun label(choice: com.example.ui.MainViewModel.InstinctChoice) =
+            if (choice == chatGpt) stringResource(R.string.overlay_destination_chatgpt)
+            else stringResource(R.string.overlay_instinct_send, state.contactName)
+          Column(Modifier.revealIn(0).testTag("overlay_instinct_choice"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              Button(onClick = { onInstinctChoice(first) }, shape = MaterialTheme.shapes.small,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(
+                  if (first == chatGpt) "overlay_destination_chatgpt" else "overlay_instinct_send_text")) {
+                Text(label(first), maxLines = 1, overflow = TextOverflow.Ellipsis)
               }
-              state.instinctChecking -> Text(stringResource(R.string.overlay_instinct_checking), color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_checking"))
-              else -> Text(stringResource(R.string.overlay_instinct_not_phone), color = colors.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("overlay_instinct_not_phone"))
+              OutlinedButton(onClick = { onInstinctChoice(second) }, shape = MaterialTheme.shapes.small,
+                modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(
+                  if (second == chatGpt) "overlay_destination_chatgpt" else "overlay_instinct_send_text")) {
+                Text(label(second), maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+              TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.EDIT) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_destination_edit")) {
+                Text(stringResource(R.string.overlay_instinct_edit))
+              }
+              // 1.69.0: the original audio is a discreet last choice, «Mandar el audio», for the agent only.
+              if (state.instinctHasAudio) TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.AUDIO) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_instinct_send_audio")) {
+                Text(stringResource(R.string.overlay_instinct_send_audio))
+              }
+              TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.CANCEL) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_destination_cancel")) {
+                Text(stringResource(R.string.overlay_cancel))
+              }
+            }
+            state.destinationRemember?.let { remembered ->
+              TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.REMEMBER) },
+                modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_destination_remember")) {
+                Text(stringResource(R.string.overlay_destination_remember,
+                  if (remembered == com.example.phone.Destination.CHATGPT) "ChatGPT" else state.contactName),
+                  maxLines = 1, overflow = TextOverflow.Ellipsis)
+              }
             }
           }
         }
@@ -810,14 +823,13 @@ fun AssistOverlayScreen(
           Row(Modifier.revealIn(0), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // A reminder that cannot work yet (1.38.0) offers only «Cancelar»; the reason and its fix are above.
             // 1.49.0: a risky confirmation (a call, a message, a deletion…) asks to hold instead of a tap.
-            if (!state.reminderBlocked && state.confirmHold && !state.reminderPreview && !state.queryPreview) {
+            if (!state.reminderBlocked && state.confirmHold && !state.reminderPreview) {
               com.example.ui.theme.HoldToConfirmButton(stringResource(R.string.overlay_confirm), onConfirm = { onConfirm(true) },
                 shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f).testTag("overlay_confirm_hold"))
             } else if (!state.reminderBlocked) Button(onClick = { onConfirm(true) }, shape = MaterialTheme.shapes.small,
               modifier = Modifier.weight(1f).heightIn(min = 48.dp)) {
               Text(when {
                 state.reminderPreview -> stringResource(R.string.overlay_save_reminder)
-                state.queryPreview -> stringResource(R.string.overlay_send_query, state.contactName)
                 else -> stringResource(R.string.overlay_confirm)
               })
             }

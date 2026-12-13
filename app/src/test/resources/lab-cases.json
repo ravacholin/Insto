@@ -21,7 +21,7 @@
   {
     "group": "query",
     "text": "contame una historia",
-    "lab": {"version": 1, "id": "semilla-instinct", "kind": "PROTECT", "origin": "TEXT", "decision": "INSTINCT", "now": 1794916800000}
+    "lab": {"version": 1, "id": "semilla-instinct", "kind": "PROTECT", "origin": "TEXT", "decision": "CHATGPT", "now": 1794916800000}
   },
   {
     "group": "negative",
