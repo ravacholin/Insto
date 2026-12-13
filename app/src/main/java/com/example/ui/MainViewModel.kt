@@ -1533,10 +1533,10 @@ class MainViewModel @JvmOverloads constructor(
     val session = floatingGeneration
     if (!sessions.canExecute(session)) return
     val active = activeWorkflow()
-    val request = ActionExecutionCoordinator.Request(session, command, confirmed, workflow.takeIf { active != null },
+    val dispatch = ActionExecutionCoordinator.Request(session, command, confirmed, workflow.takeIf { active != null },
       recordHistory = active == null && proposals.proposalCommand == null, trace = traceFor(session),
       temporaryEdit = temporaryEditFor(command), timerEdit = timerEditFor(command))
-    actionExecution.run(request, onAdmitted = {
+    actionExecution.run(dispatch, onAdmitted = {
       lendMusicAudio(session, command)
       beginAction(session)
     }, isCurrent = { sessions.isCurrent(session) }, canLaunch = { sessions.isCurrent(session) && !floatingPaused }) { update ->
