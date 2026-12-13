@@ -78,7 +78,9 @@ class AssistantSessionFlowTest {
       assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       assertEquals(1, capture.starts)
 
+      assertTrue(vm.toggleDictation())
       vm.dismissHomeRequest()
+      assertEquals(com.example.speech.DictationController.Phase.OFF, vm.dictation.value.phase)
       assertEquals(FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       val command = WeatherIntentParser.forecastCommand(WeatherIntentParser.TODAY)
       assertTrue(vm.runStructured(command))
