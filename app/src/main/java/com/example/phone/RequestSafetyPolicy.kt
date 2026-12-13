@@ -159,9 +159,14 @@ object RequestSafetyPolicy {
   fun rejection(text: String): String? = refusal(text)?.message
 
   fun refusal(text: String): Refusal? {
+    // A forbidden delivery holds even when what follows is a question: «no le preguntes a ChatGPT qué es RAG».
+    if (DestinationCues.forbidsDelivery(text)) return Refusal(PROHIBITED, RejectionReason.PROHIBITED)
     if (isExplicitQuery(text) || isQuestion(text)) return null
     // «Decime si va a llover» is an indirect question, not a condition on an action.
     if (WeatherIntentParser.isQuery(text)) return null
+    // «Avisame cuando salga una versión nueva» (1.83.0): the condition is the event a delegated task watches, not a
+    // condition on a phone action. Prohibitions still apply; the classification decides the destination.
+    if (DestinationCues.futureTask(text) || DestinationCues.indirectQuestion(text)) return commandProhibition(text)
     val s = PhoneCommandParser.normalize(withoutQuotedText(text))
     if (text.trimStart().firstOrNull() in listOf('"', '“', '«') ||
       // Rioplatense forms too: «suponete que…», «imaginate…», «supongamos…».
@@ -181,7 +186,8 @@ object RequestSafetyPolicy {
 
   /** Commands explicitly withdrawn or forbidden. Apply before a local action or an automatic delegation. */
   internal fun prohibitionRefusal(text: String): Refusal? =
-    if (isExplicitQuery(text) || isQuestion(text)) null else commandProhibition(text)
+    if (DestinationCues.forbidsDelivery(text)) Refusal(PROHIBITED, RejectionReason.PROHIBITED)
+    else if (isExplicitQuery(text) || isQuestion(text)) null else commandProhibition(text)
 
   private fun commandProhibition(text: String): Refusal? {
     if (retracts(text)) return Refusal(RETRACTED, RejectionReason.CANCELLED)

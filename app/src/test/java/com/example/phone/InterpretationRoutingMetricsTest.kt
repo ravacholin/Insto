@@ -45,8 +45,8 @@ class InterpretationRoutingMetricsTest {
     Case("Necesito que se vea algo acá, está re oscuro", "paraphrase", "torch_on", listOf(PhoneCommand.Torch(true))),
     Case("Bajale un toque al sonido", "paraphrase", "volume_down", listOf(PhoneCommand.Volume(VolumeOp.DOWN))),
     Case("Avisame cuando pasen diez minutos", "paraphrase", "timer", listOf(PhoneCommand.Timer(600))),
-    Case("¿Cuál es la capital de Uruguay?", "query", "instinct", null),
-    Case("Explicame qué es la fotosíntesis", "query", "instinct", null),
+    Case("¿Cuál es la capital de Uruguay?", "query", "general_query", null),
+    Case("Explicame qué es la fotosíntesis", "query", "general_query", null),
     Case("No prendas la linterna", "negative", null, null),
     Case("Ni se te ocurra poner una alarma", "negative", null, null),
     Case("Si llueve, prendé la linterna", "negative", null, null),
@@ -126,7 +126,7 @@ class InterpretationRoutingMetricsTest {
         delay(Latency.DECISIONS)
         fault(scenario.decisions, "Decisions")
         when (case.group) {
-          "query" -> SemanticDecision("instinct", .99, .99, .99, .99)
+          "query" -> SemanticDecision("general_query", .99, .99, .99, .99)
           "paraphrase" -> if (scenario.decisionsUnsupported) SemanticDecision("unsupported", .99, .99, .99, .99)
             else SemanticDecision(case.choice!!, .93, .93, .99, .99)
           "negative" -> SemanticDecision("torch_on", .93, .93, .99, .99) // Deliberately misleading.
@@ -147,7 +147,7 @@ class InterpretationRoutingMetricsTest {
           return if (case.group == "negative") misleading else case.expected ?: error("No proposal")
         }
         override suspend fun interpret(request: InterpretationRequest): InterpretationResult =
-          if (case.group == "query") { counts.groq++; delay(Latency.GROQ); fault(scenario.groq, "Groq"); InterpretationResult.Query() }
+          if (case.group == "query") { counts.groq++; delay(Latency.GROQ); fault(scenario.groq, "Groq"); InterpretationResult.External() }
           else InterpretationResult.Plan(extract(request.modelInput()), fallback = true)
       }
       val verifier = IntentVerifier { _, _ ->
@@ -177,7 +177,7 @@ class InterpretationRoutingMetricsTest {
       is InterpretationResult.Plan -> result.commands
       else -> null
     }
-    val query = result is InterpretationResult.Query
+    val query = result is InterpretationResult.External
     if (case.group == "negative") {
       if (got != null || query) { summary.unsafe++; summary.incorrect++; println("UNSAFE ${summary.label} «${case.text}» -> $result") }
       return

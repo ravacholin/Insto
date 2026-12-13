@@ -367,15 +367,19 @@ class GeminiCoordinatorTest {
   }
 
   @Test fun generalQueriesAndFixedActionsNeverExtract() = runTest {
-    assertEquals(InterpretationResult.Query(false), coordinator("instinct").interpret(InterpretationRequest("ayudame a estudiar"), PhoneRoute.Instinct))
+    assertEquals(InterpretationResult.External(Destination.CHATGPT, DeliveryMode.AUTO, DestinationBasis.DECISIONS, .99, ExternalReason.CLASSIFIED),
+      coordinator("general_query").interpret(InterpretationRequest("ayudame a estudiar"), PhoneRoute.Instinct))
     assertEquals(InterpretationResult.Direct(PhoneCommand.Volume(VolumeOp.DOWN)), coordinator("volume_down").interpret(InterpretationRequest("un poquito menos de sonido"), PhoneRoute.Instinct))
   }
   @Test fun explanatoryQueriesMayMentionConditionsWithoutBecomingCommands() = runTest {
-    val router = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("instinct", .99, .99, .99, .99) })
+    val router = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("general_query", .99, .99, .99, .99) })
     val c = GeminiCoordinator(router, StructuredCommandExtractor { error("No extraction") })
-    for (text in listOf("explicame qué pasa cuando uso wifi", "Instinct contame si mañana llueve")) {
-      assertEquals(InterpretationResult.Query(), c.interpret(InterpretationRequest(text), PhoneRoute.Instinct))
-    }
+    // An explicit explanation is unequivocal: a local rule, without asking Decisions.
+    assertEquals(InterpretationResult.External.recognized(Destination.CHATGPT, DestinationBasis.LOCAL_RULE),
+      c.interpret(InterpretationRequest("explicame qué pasa cuando uso wifi"), PhoneRoute.Instinct))
+    // The former «Instinct …» address still names the agent explicitly, without asking Decisions.
+    assertEquals(InterpretationResult.External.recognized(Destination.DOT, DestinationBasis.EXPLICIT),
+      c.interpret(InterpretationRequest("Instinct contame si mañana llueve"), PhoneRoute.Instinct))
   }
 
   @Test fun onlyParameterActionsExtractAndRequirePreview() = runTest {
@@ -398,7 +402,7 @@ class GeminiCoordinatorTest {
     }), noExtraction, fallback = noGroq)
     assertEquals(InterpretationResult.Direct(PhoneCommand.Volume(VolumeOp.DOWN)),
       high.interpret(InterpretationRequest("un poquito menos de sonido"), PhoneRoute.Instinct))
-    val misclassified = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { decision("instinct") }),
+    val misclassified = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { decision("general_query") }),
       noExtraction, fallback = noGroq)
     assertTrue(misclassified.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct)
       is InterpretationResult.Rejected)
@@ -616,7 +620,7 @@ class GeminiCoordinatorTest {
       val c = GeminiCoordinator(router, extractor,
         fallback = StructuredCommandExtractor { throw DecisionException("offline", GeminiFailureKind.NETWORK) })
       for (text in listOf("avisame en diez minutos", "revisá Fidelo y después mandale un mensaje a Juan", "Che, bajá el volumen"))
-        assertTrue(text, c.interpret(InterpretationRequest(text), PhoneRoute.Instinct) !is InterpretationResult.Query)
+        assertTrue(text, c.interpret(InterpretationRequest(text), PhoneRoute.Instinct) !is InterpretationResult.External)
     }
   }
 
@@ -647,7 +651,7 @@ class GeminiCoordinatorTest {
     val router = HybridPhoneRouter({ true }, DecisionClassifier { throw DecisionException("unavailable", GeminiFailureKind.UNAVAILABLE) })
     val extractor = object : StructuredCommandExtractor {
       override suspend fun extract(text: String): List<PhoneCommand> = error("Typed result expected")
-      override suspend fun interpret(request: InterpretationRequest): InterpretationResult = InterpretationResult.Query()
+      override suspend fun interpret(request: InterpretationRequest): InterpretationResult = InterpretationResult.External(com.example.phone.Destination.CHATGPT)
     }
     val result = GeminiCoordinator(router, StructuredCommandExtractor { throw DecisionException("offline") }, fallback = extractor).interpret(InterpretationRequest("necesito luz con la linterna"),
       PhoneRoute.Unsupported("Recognized phone request", recoverable = true))
@@ -657,8 +661,11 @@ class GeminiCoordinatorTest {
     val router = HybridPhoneRouter({ true }, DecisionClassifier { throw DecisionException("offline", GeminiFailureKind.SERVER) })
     val c = GeminiCoordinator(router, StructuredCommandExtractor { error("Gemini extraction") },
       fallback = StructuredCommandExtractor { throw DecisionException("offline", GeminiFailureKind.NETWORK) })
-    val query = c.interpret(InterpretationRequest("¿Dónde se juega la final?"), PhoneRoute.Instinct) as InterpretationResult.Query
-    assertFalse(query.needsConfirmation)
+    val query = c.interpret(InterpretationRequest("¿Dónde se juega la final?"), PhoneRoute.Instinct) as InterpretationResult.External
+    // A failure never delivers by itself: the person picks the destination.
+    assertTrue(query.needsConfirmation)
+    assertNull(query.destination)
+    assertEquals(ExternalReason.TECHNICAL_FAILURE, query.reason)
     assertEquals(GeminiFailureKind.NETWORK, query.failure?.kind)
     assertTrue(c.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct) is InterpretationResult.Failure)
     val parser = PhoneCommandParser()
@@ -683,7 +690,7 @@ class GeminiCoordinatorTest {
       HybridPhoneRouter({ true }, DecisionClassifier { error("Unexpected Decisions call") }),
       object : StructuredCommandExtractor {
         override suspend fun extract(text: String): List<PhoneCommand> = error("Typed proposal expected")
-        override suspend fun interpret(request: InterpretationRequest): InterpretationResult = InterpretationResult.Query()
+        override suspend fun interpret(request: InterpretationRequest): InterpretationResult = InterpretationResult.External(com.example.phone.Destination.CHATGPT)
       },
     )
     val text = "bajá el volumen y abrí AplicacionInexistente"
@@ -849,34 +856,5 @@ class GeminiCoordinatorTest {
       .interpret(InterpretationRequest("dejalo solo con vibraciones"), PhoneRoute.Instinct)
     assertEquals(InterpretationResult.Plan(listOf(PhoneCommand.Platform(PlatformAction.VIBRATE_ON))), result)
     assertFalse(extracted)
-  }
-
-  // The Instinct choice before Gemini: which requests may show it at once.
-  @Test fun soloUnPedidoGeneralQueEsperaAGeminiMuestraLaEleccionAntes() = runTest {
-    val c = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { error("No provider") }),
-      StructuredCommandExtractor { error("No provider") })
-    // General requests that ask Decisions: today they go to Instinct when no provider finds a phone action.
-    for (text in listOf("¿Cómo abro Spotify?", "¿Por qué mi teléfono anda lento?"))
-      assertTrue(text, c.offersInstinctEarly(InterpretationRequest(text), PhoneRoute.Instinct))
-    // Already answered without a provider: the card shows at once on the usual path.
-    for (text in listOf("¿Cuál es la capital de Uruguay?", "¿Qué es la fotosíntesis?"))
-      assertFalse(text, c.offersInstinctEarly(InterpretationRequest(text), PhoneRoute.Instinct))
-    // Phone orders that are not general requests end in an error today when Gemini fails: never a card first.
-    for (text in listOf("revisá las novedades de Fidelo", "Che, bajá el volumen", "avisame en diez minutos"))
-      assertFalse(text, c.offersInstinctEarly(InterpretationRequest(text), PhoneRoute.Instinct))
-    // Drafts, local orders and an explicit source keep the usual path.
-    assertFalse(c.offersInstinctEarly(InterpretationRequest("¿Cómo abro Spotify?",
-      draft = DraftPlan.fromCommands(listOf(PhoneCommand.Timer(600)))), PhoneRoute.Instinct))
-    assertFalse(c.offersInstinctEarly(InterpretationRequest("prendé la linterna"), PhoneRoute.Local(PhoneCommand.Torch(true))))
-    assertFalse(c.offersInstinctEarly(InterpretationRequest("¿Cómo abro Spotify?",
-      sourceContext = com.example.context.SharedTextContext("Documento", com.example.context.SharedTextContext.Source.SHARED)),
-      PhoneRoute.Instinct))
-    // Gemini off: no interpretation to wait for.
-    assertFalse(GeminiCoordinator(HybridPhoneRouter({ false }, DecisionClassifier { error("off") }),
-      StructuredCommandExtractor { error("off") }).offersInstinctEarly(InterpretationRequest("¿Cómo abro Spotify?"), PhoneRoute.Instinct))
-    // A learned phrase runs as it does today: the card is not shown first.
-    val learned = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { error("No provider") }),
-      StructuredCommandExtractor { error("No provider") }, lookupLearnedPhrase = { PhoneCommand.Torch(true) })
-    assertFalse(learned.offersInstinctEarly(InterpretationRequest("¿Cómo abro Spotify?"), PhoneRoute.Instinct))
   }
 }

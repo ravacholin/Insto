@@ -29,7 +29,38 @@ data class InterpretationRequest(
 }
 
 sealed interface InterpretationResult {
-  data class Query(val needsConfirmation: Boolean = false, val failure: Failure? = null) : InterpretationResult
+  /**
+   * Not a phone action: a request for ChatGPT ([Destination.CHATGPT]), a task for the Dot ([Destination.DOT]), or one
+   * whose destination is still undetermined ([destination] null, [DeliveryMode.CHOOSE]). [mode] says whether the panel
+   * may deliver it unasked; it never authorizes anything by itself (docs/ENRUTAMIENTO-SEMANTICO.md). [confidence] is
+   * the classifier's probability when there is one, never presented as a guarantee. [failure]: a technical failure
+   * left only a manual decision; it is never delivered automatically.
+   */
+  data class External(
+    val destination: Destination? = null,
+    val mode: DeliveryMode = if (destination == null) DeliveryMode.CHOOSE else DeliveryMode.CONFIRM,
+    val basis: DestinationBasis = DestinationBasis.NONE,
+    val confidence: Double? = null,
+    val reason: ExternalReason = if (destination == null) ExternalReason.AMBIGUOUS else ExternalReason.CLASSIFIED,
+    val failure: Failure? = null,
+  ) : InterpretationResult {
+    init {
+      require(destination != null || mode == DeliveryMode.CHOOSE) { "Sin destino solo se puede elegir" }
+      require(failure == null || mode == DeliveryMode.CHOOSE) { "Un fallo técnico nunca se entrega solo" }
+      require(mode != DeliveryMode.AUTO || basis != DestinationBasis.FALLBACK && basis != DestinationBasis.NONE)
+    }
+
+    val needsConfirmation: Boolean get() = mode != DeliveryMode.AUTO
+
+    companion object {
+      /** No valid classification: keep the request and let the person decide. */
+      fun undecided(reason: ExternalReason, failure: Failure? = null) =
+        External(null, DeliveryMode.CHOOSE, DestinationBasis.NONE, reason = reason, failure = failure)
+
+      fun recognized(destination: Destination, basis: DestinationBasis) =
+        External(destination, DeliveryMode.AUTO, basis, 1.0)
+    }
+  }
   /**
    * [learned]: an exact learned phrase or, with [pattern], a learned structure. [contextual]: resolved or completed
    * by the brief operational context stage. Neither comes from a model, so neither teaches phrases or structures.
@@ -55,7 +86,7 @@ sealed interface InterpretationResult {
 internal fun InterpretationResult.failureCause(): InterpretationResult.Failure? = when (this) {
   is InterpretationResult.Failure -> this
   is InterpretationResult.Incomplete -> failure
-  is InterpretationResult.Query -> failure
+  is InterpretationResult.External -> failure
   else -> null
 }
 
@@ -74,11 +105,16 @@ enum class RejectionReason {
   /** The person cancelled or took back the order («cancelá», «Prendé la linterna, no»): nothing is pending. */
   CANCELLED,
   /** The request only prohibits («No abras WhatsApp»): understood, and doing nothing is what was asked. */
-  PROHIBITED;
+  PROHIBITED,
+  /**
+   * A phone action joined to a query or a task for ChatGPT or the Dot («Bajá el volumen y revisá mis correos»): nothing
+   * runs partially and nothing is delegated whole; the person splits it.
+   */
+  MIXED;
 
   companion object {
-    /** The request was understood as written and nothing more is to be done: no Instinct offer, nothing to learn. */
-    val FINAL = setOf(UNSAFE_OR_HYPOTHETICAL, BLOCKING_CONDITION, CANCELLED, PROHIBITED)
+    /** The request was understood as written and nothing more is to be done: no external offer, nothing to learn. */
+    val FINAL = setOf(UNSAFE_OR_HYPOTHETICAL, BLOCKING_CONDITION, CANCELLED, PROHIBITED, MIXED)
   }
 }
 

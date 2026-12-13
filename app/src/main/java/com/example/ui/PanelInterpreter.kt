@@ -52,12 +52,14 @@ internal class PanelInterpreter(
   private val origin: () -> MissedRequests.Origin,
   private val keepOutcomes: (List<AiOutcomeTracker.Event>) -> Unit,
 ) {
+  private val destinations = com.example.data.AssistantRoutingSettings(app).destinationPreferences
   private val shortcutDecisions = GeminiDecisionsClient({ GeminiSettings(app).readKey() })
   private val verifier = GroqIntentVerifier({ GroqKeyStore(app).readValue() })
   private val coordinator = GeminiCoordinator(hybrid, extractor, verifier = verifier, fallback = fallback ?: verifier,
     lookupLearnedPhrase = learned::lookup, lookupLearnedPattern = learned::lookupPattern,
     operationalContext = context, parseWithShortcuts = parser::parse, resolveShortcutWithDecisions = ::resolveShortcut,
-    online = online, speculationGate = gate, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) })
+    online = online, speculationGate = gate, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) },
+    lookupDestination = { request -> destinations.lookup(request.text) })
   private val outcomes = AiOutcomeTracker()
   private var patternExample: Pair<InterpretationRequest, PhoneCommand>? = null
   var preview: InterpretationRequest? = null
@@ -79,10 +81,6 @@ internal class PanelInterpreter(
     patternExample = null
     if (!inWorkflow) learned.savePatternExample(request, command, result)
   }
-
-  suspend fun offersEarly(text: String, local: PhoneRoute): Boolean =
-    local == PhoneRoute.Instinct && online() && hybrid.isEnabled() &&
-      coordinator.offersInstinctEarly(InterpretationRequest(text), local)
 
   suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
     val timings = currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()

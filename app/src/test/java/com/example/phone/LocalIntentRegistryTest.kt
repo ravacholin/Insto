@@ -21,6 +21,7 @@ class LocalIntentRegistryTest {
     val entry = registry.definitions.first()
     try { LocalIntentRegistry(listOf(entry,entry)); fail("duplicate") } catch (_: IllegalArgumentException) { }
     try { LocalIntentRegistry(listOf(entry.copy(id="instinct"))); fail("reserved") } catch (_: IllegalArgumentException) { }
+    try { LocalIntentRegistry(listOf(entry.copy(id="general_query"))); fail("reserved") } catch (_: IllegalArgumentException) { }
   }
   @Test fun independentRegistryCanAddActionsWithoutChangingTheRouter() {
     val custom = registry.definitions.first { it.id == "torch_on" }.copy(id="custom_light")

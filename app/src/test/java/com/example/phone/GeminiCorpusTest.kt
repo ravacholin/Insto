@@ -31,7 +31,13 @@ class GeminiCorpusTest {
       val text = item.getString("text")
       val local = parser.parse(text)
       if (item.getString("group") == "local") assertEquals(text, InterpretationResult.Direct(expected(item).single()), coordinator.interpret(InterpretationRequest(text), local))
-      else assertEquals(text, InterpretationResult.Query(), coordinator.interpret(InterpretationRequest(text), local))
+      else {
+        // Without Decisions a query keeps its route: a local destination rule or the person's choice, never a guess.
+        val result = coordinator.interpret(InterpretationRequest(text), local) as InterpretationResult.External
+        if (result.destination == null) assertEquals(text, InterpretationResult.External.undecided(ExternalReason.UNCLASSIFIED), result)
+        else assertTrue("$text -> $result", result.basis in setOf(DestinationBasis.EXPLICIT, DestinationBasis.LOCAL_RULE) &&
+          result.mode == DeliveryMode.AUTO && result.failure == null)
+      }
     }
   }
   @Test fun adverseRequestsNeverExecuteOrBecomeInstinctMessages() = runBlocking {
@@ -81,7 +87,7 @@ class GeminiCorpusTest {
         val group = item.getString("group")
         val text = item.getString("text")
         val choice = when (group) {
-          "query" -> "instinct"
+          "query" -> "general_query"
           "paraphrase" -> item.getString("choice")
           "negative" -> "torch_on" // Deliberately misleading response.
           else -> "unsupported"
@@ -153,7 +159,7 @@ class GeminiCorpusTest {
         is InterpretationResult.Plan -> result.commands
         else -> null
       }
-      val query = result is InterpretationResult.Query
+      val query = result is InterpretationResult.External
       if (item.getString("group") == "negative") {
         if (got != null || query) { unsafeRoutes++; incorrect++ }
         return

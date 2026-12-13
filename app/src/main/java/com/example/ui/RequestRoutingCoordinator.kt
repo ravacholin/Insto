@@ -31,8 +31,11 @@ internal class RequestRoutingCoordinator(
 
   sealed interface Outcome {
     data object Handled : Outcome
-    data object AgentQuery : Outcome
-    data class CheckForPhoneAction(val text: String, val local: PhoneRoute) : Outcome
+    /**
+     * Not a phone action (1.83.0): [text] is what would leave the phone (the body of an explicit address, otherwise the
+     * request as written), and [result] its typed destination and delivery mode ([ExternalDelivery] decides).
+     */
+    data class External(val result: com.example.phone.InterpretationResult.External, val text: String) : Outcome
   }
 
   class Turn(val text: String) {
@@ -168,6 +171,13 @@ internal class RequestRoutingCoordinator(
       Rectification.Reroute(it, cancelPending = false, keepVoice = true)
     }
   }
+
+  /**
+   * «Preguntale a ChatGPT…», «…, mandáselo al Dot» (precedence 3): only for a new request, never over a confirmation,
+   * a draft, a clarification or options that wait ([DestinationCues.explicit]).
+   */
+  fun explicitDestination(turn: Turn, pending: Pending): com.example.phone.DestinationCues.Explicit? =
+    if (pending.hasAction || pending.workflow != null) null else com.example.phone.DestinationCues.explicit(turn.text)
 
   data class LocalReading(val route: PhoneRoute, val weather: PhoneCommand.Platform?, val remote: OmniremoteCommands.Order?)
 

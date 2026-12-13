@@ -62,21 +62,22 @@ class FloatingGeminiCoordinatorTest {
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
-  @Test fun fallbackQueryDoesNotAskForConfirmationAndRetainsTextWhenContactIsMissing() = runTest {
+  @Test fun fallbackQueryOnlySuggestsItsDestinationAndSendsNothing() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     val app = ApplicationProvider.getApplicationContext<Application>()
     val router = HybridPhoneRouter({ true }, DecisionClassifier { throw DecisionException("unavailable", GeminiFailureKind.UNAVAILABLE) })
     val extractor = object : StructuredCommandExtractor {
       override suspend fun extract(text: String): List<PhoneCommand> = error("Typed boundary expected")
-      override suspend fun interpret(request: InterpretationRequest): InterpretationResult = InterpretationResult.Query()
+      override suspend fun interpret(request: InterpretationRequest): InterpretationResult = InterpretationResult.External(com.example.phone.Destination.CHATGPT)
     }
     val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = router, groqFallback = extractor)
     try {
-      vm.updateFloatingText("ayudame a estudiar"); vm.sendFloatingText { fail("No contact configured") }; advanceUntilIdle()
+      vm.updateFloatingText("ayudame a estudiar"); vm.sendFloatingText { fail("A fallback destination is never delivered unasked") }; advanceUntilIdle()
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
-      assertFalse(vm.floatingAssistant.value.queryPreview)
-      assertEquals("ayudame a estudiar", vm.floatingAssistant.value.text)
-      assertNotNull(vm.floatingAssistant.value.error)
+      // 1.83.0: the destination card, with the fallback's suggestion first; nothing left the phone.
+      assertEquals("ayudame a estudiar", vm.floatingAssistant.value.instinctChoice)
+      assertEquals(com.example.phone.Destination.CHATGPT, vm.floatingAssistant.value.destinationSuggestion)
+      assertNull(vm.floatingAssistant.value.error)
       vm.enterFloatingTextMode()
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
       vm.updateFloatingText("otro pedido")

@@ -142,7 +142,8 @@ class FloatingAvailabilityRegressionTest {
     })
   }
 
-  @Test fun googleQuotaFailureStillDispatchesTheOriginalTextToInstinctExactlyOnce() = runTest {
+  /** 1.83.0: a technical failure never delivers by itself; the request waits on the card and one choice sends it once. */
+  @Test fun googleQuotaFailureKeepsTheOriginalTextForTheDestinationChoiceAndSendsItOnce() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     configureInstinct()
     val disconnect = ConnectedAccessibility.start(app)
@@ -152,10 +153,16 @@ class FloatingAvailabilityRegressionTest {
     }))
     try {
       vm.updateFloatingText("ayudame a estudiar"); vm.sendFloatingText { sent++ }; advanceUntilIdle()
+      assertEquals(0, sent)
+      assertEquals(emptyList<String>(), transport.texts)
+      assertEquals("ayudame a estudiar", vm.floatingAssistant.value.instinctChoice)
+      assertNull(vm.floatingAssistant.value.destinationSuggestion)
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.TEXT) { sent++ }; advanceUntilIdle()
       assertEquals(1, sent)
       assertEquals(listOf("ayudame a estudiar"), transport.texts)
       assertEquals(com.example.ui.FloatingMode.IDLE, vm.floatingAssistant.value.mode)
       assertEquals("", vm.floatingAssistant.value.text)
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.TEXT) { sent++ }
       vm.sendFloatingText { sent++ }; runCurrent()
       assertEquals(1, sent)
       assertEquals(1, transport.requests)
@@ -176,16 +183,19 @@ class FloatingAvailabilityRegressionTest {
         override suspend fun extract(text: String): List<PhoneCommand> = error("Typed boundary")
         override suspend fun interpret(request: InterpretationRequest): InterpretationResult {
           interpretations++
-          return InterpretationResult.Query()
+          return InterpretationResult.External(com.example.phone.Destination.DOT)
         }
       })
     try {
       vm.updateFloatingText(request)
       vm.sendFloatingText { fail("The query needs approval") }
       advanceUntilIdle()
-      assertTrue(vm.floatingAssistant.value.queryPreview)
-      vm.confirmFloatingAction(true) { dispatched++ }
-      vm.confirmFloatingAction(true) { dispatched++ }
+      // 1.83.0: the fallback's destination is only a suggestion, on the destination card; one choice sends once.
+      assertEquals(request, vm.floatingAssistant.value.instinctChoice)
+      assertEquals(com.example.phone.Destination.DOT, vm.floatingAssistant.value.destinationSuggestion)
+      assertEquals(emptyList<String>(), transport.texts)
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.TEXT) { dispatched++ }
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.TEXT) { dispatched++ }
       advanceUntilIdle()
       assertEquals(listOf(request), transport.texts)
       assertEquals(0, transport.files.size)
@@ -206,7 +216,7 @@ class FloatingAvailabilityRegressionTest {
     "ayudame a estudiar", DecisionClassifier { throw DecisionException("unavailable", GeminiFailureKind.UNAVAILABLE) },
     object : StructuredCommandExtractor {
       override suspend fun extract(text: String): List<PhoneCommand> = error("Typed boundary")
-      override suspend fun interpret(request: InterpretationRequest) = InterpretationResult.Query()
+      override suspend fun interpret(request: InterpretationRequest) = InterpretationResult.External(com.example.phone.Destination.CHATGPT)
     })
 
   @Test fun unavailableTranscriptionStillSharesTheOriginalAudioToInstinctExactlyOnce() = assertAudioQueryDispatchesOnce(
@@ -240,7 +250,7 @@ class FloatingAvailabilityRegressionTest {
       }
       assertEquals(1, sent)
       assertFalse(vm.floatingAssistant.value.needsConfirmation)
-      assertFalse(vm.floatingAssistant.value.queryPreview)
+      assertNull(vm.floatingAssistant.value.instinctChoice)
       assertNull(vm.floatingAssistant.value.error)
       // The original audio reached the agent once, as the recording itself: no transcript text instead of it.
       assertEquals(listOf("original audio bytes"), transport.files.map { it.content })

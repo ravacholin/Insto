@@ -49,34 +49,22 @@ data class FloatingAssistantState(
   val appOptions: List<AppOption> = emptyList(),
   val phoneActionCompletion: String? = null,
   val deciding: Boolean = false,
-  val queryPreview: Boolean = false,
   /**
-   * A voice request the phone did not take as one of its actions: its transcript, while the panel asks whether to
-   * send that text to Instinct, send the original audio instead, or edit the text first. Null otherwise.
+   * A request that is not a phone action and waits for its destination (1.83.0, [PanelDestinationChoice]): its text,
+   * while the panel offers ChatGPT, the agent, the original audio, editing or cancelling. Null otherwise.
    */
   val instinctChoice: String? = null,
   /**
-   * The [instinctChoice] was shown before Gemini answered and Gemini is still checking whether the request is a
-   * phone action. The buttons work meanwhile; the card only says so in a discreet line.
-   */
-  val instinctChecking: Boolean = false,
-  /**
-   * Why the request was not taken as a phone action, when an interpretation said so (shown in grey under the
-   * [instinctChoice], never as an error). Null when the choice came without a provider's answer.
+   * Why the request was not taken as a phone action or delivered by itself, when there is something to say (shown in
+   * grey under the [instinctChoice], never as an error).
    */
   val instinctReason: String? = null,
-  /**
-   * The [instinctChoice] was shown before Gemini answered: the card keeps a slot below its buttons for Gemini's
-   * answer, so nothing moves while the person is choosing.
-   */
-  val instinctEarly: Boolean = false,
-  /**
-   * Gemini found a phone action for the [instinctChoice] after the card was shown: its summary, offered in the
-   * reserved slot. It runs only if touched; the Instinct buttons stay where they were.
-   */
-  val instinctLocalAction: String? = null,
-  /** The [instinctChoice] has the original audio: the panel offers to send it instead of the transcript. */
+  /** The [instinctChoice] has the original audio: the panel offers to send it to the agent instead of the text. */
   val instinctHasAudio: Boolean = false,
+  /** The destination suggested for the [instinctChoice]; null when it is undetermined («Por decidir»). */
+  val destinationSuggestion: com.example.phone.Destination? = null,
+  /** A destination the person chose before for this same request: the card offers to always send it there. */
+  val destinationRemember: com.example.phone.Destination? = null,
   val workflowLines: List<String> = emptyList(),
   val workflowCanContinue: Boolean = false,
   val workflowCanRetry: Boolean = false,
@@ -163,8 +151,8 @@ internal fun FloatingAssistantState.afterClose(previousMode: FloatingMode): Floa
     mode = if (text.isNotBlank() || attachment != null) FloatingMode.TYPING else FloatingMode.IDLE,
     status = status.takeUnless { interrupted }, error = error.takeUnless { interrupted },
     contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null,
-    sourceContext = null, queryPreview = false, instinctChoice = null, instinctChecking = false,
-    instinctEarly = false, instinctReason = null, instinctHasAudio = false, needsNotifications = false,
+    sourceContext = null, instinctChoice = null,
+    instinctReason = null, instinctHasAudio = false, destinationSuggestion = null, destinationRemember = null, needsNotifications = false,
     workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false,
     needsConfirmation = false, confirmHold = false, needsCamera = false, appOptions = emptyList(),
     repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false,

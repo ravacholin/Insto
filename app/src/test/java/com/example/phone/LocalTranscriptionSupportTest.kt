@@ -30,7 +30,7 @@ class LocalTranscriptionSupportTest {
   private var decisions = 0
   private var extractions = 0
   private fun coordinator(online: Boolean) = GeminiCoordinator(
-    HybridPhoneRouter({ true }, DecisionClassifier { decisions++; SemanticDecision("instinct", .99, .99, .99, .99) }),
+    HybridPhoneRouter({ true }, DecisionClassifier { decisions++; SemanticDecision("general_query", .99, .99, .99, .99) }),
     StructuredCommandExtractor { extractions++; emptyList() },
     fallback = StructuredCommandExtractor { extractions++; emptyList() },
     online = { online },
@@ -42,7 +42,7 @@ class LocalTranscriptionSupportTest {
     val local = PhoneCommandParser().parse(stopwatch.text)
     assertTrue(offline.interpret(stopwatch, local) is InterpretationResult.Direct)
     val query = InterpretationRequest("contame algo de historia argentina")
-    assertTrue("The caller says it needs Internet", offline.interpret(query, PhoneRoute.Instinct) is InterpretationResult.Query)
+    assertTrue("The caller says it needs Internet", offline.interpret(query, PhoneRoute.Instinct) is InterpretationResult.External)
     val unclear = InterpretationRequest("acordate de la reunión")
     assertTrue(offline.interpret(unclear, PhoneRoute.Unsupported("No disponible", recoverable = true)).let {
       it is InterpretationResult.Rejected && it.message == GeminiCoordinator.OFFLINE_MESSAGE

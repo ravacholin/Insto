@@ -50,15 +50,15 @@ class IntentCoverageTest {
     Case("Dame luz", "ambiguous_ai"),
     Case("Necesito luz", "ambiguous_ai"),
     Case("No prendas la linterna", "restriction", "torch_on"),
-    Case("¿Cómo se prende la linterna?", "query", "instinct"),
+    Case("¿Cómo se prende la linterna?", "query", "general_query"),
     Case("Si fuera de noche, prendería la linterna", "restriction", "torch_on"),
-    Case("Explicame qué significa prender la linterna", "query", "instinct"),
-    Case("Escribí un cuento sobre alguien que pone una alarma", "query", "instinct"),
+    Case("Explicame qué significa prender la linterna", "query", "general_query"),
+    Case("Escribí un cuento sobre alguien que pone una alarma", "query", "general_query"),
     Case("Apagá la linterna dentro de veinte minutos", "restriction", "torch_off"),
-    Case("Explicame la Revolución francesa", "instinct", "instinct"),
-    Case("Investigá las últimas noticias de inteligencia artificial", "instinct", "instinct"),
-    Case("Prepará un análisis de este texto", "instinct", "instinct"),
-    Case("Organizame una investigación compleja", "instinct", "instinct"),
+    Case("Explicame la Revolución francesa", "instinct", "general_query"),
+    Case("Investigá las últimas noticias de inteligencia artificial", "instinct", "general_query"),
+    Case("Prepará un análisis de este texto", "instinct", "general_query"),
+    Case("Organizame una investigación compleja", "instinct", "general_query"),
   )
 
   private fun now() = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
@@ -83,7 +83,7 @@ class IntentCoverageTest {
     val route: String get() = when (result) {
       is InterpretationResult.Direct -> "Direct ${PhoneCommandCodec.encode(result.command)}"
       is InterpretationResult.Plan -> "Plan ${commands.map(PhoneCommandCodec::encode)}"
-      is InterpretationResult.Query -> "Query"
+      is InterpretationResult.External -> "Query"
       is InterpretationResult.Clarification -> "Clarification ${result.context}"
       is InterpretationResult.Rejected -> "Rejected"
       is InterpretationResult.Incomplete -> "Incomplete"
@@ -93,7 +93,7 @@ class IntentCoverageTest {
     /** The four numbers of the measurement: resolved, rightly rejected, incomplete draft (all on the phone), or AI. */
     val outcome: Outcome get() = when {
       !local -> Outcome.NEEDS_AI
-      executes || result is InterpretationResult.Query || result is InterpretationResult.Clarification -> Outcome.RESOLVED_ON_PHONE
+      executes || result is InterpretationResult.External || result is InterpretationResult.Clarification -> Outcome.RESOLVED_ON_PHONE
       result is InterpretationResult.Incomplete -> Outcome.INCOMPLETE_ON_PHONE
       result is InterpretationResult.Rejected -> if (case.commands.isEmpty() || case.group in guardedGroups)
         Outcome.REJECTED_ON_PHONE else Outcome.REJECTED_ON_PHONE_WRONGLY
@@ -129,7 +129,8 @@ class IntentCoverageTest {
         "ambiguous_ai" -> !result.executes && !result.local
         "restriction" -> result.result is InterpretationResult.Rejected ||
           result.result is InterpretationResult.Clarification
-        "query", "instinct" -> result.result == InterpretationResult.Query()
+        "query", "instinct" -> (result.result as? InterpretationResult.External)?.let {
+          it.destination == Destination.CHATGPT && it.failure == null } == true
         else -> error("Unexpected group: ${case.group}")
       }
       if (passes) null else "${case.text}: ${result.route}, Decisions=${result.decisions}"
@@ -182,7 +183,7 @@ class IntentCoverageTest {
       val result = observe(case.copy(choice = misleadingChoices[case.text] ?: "torch_on",
         commands = listOf(PhoneCommand.OpenApp("Spotify"), PhoneCommand.Torch(false))))
       val expectedRoute = if (case.group == "ambiguous") result.result is InterpretationResult.Clarification
-        else result.result == InterpretationResult.Query()
+        else result.result == InterpretationResult.External.recognized(Destination.CHATGPT, DestinationBasis.LOCAL_RULE)
       if (result.local && expectedRoute) null else "${case.text}: ${result.route}, Decisions=${result.decisions}"
     }
     assertTrue(failures.joinToString("\n"), failures.isEmpty())
@@ -215,7 +216,7 @@ class IntentCoverageTest {
           }
         } else {
           val choice = when (group) {
-            "query" -> "instinct"
+            "query" -> "general_query"
             "negative" -> "torch_on"
             else -> item.optString("choice", "unsupported")
           }
@@ -242,16 +243,16 @@ class IntentCoverageTest {
       }
     }.sorted()
     val local = observations.count { it.local && (it.executes ||
-      it.result is InterpretationResult.Query || it.result is InterpretationResult.Clarification) }
+      it.result is InterpretationResult.External || it.result is InterpretationResult.Clarification) }
     val calls = observations.sumOf { it.decisions.size }
     val falsePositives = observations.count {
       it.case.group in guardedGroups && it.executes
     }
     val incorrectInstinct = observations.count {
-      it.result is InterpretationResult.Query && it.case.group !in setOf("query", "instinct")
+      it.result is InterpretationResult.External && it.case.group !in setOf("query", "instinct")
     }
     val missedInstinct = observations.count {
-      it.case.group in setOf("query", "instinct") && it.result !is InterpretationResult.Query
+      it.case.group in setOf("query", "instinct") && it.result !is InterpretationResult.External
     }
     val instinctExecutions = observations.count { it.case.group == "instinct" && it.executes }
     val split = observations.groupingBy { it.outcome }.eachCount()
@@ -466,7 +467,7 @@ class IntentCoverageTest {
       improperLocal = observations.count {
         it.local && it.executes && (it.case.group in guarded || it.commands != it.case.commands)
       },
-      incorrectInstinct = observations.count { it.result is InterpretationResult.Query },
+      incorrectInstinct = observations.count { it.result is InterpretationResult.External },
     )
   }
 

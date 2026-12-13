@@ -46,8 +46,12 @@ enum class LabDecision(val label: String) {
   CONFIRMATION("acción con confirmación"),
   /** A read answered on the phone (SMN, agenda, battery). */
   QUERY("consulta"),
-  /** Sent to Instinct. */
+  /** A task for the Dot (the agent), by Slack. */
   INSTINCT("Agente"),
+  /** A query for the ChatGPT app (1.83.0). */
+  CHATGPT("ChatGPT"),
+  /** Not a phone action, destination undetermined: the person chooses ChatGPT, the agent, a phone order or editing. */
+  DESTINATION("destino por decidir"),
   REJECTED("rechazo"),
   CLARIFICATION("aclaración"),
   /** A provider failed (network, quota): no decision. */

@@ -69,7 +69,7 @@ object BackupInventory {
     Item("insto_appearance", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "perfil de movimiento de Insto Carbon"),
     Item("ping_assist_prefs", Kind.DATASTORE, Class.CONFIG, BackupCategory.ASSISTANT, "preferencias del asistente (nombre histórico)"),
     Item("assistant_routing", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null,
-      "palabras de envío directo al agente y alias de consultas del clima"),
+      "palabras de envío directo al agente, alias de consultas del clima, enrutamiento automático y preferencias de destino"),
     k("contact_name", Class.CONFIG, BackupCategory.ASSISTANT, "contacto fijado de WhatsApp (Instinct, hasta la mudanza)"),
     k("contact_phone", Class.CONFIG, BackupCategory.ASSISTANT, "contacto fijado de WhatsApp (Instinct, hasta la mudanza)"),
     // 1.73.0: the driving mode is gone. Its keys are only named by the migration that removes them; never in a backup.

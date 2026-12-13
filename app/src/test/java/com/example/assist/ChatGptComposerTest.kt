@@ -67,4 +67,23 @@ class ChatGptComposerTest {
     assertNull(ChatGptHandoff.pending)
     assertFalse(ChatGptHandoff.end(second.id))
   }
+
+  @Test fun `a text-only query needs no image but still exactly its text and one enabled Send`() {
+    assertTrue(ChatGptComposer.inspect(listOf(box(query), send(), addPhotos), query).readyToSend(requiresImage = false))
+    assertFalse(ChatGptComposer.inspect(listOf(box("Otro borrador"), send()), query).readyToSend(requiresImage = false))
+    assertFalse(ChatGptComposer.inspect(listOf(box(query), send(enabled = false)), query).readyToSend(requiresImage = false))
+    assertFalse(ChatGptComposer.inspect(listOf(box(query), box(query, top = 200), send()), query).readyToSend(requiresImage = false))
+  }
+
+  @Test fun `a text handoff is armed without an image and reports its outcome once per call`() {
+    val outcomes = mutableListOf<Pair<ChatGptHandoff.Outcome, Boolean>>()
+    ChatGptHandoff.observer = { outcome, textOnly -> outcomes += outcome to textOnly }
+    try {
+      val pending = ChatGptHandoff.arm("¿Qué es RAG?", autoSend = true, now = 0L, requiresImage = false)
+      assertFalse(pending.requiresImage)
+      ChatGptHandoff.report(ChatGptHandoff.Outcome.SENT, textOnly = true)
+      assertEquals(listOf(ChatGptHandoff.Outcome.SENT to true), outcomes)
+      assertTrue(ChatGptHandoff.end(pending.id))
+    } finally { ChatGptHandoff.observer = null }
+  }
 }

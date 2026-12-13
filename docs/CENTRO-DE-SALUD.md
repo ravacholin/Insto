@@ -135,3 +135,8 @@ arranque espera las preferencias como mucho 3 s.
 - `vosk.installed` → `vosk.files` (1.53).
 
 Si el id nuevo también está guardado, se queda el registro nuevo.
+
+Contadores locales quitados en 1.83.0, con la elección del agente antes de Gemini: `early_instinct.shown`,
+`early_instinct.sent`, `early_instinct.replaced` y `early_instinct.local_run`. Los días guardados con esos ids dejan
+de mostrarse. En su lugar están los del enrutamiento externo (`route.*` y `chatgpt.*`), descritos en
+[`docs/metrics/external-routing.md`](metrics/external-routing.md).

@@ -55,7 +55,7 @@ class FloatingHybridRoutingTest {
         }
         val vm = MainViewModel(app, capture, UnconfinedTestDispatcher(testScheduler), AudioTranscriber { transcript },
           HybridPhoneRouter({ true }, DecisionClassifier {
-            decisions++; SemanticDecision("instinct", .99, .99, .99, .99)
+            decisions++; SemanticDecision("general_query", .99, .99, .99, .99)
           }))
         try {
           vm.startFloatingListening { fail("Search must stay on Android") }
@@ -193,7 +193,7 @@ class FloatingHybridRoutingTest {
     var decisions = 0
     var dispatched = 0
     val vm = MainViewModel(app, capture, StandardTestDispatcher(testScheduler), AudioTranscriber { "ayudame a estudiar" },
-      HybridPhoneRouter({ true }, DecisionClassifier { decisions++; SemanticDecision("instinct", .99, .99, .99, .99) }),
+      HybridPhoneRouter({ true }, DecisionClassifier { decisions++; SemanticDecision("general_query", .99, .99, .99, .99) }),
       learnedPhrases = emptyLearnedPhrasesForTest())
     try {
       withContext(Dispatchers.IO) { AssistantPreferencesRepository(app).savePinnedContact("Instinct", "+447700900123") }
@@ -281,7 +281,7 @@ class FloatingHybridRoutingTest {
     val answer = CompletableDeferred<Unit>()
     val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
       withContext(NonCancellable) { answer.await() }
-      SemanticDecision("instinct", .99, .99, .99, .99)
+      SemanticDecision("general_query", .99, .99, .99, .99)
     }))
     try {
       vm.updateFloatingText("pedido desconocido")

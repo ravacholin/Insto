@@ -17,7 +17,7 @@ object LabExport {
   /** The corpus' groups: a decision maps to the group `GeminiCorpusTest` already understands. */
   fun group(decision: LabDecision): String = when (decision) {
     LabDecision.LOCAL, LabDecision.CONFIRMATION, LabDecision.QUERY -> "local"
-    LabDecision.INSTINCT -> "query"
+    LabDecision.INSTINCT, LabDecision.CHATGPT, LabDecision.DESTINATION -> "query"
     LabDecision.REJECTED, LabDecision.CLARIFICATION, LabDecision.FAILURE -> "negative"
   }
 

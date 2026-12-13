@@ -308,6 +308,9 @@ internal fun AssistantSettingsScreen(
       SettingsEntry(SettingsKeys.AGENT, "Slack y tu Dot", agentStatus) {
         DotSlackSettingsSection(onChanged = { providerRevision++ })
       },
+      SettingsEntry("routing", "Enrutamiento automático", "ChatGPT, $agent y destinos aprendidos") {
+        DestinationRoutingSettingsSection(agent)
+      },
       SettingsEntry("direct_instinct", "Envío directo a $agent", "Palabras de activación") {
         RoutingAliasesSection(weather = false)
       },

@@ -180,7 +180,7 @@ internal class PanelCapture(
     floatingLevel.value = 0f
     floatingState.value = floatingState.value.withoutVoiceCapture().copy(
       mode = FloatingMode.IDLE, error = null, needsGroqKey = false, status = "Audio descartado.",
-      instinctChoice = null, instinctChecking = false, instinctEarly = false, instinctReason = null, instinctHasAudio = false)
+      instinctChoice = null, instinctReason = null, instinctHasAudio = false)
   }
 
   private fun FloatingAssistantState.capturing() = mode == FloatingMode.LISTENING || mode == FloatingMode.RECORDING

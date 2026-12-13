@@ -169,7 +169,7 @@ class LocalTranscriptionFallbackFlowTest {
     val router = HybridPhoneRouter({ true }, DecisionClassifier { text ->
       classified++
       val candidate = (PhoneCommandParser().parse(text) as? PhoneRoute.Local)?.command
-      SemanticDecision(if (candidate == null) "instinct" else LocalIntentRegistry.default.definitions.first { it.accepts(candidate) }.id,
+      SemanticDecision(if (candidate == null) "general_query" else LocalIntentRegistry.default.definitions.first { it.accepts(candidate) }.id,
         .99, .99, .99, .99)
     })
     val run = Run(this, groqUnreachable, Local("ponete en modo concentración", sure), online = true, router = router)

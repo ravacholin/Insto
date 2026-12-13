@@ -114,7 +114,7 @@ class VoiceToAgentFlowTest {
   }
 
   /** «Not a phone action»: the card asks before anything reaches the agent. */
-  private fun notAPhoneAction() = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("instinct", .99, .99, .99, .99) })
+  private fun notAPhoneAction() = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("general_query", .99, .99, .99, .99) })
 
   @Test fun caseA_theKeywordSendsTheLiveTextAndNeverTheAudio() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))

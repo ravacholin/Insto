@@ -57,7 +57,7 @@ class FloatingContextTest {
     var decisions = 0
     val app = ApplicationProvider.getApplicationContext<Application>()
     val vm = MainViewModel(app, hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
-      decisions++; SemanticDecision("instinct", .99, .99, .99, .99)
+      decisions++; SemanticDecision("general_query", .99, .99, .99, .99)
     }))
     try {
       vm.setFloatingContext(reference)
@@ -76,7 +76,7 @@ class FloatingContextTest {
     val app = ApplicationProvider.getApplicationContext<Application>()
     val vm = MainViewModel(app, hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier {
       withContext(NonCancellable) { answer.await() }
-      SemanticDecision("instinct", .99, .99, .99, .99)
+      SemanticDecision("general_query", .99, .99, .99, .99)
     }))
     try {
       vm.setFloatingContext(reference)
@@ -135,7 +135,7 @@ class FloatingContextTest {
     val vm = MainViewModel(app, capture, StandardTestDispatcher(testScheduler), AudioTranscriber { "Resumime esto" },
       HybridPhoneRouter({ true }, DecisionClassifier { input ->
         assertEquals("Resumime esto", JSONObject(input).getString("turn"))
-        SemanticDecision("instinct", .99, .99, .99, .99)
+        SemanticDecision("delegated_task", .99, .99, .99, .99)
       }))
     try {
       withContext(Dispatchers.IO) { AssistantPreferencesRepository(app).savePinnedContact("Instinct", "+447700900123") }

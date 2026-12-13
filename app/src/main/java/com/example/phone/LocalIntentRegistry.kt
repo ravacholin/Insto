@@ -48,7 +48,7 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
   init {
     require(definitions.size == byId.size) { "IDs de intents duplicados" }
     definitions.forEach {
-      require(LocalIntentRegistryPatterns.r1.matches(it.id) && it.id !in fallbackIds)
+      require(LocalIntentRegistryPatterns.r1.matches(it.id) && it.id !in fallbackIds && it.id != ExternalChoices.LEGACY_INSTINCT)
       require(it.description.isNotBlank() && it.examples.size >= 2 && it.examples.all(String::isNotBlank))
       require(it.mechanism.isNotBlank() && it.expectedResult.isNotBlank())
       require(it.parameters.map { p -> p.name }.distinct().size == it.parameters.size)
@@ -58,10 +58,7 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
   val choices: Map<String, String> = byId.filterValues { it.decisions }.mapValues { (_, definition) ->
     val required = definition.decisionParameters.joinToString()
     if (required.isEmpty()) definition.decisionDescription else "${definition.decisionDescription} Obligatorios: $required."
-  } + mapOf(
-    "instinct" to "Consultas generales, explicaciones, redacción o investigación, sin operar el teléfono.",
-    "unsupported" to "Ambiguo, fuera del catálogo o con condiciones o detalles que la acción no representa.",
-  )
+  } + ExternalChoices.descriptions
 
   internal fun verificationCriterion(id: String): String? = byId[id]?.let { definition ->
     val examples = (definition.examples + LocalIntentPhrases.alternatives[id].orEmpty().take(2)).distinct()
@@ -161,7 +158,8 @@ class LocalIntentRegistry(val definitions: List<LocalIntentDefinition>) {
   }
 
   companion object {
-    val fallbackIds = setOf("instinct", "unsupported")
+    /** Categories that are not a phone action: external destinations, ambiguity and unsupported operations. */
+    val fallbackIds = ExternalChoices.ids
     val default: LocalIntentRegistry by lazy { LocalIntentRegistry(defaultDefinitions()) }
 
     private fun defaultDefinitions(): List<LocalIntentDefinition> = buildList {
