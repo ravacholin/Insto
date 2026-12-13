@@ -1293,6 +1293,7 @@ class MainViewModel @JvmOverloads constructor(
     proposals.dropActiveProposal(); proposals.endRunningProposal("la persona hizo otro pedido; no se ejecutó."); proposals.proposalCommand = null
     // A new request has one classification gateway. Continuations above retain their selected intent.
     continuation.clear()
+    confirmations.clearReview()
     confirmation = null
     prompts.clear()
     calendarQuery = null
@@ -1663,6 +1664,7 @@ class MainViewModel @JvmOverloads constructor(
     }
     enterFloatingTextMode() // Invalidates generations, pending queries, audio and unconfirmed plans.
     continuation.clear()
+    confirmations.clear()
     confirmation = null; retryLocalCommand = null; retryLocalText = null
     prompts.clear()
     floatingState.value = floatingState.value.copy(sourceContext = context, attachment = if (context != null || error != null) null else floatingState.value.attachment,

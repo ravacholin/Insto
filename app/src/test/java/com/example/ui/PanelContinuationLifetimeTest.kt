@@ -82,4 +82,15 @@ class PanelContinuationLifetimeTest {
     runCurrent()
     assertEquals(listOf(true), applied)
   }
+
+  @Test fun aHistoryReviewCannotAcceptAnUnrelatedGeneration() = runTest {
+    val session = FloatingSessionController(capture, StandardTestDispatcher(testScheduler))
+    val state = MutableStateFlow(FloatingAssistantState())
+    val confirmations = PanelConfirmations(this, session, state)
+    confirmations.review(PhoneCommand.Torch(true))
+    session.lifecycle.begin(SessionState.AWAITING_CONFIRMATION)
+    var rejected = 0
+    confirmations.verify(true, { error("Stale history review accepted") }) { rejected++ }
+    assertEquals(1, rejected)
+  }
 }

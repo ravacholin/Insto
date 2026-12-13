@@ -23,10 +23,10 @@ internal class PanelConfirmations(
   var approvedText: String? = null
   var source: Pair<Long, suspend () -> Boolean>? = null
   private var checking: Long? = null
-  private data class Review(val command: PhoneCommand, val parent: String?)
+  private data class Review(val command: PhoneCommand, val parent: String?, val generation: Long)
   private var review: Review? = null
 
-  fun review(command: PhoneCommand, parent: String? = null) { review = Review(command, parent) }
+  fun review(command: PhoneCommand, parent: String? = null) { review = Review(command, parent, session.generation) }
 
   sealed interface Replay {
     data object Stale : Replay
@@ -52,7 +52,12 @@ internal class PanelConfirmations(
   fun verify(accept: Boolean, apply: (Boolean) -> Unit, invalid: () -> Unit) {
     val generation = session.generation
     if (checking == generation) return
-    val binding = source?.takeIf { it.first == generation }
+    val binding = source
+    if (accept && (binding != null && binding.first != generation || review?.generation?.let { it != generation } == true)) {
+      clearReview()
+      invalid()
+      return
+    }
     if (!accept || binding == null) {
       source = null
       apply(accept)
@@ -84,7 +89,8 @@ internal class PanelConfirmations(
     val preview = query
     val before = session.generation
     val generation = session.lifecycle.begin(initial)
-    source = source?.takeIf { it.first == before }?.let { generation to it.second }
+    source?.takeIf { it.first == before }?.let { source = generation to it.second }
+    review?.takeIf { it.generation == before }?.let { review = it.copy(generation = generation) }
     query = preview?.takeIf { it.generation == before }?.copy(generation = generation)
     if (preview != null && query == null) clearPreview()
     return generation
@@ -102,6 +108,10 @@ internal class PanelConfirmations(
 
   fun clear() {
     clearQuery()
+    clearReview()
+  }
+
+  fun clearReview() {
     source = null
     review = null
   }

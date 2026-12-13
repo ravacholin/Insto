@@ -159,7 +159,7 @@ determinista pasa de 2.806 a 2.811 casos y la baseline de `advisory` se mantiene
 ### Entregas, permisos y consolidación en la etapa 7
 
 La etapa parte de `2a03da1`, el merge del #286. El ViewModel pasó de 4.059 líneas en la referencia `2f5b967`
-a 2.181 en esta etapa. El inventario final es de 2.816 casos JVM y Robolectric. La baseline de `advisory` permanece vacía.
+a 2.183 en esta etapa. El inventario final es de 2.817 casos JVM y Robolectric. La baseline de `advisory` permanece vacía.
 
 - `PanelDeliveryInput` usa las mismas decisiones para un texto escrito y un texto proveniente de voz.
   `VoiceRequestProcessor` prepara y finaliza su captura. `PanelCapture` coordina el micrófono, su forma de onda,
