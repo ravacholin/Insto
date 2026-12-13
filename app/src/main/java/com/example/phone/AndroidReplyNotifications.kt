@@ -16,6 +16,13 @@ import android.service.notification.StatusBarNotification
 internal object AndroidReplyNotifications {
   fun conversation(sbn: StatusBarNotification): String = sbn.notification.shortcutId?.takeIf { it.isNotBlank() } ?: sbn.key
 
+  /** The Android profile that posted it: a work profile's WhatsApp is another chat even with the same shortcut. */
+  fun profile(sbn: StatusBarNotification): Int = sbn.user.hashCode()
+
+  /** A removed notification: only its identity is read, never its content. */
+  fun removed(sbn: StatusBarNotification, store: WhatsAppReplyStore) =
+    store.removed(sbn.packageName, profile(sbn), conversation(sbn), sbn.key)
+
   /** [context]: the application's, kept by the reply action to send through it later. */
   fun of(sbn: StatusBarNotification, context: Context): ReplyNotification {
     val notification = sbn.notification
@@ -25,7 +32,8 @@ internal object AndroidReplyNotifications {
     val group = extras?.getBoolean(Notification.EXTRA_IS_GROUP_CONVERSATION, false) == true
     val title = conversationTitle ?: extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()
     return ReplyNotification(sbn.packageName, conversation(sbn), title, group, summary,
-      if (summary) null else replyAction(notification)?.let { handle(it, context.applicationContext) })
+      if (summary) null else replyAction(notification)?.let { handle(it, context.applicationContext) },
+      profile = profile(sbn), notificationKey = sbn.key, postedAt = sbn.postTime)
   }
 
   private fun replyAction(notification: Notification): Notification.Action? {

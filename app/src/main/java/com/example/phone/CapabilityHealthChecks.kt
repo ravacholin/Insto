@@ -337,6 +337,10 @@ internal class WhatsAppHealthChecks(private val app: Context) : CapabilityHealth
         com.example.assist.AutoSendHealth.State.READY, com.example.assist.AutoSendHealth.State.UNVERIFIED_VERSION -> permission(true)
       }
     },
+    // 1.80.0: whether a direct reply can be offered now; counts only, never a conversation's title.
+    HealthCheck("whatsapp.reply", "Responder WhatsApp desde Insto") {
+      status(WhatsAppReplyHealth.code(WhatsAppReplySettings.isEnabled(app), WhatsAppReplyStore.shared.status()))
+    },
     HealthCheck("screen.capture", "Captura de pantalla para ChatGPT") {
       val accessibility = com.example.assist.PingAutoSendAccessibilityService
       when {

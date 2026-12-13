@@ -62,6 +62,7 @@ internal object HealthFixes {
     id.startsWith("alarm.") || id.startsWith("vosk.") -> "alarmvoice"
     id == "screen.capture" -> "screen"
     id == "whatsapp.autosend" || id == "system.accessibility" -> "accessibility"
+    id == "whatsapp.reply" -> "whatsapp"
     id == "assistant.role" -> "assistant"
     id == "routes.key" -> "routes"
     id == "spotify.account" || id == "spotify" -> "spotify"
