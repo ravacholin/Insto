@@ -589,7 +589,7 @@ class ProactiveReceiver : BroadcastReceiver() {
     val handler = android.os.Handler(android.os.Looper.getMainLooper())
     val watchdog = Runnable { finish() }
     handler.postDelayed(watchdog, RainAlertRules.RECEIVER_BUDGET_MILLIS)
-    Thread {
+    com.example.BackgroundScope.submit(com.example.WorkPriority.CRITICAL) {
       try {
         runCatching {
           when (intent.action) {
@@ -609,6 +609,6 @@ class ProactiveReceiver : BroadcastReceiver() {
         handler.removeCallbacks(watchdog)
         finish()
       }
-    }.start()
+    }
   }
 }

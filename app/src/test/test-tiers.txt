@@ -32,3 +32,5 @@ blocking com/example/phone/RemoteOperationJournalFlowTest
 blocking com/example/FloatingRectificationTest
 blocking com/example/InstinctBackupFlowTest
 blocking com/example/InstinctExecutionFlowTest
+# Stage 5: a recovered workflow must never replay a step that was already dispatched.
+blocking com/example/phone/WorkflowStoreTest

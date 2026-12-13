@@ -14,7 +14,10 @@ class WorkflowRunner(initial: WorkflowSnapshot? = null, private val save: (Workf
   var snapshot: WorkflowSnapshot? = initial?.takeUnless { it.finished }?.let { old -> old.copy(steps = old.steps.map {
     if (it.status == StepStatus.EXECUTING) it.copy(status = StepStatus.UNCERTAIN, message = "La ejecución se interrumpió. Revisá la app antes de continuar.") else it
   }) }; private set
-  init { if (initial != null) save(snapshot) }
+  init {
+    if (initial != snapshot) runCatching { save(snapshot) }
+      .onFailure { SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, it) }
+  }
   private fun update(value: WorkflowSnapshot?) { save(value); snapshot = value }
   fun prepare(commands: List<PhoneCommand>) {
     require(commands.size in 1..10)
@@ -34,7 +37,10 @@ class WorkflowRunner(initial: WorkflowSnapshot? = null, private val save: (Workf
   }
   fun beginReplacement(command: PhoneCommand) {
     val s = snapshot ?: return
-    if (!s.finished && s.confirmed) replace(s.steps[s.cursor].copy(command = command, status = StepStatus.EXECUTING))
+    if (s.finished || !s.confirmed) return
+    val step = s.steps[s.cursor]
+    if (step.command == command && step.status == StepStatus.EXECUTING) return
+    replace(step.copy(command = command, status = StepStatus.EXECUTING))
   }
   fun accept(result: PhoneActionResult) {
     val s = snapshot ?: return

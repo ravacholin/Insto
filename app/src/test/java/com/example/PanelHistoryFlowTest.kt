@@ -3,6 +3,7 @@ package com.example
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.example.phone.ActionResultCard
+import com.example.phone.ActionResources
 import com.example.phone.InstinctExecutionRecoveryManager
 import com.example.phone.ExecutionState
 import com.example.phone.ExecutionTransport
@@ -12,20 +13,26 @@ import com.example.phone.Observation
 import com.example.phone.OutcomeVerdict
 import com.example.phone.PanelHistory
 import com.example.ui.PanelActionResults
+import com.example.ui.ActionExecutionCoordinator
 import com.example.phone.PhoneActionOutcome
 import com.example.phone.PhoneActionResult
 import com.example.phone.PhoneCommand
 import com.example.phone.PlatformAction
+import com.example.phone.StepStatus
+import com.example.phone.WorkflowRunner
+import com.example.session.ActionExecutionLedger
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -105,7 +112,7 @@ class PanelHistoryFlowTest {
       io = dispatcher, history = process, awaitVerification = { _, _, _, _ -> signal.await() })
     val command = PhoneCommand.Torch(true)
     try {
-      card = results.cardFor(command, PhoneActionResult("Linterna encendida."))
+      card = results.present(command, PhoneActionResult("Linterna encendida.")).card
       assertTrue(card!!.verifying)
       runCurrent()
       val row = PanelHistory.recent(app).single()
@@ -130,5 +137,58 @@ class PanelHistoryFlowTest {
     assertEquals(listOf(listOf(torch)), PanelHistory.quickActions(app).map { it.commands })
     assertTrue(PanelHistory.unpin(app, PanelHistory.quickActions(app).single().id))
     assertTrue(PanelHistory.quickActions(app).isEmpty())
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test fun aDispatchThatLosesItsScreenSettlesItsOwnRowAndDoesNotLaunchTwice() = runTest {
+    val dispatcher = StandardTestDispatcher(testScheduler)
+    val panel = CoroutineScope(SupervisorJob() + dispatcher)
+    val ledger = ActionExecutionLedger()
+    val command = PhoneCommand.Timer(60)
+    var dispatches = 0
+    val updates = mutableListOf<ActionExecutionCoordinator.Update>()
+    val coordinator = ActionExecutionCoordinator(app, panel, backgroundScope, ledger, execute = { dispatch ->
+      dispatches++
+      val row = InstinctExecutions.journal(app).get(checkNotNull(dispatch.executionId))
+      assertEquals(ExecutionState.DISPATCHING, row?.state)
+      panel.cancel()
+      throw IllegalStateException("Lost the executor callback after dispatch")
+    }, readBeforeDispatch = {}, clock = { testScheduler.currentTime }, recordLatency = { _, _ -> })
+    val request = ActionExecutionCoordinator.Request(1, command, true, null, true, null)
+    try {
+      repeat(2) { coordinator.run(request, { true }, { true }, { true }, updates::add) }
+      runCurrent()
+      assertEquals(1, dispatches)
+      assertEquals(listOf(ActionExecutionCoordinator.Update.Waiting(true)), updates)
+      assertTrue(ledger.needsReconfirmation(command))
+      assertEquals(OutcomeVerdict.INDETERMINATE, PanelHistory.recent(app).single().verdict)
+      checkNotNull(ActionResources.acquire(command)).close()
+    } finally { panel.cancel() }
+  }
+
+  @OptIn(ExperimentalCoroutinesApi::class)
+  @Test fun aFailedReadbackLeavesTheWorkflowUncertainAndReleasesTheReservation() = runTest {
+    val command = PhoneCommand.Torch(true)
+    val workflow = WorkflowRunner().apply {
+      prepare(listOf(command, PhoneCommand.Timer(60)))
+      confirm()
+      next()
+    }
+    val ledger = ActionExecutionLedger()
+    val updates = mutableListOf<ActionExecutionCoordinator.Update>()
+    val coordinator = ActionExecutionCoordinator(app, this, backgroundScope, ledger,
+      execute = { PhoneActionResult("Se pidió encender la linterna") }, readBeforeDispatch = {},
+      clock = { testScheduler.currentTime }, recordLatency = { _, _ -> },
+      verify = { _, _ -> throw IllegalStateException("Readback is unavailable") })
+    coordinator.run(ActionExecutionCoordinator.Request(1, command, true, workflow, false, null),
+      { true }, { true }, { true }, updates::add)
+    runCurrent()
+    val completed = updates.last() as ActionExecutionCoordinator.Update.Completed
+    assertEquals(PhoneActionOutcome.UNCERTAIN, completed.result.outcome)
+    assertEquals(listOf(StepStatus.UNCERTAIN, StepStatus.PENDING), workflow.snapshot?.steps?.map { it.status })
+    assertFalse(workflow.retry())
+    assertTrue(ledger.needsReconfirmation(command))
+    val released = ActionResources.acquire(command)
+    try { assertNotNull(released) } finally { released?.close() }
   }
 }

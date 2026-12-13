@@ -37,7 +37,8 @@ enum class DispatchState {
  * callback delivered twice (accessibility, automation) is applied once. The ledger also remembers the last outcome
  * per command, so a request that ended uncertain is never re-run without an explicit, new confirmation.
  *
- * Confined to the main thread, like the ViewModel that owns it. Nothing is persisted: after a process restart, the
+ * Admission and completion happen on the panel dispatcher. The verifier can read the last outcome from its worker.
+ * Nothing is persisted: after a process restart, the
  * interrupted step of a workflow is already marked uncertain by WorkflowRunner.
  */
 class ActionExecutionLedger {
@@ -62,7 +63,7 @@ class ActionExecutionLedger {
   /** Records a full result, so an unverified effect counts as [DispatchState.DISPATCHED_UNCERTAIN]. */
   fun complete(ticket: Ticket, result: PhoneActionResult): Boolean = complete(ticket, DispatchState.of(result))
 
-  private fun complete(ticket: Ticket, state: DispatchState): Boolean {
+  @Synchronized private fun complete(ticket: Ticket, state: DispatchState): Boolean {
     if (ticket.completed) return false
     ticket.completed = true
     if (active === ticket) active = null
@@ -75,7 +76,7 @@ class ActionExecutionLedger {
     return true
   }
 
-  fun lastState(command: PhoneCommand): DispatchState? = last[command]?.second
+  @Synchronized fun lastState(command: PhoneCommand): DispatchState? = last[command]?.second
 
   /** An automatic or implicit retry of [command] would risk repeating an effect that may already have happened. */
   fun needsReconfirmation(command: PhoneCommand): Boolean = lastState(command) == DispatchState.DISPATCHED_UNCERTAIN
