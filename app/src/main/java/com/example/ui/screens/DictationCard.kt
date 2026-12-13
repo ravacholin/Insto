@@ -103,10 +103,16 @@ internal fun DictationCard(
         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.testTag("overlay_dictation_title"))
       Spacer(Modifier.size(8.dp))
       Text(
-        stringResource(when (state.phase) {
-          DictationController.Phase.LISTENING ->
+        // 1.80.0: the real state; a change of engine that works out shows no error.
+        stringResource(when {
+          state.recovering > 0 -> R.string.dictation_recovering
+          state.phase == DictationController.Phase.LISTENING && state.switched && state.pending > 0 -> R.string.dictation_switching
+          state.phase == DictationController.Phase.LISTENING && state.engine == DictationController.Engine.LIVE ->
+            if (state.hearing) R.string.dictation_live_hearing else R.string.dictation_live
+          state.phase == DictationController.Phase.LISTENING ->
             if (state.hearing) R.string.dictation_hearing else R.string.dictation_listening
-          DictationController.Phase.FINISHING -> R.string.dictation_finishing
+          state.phase == DictationController.Phase.FINISHING -> R.string.dictation_finishing
+          state.incomplete -> R.string.dictation_incomplete
           else -> R.string.dictation_done
         }),
         style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant, maxLines = 1,
@@ -140,12 +146,23 @@ internal fun DictationCard(
         textStyle = MaterialTheme.typography.bodyLarge,
         modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp, max = 220.dp).testTag("overlay_dictation_edit_field"))
     } else SelectionContainer {
+      // 1.80.0: what Live still hears follows the consolidated text, lighter and in italics; it is never copied nor sent.
+      val shown = if (state.text.isBlank() && (done || state.interim.isBlank()))
+        androidx.compose.ui.text.AnnotatedString(stringResource(if (done) R.string.dictation_empty_done else R.string.dictation_empty_listening))
+      else androidx.compose.ui.text.buildAnnotatedString {
+        append(state.text)
+        if (!done && state.interim.isNotBlank()) {
+          if (state.text.isNotBlank()) append(' ')
+          pushStyle(androidx.compose.ui.text.SpanStyle(color = colors.onSurfaceVariant,
+            fontStyle = androidx.compose.ui.text.font.FontStyle.Italic))
+          append(state.interim)
+          pop()
+        }
+      }
       Text(
-        state.text.ifBlank {
-          stringResource(if (done) R.string.dictation_empty_done else R.string.dictation_empty_listening)
-        },
+        shown,
         style = MaterialTheme.typography.bodyLarge,
-        color = if (state.text.isBlank()) colors.onSurfaceVariant else colors.onSurface,
+        color = if (state.text.isBlank() && state.interim.isBlank()) colors.onSurfaceVariant else colors.onSurface,
         modifier = Modifier.fillMaxWidth().heightIn(max = if (mode == DictationMode.ASK && done) 96.dp else 260.dp)
           .verticalScroll(scroll).testTag("overlay_dictation_text"),
       )
