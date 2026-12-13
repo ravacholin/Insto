@@ -14,7 +14,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
-/** WhatsApp and the screen capture to the agent (1.35.0) are part of the general diagnosis; since 1.67.0 without the agent's contact. */
+/** WhatsApp and the screen capture to the agent (1.35.0) are part of the general diagnosis; since 1.67.0 without the agent's
+ * contact; since 1.80.0 with «Responder WhatsApp desde Insto». */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
 class WhatsAppHealthChecksTest {
@@ -24,7 +25,7 @@ class WhatsAppHealthChecksTest {
   private fun code(id: String) = runBlocking { checks.getValue(id).probe().code }
 
   @Test fun `the general diagnosis covers WhatsApp and the screen capture`() {
-    assertEquals(setOf("whatsapp.installed", "whatsapp.autosend", "screen.capture"), checks.keys)
+    assertEquals(setOf("whatsapp.installed", "whatsapp.autosend", "whatsapp.reply", "screen.capture"), checks.keys)
     assertTrue(checks.values.all { it.effect == HealthEffect.READ_ONLY && it.label != it.id })
   }
 

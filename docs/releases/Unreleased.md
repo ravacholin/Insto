@@ -7,6 +7,37 @@
 - **Cuentas en el teléfono:** «¿cuánto es 25 por 4?», «raíz cuadrada de 144», «el 15 % de 2300», «2^10» se
   resuelven al instante, sin IA ni red, y se muestran como respuesta («Cuenta»).
 
+# Insto 1.80.0
+
+Versión Android 112. Cuatro mejoras independientes: identidad inequívoca al responder WhatsApp, recuperación de las
+conversaciones disponibles, dictado continuo con Gemini Live y seguimiento verificable de los pedidos al agente.
+
+- **«Respondele a X»: destinatario inequívoco.** Cada conversación se identifica por app (WhatsApp o WhatsApp
+  Business), perfil de Android, conversación, notificación y si es grupo. La confirmación queda atada a ese mensaje,
+  a ese destinatario y a esa sesión, una sola vez y por 5 minutos; al confirmar se valida la referencia sin volver a
+  elegir por nombre. Si la conversación cambió, desapareció o la confirmación venció, no se envía nada, no se elige
+  otro chat y se ofrece «Mandar por WhatsApp» con una confirmación nueva. Un envío que pudo haber salido se informa
+  como incierto, nunca como no enviado. Ver [`docs/RESPONDER-Y-DICTADO.md`](../RESPONDER-Y-DICTADO.md).
+- **Recuperación de WhatsApp.** Al conectarse el acceso a notificaciones, al reconectarse y al activar la función,
+  Insto reconstruye las conversaciones disponibles desde las notificaciones activas (solo título, sin leer mensajes)
+  sin renovar su antigüedad. Una notificación quitada fuera de orden no borra una referencia más nueva. El Centro de
+  salud muestra el estado de «Responder WhatsApp» sin nombres. Los signos de pregunta dentro del mensaje se conservan
+  («Respondele a Juan que ¿a qué hora llegás?»).
+- **Dictado continuo con Gemini Live.** Con Gemini Transcribe Live elegido, el dictado usa una sola sesión en vivo y
+  muestra el texto provisional en cursiva; si una frase no se confirma, se transcribe solo esa frase con el motor
+  siguiente (Gemini Transcribe 1 → Groq → Vosk) y se inserta en su lugar. Estados: Escuchando, Transcribiendo en vivo,
+  Recuperando fragmento, Cambiando de motor, Finalizando, Dictado listo, Dictado incompleto. Métricas en el Centro de
+  salud (p50/p90 por motor). Ver [`docs/TRANSCRIPCION-GEMINI-LIVE.md`](../TRANSCRIPCION-GEMINI-LIVE.md).
+- **Seguimiento de pedidos al agente.** Cada pedido guardado en la cola de Slack se sigue por su id de operación:
+  Guardado en cola, Enviando, Entregado a Slack, Pendiente de respuesta, Respuesta detectada, Error de entrega,
+  Entrega incierta. «Respuesta detectada» exige un mensaje del agente (por su id) en el hilo de ese pedido. Tarjeta
+  en la pestaña del agente, aviso discreto en «Ahora» tras 5, 10 o 30 minutos sin respuesta verificada, nunca un
+  reenvío automático. Ver [`docs/DOT-SLACK.md`](../DOT-SLACK.md#seguimiento-de-pedidos-1800).
+
+Pruebas: `WhatsAppReplyIdentityTest`, `WhatsAppReplyReconcileTest`, `LiveDictationStreamTest` y
+`DotRequestTrackingTest` (nuevas, JVM), más `WhatsAppRepliesTest` y `DictationControllerTest`. Pendiente en el
+teléfono: ver cada documento.
+
 # Insto 1.78.0
 
 Versión Android 110. «Insto Carbon 2.0»: materiales con jerarquía, estados reales visibles en toda la app, un Inicio

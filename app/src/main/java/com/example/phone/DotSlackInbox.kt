@@ -249,6 +249,11 @@ object DotSlackInbox {
     }
     if (outcome.state != state) settings.writeState(outcome.state)
     observeEcho(settings, config, outcome, now)
+    // 1.80.0: «Seguimiento de pedidos»: an answer of the agent in a request's own thread is evidence, never an order.
+    runCatching {
+      DotRequestTracker.of(app).replies(outcome.state.channel, outcome.candidates.map { it.message to it.thread },
+        if (outcome.error == null) outcome.threadsRead else emptyList(), config)
+    }
     // Slack's cap for apps outside the workspace shows as a short page with more, or as a 429.
     val restricted = outcome.restricted || outcome.error?.code == SlackError.RATE_LIMITED
     outcome.error?.let { return failed(app, it, restricted) }

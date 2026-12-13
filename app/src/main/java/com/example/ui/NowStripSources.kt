@@ -62,12 +62,36 @@ internal object NowStripSources {
           item.createdAt + com.example.phone.DotOutbox.REQUEST_TTL, detail = item.id, link = com.example.phone.DotSlackLinks.of(item))
       }
     }.orEmpty()
-    val items = (NowStrip.build(running, pending, reminders, now) + outbox.filter { it.until > now }).map { item ->
+    // 1.80.0: requests Slack accepted, while their delay or a detected answer is worth a line ([DotTracking]).
+    val tracked = source(NowStrip.Source.OUTBOX) { trackedRequests(app, now) }.orEmpty()
+    val items = (NowStrip.build(running, pending, reminders, now) + outbox.filter { it.until > now } +
+      tracked.filter { it.until > now }).map { item ->
       val until = modeLease?.until
       if (item.kind == NowStrip.Kind.MODE && until != null) condition(app, item, until, now) else item
     }
     val extra = listOfNotNull(scene?.takeIf { it.until > now }, clock?.second)
     return NowStrip.Reading((items + extra).sortedWith(compareBy<NowStrip.Item>({ it.until }, { it.kind.ordinal })), failed)
+  }
+
+  private fun trackedRequests(app: Context, now: Long): List<NowStrip.Item> {
+    val agent = com.example.phone.AgentIdentity.name(app)
+    val delay = com.example.phone.DotRequestTracker.delayMinutes(app) * 60_000L
+    val reading = com.example.phone.InstinctProposalSettings(app).isEnabled()
+    val format = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
+    return com.example.phone.DotRequestTracker.of(app).visible().mapNotNull { entry ->
+      val state = com.example.phone.DotTracking.state(entry, now, entry.id in com.example.phone.DotRequestTracker.inFlight, reading)
+      val show = when (state) {
+        com.example.phone.DotTrackState.REPLIED -> entry.replyAt?.let { now - it < 60 * 60_000L } == true
+        com.example.phone.DotTrackState.AWAITING_REPLY, com.example.phone.DotTrackState.DELIVERED ->
+          com.example.phone.DotTracking.delayed(entry, state, now, delay)
+        else -> false
+      }
+      if (!show) return@mapNotNull null
+      val line = com.example.phone.DotTracking.lines(entry, state, now, delay) { format.format(java.util.Date(it)) }.last()
+      NowStrip.Item("dot:${entry.id}", NowStrip.Kind.DOT_REQUEST, "«${entry.title.take(60)}» → $agent. $line",
+        (entry.sentAt ?: now) + com.example.phone.DotTracking.THREAD_WINDOW_MILLIS, detail = entry.id,
+        link = com.example.phone.DotSlackLinks.message(entry.teamId, entry.channelId, entry.ts, entry.threadTs))
+    }
   }
 
   /**

@@ -237,6 +237,7 @@ private fun NowRow(item: NowStrip.Item, now: Long, clock: () -> Long, enabled: B
         NowStrip.Kind.MODE, NowStrip.Kind.SCENE -> "Terminar ahora"
         NowStrip.Kind.PENDING -> "Enviar ahora"
         NowStrip.Kind.OUTBOX -> "Reintentar"
+        NowStrip.Kind.DOT_REQUEST -> "Actualizar"
         NowStrip.Kind.PLACE_REMINDER, NowStrip.Kind.STATE_REMINDER -> "Pausar"
       })
     }
@@ -250,6 +251,10 @@ private fun NowRow(item: NowStrip.Item, now: Long, clock: () -> Long, enabled: B
     }
     if (item.kind == NowStrip.Kind.PENDING || item.kind == NowStrip.Kind.OUTBOX) {
       TextButton(onClick = onDiscard, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Descartar") }
+    }
+    // 1.80.0: a followed request is only hidden here; nothing is sent nor cancelled.
+    if (item.kind == NowStrip.Kind.DOT_REQUEST) {
+      TextButton(onClick = onDiscard, enabled = enabled, modifier = Modifier.heightIn(min = 48.dp)) { Text("Ocultar") }
     }
   }
 }

@@ -68,6 +68,48 @@ Con el dictado en DONE, debajo del texto, una fila de chips:
 5. La corrección por voz y «otra vez» se comportan como con un envío de WhatsApp: un mensaje no se corrige por voz
    y repetirlo exige una confirmación nueva.
 
+### Identidad del destinatario (1.80.0)
+
+`phone/WhatsAppReplyIdentity.kt`. Elegir por nombre pasa una sola vez, al preparar; al confirmar se valida la
+referencia exacta y nunca se vuelve a elegir.
+
+- **`ReplyRecipient`**: app (`com.whatsapp` o `com.whatsapp.w4b`), perfil de Android (`sbn.user`), id de la
+  conversación (`shortcutId` o clave), si es grupo y el título. Dos chats con el mismo nombre en WhatsApp y en
+  Business, en el perfil personal y el de trabajo, o un grupo y una persona homónimos son destinatarios distintos. La
+  tarjeta los distingue: «Ana (WhatsApp Business, perfil de trabajo)», «Familia (grupo)».
+- **`WhatsAppReplyBindings`**: al preparar se crea un vínculo con un id de operación, el comando exacto (texto y
+  nombre), el destinatario y la sesión del panel. Vale **una vez** y **5 minutos**; como mucho 8 abiertos. Al
+  confirmar se consume: si falta, ya se usó (repetición accidental), el mensaje se editó, venció o es de otra sesión
+  (la sesión se canceló o se reabrió el panel), **no se envía** y se dice el motivo preciso.
+- **Notificación actualizada:** WhatsApp reemplaza la notificación con cada mensaje nuevo. Se renueva la acción de
+  responder solo si es la misma app, el mismo perfil y la misma conversación (`sameIdentity`); otra conversación con
+  el mismo título no la renueva.
+- **Al invalidarse:** «No envié la respuesta a X: <motivo>. No se eligió otro chat. Podés mandarla por WhatsApp con
+  una nueva confirmación.» con «Mandar por WhatsApp» (`MESSAGE_SEND`, que vuelve a pedir confirmación). Si
+  `PendingIntent.send` falló después de intentarlo, el resultado es **incierto** (pudo haber salido), no «no enviado».
+- Los ids viven solo en memoria: no se guardan, no van a la IA, al catálogo del agente, al historial ni a la
+  bitácora. Las restricciones de grupos (nombre exacto) y la confirmación con mantener apretado no cambian.
+
+### Recuperación y sincronización (1.80.0)
+
+- `WhatsAppReplyStore` se reconstruye desde `activeNotifications` al conectarse el servicio de notificaciones, al
+  reconectarse, al activar la función y cuando una preparación encuentra el almacén sin sincronizar. No hay sondeo ni
+  servicios nuevos: es una lectura puntual en la cola de fondo (`whatsapp-reply-reconcile`).
+- La reconstrucción usa la hora de cada notificación (`postTime`, nunca posterior a ahora): **no renueva la
+  antigüedad**, así que el vencimiento de 6 horas sigue siendo el de la notificación.
+- Incremental: una notificación reemplazada actualiza su entrada; una quitada fuera de orden solo borra la entrada si
+  es la misma notificación (`sbn.key`), nunca una más nueva de la misma conversación; si la misma notificación pierde
+  el `RemoteInput`, la entrada se quita; los resúmenes se ignoran; varias notificaciones de una conversación quedan en
+  la más reciente.
+- Al desconectarse el servicio o revocarse el acceso, el almacén se vacía y queda «sin sincronizar»; al apagar la
+  función se vacía junto con los vínculos pendientes.
+- Privacidad: apagado por defecto, sin permisos nuevos, nunca `EXTRA_TEXT` ni `EXTRA_MESSAGES`, solo memoria.
+- **Parser:** los signos de pregunta del mensaje se conservan («Respondele a Juan que ¿a qué hora llegás?», «Contestale
+  a mamá que sí, ¿necesitás algo más?», «Decile a Pedro que no sé. ¿Vos qué pensás?»). Un nombre con signos no es un
+  destinatario y los avisos de llegada siguen teniendo precedencia.
+- **Centro de salud:** chequeo `whatsapp.reply` y, en Métricas, una línea sin nombres: servicio conectado, función
+  activa, cantidad de conversaciones, última revisión y si hay respuesta directa o por qué no.
+
 ## Pruebas
 
 - `DictationControllerTest`: el destino recibe el texto visible, una reescritura tardía no cambia un envío ya
@@ -77,9 +119,18 @@ Con el dictado en DONE, debajo del texto, una fila de chips:
   sin campo para el texto de los mensajes; vencimiento y límite de 20; grupos y resúmenes; respuesta directa con
   notificación viva y caída a `MESSAGE_SEND` sin ella; un `send` fallido queda incierto y no se reintenta.
 
+- `WhatsAppReplyIdentityTest` (1.80.0): cambio de conversación entre preparar y confirmar, notificación que
+  desaparece, actualización legítima, homónimos, WhatsApp y Business, perfiles, grupos con el mismo nombre,
+  confirmación vencida, mensaje editado, sesión cancelada, repetición accidental y la alternativa con nueva confirmación.
+- `WhatsAppReplyReconcileTest` (1.80.0): reconstrucción sin renovar antigüedad, quitas fuera de orden, `RemoteInput`
+  perdido, desconexión y apagado, resumen del Centro de salud sin nombres y signos de pregunta en el parser.
+
 ## Pendiente de probar en el teléfono
 
 - Respuesta directa en el Moto g con Android 16: que WhatsApp acepte el `RemoteInput` enviado desde Insto y que la
   notificación se actualice.
 - Conversación sin notificación (por ejemplo, ya leída): caída al envío común por WhatsApp.
 - Grupos: que se excluyan salvo con el nombre exacto, y que el título de grupo se lea como se espera.
+- 1.80.0: reconstrucción al reiniciar el servicio de notificaciones (quitar y volver a dar el acceso) y al activar la
+  función con chats ya notificados; perfil de trabajo y WhatsApp Business en el mismo teléfono; que `sbn.key` y
+  `shortcutId` se mantengan estables cuando WhatsApp actualiza la notificación de un chat.

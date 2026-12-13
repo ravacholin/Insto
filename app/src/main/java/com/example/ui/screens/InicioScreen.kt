@@ -1116,6 +1116,8 @@ private fun InstinctSection(
     return
   }
   rows.row("doorbell_muted", gap = false) { DoorbellMutedCard(Modifier.padding(bottom = InicioSpacing.row)) }
+  // 1.80.0: what happened to the requests sent to the agent, from verified evidence only.
+  rows.row("dot_tracking", gap = false) { DotTrackingCards(active, resumed + revision + refresh) }
   val questions = shown.questions
   if (questions.isNotEmpty()) {
     rows.section("questions_header", gap = false) { number ->
