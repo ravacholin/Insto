@@ -56,7 +56,7 @@ internal class PanelInterpreter(
   private val shortcutDecisions = GeminiDecisionsClient({ GeminiSettings(app).readKey() })
   private val verifier = GroqIntentVerifier({ GroqKeyStore(app).readValue() })
   private val coordinator = GeminiCoordinator(hybrid, extractor, verifier = verifier, fallback = fallback ?: verifier,
-    lookupLearnedPhrase = learned::lookup, lookupLearnedPattern = learned::lookupPattern,
+    lookupLearnedPhrase = { learned.lookup(it) }, lookupLearnedPattern = learned::lookupPattern,
     operationalContext = context, parseWithShortcuts = parser::parse, resolveShortcutWithDecisions = ::resolveShortcut,
     online = online, speculationGate = gate, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) },
     lookupDestination = { request -> destinations.lookup(request.text) },

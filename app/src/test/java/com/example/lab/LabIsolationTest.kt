@@ -27,9 +27,9 @@ class LabIsolationTest {
     val root = main()
     val lab = File(root, "com/example/lab").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
     assertTrue("the lab package exists", lab.size >= 4)
-    val screen = File(root, "com/example/ui/screens/LabSection.kt")
-    assertTrue(screen.isFile)
-    val offenders = (lab + screen).flatMap { file ->
+    val screens = listOf("LabSection.kt", "RoutingLabSection.kt").map { File(root, "com/example/ui/screens/$it") }
+    assertTrue(screens.all { it.isFile })
+    val offenders = (lab + screens).flatMap { file ->
       file.readLines().mapIndexedNotNull { index, line ->
         val code = line.substringBefore("//").trim()
         if (code.startsWith("*") || code.startsWith("/*")) return@mapIndexedNotNull null

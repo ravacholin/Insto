@@ -151,7 +151,11 @@ class LearnedPhraseStore internal constructor(
     if (error is IOException) emit(Settings(enabled = false)) else throw error
   }
 
-  suspend fun lookup(request: InterpretationRequest): PhoneCommand? {
+  /**
+   * The phrase taught for [request]. [prune]: forget an entry whose app is no longer launchable (the panel's reading);
+   * false reads only (1.85.0, the routing lab: a simulation never changes what was taught).
+   */
+  suspend fun lookup(request: InterpretationRequest, prune: Boolean = true): PhoneCommand? {
     val phrase = key(request) ?: return null
     val prefs = try { store.data.first() } catch (_: IOException) { return null }
     if (prefs[enabled] == false) return null
@@ -162,6 +166,7 @@ class LearnedPhraseStore internal constructor(
     // A taught app name is resolved by the executor like the local request it came from.
     val packageName = (command as? PhoneCommand.OpenApp)?.packageName
     if (packageName != null && !isLaunchable(packageName)) {
+      if (!prune) return null
       try {
         store.edit { prefs -> write(prefs, entries(prefs).filterNot { it == entry }) }
       } catch (_: IOException) { }

@@ -68,11 +68,11 @@ object GeminiDiagnostics {
 
   @Volatile private var current = Snapshot()
   fun snapshot(): Snapshot = current
-  @Synchronized internal fun decision() { current = current.copy(decisions = current.decisions + 1) }
-  @Synchronized internal fun extraction() { current = current.copy(extractions = current.extractions + 1) }
-  @Synchronized internal fun extractionModel(model: String) { current = current.copy(lastExtractionModel = model) }
-  @Synchronized internal fun verification() { current = current.copy(verifications = current.verifications + 1) }
-  @Synchronized internal fun fallback() { current = current.copy(fallbacks = current.fallbacks + 1) }
+  @Synchronized internal fun decision() { if (Simulation.running) return; current = current.copy(decisions = current.decisions + 1) }
+  @Synchronized internal fun extraction() { if (Simulation.running) return; current = current.copy(extractions = current.extractions + 1) }
+  @Synchronized internal fun extractionModel(model: String) { if (Simulation.running) return; current = current.copy(lastExtractionModel = model) }
+  @Synchronized internal fun verification() { if (Simulation.running) return; current = current.copy(verifications = current.verifications + 1) }
+  @Synchronized internal fun fallback() { if (Simulation.running) return; current = current.copy(fallbacks = current.fallbacks + 1) }
   @Synchronized internal fun connection(provider: GeminiTransport.Provider, millis: Long) {
     current = when (provider) {
       GeminiTransport.Provider.GEMINI -> current.copy(geminiConnectionMillis = millis)
@@ -80,6 +80,7 @@ object GeminiDiagnostics {
     }
   }
   internal fun routerResult(result: InterpretationResult, durationMillis: Long? = null) {
+    if (Simulation.running) return
     val failure = result.failureCause()
     if (durationMillis != null) finish(durationMillis, failure?.kind)
     observe("ai.router", resultCode(result), durationMillis)

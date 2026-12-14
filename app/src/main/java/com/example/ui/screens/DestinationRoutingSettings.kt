@@ -77,4 +77,5 @@ internal fun DestinationRoutingSettingsSection(agent: String) {
     settings.destinationPreferences.clear()
     learned = emptyList()
   }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Olvidar todos") }
+  RoutingLabSection(agent)
 }
