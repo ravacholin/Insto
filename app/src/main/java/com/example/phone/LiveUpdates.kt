@@ -295,7 +295,7 @@ internal object LiveUpdatePublisher {
     val settings = LiveUpdateSettings(context).read()
     val now = System.currentTimeMillis()
     val status = LiveUpdates.status(context, settings.enabled)
-    val reading = if (status == LiveUpdatePlan.Status.OK) NowStripSources.reading(context, now) else NowStrip.Reading(emptyList())
+    val reading = if (status == LiveUpdatePlan.Status.OK) NowStripSources.reading(context, now, NowStripSources.RUNNING, slackTracking = false) else NowStrip.Reading(emptyList())
     val items = reading.items
     // 1.59.1: the stopwatch first and on its own, so a failure in the other notification never hides it.
     val stopwatch = items.filter { it.kind == NowStrip.Kind.STOPWATCH }

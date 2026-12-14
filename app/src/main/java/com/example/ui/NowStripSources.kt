@@ -18,14 +18,26 @@ import com.example.phone.UserReminders
  * could not be read is returned as «nothing», and a condition whose check failed is never shown as watched.
  */
 internal object NowStripSources {
-  /** Only what could be read; for callers that only need the things (the notifications keep [reading]). */
-  fun read(context: Context, now: Long = System.currentTimeMillis()): List<NowStrip.Item> = reading(context, now).items
+  /** Only what could be read of [sources]; for callers that only need the things (the notifications keep [reading]). */
+  fun read(context: Context, now: Long = System.currentTimeMillis(), sources: Set<NowStrip.Source> = ALL): List<NowStrip.Item> =
+    reading(context, now, sources).items
 
-  fun reading(context: Context, now: Long = System.currentTimeMillis()): NowStrip.Reading {
+  val ALL: Set<NowStrip.Source> = NowStrip.Source.entries.toSet()
+  /** What the ongoing notifications can show ([com.example.phone.LiveUpdatePlan.eligible]): timers, stopwatch, modes, scenes. */
+  val RUNNING: Set<NowStrip.Source> = setOf(NowStrip.Source.CLOCK, NowStrip.Source.MODES, NowStrip.Source.SCENES)
+
+  /**
+   * [sources]: only these are read; the others are neither read nor reported as failed (2026-12 audit: the ongoing
+   * notifications and the examples read only what they use). [slackTracking]: the requests followed in Slack
+   * ([NowStrip.Kind.DOT_REQUEST]), which only «¿qué tengo puesto?» says; Pill and Main never draw them (1.82.0), so the
+   * panel's refreshes leave them out instead of computing and filtering them.
+   */
+  fun reading(context: Context, now: Long = System.currentTimeMillis(), sources: Set<NowStrip.Source> = ALL,
+    slackTracking: Boolean = true): NowStrip.Reading {
     val app = context.applicationContext
     val failed = mutableSetOf<NowStrip.Source>()
     fun <T> source(source: NowStrip.Source, read: () -> T): T? =
-      runCatching(read).onFailure { failed += source }.getOrNull()
+      if (source !in sources) null else runCatching(read).onFailure { failed += source }.getOrNull()
 
     val modeLease = source(NowStrip.Source.MODES) { TemporaryModeManager(app).read() }
     val mode = modeLease?.let { it.kind to it.expiresAt }
@@ -63,7 +75,7 @@ internal object NowStripSources {
       }
     }.orEmpty()
     // 1.80.0: requests Slack accepted, while their delay or a detected answer is worth a line ([DotTracking]).
-    val tracked = source(NowStrip.Source.OUTBOX) { trackedRequests(app, now) }.orEmpty()
+    val tracked = if (!slackTracking) emptyList() else source(NowStrip.Source.OUTBOX) { trackedRequests(app, now) }.orEmpty()
     val items = (NowStrip.build(running, pending, reminders, now) + outbox.filter { it.until > now } +
       tracked.filter { it.until > now }).map { item ->
       val until = modeLease?.until
