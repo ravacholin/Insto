@@ -54,10 +54,10 @@ object ExternalChoices {
   val ids = setOf(GENERAL_QUERY, DELEGATED_TASK, AMBIGUOUS, UNSUPPORTED)
 
   val descriptions: Map<String, String> = linkedMapOf(
-    GENERAL_QUERY to "Consulta para ChatGPT: respuesta, explicación, recomendación, redacción o texto generado; " +
-      "no opera el teléfono ni deja trabajo pendiente.",
-    DELEGATED_TASK to "Tarea para el agente: revisar o averiguar en cuentas, correos o repos de la persona, gestiones, " +
-      "avisos futuros o trabajo que sigue.",
+    GENERAL_QUERY to "Consulta para ChatGPT: explicación, dato público, recomendación o texto para escribir; no usa datos " +
+      "personales externos ni deja trabajo.",
+    DELEGATED_TASK to "Tarea para el agente: consultar o gestionar cuentas, correos, facturas o repos de la persona, " +
+      "enviar algo, vigilar hechos futuros.",
     AMBIGUOUS to "Destino imposible de saber: referencia sin contexto, pedido incompleto o mezcla de acción del " +
       "teléfono con consulta o tarea.",
     UNSUPPORTED to "Operación del teléfono fuera del catálogo, hipótesis, cita o condición que ninguna acción representa.",

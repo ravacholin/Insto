@@ -81,6 +81,13 @@ object LocalCounters {
     ROUTE_CONFIRMED("route.confirmed", "Destinos sugeridos confirmados en la tarjeta"),
     ROUTE_CORRECTED("route.corrected", "Destinos corregidos a mano"),
     ROUTE_LEARNED_SAVED("route.learned_saved", "Preferencias de destino guardadas con autorización"),
+    // 1.84.0: continuity and corrections after an automatic route. Counts only, never the texts.
+    ROUTE_CONTINUED("route.continued", "Continuaciones de un pedido anterior (hilo del agente o consulta nueva)"),
+    ROUTE_POST_CORRECTION("route.post_correction", "Destinos corregidos después del envío automático"),
+    ROUTE_DUPLICATE_AVOIDED("route.duplicate_avoided", "Reenvíos que pidieron confirmación porque el pedido ya podía haber llegado"),
+    ROUTE_FOLLOW_UP_ANSWERED("route.follow_up_answered", "Consultas sobre el último pedido respondidas en el teléfono"),
+    ROUTE_PATTERN_SAVED("route.pattern_saved", "Patrones de destino guardados con autorización"),
+    ROUTE_SPECULATION_SKIPPED("route.speculation_skipped", "Extracciones especulativas evitadas en pedidos claramente externos"),
     CHATGPT_OPENED("chatgpt.opened", "ChatGPT abierto con una consulta de texto"),
     CHATGPT_SENT("chatgpt.sent", "Consultas de texto enviadas y comprobadas en ChatGPT"),
     CHATGPT_PREPARED("chatgpt.prepared", "Consultas de texto preparadas en ChatGPT, sin enviar"),

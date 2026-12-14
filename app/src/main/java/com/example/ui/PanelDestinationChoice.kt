@@ -29,6 +29,8 @@ internal class PanelDestinationChoice(
     val result: InterpretationResult.External,
     /** A destination the person corrected to before, offered as «Siempre a …» ([com.example.phone.DestinationPreferences]). */
     val remember: Destination?,
+    /** The request's record in the activity ([com.example.phone.RoutedRequests]). */
+    val routeId: String? = null,
   )
 
   var pending: Pending? = null
@@ -36,9 +38,10 @@ internal class PanelDestinationChoice(
 
   private val generation get() = session.generation
 
-  fun show(text: String, result: InterpretationResult.External, reason: String? = null, remember: Destination? = null) {
+  fun show(text: String, result: InterpretationResult.External, reason: String? = null, remember: Destination? = null,
+    routeId: String? = null) {
     val suggested = result.destination.takeIf { result.mode != DeliveryMode.CHOOSE }
-    pending = Pending(text, generation, suggested, result, remember)
+    pending = Pending(text, generation, suggested, result, remember, routeId)
     session.lifecycle.transition(generation, com.example.session.SessionState.AWAITING_CONFIRMATION)
     val hasAudio = session.pendingAudio != null
     val agent = AgentIdentity.name(app)
@@ -78,7 +81,7 @@ internal class PanelDestinationChoice(
 
   /** A delivery that did not leave the phone: the same card again, with what went wrong. Nothing is lost. */
   fun retain(previous: Pending, error: String) {
-    show(previous.text, previous.result, remember = previous.remember)
+    show(previous.text, previous.result, remember = previous.remember, routeId = previous.routeId)
     floatingState.value = floatingState.value.copy(error = error)
   }
 
@@ -93,7 +96,10 @@ internal class PanelDestinationChoice(
 /** The discreet Carbon states of an external request (docs/CARBON.md): one line, never a guarantee. */
 internal object DestinationStatus {
   const val INTERPRETING = "Interpretando…"
-  const val OPENING_CHATGPT = "Consulta para ChatGPT · abriendo…"
+  const val OPENING_CHATGPT = "Abriendo consulta."
+  /** The destination tags (1.84.0): an instrument's readout, never a confirmation of success. */
+  const val LOCAL = "LOCAL"
+  const val CHATGPT = "CHATGPT"
   const val CHATGPT_PREPARED = "Consulta preparada en ChatGPT. Revisala y tocá Enviar."
   const val CHATGPT_HANDOFF = "ChatGPT abierto con la consulta."
   const val CHATGPT_MISSING = "ChatGPT no está instalado o no acepta texto. El pedido se conserva."

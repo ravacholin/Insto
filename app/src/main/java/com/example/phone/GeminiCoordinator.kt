@@ -272,11 +272,16 @@ class GeminiCoordinator(
         val attempt = breaker.acquire()
         val sharedGroq = fallback != null && (fallback === verifier ||
           fallback is GroqIntentVerifier && verifier is GroqIntentVerifier)
-        val speculate = attempt != null && fallback != null && !sharedGroq && when (speculation) {
+        val wouldSpeculate = attempt != null && fallback != null && !sharedGroq && when (speculation) {
           FallbackSpeculation.ALWAYS -> true
           FallbackSpeculation.WHEN_DEGRADED -> attempt.probe || breaker.degraded() || extractionHealth.openRecently()
           FallbackSpeculation.NEVER -> false
-        } && speculationGate.allow(SpeculativeOp.FALLBACK_EXTRACTION)
+        }
+        // 1.84.0: a request the phone already reads as external (a question, an indirect question, a watch over an
+        // event) needs no phone parameters: the fallback's extraction runs only if Decisions fails, never ahead.
+        val external = clearlyExternal(request, local, isSingleNewTurn)
+        if (wouldSpeculate && external) LocalCounters.add(LocalCounters.Key.ROUTE_SPECULATION_SKIPPED)
+        val speculate = wouldSpeculate && !external && speculationGate.allow(SpeculativeOp.FALLBACK_EXTRACTION)
         // The shared Groq endpoint serves one purpose per turn until Decisions has answered.
         val speculative: Speculative? = if (speculate) speculate(SpeculativeOp.FALLBACK_EXTRACTION) {
           try {
@@ -728,6 +733,17 @@ class GeminiCoordinator(
       }
     }
   }
+
+  /**
+   * Deterministic evidence that a new turn is not a phone action: nothing the grammar reads, no phone order inside, and
+   * a question, an indirect question or a watch over an external event. Only used to skip speculative extraction.
+   */
+  private fun clearlyExternal(request: InterpretationRequest, local: PhoneRoute, isSingleNewTurn: Boolean): Boolean =
+    isSingleNewTurn && request.sourceContext == null && local == PhoneRoute.Instinct &&
+      !RequestSafetyPolicy.isIndirectPhoneRequest(request.text) &&
+      !RequestSafetyPolicy.hasJoinedActions(PhoneCommandParser.normalize(request.text)) &&
+      (RequestSafetyPolicy.isGeneralRequest(request.text) || DestinationCues.indirectQuestion(request.text) ||
+        DestinationCues.futureTask(request.text))
 
   private fun canDeferToInstinct(request: InterpretationRequest, local: PhoneRoute): Boolean =
     request.draft == null && local == PhoneRoute.Instinct &&

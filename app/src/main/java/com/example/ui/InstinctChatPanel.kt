@@ -36,6 +36,10 @@ internal class InstinctChatPanel(
 
   private val transport: AgentTransport get() = AgentTransport.current
 
+  /** How the last send the panel waited for ended (its outbox id included), for the routed request it belongs to. */
+  var lastDelivery: AgentDelivery? = null
+    private set
+
   fun open(onDispatched: () -> Unit) {
     if (host.state.mode == FloatingMode.SENDING || host.state.screenshotSelected) return
     host.clearScreenshot()
@@ -80,6 +84,7 @@ internal class InstinctChatPanel(
     val generation = session.generation
     host.state = host.state.copy(mode = FloatingMode.SENDING, error = null, status = AgentSendStatus.of(AgentIdentity.name(app)))
     val delivery = send()
+    lastDelivery = delivery
     if (!session.lifecycle.isCurrent(generation) || !currentCoroutineContext().isActive) return false
     if (!delivery.ok) {
       host.state = host.state.copy(mode = failureMode, error = delivery.message(), status = null)
@@ -99,6 +104,7 @@ internal class InstinctChatPanel(
   /** One handoff for typed text, a transcript or the original recording. The outbox owns accepted bytes. */
   suspend fun submit(request: Request, ready: suspend () -> Boolean, refused: (String) -> Unit,
     finished: () -> Unit) {
+    lastDelivery = null
     val generation = session.generation
     if (!ready() || !session.lifecycle.isCurrent(generation) || !currentCoroutineContext().isActive) return
     com.example.phone.ActionRepeatMemory.markOther()
@@ -131,6 +137,12 @@ internal class InstinctChatPanel(
 
   suspend fun deliverText(failureMode: FloatingMode, text: String): Boolean =
     deliver(failureMode) { transport.send(app, text) }
+
+  /** A follow-up in an earlier request's thread («decile también que…»): the same outbox, with Slack's thread. */
+  suspend fun deliverInThread(text: String, threadTs: String): Boolean {
+    lastDelivery = null
+    return deliver(FloatingMode.TYPING) { transport.sendInThread(app, text, threadTs) }
+  }
 
   /** An audio or a file for the agent: uploaded to the DM, with [comment] as its message. */
   suspend fun deliverFile(failureMode: FloatingMode, file: File, name: String, mimeType: String, comment: String?): Boolean =

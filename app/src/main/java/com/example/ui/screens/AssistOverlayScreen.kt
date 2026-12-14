@@ -164,6 +164,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
+import androidx.compose.ui.semantics.customActions
 import com.example.ui.theme.overlayTypography
 import com.example.ui.theme.InstoMotion
 import com.example.ui.theme.WithInstoTouch
@@ -808,6 +809,13 @@ fun AssistOverlayScreen(
                 modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_destination_cancel")) {
                 Text(stringResource(R.string.overlay_cancel))
               }
+            }
+            // 1.84.0: an undetermined destination may be a phone order said another way. It authorizes nothing: the
+            // text goes back to the field to be said as an order and interpreted again.
+            if (state.destinationSuggestion == null) TextButton(
+              onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.PHONE) },
+              modifier = Modifier.heightIn(min = 48.dp).testTag("overlay_destination_phone")) {
+              Text(stringResource(R.string.overlay_destination_phone), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             state.destinationRemember?.let { remembered ->
               TextButton(onClick = { onInstinctChoice(com.example.ui.MainViewModel.InstinctChoice.REMEMBER) },
@@ -1718,10 +1726,19 @@ private fun StatusSpace(
             contentDescription = shown.activity?.announcement(shown.phase, agent, shown.detail)
               ?: shown.phase?.let { AssistPhases.announcement(it, shown.detail) } ?: shown.line
             text = androidx.compose.ui.text.AnnotatedString(shown.line)
+            // The destination tag's long press, for TalkBack (the row's semantics replace its children's).
+            state.destinationLabel?.let {
+              stateDescription = "Destino: ${it.lowercase()}"
+              customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("Por qué fue ahí") {
+                extras.onExplainRoute(); true
+              })
+            }
           }.testTag("overlay_phase")) {
           val mark = shown.activity
           if (mark != null) com.example.ui.components.CarbonGlyph(mark, phase = shown.phase)
           else shown.phase?.let { PhaseGlyph(it) }
+          // 1.84.0: where the request is resolved, as a quiet tag; a long press explains it (never a success mark).
+          state.destinationLabel?.let { label -> DestinationTag(label, extras.onExplainRoute) }
           // The pill: an instrument's readout, mono capitals in the secondary ink (TalkBack keeps the plain words).
           if (pill) Text(shown.line.uppercase(), color = colors.onSurfaceVariant, style = PillType.status(), maxLines = 2)
           else Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
@@ -1733,6 +1750,24 @@ private fun StatusSpace(
       }
     }
   }
+}
+
+/**
+ * The destination of the request in progress (1.84.0): «LOCAL», «CHATGPT» or the agent's name, in the pill's mono
+ * capitals and secondary ink, inside a hairline outline of the system's small shape. Read by TalkBack as «Destino: …»;
+ * a long press (or TalkBack's long-press action) asks why it went there and how to correct it.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun DestinationTag(label: String, onExplain: () -> Unit) {
+  val colors = MaterialTheme.colorScheme
+  Text(label, color = colors.onSurfaceVariant, style = PillType.status(), maxLines = 1,
+    modifier = Modifier
+      .border(androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant), MaterialTheme.shapes.small)
+      .combinedClickable(onClick = {}, onLongClick = onExplain, onLongClickLabel = "Por qué fue ahí")
+      .padding(horizontal = 6.dp, vertical = 2.dp)
+      .semantics { contentDescription = "Destino: ${label.lowercase()}" }
+      .testTag("overlay_destination_tag"))
 }
 
 /**

@@ -10,6 +10,25 @@
 - **Cuentas en el teléfono:** «¿cuánto es 25 por 4?», «raíz cuadrada de 144», «el 15 % de 2300», «2^10» se
   resuelven al instante, sin IA ni red, y se muestran como respuesta («Cuenta»).
 
+# Insto 1.84.0
+
+Versión Android 116. Enrutamiento consolidado. Detalle en [`docs/ENRUTAMIENTO-SEMANTICO.md`](../ENRUTAMIENTO-SEMANTICO.md), sección «Consolidación».
+
+- **Negaciones de destino:** «No al Dot», «No se lo mandes al Dot», «No, mejor al Dot», «No a ChatGPT, al Dot»,
+  «Mejor no» se entienden como corresponde, también sin puntuación o con errores de transcripción. Una mención
+  negada nunca cuenta como destino explícito.
+- **Condiciones y contenido:** «cuando» dentro de una pregunta indirecta, de un texto que se pide escribir o de un
+  mensaje para otra persona ya no bloquea el pedido.
+- **Fronteras más claras** entre ChatGPT, el agente y el teléfono (ejemplos contrastivos en Decisions y reglas
+  locales para «mandá este correo» o «¿cuándo vence mi próxima factura?»).
+- **ChatGPT:** una sola fachada de entrega, ajuste propio para enviar consultas automáticamente y verificación del
+  envío con evidencia (un compositor vacío ya no basta).
+- **Continuidad y correcciones:** «Decile también que…», «¿Ya respondió?», «Eso era para ChatGPT», «Repetí el último
+  pedido en ChatGPT», «Siempre mandá este tipo de pedidos al Dot». Nada se reenvía en silencio.
+- **Actividad reciente** en Insto Main y etiqueta de destino en la pill («LOCAL», «CHATGPT», el agente), con «Por qué
+  fue ahí».
+- Sin extracción especulativa en pedidos claramente externos.
+
 # Insto 1.83.0
 
 Versión Android 115. Enrutamiento semántico universal: todo pedido que no es una orden del teléfono va a **ChatGPT**

@@ -2,7 +2,6 @@ package com.example.assist
 
 import android.content.Context
 import android.content.Intent
-import android.os.SystemClock
 
 /**
  * A text query goes straight to the official ChatGPT app (1.83.0, docs/ENRUTAMIENTO-SEMANTICO.md): one native
@@ -36,25 +35,15 @@ internal object ChatGptTextDispatcher {
   }
 
   /** Whether an installed ChatGPT takes a text share. Needs the package in the manifest's queries. */
-  fun available(context: Context): Boolean = runCatching {
-    val probe = Intent(Intent.ACTION_SEND).setPackage(PACKAGE).setType(MIME)
-    context.packageManager.queryIntentActivities(probe, 0).isNotEmpty()
-  }.getOrDefault(false)
+  fun available(context: Context): Boolean = ChatGptDelivery.available(context, MIME)
 
   /** Opens ChatGPT with [text]. Main thread: it arms the accessibility handoff before the launch. */
-  fun open(context: Context, text: String, autoSend: Boolean): Result {
+  fun open(context: Context, text: String, autoSend: Boolean, requestId: String? = null): Result {
     if (text.isBlank()) return Result.Failed
-    if (!available(context)) return Result.NotInstalled
-    val service = PingAutoSendAccessibilityService.isConnected()
-    val handoff = if (service) ChatGptHandoff.arm(text, autoSend, SystemClock.uptimeMillis(), requiresImage = false) else null
-    try {
-      context.startActivity(intent(text))
-    } catch (_: RuntimeException) {
-      handoff?.let { ChatGptHandoff.end(it.id) }
-      return Result.Failed
+    return when (val launched = ChatGptDelivery.launch(context, intent(text), MIME, text, autoSend, requiresImage = false, requestId)) {
+      is ChatGptDelivery.Launch.Opened -> Result.Opened(launched.handoff)
+      ChatGptDelivery.Launch.NotInstalled -> Result.NotInstalled
+      ChatGptDelivery.Launch.Failed -> Result.Failed
     }
-    if (handoff != null && PingAutoSendAccessibilityService.startChatGptHandoff(handoff.id)) return Result.Opened(true)
-    handoff?.let { ChatGptHandoff.end(it.id) }
-    return Result.Opened(false)
   }
 }

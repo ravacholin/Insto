@@ -5,7 +5,6 @@ import android.content.ClipDescription
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.SystemClock
 
 /**
  * A screenshot's request goes straight to the official ChatGPT app (1.75.0): one native ACTION_SEND with the original
@@ -36,27 +35,16 @@ internal object ChatGptImageDispatcher {
   }
 
   /** Whether an installed ChatGPT takes an image share. Needs the package in the manifest's queries. */
-  fun available(context: Context): Boolean = runCatching {
-    val probe = Intent(Intent.ACTION_SEND).setPackage(PACKAGE).setType(MIME)
-    context.packageManager.queryIntentActivities(probe, 0).isNotEmpty()
-  }.getOrDefault(false)
+  fun available(context: Context): Boolean = ChatGptDelivery.available(context, MIME)
 
   /** Opens ChatGPT with [uri] and [text]. Main thread: it arms the accessibility handoff before the launch. */
-  fun open(context: Context, uri: Uri, text: String, autoSend: Boolean): Result {
-    if (!available(context)) return Result.NotInstalled
-    val service = PingAutoSendAccessibilityService.isConnected()
-    val handoff = if (service) ChatGptHandoff.arm(text, autoSend, SystemClock.uptimeMillis()) else null
-    try {
+  fun open(context: Context, uri: Uri, text: String, autoSend: Boolean): Result =
+    when (val launched = ChatGptDelivery.launch(context, intent(uri, text), MIME, text, autoSend, requiresImage = true,
       // The package's own grant outlives the share activity (closed pill, ChatGPT restarted); revoked at cleanup.
-      context.grantUriPermission(PACKAGE, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-      context.startActivity(intent(uri, text))
-    } catch (_: RuntimeException) {
-      handoff?.let { ChatGptHandoff.end(it.id) }
-      runCatching { context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-      return Result.Failed
+      beforeStart = { context.grantUriPermission(PACKAGE, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) },
+      undo = { context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) })) {
+      is ChatGptDelivery.Launch.Opened -> Result.Opened(launched.handoff)
+      ChatGptDelivery.Launch.NotInstalled -> Result.NotInstalled
+      ChatGptDelivery.Launch.Failed -> Result.Failed
     }
-    if (handoff != null && PingAutoSendAccessibilityService.startChatGptHandoff(handoff.id)) return Result.Opened(true)
-    handoff?.let { ChatGptHandoff.end(it.id) }
-    return Result.Opened(false)
-  }
 }

@@ -179,7 +179,9 @@ object RequestSafetyPolicy {
     // «No molestar hasta que llegue a casa» (1.48.0): only that exact form, with a known condition, is not refused.
     // A written «cuándo», with its accent, asks a question («consultar cuándo es mi turno»): it is never the
     // conjunction of a condition. Any other condition word still blocks.
-    val conditionText = PhoneCommandParser.normalize(withoutQuotedText(text.replace(interrogativeWhen, " ")))
+    // Generated content («escribí un cuento que empiece con cuando llegó») and a request relayed to someone («decile a
+    // Ana que me avise cuando llegue») carry their own «cuando»: it belongs to the text, not to the order.
+    val conditionText = withoutPayload(PhoneCommandParser.normalize(withoutQuotedText(text.replace(interrogativeWhen, " "))))
     if (conditionClause.containsMatchIn(withoutArrivalWhen(PhoneCommandParser.canonicalRequest(conditionText), conditionText)) &&
       !UntilParser.accepts(command))
       return Refusal("El pedido contiene una condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.",
@@ -188,6 +190,22 @@ object RequestSafetyPolicy {
       return Refusal("Esa restricción de ruta no está disponible. No se omitió ni se ejecutó el pedido.", RejectionReason.UNAVAILABLE)
     return null
   }
+
+  // «Escribí un cuento que…», «redactame un mail sobre…»: everything after the generated piece's content marker is
+  // its content. Without a marker («escribí un mail a Juan cuando llegue») the clause is still read as a condition.
+  private val generatedContent = Regex("^((?:(?:che|dale|bueno|por favor) )*(?:escrib(?:i|ime|inos|ir)|redacta(?:me)?|" +
+    "inventa(?:me)?|crea(?:me)?|arma(?:me)?|hace(?:me)?) (?:un|una) (?:cuento|poema|historia|texto|cancion|haiku|soneto|" +
+    "relato|guion|chiste|ensayo|resumen|parrafo|frase|correo|mail|email|mensaje|carta|post|tuit|discurso|brindis))" +
+    " (?:que|sobre|acerca|con|donde|en el que|en la que|de|para)\\b.*$")
+  // «Decile a Ana que me avise cuando llegue»: a request relayed to the recipient («que me avise», «que nos llame»)
+  // holds the recipient's condition. «Mandale a Ana que llegué cuando salga» has no such request and still blocks.
+  private val relayedRequest = Regex("^((?:(?:che|dale|bueno|por favor) )*(?:decile|deci|mandale|escribile|pedile|" +
+    "contale|avisale|preguntale) (?:a|al|a la) (?:[a-z]+ ){1,3}?que (?:me|nos) [a-z]+)\\b.*$")
+
+  /** [normalized] without the content of generated text or of a relayed request: only the order's own syntax. */
+  internal fun withoutPayload(normalized: String): String =
+    generatedContent.matchEntire(normalized)?.groupValues?.get(1)
+      ?: relayedRequest.matchEntire(normalized)?.groupValues?.get(1) ?: normalized
 
   /** Commands explicitly withdrawn or forbidden. Apply before a local action or an automatic delegation. */
   internal fun prohibitionRefusal(text: String): Refusal? =

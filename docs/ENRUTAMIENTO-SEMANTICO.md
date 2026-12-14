@@ -1,4 +1,4 @@
-# Enrutamiento semántico universal (1.83.0)
+# Enrutamiento semántico universal (1.83.0, consolidado en 1.84.0)
 
 Todo pedido que no es una orden del teléfono tiene un destino tipado: **ChatGPT** (consulta), **el Dot** (tarea
 delegada por Slack) o **por decidir** (la persona elige). Lo decide la misma llamada a Gemini Decisions que ya elegía
@@ -100,8 +100,8 @@ tarjeta no se ofrece y se dice que hace falta conexión.
   nunca se sustituye por otro.
 
 **ChatGPT** (`ChatGptTextDispatcher`): abre la app oficial con `ACTION_SEND` de texto (`com.openai.chatgpt`), con la
-consulta completa (y el contexto compartido explícitamente, si lo hay). Si el envío automático de capturas está
-activado, `ChatGptHandoffDriver` verifica por Accesibilidad que el compositor tenga exactamente ese texto, sin otro
+consulta completa (y el contexto compartido explícitamente, si lo hay). Si el envío automático de consultas está
+activado (`ChatGptSettings.autoSendText`, ver «Consolidación»), `ChatGptHandoffDriver` verifica por Accesibilidad que el compositor tenga exactamente ese texto, sin otro
 borrador, y toca Enviar una sola vez (`ChatGptComposer.readyToSend(requiresImage = false)`). Sin portapapeles, sin
 coordenadas, sin API de OpenAI, sin intermediarios. Los estados son distintos: abierta, preparada (la persona envía),
 enviada verificada, incierta, fallida (`ChatGptHandoff.Outcome`). La entrega de capturas no cambia.
@@ -116,7 +116,7 @@ No se adjunta automáticamente audio, captura ni contexto privado que la persona
 
 `PanelDestinationChoice` y la tarjeta de `AssistOverlayScreen`: «Por decidir», «Parece una consulta para ChatGPT» o
 «Parece una tarea para {agente}», con **Preguntar a ChatGPT**, **Mandar al {agente}**, **Mandar el audio** (si fue
-voz), **Editar** y **Cancelar**. Está atada a la solicitud exacta y su generación: una respuesta tardía o un toque
+voz), **Editar**, **Es una orden del teléfono** (solo sin sugerencia) y **Cancelar**. Está atada a la solicitud exacta y su generación: una respuesta tardía o un toque
 sobre una tarjeta que ya no está no envía nada, y cada pedido sale una sola vez. «Es una orden del teléfono» no
 autoriza ninguna acción: vuelve al texto para reformularlo. Editar no es elegir destino: el texto reenviado vuelve
 a la tarjeta.
@@ -154,4 +154,123 @@ correcta es `VERIFIED` (no un comando local fallido) y una aclaración legítima
 - La entrega de **texto** a la app real de ChatGPT (`ACTION_SEND` text/plain) y la verificación del compositor sin
   imagen no se probaron en un dispositivo: las pruebas usan Robolectric y un árbol de Accesibilidad simulado. Hasta
   validarlo, «enviada» solo se informa cuando el driver lo verifica; si no, queda como preparada o incierta.
-- Los umbrales de confianza son iniciales; ajustarlos con las cifras reales del Centro de salud.
+- Ver también «Consolidación → Pendiente de validación en un teléfono».
+
+## Consolidación (1.84.0)
+
+Sin modelos, servicios, APIs ni dependencias nuevas, y sin una segunda llamada sistemática a Decisions.
+
+### Seguridad semántica y negaciones de destino
+
+La confianza del clasificador no decide la seguridad: `AUTO` sigue sin umbral (como en 1.83.0 tras #294) y lo que
+protege es `RequestSafetyPolicy` y las negaciones. `DestinationCues.reply` lee las respuestas a la tarjeta y
+`DestinationCues.mentions` cada mención de destino con su negación (`no`, `nunca`, `jamás`, `ni`, `tampoco`); «mejor»,
+«sino», «pero», «entonces», «y» y la puntuación cortan la negación. Solo se acepta una respuesta formada por palabras
+de respuesta conocidas: un pedido nuevo nunca se toma como respuesta.
+
+| Dicho | Resultado |
+| --- | --- |
+| «Al Dot» | Dot |
+| «No al Dot» | No al Dot (la tarjeta sigue; no se envía) |
+| «No, mejor al Dot» | Dot |
+| «No a ChatGPT, al Dot» | Dot |
+| «No se lo mandes al Dot» / «Nunca se lo mandes al Dot» | No al Dot |
+| «No lo mandes» / «Mejor no» | Cancelar |
+| «No, a ChatGPT» | ChatGPT |
+| «No a ChatGPT ni al Dot» | Cancelar |
+
+`DestinationCues.explicit` ya no toma como destino explícito una mención negada («no se lo mandes al Dot, decime qué
+es RAG»), y `forbidsDelivery` se evalúa en el texto completo y en cada cláusula. Variantes de transcripción («chat
+jpt», «chat yipiti», «chat gepete») cuentan como ChatGPT. Limitación conocida: «No a ChatGPT al Dot» sin coma se lee
+como prohibición (lado seguro).
+
+### Interrogativas, condiciones y contenido citado
+
+`RequestSafetyPolicy` ya no ve condiciones dentro del contenido: texto entre comillas, el contenido de un texto que se
+pide escribir («escribí un cuento que empiece con…») o de un mensaje para otra persona («decile a Ana que me avise
+cuando llegue»). «Cuándo» con o sin tilde en una pregunta indirecta («averiguá cuándo juega Boca») no es condición.
+«Apagá el wifi cuando llegue a casa» sigue rechazándose como condición sobre una acción del teléfono; «avisame
+cuando publiquen una versión nueva» es una vigilancia del agente.
+
+### Fronteras ChatGPT / agente / teléfono
+
+Las descripciones de `general_query` y `delegated_task` y las instrucciones de Decisions llevan ejemplos
+contrastivos (qué es RAG / revisá los últimos PR; cuándo juega Boca / cuándo vence mi próxima factura; escribime un
+correo / mandá este correo; cómo funciona WhatsApp / mandale un WhatsApp a Juan). Las reglas locales reconocen
+«mandá este correo» y preguntas sobre registros personales externos («¿cuándo vence mi próxima factura?») como tareas
+del agente sin llamar a Gemini. No se agregaron categorías.
+
+### Velocidad
+
+Cuando un pedido de un solo turno es claramente externo (consulta general, pregunta indirecta o tarea futura) y lo
+local no lo resolvió, `GeminiCoordinator` no lanza la extracción especulativa del respaldo
+(`ROUTE_SPECULATION_SKIPPED`). El camino local rápido no cambia. El respaldo semántico sigue siendo el de Groq ya
+existente (`StructuredCommandClient` ya admite destinos externos y siempre pide confirmación).
+
+### ChatGPT: una sola entrada y verificación del envío
+
+`ChatGptDelivery` es la fachada común de `ChatGptTextDispatcher` y `ChatGptImageDispatcher` (disponibilidad,
+apertura, armado del handoff con un id de pedido, deshacer si falla) y de la búsqueda (`searchIntent`).
+`ChatGptSettings` separa el envío automático de consultas (`chatgpt_auto_send_text`, que hereda una vez el valor de
+capturas) del de capturas, que no cambia. Ajustes → Agente → Enrutamiento automático muestra «Enviar consultas en
+ChatGPT automáticamente».
+
+Después de tocar Enviar, `ChatGptComposer.afterSend` decide con evidencia: si la consulta sigue en la caja, no se
+envió (queda «preparada»); si la caja está vacía **y** aparece la burbuja con ese texto o el control de detener, está
+enviada; cualquier otra cosa es incierta. Un compositor vacío solo no prueba nada. Nunca se toca Enviar dos veces ni
+se reintenta sola.
+
+### Registro de pedidos, continuidad y correcciones
+
+`RoutedRequests` (`routed-requests.json`, sin copia de seguridad, 3 días, 40 pedidos, 500 caracteres) guarda cada
+pedido que sale: destino, base, por qué, estado, id del seguimiento del agente y pedido anterior. No es otra cola:
+la entrega del agente sigue en `DotOutbox` y su seguimiento en `DotRequestTracker` (`RouteActivity` lee de ahí el
+estado real). Estados: pendiente de elección, ChatGPT abierto, preparado, en cola, enviado, entregado, respuesta
+detectada, incierto, fallido, cancelado. Abierto no es enviado, enviado no es respondido y respondido no es terminado.
+
+El contexto es solo el último pedido, durante 10 minutos, hasta que llega un pedido nuevo independiente o se borra
+la actividad. Nunca se agrega a la entrada de un proveedor. `RouteFollowUp` reconoce:
+
+- Continuar: «Decile también que…», «Agregale que…», «Pedile que revise…», «Preguntale cómo va», «Continuá con lo
+  anterior». Con el agente y un hilo de Slack confirmado, va al mismo hilo (`AgentTransport.sendInThread`); sin hilo,
+  sale como pedido nuevo que cita al anterior, y se avisa. Con ChatGPT siempre es una consulta nueva: Insto no puede
+  escribir en una conversación que no verifica.
+- Estado: «¿Qué pasó con el pedido anterior?», «¿Ya respondió?», «Mostrame qué contestó» (abre la respuesta en
+  Slack; Insto no la copia), «Mostrame el último pedido», «¿Por qué lo mandaste ahí?».
+- Corregir: «Eso era para ChatGPT», «Mandáselo al Dot mejor», «No era para el Dot». Si el pedido pudo haber llegado,
+  se pide confirmar una segunda entrega y se aclara que no se puede retirar; nunca se reenvía en silencio.
+- Repetir: «Repetí el último pedido en ChatGPT».
+- Enseñar: «La próxima vez mandalo al Dot» (solo ese pedido) y «Siempre mandá este tipo de pedidos al Dot» (un patrón
+  acotado: el comienzo del pedido hasta «de», «sobre», «para»…, con 1 a 6 palabras libres después). Los patrones se
+  ven con «…» en Ajustes y se olvidan uno por uno. Nunca le ganan a la seguridad, a un destino explícito, a una
+  orden del teléfono, a una tarjeta pendiente ni a un seguimiento.
+
+### Actividad reciente e indicación de destino
+
+Insto Main → Hoy muestra **Actividad reciente** (solo si hay algo): destino, estado con su forma Carbon (un pedido
+abierto en ChatGPT sin verificar es «sin confirmar», nunca un tilde), hora, pedido, por qué fue ahí, qué falló,
+«Abrir en Slack» para el hilo del agente y «Borrar actividad».
+
+La pill muestra una etiqueta discreta del destino junto al estado («LOCAL», «CHATGPT», el nombre del agente). Un
+toque largo, o la acción de TalkBack «Por qué fue ahí», explica el destino. La tarjeta de destino suma «Es una orden
+del teléfono», que vuelve al texto sin autorizar ninguna acción.
+
+### Contadores nuevos
+
+`ROUTE_CONTINUED`, `ROUTE_POST_CORRECTION`, `ROUTE_DUPLICATE_AVOIDED`, `ROUTE_FOLLOW_UP_ANSWERED`,
+`ROUTE_PATTERN_SAVED`, `ROUTE_SPECULATION_SKIPPED`, y la latencia de apertura de ChatGPT en `GeminiDiagnostics`
+(`route.chatgpt_open`). Sin texto.
+
+### Pruebas
+
+`DestinationNegationTest`, `IndirectQuestionsAndConditionsTest`, `ContrastiveRoutingTest`, `RouteContinuityTest`,
+`DestinationPatternsTest`, `ChatGptSendVerificationTest` (JVM).
+
+### Pendiente de validación en un teléfono
+
+- Señales reales del árbol de Accesibilidad de ChatGPT después de enviar (burbuja del usuario, botón de detener) que
+  usa `afterSend`; si la app las nombra distinto, el resultado queda «incierto», nunca «enviado».
+- Continuación en el hilo de Slack del agente con un pedido real.
+- Etiqueta de destino y acción «Por qué fue ahí» con TalkBack, fuente grande y movimiento reducido.
+- «Actividad reciente» en pantallas chicas.
+

@@ -12,6 +12,11 @@ import org.json.JSONObject
  *
  * Learning is never silent: corrections are counted ([noteCorrection]) and, after [OFFER_AFTER] of the same request to
  * the same destination, the panel offers to remember it; only the person's «Recordar» saves it ([remember]).
+ *
+ * Patterns (docs/ENRUTAMIENTO-SEMANTICO.md, «Patrones»): «Siempre mandá este tipo de pedidos al Dot» saves the request's
+ * frame, not its words: «revisá los PR de Insto» → «revisa los pr de …». Only a frame the person authorized, never a
+ * fuzzy match: a request matches when it starts with the whole frame and 1 to [MAX_SLOT_WORDS] words follow. The
+ * words in the slot are never stored. An exact phrase wins over a pattern.
  */
 class DestinationPreferences(private val storage: Storage) {
   interface Storage {
@@ -19,13 +24,29 @@ class DestinationPreferences(private val storage: Storage) {
     fun write(value: String)
   }
 
-  data class Entry(val phrase: String, val destination: Destination, val savedAt: Long)
+  /** [pattern]: [phrase] is a frame followed by a slot («revisa los pr de …»), not the whole request. */
+  data class Entry(val phrase: String, val destination: Destination, val savedAt: Long, val pattern: Boolean = false) {
+    /** What Ajustes shows. */
+    val label: String get() = if (pattern) "$phrase …" else phrase
+  }
 
   @Synchronized fun entries(): List<Entry> = load().entries
 
   @Synchronized fun lookup(text: String): Destination? {
     val key = key(text) ?: return null
-    return load().entries.firstOrNull { it.phrase == key }?.destination
+    val entries = load().entries
+    entries.firstOrNull { !it.pattern && it.phrase == key }?.let { return it.destination }
+    // The longest frame wins: «revisa los pr de …» over «revisa los …».
+    return entries.filter { it.pattern && matchesFrame(key, it.phrase) }.maxByOrNull { it.phrase.length }?.destination
+  }
+
+  /** Saves the frame of [text] for [destination]. False when [text] has no frame to keep ([template]). */
+  @Synchronized fun rememberPattern(text: String, destination: Destination, now: Long): Boolean {
+    val frame = template(text) ?: return false
+    val state = load()
+    val entries = state.entries.filterNot { it.pattern && it.phrase == frame } + Entry(frame, destination, now, pattern = true)
+    save(State(entries.takeLast(MAX_ENTRIES), state.corrections))
+    return true
   }
 
   /**
@@ -36,20 +57,20 @@ class DestinationPreferences(private val storage: Storage) {
     val key = key(text) ?: return null
     val state = load()
     val (destination, count) = state.corrections[key] ?: return null
-    return destination.takeIf { count >= OFFER_AFTER && state.entries.none { it.phrase == key && it.destination == destination } }
+    return destination.takeIf { count >= OFFER_AFTER && state.entries.none { !it.pattern && it.phrase == key && it.destination == destination } }
   }
 
   @Synchronized fun remember(text: String, destination: Destination, now: Long): Boolean {
     val key = key(text) ?: return false
     val state = load()
-    val entries = state.entries.filterNot { it.phrase == key } + Entry(key, destination, now)
+    val entries = state.entries.filterNot { !it.pattern && it.phrase == key } + Entry(key, destination, now)
     save(State(entries.takeLast(MAX_ENTRIES), state.corrections - key))
     return true
   }
 
-  @Synchronized fun forget(phrase: String) {
+  @Synchronized fun forget(phrase: String, pattern: Boolean = false) {
     val state = load()
-    save(State(state.entries.filterNot { it.phrase == phrase }, state.corrections - phrase))
+    save(State(state.entries.filterNot { it.phrase == phrase && it.pattern == pattern }, state.corrections - phrase))
   }
 
   @Synchronized fun clear() = save(State(emptyList(), emptyMap()))
@@ -61,7 +82,7 @@ class DestinationPreferences(private val storage: Storage) {
   @Synchronized fun noteCorrection(text: String, chosen: Destination): Boolean {
     val key = key(text) ?: return false
     val state = load()
-    if (state.entries.any { it.phrase == key && it.destination == chosen }) return false
+    if (state.entries.any { !it.pattern && it.phrase == key && it.destination == chosen }) return false
     val previous = state.corrections[key]
     val count = if (previous?.first == chosen) previous.second + 1 else 1
     val corrections = (state.corrections + (key to (chosen to count))).entries.toList().takeLast(MAX_CORRECTIONS)
@@ -79,7 +100,8 @@ class DestinationPreferences(private val storage: Storage) {
     State(
       (0 until entries.length()).mapNotNull { index ->
         val o = entries.getJSONObject(index)
-        runCatching { Entry(o.getString("phrase"), Destination.valueOf(o.getString("destination")), o.optLong("savedAt")) }.getOrNull()
+        runCatching { Entry(o.getString("phrase"), Destination.valueOf(o.getString("destination")), o.optLong("savedAt"),
+          o.optBoolean("pattern")) }.getOrNull()
       },
       corrections.keys().asSequence().mapNotNull { key ->
         val o = corrections.getJSONObject(key)
@@ -92,6 +114,7 @@ class DestinationPreferences(private val storage: Storage) {
     storage.write(JSONObject()
       .put("entries", JSONArray(state.entries.map {
         JSONObject().put("phrase", it.phrase).put("destination", it.destination.name).put("savedAt", it.savedAt)
+          .apply { if (it.pattern) put("pattern", true) }
       }))
       .put("corrections", JSONObject().apply {
         state.corrections.forEach { (key, value) ->
@@ -104,6 +127,30 @@ class DestinationPreferences(private val storage: Storage) {
     const val OFFER_AFTER = 2
     const val MAX_ENTRIES = 100
     const val MAX_CORRECTIONS = 50
+    const val MAX_SLOT_WORDS = 6
+
+    /**
+     * Words that close a request's frame: what follows is its variable part («de» Insto, «funciona» Kotlin, «es» RAG,
+     * «sobre» el voseo). The frame ends at the first one after the opening word.
+     */
+    private val frameEnds = setOf("de", "del", "sobre", "acerca", "funciona", "funcionan", "es", "son", "significa",
+      "para", "con", "en")
+
+    /**
+     * The frame of [text] («revisa los pr de» for «Revisá los PR de Insto»), or null: no closing word in its first six
+     * words, a frame of one word, or a slot of none or more than [MAX_SLOT_WORDS] words.
+     */
+    fun template(text: String): String? {
+      val words = key(text)?.split(' ') ?: return null
+      val end = (1 until minOf(words.size - 1, 6)).firstOrNull { words[it] in frameEnds } ?: return null
+      if (words.size - end - 1 !in 1..MAX_SLOT_WORDS) return null
+      return words.subList(0, end + 1).joinToString(" ")
+    }
+
+    private fun matchesFrame(key: String, frame: String): Boolean {
+      if (!key.startsWith("$frame ")) return false
+      return key.removePrefix("$frame ").split(' ').count { it.isNotBlank() } in 1..MAX_SLOT_WORDS
+    }
 
     /** The request's folded wording: the same key typed or spoken. Null for too short or too long requests. */
     fun key(text: String): String? = PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(text))

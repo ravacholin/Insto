@@ -84,6 +84,15 @@ internal class PanelLocalAnswers(
     return true
   }
 
+  /** An answer about a routed request (1.84.0): read from the phone's own record, never sent anywhere. */
+  fun routed(text: String) {
+    ActionRepeatMemory.markOther()
+    excludeFollowUp()
+    val answer = InfoAnswer.text("Pedido", text, source = "Registro del teléfono")
+    complete(state.value.copy(answer = answer), text)
+    speech.answer(text)
+  }
+
   private fun complete(rendered: FloatingAssistantState, status: String) {
     session.lifecycle.transition(session.generation, SessionState.COMPLETED)
     state.value = rendered.copy(mode = FloatingMode.IDLE, text = "", transcript = null, status = status, error = null)

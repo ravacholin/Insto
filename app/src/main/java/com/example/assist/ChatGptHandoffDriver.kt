@@ -119,18 +119,22 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
       return
     }
     handler.postDelayed({
-      val sent = runCatching {
+      // An empty box is not enough (ChatGptComposer.afterSend): the message in the conversation, or the answer being
+      // written, is. Whatever the look says, Send is never tapped again.
+      val seen = runCatching {
         val root = chatGptRoot() ?: return@runCatching null
         val live = collect(root)
         try {
-          val inspection = ChatGptComposer.inspect(live.map { AccessibilityUiTree.snapshot(it) }, pending.text)
-          inspection.composer != null && inspection.text == ChatGptComposer.Text.EMPTY
+          ChatGptComposer.afterSend(live.map { AccessibilityUiTree.snapshot(it) }, pending.text)
         } finally {
           live.forEach { runCatching { it.recycle() } }
         }
       }.getOrNull()
-      if (sent == true) ChatGptHandoff.report(ChatGptHandoff.Outcome.SENT, !pending.requiresImage)
-      else finish(pending, ChatGptHandoff.Outcome.UNCONFIRMED)
+      when (seen) {
+        ChatGptComposer.AfterSend.SENT -> ChatGptHandoff.report(ChatGptHandoff.Outcome.SENT, !pending.requiresImage, pending.requestId)
+        ChatGptComposer.AfterSend.NOT_SENT -> finish(pending, ChatGptHandoff.Outcome.PREPARED)
+        ChatGptComposer.AfterSend.UNCERTAIN, null -> finish(pending, ChatGptHandoff.Outcome.UNCONFIRMED)
+      }
     }, CONFIRM_MS)
   }
 
@@ -141,7 +145,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
 
   /** Tells the person how it ended (never «enviada» unless verified) and reports it for diagnostics. */
   private fun finish(pending: ChatGptHandoff.Pending, outcome: ChatGptHandoff.Outcome) {
-    ChatGptHandoff.report(outcome, !pending.requiresImage)
+    ChatGptHandoff.report(outcome, !pending.requiresImage, pending.requestId)
     toast(when (outcome) {
       ChatGptHandoff.Outcome.PREPARED -> Messages.PREPARED
       ChatGptHandoff.Outcome.NOT_WRITTEN -> Messages.NOT_WRITTEN

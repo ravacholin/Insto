@@ -36,6 +36,34 @@ internal object ChatGptComposer {
   private val addLabel = Regex("\\b(add|agregar|añadir|attach|adjuntar|upload|subir|camera|cámara|choose|elegir|take|tomar|create|crear|generate|generar)\\b",
     RegexOption.IGNORE_CASE)
 
+  /**
+   * What a look after tapping Send shows (1.84.0). An empty box alone is not evidence: ChatGPT may clear it on a failed
+   * send, a new conversation or a closed composer. [SENT] needs the empty box and a sign that the message is in the
+   * conversation: a node outside the box with exactly the query, or the control to stop the answer being written.
+   * [NOT_SENT]: the box still holds exactly the query (the tap did not take). Anything else is [UNCERTAIN].
+   */
+  enum class AfterSend { SENT, NOT_SENT, UNCERTAIN }
+
+  private val stopLabel = Regex("^(stop|stop generating|stop streaming|stop response|detener|detener generación|" +
+    "detener respuesta|dejar de generar)$", RegexOption.IGNORE_CASE)
+
+  fun afterSend(nodes: List<UiNode>, expected: String): AfterSend {
+    val inspection = inspect(nodes, expected)
+    if (inspection.composer != null && inspection.text == Text.MATCHES) return AfterSend.NOT_SENT
+    if (inspection.composer == null || inspection.text != Text.EMPTY) return AfterSend.UNCERTAIN
+    val target = normalize(expected)
+    if (target.isEmpty()) return AfterSend.UNCERTAIN
+    val inConversation = nodes.indices.any { index ->
+      val node = nodes[index]
+      node.visible && !node.editable && index != inspection.composer &&
+        listOfNotNull(node.text, node.description).any { normalize(it) == target }
+    }
+    val answering = nodes.any { node ->
+      node.visible && !node.editable && listOfNotNull(node.description, node.text).any { stopLabel.matches(normalize(it)) }
+    }
+    return if (inConversation || answering) AfterSend.SENT else AfterSend.UNCERTAIN
+  }
+
   fun normalize(text: String?): String = text.orEmpty().trim().replace(Regex("\\s+"), " ")
 
   fun inspect(nodes: List<UiNode>, expected: String): Inspection {
@@ -84,7 +112,9 @@ internal object ChatGptHandoff {
   /**
    * [requiresImage]: a screenshot's handoff waits for the image before sending; a text query (1.83.0) does not.
    */
-  class Pending(val id: Long, val text: String, val autoSend: Boolean, val deadline: Long, val requiresImage: Boolean = true) {
+  class Pending(val id: Long, val text: String, val autoSend: Boolean, val deadline: Long, val requiresImage: Boolean = true,
+    /** The routed request this handoff carries ([com.example.phone.RoutedRequests]); null for a screenshot. */
+    val requestId: String? = null) {
     /** Insto wrote the query into the box itself (ChatGPT ignored EXTRA_TEXT): never written twice. */
     var textWritten = false
     /** When the composer was first seen: a late EXTRA_TEXT gets a moment before Insto writes. */
@@ -99,15 +129,19 @@ internal object ChatGptHandoff {
     private set
   private var next = 0L
 
-  @Synchronized fun arm(text: String, autoSend: Boolean, now: Long, requiresImage: Boolean = true): Pending =
-    Pending(++next, text, autoSend, now + WINDOW_MS, requiresImage).also { pending = it }
+  @Synchronized fun arm(text: String, autoSend: Boolean, now: Long, requiresImage: Boolean = true, requestId: String? = null): Pending =
+    Pending(++next, text, autoSend, now + WINDOW_MS, requiresImage, requestId).also { pending = it }
 
   /** Observes how each handoff ended (diagnostics only; never the text). Set once by the app. */
   @Volatile var observer: ((Outcome, Boolean) -> Unit)? = null
 
+  /** Follows how the handoff of a routed request ended, by its id (the activity's state). Set once by the app. */
+  @Volatile var routeObserver: ((String, Outcome) -> Unit)? = null
+
   /** Reports [outcome] of a handoff; [textOnly] tells a text query from a screenshot's. */
-  fun report(outcome: Outcome, textOnly: Boolean) {
+  fun report(outcome: Outcome, textOnly: Boolean, requestId: String? = null) {
     runCatching { observer?.invoke(outcome, textOnly) }
+    if (requestId != null) runCatching { routeObserver?.invoke(requestId, outcome) }
   }
 
   /** Ends [id] only: a newer handoff is never ended by an older check. Returns whether it was still current. */

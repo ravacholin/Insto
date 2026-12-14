@@ -765,7 +765,33 @@ private fun MainSection(
       modifier = Modifier.testTag("inicio_follow_up"))
   }
   LastAnswerRow(rows, viewModel, assistant)
+  RoutedActivitySection(rows, assistant, active, resumed)
   LogSection(rows, viewModel, assistant, history, active, destination, clock)
+}
+
+/**
+ * 1.84.0: «Actividad reciente», what left for ChatGPT or the agent ([RoutedActivityCards]). The section exists only
+ * while the record holds something; it is read again when the panel's destination or phase changes.
+ */
+@Composable
+private fun RoutedActivitySection(rows: InicioRows, assistant: State<FloatingAssistantState>, active: Boolean, resumed: Int) {
+  val context = LocalContext.current.applicationContext
+  val turn by remember(assistant) { derivedStateOf { assistant.value.destinationLabel to assistant.value.mode } }
+  val revision = resumed + turn.hashCode()
+  var present by remember { mutableStateOf(false) }
+  LaunchedEffect(active, revision) {
+    if (!active) return@LaunchedEffect
+    present = withContext(Dispatchers.IO) {
+      runCatching { com.example.phone.RoutedRequests.of(context).list().isNotEmpty() }.getOrDefault(false)
+    }
+  }
+  if (!present) return
+  rows.section("routed_activity") { number ->
+    Column(verticalArrangement = Arrangement.spacedBy(InicioSpacing.row)) {
+      SectionLabel("ACTIVIDAD RECIENTE", number = number)
+      RoutedActivityCards(active, revision, onEmpty = { empty -> if (empty) present = false })
+    }
+  }
 }
 
 /** 1.63.0: a local midnight boundary, including short and long days. */

@@ -23,8 +23,10 @@ import com.example.ui.components.SettingsSwitch
 
 /**
  * Ajustes → Agente → Enrutamiento automático (1.83.0, docs/ENRUTAMIENTO-SEMANTICO.md): whether requests that are not a
- * phone action go by themselves to ChatGPT or the agent, and the destinations the person taught. The automatic send
- * inside ChatGPT stays where it was (Captura de pantalla → «Enviar automáticamente en ChatGPT»).
+ * phone action go by themselves to ChatGPT or the agent, and the destinations the person taught.
+ *
+ * 1.84.0: a query's automatic send inside ChatGPT has its own switch ([com.example.assist.ChatGptSettings]); it starts
+ * from the screenshot one, which keeps governing screenshots. Taught patterns («las explicaciones de …») show with «…».
  */
 @Composable
 internal fun DestinationRoutingSettingsSection(agent: String) {
@@ -34,6 +36,8 @@ internal fun DestinationRoutingSettingsSection(agent: String) {
   var chatGpt by remember { mutableStateOf(settings.autoChatGpt()) }
   var dot by remember { mutableStateOf(settings.autoDot()) }
   var learned by remember { mutableStateOf(settings.destinationPreferences.entries()) }
+  val chatGptSettings = remember(context) { com.example.assist.ChatGptSettings(context) }
+  var sendText by remember { mutableStateOf(chatGptSettings.autoSendText()) }
 
   SettingsDescription("Insto resuelve primero en el teléfono. Lo que no es una orden del teléfono lo clasifica Gemini " +
     "Decisions en la misma consulta: una pregunta va a ChatGPT y una tarea a $agent. Si no está seguro, te pregunta.")
@@ -51,15 +55,20 @@ internal fun DestinationRoutingSettingsSection(agent: String) {
     settings.setAutoDot(it)
   }, "Envía la tarea por Slack sin preguntar cuando la clasificación es clara. Enviada no quiere decir terminada.",
     enabled = auto)
+  SettingsSwitch("Enviar consultas en ChatGPT automáticamente", sendText, {
+    sendText = it
+    chatGptSettings.setAutoSendText(it)
+  }, "Con la accesibilidad de Insto, toca Enviar en ChatGPT y lo comprueba. Si no puede comprobarlo, lo marca como " +
+    "incierto y no lo vuelve a tocar. Las capturas siguen su propio ajuste.")
   Text("Destinos aprendidos", style = MaterialTheme.typography.titleMedium)
   if (learned.isEmpty()) SettingsDescription("Todavía no hay. Si corregís varias veces el destino de un mismo pedido, " +
     "Insto te ofrece recordarlo. Nunca reemplaza una orden explícita ni una del teléfono.")
   learned.forEach { entry ->
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("routing_learned_row"), verticalAlignment = Alignment.CenterVertically) {
-      Text("«${entry.phrase}» → ${if (entry.destination == Destination.CHATGPT) "ChatGPT" else agent}",
+      Text("«${entry.label}» → ${if (entry.destination == Destination.CHATGPT) "ChatGPT" else agent}",
         Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
       TextButton(onClick = {
-        settings.destinationPreferences.forget(entry.phrase)
+        settings.destinationPreferences.forget(entry.phrase, entry.pattern)
         learned = settings.destinationPreferences.entries()
       }) { Text("Olvidar") }
     }

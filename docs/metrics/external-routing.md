@@ -29,10 +29,10 @@ grep -o 'EXTERNAL_ROUTING[^<]*' app/build/test-results/testDebugUnitTest/TEST-co
 
 ## Umbrales
 
-`ExternalRoutingPolicy`: automática desde 0,95 con margen 0,5 sobre la segunda categoría, confirmación entre 0,85 y
-0,95, elección por debajo. Son iniciales. Para ajustarlos hace falta, en el Centro de salud, la proporción de
-entregas automáticas que la persona corrige (`ROUTE_CORRECTED` frente a `ROUTE_AUTO`) y de tarjetas confirmadas sin
-cambio (`ROUTE_CONFIRMED`). Pendiente: no hay todavía datos de uso real.
+Desde #294, `ExternalRoutingPolicy` no usa umbrales: una elección de `general_query` o `delegated_task` es `AUTO`.
+Lo que protege es la seguridad semántica (`RequestSafetyPolicy`, negaciones de destino), no la confianza. Para evaluar
+la precisión hace falta, en el Centro de salud, la proporción de entregas automáticas corregidas (`ROUTE_CORRECTED`
+y `ROUTE_POST_CORRECTION` frente a `ROUTE_AUTO`). Pendiente: no hay todavía datos de uso real.
 
 ## Contadores del teléfono
 
@@ -41,3 +41,10 @@ cambio (`ROUTE_CONFIRMED`). Pendiente: no hay todavía datos de uso real.
 `ROUTE_CORRECTED`, `ROUTE_LEARNED_SAVED`, `CHATGPT_OPENED`, `CHATGPT_PREPARED`, `CHATGPT_SENT`, `CHATGPT_UNCERTAIN`,
 `CHATGPT_FAILED`. Las llamadas a Decisions y la latencia de clasificación siguen en `GeminiDiagnostics`; las
 entregas al Dot, en el seguimiento de `DotRequestTracking`.
+
+Desde la consolidación: `ROUTE_CONTINUED` (seguimientos enviados), `ROUTE_POST_CORRECTION` (correcciones después del
+envío), `ROUTE_DUPLICATE_AVOIDED` (segundas entregas que se pidió confirmar), `ROUTE_FOLLOW_UP_ANSWERED` (estado o
+explicación respondidos en el teléfono), `ROUTE_PATTERN_SAVED` y `ROUTE_SPECULATION_SKIPPED` (extracciones de
+respaldo evitadas en pedidos claramente externos). La apertura de ChatGPT se mide en `GeminiDiagnostics`
+(`route.chatgpt_open`). Son cifras del teléfono; nada de esto se mide ni se simula en las pruebas JVM.
+

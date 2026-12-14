@@ -65,6 +65,11 @@ data class FloatingAssistantState(
   val destinationSuggestion: com.example.phone.Destination? = null,
   /** A destination the person chose before for this same request: the card offers to always send it there. */
   val destinationRemember: com.example.phone.Destination? = null,
+  /**
+   * 1.84.0: where the current request is being resolved, once known: «LOCAL», «CHATGPT» or the agent's name in
+   * capitals. A discreet tag before the status line; a long press explains the route ([PanelExtrasCallbacks]).
+   */
+  val destinationLabel: String? = null,
   val workflowLines: List<String> = emptyList(),
   val workflowCanContinue: Boolean = false,
   val workflowCanRetry: Boolean = false,
@@ -152,7 +157,8 @@ internal fun FloatingAssistantState.afterClose(previousMode: FloatingMode): Floa
     status = status.takeUnless { interrupted }, error = error.takeUnless { interrupted },
     contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null,
     sourceContext = null, instinctChoice = null,
-    instinctReason = null, instinctHasAudio = false, destinationSuggestion = null, destinationRemember = null, needsNotifications = false,
+    instinctReason = null, instinctHasAudio = false, destinationSuggestion = null, destinationRemember = null, destinationLabel = null,
+    needsNotifications = false,
     workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false,
     needsConfirmation = false, confirmHold = false, needsCamera = false, appOptions = emptyList(),
     repeatOptions = emptyList(), needsContacts = false, needsCalendarRead = false, needsWeatherLocation = false,

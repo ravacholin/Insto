@@ -18,9 +18,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 sealed interface AgentDelivery {
   val name: String
+  /** The outbox's id of the send ([DotRequestTracker] follows it by this id); outside equality. */
+  val requestId: String? get() = null
 
-  data class Sent(override val name: String) : AgentDelivery
-  data class Queued(override val name: String, val reason: String?) : AgentDelivery
+  data class Sent(override val name: String) : AgentDelivery { override var requestId: String? = null }
+  data class Queued(override val name: String, val reason: String?) : AgentDelivery { override var requestId: String? = null }
   data class Failed(override val name: String, val reason: String) : AgentDelivery
   data class NotConfigured(override val name: String) : AgentDelivery
 
@@ -44,6 +46,11 @@ interface AgentTransport {
   fun configured(context: Context): Boolean
   suspend fun send(context: Context, text: String): AgentDelivery
   suspend fun sendFile(context: Context, file: File, name: String, mimeType: String, comment: String?): AgentDelivery
+  /**
+   * A follow-up in the thread of an earlier request ([threadTs], verified by Slack's answer to that request). Transports
+   * without threads send it as a new message, which is still the same conversation with the agent.
+   */
+  suspend fun sendInThread(context: Context, text: String, threadTs: String): AgentDelivery = send(context, text)
   /** Opens the conversation with the agent; [prepared] goes to the clipboard first. False when nothing could open. */
   fun openChat(context: Context, prepared: String? = null): Boolean
 
@@ -62,6 +69,9 @@ object SlackAgentTransport : AgentTransport {
 
   override suspend fun send(context: Context, text: String): AgentDelivery =
     deliver(context) { DotOutbox.enqueue(it, DotOutboxItem.Kind.REQUEST, text) }
+
+  override suspend fun sendInThread(context: Context, text: String, threadTs: String): AgentDelivery =
+    deliver(context) { DotOutbox.enqueue(it, DotOutboxItem.Kind.REQUEST, text, threadTs = threadTs) }
 
   override suspend fun sendFile(context: Context, file: File, name: String, mimeType: String, comment: String?): AgentDelivery =
     deliver(context) { DotOutbox.enqueue(it, DotOutboxItem.Kind.FILE, comment, source = file, fileName = name, mimeType = mimeType) }
@@ -128,10 +138,10 @@ internal object AgentDeliveryRace {
       throw cancelled
     }
     return when (result) {
-      null -> AgentDelivery.Queued(name, null)
-      is DotOutbox.Attempt.Sent -> AgentDelivery.Sent(name)
+      null -> AgentDelivery.Queued(name, null).also { it.requestId = id }
+      is DotOutbox.Attempt.Sent -> AgentDelivery.Sent(name).also { it.requestId = id }
       is DotOutbox.Attempt.Failed -> AgentDelivery.Failed(name, SlackErrors.describe(result.error))
-      is DotOutbox.Attempt.Queued -> AgentDelivery.Queued(name, result.error?.let(SlackErrors::describe))
+      is DotOutbox.Attempt.Queued -> AgentDelivery.Queued(name, result.error?.let(SlackErrors::describe)).also { it.requestId = id }
     }
   }
 }
