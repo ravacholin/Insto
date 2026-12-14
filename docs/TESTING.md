@@ -1,7 +1,10 @@
 # Pruebas de Insto
 
-El inventario determinista de la etapa 7 reúne 2.884 casos, incluidas las variantes de SDK.
-El job `test` verifica 2.516 y `advisory` verifica 368. `WorkflowStoreTest` está en `test` por su cobertura del
+El inventario determinista reúne 3.055 casos (14 de diciembre de 2026, después del PR #300), incluidas las variantes
+de SDK. El job `test` verifica 2.710 y `advisory` verifica 345. Los flujos que los PR #298 a #300 rompieron en
+`advisory` con `test` en verde (`FloatingPhoneRoutingTest`, `FloatingEverydayRoutingTest`,
+`FloatingHybridRoutingTest`, `FloatingScreenshotFlowTest` y `NativePhoneActionLifecycleTest`: ejecución local,
+permisos, ciclo de vida, privacidad de la captura y derivación) pasaron a `test`. `WorkflowStoreTest` está en `test` por su cobertura del
 registro previo al despacho y la recuperación sin repetir un paso.
 `RequestRoutingCoordinatorTest` cubre en JVM la precedencia entre prohibiciones, rectificaciones, opciones,
 destinos explícitos y contexto. `AssistantRoutingTest` verifica el ingreso compartido por texto y voz.
