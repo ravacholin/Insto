@@ -132,6 +132,8 @@ class RecentActionsCallbacks(
   val onUnpinQuick: (String) -> Unit = {},
   val onDelete: (List<String>) -> Unit = {},
   val onClear: () -> Unit = {},
+  /** 1.85.0: «Corregir interpretación» in Inicio's log: the learning editor with the words that asked for it. */
+  val onCorrect: ((String) -> Unit)? = null,
 )
 
 /**
@@ -494,6 +496,7 @@ private fun groupOptions(
   if (group.count > 1) add(MenuOption(if (expanded) "Ocultar ejecuciones" else "Ver las ${group.count} ejecuciones") {
     onToggle()
   })
+  callbacks.onCorrect?.let { correct -> add(MenuOption("Corregir interpretación", tag = "inicio_correct") { correct(group.id) }) }
   add(MenuOption(if (group.count > 1) "Eliminar las ${group.count}" else "Eliminar", danger = true,
     tag = "overlay_recent_delete") { callbacks.onDelete(group.ids) })
 }

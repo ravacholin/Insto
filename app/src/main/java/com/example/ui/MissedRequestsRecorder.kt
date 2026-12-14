@@ -24,14 +24,16 @@ internal class MissedRequestsRecorder(
    * «Lo que no entendí»: keeps [text] on the phone when the option is on and the request may be kept
    * ([com.example.phone.MissedRequests.admits]). Never a shared text, a dictation or anything sent to Instinct.
    */
-  fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null) {
+  fun noteMissed(text: String, ending: com.example.phone.MissedRequests.Ending, reason: RejectionReason?, proposal: String? = null,
+    interpretation: String? = null, target: com.example.phone.LearningTarget? = null) {
     val origin = missedOrigin()
     if (!com.example.phone.MissedRequests.admits(text, reason, origin)) return
     val app = application
     viewModelScope.launch(Dispatchers.IO) {
       runCatching {
         com.example.phone.MissedRequestStore.of(app).update { current ->
-          com.example.phone.MissedRequests.record(current, text, ending, reason, System.currentTimeMillis(), proposal, origin)
+          com.example.phone.MissedRequests.record(current, text, ending, reason, System.currentTimeMillis(), proposal, origin,
+            interpretation, target)
         }
       }
       // 1.59.0 Insto Lab: automatic capture, off by default; the same privacy filter ([admits]) already applied.
@@ -74,8 +76,19 @@ internal class MissedRequestsRecorder(
     viewModelScope.launch(Dispatchers.IO) {
       runCatching {
         val canonical = com.example.phone.MissedRequests.canonical(text)
-        com.example.phone.MissedRequestStore.of(app).update { com.example.phone.MissedRequests.remove(it, canonical) }
+        com.example.phone.MissedRequestStore.of(app).update { com.example.phone.MissedRequests.sent(it, canonical) }
       }
     }
+  }
+
+  /**
+   * 1.85.0 («Aprendizaje»): the person moved [text] away from [from] (the destination card or «eso era para…»). Kept,
+   * with the same privacy filter, as a request with the wrong destination to teach later. Only when it had one.
+   */
+  fun noteMisrouted(text: String, from: com.example.phone.Destination?) {
+    val target = from?.let(com.example.phone.LearningTarget::of) ?: return
+    val agent = com.example.phone.AgentIdentity.name(application)
+    noteMissed(text, com.example.phone.MissedRequests.Ending.MISROUTED, null,
+      interpretation = com.example.phone.InterpretedRequest(text, target, null, 0).interpretation(agent), target = target)
   }
 }

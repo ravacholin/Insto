@@ -1270,14 +1270,20 @@ private fun LearnSection(
       InicioDescription("Escenas: se arman en Ajustes › Escenas.")
     }
   }
-  rows.section("missed_header") { number -> SectionLabel("LO QUE NO ENTENDÍ", number = number) }
+  rows.section("missed_header") { number -> SectionLabel("APRENDIZAJE", number = number) }
   if (active) rows.row("missed_requests") {
-    MissedRequestsSection(onTeach = { entry ->
-      context.startActivity(android.content.Intent(context, com.example.speech.GroqSettingsActivity::class.java)
-        .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_PROVIDER, com.example.speech.GroqSettingsActivity.SECTION_PHRASES)
-        .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_TEACH, entry.text)
-        .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_TEACH_CANONICAL, entry.canonical))
-    }, onMessage = { message = it }, empty = { InicioEmpty("Todavía no hay pedidos para revisar.") })
+    // 1.85.0 (docs/APRENDIZAJE.md): «Enseñar» opens the unified editor; «Lo aprendido» lists and edits every rule.
+    Column {
+      MissedRequestsSection(onTeach = { entry ->
+        context.startActivity(com.example.ui.RoutingLearningAccess.intent(context, entry.text, entry.interpretation, entry.target,
+          review = false))
+      }, onMessage = { message = it }, empty = { InicioEmpty("Todavía no hay pedidos para revisar.") })
+      Text("Lo aprendido · ver y editar", style = MaterialTheme.typography.bodyMedium, color = InicioInk.primary,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(role = Role.Button, onClickLabel = "Ver lo aprendido") {
+          context.startActivity(android.content.Intent(context, com.example.speech.GroqSettingsActivity::class.java)
+            .putExtra(com.example.speech.GroqSettingsActivity.EXTRA_PROVIDER, com.example.speech.GroqSettingsActivity.SECTION_PHRASES))
+        }.padding(vertical = 12.dp).testTag("inicio_learned_rules"))
+    }
   }
   message?.let { text -> rows.row("learn_status") { InicioDescription(text) } }
   val examples by remember(assistant) { derivedStateOf { assistant.value.examples } }

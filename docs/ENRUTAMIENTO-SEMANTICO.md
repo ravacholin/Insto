@@ -24,6 +24,9 @@ En `GeminiCoordinator.interpretUnchecked`, de arriba abajo; la primera que respo
 3. **Destino explícito:** «Preguntale a ChatGPT qué es RAG», «ChatGPT: …», «Al Dot: …», «…, mandáselo al Dot», y el
    nombre configurado del agente (`DestinationCues.explicit`). Se envía el cuerpo, sin la dirección, y sin llamar a
    Gemini. La forma heredada «Instinct …» sigue yendo al agente.
+3b. **Correcciones exactas de la persona** (1.85.0, [`docs/APRENDIZAJE.md`](APRENDIZAJE.md)): una acción del teléfono
+   o un destino que la persona guardó a propósito para esas mismas palabras. Le gana a todo lo que sigue, sin llamar
+   a Gemini; nunca al destino explícito ni a la seguridad.
 4. **Contexto y capacidades locales:** la gramática del teléfono, el catálogo, clima, agenda, cuentas, búsquedas
    (incluida la búsqueda existente de ChatGPT, `openChatGptSearch`).
 5. **Frases aprendidas y reglas locales activas.**
@@ -131,6 +134,11 @@ Cuando la persona lleva dos veces el mismo pedido al mismo destino a mano, la ta
 con ese toque se guarda (`DestinationPreferences`, en las preferencias `assistant_routing`, incluidas en la copia de
 seguridad). Clave: la forma canónica del pedido. Son locales, editables y revocables en Ajustes; nunca le ganan a la
 seguridad, a una orden del teléfono ni a una instrucción explícita. Sin embeddings ni RAG.
+
+Desde 1.85.0 una **corrección** guardada desde «Aprendizaje» o «Corregir interpretación» es distinta: es un destino
+exacto con `correction = true` que se consulta en el paso 3b, antes de la lectura local. Los destinos aprendidos al
+usar Insto y las estructuras («Siempre mandá este tipo de pedidos al Dot») siguen en el paso 6. Ver
+[`docs/APRENDIZAJE.md`](APRENDIZAJE.md).
 
 ## Diagnóstico
 

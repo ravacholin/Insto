@@ -59,7 +59,8 @@ internal class PanelInterpreter(
     lookupLearnedPhrase = learned::lookup, lookupLearnedPattern = learned::lookupPattern,
     operationalContext = context, parseWithShortcuts = parser::parse, resolveShortcutWithDecisions = ::resolveShortcut,
     online = online, speculationGate = gate, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) },
-    lookupDestination = { request -> destinations.lookup(request.text) })
+    lookupDestination = { request -> destinations.lookup(request.text) },
+    lookupCorrection = { request -> com.example.data.RoutingLearningCoordinator.correctionFor(request, learned, destinations) })
   private val outcomes = AiOutcomeTracker()
   private var patternExample: Pair<InterpretationRequest, PhoneCommand>? = null
   var preview: InterpretationRequest? = null

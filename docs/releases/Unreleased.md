@@ -1,4 +1,4 @@
-# Sin versión todavía: dictado y cuentas
+# Sin versión todavía: dictado, cuentas y aprendizaje
 
 - **Dictado (lápiz):** en la pill y en Insto Main, el lápiz junto a la captura transcribe todo lo que decís, frase
   por frase, hasta que lo tocás de nuevo; entonces aparece el texto completo, seleccionable y con «Copiar» al
@@ -13,6 +13,15 @@
   están en seguimiento por Slack (ni sus filas, ni el conteo «N pedidos en seguimiento», ni sus botones). Si eso era
   lo único, la sección no aparece. El seguimiento, las respuestas, las notificaciones y lo que dice «¿qué tengo
   puesto?» no cambian; los envíos en cola (`OUTBOX`) se siguen mostrando.
+
+- **Aprendizaje bidireccional:** «Lo que no entendí» pasa a llamarse **«Aprendizaje»** y guarda también los pedidos
+  que Insto entendió mal (destino o acción equivocados), con lo que entendió. «Enseñar» abre un editor único: resolverlo
+  en Insto (con una acción y sus datos), mandarlo a ChatGPT o al agente, solo esa frase o pedidos parecidos, con vista
+  previa. Guardar no ejecuta ni envía nada. Lo corregido se aplica la próxima vez antes de la lectura que se equivocó,
+  sin IA; nunca le gana a la seguridad ni a un destino dicho. «Lo aprendido» lista y permite editar o borrar cada
+  corrección y destino. «Corregir interpretación» desde la etiqueta de destino de la pill, Actividad reciente y la
+  Bitácora; por voz, «Corregí la interpretación anterior» o «Eso era para Insto». Ver
+  [`docs/APRENDIZAJE.md`](../APRENDIZAJE.md).
 
 # Insto 1.84.0
 

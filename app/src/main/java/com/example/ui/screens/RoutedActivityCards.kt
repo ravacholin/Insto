@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +22,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.net.toUri
@@ -37,14 +41,16 @@ import kotlinx.coroutines.withContext
 
 /** One routed request as the list shows it, computed off the main thread. */
 internal data class RoutedActivityRow(val id: String, val status: String, val activity: CarbonActivity, val text: String,
-  val lines: List<String>, val time: String, val slack: String?)
+  val lines: List<String>, val time: String, val slack: String?, val target: com.example.phone.LearningTarget? = null)
 
 /**
  * «Actividad reciente» in Insto Main (1.84.0): the last requests that left for ChatGPT or the agent, each with its
  * destination, the state that evidence supports ([RouteActivity]), why it went there and, for the agent, its thread in
  * Slack. Not a dashboard and not a queue: nothing here sends again. «Borrar actividad» clears the record and the brief
- * context of continuations; the agent's own follow-up stays in its tab.
+ * context of continuations; the agent's own follow-up stays in its tab. A long press on a row (or TalkBack's action)
+ * offers «Corregir interpretación» (1.85.0, docs/APRENDIZAJE.md): the learning editor with that request; nothing is sent.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun RoutedActivityCards(active: Boolean, revision: Int, modifier: Modifier = Modifier, onEmpty: (Boolean) -> Unit = {}) {
   val context = LocalContext.current.applicationContext
@@ -63,7 +69,23 @@ internal fun RoutedActivityCards(active: Boolean, revision: Int, modifier: Modif
   }
   Column(modifier.fillMaxWidth().testTag("routed_activity")) {
     rows.forEach { row ->
-      Column(Modifier.fillMaxWidth().carbonRule(top = true).padding(vertical = InstoCarbon.Space.m).testTag("routed_activity_row"),
+      var menu by remember(row.id) { mutableStateOf(false) }
+      val correct = {
+        menu = false
+        val agent = com.example.phone.AgentIdentity.name(context)
+        note = runCatching {
+          context.startActivity(com.example.ui.RoutingLearningAccess.intent(context, row.text,
+            row.target?.let { com.example.phone.InterpretedRequest(row.text, it, null, 0).interpretation(agent) }, row.target,
+            review = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); null
+        }.getOrElse { "No se pudo abrir el editor." }
+      }
+      Box {
+      Column(Modifier.fillMaxWidth().carbonRule(top = true)
+        .combinedClickable(onClick = {}, onLongClick = { menu = true }, onLongClickLabel = "Opciones del pedido")
+        .semantics {
+          customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("Corregir interpretación") { correct(); true })
+        }
+        .padding(vertical = InstoCarbon.Space.m).testTag("routed_activity_row"),
         verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.xs)) {
         CarbonStatus(row.activity, row.status, time = row.time)
         Text(row.text, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -77,6 +99,11 @@ internal fun RoutedActivityCards(active: Boolean, revision: Int, modifier: Modif
             }.getOrElse { "No se pudo abrir Slack." }
           }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Abrir en Slack") }
         }
+      }
+      com.example.ui.theme.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+        com.example.ui.theme.DropdownMenuItem(text = { Text("Corregir interpretación") }, onClick = correct,
+          modifier = Modifier.testTag("routed_activity_correct"))
+      }
       }
     }
     FlowRow(Modifier.carbonRule(top = true).padding(top = InstoCarbon.Space.s)) {
@@ -108,6 +135,6 @@ private fun loadRouted(context: android.content.Context): List<RoutedActivityRow
       ?.takeIf { effective.thread != null }
     RoutedActivityRow(entry.id, "${RouteActivity.destinationLabel(entry.destination, agent)} · ${state.label}",
       CarbonActivity.ofRoute(state), entry.text, RouteActivity.lines(effective),
-      format.format(java.util.Date(effective.entry.updatedAt)), slack)
+      format.format(java.util.Date(effective.entry.updatedAt)), slack, entry.destination?.let(com.example.phone.LearningTarget::of))
   }
 }

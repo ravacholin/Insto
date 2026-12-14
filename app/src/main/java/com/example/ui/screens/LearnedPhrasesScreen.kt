@@ -46,13 +46,21 @@ import kotlinx.coroutines.withContext
 fun LearnedPhrasesContent(
   store: LearnedPhraseStore,
   onMessage: (String) -> Unit,
-  /** «Enseñar» from Inicio's Aprender (1.63.0): the editor opens with this request and its canonical form. */
-  teach: Pair<String, String>? = null,
+  /**
+   * «Enseñar» from Inicio's Aprender (1.63.0) or «Corregir interpretación» (1.85.0): the learning editor opens with
+   * this request, what Insto did with it and where it went.
+   */
+  teach: LearningRequest? = null,
 ) {
   val context = LocalContext.current
   val scope = rememberCoroutineScope()
   val settings by store.uiSettings.collectAsStateWithLifecycle(initialValue = null)
-  var editing by remember { mutableStateOf(teach?.let { (text, canonical) -> PhraseEditor(text, missed = canonical) }) }
+  var editing by remember { mutableStateOf<PhraseEditor?>(null) }
+  // 1.85.0 (docs/APRENDIZAJE.md): the unified editor — Insto, ChatGPT or the agent — over the existing stores.
+  var learning by remember { mutableStateOf(teach) }
+  var learnedRevision by remember { mutableStateOf(0) }
+  val agent = remember(context) { com.example.phone.AgentIdentity.name(context) }
+  val learningCoordinator = remember(store, context) { com.example.ui.RoutingLearningAccess.coordinator(context, store) }
   var confirmDeleteAll by remember { mutableStateOf(false) }
   var rewriting by remember { mutableStateOf<RewriteEditor?>(null) }
   var query by rememberSaveable { mutableStateOf("") }
@@ -94,7 +102,7 @@ fun LearnedPhrasesContent(
     }
   }
 
-  SettingsSection("Aprendizaje") {
+  SettingsSection("Uso de frases") {
     SettingsSwitch(
       "Aprender y usar frases",
       checked = settings?.enabled == true,
@@ -156,7 +164,16 @@ fun LearnedPhrasesContent(
     }
   }
 
-  MissedRequestsSection(onTeach = { entry -> editing = PhraseEditor(entry.text, missed = entry.canonical) }, onMessage = onMessage)
+  MissedRequestsSection(onTeach = { entry ->
+    learning = LearningRequest(entry.text, entry.canonical, entry.interpretation, entry.target)
+  }, onMessage = onMessage)
+  LearnedRulesSection(learningCoordinator, agent, learnedRevision + (settings?.entries?.size ?: 0), onEdit = { rule ->
+    if (rule.key.startsWith("rewrite:")) {
+      val from = rule.key.removePrefix("rewrite:")
+      rewriting = RewriteEditor(from = from, to = rule.detail.removePrefix("se toma como «").removeSuffix("»"), original = from)
+    } else learning = LearningRequest(rule.text, com.example.phone.MissedRequests.canonical(rule.text), "${rule.target.label(agent)}: ${rule.detail}",
+      rule.target, editing = true)
+  }, onMessage = { onMessage(it); learnedRevision++ })
   PhraseRewritesSection(onMessage = onMessage)
   AiResolvedSection(onMessage = onMessage)
 
@@ -174,6 +191,19 @@ fun LearnedPhrasesContent(
   }
 
   rewriting?.let { editor -> PhraseRewriteDialog(editor, onDismiss = { rewriting = null }, onMessage = onMessage) }
+
+  learning?.let { request ->
+    RoutingLearningEditor(request, learningCoordinator, agent,
+      onDismiss = {
+        learning = null
+        // «Corregir interpretación» cancelled: kept for later, only under «Aprendizaje»'s option and privacy filter.
+        if (request.review) scope.launch(Dispatchers.IO) {
+          com.example.ui.RoutingLearningAccess.keepForReview(context, request.text, request.interpretation, request.target)
+        }
+      },
+      onSaved = { message -> learning = null; learnedRevision++; onMessage(message) },
+      onRewrite = { said -> learning = null; rewriting = RewriteEditor(from = said, missed = request.canonical) })
+  }
 
   if (confirmDeleteAll) CarbonDialog(
     onDismissRequest = { confirmDeleteAll = false },
@@ -387,7 +417,7 @@ private fun PhraseEditorDialog(
 
 /** Step one lists the actions by group. Step two asks for the value an action needs. */
 @Composable
-private fun ActionPickerDialog(current: PhoneCommand?, onDismiss: () -> Unit, onPick: (PhoneCommand, String?) -> Unit) {
+internal fun ActionPickerDialog(current: PhoneCommand?, onDismiss: () -> Unit, onPick: (PhoneCommand, String?) -> Unit) {
   val context = androidx.compose.ui.platform.LocalContext.current
   val engine = remember(context) { com.example.phone.AndroidShortcutEngine.of(context) }
   val shortcuts by engine.state.collectAsStateWithLifecycle()

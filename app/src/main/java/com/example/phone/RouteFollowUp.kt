@@ -25,6 +25,11 @@ sealed interface RouteFollowUp {
   data class Forbid(val destination: Destination) : RouteFollowUp
   /** «La próxima vez mandalo al Dot» ([pattern] false), «Siempre mandá este tipo de pedidos al Dot» ([pattern] true). */
   data class Teach(val destination: Destination, val pattern: Boolean) : RouteFollowUp
+  /**
+   * 1.85.0 (docs/APRENDIZAJE.md): «Corregí la interpretación anterior», «Eso era para Insto», «La próxima vez resolvelo
+   * vos». Choosing a phone action needs the learning editor: it opens with the latest request; nothing is guessed.
+   */
+  data object Reinterpret : RouteFollowUp
 
   companion object {
     private fun fold(text: String) = PhoneCommandParser.normalize(text)
@@ -32,6 +37,7 @@ sealed interface RouteFollowUp {
     fun parse(text: String, agent: String = AgentIdentity.current): RouteFollowUp? {
       val folded = fold(text)
       if (folded.isBlank()) return null
+      if (reinterpret.matches(folded)) return Reinterpret
       teach(folded, agent)?.let { return it }
       repeated(folded, agent)?.let { return it }
       if (status.matches(folded)) return Status
@@ -90,6 +96,11 @@ sealed interface RouteFollowUp {
     private val showLast = Regex("^(?:mostrame|decime|cual fue|cual era|que fue) (?:el |mi )?(?:ultimo pedido|pedido anterior|ultimo encargo)$")
     private val explain = Regex("^por que (?:lo |la )?(?:mandaste|enviaste|derivaste|pasaste|fue|se fue|lo llevaste)" +
       "(?: (?:ahi|alli|alla|eso|el pedido|a \\w+|al \\w+))?$")
+    private val reinterpret = Regex("^(?:corregi|corrige|corregir|cambia|arregla)(?: la)? interpretacion" +
+      "(?: (?:anterior|de recien|del ultimo pedido|de eso))?$|" +
+      "^(?:no,? )?eso (?:era|es) (?:para insto|una orden del telefono|para el telefono)$|" +
+      "^(?:la proxima(?: vez)?|de ahora en mas|a partir de ahora|desde ahora),? (?:resolvelo|hacelo|resolve eso|hace eso)" +
+      "(?: vos| en el telefono| en insto)?$|^eso lo (?:tenias|tenes) que (?:resolver|hacer) vos$")
     private val teachExact = Regex("^(?:la proxima(?: vez)?|de ahora en mas|a partir de ahora|desde ahora)\\b")
     private val teachPattern = Regex("^siempre (?:manda|envia|pasa|deriva)(?:le|lo|la|me)? (?:este|esta|estos|estas|ese|esa|esos|esas) " +
       "(?:tipos? de|clase de|clases de)? ?(?:pedidos?|consultas?|tareas?|cosas)\\b")
@@ -117,6 +128,8 @@ object RouteFollowUpPolicy {
     data class Learn(val destination: Destination, val text: String, val pattern: Boolean) : Action
     /** Not about a routed request after all: the turn goes on as a new request. */
     data object Pass : Action
+    /** 1.85.0: open the learning editor with the latest interpreted request (routed or local); nothing runs. */
+    data object Reinterpret : Action
   }
 
   /**
@@ -173,10 +186,12 @@ object RouteFollowUpPolicy {
             "No se manda nada más ahí.")
         else Action.Answer("No se manda a ${name(followUp.destination)}.")
       }
+      // 1.85.0: only the request still in context; an old, unrelated one is never taught by accident.
       is RouteFollowUp.Teach -> {
-        val entry = context ?: latest ?: return Action.Answer(NOTHING)
+        val entry = context ?: return Action.Answer(if (latest == null) NOTHING else NOTHING_RECENT_TEACH)
         Action.Learn(followUp.destination, entry.text, followUp.pattern)
       }
+      RouteFollowUp.Reinterpret -> Action.Reinterpret
     }
   }
 
@@ -192,5 +207,6 @@ object RouteFollowUpPolicy {
   }
 
   const val NOTHING = "No hay pedidos recientes enviados a ChatGPT ni al agente."
+  const val NOTHING_RECENT_TEACH = "No hay un pedido reciente para enseñar. Enseñalo desde Aprendizaje, en Insto Main."
   const val NOTHING_RECENT = "No hay un pedido reciente para corregir. Decí el pedido de nuevo con su destino."
 }

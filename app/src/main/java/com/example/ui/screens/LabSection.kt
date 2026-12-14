@@ -180,7 +180,7 @@ internal fun LabSection(onMessage: (String) -> Unit) {
   // Cases.
   HorizontalDivider()
   Text("Casos (${state.cases.size} de ${LabCodec.MAX_CASES})", style = MaterialTheme.typography.labelLarge)
-  if (state.cases.isEmpty()) SettingsDescription("Todavía no guardaste casos. Usá «Caso» en «Lo que no entendí», en el historial o arriba.")
+  if (state.cases.isEmpty()) SettingsDescription("Todavía no guardaste casos. Usá «Caso» en «Aprendizaje», en el historial o arriba.")
   state.cases.forEach { case ->
     val open = openCase == case.id
     TextButton(onClick = { openCase = if (open) null else case.id }, modifier = Modifier.fillMaxWidth().testTag("lab_case")) {
@@ -210,7 +210,7 @@ internal fun LabSection(onMessage: (String) -> Unit) {
     SettingsSwitch("Guardar la frase original", state.keepText, { on -> persist(null) { it.copy(keepText = on) } },
       "Apagado: el caso guarda solo la frase corregida que escribas.")
     SettingsSwitch("Captura automática", state.autoCapture, { on -> persist(null) { it.copy(autoCapture = on) } },
-      "Guarda solo los pedidos que «Lo que no entendí» admite. Apagada por defecto.")
+      "Guarda solo los pedidos que «Aprendizaje» admite. Apagada por defecto.")
     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
       LabCodec.RETENTION_CHOICES.forEach { days ->
         TextButton(onClick = { persist("Los casos duran $days días.") { it.copy(retentionDays = days) } }) {

@@ -24,8 +24,14 @@ class DestinationPreferences(private val storage: Storage) {
     fun write(value: String)
   }
 
-  /** [pattern]: [phrase] is a frame followed by a slot («revisa los pr de …»), not the whole request. */
-  data class Entry(val phrase: String, val destination: Destination, val savedAt: Long, val pattern: Boolean = false) {
+  /**
+   * [pattern]: [phrase] is a frame followed by a slot («revisa los pr de …»), not the whole request.
+   * [correction] (1.85.0, docs/APRENDIZAJE.md): an exact phrase the person corrected on purpose (the learning editor or
+   * «la próxima vez mandalo a…»). It is consulted before the phone's own reading of the request ([correction]); the
+   * rest keep the precedence after phone actions. A pattern is never a correction.
+   */
+  data class Entry(val phrase: String, val destination: Destination, val savedAt: Long, val pattern: Boolean = false,
+    val correction: Boolean = false) {
     /** What Ajustes shows. */
     val label: String get() = if (pattern) "$phrase …" else phrase
   }
@@ -39,6 +45,33 @@ class DestinationPreferences(private val storage: Storage) {
     // The longest frame wins: «revisa los pr de …» over «revisa los …».
     return entries.filter { it.pattern && matchesFrame(key, it.phrase) }.maxByOrNull { it.phrase.length }?.destination
   }
+
+  /**
+   * The destination of an exact correction for [text] ([Entry.correction]), or null. Exact key only: never a pattern,
+   * never a similar wording.
+   */
+  @Synchronized fun correction(text: String): Destination? {
+    val key = key(text) ?: return null
+    return load().entries.firstOrNull { it.correction && !it.pattern && it.phrase == key }?.destination
+  }
+
+  /** The exact entry saved for [text], or null. */
+  @Synchronized fun exact(text: String): Entry? {
+    val key = key(text) ?: return null
+    return load().entries.firstOrNull { !it.pattern && it.phrase == key }
+  }
+
+  /** The pattern entries whose frame [text] fits, longest first. */
+  @Synchronized fun patternsFor(text: String): List<Entry> {
+    val key = key(text) ?: return emptyList()
+    return load().entries.filter { it.pattern && matchesFrame(key, it.phrase) }.sortedByDescending { it.phrase.length }
+  }
+
+  /** The stored value as it is, to put it back when a learning change across stores fails halfway. */
+  @Synchronized internal fun snapshot(): String? = storage.read()
+
+  @Synchronized internal fun restore(value: String?) = storage.write(value ?: JSONObject().put("entries", JSONArray())
+    .put("corrections", JSONObject()).toString())
 
   /** Saves the frame of [text] for [destination]. False when [text] has no frame to keep ([template]). */
   @Synchronized fun rememberPattern(text: String, destination: Destination, now: Long): Boolean {
@@ -60,10 +93,13 @@ class DestinationPreferences(private val storage: Storage) {
     return destination.takeIf { count >= OFFER_AFTER && state.entries.none { !it.pattern && it.phrase == key && it.destination == destination } }
   }
 
-  @Synchronized fun remember(text: String, destination: Destination, now: Long): Boolean {
+  @Synchronized fun remember(text: String, destination: Destination, now: Long, correction: Boolean = false): Boolean {
     val key = key(text) ?: return false
     val state = load()
-    val entries = state.entries.filterNot { !it.pattern && it.phrase == key } + Entry(key, destination, now)
+    // A correction stays a correction when the same destination is remembered again from the card.
+    val wasCorrection = state.entries.any { !it.pattern && it.phrase == key && it.destination == destination && it.correction }
+    val entries = state.entries.filterNot { !it.pattern && it.phrase == key } +
+      Entry(key, destination, now, correction = correction || wasCorrection)
     save(State(entries.takeLast(MAX_ENTRIES), state.corrections - key))
     return true
   }
@@ -101,7 +137,7 @@ class DestinationPreferences(private val storage: Storage) {
       (0 until entries.length()).mapNotNull { index ->
         val o = entries.getJSONObject(index)
         runCatching { Entry(o.getString("phrase"), Destination.valueOf(o.getString("destination")), o.optLong("savedAt"),
-          o.optBoolean("pattern")) }.getOrNull()
+          o.optBoolean("pattern"), o.optBoolean("correction") && !o.optBoolean("pattern")) }.getOrNull()
       },
       corrections.keys().asSequence().mapNotNull { key ->
         val o = corrections.getJSONObject(key)
@@ -114,7 +150,7 @@ class DestinationPreferences(private val storage: Storage) {
     storage.write(JSONObject()
       .put("entries", JSONArray(state.entries.map {
         JSONObject().put("phrase", it.phrase).put("destination", it.destination.name).put("savedAt", it.savedAt)
-          .apply { if (it.pattern) put("pattern", true) }
+          .apply { if (it.pattern) put("pattern", true); if (it.correction) put("correction", true) }
       }))
       .put("corrections", JSONObject().apply {
         state.corrections.forEach { (key, value) ->
@@ -147,7 +183,7 @@ class DestinationPreferences(private val storage: Storage) {
       return words.subList(0, end + 1).joinToString(" ")
     }
 
-    private fun matchesFrame(key: String, frame: String): Boolean {
+    internal fun matchesFrame(key: String, frame: String): Boolean {
       if (!key.startsWith("$frame ")) return false
       return key.removePrefix("$frame ").split(' ').count { it.isNotBlank() } in 1..MAX_SLOT_WORDS
     }

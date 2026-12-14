@@ -55,6 +55,12 @@ class GeminiCoordinator(
    * phrases and rules, before any provider. It never overrides a safety refusal, a local action or an explicit address.
    */
   private val lookupDestination: suspend (InterpretationRequest) -> Destination? = { null },
+  /**
+   * 1.85.0 (docs/APRENDIZAJE.md): a correction the person saved on purpose for this exact request, to the phone or to
+   * an external destination. Consulted after safety, mixed requests and explicit addresses, before the phone's own
+   * reading (precedence 4), so a deliberate correction never loses to the reading it corrects.
+   */
+  private val lookupCorrection: suspend (InterpretationRequest) -> LearnedCorrection? = { null },
 ) {
   /** Without [localRules], the registry with the rules the person activated in the Centro de salud ([ActivatedRules]). */
   private val activeRules: List<LocalRules.Rule>
@@ -135,6 +141,7 @@ class GeminiCoordinator(
   ): InterpretationResult {
     RequestSafetyPolicy.refusal(request.text)?.let { return it.asResult() }
     mixedRequest(request)?.let { return it }
+    corrected(request, local)?.let { return it }
     val canDeferToInstinct = canDeferToInstinct(request, local)
     val indirectPhoneRequest = RequestSafetyPolicy.isIndirectPhoneRequest(request.text)
     val steps = ConversationSession.splitSteps(request.text)
@@ -493,6 +500,27 @@ class GeminiCoordinator(
     if (steps.size == 1) return true
     val parser = PhoneCommandParser { request.now }
     return steps.none { val route = parser.parse(it); route is PhoneRoute.Local || route is PhoneRoute.Clarify }
+  }
+
+  /**
+   * An exact correction the person saved (precedence 4): only for a new, single-step request without a draft, shared
+   * text or explicit address. Safety and mixed requests were already refused above; what runs keeps its usual
+   * permissions and confirmations, and an external destination its usual delivery checks ([ExternalDelivery]).
+   */
+  private suspend fun corrected(request: InterpretationRequest, local: PhoneRoute): InterpretationResult? {
+    if (request.draft != null || request.sourceContext != null || local == PhoneRoute.Cancel) return null
+    if (ConversationSession.splitSteps(request.text).size != 1) return null
+    if (DestinationCues.explicit(request.text) != null ||
+      legacyAgentAddress.containsMatchIn(PhoneCommandParser.normalize(request.text))) return null
+    val correction = lookupCorrection(request) ?: return null
+    currentCoroutineContext().ensureActive()
+    LocalCounters.add(LocalCounters.Key.LEARNING_APPLIED)
+    // Without the correction a request the grammar did not read would have needed a provider.
+    if (local !is PhoneRoute.Local && router.isEnabled() && online()) LocalCounters.add(LocalCounters.Key.LEARNING_AI_AVOIDED)
+    return when (correction) {
+      is LearnedCorrection.Internal -> InterpretationResult.Direct(correction.command, learned = true)
+      is LearnedCorrection.External -> InterpretationResult.External.recognized(correction.destination, DestinationBasis.LEARNED)
+    }
   }
 
   /** A Decisions answer outside the local catalogue ([ExternalChoices]). */

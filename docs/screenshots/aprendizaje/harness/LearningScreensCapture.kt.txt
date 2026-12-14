@@ -1,0 +1,172 @@
+package com.example.ui.screens
+
+import android.graphics.Bitmap
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.longClick
+import androidx.test.core.app.ApplicationProvider
+import com.example.data.LearnedPhraseStore
+import com.example.data.RoutingLearningCoordinator
+import com.example.phone.LearningTarget
+import com.example.phone.MissedRequestStore
+import com.example.phone.MissedRequests
+import com.example.phone.PhoneCommand
+import com.example.ui.FloatingAssistantState
+import com.example.ui.theme.PingAssistTheme
+import kotlinx.coroutines.runBlocking
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Visual evidence of 1.85.0's learning screens (not part of the suite): «Aprendizaje» and «Lo aprendido», the editor
+ * and the pill's destination menu, with Robolectric's native graphics. Copied into app/src/test only while capturing;
+ * see docs/screenshots/aprendizaje/README.md.
+ */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
+class LearningScreensCapture(private val variant: String, private val fontScale: Float) {
+  companion object {
+    @JvmStatic
+    @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+    fun data() = listOf(arrayOf<Any>("base", 1f), arrayOf<Any>("font130", 1.3f))
+  }
+
+  @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+  private val out: File by lazy {
+    File(System.getenv("INSTO_SCREENS_OUT") ?: "build/learning-screens").apply { mkdirs() }
+  }
+
+  private fun settle() {
+    repeat(30) { compose.mainClock.advanceTimeByFrame() }
+    compose.mainClock.advanceTimeBy(2_500, ignoreFrameDuration = true)
+    repeat(4) { compose.mainClock.advanceTimeByFrame() }
+  }
+
+  private fun save(name: String, bitmap: Bitmap) =
+    File(out, "${name}_$variant.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+
+  private fun window(name: String) {
+    settle()
+    var shot: Bitmap? = null
+    compose.runOnUiThread {
+      val view = compose.activity.window.decorView
+      shot = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(android.graphics.Canvas(it)) }
+    }
+    save(name, shot!!)
+  }
+
+  /** The topmost window (a dialog or a popup), drawn alone. */
+  private fun top(name: String) {
+    var shot: Bitmap? = null
+    compose.runOnUiThread {
+      val global = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+      @Suppress("UNCHECKED_CAST")
+      val views = global.javaClass.getDeclaredField("mViews").apply { isAccessible = true }.get(global) as List<android.view.View>
+      val view = views.last()
+      shot = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also {
+        it.eraseColor(android.graphics.Color.rgb(0x8a, 0x8a, 0x8a))
+        view.draw(android.graphics.Canvas(it))
+      }
+    }
+    save(name, shot!!)
+  }
+
+  private fun scaled(advance: Boolean = false, content: @androidx.compose.runtime.Composable () -> Unit) {
+    compose.mainClock.autoAdvance = advance
+    compose.setContent {
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    androidx.compose.runtime.CompositionLocalProvider(
+      androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale)) {
+      PingAssistTheme {
+        androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) { content() }
+      }
+    }
+    }
+  }
+
+  private fun seed(): Pair<LearnedPhraseStore, RoutingLearningCoordinator> {
+    val context = ApplicationProvider.getApplicationContext<android.app.Application>()
+    MissedRequestStore.of(context).update { state ->
+      var s = state.copy(enabled = true)
+      s = MissedRequests.record(s, "ayudame con lo del viaje a Mendoza", MissedRequests.Ending.MISROUTED, null,
+        System.currentTimeMillis(), interpretation = "Se mandó a ChatGPT", target = LearningTarget.CHATGPT)
+      s = MissedRequests.record(s, "poneme la musiquita de la mañana", MissedRequests.Ending.REJECTED,
+        com.example.phone.RejectionReason.NOT_UNDERSTOOD, System.currentTimeMillis() - 60_000)
+      s
+    }
+    val store = LearnedPhraseStore(context)
+    val coordinator = com.example.ui.RoutingLearningAccess.coordinator(context, store)
+    runBlocking {
+      coordinator.save(RoutingLearningCoordinator.Draft("Iluminá el pasillo", LearningTarget.INSTO, PhoneCommand.Torch(true)))
+      coordinator.save(RoutingLearningCoordinator.Draft("Fijate lo de las facturas de luz", LearningTarget.DOT))
+      coordinator.save(RoutingLearningCoordinator.Draft("Revisá los pendientes de Insto", LearningTarget.CHATGPT,
+        scope = RoutingLearningCoordinator.Scope.STRUCTURE))
+    }
+    return store to coordinator
+  }
+
+  @Test fun aprendizaje() {
+    val (store, _) = seed()
+    scaled { Column(Modifier.verticalScroll(rememberScrollState())) { MissedRequestsSection(onTeach = {}, onMessage = {}) } }
+    window("01_aprendizaje")
+  }
+
+  @Test fun loAprendido() {
+    val (store, _) = seed()
+    scaled {
+      val context = androidx.compose.ui.platform.LocalContext.current
+      LearnedRulesSection(com.example.ui.RoutingLearningAccess.coordinator(context, store), "Dot", 0, onEdit = {}, onMessage = {})
+    }
+    window("02_lo_aprendido")
+  }
+
+  @Test fun editor() {
+    val (_, coordinator) = seed()
+    compose.mainClock.autoAdvance = false
+    compose.runOnUiThread {
+      // Set directly: the test rule's setContent waits for an idle that the dialog's preview never gives it.
+      compose.activity.setContent {
+        PingAssistTheme {
+          RoutingLearningEditor(LearningRequest("ayudame con lo del viaje a Mendoza", "x", "Se mandó a ChatGPT",
+            LearningTarget.CHATGPT), coordinator, "Dot", onDismiss = {}, onSaved = {}, onRewrite = {})
+        }
+      }
+    }
+    repeat(5) {
+      compose.mainClock.advanceTimeBy(500, ignoreFrameDuration = true)
+      Thread.sleep(300)
+      org.robolectric.shadows.ShadowLooper.idleMainLooper()
+    }
+    settle()
+    top("03_editor")
+  }
+
+  @Test fun pillMenu() {
+    scaled {
+      AssistOverlayScreen(FloatingAssistantState(status = "Enviado a ChatGPT", destinationLabel = "CHATGPT"), true, true,
+        {}, {}, {}, {}, {})
+    }
+    settle()
+    compose.mainClock.autoAdvance = true
+    compose.onNodeWithTag("overlay_destination_tag", useUnmergedTree = true)
+      .performTouchInput { longClick(durationMillis = 800) }
+    settle()
+    window("04_pill_tag")
+    // The popup cannot be drawn here: check that it opened with both options.
+    compose.onNodeWithTag("overlay_destination_why").assertExists()
+    compose.onNodeWithTag("overlay_destination_correct").assertExists()
+  }
+}

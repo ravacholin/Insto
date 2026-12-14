@@ -132,9 +132,9 @@ los cambios son directos. La pill y el compositor compartido (`AssistSurface`) n
   («Jue 10 · 28° · 2 en curso») con fundido y 8 dp de desplazamiento; tocarla vuelve arriba. Su visibilidad sale de un
   `derivedStateOf` sobre el primer ítem visible. El área táctil es de 48 dp.
 - **Pestañas con número.** El punto de 2 dp se reemplaza por el número en `labelSmall` mono como superíndice: Hoy, lo
-  de Para decidir; Instinct, propuestas y preguntas; Aprender, «Lo que no entendí» sin revisar. El ancho medido incluye
+  de Para decidir; Instinct, propuestas y preguntas; Aprender, «Aprendizaje» (antes «Lo que no entendí») sin revisar. El ancho medido incluye
   el número. Las secciones informan sus números en `InicioBadges` después de componerse; nada se vuelve a leer del
-  disco para eso, salvo el archivo chico de «Lo que no entendí».
+  disco para eso, salvo el archivo chico de «Aprendizaje».
 - El detalle de Para decidir usaba un beige escrito a mano; ahora es `onSurfaceVariant`.
 
 ### 1.65.0: Inicio editorial
@@ -209,7 +209,7 @@ valor por defecto igual a lo de antes (`inicio = false` en `RecentActionsQuickRo
   si falta) y rellenas con el tramado ordenado de `theme/Dither.kt` (`bayer4`, la misma matriz que el shader) en Fog
   sobre Ink. Sin lluvia, nada. TalkBack: «Lluvia probable entre las 15 y las 18».
 - **Vacíos tipográficos (`InicioEmpty`).** «—» en `displaySmall` Steel y la frase en `bodySmall` Fog, a la izquierda:
-  Notas (nuevo «Todavía no hay notas ni listas.»), Rutinas, Órdenes, Lo que no entendí (por el parámetro `empty`) y
+  Notas (nuevo «Todavía no hay notas ni listas.»), Rutinas, Órdenes, Aprendizaje (por el parámetro `empty`) y
   Bitácora vacía. Los errores siguen como texto en su color.
 
 ## 1.66.0, Insto Main
