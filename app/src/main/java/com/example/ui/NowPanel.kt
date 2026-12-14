@@ -44,6 +44,11 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
   val loadState = status.asStateFlow()
   private val refreshes = CoalescedRefresh(scope) { apply(load()) }
   private var used = false
+  /**
+   * Every row of the last pass, requests followed in Slack included: the previous rows of [NowStrip.merge] and
+   * what «¿qué tengo puesto?» says. The panel's state holds only what is drawn ([NowStrip.visible]).
+   */
+  private var read: List<NowStrip.Item> = emptyList()
 
   fun refresh() = refreshes.request()
 
@@ -51,15 +56,17 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
     runCatching { NowStripSources.reading(app) }.getOrElse { NowStrip.Reading(emptyList(), NowStrip.Source.entries.toSet()) }
   }
 
-  /** The rows after [reading], with each failed source's last valid ones; returns them. */
+  /** The rows after [reading], with each failed source's last valid ones; returns them all (the state draws [NowStrip.visible]). */
   private fun apply(reading: NowStrip.Reading): List<NowStrip.Item> {
-    val items = NowStrip.merge(host.state.now, reading, System.currentTimeMillis())
+    val items = NowStrip.merge(read, reading, System.currentTimeMillis())
+    read = items
+    val shown = NowStrip.visible(items)
     val next = Status(when {
       reading.unavailable -> LoadState.UNAVAILABLE
       reading.failed.isNotEmpty() -> LoadState.PARTIAL
       else -> LoadState.READY
     }, reading.failed)
-    host.state = host.state.copy(now = items, nowExpanded = host.state.nowExpanded && items.isNotEmpty(), nowNotice = next.notice)
+    host.state = host.state.copy(now = shown, nowExpanded = host.state.nowExpanded && shown.isNotEmpty(), nowNotice = next.notice)
     status.value = next
     return items
   }
@@ -78,7 +85,8 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
       val items = apply(reading)
       // What could not be read is said as such, never as «nothing»; a stale row is said as not updated.
       val spoken = NowStrip.spoken(items, System.currentTimeMillis(), failed = reading.failed)
-      host.state = host.state.copy(now = items, nowExpanded = items.isNotEmpty(), mode = FloatingMode.IDLE, text = "",
+      val shown = NowStrip.visible(items)
+      host.state = host.state.copy(now = shown, nowExpanded = shown.isNotEmpty(), mode = FloatingMode.IDLE, text = "",
         transcript = null, error = null, status = spoken)
       host.answered(spoken)
     }
@@ -121,6 +129,7 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
     else if (item.kind == NowStrip.Kind.DOT_REQUEST) item.detail?.let { id ->
       scope.launch(Dispatchers.IO) { com.example.phone.DotRequestTracker.of(app).archive(id) } }
     else item.detail?.let(host::discardPending)
+    read = read - item
     host.state = host.state.copy(now = host.state.now - item)
   }
 

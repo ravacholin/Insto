@@ -79,6 +79,13 @@ object NowStrip {
       .sortedWith(compareBy<Item>({ it.until }, { it.kind.ordinal }))
   }
 
+  /**
+   * What Pill and Main draw of [items]: everything but the requests followed in Slack ([Kind.DOT_REQUEST]).
+   * Their tracking, notifications and what «¿qué tengo puesto?» says are unchanged; only the panel «Ahora» leaves them
+   * out, so its line, its rows and its count are those of what is drawn. [Kind.OUTBOX] stays: it may still need a touch.
+   */
+  fun visible(items: List<Item>): List<Item> = items.filter { it.kind != Kind.DOT_REQUEST }
+
   /** «Sin datos de temporizadores y cronómetro y recordatorios.»: the discreet line for sources that failed. */
   fun unavailableLine(failed: Set<Source>): String? = failed.takeIf { it.isNotEmpty() }
     ?.let { sources -> "Sin datos de " + sources.sortedBy { it.ordinal }.joinToString(", ") { it.label } + "." }

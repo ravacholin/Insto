@@ -9,6 +9,10 @@
   [`docs/TRANSCRIPCION-GEMINI-LIVE.md`](../TRANSCRIPCION-GEMINI-LIVE.md).
 - **Cuentas en el teléfono:** «¿cuánto es 25 por 4?», «raíz cuadrada de 144», «el 15 % de 2300», «2^10» se
   resuelven al instante, sin IA ni red, y se muestran como respuesta («Cuenta»).
+- **«Ahora» sin pedidos de Slack:** la pill y la sección AHORA de Insto Main ya no muestran los pedidos al agente que
+  están en seguimiento por Slack (ni sus filas, ni el conteo «N pedidos en seguimiento», ni sus botones). Si eso era
+  lo único, la sección no aparece. El seguimiento, las respuestas, las notificaciones y lo que dice «¿qué tengo
+  puesto?» no cambian; los envíos en cola (`OUTBOX`) se siguen mostrando.
 
 # Insto 1.84.0
 
