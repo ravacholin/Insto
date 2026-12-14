@@ -130,7 +130,24 @@ object RouteFollowUpPolicy {
     data object Pass : Action
     /** 1.85.0: open the learning editor with the latest interpreted request (routed or local); nothing runs. */
     data object Reinterpret : Action
+    /**
+     * 1.85.0: the whole request is no longer on the phone, only its start ([preview]). Nothing is sent: the editor opens
+     * with that start and [message] says it is incomplete, so a preview is never resent as the request.
+     */
+    data class Rewrite(val preview: String, val destination: Destination, val message: String) : Action
   }
+
+  /** A quote of [entry] at most [max] characters, with «…» whenever it is not the whole request. */
+  private fun quote(entry: RoutedRequest, max: Int): String {
+    val whole = entry.original ?: entry.preview
+    return if (whole.length <= max && !(entry.truncated && entry.original == null)) whole else whole.take(max).trimEnd() + "…"
+  }
+
+  /** The note a resend of [entry] needs: a shared text was not kept, so only the request goes. */
+  private fun contextNote(entry: RoutedRequest, note: String?): String? =
+    if (!entry.sharedContext) note else listOfNotNull(note, SHARED_NOT_KEPT).joinToString(" ")
+
+  private fun rewrite(entry: RoutedRequest, destination: Destination) = Action.Rewrite(entry.preview, destination, INCOMPLETE)
 
   /**
    * [context]: the latest request within [RoutedRequests.CONTEXT_MILLIS]; [latest]: the latest at all; [thread]: its
@@ -140,9 +157,9 @@ object RouteFollowUpPolicy {
     time: (Long) -> String): Action {
     fun name(destination: Destination?) = when (destination) { Destination.CHATGPT -> "ChatGPT"; Destination.DOT -> agent; null -> "ningún destino" }
     return when (followUp) {
-      is RouteFollowUp.ShowLast -> latest?.let { Action.Answer("Último pedido (${time(it.createdAt)}): «${it.text}» → " +
+      is RouteFollowUp.ShowLast -> latest?.let { Action.Answer("Último pedido (${time(it.createdAt)}): «${it.shown}» → " +
         "${name(it.destination)}. Estado: ${it.state.label}.") } ?: Action.Answer(NOTHING)
-      is RouteFollowUp.Explain -> latest?.let { Action.Answer("«${it.text}» fue a ${name(it.destination)}. ${it.why ?: ""}".trim() +
+      is RouteFollowUp.Explain -> latest?.let { Action.Answer("«${it.shown}» fue a ${name(it.destination)}. ${it.why ?: ""}".trim() +
         " Si no era ahí, decí «eso era para ChatGPT» o «eso era para $agent».") } ?: Action.Answer(NOTHING)
       is RouteFollowUp.Status, is RouteFollowUp.ShowReply -> {
         val entry = context ?: latest ?: return Action.Answer(NOTHING)
@@ -154,29 +171,34 @@ object RouteFollowUpPolicy {
           entry.destination == Destination.DOT && thread != null && entry.state.mayHaveArrived ->
             Action.ContinueInThread(entry.id, followUp.body, thread)
           entry.destination == Destination.DOT -> Action.Deliver(Destination.DOT,
-            "Sobre mi pedido anterior («${entry.text.take(120)}»): ${followUp.body}", entry.id,
+            "Sobre mi pedido anterior («${quote(entry, 120)}»): ${followUp.body}", entry.id,
             "El pedido anterior todavía no tiene un hilo en Slack: lo mando aparte, mencionándolo.")
           // ChatGPT exposes no way to pick a conversation: never written into one Insto cannot verify.
           entry.destination == Destination.CHATGPT -> Action.Deliver(Destination.CHATGPT,
-            "Sobre mi consulta anterior («${entry.text.take(200)}»): ${followUp.body}", entry.id,
+            "Sobre mi consulta anterior («${quote(entry, 200)}»): ${followUp.body}", entry.id,
             "ChatGPT no deja elegir la conversación: va como consulta nueva, con la anterior como contexto.")
           else -> Action.Pass
         }
       }
       is RouteFollowUp.Redirect -> {
-        val entry = context ?: return if (followUp.repeat && latest != null) Action.Confirm(followUp.destination, latest.text,
-          "Pedido de las ${time(latest.createdAt)}: ${latest.state.label.lowercase()} en ${name(latest.destination)}.")
-          else Action.Answer(NOTHING_RECENT)
+        val entry = context ?: return if (followUp.repeat && latest != null) {
+          val original = latest.original ?: return rewrite(latest, followUp.destination)
+          Action.Confirm(followUp.destination, original, contextNote(latest,
+            "Pedido de las ${time(latest.createdAt)}: ${latest.state.label.lowercase()} en ${name(latest.destination)}.")!!)
+        } else Action.Answer(NOTHING_RECENT)
+        val original = entry.original
         when {
           entry.destination == followUp.destination && !followUp.repeat ->
             Action.Answer("Ya fue a ${name(followUp.destination)} (${entry.state.label.lowercase()}). No se mandó de nuevo.")
-          followUp.repeat -> Action.Deliver(followUp.destination, entry.text, entry.id,
-            if (entry.state.mayHaveArrived) "También quedó en ${name(entry.destination)}: no se puede retirar desde Insto." else null)
-          entry.state.mayHaveArrived -> Action.Confirm(followUp.destination, entry.text,
+          // 1.85.0: only the whole request is resent; its preview never is.
+          original == null -> rewrite(entry, followUp.destination)
+          followUp.repeat -> Action.Deliver(followUp.destination, original, entry.id, contextNote(entry,
+            if (entry.state.mayHaveArrived) "También quedó en ${name(entry.destination)}: no se puede retirar desde Insto." else null))
+          entry.state.mayHaveArrived -> Action.Confirm(followUp.destination, original, contextNote(entry,
             "Ya está en ${name(entry.destination)} (${entry.state.label.lowercase()}) y no se puede retirar desde Insto. " +
-              "¿Lo mando también a ${name(followUp.destination)}?")
-          else -> Action.Deliver(followUp.destination, entry.text, entry.id,
-            if (entry.state == RouteState.PREPARED) "Quedó preparado en ChatGPT sin enviar: borralo ahí si no lo vas a usar." else null)
+              "¿Lo mando también a ${name(followUp.destination)}?")!!)
+          else -> Action.Deliver(followUp.destination, original, entry.id, contextNote(entry,
+            if (entry.state == RouteState.PREPARED) "Quedó preparado en ChatGPT sin enviar: borralo ahí si no lo vas a usar." else null))
         }
       }
       is RouteFollowUp.Forbid -> {
@@ -189,7 +211,9 @@ object RouteFollowUpPolicy {
       // 1.85.0: only the request still in context; an old, unrelated one is never taught by accident.
       is RouteFollowUp.Teach -> {
         val entry = context ?: return Action.Answer(if (latest == null) NOTHING else NOTHING_RECENT_TEACH)
-        Action.Learn(followUp.destination, entry.text, followUp.pattern)
+        // A preview is never taught as the request: the person teaches it from Aprendizaje with the whole words.
+        val original = entry.original ?: return Action.Answer(INCOMPLETE_TEACH)
+        Action.Learn(followUp.destination, original, followUp.pattern)
       }
       RouteFollowUp.Reinterpret -> Action.Reinterpret
     }
@@ -209,4 +233,7 @@ object RouteFollowUpPolicy {
   const val NOTHING = "No hay pedidos recientes enviados a ChatGPT ni al agente."
   const val NOTHING_RECENT_TEACH = "No hay un pedido reciente para enseñar. Enseñalo desde Aprendizaje, en Insto Main."
   const val NOTHING_RECENT = "No hay un pedido reciente para corregir. Decí el pedido de nuevo con su destino."
+  const val INCOMPLETE = "Ya no tengo el pedido completo, solo su comienzo. Completalo o corregilo antes de enviarlo: no se mandó nada."
+  const val INCOMPLETE_TEACH = "Ya no tengo el pedido completo para enseñarlo. Enseñalo desde Aprendizaje, en Insto Main."
+  const val SHARED_NOT_KEPT = "El texto que compartiste con ese pedido no se guardó: va solo el pedido."
 }

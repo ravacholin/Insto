@@ -41,7 +41,9 @@ import kotlinx.coroutines.withContext
 
 /** One routed request as the list shows it, computed off the main thread. */
 internal data class RoutedActivityRow(val id: String, val status: String, val activity: CarbonActivity, val text: String,
-  val lines: List<String>, val time: String, val slack: String?, val target: com.example.phone.LearningTarget? = null)
+  val lines: List<String>, val time: String, val slack: String?, val target: com.example.phone.LearningTarget? = null,
+  /** The words the learning editor opens with: the whole request while it is kept, otherwise its marked preview. */
+  val teach: String = text)
 
 /**
  * «Actividad reciente» in Insto Main (1.84.0): the last requests that left for ChatGPT or the agent, each with its
@@ -74,8 +76,8 @@ internal fun RoutedActivityCards(active: Boolean, revision: Int, modifier: Modif
         menu = false
         val agent = com.example.phone.AgentIdentity.name(context)
         note = runCatching {
-          context.startActivity(com.example.ui.RoutingLearningAccess.intent(context, row.text,
-            row.target?.let { com.example.phone.InterpretedRequest(row.text, it, null, 0).interpretation(agent) }, row.target,
+          context.startActivity(com.example.ui.RoutingLearningAccess.intent(context, row.teach,
+            row.target?.let { com.example.phone.InterpretedRequest(row.teach, it, null, 0).interpretation(agent) }, row.target,
             review = true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); null
         }.getOrElse { "No se pudo abrir el editor." }
       }
@@ -134,7 +136,8 @@ private fun loadRouted(context: android.content.Context): List<RoutedActivityRow
     val slack = tracked?.let { DotSlackLinks.message(it.teamId, it.channelId, it.replyTs ?: it.ts, it.thread) }
       ?.takeIf { effective.thread != null }
     RoutedActivityRow(entry.id, "${RouteActivity.destinationLabel(entry.destination, agent)} · ${state.label}",
-      CarbonActivity.ofRoute(state), entry.text, RouteActivity.lines(effective),
-      format.format(java.util.Date(effective.entry.updatedAt)), slack, entry.destination?.let(com.example.phone.LearningTarget::of))
+      CarbonActivity.ofRoute(state), entry.shown, RouteActivity.lines(effective),
+      format.format(java.util.Date(effective.entry.updatedAt)), slack, entry.destination?.let(com.example.phone.LearningTarget::of),
+      entry.original ?: entry.shown)
   }
 }

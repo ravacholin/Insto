@@ -33,17 +33,49 @@ enum class RouteState(val label: String) {
    * silent resend. [OPENED] counts: the accessibility handoff may still send it.
    */
   val mayHaveArrived: Boolean get() = this in setOf(OPENED, QUEUED, SENT, DELIVERED, ANSWERED, UNCERTAIN)
+
+  /**
+   * Whether evidence about the same attempt may move this state to [next] (1.85.0). Not a ladder: ChatGPT and the agent
+   * take different paths. What is confirmed never goes back to a guess ([SENT], [DELIVERED] only to [ANSWERED]); an
+   * [UNCERTAIN] delivery may be resolved by later evidence; [ANSWERED] and [CANCELLED] end the attempt. A new attempt
+   * ([RoutedRequests.reattempt]) is not a transition: it starts over.
+   */
+  fun canMoveTo(next: RouteState): Boolean = next == this || next in when (this) {
+    ASKING -> setOf(QUEUED, OPENED, PREPARED, SENT, DELIVERED, UNCERTAIN, FAILED, CANCELLED)
+    // The panel's wait for the agent: queued, then Slack's answer; a definite refusal sends the card back.
+    QUEUED -> setOf(OPENED, PREPARED, SENT, DELIVERED, ANSWERED, UNCERTAIN, FAILED, ASKING)
+    OPENED -> setOf(PREPARED, SENT, UNCERTAIN, FAILED)
+    // Prepared in ChatGPT: only the person can send it; a verified look may still see it sent.
+    PREPARED -> setOf(SENT, UNCERTAIN)
+    UNCERTAIN -> setOf(SENT, DELIVERED, ANSWERED)
+    SENT, DELIVERED -> setOf(ANSWERED)
+    FAILED -> setOf(ASKING, CANCELLED)
+    ANSWERED, CANCELLED -> emptySet()
+  }
 }
 
+/** A routed request and its attempt (1.85.0): what each delivery report names, so it moves only its own attempt. */
+data class RouteRef(val id: String, val attempt: Int = 0)
+
 /**
- * One request routed outside the phone. [text] is the person's own request, kept on the phone only (no backup, never
- * logged nor sent to a provider by this record) for «repetí el último pedido» and the activity list; it goes with the
- * record's retention. [why] is the short explanation of the destination («Lo pediste vos», «Gemini Decisions: una
- * consulta»), never a model's text. [parentId]: a continuation of that request.
+ * One request routed outside the phone (1.85.0: the request and its preview apart).
+ *
+ * - [preview]: what the activity and the panel show, at most [RoutedRequests.MAX_TEXT] characters; [truncated] says it
+ *   is only the start. Never resent as if it were the request.
+ * - [original]: the person's whole request, kept on the phone only (no backup, never logged nor sent to a provider by
+ *   this record) for «repetí el último pedido», a correction of the destination or a continuation, and only for
+ *   [RoutedRequests.ORIGINAL_MILLIS]; null once gone (or when it was longer than [RoutedRequests.MAX_ORIGINAL]). Then a
+ *   resend asks the person to write it again: [complete] is false.
+ * - [sharedContext]: the request came with a shared text that went with it; that text is never kept here, so a resend
+ *   carries the request alone and says so.
+ * - [attempt]: which delivery attempt the state belongs to; a report about an older attempt is ignored.
+ *
+ * [why] is the short explanation of the destination, never a model's text. [parentId]: a continuation or an edit of
+ * that request. [failure]: what went wrong, or why it ended (a cancelled card says how).
  */
 data class RoutedRequest(
   val id: String,
-  val text: String,
+  val preview: String,
   val destination: Destination?,
   val basis: DestinationBasis,
   val createdAt: Long,
@@ -53,18 +85,48 @@ data class RoutedRequest(
   val dotRequestId: String? = null,
   val parentId: String? = null,
   val failure: String? = null,
+  val original: String? = preview,
+  val truncated: Boolean = false,
+  val sharedContext: Boolean = false,
+  val attempt: Int = 0,
 ) {
-  fun json(): JSONObject = JSONObject().put("id", id).put("text", text).put("destination", destination?.name ?: JSONObject.NULL)
+  /** Whether the whole request is still here, so it can be sent again exactly as it was. */
+  val complete: Boolean get() = original != null
+
+  /** The preview as shown: «…» when it is only the start, so it is never taken for the whole request. */
+  val shown: String get() = if (truncated) preview.trimEnd() + "…" else preview
+
+  fun json(): JSONObject = JSONObject().put("id", id).put("text", preview).put("destination", destination?.name ?: JSONObject.NULL)
     .put("basis", basis.name).put("created_at", createdAt).put("state", state.name).put("updated_at", updatedAt)
     .put("why", why ?: JSONObject.NULL).put("dot_request_id", dotRequestId ?: JSONObject.NULL)
     .put("parent_id", parentId ?: JSONObject.NULL).put("failure", failure ?: JSONObject.NULL)
+    .put("original", original ?: JSONObject.NULL).put("truncated", truncated).put("shared_context", sharedContext)
+    .put("attempt", attempt)
 
   companion object {
+    /**
+     * A new record for [text], the whole request as it left (without any shared text). The preview is its start; the
+     * original is kept whole, or not at all when it is longer than [RoutedRequests.MAX_ORIGINAL]: never cut.
+     */
+    fun of(id: String, text: String, destination: Destination?, basis: DestinationBasis, createdAt: Long, state: RouteState,
+      why: String? = null, parentId: String? = null, sharedContext: Boolean = false): RoutedRequest {
+      val preview = text.take(RoutedRequests.MAX_TEXT)
+      return RoutedRequest(id, preview, destination, basis, createdAt, state, why = why, parentId = parentId,
+        original = text.takeIf { it.length <= RoutedRequests.MAX_ORIGINAL }, truncated = preview.length < text.length,
+        sharedContext = sharedContext)
+    }
+
     fun from(o: JSONObject): RoutedRequest {
       fun s(key: String) = if (o.isNull(key)) null else o.optString(key).takeIf { it.isNotEmpty() }
-      return RoutedRequest(o.getString("id"), o.optString("text"), s("destination")?.let(Destination::valueOf),
+      val preview = o.optString("text")
+      // Before 1.85.0 the record kept only its first MAX_TEXT characters: shorter ones are the whole request.
+      val legacy = !o.has("original")
+      val original = if (legacy) preview.takeIf { it.length < RoutedRequests.MAX_TEXT } else s("original")
+      return RoutedRequest(o.getString("id"), preview, s("destination")?.let(Destination::valueOf),
         DestinationBasis.valueOf(o.getString("basis")), o.getLong("created_at"), RouteState.valueOf(o.getString("state")),
-        o.optLong("updated_at", o.getLong("created_at")), s("why"), s("dot_request_id"), s("parent_id"), s("failure"))
+        o.optLong("updated_at", o.getLong("created_at")), s("why"), s("dot_request_id"), s("parent_id"), s("failure"),
+        original, if (legacy) original == null else o.optBoolean("truncated"), o.optBoolean("shared_context"),
+        o.optInt("attempt"))
     }
 
     /** Why the destination is what it is, in the person's words. */
@@ -88,6 +150,10 @@ data class RoutedRequest(
  *
  * Context is limited, temporary and revocable: only the latest request, for [CONTEXT_MILLIS], until a new request that
  * is not a follow-up ([endContext]) or «Borrar actividad» ([clear]). Nothing of it is ever added to a provider's input.
+ *
+ * Retention (1.85.0) applies on every read, not only on a write: an expired record is never listed, used as context,
+ * repeated nor redirected, and it leaves the file at the first read that finds it. A record dated in the future (the
+ * clock went back) is dropped too: its age cannot be known. Originals go sooner than their records ([ORIGINAL_MILLIS]).
  */
 class RoutedRequests(private val storage: Storage, private val clock: () -> Long = System::currentTimeMillis) {
   interface Storage {
@@ -104,13 +170,41 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
   /** Adds [entry] or replaces the one with its id. */
   @Synchronized fun record(entry: RoutedRequest) = change { entries -> entries.filterNot { it.id == entry.id } + entry }
 
-  /** Moves [id] to [state]; a later state never goes back to an earlier guess (an answer stays an answer). */
-  @Synchronized fun update(id: String, state: RouteState, failure: String? = null, dotRequestId: String? = null) = change { entries ->
-    entries.map { entry ->
-      if (entry.id != id || entry.state == RouteState.ANSWERED && state != RouteState.ANSWERED) entry
-      else entry.copy(state = state, updatedAt = clock(), failure = failure ?: entry.failure.takeIf { state == RouteState.FAILED },
-        dotRequestId = dotRequestId ?: entry.dotRequestId)
+  /**
+   * Moves [id] to [state] when [RouteState.canMoveTo] allows it: a late or out-of-order report never takes a confirmed
+   * state back to an earlier guess. [attempt]: the attempt the report belongs to; null for the current one. Returns
+   * whether it moved (an unknown id, an older attempt or a refused transition change nothing).
+   */
+  @Synchronized fun update(id: String, state: RouteState, failure: String? = null, dotRequestId: String? = null,
+    attempt: Int? = null): Boolean {
+    var moved = false
+    change { entries ->
+      entries.map { entry ->
+        if (entry.id != id || attempt != null && attempt != entry.attempt || !entry.state.canMoveTo(state)) entry
+        else {
+          moved = true
+          entry.copy(state = state, updatedAt = clock(),
+            failure = failure ?: entry.failure.takeIf { state == RouteState.FAILED || state == RouteState.CANCELLED },
+            dotRequestId = dotRequestId ?: entry.dotRequestId)
+        }
+      }
     }
+    return moved
+  }
+
+  /**
+   * The person chose again for a request that did not leave (the card after a failure, or its first choice): a new
+   * attempt, with its destination and why. Reports of the previous attempt no longer apply. Returns the new attempt, or
+   * null when the request may already be at a destination (that is a second delivery, recorded as a new request).
+   */
+  @Synchronized fun reattempt(id: String, destination: Destination, basis: DestinationBasis, why: String,
+    state: RouteState = RouteState.QUEUED): Int? {
+    val entry = load().entries.firstOrNull { it.id == id } ?: return null
+    if (entry.state !in setOf(RouteState.ASKING, RouteState.FAILED)) return null
+    val next = entry.attempt + 1
+    record(entry.copy(destination = destination, basis = basis, why = why, state = state, updatedAt = clock(),
+      failure = null, dotRequestId = null, attempt = next))
+    return next
   }
 
   /** The latest request a follow-up may refer to: recent enough and not ended by a newer, independent request. */
@@ -135,17 +229,29 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
 
   private fun change(block: (List<RoutedRequest>) -> List<RoutedRequest>) {
     val state = load()
-    val now = clock()
-    val kept = block(state.entries).filter { now - it.createdAt < RETENTION_MILLIS }.sortedBy { it.createdAt }.takeLast(MAX_ENTRIES)
-    save(state.copy(entries = kept))
+    save(state.copy(entries = retained(block(state.entries), clock())))
   }
 
-  private fun load(): State = runCatching {
-    val json = JSONObject(storage.read() ?: return State(emptyList(), 0))
-    val array = json.optJSONArray("entries") ?: JSONArray()
-    State((0 until array.length()).mapNotNull { runCatching { RoutedRequest.from(array.getJSONObject(it)) }.getOrNull() },
-      json.optLong("context_ended_at"))
-  }.getOrDefault(State(emptyList(), 0))
+  /** Retention, the clock and the count, the same on reads and writes. */
+  private fun retained(entries: List<RoutedRequest>, now: Long): List<RoutedRequest> = entries
+    .filter { now - it.createdAt < RETENTION_MILLIS && it.createdAt <= now + CLOCK_SKEW_MILLIS }
+    .map { if (it.original != null && now - it.createdAt >= ORIGINAL_MILLIS) it.copy(original = null) else it }
+    .sortedBy { it.createdAt }.takeLast(MAX_ENTRIES)
+
+  /** Reads the record with retention applied; what expired is written away right then, not at the next change. */
+  private fun load(): State {
+    val raw = runCatching { storage.read() }.getOrNull() ?: return State(emptyList(), 0)
+    val parsed = runCatching {
+      val json = JSONObject(raw)
+      val array = json.optJSONArray("entries") ?: JSONArray()
+      State((0 until array.length()).mapNotNull { runCatching { RoutedRequest.from(array.getJSONObject(it)) }.getOrNull() },
+        json.optLong("context_ended_at"))
+    }.getOrNull() ?: return State(emptyList(), 0)
+    val kept = retained(parsed.entries, clock())
+    val state = parsed.copy(entries = kept)
+    if (kept != parsed.entries.sortedBy { it.createdAt }) runCatching { save(state) }
+    return state
+  }
 
   private fun save(state: State) = storage.write(JSONObject()
     .put("entries", JSONArray(state.entries.map { it.json() })).put("context_ended_at", state.contextEndedAt).toString())
@@ -155,9 +261,18 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
     const val CONTEXT_MILLIS = 10 * 60_000L
     /** The activity keeps three days, then the record and its text go. */
     const val RETENTION_MILLIS = 3 * 24 * 60 * 60_000L
+    /**
+     * How long the whole request stays (1.85.0): enough for a repetition or a correction the same day; after that only
+     * the preview remains, and a resend asks to write it again.
+     */
+    const val ORIGINAL_MILLIS = 24 * 60 * 60_000L
+    /** A record dated more than this ahead of the clock is from a clock that went back: dropped. */
+    const val CLOCK_SKEW_MILLIS = 10 * 60_000L
     const val MAX_ENTRIES = 40
-    /** The text kept for a request; longer texts are cut (the destination got the whole request). */
+    /** The preview of a request in the activity; the original is apart ([RoutedRequest.original]). */
     const val MAX_TEXT = 500
+    /** The longest original kept (like a dictation's limit); a longer request keeps only its preview, never a cut. */
+    const val MAX_ORIGINAL = 20_000
     private const val FILE = "routed-requests.json"
 
     @Volatile private var shared: RoutedRequests? = null
@@ -233,8 +348,10 @@ object RouteActivity {
         RouteState.UNCERTAIN -> add("No se pudo comprobar si llegó. No se reintenta sola.")
         RouteState.ANSWERED -> add("Que haya respondido no quiere decir que la tarea esté terminada.")
         RouteState.FAILED -> add(entry.failure ?: "No se entregó.")
+        RouteState.CANCELLED -> entry.failure?.let(::add)
         else -> {}
       }
+      if (entry.truncated && !entry.complete) add("Solo queda el comienzo del pedido: para repetirlo hay que escribirlo de nuevo.")
     }
   }
 

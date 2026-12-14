@@ -44,7 +44,7 @@ internal object RoutingLearningAccess {
   fun latest(context: Context, now: Long = System.currentTimeMillis()): InterpretedRequest? {
     val routed = runCatching { RoutedRequests.of(context).latest() }.getOrNull()
       ?.takeIf { it.destination != null }
-      ?.let { InterpretedRequest(it.text, LearningTarget.of(it.destination), null, it.createdAt) }
+      ?.let { InterpretedRequest(it.original ?: it.shown, LearningTarget.of(it.destination), null, it.createdAt) }
     val local = runCatching { PanelHistory.recent(context, 1).firstOrNull() }.getOrNull()?.let { entry ->
       ActionTrace.read(context, entry.id)?.heard?.let { InterpretedRequest(it, LearningTarget.INSTO, entry.summary, entry.at) }
     }
