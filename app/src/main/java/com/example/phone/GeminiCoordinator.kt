@@ -508,10 +508,7 @@ class GeminiCoordinator(
    * permissions and confirmations, and an external destination its usual delivery checks ([ExternalDelivery]).
    */
   private suspend fun corrected(request: InterpretationRequest, local: PhoneRoute): InterpretationResult? {
-    if (request.draft != null || request.sourceContext != null || local == PhoneRoute.Cancel) return null
-    if (ConversationSession.splitSteps(request.text).size != 1) return null
-    if (DestinationCues.explicit(request.text) != null ||
-      legacyAgentAddress.containsMatchIn(PhoneCommandParser.normalize(request.text))) return null
+    if (!correctable(request, local)) return null
     val correction = lookupCorrection(request) ?: return null
     currentCoroutineContext().ensureActive()
     LocalCounters.add(LocalCounters.Key.LEARNING_APPLIED)
@@ -522,6 +519,21 @@ class GeminiCoordinator(
       is LearnedCorrection.External -> InterpretationResult.External.recognized(correction.destination, DestinationBasis.LEARNED)
     }
   }
+
+  private fun correctable(request: InterpretationRequest, local: PhoneRoute): Boolean {
+    if (request.draft != null || request.sourceContext != null || local == PhoneRoute.Cancel) return false
+    if (ConversationSession.splitSteps(request.text).size != 1) return false
+    return DestinationCues.explicit(request.text) == null &&
+      !legacyAgentAddress.containsMatchIn(PhoneCommandParser.normalize(request.text))
+  }
+
+  /**
+   * 1.86.0: whether an exact correction would answer [request] ([corrected]'s same rules; no counters, no provider).
+   * The panel's own capabilities that answer before this coordinator (catalogue, notes, reminders, briefings, weather,
+   * searches) step aside for it, so a correction never loses to the reading it corrects.
+   */
+  suspend fun hasCorrection(request: InterpretationRequest): Boolean =
+    correctable(request, PhoneRoute.Instinct) && lookupCorrection(request) != null
 
   /** A Decisions answer outside the local catalogue ([ExternalChoices]). */
   private suspend fun external(

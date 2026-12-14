@@ -1218,15 +1218,19 @@ class MainViewModel @JvmOverloads constructor(
       }
       return Outcome.Handled
     }
-    if (!pending.hasAction && panelLocal.math(text)) return Outcome.Handled
-    requestRouting.correction(turn, pending)?.let { scope.corrected = true; return runCorrection(it.edit, it.historyId, text) }
     val sharedContext = floatingState.value.sourceContext != null
+    // 1.86.0 (precedence 4): an exact correction the person saved for these words skips the panel's own capabilities
+    // below (math, catalogue, notes, reminders, briefings, weather, searches); the coordinator applies it. Read on
+    // the phone, never a provider; never over something pending, a plan or shared text (the same rule as the extras).
+    val taught = requestRouting.permitsLocalExtras(pending, sharedContext) && interpreter.hasCorrection(text)
+    if (!taught && !pending.hasAction && panelLocal.math(text)) return Outcome.Handled
+    requestRouting.correction(turn, pending)?.let { scope.corrected = true; return runCorrection(it.edit, it.historyId, text) }
     requestRouting.repeat(turn, pending, sharedContext)?.let {
       spokenRepeat.offer(it, ::confirmRepeat) { entries -> chains.offerRepeat(entries) }
       return Outcome.Handled
     }
     followUpExcluded = sharedContext
-    if (requestRouting.permitsLocalExtras(pending, sharedContext)) {
+    if (!taught && requestRouting.permitsLocalExtras(pending, sharedContext)) {
       // «¿Y mañana?» after the weather or the agenda (1.40.0): with a context of the last 2 minutes, in memory only.
       when (val next = followUps.resolve(text)) {
         is com.example.phone.FollowUp.Weather -> { runPhoneCommand(next.command); return Outcome.Handled }
@@ -1353,9 +1357,8 @@ class MainViewModel @JvmOverloads constructor(
     routinePanel.drop(); untilPanel.drop()
     floatingState.value = floatingState.value.copy(needsConfirmation=false, confirmHold = false,appOptions=emptyList(),contactOptions=emptyList(),repeatOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false,needsWeatherLocation=false)
     operationalContext.beginTurn(local)
-    when (val next = requestRouting.next(candidate, reading.weather) { request, resolvedLocally ->
-      contextPanel.route(request, resolvedLocally)
-    }) {
+    when (val next = if (taught) RequestRoutingCoordinator.Next.Interpret
+      else requestRouting.next(candidate, reading.weather) { request, resolvedLocally -> contextPanel.route(request, resolvedLocally) }) {
       is RequestRoutingCoordinator.Next.Search -> {
         // ChatGPT's web search opens ChatGPT: never for a request chosen for Insto.
         if (chosen == com.example.phone.ChosenDestination.INSTO) return Outcome.External(

@@ -50,6 +50,21 @@ class CorrectionPrecedenceTest {
     assertEquals(3L, LocalCounters.peek()[LocalCounters.Key.LEARNING_APPLIED])
   }
 
+  @Test fun thePanelsOwnCapabilitiesStepAsideOnlyForACorrectionTheCoordinatorWouldApply() = runTest {
+    val oracle = Oracle("general_query")
+    val chatGpt = oracle.coordinator(correction = LearnedCorrection.External(Destination.CHATGPT))
+    // A holiday question the panel answers before the coordinator: with a correction it is the coordinator's.
+    assertTrue(chatGpt.hasCorrection(InterpretationRequest("¿Cuánto falta para el feriado?")))
+    // An explicit destination, several steps, a draft or shared text: the correction would not apply, nothing steps aside.
+    assertFalse(chatGpt.hasCorrection(InterpretationRequest("Preguntale a ChatGPT cuánto falta para el feriado")))
+    assertFalse(chatGpt.hasCorrection(InterpretationRequest("Prendé la linterna y después poné música")))
+    assertFalse(chatGpt.hasCorrection(InterpretationRequest("Cuánto falta",
+      sourceContext = com.example.context.SharedTextContext("Texto compartido", com.example.context.SharedTextContext.Source.SHARED))))
+    assertFalse(oracle.coordinator(correction = null).hasCorrection(InterpretationRequest("¿Cuánto falta para el feriado?")))
+    assertEquals("asking never calls a provider nor counts an application", 0, oracle.calls)
+    assertNull(LocalCounters.peek()[LocalCounters.Key.LEARNING_APPLIED])
+  }
+
   @Test fun safetyNegationsConditionsAndMixedRequestsComeFirst() = runTest {
     for (text in listOf("No prendas la linterna", "Si llego tarde, prendé la linterna", "Suponete que prendo la linterna",
       "Prendé la linterna y preguntale a ChatGPT qué es la luz")) {

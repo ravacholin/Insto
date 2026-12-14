@@ -83,6 +83,9 @@ internal class PanelInterpreter(
     if (!inWorkflow) learned.savePatternExample(request, command, result)
   }
 
+  /** 1.86.0: the person saved an exact correction for [text] ([GeminiCoordinator.hasCorrection]); local only. */
+  suspend fun hasCorrection(text: String): Boolean = coordinator.hasCorrection(InterpretationRequest(text))
+
   suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
     val timings = currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
     val began = clock()
