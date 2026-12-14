@@ -46,6 +46,25 @@ class LearnedPhraseStoreTest {
     assertEquals(1, store.uiSettings.first().entries.size)
   }
 
+  @Test fun unaCorreccionEnsenadaPorOtraInstanciaSeVeEnElPedidoSiguienteYUnRespaldoTambien() = runTest {
+    // The pill and Ajustes (or the backup) hold different instances over one DataStore: each request reads memory.
+    val shared = PhraseTestDataStore()
+    val pill = LearnedPhraseStore(shared, { false })
+    val settings = LearnedPhraseStore(shared, { false })
+    val asked = request("¿Cuánto falta para que suene?")
+    assertNull(pill.lookupCorrection(asked))
+    assertTrue(settings.teach("cuanto falta para que suene", torch, display = "¿Cuánto falta para que suene?", correction = true))
+    assertEquals(torch, pill.lookupCorrection(asked))
+    settings.replaceBackupData(LearnedPhraseStore.BackupData(null, emptyList(), emptyList()))
+    assertNull("a restored backup replaces what the pill reads", pill.lookupCorrection(asked))
+    settings.mergeBackupData(LearnedPhraseStore.BackupData(true, settings.entries() +
+      LearnedPhraseStore.Entry("cuanto falta para que suene", torch, 1L, 0, LearnedPhraseStore.Source.MANUAL, correction = true),
+      emptyList()))
+    assertEquals(torch, pill.lookupCorrection(asked))
+    settings.delete("cuanto falta para que suene")
+    assertNull(pill.lookupCorrection(asked))
+  }
+
   @Test fun guardaSoloComandosAdmitidosConfirmadosYCompletados() = runTest {
     val store = LearnedPhraseStore(PhraseTestDataStore(), { false })
     val turn = request("Iluminá acá")
