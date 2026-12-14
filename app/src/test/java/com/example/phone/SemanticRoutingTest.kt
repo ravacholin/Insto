@@ -119,17 +119,16 @@ class SemanticRoutingTest {
     assertEquals(0, oracle.calls)
   }
 
-  @Test fun confidenceDecidesBetweenDeliveringConfirmingAndAsking() = runTest {
+  @Test fun aDestinationDecisionsChoseIsDeliveredWithoutConfirming() = runTest {
     val text = "Buscá una receta de okonomiyaki"
-    assertEquals(DeliveryMode.AUTO, (route(text, Oracle("general_query", .97)) as InterpretationResult.External).mode)
-    assertEquals(InterpretationResult.External(Destination.CHATGPT, DeliveryMode.CONFIRM, DestinationBasis.DECISIONS, .9,
-      ExternalReason.LOW_CONFIDENCE), route(text, Oracle("general_query", .9)))
-    // Below the confirmation threshold the person picks; Decisions' guess is only the suggestion.
-    assertEquals(DeliveryMode.CHOOSE, (route(text, Oracle("general_query", .8)) as InterpretationResult.External).mode)
-    // A near tie with another category or an unverified «do it now» never delivers unasked.
-    assertEquals(DeliveryMode.CONFIRM, (route(text, Oracle("general_query", .99, runnerUp = .6)) as InterpretationResult.External).mode)
-    assertEquals(InterpretationResult.External(Destination.CHATGPT, DeliveryMode.CONFIRM, DestinationBasis.DECISIONS, .99,
-      ExternalReason.UNVERIFIED_SAFETY), route(text, Oracle("general_query", .99, unconditional = .5)))
+    // The owner asked not to confirm a destination Decisions already chose, whatever its probability.
+    for (oracle in listOf(Oracle("general_query", .97), Oracle("general_query", .9), Oracle("general_query", .8),
+      Oracle("general_query", .99, runnerUp = .6), Oracle("general_query", .99, unconditional = .5))) {
+      val result = route(text, oracle) as InterpretationResult.External
+      assertEquals(Destination.CHATGPT, result.destination)
+      assertEquals(DeliveryMode.AUTO, result.mode)
+      assertEquals(ExternalReason.CLASSIFIED, result.reason)
+    }
   }
 
   @Test fun aTechnicalFailureNeverDeliversAndAPhoneRequestIsNeverOffered() = runTest {

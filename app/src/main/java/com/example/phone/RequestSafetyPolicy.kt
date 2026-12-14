@@ -17,6 +17,7 @@ object RequestSafetyPolicy {
 
   private val explicitQuery = Regex("^(?:instinct\\b|(?:me )?explica(?:me)?\\b|contame\\b|que es\\b|como funciona\\b)")
   private val questionHead = Regex("^(?:que|como|donde|quien(?:es)?|cual(?:es)?|cuant[oa]s?|por que|para que)\\b")
+  private val interrogativeWhen = Regex("\\bcuándo\\b", RegexOption.IGNORE_CASE)
   private val accentedWhen = Regex("^cuándo\\b", RegexOption.IGNORE_CASE)
   private val whenQuestion = Regex("^cuando (?:es|son|sera|seran|fue|fueron|juega|juegan|empieza|empiezan|comienza|comienzan|termina|terminan|hay|puedo|podemos|se juega|va a ser)\\b")
   private val hypotheticalHead = Regex("^(?:supone(?:te)?|supongamos|imagina(?:te)?|imaginemos|dijo|dice|escribio|cito)\\b")
@@ -176,7 +177,11 @@ object RequestSafetyPolicy {
     val command = PhoneCommandParser.canonicalRequest(s)
     // «Avisale a Laura cuándo llego» (1.46.0) asks for the time of arrival: that «cuando» is not a condition.
     // «No molestar hasta que llegue a casa» (1.48.0): only that exact form, with a known condition, is not refused.
-    if (conditionClause.containsMatchIn(withoutArrivalWhen(command, s)) && !UntilParser.accepts(command))
+    // A written «cuándo», with its accent, asks a question («consultar cuándo es mi turno»): it is never the
+    // conjunction of a condition. Any other condition word still blocks.
+    val conditionText = PhoneCommandParser.normalize(withoutQuotedText(text.replace(interrogativeWhen, " ")))
+    if (conditionClause.containsMatchIn(withoutArrivalWhen(PhoneCommandParser.canonicalRequest(conditionText), conditionText)) &&
+      !UntilParser.accepts(command))
       return Refusal("El pedido contiene una condición. No se ejecutó ni se envió; indicá qué querés hacer ahora.",
         RejectionReason.BLOCKING_CONDITION)
     if (routeRestriction.containsMatchIn(s))
