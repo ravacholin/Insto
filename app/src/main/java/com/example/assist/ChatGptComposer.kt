@@ -51,17 +51,25 @@ internal object ChatGptComposer {
     val inspection = inspect(nodes, expected)
     if (inspection.composer != null && inspection.text == Text.MATCHES) return AfterSend.NOT_SENT
     if (inspection.composer == null || inspection.text != Text.EMPTY) return AfterSend.UNCERTAIN
-    val target = normalize(expected)
-    if (target.isEmpty()) return AfterSend.UNCERTAIN
-    val inConversation = nodes.indices.any { index ->
-      val node = nodes[index]
-      node.visible && !node.editable && index != inspection.composer &&
-        listOfNotNull(node.text, node.description).any { normalize(it) == target }
-    }
+    if (normalize(expected).isEmpty()) return AfterSend.UNCERTAIN
+    val inConversation = inConversation(nodes, expected)
     val answering = nodes.any { node ->
       node.visible && !node.editable && listOfNotNull(node.description, node.text).any { stopLabel.matches(normalize(it)) }
     }
     return if (inConversation || answering) AfterSend.SENT else AfterSend.UNCERTAIN
+  }
+
+  /**
+   * Whether the query is already a message of the conversation: a visible node outside any text box with exactly the
+   * query, and no box holding it. ChatGPT may send a shared text by itself, or clear the box once it sent what Insto
+   * wrote; then the box is empty although the message left, and «no se escribió» would be false (1.84.1).
+   */
+  fun inConversation(nodes: List<UiNode>, expected: String): Boolean {
+    val target = normalize(expected)
+    if (target.isEmpty()) return false
+    fun holds(node: UiNode) = listOfNotNull(node.text, node.description).any { normalize(it) == target }
+    if (nodes.any { it.editable && !it.showingHint && holds(it) }) return false
+    return nodes.any { it.visible && !it.editable && holds(it) }
   }
 
   fun normalize(text: String?): String = text.orEmpty().trim().replace(Regex("\\s+"), " ")

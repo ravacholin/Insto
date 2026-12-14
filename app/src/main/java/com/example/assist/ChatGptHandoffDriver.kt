@@ -60,7 +60,14 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
     val root = chatGptRoot() ?: return true
     val live = collect(root)
     try {
-      val inspection = ChatGptComposer.inspect(live.map { AccessibilityUiTree.snapshot(it) }, pending.text)
+      val nodes = live.map { AccessibilityUiTree.snapshot(it) }
+      // The query is already a message of the conversation (ChatGPT sent it by itself, or sent what Insto wrote and
+      // cleared the box): delivered. Never written again, never reported as «no se escribió».
+      if (ChatGptComposer.inConversation(nodes, pending.text)) {
+        if (ChatGptHandoff.end(pending.id)) finish(pending, deliveredOutcome(pending))
+        return false
+      }
+      val inspection = ChatGptComposer.inspect(nodes, pending.text)
       val composer = inspection.composer ?: return true
       when (inspection.text) {
         ChatGptComposer.Text.OTHER -> {
@@ -140,8 +147,26 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
 
   private fun giveUp(pending: ChatGptHandoff.Pending) {
     if (!ChatGptHandoff.end(pending.id)) return
-    finish(pending, if (pending.placed) ChatGptHandoff.Outcome.PREPARED else ChatGptHandoff.Outcome.NOT_WRITTEN)
+    // One last look: a message already in the conversation was delivered, whatever the box showed meanwhile.
+    val delivered = runCatching {
+      val root = chatGptRoot() ?: return@runCatching false
+      val live = collect(root)
+      try {
+        ChatGptComposer.inConversation(live.map { AccessibilityUiTree.snapshot(it) }, pending.text)
+      } finally {
+        live.forEach { runCatching { it.recycle() } }
+      }
+    }.getOrDefault(false)
+    finish(pending, when {
+      delivered -> deliveredOutcome(pending)
+      pending.placed -> ChatGptHandoff.Outcome.PREPARED
+      else -> ChatGptHandoff.Outcome.NOT_WRITTEN
+    })
   }
+
+  /** The query is in the conversation: sent, for a text; a screenshot's image is not verified that way. */
+  private fun deliveredOutcome(pending: ChatGptHandoff.Pending) =
+    if (pending.requiresImage) ChatGptHandoff.Outcome.UNCONFIRMED else ChatGptHandoff.Outcome.SENT
 
   /** Tells the person how it ended (never «enviada» unless verified) and reports it for diagnostics. */
   private fun finish(pending: ChatGptHandoff.Pending, outcome: ChatGptHandoff.Outcome) {
