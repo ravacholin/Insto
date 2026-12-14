@@ -340,6 +340,9 @@ changed_mode() {
         case "$path" in
           scripts/bootstrap-dev.sh|scripts/dev-env.sh|scripts/test-bootstrap-dev.sh) checks+=('bash scripts/test-bootstrap-dev.sh') ;;
         esac
+        case "$path" in
+          scripts/release-gate.sh|scripts/test-release-gate.sh) checks+=('bash scripts/test-release-gate.sh') ;;
+        esac
         [[ -f "$path" ]] && checks+=("bash -n $path")
         ;;
       python)
@@ -422,6 +425,7 @@ ci_checks() {
   python3 -I scripts/test-summarize-android-tests.py
   bash scripts/test-test-sh.sh
   bash scripts/test-bootstrap-dev.sh
+  bash scripts/test-release-gate.sh
   node scripts/test-bitacora-gs.js
   (cd relay/insto-webpush-relay && npm test)
 }

@@ -47,9 +47,24 @@ alcanza con una clave efímera indicada por las variables que ya lee el build (`
 [`architecture/reliability-refactor.md`](architecture/reliability-refactor.md) para las pruebas nuevas y las que
 requieren un dispositivo.
 
+## Puerta del release
+
+Un APK que compila no es una versión validada. El 14 de diciembre de 2026 `main` seguía sin reglas
+(`gh api repos/ravacholin/Insto/rules/branches/main` devolvió `[]`) y los PR #298, #299 y #300 se fusionaron con
+`advisory` en rojo (11, 8 y 18 fallas nuevas); los tres se publicaron igual como release firmado.
+
+Desde entonces el job `gate` de **Android release firmado** corre `scripts/release-gate.sh` antes de compilar. Exige
+que la corrida más reciente de **Android tests** para el último commit del PR que produjo el commit de `main`
+(o una corrida manual sobre ese mismo commit) haya terminado con `success` y con `checks`, `test` y `advisory` en
+`success`. Una corrida parcial, cancelada, omitida o pendiente no cuenta, y una corrida verde anterior no tapa una
+roja posterior. `bash scripts/test-release-gate.sh` lo prueba con un `gh` falso.
+
+La puerta no reemplaza la protección de `main` descrita arriba: impide publicar, no fusionar. Si `main` avanzó
+después de probar el PR, conviene correr **Android tests** a mano sobre `main` antes del release.
+
 ## Firma de distribución de Insto
 
-El workflow manual **Android release firmado** se ejecuta desde `main`.
+El workflow manual **Android release firmado** se ejecuta desde `main`, después del job `gate`.
 Comprueba el certificado antes de compilar y verifica la firma del APK
 antes de guardar el artefacto `insto-release-apk`.
 
