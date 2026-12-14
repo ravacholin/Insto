@@ -72,11 +72,26 @@ internal class PanelDestinationChoice(
     pending = pending?.takeIf { it.generation == previous }?.copy(generation = next)
   }
 
-  /** Closing the panel, editing or a new request: the card and its binding go away. */
-  fun cancel() {
-    if (pending == null && floatingState.value.instinctChoice == null) return
+  /**
+   * Why a card went away without a choice (1.85.0): each ends its request's record differently, and none of them
+   * touches a request that already left (the record refuses it: [com.example.phone.RouteState.canMoveTo]).
+   */
+  enum class Drop(val note: String) {
+    /** The panel closed with the card on screen. */
+    CLOSED("Se cerró Insto sin elegir destino: no se envió nada."),
+    /** Another request started (typed, spoken or from a shortcut). */
+    REPLACED("Lo reemplazó un pedido nuevo: no se envió nada."),
+    /** «Cancelar» on the panel. */
+    CANCELLED("Lo cancelaste: no se envió nada."),
+  }
+
+  /** Closing the panel, editing or a new request: the card and its binding go away. Returns the card it dropped. */
+  fun cancel(): Pending? {
+    val dropped = pending
+    if (dropped == null && floatingState.value.instinctChoice == null) return null
     pending = null
     clearCard()
+    return dropped
   }
 
   /** A delivery that did not leave the phone: the same card again, with what went wrong. Nothing is lost. */

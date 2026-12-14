@@ -10,7 +10,10 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 /**
  * What the panel says after handing something to the agent (1.67.0). «Enviado» only when Slack answered ok:true;
@@ -39,6 +42,16 @@ sealed interface AgentDelivery {
   companion object {
     const val NOT_CONFIGURED = "Configurá tu Dot en Ajustes → Agente."
   }
+}
+
+/**
+ * Who learns the outbox id of a send as soon as it is stored (1.85.0), carried by the caller's coroutine context so no
+ * transport changes its signature. [accepted] runs in the transport's background scope, right after the save: a panel
+ * that closed or stopped waiting still links its routed request to the outbox, and nothing shared or mutable says
+ * which send was «the last one». It must be quick and never throw (it is guarded anyway).
+ */
+class OutboxAcceptance(val accepted: (String) -> Unit) : AbstractCoroutineContextElement(Key) {
+  companion object Key : CoroutineContext.Key<OutboxAcceptance>
 }
 
 /** The one way out to the agent: text, files and «Abrir el chat». Every output point goes through it. */
@@ -122,7 +135,9 @@ internal object AgentDeliveryRace {
   suspend fun run(name: String, scope: CoroutineScope, waitMillis: Long, store: suspend () -> String?,
     attempt: suspend (String) -> DotOutbox.Attempt,
     drop: (String) -> Unit, sent: () -> Unit): AgentDelivery {
-    val id = scope.async { store() }.await() ?: return AgentDelivery.Failed(name, "no se pudo guardar el envío en el teléfono.")
+    val acceptance = currentCoroutineContext()[OutboxAcceptance]
+    val id = scope.async { store()?.also { id -> runCatching { acceptance?.accepted?.invoke(id) } } }.await()
+      ?: return AgentDelivery.Failed(name, "no se pudo guardar el envío en el teléfono.")
     val waiting = java.util.concurrent.atomic.AtomicBoolean(true)
     val running = scope.async {
       val result = attempt(id)
