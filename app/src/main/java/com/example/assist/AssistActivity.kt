@@ -155,7 +155,16 @@ class AssistActivity : ComponentActivity() {
    */
   private var unlockingForHome = false
 
-  private fun expandToHome() {
+  private fun expandToHome() = expandWith(null)
+
+  /**
+   * 1.86.0: the pencil (or a dictation started here, as «respondele a Juan») goes to Insto Main's transcriber: the
+   * same handoff as «Ampliar» with the order ([com.example.ui.DictationHandoff]). Repeated touches while it is on its
+   * way do nothing.
+   */
+  private fun openDictation(order: com.example.ui.DictationHandoff.Order) = expandWith(order)
+
+  private fun expandWith(dictation: com.example.ui.DictationHandoff.Order?) {
     if (closer.closing || handingOff || viewModel.surfaceDialogOpen() || unlockingForHome) return
     // Over the lock screen (1.63.0): Inicio is not shown there, so «desbloquear y seguir» first; cancelled, the pill
     // stays as it is.
@@ -165,17 +174,24 @@ class AssistActivity : ComponentActivity() {
       keyguard.requestDismissKeyguard(this, object : android.app.KeyguardManager.KeyguardDismissCallback() {
         override fun onDismissSucceeded() {
           unlockingForHome = false
-          if (!isFinishing && !isDestroyed) handOffToHome()
+          if (!isFinishing && !isDestroyed) handOffToHome(dictation)
+          else if (dictation != null) viewModel.dictationHandoffFailed()
         }
-        override fun onDismissCancelled() { unlockingForHome = false }
-        override fun onDismissError() { unlockingForHome = false }
+        override fun onDismissCancelled() {
+          unlockingForHome = false
+          if (dictation != null) viewModel.dictationHandoffFailed()
+        }
+        override fun onDismissError() {
+          unlockingForHome = false
+          if (dictation != null) viewModel.dictationHandoffFailed()
+        }
       })
       return
     }
-    handOffToHome()
+    handOffToHome(dictation)
   }
 
-  private fun handOffToHome() {
+  private fun handOffToHome(dictation: com.example.ui.DictationHandoff.Order?) {
     if (closer.closing || handingOff || viewModel.surfaceDialogOpen()) return
     handingOff = true
     // Inicio never goes on with the pill's capture: what was being recorded is discarded, and the microphone there
@@ -195,12 +211,18 @@ class AssistActivity : ComponentActivity() {
         startActivity(Intent(this@AssistActivity, MainActivity::class.java)
           .putExtra(MainActivity.EXTRA_FROM_PILL, true)
           .putExtra(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction)
+          .apply {
+            // 1.86.0: the transcriber, in the Insto Main already open if there is one (above Ajustes' own screens).
+            if (dictation != null) putExtra(MainActivity.EXTRA_DICTATION, dictation.name)
+              .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+          }
           .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), options)
       }.onFailure {
-        // Inicio could not open: the pill stays, as it was.
+        // Inicio could not open: the pill stays, as it was; a dictation never keeps listening out of sight.
         handingOff = false
         session?.completeHandoff(AssistantSession.Surface.HOME)
         panelMotion.expand.snapTo(0f)
+        if (dictation != null) viewModel.dictationHandoffFailed()
         return@launch
       }
       finishPanel()
@@ -450,7 +472,14 @@ class AssistActivity : ComponentActivity() {
                 .putExtra(MainActivity.EXTRA_SETTINGS_TARGET, com.example.ui.screens.SettingsKeys.AGENT)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP))
             },
+            openDictation = { openDictation(com.example.ui.DictationHandoff.PENCIL) },
           )
+        }
+        // 1.86.0: a dictation listening here (started by voice, or one the pill found going on) goes to Insto Main's
+        // transcriber at once: the pill never hosts it.
+        val dictation by viewModel.dictation.collectAsStateWithLifecycle()
+        LaunchedEffect(dictation.active) {
+          if (com.example.ui.DictationHandoff.pillHandsOver(dictation)) openDictation(com.example.ui.DictationHandoff.Order.OPEN)
         }
         com.example.ui.AssistSurface(
           viewModel = viewModel,

@@ -133,6 +133,8 @@ fun AssistantHomeScreen(
   /** Ajustes to open: "" as they are, a row key, or «?búsqueda» (1.40.0); null for none. */
   openSettingsRequest: String? = null,
   onSettingsRequestHandled: () -> Unit = {},
+  /** 1.86.0: changes when something (the pill's pencil) needs Inicio's page in front: Ajustes, if open, closes. */
+  homeRequest: Int = 0,
   modifier: Modifier = Modifier,
   /** Inicio (1.63.0): the front page, the pill stretched; given the way to open Ajustes (null: as they are). */
   inicio: @Composable (openSettings: (String?) -> Unit) -> Unit = {},
@@ -163,6 +165,7 @@ fun AssistantHomeScreen(
   val system = uiState.systemState
   val healthIssues = rememberHealthIssueCount()
   val openSettings: (String?) -> Unit = { settingsEntry = it ?: "" }
+  LaunchedEffect(homeRequest) { if (homeRequest > 0) settingsEntry = null }
   LaunchedEffect(openSettingsRequest) {
     if (openSettingsRequest != null) {
       settingsEntry = openSettingsRequest

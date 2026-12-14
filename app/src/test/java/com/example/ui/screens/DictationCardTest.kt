@@ -35,4 +35,27 @@ class DictationCardTest {
     composeRule.onNodeWithTag("overlay_dictation_ai_field").performImeAction()
     composeRule.runOnIdle { assertEquals(listOf("sacale las muletillas"), asked) }
   }
+
+  /** 1.86.0: editing in Insto Main, the composer steps aside (the card says when the person writes in it). */
+  @Test fun editingAndAskingReportWritingAndSavingEndsIt() {
+    val writing = mutableListOf<Boolean>()
+    val edits = mutableListOf<String>()
+    composeRule.setContent {
+      PingAssistTheme {
+        DictationCard(DictationController.State(DictationController.Phase.DONE, "un texto largo dictado"), {}, {},
+          onEdit = { edits += it }, onWriting = { writing += it })
+      }
+    }
+    composeRule.runOnIdle { assertEquals(false, writing.last()) }
+    composeRule.onNodeWithTag("overlay_dictation_edit").performClick()
+    composeRule.runOnIdle { assertEquals(true, writing.last()) }
+    // «Guardar» lives in the head, in sight above the keyboard.
+    composeRule.onNodeWithTag("overlay_dictation_edit_save").assertIsDisplayed().performClick()
+    composeRule.runOnIdle {
+      assertEquals(false, writing.last())
+      assertEquals(listOf("un texto largo dictado"), edits)
+    }
+    composeRule.onNodeWithTag("overlay_dictation_ai").performClick()
+    composeRule.runOnIdle { assertEquals(true, writing.last()) }
+  }
 }

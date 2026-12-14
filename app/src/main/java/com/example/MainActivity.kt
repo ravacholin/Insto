@@ -82,6 +82,8 @@ class MainActivity : ComponentActivity() {
   private val resumedTick = mutableIntStateOf(0)
   private var homeDrawn = false
   private val tabRequest = mutableStateOf<InicioTab?>(null)
+  /** 1.86.0: bumped when the pill's pencil hands over the transcriber: Inicio's page comes to the front. */
+  private val homeRequest = mutableIntStateOf(0)
   private val editorTarget = mutableStateOf<ContactEditorTarget?>(null)
 
   override fun onPause() {
@@ -167,7 +169,8 @@ class MainActivity : ComponentActivity() {
     fromPill.value = savedInstanceState?.getBoolean(STATE_FROM_PILL) ?: false
     savedInstanceState?.getFloat(PanelMotion.PILL_HEIGHT, panelMotion.pillHeightFraction)
       ?.let(panelMotion::restorePillHeight)
-    receiveFromPill(intent)
+    // A recreation (or a restore after the process died) never takes the pill's order again: nothing starts by itself.
+    receiveFromPill(intent, fresh = savedInstanceState == null)
 
     if (intent?.getBooleanExtra(EXTRA_PROMPT_CONTACT_SETUP, false) == true) editorTarget.value = ContactEditorTarget.PRIMARY
     if (savedInstanceState == null) consumeOpenSettings(intent)
@@ -319,6 +322,7 @@ class MainActivity : ComponentActivity() {
           onDismissBanner = { viewModel.clearBanner() },
           openSettingsRequest = openSettingsRequest,
           onSettingsRequestHandled = { openSettingsRequest = null },
+          homeRequest = homeRequest.intValue,
           inicio = { openSettings ->
             // From the pill, back previews the return: Inicio follows the finger down towards the pill's size, and
             // a confirmed gesture hands the session back. From the launcher back leaves, as any app.
@@ -398,7 +402,7 @@ class MainActivity : ComponentActivity() {
   }
 
   /** «Ampliar» in the pill (1.63.0): the session was handed over; consumed once. */
-  private fun receiveFromPill(incoming: Intent?) {
+  private fun receiveFromPill(incoming: Intent?, fresh: Boolean = true) {
     if (incoming?.getBooleanExtra(EXTRA_FROM_PILL, false) != true) return
     incoming.removeExtra(EXTRA_FROM_PILL)
     session?.completeHandoff(AssistantSession.Surface.HOME)
@@ -413,6 +417,15 @@ class MainActivity : ComponentActivity() {
     }
     // The splash never stands between the pill and Inicio.
     introGate.value = true
+    // 1.86.0: the pill's pencil: Insto Main's transcriber, consumed once when resumed ([com.example.ui.DictationHandoff]).
+    // The transcriber is Main's own screen: back leaves it as any app (never towards a pill that would hand it back).
+    com.example.ui.DictationHandoff.Order.of(incoming.getStringExtra(EXTRA_DICTATION))?.let { order ->
+      incoming.removeExtra(EXTRA_DICTATION)
+      if (!fresh) return@let
+      viewModel.receiveDictationHandoff(order)
+      fromPill.value = false
+      homeRequest.intValue++
+    }
   }
 
   /**
@@ -508,5 +521,7 @@ class MainActivity : ComponentActivity() {
     const val EXTRA_SETTINGS_TARGET = "extra_settings_target"
     /** «Ampliar» in the pill (1.63.0): Inicio takes the session the pill hands over. */
     const val EXTRA_FROM_PILL = "extra_from_pill"
+    /** 1.86.0: with [EXTRA_FROM_PILL], a [com.example.ui.DictationHandoff.Order] name: open the transcriber. */
+    const val EXTRA_DICTATION = "extra_dictation"
   }
 }

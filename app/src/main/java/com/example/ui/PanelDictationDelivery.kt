@@ -45,6 +45,46 @@ internal class PanelDictationDelivery(
     return dictationController.start()
   }
 
+  /** 1.86.0: the pill's pencil → Insto Main's transcriber; the one order waiting for Main ([DictationHandoff]). */
+  val handoff = DictationHandoff()
+
+  /**
+   * Insto Main resumed with an order from the pill: consumed once. [DictationHandoff.Step.START] starts here, with the
+   * same [toggle] as Main's own pencil; [DictationHandoff.Step.ASK_PERMISSION] is the surface's, once.
+   */
+  fun consumeHandoff(microphoneAllowed: Boolean, discardCapture: () -> Unit, stopSpeaking: () -> Unit): DictationHandoff.Step? {
+    val step = handoff.consume(dictationController.state.value.phase, microphoneAllowed) ?: return null
+    if (step == DictationHandoff.Step.START && !toggle(discardCapture, stopSpeaking)) blocked()
+    return step
+  }
+
+  /** The microphone's answer after [DictationHandoff.Step.ASK_PERMISSION] (or Main's own pencil without it). */
+  fun afterPermission(granted: Boolean, discardCapture: () -> Unit, stopSpeaking: () -> Unit) {
+    if (DictationHandoff.startAfterPermission(granted, dictationController.state.value.phase)) {
+      if (!toggle(discardCapture, stopSpeaking)) blocked()
+    } else if (!granted) {
+      floatingState.value = floatingState.value.copy(status = null, error = NO_MICROPHONE)
+    }
+  }
+
+  /**
+   * The pill could not open Insto Main (it failed, or the unlock was cancelled): nothing waits, and a dictation the
+   * pill was handing over stops listening: never a microphone open where nothing shows it. Its text stays for Main.
+   */
+  fun handoffFailed() {
+    handoff.drop()
+    val listening = dictationController.active
+    if (listening) dictationController.stop()
+    floatingState.value = floatingState.value.copy(status = null,
+      error = if (listening) HANDOFF_FAILED_KEPT else HANDOFF_FAILED)
+  }
+
+  /** A start that could not happen: the controller says why (the microphone), or something else holds the panel. */
+  private fun blocked() {
+    if (dictationController.state.value.error != null) return
+    floatingState.value = floatingState.value.copy(status = null, error = DICTATION_BLOCKED)
+  }
+
   fun choose(destination: DictationController.Destination) {
     dictationController.choose(destination)?.let { deliverDictation(it) }
   }
@@ -181,7 +221,11 @@ internal class PanelDictationDelivery(
     return Reply.RECORDING
   }
 
-  private companion object {
+  internal companion object {
     const val DICTATION_CHANGED = "El dictado cambió desde que elegiste el destino. Elegilo de nuevo; no se envió nada."
+    const val NO_MICROPHONE = "Sin permiso del micrófono no puedo desgrabar. Permitilo y tocá el lápiz de nuevo."
+    const val DICTATION_BLOCKED = "Terminá o cancelá lo que está en curso y tocá el lápiz para desgrabar."
+    const val HANDOFF_FAILED = "No pude abrir el desgrabador de Insto. No se grabó nada."
+    const val HANDOFF_FAILED_KEPT = "No pude abrir el desgrabador de Insto. Dejé de escuchar; el texto queda para cuando abras Insto."
   }
 }

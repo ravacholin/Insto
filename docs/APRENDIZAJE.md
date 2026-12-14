@@ -84,9 +84,13 @@ Una corrección no se aplica a borradores, texto compartido, pedidos de varios p
 permisos ni confirmaciones: el resultado pasa por `SemanticCommandGuard.review` y por el ejecutor como cualquier otro.
 Aplicarla no llama a ningún proveedor; funciona sin conexión y con Decisions apagado.
 
-**Riesgo conocido:** algunas capacidades del panel que viven en `MainViewModel.routeTurn` antes del coordinador
-(catálogo, notas, recordatorios, resúmenes, feriados, cadenas, búsqueda de ChatGPT, clima) responden antes que una
-corrección. Corregir esos pedidos no tiene efecto hasta que pasen por el coordinador.
+**Capacidades del panel (1.86.0):** las que viven en `MainViewModel.routeTurn` antes del coordinador (cuentas,
+catálogo, «¿qué tengo puesto?», resúmenes, feriados, notas, recordatorios, cadenas, búsqueda de ChatGPT, clima y
+contexto) se hacen a un lado cuando hay una corrección exacta para esas palabras (`GeminiCoordinator.hasCorrection`,
+con las mismas reglas que la aplica: un solo paso, sin destino explícito, sin borrador ni texto compartido). La
+consulta es local, sin proveedor ni contadores. Siguen antes que la corrección, como corresponde: la seguridad, las
+respuestas a la tarjeta de destino, las continuaciones, el selector de destino, las correcciones por voz de la última
+acción («no, a las 8») y lo que está pendiente. Prueba: `CorrectionPrecedenceTest`.
 
 ## Corregir interpretación
 

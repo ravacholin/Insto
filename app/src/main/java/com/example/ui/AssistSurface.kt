@@ -49,6 +49,11 @@ class AssistSurfaceHost(
   val openCatalog: (String) -> Unit,
   /** No contact configured for the request. */
   val onConfigureContact: () -> Unit,
+  /**
+   * 1.86.0, the pill only: its pencil opens Insto Main's transcriber ([DictationHandoff]) instead of dictating in the
+   * panel. Null in Insto Main, whose pencil dictates on its own page.
+   */
+  val openDictation: (() -> Unit)? = null,
 )
 
 /**
@@ -97,12 +102,32 @@ fun AssistSurface(
       viewModel.startFloatingListening(host.onListeningDispatched)
     }
   }
-  // Dictado: with the microphone allowed, the pencil's touch goes on where it was asked.
+  // Dictado: with the microphone allowed, the pencil's touch goes on where it was asked (only if nothing is dictated
+  // meanwhile); denied, the page says so and nothing records.
   val dictationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
     hasMic.value = granted
-    if (granted) viewModel.toggleDictation()
+    viewModel.dictationPermissionResult(granted)
   }
   val dictation by viewModel.dictation.collectAsStateWithLifecycle()
+  // 1.86.0: Insto Main consumes the pill's order once it is resumed (opened, or brought to the front): it shows the
+  // dictation going on, or starts one, asking for the microphone at most once. Never in the pill.
+  if (layout == PanelLayout.FULL) {
+    val handoff by viewModel.dictationHandoff.collectAsStateWithLifecycle()
+    val handoffLifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(handoffLifecycle, handoff) {
+      if (handoff == null) return@LaunchedEffect
+      handoffLifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+        hasMic.value = hasMicrophonePermission(context)
+        if (viewModel.consumeDictationHandoff(hasMic.value) == DictationHandoff.Step.ASK_PERMISSION) {
+          try {
+            dictationPermission.launch(Manifest.permission.RECORD_AUDIO)
+          } catch (_: IllegalStateException) {
+            viewModel.dictationPermissionResult(false)
+          }
+        }
+      }
+    }
+  }
   val groqSetup = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
     if (result.resultCode == Activity.RESULT_OK && viewModel.floatingAssistant.value.needsGroqKey) {
       viewModel.sendFloatingAudio(host.onDispatched)
@@ -261,13 +286,14 @@ fun AssistSurface(
       fullContent = fullContent,
       fullDock = fullDock,
       dictation = dictation,
-      onDictation = {
+      onDictation = host.openDictation ?: {
         hasMic.value = hasMicrophonePermission(context)
         if (hasMic.value || dictation.active) viewModel.toggleDictation()
         else try {
           dictationPermission.launch(Manifest.permission.RECORD_AUDIO)
         } catch (_: IllegalStateException) {
         }
+        Unit
       },
       onCloseDictation = viewModel::closeDictation,
       onEditDictation = { viewModel.editDictation(it) },
