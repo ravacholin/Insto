@@ -43,7 +43,7 @@ object BackupInventory {
     // 1.46.0: sugerencias proactivas y «avisale a X que llego».
     // 1.52.0: «Notificaciones en curso» (before 1.60.0, «En la barra de estado»).
     Item("inicio_layout", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "qué pestañas, secciones y partes muestran Inicio y «Mi día»"),
-    Item("phrase_rewrites", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "reemplazos de texto enseñados desde «Lo que no entendí»"),
+    Item("phrase_rewrites", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "reemplazos de texto enseñados desde «Aprendizaje»"),
     Item("live_updates", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores de las notificaciones en curso: general y cronómetro"),
     Item("live_updates_diag", Kind.SHARED_PREFERENCES, Class.TRANSIENT, null,
       "diagnóstico de la notificación del cronómetro: última publicación y lectura de las activas (Centro de salud)"),
@@ -120,7 +120,7 @@ object BackupInventory {
     f("inicio-dismissals.json", Class.TRANSIENT, null, "descartes de «Para decidir» con vencimiento, en noBackupFilesDir"),
     f("action-trace.json", Class.HISTORY, null, "«¿Por qué?» de la bitácora: qué se entendió y quién lo resolvió, por acción"),
     f("missed-requests.json", Class.HISTORY, null,
-      "«Lo que no entendí»: pedidos sin resolver de los últimos 7 días, en noBackupFilesDir; nunca sale del teléfono"),
+      "«Aprendizaje» (antes «Lo que no entendí»): pedidos sin resolver o corregidos de los últimos 7 días, en noBackupFilesDir; nunca sale del teléfono"),
     Item("screen_context", Kind.SHARED_PREFERENCES, Class.DEVICE_BOUND, null,
       "captura automática y exclusiones de captura del teléfono"),
     f("screen-actions-metrics.json", Class.TRANSIENT, null, "archivo legado de Insto Mira que se limpia al iniciar"),

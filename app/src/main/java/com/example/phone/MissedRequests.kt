@@ -23,8 +23,13 @@ internal object MissedRequests {
   /**
    * How a request ended unresolved: rejected by the interpretation, not supported by the local grammar, a
    * clarification the person cancelled, or a proposal of the model they cancelled instead of confirming.
+   *
+   * 1.85.0 («Aprendizaje», docs/APRENDIZAJE.md): [MISROUTED] the person said it belonged to another destination (the
+   * destination card or «eso era para…»), [WRONG_ACTION] they opened «Corregir interpretación» on a phone action and
+   * left it for later. Both are semantic errors; a request that was understood and could not run (no network, no
+   * permission, the destination missing) is never one.
    */
-  enum class Ending { REJECTED, UNSUPPORTED, CLARIFICATION_CANCELLED, PROPOSAL_DISCARDED }
+  enum class Ending { REJECTED, UNSUPPORTED, CLARIFICATION_CANCELLED, PROPOSAL_DISCARDED, MISROUTED, WRONG_ACTION }
 
   data class Entry(
     val text: String,
@@ -36,7 +41,14 @@ internal object MissedRequests {
     val proposal: String? = null,
     /** Times the same canonical form came back within the retention. */
     val count: Int = 1,
-  )
+    /** 1.85.0: what Insto did with it, in words («Consulta para ChatGPT», «Temporizador: cuánto falta»); null when none. */
+    val interpretation: String? = null,
+    /** 1.85.0: where it went (Insto, ChatGPT or the agent); null when it went nowhere. */
+    val target: LearningTarget? = null,
+  ) {
+    /** A semantic error to teach, not something unavailable on this phone. */
+    val semantic: Boolean get() = reason != RejectionReason.UNAVAILABLE
+  }
 
   data class State(
     val enabled: Boolean = false,
@@ -103,13 +115,16 @@ internal object MissedRequests {
     now: Long,
     proposal: String? = null,
     origin: Origin = Origin(),
+    interpretation: String? = null,
+    target: LearningTarget? = null,
   ): State {
     if (!state.enabled || !admits(text, reason, origin)) return state
     val canonical = canonical(text)
     if (canonical.isBlank() || canonical in state.blocked) return state
     val previous = state.entries.firstOrNull { it.canonical == canonical }
     val entry = Entry(text.trim(), canonical, now, ending, reason, proposal?.take(MAX_TEXT) ?: previous?.proposal,
-      (previous?.count ?: 0) + 1)
+      (previous?.count ?: 0) + 1, interpretation?.take(MAX_TEXT) ?: previous?.interpretation.takeIf { target == null },
+      target ?: previous?.target.takeIf { interpretation == null })
     return prune(state.copy(entries = listOf(entry) + state.entries.filterNot { it.canonical == canonical }), now)
   }
 
@@ -130,6 +145,14 @@ internal object MissedRequests {
     entries = state.entries.filterNot { it.canonical == canonical },
     blocked = (listOf(canonical) + state.blocked.filterNot { it == canonical }).take(MAX_BLOCKED))
 
+  /**
+   * The request was sent to ChatGPT or the agent: an unresolved entry for it goes, since Insto did not fail it. A
+   * correction ([Ending.MISROUTED], [Ending.WRONG_ACTION]) stays to be taught: sending is not learning.
+   */
+  fun sent(state: State, canonical: String): State = state.copy(entries = state.entries.filterNot {
+    it.canonical == canonical && it.ending != Ending.MISROUTED && it.ending != Ending.WRONG_ACTION
+  })
+
   /** The entry was taught as a phrase, or sent elsewhere: it goes, and may come back if it fails again. */
   fun remove(state: State, canonical: String): State = state.copy(entries = state.entries.filterNot { it.canonical == canonical })
 
@@ -149,6 +172,8 @@ internal object MissedRequests {
   fun label(entry: Entry): String = when (entry.ending) {
     Ending.CLARIFICATION_CANCELLED -> "aclaración cancelada"
     Ending.PROPOSAL_DISCARDED -> "propuesta descartada"
+    Ending.MISROUTED -> "destino equivocado"
+    Ending.WRONG_ACTION -> "acción equivocada"
     Ending.UNSUPPORTED, Ending.REJECTED -> when (entry.reason) {
       RejectionReason.UNAVAILABLE -> "no disponible"
       RejectionReason.OUT_OF_SCOPE -> "fuera de alcance"
@@ -165,6 +190,10 @@ internal object MissedRequests {
       JSONObject().put("text", entry.text).put("canonical", entry.canonical).put("at", entry.at)
         .put("ending", entry.ending.name).put("reason", entry.reason?.name ?: JSONObject.NULL)
         .put("proposal", entry.proposal ?: JSONObject.NULL).put("count", entry.count)
+        .apply {
+          entry.interpretation?.let { put("interpretation", it) }
+          entry.target?.let { put("target", it.name) }
+        }
     }))
     .put("aiEnabled", state.aiEnabled)
     .put("aiEntries", JSONArray(state.aiEntries.map(AiResolved::encodeEntry)))
@@ -194,6 +223,8 @@ internal object MissedRequests {
           reason = RejectionReason.entries.firstOrNull { !o.isNull("reason") && it.name == o.optString("reason") },
           proposal = if (o.isNull("proposal")) null else o.optString("proposal").ifEmpty { null },
           count = o.optInt("count", 1).coerceAtLeast(1),
+          interpretation = o.optString("interpretation").ifEmpty { null },
+          target = LearningTarget.parse(o.optString("target").ifEmpty { null }),
         )
       },
     )

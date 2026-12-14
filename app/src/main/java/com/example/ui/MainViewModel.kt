@@ -2124,21 +2124,36 @@ class MainViewModel @JvmOverloads constructor(
         com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ROUTE_FOLLOW_UP_ANSWERED)
         panelLocal.routed(action.message)
       }
+      // 1.85.0 (docs/APRENDIZAJE.md): saved through the learning coordinator, so it is checked against what was
+      // already taught and can be seen, edited and revoked in «Lo aprendido». Nothing is resent.
       is com.example.phone.RouteFollowUpPolicy.Action.Learn -> {
-        val preferences = routingSettings.destinationPreferences
-        val now = System.currentTimeMillis()
-        val name = if (action.destination == Destination.CHATGPT) "ChatGPT" else agent
-        val message = if (action.pattern && preferences.rememberPattern(action.text, action.destination, now)) {
-          com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ROUTE_PATTERN_SAVED)
-          "Listo: los pedidos como «${com.example.phone.DestinationPreferences.template(action.text)} …» van a $name. " +
-            "Lo podés borrar en Ajustes → Agente."
-        } else if (preferences.remember(action.text, action.destination, now)) {
-          com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ROUTE_LEARNED_SAVED)
-          (if (action.pattern) "Ese pedido no tiene una forma general que pueda guardar sin sus datos; guardé el pedido exacto. " else "") +
-            "Listo: «${action.text}» va a $name. Lo podés borrar en Ajustes → Agente."
-        } else "Ese pedido es demasiado corto o largo para recordarlo."
+        val coordinator = RoutingLearningAccess.coordinator(app, learnedPhrases)
+        val target = com.example.phone.LearningTarget.of(action.destination)
+        val scope = if (action.pattern) com.example.data.RoutingLearningCoordinator.Scope.STRUCTURE
+          else com.example.data.RoutingLearningCoordinator.Scope.EXACT
+        val message = withContext(Dispatchers.IO) {
+          var outcome = coordinator.save(com.example.data.RoutingLearningCoordinator.Draft(action.text, target, scope = scope))
+          // A request with no general shape is kept as the exact phrase, saying so.
+          if (action.pattern && outcome is com.example.data.RoutingLearningCoordinator.Outcome.Failed &&
+            coordinator.preview(com.example.data.RoutingLearningCoordinator.Draft(action.text, target, scope = scope))
+              is com.example.data.RoutingLearningCoordinator.Preview.Invalid) {
+            outcome = coordinator.save(com.example.data.RoutingLearningCoordinator.Draft(action.text, target))
+            if (outcome is com.example.data.RoutingLearningCoordinator.Outcome.Saved)
+              return@withContext "Ese pedido no tiene una forma general que pueda guardar sin sus datos; guardé el pedido exacto. " +
+                outcome.message
+          }
+          when (outcome) {
+            is com.example.data.RoutingLearningCoordinator.Outcome.Saved -> {
+              com.example.phone.LocalCounters.add(if (action.pattern) com.example.phone.LocalCounters.Key.ROUTE_PATTERN_SAVED
+                else com.example.phone.LocalCounters.Key.ROUTE_LEARNED_SAVED)
+              outcome.message
+            }
+            is com.example.data.RoutingLearningCoordinator.Outcome.Failed -> outcome.message
+          }
+        }
         panelLocal.routed(message)
       }
+      com.example.phone.RouteFollowUpPolicy.Action.Reinterpret -> correctInterpretation(onDispatched)
       is com.example.phone.RouteFollowUpPolicy.Action.Confirm -> {
         com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ROUTE_DUPLICATE_AVOIDED)
         offerDestinations(action.text, InterpretationResult.External(action.destination, com.example.phone.DeliveryMode.CONFIRM,
@@ -2147,8 +2162,10 @@ class MainViewModel @JvmOverloads constructor(
       is com.example.phone.RouteFollowUpPolicy.Action.Deliver -> {
         com.example.phone.LocalCounters.add(if (followUp is com.example.phone.RouteFollowUp.Continue)
           com.example.phone.LocalCounters.Key.ROUTE_CONTINUED else com.example.phone.LocalCounters.Key.ROUTE_POST_CORRECTION)
-        if (followUp is com.example.phone.RouteFollowUp.Redirect && !followUp.repeat)
+        if (followUp is com.example.phone.RouteFollowUp.Redirect && !followUp.repeat) {
           routingSettings.destinationPreferences.noteCorrection(action.text, action.destination)
+          context?.entry?.destination?.takeIf { it != action.destination }?.let { missed.noteMisrouted(action.text, it) }
+        }
         val routeId = noteRoute(action.text, action.destination, DestinationBasis.EXPLICIT, com.example.phone.RouteState.QUEUED,
           parentId = action.parentId)
         clearResultCard()
@@ -2193,6 +2210,50 @@ class MainViewModel @JvmOverloads constructor(
       format.format(java.util.Date(it))
     }
     (action as? com.example.phone.RouteFollowUpPolicy.Action.Answer)?.let { panelLocal.routed(it.message) }
+  }
+
+  /**
+   * «Corregir interpretación» (1.85.0, docs/APRENDIZAJE.md): opens the learning editor with the latest request Insto
+   * interpreted, from the pill's tag menu or by voice. Nothing runs or is resent; cancelling keeps the case for later.
+   */
+  fun correctInterpretation(onDispatched: () -> Unit = {}) {
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+      val latest = withContext(Dispatchers.IO) { RoutingLearningAccess.latest(app) }
+      if (latest == null) {
+        panelLocal.routed("No hay un pedido reciente para corregir. Podés enseñar uno desde Aprendizaje, en Insto Main.")
+        return@launch
+      }
+      val intent = RoutingLearningAccess.intent(app, latest, com.example.phone.AgentIdentity.name(app))
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+      runCatching { app.startActivity(intent) }
+        .onSuccess { finishHandoff(onDispatched) }
+        .onFailure { panelLocal.routed("No pude abrir el editor. Corregilo desde Aprendizaje, en Insto Main.") }
+    }
+  }
+
+  /**
+   * «Corregir interpretación» on a log entry (1.85.0): the learning editor with the words that asked for that action,
+   * when the phone kept them ([com.example.phone.ActionTrace]). Nothing runs again.
+   */
+  fun correctRecentAction(id: String) {
+    val app = getApplication<Application>()
+    viewModelScope.launch {
+      val found = withContext(Dispatchers.IO) {
+        val heard = runCatching { com.example.phone.ActionTrace.read(app, id)?.heard }.getOrNull()
+        val summary = runCatching { com.example.phone.PanelHistory.recent(app, 50).firstOrNull { it.id == id }?.summary }.getOrNull()
+        heard?.takeIf { it.isNotBlank() }?.let { it to summary }
+      }
+      if (found == null) {
+        android.widget.Toast.makeText(app, "No guardé las palabras de ese pedido. Enseñalo desde Aprendizaje.",
+          android.widget.Toast.LENGTH_LONG).show()
+        return@launch
+      }
+      runCatching {
+        app.startActivity(RoutingLearningAccess.intent(app, found.first, found.second, com.example.phone.LearningTarget.INSTO,
+          review = true).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+      }
+    }
   }
 
   /** «Mandáselo al Dot», «preguntale a ChatGPT», «es una orden del teléfono», «no, dejalo», «mejor te explico». */
@@ -2263,7 +2324,11 @@ class MainViewModel @JvmOverloads constructor(
     if (choice == InstinctChoice.REMEMBER) {
       if (routingSettings.destinationPreferences.remember(text, destination, System.currentTimeMillis()))
         com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ROUTE_LEARNED_SAVED)
-    } else if (card.suggested != destination) routingSettings.destinationPreferences.noteCorrection(text, destination)
+    } else if (card.suggested != destination) {
+      routingSettings.destinationPreferences.noteCorrection(text, destination)
+      // 1.85.0: the person corrected where it went; the case waits in «Aprendizaje» to be taught on purpose.
+      card.suggested?.let { missed.noteMisrouted(text, it) }
+    }
     val generation = floatingGeneration
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING)
     floatingJob = viewModelScope.launch {

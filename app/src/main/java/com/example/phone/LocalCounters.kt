@@ -88,6 +88,13 @@ object LocalCounters {
     ROUTE_FOLLOW_UP_ANSWERED("route.follow_up_answered", "Consultas sobre el último pedido respondidas en el teléfono"),
     ROUTE_PATTERN_SAVED("route.pattern_saved", "Patrones de destino guardados con autorización"),
     ROUTE_SPECULATION_SKIPPED("route.speculation_skipped", "Extracciones especulativas evitadas en pedidos claramente externos"),
+    // 1.85.0 (docs/APRENDIZAJE.md): learning and correcting interpretations. Counts only, never the texts.
+    LEARNING_SAVED("learning.saved", "Correcciones de interpretación guardadas desde Aprendizaje"),
+    LEARNING_APPLIED("learning.applied", "Pedidos resueltos por una corrección guardada"),
+    LEARNING_CONFLICT("learning.conflict", "Reglas contradictorias detectadas y resueltas al guardar una corrección"),
+    LEARNING_AI_AVOIDED("learning.ai_avoided", "Pedidos que una corrección resolvió sin consultar Gemini Decisions"),
+    LEARNING_REVOKED("learning.revoked", "Reglas aprendidas borradas desde Aprendizaje"),
+    LEARNING_SAVE_FAILED("learning.save_failed", "Correcciones que no se pudieron guardar (sin cambios a medias)"),
     CHATGPT_OPENED("chatgpt.opened", "ChatGPT abierto con una consulta de texto"),
     CHATGPT_SENT("chatgpt.sent", "Consultas de texto enviadas y comprobadas en ChatGPT"),
     CHATGPT_PREPARED("chatgpt.prepared", "Consultas de texto preparadas en ChatGPT, sin enviar"),

@@ -54,7 +54,7 @@ object InicioLayout {
     ORDERS("orders", "Últimas órdenes", Group.AGENT, setOf("instinct_orders", "instinct_orders_empty", "order")),
 
     STARTERS("starters", "Para empezar", Group.LEARN, setOf("starters_header", "starter_routines", "starter_scenes")),
-    MISSED("missed", "Lo que no entendí", Group.LEARN, setOf("missed_header", "missed_requests")),
+    MISSED("missed", "Aprendizaje", Group.LEARN, setOf("missed_header", "missed_requests")),
     EXAMPLES("examples", "Probá con tus datos", Group.LEARN, setOf("examples_header", "example")),
     CAPABILITIES("capabilities", "¿Qué podés hacer?", Group.LEARN, setOf("capabilities_header", "capabilities")),
   }

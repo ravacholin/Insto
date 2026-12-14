@@ -38,7 +38,7 @@ Reglas comunes:
 
 - `ping_assist_prefs` — preferencias del asistente (`data/AssistantPreferencesRepository.kt`), con caché en
   memoria (`AssistantPreferencesCache`).
-- `learned_phrases` — frases y estructuras aprendidas (`data/LearnedPhraseStore.kt`).
+- `learned_phrases` — frases y estructuras aprendidas, y las correcciones a acciones del teléfono (`correction`, 1.85.0) (`data/LearnedPhraseStore.kt`). Las correcciones de destino van en `assistant_routing` (`phone/DestinationPreferences.kt`); las coordina `data/RoutingLearningCoordinator.kt`, sin almacenamiento propio (`docs/APRENDIZAJE.md`).
 
 ### SQLite
 

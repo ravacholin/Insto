@@ -71,6 +71,13 @@ class LearnedPhraseStore internal constructor(
     val display: String? = null,
     /** When false, a phrase with a value («al 30») is used only with that exact value. */
     val generalize: Boolean = true,
+    /**
+     * 1.85.0 (docs/APRENDIZAJE.md): a correction the person made on purpose from «Aprendizaje» or «Corregir
+     * interpretación». Its [phrase] is a [correctionKey], which also admits questions («cuanto falta para que suene»)
+     * and requests the phone already reads another way. It is consulted before the phone's own reading
+     * ([lookupCorrection]). Only [Source.MANUAL] entries are corrections.
+     */
+    val correction: Boolean = false,
   )
   /**
    * A structure generalized from executed model interpretations. [values] are the distinct canonical parameters
@@ -161,6 +168,46 @@ class LearnedPhraseStore internal constructor(
       return null
     }
     return command
+  }
+
+  /**
+   * An exact correction for [request] ([Entry.correction]): the same normalized words, or the same canonical form
+   * (voseo, tuteo, filler words). Never a similar spelling nor a template: a correction only answers what it names.
+   * Off while «Aprender y usar frases» is off. A question taught with its «?» also answers the same words transcribed
+   * without it («cuando termina el temporizador»), and only those exact words.
+   */
+  suspend fun lookupCorrection(request: InterpretationRequest): PhoneCommand? {
+    val asked = correctionKey(request)
+    val phrase = asked ?: correctionKey(request.copy(text = request.text.trim() + "?")) ?: return null
+    val prefs = try { store.data.first() } catch (_: IOException) { return null }
+    if (prefs[enabled] == false) return null
+    val corrections = phraseCache(prefs).entries.filter { it.correction && allows(it) }
+    if (corrections.isEmpty()) return null
+    if (asked == null) return corrections.firstOrNull { it.phrase == phrase }?.command
+      ?.takeIf { (it as? PhoneCommand.OpenApp)?.packageName?.let(isLaunchable) != false }
+    val entry = corrections.firstOrNull { it.phrase == phrase } ?: PhraseCanonicalizer.canonical(phrase).let { canonical ->
+      corrections.filter { PhraseCanonicalizer.canonical(it.phrase) == canonical }.distinctBy { it.command }.singleOrNull()
+    } ?: return null
+    val packageName = (entry.command as? PhoneCommand.OpenApp)?.packageName
+    if (packageName != null && !isLaunchable(packageName)) return null
+    return entry.command
+  }
+
+  /** The saved entry for [phrase] (a [key] or a [correctionKey]), or null. */
+  suspend fun entry(phrase: String): Entry? = entries(store.data.first()).firstOrNull { it.phrase == phrase }
+
+  /** Every entry, as stored. */
+  suspend fun entries(): List<Entry> = entries(store.data.first())
+
+  /**
+   * Puts [entry] back as it was, or removes [phrase] when [entry] is null: the undo of a learning change across
+   * stores that failed halfway ([RoutingLearningCoordinator]).
+   */
+  internal suspend fun restore(phrase: String, entry: Entry?) {
+    store.edit { prefs ->
+      val rest = entries(prefs).filterNot { it.phrase == phrase }
+      write(prefs, if (entry == null) rest else listOf(entry) + rest)
+    }
   }
 
   /**
@@ -338,15 +385,18 @@ class LearnedPhraseStore internal constructor(
     replacing: String? = null,
     display: String? = null,
     generalize: Boolean? = null,
+    correction: Boolean = false,
   ): Boolean {
-    if (!allowsManual(command) || key(InterpretationRequest(phrase)) != phrase) return false
+    if (!allowsManual(command)) return false
+    if (if (correction) !isCorrectionKey(phrase, display) else key(InterpretationRequest(phrase)) != phrase) return false
     store.edit { prefs ->
       val current = entries(prefs)
       val previous = current.firstOrNull { it.phrase == (replacing ?: phrase) } ?: current.firstOrNull { it.phrase == phrase }
-      val written = displayOf(display)?.takeIf { key(InterpretationRequest(it)) == phrase }
+      val written = displayOf(display)?.takeIf { (if (correction) correctionKey(InterpretationRequest(it)) else key(InterpretationRequest(it))) == phrase }
         ?: previous?.display?.takeIf { previous.phrase == phrase }
       val entry = Entry(phrase, command, clock(), previous?.uses ?: 0, Source.MANUAL, target?.trim()?.takeIf(String::isNotEmpty),
-        written, generalize ?: previous?.generalize ?: true)
+        written, generalize ?: previous?.generalize ?: true,
+        correction = correction || previous?.correction == true && previous.phrase == phrase && key(InterpretationRequest(phrase)) == null)
       write(prefs, listOf(entry) + current.filterNot { it.phrase == phrase || it.phrase == replacing })
       prefs[lastUsed] = phrase
     }
@@ -451,7 +501,8 @@ class LearnedPhraseStore internal constructor(
         val source = if (obj.optString("source") == "manual") Source.MANUAL else Source.AUTOMATIC
         Entry(obj.getString("phrase"), command, obj.getLong("date"), obj.getLong("uses"), source,
           obj.optString("target").takeIf { source == Source.MANUAL && it.isNotBlank() },
-          displayOf(obj.optString("display")), obj.optBoolean("generalize", true))
+          displayOf(obj.optString("display")), obj.optBoolean("generalize", true),
+          correction = source == Source.MANUAL && obj.optBoolean("correction"))
       }.getOrNull()
     }
   }
@@ -512,6 +563,7 @@ class LearnedPhraseStore internal constructor(
     private val conditional = Regex(
       "\\b(?:sin|si|cuando|salvo|excepto|mientras|siempre que|a condicion de|en caso de)\\b",
     )
+    private val questionConditional = Regex("\\b(?:sin|si|salvo|excepto|mientras|siempre que|a condicion de|en caso de)\\b")
     private val questionHead = Regex("^(?:(?:me )?pod(?:es|rias|ria|emos|riamos)|se puede|es posible|sabes|seria posible)\\b")
 
     internal fun key(request: InterpretationRequest): String? {
@@ -523,6 +575,30 @@ class LearnedPhraseStore internal constructor(
       return PhoneCommandParser.normalize(request.text).takeIf {
         it.isNotBlank() && it.length <= 2000 &&
           !conditional.containsMatchIn(it) && !questionHead.containsMatchIn(it)
+      }
+    }
+
+    /**
+     * The key of a correction ([Entry.correction]): like [key], but a question or a general request may be corrected
+     * too («¿cuánto falta para que suene?» → the timer). Still one step, no draft or shared text, no safety refusal,
+     * no condition or restriction, no quote.
+     */
+    /**
+     * Whether [phrase] is the [correctionKey] of itself or of the words as written ([display]): a question's key has no
+     * «?» left, so «cuando termina el temporizador» is checked against «¿Cuándo termina el temporizador?».
+     */
+    internal fun isCorrectionKey(phrase: String, display: String?): Boolean =
+      correctionKey(InterpretationRequest(phrase)) == phrase ||
+        display?.let { correctionKey(InterpretationRequest(it)) == phrase } == true
+
+    internal fun correctionKey(request: InterpretationRequest): String? {
+      if (request.draft != null || request.sourceContext != null ||
+        ConversationSession.splitSteps(request.text).size != 1 ||
+        RequestSafetyPolicy.refusal(request.text) != null || request.text.any { it in "\"“”«»" }) return null
+      return PhoneCommandParser.normalize(request.text).takeIf {
+        it.isNotBlank() && it.length <= 300 && it.split(' ').size >= 2 &&
+          // «¿Cuándo termina el temporizador?» asks when; «cuando» only conditions an order.
+          !(if (request.text.any { c -> c == '?' || c == '¿' }) questionConditional else conditional).containsMatchIn(it)
       }
     }
 
@@ -658,6 +734,7 @@ class LearnedPhraseStore internal constructor(
           it.target?.let { target -> put("target", target) }
           it.display?.let { display -> put("display", display) }
           if (!it.generalize) put("generalize", false)
+          if (it.correction) put("correction", true)
         }
     })
 
@@ -680,9 +757,11 @@ class LearnedPhraseStore internal constructor(
           val source = if (obj.optString("source") == "manual") Source.MANUAL else Source.AUTOMATIC
           Entry(obj.getString("phrase"), command, obj.optLong("date"), obj.optLong("uses").coerceAtLeast(0), source,
             obj.optString("target").takeIf { source == Source.MANUAL && it.isNotBlank() },
-            displayOf(obj.optString("display")), obj.optBoolean("generalize", true))
+            displayOf(obj.optString("display")), obj.optBoolean("generalize", true),
+            correction = source == Source.MANUAL && obj.optBoolean("correction"))
         }.getOrNull()
-        require(entry != null && key(InterpretationRequest(entry.phrase)) == entry.phrase && allows(entry)) {
+        require(entry != null && (if (entry.correction) isCorrectionKey(entry.phrase, entry.display)
+          else key(InterpretationRequest(entry.phrase)) == entry.phrase) && allows(entry)) {
           "La frase ${i + 1} no es válida."
         }
         entry
@@ -705,6 +784,9 @@ class LearnedPhraseStore internal constructor(
       is PhoneCommand.Timer, is PhoneCommand.ClockList, is PhoneCommand.Navigate, is PhoneCommand.MapSearch,
       is PhoneCommand.YouTubeSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch,
       is PhoneCommand.Settings, PhoneCommand.EndMode, is PhoneCommand.Route -> true
+      // 1.85.0: «¿cuánto falta?», pausar, seguir o cancelar the running timer; never one by id, label or amount.
+      is PhoneCommand.TimerControl -> command.operation != com.example.phone.TimerOp.ADD && command.label.isBlank() &&
+        command.id.isBlank() && command.seconds == 0
       // 1.45.0: a scene without a fixed end (a duration is relative, like a timer).
       is PhoneCommand.Scene -> command.name.isNotBlank()
       // 1.46.0: only the contact, place and mode; the message is always reviewed and sent from its card.

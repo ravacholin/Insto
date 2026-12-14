@@ -14,7 +14,8 @@ internal object LabCapture {
   fun fromMissed(entry: MissedRequests.Entry, version: String, now: Long, id: String): LabCase = LabCase(
     id = id, createdAt = now, version = version,
     kind = when {
-      entry.ending == MissedRequests.Ending.PROPOSAL_DISCARDED -> LabKind.WRONG_INTENT
+      entry.ending == MissedRequests.Ending.PROPOSAL_DISCARDED || entry.ending == MissedRequests.Ending.MISROUTED ||
+        entry.ending == MissedRequests.Ending.WRONG_ACTION -> LabKind.WRONG_INTENT
       entry.reason == RejectionReason.NOT_UNDERSTOOD || entry.ending == MissedRequests.Ending.UNSUPPORTED -> LabKind.NOT_UNDERSTOOD
       else -> LabKind.REJECTED_BY_VALIDATION
     },
@@ -25,7 +26,8 @@ internal object LabCapture {
       MissedRequests.Ending.PROPOSAL_DISCARDED -> LabDecision.CONFIRMATION
       else -> LabDecision.REJECTED
     }),
-    reasons = listOfNotNull(entry.reason?.name, entry.proposal?.let { "propuesta descartada: $it" }),
+    reasons = listOfNotNull(entry.reason?.name, entry.proposal?.let { "propuesta descartada: $it" },
+      entry.interpretation?.let { "interpretación: $it" }),
   )
 
   /**

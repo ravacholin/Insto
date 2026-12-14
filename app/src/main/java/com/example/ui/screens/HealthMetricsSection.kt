@@ -118,8 +118,8 @@ internal fun MissedRequestsHealthRow() {
   }
   val loaded = totals ?: return
   Text(
-    if (loaded.isEmpty()) "Lo que no entendí (7 días): nada."
-    else "Lo que no entendí (7 días): " + loaded.entries.sortedByDescending { it.value }.joinToString(" · ") { "${it.key} ${it.value}" },
+    if (loaded.isEmpty()) "Aprendizaje (7 días): nada."
+    else "Aprendizaje (7 días): " + loaded.entries.sortedByDescending { it.value }.joinToString(" · ") { "${it.key} ${it.value}" },
     style = MaterialTheme.typography.bodyMedium,
   )
 }

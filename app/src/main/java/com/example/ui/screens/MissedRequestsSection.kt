@@ -35,8 +35,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Frases aprendidas → «Lo que no entendí»: the option (off by default) and, when on, the requests Insto could not
- * resolve, by day, to teach them as phrases or ignore them. Everything stays on the phone.
+ * Frases aprendidas → «Aprendizaje» (until 1.84.0 «Lo que no entendí»): the option (off by default) and, when on, the
+ * requests to teach, by day: not understood, discarded proposals, and (1.85.0, docs/APRENDIZAJE.md) requests that went
+ * to the wrong destination or ran the wrong action. Each shows what Insto did, where it went, why it is here, how many
+ * times and when, with «Enseñar» (the learning editor) and «Ignorar». Everything stays on the phone.
  */
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
@@ -69,14 +71,14 @@ internal fun MissedRequestsSection(
     }
   }
 
-  SettingsSection("Lo que no entendí") {
+  SettingsSection("Aprendizaje") {
     val current = state
     SettingsSwitch(
-      "Guardar lo que no entendí",
+      "Guardar pedidos para enseñar",
       checked = current?.enabled == true,
       enabled = current != null,
       description = "Guarda en este teléfono, durante ${MissedRequests.RETENTION_DAYS} días, el texto de los pedidos que " +
-        "Insto no pudo resolver, para que los enseñes como frases. No se envía a ningún lado ni a ${com.example.phone.AgentIdentity.current}. " +
+        "Insto no pudo resolver o que corregiste (destino o acción equivocados), para que le enseñes qué hacer. No se envía a ningún lado ni a ${com.example.phone.AgentIdentity.current}. " +
         "No guarda textos compartidos, mensajes dictados, citas, condiciones ni pedidos que solo prohíben algo. Al apagarlo se borra todo.",
       onCheckedChange = { value -> change { MissedRequests.enable(it, value) } },
     )
@@ -101,6 +103,10 @@ internal fun MissedRequestsSection(
             entry.proposal?.let { add("propuesta descartada: $it") }
           }
           SettingsDescription(detail.joinToString(" · "))
+          // 1.85.0: what Insto did and where it went, when it did something.
+          // The interpretation already says where it went («Se mandó a ChatGPT», «Insto: Linterna encendida»).
+          entry.interpretation?.let { interpretation -> SettingsDescription("Lo entendió como: $interpretation") }
+          if (!entry.semantic) SettingsDescription("No es un error de interpretación: Insto lo entendió, pero no estaba disponible.")
           androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { onTeach(entry) }) { Text("Enseñar") }
             TextButton(onClick = { rewriting = RewriteEditor(from = entry.text, missed = entry.canonical) },
@@ -132,7 +138,7 @@ internal fun MissedRequestsSection(
         val json = MissedRequests.export(current)
         val send = Intent(Intent.ACTION_SEND).setType("application/json")
           .putExtra(Intent.EXTRA_SUBJECT, "insto-no-entendidos.json").putExtra(Intent.EXTRA_TEXT, json)
-        runCatching { context.startActivity(Intent.createChooser(send, "Exportar lo que no entendí").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        runCatching { context.startActivity(Intent.createChooser(send, "Exportar Aprendizaje").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
           .onFailure { onMessage("No hay ninguna app para compartir el archivo.") }
       }) { Text("Exportar") }
       TextButton(onClick = { confirmClear = true }) { Text("Borrar todo", color = MaterialTheme.colorScheme.error) }
@@ -170,7 +176,7 @@ internal fun MissedRequestsSection(
 
   if (confirmClear) CarbonDialog(
     onDismissRequest = { confirmClear = false },
-    title = { Text("¿Borrar todo lo que no entendí?") },
+    title = { Text("¿Borrar los pedidos de Aprendizaje?") },
     text = { Text("Se borran los pedidos guardados. La opción sigue encendida.") },
     confirmButton = {
       TextButton(onClick = {

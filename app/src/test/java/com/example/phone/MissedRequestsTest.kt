@@ -100,4 +100,30 @@ class MissedRequestsTest {
     assertEquals(1, state.fresh())
     assertEquals(mapOf("no entendido" to 1, "aclaración cancelada" to 1), MissedRequests.weekly(state, 7_000))
   }
+
+  @Test fun `a wrong destination or action is kept as a semantic case with what Insto understood`() {
+    val state = on.let { MissedRequests.record(it, "ayudame con lo del viaje", Ending.MISROUTED, null, 1_000,
+      interpretation = "Se mandó a ChatGPT", target = LearningTarget.CHATGPT) }
+    val entry = state.entries.single()
+    assertEquals("Se mandó a ChatGPT", entry.interpretation)
+    assertEquals(LearningTarget.CHATGPT, entry.target)
+    assertTrue(entry.semantic)
+    assertEquals(state, MissedRequests.decode(MissedRequests.encode(state)))
+    // Sending it again elsewhere is not teaching: the correction waits; a plain failure goes.
+    val failed = MissedRequests.record(state, "poneme la musiquita", Ending.REJECTED, RejectionReason.NOT_UNDERSTOOD, 2_000)
+    val afterSend = MissedRequests.sent(MissedRequests.sent(failed, entry.canonical), MissedRequests.canonical("poneme la musiquita"))
+    assertEquals(listOf(entry.canonical), afterSend.entries.map { it.canonical })
+    assertFalse("a provider outage is not a misunderstanding",
+      on.add("tirame la luz", ending = Ending.UNSUPPORTED, reason = RejectionReason.UNAVAILABLE).entries.single().semantic)
+    // Corrections keep the same privacy filters: a negation or a quote is never kept.
+    assertTrue(MissedRequests.record(on, "no lo mandes a ChatGPT", Ending.MISROUTED, null, 1_000).entries.isEmpty())
+  }
+
+  @Test fun `an entry saved before corrections existed still reads`() {
+    // Entries without interpretation or target are written without those fields, as before 1.85.0.
+    val legacy = MissedRequests.encode(on.add("poneme la musiquita"))
+    assertFalse(legacy.contains("interpretation") || legacy.contains("\"target\""))
+    assertEquals(1, MissedRequests.decode(legacy).entries.size)
+    assertEquals(null, MissedRequests.decode(legacy).entries.single().target)
+  }
 }

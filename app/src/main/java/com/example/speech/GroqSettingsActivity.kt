@@ -51,6 +51,10 @@ class GroqSettingsActivity : ComponentActivity() {
     /** With [SECTION_PHRASES] (1.63.0): a «Lo que no entendí» request to teach, and its canonical form. */
     const val EXTRA_TEACH = "com.example.speech.TEACH"
     const val EXTRA_TEACH_CANONICAL = "com.example.speech.TEACH_CANONICAL"
+    /** 1.85.0 (docs/APRENDIZAJE.md): what Insto did with it, where it went, and whether a cancel keeps it to review. */
+    const val EXTRA_TEACH_INTERPRETATION = "com.example.speech.TEACH_INTERPRETATION"
+    const val EXTRA_TEACH_TARGET = "com.example.speech.TEACH_TARGET"
+    const val EXTRA_TEACH_REVIEW = "com.example.speech.TEACH_REVIEW"
   }
 
   @OptIn(ExperimentalMaterial3Api::class)
@@ -63,7 +67,10 @@ class GroqSettingsActivity : ComponentActivity() {
     val preferences = AssistantPreferencesRepository(this)
     val gemini = GeminiSettings(this)
     val learned = LearnedPhraseStore(this)
-    val teach = intent.getStringExtra(EXTRA_TEACH)?.let { text -> intent.getStringExtra(EXTRA_TEACH_CANONICAL)?.let { text to it } }
+    val teach = intent.getStringExtra(EXTRA_TEACH)?.let { text -> intent.getStringExtra(EXTRA_TEACH_CANONICAL)?.let {
+      com.example.ui.screens.LearningRequest(text, it, intent.getStringExtra(EXTRA_TEACH_INTERPRETATION),
+        com.example.phone.LearningTarget.parse(intent.getStringExtra(EXTRA_TEACH_TARGET)), intent.getBooleanExtra(EXTRA_TEACH_REVIEW, false))
+    } }
     setContent {
       PingAssistTheme {
         var section by rememberSaveable { mutableStateOf(requestedProvider) }

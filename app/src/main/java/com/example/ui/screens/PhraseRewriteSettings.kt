@@ -119,7 +119,7 @@ internal fun PhraseRewritesSection(onMessage: (String) -> Unit) {
     SettingsDescription("Cuando decís una frase, Insto la cambia por el texto que escribiste y lo resuelve como si lo hubieras " +
       "dicho. Solo la frase completa; sin buscar acciones.")
     Button(onClick = { editing = RewriteEditor() }, modifier = Modifier.testTag("rewrite_add")) { Text("Agregar reemplazo") }
-    if (rules.isEmpty()) SettingsDescription("Todavía no hay reemplazos. También se crean desde «Lo que no entendí».")
+    if (rules.isEmpty()) SettingsDescription("Todavía no hay reemplazos. También se crean desde «Aprendizaje».")
     rules.forEach { rule ->
       HorizontalDivider()
       Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Editar") {

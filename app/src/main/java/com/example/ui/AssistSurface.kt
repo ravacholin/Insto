@@ -179,6 +179,7 @@ fun AssistSurface(
         fixCanWait = viewModel::fixCanWait, onFixShown = viewModel::fixShown,
         onOpenCatalog = { host.openCatalog("") },
         onExplainRoute = viewModel::explainRoute,
+        onCorrectInterpretation = { viewModel.correctInterpretation(dispatched) },
         onContextChip = viewModel::tapContextChip, onContextKeep = viewModel::keepContextChip,
         onContextDiscard = viewModel::discardContextChip, onContextCorrect = viewModel::correctContextChip,
         routine = com.example.ui.components.RoutineDraftActions(onRename = viewModel::renameRoutineDraft,
@@ -315,7 +316,8 @@ fun rememberRecentCallbacks(viewModel: MainViewModel): com.example.ui.components
     onRepeat = viewModel::repeatRecentAction, onCheck = viewModel::checkRecentAction,
     onEdit = viewModel::editRecentAction, onPin = viewModel::pinRecentAction,
     onRunQuick = viewModel::runQuickAction, onUnpinQuick = viewModel::unpinQuickAction,
-    onDelete = viewModel::deleteRecentActions, onClear = viewModel::clearRecentActions)
+    onDelete = viewModel::deleteRecentActions, onClear = viewModel::clearRecentActions,
+    onCorrect = viewModel::correctRecentAction)
 }
 
 internal fun hasMicrophonePermission(context: android.content.Context) =

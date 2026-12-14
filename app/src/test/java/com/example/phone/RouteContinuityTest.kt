@@ -186,4 +186,16 @@ class RouteContinuityTest {
     assertEquals(com.example.ui.CarbonActivity.REPLIED, com.example.ui.CarbonActivity.ofRoute(RouteState.ANSWERED))
     RouteState.entries.forEach { assertNotEquals(com.example.ui.CarbonActivity.CONFIRMED, com.example.ui.CarbonActivity.ofRoute(it)) }
   }
+
+  @Test fun reinterpretingAndTeachingNeverTouchAnOldUnrelatedRequest() {
+    for (text in listOf("Corregí la interpretación anterior", "corregí la interpretación", "Eso era para Insto",
+      "La próxima vez resolvelo vos", "eso era una orden del teléfono")) assertEquals(text, RouteFollowUp.Reinterpret, parse(text))
+    assertEquals(RouteFollowUpPolicy.Action.Reinterpret, decide(RouteFollowUp.Reinterpret, null))
+    // «La próxima vez mandalo al Dot» outside the ten minutes: nothing is taught by accident.
+    val old = entry("a", Destination.CHATGPT, RouteState.SENT)
+    val answer = decide(RouteFollowUp.Teach(Destination.DOT, false), old, context = null)
+    assertTrue(answer.toString(), answer is RouteFollowUpPolicy.Action.Answer)
+    assertEquals(RouteFollowUpPolicy.Action.Learn(Destination.DOT, old.text, false),
+      decide(RouteFollowUp.Teach(Destination.DOT, false), old))
+  }
 }

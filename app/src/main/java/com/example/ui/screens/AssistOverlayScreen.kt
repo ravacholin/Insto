@@ -1729,16 +1729,19 @@ private fun StatusSpace(
             // The destination tag's long press, for TalkBack (the row's semantics replace its children's).
             state.destinationLabel?.let {
               stateDescription = "Destino: ${it.lowercase()}"
-              customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("Por qué fue ahí") {
-                extras.onExplainRoute(); true
-              })
+              customActions = listOf(
+                androidx.compose.ui.semantics.CustomAccessibilityAction("Por qué fue ahí") { extras.onExplainRoute(); true },
+                androidx.compose.ui.semantics.CustomAccessibilityAction("Corregir interpretación") {
+                  extras.onCorrectInterpretation(); true
+                },
+              )
             }
           }.testTag("overlay_phase")) {
           val mark = shown.activity
           if (mark != null) com.example.ui.components.CarbonGlyph(mark, phase = shown.phase)
           else shown.phase?.let { PhaseGlyph(it) }
           // 1.84.0: where the request is resolved, as a quiet tag; a long press explains it (never a success mark).
-          state.destinationLabel?.let { label -> DestinationTag(label, extras.onExplainRoute) }
+          state.destinationLabel?.let { label -> DestinationTag(label, extras.onExplainRoute, extras.onCorrectInterpretation) }
           // The pill: an instrument's readout, mono capitals in the secondary ink (TalkBack keeps the plain words).
           if (pill) Text(shown.line.uppercase(), color = colors.onSurfaceVariant, style = PillType.status(), maxLines = 2)
           else Text(shown.line, color = colors.onSurface, style = MaterialTheme.typography.titleSmall)
@@ -1755,19 +1758,29 @@ private fun StatusSpace(
 /**
  * The destination of the request in progress (1.84.0): «LOCAL», «CHATGPT» or the agent's name, in the pill's mono
  * capitals and secondary ink, inside a hairline outline of the system's small shape. Read by TalkBack as «Destino: …»;
- * a long press (or TalkBack's long-press action) asks why it went there and how to correct it.
+ * a long press opens a small context menu (1.85.0): «Por qué fue ahí» and «Corregir interpretación», which opens the
+ * learning editor with that request (docs/APRENDIZAJE.md). TalkBack reaches both as the status row's actions.
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun DestinationTag(label: String, onExplain: () -> Unit) {
+private fun DestinationTag(label: String, onExplain: () -> Unit, onCorrect: () -> Unit) {
   val colors = MaterialTheme.colorScheme
-  Text(label, color = colors.onSurfaceVariant, style = PillType.status(), maxLines = 1,
-    modifier = Modifier
-      .border(androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant), MaterialTheme.shapes.small)
-      .combinedClickable(onClick = {}, onLongClick = onExplain, onLongClickLabel = "Por qué fue ahí")
-      .padding(horizontal = 6.dp, vertical = 2.dp)
-      .semantics { contentDescription = "Destino: ${label.lowercase()}" }
-      .testTag("overlay_destination_tag"))
+  var menu by remember { mutableStateOf(false) }
+  Box {
+    Text(label, color = colors.onSurfaceVariant, style = PillType.status(), maxLines = 1,
+      modifier = Modifier
+        .border(androidx.compose.foundation.BorderStroke(1.dp, colors.outlineVariant), MaterialTheme.shapes.small)
+        .combinedClickable(onClick = {}, onLongClick = { menu = true }, onLongClickLabel = "Opciones del destino")
+        .padding(horizontal = 6.dp, vertical = 2.dp)
+        .semantics { contentDescription = "Destino: ${label.lowercase()}" }
+        .testTag("overlay_destination_tag"))
+    com.example.ui.theme.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
+      com.example.ui.theme.DropdownMenuItem(text = { Text("Por qué fue ahí") }, onClick = { menu = false; onExplain() },
+        modifier = Modifier.testTag("overlay_destination_why"))
+      com.example.ui.theme.DropdownMenuItem(text = { Text("Corregir interpretación") }, onClick = { menu = false; onCorrect() },
+        modifier = Modifier.testTag("overlay_destination_correct"))
+    }
+  }
 }
 
 /**
