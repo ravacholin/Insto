@@ -178,6 +178,7 @@ fun AssistSurface(
         },
         fixCanWait = viewModel::fixCanWait, onFixShown = viewModel::fixShown,
         onOpenCatalog = { host.openCatalog("") },
+        onExplainRoute = viewModel::explainRoute,
         onContextChip = viewModel::tapContextChip, onContextKeep = viewModel::keepContextChip,
         onContextDiscard = viewModel::discardContextChip, onContextCorrect = viewModel::correctContextChip,
         routine = com.example.ui.components.RoutineDraftActions(onRename = viewModel::renameRoutineDraft,

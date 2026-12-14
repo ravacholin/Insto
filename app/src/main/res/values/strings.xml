@@ -127,6 +127,7 @@
     <string name="overlay_instinct_reason">Motivo: %1$s</string>
     <string name="overlay_instinct_edit">Editar</string>
     <string name="overlay_destination_chatgpt">Preguntar a ChatGPT</string>
+    <string name="overlay_destination_phone">Es una orden del teléfono</string>
     <string name="overlay_destination_remember">Siempre a %1$s</string>
     <string name="overlay_recent_open">Recientes</string>
     <string name="home_recent_actions">Acciones recientes y accesos rápidos</string>

@@ -61,6 +61,8 @@ object BackupInventory {
     // 1.59.0: Insto Lab (docs/LAB.md).
     f("lab-cases.json", Class.HISTORY, null,
       "Laboratorio: casos de prueba elegidos por la persona, en noBackupFilesDir; solo sale del teléfono si los exporta"),
+    f("routed-requests.json", Class.HISTORY, null,
+      "pedidos enviados a ChatGPT o al agente: texto, destino y estado, 3 días, en noBackupFilesDir; nunca sale del teléfono"),
     f("context-memory.json", Class.HISTORY, null,
       "Context: direcciones, eventos, fechas y enlaces conservados (nunca el texto ni la imagen), en noBackupFilesDir; nunca sale del teléfono"),
     Item("context", Kind.SHARED_PREFERENCES, Class.ANDROID_BACKUP_ONLY, null, "interruptores de Context: entender, leer con Gemini y recordar"),

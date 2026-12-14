@@ -137,6 +137,21 @@ enum class CarbonActivity(
     }
 
     /**
+     * 1.84.0: a routed request in «Actividad reciente». Opened in ChatGPT and not verified is [UNCERTAIN], never
+     * [CONFIRMED]; a send verified in ChatGPT or accepted by Slack is [DELIVERED]; an answer is [REPLIED]; prepared and
+     * waiting for the person is [AWAITING]; a cancelled one draws nothing.
+     */
+    fun ofRoute(state: com.example.phone.RouteState): CarbonActivity = when (state) {
+      com.example.phone.RouteState.ASKING, com.example.phone.RouteState.PREPARED -> AWAITING
+      com.example.phone.RouteState.OPENED, com.example.phone.RouteState.UNCERTAIN -> UNCERTAIN
+      com.example.phone.RouteState.QUEUED -> SENDING
+      com.example.phone.RouteState.SENT, com.example.phone.RouteState.DELIVERED -> DELIVERED
+      com.example.phone.RouteState.ANSWERED -> REPLIED
+      com.example.phone.RouteState.FAILED -> ERROR
+      com.example.phone.RouteState.CANCELLED -> AVAILABLE
+    }
+
+    /**
      * 1.81.0: a function in the Centro de salud. Only a check that passed is [CONFIRMED]; available but unchecked,
      * limited or without a current check is [UNCERTAIN]; a problem is [ERROR]; what the person turned off or the phone
      * cannot do draws nothing ([AVAILABLE]). [checking]: a check of it is running now ([VERIFYING]).

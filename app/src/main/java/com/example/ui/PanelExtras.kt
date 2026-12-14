@@ -33,6 +33,8 @@ data class PanelExtrasCallbacks(
   val fixCanWait: () -> Boolean = { false },
   /** An error with a fix was shown (counted once). */
   val onFixShown: (String) -> Unit = {},
+  /** 1.84.0: a long press on the destination tag: why it went there, its state and how to correct it. */
+  val onExplainRoute: () -> Unit = {},
   /** «¿Qué podés hacer?»: the catalog. */
   val onOpenCatalog: () -> Unit = {},
   /** Insto Context (1.47.0): a chip of what Insto understood, and its long press (keep, discard, correct). */
