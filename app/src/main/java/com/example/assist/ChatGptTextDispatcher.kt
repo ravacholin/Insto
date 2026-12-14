@@ -38,9 +38,9 @@ internal object ChatGptTextDispatcher {
   fun available(context: Context): Boolean = ChatGptDelivery.available(context, MIME)
 
   /** Opens ChatGPT with [text]. Main thread: it arms the accessibility handoff before the launch. */
-  fun open(context: Context, text: String, autoSend: Boolean, requestId: String? = null): Result {
+  fun open(context: Context, text: String, autoSend: Boolean, requestId: String? = null, attempt: Int = 0): Result {
     if (text.isBlank()) return Result.Failed
-    return when (val launched = ChatGptDelivery.launch(context, intent(text), MIME, text, autoSend, requiresImage = false, requestId)) {
+    return when (val launched = ChatGptDelivery.launch(context, intent(text), MIME, text, autoSend, requiresImage = false, requestId, attempt)) {
       is ChatGptDelivery.Launch.Opened -> Result.Opened(launched.handoff)
       ChatGptDelivery.Launch.NotInstalled -> Result.NotInstalled
       ChatGptDelivery.Launch.Failed -> Result.Failed

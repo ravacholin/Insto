@@ -6,6 +6,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -83,5 +84,33 @@ class AgentDeliveryRaceTest {
     // Either the panel saw the refusal (and the queue dropped it) or it said «En cola» (and the queue kept it).
     if (result is AgentDelivery.Failed) assertEquals(listOf("id"), dropped)
     else { settle(); assertFalse(result.toString(), dropped.isNotEmpty()) }
+  }
+
+  /**
+   * 1.85.0: the routed request learns its outbox id when the send is stored, from the background scope: a panel closed
+   * right after the save still links its record, and two sends never swap ids (each caller has its own acceptance).
+   */
+  @Test fun `the outbox id reaches its own caller even after the panel was cancelled`() = runTest {
+    val accepted = ArrayList<String>()
+    val saved = CompletableDeferred<Unit>()
+    val panel = async {
+      withContext(OutboxAcceptance { accepted += "a:$it" }) {
+        AgentDeliveryRace.run("Dot", backgroundScope, wait, store = { saved.await(); "id-a" }, attempt = { delay(wait * 2); DotOutbox.Attempt.Sent },
+          drop = { dropped += it }, sent = { sent++ })
+      }
+    }
+    val other = async {
+      withContext(OutboxAcceptance { accepted += "b:$it" }) {
+        AgentDeliveryRace.run("Dot", backgroundScope, wait, store = { "id-b" }, attempt = { DotOutbox.Attempt.Sent },
+          drop = { dropped += it }, sent = { sent++ })
+      }
+    }
+    delay(100)
+    panel.cancel()
+    saved.complete(Unit)
+    settle()
+    assertTrue(panel.isCancelled)
+    assertEquals(AgentDelivery.Sent("Dot"), other.await())
+    assertEquals(setOf("a:id-a", "b:id-b"), accepted.toSet())
   }
 }

@@ -5,44 +5,87 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** An empty composer after Send is not evidence of delivery (1.84.0): the message or the answer must be seen. */
+/**
+ * An empty composer after Send is not evidence of delivery (1.84.0), and since 1.85.0 neither is a node with the same
+ * text: the same question may already be in the conversation. Only a change against an earlier look of the same attempt
+ * is (one more copy of the query in the same conversation, or an answer that started after the tap).
+ */
 class ChatGptSendVerificationTest {
   private val query = "¿Qué es RAG?"
   private fun box(text: String = "", hint: Boolean = text.isEmpty()) =
     UiNode(text = if (hint) "Preguntá lo que quieras" else text, editable = true, clickable = true, showingHint = hint,
       bounds = UiNode.Box(0, 900, 800, 1000))
   private val send = UiNode(description = "Enviar", clickable = true, bounds = UiNode.Box(800, 900, 900, 1000))
+  private fun bubble(top: Int) = UiNode(text = query, bounds = UiNode.Box(100, top, 700, top + 60))
+  private val earlier = UiNode(text = "Una respuesta anterior sobre otra cosa", bounds = UiNode.Box(100, 50, 700, 100))
+  private val stop = UiNode(description = "Detener generación", clickable = true, bounds = UiNode.Box(800, 900, 900, 1000))
+
+  private fun evidence(vararg nodes: UiNode) = ChatGptComposer.evidence(nodes.toList(), query)
+  private fun after(atTap: ChatGptComposer.Evidence, vararg nodes: UiNode) = ChatGptComposer.afterSend(nodes.toList(), query, atTap)
 
   @Test fun anEmptyBoxAloneIsUncertain() {
-    assertEquals(ChatGptComposer.AfterSend.UNCERTAIN, ChatGptComposer.afterSend(listOf(box(), send), query))
+    val atTap = evidence(box(query), send)
+    assertEquals(ChatGptComposer.AfterSend.UNCERTAIN, after(atTap, box(), send))
   }
 
-  @Test fun theMessageInTheConversationOrTheStopControlIsEvidence() {
-    val bubble = UiNode(text = query, bounds = UiNode.Box(100, 200, 700, 260))
-    assertEquals(ChatGptComposer.AfterSend.SENT, ChatGptComposer.afterSend(listOf(bubble, box(), send), query))
-    val stop = UiNode(description = "Detener generación", clickable = true, bounds = UiNode.Box(800, 900, 900, 1000))
-    assertEquals(ChatGptComposer.AfterSend.SENT, ChatGptComposer.afterSend(listOf(box(), stop), query))
+  @Test fun aNewCopyOrAnAnswerThatStartedAfterTheTapIsEvidence() {
+    val atTap = evidence(earlier, box(query), send)
+    assertEquals(ChatGptComposer.AfterSend.SENT, after(atTap, earlier, bubble(200), box(), send))
+    assertEquals(ChatGptComposer.AfterSend.SENT, after(atTap, earlier, box(), stop))
+  }
+
+  @Test fun anIdenticalQueryAlreadyInTheConversationIsNotANewDelivery() {
+    // The same question was asked before: its bubble was there when Insto tapped.
+    val atTap = evidence(earlier, bubble(200), box(query), send)
+    assertEquals(ChatGptComposer.AfterSend.UNCERTAIN, after(atTap, earlier, bubble(200), box(), send))
+    // A second copy below it is new.
+    assertEquals(ChatGptComposer.AfterSend.SENT, after(atTap, earlier, bubble(200), bubble(400), box(), send))
+  }
+
+  @Test fun anAnswerAlreadyBeingWrittenAtTheTapIsNotEvidence() {
+    val atTap = evidence(earlier, box(query), stop)
+    assertEquals(ChatGptComposer.AfterSend.UNCERTAIN, after(atTap, earlier, box(), stop))
   }
 
   @Test fun theQueryStillInTheBoxWasNotSentAndAnotherTextIsUncertain() {
-    assertEquals(ChatGptComposer.AfterSend.NOT_SENT, ChatGptComposer.afterSend(listOf(box(query), send), query))
-    assertEquals(ChatGptComposer.AfterSend.UNCERTAIN, ChatGptComposer.afterSend(listOf(box("otro borrador"), send), query))
+    val atTap = evidence(box(query), send)
+    assertEquals(ChatGptComposer.AfterSend.NOT_SENT, after(atTap, box(query), send))
+    assertEquals(ChatGptComposer.AfterSend.UNCERTAIN, after(atTap, box("otro borrador"), send))
     // No composer at all (another screen): never «sent».
-    assertEquals(ChatGptComposer.AfterSend.UNCERTAIN, ChatGptComposer.afterSend(listOf(UiNode(text = query)), query))
+    assertEquals(ChatGptComposer.AfterSend.UNCERTAIN, after(atTap, UiNode(text = query)))
   }
 
-  @Test fun aQueryAlreadyInTheConversationWasDelivered() {
-    val bubble = UiNode(text = "  ¿Qué es\nRAG? ", bounds = UiNode.Box(100, 200, 700, 260))
-    // ChatGPT sent it by itself and cleared the box, or the box is gone while it answers.
-    assertTrue(ChatGptComposer.inConversation(listOf(bubble, box(), send), query))
-    assertTrue(ChatGptComposer.inConversation(listOf(bubble), query))
+  @Test fun aBubbleAndItsTextCountOnceAndTheBoxMirrorNever() {
+    val container = UiNode(description = query, bounds = UiNode.Box(90, 190, 710, 270))
+    assertEquals(1, evidence(container, bubble(200), box()).copies)
+    val mirror = UiNode(text = query, bounds = UiNode.Box(10, 910, 790, 990))
+    assertEquals(0, evidence(box(query), mirror, send).copies)
   }
 
-  @Test fun theQueryOnlyInTheBoxOrNowhereIsNotDelivered() {
+  @Test fun theHandoffComparesLooksOfTheSameAttempt() {
+    val pending = ChatGptHandoff.Pending(1, query, autoSend = true, deadline = 0, requiresImage = false, requestId = "r")
+    // The first look only sets the reference, even with the query already there.
+    assertFalse(pending.observe(evidence(earlier, bubble(200), box())))
+    assertTrue(pending.sawCopies)
+    assertFalse(pending.observe(evidence(earlier, bubble(200), box())))
+    assertTrue(pending.observe(evidence(earlier, bubble(200), bubble(400), box())))
+  }
+
+  @Test fun aSwitchToAnotherConversationWithTheSameQuestionIsNotADelivery() {
+    val pending = ChatGptHandoff.Pending(2, query, autoSend = true, deadline = 0, requiresImage = false, requestId = "r")
+    assertFalse(pending.observe(evidence(earlier, bubble(200), box())))
+    val other = UiNode(text = "Texto de una conversación distinta", bounds = UiNode.Box(100, 50, 700, 100))
+    assertFalse(pending.observe(evidence(other, bubble(200), bubble(400), box())))
+    // From a new chat (no copy before), the first copy is the new message.
+    val fresh = ChatGptHandoff.Pending(3, query, autoSend = true, deadline = 0, requiresImage = false)
+    assertFalse(fresh.observe(evidence(UiNode(text = "Sugerencia: crear una imagen"), box(query))))
+    assertTrue(fresh.observe(evidence(bubble(200), box())))
+  }
+
+  @Test fun inConversationOnlySaysWhetherTheQueryIsThere() {
+    assertTrue(ChatGptComposer.inConversation(listOf(bubble(200), box(), send), query))
     val mirror = UiNode(text = query, bounds = UiNode.Box(0, 900, 800, 1000))
     assertFalse(ChatGptComposer.inConversation(listOf(box(query), mirror, send), query))
-    assertFalse(ChatGptComposer.inConversation(listOf(box(), send), query))
-    assertFalse(ChatGptComposer.inConversation(listOf(UiNode(text = "otra pregunta"), box()), query))
     assertFalse(ChatGptComposer.inConversation(listOf(UiNode(text = query, visible = false), box()), query))
     assertFalse(ChatGptComposer.inConversation(listOf(UiNode(text = ""), box()), ""))
   }

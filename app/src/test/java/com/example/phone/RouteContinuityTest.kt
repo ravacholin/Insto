@@ -195,7 +195,7 @@ class RouteContinuityTest {
     val old = entry("a", Destination.CHATGPT, RouteState.SENT)
     val answer = decide(RouteFollowUp.Teach(Destination.DOT, false), old, context = null)
     assertTrue(answer.toString(), answer is RouteFollowUpPolicy.Action.Answer)
-    assertEquals(RouteFollowUpPolicy.Action.Learn(Destination.DOT, old.text, false),
+    assertEquals(RouteFollowUpPolicy.Action.Learn(Destination.DOT, old.preview, false),
       decide(RouteFollowUp.Teach(Destination.DOT, false), old))
   }
 }

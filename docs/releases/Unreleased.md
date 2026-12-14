@@ -23,6 +23,19 @@
   Bitácora; por voz, «Corregí la interpretación anterior» o «Eso era para Insto». Ver
   [`docs/APRENDIZAJE.md`](../APRENDIZAJE.md).
 
+- **Pedidos completos:** reenviar, corregir, repetir o enseñar un pedido usa siempre el texto completo; si ya no
+  está, Insto lo dice y lo abre para editarlo, nunca manda una versión cortada. El registro vence también al leerlo
+  y ante cambios de hora.
+- **Entregas más seguras:** los estados no retroceden, un reintento es un intento nuevo, una tarjeta de destino
+  cerrada o editada queda registrada como tal, y cerrar el panel no pierde una entrega que ya estaba en cola. ChatGPT
+  solo cuenta como enviado lo que aparece de nuevo después de tocar Enviar.
+- **Selector de destino:** junto al lápiz, en la pill y en Insto Main: Auto (como siempre), Insto (solo el teléfono),
+  ChatGPT o el agente. Vale para ese pedido y vuelve a Auto en la sesión siguiente. Ver
+  [`docs/ENRUTAMIENTO-SEMANTICO.md`](../ENRUTAMIENTO-SEMANTICO.md).
+- **Laboratorio de enrutamiento:** Ajustes → Agente → Enrutamiento automático. Analiza cómo se enrutaría un pedido
+  con el mismo sistema, sin ejecutar ni enviar nada; análisis local sin llamadas externas o completo con
+  autorización.
+
 # Insto 1.84.0
 
 Versión Android 116. Enrutamiento consolidado. Detalle en [`docs/ENRUTAMIENTO-SEMANTICO.md`](../ENRUTAMIENTO-SEMANTICO.md), sección «Consolidación».

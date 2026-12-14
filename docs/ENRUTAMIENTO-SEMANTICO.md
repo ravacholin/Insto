@@ -285,3 +285,101 @@ del teléfono», que vuelve al texto sin autorizar ninguna acción.
 - Etiqueta de destino y acción «Por qué fue ahí» con TalkBack, fuente grande y movimiento reducido.
 - «Actividad reciente» en pantallas chicas.
 
+
+## Entregas consolidadas, selector de destino y laboratorio (1.85.0)
+
+### Integridad del pedido
+
+`RoutedRequest` separa lo que se ve de lo que se entrega: `preview` (hasta 500 caracteres, para mostrar),
+`original` (el texto completo, hasta 20.000 caracteres, solo para reenviar, corregir o enseñar), `truncated`,
+`sharedContext` (si iba con contenido compartido, que nunca se guarda) y `attempt`. Un reenvío, una corrección
+(«Eso era para ChatGPT»), una repetición o una enseñanza usan siempre `original`; si ya no está (pasaron 24 horas,
+o es un registro anterior a esta versión y estaba cortado), Insto lo dice y abre el texto que queda para editarlo:
+**nunca entrega una vista previa cortada como si fuera el pedido**. Las citas («Decile también que…» sin hilo) marcan
+con «…» cuando no citan el pedido entero, y se avisa si el pedido original iba con contenido compartido.
+
+No se guardan capturas, archivos ni audio. Caducidad efectiva: la lectura, el arranque y cada escritura descartan lo
+vencido (3 días), lo que tiene fecha más de 10 minutos en el futuro (un cambio de hora no lo deja eterno) y quitan los
+originales de más de 24 horas; un archivo dañado se descarta entero. Límite: 40 pedidos.
+
+### Estados y entregas
+
+`RouteState.canMoveTo` define las transiciones: un estado nunca retrocede (respondido no vuelve a enviado; un
+resultado tardío de un intento viejo no pisa al nuevo), lo incierto puede resolverse (a enviado, entregado o
+respondido) y fallido o pendiente de elección pueden reintentarse con `reattempt`, que abre un intento nuevo (`attempt
++ 1`) sin heredar error ni id de seguimiento. `update` recibe el intento: el de otro intento no cambia nada. No es una
+jerarquía lineal: `DotOutbox` y `DotRequestTracker` siguen siendo la fuente de verdad del agente.
+
+- **Resultados tipados:** `InstinctChatPanel.lastDelivery` (estado mutable compartido) ya no existe. `send` devuelve
+  un `Handoff` al invocador y `submit`, un `AgentDelivery?`. Cuando el outbox acepta un envío, `OutboxAcceptance`
+  (elemento del contexto de la corrutina) le pasa el id a su propio registro aunque el panel se haya cerrado; la
+  entrega sigue con su ciclo de vida y su resultado tardío no toca sesiones posteriores.
+- **Tarjeta de destino:** cerrar, cancelar, reemplazar y editar se distinguen (`PanelDestinationChoice.Drop`). Una
+  tarjeta descartada deja el registro como cancelado, con el motivo; editar enlaza el pedido nuevo con el anterior
+  (por generación de sesión: una edición vieja no se engancha a una sesión nueva). Cerrar la interfaz no cancela una
+  entrega que el outbox ya aceptó.
+
+### ChatGPT: verificación diferencial
+
+`ChatGptComposer.evidence` toma una foto antes de escribir y otra al tocar Enviar: cuántas veces aparece la consulta
+fuera de la caja de texto, si hay un control de respuesta en curso y qué textos identifican la conversación.
+`afterSend` solo da por enviado lo que **aparece de nuevo** en la misma conversación (una copia más, o un control de
+respuesta que antes no estaba). Que la misma consulta ya estuviera en pantalla, que ChatGPT ya estuviera respondiendo o
+un compositor vacío no prueban nada: queda incierto, sin escribir ni tocar Enviar otra vez y sin pisar un borrador
+ajeno. Sin coordenadas ni portapapeles; los ajustes de envío de texto y de capturas siguen separados.
+
+### Selector rápido de destino
+
+Junto al lápiz de dictado, en la pill y en el compositor de Insto Main (la misma superficie), un control compacto
+muestra el destino del pedido: **Auto** (el enrutamiento de siempre, casi invisible), **Insto**, **ChatGPT** o el
+nombre del agente. Es un único desplegable Carbon con estado para TalkBack («Destino del pedido»), de 48 dp de alto.
+
+- `ChosenDestination` viaja con el pedido (`FloatingAssistantState.chosenDestination`), no como estado global: se
+  conserva al grabar, transcribir, editar, pasar de voz a teclado, ampliar a Main o recuperarse de un error, y vuelve a
+  Auto cuando termina la sesión.
+- **Insto**: solo capacidades del teléfono. Lo que sería para ChatGPT o el agente no se deriva: se responde que Insto
+  no puede hacerlo solo y se cuenta en `route.manual_insto_refused`.
+- **ChatGPT / agente**: entrega directa con `RequestRoutingCoordinator.chosenDestination`, sin Gemini Decisions. Se
+  mantienen la política de seguridad (prohibiciones, pedidos mixtos, condiciones), el destino dicho en voz alta (si
+  nombra otro destino, se pregunta) y las confirmaciones de siempre. Se cuenta en `route.manual`. Un seguimiento del
+  pedido anterior no se interpreta cuando el destino es manual.
+
+### Laboratorio de enrutamiento
+
+Ajustes → Agente → Enrutamiento automático → **Laboratorio de enrutamiento** (plegado; no se arma nada hasta
+abrirlo). Muestra cómo enrutaría Insto un pedido sin ejecutarlo ni enviarlo.
+
+- **Mismo núcleo:** `com.example.lab.RoutingLab` recorre las piezas de producción en el orden del panel para un turno
+  nuevo sin nada pendiente: revisión de seguridad de `RequestRoutingCoordinator`, selector, destino explícito, lectura
+  local y búsqueda de ChatGPT, luego `GeminiCoordinator` con la misma precedencia y `ExternalDelivery.decide` con los
+  ajustes reales. No hay un clasificador propio ni resultados predefinidos para los ejemplos.
+- **Sin efectos:** corre dentro de `Simulation.run`: `LocalCounters` no cuenta, `GeminiDiagnostics` no agrega ni informa
+  salud de proveedores, y sus disyuntores son propios. Lee lo aprendido con `SimulationReadings` (frases sin podar,
+  estructuras, destinos y correcciones), sin contexto operativo ni accesos directos. No abre ChatGPT, no escribe a
+  Slack, no toca el outbox, alarmas, confirmaciones, historial, hábitos ni lo aprendido. `LabIsolationTest` lo vigila.
+- **Modos:** análisis local (sin llamadas externas: donde haría falta Decisions o una extracción, se detiene y lo
+  dice) y análisis completo, solo después de autorizar por nombre a los proveedores (envía el texto y consume cuota).
+  No analiza mientras se escribe: solo con «Analizar».
+- **Informe:** origen y regla de la decisión, destino, intent, parámetros, lo que falta, frase o destino aprendido que
+  respondió, categoría y probabilidad de Decisions (solo si hubo consulta), restricción de seguridad, motivo de
+  rechazo o ambigüedad, si preguntaría antes de actuar, disponibilidad del destino, latencia por etapa y total, y
+  cantidad de llamadas externas. Un seguimiento del pedido anterior se nombra, pero no se simula (depende del
+  registro).
+- **Herramientas:** copiar el informe (sin el texto del pedido ni sus parámetros, salvo que se pida), repetir,
+  comparar un destino manual con Auto, guardar el caso con el destino esperado en el Laboratorio del Centro de salud
+  (no enseña nada) y exportar los casos de enrutamiento anonimizados para pruebas de regresión.
+
+### Pruebas (1.85.0)
+
+`RoutedRequestIntegrityTest` (500, 2.000 y 10.000 caracteres, reinicios, migración, caducidad, reloj, archivo dañado,
+escrituras concurrentes, intentos), `ChatGptSendVerificationTest` (evidencia diferencial), `AgentDeliveryRaceTest`
+(el id del outbox llega aunque se cierre el panel), `ChosenDestinationTest` y `RoutingLabTest` (JVM), y
+`LabIsolationTest` ampliado a la pantalla nueva.
+
+### Pendiente de validación en un teléfono
+
+- Que el árbol de Accesibilidad de ChatGPT repita la consulta enviada fuera de la caja (la burbuja) y muestre el
+  control de detener: sin eso, el resultado queda incierto, nunca enviado.
+- El selector con TalkBack, fuentes grandes, pantallas chicas y teclado físico, y que no demore la apertura de la
+  pill ni el comienzo de la grabación (no hace trabajo al abrir: solo se compone).
+- El laboratorio en análisis completo con claves reales (latencias y cuota).

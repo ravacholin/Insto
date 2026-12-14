@@ -78,6 +78,9 @@ object LocalCounters {
     ROUTE_FALLBACK("route.fallback", "Destinos sugeridos por el respaldo (siempre con confirmación)"),
     ROUTE_FAILURE("route.failure", "Fallos técnicos que dejaron el destino a elección"),
     ROUTE_AUTO("route.auto", "Entregas externas sin confirmación"),
+    // 1.85.0: the quick destination selector. Counts only.
+    ROUTE_MANUAL("route.manual", "Pedidos con destino elegido en el selector (ChatGPT o el agente)"),
+    ROUTE_MANUAL_INSTO_REFUSED("route.manual_insto_refused", "Pedidos elegidos para Insto que no eran una acción del teléfono"),
     ROUTE_CONFIRMED("route.confirmed", "Destinos sugeridos confirmados en la tarjeta"),
     ROUTE_CORRECTED("route.corrected", "Destinos corregidos a mano"),
     ROUTE_LEARNED_SAVED("route.learned_saved", "Preferencias de destino guardadas con autorización"),
@@ -239,7 +242,8 @@ object LocalCounters {
   private val pending = ConcurrentHashMap<Key, AtomicLong>()
 
   fun add(key: Key, amount: Long = 1L) {
-    if (amount <= 0) return
+    // 1.85.0: a simulation (the routing lab) never counts as use.
+    if (amount <= 0 || Simulation.running) return
     pending.getOrPut(key) { AtomicLong() }.addAndGet(amount)
   }
 
