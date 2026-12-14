@@ -509,7 +509,8 @@ class GeminiCoordinator(
    */
   private suspend fun corrected(request: InterpretationRequest, local: PhoneRoute): InterpretationResult? {
     if (!correctable(request, local)) return null
-    val correction = lookupCorrection(request) ?: return null
+    val resolved = request.resolvedCorrection?.takeIf { it.text == request.text }
+    val correction = (if (resolved != null) resolved.correction else lookupCorrection(request)) ?: return null
     currentCoroutineContext().ensureActive()
     LocalCounters.add(LocalCounters.Key.LEARNING_APPLIED)
     // Without the correction a request the grammar did not read would have needed a provider.
@@ -532,8 +533,11 @@ class GeminiCoordinator(
    * The panel's own capabilities that answer before this coordinator (catalogue, notes, reminders, briefings, weather,
    * searches) step aside for it, so a correction never loses to the reading it corrects.
    */
-  suspend fun hasCorrection(request: InterpretationRequest): Boolean =
-    correctable(request, PhoneRoute.Instinct) && lookupCorrection(request) != null
+  suspend fun hasCorrection(request: InterpretationRequest): Boolean = correctionFor(request).correction != null
+
+  /** [hasCorrection]'s lookup, kept so the interpretation of the same turn applies it without a second one. */
+  suspend fun correctionFor(request: InterpretationRequest): ResolvedCorrection =
+    ResolvedCorrection(request.text, if (correctable(request, PhoneRoute.Instinct)) lookupCorrection(request) else null)
 
   /** A Decisions answer outside the local catalogue ([ExternalChoices]). */
   private suspend fun external(

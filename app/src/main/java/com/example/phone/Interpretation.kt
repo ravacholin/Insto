@@ -12,6 +12,8 @@ data class InterpretationRequest(
   val requestId: String = UUID.randomUUID().toString(),
   val revision: Long = draft?.revision ?: 0,
   val sourceContext: com.example.context.SharedTextContext? = null,
+  /** The correction lookup the panel already made for [text] in this turn ([ResolvedCorrection]); null: not made. */
+  val resolvedCorrection: ResolvedCorrection? = null,
 ) {
   /** Reference material is a separate data field, never appended to the executable turn. */
   fun modelInput(): String {

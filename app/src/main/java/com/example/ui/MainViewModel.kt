@@ -1231,7 +1231,9 @@ class MainViewModel @JvmOverloads constructor(
     // 1.86.0 (precedence 4): an exact correction the person saved for these words skips the panel's own capabilities
     // below (math, catalogue, notes, reminders, briefings, weather, searches); the coordinator applies it. Read on
     // the phone, never a provider; never over something pending, a plan or shared text (the same rule as the extras).
-    val taught = requestRouting.permitsLocalExtras(pending, sharedContext) && interpreter.hasCorrection(text)
+    // Looked up once: the interpretation below applies this same answer (ResolvedCorrection).
+    val resolvedCorrection = if (requestRouting.permitsLocalExtras(pending, sharedContext)) interpreter.correctionFor(text) else null
+    val taught = resolvedCorrection?.correction != null
     if (!taught && !pending.hasAction && panelLocal.math(text)) return Outcome.Handled
     requestRouting.correction(turn, pending)?.let { scope.corrected = true; return runCorrection(it.edit, it.historyId, text) }
     requestRouting.repeat(turn, pending, sharedContext)?.let {
@@ -1392,7 +1394,7 @@ class MainViewModel @JvmOverloads constructor(
     }
     // 1.83.0: no destination is suggested before it is resolved; the transcript and «Interpretando…» show meanwhile.
     if (voice) floatingState.value = floatingState.value.copy(status = DestinationStatus.INTERPRETING)
-    return interpretWithGemini(text,local,null)
+    return interpretWithGemini(text, local, null, resolvedCorrection)
   }
 
   private fun routingPending(active: WorkflowSnapshot? = activeWorkflow()): RequestRoutingCoordinator.Pending {
@@ -1531,9 +1533,10 @@ class MainViewModel @JvmOverloads constructor(
     PhoneRoute.Instinct -> Outcome.External(InterpretationResult.External.undecided(ExternalReason.AMBIGUOUS), text)
   }
 
-  private suspend fun interpretWithGemini(text: String, local: PhoneRoute, draft: DraftPlan?): Outcome {
+  private suspend fun interpretWithGemini(text: String, local: PhoneRoute, draft: DraftPlan?,
+    resolved: com.example.phone.ResolvedCorrection? = null): Outcome {
     traceRequest = traceRequest?.takeIf { it.session == floatingGeneration }?.resolvedBy(com.example.phone.ActionTrace.Resolver.AI)
-    return when (val reading = interpreter.forSession(floatingSession, floatingState, text, local, draft)) {
+    return when (val reading = interpreter.forSession(floatingSession, floatingState, text, local, draft, resolved)) {
       is PanelInterpreter.Reading.Decision -> applyGeminiResult(reading.request, local, text, reading.result)
       PanelInterpreter.Reading.Interrupted -> {
         retainDecisionRequest("Interpretación cancelada. El pedido se conserva.")
