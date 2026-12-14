@@ -162,13 +162,22 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
 
     @Volatile private var shared: RoutedRequests? = null
 
-    /** One instance per process: the panel, the accessibility handoff and Insto Main read the same record. */
-    fun of(context: Context): RoutedRequests = shared ?: synchronized(this) {
-      shared ?: RoutedRequests(fileStorage(File(context.applicationContext.noBackupFilesDir, FILE))).also { shared = it }
+    @Volatile private var sharedFile: File? = null
+
+    /**
+     * One instance per process and directory: the panel, the accessibility handoff and Insto Main read the same
+     * record. Bound to the context's own directory, so a test's new data directory never gets an older one's record.
+     */
+    fun of(context: Context): RoutedRequests {
+      val file = File(context.applicationContext.noBackupFilesDir, FILE)
+      shared?.takeIf { sharedFile == file }?.let { return it }
+      return synchronized(this) {
+        shared?.takeIf { sharedFile == file } ?: RoutedRequests(fileStorage(file)).also { shared = it; sharedFile = file }
+      }
     }
 
     /** Tests replace the shared instance. */
-    internal fun replaceShared(value: RoutedRequests?) { shared = value }
+    internal fun replaceShared(value: RoutedRequests?, file: File? = null) { shared = value; sharedFile = file }
 
     fun fileStorage(file: File): Storage = object : Storage {
       override fun read(): String? = synchronized(DurableFiles.lockFor(file)) {
