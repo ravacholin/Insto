@@ -70,6 +70,11 @@ data class FloatingAssistantState(
    * capitals. A discreet tag before the status line; a long press explains the route ([PanelExtrasCallbacks]).
    */
   val destinationLabel: String? = null,
+  /**
+   * 1.85.0: the destination chosen with the quick selector before speaking or typing; [com.example.phone.ChosenDestination.AUTO]
+   * is today's routing. It belongs to this session: closing the panel brings it back to AUTO ([afterClose]).
+   */
+  val chosenDestination: com.example.phone.ChosenDestination = com.example.phone.ChosenDestination.AUTO,
   val workflowLines: List<String> = emptyList(),
   val workflowCanContinue: Boolean = false,
   val workflowCanRetry: Boolean = false,
@@ -158,6 +163,7 @@ internal fun FloatingAssistantState.afterClose(previousMode: FloatingMode): Floa
     contextChips = emptyList(), contextImage = false, contextReading = false, contextNote = null,
     sourceContext = null, instinctChoice = null,
     instinctReason = null, instinctHasAudio = false, destinationSuggestion = null, destinationRemember = null, destinationLabel = null,
+    chosenDestination = com.example.phone.ChosenDestination.AUTO,
     needsNotifications = false,
     workflowActive = false, workflowCanContinue = false, workflowCanRetry = false, deciding = false,
     needsConfirmation = false, confirmHold = false, needsCamera = false, appOptions = emptyList(),

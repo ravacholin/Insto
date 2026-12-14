@@ -179,6 +179,32 @@ internal class RequestRoutingCoordinator(
   fun explicitDestination(turn: Turn, pending: Pending): com.example.phone.DestinationCues.Explicit? =
     if (pending.hasAction || pending.workflow != null) null else com.example.phone.DestinationCues.explicit(turn.text)
 
+  /** What a destination chosen with the quick selector does with a turn (1.85.0). */
+  sealed interface Chosen {
+    /** Goes as an explicit address: [result] is ChatGPT or the agent; undecided when the words name the other one. */
+    data class Route(val result: com.example.phone.InterpretationResult.External, val text: String) : Chosen
+    /** The safety policy refuses it, as it would refuse any explicit address. */
+    data class Refused(val refusal: RequestSafetyPolicy.Refusal) : Chosen
+  }
+
+  /**
+   * A destination chosen before speaking or typing ([com.example.phone.ChosenDestination]): the whole request goes there
+   * without Gemini Decisions, as if the person had named it. Null for AUTO and INSTO, and over anything pending (a
+   * confirmation, a draft, options, a plan): the selector never answers for them. An address in the words to the same
+   * destination is dropped from the text; one to the other destination is a contradiction, and the card asks.
+   */
+  fun chosenDestination(turn: Turn, pending: Pending, chosen: com.example.phone.ChosenDestination): Chosen? {
+    val destination = chosen.destination ?: return null
+    if (pending.hasAction || pending.workflow != null) return null
+    val spoken = com.example.phone.DestinationCues.explicit(turn.text)
+    val text = spoken?.takeIf { it.destination == destination }?.body ?: turn.text
+    RequestSafetyPolicy.refusal(text)?.let { return Chosen.Refused(it) }
+    val result = if (spoken != null && spoken.destination != destination)
+      com.example.phone.InterpretationResult.External.undecided(com.example.phone.ExternalReason.AMBIGUOUS)
+    else com.example.phone.InterpretationResult.External.recognized(destination, com.example.phone.DestinationBasis.EXPLICIT)
+    return Chosen.Route(result, text)
+  }
+
   data class LocalReading(val route: PhoneRoute, val weather: PhoneCommand.Platform?, val remote: OmniremoteCommands.Order?)
 
   suspend fun readLocal(turn: Turn, voice: Boolean): LocalReading {

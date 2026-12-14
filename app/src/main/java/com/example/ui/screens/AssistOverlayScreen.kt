@@ -1000,6 +1000,7 @@ fun AssistOverlayScreen(
             errorKey = errorKey,
             suggestions = pillSuggestions.takeUnless { compactNotices },
             status = composerLine,
+            onChooseDestination = extras.onChooseDestination,
           )
         }
       }
@@ -1906,6 +1907,8 @@ private fun InputRow(
   errorKey: Any? = null,
   /** 1.82.0 (Carbon Main): Insto Main's state line, in the room between the tools and the circle. */
   status: (@Composable () -> Unit)? = null,
+  /** 1.85.0: the quick destination selector's choice; null hides it (no callback wired). */
+  onChooseDestination: ((com.example.phone.ChosenDestination) -> Unit)? = null,
 ) {
   val micEnabled = !busy && !recording && !listening && state.attachment == null && !dictating
   // The microphone becomes «Enviar» once there is written text.
@@ -1951,6 +1954,11 @@ private fun InputRow(
             Icon(Icons.Filled.Edit, stringResource(if (dictating) R.string.dictation_stop else R.string.dictation_start),
               tint = if (dictating) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
           }
+        }
+        // 1.85.0: where the next request goes. Not for a screenshot (it goes to ChatGPT) nor while dictating.
+        if (onChooseDestination != null && !state.screenshotSelected && !dictating) {
+          DestinationSelector(state.chosenDestination, state.contactName,
+            enabled = state.mode != FloatingMode.SENDING, onChoose = onChooseDestination)
         }
         if (status != null) Box(Modifier.weight(1f).padding(horizontal = 8.dp)) { status() }
         else Spacer(Modifier.weight(1f))

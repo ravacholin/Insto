@@ -83,3 +83,43 @@ class ExternalRoutingPolicy {
     if (ExternalChoices.destination(decision.choice) == null) Verdict(DeliveryMode.CHOOSE, ExternalReason.AMBIGUOUS)
     else Verdict(DeliveryMode.AUTO, ExternalReason.CLASSIFIED)
 }
+
+/**
+ * The destination the person chose before speaking or typing (1.85.0, the quick selector of the pill and Insto Main).
+ * It belongs to the request in progress: read once when the turn starts and carried with it, never a setting; a new,
+ * independent session starts in [AUTO].
+ *
+ * - [AUTO]: today's routing, unchanged.
+ * - [INSTO]: phone capabilities only. Gemini Decisions may still pick the local intent, but nothing is ever handed to
+ *   ChatGPT or the agent: what the phone cannot do is said, and the person may choose another destination.
+ * - [CHATGPT], [AGENT]: the whole request goes there as if the person had named it (an explicit address,
+ *   [DestinationBasis.EXPLICIT]), without asking Decisions where it goes. Safety, prohibitions, pending confirmations,
+ *   permissions and the destination's availability still apply.
+ */
+enum class ChosenDestination(val destination: Destination?) {
+  AUTO(null), INSTO(null), CHATGPT(Destination.CHATGPT), AGENT(Destination.DOT);
+
+  /** Whether the person chose a destination themselves. */
+  val manual: Boolean get() = this != AUTO
+
+  /** The short mono label of the selector: «AUTO», «INSTO», «CHATGPT» or the agent's name in capitals. */
+  fun label(agent: String): String = when (this) {
+    AUTO -> "AUTO"
+    INSTO -> "INSTO"
+    CHATGPT -> "CHATGPT"
+    AGENT -> agent.uppercase()
+  }
+
+  /** The option's name in the selector's menu and for TalkBack. */
+  fun title(agent: String): String = when (this) {
+    AUTO -> "Auto"
+    INSTO -> "Insto"
+    CHATGPT -> "ChatGPT"
+    AGENT -> agent
+  }
+
+  companion object {
+    /** What the panel says when a request chosen for Insto is not something the phone can do. */
+    const val INSTO_ONLY = "Elegiste Insto y no es una acción del teléfono. No se envió a ningún lado: cambiá el destino o reformulalo."
+  }
+}

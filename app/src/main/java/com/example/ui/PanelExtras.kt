@@ -37,6 +37,8 @@ data class PanelExtrasCallbacks(
   val onExplainRoute: () -> Unit = {},
   /** 1.85.0: «Corregir interpretación» from the destination tag's menu: the learning editor with the latest request. */
   val onCorrectInterpretation: () -> Unit = {},
+  /** 1.85.0: the quick destination selector of the composer (pill and Insto Main); null hides it. */
+  val onChooseDestination: ((com.example.phone.ChosenDestination) -> Unit)? = null,
   /** «¿Qué podés hacer?»: the catalog. */
   val onOpenCatalog: () -> Unit = {},
   /** Insto Context (1.47.0): a chip of what Insto understood, and its long press (keep, discard, correct). */

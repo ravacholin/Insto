@@ -179,6 +179,7 @@ fun AssistSurface(
         fixCanWait = viewModel::fixCanWait, onFixShown = viewModel::fixShown,
         onOpenCatalog = { host.openCatalog("") },
         onExplainRoute = viewModel::explainRoute,
+        onChooseDestination = viewModel::chooseDestination,
         onCorrectInterpretation = { viewModel.correctInterpretation(dispatched) },
         onContextChip = viewModel::tapContextChip, onContextKeep = viewModel::keepContextChip,
         onContextDiscard = viewModel::discardContextChip, onContextCorrect = viewModel::correctContextChip,
