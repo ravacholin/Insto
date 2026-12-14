@@ -1954,3 +1954,12 @@ La transcripción empeoró con #177 y #178. Esta versión vuelve a la petición 
 - **Calidad y latencia:** distingue los pedidos, las respuestas recibidas, las rechazadas (vacías o dudosas), las anticipadas descartadas y los textos usados según su origen: Groq Turbo, Groq Large V3 o Vosk. Un error en los diagnósticos ya no puede rechazar una transcripción válida, y una cancelación no cuenta como error.
 - **Comparación A/B/C/D:** `scripts/voice/compare-whisper.py` arma la misma petición y el mismo prompt que la app. La intención deja de darse por buena si se pierde una negación o cambia una cantidad, un horario, un destinatario o la acción. También cuenta los rechazos injustificados y los errores de API. Todavía no se corrió con audios reales.
 - **Captura:** se auditó y no se cambió (ver docs/VOICE-CAPTURE.md).
+
+- **Pedidos sin espera por lo aprendido:** buscar si enseñaste algo para unas palabras ya no espera una lectura de
+  almacenamiento en cada pedido; una corrección enseñada, borrada o restaurada desde un respaldo se aplica en el pedido
+  siguiente. Ver [`docs/APRENDIZAJE.md`](../APRENDIZAJE.md).
+- **Alias de Omniremote:** un alias que quedó de un dispositivo que borraste y volviste a agregar en Omniremote (por
+  ejemplo, la iMac) ya no aparece como «ocupado»; si otro dispositivo lo usa, el aviso dice cuál. Si el archivo de alias
+  no se puede leer, guardar avisa el error en vez de borrar los alias de los demás dispositivos.
+- **Menos trabajo en segundo plano:** las notificaciones en curso leen solo temporizadores, cronómetro, modos y escenas,
+  y «Ahora» deja de calcular el seguimiento de Slack que no muestra.
