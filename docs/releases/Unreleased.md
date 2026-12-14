@@ -23,6 +23,14 @@
   Bitácora; por voz, «Corregí la interpretación anterior» o «Eso era para Insto». Ver
   [`docs/APRENDIZAJE.md`](../APRENDIZAJE.md).
 
+- **Desgrabador en Insto Main:** el lápiz de la pill abre Insto Main directo en el desgrabador, ya escuchando (pide
+  el micrófono una sola vez si hace falta). Todo el trabajo con el texto (leer, editar, pedirle algo a la IA, mandarlo)
+  pasa ahí, con la pantalla entera; al editar o escribir la instrucción, el compositor se hace a un lado para que el
+  teclado no tape nada. Un dictado en curso o un texto por leer nunca se pisan ni se duplican. La pill ya no dibuja el
+  dictado. Ver [`docs/DICTADO-Y-CUENTAS.md`](../DICTADO-Y-CUENTAS.md#desde-la-pill-186).
+- **Correcciones antes que las capacidades del panel:** una corrección guardada para unas palabras ahora también le
+  gana a cuentas, catálogo, notas, recordatorios, resúmenes, feriados, clima y búsquedas, que antes respondían primero.
+
 - **Pedidos completos:** reenviar, corregir, repetir o enseñar un pedido usa siempre el texto completo; si ya no
   está, Insto lo dice y lo abre para editarlo, nunca manda una versión cortada. El registro vence también al leerlo
   y ante cambios de hora.

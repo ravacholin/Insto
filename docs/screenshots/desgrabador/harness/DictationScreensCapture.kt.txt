@@ -1,0 +1,138 @@
+package com.example.ui.screens
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Text
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
+import com.example.speech.DictationController
+import com.example.speech.DictationController.Phase
+import com.example.ui.FloatingAssistantState
+import com.example.ui.theme.PingAssistTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.ParameterizedRobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+
+/**
+ * Visual evidence of 1.86.0's transcriber in Insto Main (not part of the suite): the pill's pencil, Main's page while
+ * listening, a long transcription, editing and an «IA» instruction (the composer aside). Robolectric draws no
+ * keyboard: these show the layout, not the IME. Copied into app/src/test only while capturing; see
+ * docs/screenshots/desgrabador/README.md.
+ */
+@RunWith(ParameterizedRobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
+class DictationScreensCapture(private val variant: String, private val fontScale: Float, private val small: Boolean) {
+  companion object {
+    @JvmStatic
+    @ParameterizedRobolectricTestRunner.Parameters(name = "{0}")
+    fun data() = listOf(arrayOf<Any>("base", 1f, false), arrayOf<Any>("font130", 1.3f, false),
+      arrayOf<Any>("small", 1f, true), arrayOf<Any>("small_font130", 1.3f, true))
+
+    private val LONG = List(9) {
+      "Esta es la parte ${it + 1} de una transcripción larga: lo que se dijo en la reunión sobre el viaje a Mendoza, " +
+        "los horarios del colectivo, quién lleva el auto y qué falta comprar antes del viernes."
+    }.joinToString(" ")
+  }
+
+  @get:Rule val compose = createAndroidComposeRule<androidx.activity.ComponentActivity>()
+
+  private val out: File by lazy { File(System.getenv("INSTO_SCREENS_OUT") ?: "build/dictation-screens").apply { mkdirs() } }
+
+  private fun settle() {
+    repeat(30) { compose.mainClock.advanceTimeByFrame() }
+    compose.mainClock.advanceTimeBy(2_500, ignoreFrameDuration = true)
+    repeat(4) { compose.mainClock.advanceTimeByFrame() }
+  }
+
+  private fun window(name: String) {
+    settle()
+    var shot: Bitmap? = null
+    compose.runOnUiThread {
+      val view = compose.activity.window.decorView
+      val full = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888).also { view.draw(android.graphics.Canvas(it)) }
+      val density = view.resources.displayMetrics.density
+      shot = if (small) Bitmap.createBitmap(full, 0, 0, (360 * density).toInt().coerceAtMost(full.width),
+        (640 * density).toInt().coerceAtMost(full.height)) else full
+    }
+    File(out, "${name}_$variant.png").outputStream().use { shot!!.compress(Bitmap.CompressFormat.PNG, 100, it) }
+  }
+
+  private fun show(layout: PanelLayout, dictation: DictationController.State, onDictation: () -> Unit = {}) {
+    compose.mainClock.autoAdvance = false
+    compose.setContent {
+      val density = androidx.compose.ui.platform.LocalDensity.current
+      androidx.compose.runtime.CompositionLocalProvider(
+        androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density.density, fontScale)) {
+        PingAssistTheme {
+          androidx.compose.material3.Surface(color = androidx.compose.material3.MaterialTheme.colorScheme.background) {
+            Box(if (small) Modifier.size(360.dp, 640.dp) else Modifier) {
+              AssistOverlayScreen(FloatingAssistantState(), true, true, {}, {}, {}, {}, {}, layout = layout,
+                fullContent = if (layout == PanelLayout.FULL) ({ Column { Text("Hoy") } }) else null,
+                dictation = dictation, onDictation = onDictation)
+            }
+          }
+        }
+      }
+    }
+  }
+
+  @Test fun pillPencil() {
+    var opened = 0
+    show(PanelLayout.PILL, DictationController.State(), onDictation = { opened++ })
+    window("01_pill")
+    compose.mainClock.autoAdvance = true
+    compose.onNodeWithTag("overlay_dictation").performClick()
+    compose.runOnIdle { assertEquals(1, opened) }
+    // The pill draws no dictation of its own: the pencil hands over to Insto Main.
+    compose.onNodeWithTag("overlay_dictation_card").assertDoesNotExist()
+  }
+
+  @Test fun mainListening() {
+    show(PanelLayout.FULL, DictationController.State(Phase.LISTENING, text = "Primero quería contarte que el viaje",
+      hearing = true, interim = "sale el viernes a las ocho", engine = DictationController.Engine.LIVE))
+    window("02_main_escuchando")
+  }
+
+  @Test fun mainLongText() {
+    show(PanelLayout.FULL, DictationController.State(Phase.DONE, text = LONG))
+    window("03_main_transcripcion_larga")
+  }
+
+  @Test fun mainEditing() {
+    show(PanelLayout.FULL, DictationController.State(Phase.DONE, text = LONG))
+    settle()
+    compose.mainClock.autoAdvance = true
+    compose.onNodeWithTag("overlay_dictation_edit").performClick()
+    compose.waitForIdle()
+    // Editing, the composer steps aside: the field and «Guardar» have the page above the keyboard.
+    compose.onNodeWithTag("overlay_text_input").assertDoesNotExist()
+    compose.onNodeWithTag("overlay_dictation_edit_save").assertExists()
+    compose.mainClock.autoAdvance = false
+    window("04_main_edicion")
+  }
+
+  @Test fun mainAsking() {
+    show(PanelLayout.FULL, DictationController.State(Phase.DONE, text = LONG))
+    settle()
+    compose.mainClock.autoAdvance = true
+    compose.onNodeWithTag("overlay_dictation_ai").performClick()
+    compose.onNodeWithTag("overlay_dictation_ai_field").performTextInput("Pasalo a un correo formal")
+    compose.waitForIdle()
+    compose.onNodeWithTag("overlay_text_input").assertDoesNotExist()
+    compose.onNodeWithTag("overlay_dictation_ai_apply").assertExists()
+    compose.mainClock.autoAdvance = false
+    window("05_main_instruccion_ia")
+  }
+}
