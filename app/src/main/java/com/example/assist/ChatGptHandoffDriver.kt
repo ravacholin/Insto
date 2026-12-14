@@ -28,7 +28,22 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
       }
     }
     poll = runnable
+    // 1.85.0: ChatGPT may already be on screen (under the pill) before the launch takes effect: that look is the
+    // attempt's first reference, so a question already in that conversation is never taken for the new one.
+    ChatGptHandoff.pending?.takeIf { it.id == id }?.let { pending -> runCatching { look(pending) } }
     handler.postDelayed(runnable, FIRST_POLL_MS)
+  }
+
+  /** One look that only records the reference; nothing is written nor tapped. */
+  private fun look(pending: ChatGptHandoff.Pending) {
+    val root = chatGptRoot() ?: return
+    val live = collect(root)
+    try {
+      val nodes = live.map { AccessibilityUiTree.snapshot(it) }
+      if (ChatGptComposer.inspect(nodes, pending.text).composer != null) pending.observe(ChatGptComposer.evidence(nodes, pending.text))
+    } finally {
+      live.forEach { runCatching { it.recycle() } }
+    }
   }
 
   /** ChatGPT changed its window: look sooner than the next tick. */
@@ -61,14 +76,16 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
     val live = collect(root)
     try {
       val nodes = live.map { AccessibilityUiTree.snapshot(it) }
-      // The query is already a message of the conversation (ChatGPT sent it by itself, or sent what Insto wrote and
-      // cleared the box): delivered. Never written again, never reported as «no se escribió».
-      if (ChatGptComposer.inConversation(nodes, pending.text)) {
+      val inspection = ChatGptComposer.inspect(nodes, pending.text)
+      val composer = inspection.composer ?: return true
+      // 1.85.0: a new copy of the query in the conversation since an earlier look of this attempt (ChatGPT sent it by
+      // itself, or sent what Insto wrote and cleared the box): delivered, never written again. A copy that was already
+      // there is not evidence (the same question may have been asked before).
+      val evidence = ChatGptComposer.evidence(nodes, pending.text)
+      if (pending.observe(evidence)) {
         if (ChatGptHandoff.end(pending.id)) finish(pending, deliveredOutcome(pending))
         return false
       }
-      val inspection = ChatGptComposer.inspect(nodes, pending.text)
-      val composer = inspection.composer ?: return true
       when (inspection.text) {
         ChatGptComposer.Text.OTHER -> {
           // Something else is in the box (an earlier draft, a reworded text): never overwritten, never sent.
@@ -84,6 +101,13 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
           if (pending.composerSeenAt == 0L) { pending.composerSeenAt = now; return true }
           // A moment for a late EXTRA_TEXT, so the query is never in the box twice.
           if (now - pending.composerSeenAt < SETTLE_MS) return true
+          // 1.85.0: the query was already in the conversation at the first look and nothing changed since. ChatGPT may
+          // have sent the shared text by itself before that look: writing it again could send it twice. Uncertain;
+          // nothing is written nor tapped.
+          if (pending.sawCopies) {
+            if (ChatGptHandoff.end(pending.id)) finish(pending, ChatGptHandoff.Outcome.UNCONFIRMED, Messages.AMBIGUOUS)
+            return false
+          }
           pending.textWritten = true
           val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, pending.text)
@@ -102,7 +126,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
             return false
           }
           if (inspection.readyToSend(pending.requiresImage)) {
-            send(pending, live[inspection.send!!])
+            send(pending, live[inspection.send!!], evidence)
             return false
           }
           // The image may still be uploading (Send disabled): wait a little, then leave it for the person.
@@ -118,7 +142,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
     }
   }
 
-  private fun send(pending: ChatGptHandoff.Pending, button: AccessibilityNodeInfo) {
+  private fun send(pending: ChatGptHandoff.Pending, button: AccessibilityNodeInfo, atTap: ChatGptComposer.Evidence) {
     // Ended first: whatever happens next, this handoff never taps again.
     if (!ChatGptHandoff.end(pending.id)) return
     if (!button.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
@@ -126,19 +150,19 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
       return
     }
     handler.postDelayed({
-      // An empty box is not enough (ChatGptComposer.afterSend): the message in the conversation, or the answer being
-      // written, is. Whatever the look says, Send is never tapped again.
+      // An empty box is not enough (ChatGptComposer.afterSend): a change against the look at the tap is (one more copy
+      // of the query, or an answer that started). Whatever the look says, Send is never tapped again.
       val seen = runCatching {
         val root = chatGptRoot() ?: return@runCatching null
         val live = collect(root)
         try {
-          ChatGptComposer.afterSend(live.map { AccessibilityUiTree.snapshot(it) }, pending.text)
+          ChatGptComposer.afterSend(live.map { AccessibilityUiTree.snapshot(it) }, pending.text, atTap)
         } finally {
           live.forEach { runCatching { it.recycle() } }
         }
       }.getOrNull()
       when (seen) {
-        ChatGptComposer.AfterSend.SENT -> ChatGptHandoff.report(ChatGptHandoff.Outcome.SENT, !pending.requiresImage, pending.requestId)
+        ChatGptComposer.AfterSend.SENT -> ChatGptHandoff.report(ChatGptHandoff.Outcome.SENT, pending)
         ChatGptComposer.AfterSend.NOT_SENT -> finish(pending, ChatGptHandoff.Outcome.PREPARED)
         ChatGptComposer.AfterSend.UNCERTAIN, null -> finish(pending, ChatGptHandoff.Outcome.UNCONFIRMED)
       }
@@ -147,12 +171,13 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
 
   private fun giveUp(pending: ChatGptHandoff.Pending) {
     if (!ChatGptHandoff.end(pending.id)) return
-    // One last look: a message already in the conversation was delivered, whatever the box showed meanwhile.
+    // One last look: a new copy of the query since an earlier look was delivered, whatever the box showed meanwhile.
     val delivered = runCatching {
       val root = chatGptRoot() ?: return@runCatching false
       val live = collect(root)
       try {
-        ChatGptComposer.inConversation(live.map { AccessibilityUiTree.snapshot(it) }, pending.text)
+        val nodes = live.map { AccessibilityUiTree.snapshot(it) }
+        ChatGptComposer.inspect(nodes, pending.text).composer != null && pending.observe(ChatGptComposer.evidence(nodes, pending.text))
       } finally {
         live.forEach { runCatching { it.recycle() } }
       }
@@ -169,9 +194,9 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
     if (pending.requiresImage) ChatGptHandoff.Outcome.UNCONFIRMED else ChatGptHandoff.Outcome.SENT
 
   /** Tells the person how it ended (never «enviada» unless verified) and reports it for diagnostics. */
-  private fun finish(pending: ChatGptHandoff.Pending, outcome: ChatGptHandoff.Outcome) {
-    ChatGptHandoff.report(outcome, !pending.requiresImage, pending.requestId)
-    toast(when (outcome) {
+  private fun finish(pending: ChatGptHandoff.Pending, outcome: ChatGptHandoff.Outcome, message: String? = null) {
+    ChatGptHandoff.report(outcome, pending)
+    toast(message ?: when (outcome) {
       ChatGptHandoff.Outcome.PREPARED -> Messages.PREPARED
       ChatGptHandoff.Outcome.NOT_WRITTEN -> Messages.NOT_WRITTEN
       ChatGptHandoff.Outcome.OTHER_TEXT -> Messages.OTHER_TEXT
@@ -217,6 +242,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
     const val NOT_WRITTEN = "No se pudo escribir la consulta en ChatGPT. Revisala antes de enviar."
     const val OTHER_TEXT = "ChatGPT ya tenía otro texto. No se tocó."
     const val UNCONFIRMED = "No se pudo confirmar el envío en ChatGPT. No se repetirá el toque para evitar duplicados."
+    const val AMBIGUOUS = "ChatGPT ya mostraba esa misma consulta: no se pudo saber si llegó la nueva. No se escribió ni se tocó nada."
   }
 
   private companion object {

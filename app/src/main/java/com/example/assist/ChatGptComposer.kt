@@ -37,32 +37,78 @@ internal object ChatGptComposer {
     RegexOption.IGNORE_CASE)
 
   /**
-   * What a look after tapping Send shows (1.84.0). An empty box alone is not evidence: ChatGPT may clear it on a failed
-   * send, a new conversation or a closed composer. [SENT] needs the empty box and a sign that the message is in the
-   * conversation: a node outside the box with exactly the query, or the control to stop the answer being written.
-   * [NOT_SENT]: the box still holds exactly the query (the tap did not take). Anything else is [UNCERTAIN].
+   * What a look after tapping Send shows (1.84.0, differential since 1.85.0). An empty box alone is not evidence:
+   * ChatGPT may clear it on a failed send, a new conversation or a closed composer. A node with the query is not either:
+   * the same question may already be in the conversation. [SENT] needs the box emptied by the tap and a change against
+   * the look right before it ([atTap]): one more copy of the query in the conversation, or the control to stop an answer
+   * that was not there. [NOT_SENT]: the box still holds exactly the query (the tap did not take). Anything else is
+   * [UNCERTAIN].
    */
   enum class AfterSend { SENT, NOT_SENT, UNCERTAIN }
 
   private val stopLabel = Regex("^(stop|stop generating|stop streaming|stop response|detener|detener generación|" +
     "detener respuesta|dejar de generar)$", RegexOption.IGNORE_CASE)
 
-  fun afterSend(nodes: List<UiNode>, expected: String): AfterSend {
+  fun afterSend(nodes: List<UiNode>, expected: String, atTap: Evidence): AfterSend {
     val inspection = inspect(nodes, expected)
     if (inspection.composer != null && inspection.text == Text.MATCHES) return AfterSend.NOT_SENT
     if (inspection.composer == null || inspection.text != Text.EMPTY) return AfterSend.UNCERTAIN
     if (normalize(expected).isEmpty()) return AfterSend.UNCERTAIN
-    val inConversation = inConversation(nodes, expected)
-    val answering = nodes.any { node ->
-      node.visible && !node.editable && listOfNotNull(node.description, node.text).any { stopLabel.matches(normalize(it)) }
-    }
-    return if (inConversation || answering) AfterSend.SENT else AfterSend.UNCERTAIN
+    val now = evidence(nodes, expected)
+    val newCopy = now.copies > atTap.copies && comparable(atTap, now)
+    val newAnswer = now.answering && !atTap.answering
+    return if (newCopy || newAnswer) AfterSend.SENT else AfterSend.UNCERTAIN
   }
 
   /**
-   * Whether the query is already a message of the conversation: a visible node outside any text box with exactly the
-   * query, and no box holding it. ChatGPT may send a shared text by itself, or clear the box once it sent what Insto
-   * wrote; then the box is empty although the message left, and «no se escribió» would be false (1.84.1).
+   * One look at the conversation for [Evidence] (1.85.0): how many distinct message nodes hold exactly the query
+   * (outside any text box, innermost only, so a bubble and its text count once), whether an answer is being written,
+   * and a few other texts on screen to tell one conversation from another. Never logged.
+   */
+  data class Evidence(val copies: Int, val answering: Boolean, val context: Set<String> = emptySet())
+
+  fun evidence(nodes: List<UiNode>, expected: String): Evidence {
+    val target = normalize(expected)
+    val boxes = nodes.filter { it.visible && it.editable }.map { it.bounds }
+    fun inBox(node: UiNode) = boxes.any { box -> contains(box, node.bounds) }
+    fun holds(node: UiNode) = listOfNotNull(node.text, node.description).any { normalize(it) == target }
+    val holding = if (target.isEmpty()) emptyList()
+      else nodes.filter { it.visible && !it.editable && holds(it) && !inBox(it) }.distinctBy { it.bounds }
+    val innermost = holding.filter { outer -> holding.none { inner -> inner !== outer && inner.bounds != outer.bounds &&
+      contains(outer.bounds, inner.bounds) } }
+    val answering = nodes.any { node ->
+      node.visible && !node.editable && listOfNotNull(node.description, node.text).any { stopLabel.matches(normalize(it)) }
+    }
+    val context = nodes.asSequence().filter { it.visible && !it.editable && !inBox(it) }
+      .mapNotNull { it.text ?: it.description }.map(::normalize)
+      .filter { it.length >= CONTEXT_MIN && it != target }.distinct().take(CONTEXT_MAX).toSet()
+    return Evidence(innermost.size, answering, context)
+  }
+
+  /**
+   * Whether two looks show the same conversation, as far as their texts tell: they share a text, or the earlier one had
+   * none (a new chat). A switch to another conversation that holds the same question is never a delivery.
+   */
+  fun sameConversation(earlier: Evidence, later: Evidence): Boolean =
+    earlier.context.isEmpty() || earlier.context.any { it in later.context }
+
+  /**
+   * Whether a later look may be compared with an earlier one by its copies. With no copy before, a new chat's texts
+   * (suggestions) go away when the message is sent, so any conversation will do; with copies before, a later look
+   * counts only in the same conversation ([sameConversation]).
+   */
+  fun comparable(earlier: Evidence, later: Evidence): Boolean = earlier.copies == 0 || sameConversation(earlier, later)
+
+  private fun contains(outer: UiNode.Box, inner: UiNode.Box) = inner.left >= outer.left && inner.top >= outer.top &&
+    inner.right <= outer.right && inner.bottom <= outer.bottom
+
+  private const val CONTEXT_MIN = 12
+  private const val CONTEXT_MAX = 40
+
+  /**
+   * Whether the query is in the conversation at all: a visible node outside any text box with exactly the query, and no
+   * box holding it. Since 1.85.0 this alone is never taken as a delivery (the same question may have been asked before):
+   * [ChatGptHandoff.Pending.observe] compares looks of the same attempt.
    */
   fun inConversation(nodes: List<UiNode>, expected: String): Boolean {
     val target = normalize(expected)
@@ -122,7 +168,33 @@ internal object ChatGptHandoff {
    */
   class Pending(val id: Long, val text: String, val autoSend: Boolean, val deadline: Long, val requiresImage: Boolean = true,
     /** The routed request this handoff carries ([com.example.phone.RoutedRequests]); null for a screenshot. */
-    val requestId: String? = null) {
+    val requestId: String? = null,
+    /** Which attempt of that request: a report never moves another attempt's state. */
+    val attempt: Int = 0) {
+    /**
+     * The earliest look of this attempt that the next ones are compared with (1.85.0): the fewest copies of the query
+     * seen with ChatGPT's composer on screen, so a question already in the conversation is never a new delivery.
+     */
+    var reference: ChatGptComposer.Evidence? = null
+      private set
+
+    /**
+     * Records one look with the composer on screen. True when it shows a copy of the query that no earlier look of this
+     * attempt showed, in the same conversation: evidence of a new message. The first look only sets the reference;
+     * fewer copies, or another conversation, become the new reference.
+     */
+    fun observe(evidence: ChatGptComposer.Evidence): Boolean {
+      val earlier = reference
+      if (earlier == null || evidence.copies < earlier.copies || !ChatGptComposer.comparable(earlier, evidence)) {
+        reference = evidence
+        return false
+      }
+      return evidence.copies > earlier.copies
+    }
+
+    /** Copies of the query were already there before Insto did anything, so an empty box may hide an automatic send. */
+    val sawCopies: Boolean get() = (reference?.copies ?: 0) > 0
+
     /** Insto wrote the query into the box itself (ChatGPT ignored EXTRA_TEXT): never written twice. */
     var textWritten = false
     /** When the composer was first seen: a late EXTRA_TEXT gets a moment before Insto writes. */
@@ -137,20 +209,24 @@ internal object ChatGptHandoff {
     private set
   private var next = 0L
 
-  @Synchronized fun arm(text: String, autoSend: Boolean, now: Long, requiresImage: Boolean = true, requestId: String? = null): Pending =
-    Pending(++next, text, autoSend, now + WINDOW_MS, requiresImage, requestId).also { pending = it }
+  @Synchronized fun arm(text: String, autoSend: Boolean, now: Long, requiresImage: Boolean = true, requestId: String? = null,
+    attempt: Int = 0): Pending =
+    Pending(++next, text, autoSend, now + WINDOW_MS, requiresImage, requestId, attempt).also { pending = it }
 
   /** Observes how each handoff ended (diagnostics only; never the text). Set once by the app. */
   @Volatile var observer: ((Outcome, Boolean) -> Unit)? = null
 
-  /** Follows how the handoff of a routed request ended, by its id (the activity's state). Set once by the app. */
-  @Volatile var routeObserver: ((String, Outcome) -> Unit)? = null
+  /** Follows how the handoff of a routed request ended, by its id and attempt (the activity's state). Set once by the app. */
+  @Volatile var routeObserver: ((String, Int, Outcome) -> Unit)? = null
 
   /** Reports [outcome] of a handoff; [textOnly] tells a text query from a screenshot's. */
-  fun report(outcome: Outcome, textOnly: Boolean, requestId: String? = null) {
+  fun report(outcome: Outcome, textOnly: Boolean, requestId: String? = null, attempt: Int = 0) {
     runCatching { observer?.invoke(outcome, textOnly) }
-    if (requestId != null) runCatching { routeObserver?.invoke(requestId, outcome) }
+    if (requestId != null) runCatching { routeObserver?.invoke(requestId, attempt, outcome) }
   }
+
+  fun report(outcome: Outcome, pending: Pending) =
+    report(outcome, !pending.requiresImage, pending.requestId, pending.attempt)
 
   /** Ends [id] only: a newer handoff is never ended by an older check. Returns whether it was still current. */
   @Synchronized fun end(id: Long): Boolean {

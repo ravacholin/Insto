@@ -33,10 +33,10 @@ internal object ChatGptDelivery {
    * runs right before the launch (a URI grant); [undo] after a failed launch.
    */
   fun launch(context: Context, intent: Intent, mime: String, text: String, autoSend: Boolean, requiresImage: Boolean,
-    requestId: String? = null, beforeStart: () -> Unit = {}, undo: () -> Unit = {}): Launch {
+    requestId: String? = null, attempt: Int = 0, beforeStart: () -> Unit = {}, undo: () -> Unit = {}): Launch {
     if (!available(context, mime)) return Launch.NotInstalled
     val service = PingAutoSendAccessibilityService.isConnected()
-    val handoff = if (service) ChatGptHandoff.arm(text, autoSend, SystemClock.uptimeMillis(), requiresImage, requestId) else null
+    val handoff = if (service) ChatGptHandoff.arm(text, autoSend, SystemClock.uptimeMillis(), requiresImage, requestId, attempt) else null
     try {
       beforeStart()
       context.startActivity(intent)
