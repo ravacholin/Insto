@@ -7,7 +7,26 @@ permissions:
   contents: read
 
 jobs:
+  # A green APK build is not a functional validation. A release needs the three complete results of «Android tests»
+  # (checks, test, advisory) for the pull request that produced this commit, or a manual run on this same commit.
+  # See docs/ANDROID-CI.md, «Puerta del release».
+  gate:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v5
+      - name: Require the three Android tests jobs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/release-gate.sh "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+
   release:
+    needs: gate
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30

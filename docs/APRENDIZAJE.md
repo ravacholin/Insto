@@ -92,6 +92,15 @@ consulta es local, sin proveedor ni contadores. Siguen antes que la corrección,
 respuestas a la tarjeta de destino, las continuaciones, el selector de destino, las correcciones por voz de la última
 acción («no, a las 8») y lo que está pendiente. Prueba: `CorrectionPrecedenceTest`.
 
+**Una búsqueda por turno, en memoria (2026-12):** `routeTurn` busca la corrección una sola vez
+(`GeminiCoordinator.correctionFor`) y la interpretación del mismo texto aplica esa respuesta
+(`InterpretationRequest.resolvedCorrection`, atada al texto); otro texto, un borrador o texto compartido buscan la suya.
+`LearnedPhraseStore` lee el último valor conocido de su DataStore, compartido por todas sus instancias (pill, Ajustes,
+respaldo, coordinador de aprendizaje) y reemplazado al terminar cada escritura, en el orden en que corrieron: una
+corrección enseñada, borrada o restaurada desde un respaldo se ve en el pedido siguiente. Solo un arranque en frío lee
+DataStore. Antes, cada `store.data.first()` cruzaba al hilo de IO de DataStore en todos los pedidos (la causa de las
+fallas de `advisory` de los PR #298 a #300). Pruebas: `CorrectionPrecedenceTest`, `LearnedPhraseStoreTest`.
+
 ## Corregir interpretación
 
 Una acción contextual discreta, sin botones permanentes:

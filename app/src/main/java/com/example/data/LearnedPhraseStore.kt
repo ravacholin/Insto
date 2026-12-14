@@ -106,7 +106,7 @@ class LearnedPhraseStore internal constructor(
     val activePatterns: List<PatternEntry> get() = patterns.filter { it.active }
   }
 
-  internal suspend fun healthEnabled(): Boolean = store.data.first()[enabled] ?: true
+  internal suspend fun healthEnabled(): Boolean = current()[enabled] ?: true
 
   private val settings = store.data.map { Settings(it[enabled] ?: true, entries(it), patterns(it)) }
 
@@ -144,8 +144,31 @@ class LearnedPhraseStore internal constructor(
   init {
     // Decode and validate stored structures once, on the storage dispatcher, before the first request needs them.
     updates.launch {
-      try { store.data.first().let { patternState(it).index; phraseIndex(it) } } catch (_: IOException) { }
+      try { current().let { patternState(it).index; phraseIndex(it) } } catch (_: IOException) { }
     }
+  }
+
+  /**
+   * 2026-12 audit: what the store holds, without a DataStore read once it is known. Every `store.data.first()` crossed
+   * to DataStore's own IO scope; since 1.86.0 the correction lookup did so on every request, before math, catalogue,
+   * notes and weather, and the panel waited on a thread hop (the advisory regressions of PR #298 to #300). The value
+   * is shared by every instance over the same DataStore (pill, Ajustes, backup, learning coordinator) and replaced when
+   * a write through [commit] finishes, so a correction is seen by the very next request. Only a cold start reads.
+   */
+  private suspend fun current(): Preferences = Snapshots.known(store) ?: run {
+    val ticket = Snapshots.readTicket()
+    store.data.first().also { Snapshots.offer(store, ticket, it) }
+  }
+
+  /** Every write of this store: DataStore's edit, then the snapshot ([current]) in the order the writes ran. */
+  private suspend fun commit(transform: suspend (androidx.datastore.preferences.core.MutablePreferences) -> Unit): Preferences {
+    var ticket = 0L
+    val written = store.edit { prefs ->
+      ticket = Snapshots.writeTicket()
+      transform(prefs)
+    }
+    Snapshots.offer(store, ticket, written)
+    return written
   }
   val uiSettings = settings.catch { error ->
     if (error is IOException) emit(Settings(enabled = false)) else throw error
@@ -157,7 +180,7 @@ class LearnedPhraseStore internal constructor(
    */
   suspend fun lookup(request: InterpretationRequest, prune: Boolean = true): PhoneCommand? {
     val phrase = key(request) ?: return null
-    val prefs = try { store.data.first() } catch (_: IOException) { return null }
+    val prefs = try { current() } catch (_: IOException) { return null }
     if (prefs[enabled] == false) return null
     val entry = phraseCache(prefs).entries.firstOrNull { it.phrase == phrase }
       ?: return lookupSimilar(prefs, phrase, request)
@@ -168,7 +191,7 @@ class LearnedPhraseStore internal constructor(
     if (packageName != null && !isLaunchable(packageName)) {
       if (!prune) return null
       try {
-        store.edit { prefs -> write(prefs, entries(prefs).filterNot { it == entry }) }
+        commit { prefs -> write(prefs, entries(prefs).filterNot { it == entry }) }
       } catch (_: IOException) { }
       return null
     }
@@ -184,7 +207,7 @@ class LearnedPhraseStore internal constructor(
   suspend fun lookupCorrection(request: InterpretationRequest): PhoneCommand? {
     val asked = correctionKey(request)
     val phrase = asked ?: correctionKey(request.copy(text = request.text.trim() + "?")) ?: return null
-    val prefs = try { store.data.first() } catch (_: IOException) { return null }
+    val prefs = try { current() } catch (_: IOException) { return null }
     if (prefs[enabled] == false) return null
     val corrections = phraseCache(prefs).entries.filter { it.correction && allows(it) }
     if (corrections.isEmpty()) return null
@@ -199,17 +222,17 @@ class LearnedPhraseStore internal constructor(
   }
 
   /** The saved entry for [phrase] (a [key] or a [correctionKey]), or null. */
-  suspend fun entry(phrase: String): Entry? = entries(store.data.first()).firstOrNull { it.phrase == phrase }
+  suspend fun entry(phrase: String): Entry? = entries(current()).firstOrNull { it.phrase == phrase }
 
   /** Every entry, as stored. */
-  suspend fun entries(): List<Entry> = entries(store.data.first())
+  suspend fun entries(): List<Entry> = entries(current())
 
   /**
    * Puts [entry] back as it was, or removes [phrase] when [entry] is null: the undo of a learning change across
    * stores that failed halfway ([RoutingLearningCoordinator]).
    */
   internal suspend fun restore(phrase: String, entry: Entry?) {
-    store.edit { prefs ->
+    commit { prefs ->
       val rest = entries(prefs).filterNot { it.phrase == phrase }
       write(prefs, if (entry == null) rest else listOf(entry) + rest)
     }
@@ -235,7 +258,7 @@ class LearnedPhraseStore internal constructor(
    */
   suspend fun lookupPattern(request: InterpretationRequest): PhrasePatterns.Match? {
     val phrase = key(request) ?: return null
-    val prefs = try { store.data.first() } catch (_: IOException) { return null }
+    val prefs = try { current() } catch (_: IOException) { return null }
     if (prefs[enabled] == false) return null
     val state = patternState(prefs)
     val now = { request.now.clone() as java.util.Calendar }
@@ -275,9 +298,9 @@ class LearnedPhraseStore internal constructor(
   internal fun savePatternUse(template: String) {
     updates.launch(start = CoroutineStart.UNDISPATCHED) {
       try {
-        store.edit { prefs ->
+        commit { prefs ->
           val current = patterns(prefs)
-          val entry = current.firstOrNull { it.template == template } ?: return@edit
+          val entry = current.firstOrNull { it.template == template } ?: return@commit
           writePatterns(prefs, current.map { if (it === entry) it.copy(uses = it.uses + 1, date = clock()) else it })
         }
       } catch (_: IOException) { }
@@ -294,10 +317,10 @@ class LearnedPhraseStore internal constructor(
     val succeeded = result.outcome == PhoneActionOutcome.COMPLETED ||
       result.outcome == PhoneActionOutcome.HANDOFF && action != PhrasePatterns.Action.VOLUME
     if (!succeeded || result.retainRequest || result.confirmation != null || result.appOptions.isNotEmpty()) return
-    store.edit { prefs ->
-      if (prefs[enabled] == false) return@edit
+    commit { prefs ->
+      if (prefs[enabled] == false) return@commit
       // Parsing every span happens in the store transaction, off the caller's (main) thread.
-      val observation = PhrasePatterns.observe(phrase, command) { request.now.clone() as java.util.Calendar } ?: return@edit
+      val observation = PhrasePatterns.observe(phrase, command) { request.now.clone() as java.util.Calendar } ?: return@commit
       val current = patterns(prefs)
       val existing = current.firstOrNull { it.prefix == observation.prefix && it.suffix == observation.suffix && it.action == observation.action }
       val updated = if (existing == null) {
@@ -314,13 +337,13 @@ class LearnedPhraseStore internal constructor(
 
   /** Turns a structure on or off without losing its examples. A disabled structure is never re-enabled by use. */
   suspend fun setPatternEnabled(template: String, value: Boolean) {
-    store.edit { prefs ->
+    commit { prefs ->
       writePatterns(prefs, patterns(prefs).map { if (it.template == template) it.copy(enabled = value) else it })
     }
   }
 
   suspend fun deletePattern(template: String) {
-    store.edit { prefs -> writePatterns(prefs, patterns(prefs).filterNot { it.template == template }) }
+    commit { prefs -> writePatterns(prefs, patterns(prefs).filterNot { it.template == template }) }
   }
 
   internal fun saveUse(request: InterpretationRequest, command: PhoneCommand) {
@@ -339,12 +362,12 @@ class LearnedPhraseStore internal constructor(
     }
     if (result.outcome != PhoneActionOutcome.COMPLETED &&
       !(result.outcome == PhoneActionOutcome.HANDOFF && (saved is PhoneCommand.Camera || saved is PhoneCommand.OpenApp))) return
-    store.edit { prefs ->
-      if (prefs[enabled] == false) return@edit
+    commit { prefs ->
+      if (prefs[enabled] == false) return@commit
       val current = entries(prefs)
       val existing = current.firstOrNull { it.phrase == phrase }
       // What the user taught explicitly is never replaced by a model proposal, not even in another spelling.
-      if (existing?.source == Source.MANUAL || phraseIndex(prefs).hasManual(phrase)) return@edit
+      if (existing?.source == Source.MANUAL || phraseIndex(prefs).hasManual(phrase)) return@commit
       write(prefs, listOf(Entry(phrase, saved, clock(), (existing?.uses ?: 0) + 1, display = displayOf(request.text),
         generalize = existing?.generalize ?: true)) + current.filterNot { it.phrase == phrase })
       // «Olvidá esta frase» also undoes what was just learned.
@@ -354,13 +377,13 @@ class LearnedPhraseStore internal constructor(
 
   internal suspend fun recordUse(request: InterpretationRequest, command: PhoneCommand) {
     val phrase = key(request) ?: return
-    store.edit { prefs ->
-      if (prefs[enabled] == false) return@edit
+    commit { prefs ->
+      if (prefs[enabled] == false) return@commit
       val current = entries(prefs)
       // A similar phrase or a template counts as a use of the phrase it came from.
       val source = current.firstOrNull { it.phrase == phrase && it.command == command }?.phrase
         ?: phraseIndex(prefs).match(phrase, resolveApp)?.takeIf { it.command == command }?.source?.phrase
-      val entry = current.firstOrNull { it.phrase == source } ?: return@edit
+      val entry = current.firstOrNull { it.phrase == source } ?: return@commit
       write(prefs, listOf(entry.copy(date = clock(), uses = entry.uses + 1)) + current.filterNot { it == entry })
       prefs[lastUsed] = entry.phrase
     }
@@ -368,9 +391,9 @@ class LearnedPhraseStore internal constructor(
 
   suspend fun forgetLast(isCurrent: () -> Boolean = { true }): Boolean {
     var removed = false
-    store.edit { prefs ->
-      if (!isCurrent()) return@edit
-      val phrase = prefs.remove(lastUsed) ?: return@edit
+    commit { prefs ->
+      if (!isCurrent()) return@commit
+      val phrase = prefs.remove(lastUsed) ?: return@commit
       val current = entries(prefs)
       val remaining = current.filterNot { it.phrase == phrase }
       removed = remaining.size != current.size
@@ -394,7 +417,7 @@ class LearnedPhraseStore internal constructor(
   ): Boolean {
     if (!allowsManual(command)) return false
     if (if (correction) !isCorrectionKey(phrase, display) else key(InterpretationRequest(phrase)) != phrase) return false
-    store.edit { prefs ->
+    commit { prefs ->
       val current = entries(prefs)
       val previous = current.firstOrNull { it.phrase == (replacing ?: phrase) } ?: current.firstOrNull { it.phrase == phrase }
       val written = displayOf(display)?.takeIf { (if (correction) correctionKey(InterpretationRequest(it)) else key(InterpretationRequest(it))) == phrase }
@@ -412,11 +435,11 @@ class LearnedPhraseStore internal constructor(
   suspend fun correctLast(command: PhoneCommand, target: String? = null, isCurrent: () -> Boolean = { true }): String? {
     if (!allowsManual(command)) return null
     var corrected: String? = null
-    store.edit { prefs ->
-      if (!isCurrent()) return@edit
-      val phrase = prefs[lastUsed] ?: return@edit
+    commit { prefs ->
+      if (!isCurrent()) return@commit
+      val phrase = prefs[lastUsed] ?: return@commit
       val current = entries(prefs)
-      val entry = current.firstOrNull { it.phrase == phrase } ?: return@edit
+      val entry = current.firstOrNull { it.phrase == phrase } ?: return@commit
       val updated = entry.copy(command = command, date = clock(), source = Source.MANUAL,
         target = target?.trim()?.takeIf(String::isNotEmpty))
       write(prefs, listOf(updated) + current.filterNot { it == entry })
@@ -431,7 +454,7 @@ class LearnedPhraseStore internal constructor(
   /** Merges a file made by [export]. Imported phrases replace equal ones. Returns how many were imported. */
   suspend fun import(text: String): Int {
     val imported = decodeExport(text)
-    store.edit { prefs ->
+    commit { prefs ->
       val phrases = imported.map { it.phrase }.toSet()
       write(prefs, imported + entries(prefs).filterNot { it.phrase in phrases })
     }
@@ -440,7 +463,7 @@ class LearnedPhraseStore internal constructor(
 
   /** Turns the use with other values on or off. The phrase keeps working with its own value. */
   suspend fun setGeneralize(phrase: String, value: Boolean) {
-    store.edit { prefs ->
+    commit { prefs ->
       write(prefs, entries(prefs).map { if (it.phrase == phrase) it.copy(generalize = value) else it })
     }
   }
@@ -456,13 +479,13 @@ class LearnedPhraseStore internal constructor(
   data class BackupData(val enabled: Boolean?, val entries: List<Entry>, val patterns: List<PatternEntry>)
 
   suspend fun backupData(): BackupData {
-    val prefs = store.data.first()
+    val prefs = current()
     return BackupData(prefs[enabled], entries(prefs), patterns(prefs))
   }
 
   /** Replaces phrases, structures and the switch with [data]. A null switch removes it (the default is on). */
   suspend fun replaceBackupData(data: BackupData) {
-    store.edit { prefs ->
+    commit { prefs ->
       if (data.enabled == null) prefs.remove(enabled) else prefs[enabled] = data.enabled
       write(prefs, data.entries)
       if (data.patterns.isEmpty()) prefs.remove(patternData) else writePatterns(prefs, data.patterns)
@@ -472,7 +495,7 @@ class LearnedPhraseStore internal constructor(
 
   /** Adds what is missing with [mergeEntries] and [mergePatterns]. The local switch wins when it was set. */
   suspend fun mergeBackupData(data: BackupData) {
-    store.edit { prefs ->
+    commit { prefs ->
       if (prefs[enabled] == null && data.enabled != null) prefs[enabled] = data.enabled
       write(prefs, mergeEntries(entries(prefs), data.entries))
       writePatterns(prefs, mergePatterns(patterns(prefs), data.patterns))
@@ -480,18 +503,18 @@ class LearnedPhraseStore internal constructor(
   }
 
   suspend fun delete(phrase: String) {
-    store.edit { prefs ->
+    commit { prefs ->
       if (prefs[lastUsed] == phrase) prefs.remove(lastUsed)
       write(prefs, entries(prefs).filterNot { it.phrase == phrase })
     }
   }
 
   suspend fun clear() {
-    store.edit { it.remove(data); it.remove(lastUsed); it.remove(patternData) }
+    commit { it.remove(data); it.remove(lastUsed); it.remove(patternData) }
   }
 
   suspend fun setEnabled(value: Boolean) {
-    store.edit { it[enabled] = value }
+    commit { it[enabled] = value }
   }
 
   private fun entries(prefs: Preferences): List<Entry> {
@@ -528,6 +551,26 @@ class LearnedPhraseStore internal constructor(
     val raw = encodePatterns(kept)
     prefs[patternData] = raw
     patternCache = PatternCache(raw, kept).also { it.index }
+  }
+
+  /**
+   * The last known value of each DataStore ([current]). Writes are serialized by DataStore; each takes an even ticket
+   * inside its transform, so the value of the latest write wins whatever order the callers resume in. A read takes the
+   * odd ticket just below the write that may be in progress: it fills a cold snapshot and never replaces that write's value.
+   */
+  private object Snapshots {
+    private class Known(val ticket: Long, val value: Preferences)
+    private val counter = java.util.concurrent.atomic.AtomicLong()
+    private val values = java.util.WeakHashMap<DataStore<Preferences>, Known>()
+
+    fun writeTicket(): Long = counter.incrementAndGet() * 2
+    // With c writes begun, the value read is at least the one after write c - 1 (2c - 2) and may predate write c (2c).
+    fun readTicket(): Long = counter.get() * 2 - 1
+    fun known(store: DataStore<Preferences>): Preferences? = synchronized(values) { values[store]?.value }
+    fun offer(store: DataStore<Preferences>, ticket: Long, value: Preferences) = synchronized(values) {
+      val known = values[store]
+      if (known == null || ticket > known.ticket) values[store] = Known(ticket, value)
+    }
   }
 
   companion object {

@@ -71,10 +71,11 @@ internal fun OmniremoteSettingsSection() {
     if (!checking) SettingsDescription("Insto está conectado con Omniremote.")
     if (catalog.isEmpty()) SettingsDescription("Agregá un dispositivo en Omniremote para controlarlo desde Insto.")
     else SettingsDescription("Podés nombrar el dispositivo por su nombre, habitación o alias.")
+    val registered = catalog.associate { it.id to it.label }
     for (device in catalog) key(device.id) {
       Text(device.label, style = MaterialTheme.typography.titleSmall)
       SettingsDescription(device.controls.joinToString { it.label }.ifEmpty { "Sin controles disponibles en Insto." })
-      OmniremoteAliasesEditor(device, aliases[device.id].orEmpty(), aliasStore, enabled = !checking) {
+      OmniremoteAliasesEditor(device, aliases[device.id].orEmpty(), aliasStore, registered, enabled = !checking) {
         aliases = aliases + (device.id to it)
       }
       val volume = OmniremoteAdapter.Control.VOLUME
@@ -106,6 +107,7 @@ private fun OmniremoteAliasesEditor(
   device: OmniremoteAdapter.Device,
   saved: List<String>,
   store: OmniremoteAliases,
+  registered: Map<String, String>,
   enabled: Boolean,
   onSaved: (List<String>) -> Unit,
 ) {
@@ -129,7 +131,7 @@ private fun OmniremoteAliasesEditor(
     saving = true
     scope.launch {
       try {
-        val aliases = withContext(Dispatchers.IO) { store.save(device.id, input) }
+        val aliases = withContext(Dispatchers.IO) { store.save(device.id, input, registered) }
         input = aliases.joinToString()
         onSaved(aliases)
       } catch (invalid: IllegalArgumentException) {

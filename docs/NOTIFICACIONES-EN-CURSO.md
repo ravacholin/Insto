@@ -17,8 +17,10 @@ Hasta la 1.59.2, Insto además pedía a Android 16.1 que mostrara la notificaci�
     hace en el momento, para receivers cuyo proceso puede terminar enseguida (vencimiento, arranque, actualización
     y botones).
   - `LiveUpdatePublisher`: publica, actualiza o cancela. `LiveUpdateReceiver` (no exportado) atiende los botones.
-- Fuente única: `NowStripSources.read(context)`. La notificación es otra vista de los mismos ítems de «Ahora»; no lee
-  los almacenes por su cuenta.
+- Fuente única: `NowStripSources.reading(context)`. La notificación es otra vista de los mismos ítems de «Ahora»; no lee
+  los almacenes por su cuenta. Desde la auditoría de 2026-12 lee solo las fuentes que puede mostrar
+  (`NowStripSources.RUNNING`: reloj, modos y escenas), sin pendientes, recordatorios, envíos ni seguimiento de Slack;
+  una fuente no leída no cuenta como falla. Prueba: `NowStripSourcesScopeTest`.
 - Notificación en curso y silenciosa, ID 52, categoría «Insto · en curso» (`insto_live`). Si la categoría ya existe,
   Insto solo actualiza su nombre y su descripción: Android conserva la importancia y lo que la persona cambió.
 - El tiempo lo cuenta el cronómetro del sistema (`setWhen` + `setUsesChronometer`, con `setChronometerCountDown`

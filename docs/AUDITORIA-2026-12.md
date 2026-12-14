@@ -206,3 +206,95 @@ a 2.192 en esta etapa. El inventario final es de 2.884 casos JVM y Robolectric. 
 La instrumentación de Android y la medición del recorrido con micrófono, permisos del sistema, ChatGPT y Slack
 requieren un dispositivo. Las instrucciones administrativas para exigir los tres resultados en GitHub están
 documentadas en [protección de main](ANDROID-CI.md#protección-de-main).
+
+## Consolidación desde el PR #300 (`c957ae4`)
+
+Pedido: auditoría de punta a punta en siete etapas, sobre `c957ae4`. `main` no cambió desde esa referencia. Trabajo en
+el PR #301. Este apartado distingue lo **implementado y comprobado**, lo **auditado sin cambios** y lo **pendiente**.
+
+### Diagnóstico inicial y causa raíz de las regresiones (etapa 1)
+
+| PR | `test` | `advisory` | Fallas nuevas |
+| --- | --- | --- | --- |
+| #298 (`1ce9fbb`) | verde | rojo | 11 |
+| #299 (`ab8ed80`) | verde | rojo | 8 |
+| #300 (`255c63f`) | verde | rojo | 18 |
+
+Las clases: `FloatingEverydayRoutingTest`, `FloatingHybridRoutingTest`, `FloatingPhoneRoutingTest`,
+`FloatingScreenshotFlowTest` y `NativePhoneActionLifecycleTest` (cronómetro, volumen, contactos, permisos, linterna,
+navegación, audio conservado, captura descartada, entrega de reloj). El conjunto varía entre corridas y en local
+fallaron 12 de 37 con otro subconjunto: es una carrera, no contratos obsoletos.
+
+**Causa común.** Cada `store.data.first()` de `LearnedPhraseStore` pasa por el scope de IO propio de DataStore (un
+salto de hilo real, también con el valor ya cargado). #298 agregó `lookupCorrection` al camino de todo pedido; #300
+lo adelantó con `hasCorrection()` a antes de cuentas, catálogo, notas, recordatorios y clima, y la misma corrección se
+volvía a buscar en `corrected()`. En producción el panel esperaba otro hilo en cada pedido; en las pruebas con
+`StandardTestDispatcher`, `advanceUntilIdle()` volvía antes de esa continuación y el pedido quedaba en `SENDING`, sin
+completar la acción ni consumir el resultado. Es un defecto de producción (dependencia de un hilo de IO en el camino
+crítico), no de la infraestructura de pruebas: se corrigió el código y ninguna prueba cambió su expectativa.
+
+**CI.** `main` no tiene reglas (`gh api repos/ravacholin/Insto/rules/branches/main` → `[]`); los tres PR se fusionaron
+y se publicaron como release firmado con `advisory` en rojo. Un APK que compila no es una versión validada.
+
+### Cambios implementados y comprobados
+
+| Etapa | Cambio | Comprobación |
+| --- | --- | --- |
+| 1 | `LearnedPhraseStore` lee el último valor conocido de su DataStore, compartido por todas sus instancias y reemplazado al terminar cada escritura (`commit`), con tickets ordenados para que una escritura vieja no pise una nueva ni una lectura pise una escritura. Solo un arranque en frío lee DataStore. | Las 5 clases (37 casos): 12 fallas antes, 0 después, en dos corridas locales y en CI. `LearnedPhraseStoreTest` cubre dos instancias, respaldo restaurado, fusionado y borrado. |
+| 1 | Job `gate` en **Android release firmado** (`scripts/release-gate.sh`): exige checks, test y advisory en `success` para el PR que produjo el commit o una corrida manual sobre él. | Contra el repo real: bloquea `c957ae4`, deja pasar `0ee76fb`. `scripts/test-release-gate.sh` (8 casos) en `checks`. |
+| 1 | Las 5 clases que se rompieron pasan de `advisory` a `test` (`test-tiers.txt`). | Verdes en el PR #301 antes de promoverlas. |
+| 2 | Una búsqueda de corrección por turno: `routeTurn` la resuelve (`GeminiCoordinator.correctionFor`) y la interpretación aplica esa respuesta (`InterpretationRequest.resolvedCorrection`, atada al texto). | `CorrectionPrecedenceTest`: una búsqueda, la misma respuesta, otro texto busca la suya. |
+| 4 | `NowStripSources.reading` lee solo las fuentes pedidas: el seguimiento de Slack solo para «¿qué tengo puesto?», las notificaciones en curso solo reloj, modos y escenas (antes leían también pendientes, recordatorios, outbox y Slack en cada pasada), los ejemplos de la pill solo el reloj. | `NowStripSourcesScopeTest`, `NowStripSlackHiddenTest`, `LiveUpdate*Test`. |
+| 6 | `OmniremoteAliases.save`: un alias bajo un id que Omniremote ya no lista (dispositivo borrado y agregado de nuevo, el caso de la iMac) ya no bloquea; el rechazo nombra al dispositivo que lo tiene; con el archivo ilegible, guardar falla en vez de borrar los alias de los demás. | `OmniremoteAliasesTest` (4 casos), `OmniremoteLocalProviderTest`. |
+
+### Medición (`PillPipelineBenchmarkTest`)
+
+Nube de Claude Code, JVM 21 con Robolectric (SDK 36), 5 de calentamiento y 30 medidas; `correccion` mide 1.200
+búsquedas sobre un DataStore real en archivo con 40 correcciones (etapa nueva del benchmark). Dos corridas por
+commit, en secuencia, en la misma máquina:
+
+| Etapa | `c957ae4` mediana / p90 | este PR mediana / p90 |
+| --- | --- | --- |
+| `apertura` | 8,2–8,9 / 11,1–14,2 ms | 8,3 / 12,4–13,2 ms |
+| `interpretacion` (parser, sin cambios) | 28,5–38,5 / 40,7–56,3 ms | 32,7–40,0 / 48,0–62,0 ms |
+| `ejecucion` | 3,9–4,4 / 4,8–6,2 ms | 3,6–4,3 / 4,8–5,8 ms |
+| `correccion` | 0,11–0,20 / 0,20–0,39 ms | 0,11–0,12 / 0,25–0,28 ms |
+
+Lectura honesta: el parser no cambió y varió ±30 % entre corridas, así que estas cifras no muestran una diferencia de
+latencia. En una JVM ociosa el salto de hilo cuesta décimas de milisegundo; lo que se eliminó es la dependencia del
+hilo de IO de DataStore en el camino crítico (relevante con el teléfono cargado) y el no determinismo. Los objetivos
+del pedido (apertura caliente < 150 ms, interpretación local < 50 ms, corrección < 30 ms) **no se midieron en un
+teléfono**: las cifras de arriba son JVM y no se comparan con dispositivos.
+
+### Auditado sin cambios
+
+- `dismissFloatingAssistant()` ya no deja `RECORDING` al cerrar (`afterClose`): el riesgo anotado en la etapa 1
+  original está resuelto.
+- Omniremote, ejecución de órdenes: distingue `SENT`, `VERIFIED` y `UNCERTAIN`, no repite órdenes, verifica el estado
+  después con `GET_STATE` y recupera por id de ejecución. «El primer comando no responde y el segundo sí» depende del
+  canal de control y del dispositivo dormido: sin hardware no se pudo atribuir a Insto, y no se cambió nada a ciegas.
+
+### Pendiente (no implementado en este PR)
+
+Las etapas 3 (contrato único de estados y proyección de Actividad), 4.1–4.3 y 4.5 (reducción de `MainViewModel`,
+recomposiciones, apertura de la pill, Carbon), 5 (audio y desgrabador), 6.1–6.5 y 6.7 (contrato común de resultados,
+ChatGPT, Dot/Slack, WhatsApp, Spotify, capacidades locales) y 7 (arranque, persistencia, código muerto, laboratorio,
+Centro de salud) **no se auditaron a fondo ni se modificaron**. Cada una pide su PR sobre el `main` que resulte de
+este. Riesgos que quedan:
+
+- Un pedido en el primer instante de un arranque en frío todavía lee DataStore una vez (correcto, pero espera IO).
+- La puerta del release no impide fusionar: sigue faltando la regla de `main` (ver
+  [protección de main](ANDROID-CI.md#protección-de-main)), que solo puede configurar el dueño.
+
+### Validación manual en un teléfono
+
+1. **Corrección inmediata.** En Ajustes › Aprendizaje, enseñá «¿cuánto falta para que suene?» → Temporizador; sin cerrar
+   nada, decilo en la pill: tiene que responder el temporizador, sin IA. Borrala y repetilo: ya no se aplica.
+2. **Respaldo.** Restaurá un respaldo con frases enseñadas y probá una en la pill enseguida.
+3. **Alias de la iMac.** En Omniremote borrá y volvé a agregar la iMac; en Ajustes › Omniremote tocá «Comprobar
+   conexión» y guardá su alias anterior: se tiene que guardar. Con otro dispositivo que ya lo tenga, el aviso lo nombra.
+4. **Primer comando de Omniremote.** Con la TV o la iMac dormidas, «encendé la tele»: anotá si la pill dice «enviada»
+   o «incierta», si la TV enciende y cuánto tarda, y si un segundo intento era necesario. Con eso se puede atribuir la
+   causa al canal de control o a Wake-on-LAN.
+5. **Notificaciones en curso.** Con un temporizador, un modo y un pedido pendiente: la notificación muestra el
+   temporizador y «+N en curso» cuenta solo lo temporal, como antes.

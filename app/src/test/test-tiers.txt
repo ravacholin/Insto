@@ -39,3 +39,11 @@ blocking com/example/phone/WorkflowStoreTest
 # Stage 7: claiming a retained request must preserve its bytes and its execution identity.
 blocking com/example/phone/PendingRequestStoreTest
 blocking com/example/ui/PanelDictationDeliveryTest
+# 2026-12 (after PR #300): the flows that #298 to #300 broke in advisory while blocking stayed green. Local execution
+# (stopwatch, volume, torch), permissions and contact choice, the native action's lifecycle, the screenshot's privacy
+# and external hand-off now block. Their cause (a DataStore read per request) is in docs/AUDITORIA-2026-12.md.
+blocking com/example/FloatingPhoneRoutingTest
+blocking com/example/FloatingEverydayRoutingTest
+blocking com/example/FloatingHybridRoutingTest
+blocking com/example/FloatingScreenshotFlowTest
+blocking com/example/NativePhoneActionLifecycleTest

@@ -65,6 +65,27 @@ class CorrectionPrecedenceTest {
     assertNull(LocalCounters.peek()[LocalCounters.Key.LEARNING_APPLIED])
   }
 
+  @Test fun aTurnLooksTheCorrectionUpOnceAndTheInterpretationAppliesThatSameAnswer() = runTest {
+    var lookups = 0
+    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { error("No provider for a correction") }),
+      StructuredCommandExtractor { error("No extraction expected") }, online = { true },
+      lookupCorrection = { lookups++; LearnedCorrection.Internal(torch) })
+    val text = "Necesito un poco de luz acá"
+    val resolved = coordinator.correctionFor(InterpretationRequest(text))
+    assertEquals(1, lookups)
+    val result = coordinator.interpret(InterpretationRequest(text, resolvedCorrection = resolved), parser.parse(text))
+    assertEquals(InterpretationResult.Direct(torch, learned = true), result)
+    assertEquals("the interpretation reuses the turn's lookup", 1, lookups)
+    // A lookup that found nothing is an answer too: no second lookup, and no correction applied.
+    val none = ResolvedCorrection(text, null)
+    assertFalse(coordinator.interpret(InterpretationRequest(text, resolvedCorrection = none), parser.parse(text)) ==
+      InterpretationResult.Direct(torch, learned = true))
+    assertEquals(1, lookups)
+    // Made for other words, it is not this request's answer: the request looks up its own.
+    coordinator.interpret(InterpretationRequest("Prendé algo de luz", resolvedCorrection = none), parser.parse("Prendé algo de luz"))
+    assertEquals(2, lookups)
+  }
+
   @Test fun safetyNegationsConditionsAndMixedRequestsComeFirst() = runTest {
     for (text in listOf("No prendas la linterna", "Si llego tarde, prendé la linterna", "Suponete que prendo la linterna",
       "Prendé la linterna y preguntale a ChatGPT qué es la luz")) {

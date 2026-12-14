@@ -38,6 +38,7 @@ jobs:
           python3 -I scripts/test-summarize-android-tests.py
           bash scripts/test-test-sh.sh
           bash scripts/test-bootstrap-dev.sh
+          bash scripts/test-release-gate.sh
       - name: Verify vendored VAD library checksum
         run: |
           expected=$(grep -oE 'SHA-256: `[0-9a-f]{64}`' app/libs/README.md | grep -oE '[0-9a-f]{64}')

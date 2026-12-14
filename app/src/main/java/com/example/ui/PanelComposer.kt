@@ -82,7 +82,7 @@ internal class PanelComposer(
     viewModelScope.launch {
       val examples = withContext(audioDispatcher) {
         runCatching {
-          val timer = stripTimer ?: NowStripSources.read(app).any { it.kind == NowStrip.Kind.TIMER }
+          val timer = stripTimer ?: NowStripSources.read(app, sources = setOf(NowStrip.Source.CLOCK)).any { it.kind == NowStrip.Kind.TIMER }
           LiveExamples.build(LiveExamplesSources.read(app, learned, timer),
             exclude = shown + floatingState.value.habits.map { it.label })
         }.getOrDefault(LiveExamples.fallback)

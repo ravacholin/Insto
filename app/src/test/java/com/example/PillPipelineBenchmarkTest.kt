@@ -7,7 +7,9 @@ import com.example.audio.FloatingVoiceCapture
 import com.example.audio.RecordedAudio
 import com.example.audio.VoiceSessionPolicy
 import com.example.clock.LocalClockController
+import com.example.data.LearnedPhraseStore
 import com.example.data.emptyLearnedPhrasesForTest
+import com.example.phone.InterpretationRequest
 import com.example.phone.PhoneCommand
 import com.example.phone.PhoneCommandParser
 import com.example.phone.PhoneRoute
@@ -36,6 +38,8 @@ import org.robolectric.annotation.Config
  * - `apertura`: a new [MainViewModel] until the microphone records (what the pill does when it opens by voice).
  * - `interpretacion`: [PhoneCommandParser] on every text and turn of `gemini-es-corpus.json` (no network).
  * - `ejecucion`: Insto's own timer, started and cancelled through [LocalClockController] (persistence included).
+ * - `correccion`: the exact-correction lookup each request makes (2026-12), over a file-backed DataStore with 40
+ *   corrections; half the texts have one. Per lookup, as the panel calls it.
  *
  * The transcription is measured by [com.example.speech.LiveVoiceBenchmarkTest] (VAD traces and Live timings).
  * Same inputs and iterations every run; the counts are exact, the times are wall-clock on the JVM with Robolectric
@@ -118,6 +122,33 @@ class PillPipelineBenchmarkTest {
     assertEquals(WARMUP + RUNS, started)
     assertTrue(LocalClockController.timers(app).isEmpty())
     report("ejecucion", times, "accion=temporizador_iniciar_y_cancelar")
+  }
+
+  @Test fun correccion() {
+    val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.SupervisorJob())
+    val file = java.io.File(app.filesDir, "bench-${System.nanoTime()}.preferences_pb")
+    val store = LearnedPhraseStore(androidx.datastore.preferences.core.PreferenceDataStoreFactory.create(scope = scope) { file }, { false })
+    try {
+      val torch = PhoneCommand.Torch(true)
+      kotlinx.coroutines.runBlocking {
+        repeat(40) { i ->
+          val display = "Necesito luz en la habitación número $i"
+          assertTrue(store.teach(PhoneCommandParser.normalize(display), torch, display = display, correction = true))
+        }
+      }
+      val texts = List(20) { "Necesito luz en la habitación número ${it * 2}" } + List(20) { "Necesito luz en el pasillo $it" }
+      var found = 0
+      val times = measure(WARMUP * texts.size, RUNS * texts.size) {
+        val text = texts[found++ % texts.size]
+        kotlinx.coroutines.runBlocking { store.lookupCorrection(InterpretationRequest(text)) }
+      }
+      val hits = kotlinx.coroutines.runBlocking { texts.count { store.lookupCorrection(InterpretationRequest(it)) != null } }
+      assertEquals(20, hits)
+      report("correccion", times, "correcciones=40 aciertos_por_pasada=$hits")
+    } finally {
+      scope.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+      file.delete()
+    }
   }
 
   private companion object {

@@ -44,6 +44,14 @@ sealed interface LearnedCorrection {
 }
 
 /**
+ * 2026-12 audit: the correction lookup already made for this turn ([GeminiCoordinator.correctionFor]), [correction]
+ * null when there is none. The panel resolves it once, before its own capabilities, and the interpretation of the same
+ * words applies that answer instead of looking it up a second time. [text]: the words it answers; any other text
+ * looks up its own.
+ */
+data class ResolvedCorrection(val text: String, val correction: LearnedCorrection?)
+
+/**
  * A request as Insto interpreted it, to correct it later: [text] as said, the [target] it went to and, for the phone,
  * a [summary] of the action. Built from the phone's own records ([RoutedRequests], [PanelHistory] and [ActionTrace]);
  * nothing is kept here.

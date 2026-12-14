@@ -42,7 +42,7 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
 
   private val status = MutableStateFlow(Status())
   val loadState = status.asStateFlow()
-  private val refreshes = CoalescedRefresh(scope) { apply(load()) }
+  private val refreshes = CoalescedRefresh(scope) { apply(load(slackTracking = false)) }
   private var used = false
   /**
    * Every row of the last pass, requests followed in Slack included: the previous rows of [NowStrip.merge] and
@@ -52,8 +52,9 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
 
   fun refresh() = refreshes.request()
 
-  private suspend fun load(): NowStrip.Reading = withContext(Dispatchers.IO) {
-    runCatching { NowStripSources.reading(app) }.getOrElse { NowStrip.Reading(emptyList(), NowStrip.Source.entries.toSet()) }
+  /** [slackTracking]: only «¿qué tengo puesto?» says the requests followed in Slack; a refresh only draws ([NowStrip.visible]). */
+  private suspend fun load(slackTracking: Boolean): NowStrip.Reading = withContext(Dispatchers.IO) {
+    runCatching { NowStripSources.reading(app, slackTracking = slackTracking) }.getOrElse { NowStrip.Reading(emptyList(), NowStrip.Source.entries.toSet()) }
   }
 
   /** The rows after [reading], with each failed source's last valid ones; returns them all (the state draws [NowStrip.visible]). */
@@ -81,7 +82,7 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
   fun answer() {
     markUsed()
     refreshes.replace {
-      val reading = load()
+      val reading = load(slackTracking = true)
       val items = apply(reading)
       // What could not be read is said as such, never as «nothing»; a stale row is said as not updated.
       val spoken = NowStrip.spoken(items, System.currentTimeMillis(), failed = reading.failed)

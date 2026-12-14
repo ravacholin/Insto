@@ -83,8 +83,12 @@ internal class PanelInterpreter(
     if (!inWorkflow) learned.savePatternExample(request, command, result)
   }
 
-  /** 1.86.0: the person saved an exact correction for [text] ([GeminiCoordinator.hasCorrection]); local only. */
-  suspend fun hasCorrection(text: String): Boolean = coordinator.hasCorrection(InterpretationRequest(text))
+  /**
+   * 1.86.0: the exact correction the person saved for [text], if any ([GeminiCoordinator.correctionFor]); local only.
+   * Passed back to [forSession] for the same words, so the turn looks it up once.
+   */
+  suspend fun correctionFor(text: String): com.example.phone.ResolvedCorrection =
+    coordinator.correctionFor(InterpretationRequest(text))
 
   suspend fun interpret(request: InterpretationRequest, local: PhoneRoute, stage: (String) -> Unit = {}): InterpretationResult {
     val timings = currentCoroutineContext()[InterpretationTimings] ?: InterpretationTimings()
@@ -107,12 +111,16 @@ internal class PanelInterpreter(
   }
 
   suspend fun forSession(session: FloatingSessionController, state: MutableStateFlow<FloatingAssistantState>,
-    text: String, local: PhoneRoute, draft: com.example.phone.DraftPlan?): Reading {
+    text: String, local: PhoneRoute, draft: com.example.phone.DraftPlan?,
+    resolved: com.example.phone.ResolvedCorrection? = null): Reading {
     val id = session.generation
     session.lifecycle.transition(id, com.example.session.SessionState.INTERPRETING)
     session.deciding = true
     state.value = state.value.copy(mode = FloatingMode.SENDING, deciding = true, error = null)
-    val request = InterpretationRequest(text, draft, sourceContext = state.value.sourceContext)
+    // A lookup made without a draft or shared text answers only a request that still has neither.
+    val sourceContext = state.value.sourceContext
+    val request = InterpretationRequest(text, draft, sourceContext = sourceContext,
+      resolvedCorrection = resolved?.takeIf { draft == null && sourceContext == null })
     return try {
       val result = interpret(request, local) { stage ->
         if (session.lifecycle.isCurrent(id) && !session.paused) state.value = state.value.copy(status = stage)

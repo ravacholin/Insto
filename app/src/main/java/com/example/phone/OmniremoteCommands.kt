@@ -79,32 +79,41 @@ internal class OmniremoteAliases(context: Context) {
 
   fun read(): Map<String, List<String>> = synchronized(lock) {
     if (owner === app) cached?.let { return it }
-    val stored = try {
-      JSONObject(file.readFully().toString(Charsets.UTF_8))
-    } catch (_: java.io.FileNotFoundException) {
-      JSONObject()
-    } catch (_: Exception) {
-      return emptyMap()
-    }
-    val values = stored.keys().asSequence().mapNotNull { id ->
-      val aliases = stored.optJSONArray(id) ?: return@mapNotNull null
-      id to (0 until aliases.length()).mapNotNull { aliases.opt(it) as? String }
-    }.toMap()
+    val values = try { decode(stored()) } catch (_: Exception) { return emptyMap() }
     owner = app
     cached = values
     values
   }
 
-  fun save(id: String, input: String): List<String> = synchronized(lock) {
+  /**
+   * Saves [input] as the aliases of [id]. [registered]: the devices Omniremote lists now (id → label), when that list
+   * was read. An alias stays exclusive among registered devices; one left under an id Omniremote no longer lists (a
+   * device removed and added again gets a new id) resolves nothing ([OmniremoteCommands.resolve] reads only listed
+   * devices), so it no longer blocks the alias and is moved here. Without [registered] every stored id counts.
+   * A file that cannot be read is never replaced: saving then fails instead of erasing the other devices' aliases.
+   */
+  fun save(id: String, input: String, registered: Map<String, String>? = null): List<String> = synchronized(lock) {
     val aliases = input.split(',').map(String::trim).filter(String::isNotEmpty)
     require(aliases.size <= 12 && aliases.all { it.length <= 60 && aliasPattern.matches(it) }) {
       "Usá hasta 12 alias de 60 caracteres, separados por comas."
     }
     val names = aliases.distinctBy(OmniremoteCommands::key)
-    val stored = read().toMutableMap()
-    val otherKeys = stored.filterKeys { it != id }.values.flatten().mapTo(mutableSetOf(), OmniremoteCommands::key)
-    require(names.none { OmniremoteCommands.key(it) in otherKeys }) {
-      "Uno de esos alias ya está asignado a otro dispositivo."
+    val keys = names.mapTo(mutableSetOf(), OmniremoteCommands::key)
+    val stored = (if (owner === app) cached else null)?.toMutableMap() ?: try {
+      decode(stored()).toMutableMap()
+    } catch (error: java.io.IOException) { throw error } catch (error: Exception) {
+      throw java.io.IOException("Unreadable aliases", error)
+    }
+    val holder = stored.entries.firstOrNull { (other, values) ->
+      other != id && (registered == null || other in registered) && values.any { OmniremoteCommands.key(it) in keys }
+    }
+    require(holder == null) {
+      val label = holder?.key?.let { registered?.get(it) }
+      if (label != null) "Uno de esos alias ya está asignado a «$label»." else "Uno de esos alias ya está asignado a otro dispositivo."
+    }
+    if (registered != null) for (other in stored.keys.filter { it != id && it !in registered }) {
+      val kept = stored.getValue(other).filterNot { OmniremoteCommands.key(it) in keys }
+      if (kept.isEmpty()) stored.remove(other) else stored[other] = kept
     }
 
     if (names.isEmpty()) stored.remove(id) else stored[id] = names
@@ -121,6 +130,18 @@ internal class OmniremoteAliases(context: Context) {
     cached = stored.toMap()
     names
   }
+
+  /** The stored object; an absent file is empty. Throws when the file exists but cannot be read or parsed. */
+  private fun stored(): JSONObject = try {
+    JSONObject(file.readFully().toString(Charsets.UTF_8))
+  } catch (_: java.io.FileNotFoundException) {
+    JSONObject()
+  }
+
+  private fun decode(stored: JSONObject): Map<String, List<String>> = stored.keys().asSequence().mapNotNull { id ->
+    val aliases = stored.optJSONArray(id) ?: return@mapNotNull null
+    id to (0 until aliases.length()).mapNotNull { aliases.opt(it) as? String }
+  }.toMap()
 
   private companion object {
     val lock = Any()
