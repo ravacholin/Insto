@@ -34,6 +34,14 @@ aprendidos, hábitos ni memorias. `LabIsolationTest` falla si el paquete o la pa
   (verificación y respaldo) y avisa que consume cuota. Vale mientras la pantalla está abierta. Solo interpreta: una
   interpretación correcta no prueba que el teléfono lo ejecute bien.
 
+### Casos de enrutamiento (1.85.0)
+
+El Laboratorio de enrutamiento (Ajustes → Agente → Enrutamiento automático, ver
+[`ENRUTAMIENTO-SEMANTICO.md`](ENRUTAMIENTO-SEMANTICO.md)) guarda acá, solo cuando se lo pide, un caso con el destino
+esperado (primera etapa `laboratorio de enrutamiento`). Guardarlo no enseña nada. Su analizador, `RoutingLab`, vive en
+este paquete con las mismas reglas de aislamiento: lee lo aprendido solo a través de `SimulationReadings`, armadas
+fuera del paquete.
+
 ## Comparación y estados
 
 Se compara la decisión semántica (`LabDecision`: acción local, con confirmación, consulta, Instinct, rechazo,

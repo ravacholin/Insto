@@ -48,3 +48,21 @@ explicación respondidos en el teléfono), `ROUTE_PATTERN_SAVED` y `ROUTE_SPECUL
 respaldo evitadas en pedidos claramente externos). La apertura de ChatGPT se mide en `GeminiDiagnostics`
 (`route.chatgpt_open`). Son cifras del teléfono; nada de esto se mide ni se simula en las pruebas JVM.
 
+1.85.0: `ROUTE_MANUAL` (`route.manual`, pedidos entregados con un destino elegido en el selector) y
+`ROUTE_MANUAL_INSTO_REFUSED` (`route.manual_insto_refused`, pedidos externos que no se derivaron porque el selector
+decía Insto). Dentro del Laboratorio de enrutamiento (`Simulation.run`) ningún contador cambia.
+
+
+## Rendimiento de la pill (1.85.0)
+
+`PillPipelineBenchmarkTest` (`PILL_BENCH`), solo, en la misma máquina de la nube (4 CPU, JVM con Robolectric, n=30
+después del calentamiento), base `d21a90b` contra la rama con el selector y el laboratorio:
+
+| Etapa | Base: mediana / p90 (ms) | Después: mediana / p90 (ms) |
+| --- | --- | --- |
+| Apertura hasta grabar | 7,24 / 12,06 | 7,79 / 11,64 |
+| Interpretación local (131 textos) | 26,75 / 48,34 | 27,54 / 42,21 |
+| Temporizador (iniciar y cancelar) | 2,05 / 2,35 | 1,86 / 1,97 |
+
+Las diferencias están dentro del ruido de una corrida. El selector no hace trabajo al abrir (solo se compone) y el
+laboratorio no se arma hasta abrirlo en Ajustes. Son tiempos de JVM para comparar commits, no latencias del teléfono.
