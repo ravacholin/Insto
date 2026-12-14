@@ -270,6 +270,9 @@ del teléfono», que vuelve al texto sin autorizar ninguna acción.
 
 - Señales reales del árbol de Accesibilidad de ChatGPT después de enviar (burbuja del usuario, botón de detener) que
   usa `afterSend`; si la app las nombra distinto, el resultado queda «incierto», nunca «enviado».
+- Si la consulta ya aparece como mensaje en la conversación (ChatGPT la mandó solo o vació la caja después de
+  enviar lo que escribió Insto), el driver la da por entregada (`inConversation`) en vez de «no se pudo escribir»,
+  y no la vuelve a escribir. Falta confirmar en un teléfono qué hace ChatGPT con `EXTRA_TEXT`.
 - Continuación en el hilo de Slack del agente con un pedido real.
 - Etiqueta de destino y acción «Por qué fue ahí» con TalkBack, fuente grande y movimiento reducido.
 - «Actividad reciente» en pantallas chicas.
