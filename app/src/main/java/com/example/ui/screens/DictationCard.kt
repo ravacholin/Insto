@@ -134,14 +134,15 @@ internal object DictationReadout {
 }
 
 /**
- * Carbon Dictation (1.82.0): the transcriber as a writing instrument. On the panel (the pill and Insto Main) what has
- * been transcribed so far while the person speaks, and once the pencil (or «Terminar») ends it the whole text,
+ * Carbon Dictation (1.82.0): the transcriber as a writing instrument. In Insto Main (1.86.0: only there; the pill's
+ * pencil opens it, [com.example.ui.DictationHandoff]) what has been transcribed so far while the person speaks, and once the pencil (or «Terminar») ends it the whole text,
  * selectable, with «Editar», «IA», «Deshacer» after either, and where it goes.
  *
  * One column whose parts change by [DictationSurface]: a head (Carbon Alive's mark, what it is, the real state in mono
  * and the word count), the voice's trace while listening, the text (protagonist: in a well while it is captured, on
- * the plate once it is read), and only the controls the moment needs. In Insto Main ([expanded]) it takes the page
- * above the composer and the text has all of it; in the pill it is a plate nested in the slab.
+ * the plate once it is read), and only the controls the moment needs. It takes the page above the composer and the
+ * text has all of it. Editing or asking «IA» ([onWriting]), the composer steps aside so the keyboard leaves the field
+ * and the head's actions in sight.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -155,8 +156,8 @@ internal fun DictationCard(
   onUndo: () -> Unit = {},
   /** 1.79.0: where the finished text goes ([DictationController.Destination]). */
   onDestination: (DictationController.Destination) -> Unit = {},
-  /** 1.82.0: Insto Main's page: no plate of its own, bigger type, the text fills what the page gives. */
-  expanded: Boolean = false,
+  /** 1.86.0: the person is writing in the card (editing the text or an «IA» instruction), or stopped. */
+  onWriting: (Boolean) -> Unit = {},
 ) {
   val colors = MaterialTheme.colorScheme
   val done = state.phase == DictationController.Phase.DONE
@@ -173,6 +174,10 @@ internal fun DictationCard(
     if (state.rewriteError == null) { mode = DictationMode.SHOW; instruction = "" }
   }
   val surface = DictationSurface.of(state, mode)
+  val writing = surface == DictationSurface.EDIT || surface == DictationSurface.ASK
+  val writingNow by androidx.compose.runtime.rememberUpdatedState(onWriting)
+  LaunchedEffect(writing) { writingNow(writing) }
+  androidx.compose.runtime.DisposableEffect(Unit) { onDispose { writingNow(false) } }
   val reduced = rememberReducedMotion()
   // One scroll for the text in every mode but editing: changing mode keeps the reading position.
   val scroll = rememberScrollState()
@@ -187,16 +192,14 @@ internal fun DictationCard(
   }
   val activity = CarbonActivity.ofDictation(state)
   Column(
-    // In the pill: a plate nested in the slab (a choice's corners: 28 − 16). In Main: the page itself.
-    // In Main: a graphite plate on the matte page (a placa's corners), so its wells read as cut into it, as in the pill.
+    // Insto Main's page (1.86.0: the only one; the pill opens it): a graphite plate on the matte page (a placa's
+    // corners), so its wells read as cut into it.
     modifier.fillMaxWidth()
-      .then(if (expanded) Modifier.carbonPlate(InstoCarbon.card).padding(horizontal = InstoCarbon.Space.l,
-        vertical = InstoCarbon.Space.m)
-      else Modifier.carbonPlate(InstoCarbon.choice).padding(InstoCarbon.Space.l))
+      .carbonPlate(InstoCarbon.card).padding(horizontal = InstoCarbon.Space.l, vertical = InstoCarbon.Space.m)
       .testTag("overlay_dictation_card"),
     verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.m),
   ) {
-    DictationHead(state, activity, expanded, count = surface != DictationSurface.EDIT && surface != DictationSurface.ASK) {
+    DictationHead(state, activity, count = surface != DictationSurface.EDIT && surface != DictationSurface.ASK) {
       // Editing or asking «IA», the card's actions stay up here, always in sight: the panel may cut what is below.
       if (surface == DictationSurface.EDIT) {
         TextButton(onClick = { mode = DictationMode.SHOW },
@@ -225,16 +228,16 @@ internal fun DictationCard(
         expandFrom = Alignment.Top) + fadeIn(tween(InstoMotion.Medium)),
       exit = if (reduced) ExitTransition.None else shrinkVertically(tween(InstoMotion.Medium, easing = InstoMotion.Exit),
         shrinkTowards = Alignment.Top) + fadeOut(tween(InstoMotion.Short))) {
-      DictationTrace(listening = state.hearing, reduced = reduced, tall = expanded)
+      DictationTrace(listening = state.hearing, reduced = reduced)
     }
-    val textModifier = if (expanded) Modifier.weight(1f, fill = surface != DictationSurface.ASK) else Modifier
+    val textModifier = Modifier.weight(1f, fill = surface != DictationSurface.ASK)
     if (surface == DictationSurface.EDIT) {
       CarbonTextField(draft, { draft = it },
-        textStyle = readingStyle(expanded, capture = false),
+        textStyle = readingStyle(capture = false),
         modifier = textModifier.fillMaxWidth()
-          .heightIn(min = 120.dp, max = if (expanded) androidx.compose.ui.unit.Dp.Unspecified else 260.dp)
+          .heightIn(min = 120.dp)
           .testTag("overlay_dictation_edit_field"))
-    } else DictationText(state, surface, scroll, expanded, reduced, textModifier)
+    } else DictationText(state, surface, scroll, reduced, textModifier)
     DictationNotes(state)
     if (surface == DictationSurface.ASK) {
       Column(verticalArrangement = Arrangement.spacedBy(InstoCarbon.Space.s)) {
@@ -286,15 +289,14 @@ internal fun DictationCard(
  */
 @Composable
 private fun DictationHead(
-  state: DictationController.State, activity: CarbonActivity, expanded: Boolean,
+  state: DictationController.State, activity: CarbonActivity,
   /** Editing or asking, the head holds the actions and the count steps aside, so the state still reads whole. */
   count: Boolean,
   actions: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit,
 ) {
   val title = state.replyTo?.let { stringResource(R.string.dictation_reply_title, it) } ?: stringResource(R.string.dictation_title)
   val words = DictationReadout.words(state.text)
-  Column(Modifier.fillMaxWidth().then(if (expanded) Modifier.carbonRule() else Modifier)
-    .padding(bottom = if (expanded) InstoCarbon.Space.s else 0.dp)) {
+  Column(Modifier.fillMaxWidth().carbonRule().padding(bottom = InstoCarbon.Space.s)) {
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
       Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
         if (activity == CarbonActivity.AVAILABLE) Icon(Icons.Filled.Edit, null, tint = InstoCarbon.Content.secondary,
@@ -349,24 +351,19 @@ private object InstoCarbonDigits {
  * in Ash. Reduced motion: still bars on the current level. Decorative for TalkBack (the head says the state).
  */
 @Composable
-private fun DictationTrace(listening: Boolean, reduced: Boolean, tall: Boolean) {
+private fun DictationTrace(listening: Boolean, reduced: Boolean) {
   val level = LocalFloatingLevel.current
   val clock = com.example.ui.components.rememberVoiceWaveClock(capturing = true, reduced = reduced) { level?.value ?: 0f }
   val ink by animateFloatAsState(if (listening) 1f else 0f, tween(InstoMotion.Medium), label = "dictation_trace_ink")
   com.example.ui.components.VoiceWave(clock, { level?.value ?: 0f },
     androidx.compose.ui.graphics.lerp(InstoCarbon.Content.tertiary, InstoCarbon.Content.primary, ink),
-    Modifier.fillMaxWidth().height(if (tall) 40.dp else 28.dp).testTag("overlay_dictation_trace"))
+    Modifier.fillMaxWidth().height(40.dp).testTag("overlay_dictation_trace"))
 }
 
 /** The reading type: larger while captured (the words arrive and are read at a glance), editorial once finished. */
 @Composable
-private fun readingStyle(expanded: Boolean, capture: Boolean): TextStyle {
-  val size = when {
-    expanded && capture -> 22f
-    expanded -> 19f
-    capture -> 19f
-    else -> 17f
-  }
+private fun readingStyle(capture: Boolean): TextStyle {
+  val size = if (capture) 22f else 19f
   return MaterialTheme.typography.bodyLarge.copy(fontSize = size.sp, lineHeight = (size * 1.5f).sp,
     fontWeight = if (capture) FontWeight.Medium else FontWeight.Normal, letterSpacing = (-size * 0.01f).sp)
 }
@@ -380,7 +377,7 @@ private fun readingStyle(expanded: Boolean, capture: Boolean): TextStyle {
 @Composable
 private fun DictationText(
   state: DictationController.State, surface: DictationSurface, scroll: androidx.compose.foundation.ScrollState,
-  expanded: Boolean, reduced: Boolean, modifier: Modifier,
+  reduced: Boolean, modifier: Modifier,
 ) {
   val done = state.phase == DictationController.Phase.DONE
   val capture = surface == DictationSurface.CAPTURE
@@ -406,22 +403,16 @@ private fun DictationText(
   }
   var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
   val head = InstoCarbon.Content.primary
-  val maxHeight = when {
-    expanded -> androidx.compose.ui.unit.Dp.Unspecified
-    surface == DictationSurface.ASK -> 96.dp
-    capture -> 220.dp
-    else -> 280.dp
-  }
   Box(modifier.fillMaxWidth()) {
     // The well, faded rather than swapped: the text inside never moves.
     Box(Modifier.matchParentSize().graphicsLayer { alpha = well }.carbonWell(InstoCarbon.field))
     SelectionContainer {
       Text(
         shown,
-        style = readingStyle(expanded, capture),
+        style = readingStyle(capture),
         color = if (empty) InstoCarbon.Content.tertiary else InstoCarbon.Content.primary,
         onTextLayout = { layout = it },
-        modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight)
+        modifier = Modifier.fillMaxWidth()
           .verticalScroll(scroll)
           // The same inset in and out of the well: the words never move when the dictation ends.
           .padding(horizontal = InstoCarbon.Space.l, vertical = InstoCarbon.Space.m)

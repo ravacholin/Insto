@@ -341,6 +341,9 @@ fun AssistOverlayScreen(
   val phase = assistPhase(state)
   // 1.82.0 (Carbon Dictation): a dictation on screen. In Insto Main it takes the page above the composer.
   val dictationShown = dictation.phase != com.example.speech.DictationController.Phase.OFF || dictation.error != null
+  // 1.86.0: editing the dictation or writing an «IA» instruction in Insto Main, the composer steps aside: the keyboard
+  // then sits under the card, whose head keeps «Guardar» or «Aplicar» in sight (no fixed heights, only the IME inset).
+  var dictationWriting by remember { mutableStateOf(false) }
   // 1.78.0, Carbon Alive: the same phase, told apart where it matters: sending to the agent is not executing, and a
   // result is confirmed, unconfirmed or failed by its card's verdict. Read from what the state already says.
   val activity = carbonActivity(state, phase)
@@ -373,6 +376,7 @@ fun AssistOverlayScreen(
 
   // The panel rises from the bottom edge and settles: one curve, no bounce.
   val full = layout == PanelLayout.FULL
+  val composerAside = full && dictationShown && dictationWriting
   // 1.63.0: a handoff continues the stretch in the next window.
   val handoffEntrance = remember { motion?.arrivingFromHandoff == true }
   val arrival = motion?.arrivalTarget
@@ -575,7 +579,7 @@ fun AssistOverlayScreen(
           if (dictating) Column(Modifier.fillMaxSize().padding(top = 4.dp)) {
             DictationCard(dictation, onFinish = onDictation, onClose = onCloseDictation, onEdit = onEditDictation,
               onRewrite = onRewriteDictation, onUndo = onUndoDictation, onDestination = onDictationDestination,
-              expanded = true, modifier = Modifier.weight(1f))
+              onWriting = { dictationWriting = it }, modifier = Modifier.weight(1f))
           } else Column(Modifier.fillMaxSize()) { fullContent() }
         }
         val contentScroll = rememberScrollState()
@@ -872,7 +876,7 @@ fun AssistOverlayScreen(
         val dockSweep = rememberDockSweep(full && activity.loops && activity != com.example.ui.CarbonActivity.AWAITING,
           calm = reducedMotion || !com.example.ui.theme.rememberMotionProfile().loops)
         val dockLit = full && (textFocused || activity == com.example.ui.CarbonActivity.AWAITING)
-        Column(
+        if (!composerAside) Column(
           if (full) Modifier.drawBehind {
             // Out to the screen's edges and down under the navigation bar; the panel's own clip trims it.
             val side = 16.dp.toPx()
@@ -969,10 +973,7 @@ fun AssistOverlayScreen(
             }
           }
 
-          if (dictationShown && !full) {
-            DictationCard(dictation, onFinish = onDictation, onClose = onCloseDictation, onEdit = onEditDictation,
-              onRewrite = onRewriteDictation, onUndo = onUndoDictation, onDestination = onDictationDestination)
-          }
+          // 1.86.0: the pill draws no dictation: its pencil opens Insto Main's transcriber ([AssistSurfaceHost.openDictation]).
           InputRow(
             modifier = Modifier.block(2),
             state = state,

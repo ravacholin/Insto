@@ -118,6 +118,15 @@ class MainViewModel @JvmOverloads constructor(
   val dictation: StateFlow<com.example.speech.DictationController.State> = dictationController.state
   fun toggleDictation() = dictationDelivery.toggle(::discardFloatingCapture, answerSpeech::stop)
 
+  /** 1.86.0: an order from the pill's pencil waiting for Insto Main ([DictationHandoff]). */
+  val dictationHandoff: StateFlow<DictationHandoff.Order?> get() = dictationDelivery.handoff.pending
+  fun receiveDictationHandoff(order: DictationHandoff.Order) = dictationDelivery.handoff.arrive(order)
+  fun consumeDictationHandoff(microphoneAllowed: Boolean) =
+    dictationDelivery.consumeHandoff(microphoneAllowed, ::discardFloatingCapture, answerSpeech::stop)
+  fun dictationPermissionResult(granted: Boolean) =
+    dictationDelivery.afterPermission(granted, ::discardFloatingCapture, answerSpeech::stop)
+  fun dictationHandoffFailed() = dictationDelivery.handoffFailed()
+
   /** «Cerrar» or «Descartar» on the dictation: its text goes. */
   fun closeDictation() { dictationDelivery.clear(); dictationController.close() }
 
@@ -1820,14 +1829,12 @@ class MainViewModel @JvmOverloads constructor(
     }
 
   /**
-   * «Ampliar» towards Inicio: whatever the microphone was capturing in the pill (a listening, a recording, a
-   * dictation) is discarded, never transcribed nor sent, and Inicio opens quiet: recording again takes the microphone.
-   * A request already transcribing or deciding, a typed text, a card or kept audio go on as they are.
+   * «Ampliar» towards Inicio: whatever the panel's microphone was capturing in the pill (a listening, a recording) is
+   * discarded, never transcribed nor sent, and Inicio opens quiet: recording again takes the microphone. A request
+   * already transcribing or deciding, a typed text, a card or kept audio go on as they are. 1.86.0: a dictation is
+   * not the panel's capture: it belongs to Insto Main's transcriber, which goes on with it as it is.
    */
-  fun discardCaptureForExpand() {
-    dictationController.close()
-    discardFloatingCapture()
-  }
+  fun discardCaptureForExpand() = discardFloatingCapture()
 
   private fun discardFloatingCapture() = capturePanel.discardActive {
     followUpExcluded = true
@@ -1876,7 +1883,9 @@ class MainViewModel @JvmOverloads constructor(
    */
   fun dismissFloatingAssistant(endOperationalContext: Boolean = true) {
     val previousMode = floatingState.value.mode
-    if (endOperationalContext || dictationController.active) closeDictation() else dictationDelivery.clear()
+    // 1.86.0: the dictation is Insto Main's: closing the assistant ends one still listening (never a microphone left
+    // open), and a finished text waits there to be read.
+    if (dictationController.active) closeDictation() else dictationDelivery.clear()
     if (endOperationalContext) {
       operationalContext.clear()
       correctable.clear()
