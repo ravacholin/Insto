@@ -559,3 +559,14 @@ repetición, opciones) ya pasa por `RequestRoutingCoordinator` y tiene pruebas e
 **Pendiente de la Fase 3:** `routeTurn` todavía encadena en la interfaz los paneles locales (notas, rutinas, catálogo,
 dictado). Moverlos es una refactorización grande. Pide su propia etapa, con `PillPipelineBenchmarkTest` antes y
 después.
+
+## Programa de consolidación: etapa 7, la reformulación conserva el destino elegido (Fase 3)
+
+Mismo defecto que la repregunta de la etapa 6, pero con efecto visible. Con «Insto» elegido en el selector, «No,
+mejor buscá Córdoba» abría la búsqueda web de ChatGPT. La reformulación volvía a enrutar el turno como `AUTO`, y
+`openChatGptSearch` sale del teléfono antes del control del cierre del turno.
+
+- `routeTurn` ya no tiene valor por defecto para `chosen`: cada reentrada (repregunta, reformulación) tiene que
+  pasarlo, y el compilador lo exige.
+- Prueba: `FloatingAvailabilityRegressionTest.aRectifiedSearchChosenForInstoStaysOnThePhone` (Robolectric, nivel
+  informativo). Con la llamada anterior (`AUTO`) falla, porque se abre `https://chatgpt.com/…`. Con el arreglo pasa.
