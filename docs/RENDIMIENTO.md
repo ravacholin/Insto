@@ -17,12 +17,12 @@ Un emulador sirve para comprobar que los recorridos andan, no para medir: sus ti
 
 | Operación | Objetivo | Cómo se mide | Estado |
 | --- | --- | --- | --- |
-| Apertura caliente de la pill | 150 ms | `StartupBenchmarks.pillWarm` (`timeToInitialDisplayMs`) | sin medir |
-| Inicio de grabación | 200 ms | `VoiceLatency` (Centro de salud) | sin medir en un teléfono |
+| Apertura caliente de la pill | 150 ms | Centro de salud › Métricas y registros › «Apertura del asistente»; opcional: `StartupBenchmarks.pillWarm` | sin medir |
+| Inicio de grabación | 200 ms | Centro de salud › «Micrófono disponible» | sin medir en un teléfono |
 | Interpretación local | 50 ms | `PillPipelineBenchmarkTest.interpretacion` (JVM: ~0,23 ms por texto) | JVM solamente |
 | Consulta de aprendizaje en memoria | 10 ms | `PillPipelineBenchmarkTest.correccion` (JVM: 0,11–0,20 ms) | JVM solamente |
 | Despacho local sencillo | 100 ms | `PillPipelineBenchmarkTest.ejecucion` (JVM: 2–4 ms) | JVM solamente |
-| Apertura caliente de Main | 500 ms | `StartupBenchmarks.mainWarm` | sin medir |
+| Apertura caliente de Main | 500 ms | Centro de salud › «Apertura de Inicio»; opcional: `StartupBenchmarks.mainWarm` | sin medir |
 
 Se registran p50, p90, p95 y p99 cuando hay muestras suficientes; Macrobenchmark los informa con 15 repeticiones.
 
@@ -30,7 +30,9 @@ Se registran p50, p90, p95 y p99 cuando hay muestras suficientes; Macrobenchmark
 
 - **`app`, tipo de build `benchmark`:** el mismo R8 y los mismos recursos que release. Lo hace `profileable` un
   manifiesto propio (`app/src/benchmark/AndroidManifest.xml`) y se firma con la clave debug para instalarlo sin
-  la clave de subida. No se distribuye: el release sigue siendo `assembleRelease`.
+  la clave de subida. Tiene **su propio id** (`com.aistudio.pingassist.qvrtkm.benchmark`) y se llama «Insto
+  medición». Se instala al lado de tu Insto sin reemplazarlo ni tocar sus datos. No se distribuye: el release
+  sigue siendo `assembleRelease`.
 - **`:benchmark`, módulo `com.android.test`:**
   - `StartupBenchmarks` mide Main y la pill, en frío sin perfil, en frío con perfil y en caliente.
   - `BaselineProfileGenerator` recorre los mismos dos caminos.
@@ -39,15 +41,21 @@ Se registran p50, p90, p95 y p99 cuando hay muestras suficientes; Macrobenchmark
   y proveedores. **No cubre Main** (`MainActivity`, Inicio). Se reemplaza por el generado solo después de que la
   comparación en el mismo teléfono muestre el beneficio.
 
-### Cómo medir en tu teléfono
+### Medición sin computadora (la principal)
+
+Insto ya registra en el teléfono, durante el uso normal, la mediana y el p95 por día de cada etapa: apertura de la
+pill y de Inicio, micrófono, transcripción, interpretación, despacho y verificación. Están en Centro de salud ›
+Métricas y registros. Una captura de esa sección después de uno o dos días de uso alcanza para llenar la tabla.
+
+### Cómo medir con Macrobenchmark (opcional, requiere una computadora)
 
 1. Activá la depuración USB y conectá el teléfono (Android 13 o posterior). En la computadora, desde el repositorio:
    ```
    scripts/test.sh gradle :benchmark:connectedBenchmarkAndroidTest \
      -Pandroid.testInstrumentationRunnerArguments.class=com.example.benchmark.StartupBenchmarks
    ```
-   Instala la versión `benchmark` de Insto (convive con la tuya solo si la desinstalás antes: es el mismo id con otra
-   firma; hacé un respaldo antes).
+   Instala «Insto medición» al lado de tu Insto, que no cambia. Mide una instalación sin configurar: sin claves, sin
+   permisos y sin datos. Es una medición de la apertura, no de los proveedores.
 2. Los resultados quedan en `benchmark/build/outputs/connected_android_test_additional_output/`, en JSON. Copiá
    las medianas y los p90 a la tabla de presupuestos de arriba, con el modelo del teléfono y la versión de Android.
 3. Para generar el perfil:
@@ -58,6 +66,8 @@ Se registran p50, p90, p95 y p99 cuando hay muestras suficientes; Macrobenchmark
    Reemplazá `app/src/main/baseline-prof.txt` por el archivo `*-baseline-prof.txt` generado. Volvé a correr el paso 1
    y quedate con el perfil nuevo solo si `…ColdWithProfile` mejora contra `…ColdWithoutProfile` y contra la medición
    anterior.
+
+Al terminar podés desinstalar «Insto medición» desde Ajustes del teléfono.
 
 ## Pendiente
 

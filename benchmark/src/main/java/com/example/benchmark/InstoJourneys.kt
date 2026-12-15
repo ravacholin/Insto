@@ -5,8 +5,11 @@ import androidx.benchmark.macro.MacrobenchmarkScope
 
 /** The measured app and the two frequent entries of docs/RENDIMIENTO.md: Main from the launcher and the pill. */
 internal object InstoJourneys {
-  /** The application id of :app (also its benchmark build: no suffix). */
-  const val TARGET = "com.aistudio.pingassist.qvrtkm"
+  /**
+   * The application id of :app's benchmark build: its own suffix, so it installs beside the owner's Insto (same id,
+   * another signature) without replacing it.
+   */
+  const val TARGET = "com.aistudio.pingassist.qvrtkm.benchmark"
 
   /** Insto Main, as the launcher opens it. */
   fun MacrobenchmarkScope.openMain() {

@@ -60,8 +60,10 @@ android {
     // Phase 2 (docs/RENDIMIENTO.md): the release build as Macrobenchmark measures it. Same R8 and resources as
     // release, profileable from the shell (src/benchmark/AndroidManifest.xml), signed with the debug key so it installs
     // on a test phone without the upload key. Never distributed: the release workflow builds assembleRelease only.
+    // Its own id («….benchmark», named «Insto medición»): it installs beside the owner's Insto without touching it.
     create("benchmark") {
       initWith(getByName("release"))
+      applicationIdSuffix = ".benchmark"
       signingConfig = signingConfigs.getByName("debugConfig")
       matchingFallbacks += listOf("release")
       isDebuggable = false

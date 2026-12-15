@@ -510,7 +510,7 @@ agrega la infraestructura y no informa ninguna cifra de teléfono.
 
 | Hecho | Comprobado |
 | --- | --- |
-| Tipo de build `benchmark` en `app`: R8 como release, `profileable` en su propio manifiesto, firmado con la clave debug. | `:app:assembleBenchmark` compila y pasa `lintVitalBenchmark`; el APK lleva `assets/dexopt/baseline.prof` (11,7 KB). |
+| Tipo de build `benchmark` en `app`: R8 como release, `profileable` en su propio manifiesto, firmado con la clave debug, con su propio id (`….benchmark`, «Insto medición») para instalarse al lado del Insto del dueño. | `:app:assembleBenchmark` compila y pasa `lintVitalBenchmark`; el APK lleva `assets/dexopt/baseline.prof` (11,7 KB). |
 | Módulo `:benchmark` (`com.android.test`, Macrobenchmark 1.5.0): `StartupBenchmarks` (Main y pill, frío sin perfil y con perfil, caliente) y `BaselineProfileGenerator`. | `:benchmark:assembleBenchmark` compila. No se ejecutó: requiere un dispositivo. |
 | Guía de medición, separación de entornos y presupuestos: [RENDIMIENTO.md](RENDIMIENTO.md). | — |
 

@@ -2,6 +2,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Starting the pill and Main of the measured app, from this self-instrumenting test. -->
     <queries>
-        <package android:name="com.aistudio.pingassist.qvrtkm" />
+        <package android:name="com.aistudio.pingassist.qvrtkm.benchmark" />
     </queries>
 </manifest>

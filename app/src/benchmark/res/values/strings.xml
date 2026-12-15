@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the benchmark build: told apart from the owner's Insto in the launcher and in Settings. -->
+<resources>
+    <string name="app_name">Insto medición</string>
+</resources>
