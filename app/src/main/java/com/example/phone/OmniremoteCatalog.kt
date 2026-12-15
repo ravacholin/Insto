@@ -28,6 +28,14 @@ internal class OmniremoteCatalog(private val generation: () -> Long) {
   private val devices = LinkedHashMap<Long, Entry>()
   private val reads = mutableMapOf<Long, CompletableFuture<Device?>>()
 
+  /**
+   * Names and rooms of the last catalogue read in this process, whatever its age. Only a hint for whether a spoken
+   * name may be a device worth asking Omniremote about: never used to authorize or address an order.
+   */
+  @Volatile private var names: Set<String>? = null
+
+  fun knownNames(): Set<String>? = names
+
   val hits = AtomicLong()
   val misses = AtomicLong()
   val shared = AtomicLong()
@@ -106,6 +114,7 @@ internal class OmniremoteCatalog(private val generation: () -> Long) {
         if (result.size <= MAX_ENTRIES) {
           rows = result
           loadedAt = now()
+          names = result.flatMapTo(hashSetOf()) { listOf(it.name, it.room) }
           val present = result.mapTo(hashSetOf(), Device::id)
           devices.keys.removeAll { "omniremote:$it" !in present }
         }
@@ -196,6 +205,7 @@ internal class OmniremoteCatalog(private val generation: () -> Long) {
     discovery = null
     reads.clear()
     evidence = null
+    names = null
   }
 
   private fun <T> await(flight: CompletableFuture<T>, deadline: Long): T = try {

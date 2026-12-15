@@ -62,7 +62,8 @@ object CommandEditor {
   /** Omniremote: the capability's own parameters besides the device (a number within its bounds, or on/off). */
   private fun omniremoteFields(command: PhoneCommand.Platform): List<Field> = runCatching {
     val (spec, params) = InstinctCapabilities.platform(command)
-    spec.parameters.fields.filterKeys { it != "device" }.mapNotNull { (key, rule) ->
+    // An optional parameter the order does not carry («subí el volumen», without points) is not offered.
+    spec.parameters.fields.filterKeys { it != "device" && (it in spec.parameters.required || params.has(it)) }.mapNotNull { (key, rule) ->
       when (rule.kind) {
         "integer" -> Field(key, label(key), params.opt(key)?.toString().orEmpty(), Kind.NUMBER, rule.min, rule.max)
         "boolean" -> Field(key, label(key), params.optBoolean(key).toString(), Kind.SWITCH)
@@ -75,6 +76,7 @@ object CommandEditor {
     "percent" -> "Volumen (%)"
     "on" -> "Encendido"
     "muted" -> "Silenciado"
+    "points" -> "Puntos"
     else -> key
   }
 

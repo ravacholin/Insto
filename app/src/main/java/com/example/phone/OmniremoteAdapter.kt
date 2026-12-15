@@ -6,10 +6,22 @@ import org.json.JSONObject
 /** Control of registered Omniremote devices through an authorized provider. */
 internal class OmniremoteAdapter(private val providers: List<Provider> = emptyList()) : InstinctCapabilityAdapter {
   enum class Transport { LOCAL_API, APP_FUNCTION, ANDROID_INTENT }
-  enum class Control(val capability: String, val label: String) {
+  /**
+   * What an operation is (docs/OMNIREMOTE-MAC.md): an absolute [SETTING] Insto can read back, a read-only [QUERY], a
+   * one-off [ACTION] with no state to compare, or a [MEDIA] key directed at one source on a Mac.
+   */
+  enum class Kind { SETTING, QUERY, ACTION, MEDIA }
+
+  enum class Control(val capability: String, val label: String, val kind: Kind = Kind.SETTING) {
     POWER("omniremote_power", "Encendido y apagado"),
     VOLUME("omniremote_volume", "Volumen"),
     MUTE("omniremote_mute", "Silencio"),
+    VOLUME_STEP("omniremote_volume_step", "Subir y bajar el volumen", Kind.ACTION),
+    STATE("omniremote_state", "Consultar volumen, silencio y conexión", Kind.QUERY),
+    MEDIA("omniremote_media", "Spotify y YouTube: reproducir, pausar, pistas y mostrar", Kind.MEDIA),
+    MEDIA_QUERY("omniremote_media_query", "Consultar reproductores abiertos", Kind.QUERY),
+    OPEN_LINK("omniremote_open_link", "Abrir enlaces", Kind.ACTION),
+    DISPLAY_SLEEP("omniremote_display_sleep", "Dormir la pantalla", Kind.ACTION),
   }
 
   sealed interface Setting {
@@ -36,8 +48,14 @@ internal class OmniremoteAdapter(private val providers: List<Provider> = emptyLi
     val name: String = "",
     val room: String = "",
     val stateFields: Set<String> = emptySet(),
+    /** Omniremote's device type (`ANDROID_TV`, `SAMSUNG_TIZEN`, `MACOS`); empty when not reported. */
+    val type: String = "",
+    /** The commands and keys `getDevice` announced: what Insto may send, nothing assumed. */
+    val commands: Set<String> = emptySet(),
+    val keys: Set<String> = emptySet(),
   ) {
     val label: String get() = listOf(name, room).filter(String::isNotBlank).distinct().joinToString(" · ").ifEmpty { id }
+    val isMac: Boolean get() = type == "MACOS"
   }
 
   interface Provider {
@@ -49,6 +67,13 @@ internal class OmniremoteAdapter(private val providers: List<Provider> = emptyLi
     /** Compare the current state through the same authorized provider. Null means it could not be observed. */
     fun read(context: Context, id: String, control: Control): Setting?
     fun recover(context: Context, id: String, control: Control, executionId: String): Setting? = read(context, id, control)
+    /** A query, action or media key ([Kind] other than [Kind.SETTING]). Never retried by the adapter. */
+    fun operate(context: Context, id: String, control: Control, params: JSONObject, executionId: String,
+      canDispatch: () -> Boolean): PhoneActionResult =
+      PhoneActionResult("El dispositivo no admite este control en Omniremote.", outcome = PhoneActionOutcome.REJECTED,
+        healthCode = HealthCode.UNSUPPORTED.name)
+    /** The receipt of an action already sent under [executionId], when it proves the result; null otherwise. */
+    fun recoverOperation(context: Context, id: String, control: Control, executionId: String): PhoneActionResult? = null
   }
 
   class DiscoveryFailure(message: String, val health: HealthCode = HealthCode.PROVIDER_DOWN) : Exception(message)
@@ -116,6 +141,13 @@ internal class OmniremoteAdapter(private val providers: List<Provider> = emptyLi
     allowMuteKey: Boolean = false, canDispatch: () -> Boolean): PhoneActionResult {
     val control = control(spec.id)
     val id = params.getString("device")
+    if (control.kind != Kind.SETTING) {
+      val provider = providers.singleOrNull() as? OmniremoteLocalProvider ?: candidates(context, control, id).let { found ->
+        found.entries.firstOrNull()?.first
+          ?: return PhoneActionResult(found.reason, outcome = PhoneActionOutcome.REJECTED, healthCode = found.health.name)
+      }
+      return provider.operate(context, id, control, params, executionId, canDispatch)
+    }
     val setting = setting(control, params)
     val local = providers.singleOrNull() as? OmniremoteLocalProvider
     if (local != null) {
@@ -140,6 +172,9 @@ internal class OmniremoteAdapter(private val providers: List<Provider> = emptyLi
     val id = params.getString("device")
     val provider = providers.singleOrNull() as? OmniremoteLocalProvider
       ?: candidates(context, control, id).entries.firstOrNull()?.first ?: return null
+    // A query has nothing to recover; an action is proven only by the receipt of its own execution ID.
+    if (control.kind == Kind.QUERY) return null
+    if (control.kind != Kind.SETTING) return runCatching { provider.recoverOperation(context, id, control, executionId) }.getOrNull()
     return verified().takeIf {
       setting(control, params).matches(runCatching { provider.recover(context, id, control, executionId) }.getOrNull())
     }
@@ -151,6 +186,7 @@ internal class OmniremoteAdapter(private val providers: List<Provider> = emptyLi
     Control.POWER -> Setting.Power(params.getBoolean("on"))
     Control.VOLUME -> Setting.Volume(params.getInt("percent"))
     Control.MUTE -> Setting.Mute(params.getBoolean("muted"))
+    else -> throw IllegalArgumentException("${control.name} no es un ajuste")
   }
 
   private fun verified() = PhoneActionResult("Omniremote confirmó el cambio.", verifiedLocally = true)

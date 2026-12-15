@@ -578,6 +578,171 @@ class OmniremoteLocalProviderTest {
     println("OMNIREMOTE_PERF orders=12 binds=${context.binds} queries=$queries transactions=$transactions p50_us=${times[5]} p95_us=${times[11]}")
   }
 
+  // ---- Mac control (docs/OMNIREMOTE-MAC.md) ----
+
+  private fun useMac() {
+    remote.device = ::macDevice
+    remote.macIds = setOf(ID)
+  }
+
+  private fun route(text: String, shared: String? = null, local: Boolean = false) =
+    OmniremoteCommands.resolve(context, requireNotNull(OmniremoteCommands.parse(text)) { text }, shared, local)
+
+  private fun run(text: String, id: String, shared: String? = null): PhoneActionResult {
+    val command = (route(text, shared) as PhoneRoute.Local).command as PhoneCommand.Platform
+    return InstinctDeviceCapabilities.execute(context, command, id, foreground = true)
+  }
+
+  private fun keys() = remote.requests.filter { it.command == "MAC_MEDIA_KEY" }
+
+  @Test fun macMediaPausesTheSourceThatPlaysAndNeverAppleMusic() = offMain {
+    useMac()
+    remote.mac.source("app:com.apple.Music:1", "MUSIC", "PLAYING")
+    remote.mac.source("app:com.spotify.client:2", "SPOTIFY", "PAUSED")
+    remote.mac.source("chrome:1:7", "SPOTIFY_WEB", "PLAYING")
+    val paused = run("Pausá Spotify en la iMac", "mac-pause")
+    assertTrue(paused.message, paused.verifiedLocally)
+    assertEquals("""{"sourceId":"chrome:1:7","key":"PAUSE"}""", keys().single().arguments)
+    // Without a player: the only compatible source that plays now is none, Apple Music is never a candidate.
+    val generic = run("Pausá la música en la iMac", "mac-generic")
+    assertEquals(PhoneActionOutcome.NEEDS_INPUT, generic.outcome)
+    assertEquals(1, keys().size)
+    assertTrue(remote.requests.none { "com.apple.Music" in it.arguments })
+    // The list answer never names it either.
+    val listed = run("¿Qué reproductores están abiertos en la iMac?", "mac-list")
+    assertTrue(listed.message, listed.verifiedLocally && "Spotify (app)" in listed.message && "Música" !in listed.message)
+    // Apple Music asked by name is refused before anything is sent.
+    val before = remote.requests.size
+    assertTrue(route("Reanudá Apple Music en la iMac") is PhoneRoute.Unsupported)
+    assertEquals(before, remote.requests.size)
+  }
+
+  @Test fun macSpotifyAppAndWebOpenTogetherAskInsteadOfGuessing() = offMain {
+    useMac()
+    remote.mac.source("app:com.spotify.client:2", "SPOTIFY", "PLAYING")
+    remote.mac.source("chrome:1:7", "SPOTIFY_WEB", "PLAYING")
+    val asked = run("Pausá Spotify en la iMac", "mac-ambiguous")
+    assertEquals(PhoneActionOutcome.NEEDS_INPUT, asked.outcome)
+    assertTrue(keys().isEmpty())
+    assertTrue(run("Pausá la app de Spotify en la iMac", "mac-app").verifiedLocally)
+    assertTrue(run("Pausá Spotify web en la iMac", "mac-web").verifiedLocally)
+    assertEquals(listOf("app:com.spotify.client:2", "chrome:1:7"), keys().map { JSONObject(it.arguments).getString("sourceId") })
+  }
+
+  @Test fun macRestartedSourceIsRediscoveredOnceAndARepeatNeverSendsASecondKey() = offMain {
+    useMac()
+    remote.mac.source("chrome:1:7", "YOUTUBE", "PLAYING")
+    remote.mac.once["MAC_MEDIA_KEY"] = {
+      // Chrome restarted between the list and the key: the tab has a new ephemeral ID.
+      remote.mac.sources.clear()
+      remote.mac.source("chrome:2:9", "YOUTUBE", "PLAYING")
+      reply("REJECTED", "SOURCE_CHANGED")
+    }
+    val result = run("Pausá YouTube en la iMac", "mac-restart")
+    assertTrue(result.message, result.verifiedLocally)
+    assertEquals(2, remote.requests.count { it.command == "MAC_MEDIA_LIST" })
+    assertEquals(listOf("chrome:1:7", "chrome:2:9"), keys().map { JSONObject(it.arguments).getString("sourceId") })
+    assertEquals(2, keys().map { it.executionId }.distinct().size)
+    // The same execution again (a recovered journal entry): its receipt answers, no list and no key are sent.
+    val requests = remote.requests.size
+    val again = run("Pausá YouTube en la iMac", "mac-restart")
+    assertTrue(again.message, again.verifiedLocally)
+    assertTrue(remote.requests.drop(requests).none { it.command == "MAC_MEDIA_KEY" || it.command == "MAC_MEDIA_LIST" })
+    // A closed source: nothing to control, nothing sent.
+    remote.mac.sources.clear()
+    val closed = run("Pausá YouTube en la iMac", "mac-closed")
+    assertEquals(PhoneActionOutcome.REJECTED, closed.outcome)
+    assertEquals(2, keys().size)
+  }
+
+  @Test fun macLostConnectionRecoversByTheOriginalIdAndAnUnknownResultStaysUncertain() = offMain {
+    useMac()
+    remote.mac.source("app:com.spotify.client:2", "SPOTIFY", "PAUSED")
+    remote.disconnectOnWrite = { if (remote.requests.last().command == "MAC_MEDIA_KEY") context.disconnect() }
+    val resumed = run("Reanudá Spotify en la iMac", "mac-lost")
+    assertTrue(resumed.message, resumed.verifiedLocally)
+    val key = keys().single()
+    assertTrue(key.executionId in remote.lookups)
+    val command = (route("Reanudá Spotify en la iMac") as PhoneRoute.Local).command as PhoneCommand.Platform
+    assertTrue(InstinctDeviceCapabilities.observe(context, command, "mac-lost")!!.verifiedLocally)
+    assertNull(InstinctDeviceCapabilities.observe(context, command, "mac-other"))
+    assertEquals(1, keys().size)
+
+    // The receipt is lost after admission: uncertain, and no second key.
+    remote.disconnectOnWrite = null
+    remote.replyToWrite = { id ->
+      if (remote.requests.last().command == "MAC_MEDIA_KEY") { remote.forget(id); reply("PENDING", "ACCEPTED", id = id) }
+      else null
+    }
+    val unknown = run("Pausá Spotify en la iMac", "mac-unknown")
+    assertEquals(PhoneActionOutcome.UNCERTAIN, unknown.outcome)
+    assertEquals(2, keys().size)
+  }
+
+  @Test fun macVolumeStepsQueriesAndNoReadIsNeverZero() = offMain {
+    useMac()
+    val down = run("Bajá diez puntos el volumen de la iMac", "mac-points")
+    assertTrue(down.message, down.verifiedLocally && "22 %" in down.message)
+    assertEquals("""{"level":22}""", remote.requests.single { it.command == "SET_VOLUME" }.arguments)
+    val up = run("Subí un poco el volumen de la iMac", "mac-step")
+    assertTrue(up.message, up.verifiedLocally && "28 %" in up.message)
+    assertEquals("""{"key":"VOL_UP"}""", remote.requests.last { it.command == "KEY" }.arguments)
+    assertTrue(run("¿A qué volumen está la iMac?", "q1").message.contains("28 %"))
+    assertTrue(run("¿Está muteada la iMac?", "q2").message.startsWith("No"))
+    assertTrue(run("¿Está accesible la iMac?", "q3").verifiedLocally)
+
+    remote.stateFailure = "DEVICE_UNREACHABLE"
+    val writes = remote.requests.count { it.command == "SET_VOLUME" }
+    val blind = run("Subí 10 puntos el volumen de la iMac", "mac-blind")
+    assertEquals(PhoneActionOutcome.REJECTED, blind.outcome)
+    assertEquals(writes, remote.requests.count { it.command == "SET_VOLUME" })
+    val volume = run("¿A qué volumen está la iMac?", "q4")
+    assertEquals(PhoneActionOutcome.UNCERTAIN, volume.outcome)
+    assertFalse(volume.message, "0 %" in volume.message)
+    val reachable = run("¿Está accesible la iMac?", "q5")
+    assertFalse(reachable.verifiedLocally)
+    assertTrue(reachable.message, "no confirma un apagado" in reachable.message)
+  }
+
+  @Test fun macLinksAndDisplaySleepAreDeliveriesNotConfirmations() = offMain {
+    useMac()
+    val opened = run("Abrí este video en la iMac", "mac-link", shared = "Mirá esto https://www.youtube.com/watch?v=abc")
+    assertEquals(PhoneActionOutcome.HANDOFF, opened.outcome)
+    assertTrue(opened.message, "no confirma" in opened.message)
+    assertEquals("""{"url":"https:\/\/www.youtube.com\/watch?v=abc"}""", remote.requests.last().arguments)
+    assertTrue(route("Abrí este enlace en la iMac", shared = "sin enlaces") is PhoneRoute.Unsupported)
+    assertTrue(route("Abrí este enlace en la iMac", shared = "javascript:alert(1)") is PhoneRoute.Unsupported)
+
+    for ((index, text) in listOf("Apagá la pantalla de la iMac", "Apagá la iMac").withIndex()) {
+      val slept = run(text, "mac-sleep-$index")
+      assertEquals(text, PhoneActionOutcome.HANDOFF, slept.outcome)
+      assertTrue(slept.message, "pantalla" in slept.message && "sigue encendida" in slept.message)
+    }
+    assertEquals(2, remote.requests.count { it.command == "POWER_OFF" })
+  }
+
+  @Test fun macOrdersNeverReachTvsAndNamesThatAreNoDeviceKeepTheLocalReading() = offMain {
+    // Android TV (the default fixture) and Samsung keep their behavior; Mac-only orders are refused, not redirected.
+    remote.device = { id -> defaultDevice(id).put("name", "Tele") }
+    assertTrue(route("Pausá Spotify en la tele") is PhoneRoute.Unsupported)
+    assertTrue(remote.requests.isEmpty())
+    assertTrue(OmniremoteCommands.parse("Pausá Spotify")?.explicit != true)
+    // «Subí el volumen de la música»: the phone's own reading stays, without asking Omniremote about «música».
+    assertNull(route("Subí el volumen de la música", local = true))
+    // An unknown device-like name is answered, never left to the phone.
+    assertTrue(route("Pausá Spotify en la Mac", local = true) is PhoneRoute.Unsupported)
+    val samsung = ID + 1
+    remote.pages = mapOf(0L to (listOf(ID, samsung) to null))
+    remote.macIds = setOf(samsung)
+    remote.device = { id -> if (id == samsung) device(id, "SAMSUNG_TIZEN", listOf("GET_STATE", "KEY", "POWER_ON", "POWER_OFF"),
+      listOf("controlReachable")).put("name", "Samsung").put("keys", JSONArray(listOf("VOL_UP", "VOL_DOWN", "MUTE")))
+      else defaultDevice(id).put("name", "Tele") }
+    InstinctDeviceCapabilities.omniremoteProvider.invalidate()
+    val louder = run("Subí el volumen del Samsung", "samsung-step")
+    assertEquals(louder.message, PhoneActionOutcome.COMPLETED, louder.outcome)
+    assertEquals("""{"key":"VOL_UP"}""", remote.requests.last().arguments)
+  }
+
   private class BindingContext(private val remote: Remote) :
     ContextWrapper(ApplicationProvider.getApplicationContext<Context>()) {
     private var connection: ServiceConnection? = null
@@ -612,7 +777,57 @@ class OmniremoteLocalProviderTest {
 
   private data class Request(val executionId: String, val deviceId: Long, val command: String, val arguments: String)
 
+  /** The Mac side of the fake service: media sources (Apple Music included, as Omniremote reports it), links, keys. */
+  private class FakeMac {
+    val commands = setOf("MAC_MEDIA_LIST", "MAC_MEDIA_STATE", "MAC_MEDIA_KEY", "MAC_MEDIA_REVEAL", "MAC_OPEN_LINK", "KEY", "POWER_OFF")
+    val sources = mutableListOf<JSONObject>()
+    /** Replaces the reply to one command name, once. */
+    val once = mutableMapOf<String, (JSONObject) -> String>()
+
+    fun source(id: String, service: String, playback: String) {
+      sources += JSONObject().put("sourceId", id).put("service", service).put("playback", playback)
+        .put("actions", JSONArray(listOf("PLAY", "PAUSE", "PLAY_PAUSE", "NEXT", "PREVIOUS")))
+    }
+
+    fun handle(command: String, args: JSONObject, state: JSONObject, id: String): String {
+      once.remove(command)?.let { return it(args) }
+      return when (command) {
+        "MAC_MEDIA_LIST" -> reply(data = JSONObject().put("sources", JSONArray(sources.map { JSONObject(it.toString()) }))
+          .put("issues", JSONArray()), id = id)
+        "MAC_MEDIA_STATE" -> sources.firstOrNull { it.getString("sourceId") == args.getString("sourceId") }
+          ?.let { reply(data = it, id = id) } ?: reply("REJECTED", "UNKNOWN_SOURCE", id = id)
+        "MAC_MEDIA_REVEAL" -> reply("SENT", "DISPATCHED", id = id)
+        "MAC_MEDIA_KEY" -> {
+          val source = sources.firstOrNull { it.getString("sourceId") == args.getString("sourceId") }
+            ?: return reply("REJECTED", "UNKNOWN_SOURCE", id = id)
+          when (args.getString("key")) {
+            "PLAY" -> source.put("playback", "PLAYING")
+            "PAUSE" -> source.put("playback", "PAUSED")
+            "PLAY_PAUSE" -> source.put("playback", if (source.getString("playback") == "PLAYING") "PAUSED" else "PLAYING")
+            else -> return reply("SENT", "DISPATCHED", data = source, id = id)
+          }
+          reply(data = source, id = id)
+        }
+        "MAC_OPEN_LINK" -> reply("SENT", "DISPATCHED", id = id)
+        "POWER_OFF" -> reply("SENT", "DISPATCHED", id = id)
+        "KEY" -> when (args.getString("key")) {
+          "VOL_UP", "VOL_DOWN" -> {
+            val step = if (args.getString("key") == "VOL_UP") 6 else -6
+            state.put("volume", (state.getInt("volume") + step).coerceIn(0, 100))
+            reply(data = JSONObject().put("volume", state.getInt("volume")).put("muted", false), id = id)
+          }
+          "MUTE" -> { state.put("muted", !state.getBoolean("muted")); reply("SENT", "DISPATCHED", id = id) }
+          else -> reply("UNSUPPORTED", "NOT_SUPPORTED", id = id)
+        }
+        else -> reply("UNSUPPORTED", "NOT_SUPPORTED", id = id)
+      }
+    }
+  }
+
   private class Remote : IRemoteCommandService.Stub() {
+    val mac = FakeMac()
+    /** Devices answered by [mac] for KEY and POWER_OFF; MAC_* always are. */
+    var macIds = setOf<Long>()
     var version = 1
     var versionCalls = 0
     /** A cold start of Omniremote's process: the handshake takes this long. */
@@ -623,7 +838,7 @@ class OmniremoteLocalProviderTest {
     var failure: String? = null
     var stateFailure: String? = null
     var disconnectOnWrite: (() -> Unit)? = null
-    var replyToWrite: ((String) -> String)? = null
+    var replyToWrite: ((String) -> String?)? = null
     var applyWrites = true
     val cursors = mutableListOf<Long>()
     val details = java.util.concurrent.CopyOnWriteArrayList<Long>()
@@ -667,7 +882,12 @@ class OmniremoteLocalProviderTest {
       assertEquals(1, apiVersion)
       if (!authorized) throw SecurityException()
       requests += Request(executionId, deviceId, command, argumentsJson)
-      val response = if (command == "GET_STATE" && stateFailure != null) {
+      // The real ledger answers a repeated ID with the original execution.
+      val toMac = command.startsWith("MAC_") || deviceId in macIds && command in mac.commands
+      if (toMac) ledger[executionId]?.let { return it }
+      val response = if (toMac) {
+        mac.handle(command, JSONObject(argumentsJson), state, executionId)
+      } else if (command == "GET_STATE" && stateFailure != null) {
         reply("UNCERTAIN", stateFailure!!, id = executionId)
       } else if (failure != null) {
         reply(if (command == "GET_STATE") "UNCERTAIN" else "REJECTED", failure!!, id = executionId)
@@ -722,6 +942,11 @@ class OmniremoteLocalProviderTest {
     private val power = InstinctCapabilities.specs.getValue("omniremote_power")
     private val volume = InstinctCapabilities.specs.getValue("omniremote_volume")
     private val mute = InstinctCapabilities.specs.getValue("omniremote_mute")
+
+    private fun macDevice(id: Long) = device(id, "MACOS", listOf("GET_STATE", "KEY", "POWER_ON", "POWER_OFF", "SET_VOLUME",
+      "SET_MUTE", "MAC_OPEN_LINK", "MAC_MEDIA_LIST", "MAC_MEDIA_STATE", "MAC_MEDIA_KEY", "MAC_MEDIA_REVEAL"),
+      listOf("controlReachable", "volume", "muted")).put("name", "iMac").put("room", "Estudio")
+      .put("keys", JSONArray(listOf("VOL_UP", "VOL_DOWN", "MUTE", "PLAY", "PAUSE", "PLAY_PAUSE")))
 
     private fun defaultDevice(id: Long) = device(id, "ANDROID_TV",
       listOf("GET_STATE", "POWER_ON", "POWER_OFF", "SET_VOLUME", "SET_MUTE"), listOf("power", "volume", "muted"))

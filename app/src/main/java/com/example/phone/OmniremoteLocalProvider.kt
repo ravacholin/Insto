@@ -46,6 +46,8 @@ internal class OmniremoteLocalProvider(
 
   fun recentDevices(context: Context) = catalog.recentDevices(context)
 
+  fun knownNames() = catalog.knownNames()
+
   private fun observed(context: Context, stamp: OmniremoteBinding.Observation?, code: HealthCode, version: Int? = null) {
     if (stamp == null) return
     catalog.observed(context, stamp, code, version) { previous ->
@@ -166,27 +168,37 @@ internal class OmniremoteLocalProvider(
       }
     }
 
+    val dispatch = exclusive(deviceId, ::rejected) {
+      perform(context, deviceId, setting, control, executionId, command, arguments, allowMuteKey, canDispatch)
+    }
+    if (dispatch.result.outcome == PhoneActionOutcome.UNCERTAIN && !setting.matches(dispatch.observed)) uncertainOrders.incrementAndGet()
+    return dispatch
+  }
+
+  /**
+   * One order per device at a time, and at most four at once: the same gates for settings, queries, actions and
+   * media keys, held through verification. [busy] builds the answer when a gate is not free (nothing was sent).
+   */
+  private inline fun <T> exclusive(deviceId: Long, busy: (String, HealthCode?) -> T, block: () -> T): T {
     val gate = operations[deviceId.hashCode() and (operations.size - 1)]
     val acquired = try {
       gate.tryLock(2, TimeUnit.SECONDS)
     } catch (_: InterruptedException) {
       Thread.currentThread().interrupt()
-      return rejected("Se canceló el pedido.")
+      return busy("Se canceló el pedido.", null)
     }
-    if (!acquired) return rejected("Omniremote está ocupado con otro control.", HealthCode.RATE_LIMIT)
-    val dispatch = try {
-      if (!orderGate.tryAcquire()) return rejected("Omniremote está ocupado con otro control.", HealthCode.RATE_LIMIT)
+    if (!acquired) return busy(BUSY, HealthCode.RATE_LIMIT)
+    try {
+      if (!orderGate.tryAcquire()) return busy(BUSY, HealthCode.RATE_LIMIT)
       try {
         orders.incrementAndGet()
-        perform(context, deviceId, setting, control, executionId, command, arguments, allowMuteKey, canDispatch)
+        return block()
       } finally {
         orderGate.release()
       }
     } finally {
       gate.unlock()
     }
-    if (dispatch.result.outcome == PhoneActionOutcome.UNCERTAIN && !setting.matches(dispatch.observed)) uncertainOrders.incrementAndGet()
-    return dispatch
   }
 
   private fun perform(context: Context, deviceId: Long, setting: Setting, control: Control, executionId: String,
@@ -253,6 +265,303 @@ internal class OmniremoteLocalProvider(
       orderConnections.addAndGet(session.connections)
       orderTransactions.addAndGet(session.transactions)
       dispatchFinished?.let { verificationTimes.add(SystemClock.elapsedRealtime() - it) }
+    }
+  }
+
+  // ---- Queries, one-off actions and directed media keys (docs/OMNIREMOTE-MAC.md) ----------------------------------
+
+  /**
+   * Runs a [Control] that is not an absolute setting. The same device gates, connection, catalogue and receipts as
+   * [set]. A query sends only reads under fresh IDs. An action is sent once under the ID derived from [executionId]:
+   * Omniremote deduplicates an identical repeat, and when Insto computes the arguments (a media source, a volume step
+   * by points) it first asks for that ID's receipt so a repeat never sends a second, different order.
+   */
+  override fun operate(context: Context, id: String, control: Control, params: JSONObject, executionId: String,
+    canDispatch: () -> Boolean): PhoneActionResult {
+    try {
+      OmniremoteBinding.requireWorkerThread()
+    } catch (error: Unavailable) {
+      return rejected(error.reason, error.health).result
+    }
+    val deviceId = deviceId(id) ?: return rejected(UNKNOWN_DEVICE).result
+    val result = exclusive(deviceId, { message, health -> rejected(message, health).result }) {
+      operation(context, deviceId, control, params, executionId, canDispatch)
+    }
+    if (result.outcome == PhoneActionOutcome.UNCERTAIN) uncertainOrders.incrementAndGet()
+    return result
+  }
+
+  private fun operation(context: Context, deviceId: Long, control: Control, params: JSONObject, executionId: String,
+    canDispatch: () -> Boolean): PhoneActionResult {
+    val session = binding.open(context)
+    val sent = Sent()
+    return try {
+      session.use {
+        val device = session.metadata(context, deviceId, deadline(CATALOG_TIMEOUT)) { it != null && control in it.controls }
+          ?: return rejected(UNKNOWN_DEVICE).result
+        if (control !in device.controls) return rejected(UNSUPPORTED_CONTROL, HealthCode.UNSUPPORTED).result
+        val name = device.name.ifBlank { device.label }
+        when (control) {
+          Control.STATE -> session.state(context, deviceId, device, name, params.getString("field"))
+          Control.MEDIA_QUERY -> session.mediaQuery(context, deviceId, name, OmniremoteMac.Player.of(params.optString("player")))
+          Control.VOLUME_STEP -> session.volumeStep(context, deviceId, device, name, params, executionId, sent, canDispatch)
+          Control.OPEN_LINK -> {
+            val url = params.getString("url")
+            if (!OmniremoteMac.validLink(url)) return rejected("El enlace no es una dirección web válida.").result
+            if (!canDispatch()) return rejected("Se canceló el pedido.").result
+            session.action(context, deviceId, remoteExecutionId(executionId), "MAC_OPEN_LINK",
+              JSONObject().put("url", url).toString(), sent).let { reply ->
+              answer(reply, verified = "Omniremote confirmó la apertura del enlace en $name.",
+                sentMessage = "Abrí el enlace en $name. Eso no confirma que se esté reproduciendo.")
+            }
+          }
+          Control.DISPLAY_SLEEP -> {
+            if (!canDispatch()) return rejected("Se canceló el pedido.").result
+            session.action(context, deviceId, remoteExecutionId(executionId), "POWER_OFF", "{}", sent).let { reply ->
+              answer(reply, verified = "Omniremote confirmó que la pantalla de $name se durmió.",
+                sentMessage = "Pedí dormir la pantalla de $name. La computadora sigue encendida.")
+            }
+          }
+          Control.MEDIA -> session.media(context, deviceId, device, name, params, executionId, sent, canDispatch)
+          else -> rejected(UNSUPPORTED_CONTROL, HealthCode.UNSUPPORTED).result
+        }
+      }
+    } catch (_: InterruptedException) {
+      Thread.currentThread().interrupt()
+      if (sent.mayHaveRun) uncertain(health = HealthCode.NO_RESULT).result else rejected("Se canceló el pedido.").result
+    } catch (_: SecurityException) {
+      observed(context, session.observation, HealthCode.PROVIDER_UNTRUSTED)
+      if (sent.mayHaveRun) uncertain(CALLER_DENIED, HealthCode.PROVIDER_UNTRUSTED).result
+      else rejected(CALLER_DENIED, HealthCode.PROVIDER_UNTRUSTED).result
+    } catch (error: Unavailable) {
+      observed(context, session.observation, error.health)
+      if (sent.mayHaveRun) uncertain(error.reason, error.health).result else rejected(error.reason, error.health).result
+    } catch (_: JSONException) {
+      observed(context, session.observation, HealthCode.RESPONSE)
+      if (sent.mayHaveRun) uncertain(INVALID_REPLY, HealthCode.RESPONSE).result else rejected(INVALID_REPLY, HealthCode.RESPONSE).result
+    } finally {
+      orderConnections.addAndGet(session.connections)
+      orderTransactions.addAndGet(session.transactions)
+    }
+  }
+
+  /** Whether an order may have reached Omniremote: past that point a failure is «incierto», never «rechazado». */
+  private class Sent { var mayHaveRun = false }
+
+  private fun Session.action(context: Context, deviceId: Long, id: String, command: String, arguments: String,
+    sent: Sent): Reply? {
+    sent.mayHaveRun = true
+    var finished: Long? = null
+    val reply = send(deviceId, id, command, arguments) {
+      dispatchTimes.add(it)
+      finished = SystemClock.elapsedRealtime()
+    }
+    finished?.let { verificationTimes.add(SystemClock.elapsedRealtime() - it) }
+    reply?.let { noteReply(context, deviceId, it) }
+    return reply
+  }
+
+  /** A read under a fresh ID: never an order, so a lost reply is only «no informó». */
+  private fun Session.query(context: Context, deviceId: Long, command: String, arguments: String = "{}",
+    timeout: Long = STATE_TIMEOUT): Reply? =
+    send(deviceId, newStateId(), command, arguments, timeout = timeout)?.also { noteReply(context, deviceId, it) }
+
+  /** The receipt already recorded for [id], or null when Omniremote has none (it was never admitted). */
+  private fun Session.prior(id: String): Reply? {
+    val reply = call(deadline(STATE_TIMEOUT), receipt = true) { parseReply(it.getExecution(API_VERSION, id), id) }
+    if (reply.code == "UNKNOWN_EXECUTION") return null
+    if (reply.status != "PENDING") return reply
+    return result(id, deadline(EXECUTION_TIMEOUT)) ?: Reply("UNCERTAIN", "NO_RESULT", null)
+  }
+
+  /** The common outcome of an action: VERIFIED proves it, SENT is a delivery, the rest is neither. */
+  private fun answer(reply: Reply?, verified: String, sentMessage: String): PhoneActionResult = when {
+    reply == null -> uncertain(health = HealthCode.NO_RESULT).result
+    reply.status == "VERIFIED" -> PhoneActionResult(verified, verifiedLocally = true)
+    reply.status == "SENT" -> PhoneActionResult(sentMessage, outcome = PhoneActionOutcome.HANDOFF)
+    reply.status == "REJECTED" || reply.status == "UNSUPPORTED" -> rejected(reply.message(), reply.healthCode()).result
+    else -> uncertain(reply.message() + " Revisá el dispositivo antes de repetirlo.", reply.healthCode()).result
+  }
+
+  private fun Session.state(context: Context, deviceId: Long, device: Device, name: String, field: String): PhoneActionResult {
+    if (field != "reachable" && field !in device.stateFields)
+      return rejected("$name no informa ${if (field == "muted") "el silencio" else "el volumen"} a Omniremote.",
+        HealthCode.UNSUPPORTED).result
+    val reply = query(context, deviceId, "GET_STATE")
+      ?: return uncertain("Omniremote no respondió a tiempo sobre $name.", HealthCode.NO_RESULT).result
+    val data = reply.data
+    val volume = data?.opt("volume")?.integer()?.takeIf { it in 0L..100L }
+    val muted = data?.opt("muted") as? Boolean
+    // A VERIFIED GET_STATE means the transport opened a session (Omniremote answers UNCERTAIN otherwise).
+    val reachable = data?.optBoolean("controlReachable") == true || reply.status == "VERIFIED"
+    fun unknown(what: String) = PhoneActionResult(when (reply.code) {
+      "DEVICE_UNREACHABLE" -> "No pude conectar con $name, así que no sé $what. Que no responda no confirma un apagado."
+      "DEVICE_AUTHORIZATION_REQUIRED" -> "Autorizá $name en Omniremote para consultar $what."
+      else -> "$name no informó $what."
+    }, outcome = PhoneActionOutcome.UNCERTAIN, healthCode = reply.healthCode().name)
+    return when (field) {
+      "volume" -> if (volume == null) unknown("su volumen") else
+        PhoneActionResult("$name está al $volume %" + (if (muted == true) ", con el silencio activado." else "."), verifiedLocally = true)
+      "muted" -> when (muted) {
+        null -> unknown("si tiene el silencio activado")
+        true -> PhoneActionResult("Sí, $name tiene el silencio activado.", verifiedLocally = true)
+        false -> PhoneActionResult("No, $name tiene el sonido activo" + (volume?.let { " (volumen $it %)." } ?: "."), verifiedLocally = true)
+      }
+      else -> when {
+        reachable -> PhoneActionResult("Sí, $name responde a Omniremote.", verifiedLocally = true)
+        reply.code == "DEVICE_AUTHORIZATION_REQUIRED" ->
+          PhoneActionResult("$name responde, pero falta autorizar el control en Omniremote.", outcome = PhoneActionOutcome.COMPLETED)
+        reply.code == "DEVICE_UNREACHABLE" -> PhoneActionResult(
+          "$name no responde ahora. Puede estar en reposo o fuera de la red; eso no confirma un apagado.",
+          outcome = PhoneActionOutcome.COMPLETED)
+        else -> unknown("si responde")
+      }
+    }
+  }
+
+  private fun Session.listing(context: Context, deviceId: Long): OmniremoteMac.Listing? {
+    val reply = query(context, deviceId, "MAC_MEDIA_LIST", timeout = EXECUTION_TIMEOUT) ?: return null
+    if (reply.status != "VERIFIED") throw Unavailable(reply.message(), reply.healthCode())
+    return OmniremoteMac.parse(reply.data ?: throw JSONException("Missing media list"))
+  }
+
+  private fun Session.mediaQuery(context: Context, deviceId: Long, name: String, player: OmniremoteMac.Player?): PhoneActionResult {
+    val listing = listing(context, deviceId)
+      ?: return uncertain("Omniremote no informó qué reproductores hay en $name.", HealthCode.NO_RESULT).result
+    if (player == null) return PhoneActionResult(OmniremoteMac.inventory(listing, name), verifiedLocally = true)
+    val candidates = listing.sources.filter { it.service in player.services }
+    if (candidates.isEmpty()) return PhoneActionResult("No, ${player.label} no está abierto en $name.", verifiedLocally = true)
+    val playing = candidates.filter { it.playback == OmniremoteMac.Playback.PLAYING }
+    if (playing.isNotEmpty()) return PhoneActionResult(
+      "Sí, ${playing.map { it.service.label }.distinct().joinToString(" y ")} está reproduciendo en $name.", verifiedLocally = true)
+    // A single source whose playback the list did not report: ask for that source alone.
+    val single = candidates.singleOrNull()?.takeIf { it.playback == null }
+      ?.let { query(context, deviceId, "MAC_MEDIA_STATE", JSONObject().put("sourceId", it.id).toString(), EXECUTION_TIMEOUT) }
+      ?.takeIf { it.status == "VERIFIED" }?.let { OmniremoteMac.source(it.data) }
+    val known = if (single != null) listOf(single) else candidates
+    return when {
+      known.any { it.playback == OmniremoteMac.Playback.PLAYING } ->
+        PhoneActionResult("Sí, ${player.label} está reproduciendo en $name.", verifiedLocally = true)
+      known.all { it.playback == OmniremoteMac.Playback.PAUSED } ->
+        PhoneActionResult("No, ${player.label} está en pausa en $name.", verifiedLocally = true)
+      else -> PhoneActionResult("${player.label} está abierto en $name, pero no informó si está reproduciendo.",
+        outcome = PhoneActionOutcome.UNCERTAIN)
+    }
+  }
+
+  private fun Session.volumeStep(context: Context, deviceId: Long, device: Device, name: String, params: JSONObject,
+    executionId: String, sent: Sent, canDispatch: () -> Boolean): PhoneActionResult {
+    val up = params.getString("direction") == "up"
+    val points = if (params.has("points")) params.getInt("points") else null
+    val remoteId = remoteExecutionId(executionId)
+    val verb = if (up) "Subí" else "Bajé"
+    if (points == null) {
+      if ("KEY" !in device.commands || (if (up) "VOL_UP" else "VOL_DOWN") !in device.keys)
+        return rejected("$name no admite subir o bajar el volumen por pasos.", HealthCode.UNSUPPORTED).result
+      if (!canDispatch()) return rejected("Se canceló el pedido.").result
+      val reply = action(context, deviceId, remoteId, "KEY", JSONObject().put("key", if (up) "VOL_UP" else "VOL_DOWN").toString(), sent)
+      val level = reply?.takeIf { it.status == "VERIFIED" }?.data?.opt("volume")?.integer()
+      return if (level != null) PhoneActionResult("$verb el volumen de $name: ahora está al $level %.", verifiedLocally = true)
+      else answer(reply, verified = "Omniremote confirmó el cambio de volumen de $name.",
+        sentMessage = "Envié «${if (up) "subir" else "bajar"} volumen» a $name. No informa el nivel.")
+    }
+    if (Control.VOLUME !in device.controls || "volume" !in device.stateFields)
+      return rejected("$name no informa su volumen: pedí «${if (up) "subí" else "bajá"} el volumen» sin cantidad.",
+        HealthCode.UNSUPPORTED).result
+    // The target is computed from a read: a repeat of this execution answers with its receipt, never a new target.
+    prior(remoteId)?.let { receipt ->
+      sent.mayHaveRun = true
+      val level = receipt.observed(Control.VOLUME)
+      return if (receipt.status == "VERIFIED" && level != null)
+        PhoneActionResult("$name ya quedó al ${(level as Setting.Volume).percent} %.", verifiedLocally = true)
+      else answer(receipt, verified = "Omniremote confirmó el cambio de volumen de $name.",
+        sentMessage = "El cambio de volumen de $name ya se había enviado.")
+    }
+    val current = (freshState(context, deviceId, Control.VOLUME) as? Setting.Volume)?.percent
+    val target = OmniremoteMac.stepTarget(current, up, points)
+      ?: return rejected("No pude leer el volumen actual de $name, así que no lo cambié.", HealthCode.NO_RESULT).result
+    if (target == current) return PhoneActionResult("$name ya está al $current %.", verifiedLocally = true)
+    if (!canDispatch()) return rejected("Se canceló el pedido.").result
+    sent.mayHaveRun = true
+    val dispatch = perform(context, deviceId, Setting.Volume(target), Control.VOLUME, executionId, "SET_VOLUME",
+      JSONObject().put("level", target), allowMuteKey = false, canDispatch = { true })
+    return if (Setting.Volume(target).matches(dispatch.observed))
+      PhoneActionResult("$verb $points puntos el volumen de $name: ahora está al $target %.", verifiedLocally = true)
+    else dispatch.result
+  }
+
+  private fun Session.media(context: Context, deviceId: Long, device: Device, name: String, params: JSONObject,
+    executionId: String, sent: Sent, canDispatch: () -> Boolean): PhoneActionResult {
+    val operation = OmniremoteMac.Operation.of(params.getString("operation"))
+      ?: return rejected(UNSUPPORTED_CONTROL, HealthCode.UNSUPPORTED).result
+    val player = OmniremoteMac.Player.of(params.optString("player"))
+    if (operation == OmniremoteMac.Operation.REVEAL && "MAC_MEDIA_REVEAL" !in device.commands)
+      return rejected("$name no permite traer reproductores al frente en esta versión de Omniremote.", HealthCode.UNSUPPORTED).result
+    val ids = listOf(remoteExecutionId(executionId), remoteExecutionId("$executionId:retry"))
+    // The source is chosen from a fresh list: a repeat of this execution answers with its own receipt instead.
+    // A receipt rejected before acting proves nothing ran under that ID: the attempt goes on (to the retry ID).
+    ids.firstNotNullOfOrNull { id -> prior(id)?.takeUnless { it.status == "REJECTED" || it.status == "UNSUPPORTED" } }?.let { receipt ->
+      sent.mayHaveRun = true
+      return mediaAnswer(receipt, operation, OmniremoteMac.source(receipt.data)?.service?.label ?: player?.label ?: "El reproductor", name)
+    }
+    for ((attempt, id) in ids.withIndex()) {
+      val listing = listing(context, deviceId)
+        ?: return uncertain("Omniremote no informó qué reproductores hay en $name.", HealthCode.NO_RESULT).result
+      val source = when (val choice = OmniremoteMac.choose(listing, player, operation, name)) {
+        is OmniremoteMac.Choice.One -> choice.source
+        is OmniremoteMac.Choice.Missing -> return rejected(choice.message).result
+        is OmniremoteMac.Choice.Unsupported -> return rejected(choice.message, HealthCode.UNSUPPORTED).result
+        is OmniremoteMac.Choice.Ambiguous -> return PhoneActionResult(choice.message, outcome = PhoneActionOutcome.NEEDS_INPUT)
+      }
+      if (!canDispatch()) return rejected("Se canceló el pedido.").result
+      val arguments = JSONObject().put("sourceId", source.id)
+      operation.key?.let { arguments.put("key", it) }
+      val reply = action(context, deviceId, id, if (operation.key == null) "MAC_MEDIA_REVEAL" else "MAC_MEDIA_KEY",
+        arguments.toString(), sent)
+      // A source that closed or restarted between the list and the key was rejected before acting: list once more.
+      if (attempt == 0 && reply?.status == "REJECTED" && reply.code in setOf("SOURCE_CHANGED", "UNKNOWN_SOURCE")) continue
+      return mediaAnswer(reply, operation, source.service.label, name)
+    }
+    return rejected("El reproductor cambió dos veces mientras lo buscaba. Volvé a pedirlo.").result
+  }
+
+  private fun mediaAnswer(reply: Reply?, operation: OmniremoteMac.Operation, label: String, name: String): PhoneActionResult {
+    val done = when (operation) {
+      OmniremoteMac.Operation.PLAY -> "$label está reproduciendo en $name."
+      OmniremoteMac.Operation.PAUSE -> "Pausé $label en $name."
+      OmniremoteMac.Operation.PLAY_PAUSE -> "Alterné la reproducción de $label en $name."
+      OmniremoteMac.Operation.NEXT -> "Pasé a la pista siguiente en $label ($name)."
+      OmniremoteMac.Operation.PREVIOUS -> "Volví a la pista anterior en $label ($name)."
+      OmniremoteMac.Operation.REVEAL -> "Traje $label al frente en $name."
+    }
+    val delivered = when (operation) {
+      OmniremoteMac.Operation.PLAY, OmniremoteMac.Operation.PAUSE ->
+        "Envié «${operation.verb}» a $label en $name, pero no confirmó el estado. Revisalo antes de repetir."
+      OmniremoteMac.Operation.REVEAL -> "Pedí traer $label al frente en $name."
+      else -> "Envié «${operation.verb}» a $label en $name."
+    }
+    if (reply?.status == "VERIFIED" && operation == OmniremoteMac.Operation.PLAY_PAUSE) {
+      val state = OmniremoteMac.source(reply.data)?.playback
+      if (state != null) return PhoneActionResult(
+        if (state == OmniremoteMac.Playback.PLAYING) "$label está reproduciendo en $name." else "$label quedó en pausa en $name.",
+        verifiedLocally = true)
+    }
+    // A play or pause that reached the source but did not report the expected state stays uncertain.
+    if (reply?.status == "SENT" && operation in setOf(OmniremoteMac.Operation.PLAY, OmniremoteMac.Operation.PAUSE))
+      return PhoneActionResult(delivered, outcome = PhoneActionOutcome.UNCERTAIN, healthCode = HealthCode.NO_RESULT.name)
+    return answer(reply, verified = done, sentMessage = delivered)
+  }
+
+  /** Recovery after a lost reply: only a VERIFIED receipt of this very execution proves the action. */
+  override fun recoverOperation(context: Context, id: String, control: Control, executionId: String): PhoneActionResult? {
+    if (control.kind == OmniremoteAdapter.Kind.QUERY) return null
+    deviceId(id) ?: return null
+    OmniremoteBinding.requireWorkerThread()
+    val ids = listOf(remoteExecutionId(executionId)) +
+      if (control == Control.MEDIA) listOf(remoteExecutionId("$executionId:retry")) else emptyList()
+    return binding.open(context).use { session ->
+      ids.firstNotNullOfOrNull { session.result(it, deadline(STATE_TIMEOUT))?.takeIf { reply -> reply.status == "VERIFIED" } }
+        ?.let { PhoneActionResult("Omniremote confirmó la acción.", verifiedLocally = true) }
     }
   }
 
@@ -334,13 +643,13 @@ internal class OmniremoteLocalProvider(
     val data = reply.catalogData()
     if (data.get("deviceId").integer() != deviceId) throw JSONException("Mismatched device ID")
     val commands = data.getJSONArray("commands").strings()
-    val controls = buildSet {
-      if ("POWER_ON" in commands && "POWER_OFF" in commands) add(Control.POWER)
-      if ("SET_VOLUME" in commands) add(Control.VOLUME)
-      if ("SET_MUTE" in commands) add(Control.MUTE)
-    }
+    // Older installations may omit `keys` and `type`: then only what `commands` itself proves is offered.
+    val keys = data.optJSONArray("keys")?.strings().orEmpty()
+    val type = data.optString("type", "").trim()
     val fields = if ("GET_STATE" in commands) data.getJSONArray("stateFields").strings() else emptySet()
-    return Device("$ID_PREFIX$deviceId", controls, data.optString("name", "").trim(), data.optString("room", "").trim(), fields)
+    val controls = controls(type, commands, keys, fields)
+    return Device("$ID_PREFIX$deviceId", controls, data.optString("name", "").trim(), data.optString("room", "").trim(), fields,
+      type, commands, keys)
   }
 
   private fun Session.send(deviceId: Long, id: String, command: String, arguments: String,
@@ -405,6 +714,7 @@ internal class OmniremoteLocalProvider(
           Setting.Volume(percent.toInt(), scale)
         }
         Control.MUTE -> (value as? Boolean)?.let { Setting.Mute(it) }
+        else -> null
       }
     }
 
@@ -430,6 +740,13 @@ internal class OmniremoteLocalProvider(
       "WAKE_NOT_CONFIRMED" -> "Omniremote no pudo confirmar el envío del encendido."
       "POWER_OFF_NOT_CONFIRMED" -> "Omniremote no pudo confirmar el apagado."
       "VOLUME_NOT_OBSERVED", "STATE_MISMATCH" -> "Omniremote no pudo confirmar el ajuste de audio solicitado."
+      "INVALID_URL" -> "Omniremote rechazó la dirección del enlace."
+      "NO_MEDIA" -> "No hay un reproductor compatible abierto."
+      "UNKNOWN_SOURCE", "SOURCE_CHANGED" -> "El reproductor cambió o se cerró. Volvé a pedirlo."
+      "MEDIA_DISCOVERY_FAILED" -> "Omniremote no pudo ver los reproductores de la Mac."
+      "MEDIA_NOT_OBSERVED", "MEDIA_NOT_CONFIRMED", "MAC_COMMAND_NOT_CONFIRMED", "TRANSMISSION_NOT_CONFIRMED" ->
+        "Omniremote no pudo confirmar el resultado."
+      "EXECUTION_ID_CONFLICT" -> "Ese pedido ya se había enviado con otros datos. Revisá el dispositivo antes de repetirlo."
       else -> "Omniremote no pudo completar la operación."
     }
   }
@@ -445,6 +762,7 @@ internal class OmniremoteLocalProvider(
     private const val UNKNOWN_DEVICE = "El dispositivo ya no está disponible en Omniremote."
     private const val UNSUPPORTED_CONTROL = "El dispositivo no admite este control en Omniremote."
     private const val INVALID_REPLY = "Omniremote devolvió una respuesta incompatible."
+    private const val BUSY = "Omniremote está ocupado con otro control."
 
     private fun deadline(timeout: Long) = SystemClock.elapsedRealtime() + timeout
     private fun deviceId(id: String) = id.removePrefix(ID_PREFIX).toLongOrNull()
@@ -457,7 +775,23 @@ internal class OmniremoteLocalProvider(
         Control.POWER -> "power"
         Control.VOLUME -> "volume"
         Control.MUTE -> "muted"
+        else -> ""
       }
+
+    /** The controls Insto offers for what `getDevice` announced. Mac-only operations also require the Mac type. */
+    internal fun controls(type: String, commands: Set<String>, keys: Set<String>, fields: Set<String>): Set<Control> = buildSet {
+      val mac = type == "MACOS"
+      if ("POWER_ON" in commands && "POWER_OFF" in commands) add(Control.POWER)
+      if ("SET_VOLUME" in commands) add(Control.VOLUME)
+      if ("SET_MUTE" in commands) add(Control.MUTE)
+      if ("KEY" in commands && "VOL_UP" in keys && "VOL_DOWN" in keys ||
+        "SET_VOLUME" in commands && "volume" in fields) add(Control.VOLUME_STEP)
+      if ("GET_STATE" in commands) add(Control.STATE)
+      if (mac && "MAC_MEDIA_LIST" in commands && "MAC_MEDIA_KEY" in commands) add(Control.MEDIA)
+      if (mac && "MAC_MEDIA_LIST" in commands) add(Control.MEDIA_QUERY)
+      if ("MAC_OPEN_LINK" in commands) add(Control.OPEN_LINK)
+      if (mac && "POWER_OFF" in commands) add(Control.DISPLAY_SLEEP)
+    }
 
     private fun Any?.integer(): Long? = when (this) {
       is Int -> toLong()

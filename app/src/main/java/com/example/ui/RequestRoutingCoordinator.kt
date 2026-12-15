@@ -212,7 +212,10 @@ internal class RequestRoutingCoordinator(
     val route = alias?.let { PhoneRoute.Local(it) } ?: timedStage(InterpretationStage.LOCAL) {
       (if (voice) preinterpretation.take(turn.text) else null) ?: parser.parse(turn.text)
     }
-    return LocalReading(route, alias, if (route is PhoneRoute.Local) null else OmniremoteCommands.parse(turn.text))
+    // A device named explicitly in a new Omniremote form («pausá Spotify en la Mac») is weighed even over a local
+    // reading; the resolver gives way to that reading when the name is no device (OmniremoteCommands.resolve).
+    val remote = OmniremoteCommands.parse(turn.text)?.takeIf { route !is PhoneRoute.Local || it.explicit }
+    return LocalReading(route, alias, remote)
   }
 
   data class Candidate(val turn: Turn, val local: PhoneRoute, val search: String?, val fresh: Boolean)

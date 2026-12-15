@@ -77,10 +77,17 @@ internal object InstinctCapabilities {
       adapter = Adapter.ANDROID_INTENT, decode = decode)
 
   private fun omniremote(id: String, parameter: Pair<String, CapabilityCatalog.Field>) =
-    spec(id, InstinctCategory.APPS, "device ${parameter.first}", "device" to text(120), parameter,
-      verification = "estado observado por el proveedor autorizado",
-      restriction = "requiere una API local compatible de Omniremote y un dispositivo registrado",
-      adapter = Adapter.OMNIREMOTE)
+    omniremote(id, "device ${parameter.first}", parameter)
+
+  private fun omniremote(id: String, required: String, vararg parameters: Pair<String, CapabilityCatalog.Field>,
+    verification: String = "estado observado por el proveedor autorizado",
+    recovery: String = "releer si hay evidencia, suspender si es incierto",
+    restriction: String = "requiere una API local compatible de Omniremote y un dispositivo registrado") =
+    spec(id, InstinctCategory.APPS, required, "device" to text(120), *parameters,
+      verification = verification, recovery = recovery, restriction = restriction, adapter = Adapter.OMNIREMOTE)
+
+  private const val MAC_ONLY = "requiere una Mac registrada en Omniremote con el comando anunciado"
+  private val players = OmniremoteMac.Player.entries.map { it.param }.toTypedArray()
 
   const val OMNIREMOTE_UNAVAILABLE = "no disponible: falta un contrato local compatible de Omniremote"
 
@@ -129,7 +136,26 @@ internal object InstinctCapabilities {
     omniremote("omniremote_power", "on" to flag),
     omniremote("omniremote_volume", "percent" to number(0, 100)),
     omniremote("omniremote_mute", "muted" to flag),
+    omniremote("omniremote_volume_step", "device direction", "direction" to text(8, "up", "down"),
+      "points" to number(1, 100), verification = "volumen informado tras la tecla o el ajuste",
+      recovery = "recibo del mismo id de ejecución; nunca repetir una tecla relativa"),
+    omniremote("omniremote_state", "device field", "field" to text(16, "volume", "muted", "reachable"),
+      verification = "lectura GET_STATE", recovery = "solo lectura"),
+    omniremote("omniremote_media", "device operation",
+      "operation" to text(16, *OmniremoteMac.Operation.entries.map { it.param }.toTypedArray()), "player" to text(16, *players),
+      verification = "estado de la fuente dirigida (Spotify o YouTube); nunca Apple Music",
+      recovery = "recibo del mismo id de ejecución; nunca repetir una tecla", restriction = MAC_ONLY),
+    omniremote("omniremote_media_query", "device", "player" to text(16, *players),
+      verification = "lista de fuentes MAC_MEDIA_LIST", recovery = "solo lectura", restriction = MAC_ONLY),
+    omniremote("omniremote_open_link", "device url", "url" to text(OmniremoteMac.MAX_URL),
+      verification = "entrega del enlace a la Mac; no confirma reproducción", recovery = "recibo del mismo id de ejecución",
+      restriction = "$MAC_ONLY; solo enlaces http o https dados por la persona"),
+    omniremote("omniremote_display_sleep", "device", verification = "entrega a la Mac; la computadora sigue encendida",
+      recovery = "recibo del mismo id de ejecución", restriction = MAC_ONLY),
   ).associateBy(Spec::id)
+
+  /** Read-only Omniremote capabilities: nothing to undo, recover or repeat. */
+  val omniremoteQueries = setOf("omniremote_state", "omniremote_media_query")
 
   fun isOmniremote(command: PhoneCommand): Boolean = command is PhoneCommand.Platform &&
     command.action == PlatformAction.INSTINCT_CAPABILITY && specs[command.argument]?.adapter == Adapter.OMNIREMOTE
@@ -160,6 +186,7 @@ internal object InstinctCapabilities {
     if (id == "insto_clock_cancel") require(Regex("e[0-9a-f]{20}").matches(params.getString("clockId")))
     if (id == ShortcutResolver.CAPABILITY) require(ShortcutResolver.token.matches(params.getString("shortcut")))
     if (id == "open_app") require(pkg.matches(params.getString("package")))
+    if (id == "omniremote_open_link") require(OmniremoteMac.validLink(params.getString("url")))
     if (id == "open_resource") {
       val uri = URI.create(params.getString("url"))
       require(uri.scheme == "https" && uri.host != null && uri.rawUserInfo == null)
