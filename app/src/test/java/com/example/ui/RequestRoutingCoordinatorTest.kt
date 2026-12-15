@@ -74,11 +74,27 @@ class RequestRoutingCoordinatorTest {
     val unexpectedContext: suspend (String, Boolean) -> ContextPanel.Request? = { _, _ ->
       error("An explicit destination must not consume a pending context choice")
     }
-    assertEquals(RequestRoutingCoordinator.Next.Search("historia"), router.next(search, weather, unexpectedContext))
-    assertEquals(RequestRoutingCoordinator.Next.Weather(weather), router.next(withoutSearch, weather, unexpectedContext))
+    assertEquals(RequestRoutingCoordinator.Next.Search("historia"), router.next(search, weather, context = unexpectedContext))
+    assertEquals(RequestRoutingCoordinator.Next.Weather(weather), router.next(withoutSearch, weather, context = unexpectedContext))
     val image = ContextPanel.Request.ImageNeedsReference
     assertEquals(RequestRoutingCoordinator.Next.Context(image), router.next(withoutSearch, null) { _, _ -> image })
     assertEquals(RequestRoutingCoordinator.Next.Interpret, router.next(withoutSearch, null) { _, _ -> null })
+  }
+
+  /** Fase 3: the selector's «Insto» decides here, not in the ViewModel: a web search would open ChatGPT. */
+  @Test fun aSearchChosenForInstoLeavesInsteadOfOpeningChatGpt() = runTest {
+    val search = RequestRoutingCoordinator.Candidate(Turn("buscá en ChatGPT"), PhoneRoute.Instinct, "historia", true)
+    val unexpectedContext: suspend (String, Boolean) -> ContextPanel.Request? = { _, _ -> error("not reached") }
+    val leaves = router.next(search, weather, com.example.phone.ChosenDestination.INSTO, unexpectedContext)
+      as RequestRoutingCoordinator.Next.Leaves
+    assertEquals(com.example.phone.Destination.CHATGPT, leaves.result.destination)
+    assertEquals(com.example.phone.DestinationBasis.LOCAL_RULE, leaves.result.basis)
+    for (chosen in listOf(com.example.phone.ChosenDestination.AUTO, com.example.phone.ChosenDestination.CHATGPT))
+      assertEquals(RequestRoutingCoordinator.Next.Search("historia"), router.next(search, weather, chosen, unexpectedContext))
+    // Without a search, Insto changes nothing: the weather and the interpretation stay on the phone.
+    val withoutSearch = search.copy(search = null)
+    assertEquals(RequestRoutingCoordinator.Next.Weather(weather),
+      router.next(withoutSearch, weather, com.example.phone.ChosenDestination.INSTO, unexpectedContext))
   }
 
   @Test fun theWeatherAliasWinsAndOnlyMatchingVoiceConsumesPreparedSpeech() = runTest {

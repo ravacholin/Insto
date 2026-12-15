@@ -541,3 +541,21 @@ ninguna función reiniciable que no se pueda saltear.
 **No medido:** el efecto en el tiempo de apertura. Un perfil solo cambia qué se compila antes de tiempo. No cambia
 qué hace la app. Lo que falta es comparar la p50 de «Apertura de Inicio» antes y después, en el mismo teléfono.
 
+
+## Programa de consolidación: etapa 6, enrutamiento con una sola fuente de verdad (Fase 3)
+
+Sobre `457b3ff` (merge del #309). Se auditó `MainViewModel.routeTurn` contra `RequestRoutingCoordinator`, buscando
+decisiones de enrutamiento que todavía tomara la interfaz.
+
+| Hallazgo | Cambio | Comprobado |
+| --- | --- | --- |
+| Con «Insto» elegido en el selector, la búsqueda web de ChatGPT se frenaba en `MainViewModel`, fuera del coordinador y sin prueba JVM. | `RequestRoutingCoordinator.next` recibe el destino elegido y devuelve `Next.Leaves` (externo, ChatGPT, regla local). `MainViewModel` solo lo entrega. El resultado es el mismo: el cierre del turno responde «Elegiste Insto y no es una acción del teléfono». | `RequestRoutingCoordinatorTest.aSearchChosenForInstoLeavesInsteadOfOpeningChatGpt`. |
+| Una repregunta («¿y mañana?», «¿y el viernes?») se volvía a enrutar con `AUTO` en vez del destino elegido. Hoy no tenía efecto visible: las frases que arma `FollowUpResolver` son de agenda y clima, no búsquedas. Era una puerta abierta para la próxima repregunta. | La llamada recursiva pasa `chosen`. | Compila. La rama no tiene prueba propia: `routeTurn` vive en `MainViewModel` y sus flujos son Robolectric (nivel informativo). |
+
+Sin cambios: el resto de la precedencia (revisión de seguridad, destino elegido, corrección enseñada, rectificación,
+repetición, opciones) ya pasa por `RequestRoutingCoordinator` y tiene pruebas en `RequestRoutingCoordinatorTest` y
+`ChosenDestinationTest`.
+
+**Pendiente de la Fase 3:** `routeTurn` todavía encadena en la interfaz los paneles locales (notas, rutinas, catálogo,
+dictado). Moverlos es una refactorización grande. Pide su propia etapa, con `PillPipelineBenchmarkTest` antes y
+después.

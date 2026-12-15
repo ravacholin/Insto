@@ -1990,3 +1990,5 @@ La transcripción empeoró con #177 y #178. Esta versión vuelve a la petición 
 - **Apertura de Inicio:** el perfil de compilación que Android usa para preparar la app antes de abrirla ahora también
   cubre Inicio y los componentes Carbon, no solo la pill. Podés comparar «Apertura de Inicio» en Centro de salud antes
   y unos días después de instalar esta versión.
+- **Destino «Insto» en una repregunta:** si elegiste Insto en el selector, una repregunta como «¿y mañana?» también
+  queda en el teléfono, igual que el pedido original.

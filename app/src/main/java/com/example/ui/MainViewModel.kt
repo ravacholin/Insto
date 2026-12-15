@@ -1245,7 +1245,8 @@ class MainViewModel @JvmOverloads constructor(
       // «¿Y mañana?» after the weather or the agenda (1.40.0): with a context of the last 2 minutes, in memory only.
       when (val next = followUps.resolve(text)) {
         is com.example.phone.FollowUp.Weather -> { runPhoneCommand(next.command); return Outcome.Handled }
-        is com.example.phone.FollowUp.Request -> return routeTurn(next.text, onDispatched, voice, scope)
+        // The same turn: the destination chosen with the selector holds for the rewritten words too.
+        is com.example.phone.FollowUp.Request -> return routeTurn(next.text, onDispatched, voice, scope, chosen)
         null -> Unit
       }
       // «Respondele a Juan que sí» (1.79.0): only with its setting on; off, today's WhatsApp send reads it.
@@ -1369,14 +1370,13 @@ class MainViewModel @JvmOverloads constructor(
     floatingState.value = floatingState.value.copy(needsConfirmation=false, confirmHold = false,appOptions=emptyList(),contactOptions=emptyList(),repeatOptions=emptyList(),needsCamera=false,needsContacts=false,needsNotifications=false,needsCalendarRead=false,needsWeatherLocation=false)
     operationalContext.beginTurn(local)
     when (val next = if (taught) RequestRoutingCoordinator.Next.Interpret
-      else requestRouting.next(candidate, reading.weather) { request, resolvedLocally -> contextPanel.route(request, resolvedLocally) }) {
+      else requestRouting.next(candidate, reading.weather, chosen) { request, resolvedLocally -> contextPanel.route(request, resolvedLocally) }) {
       is RequestRoutingCoordinator.Next.Search -> {
-        // ChatGPT's web search opens ChatGPT: never for a request chosen for Insto.
-        if (chosen == com.example.phone.ChosenDestination.INSTO) return Outcome.External(
-          InterpretationResult.External.recognized(Destination.CHATGPT, DestinationBasis.LOCAL_RULE), text)
         openChatGptSearch(next.query, onDispatched)
         return Outcome.Handled
       }
+      // ChatGPT's web search opens ChatGPT: never for a request chosen for Insto.
+      is RequestRoutingCoordinator.Next.Leaves -> return Outcome.External(next.result, text)
       is RequestRoutingCoordinator.Next.Weather -> {
         routedRequestText = text
         queryFloatingWeather(next.command)

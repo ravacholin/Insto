@@ -227,14 +227,25 @@ internal class RequestRoutingCoordinator(
 
   sealed interface Next {
     data class Search(val query: String) : Next
+    /**
+     * A ChatGPT web search for a request chosen for Insto: it would open ChatGPT, so the turn ends as an external
+     * outcome and [MainViewModel]'s closing check answers that it is not a phone action.
+     */
+    data class Leaves(val result: com.example.phone.InterpretationResult.External) : Next
     data class Weather(val command: PhoneCommand.Platform) : Next
     data class Context(val request: ContextPanel.Request) : Next
     data object Interpret : Next
   }
 
   suspend fun next(candidate: Candidate, weather: PhoneCommand.Platform?,
+    chosen: com.example.phone.ChosenDestination = com.example.phone.ChosenDestination.AUTO,
     context: suspend (String, Boolean) -> ContextPanel.Request?): Next {
-    candidate.search?.let { return Next.Search(it) }
+    candidate.search?.let { query ->
+      return if (chosen == com.example.phone.ChosenDestination.INSTO) Next.Leaves(
+        com.example.phone.InterpretationResult.External.recognized(com.example.phone.Destination.CHATGPT,
+          com.example.phone.DestinationBasis.LOCAL_RULE))
+      else Next.Search(query)
+    }
     weather?.let { return Next.Weather(it) }
     val reference = context(candidate.turn.text, candidate.local is PhoneRoute.Local)
     return if (reference == null) Next.Interpret else Next.Context(reference)
