@@ -102,12 +102,30 @@ class PendingRequestStore internal constructor(private val dir: File, private va
   private val file = File(dir, FILE)
   private val audioDir = File(dir, AUDIO_DIR)
 
+  /**
+   * The live requests. A file that cannot be read right now (not damaged, only unreadable) reads as no request, but
+   * nothing is written or swept on that read: the requests and their audio stay for the next one.
+   */
   fun list(): List<PendingRequests.Request> = synchronized(DurableFiles.lockFor(file)) {
-    val all = DurableFiles.readOrSetAside(file, emptyList()) { PendingRequests.decode(it) }
+    try {
+      load()
+    } catch (error: Exception) {
+      SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+      emptyList()
+    }
+  }
+
+  /**
+   * The live requests, for a read that may be written back: a file that cannot be read now throws instead of reading as
+   * empty, so no write drops the other requests nor [sweep] deletes their audio. A damaged file is still set aside and
+   * recovered from its previous copy, as on any read.
+   */
+  private fun load(): List<PendingRequests.Request> {
+    val all = DurableFiles.readForUpdate(file, emptyList()) { PendingRequests.decode(it) }
     val alive = PendingRequests.live(all, clock())
     if (alive.size != all.size) save(alive)
     sweep(alive)
-    alive
+    return alive
   }
 
   /** Keeps a request: a copy of [audio] (the panel deletes its own) or [text]. Null when nothing could be kept. */
@@ -116,7 +134,7 @@ class PendingRequestStore internal constructor(private val dir: File, private va
     val id = UUID.randomUUID().toString()
     val name = audio?.let { id + "." + (it.extension.ifEmpty { "audio" }) }
     try {
-      val current = list()
+      val current = load()
       if (audio != null) { audioDir.mkdirs(); audio.copyTo(File(audioDir, name!!), overwrite = true) }
       val request = PendingRequests.Request(id, clock(), reason, name, mimeType, text?.takeIf { audio == null })
       val (kept, _) = PendingRequests.add(current, request, clock())
@@ -140,7 +158,7 @@ class PendingRequestStore internal constructor(private val dir: File, private va
     val id = UUID.randomUUID().toString()
     val name = source?.let { id + "." + (it.extension.ifEmpty { "bin" }) }
     try {
-      val current = list()
+      val current = load()
       // Already kept (an expiry that ran twice after a crash): the same send is never two rows.
       current.firstOrNull { it.send?.id == item.id }?.let { return it }
       if (source != null) { audioDir.mkdirs(); source.copyTo(File(audioDir, name!!), overwrite = true) }
@@ -208,7 +226,10 @@ class PendingRequestStore internal constructor(private val dir: File, private va
   /** Restores the same waiting request if its panel closed after the claim but before it could start. */
   internal fun restoreForRun(request: PendingRequests.Request, copy: File?): Boolean =
     synchronized(DurableFiles.lockFor(file)) {
-      val current = list()
+      val current = try { load() } catch (error: Exception) {
+        SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+        return false
+      }
       if (current.any { it.id == request.id }) return true
       if (!PendingRequests.live(listOf(request), clock()).contains(request)) return true
       val target = request.audio?.let { File(audioDir, it) }

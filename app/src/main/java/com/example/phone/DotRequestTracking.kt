@@ -194,16 +194,18 @@ object DotTracking {
  */
 class DotRequestTracker(private val file: File, private val clock: () -> Long = System::currentTimeMillis) {
   fun list(): List<DotTrackedRequest> = synchronized(DurableFiles.lockFor(file)) {
-    DurableFiles.readOrSetAside(file, emptyList()) { text ->
-      val array = JSONArray(text)
-      (0 until array.length()).map { DotTrackedRequest.from(array.getJSONObject(it)) }
-    }
+    DurableFiles.readOrSetAside(file, emptyList(), ::decode)
+  }
+
+  private fun decode(text: String): List<DotTrackedRequest> {
+    val array = JSONArray(text)
+    return (0 until array.length()).map { DotTrackedRequest.from(array.getJSONObject(it)) }
   }
 
   fun visible(): List<DotTrackedRequest> = list().filterNot { it.archived }
 
   private fun change(block: (List<DotTrackedRequest>) -> List<DotTrackedRequest>) = synchronized(DurableFiles.lockFor(file)) {
-    val before = list()
+    val before = DurableFiles.readForUpdate(file, emptyList(), ::decode)
     val after = DotTracking.retain(block(before), clock())
     if (after != before) DurableFiles.writeAtomically(file, JSONArray(after.map { it.json() }).toString())
   }

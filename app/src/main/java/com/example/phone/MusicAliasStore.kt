@@ -179,7 +179,7 @@ internal class MusicAliasStore(private val file: File) {
   fun read(): List<MusicAlias> = DurableFiles.readSetting(file, emptyList(), MusicAliases::parse)
 
   fun update(change: (List<MusicAlias>) -> List<MusicAlias>): List<MusicAlias> = synchronized(DurableFiles.lockFor(file)) {
-    val current = DurableFiles.readOrSetAside(file, emptyList(), MusicAliases::parse)
+    val current = DurableFiles.readForUpdate(file, emptyList(), MusicAliases::parse)
     val next = change(current)
     if (next != current) {
       if (next.isEmpty()) DurableFiles.delete(file) else DurableFiles.writeAtomically(file, MusicAliases.json(next))

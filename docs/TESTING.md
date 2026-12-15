@@ -1,7 +1,7 @@
 # Pruebas de Insto
 
-El inventario determinista reúne 3.055 casos (14 de diciembre de 2026, después del PR #300), incluidas las variantes
-de SDK. El job `test` verifica 2.710 y `advisory` verifica 345. Los flujos que los PR #298 a #300 rompieron en
+El inventario determinista reúne 3.061 casos (15 de diciembre de 2026, etapa 3 de la consolidación), incluidas las variantes
+de SDK. El job `test` verifica 2.716 y `advisory` verifica 345. Los flujos que los PR #298 a #300 rompieron en
 `advisory` con `test` en verde (`FloatingPhoneRoutingTest`, `FloatingEverydayRoutingTest`,
 `FloatingHybridRoutingTest`, `FloatingScreenshotFlowTest` y `NativePhoneActionLifecycleTest`: ejecución local,
 permisos, ciclo de vida, privacidad de la captura y derivación) pasaron a `test`. `WorkflowStoreTest` está en `test` por su cobertura del

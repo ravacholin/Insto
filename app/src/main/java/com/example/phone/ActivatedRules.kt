@@ -44,8 +44,9 @@ object ActivatedRules {
       current = ids
     }
 
-    fun activate(id: String) { if (LocalRules.byId(id) != null) { write(read() + id); LocalCounters.add(LocalCounters.Key.RULE_ACTIVATED) } }
-    fun deactivate(id: String) = write(read() - id)
+    fun activate(id: String) { if (LocalRules.byId(id) != null) { write(forUpdate() + id); LocalCounters.add(LocalCounters.Key.RULE_ACTIVATED) } }
+    fun deactivate(id: String) = write(forUpdate() - id)
+    private fun forUpdate(): Set<String> = synchronized(DurableFiles.lockFor(file)) { DurableFiles.readForUpdate(file, emptySet()) { decode(it) } }
   }
 
   fun store(context: Context) = Store(File(context.applicationContext.noBackupFilesDir, RULES_FILE))
@@ -98,7 +99,7 @@ internal object AiLearnPolicy {
   class Store internal constructor(private val file: File) {
     fun read(): Declines = synchronized(DurableFiles.lockFor(file)) { DurableFiles.readOrSetAside(file, Declines()) { decode(it) } }
     fun update(change: (Declines) -> Declines) = synchronized(DurableFiles.lockFor(file)) {
-      DurableFiles.writeAtomically(file, encode(change(read())))
+      DurableFiles.writeAtomically(file, encode(change(DurableFiles.readForUpdate(file, Declines()) { decode(it) })))
     }
   }
 

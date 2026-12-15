@@ -159,6 +159,8 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
   interface Storage {
     fun read(): String?
     fun write(value: String)
+    /** The read before a write: throws when the content exists but cannot be read (never «empty» then). */
+    fun readForUpdate(): String? = read()
   }
 
   private data class State(val entries: List<RoutedRequest>, val contextEndedAt: Long)
@@ -227,8 +229,16 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
 
   @Synchronized fun clear() = save(State(emptyList(), clock()))
 
+  /**
+   * Read, change and write. When the record cannot be read (2026-12 audit), nothing is written: before, an empty read
+   * was saved back with only the change, erasing the activity. The change is lost instead, and noted for the Centro de
+   * salud.
+   */
   private fun change(block: (List<RoutedRequest>) -> List<RoutedRequest>) {
-    val state = load()
+    val state = try { load(forUpdate = true) } catch (error: Exception) {
+      SwallowedFailures.note(SwallowedFailures.Area.GUARDADO, error)
+      return
+    }
     save(state.copy(entries = retained(block(state.entries), clock())))
   }
 
@@ -239,18 +249,23 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
     .sortedBy { it.createdAt }.takeLast(MAX_ENTRIES)
 
   /** Reads the record with retention applied; what expired is written away right then, not at the next change. */
-  private fun load(): State {
-    val raw = runCatching { storage.read() }.getOrNull() ?: return State(emptyList(), 0)
-    val parsed = runCatching {
-      val json = JSONObject(raw)
-      val array = json.optJSONArray("entries") ?: JSONArray()
-      State((0 until array.length()).mapNotNull { runCatching { RoutedRequest.from(array.getJSONObject(it)) }.getOrNull() },
-        json.optLong("context_ended_at"))
-    }.getOrNull() ?: return State(emptyList(), 0)
+  private fun load(forUpdate: Boolean = false): State {
+    val raw = if (forUpdate) storage.readForUpdate() ?: return State(emptyList(), 0)
+      else runCatching { storage.read() }.getOrNull() ?: return State(emptyList(), 0)
+    // Damage in what was read starts over, as always (the file storage already set it aside and tried «.anterior»);
+    // only a read that failed ([Storage.readForUpdate] threw) keeps a change from being written.
+    val parsed = runCatching { decode(raw) }.getOrElse { return State(emptyList(), 0) }
     val kept = retained(parsed.entries, clock())
     val state = parsed.copy(entries = kept)
     if (kept != parsed.entries.sortedBy { it.createdAt }) runCatching { save(state) }
     return state
+  }
+
+  private fun decode(raw: String): State {
+    val json = JSONObject(raw)
+    val array = json.optJSONArray("entries") ?: JSONArray()
+    return State((0 until array.length()).mapNotNull { runCatching { RoutedRequest.from(array.getJSONObject(it)) }.getOrNull() },
+      json.optLong("context_ended_at"))
   }
 
   private fun save(state: State) = storage.write(JSONObject()
@@ -295,8 +310,13 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
     internal fun replaceShared(value: RoutedRequests?, file: File? = null) { shared = value; sharedFile = file }
 
     fun fileStorage(file: File): Storage = object : Storage {
+      // 2026-12: the content is checked as JSON, so damage is set aside and «.anterior» recovered (before, any text
+      // passed and a damaged record read as empty, to be overwritten by the next change).
       override fun read(): String? = synchronized(DurableFiles.lockFor(file)) {
-        DurableFiles.readOrSetAside<String?>(file, null) { it }
+        DurableFiles.readOrSetAside<String?>(file, null) { JSONObject(it); it }
+      }
+      override fun readForUpdate(): String? = synchronized(DurableFiles.lockFor(file)) {
+        DurableFiles.readForUpdate<String?>(file, null) { JSONObject(it); it }
       }
       override fun write(value: String) = synchronized(DurableFiles.lockFor(file)) { DurableFiles.writeAtomically(file, value) }
     }

@@ -259,7 +259,8 @@ class InstinctScheduleStore(private val file: File, private val clock: () -> Lon
 
   fun add(order: ScheduledOrder): Add = synchronized(lock) {
     val now = clock()
-    val all = read()
+    // A file that cannot be read now throws here, as a failed write does: reading it as empty would keep only [order].
+    val all = DurableFiles.readForUpdate(file, emptyList()) { decode(it) }
     val pending = all.filter { it.state == ScheduledOrder.State.PENDING }
     val trigger = order.trigger
     if (trigger is Trigger.Recurring) {
