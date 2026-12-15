@@ -1996,3 +1996,5 @@ La transcripción empeoró con #177 y #178. Esta versión vuelve a la petición 
   teléfono y avisa que no es una acción del teléfono.
 - **Claves guardadas más seguras:** las claves de Groq, Gemini, Spotify, Slack y rutas se escriben de forma durable. Un
   apagón mientras se guardan ya no las deja ilegibles, y borrar una clave no deja una copia vieja cifrada.
+- **Orden interno del asistente:** los pasos locales de un pedido (notas, recordatorios, rutinas, catálogo, Ajustes de
+  Insto y cadenas) se deciden en un solo componente. No cambia lo que responde.

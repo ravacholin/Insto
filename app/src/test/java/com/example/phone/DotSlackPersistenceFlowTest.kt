@@ -103,6 +103,25 @@ class DotSlackPersistenceFlowTest {
     assertEquals(ids, DotOutbox.pending(app).map { it.id })
   }
 
+  /** Fase 6: sends from many threads at once lose none and never pass the limit; each refused one is told so. */
+  @Test fun `concurrent sends keep every accepted one and the limit holds`() {
+    DotSlackSettings(app).saveConfig(config)
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+    try {
+      val barrier = java.util.concurrent.CyclicBarrier(8)
+      val results = (0 until 8).map { t ->
+        pool.submit<List<String?>> {
+          barrier.await(10, java.util.concurrent.TimeUnit.SECONDS)
+          (0 until 20).map { i -> DotOutbox.enqueue(app, DotOutboxItem.Kind.INFO, "aviso $t-$i")?.id }
+        }
+      }.flatMap { it.get(60, java.util.concurrent.TimeUnit.SECONDS) }
+      val accepted = results.filterNotNull()
+      assertEquals(100, accepted.size)
+      assertEquals(60, results.count { it == null })
+      assertEquals(accepted.toSet(), DotOutbox.pending(app).map { it.id }.toSet())
+    } finally { pool.shutdownNow() }
+  }
+
   /** 2026-12 audit: a read that fails (not a damaged file) refuses the new send instead of keeping only it. */
   @Test fun `an outbox that cannot be read refuses the new send and keeps the pending ones with their files`() {
     DotSlackSettings(app).saveConfig(config)

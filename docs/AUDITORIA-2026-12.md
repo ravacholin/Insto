@@ -599,3 +599,53 @@ Regla revisada: ninguna integración repite por su cuenta una operación con efe
   `UNCERTAIN` con `GET_STATE`).
 
 No se declara concluida: falta probar en un teléfono, sobre todo el micrófono y el desgrabador.
+
+## Programa de consolidación: etapa 9, los pasos locales salen de `MainViewModel` (Fase 3)
+
+`routeTurn` encadenaba en la interfaz los pasos locales de un pedido nuevo: repregunta, respuesta dictada, rutinas,
+catálogo, «Ahora», resumen del día, feriados, Ajustes de Insto, contactos, notas, recordatorios y cadenas. Ahora esa
+precedencia vive en `PanelLocalExtras` (`ui/PanelLocalExtras.kt`). Los paneles siguen siendo del ViewModel, porque
+comparten su estado y su ciclo de vida, y la clase solo decide cuál responde. El orden, los textos y las condiciones
+(`permitsLocalExtras`, corrección enseñada) no cambian. `MainViewModel.kt` pierde 18 líneas netas.
+
+**Prueba:** `PanelLocalExtrasFlowTest` (Robolectric, nivel informativo). «¿Qué podés hacer?» y «Configurá los lugares»
+se responden en el teléfono, sin consultar al clasificador. Mutación: si se desconecta `PanelLocalExtras` del turno,
+falla.
+
+**Medición** (`PillPipelineBenchmarkTest` solo, misma máquina de la nube de Claude Code, 4 núcleos, JVM 21 con
+Robolectric; tres corridas por lado, medianas de 30 muestras; no son latencias del teléfono):
+
+| Etapa | Antes (`b04b1bb`) | Después |
+| --- | --- | --- |
+| interpretación | 24,8 ms | 24,6 ms |
+| ejecución | 2,4 / 3,8 / 3,3 ms | 3,3 / 3,9 / 3,9 ms |
+| apertura | 6,2 / 8,8 / 9,5 ms | 8,4 / 6,8 / 7,1 ms |
+
+Los rangos se superponen: en este entorno no hay diferencia medible. Una corrida con otras dos clases en paralelo
+dio tiempos tres veces mayores y se descartó, porque no era la misma condición.
+
+**Hallazgo sin corregir (también en `main`):** «Abrí los ajustes del clima» no abre los Ajustes de Insto. El
+analizador lo lee como «abrir la app "los ajustes del clima"» (`OpenApp`), y `PanelLocalAnswers.settings` se lo deja a
+Android. En la prueba de flujo termina en «No encontré una aplicación llamada los ajustes del clima». «Configurá los
+lugares» sí funciona. No se corrigió a ciegas: «abrí los ajustes del wifi» se analiza igual, y en un teléfono real
+podría estar abriendo la app Ajustes de Android, que no hay que romper. Para decidir, hay que probar las dos frases en
+el teléfono.
+
+## Programa de consolidación: etapa 10, pruebas de estrés y concurrencia (Fase 6)
+
+Cada prueba nueva se validó con una mutación: sin la protección que vigila, falla.
+
+| Prueba | Qué garantiza | Mutación que la hace fallar |
+| --- | --- | --- |
+| `GroqKeyStoreTest.concurrentSavesAndReadsAlwaysSeeAWholeKey` (JVM, bloqueante) | 2 escritores y 6 lectores, con dos instancias, nunca ven una clave faltante o ilegible, y no quedan archivos temporales. | Escribir en el lugar sin el lock: las lecturas dan `UNREADABLE`. |
+| `DotSlackPersistenceFlowTest.concurrent sends keep every accepted one and the limit holds` (Robolectric, bloqueante) | 160 envíos desde 8 hilos: se aceptan exactamente 100 (el límite), se rechazan 60 avisando, y ninguno aceptado se pierde. | Sin el lock de `DurableFiles` en `enqueue`: quedan 44 en vez de 100. |
+
+**Descartada:** una prueba de estrés de `ChatGptHandoff.end` (16 hilos, hasta 3.000 rondas). No detectó que se le
+sacara `@Synchronized`, porque la ventana de la carrera es demasiado corta para reproducirla en la JVM. No se dejó
+como garantía falsa: la ejecución única de ese cierre la cubren las pruebas deterministas de la etapa 3.
+
+**Pendiente de la Fase 6, fuera del alcance de la nube:**
+
+- Pruebas instrumentadas en un dispositivo: no hay KVM ni teléfono.
+- La regla de protección de `main`: solo la puede configurar el dueño
+  ([protección de main](ANDROID-CI.md#protección-de-main)).
