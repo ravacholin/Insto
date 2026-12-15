@@ -79,6 +79,27 @@ class GroqKeyStoreTest {
     assertFalse("A cleared key leaves no ciphertext behind", legacy.exists())
   }
 
+  /** Fase 6: saves and reads from many threads (and two instances) never see a missing or unreadable key. */
+  @Test fun concurrentSavesAndReadsAlwaysSeeAWholeKey() {
+    val other = GroqKeyStore(dir, "groq") { key }
+    val values = (0 until 8).map { "gsk_value-$it" }.toSet()
+    store.save(values.first())
+    val pool = java.util.concurrent.Executors.newFixedThreadPool(8)
+    try {
+      val writers = (0 until 2).map { w ->
+        pool.submit { repeat(150) { i -> (if (w == 0) store else other).save(values.elementAt((i + w) % values.size)) } }
+      }
+      val readers = (0 until 6).map {
+        pool.submit<List<StoredKey>> { (0 until 300).map { i -> (if (i % 2 == 0) store else other).read() } }
+      }
+      writers.forEach { it.get(60, java.util.concurrent.TimeUnit.SECONDS) }
+      val seen = readers.flatMap { it.get(60, java.util.concurrent.TimeUnit.SECONDS) }
+      val wrong = seen.filterNot { it is StoredKey.Present && it.value in values }
+      assertTrue("Every read is one of the saved keys; got ${wrong.map { it.status }.distinct()}", wrong.isEmpty())
+      assertEquals("Only the key file is left", listOf("groq-key.enc"), dir.list()!!.sorted())
+    } finally { pool.shutdownNow() }
+  }
+
   @Test fun theValueNeverAppearsInTextRepresentations() {
     store.save("gsk_do-not-print")
     val present = store.read()

@@ -630,3 +630,22 @@ Android. En la prueba de flujo termina en «No encontré una aplicación llamada
 lugares» sí funciona. No se corrigió a ciegas: «abrí los ajustes del wifi» se analiza igual, y en un teléfono real
 podría estar abriendo la app Ajustes de Android, que no hay que romper. Para decidir, hay que probar las dos frases en
 el teléfono.
+
+## Programa de consolidación: etapa 10, pruebas de estrés y concurrencia (Fase 6)
+
+Cada prueba nueva se validó con una mutación: sin la protección que vigila, falla.
+
+| Prueba | Qué garantiza | Mutación que la hace fallar |
+| --- | --- | --- |
+| `GroqKeyStoreTest.concurrentSavesAndReadsAlwaysSeeAWholeKey` (JVM, bloqueante) | 2 escritores y 6 lectores, con dos instancias, nunca ven una clave faltante o ilegible, y no quedan archivos temporales. | Escribir en el lugar sin el lock: las lecturas dan `UNREADABLE`. |
+| `DotSlackPersistenceFlowTest.concurrent sends keep every accepted one and the limit holds` (Robolectric, bloqueante) | 160 envíos desde 8 hilos: se aceptan exactamente 100 (el límite), se rechazan 60 avisando, y ninguno aceptado se pierde. | Sin el lock de `DurableFiles` en `enqueue`: quedan 44 en vez de 100. |
+
+**Descartada:** una prueba de estrés de `ChatGptHandoff.end` (16 hilos, hasta 3.000 rondas). No detectó que se le
+sacara `@Synchronized`, porque la ventana de la carrera es demasiado corta para reproducirla en la JVM. No se dejó
+como garantía falsa: la ejecución única de ese cierre la cubren las pruebas deterministas de la etapa 3.
+
+**Pendiente de la Fase 6, fuera del alcance de la nube:**
+
+- Pruebas instrumentadas en un dispositivo: no hay KVM ni teléfono.
+- La regla de protección de `main`: solo la puede configurar el dueño
+  ([protección de main](ANDROID-CI.md#protección-de-main)).
