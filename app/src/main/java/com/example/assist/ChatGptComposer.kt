@@ -182,6 +182,14 @@ internal object ChatGptHandoff {
    * since the write is it «not written» (it is never written twice). Before, the first look (80 ms after the content
    * change) decided.
    */
+  /**
+   * The person touched ChatGPT while Insto waited (the handoff is theirs now): what Insto already saw still counts.
+   * The query held in the box is [Outcome.PREPARED], as when auto-send is off; anything less stays as it was (opened,
+   * nothing verified). Before, the handoff ended with no report at all, and a query Insto had seen in the box stayed
+   * «ChatGPT abierto» in the activity.
+   */
+  fun takenOver(pending: Pending): Outcome? = if (pending.placed) Outcome.PREPARED else null
+
   fun writeSettled(pending: Pending, now: Long): Boolean = now - pending.writtenAt >= WRITE_SETTLE_MS
 
   const val WRITE_SETTLE_MS = 1_500L
