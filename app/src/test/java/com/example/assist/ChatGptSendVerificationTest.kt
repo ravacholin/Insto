@@ -110,4 +110,21 @@ class ChatGptSendVerificationTest {
     assertFalse(ChatGptHandoff.writeSettled(pending, 1_080))
     assertTrue(ChatGptHandoff.writeSettled(pending, 1_000 + ChatGptHandoff.WRITE_SETTLE_MS))
   }
+
+  @Test fun `a person who takes over keeps what Insto already saw, and reports it to its own attempt`() {
+    fun pending() = ChatGptHandoff.Pending(7, "¿qué es RAG?", autoSend = true, deadline = 12_000, requiresImage = false,
+      requestId = "r1", attempt = 2)
+    // The query was in the box when the person touched ChatGPT: prepared, as with auto-send off.
+    assertEquals(ChatGptHandoff.Outcome.PREPARED, ChatGptHandoff.takenOver(pending().apply { placed = true }))
+    // Nothing seen yet: no evidence to report; the activity keeps «ChatGPT abierto» (uncertain).
+    assertEquals(null, ChatGptHandoff.takenOver(pending()))
+    assertEquals(null, ChatGptHandoff.takenOver(pending().apply { textWritten = true }))
+    val reports = mutableListOf<Triple<String, Int, ChatGptHandoff.Outcome>>()
+    ChatGptHandoff.routeObserver = { id, attempt, outcome -> reports += Triple(id, attempt, outcome) }
+    try {
+      val p = pending().apply { placed = true }
+      ChatGptHandoff.report(ChatGptHandoff.takenOver(p)!!, p)
+      assertEquals(listOf(Triple("r1", 2, ChatGptHandoff.Outcome.PREPARED)), reports)
+    } finally { ChatGptHandoff.routeObserver = null }
+  }
 }

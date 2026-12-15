@@ -35,7 +35,8 @@ Insto activa, Insto mira la pantalla de ChatGPT hasta 12 s después de abrirla:
   caja se vació, avisa que no pudo confirmarlo y no repite.
 - Si algo no se puede comprobar (la imagen todavía se sube, otro diseño de pantalla), deja el mensaje preparado:
   «Consulta preparada en ChatGPT. Revisala y tocá Enviar.»
-- Si tocás ChatGPT mientras Insto espera, Insto se retira.
+- Si tocás ChatGPT mientras Insto espera, Insto se retira sin aviso. Si ya había visto tu consulta en la caja,
+  Actividad la deja «Preparado, sin enviar»; si todavía no la había visto, queda «ChatGPT abierto» (sin verificar).
 
 Sin la Accesibilidad conectada, la consulta va al portapapeles (marcada como sensible) y un aviso lo dice, porque
 ChatGPT podría no haber tomado el texto.

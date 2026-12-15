@@ -16,6 +16,8 @@
 - **ChatGPT sin falso «No se entregó»:** cuando ChatGPT recibía la consulta escrita y la enviabas vos, Actividad podía
   marcarla «No se entregó · No se pudo escribir la consulta». Ahora «no se entregó» solo cuando Insto vio la caja vacía;
   si no pudo comprobarlo, queda incierta («no pude comprobar si quedó escrita»).
+- **ChatGPT, cuando lo tocás vos:** si tocabas ChatGPT mientras Insto esperaba para enviar, Actividad quedaba en
+  «ChatGPT abierto» aunque Insto ya hubiera visto tu consulta escrita en la caja. Ahora queda «Preparado, sin enviar».
 - **Actividad dice «En curso» mientras comprueba:** una acción que Insto todavía estaba ejecutando o comprobando
   (una alarma que se está poniendo, la música que tarda en arrancar) aparecía en la Bitácora como «SIN VERIFICAR» y en
   Inicio como acción sin confirmar, mientras la pill decía «Comprobando…». Ahora figura «EN CURSO» y su botón solo

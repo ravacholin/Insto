@@ -57,7 +57,8 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
   /** The person touched ChatGPT while Insto waited: it is theirs now. Insto stops quietly. */
   fun tookOver() {
     val pending = ChatGptHandoff.pending ?: return
-    ChatGptHandoff.end(pending.id)
+    // Quietly (no toast: the person is using ChatGPT), but with what was already seen.
+    if (ChatGptHandoff.end(pending.id)) ChatGptHandoff.takenOver(pending)?.let { ChatGptHandoff.report(it, pending) }
   }
 
   fun stop() {

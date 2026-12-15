@@ -466,3 +466,39 @@ escritura), la fila deja de mostrarse «en curso» a los 2 min.
 Pedí «poné algo de Spotify» (o «pausá la música») y abrí enseguida Insto Main › Inicio › Bitácora. Mientras la pill
 dice «Comprobando…», la fila tiene que decir «EN CURSO». Después tiene que cambiar a OK, ENVIADO o SIN VERIFICAR,
 y no tiene que aparecer en «sin confirmar» mientras está en curso.
+
+## Programa de consolidación: etapa 3, identidad de intento (Fase 1.3)
+
+Sobre `74d0e72` (merge del #306). Se revisó cada camino con efectos externos para responder una pregunta: ¿puede
+una respuesta asíncrona de un intento anterior modificar el estado de uno nuevo?
+
+### Auditado: la identidad ya está implementada
+
+| Integración | Identidad | Respuesta tardía o duplicada |
+| --- | --- | --- |
+| Pedidos externos (`RoutedRequests`) | `RouteRef(id, attempt)`; `reattempt` incrementa el intento y borra `dotRequestId` | `update(..., attempt)` ignora informes de otro intento; `canMoveTo` impide retroceder. Las tres bajas sin `attempt` son del intento vigente (etapa 1). |
+| ChatGPT (`ChatGptHandoff`) | `Pending.id` por traspaso, más `requestId` y `attempt` | `end(id)` solo termina el traspaso propio; el informe lleva su intento |
+| WhatsApp (`AutoSendCoordinator`) | `requestId` incremental por armado | cada callback diferido del servicio de accesibilidad compara su `request` con el vigente; un `Report` por pedido, `finish()` una sola vez |
+| Agente (`DotOutbox`) | id de envío persistido antes de salir, correlación por `dotRequestId` | cubierto por los casos v12 (repetición, reintento firmado) |
+| Acciones del panel | ticket de `ActionExecutionLedger` y de `PanelHistory` (+ `epoch`) | el resultado se acepta una vez; la fila se asienta solo con su ticket |
+| Temporizadores locales | id del temporizador en el `PendingIntent` | `fire` exige el temporizador `RUNNING` y su fin real; un aviso adelantado se vuelve a armar |
+| Omniremote, Spotify | id de ejecución y de despacho | auditados en las etapas 5 y 6 anteriores |
+
+### Defecto comprobado y corregido
+
+| Diagnóstico | Cambio | Comprobado |
+| --- | --- | --- |
+| Cuando la persona tocaba ChatGPT mientras Insto esperaba para enviar (`ChatGptHandoffDriver.tookOver`), el traspaso terminaba **sin informar nada**, aunque Insto ya hubiera visto la consulta escrita en la caja. Actividad quedaba para siempre en «Se abrió ChatGPT; no se verificó el envío». | `ChatGptHandoff.takenOver`: con la consulta vista en la caja informa `PREPARED` a su propio intento, sin aviso en pantalla. Sin esa evidencia no informa nada y queda `OPENED`, que ya se proyecta como incierto. Nunca escribe ni toca Enviar. | `ChatGptSendVerificationTest` (caso nuevo: el resultado y el informe con su `requestId` y `attempt`). |
+
+### No hecho
+
+- **Observadores de ChatGPT:** los registra cada `MainViewModel` al crearse (`ChatGptHandoff.routeObserver`) y
+  capturan solo la aplicación. Un traspaso siempre empieza desde un panel, así que el observador existe. Moverlo a
+  `InstoApplication` no corrige ninguna falla comprobable.
+- **Traspaso reemplazado:** si un traspaso nuevo de ChatGPT reemplaza a uno anterior que no terminó, el anterior
+  queda `OPENED`, que se proyecta como incierto. Es correcto: no hay evidencia de lo que pasó.
+
+### Validación en un teléfono
+
+Con el envío automático a ChatGPT activado, mandá una consulta y, apenas aparezca escrita en la caja, tocá ChatGPT
+antes de que Insto envíe. Actividad tiene que decir «Preparado, sin enviar», no «ChatGPT abierto».
