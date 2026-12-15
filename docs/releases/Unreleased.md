@@ -26,6 +26,12 @@
   una de más arrancaba un hilo propio, sin límite: una ráfaga de 300 llegó a 236 hilos a la vez en la prueba. Ahora
   esperan en la cola, en orden y sin perderse, y mientras la cola está desbordada se suman a lo sumo dos hilos de
   emergencia, solo para lo urgente (seis en total como máximo).
+- **La Mac desde Insto (Omniremote):** «Pausá Spotify en la Mac», «Traé YouTube al frente en la iMac», «Pasá de
+  canción en la Mac», «Abrí este video en la iMac», «Bajá diez puntos el volumen de la computadora», «¿A qué volumen
+  está la iMac?», «¿Está reproduciendo Spotify en la Mac?», «Apagá la pantalla de la Mac». Solo Spotify (app o web) y
+  YouTube o YouTube Music en Chrome; Apple Music queda fuera. Si hay dos reproductores posibles, Insto pregunta en vez
+  de adivinar. «Subí el volumen de la tele» sin cantidad también funciona en televisores que lo admiten. Ajustes →
+  Omniremote muestra qué admite cada dispositivo. Ver [`docs/OMNIREMOTE-MAC.md`](../OMNIREMOTE-MAC.md).
 - **Omniremote al primer intento:** cuando Omniremote estaba cerrado, el primer comando podía fallar como
   «inaccesible» y el segundo funcionar. Ahora conectarse tiene su propio tiempo y la orden conserva el suyo.
 - **Un solo micrófono:** el orbe de Inicio no graba mientras el desgrabador escucha, y el desgrabador no arranca

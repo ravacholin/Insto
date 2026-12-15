@@ -34,6 +34,14 @@ internal data class PlanInvocation(val capability: String, val parameters: Strin
       "omniremote_power" -> "${params.getString("device")} · ${if (params.getBoolean("on")) "encender" else "apagar"}"
       "omniremote_volume" -> "${params.getString("device")} · ${params.getInt("percent")} %"
       "omniremote_mute" -> "${params.getString("device")} · ${if (params.getBoolean("muted")) "silenciar" else "activar sonido"}"
+      "omniremote_volume_step" -> "${params.getString("device")} · ${if (params.getString("direction") == "up") "subir" else "bajar"} volumen" +
+        (if (params.has("points")) " ${params.getInt("points")} puntos" else "")
+      "omniremote_state" -> "${params.getString("device")} · consultar ${params.getString("field")}"
+      "omniremote_media" -> "${params.getString("device")} · ${params.getString("operation")}" +
+        (params.optString("player").takeIf(String::isNotEmpty)?.let { " · $it" } ?: "")
+      "omniremote_media_query" -> "${params.getString("device")} · reproductores"
+      "omniremote_open_link" -> "${params.getString("device")} · abrir enlace"
+      "omniremote_display_sleep" -> "${params.getString("device")} · dormir pantalla"
       else -> ""
     }
     return listOf(capability, target).filter(String::isNotBlank).joinToString(" · ")

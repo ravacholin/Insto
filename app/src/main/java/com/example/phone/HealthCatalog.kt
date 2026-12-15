@@ -46,6 +46,12 @@ internal object HealthCatalog {
     "omniremote_power" to "Omniremote · Encender y apagar",
     "omniremote_volume" to "Omniremote · Volumen",
     "omniremote_mute" to "Omniremote · Silenciar",
+    "omniremote_volume_step" to "Omniremote · Subir y bajar el volumen",
+    "omniremote_state" to "Omniremote · Consultar estado",
+    "omniremote_media" to "Omniremote · Spotify y YouTube en la Mac",
+    "omniremote_media_query" to "Omniremote · Reproductores de la Mac",
+    "omniremote_open_link" to "Omniremote · Abrir enlaces en la Mac",
+    "omniremote_display_sleep" to "Omniremote · Dormir la pantalla de la Mac",
   )
 
   fun label(id: String): String? = labels[id]

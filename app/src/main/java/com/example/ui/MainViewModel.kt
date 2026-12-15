@@ -1305,7 +1305,9 @@ class MainViewModel @JvmOverloads constructor(
       decidingRequest = true
       floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, deciding = true)
       val route = try {
-        withContext(Dispatchers.IO) { OmniremoteCommands.resolve(getApplication(), remoteOrder) }
+        val shared = floatingState.value.sourceContext?.text
+        val localFallback = reading.route is PhoneRoute.Local
+        withContext(Dispatchers.IO) { OmniremoteCommands.resolve(getApplication(), remoteOrder, shared, localFallback) }
       } finally {
         if (generation == floatingGeneration && !floatingPaused) {
           decidingRequest = false

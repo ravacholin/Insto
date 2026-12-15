@@ -134,7 +134,7 @@ enum class ActionEffect {
         }
         PlatformAction.ROUTINE_RUN -> NON_IDEMPOTENT
         PlatformAction.INSTINCT_CAPABILITY -> when {
-          command.argument == "calendar_query" -> READ_ONLY
+          command.argument == "calendar_query" || command.argument in InstinctCapabilities.omniremoteQueries -> READ_ONLY
           InstinctCapabilities.specs[command.argument]?.runsLocked == true -> NON_IDEMPOTENT
           else -> EXTERNAL_HANDOFF
         }
