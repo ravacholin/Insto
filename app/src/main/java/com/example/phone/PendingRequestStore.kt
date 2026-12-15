@@ -208,7 +208,7 @@ class PendingRequestStore internal constructor(private val dir: File, private va
       val source = if (request.audio == null) null else audioOf(request) ?: return null
       val copy = source?.let {
         workDir.mkdirs()
-        File(workDir, "pendiente-" + it.name)
+        File(workDir, STAGED_PREFIX + it.name)
       }
       try {
         if (source != null && copy != null) source.copyTo(copy, overwrite = true)
@@ -274,6 +274,11 @@ class PendingRequestStore internal constructor(private val dir: File, private va
   companion object {
     const val FILE = "pending-requests.json"
     const val AUDIO_DIR = "pending-requests"
+    /**
+     * The working copy [takeForRun] makes in the recordings' folder. 2026-12 audit: swept with the recordings after 24 h
+     * ([com.example.audio.FloatingVoiceCapture.stale]); before, a copy left by a closed app stayed in the cache.
+     */
+    const val STAGED_PREFIX = "pendiente-"
 
     fun of(context: Context) = PendingRequestStore(context.applicationContext.noBackupFilesDir)
   }

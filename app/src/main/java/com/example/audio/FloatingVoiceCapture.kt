@@ -135,8 +135,7 @@ class FloatingVoiceCapture internal constructor(
       thread(name = "InstinctVoiceSweep", isDaemon = true) {
         val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
         runCatching {
-          dir.listFiles()?.filter { it.name.startsWith("instinct_") && it != current && it.lastModified() < cutoff }
-            ?.forEach { it.delete() }
+          dir.listFiles()?.filter { stale(it, current, cutoff) }?.forEach { it.delete() }
         }
       }
       Unit
@@ -347,6 +346,14 @@ class FloatingVoiceCapture internal constructor(
     const val MAX_SPECULATION_SAMPLES = 192_000
     /** Speculative copies share the folder and the 24 h sweep of the recordings ("instinct_" prefix). */
     const val SPECULATION_PREFIX = "instinct_spec_"
+
+    /**
+     * The 24 h sweep: recordings ("instinct_", speculative copies included) and the working copies of waiting requests
+     * ([com.example.phone.PendingRequestStore.STAGED_PREFIX]), never the one recording now.
+     */
+    fun stale(file: File, current: File?, cutoff: Long): Boolean =
+      (file.name.startsWith("instinct_") || file.name.startsWith(com.example.phone.PendingRequestStore.STAGED_PREFIX)) &&
+        file != current && file.lastModified() < cutoff
     /**
      * One second of 16 kHz mono PCM. When speech is confirmed the AAC encoder starts and the pre-roll is written at
      * once; a 200 ms buffer could overrun meanwhile and lose the first words.

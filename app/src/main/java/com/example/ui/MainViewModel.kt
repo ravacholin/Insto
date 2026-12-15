@@ -141,7 +141,7 @@ class MainViewModel @JvmOverloads constructor(
 
   private val dictationDelivery = PanelDictationDelivery(application, viewModelScope, floatingSession, floatingState,
     dictationController, { phoneParser.parse(it) }, { notesPanel.saveNote(it) }, { instinctChat.deliverText(FloatingMode.IDLE, it) },
-    { runPhoneCommand(it) })
+    { runPhoneCommand(it) }, homeRecording = { home.recordingUi.value.let { it !is RecordingUiState.Idle && it !is RecordingUiState.Sending } })
 
   fun chooseDictationDestination(destination: com.example.speech.DictationController.Destination) {
     if (destination != com.example.speech.DictationController.Destination.COPY &&
@@ -2583,7 +2583,13 @@ class MainViewModel @JvmOverloads constructor(
   fun clearLogs() = settings.clearLogs()
 
   fun openAgentChat() = home.openAgentChat()
-  fun startRecording(lockedHandsFree: Boolean = false) = home.startRecording(lockedHandsFree)
+  fun startRecording(lockedHandsFree: Boolean = false): Boolean {
+    if (!PanelDictationDelivery.homeMayRecord(dictationController.active, floatingState.value.mode)) {
+      home.showInfoBanner(PanelDictationDelivery.MICROPHONE_BUSY)
+      return false
+    }
+    return home.startRecording(lockedHandsFree)
+  }
   fun cancelRecording() = home.cancelRecording()
   fun stopAndSendRecording(onComplete: (Boolean) -> Unit = {}) = home.stopAndSendRecording(onComplete)
 

@@ -22,6 +22,8 @@ internal class PanelDictationDelivery(
   private val saveNote: (String) -> Unit,
   private val sendToAgent: suspend (String) -> Boolean,
   private val runPhoneCommand: (PhoneCommand) -> Unit,
+  /** Inicio's orb is recording a voice note (2026-12 audit): the microphone has one owner at a time. */
+  private val homeRecording: () -> Boolean = { false },
 ) {
   private val sessions get() = session.lifecycle
   private val floatingGeneration get() = session.generation
@@ -39,7 +41,7 @@ internal class PanelDictationDelivery(
       else -> Unit
     }
     val now = floatingState.value
-    if (now.mode == FloatingMode.SENDING || now.attachment != null) return false
+    if (now.mode == FloatingMode.SENDING || now.attachment != null || homeRecording()) return false
     if (now.mode == FloatingMode.LISTENING || now.mode == FloatingMode.RECORDING) discardCapture()
     stopSpeaking()
     return dictationController.start()
@@ -222,6 +224,13 @@ internal class PanelDictationDelivery(
   }
 
   internal companion object {
+    /**
+     * Inicio's orb may open the microphone (2026-12 audit): not while a dictation listens or finishes, nor while the
+     * panel listens or records. Before, nothing checked, and two captures could hold the microphone at once.
+     */
+    fun homeMayRecord(dictationActive: Boolean, mode: FloatingMode): Boolean =
+      !dictationActive && mode != FloatingMode.LISTENING && mode != FloatingMode.RECORDING
+    const val MICROPHONE_BUSY = "El micrófono ya está en uso en Insto. Terminá eso y volvé a grabar."
     const val DICTATION_CHANGED = "El dictado cambió desde que elegiste el destino. Elegilo de nuevo; no se envió nada."
     const val NO_MICROPHONE = "Sin permiso del micrófono no puedo desgrabar. Permitilo y tocá el lápiz de nuevo."
     const val DICTATION_BLOCKED = "Terminá o cancelá lo que está en curso y tocá el lápiz para desgrabar."

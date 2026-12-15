@@ -79,4 +79,13 @@ class DictationHandoffTest {
     assertNull(Order.of(null))
     assertNull(Order.of("RECORD"))
   }
+
+  /** 2026-12 audit: Inicio's orb never opens the microphone while the dictation or the panel holds it. */
+  @Test fun `the orb records only when no dictation or panel capture holds the microphone`() {
+    assertTrue(PanelDictationDelivery.homeMayRecord(dictationActive = false, mode = FloatingMode.IDLE))
+    assertTrue(PanelDictationDelivery.homeMayRecord(dictationActive = false, mode = FloatingMode.AUDIO_READY))
+    assertFalse(PanelDictationDelivery.homeMayRecord(dictationActive = true, mode = FloatingMode.IDLE))
+    assertFalse(PanelDictationDelivery.homeMayRecord(dictationActive = false, mode = FloatingMode.LISTENING))
+    assertFalse(PanelDictationDelivery.homeMayRecord(dictationActive = false, mode = FloatingMode.RECORDING))
+  }
 }
