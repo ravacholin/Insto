@@ -80,14 +80,23 @@ class GroqKeyStore internal constructor(
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
     cipher.init(Cipher.ENCRYPT_MODE, secret(alias))
     val bytes = cipher.iv + cipher.doFinal(text.toByteArray(Charsets.UTF_8))
-    // Atomic replacement: a reader sees the old file or the new one, never a partial write.
+    // Atomic replacement: a reader sees the old file or the new one, never a partial write. DurableFiles' commit
+    // syncs the bytes before the rename (a cut of power no longer leaves an empty key) and keeps no `.anterior`
+    // copy: a key that is replaced or cleared must not stay on the phone.
     memo.remove(file.path)
-    val temporary = File(file.parentFile, "${file.name}.tmp")
-    temporary.writeBytes(bytes)
-    check(temporary.renameTo(file)) { "No se pudo guardar la clave" }
+    com.example.phone.DurableFiles.commit(file, bytes)
+    // Before Fase 5 the save went through `<name>.tmp`; one left by a cut save holds an old ciphertext.
+    legacyTemporary.delete()
+    Unit
   }
 
-  fun clear() = synchronized(LOCK) { memo.remove(file.path); if (file.exists()) check(file.delete()) }
+  fun clear() = synchronized(LOCK) {
+    memo.remove(file.path)
+    legacyTemporary.delete()
+    if (file.exists()) check(file.delete())
+  }
+
+  private val legacyTemporary get() = File(file.parentFile, "${file.name}.tmp")
 
   companion object {
     /** One lock for every instance: a read never stores a value that a concurrent save just replaced. */

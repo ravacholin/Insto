@@ -21,7 +21,7 @@ class GroqKeyStoreTest {
   private val store = GroqKeyStore(dir, "groq") { if (invalidated) throw InvalidKeyException("Key permanently invalidated") else key }
   private val file get() = File(dir, "groq-key.enc")
 
-  @After fun cleanUp() { dir.deleteRecursively() }
+  @After fun cleanUp() { com.example.phone.DurableFiles.beforeCommit = null; dir.deleteRecursively() }
 
   @Test fun distinguishesMissingPresentAndUnreadable() {
     assertEquals(StoredKey.Missing, store.read())
@@ -56,6 +56,27 @@ class GroqKeyStoreTest {
     assertFalse("The temporary file is renamed over the old one", File(dir, "groq-key.enc.tmp").exists())
     store.clear()
     assertEquals(StoredKey.Missing, store.read())
+  }
+
+  /** Fase 5: the save goes through DurableFiles (fsync, then rename); a cut save keeps the key that was there. */
+  @Test fun aCutSaveKeepsThePreviousKeyAndLeavesNoCopy() {
+    store.save("gsk_old")
+    com.example.phone.DurableFiles.beforeCommit = { throw java.io.IOException("corte") }
+    assertTrue(runCatching { store.save("gsk_new") }.isFailure)
+    com.example.phone.DurableFiles.beforeCommit = null
+    assertEquals(StoredKey.Present("gsk_old"), store.read())
+    assertEquals("Only the key file: no temporary, no previous copy", listOf("groq-key.enc"), dir.list()!!.sorted())
+  }
+
+  @Test fun aTemporaryLeftByAnOlderSaveGoesWithTheNextSaveOrClear() {
+    val legacy = File(dir, "groq-key.enc.tmp")
+    store.save("gsk_one")
+    legacy.writeBytes(file.readBytes())
+    store.save("gsk_two")
+    assertFalse(legacy.exists())
+    legacy.writeBytes(file.readBytes())
+    store.clear()
+    assertFalse("A cleared key leaves no ciphertext behind", legacy.exists())
   }
 
   @Test fun theValueNeverAppearsInTextRepresentations() {
