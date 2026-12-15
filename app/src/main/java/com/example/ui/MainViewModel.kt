@@ -334,6 +334,24 @@ class MainViewModel @JvmOverloads constructor(
   fun toggleNote(card: NotesCard, item: com.example.phone.NoteItem) { followUps.touched(); notesPanel.toggle(card, item) }
   fun shareNotes(card: NotesCard) { followUps.touched(); notesPanel.askShare(card) }
   fun undoNotes(card: NotesCard) { followUps.touched(); notesPanel.undo(card) }
+  /** Fase 3: which local extra answers a new request ([PanelLocalExtras]); the panels stay here. */
+  private val localExtras = PanelLocalExtras(object : PanelLocalExtras.Host {
+    override val followUps get() = this@MainViewModel.followUps
+    override val dictation get() = dictationDelivery
+    override val routines get() = routinePanel
+    override val local get() = panelLocal
+    override val now get() = nowPanel
+    override val briefings get() = this@MainViewModel.briefings
+    override val holidays get() = this@MainViewModel.holidays
+    override val contacts get() = contactMemory
+    override val notes get() = notesPanel
+    override val chains get() = this@MainViewModel.chains
+    override fun runPhoneCommand(command: PhoneCommand) = this@MainViewModel.runPhoneCommand(command)
+    override fun offerReminder(draft: com.example.phone.UserReminderDraft) = this@MainViewModel.offerReminder(draft)
+    override fun retainDecisionRequest(message: String) = this@MainViewModel.retainDecisionRequest(message)
+    override fun answerReminders(read: (Application) -> String) = this@MainViewModel.answerReminders(read)
+    override fun releaseLocalAudio() { retainLocalAudio = false }
+  })
   /** La franja «Ahora» (1.44.0): [NowPanel]. */
   private val nowPanel: NowPanel by lazy {
     NowPanel(getApplication(), viewModelScope, object : NowPanel.Host {
@@ -1242,47 +1260,11 @@ class MainViewModel @JvmOverloads constructor(
       return Outcome.Handled
     }
     followUpExcluded = sharedContext
-    if (!taught && requestRouting.permitsLocalExtras(pending, sharedContext)) {
-      // «¿Y mañana?» after the weather or the agenda (1.40.0): with a context of the last 2 minutes, in memory only.
-      when (val next = followUps.resolve(text)) {
-        is com.example.phone.FollowUp.Weather -> { runPhoneCommand(next.command); return Outcome.Handled }
-        // The same turn: the destination chosen with the selector holds for the rewritten words too.
-        is com.example.phone.FollowUp.Request -> return routeTurn(next.text, onDispatched, voice, scope, chosen)
-        null -> Unit
-      }
-      // «Respondele a Juan que sí» (1.79.0): only with its setting on; off, today's WhatsApp send reads it.
-      when (dictationDelivery.reply(text)) {
-        PanelDictationDelivery.Reply.PASS -> Unit
-        PanelDictationDelivery.Reply.HANDLED -> return Outcome.Handled
-        PanelDictationDelivery.Reply.RECORDING -> { retainLocalAudio = false; return Outcome.Handled }
-      }
-      // «Guardá eso como modo cine», «borrá la rutina modo cine» (1.48.0): the whole phrase, on the phone.
-      if (routinePanel.handle(text)) return Outcome.Handled
-      // «¿Qué podés hacer?» and «¿qué tengo puesto?» (1.44.0): the whole phrase only, on the phone.
-      if (panelLocal.catalog(text)) return Outcome.Handled
-      if (NowStrip.parseVoice(text)) { nowPanel.answer(); return Outcome.Handled }
-      // «¿Cómo viene el día?» (1.39.0): the whole phrase only; «¿qué tengo hoy?» stays the agenda query.
-      com.example.phone.DayBriefingParser.parse(text)?.let { briefings.answer(it); return Outcome.Handled }
-      // Feriados (1.58.0): the whole phrase only, answered from the cached list of ArgentinaDatos.
-      com.example.phone.HolidayQuestion.parse(text)?.let { holidays.answer(it); return Outcome.Handled }
-      // Notas y listas (1.40.0): on the phone only, never a model, Instinct, the log nor the mailbox.
-      // «Abrí los ajustes del clima», «configurá los lugares» (1.40.0): Insto's own Ajustes, on the phone.
-      if (panelLocal.settings(text)) return Outcome.Handled
-      if (contactMemory.handle(text)) return Outcome.Handled
-      if (notesPanel.tryChain(text) || notesPanel.handle(text)) return Outcome.Handled
-      when (val reminder = com.example.phone.UserReminderParser.parse(text)) {
-        null -> Unit
-        is com.example.phone.UserReminderRequest.Create -> { offerReminder(reminder.draft); return Outcome.Handled }
-        is com.example.phone.UserReminderRequest.Unclear -> { retainDecisionRequest(reminder.message); return Outcome.Handled }
-        is com.example.phone.UserReminderRequest.Refused -> {
-          GeminiDiagnostics.routerResult(InterpretationResult.Rejected(reminder.message, reminder.reason))
-          retainDecisionRequest(reminder.message); return Outcome.Handled
-        }
-        com.example.phone.UserReminderRequest.List -> { answerReminders { com.example.phone.UserReminders.list(it) }; return Outcome.Handled }
-        is com.example.phone.UserReminderRequest.Delete -> { answerReminders { com.example.phone.UserReminders.delete(it, reminder.query) }; return Outcome.Handled }
-      }
-      // «Poné una alarma a las 7 y activá No molestar» (1.39.0): every part local, or today's path unchanged.
-      if (chains.tryChain(text)) return Outcome.Handled
+    if (!taught && requestRouting.permitsLocalExtras(pending, sharedContext)) when (val extra = localExtras.route(text)) {
+      PanelLocalExtras.Result.Handled -> return Outcome.Handled
+      // The same turn: the destination chosen with the selector holds for the rewritten words too.
+      is PanelLocalExtras.Result.Reroute -> return routeTurn(extra.text, onDispatched, voice, scope, chosen)
+      null -> Unit
     }
     when (val rectification = requestRouting.rectification(turn, pending) {
       continuation.rectificationContext(confirmation, activeWorkflow()?.steps.orEmpty().map { it.command })
