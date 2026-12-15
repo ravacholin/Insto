@@ -139,7 +139,8 @@ internal class PanelActionResults(
     val request = generation()
     val settled = history.async {
       val observation = try {
-        ticket?.let { PanelHistory.record(app, it, Observation(OutcomeVerdict.INDETERMINATE, detail = first.detail)) }
+        // Still being checked: «en curso» in the activity, like the card's «Comprobando», never «sin verificar» yet.
+        ticket?.let { PanelHistory.recordVerifying(app, it) }
         val waited = withContext(io) { awaitVerification(command, probe?.before, result, first) }
         // Inside the same reservation: no other order on this resource can start between the try and its retry.
         recover(command, probe?.before, result, waited, request, reservation)

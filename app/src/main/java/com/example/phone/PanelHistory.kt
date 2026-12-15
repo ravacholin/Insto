@@ -119,6 +119,21 @@ object PanelHistoryPolicy {
   fun name(command: PhoneCommand): String =
     runCatching { PhoneCommandCodec.summary(command) }.getOrDefault("Acción").trim().ifBlank { "Acción" }.take(100)
 
+  /**
+   * How long a row this process is still dispatching or checking reads as «en curso». The longest check (a Spotify
+   * playback) takes seconds; past this the row reads as unconfirmed, as it would after a process death, so a check
+   * that never settled (a failed write) never shows as running forever.
+   */
+  const val RUNNING_MILLIS = 120_000L
+
+  /**
+   * Whether a journal row is an execution still under way (dispatching or verifying) rather than an unconfirmed one:
+   * not terminal, owned by this process (another process's unfinished row was interrupted: recovery makes it
+   * «incierta») and recent.
+   */
+  fun running(state: ExecutionState, ownedHere: Boolean, updatedAt: Long, now: Long): Boolean =
+    !state.terminal && ownedHere && now - updatedAt in 0 until RUNNING_MILLIS
+
   /** The verdict a journal state stands for, for the history's wording. */
   fun verdict(state: ExecutionState): OutcomeVerdict = when (state) {
     ExecutionState.VERIFIED -> OutcomeVerdict.VERIFIED
@@ -135,7 +150,9 @@ object PanelHistoryPolicy {
 object PanelHistory {
   data class Entry(val id: String, val command: PhoneCommand, val summary: String, val at: Long, val verdict: OutcomeVerdict,
     /** A step of a chained request (1.39.0): the chain's id, this step's position (0-based) and how many it had. */
-    val chain: ChainStep? = null)
+    val chain: ChainStep? = null,
+    /** Still dispatching or verifying in this process ([PanelHistoryPolicy.running]): not yet a verdict. */
+    val running: Boolean = false)
 
   /** Where a history row sits in a chained request (1.39.0), read from its message id ([chainTicket]). */
   data class ChainStep(val id: String, val index: Int, val size: Int)
@@ -243,6 +260,20 @@ object PanelHistory {
     }.also { written -> if (written) { learn(context, ticket, observation); ActionTrace.stamp(context, ticket.id, ticket.trace) } }
   }.getOrDefault(false)
 
+  /**
+   * The row of [ticket] while its effect is still being checked: «verificando», not a verdict. If the process dies
+   * before [settle], recovery makes it «incierta» ([InstinctExecutionRecoveryManager]); if the check never settles,
+   * it reads as unconfirmed after [PanelHistoryPolicy.RUNNING_MILLIS]. Once per execution. Never throws.
+   */
+  fun recordVerifying(context: Context, ticket: Ticket): Boolean = runCatching {
+    synchronized(lock) {
+      if (ticket.epoch != epoch) return false
+      InstinctExecutions.journal(context.applicationContext).recordEnded(ExecutionTransport.PANEL, PanelHistoryPolicy.name(ticket.command),
+        PhoneCommandCodec.encode(ticket.command).toString(), ExecutionState.VERIFYING, result = null,
+        messageId = ticket.messageId, at = ticket.at, parent = ticket.parent)?.let { changed() } != null
+    }.also { written -> if (written) ActionTrace.stamp(context, ticket.id, ticket.trace) }
+  }.getOrDefault(false)
+
   /** Insto Ambient (1.47.0) learns a finished action: keys and coarse circumstances only, in the background. */
   private fun learn(context: Context, ticket: Ticket, observation: Observation) {
     val finished = observation.verdict == OutcomeVerdict.VERIFIED || observation.verdict == OutcomeVerdict.NOT_OBSERVABLE
@@ -270,7 +301,8 @@ object PanelHistory {
   private fun entryOf(row: ExecutionRecord): Entry? {
     if (row.transport != ExecutionTransport.PANEL) return null
     val command = row.command?.let { runCatching { PhoneCommandCodec.decode(org.json.JSONObject(it)) }.getOrNull() } ?: return null
-    return Entry(row.executionId, command, row.line, row.receivedAt, PanelHistoryPolicy.verdict(row.state), chainOf(row.messageId))
+    return Entry(row.executionId, command, row.line, row.receivedAt, PanelHistoryPolicy.verdict(row.state), chainOf(row.messageId),
+      PanelHistoryPolicy.running(row.state, row.owner == InstinctExecutionJournal.owner, row.updatedAt, System.currentTimeMillis()))
   }
 
   /** One entry by its id, read from the journal (only the panel's rows). */

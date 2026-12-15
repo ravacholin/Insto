@@ -173,6 +173,7 @@ internal object InicioText {
     com.example.ui.RecentActions.Status.HANDED_OFF -> "ENVIADO"
     com.example.ui.RecentActions.Status.FAILED -> "FALLÓ"
     com.example.ui.RecentActions.Status.UNKNOWN -> "SIN VERIFICAR"
+    com.example.ui.RecentActions.Status.RUNNING -> "EN CURSO"
   }
 
   /** 1.66.0: the Bitácora's own marks; the hand-off keeps its drawn arrow (null here). */
@@ -181,6 +182,7 @@ internal object InicioText {
     com.example.ui.RecentActions.Status.HANDED_OFF -> null
     com.example.ui.RecentActions.Status.FAILED -> "✕"
     com.example.ui.RecentActions.Status.UNKNOWN -> "◌"
+    com.example.ui.RecentActions.Status.RUNNING -> "…"
   }
 
   /**

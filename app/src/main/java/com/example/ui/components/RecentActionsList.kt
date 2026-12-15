@@ -52,6 +52,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DoNotDisturbOn
 import androidx.compose.material.icons.filled.ErrorOutline
@@ -622,6 +623,7 @@ private fun StatusMark(status: RecentActions.Status) {
     RecentActions.Status.HANDED_OFF -> Icons.AutoMirrored.Filled.OpenInNew
     RecentActions.Status.FAILED -> Icons.Filled.ErrorOutline
     RecentActions.Status.UNKNOWN -> Icons.AutoMirrored.Filled.Help
+    RecentActions.Status.RUNNING -> Icons.Filled.Schedule
   }
   Icon(image, contentDescription = null, tint = statusColor(status), modifier = Modifier.size(14.dp))
 }

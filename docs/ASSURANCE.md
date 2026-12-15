@@ -69,6 +69,27 @@ conexión cortada, estado desactualizado, fallo definitivo, no observable, posib
 
 Lo aplica `PanelActionResults` (orden suelta del panel). La cadena y la rutina de Instinct no reintentan solas.
 
+## Contrato común de evidencia
+
+Cada capa conserva sus estados propios; esta tabla fija qué significa cada uno, para que la pill, Main, Actividad,
+las notificaciones, la bitácora y la respuesta al agente digan lo mismo. Despachada no es verificada; una acción con
+efecto desconocido no se muestra como hecha ni como fallida.
+
+| Significado | Resultado (`PhoneActionOutcome`) | Verificación (`OutcomeVerdict`) | Diario (`ExecutionState`) | Pedido externo (`RouteState`) | Actividad (`RecentActions.Status`) |
+| --- | --- | --- | --- | --- | --- |
+| Pendiente | `NEEDS_INPUT` | — | `RECEIVED`, `VALIDATED`, `WAITING`, `READY`, `SCHEDULED` | `ASKING`, `QUEUED` | (no se lista) |
+| Ejecutando | — | — | `DISPATCHING`, `VERIFYING` (de este proceso) | — | `RUNNING` «En curso» |
+| Preparada | — | — | — | `PREPARED`, `OPENED` | — |
+| Despachada, sin forma de comprobar | `HANDOFF` | `NOT_OBSERVABLE` | `HANDED_OFF` | `SENT` | `HANDED_OFF` «Se lo pasé a la app» |
+| Verificada | `COMPLETED` comprobado | `VERIFIED` | `VERIFIED`, `ANSWERED` | `DELIVERED`, `ANSWERED` | `DONE` «Hecho» |
+| Incierta | `UNCERTAIN`, `REJECTED` con `effectUnverified` | `INDETERMINATE` | `UNCERTAIN`; `DISPATCHING`/`VERIFYING` de otro proceso o de hace más de 2 min | `UNCERTAIN` | `UNKNOWN` «No pude confirmarlo» |
+| Fallida | `REJECTED` | `NOT_ACHIEVED` | `FAILED` | `FAILED` | `FAILED` «No se pudo» |
+| Cancelada | — | — | `CANCELLED`, `EXPIRED` | `CANCELLED` | (el panel no registra cancelaciones) |
+
+Reglas: lo incierto nunca se repite solo (requiere revisión); una fila de ejecución sin veredicto se muestra «en curso»
+solo mientras la ejecuta este proceso (`PanelHistoryPolicy.running`); si el proceso muere, la recuperación la deja
+`UNCERTAIN`. La respuesta al agente (`ActionOutcomeRules.ack`) usa las mismas cuatro categorías de `OutcomeVerdict`.
+
 ## Identidad y correlación (auditoría)
 
 | Identificador | Quién lo usa | Resultado tardío |

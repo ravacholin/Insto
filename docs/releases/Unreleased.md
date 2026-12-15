@@ -16,6 +16,10 @@
 - **ChatGPT sin falso «No se entregó»:** cuando ChatGPT recibía la consulta escrita y la enviabas vos, Actividad podía
   marcarla «No se entregó · No se pudo escribir la consulta». Ahora «no se entregó» solo cuando Insto vio la caja vacía;
   si no pudo comprobarlo, queda incierta («no pude comprobar si quedó escrita»).
+- **Actividad dice «En curso» mientras comprueba:** una acción que Insto todavía estaba ejecutando o comprobando
+  (una alarma que se está poniendo, la música que tarda en arrancar) aparecía en la Bitácora como «SIN VERIFICAR» y en
+  Inicio como acción sin confirmar, mientras la pill decía «Comprobando…». Ahora figura «EN CURSO» y su botón solo
+  revisa el estado (nunca la repite). Si Insto se cierra en ese momento, al volver queda «sin verificar», como antes.
 - **Segundo plano sin hilos de más:** cuando se juntaban más de 64 tareas urgentes (alarmas, envíos pendientes), cada
   una de más arrancaba un hilo propio, sin límite: una ráfaga de 300 llegó a 236 hilos a la vez en la prueba. Ahora
   esperan en la cola, en orden y sin perderse, y mientras la cola está desbordada se suman a lo sumo dos hilos de

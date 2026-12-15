@@ -71,4 +71,15 @@ class PanelHistoryPolicyTest {
     assertEquals(OutcomeVerdict.NOT_ACHIEVED, PanelHistoryPolicy.verdict(ExecutionState.FAILED))
     assertEquals(OutcomeVerdict.INDETERMINATE, PanelHistoryPolicy.verdict(ExecutionState.UNCERTAIN))
   }
+
+  @Test fun `a row is running only while this process dispatches or checks it, and not forever`() {
+    val at = now - 5_000
+    assertTrue(PanelHistoryPolicy.running(ExecutionState.VERIFYING, ownedHere = true, updatedAt = at, now = now))
+    assertTrue(PanelHistoryPolicy.running(ExecutionState.DISPATCHING, ownedHere = true, updatedAt = at, now = now))
+    assertFalse("another process's row was interrupted", PanelHistoryPolicy.running(ExecutionState.VERIFYING, false, at, now))
+    assertFalse("a check that never settled reads as unconfirmed",
+      PanelHistoryPolicy.running(ExecutionState.VERIFYING, true, now - PanelHistoryPolicy.RUNNING_MILLIS, now))
+    ExecutionState.TERMINAL.forEach { assertFalse(it.name, PanelHistoryPolicy.running(it, true, at, now)) }
+    assertEquals(OutcomeVerdict.INDETERMINATE, PanelHistoryPolicy.verdict(ExecutionState.VERIFYING))
+  }
 }

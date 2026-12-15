@@ -285,7 +285,8 @@ class InstinctExecutionJournal private constructor(private val file: File, priva
   internal fun recordEnded(transport: ExecutionTransport, line: String, command: String, state: ExecutionState,
     result: String?, attribution: ExecutionAttribution? = null, messageId: String? = null, at: Long? = null,
     parent: String? = null): ExecutionRecord? = transaction { db ->
-    require(state.terminal)
+    // The panel's provisional row while its effect is checked ([PanelHistory.recordVerifying]) is the one exception.
+    require(state.terminal || transport == ExecutionTransport.PANEL && state == ExecutionState.VERIFYING)
     val now = clock()
     val id = messageId ?: (transport.name.lowercase() + "-" + java.util.UUID.randomUUID())
     val record = ExecutionRecord(ExecutionIds.of(id, 0), id, 0, transport, line, at?.coerceAtMost(now) ?: now, now, state, command = command,

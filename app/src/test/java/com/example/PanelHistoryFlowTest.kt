@@ -117,14 +117,36 @@ class PanelHistoryFlowTest {
       runCurrent()
       val row = PanelHistory.recent(app).single()
       assertEquals(OutcomeVerdict.INDETERMINATE, row.verdict)
+      // While the card says «Comprobando», the activity says «en curso», not «sin verificar».
+      assertTrue(row.running)
+      assertEquals(ExecutionState.VERIFYING, InstinctExecutions.journal(app).get(row.id)?.state)
       results.forget()
       card = null
       signal.complete(Observation(OutcomeVerdict.VERIFIED))
       runCurrent()
       assertEquals(OutcomeVerdict.VERIFIED, PanelHistory.entry(app, row.id)?.verdict)
+      assertFalse(PanelHistory.entry(app, row.id)!!.running)
       assertEquals(null, card)
     } finally {
       process.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+    }
+  }
+
+  @Test fun aCheckInterruptedByAProcessDeathEndsUncertainNotRunning() {
+    val ticket = checkNotNull(PanelHistory.ticket(PhoneCommand.Torch(true)))
+    val originalOwner = InstinctExecutionJournal.owner
+    try {
+      assertTrue(PanelHistory.recordVerifying(app, ticket))
+      assertTrue(PanelHistory.recent(app).single().running)
+      InstinctExecutionJournal.owner = "test-next-process"
+      // Before the recovery runs, another process's unfinished row is already not «en curso».
+      assertFalse(PanelHistory.recent(app).single().running)
+      InstinctExecutionRecoveryManager.recover(app, localOnly = true)
+      assertEquals(ExecutionState.UNCERTAIN, InstinctExecutions.journal(app).get(ticket.id)?.state)
+      // A late settle of the dead process's check still lands on its own row.
+      assertTrue(PanelHistory.settle(app, ticket, Observation(OutcomeVerdict.VERIFIED)))
+    } finally {
+      InstinctExecutionJournal.owner = originalOwner
     }
   }
 
@@ -162,6 +184,7 @@ class PanelHistoryFlowTest {
       assertEquals(listOf(ActionExecutionCoordinator.Update.Waiting(true)), updates)
       assertTrue(ledger.needsReconfirmation(command))
       assertEquals(OutcomeVerdict.INDETERMINATE, PanelHistory.recent(app).single().verdict)
+      assertFalse("the dispatch gave up: unconfirmed, not running", PanelHistory.recent(app).single().running)
       checkNotNull(ActionResources.acquire(command)).close()
     } finally { panel.cancel() }
   }

@@ -79,9 +79,13 @@ data class RecentActions(
 
   /** What was observed, each with its own mark and words (never by colour alone). */
   enum class Status(val label: String) {
-    DONE("Hecho"), HANDED_OFF("Se lo pasé a la app"), FAILED("No se pudo"), UNKNOWN("No pude confirmarlo");
+    DONE("Hecho"), HANDED_OFF("Se lo pasé a la app"), FAILED("No se pudo"), UNKNOWN("No pude confirmarlo"),
+    /** Still dispatching or being checked: no verdict yet, so neither success nor failure nor «unconfirmed». */
+    RUNNING("En curso");
 
     companion object {
+      fun of(entry: PanelHistory.Entry): Status = if (entry.running) RUNNING else of(entry.verdict)
+
       fun of(verdict: OutcomeVerdict): Status = when (verdict) {
         OutcomeVerdict.VERIFIED -> DONE
         OutcomeVerdict.NOT_OBSERVABLE -> HANDED_OFF
@@ -175,16 +179,17 @@ internal object RecentActionsModel {
     val pinned = quick.mapNotNull { routine -> routine.commands.singleOrNull()?.let { canonical(it) to routine.id } }.toMap()
     val groups = entries.sortedByDescending { it.at }.groupBy { canonical(it.command) }.map { (key, runs) ->
       val latest = runs.first()
-      val status = RecentActions.Status.of(latest.verdict)
+      val status = RecentActions.Status.of(latest)
       val stale = PanelHistoryPolicy.stale(latest.command, now, zone)
       latest.at to RecentActions.Group(
         id = latest.id, title = latest.summary, icon = ActionIcon.of(latest.command), time = RecentActionsText.clock(latest.at, zone),
         status = status,
-        runs = runs.map { RecentActions.Run(it.id, RecentActionsText.time(it.at, now), RecentActions.Status.of(it.verdict), it.at) },
+        runs = runs.map { RecentActions.Run(it.id, RecentActionsText.time(it.at, now), RecentActions.Status.of(it), it.at) },
         primary = when {
           stale -> RecentActions.Primary.EDIT
           status == RecentActions.Status.FAILED -> RecentActions.Primary.RETRY
-          status == RecentActions.Status.UNKNOWN -> RecentActions.Primary.CHECK
+          // Still under way: reading its state is safe, repeating it now could duplicate it.
+          status == RecentActions.Status.UNKNOWN || status == RecentActions.Status.RUNNING -> RecentActions.Primary.CHECK
           else -> RecentActions.Primary.REPEAT
         },
         canPin = PanelHistoryPolicy.pinnable(latest.command) && key !in pinned,
