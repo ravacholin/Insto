@@ -94,7 +94,8 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
         }
         ChatGptComposer.Text.EMPTY -> {
           if (pending.textWritten) {
-            // Written once and gone again: uncertain. Not written a second time.
+            // ChatGPT may not show the write yet: a moment before deciding. Never written a second time.
+            if (!ChatGptHandoff.writeSettled(pending, now)) return true
             if (ChatGptHandoff.end(pending.id)) finish(pending, ChatGptHandoff.Outcome.NOT_WRITTEN)
             return false
           }
@@ -109,6 +110,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
             return false
           }
           pending.textWritten = true
+          pending.writtenAt = now
           val args = Bundle().apply {
             putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, pending.text)
           }
@@ -182,11 +184,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
         live.forEach { runCatching { it.recycle() } }
       }
     }.getOrDefault(false)
-    finish(pending, when {
-      delivered -> deliveredOutcome(pending)
-      pending.placed -> ChatGptHandoff.Outcome.PREPARED
-      else -> ChatGptHandoff.Outcome.NOT_WRITTEN
-    })
+    finish(pending, ChatGptHandoff.timedOut(delivered, pending))
   }
 
   /** The query is in the conversation: sent, for a text; a screenshot's image is not verified that way. */
@@ -201,6 +199,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
       ChatGptHandoff.Outcome.NOT_WRITTEN -> Messages.NOT_WRITTEN
       ChatGptHandoff.Outcome.OTHER_TEXT -> Messages.OTHER_TEXT
       ChatGptHandoff.Outcome.UNCONFIRMED -> Messages.UNCONFIRMED
+      ChatGptHandoff.Outcome.UNSEEN -> Messages.UNSEEN
       ChatGptHandoff.Outcome.SENT -> return
     })
   }
@@ -241,6 +240,7 @@ internal class ChatGptHandoffDriver(private val service: AccessibilityService, p
     const val PREPARED = "Consulta preparada en ChatGPT. Revisala y tocá Enviar."
     const val NOT_WRITTEN = "No se pudo escribir la consulta en ChatGPT. Revisala antes de enviar."
     const val OTHER_TEXT = "ChatGPT ya tenía otro texto. No se tocó."
+    const val UNSEEN = "Abrí ChatGPT con la consulta, pero no pude comprobar si quedó escrita. Revisala antes de enviar."
     const val UNCONFIRMED = "No se pudo confirmar el envío en ChatGPT. No se repetirá el toque para evitar duplicados."
     const val AMBIGUOUS = "ChatGPT ya mostraba esa misma consulta: no se pudo saber si llegó la nueva. No se escribió ni se tocó nada."
   }
