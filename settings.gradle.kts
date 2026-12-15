@@ -25,3 +25,5 @@ dependencyResolutionManagement {
 rootProject.name = "PingAssist"
 
 include(":app")
+// Macrobenchmark and Baseline Profile generation, on a connected device only (docs/RENDIMIENTO.md).
+include(":benchmark")

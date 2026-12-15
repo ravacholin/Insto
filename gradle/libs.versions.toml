@@ -5,6 +5,9 @@ coreKtx = "1.18.0"
 # 1.42.0: the launch splash hands over to the Home without a cut (MainActivity only).
 coreSplashscreen = "1.2.0"
 profileinstaller = "1.4.1"
+# Macrobenchmark and Baseline Profile generation (:benchmark, run on a phone or emulator; never in the JVM suites).
+benchmarkMacro = "1.5.0"
+uiautomator = "2.4.1"
 lifecycle = "2.10.0"
 activityCompose = "1.13.0"
 composeBom = "2026.06.01"
@@ -33,6 +36,8 @@ fragment = "1.8.9"
 
 
 [libraries]
+androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchmark-macro-junit4", version.ref = "benchmarkMacro" }
+androidx-test-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 androidx-fragment = { group = "androidx.fragment", name = "fragment", version.ref = "fragment" }
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "playServicesLocation" }
 androidx-profileinstaller = { group = "androidx.profileinstaller", name = "profileinstaller", version.ref = "profileinstaller" }
@@ -71,4 +76,5 @@ unifiedpush-connector = { group = "org.unifiedpush.android", name = "connector",
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
+android-test = { id = "com.android.test", version.ref = "agp" }
 kotlin-compose = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlin" }

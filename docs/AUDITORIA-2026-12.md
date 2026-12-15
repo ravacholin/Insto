@@ -502,3 +502,25 @@ una respuesta asíncrona de un intento anterior modificar el estado de uno nuevo
 
 Con el envío automático a ChatGPT activado, mandá una consulta y, apenas aparezca escrita en la caja, tocá ChatGPT
 antes de que Insto envíe. Actividad tiene que decir «Preparado, sin enviar», no «ChatGPT abierto».
+
+## Programa de consolidación: etapa 4, infraestructura de medición (Fase 2.4 y 2.5)
+
+Sobre `c6b3036` (merge del #307). En esta nube no hay KVM ni dispositivo: no se puede medir en Android. Esta etapa
+agrega la infraestructura y no informa ninguna cifra de teléfono.
+
+| Hecho | Comprobado |
+| --- | --- |
+| Tipo de build `benchmark` en `app`: R8 como release, `profileable` en su propio manifiesto, firmado con la clave debug, con su propio id (`….benchmark`, «Insto medición») para instalarse al lado del Insto del dueño. | `:app:assembleBenchmark` compila y pasa `lintVitalBenchmark`; el APK lleva `assets/dexopt/baseline.prof` (11,7 KB). |
+| Módulo `:benchmark` (`com.android.test`, Macrobenchmark 1.5.0): `StartupBenchmarks` (Main y pill, frío sin perfil y con perfil, caliente) y `BaselineProfileGenerator`. | `:benchmark:assembleBenchmark` compila. No se ejecutó: requiere un dispositivo. |
+| Guía de medición, separación de entornos y presupuestos: [RENDIMIENTO.md](RENDIMIENTO.md). | — |
+
+No se tocaron la firma de release, el R8 de release, `assembleRelease` ni las tareas de CI (todas usan `:app:`).
+Con el cambio de build, `scripts/test.sh` compiló, pasó `lintDebug` y corrió las 2.454 pruebas JVM sin fallas.
+
+**Hallazgo sin corregir:** el perfil escrito a mano (`baseline-prof.txt`, #248) no incluye Main (`MainActivity`,
+Inicio). No se completó a mano porque el beneficio no se puede comprobar acá. El reemplazo es el perfil generado
+por `BaselineProfileGenerator`, una vez que la comparación en el teléfono muestre la mejora.
+
+**Pendiente:** medir en el teléfono del dueño y llenar la tabla de presupuestos. Los recorridos de texto, micrófono,
+órdenes locales, Actividad y desgrabador en `:benchmark` también quedan pendientes. La optimización de Compose y
+del arranque (Fases 2.6 y 2.7) espera esas mediciones, salvo que aparezca un defecto comprobable antes.
