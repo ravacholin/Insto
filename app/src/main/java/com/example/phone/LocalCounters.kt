@@ -216,7 +216,7 @@ object LocalCounters {
     BACKGROUND_RUN_MS("background.run_ms", "Fondo: ejecución total (ms)"),
     BACKGROUND_SLOW_WAIT("background.slow_wait", "Fondo: tareas que esperaron más de 1 s"),
     BACKGROUND_MERGED("background.merged", "Fondo: tareas repetidas agrupadas"),
-    BACKGROUND_OVERFLOW("background.overflow", "Fondo: tareas urgentes con hilo propio (cola llena)"),
+    BACKGROUND_OVERFLOW("background.overflow", "Fondo: tareas urgentes por encima de la capacidad de la cola"),
     BACKGROUND_REFUSED("background.refused", "Fondo: tareas no urgentes rechazadas (cola llena)"),
     ;
 

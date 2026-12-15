@@ -16,7 +16,8 @@ import kotlinx.coroutines.launch
  * - [scope]: coroutines with a [SupervisorJob] (one failure does not cancel the others) on at most
  *   [PARALLELISM] threads of the IO pool;
  * - [submit]: blocking work by [WorkPriority] on at most [PARALLELISM] daemon threads (1.73.0, [WorkQueue]): bounded
- *   queues, keys that merge repeated work, two threads kept for urgent work. A thread waits 30 s for more and ends;
+ *   queues, keys that merge repeated work, two threads kept for urgent work. Urgent work past its queue's capacity
+ *   still waits in order and [EMERGENCY_WORKERS] more threads help drain it (no thread per overflowing task). A thread waits 30 s for more and ends;
  *   nothing polls. [executor] is [submit] at [WorkPriority.CRITICAL], for code that takes an [Executor];
  * - [afterStartup]: housekeeping of the start, once, [STARTUP_DEFER_MILLIS] later on one thread of its own, so it
  *   does not compete with the first screen, the alarms and the pending sends.
@@ -26,6 +27,8 @@ import kotlinx.coroutines.launch
  */
 object BackgroundScope {
   const val PARALLELISM = 4
+  /** Extra threads, for urgent work only, while an urgent queue is past its capacity. */
+  const val EMERGENCY_WORKERS = 2
   const val STARTUP_DEFER_MILLIS = 5_000L
   /** A wait longer than this is counted as slow. */
   const val SLOW_WAIT_MILLIS = 1_000L
@@ -40,7 +43,7 @@ object BackgroundScope {
   private val lock = Object()
   // Monotonic and plain JVM, so code reached from JVM tests can still submit.
   private fun clock(): Long = System.nanoTime() / 1_000_000L
-  private val queue = WorkQueue(WorkPlan(workers = PARALLELISM), ::clock)
+  private val queue = WorkQueue(WorkPlan(workers = PARALLELISM, emergencyWorkers = EMERGENCY_WORKERS), ::clock)
   private val threads = AtomicInteger()
   // Under [lock]: worker threads alive, and those of them waiting for work.
   private var alive = 0
@@ -57,17 +60,14 @@ object BackgroundScope {
   fun submit(priority: WorkPriority, key: String? = null, work: () -> Unit): Boolean {
     val offer = synchronized(lock) {
       val offer = queue.offer(priority, key, Runnable { work() })
-      if (offer is WorkQueue.Offer.Queued) wake()
+      if (offer is WorkQueue.Offer.Queued || offer is WorkQueue.Offer.Overflow) wake()
       offer
     }
     return when (offer) {
       is WorkQueue.Offer.Queued -> true
       WorkQueue.Offer.Merged -> { count(Metric.MERGED); true }
-      is WorkQueue.Offer.Overflow -> {
-        count(Metric.OVERFLOW)
-        Thread({ runCatching { work() } }, "insto-fondo-extra").apply { isDaemon = true }.start()
-        true
-      }
+      // Queued past capacity: never lost, and the threads stay bounded (wake() may add an emergency one).
+      is WorkQueue.Offer.Overflow -> { count(Metric.OVERFLOW); true }
       WorkQueue.Offer.Refused -> { count(Metric.REFUSED); false }
     }
   }
@@ -82,7 +82,7 @@ object BackgroundScope {
 
   /** Under [lock]: an idle worker takes the new task, or a new one starts if the queue lets it. */
   private fun wake() {
-    if (idleWorkers > 0) lock.notify() else if (alive < PARALLELISM && queue.wantsWorker()) startWorker()
+    if (idleWorkers > 0) lock.notify() else if (alive < queue.workerLimit && queue.wantsWorker()) startWorker()
   }
 
   private fun startWorker() {

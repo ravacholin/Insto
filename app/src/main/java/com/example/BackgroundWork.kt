@@ -8,7 +8,8 @@ package com.example
  * - [SYNC]: exchanges with the outside that can wait a moment (the agent's DM, published state, the catalog).
  * - [MAINTENANCE]: housekeeping and diagnostics.
  *
- * [IMMEDIATE] and [CRITICAL] are never refused; [SYNC] and [MAINTENANCE] can be, when their queue is full, and the
+ * [IMMEDIATE] and [CRITICAL] are never refused (past their queue's capacity they still wait, in order, and a bounded
+ * number of emergency threads help drain them); [SYNC] and [MAINTENANCE] can be, when their queue is full, and the
  * caller says what happens then (a system job is finished with a retry, a record is written where it is).
  */
 enum class WorkPriority { IMMEDIATE, CRITICAL, SYNC, MAINTENANCE;
@@ -20,14 +21,20 @@ enum class WorkPriority { IMMEDIATE, CRITICAL, SYNC, MAINTENANCE;
  * [WorkPriority.MAINTENANCE] together, so two are always left for what a person or an alarm waits for; at most
  * [capacity] tasks waiting per priority; and a low task that waited [agingMillis] goes before the others, so a busy
  * stretch of urgent work does not starve it.
+ *
+ * Urgent work past [capacity] is not refused and does not get a thread of its own each (before, every such task
+ * started an «insto-fondo-extra» thread, without limit): it waits in order, and while an urgent queue is past its
+ * capacity up to [emergencyWorkers] more threads run urgent work only. Threads stay bounded by
+ * `workers + emergencyWorkers`; memory, not threads, holds a burst.
  */
 data class WorkPlan(
   val workers: Int = 4,
   val lowSlots: Int = 2,
   val capacity: Int = 64,
   val agingMillis: Long = 30_000L,
+  val emergencyWorkers: Int = 2,
 ) {
-  init { require(workers > 0 && lowSlots in 1..workers && capacity > 0 && agingMillis >= 0) }
+  init { require(workers > 0 && lowSlots in 1..workers && capacity > 0 && agingMillis >= 0 && emergencyWorkers >= 0) }
 }
 
 /**
@@ -55,7 +62,10 @@ class WorkQueue(private val plan: WorkPlan = WorkPlan(), private val clock: () -
     data class Queued(val task: Task) : Offer
     /** The same work (by key) was already waiting: this one is not needed. */
     data object Merged : Offer
-    /** Its queue was full. Urgent work: the caller runs it on a thread of its own, so it is never lost. */
+    /**
+     * Its queue was full. Urgent work: it waits anyway, in order, so it is never lost, and the emergency threads
+     * ([WorkPlan.emergencyWorkers]) may take it. Counted apart because it means the queue is saturated.
+     */
     data class Overflow(val task: Task) : Offer
     /** Its queue was full and it can wait for a later chance: the caller decides what that means. */
     data object Refused : Offer
@@ -73,19 +83,26 @@ class WorkQueue(private val plan: WorkPlan = WorkPlan(), private val clock: () -
     if (key != null && key in waitingKeys) return Offer.Merged
     val task = Task(priority, key, work, clock())
     val queue = queues.getValue(priority)
-    if (queue.size >= plan.capacity) return if (priority.low) Offer.Refused else Offer.Overflow(task)
+    val full = queue.size >= plan.capacity
+    if (full && priority.low) return Offer.Refused
     queue.addLast(task)
     key?.let { waitingKeys += it }
-    return Offer.Queued(task)
+    return if (full) Offer.Overflow(task) else Offer.Queued(task)
   }
 
+  /** Whether an urgent queue holds more than its capacity: the emergency threads may run. */
+  val overloaded: Boolean
+    get() = WorkPriority.entries.any { !it.low && queues.getValue(it).size > plan.capacity }
+
+  /** How many threads may run now: [WorkPlan.workers], plus [WorkPlan.emergencyWorkers] while [overloaded]. */
+  val workerLimit: Int get() = plan.workers + if (overloaded) plan.emergencyWorkers else 0
+
   /** Whether a new thread would find work now: there is a free worker and a task it may take. */
-  fun wantsWorker(): Boolean = running < plan.workers && peek() != null
+  fun wantsWorker(): Boolean = next() != null
 
   /** The next task for a free worker, or null; the worker then calls [finished] with it. */
   fun take(): Task? {
-    if (running >= plan.workers) return null
-    val (priority, task) = peek() ?: return null
+    val (priority, task) = next() ?: return null
     queues.getValue(priority).removeFirst()
     task.key?.let { waitingKeys -= it }
     task.startedAt = clock()
@@ -97,6 +114,17 @@ class WorkQueue(private val plan: WorkPlan = WorkPlan(), private val clock: () -
   fun finished(task: Task) {
     running--
     if (task.priority.low) runningLow--
+  }
+
+  /** What a free thread would take: any task within [WorkPlan.workers]; past them, urgent work only, while overloaded. */
+  private fun next(): Pair<WorkPriority, Task>? {
+    if (running < plan.workers) return peek()
+    if (running >= workerLimit) return null
+    for (p in WorkPriority.entries) {
+      if (p.low) continue
+      queues.getValue(p).firstOrNull()?.let { return p to it }
+    }
+    return null
   }
 
   private fun peek(): Pair<WorkPriority, Task>? {
