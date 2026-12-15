@@ -26,9 +26,6 @@ class InterpretationTimings : AbstractCoroutineContextElement(Key) {
 
   fun enter(stage: InterpretationStage) { entered += stage }
 
-  /** Whether any provider (Decisions, extraction, fallback) was reached, even if it was cancelled meanwhile. */
-  fun providerStarted(): Boolean = entered.any { it != InterpretationStage.LOCAL }
-
   fun add(stage: InterpretationStage, durationMillis: Long) {
     millis.merge(stage, durationMillis.coerceAtLeast(0), Long::plus)
   }

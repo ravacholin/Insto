@@ -52,9 +52,6 @@ internal interface SpotifyPlayerHost {
   /** Names this phone may carry in Spotify Connect (model, device name), compared folded. Never exported. */
   fun localNames(): Set<String> = emptySet()
 
-  /** Whether Spotify has a media session on this phone now (its process runs); null when it cannot be read. */
-  fun localSession(): Boolean? = null
-
   /** Android's signal that Spotify's local session changed, to end a wait early; null: plain pauses. */
   fun watch(onChange: () -> Unit): AutoCloseable? = null
 

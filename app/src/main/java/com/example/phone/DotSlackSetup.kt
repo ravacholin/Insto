@@ -116,9 +116,6 @@ object DotSlackSetup {
     if (DotSlackSettings(app).setAgentChannel(null)) InstinctCatalogPublisher.changed(app)
   }
 
-  /** «Mandar un mensaje de prueba» before 1.76.0: now the end-to-end probe with a text code ([verify]). */
-  fun testMessage(context: Context): String? = verify(context, DotEchoProbe.Kind.TEXT)
-
   /**
    * «Verificar a <Dot>» (1.76.0, [DotEcho]): publishes a random code and remembers it; the Dot has to answer it in the
    * thread, and the inbox settles the probe when it reads that thread. With [DotEchoProbe.Kind.FILE] the code is only

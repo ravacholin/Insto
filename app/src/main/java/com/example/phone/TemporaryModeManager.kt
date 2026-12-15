@@ -219,7 +219,6 @@ class TemporaryModeManager internal constructor(private val context: Context, pr
    schedule(remaining,remaining.exact && (alarms.canScheduleExactAlarms()))
   }
  }}
- fun loseOwnership(){synchronized(process.lock){checkStart();read()?.let {write(it.copy(owned=false))}}}
  /**
   * A new process (1.20.0): nobody watched for manual changes in the gap, but the value Insto applied is still there
   * if nobody touched it, and [TemporaryModePolicy.canRestore] checks exactly that at expiry. Ownership is kept; a

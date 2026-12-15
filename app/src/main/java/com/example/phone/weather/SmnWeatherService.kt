@@ -524,9 +524,6 @@ class SmnWeatherService(
     return pending.await() as T
   }
 
-  /** Clears the in-memory cache; the cooldown is kept. */
-  suspend fun clearCache() = lock.withLock { cache.clear() }
-
   companion object {
     internal const val OBSERVATION_TTL_MILLIS = 5 * 60_000L
     internal const val FORECAST_TTL_MILLIS = 15 * 60_000L

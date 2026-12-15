@@ -306,9 +306,6 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
       }
     }
 
-    /** Tests replace the shared instance. */
-    internal fun replaceShared(value: RoutedRequests?, file: File? = null) { shared = value; sharedFile = file }
-
     fun fileStorage(file: File): Storage = object : Storage {
       // 2026-12: the content is checked as JSON, so damage is set aside and «.anterior» recovered (before, any text
       // passed and a damaged record read as empty, to be overwritten by the next change).

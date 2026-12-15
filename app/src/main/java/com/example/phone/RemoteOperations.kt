@@ -36,8 +36,6 @@ object RemoteOperation {
     CONFLICT,
   }
 
-  fun validId(id: String?): Boolean = id != null && ID.matches(id)
-
   /** True for a line that only carries the operation id: it is never an order. */
   fun isLine(line: String): Boolean = line.trim().startsWith("$PREFIX ") || line.trim().startsWith("$PREFIX\t") || line.trim() == PREFIX
 
