@@ -219,7 +219,9 @@ class RecentActionsFlowTest {
     runCurrent()
     val journal = InstinctExecutions.journal(app)
     val row = journal.recentOf(ExecutionTransport.PANEL, 5).single()
-    assertEquals("recorded at once, unconfirmed", ExecutionState.UNCERTAIN, row.state)
+    // Recorded at once, as still being checked (not a verdict): a process death leaves it «incierta» through the
+    // recovery (PanelHistoryFlowTest.aCheckInterruptedByAProcessDeathEndsUncertainNotRunning).
+    assertEquals("recorded at once, still being checked", ExecutionState.VERIFYING, row.state)
     // A new request stops observing the check while the process settles the same row.
     generation = 2
     results.forget()

@@ -54,6 +54,16 @@ class RecentActionsModelTest {
       primary(OutcomeVerdict.VERIFIED, PhoneCommand.Alarm(4, 0, date = "2027-01-15")))
   }
 
+  @Test fun `a run still under way is neither done, failed nor unconfirmed, and is never repeated from its row`() {
+    val running = PanelHistory.Entry("r", PhoneCommand.Timer(600), "Temporizador", now - 1_000, OutcomeVerdict.INDETERMINATE, running = true)
+    val group = RecentActionsModel.build(listOf(running, entry("old", PhoneCommand.Timer(600), hour)), emptyList(), now, zone)
+      .days.single().groups.single()
+    assertEquals(RecentActions.Status.RUNNING, group.status)
+    assertEquals(RecentActions.Primary.CHECK, group.primary)
+    assertEquals(listOf(RecentActions.Status.RUNNING, RecentActions.Status.DONE), group.runs.map { it.status })
+    assertEquals("En curso", RecentActions.Status.RUNNING.label)
+  }
+
   @Test fun `days are labelled in the device's zone`() {
     val built = RecentActionsModel.build(listOf(entry("a", PhoneCommand.Torch(true), hour), entry("b", PhoneCommand.Torch(false), 26 * hour),
       entry("c", PhoneCommand.Timer(60), 80 * hour)), emptyList(), now, zone)

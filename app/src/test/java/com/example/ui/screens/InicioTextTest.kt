@@ -120,6 +120,7 @@ class InicioTextTest {
     assertEquals("ENVIADO", InicioText.statusMark(com.example.ui.RecentActions.Status.HANDED_OFF))
     assertEquals("FALLÓ", InicioText.statusMark(com.example.ui.RecentActions.Status.FAILED))
     assertEquals("SIN VERIFICAR", InicioText.statusMark(com.example.ui.RecentActions.Status.UNKNOWN))
+    assertEquals("EN CURSO", InicioText.statusMark(com.example.ui.RecentActions.Status.RUNNING))
     assertEquals("Linterna encendida, 18:05, Hecho", InicioText.logRow("Linterna encendida", "18:05", "Hecho"))
     assertEquals("Alarma, 07:30, No se pudo, 3 veces, su fecha ya pasó, fijada",
       InicioText.logRow("Alarma", "07:30", "No se pudo", count = 3, stale = true, pinned = true))

@@ -273,6 +273,7 @@ private fun readWhy(context: android.content.Context, group: RecentActions.Group
     RecentActions.Status.HANDED_OFF -> "se lo pasé a la app; ese resultado no se puede leer desde acá"
     RecentActions.Status.FAILED -> "leí el estado del teléfono después y no cambió"
     RecentActions.Status.UNKNOWN -> "no pude leer el estado del teléfono"
+    RecentActions.Status.RUNNING -> "todavía la estoy ejecutando o comprobando"
   }
   return Why(trace?.heard, trace?.resolver, entry?.summary ?: group.title, params, check,
     row?.reason?.takeIf { group.status != RecentActions.Status.DONE })

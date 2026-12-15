@@ -427,3 +427,42 @@ de este.
 No hay un recorrido visible que cambie. Para comprobar que no hay regresión: con varios temporizadores, un pedido al
 agente sin red y Omniremote, abrí el Centro de salud › contadores locales. «Fondo: tareas urgentes por encima de la
 capacidad de la cola» debería seguir en 0 en el uso normal. Si sube, la cola se saturó y ninguna tarea se perdió.
+
+## Programa de consolidación: etapa 2, contrato común de resultados (Fase 1.1)
+
+Sobre `d7a7681` (merge del #305, con `checks`, `test` y `advisory` en verde).
+
+### Inventario
+
+Las capas no comparten una máquina de estados y no deben compartirla: `PhoneActionOutcome` (lo que dijo el
+ejecutor), `OutcomeVerdict` (lo que se observó), `ExecutionState` (el diario durable), `RouteState` (pedidos a ChatGPT
+y al agente), `StepStatus` (secuencias) y `RecentActions.Status` (Actividad). Se revisó cada proyección contra los
+ocho significados del pedido. El contrato quedó escrito en una tabla única:
+[ASSURANCE.md › Contrato común de evidencia](ASSURANCE.md#contrato-común-de-evidencia).
+
+### Defecto comprobado y corregido
+
+| Diagnóstico | Cambio | Comprobado |
+| --- | --- | --- |
+| Actividad no tenía un estado «ejecutando»: `PanelHistoryPolicy.verdict` convertía todo estado no terminal en `INDETERMINATE`, y `PanelActionResults` escribía la fila provisoria como `UNCERTAIN` mientras esperaba la verificación (hasta varios segundos con Spotify). Mientras la pill decía «Comprobando…», la Bitácora mostraba «SIN VERIFICAR» con «Revisar», e Inicio la contaba entre las acciones sin confirmar. Lo mismo ocurría con alarmas, temporizadores y eventos durante su despacho (`DISPATCHING`). | La fila provisoria se escribe como `VERIFYING` (`PanelHistory.recordVerifying`; `recordEnded` admite solo ese estado no terminal y solo para el panel). `PanelHistoryPolicy.running` decide «en curso»: fila no terminal, de este proceso y de hace menos de 2 min. `RecentActions.Status.RUNNING` («En curso», «EN CURSO», «…») tiene como acción principal «Revisar», nunca «Repetir». El veredicto (`Entry.verdict`) no cambia, así que «otra vez», sugerencias y rutinas leen lo mismo que antes. | `PanelHistoryFlowTest` (dos aserciones y un caso nuevo: con la muerte del proceso deja de estar en curso y la recuperación la deja `UNCERTAIN`), `PanelHistoryPolicyTest` (caso nuevo), `RecentActionsModelTest` (caso nuevo), `InicioTextTest`. `RecentActionsFlowTest` cambió una expectativa a propósito: la fila recién escrita es `VERIFYING`, ya no `UNCERTAIN`. |
+
+La garantía ante la muerte del proceso no cambia: una fila del panel que quedó sin terminar en otro proceso pasa a
+`UNCERTAIN` en la recuperación (`InstinctExecutionRecoveryManager`). Antes de esa recuperación tampoco se muestra
+«en curso», porque su dueño es otro proceso. Si la verificación nunca se asienta (por ejemplo, por un error de
+escritura), la fila deja de mostrarse «en curso» a los 2 min.
+
+### Auditado sin cambios
+
+- `ActionOutcomeRules.ack` (respuesta al agente): un `HANDOFF` sigue siendo `ok` con el texto «Entregado; Insto no
+  puede comprobar el resultado final», e `INDETERMINATE` sigue siendo `UNCERTAIN` con «No se repite». Es coherente
+  con la tabla.
+- `RouteState.canMoveTo` ya impide que una evidencia tardía vuelva atrás y separa `PREPARED`, `SENT`, `DELIVERED` y
+  `UNCERTAIN`. Para ChatGPT, «No se entregó» exige la caja vista vacía (#304).
+- El panel nunca registra `CANCELLED` ni `EXPIRED` (`settlePanel` recibe solo estados derivados de una observación).
+  La proyección «cancelada → No se pudo» de `PanelHistoryPolicy.verdict` no se alcanza desde el panel y quedó igual.
+
+### Validación en un teléfono
+
+Pedí «poné algo de Spotify» (o «pausá la música») y abrí enseguida Insto Main › Inicio › Bitácora. Mientras la pill
+dice «Comprobando…», la fila tiene que decir «EN CURSO». Después tiene que cambiar a OK, ENVIADO o SIN VERIFICAR,
+y no tiene que aparecer en «sin confirmar» mientras está en curso.
