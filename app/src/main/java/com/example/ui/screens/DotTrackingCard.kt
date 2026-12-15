@@ -154,6 +154,8 @@ private fun act(context: android.content.Context, row: DotTrackingRow, action: D
     }
     DotTracking.Action.DISCARD ->
       if (com.example.phone.DotOutbox.cancel(context, entry.id)) "Pedido descartado: no se envió." else "Ya está en camino: no se puede descartar."
-    DotTracking.Action.ARCHIVE -> { DotRequestTracker.of(context).archive(entry.id); null }
+    // A record that cannot be read or written now says so instead of closing the app.
+    DotTracking.Action.ARCHIVE -> if (runCatching { DotRequestTracker.of(context).archive(entry.id) }.isSuccess) null
+      else "No pude archivarlo: probá de nuevo."
   }
 }

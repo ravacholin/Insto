@@ -128,7 +128,10 @@ internal class NowPanel(private val app: Application, private val scope: Corouti
     LocalCounters.add(LocalCounters.Key.NOW_STRIP_ACTION)
     if (item.kind == NowStrip.Kind.OUTBOX) item.detail?.let { id -> scope.launch(Dispatchers.IO) { com.example.phone.DotOutbox.cancel(app, id) } }
     else if (item.kind == NowStrip.Kind.DOT_REQUEST) item.detail?.let { id ->
-      scope.launch(Dispatchers.IO) { com.example.phone.DotRequestTracker.of(app).archive(id) } }
+      scope.launch(Dispatchers.IO) {
+        runCatching { com.example.phone.DotRequestTracker.of(app).archive(id) }
+          .onFailure { com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.GUARDADO, it) }
+      } }
     else item.detail?.let(host::discardPending)
     read = read - item
     host.state = host.state.copy(now = host.state.now - item)

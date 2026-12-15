@@ -250,10 +250,20 @@ object DotOutbox {
   private fun dir(context: Context) = File(context.applicationContext.noBackupFilesDir, DIR)
 
   fun items(context: Context): List<DotOutboxItem> = synchronized(DurableFiles.lockFor(file(context))) {
-    DurableFiles.readOrSetAside(file(context), emptyList()) { text ->
-      val array = JSONArray(text)
-      (0 until array.length()).map { DotOutboxItem.from(array.getJSONObject(it)) }
-    }
+    DurableFiles.readOrSetAside(file(context), emptyList(), ::decodeItems)
+  }
+
+  /**
+   * The read before [save] (2026-12 audit): a read error throws, as a failed write already did. Before, it read as an
+   * empty queue and [save] then kept only the change and deleted every other pending send's attachment.
+   */
+  private fun itemsForUpdate(context: Context): List<DotOutboxItem> = synchronized(DurableFiles.lockFor(file(context))) {
+    DurableFiles.readForUpdate(file(context), emptyList(), ::decodeItems)
+  }
+
+  private fun decodeItems(text: String): List<DotOutboxItem> {
+    val array = JSONArray(text)
+    return (0 until array.length()).map { DotOutboxItem.from(array.getJSONObject(it)) }
   }
 
   fun pending(context: Context): List<DotOutboxItem> = items(context).filter { it.state == DotOutboxItem.State.PENDING }
@@ -273,7 +283,7 @@ object DotOutbox {
 
   private fun update(context: Context, id: String, change: (DotOutboxItem) -> DotOutboxItem): DotOutboxItem? =
     synchronized(DurableFiles.lockFor(file(context))) {
-      val all = items(context)
+      val all = itemsForUpdate(context)
       val current = all.firstOrNull { it.id == id } ?: return null
       val next = change(current)
       save(context, all.map { if (it.id == id) next else it })
@@ -310,7 +320,7 @@ object DotOutbox {
         item = DotOutboxUnit.asAttachment(item, body.absolutePath)
       }
       val stored = synchronized(DurableFiles.lockFor(file(app))) {
-        val all = items(app)
+        val all = itemsForUpdate(app)
         // A full queue refuses the new send: dropping an older one would lose it without telling anyone.
         if (all.count { it.state == DotOutboxItem.State.PENDING } >= MAX_ITEMS) null
         else { save(app, all + item); items(app).firstOrNull { it.id == id } }
@@ -467,7 +477,7 @@ object DotOutbox {
       if (send.fileName != null && send.kind == DotOutboxItem.Kind.FILE && copy == null) return null
       val item = DotOutboxRecovery.requeued(send, copy?.absolutePath, clock())
       synchronized(DurableFiles.lockFor(file(app))) {
-        val all = items(app)
+        val all = itemsForUpdate(app)
         val pendingCount = all.count { it.state == DotOutboxItem.State.PENDING }
         when {
           // Already back in the queue (a double tap): the same send is never queued twice.

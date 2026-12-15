@@ -30,7 +30,9 @@ class AndroidContactMemoryAccess(context: Context) : ContactMemoryAccess {
     DurableFiles.writeAtomically(file, ContactMemory.encode(book))
   }
 
-  fun update(change: (ContactMemory.Book) -> ContactMemory.Book) = synchronized(DurableFiles.lockFor(file)) { write(change(read())) }
+  fun update(change: (ContactMemory.Book) -> ContactMemory.Book) = synchronized(DurableFiles.lockFor(file)) {
+    write(change(DurableFiles.readForUpdate(file, ContactMemory.Book()) { ContactMemory.decode(it) }))
+  }
 
   private fun canRead() = app.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
 

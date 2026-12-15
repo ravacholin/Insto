@@ -93,4 +93,22 @@ class DotSlackPersistenceFlowTest {
     assertNull(DotOutbox.enqueue(app, DotOutboxItem.Kind.REQUEST, "uno más"))
     assertEquals(ids, DotOutbox.pending(app).map { it.id })
   }
+
+  /** 2026-12 audit: a read that fails (not a damaged file) refuses the new send instead of keeping only it. */
+  @Test fun `an outbox that cannot be read refuses the new send and keeps the pending ones with their files`() {
+    DotSlackSettings(app).saveConfig(config)
+    val source = File(app.cacheDir, "captura.png").apply { writeText("png") }
+    val kept = DotOutbox.enqueue(app, DotOutboxItem.Kind.REQUEST, "revisá esto", source, mimeType = "image/png")!!
+    val record = File(app.noBackupFilesDir, "dot-outbox.json")
+    val saved = File(app.cacheDir, "dot-outbox.json")
+    assertTrue(record.renameTo(saved))
+    assertTrue(record.mkdir()) // exists but cannot be read as a file
+
+    assertNull(DotOutbox.enqueue(app, DotOutboxItem.Kind.REQUEST, "otro pedido"))
+    assertTrue(File(kept.file!!).isFile)
+
+    assertTrue(record.delete())
+    assertTrue(saved.renameTo(record))
+    assertEquals(listOf(kept.id), DotOutbox.pending(app).map { it.id })
+  }
 }

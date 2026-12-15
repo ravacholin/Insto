@@ -17,7 +17,7 @@ class NotesStore internal constructor(private val file: File, private val clock:
 
   /** Applies [change] to the current book and saves it; returns what [change] returned with the saved book. */
   fun <T> update(change: (NotesBook) -> Pair<NotesBook, T>): Pair<NotesBook, T> = synchronized(DurableFiles.lockFor(file)) {
-    val (book, value) = change(read())
+    val (book, value) = change(DurableFiles.readForUpdate(file, NotesBook()) { NotesBook.decode(it) }.prune(clock()))
     write(book)
     book to value
   }

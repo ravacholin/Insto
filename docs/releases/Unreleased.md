@@ -13,6 +13,11 @@
   están en seguimiento por Slack (ni sus filas, ni el conteo «N pedidos en seguimiento», ni sus botones). Si eso era
   lo único, la sección no aparece. El seguimiento, las respuestas, las notificaciones y lo que dice «¿qué tengo
   puesto?» no cambian; los envíos en cola (`OUTBOX`) se siguen mostrando.
+- **Nada guardado se pierde por una lectura fallida:** si un archivo de Insto no se puede leer en un momento (un error
+  del almacenamiento, no un archivo dañado), agregar algo ya no lo reemplaza por solo lo nuevo. Vale para la Actividad,
+  los envíos al agente y sus adjuntos, los pedidos en espera y sus audios, las órdenes programadas, las listas, los
+  contactos, los nombres de música, el seguimiento de pedidos y las reglas activadas: el alta se rechaza y
+  lo anterior queda. Ver [`docs/AUDITORIA-2026-12.md`](../AUDITORIA-2026-12.md).
 
 - **Aprendizaje bidireccional:** «Lo que no entendí» pasa a llamarse **«Aprendizaje»** y guarda también los pedidos
   que Insto entendió mal (destino o acción equivocados), con lo que entendió. «Enseñar» abre un editor único: resolverlo

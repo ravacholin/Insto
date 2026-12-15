@@ -60,4 +60,24 @@ class PendingRequestStoreTest {
     assertEquals(request, store.list().single())
     assertEquals("retained", store.audioOf(request)?.readText())
   }
+
+  /** 2026-12 audit: a read that fails (not a damaged file) neither drops the other requests nor deletes their audio. */
+  @Test fun aRecordThatCannotBeReadKeepsItsRequestsAndTheirAudio() {
+    val dir = temporary.newFolder()
+    val store = PendingRequestStore(dir)
+    val audio = File(temporary.root, "kept.m4a").apply { writeText("kept") }
+    val request = requireNotNull(store.add(audio, "audio/mp4", null, "Sin conexión"))
+    val record = File(dir, PendingRequestStore.FILE)
+    val saved = File(temporary.root, "saved.json")
+    assertTrue(record.renameTo(saved))
+    assertTrue(record.mkdir()) // exists but cannot be read as a file
+
+    assertTrue(store.list().isEmpty())
+    assertNull(store.add(null, null, "Mandale a Dot el resumen", "Sin conexión"))
+    assertEquals("kept", store.audioOf(request)?.readText())
+
+    assertTrue(record.delete())
+    assertTrue(saved.renameTo(record))
+    assertEquals(request, store.list().single())
+  }
 }

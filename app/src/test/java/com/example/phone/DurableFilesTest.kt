@@ -90,4 +90,36 @@ class DurableFilesTest {
     assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS))
     assertEquals((0 until count).map { "o$it" }.toSet(), InstinctScheduleStore(file) { now }.pending().map { it.id }.toSet())
   }
+
+  /** 2026-12 audit: the read before a write never turns a read error into «empty». */
+  @Test fun `a read for update throws on a read error and recovers a damaged file`() {
+    val d = dir()
+    val folder = File(d, "carpeta.json").apply { mkdir() } // exists, cannot be read as a file
+    assertTrue(runCatching { DurableFiles.readForUpdate(folder, 0) { it.length } }.exceptionOrNull() is java.io.IOException)
+    assertTrue("nothing set aside for a read error", d.list()!!.none { it.contains(".ilegible-") })
+
+    val file = File(d, "datos.json")
+    DurableFiles.writeAtomically(file, "uno")
+    DurableFiles.writeAtomically(file, "dos")
+    file.writeText("dañado")
+    assertEquals("uno", DurableFiles.readForUpdate(file, "") { require(it != "dañado"); it })
+    assertEquals(9, DurableFiles.readForUpdate(File(d, "nada.json"), 9) { 0 })
+  }
+
+  @Test fun `an order added while the schedule cannot be read is refused and keeps the others`() {
+    val now = 1_800_000_000_000L
+    val d = dir()
+    val file = File(d, "instinct-scheduled.json")
+    val store = InstinctScheduleStore(file) { now }
+    store.add(ScheduledOrder("a", "en 5 minutos: x", "x", now + 300_000, "f", null, "l", now))
+    val saved = File(d, "guardado.json")
+    assertTrue(file.renameTo(saved))
+    assertTrue(file.mkdir())
+
+    assertTrue(runCatching { store.add(ScheduledOrder("b", "en 5 minutos: y", "y", now + 300_000, "f", null, "l", now)) }.isFailure)
+
+    assertTrue(file.delete())
+    assertTrue(saved.renameTo(file))
+    assertEquals(listOf("a"), store.pending().map { it.id })
+  }
 }

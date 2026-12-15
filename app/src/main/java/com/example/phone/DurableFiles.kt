@@ -116,6 +116,16 @@ object DurableFiles {
     return try { decode(text) } catch (e: Exception) { setAside(file, e); recoverPrevious(file, empty, e, decode) }
   }
 
+  /**
+   * As [readOrSetAside], for the read of a read-change-write: a read error (I/O) throws instead of yielding [empty],
+   * so the write that follows never replaces content that could not be read with only the change (2026-12 audit).
+   */
+  inline fun <T> readForUpdate(file: File, empty: T, decode: (String) -> T): T {
+    if (!file.exists()) return recoverPrevious(file, empty, null, decode)
+    val text = file.readText()
+    return try { decode(text) } catch (e: Exception) { setAside(file, e); recoverPrevious(file, empty, e, decode) }
+  }
+
   /** [damage] is null when the file was missing: then only a recovery is news, an empty result is not. */
   @PublishedApi internal inline fun <T> recoverPrevious(file: File, empty: T, damage: Exception?, decode: (String) -> T): T {
     val previous = previousOf(file)

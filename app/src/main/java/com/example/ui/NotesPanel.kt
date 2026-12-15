@@ -154,7 +154,8 @@ internal class NotesPanel(
     }
     scope.launch {
       val before = withContext(Dispatchers.IO) { store.read() }
-      val (book, change) = withContext(Dispatchers.IO) { store.update { it.clear(key, clock()).let { c -> c.book to c } } }
+      val (book, change) = saved { withContext(Dispatchers.IO) { store.update { it.clear(key, clock()).let { c -> c.book to c } } } }
+        ?: return@launch
       LocalCounters.add(LocalCounters.Key.NOTES_CHANGED)
       ActionRepeatMemory.markOther()
       val name = book.list(key)?.name ?: key
@@ -175,7 +176,8 @@ internal class NotesPanel(
     val key = card.listKey ?: return
     scope.launch {
       val before = withContext(Dispatchers.IO) { store.read() }
-      val (book, _) = withContext(Dispatchers.IO) { store.update { it.toggle(key, item.id, clock()) to Unit } }
+      val (book, _) = saved { withContext(Dispatchers.IO) { store.update { it.toggle(key, item.id, clock()) to Unit } } }
+        ?: return@launch
       LocalCounters.add(LocalCounters.Key.NOTES_CHANGED)
       show(listCard(book, key, undoFrom = before))
     }
@@ -254,6 +256,20 @@ internal class NotesPanel(
         floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, error = "No pude guardar la nota. Volvé a intentarlo.", status = null)
       }
     }
+  }
+
+  /**
+   * A touch's change, saved or said not saved: a list that cannot be read or written now shows the error instead of
+   * closing the app (2026-12 audit). Nothing is reported as done.
+   */
+  private suspend fun <T> saved(write: suspend () -> T): T? = try {
+    write()
+  } catch (error: kotlinx.coroutines.CancellationException) {
+    throw error
+  } catch (error: Exception) {
+    com.example.phone.SwallowedFailures.note(com.example.phone.SwallowedFailures.Area.GUARDADO, error)
+    floatingState.value = floatingState.value.copy(mode = FloatingMode.IDLE, status = null, error = "No pude guardar la lista. Probá de nuevo.")
+    null
   }
 
   /** Applies [command] (an addition or a removal of a chain); returns its line. [show]: the card too. */

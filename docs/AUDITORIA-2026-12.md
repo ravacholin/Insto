@@ -298,3 +298,39 @@ este. Riesgos que quedan:
    causa al canal de control o a Wake-on-LAN.
 5. **Notificaciones en curso.** Con un temporizador, un modo y un pedido pendiente: la notificación muestra el
    temporizador y «+N en curso» cuenta solo lo temporal, como antes.
+
+## Etapa 3 de la consolidación: una lectura fallida no borra lo guardado
+
+**Diagnóstico.** `DurableFiles.readOrSetAside` distingue dos fallas: un archivo **dañado** se aparta (`.ilegible-…`) y
+se recupera de `.anterior`; un archivo que **no se pudo leer** (error de E/S, no de contenido) devuelve «vacío» sin
+apartar nada. Para mostrar, eso es correcto. Pero varios almacenes usaban esa misma lectura antes de escribir
+(leer-modificar-escribir): con una lectura fallida, la escritura guardaba solo el cambio y perdía el resto. En el outbox
+de Dot y en los pedidos en espera, además, el barrido de archivos borraba los adjuntos y audios de los demás envíos.
+`RoutedRequests` (Actividad) ni siquiera validaba el JSON al leer: un archivo dañado no se apartaba ni se recuperaba.
+
+**Cambio.** Una sola primitiva nueva, `DurableFiles.readForUpdate`: igual que `readOrSetAside` para un archivo ausente o
+dañado, pero un error de lectura **lanza**, como ya lanzaba una escritura fallida. La usan solo las lecturas que se
+escriben a continuación. Los llamadores ya manejaban la excepción de la escritura; donde no (archivar un pedido de Dot,
+tocar una lista), ahora se informa el error en vez de cerrar la app.
+
+| Almacén | Antes, con una lectura fallida | Ahora |
+| --- | --- | --- |
+| `RoutedRequests` (Actividad) | guardaba solo el cambio; un archivo dañado no se apartaba | el cambio no se escribe (`SwallowedFailures`); el dañado se aparta y vuelve de `.anterior` |
+| `DotOutbox` | guardaba solo el envío nuevo y borraba los adjuntos de los demás | el envío nuevo se rechaza (`null`, como con la cola llena); los demás y sus archivos quedan |
+| `PendingRequestStore` | `list()` barría todos los audios; `add`/`keepSend`/`restoreForRun` dejaban solo el nuevo | `list()` no escribe ni barre; las altas devuelven `null`/`false` |
+| `InstinctScheduleStore.add` | guardaba solo la orden nueva | la alta falla (`InstinctScheduler` ya la trataba como no programada) |
+| Notas, contactos, alias y catálogo de música, seguimiento de Dot, reglas activadas y rechazos | guardaban solo el cambio | el cambio falla; lo guardado queda |
+
+Las lecturas que solo muestran (y las bajas, que con «vacío» no hacían nada) no cambian.
+
+**Comprobado** (`scripts/test.sh`, local): `RoutedRequestsDurabilityTest` (nueva, JVM), un caso nuevo en
+`PendingRequestStoreTest`, `DotSlackPersistenceFlowTest` y `DurableFilesTest` (dos), más las clases vecinas
+(`RoutedRequestIntegrityTest`, `RouteContinuityTest`, `DotOutboxSenderTest`, `DotRecoveryTest`, `InstinctScheduleTest`,
+`DotRequestTrackingTest`, `MusicMemoryTest`, `AiLearnPolicyTest`, `ContactMemoryTest`, `NotesUndoTest`, `DotSlackTest`) y
+`changed`: todas pasan. La falla de lectura se simula con un directorio en lugar del archivo (existe, pero no se puede
+leer); en un teléfono es un error de E/S poco frecuente, que no se pudo provocar en un dispositivo real.
+
+**Auditado sin cambios en esta etapa:** `ActionExecutionLedger` y `SessionLifecycle` (ejecución única y cancelación)
+ya cubren resultados tardíos con generación y reserva; `CrashLog`, `Punctuality` y `SwallowedFailures` siguen con
+`readOrSetAside` antes de escribir: son registros de diagnóstico, y perder su historia ante un error de E/S no pierde
+datos del usuario.

@@ -321,7 +321,7 @@ internal class MusicCatalogStore(private val file: File) {
   fun confirm(link: SpotifyLink, now: Long) = update { it.confirm(link, now) }
 
   private fun update(change: (MusicCatalog) -> MusicCatalog) = synchronized(DurableFiles.lockFor(file)) {
-    val current = DurableFiles.readOrSetAside(file, MusicCatalog.EMPTY, MusicCatalog::parse)
+    val current = DurableFiles.readForUpdate(file, MusicCatalog.EMPTY, MusicCatalog::parse)
     val next = change(current)
     if (next != current) DurableFiles.writeAtomically(file, next.json().toString())
   }
