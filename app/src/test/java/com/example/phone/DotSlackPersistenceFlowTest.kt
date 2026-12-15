@@ -32,12 +32,21 @@ class DotSlackPersistenceFlowTest {
   @Before fun setUp() {
     schedule = DotOutbox.schedule
     DotOutbox.schedule = { _, delay -> scheduled += delay }
-    app.noBackupFilesDir.listFiles()?.forEach { it.deleteRecursively() }
+    wipe(app.noBackupFilesDir)
   }
 
   @After fun tearDown() {
     DotOutbox.schedule = schedule
-    app.noBackupFilesDir.listFiles()?.forEach { it.deleteRecursively() }
+    wipe(app.noBackupFilesDir)
+  }
+
+  /**
+   * Empties [dir] without [File.deleteRecursively]: the app's own background work can replace a file atomically
+   * (write a temporary one, rename it) while this runs, and a file that vanishes between the walk's checks tripped
+   * its assertion in CI. A file already gone is the state wanted.
+   */
+  private fun wipe(dir: File) {
+    dir.listFiles()?.forEach { if (it.isDirectory) wipe(it); it.delete() }
   }
 
   @Test fun `the legacy cursor becomes the state of the current conversation, and the state writes it back`() {
