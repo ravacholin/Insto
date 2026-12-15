@@ -33,3 +33,24 @@ Lcom/example/phone/GeminiSettings**;
 HSPLcom/example/phone/GeminiSettings**;->**(**)**
 Lcom/example/data/AssistantPreferencesCache**;
 HSPLcom/example/data/AssistantPreferencesCache**;->**(**)**
+
+# Insto Main (Inicio): MainActivity opens InicioScreen, which hosts the same AssistSurface as the pill. Hand-written
+# like the rules above; :benchmark's BaselineProfileGenerator can replace them with collected ones (docs/RENDIMIENTO.md).
+Lcom/example/MainActivity**;
+HSPLcom/example/MainActivity**;->**(**)**
+Lcom/example/ui/AssistSurface**;
+HSPLcom/example/ui/AssistSurface**;->**(**)**
+Lcom/example/ui/AssistantSession**;
+HSPLcom/example/ui/AssistantSession**;->**(**)**
+Lcom/example/ui/screens/Inicio*;
+HSPLcom/example/ui/screens/Inicio*;->**(**)**
+Lcom/example/ui/screens/ComposableSingletons$Inicio*;
+HSPLcom/example/ui/screens/ComposableSingletons$Inicio*;->**(**)**
+Lcom/example/ui/screens/Pill*;
+HSPLcom/example/ui/screens/Pill*;->**(**)**
+Lcom/example/ui/screens/PanelMotion*;
+HSPLcom/example/ui/screens/PanelMotion*;->**(**)**
+
+# Carbon: the theme's components and glyphs draw both entry points.
+Lcom/example/ui/theme/**;
+HSPLcom/example/ui/theme/**;->**(**)**

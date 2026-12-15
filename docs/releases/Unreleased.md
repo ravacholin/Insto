@@ -1987,3 +1987,6 @@ La transcripción empeoró con #177 y #178. Esta versión vuelve a la petición 
   no se puede leer, guardar avisa el error en vez de borrar los alias de los demás dispositivos.
 - **Menos trabajo en segundo plano:** las notificaciones en curso leen solo temporizadores, cronómetro, modos y escenas,
   y «Ahora» deja de calcular el seguimiento de Slack que no muestra.
+- **Apertura de Inicio:** el perfil de compilación que Android usa para preparar la app antes de abrirla ahora también
+  cubre Inicio y los componentes Carbon, no solo la pill. Podés comparar «Apertura de Inicio» en Centro de salud antes
+  y unos días después de instalar esta versión.

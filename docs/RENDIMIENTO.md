@@ -37,9 +37,13 @@ Se registran p50, p90, p95 y p99 cuando hay muestras suficientes; Macrobenchmark
   - `StartupBenchmarks` mide Main y la pill, en frío sin perfil, en frío con perfil y en caliente.
   - `BaselineProfileGenerator` recorre los mismos dos caminos.
   - Ninguno corre en CI ni en las suites JVM.
-- **El perfil vigente** es `app/src/main/baseline-prof.txt`, escrito a mano en #248: arranque, pill, captura de voz
-  y proveedores. **No cubre Main** (`MainActivity`, Inicio). Se reemplaza por el generado solo después de que la
-  comparación en el mismo teléfono muestre el beneficio.
+- **El perfil vigente** es `app/src/main/baseline-prof.txt`, escrito a mano: arranque, pill, captura de voz y
+  proveedores (#248), y desde la etapa 5 también Main (`MainActivity`, Inicio, `AssistSurface`, `AssistantSession`,
+  el panel) y los componentes Carbon. Se reemplaza por el generado solo después de que la comparación en el mismo
+  teléfono muestre el beneficio.
+- **Cómo verlo sin computadora:** Android compila el perfil al instalar desde Play o con `adb`, y en segundo plano
+  cuando el teléfono está quieto y cargando. Compará la p50 de «Apertura de Inicio» en Centro de salud antes de la
+  versión que lo trae y unos días después, con al menos 20 aperturas en cada tramo.
 
 ### Medición sin computadora (la principal)
 

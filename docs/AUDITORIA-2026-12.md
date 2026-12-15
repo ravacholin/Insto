@@ -524,3 +524,20 @@ por `BaselineProfileGenerator`, una vez que la comparación en el teléfono mues
 **Pendiente:** medir en el teléfono del dueño y llenar la tabla de presupuestos. Los recorridos de texto, micrófono,
 órdenes locales, Actividad y desgrabador en `:benchmark` también quedan pendientes. La optimización de Compose y
 del arranque (Fases 2.6 y 2.7) espera esas mediciones, salvo que aparezca un defecto comprobable antes.
+
+## Programa de consolidación: etapa 5, perfil de arranque de Main (Fase 2.7)
+
+Sobre `55a4203` (merge del #308). El dueño no va a correr Macrobenchmark en una computadora, así que el hallazgo de
+la etapa 4 se corrige a mano y se mide en el teléfono con «Apertura de Inicio» (Centro de salud).
+
+| Hecho | Comprobado |
+| --- | --- |
+| `baseline-prof.txt` suma Main: `MainActivity`, `AssistSurface`, `AssistantSession`, las pantallas `Inicio*` (y sus `ComposableSingletons`), `Pill*`, `PanelMotion` y todo `ui/theme` (Carbon). | `:app:assembleBenchmark` compila. El perfil expandido por AGP pasa de unos 2.450 a 5.417 métodos de `com/example` (`MainActivity` 135, `AssistSurface` 296, `Inicio*` 1.789, `ui/theme` 574). El `baseline.prof` del APK pasa de 11.672 a 12.365 bytes. |
+
+Revisado sin cambios: `InstoApplication.onCreate` ya no lee ni escribe el disco en el hilo principal (1.58.0). El
+reporte del compilador de Compose (generado en local, sin cambios en el build) muestra *strong skipping* activo y
+ninguna función reiniciable que no se pueda saltear.
+
+**No medido:** el efecto en el tiempo de apertura. Un perfil solo cambia qué se compila antes de tiempo. No cambia
+qué hace la app. Lo que falta es comparar la p50 de «Apertura de Inicio» antes y después, en el mismo teléfono.
+
