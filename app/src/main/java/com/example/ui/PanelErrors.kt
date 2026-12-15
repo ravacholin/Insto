@@ -127,13 +127,6 @@ object PanelErrors {
     PanelFix.Retry -> "Reintentar"
     is PanelFix.OpenSettings -> fix.label
   }
-
-  /** Whether the fix takes the person to another screen of Android (or of Insto) and back. */
-  fun leavesPanel(fix: PanelFix): Boolean = when (fix) {
-    PanelFix.Accessibility, PanelFix.NotificationAccess, is PanelFix.ProviderKey, PanelFix.LocationAlways,
-    is PanelFix.OpenSettings, PanelFix.DndAccess, PanelFix.WriteSettings -> true
-    else -> false
-  }
 }
 
 /**

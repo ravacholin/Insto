@@ -13,6 +13,9 @@
   están en seguimiento por Slack (ni sus filas, ni el conteo «N pedidos en seguimiento», ni sus botones). Si eso era
   lo único, la sección no aparece. El seguimiento, las respuestas, las notificaciones y lo que dice «¿qué tengo
   puesto?» no cambian; los envíos en cola (`OUTBOX`) se siguen mostrando.
+- **ChatGPT sin falso «No se entregó»:** cuando ChatGPT recibía la consulta escrita y la enviabas vos, Actividad podía
+  marcarla «No se entregó · No se pudo escribir la consulta». Ahora «no se entregó» solo cuando Insto vio la caja vacía;
+  si no pudo comprobarlo, queda incierta («no pude comprobar si quedó escrita»).
 - **Omniremote al primer intento:** cuando Omniremote estaba cerrado, el primer comando podía fallar como
   «inaccesible» y el segundo funcionar. Ahora conectarse tiene su propio tiempo y la orden conserva el suyo.
 - **Un solo micrófono:** el orbe de Inicio no graba mientras el desgrabador escucha, y el desgrabador no arranca

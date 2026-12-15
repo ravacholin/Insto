@@ -89,4 +89,25 @@ class ChatGptSendVerificationTest {
     assertFalse(ChatGptComposer.inConversation(listOf(UiNode(text = query, visible = false), box()), query))
     assertFalse(ChatGptComposer.inConversation(listOf(UiNode(text = ""), box()), ""))
   }
+
+  /**
+   * 2026-12 audit, reported from a phone: ChatGPT showed the query, the person sent it, and Actividad said «No se
+   * entregó». Not seeing a readable box in 12 s is unknown, never «not written».
+   */
+  @Test fun `a handoff that never saw ChatGPT's box ends uncertain, not failed`() {
+    fun pending() = ChatGptHandoff.Pending(1, "¿cuántos votos tuvo?", autoSend = false, deadline = 12_000, requiresImage = false)
+    assertEquals(ChatGptHandoff.Outcome.UNSEEN, ChatGptHandoff.timedOut(delivered = false, pending()))
+    assertEquals(ChatGptHandoff.Outcome.SENT, ChatGptHandoff.timedOut(delivered = true, pending()))
+    assertEquals(ChatGptHandoff.Outcome.PREPARED, ChatGptHandoff.timedOut(false, pending().apply { placed = true }))
+    assertEquals(ChatGptHandoff.Outcome.UNSEEN, ChatGptHandoff.timedOut(false, pending().apply { composerSeenAt = 5; textWritten = true }))
+    // Seen empty and nothing written (a moment for a late EXTRA_TEXT ran out): not written.
+    assertEquals(ChatGptHandoff.Outcome.NOT_WRITTEN, ChatGptHandoff.timedOut(false, pending().apply { composerSeenAt = 5 }))
+  }
+
+  @Test fun `an empty box right after writing waits before it counts as not written`() {
+    val pending = ChatGptHandoff.Pending(1, "hola", autoSend = true, deadline = 12_000, requiresImage = false)
+      .apply { textWritten = true; writtenAt = 1_000 }
+    assertFalse(ChatGptHandoff.writeSettled(pending, 1_080))
+    assertTrue(ChatGptHandoff.writeSettled(pending, 1_000 + ChatGptHandoff.WRITE_SETTLE_MS))
+  }
 }

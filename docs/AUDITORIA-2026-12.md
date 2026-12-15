@@ -360,3 +360,24 @@ segmentación y las reconexiones de Gemini Live (5.3) no se midieron: necesitan 
 **Validación en un teléfono:** (1) con la TV dormida y Omniremote cerrado (forzá su detención), «encendé la tele»
 debería responder al primer intento; (2) con el desgrabador escuchando en Main, el orbe no graba y avisa; (3) con Groq
 como único proveedor, un audio de silencio muestra «No te entendí bien» sin pasar a «Reconocimiento local».
+
+## Cierre de la consolidación: lo que quedaba de las etapas 4, 6 y 7
+
+| # | Diagnóstico | Cambio | Comprobado |
+| --- | --- | --- | --- |
+| 6.2 | **Reportado desde un teléfono:** ChatGPT recibía la consulta escrita, la persona la enviaba y Actividad decía «No se entregó · No se pudo escribir la consulta en ChatGPT». `ChatGptHandoffDriver` daba `NOT_WRITTEN` al vencer los 12 s si nunca había leído una caja única (pantalla de ChatGPT con otra estructura) y también si la lectura de 80 ms después de escribir aún veía la caja vacía. | `NOT_WRITTEN` solo con la caja **vista** vacía y, después de escribir, solo pasado 1,5 s (`writeSettled`). No haber podido leer la caja es `UNSEEN`: incierto, «no pude comprobar si quedó escrita». Nada se escribe ni se toca dos veces. | `ChatGptSendVerificationTest` (dos casos nuevos), `ChatGptComposerTest`. Falta comprobar en el teléfono cuál de los dos caminos lo causaba: el mensaje nuevo lo distingue. |
+| 7 | Código muerto: un barrido de funciones sin referencias en `main` (ni en pruebas) encontró 14 y dos variantes de resultado de WhatsApp sin uso desde que otras rutas las reemplazaron: `PanelErrors.leavesPanel`, `rememberInstinctSummary`, `WhatsAppDispatcher.openWhatsAppTextDraft`/`openWhatsAppChat`/`launchNativeWhatsAppPtt` (y `DispatchResult.OpenedChat`/`NativePttArmed`), `RemoteOperation.validId`, `InterpretationTimings.providerStarted`, `SpotifyPlayerHost.localSession`, `DotSlackSetup.testMessage`, `MusicNameResolver.bestOf`, `RoutedRequests.replaceShared`, `TemporaryModeManager.loseOwnership`, `ContactMemory.Book.forgetContact`, `SmnWeatherService.clearCache`. | Borradas (−130 líneas). Las demás funciones sin uso en producción las usan las pruebas y quedan. | Compila; `changed` y las clases vecinas (`ContactMemoryTest`, `MusicNameResolverTest`, `RemoteOperationTest`, `SpotifyPlaybackReliabilityTest`, `TemporaryModeManagerTest`). |
+
+**Auditado sin cambios:** arranque (`InstoApplication.onCreate`: nada lee el disco en el hilo principal; el trabajo en
+segundo plano va en un orden explícito y lo diferible, después de la primera pantalla); `ChatGptDelivery` (abre sin
+portapapeles y termina el traspaso si el lanzamiento falla); `ChatGptHandoff` (un traspaso por vez, Enviar nunca dos
+veces).
+
+**No hecho, a propósito:** reducir `MainViewModel` y las recomposiciones (4.1–4.3), el contrato común de resultados
+(6.1), WhatsApp (6.4) y las capacidades locales (6.7). No se encontró una falla comprobable que los justificara. El pedido
+excluye refactorizaciones sin defecto demostrado y la medición de apertura de la pill pide un teléfono. Quedan para
+cuando haya un caso concreto, como el de ChatGPT.
+
+**Validación en un teléfono:** hacé una consulta a ChatGPT con el envío automático apagado y mandala vos. Actividad tiene
+que quedar en «preparada» o, si Insto no pudo leer la caja, en «sin confirmar», nunca en «No se entregó». Si vuelve a
+aparecer, la notificación dice cuál de los dos casos fue.

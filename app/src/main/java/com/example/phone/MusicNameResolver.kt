@@ -81,12 +81,6 @@ internal object MusicNameResolver {
     MusicKind.AUTO -> uri.startsWith("spotify:")
   }
 
-  /**
-   * El mejor del catálogo para [heard], con su similitud (el peso solo ordena entre iguales), y la del segundo
-   * distinto; null si alguno es exacto o no hay nada.
-   */
-  fun bestOf(heard: String, entries: List<MusicCatalogEntry>): Pair<MusicCatalogEntry, Double>? = ranked(heard, entries)?.first
-
   private fun ranked(heard: String, entries: List<MusicCatalogEntry>): Pair<Pair<MusicCatalogEntry, Double>, Double>? {
     if (entries.any { MusicSimilarity.exact(it.name, heard) }) return null
     val scored = entries.map { it to MusicSimilarity.score(heard, it.name) }

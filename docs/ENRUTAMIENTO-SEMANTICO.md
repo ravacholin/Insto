@@ -328,6 +328,12 @@ respuesta que antes no estaba). Que la misma consulta ya estuviera en pantalla, 
 un compositor vacío no prueban nada: queda incierto, sin escribir ni tocar Enviar otra vez y sin pisar un borrador
 ajeno. Sin coordenadas ni portapapeles; los ajustes de envío de texto y de capturas siguen separados.
 
+«No se entregó» (`NOT_WRITTEN`) exige haber **visto** la caja vacía: que ChatGPT no la mostrara antes de escribir, o
+que siguiera vacía 1,5 s después de que Insto escribió la consulta (`ChatGptHandoff.writeSettled`). Si en los 12 s Insto
+no pudo leer una caja única (otra pantalla de ChatGPT, una escritura que no vio), el resultado es `UNSEEN`, incierto:
+«no pude comprobar si quedó escrita». Antes eso figuraba como «No se entregó» aunque la consulta estuviera escrita y la
+persona la enviara (auditoría 2026-12, reportado desde un teléfono).
+
 ### Selector rápido de destino
 
 Junto al lápiz de dictado, en la pill y en el compositor de Insto Main (la misma superficie), un control compacto

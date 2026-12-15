@@ -5,12 +5,8 @@ import android.content.Context
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.phone.CapabilityHealthRuntime
 import com.example.phone.HealthOverview
 import com.example.phone.InstinctProposalCenter
@@ -19,8 +15,6 @@ import com.example.phone.InstinctProposalSettings
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /** The home's short view of Instinct: read only, nothing here changes a proposal or an execution. */
 internal data class InstinctSummary(val enabled: Boolean, val pending: Int, val lastAction: String?)
@@ -39,19 +33,6 @@ internal fun loadInstinctSummary(context: Context): InstinctSummary {
     }
   }.getOrNull()
   return InstinctSummary(enabled, pending, last)
-}
-
-/** Refreshed each time the home comes back to the front. */
-@Composable
-internal fun rememberInstinctSummary(): InstinctSummary? {
-  val context = LocalContext.current
-  var revision by remember { mutableStateOf(0) }
-  var summary by remember { mutableStateOf<InstinctSummary?>(null) }
-  LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { revision++ }
-  LaunchedEffect(revision) {
-    summary = withContext(Dispatchers.IO) { runCatching { loadInstinctSummary(context) }.getOrNull() }
-  }
-  return summary
 }
 
 /** How many problems the health center has on record, without running any check. */

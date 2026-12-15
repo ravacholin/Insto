@@ -2610,10 +2610,12 @@ class MainViewModel @JvmOverloads constructor(
       com.example.phone.RoutedRequests.of(app).update(id, when (outcome) {
         com.example.assist.ChatGptHandoff.Outcome.SENT -> com.example.phone.RouteState.SENT
         com.example.assist.ChatGptHandoff.Outcome.PREPARED -> com.example.phone.RouteState.PREPARED
-        com.example.assist.ChatGptHandoff.Outcome.UNCONFIRMED -> com.example.phone.RouteState.UNCERTAIN
+        com.example.assist.ChatGptHandoff.Outcome.UNCONFIRMED, com.example.assist.ChatGptHandoff.Outcome.UNSEEN ->
+          com.example.phone.RouteState.UNCERTAIN
         com.example.assist.ChatGptHandoff.Outcome.NOT_WRITTEN, com.example.assist.ChatGptHandoff.Outcome.OTHER_TEXT ->
           com.example.phone.RouteState.FAILED
       }, failure = when (outcome) {
+        com.example.assist.ChatGptHandoff.Outcome.UNSEEN -> com.example.assist.ChatGptHandoffDriver.Messages.UNSEEN
         com.example.assist.ChatGptHandoff.Outcome.NOT_WRITTEN -> com.example.assist.ChatGptHandoffDriver.Messages.NOT_WRITTEN
         com.example.assist.ChatGptHandoff.Outcome.OTHER_TEXT -> com.example.assist.ChatGptHandoffDriver.Messages.OTHER_TEXT
         else -> null
@@ -2623,7 +2625,8 @@ class MainViewModel @JvmOverloads constructor(
       if (textOnly) com.example.phone.LocalCounters.add(when (outcome) {
         com.example.assist.ChatGptHandoff.Outcome.SENT -> com.example.phone.LocalCounters.Key.CHATGPT_SENT
         com.example.assist.ChatGptHandoff.Outcome.PREPARED -> com.example.phone.LocalCounters.Key.CHATGPT_PREPARED
-        com.example.assist.ChatGptHandoff.Outcome.UNCONFIRMED -> com.example.phone.LocalCounters.Key.CHATGPT_UNCERTAIN
+        com.example.assist.ChatGptHandoff.Outcome.UNCONFIRMED, com.example.assist.ChatGptHandoff.Outcome.UNSEEN ->
+          com.example.phone.LocalCounters.Key.CHATGPT_UNCERTAIN
         com.example.assist.ChatGptHandoff.Outcome.NOT_WRITTEN, com.example.assist.ChatGptHandoff.Outcome.OTHER_TEXT ->
           com.example.phone.LocalCounters.Key.CHATGPT_FAILED
       })

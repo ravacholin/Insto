@@ -160,8 +160,31 @@ internal object ChatGptHandoff {
   /**
    * How a handoff ended, as far as Insto can see. Only [SENT] says the message left: an opened ChatGPT is never «sent».
    * [UNCONFIRMED]: Send was tapped once and its effect could not be verified; it is never tapped again.
+   * [UNSEEN] (2026-12 audit): ChatGPT opened with the query, but Insto never saw it in a message box it could read
+   * (no single box, or a write it could not see take). Uncertain: the person may well see it written and send it.
+   * Before, this was reported as [NOT_WRITTEN] («No se entregó») after the 12 s window, even when the query was there.
    */
-  enum class Outcome { SENT, PREPARED, NOT_WRITTEN, OTHER_TEXT, UNCONFIRMED }
+  enum class Outcome { SENT, PREPARED, NOT_WRITTEN, OTHER_TEXT, UNCONFIRMED, UNSEEN }
+
+  /**
+   * How an attempt that ran out of [WINDOW_MS] ended. [delivered]: the last look found a new copy of the query in the
+   * conversation. «Not written» only when Insto saw the box empty and nothing it wrote: not seeing the box is unknown.
+   */
+  fun timedOut(delivered: Boolean, pending: Pending): Outcome = when {
+    delivered -> if (pending.requiresImage) Outcome.UNCONFIRMED else Outcome.SENT
+    pending.placed -> Outcome.PREPARED
+    pending.textWritten || pending.composerSeenAt == 0L -> Outcome.UNSEEN
+    else -> Outcome.NOT_WRITTEN
+  }
+
+  /**
+   * The box shows empty after Insto wrote the query: ChatGPT may not have shown it yet. Only past [WRITE_SETTLE_MS]
+   * since the write is it «not written» (it is never written twice). Before, the first look (80 ms after the content
+   * change) decided.
+   */
+  fun writeSettled(pending: Pending, now: Long): Boolean = now - pending.writtenAt >= WRITE_SETTLE_MS
+
+  const val WRITE_SETTLE_MS = 1_500L
 
   /**
    * [requiresImage]: a screenshot's handoff waits for the image before sending; a text query (1.83.0) does not.
@@ -197,6 +220,8 @@ internal object ChatGptHandoff {
 
     /** Insto wrote the query into the box itself (ChatGPT ignored EXTRA_TEXT): never written twice. */
     var textWritten = false
+    /** When Insto wrote it ([writeSettled]). */
+    var writtenAt = 0L
     /** When the composer was first seen: a late EXTRA_TEXT gets a moment before Insto writes. */
     var composerSeenAt = 0L
     /** The box held exactly the query at least once. */

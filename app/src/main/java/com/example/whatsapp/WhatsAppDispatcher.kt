@@ -16,11 +16,6 @@ import com.example.data.WhatsAppFlavor
 import java.io.File
 
 sealed class DispatchResult {
-  data class OpenedChat(val usedPackage: String?, val usedFallbackBrowser: Boolean) :
-    DispatchResult()
-
-  data class NativePttArmed(val usedPackage: String) : DispatchResult()
-
   data class AudioDispatched(
     val usedPackage: String?,
     val autoSendArmed: Boolean,
@@ -169,21 +164,6 @@ object WhatsAppDispatcher {
     }
   }
 
-  fun openWhatsAppTextDraft(
-    context: Context,
-    phoneNumber: String,
-    text: String,
-    preferredFlavor: WhatsAppFlavor,
-  ): DispatchResult {
-    val intent = buildSendTextIntent(context, phoneNumber, text, preferredFlavor)
-      ?: return DispatchResult.Error("El mensaje está vacío o el número no es válido.")
-    if (intent.`package` == null) return DispatchResult.Error("Instalá WhatsApp para enviar el mensaje.")
-    return runCatching {
-      context.startActivity(intent)
-      DispatchResult.TextDispatched(autoSendArmed = false)
-    }.getOrElse { DispatchResult.Error("No se pudo abrir el chat en WhatsApp.") }
-  }
-
   fun buildSendAudioIntent(
     context: Context,
     phoneNumber: String,
@@ -212,84 +192,6 @@ object WhatsAppDispatcher {
           Intent.FLAG_ACTIVITY_CLEAR_TOP
       )
     }
-  }
-
-  fun openWhatsAppChat(
-    context: Context,
-    phoneNumber: String,
-    preferredFlavor: WhatsAppFlavor,
-  ): DispatchResult {
-    val intent =
-      buildOpenChatIntent(context, phoneNumber, preferredFlavor)
-        ?: return DispatchResult.Error("Invalid phone number. Include country code digits.")
-
-    val targetPkg = intent.`package`
-    return runCatching {
-        context.startActivity(intent)
-        DispatchResult.OpenedChat(usedPackage = targetPkg, usedFallbackBrowser = targetPkg == null)
-      }
-      .getOrElse { firstError ->
-        val webUrl = PhoneNumberUtils.toWhatsAppChatUrl(phoneNumber)
-        if (webUrl != null) {
-          val fallback =
-            Intent(Intent.ACTION_VIEW, webUrl.toUri()).apply {
-              if (targetPkg != null) setPackage(targetPkg)
-              addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-            }
-          runCatching {
-              context.startActivity(fallback)
-              DispatchResult.OpenedChat(usedPackage = targetPkg, usedFallbackBrowser = targetPkg == null)
-            }
-            .getOrElse {
-              val browserFallback =
-                Intent(Intent.ACTION_VIEW, webUrl.toUri()).apply {
-                  addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-              runCatching {
-                  context.startActivity(browserFallback)
-                  DispatchResult.OpenedChat(usedPackage = null, usedFallbackBrowser = true)
-                }
-                .getOrElse {
-                  DispatchResult.Error(firstError.localizedMessage ?: "Unable to open WhatsApp chat.")
-                }
-            }
-        } else {
-          DispatchResult.Error(firstError.localizedMessage ?: "No app available to open chat.")
-        }
-      }
-  }
-
-  /**
-   * Opens WhatsApp straight to the target contact and arms PingAutoSendAccessibilityService to
-   * press-and-lock WhatsApp's native voice-note mic button for genuine PTT recording.
-   */
-  fun launchNativeWhatsAppPtt(
-    context: Context,
-    phoneNumber: String,
-    preferredFlavor: WhatsAppFlavor,
-    boomerangReturn: Boolean,
-  ): DispatchResult {
-    val intent =
-      buildOpenChatIntent(context, phoneNumber, preferredFlavor)
-        ?: return DispatchResult.Error("Invalid phone number.")
-    val targetPkg =
-      intent.`package`
-        ?: return DispatchResult.Error("WhatsApp is not installed for native PTT.")
-
-    AutoSendCoordinator.arm(
-      targetPackage = targetPkg,
-      mode = ArmedActionMode.NATIVE_PTT_LOCK,
-      boomerangReturn = boomerangReturn,
-    )
-
-    return runCatching {
-        context.startActivity(intent)
-        DispatchResult.NativePttArmed(targetPkg)
-      }
-      .getOrElse { err ->
-        AutoSendCoordinator.disarm()
-        DispatchResult.Error(err.localizedMessage ?: "Failed to launch native WhatsApp PTT.")
-      }
   }
 
   fun sendWhatsAppAudio(

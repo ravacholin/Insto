@@ -42,7 +42,6 @@ object ContactMemory {
     fun remember(entry: Entry) = Book((listOf(entry) + entries.filterNot { it.key == entry.key && it.kind == entry.kind }).take(MAX_ENTRIES))
 
     fun forget(key: String, kind: Kind) = Book(entries.filterNot { it.key == key && it.kind == kind })
-    fun forgetContact(contactId: Long) = Book(entries.filterNot { it.contactId == contactId })
     val nicknames: List<Entry> get() = entries.filter { it.kind == Kind.NICKNAME }
   }
 
