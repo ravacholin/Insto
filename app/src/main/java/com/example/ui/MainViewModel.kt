@@ -1172,7 +1172,8 @@ class MainViewModel @JvmOverloads constructor(
 
   private suspend fun routeTurn(text: String, onDispatched: () -> Unit, voice: Boolean,
     scope: RequestRoutingCoordinator.TurnScope,
-    chosen: com.example.phone.ChosenDestination = com.example.phone.ChosenDestination.AUTO): Outcome {
+    // No default: every re-entry of the turn (a follow-up, a rectification) keeps the destination chosen for it.
+    chosen: com.example.phone.ChosenDestination): Outcome {
     // «¿Por qué?» (1.63.0): a new request, resolved on the phone until an AI provider is asked.
     traceRequest = com.example.phone.ActionTrace.request(text, com.example.phone.ActionTrace.Resolver.PHONE, floatingGeneration)
     retainLocalAudio = false
@@ -1288,7 +1289,7 @@ class MainViewModel @JvmOverloads constructor(
     }) {
       is RequestRoutingCoordinator.Rectification.Reroute -> {
         if (rectification.cancelPending) cancelWorkflowState()
-        return routeTurn(rectification.order, onDispatched, voice && rectification.keepVoice, scope)
+        return routeTurn(rectification.order, onDispatched, voice && rectification.keepVoice, scope, chosen)
       }
       is RequestRoutingCoordinator.Rectification.Retain -> { retainDecisionRequest(rectification.message); return Outcome.Handled }
       null -> Unit

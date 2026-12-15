@@ -1992,3 +1992,7 @@ La transcripción empeoró con #177 y #178. Esta versión vuelve a la petición 
   y unos días después de instalar esta versión.
 - **Destino «Insto» en una repregunta:** si elegiste Insto en el selector, una repregunta como «¿y mañana?» también
   queda en el teléfono, igual que el pedido original.
+- **Destino «Insto» al reformular:** con Insto elegido en el selector, «No, mejor buscá…» ya no abre ChatGPT. Queda en el
+  teléfono y avisa que no es una acción del teléfono.
+- **Claves guardadas más seguras:** las claves de Groq, Gemini, Spotify, Slack y rutas se escriben de forma durable. Un
+  apagón mientras se guardan ya no las deja ilegibles, y borrar una clave no deja una copia vieja cifrada.

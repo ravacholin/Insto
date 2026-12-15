@@ -77,6 +77,21 @@ class FloatingAvailabilityRegressionTest {
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
+  /**
+   * Fase 3: a rectification («No, mejor buscá…») routes the turn again with the destination chosen with the
+   * selector. Chosen for Insto, the search left in the words never opens ChatGPT; it was routed as Auto before.
+   */
+  @Test fun aRectifiedSearchChosenForInstoStaysOnThePhone() = runTest {
+    setMainForTest(StandardTestDispatcher(testScheduler))
+    val vm = MainViewModel(app, learnedPhrases = emptyLearnedPhrasesForTest(), hybridRouter = HybridPhoneRouter({ true }, DecisionClassifier { awaitCancellation() }))
+    try {
+      vm.chooseDestination(ChosenDestination.INSTO)
+      vm.updateFloatingText("No, mejor buscá Córdoba"); vm.sendFloatingText { fail("Chosen for Insto: nothing leaves") }; runCurrent()
+      assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(ChosenDestination.INSTO_ONLY, vm.floatingAssistant.value.error)
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
+  }
+
   @Test fun prenderLinternaReachesAndroidPermissionInsteadOfConfidenceRejection() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
     shadowOf(app).denyPermissions(Manifest.permission.CAMERA)

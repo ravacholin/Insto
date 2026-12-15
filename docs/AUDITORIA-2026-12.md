@@ -559,3 +559,43 @@ repetición, opciones) ya pasa por `RequestRoutingCoordinator` y tiene pruebas e
 **Pendiente de la Fase 3:** `routeTurn` todavía encadena en la interfaz los paneles locales (notas, rutinas, catálogo,
 dictado). Moverlos es una refactorización grande. Pide su propia etapa, con `PillPipelineBenchmarkTest` antes y
 después.
+
+## Programa de consolidación: etapa 7, la reformulación conserva el destino elegido (Fase 3)
+
+Mismo defecto que la repregunta de la etapa 6, pero con efecto visible. Con «Insto» elegido en el selector, «No,
+mejor buscá Córdoba» abría la búsqueda web de ChatGPT. La reformulación volvía a enrutar el turno como `AUTO`, y
+`openChatGptSearch` sale del teléfono antes del control del cierre del turno.
+
+- `routeTurn` ya no tiene valor por defecto para `chosen`: cada reentrada (repregunta, reformulación) tiene que
+  pasarlo, y el compilador lo exige.
+- Prueba: `FloatingAvailabilityRegressionTest.aRectifiedSearchChosenForInstoStaysOnThePhone` (Robolectric, nivel
+  informativo). Con la llamada anterior (`AUTO`) falla, porque se abre `https://chatgpt.com/…`. Con el arreglo pasa.
+
+## Programa de consolidación: etapa 8, claves guardadas con escritura durable (Fase 5)
+
+Se buscaron escrituras persistentes fuera de `DurableFiles` (`writeText`, `writeBytes`, `FileOutputStream`).
+
+| Archivo | Hallazgo | Decisión |
+| --- | --- | --- |
+| `GroqKeyStore` (claves de Groq, Gemini, rutas, Spotify y Slack) | Escribía `<nombre>.tmp` y lo renombraba sin `fsync`. Un corte de energía podía dejar la clave vacía («ilegible»), y un guardado cortado dejaba el `.tmp` con un cifrado viejo, que `clear()` no borraba. Duplicaba `DurableFiles`. | Usa `DurableFiles.commit` (`AtomicFile`: `.new`, `fsync`, renombrado), sin copia `.anterior`, porque una clave reemplazada o borrada no tiene que quedar en el teléfono. Borra el `.tmp` heredado al guardar y al borrar. El nombre del archivo y los bytes no cambian. |
+| `InstinctLog`, `InstinctSchedule`, `InstinctAutonomy` | `.tmp` con `fd.sync()` y renombrado. | Correcto. Sin cambios. |
+| `DotOutbox` (texto largo como adjunto) | `writeText` del cuerpo antes de anotar el ítem. Si se corta, el ítem no se guarda y el archivo se borra. | Correcto. Sin cambios. |
+| `AlarmVoiceModel` (marca del modelo) | La marca se escribe al final, después de verificar el SHA-256 y descomprimir. Si falta, el modelo se vuelve a bajar. | Correcto. Sin cambios. |
+
+Pruebas: `GroqKeyStoreTest.aCutSaveKeepsThePreviousKeyAndLeavesNoCopy` y
+`aTemporaryLeftByAnOlderSaveGoesWithTheNextSaveOrClear` fallan con el código anterior y pasan con el nuevo.
+`GroqKeyStoreTest`, `KeySettingsUnreadableTest` y `DurableFilesTest`: 17 pruebas, todas pasan.
+
+## Programa de consolidación: Fase 4 auditada, sin cambios
+
+Regla revisada: ninguna integración repite por su cuenta una operación con efecto externo incierto.
+
+- **HTTP:** Gemini, Groq, Spotify y Slack usan `ProviderHttp` (`retryOnConnectionFailure(false)`). Gemini Live y
+  Slack lo fijan explícitamente. La bitácora y el buzón de Instinct conservan el reintento de conexión de OkHttp a
+  propósito: cada evento lleva un id, y el script confirma los nuevos y los repetidos.
+- **Spotify:** `SpotifyRetryMemory` solo guarda un reintento cuando la escritura no quedó incierta (`!uncertainWrite`).
+- **Dot/Slack:** un intento dudoso se comprueba antes de repetir nada (`DotOutbox`, etapa 3).
+- **WhatsApp, ChatGPT, Omniremote:** auditados en la etapa 3 (guardas de `requestId`, `ChatGptHandoff.end`,
+  `UNCERTAIN` con `GET_STATE`).
+
+No se declara concluida: falta probar en un teléfono, sobre todo el micrófono y el desgrabador.
