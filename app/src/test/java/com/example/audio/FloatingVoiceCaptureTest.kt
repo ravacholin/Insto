@@ -379,4 +379,19 @@ class FloatingVoiceCaptureTest {
     assertEquals(listOf(audio.file.name), dir.list()!!.toList())
     audio.file.delete()
   }
+
+  /** 2026-12 audit: the working copy of a waiting request is swept with the recordings, never the live recording. */
+  @Test fun `the day-old sweep takes recordings and waiting-request copies only`() {
+    val dir = Files.createTempDirectory("insto-sweep").toFile()
+    val old = 1_000L
+    val cutoff = 10_000L
+    fun file(name: String, at: Long = old) = File(dir, name).apply { writeText("x"); setLastModified(at) }
+    val current = file("instinct_123.m4a")
+    assertTrue(FloatingVoiceCapture.stale(file("instinct_9.m4a"), current, cutoff))
+    assertTrue(FloatingVoiceCapture.stale(file("instinct_spec_9.m4a"), current, cutoff))
+    assertTrue(FloatingVoiceCapture.stale(file("pendiente-abc.m4a"), current, cutoff))
+    assertFalse(FloatingVoiceCapture.stale(current, current, cutoff))
+    assertFalse(FloatingVoiceCapture.stale(file("pendiente-nuevo.m4a", at = 20_000L), current, cutoff))
+    assertFalse(FloatingVoiceCapture.stale(file("otra-cosa.m4a"), current, cutoff))
+  }
 }

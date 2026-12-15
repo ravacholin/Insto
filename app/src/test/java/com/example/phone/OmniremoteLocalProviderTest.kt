@@ -108,6 +108,21 @@ class OmniremoteLocalProviderTest {
     assertEquals(1, context.unbinds)
   }
 
+  /** 2026-12 audit: a slow cold connection no longer eats the first order's time («the second one works»). */
+  @Test fun aSlowColdConnectionLeavesTheFirstOrderItsWholeBudget() = offMain {
+    // The handshake of a cold start takes longer than one call's budget, but less than the connection's.
+    remote.versionDelayMillis = 450
+    val cold = OmniremoteBinding(callTimeoutMillis = 400)
+    try {
+      val deadline = android.os.SystemClock.elapsedRealtime() + 5_000L
+      val answer = cold.open(context).use { session -> session.call(deadline) { 7 } }
+      assertEquals(7, answer)
+      assertEquals(1, context.binds)
+    } finally {
+      cold.invalidate()
+    }
+  }
+
   @Test fun timesOutWaitingForServiceAndUnbinds() = offMain {
     context.connect = false
     val timedAdapter = OmniremoteAdapter(listOf(OmniremoteLocalProvider(OmniremoteBinding(callTimeoutMillis = 50))))
@@ -600,6 +615,8 @@ class OmniremoteLocalProviderTest {
   private class Remote : IRemoteCommandService.Stub() {
     var version = 1
     var versionCalls = 0
+    /** A cold start of Omniremote's process: the handshake takes this long. */
+    @Volatile var versionDelayMillis = 0L
     var authorized = true
     var pages = mapOf(0L to (listOf(ID) to null as Long?))
     var device: (Long) -> JSONObject = ::defaultDevice
@@ -622,6 +639,8 @@ class OmniremoteLocalProviderTest {
     override fun getApiVersion(): Int {
       assertFalse(Looper.myLooper() == Looper.getMainLooper())
       versionCalls++
+      // Robolectric's clock: SystemClock.sleep moves the time the deadlines are measured with.
+      if (versionDelayMillis > 0) android.os.SystemClock.sleep(versionDelayMillis)
       if (!authorized) throw SecurityException()
       return version
     }

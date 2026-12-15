@@ -28,6 +28,12 @@ import java.util.concurrent.atomic.AtomicLong
 internal class OmniremoteBinding(
   private val callTimeoutMillis: Long = 4_000,
   private val idleMillis: Long = 8_000,
+  /**
+   * Binding and the version handshake, on their own budget (2026-12 audit). Before, a cold connection shared the
+   * call's [callTimeoutMillis] with the operation: when Android had to start Omniremote's process, the first order of
+   * a while had little or no time left and failed («inaccesible»), and the second, on the warm connection, worked.
+   */
+  private val connectTimeoutMillis: Long = 2 * callTimeoutMillis,
 ) {
   class Unavailable(val reason: String = "Omniremote está temporalmente inaccesible.",
     val health: HealthCode = HealthCode.PROVIDER_DOWN, val mayHaveRun: Boolean = false) : Exception(reason)
@@ -77,23 +83,25 @@ internal class OmniremoteBinding(
     fun <T> call(deadline: Long, receipt: Boolean = false, operation: (IRemoteCommandService) -> T): T {
       requireWorkerThread()
       observation = Observation(generation.get(), observationSequence.incrementAndGet())
-      val callDeadline = minOf(deadline, SystemClock.elapsedRealtime() + callTimeoutMillis)
+      val connectDeadline = minOf(deadline, SystemClock.elapsedRealtime() + connectTimeoutMillis)
       var active = lease
       if (active == null || active.closed) {
         close()
         active = try {
-          acquire(context, callDeadline, { connections++ }, { transactions++ })
+          acquire(context, connectDeadline, { connections++ }, { transactions++ })
         } catch (error: Unavailable) {
           throw Unavailable(error.reason, error.health)
         }
         lease = active
       }
       try {
-        await(active.ready, callDeadline)
+        await(active.ready, connectDeadline)
       } catch (error: Unavailable) {
         throw Unavailable(error.reason, error.health)
       }
       observation = Observation(active.epoch, observationSequence.incrementAndGet())
+      // The operation's own budget starts once the connection is ready, always within the caller's [deadline].
+      val callDeadline = minOf(deadline, SystemClock.elapsedRealtime() + callTimeoutMillis)
       return active.call(callDeadline, receipt, { transactions++ }, operation)
     }
 

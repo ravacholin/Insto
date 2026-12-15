@@ -334,3 +334,29 @@ leer); en un teléfono es un error de E/S poco frecuente, que no se pudo provoca
 ya cubren resultados tardíos con generación y reserva; `CrashLog`, `Punctuality` y `SwallowedFailures` siguen con
 `readOrSetAside` antes de escribir: son registros de diagnóstico, y perder su historia ante un error de E/S no pierde
 datos del usuario.
+
+## Etapas 5 y 6 de la consolidación: micrófono, transcripción y Omniremote
+
+Hechas juntas, a pedido del dueño. Cada cambio corrige una falla comprobada; ninguno cambia proveedores, orden de la
+cadena ni interfaz.
+
+| # | Diagnóstico | Cambio | Comprobado |
+| --- | --- | --- | --- |
+| 5.1 | El orbe de Inicio (`MainRecording`, `MediaRecorder`) y el dictado (`DictationController`) no se consultaban: con el dictado escuchando, el orbe abría una segunda captura, y al revés. | Un solo dueño del micrófono: el orbe no graba mientras el dictado o el panel escuchan (`PanelDictationDelivery.homeMayRecord`, aviso «El micrófono ya está en uso»), y el dictado no arranca mientras el orbe graba. | `DictationHandoffTest` (nuevo caso), `PanelDictationDeliveryTest`, `DictationControllerTest`. |
+| 5.3 | Groq trataba un `text` vacío (no oyó habla) como respuesta inválida: contaba para su circuito y mandaba el mismo audio al reconocedor local. Gemini Transcribe 1 ya lo trataba como dudoso. | Vacío = dudoso en los dos (el proveedor funcionó; el audio se conserva; no se pasa a otro). Una respuesta **sin** campo `text` sigue siendo falla técnica. `docs/TRANSCRIPCION-RESPALDO.md` actualizado. | `GroqTranscriberTest`, `FallbackAudioTranscriberTest`, `TranscriptionChainTest`, flujos de transcripción dudosa, local y Gemini. |
+| 5.3 | Las copias de trabajo de los pedidos en espera (`pendiente-*` en `voice_notes`) no entraban en ningún barrido: una app cerrada a mitad del pedido las dejaba en la caché. | Entran en el barrido de 24 h de las grabaciones (`FloatingVoiceCapture.stale`). | `FloatingVoiceCaptureTest` (nuevo caso). |
+| 6.6 | «El primer comando no responde y el segundo sí»: con la conexión fría, `OmniremoteBinding` daba **un** plazo de 4 s al bind, al handshake y a la orden juntos. Si Android tenía que arrancar el proceso de Omniremote, el handshake agotaba el plazo, la conexión se descartaba y la orden no se despachaba («inaccesible»); el segundo intento encontraba el proceso vivo. | La conexión tiene su propio plazo (`connectTimeoutMillis`, el doble del de una llamada) y la orden recibe el suyo completo una vez lista, siempre dentro del plazo de quien llama. | `OmniremoteLocalProviderTest.aSlowColdConnectionLeavesTheFirstOrderItsWholeBudget`: **falla con el código anterior** («temporalmente inaccesible») y pasa con el nuevo. |
+
+**Auditado sin cambios:** `DictationHandoff` (una orden por vez, nunca reemplaza un dictado en curso ni un texto por
+leer; cerrar Main detiene la escucha y conserva el texto); barrido de grabaciones del orbe (1 h) y de la pill (24 h);
+`TranscriptionFallbackPolicy` (presupuesto global, nunca dos proveedores en paralelo); Dot/Slack (`Retry-After` del
+envío y de la lectura, la de lectura persistida); Spotify (solo «Reproduciendo» con la reproducción verificada; una
+escritura dudosa se lee, nunca se reenvía; si no se confirma, `NOT_OBSERVABLE`).
+
+**No auditado a fondo (pendiente):** ChatGPT (6.2: detección de conversación, imágenes, doble pulsación), WhatsApp
+(6.4: grupos, Business, perfiles), contrato común de resultados (6.1) y capacidades locales (6.7). La
+segmentación y las reconexiones de Gemini Live (5.3) no se midieron: necesitan audio real. Nada de eso se cambió.
+
+**Validación en un teléfono:** (1) con la TV dormida y Omniremote cerrado (forzá su detención), «encendé la tele»
+debería responder al primer intento; (2) con el desgrabador escuchando en Main, el orbe no graba y avisa; (3) con Groq
+como único proveedor, un audio de silencio muestra «No te entendí bien» sin pasar a «Reconocimiento local».

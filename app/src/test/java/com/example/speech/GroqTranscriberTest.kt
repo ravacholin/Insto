@@ -312,8 +312,13 @@ class GroqTranscriberTest {
       val missing = runCatching { GroqTranscriber({ null }).transcribe(file) }.exceptionOrNull() as TranscriptionException
       assertEquals(ProviderHttp.FailureKind.AUTH, missing.failureKind)
       val blank = runCatching { GroqTranscriber({ "k" }, ok("  ")).transcribe(file) }.exceptionOrNull() as TranscriptionException
-      assertEquals(ProviderHttp.FailureKind.INVALID_RESPONSE, blank.failureKind)
-      assertEquals("No se reconoció un pedido. El audio se conserva.", blank.message)
+      // 2026-12 audit: an empty text is no speech (doubtful, not a failure); a missing text is a failed answer.
+      assertTrue(blank.doubtful)
+      assertNull(blank.failureKind)
+      assertFalse(TranscriptionFallbackPolicy.eligible(blank))
+      val noText = runCatching { GroqTranscriber({ "k" }, FakeHttp.json(200, "{}")).transcribe(file) }.exceptionOrNull() as TranscriptionException
+      assertEquals(ProviderHttp.FailureKind.INVALID_RESPONSE, noText.failureKind)
+      assertTrue(TranscriptionFallbackPolicy.eligible(noText))
       val empty = File.createTempFile("empty-audio", ".m4a")
       try {
         val rejected = runCatching { GroqTranscriber({ "k" }).transcribe(empty) }.exceptionOrNull() as TranscriptionException

@@ -51,9 +51,9 @@ MainViewModel.sendFloatingAudio
 | `429` | sí | se abre por `Retry-After` o 60 s |
 | Clave ausente, inválida o rechazada (`401`/`403`) | sí | queda abierto hasta que cambie la clave |
 | `5xx` | sí | cuenta como falla |
-| Respuesta inválida, vacía o demasiado grande | sí | cuenta como falla |
+| Respuesta inválida, sin campo `text` o demasiado grande | sí | cuenta como falla |
 | `404`/`405`/`501` | sí | se abre 30 s |
-| Transcripción dudosa (todos los segmentos dudosos) | **no**: Groq funcionó; el audio se conserva como antes | cuenta como éxito |
+| Transcripción dudosa (todos los segmentos dudosos) o `text` vacío (no oyó habla; desde la auditoría 2026-12, igual que Gemini Transcribe 1) | **no**: Groq funcionó; el audio se conserva como antes | cuenta como éxito |
 | Audio vacío, ilegible o de más de 24 MB | **no** | no se toca |
 | Otro `4xx` (`400`, `413`, `422`…) | **no**: el respaldo no lo arreglaría | no se toca |
 | Cancelación (no timeout), generación invalidada, sesión cerrada | **no** | se libera el sondeo |

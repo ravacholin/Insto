@@ -70,10 +70,17 @@ class GroqTranscriber(
           val segments = TranscriptionConfidence.segments(response)
           // Diagnostics only: a failure reading them is no reason to lose a valid transcription.
           val quality = runCatching { TranscriptionDiagnostics.Quality.of(response, segments) }.getOrNull()
+          // An answer without its «text» is a technical failure; a «text» that is empty is Whisper hearing no speech
+          // (2026-12 audit): doubtful, as with Gemini Transcribe 1. Silence never counts against Groq's circuit nor
+          // sends the same audio to the phone's recognizer.
+          if (!response.has("text")) {
+            diag { answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.EMPTY) }
+            throw TranscriptionException("Groq respondió sin transcripción. El audio se conserva.", false,
+              HealthCode.RESPONSE, ProviderHttp.FailureKind.INVALID_RESPONSE)
+          }
           if (text.isBlank()) {
             diag { answered(model, elapsed(), hint, quality, TranscriptionDiagnostics.Outcome.EMPTY) }
-            throw TranscriptionException("No se reconoció un pedido. El audio se conserva.", false,
-              HealthCode.INTERPRETATION, ProviderHttp.FailureKind.INVALID_RESPONSE)
+            throw TranscriptionException.doubtful()
           }
           // verbose_json: every segment doubtful (silence with an unlikely text, or a repetition) means Whisper
           // probably invented it. Missing segments or fields accept the text, as with plain json.
