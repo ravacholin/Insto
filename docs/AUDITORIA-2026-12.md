@@ -381,3 +381,49 @@ cuando haya un caso concreto, como el de ChatGPT.
 **Validación en un teléfono:** hacé una consulta a ChatGPT con el envío automático apagado y mandala vos. Actividad tiene
 que quedar en «preparada» o, si Insto no pudo leer la caja, en «sin confirmar», nunca en «No se entregó». Si vuelve a
 aparecer, la notificación dice cuál de los dos casos fue.
+
+## Programa de consolidación (15-12-2026): etapa 1, saturación del fondo
+
+Pedido: programa integral en seis fases, sobre `166ffda` (merge del #304). `main` no cambió desde esa referencia.
+Se trabaja por etapas, cada una en su PR. Esta es la primera: **Fase 1.2, saturación de hilos**.
+
+### Defecto comprobado y corregido
+
+| Diagnóstico | Cambio | Comprobado |
+| --- | --- | --- |
+| `BackgroundScope.submit` iniciaba un hilo `insto-fondo-extra` por **cada** tarea urgente (`IMMEDIATE`/`CRITICAL`) que encontraba su cola llena (64), sin límite. Con 300 tareas urgentes bloqueadas (p. ej., disco lento con alarmas, envíos y broadcasts juntos) había **236 hilos a la vez**. | La tarea urgente que desborda ya no sale de la cola: espera en orden (`WorkQueue.offer` devuelve `Overflow`, igual que antes no se pierde ni se rechaza). Mientras una cola urgente supera su capacidad, `WorkPlan.emergencyWorkers` (2) hilos más toman **solo** trabajo urgente. Tope: `PARALLELISM + EMERGENCY_WORKERS` = 6 hilos. El contador `background.overflow` sigue midiendo la saturación. | `BackgroundScopeSaturationTest` (hilos reales, nueva): **falla con el código anterior** («running 236») y pasa con el nuevo (pico ≤ 6, las 300 corren una vez). `WorkQueueTest`: dos casos nuevos (orden y tope bajo ráfaga; los hilos de emergencia no toman trabajo de baja prioridad y se retiran cuando baja la cola). |
+
+Una ráfaga se sostiene con memoria (la cola), no con hilos. Una tarea urgente puede esperar más que antes bajo
+saturación extrema; ninguna se pierde. Las alarmas y los temporizadores no dependen de esta cola (ver abajo).
+
+### Auditado sin cambios
+
+- **Receptores con hilo por broadcast** (`LocalClockReceiver`, `InstinctClockReceiver`, `LiveUpdateReceiver`,
+  `InstinctProposalReceiver`, `TimerRingingService`): el ritmo lo fija el sistema o una persona, y cada uno termina
+  `goAsync()`. Se mantienen fuera de la cola compartida a propósito: una saturación del fondo no puede demorar una
+  alarma ni un temporizador.
+- **Executors propios** de un hilo (`insto-proactivas`, `insto-planes`, `insto-estado`, `insto-buzon`,
+  `insto-counters`, `insto-voice-latency`, `insto-autosend-metrics`): acotados por construcción.
+  `InstinctPushService` usa un pool de tamaño y cola fijos. `OmniremoteBinding` usa pools de 6 y 2 hilos.
+- **`RoutedRequests.update()` sin `attempt`**: solo las tres bajas de la tarjeta de destino
+  (`dropDestinationCard`, «Editar», «Cancelar»). La tarjeta es una sola, y `reattempt` ocurre únicamente después de
+  `take()`, que la retira. Por eso esas bajas siempre se refieren al intento vigente. Todos los informes de entrega
+  (agente, ChatGPT) ya llevan su `attempt`. No hay una falla comprobable. Agregar el intento a `Pending` obligaría
+  a actualizarlo en `retain()` tras cada `reattempt`. Si eso se olvida, una baja legítima quedaría ignorada.
+- **Protección de `main`:** `gh api repos/ravacholin/Insto/rules/branches/main` sigue devolviendo `[]`. La protección
+  clásica no se puede leer desde la integración (403). La puerta del release firmado (`scripts/release-gate.sh`)
+  sigue vigente. Configurar la regla corresponde al dueño:
+  [protección de main](ANDROID-CI.md#protección-de-main).
+
+### Pendiente del programa (no hecho en esta etapa)
+
+Fase 1.1 (contrato común de evidencia), 1.3 (identidad de intento en el resto de las integraciones), toda la Fase 2
+(Macrobenchmark y Baseline Profiles requieren un módulo nuevo y un emulador o un teléfono para medir), Fases 3 a 5 y
+Fase 6.24–6.25 (pruebas instrumentadas y de resistencia en Android). Cada una pide su PR sobre el `main` que resulte
+de este.
+
+### Validación en un teléfono
+
+No hay un recorrido visible que cambie. Para comprobar que no hay regresión: con varios temporizadores, un pedido al
+agente sin red y Omniremote, abrí el Centro de salud › contadores locales. «Fondo: tareas urgentes por encima de la
+capacidad de la cola» debería seguir en 0 en el uso normal. Si sube, la cola se saturó y ninguna tarea se perdió.

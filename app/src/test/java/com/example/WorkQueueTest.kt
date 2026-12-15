@@ -64,7 +64,7 @@ class WorkQueueTest {
     assertTrue(q.offer(WorkPriority.SYNC, "dot.slack.read", nothing) is WorkQueue.Offer.Queued)
   }
 
-  @Test fun aFullQueueRefusesLowWorkAndHandsUrgentWorkBackSoItIsNeverLost() {
+  @Test fun aFullQueueRefusesLowWorkAndKeepsUrgentWorkSoItIsNeverLost() {
     val q = queue()
     repeat(3) { q.queued(WorkPriority.MAINTENANCE) }
     assertEquals(WorkQueue.Offer.Refused, q.offer(WorkPriority.MAINTENANCE, null, nothing))
@@ -73,7 +73,54 @@ class WorkQueueTest {
     assertTrue(overflow is WorkQueue.Offer.Overflow)
     // A full queue of one priority does not touch the others.
     assertTrue(q.offer(WorkPriority.IMMEDIATE, null, nothing) is WorkQueue.Offer.Queued)
-    assertEquals(7, q.waiting)
+    // The overflowing task waits too (before, it left the queue for a thread of its own).
+    assertEquals(8, q.waiting)
+  }
+
+  @Test fun aBurstOfUrgentWorkKeepsItsOrderAndAtMostTheEmergencyThreadsMore() {
+    val q = queue(WorkPlan(workers = 4, lowSlots = 2, capacity = 3, emergencyWorkers = 2))
+    val burst = List(200) { q.offer(WorkPriority.CRITICAL, null, nothing) }
+    assertTrue(burst.drop(3).all { it is WorkQueue.Offer.Overflow })
+    assertEquals(200, q.waiting)
+    assertTrue(q.overloaded)
+    assertEquals(6, q.workerLimit)
+    // Never more than workers + emergency threads, however long the backlog.
+    val running = generateSequence { q.take() }.toList()
+    assertEquals(6, running.size)
+    assertTrue(!q.wantsWorker())
+    // Run everything, one finished at a time: every task runs once, in the order it came.
+    val done = ArrayList<WorkQueue.Task>(running)
+    running.forEach { q.finished(it) }
+    while (true) {
+      val next = q.take() ?: break
+      assertTrue(q.busy <= 6)
+      done += next
+      q.finished(next)
+    }
+    assertEquals(burst.map { (it as? WorkQueue.Offer.Queued)?.task ?: (it as WorkQueue.Offer.Overflow).task }, done)
+    assertEquals(0, q.waiting)
+    assertTrue(!q.overloaded)
+  }
+
+  @Test fun theEmergencyThreadsRunUrgentWorkOnlyAndStopWhenTheBacklogDrops() {
+    val q = queue(WorkPlan(workers = 2, lowSlots = 1, capacity = 2, emergencyWorkers = 1))
+    q.queued(WorkPriority.SYNC)
+    val a = q.take()!!
+    q.queued(WorkPriority.CRITICAL)
+    val b = q.take()!!
+    // Both workers busy, nothing past capacity: no emergency thread.
+    q.queued(WorkPriority.MAINTENANCE)
+    repeat(2) { q.queued(WorkPriority.CRITICAL) }
+    assertNull(q.take())
+    assertTrue(q.offer(WorkPriority.CRITICAL, null, nothing) is WorkQueue.Offer.Overflow)
+    // Past capacity: one emergency thread, and it takes the urgent task, never the low one.
+    val emergency = q.take()!!
+    assertEquals(WorkPriority.CRITICAL, emergency.priority)
+    // Back within capacity: no more extra threads.
+    assertTrue(!q.overloaded)
+    assertNull(q.take())
+    listOf(a, b, emergency).forEach(q::finished)
+    assertEquals(0, q.busy)
   }
 
   @Test fun aWorkerIsWantedOnlyWhenItWouldFindWork() {
