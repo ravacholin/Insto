@@ -237,6 +237,8 @@ class LiveTranscriptionSession internal constructor(
     try {
       // The key is read here, off the capture and Main threads; Gemini switched off or without a key is a skip.
       if (!configured()) return fail(LiveFailure.NO_KEY)
+      // «Solo local» (docs/MODELOS-IA.md): the socket never opens; a skip, like Gemini switched off.
+      try { com.example.ai.AiModelCenter.requireRemote() } catch (_: com.example.phone.DecisionException) { return fail(LiveFailure.NO_KEY) }
       if (!online()) return fail(LiveFailure.OFFLINE)
       val token = key()?.trim()?.takeIf { it.isNotEmpty() } ?: return fail(LiveFailure.NO_KEY)
       keyFingerprint = token.hashCode()

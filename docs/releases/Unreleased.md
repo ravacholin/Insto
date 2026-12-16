@@ -1,11 +1,23 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Modelos de IA:** Ajustes → Voz e IA → Modelos de IA reúne qué modelo usa Insto en cada función: clasificación,
+  enrutamiento, extracción, verificación, pedidos complejos, interpretación alternativa, reescritura de dictados,
+  contexto e imágenes, y los tres reconocedores. Hay cuatro perfiles. Automático (recomendado) usa los mismos modelos
+  que antes, así que no cambia nada si no lo tocás. Rápido usa el menor razonamiento y no pide segundas opiniones,
+  pero la verificación sigue activa. Solo local garantiza que nada salga hacia Gemini o Groq: lo corta en el envío
+  mismo. Personalizado deja elegir modelo, respaldo y razonamiento por función. Solo se ofrecen modelos compatibles,
+  y las combinaciones inválidas se corrigen solas. Las opciones técnicas, «Probar» y el diagnóstico están en
+  «Opciones avanzadas»: modelo configurado, último que respondió, disponibilidad, latencia media, tasa de éxito y
+  motivo del último cambio. El diagnóstico usa los números que Insto ya medía, sin llamadas extra. La configuración
+  viaja en el respaldo y se conserva al actualizar: si habías elegido un motor de transcripción a mano, empezás en
+  Personalizado. El selector «Modelo de Decisions» de Interpretación pasó a este centro. Ver
+  [`docs/MODELOS-IA.md`](../MODELOS-IA.md).
 - **Gemini Decision 2:** Decisions usa `gemini-decision-2` por defecto y guarda `gemini-decision-1` como respaldo de
   compatibilidad. El respaldo se usa solo cuando Google rechaza el modelo mismo, dentro de los mismos 4 s, y un modelo
   rechazado no se vuelve a pedir durante 10 minutos. Una respuesta válida sigue siendo un solo pedido. Los errores de
   clave, cuota, red o formato no reintentan otro modelo. `noul` acepta todo el intervalo [0; 1], y los umbrales (0,85,
-  0,92 y 0,95, y 0,95 en accesos directos) no cambian. En Ajustes → Gemini se puede elegir «Automático (recomendado)»
-  o «Gemini Decision 1» para volver atrás. Las instalaciones existentes pasan solas a Automático, sin volver a cargar
+  0,92 y 0,95, y 0,95 en accesos directos) no cambian. En Ajustes → Voz e IA → Modelos de IA (Personalizado →
+  Clasificación) se puede volver a «Gemini Decision 1». Las instalaciones existentes pasan solas a Automático, sin volver a cargar
   la clave. Ajustes y «Probar IA» muestran el modelo configurado y el que respondió, y un respaldo de Decision 1 no
   cuenta como prueba correcta de Decision 2. El Laboratorio de enrutamiento compara los dos modelos con un corpus
   rioplatense, solo si lo autorizás y sin ejecutar nada. La calibración con la API real queda pendiente. Ver

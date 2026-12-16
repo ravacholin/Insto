@@ -48,7 +48,9 @@ class MainViewModel @JvmOverloads constructor(
   private val audioDispatcher: kotlinx.coroutines.CoroutineDispatcher = Dispatchers.IO,
   audioTranscriber: AudioTranscriber? = null,
   private val hybridRouter: com.example.phone.HybridPhoneRouter = com.example.phone.HybridPhoneRouter(
-    { com.example.phone.GeminiSettings(application).isEnabled() },
+    // Modelos de IA: with Solo local, or the phone's rules chosen for classification, Decisions is not asked.
+    { com.example.phone.GeminiSettings(application).isEnabled() &&
+      com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.CLASSIFICATION).remote },
     com.example.phone.GeminiSettings(application).decisionsClient()),
   private val structuredExtractor: StructuredCommandExtractor = StructuredCommandClient({ GeminiSettings(application).readKey() }),
   private val monotonicClock: () -> Long = android.os.SystemClock::elapsedRealtime,

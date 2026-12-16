@@ -33,7 +33,7 @@ internal class PanelTranscription(
   val vocabularyHints = VocabularyHintProvider(application, learnedPhrases)
   private val remoteTranscriber = audioTranscriber ?: GroqTranscriber(
     { GroqKeyStore(application).readValue() }, prompt = vocabularyHints::cached,
-    settings = { livePreferences().let { com.example.speech.GroqTranscriptionSettings.of(it.groqWhisperModel, it.groqLanguageAuto) } },
+    settings = { livePreferences().let { com.example.speech.GroqTranscriptionSettings.of(it.effectiveWhisperModel, it.groqLanguageAuto) } },
   )
   /**
    * 1.57.0: la segunda escucha de un pedido de música que quedó sin resolver: el mismo Groq, modelo, idioma y circuito,
@@ -42,10 +42,10 @@ internal class PanelTranscription(
   val musicRehearer: com.example.phone.MusicRehearer? = if (audioTranscriber != null) null else
     com.example.speech.MusicRehearTranscriber(
       { GroqKeyStore(application).readValue() },
-      { livePreferences().let { com.example.speech.GroqTranscriptionSettings.of(it.groqWhisperModel, it.groqLanguageAuto) } },
+      { livePreferences().let { com.example.speech.GroqTranscriptionSettings.of(it.effectiveWhisperModel, it.groqLanguageAuto) } },
       transcriptionBreaker,
       geminiEnabled = {
-        livePreferences().transcriptionProvider.usesGeminiFiles && geminiTranscriptionConfigured()
+        livePreferences().effectiveTranscriptionProvider.usesGeminiFiles && geminiTranscriptionConfigured()
       },
       geminiKey = { GeminiSettings(application).readKey() },
       geminiSettings = { com.example.speech.GeminiTranscriptionSettings.of(livePreferences().groqLanguageAuto) },
@@ -86,7 +86,7 @@ internal class PanelTranscription(
    */
   val files = com.example.speech.FallbackAudioTranscriber(
     chain = {
-      when (livePreferences().transcriptionProvider) {
+      when (livePreferences().effectiveTranscriptionProvider) {
         // Gemini Live + Transcribe: the recording and every file take Gemini Transcribe 1's chain.
         com.example.speech.TranscriptionProvider.GEMINI_LIVE, com.example.speech.TranscriptionProvider.GEMINI ->
           listOfNotNull(geminiTranscription, groqTranscription)
@@ -94,13 +94,13 @@ internal class PanelTranscription(
         com.example.speech.TranscriptionProvider.LOCAL -> emptyList()
       }
     },
-    localOnly = { livePreferences().transcriptionProvider == com.example.speech.TranscriptionProvider.LOCAL },
+    localOnly = { livePreferences().effectiveTranscriptionProvider == com.example.speech.TranscriptionProvider.LOCAL },
     local = object : com.example.speech.LocalTranscriber {
       override fun isReady() = localTranscriber.isReady()
       // Decoding and recognition are CPU work: off the main thread.
       override suspend fun transcribe(file: java.io.File) = withContext(audioDispatcher) { localTranscriber.transcribe(file) }
     },
-    enabled = { livePreferences().localTranscriptionFallbackEnabled },
+    enabled = { livePreferences().effectiveLocalFallback },
     online = { networkAvailable() },
     clock = monotonicClock,
     onLocal = {
@@ -123,14 +123,14 @@ internal class PanelTranscription(
     )
   /** The panel's Live session, bound to the capture's generation; independent of other panel work. */
   val live = com.example.speech.LiveTranscriptionController(
-    { geminiLive?.takeIf { livePreferences().transcriptionProvider.streams } }, monotonicClock)
+    { geminiLive?.takeIf { livePreferences().effectiveTranscriptionProvider.streams } }, monotonicClock)
   fun dictation(scope: CoroutineScope, capture: com.example.audio.FloatingAudioCapture, clock: () -> Long):
     com.example.speech.DictationController {
     val rewriter = com.example.speech.DictationRewriter(
       { GeminiSettings(application).readKey() }, { GroqKeyStore(application).readValue() })
     return com.example.speech.DictationController(scope, capture, transcribe = files::transcribe, io = audioDispatcher,
       rewriter = rewriter::rewrite, destinations = DictationDestinationMemory(application),
-      live = { scope -> geminiLive?.takeIf { livePreferences().transcriptionProvider.streams }?.dictation(scope) }, clock = clock)
+      live = { scope -> geminiLive?.takeIf { livePreferences().effectiveTranscriptionProvider.streams }?.dictation(scope) }, clock = clock)
   }
 
   /** «Recordar cómo se escribe»: the word joins the person's vocabulary, used from the next request. */

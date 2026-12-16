@@ -677,6 +677,9 @@ class GeminiCoordinator(
     speculative: Speculative? = null, choice: String? = null,
   ): InterpretationResult {
     val provider = fallback ?: return unavailableRoute(request, local, failure)
+    // «Interpretación alternativa» off in this profile (docs/MODELOS-IA.md): the first failure stands, nothing is sent.
+    if (com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.ALTERNATIVE).steps.isEmpty())
+      return unavailableRoute(request, local, failure)
     stage("Gemini no completó la interpretación. Probando con Groq")
     GeminiDiagnostics.fallback()
     val started = System.nanoTime()

@@ -78,6 +78,8 @@ class AssistantPreferencesRepository(private val context: Context) {
     val GROQ_WHISPER_MODEL = stringPreferencesKey("groq_whisper_model_choice")
     val GROQ_LANGUAGE_AUTO = booleanPreferencesKey("groq_language_auto")
     val TRANSCRIPTION_PROVIDER = stringPreferencesKey("transcription_provider")
+    /** Modelos de IA (docs/MODELOS-IA.md): profile and manual choices, JSON by stable ids ([AiModelConfig.encode]). */
+    val AI_MODELS = stringPreferencesKey("ai_models")
     val EARLY_TRANSCRIPTION = booleanPreferencesKey("early_transcription")
     val OPEN_KEYBOARD_WITH_ASSISTANT = booleanPreferencesKey("open_keyboard_with_assistant")
     val LOCAL_TRANSCRIPTION_FALLBACK = booleanPreferencesKey("local_transcription_fallback")
@@ -164,6 +166,16 @@ class AssistantPreferencesRepository(private val context: Context) {
 
   suspend fun setTranscriptionProvider(provider: com.example.speech.TranscriptionProvider) {
     context.assistantDataStore.edit { it[Keys.TRANSCRIPTION_PROVIDER] = provider.name }
+  }
+
+  /** Modelos de IA: the whole configuration at once, so profile and choices never disagree. */
+  suspend fun setAiModels(config: com.example.ai.AiModelConfig) {
+    context.assistantDataStore.edit { it[Keys.AI_MODELS] = config.copy(explicit = true).encode() }
+  }
+
+  /** «Restaurar configuración recomendada»: Automático and no manual choice. The recognizer's own settings stay. */
+  suspend fun resetAiModels() {
+    context.assistantDataStore.edit { it[Keys.AI_MODELS] = com.example.ai.AiModelConfig(explicit = true).encode() }
   }
 
   /** «Restaurar valores de transcripción»: provider, model, language and vocabulary switch back to their defaults. */
@@ -285,13 +297,26 @@ class AssistantPreferencesRepository(private val context: Context) {
       "night_start_hour" to BackupType.INT, "night_end_hour" to BackupType.INT,
       "groq_vocabulary" to BackupType.BOOLEAN, "groq_pinned_contact_hints" to BackupType.BOOLEAN,
       "groq_whisper_model_choice" to BackupType.STRING, "groq_language_auto" to BackupType.BOOLEAN,
-      "transcription_provider" to BackupType.STRING,
+      "transcription_provider" to BackupType.STRING, "ai_models" to BackupType.STRING,
       "open_keyboard_with_assistant" to BackupType.BOOLEAN,
       "early_transcription" to BackupType.BOOLEAN, "local_transcription_fallback" to BackupType.BOOLEAN,
       "answer_speech" to BackupType.STRING, "habit_suggestions" to BackupType.BOOLEAN,
       "habit_suggestions_muted" to BackupType.STRING, "follow_up_listening" to BackupType.STRING,
       "confirm_hold" to BackupType.BOOLEAN,
     )
+  }
+
+  /**
+   * The model configuration, published to [com.example.ai.AiModelCenter] at every read. An installation that never
+   * saved one and had chosen a recognizer or a Whisper model by hand starts in Personalizado, so updating changes
+   * nothing it uses.
+   */
+  private fun aiModels(prefs: Preferences): com.example.ai.AiModelConfig {
+    val legacyCustom = prefs[Keys.TRANSCRIPTION_PROVIDER]?.let {
+      com.example.speech.TranscriptionProvider.of(it) != com.example.speech.TranscriptionProvider.DEFAULT
+    } == true || com.example.speech.GroqWhisperModel.of(prefs[Keys.GROQ_WHISPER_MODEL]) != com.example.speech.GroqWhisperModel.DEFAULT
+    return com.example.ai.AiModelConfig.decode(prefs[Keys.AI_MODELS], legacyCustom)
+      .also(com.example.ai.AiModelCenter::publish)
   }
 
   private fun mapPreferences(prefs: Preferences): AssistantPreferences {
@@ -362,6 +387,7 @@ class AssistantPreferencesRepository(private val context: Context) {
       groqWhisperModel = com.example.speech.GroqWhisperModel.of(prefs[Keys.GROQ_WHISPER_MODEL]),
       groqLanguageAuto = prefs[Keys.GROQ_LANGUAGE_AUTO] ?: false,
       transcriptionProvider = com.example.speech.TranscriptionProvider.of(prefs[Keys.TRANSCRIPTION_PROVIDER]),
+      aiModels = aiModels(prefs),
       earlyTranscriptionEnabled = prefs[Keys.EARLY_TRANSCRIPTION] ?: true,
       openKeyboardWithAssistant = prefs[Keys.OPEN_KEYBOARD_WITH_ASSISTANT] ?: true,
       localTranscriptionFallbackEnabled = prefs[Keys.LOCAL_TRANSCRIPTION_FALLBACK] ?: true,

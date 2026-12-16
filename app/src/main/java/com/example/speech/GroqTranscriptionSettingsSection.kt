@@ -45,10 +45,15 @@ internal fun GroqTranscriptionSettingsSection(
     val job = scope.launch { availability = withContext(Dispatchers.IO) { TranscriptionAvailability.read(context) } }
     onPauseOrDispose { job.cancel() }
   }
+  // Modelos de IA (docs/MODELOS-IA.md): these are the manual choice of Personalizado; another profile decides them.
+  val manual = prefs == null || prefs.aiModels.profile == com.example.ai.AiProfile.CUSTOM
   SettingsSection("Motor de transcripción") {
+    if (!manual) SettingsDescription("Lo decide el perfil «${prefs?.aiModels?.profile?.label}» de Modelos de IA. Elegí " +
+      "Personalizado en Ajustes › Voz e IA › Modelos de IA para cambiarlo acá.")
     SettingsChoices(
       options = TranscriptionProvider.entries.toList(),
-      selected = prefs?.transcriptionProvider ?: TranscriptionProvider.DEFAULT,
+      selected = prefs?.effectiveTranscriptionProvider ?: TranscriptionProvider.DEFAULT,
+      enabled = { manual },
       onSelect = { provider -> save("No se pudo guardar el motor.") { preferences.setTranscriptionProvider(provider) } },
       label = { if (it == TranscriptionProvider.DEFAULT) "${it.label} (predeterminado)" else it.label },
       description = { TranscriptionAvailability.describeChoice(it) },
@@ -58,7 +63,8 @@ internal fun GroqTranscriptionSettingsSection(
   SettingsSection("Modelo de Groq") {
     SettingsChoices(
       options = GroqWhisperModel.entries.toList(),
-      selected = prefs?.groqWhisperModel ?: GroqWhisperModel.DEFAULT,
+      selected = prefs?.effectiveWhisperModel ?: GroqWhisperModel.DEFAULT,
+      enabled = { manual },
       onSelect = { model -> save("No se pudo guardar el modelo.") { preferences.setGroqWhisperModel(model) } },
       label = { it.label },
       description = {
