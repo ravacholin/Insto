@@ -151,6 +151,57 @@ fin del plazo se descarta (`ensureActive` en cada etapa) y nunca cuenta como fal
 **En el centro de modelos.** Debajo de la cadena configurada, cada función con respaldo dice cuándo se consulta ese
 respaldo, con la misma regla que aplica el cliente.
 
+## Configuración por pedido
+
+Cada pedido empieza con una **configuración efectiva** (`AiRequestConfig`): perfil, modelos habilitados, principal y
+respaldo, razonamiento, política de recuperación (`AiRecoveryPolicy`) y presupuesto (`AiDeadline`). El coordinador la
+toma una vez al empezar, y todas las etapas del mismo pedido planifican con ella (`AiModelCenter.requestPlan`):
+clasificación, verificación, extracción e interpretación alternativa. Un cambio en Ajustes vale desde el pedido
+siguiente y nunca a mitad de camino. La reescritura y el contexto leen el plan una vez por pedido.
+
+**Excepción: la privacidad.** Pasar a **Solo local** se aplica en el acto, también con un pedido en curso. La
+configuración vigente gana sobre la del pedido, y la guardia de envío (`requireRemote`) ya cortaba cualquier llamada
+remota.
+
+## Independencia entre proveedores
+
+El orden de preferencia es este:
+
+1. Resolución determinista del teléfono.
+2. Correcciones, frases y patrones aprendidos.
+3. El proveedor remoto apropiado y disponible.
+4. Un respaldo, solo cuando corresponde (`AiRecoveryPolicy`).
+5. Una aclaración, o conservar el pedido.
+
+- **Gemini desactivado o sin clave, y Groq con su clave:** antes, lo que el teléfono no entendía quedaba sin
+  clasificar y la persona elegía el destino. Ahora GPT-OSS 20B lo interpreta directamente, en **una** llamada, sin
+  esperar un fallo previsible de Gemini. Sus propuestas siguen pasando por la verificación final y la confirmación
+  (un plan, nunca una ejecución directa). Un destino que propone Groq solo es una sugerencia para confirmar: no tiene
+  probabilidades calibradas.
+- **Gemini degradado o con el circuito abierto:** como antes, el respaldo responde enseguida, sin esperar la falla. Si
+  Decisions falló hace poco, se adelanta en paralelo (`FallbackSpeculation.WHEN_DEGRADED`).
+- No cambia nada si la clasificación se fijó a mano en «Reglas del teléfono»: eso es una elección, no una caída. Lo
+  mismo con **Rápido**, que desactiva la interpretación alternativa, y con **Solo local**.
+- Nunca se agrega una consulta especulativa: el respaldo directo reemplaza a Decisions, no se suma.
+
+## GPT-OSS 20B
+
+Sigue siendo el modelo de verificación e interpretación alternativa. Se ajustó cada función por separado:
+
+- **Verificación:** prompt corto, esquema estricto de un solo campo (`confirmed`), 192 tokens. No cambió.
+- **Interpretación alternativa con una elección conocida** (Decisions ya eligió, por ejemplo, `timer`, y la extracción
+  de Gemini falló): el esquema se reduce a ese comando, sin los tipos externos ni los intents del registro, que el
+  coordinador rechazaría igual para esa elección. El prompt de sistema baja de unos 13 000 a unos 4 000 caracteres
+  (`ProviderIndependenceTest.aKnownChoiceSendsOnlyItsSchema`). Una respuesta `intent` fuera de ese esquema se rechaza.
+- **Interpretación alternativa sin elección** (varios pasos, borrador, workflow o Gemini sin clasificar): el catálogo
+  completo, como antes.
+- **Presupuesto de salida:** gpt-oss cuenta su razonamiento dentro de `max_completion_tokens`. Siguen los 2560 tokens
+  para uno o dos pasos, y sube hasta 4096 para secuencias largas o borradores, para que un workflow de diez pasos no
+  termine cortado.
+- **Validación estricta:** la respuesta tiene que ser un único objeto JSON y nada más. Un texto después del objeto la
+  invalida, y una verificación inválida nunca cuenta como confirmación.
+- El razonamiento sigue en el nivel configurado (Bajo por defecto). No se cambió sin mediciones reales.
+
 ## Guardado, actualización y respaldo
 
 - Se guarda en el DataStore del asistente, clave `ai_models`: JSON con ids estables, perfil y elecciones manuales.
@@ -170,11 +221,10 @@ disponibilidad (por las claves guardadas, sin consultar la red), la latencia med
 medían los clientes. Los de voz salen de `TranscriptionDiagnostics`. Ninguna llamada periódica, nada persistido, sin
 texto ni claves.
 
-## Pendiente en los PR siguientes
+## Pendiente
 
-- **Independencia de proveedores:** separar clasificación y enrutamiento en llamadas distintas y sumar al catálogo
-  modelos de otros proveedores por función. Solo con modelos gratuitos como predeterminados.
+- Medir con claves reales la latencia y el acierto de GPT-OSS 20B con el esquema reducido y el directo sin Gemini
+  (Laboratorio, Comparación de proveedores), y si los presupuestos de tokens alcanzan con razonamiento Medio.
 - **Gemini 4 Hydrogen:** ya está en el catálogo (ver arriba). Falta confirmar la llamada con una clave real y medir
   latencia y aciertos con los pedidos de Insto antes de decidir si pasa a ser el recomendado de alguna función.
-- Usar latencia y disponibilidad medidas para que Automático elija entre modelos equivalentes. Hoy elige por tarea y
-  disponibilidad (respaldo), con los modelos de siempre.
+- Separar clasificación y enrutamiento en llamadas distintas solo si las mediciones de Decisions lo justifican.

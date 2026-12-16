@@ -39,7 +39,7 @@ class DictationRewriter(
     if (order.isEmpty()) return Outcome.Failed(EMPTY_INSTRUCTION)
     if (source.length > MAX_TEXT || order.length > MAX_INSTRUCTION) return Outcome.Failed(TOO_LONG)
     // The center (docs/MODELOS-IA.md): Gemini then Groq unless the person chose otherwise; read per call.
-    val plan = com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.REWRITE)
+    val plan = com.example.ai.AiModelCenter.requestPlan(com.example.ai.AiFunction.REWRITE)
     if (plan.steps.isEmpty()) return Outcome.Failed(
       "No se pudo trabajar el texto con IA. " + (plan.unavailable ?: "La reescritura está desactivada."))
     val errors = mutableListOf<Pair<com.example.ai.AiStep, Exception>>()

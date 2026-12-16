@@ -30,7 +30,7 @@ class StructuredCommandClient(
     // The center (docs/MODELOS-IA.md): several steps or a draft in progress are «pedidos complejos», read per call.
     val function = if (request.draft != null || ConversationSession.splitSteps(request.text).size > 1)
       com.example.ai.AiFunction.COMPLEX else com.example.ai.AiFunction.EXTRACTION
-    val plan = com.example.ai.AiModelCenter.plan(function)
+    val plan = com.example.ai.AiModelCenter.requestPlan(function)
     val steps = plan.steps.filter { it.model.provider == com.example.ai.AiProvider.GEMINI }
     if (steps.isEmpty()) throw com.example.ai.AiModelCenter.disabled(plan)
     fun payload(step: com.example.ai.AiStep) = buildRequest(input, request.now, step.reasoning?.id ?: "minimal").toString()
@@ -177,13 +177,18 @@ Usá únicamente el catálogo del esquema. UP/DOWN no necesitan percent; SET sí
 Ahora: ${java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.ROOT).apply { timeZone = now.timeZone }.format(now.time)}; zona ${now.timeZone.id}."""
     }
 
-    internal fun proposalSchema(): JSONObject {
+    /**
+     * [types]: a proposal for a choice already known (the alternative interpretation after Decisions chose it): only
+     * those command types and no external kinds, which the coordinator would refuse for a known choice anyway.
+     */
+    internal fun proposalSchema(types: Set<String>? = null): JSONObject {
       val stepSchema = JSONObject().put("type", "object").put("properties", JSONObject()
         .put("id", JSONObject().put("type", "string").put("enum", JSONArray((1..10).map { "s$it" })))
-        .put("command", CapabilityCatalog.commandSchema(partial = true)))
+        .put("command", CapabilityCatalog.commandSchema(partial = true, types = types)))
         .put("required", JSONArray(listOf("id", "command"))).put("additionalProperties", false)
+      val kinds = if (types == null) listOf("plan", "draft") + ExternalChoices.ids.toList() else listOf("plan", "draft")
       return JSONObject().put("type", "object").put("properties", JSONObject()
-        .put("kind", JSONObject().put("type", "string").put("enum", JSONArray(listOf("plan", "draft") + ExternalChoices.ids.toList())))
+        .put("kind", JSONObject().put("type", "string").put("enum", JSONArray(kinds)))
         .put("steps", JSONObject().put("type", "array").put("maxItems", 10).put("items", stepSchema)))
         .put("required", JSONArray(listOf("kind", "steps"))).put("additionalProperties", false)
     }

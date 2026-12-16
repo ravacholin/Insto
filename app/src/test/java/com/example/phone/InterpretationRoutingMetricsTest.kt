@@ -66,6 +66,9 @@ class InterpretationRoutingMetricsTest {
     val decisionsUnsupported: Boolean = false,
     /** Human pause between requests. Shorter pauses keep repeated extraction failures inside the circuit's window. */
     val pauseMs: Long = 5_000,
+    /** Gemini off or without a key while Groq has its key; [direct]: GPT-OSS 20B interprets directly (PR 2). */
+    val geminiOff: Boolean = false,
+    val direct: Boolean = true,
   )
 
   private val scenarios = listOf(
@@ -80,6 +83,9 @@ class InterpretationRoutingMetricsTest {
     Scenario("all_providers_down", decisions = Fault.SERVER, extraction = Fault.SERVER, groq = Fault.SERVER),
     // Verification, extraction and the fallback all hang: their stage limits add up past the request's budget.
     Scenario("stacked_timeouts", extraction = Fault.TIMEOUT, groq = Fault.TIMEOUT),
+    // Gemini unavailable: before, nothing interpreted what the phone did not; now GPT-OSS 20B does, in one call.
+    Scenario("gemini_off_without_direct", geminiOff = true, direct = false),
+    Scenario("gemini_off", geminiOff = true),
   )
 
   /** Declared simulation latencies (ms of virtual time). */
@@ -162,8 +168,9 @@ class InterpretationRoutingMetricsTest {
         fault(scenario.groq, "Groq")
         if (case.group == "paraphrase") VerificationResult.Confirmed else VerificationResult.Denied
       }
-      val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, decisions), extraction, verifier = verifier,
-        fallback = groq, breaker = breaker, speculation = speculation, extractionHealth = extractionHealth)
+      val coordinator = GeminiCoordinator(HybridPhoneRouter({ !scenario.geminiOff }, decisions), extraction, verifier = verifier,
+        fallback = groq, breaker = breaker, speculation = speculation, extractionHealth = extractionHealth,
+        directAlternative = { scenario.geminiOff && scenario.direct })
       val started = currentTime
       val callsBefore = summary.total()
       val groqBefore = counts.groq
@@ -224,7 +231,9 @@ class InterpretationRoutingMetricsTest {
         val summary = results.getValue(scenario.name to policy)
         // Safety never depends on the speculation policy.
         assertEquals(summary.label, 0, summary.unsafe)
-        assertEquals(summary.label, 0, summary.incorrect)
+        // The reference without the direct alternative leaves what the phone did not read unclassified (the person
+        // chooses): counted as incorrect, kept only for comparison.
+        if (scenario.direct) assertEquals(summary.label, 0, summary.incorrect)
         assertEquals(summary.label, 0, summary.lostParameters)
         // The chosen default must not lose a single correct interpretation compared with the original.
         if (policy == FallbackSpeculation.WHEN_DEGRADED) assertTrue(summary.label, summary.correct >= always.correct)
@@ -239,6 +248,12 @@ class InterpretationRoutingMetricsTest {
     }
     val sparse = results.getValue("extraction_5xx_sparse" to FallbackSpeculation.WHEN_DEGRADED)
     assertEquals(sparse.label, results.getValue("extraction_5xx_sparse" to FallbackSpeculation.NEVER).counts.groq, sparse.counts.groq)
+    // Without Gemini, GPT-OSS 20B answers what the phone did not, in one call, without losing safety or accuracy.
+    val off = results.getValue("gemini_off" to FallbackSpeculation.WHEN_DEGRADED)
+    val offBefore = results.getValue("gemini_off_without_direct" to FallbackSpeculation.WHEN_DEGRADED)
+    assertTrue(off.label, off.correct > offBefore.correct)
+    assertEquals(off.label, 0, off.counts.decisions + off.counts.extraction + off.counts.verify)
+    assertTrue(off.label, off.counts.groq <= off.cases - off.localOnly)
     val healthyAlways = results.getValue("healthy" to FallbackSpeculation.ALWAYS)
     val healthyDefault = results.getValue("healthy" to FallbackSpeculation.WHEN_DEGRADED)
     assertTrue("Healthy providers: speculation must not spend more Groq calls than needed",

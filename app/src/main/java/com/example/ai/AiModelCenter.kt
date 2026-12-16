@@ -30,12 +30,29 @@ object AiModelCenter {
   fun plan(function: AiFunction): AiPlan = AiModelPlanner.plan(function, config())
 
   /**
+   * The configuration of the request running in this coroutine ([AiRequestConfig], set once when it starts), so every
+   * stage of one request uses the same profile, models, fallbacks and reasoning even if Ajustes changes meanwhile.
+   * Outside a request, the one in force. A restrictive privacy change (Solo local) applies at once, mid-request too:
+   * the live configuration wins then, as [requireRemote] already enforces on every upload.
+   */
+  suspend fun requestConfig(): AiModelConfig {
+    val live = config()
+    val started = kotlinx.coroutines.currentCoroutineContext()[AiRequestConfig]?.config ?: return live
+    return if (live.profile == AiProfile.LOCAL_ONLY) live else started
+  }
+
+  /** [plan] under [requestConfig]: what the clients ask on every call. */
+  suspend fun requestPlan(function: AiFunction): AiPlan = AiModelPlanner.plan(function, requestConfig())
+
+  /** The element a request starts with: the configuration in force now, for every stage that follows. */
+  fun snapshot(): AiRequestConfig = AiRequestConfig(config())
+
+  /**
    * The Decisions models to ask, in order; empty when classification does not use Decisions (Solo local, or the
    * phone's rules chosen by hand). [legacy] is the «Modelo de Decisions» saved before the center: it still applies to
    * an installation that never saved a configuration here.
    */
-  fun decisionsModels(legacy: DecisionsModelMode): List<String> {
-    val config = config()
+  fun decisionsModels(legacy: DecisionsModelMode, config: AiModelConfig = config()): List<String> {
     if (!config.explicit && config.profile == AiProfile.AUTO && legacy == DecisionsModelMode.DECISION_1)
       return listOf(AiModelCatalog.DECISION_1.id)
     return plan(AiFunction.CLASSIFICATION).steps.filter { it.model.provider == AiProvider.GEMINI }.map { it.model.id }
@@ -65,6 +82,11 @@ object AiModelCenter {
 
   /** Tests: back to «not read yet». */
   fun resetForTest() { current = null; loader = null; AiFunctionStats.reset() }
+}
+
+/** The model configuration one request started with ([AiModelCenter.requestConfig]). */
+class AiRequestConfig(val config: AiModelConfig) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
+  companion object Key : kotlin.coroutines.CoroutineContext.Key<AiRequestConfig>
 }
 
 /**

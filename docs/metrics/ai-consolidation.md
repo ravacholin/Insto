@@ -53,3 +53,30 @@ cambios: la tabla compartida reproduce exactamente las reglas anteriores de cada
 **Pendiente de medir con proveedores reales:** si la cuota de Gemini y Groq es independiente por modelo para la clave
 de Insto. Si lo es, una cuota agotada podría justificar el modelo hermano del mismo proveedor. Hoy no se consulta,
 porque no hay evidencia.
+
+## PR 2: independencia de proveedores, GPT-OSS 20B y configuración por pedido
+
+**Método.** El mismo arnés y el mismo corpus que el PR 1, con dos escenarios nuevos: Gemini desactivado o sin clave
+y Groq con clave, sin el camino directo (`gemini_off_without_direct`, el comportamiento hasta el PR 1) y con él
+(`gemini_off`). Las otras nueve filas siguen **idénticas** a las del PR 1: la configuración por pedido y el esquema
+reducido no cambian el enrutamiento con los proveedores simulados.
+
+| Escenario | Correctas | Incorrectas aceptadas | Inseguras | Parámetros perdidos | Llamadas por pedido | Llamadas a Groq | Solo locales | p50 / p90 / p95 con proveedor (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Gemini apagado, antes | 75/91 | 12 (sin clasificar: la persona elegía) | 0 | 0 | 0,000 | 0 | 127/127 | — |
+| Gemini apagado, después | **88/91** | **0** | 0 | 0 | 0,102 | 13 | 114/127 | 800 / 800 / 800 |
+
+Con Gemini apagado, lo que el teléfono resolvía sigue sin tocar la red (114 pedidos). Los 13 restantes hacen una sola
+llamada a Groq, sin Decisions, sin extracción y sin verificación. Las 3 falsas negativas que quedan son las mismas de
+siempre (`reliability-before-after.md`).
+
+**Prompts de GPT-OSS 20B** (caracteres del prompt de sistema; determinista, `ProviderIndependenceTest`):
+
+| Interpretación alternativa | Antes | Después |
+| --- | --- | --- |
+| Elección conocida `timer` | 12 997 | 3 833 (−70 %) |
+| Elección conocida `alarm` | 12 997 | 4 074 (−69 %) |
+| Elección conocida `calendar` | 12 997 | 3 977 (−69 %) |
+| Sin elección, varios pasos, borrador o workflow | 12 997 | 12 997 |
+
+Los tokens reales y la latencia de Groq con el prompt reducido quedan por medir con una clave real.
