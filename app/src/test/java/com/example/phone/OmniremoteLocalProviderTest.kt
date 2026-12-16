@@ -354,6 +354,8 @@ class OmniremoteLocalProviderTest {
     assertEquals(request.executionId, remote.lookups.last())
     assertEquals(1, remote.requests.count { it.command == "SET_MUTE" })
     assertEquals(2, context.binds)
+    // The lost connection is released on the thread that saw the disconnection, possibly after the reconnection.
+    assertTrue(context.released.await(5, TimeUnit.SECONDS))
     assertEquals(1, context.unbinds)
   }
 
@@ -746,6 +748,11 @@ class OmniremoteLocalProviderTest {
   private class BindingContext(private val remote: Remote) :
     ContextWrapper(ApplicationProvider.getApplicationContext<Context>()) {
     private var connection: ServiceConnection? = null
+    /**
+     * Every connection bound and not yet released. A disconnection releases its connection on the thread that saw it,
+     * after the adapter may already have bound a new one: the release must match that older connection, not the last.
+     */
+    private val open = java.util.Collections.synchronizedList(mutableListOf<ServiceConnection>())
     var intent: Intent? = null
     var flags = 0
     var binds = 0
@@ -761,14 +768,15 @@ class OmniremoteLocalProviderTest {
       this.flags = flags
       binds++
       connection = conn
+      open += conn
       if (bindAllowed && connect) conn.onServiceConnected(checkNotNull(service.component), remote)
       return bindAllowed
     }
 
     override fun unbindService(conn: ServiceConnection) {
-      assertEquals(connection, conn)
+      assertTrue(open.remove(conn))
       unbinds++
-      connection = null
+      if (connection === conn) connection = null
       released.countDown()
     }
 
