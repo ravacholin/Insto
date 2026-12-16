@@ -49,7 +49,9 @@ Los comandos locales completos, las aclaraciones, las confirmaciones y las
 opciones de contactos/apps siguen resolviéndose localmente. Las consultas
 explícitas reconocidas para Instinct tampoco necesitan Gemini. El resultado
 desconocido del parser y ciertos rechazos por redacción no comprendida consultan
-`gemini-decision-1`, usando el texto escrito o la transcripción original. Nunca
+`gemini-decision-2` (con `gemini-decision-1` como respaldo de compatibilidad, ver
+[`releases/migracion-gemini-decision-2.md`](releases/migracion-gemini-decision-2.md)), usando el texto escrito o la
+transcripción original. Nunca
 se envían a Gemini el audio, los adjuntos ni la libreta de contactos; el texto
 puede contener el nombre o número que el usuario haya dicho.
 

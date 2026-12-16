@@ -112,4 +112,34 @@ class GeminiSettingsCacheTest {
     GeminiSettings.Cache.reset()
     assertEquals(answers(), afterFailure)
   }
+
+  @Test fun existingInstallationsMoveToTheRecommendedModeKeepingKeyAndSwitch() {
+    settings.saveKey("AIza-secret")
+    settings.setEnabled(false)
+    // An installation from before Decision 2 has no model file: it reads the recommended mode, nothing to re-enter.
+    assertFalse(File(dir, "gemini-decisions-model").exists())
+    assertEquals(com.example.phone.DecisionsModelMode.AUTO, settings.decisionsMode())
+    assertEquals("AIza-secret", settings.readKey())
+    assertFalse(settings.enabledFlag())
+  }
+
+  @Test fun theManualRollbackIsCachedInvalidatedAndSurvivesTheKeyBeingCleared() {
+    settings.saveKey("AIza-secret")
+    settings.warmCache()
+    settings.setDecisionsMode(com.example.phone.DecisionsModelMode.DECISION_1)
+    // The write invalidated the cache: the next request reads the new mode, no restart.
+    assertEquals(com.example.phone.DecisionsModelMode.DECISION_1, settings.decisionsMode())
+    settings.warmCache()
+    decryptions = 0
+    assertEquals(com.example.phone.DecisionsModelMode.DECISION_1, settings.decisionsMode())
+    assertEquals(0, decryptions)
+    settings.clear()
+    assertEquals(com.example.phone.DecisionsModelMode.DECISION_1, settings.decisionsMode())
+    settings.setDecisionsMode(com.example.phone.DecisionsModelMode.AUTO)
+    assertFalse("Automático is the absence of the file", File(dir, "gemini-decisions-model").exists())
+    // A damaged file is the recommended mode, never a crash.
+    File(dir, "gemini-decisions-model").writeText("gemini-decision-9")
+    GeminiSettings.Cache.reset()
+    assertEquals(com.example.phone.DecisionsModelMode.AUTO, settings.decisionsMode())
+  }
 }

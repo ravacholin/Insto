@@ -205,9 +205,11 @@ internal fun HealthCenterScreen(onBack: () -> Unit, onOpenSection: (String) -> U
             if (after.issues.isEmpty()) "Diagnóstico terminado: todo en orden." else "Diagnóstico terminado: ${after.issues.size} para revisar."
           } }, enabled = job == null) { Text("Diagnóstico completo") }
           OutlinedButton(onClick = { work {
+            val gemini = com.example.phone.GeminiSettings(context)
             com.example.phone.AiHealthProbe.run(
-              com.example.phone.GeminiSettings(context)::readKey,
+              gemini::readKey,
               com.example.speech.GroqKeyStore(context)::readValue,
+              decisionsMode = gemini::decisionsMode,
             )
           } }, enabled = job == null) { Text("Probar IA") }
         }

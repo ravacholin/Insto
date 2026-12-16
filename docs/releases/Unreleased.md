@@ -1,5 +1,15 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Gemini Decision 2:** Decisions usa `gemini-decision-2` por defecto y guarda `gemini-decision-1` como respaldo de
+  compatibilidad. El respaldo se usa solo cuando Google rechaza el modelo mismo, dentro de los mismos 4 s, y un modelo
+  rechazado no se vuelve a pedir durante 10 minutos. Una respuesta válida sigue siendo un solo pedido. Los errores de
+  clave, cuota, red o formato no reintentan otro modelo. `noul` acepta todo el intervalo [0; 1], y los umbrales (0,85,
+  0,92 y 0,95, y 0,95 en accesos directos) no cambian. En Ajustes → Gemini se puede elegir «Automático (recomendado)»
+  o «Gemini Decision 1» para volver atrás. Las instalaciones existentes pasan solas a Automático, sin volver a cargar
+  la clave. Ajustes y «Probar IA» muestran el modelo configurado y el que respondió, y un respaldo de Decision 1 no
+  cuenta como prueba correcta de Decision 2. El Laboratorio de enrutamiento compara los dos modelos con un corpus
+  rioplatense, solo si lo autorizás y sin ejecutar nada. La calibración con la API real queda pendiente. Ver
+  [`migracion-gemini-decision-2.md`](migracion-gemini-decision-2.md).
 - **Dictado (lápiz):** en la pill y en Insto Main, el lápiz junto a la captura transcribe todo lo que decís, frase
   por frase, hasta que lo tocás de nuevo; entonces aparece el texto completo, seleccionable y con «Copiar» al
   portapapeles. Usa el mismo micrófono y el motor de transcripción elegido en Ajustes; no interpreta, no ejecuta ni

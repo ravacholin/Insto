@@ -170,6 +170,9 @@ Sin modelos, servicios, APIs ni dependencias nuevas, y sin una segunda llamada s
 
 ### Seguridad semántica y negaciones de destino
 
+Con `gemini-decision-2` esto no cambia: una clasificación externa de baja confianza se sigue entregando en `AUTO` (ver
+[`releases/migracion-gemini-decision-2.md`](releases/migracion-gemini-decision-2.md)).
+
 La confianza del clasificador no decide la seguridad: `AUTO` sigue sin umbral (como en 1.83.0 tras #294) y lo que
 protege es `RequestSafetyPolicy` y las negaciones. `DestinationCues.reply` lee las respuestas a la tarjeta y
 `DestinationCues.mentions` cada mención de destino con su negación (`no`, `nunca`, `jamás`, `ni`, `tampoco`); «mejor»,

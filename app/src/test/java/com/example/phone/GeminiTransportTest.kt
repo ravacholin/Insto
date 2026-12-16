@@ -225,6 +225,34 @@ class GeminiTransportTest {
     assertFalse(report.contains("-private"))
   }
 
+  @Test fun aDecision1FallbackIsNotReportedAsAWorkingDecision2() = runBlocking {
+    val probabilities = JSONObject()
+    val choices = GeminiDecisionsClient.choices.keys
+    choices.forEach { probabilities.put(it, if (it == "timer") 1.0 else 0.0) }
+    val decision = JSONObject().put("answers", JSONObject()
+      .put("action", JSONObject().put("type", "choice").put("choice", "timer").put("probabilities", probabilities).put("confidence", 1.0))
+      .put("unconditional", JSONObject().put("type", "noul").put("noul", 1.0).put("confidence", 1.0)))
+    val gemini = FakeHttp { exchange ->
+      when {
+        !exchange.path.endsWith("/decisions") -> FakeHttp.Reply(500, "{}")
+        JSONObject(exchange.bodyText()).getString("model") == DecisionsModels.PRIMARY -> FakeHttp.Reply(404,
+          """{"error":{"code":404,"message":"models/gemini-decision-2 is not found for API version v1beta.","status":"NOT_FOUND"}}""")
+        else -> FakeHttp.Reply(200, decision.toString())
+      }
+    }
+    val report = AiHealthProbe.run({ "gemini-fallback-private" }, { null }, gemini, FakeHttp { error("No Groq key") })
+    val line = report.lines().first { it.startsWith("Gemini Decisions") }
+    assertTrue(line, line.contains("configurado gemini-decision-2") && line.contains(HealthCode.MODEL.detail))
+    assertTrue(line, line.contains("Respondió gemini-decision-1") && line.contains("Decision 2 rechazado por Google"))
+    assertFalse(line, line.contains(HealthCode.VERIFIED.detail))
+    // Rolled back by hand, Decision 1 answering is the configured model: a passed check.
+    val rolledBack = AiHealthProbe.run({ "gemini-rollback-private" }, { null }, gemini, FakeHttp { error("No Groq key") },
+      decisionsMode = { DecisionsModelMode.DECISION_1 })
+    val rollbackLine = rolledBack.lines().first { it.startsWith("Gemini Decisions") }
+    assertTrue(rollbackLine, rollbackLine.contains(HealthCode.VERIFIED.detail) && rollbackLine.contains("configurado gemini-decision-1"))
+    assertFalse(report.contains("-private") || rolledBack.contains("-private"))
+  }
+
   @Test fun independentGroqInterpretsTypedJsonWithTheExistingDraftValidation() = runBlocking {
     fun completion(payload: String) = JSONObject().put("choices", org.json.JSONArray().put(JSONObject()
       .put("finish_reason", "stop").put("message", JSONObject().put("content", payload)))).toString()

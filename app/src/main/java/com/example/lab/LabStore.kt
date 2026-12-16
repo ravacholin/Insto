@@ -2,6 +2,8 @@ package com.example.lab
 
 import android.content.Context
 import com.example.phone.DecisionClassifier
+import com.example.phone.DecisionsModelMode
+import com.example.phone.DecisionsModels
 import com.example.phone.DurableFiles
 import com.example.phone.GeminiDecisionsClient
 import com.example.phone.GeminiSettings
@@ -88,8 +90,31 @@ object LabRealProviders {
     val app = context.applicationContext
     val geminiKey = { runCatching { GeminiSettings(app).readKey() }.getOrNull() }
     val groq = GroqIntentVerifier({ runCatching { GroqKeyStore(app).readValue() }.getOrNull() })
-    val decisions = GeminiDecisionsClient(geminiKey)
+    // The model mode the person chose, as the panel uses it.
+    val decisions = GeminiDecisionsClient(geminiKey,
+      mode = { runCatching { GeminiSettings(app).decisionsMode() }.getOrDefault(DecisionsModelMode.AUTO) })
     return LabSimulator.Providers(NAMES, online = true, classifier = DecisionClassifier { decisions.classify(it) },
       extractor = StructuredCommandClient(geminiKey), verifier = groq, fallback = groq)
+  }
+
+  /** What the Decision 1 / Decision 2 comparison's dialog names, with how many requests it sends. */
+  fun comparisonDisclosure(phrases: Int): String =
+    "Se envían $phrases frases de prueba de Insto (no tus pedidos) a ${DecisionsModels.COMPATIBILITY} y a " +
+      "${DecisionsModels.PRIMARY}: ${phrases * 2} pedidos a Gemini Decisions con tu clave, que pueden consumir cuota. " +
+      "Solo clasifica: no se ejecuta, no se envía ni se guarda nada."
+
+  /**
+   * Decision 1 and Decision 2, each pinned (no fallback between them), for [DecisionsModelComparison]. Only after the
+   * person authorized it in the dialog that shows [comparisonDisclosure].
+   */
+  fun decisionsModels(context: Context): List<DecisionsModelComparison.Model> {
+    val app = context.applicationContext
+    val geminiKey = { runCatching { GeminiSettings(app).readKey() }.getOrNull() }
+    return listOf(DecisionsModels.COMPATIBILITY, DecisionsModels.PRIMARY).map { model ->
+      val client = GeminiDecisionsClient.pinned(geminiKey, model)
+      DecisionsModelComparison.Model(model) { text ->
+        client.classifyDetailed(text).let { DecisionsModelComparison.Classified(it.decision, it.requests) }
+      }
+    }
   }
 }

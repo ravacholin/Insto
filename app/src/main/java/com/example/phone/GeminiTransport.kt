@@ -47,6 +47,11 @@ internal object GeminiTransport {
     modelRejected: ((String) -> Boolean)? = null,
     model: String? = null,
     circuits: ModelQuotas = quotas,
+    /**
+     * Decisions shares one endpoint for every model: a 404 is a model rejection only when Google's error names the
+     * model ([modelRejected] on its body). Extraction keeps its rule (any 404 names its per-model URL).
+     */
+    modelRejectionNeedsDetail: Boolean = false,
   ): String {
     val service = provider.label
     val token = key()?.trim()?.takeIf { it.isNotBlank() }
@@ -80,11 +85,13 @@ internal object GeminiTransport {
           ProviderHttp.Limits.json(limit), transport, exchange) { status, header, input ->
           ProviderHttp.classifyStatus(status)?.let { kind ->
             val retry = ProviderHttp.retryAfterMillis(status, header("Retry-After"))
-            val detail = if (status == 429 || status == 400 && (modelRejected != null || provider == Provider.GROQ)) try {
+            val strict404 = status == 404 && modelRejected != null && modelRejectionNeedsDetail
+            val detail = if (strict404 || status == 429 || status == 400 && (modelRejected != null || provider == Provider.GROQ)) try {
               input().use { it.readBounded(16_384) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
             } catch (_: OversizedErrorBody) { null }
             catch (_: java.io.IOException) { null } else null
-            if (modelRejected != null && (status == 404 || status == 400 && detail != null && modelRejected(detail))) throw ModelUnavailable()
+            if (modelRejected != null && (status == 404 && !modelRejectionNeedsDetail ||
+                (status == 400 || strict404) && detail != null && modelRejected(detail))) throw ModelUnavailable()
             val groqModelError = provider == Provider.GROQ && status == 400 && detail != null &&
               runCatching { org.json.JSONObject(detail).getJSONObject("error").optString("code") }.getOrNull() in
                 setOf("model_not_found", "model_decommissioned", "model_not_available")

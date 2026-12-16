@@ -29,6 +29,8 @@ object BackupInventory {
     f("gemini-key.enc", Class.SECRET, BackupCategory.CREDENTIALS, "clave de Gemini, cifrada con el Keystore; se vuelve a cifrar en el destino"),
     f("gemini-enabled", Class.CONFIG, BackupCategory.CREDENTIALS, "Gemini Decisions"),
     f("gemini-local-choice", Class.CONFIG, BackupCategory.CREDENTIALS, "«seguir en local»"),
+    f("gemini-decisions-model", Class.TRANSIENT, null,
+      "modelo de Gemini Decisions elegido para diagnóstico; sin el archivo (y al restaurar) vale Automático (recomendado)"),
     Item("insto.groq.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Groq"),
     Item("insto.gemini.personal.v1", Kind.KEYSTORE, Class.NOT_EXPORTABLE, null, "clave del Android Keystore que cifra la de Gemini"),
     f("routes-key.enc", Class.NOT_EXPORTABLE, null, "clave de Google Routes, cifrada con el Keystore; se vuelve a cargar en Ajustes › Cómo llegar"),

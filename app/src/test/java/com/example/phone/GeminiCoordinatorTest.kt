@@ -857,4 +857,68 @@ class GeminiCoordinatorTest {
     assertEquals(InterpretationResult.Plan(listOf(PhoneCommand.Platform(PlatformAction.VIBRATE_ON))), result)
     assertFalse(extracted)
   }
+
+  // --- Decision 2 migration: the real client inside the coordinator, with a fake network. ---
+
+  private fun decisionsReply(choice: String): String {
+    val probabilities = org.json.JSONObject()
+    GeminiDecisionsClient.choices.keys.forEach { probabilities.put(it, if (it == choice) 1.0 else 0.0) }
+    return org.json.JSONObject().put("answers", org.json.JSONObject()
+      .put("action", org.json.JSONObject().put("type", "choice").put("choice", choice).put("probabilities", probabilities).put("confidence", 1.0))
+      .put("unconditional", org.json.JSONObject().put("type", "noul").put("noul", 1.0).put("confidence", 1.0))).toString()
+  }
+  private fun model(exchange: FakeHttp.Exchange) = org.json.JSONObject(exchange.bodyText()).getString("model")
+  private val rejectDecision2 = """{"error":{"code":404,"message":"models/gemini-decision-2 is not found for API version v1beta.","status":"NOT_FOUND"}}"""
+
+  @Test fun unaSolaClasificacionConRespaldoDeModeloEnviaAChatGptSinGroqNiExtraccion() = runBlocking {
+    val http = FakeHttp { exchange ->
+      if (model(exchange) == DecisionsModels.PRIMARY) FakeHttp.Reply(404, rejectDecision2)
+      else FakeHttp.Reply(200, decisionsReply(ExternalChoices.GENERAL_QUERY))
+    }
+    var fallbackCalls = 0
+    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, null, DecisionsModels.Availability { 0L })
+    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, client), StructuredCommandExtractor { error("No extraction expected") },
+      fallback = StructuredCommandExtractor { fallbackCalls++; error("No Groq expected") }, speculation = FallbackSpeculation.NEVER)
+    val result = coordinator.interpret(InterpretationRequest("ayudame a estudiar geografía"), PhoneRoute.Instinct)
+    assertEquals(Destination.CHATGPT, (result as InterpretationResult.External).destination)
+    // The deliberately automatic policy: a destination Decisions chose is delivered without another confirmation.
+    assertEquals(DeliveryMode.AUTO, result.mode)
+    assertEquals(DestinationBasis.DECISIONS, result.basis)
+    assertEquals(listOf(DecisionsModels.PRIMARY, DecisionsModels.COMPATIBILITY), http.exchanges.map(::model))
+    assertEquals(0, fallbackCalls)
+  }
+
+  @Test fun unaRespuestaValidaDeDecision2EsUnSoloPedidoYLasRutasLocalesNoConsultan() = runBlocking {
+    val http = FakeHttp { FakeHttp.Reply(200, decisionsReply(ExternalChoices.DELEGATED_TASK)) }
+    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, null, DecisionsModels.Availability { 0L })
+    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, client), StructuredCommandExtractor { error("No extraction expected") },
+      speculation = FallbackSpeculation.NEVER)
+    val delegated = coordinator.interpret(InterpretationRequest("fijate si me contestaron el correo de la inmobiliaria"), PhoneRoute.Instinct)
+    assertEquals(Destination.DOT, (delegated as InterpretationResult.External).destination)
+    assertEquals(1, http.exchanges.size)
+    // A command the phone already read never reaches Decisions.
+    val local = coordinator.interpret(InterpretationRequest("prendé la linterna"), PhoneRoute.Local(PhoneCommand.Torch(true)))
+    assertEquals(InterpretationResult.Direct(PhoneCommand.Torch(true)), local)
+    assertEquals(1, http.exchanges.size)
+  }
+
+  @Test fun elRespaldoDeModeloRespetaElPlazoDeDecisionsYLuegoUsaGroq() = runBlocking {
+    // Decision 2 is rejected after 3.5 s; Decision 1 would need longer than the 4 s stage allows.
+    val http = FakeHttp { exchange ->
+      if (model(exchange) == DecisionsModels.PRIMARY) { Thread.sleep(3_500); FakeHttp.Reply(404, rejectDecision2) }
+      else exchange.awaitCancel()
+    }
+    var groq = 0
+    val client = GeminiDecisionsClient({ "key" }, http, { DecisionsModelMode.AUTO }, null, DecisionsModels.Availability { 0L })
+    val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, client), StructuredCommandExtractor { error("No extraction expected") },
+      fallback = StructuredCommandExtractor { groq++; listOf(PhoneCommand.Timer(600)) }, speculation = FallbackSpeculation.NEVER)
+    val began = System.nanoTime()
+    val result = coordinator.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct)
+    val elapsed = (System.nanoTime() - began) / 1_000_000
+    assertEquals(listOf(PhoneCommand.Timer(600)), (result as InterpretationResult.Plan).commands)
+    assertEquals(1, groq)
+    assertTrue("Decisions stage took $elapsed ms", elapsed < 5_000)
+    assertTrue(http.exchanges.size <= 2)
+    assertTrue(http.exchanges.drop(1).all { it.readMillis <= 500 && it.isCanceled })
+  }
 }

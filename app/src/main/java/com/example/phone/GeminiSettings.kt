@@ -14,6 +14,8 @@ class GeminiSettings internal constructor(directory: File, private val keys: Gro
   private val cacheKey = directory.path
   private val localChoice = File(directory, "gemini-local-choice")
   private val enabled = File(directory, "gemini-enabled")
+  /** Absent (every installation before Decision 2, and the default): [DecisionsModelMode.AUTO]. */
+  private val decisionsModel = File(directory, "gemini-decisions-model")
   /** A usable key, or null when it is missing or unreadable: an unreadable key is never treated as valid. */
   fun readKey(): String? = keys.readValue()
   /** Missing, present or unreadable, for the settings screen. */
@@ -35,6 +37,21 @@ class GeminiSettings internal constructor(directory: File, private val keys: Gro
   fun setLocalChoice(value: Boolean) = changing {
     if (value) DurableFiles.writeSetting(localChoice, "true") else if (localChoice.exists()) check(DurableFiles.delete(localChoice))
   }
+  /**
+   * The Decisions model mode, read on every classification (from the process cache when warm). A missing or damaged
+   * file is [DecisionsModelMode.AUTO]: existing installations move to Decision 2 with no step and keep their key.
+   */
+  fun decisionsMode(): DecisionsModelMode = cached()?.mode ?: readModeFile()
+  /** [DecisionsModelMode.AUTO] deletes the file, so the recommended mode is also what a missing file means. */
+  fun setDecisionsMode(mode: DecisionsModelMode) = changing {
+    DurableFiles.writeSetting(decisionsModel, mode.stored.takeIf { mode != DecisionsModelMode.AUTO })
+  }
+  /**
+   * The production Decisions client (routing, shortcuts, the connection test, the health probe): this key and this
+   * mode, both read on every call, so a manual rollback applies to the next request without restarting anything.
+   */
+  fun decisionsClient(): GeminiDecisionsClient =
+    GeminiDecisionsClient(::readKey, mode = { runCatching { decisionsMode() }.getOrDefault(DecisionsModelMode.AUTO) })
   /** Saves a restored key keeping the restored switch, unlike [saveKey], which turns Decisions on. */
   fun restoreKey(value: String) = changing { keys.save(value) }
 
@@ -45,19 +62,22 @@ class GeminiSettings internal constructor(directory: File, private val keys: Gro
    */
   fun warmCache() {
     val generation = Cache.generation(cacheKey)
-    val snapshot = Snapshot(keyUsable = readKey() != null, enabled = readEnabledFile())
+    val snapshot = Snapshot(keyUsable = readKey() != null, enabled = readEnabledFile(), mode = readModeFile())
     Cache.store(cacheKey, generation, snapshot)
   }
 
   private fun readEnabledFile(): Boolean = DurableFiles.readSetting(enabled, false, DurableFiles::flag)
+  private fun readModeFile(): DecisionsModelMode =
+    DurableFiles.readSetting(decisionsModel, DecisionsModelMode.AUTO, DecisionsModelMode::decode)
   private fun cached(): Snapshot? = Cache.get(cacheKey)
-  /** Every write to gemini-key.enc, gemini-enabled or gemini-local-choice goes through here, even when it fails. */
+  /** Every write to gemini-key.enc, gemini-enabled, gemini-local-choice or gemini-decisions-model goes through here, even when it fails. */
   private inline fun changing(block: () -> Unit) {
     Cache.invalidate(cacheKey)
     try { block() } finally { Cache.invalidate(cacheKey) }
   }
 
-  internal data class Snapshot(val keyUsable: Boolean, val enabled: Boolean)
+  internal data class Snapshot(val keyUsable: Boolean, val enabled: Boolean,
+    val mode: DecisionsModelMode = DecisionsModelMode.AUTO)
 
   /** Process-wide, by settings directory, so every [GeminiSettings] instance sees the same values. Volatile reads. */
   internal object Cache {

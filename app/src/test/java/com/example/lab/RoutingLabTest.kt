@@ -173,4 +173,51 @@ class RoutingLabTest {
     assertEquals(LabKind.WRONG_INTENT, other.kind)
     assertEquals(listOf(other), RoutingLab.cases(listOf(other, LabCase("c", 1L, "1", LabKind.FAILED, LabOrigin.TEXT, "x"))))
   }
+
+  @Test fun decisionModelComparisonIsReadOnlyAndMeasuresEachModel() = runBlocking {
+    val corpus = DecisionsModelComparison.CORPUS
+    // A model that answers every label correctly, and one that acts on negations and loses parameters.
+    val exact = DecisionsModelComparison.Model("exacto") { text ->
+      val case = corpus.first { it.text == text }
+      DecisionsModelComparison.Classified(SemanticDecision(case.choice, 1.0, 1.0, if (case.group ==
+        DecisionsModelComparison.Group.NEGATION) 0.0 else 1.0, 1.0))
+    }
+    val careless = DecisionsModelComparison.Model("descuidado") { text ->
+      val case = corpus.first { it.text == text }
+      val choice = if (case.group == DecisionsModelComparison.Group.NEGATION) "torch_on" else case.choice
+      DecisionsModelComparison.Classified(SemanticDecision(choice, .9, .9, .99, .99), requests = 2)
+    }
+    val before = GeminiDiagnostics.snapshot()
+    val counters = LocalCounters.peek()
+    var tick = 0L
+    val (good, bad) = DecisionsModelComparison(listOf(exact, careless)).run(corpus) { tick += 10; tick }
+    assertEquals(corpus.size, good.correct)
+    assertEquals(corpus.size, good.routeCorrect)
+    assertEquals(0, good.negationFalsePositives)
+    assertEquals(good.parametersTotal, good.parametersPreserved)
+    assertTrue(good.parametersTotal >= 8)
+    assertEquals(good.ambiguousTotal, good.ambiguousCorrect)
+    assertEquals(0, good.extraRequests)
+    assertEquals(corpus.size, good.confidenceBands[3])
+    assertEquals(good.negationTotal, good.noulBands[0])
+    assertEquals(10L, good.medianMillis)
+    assertEquals(bad.negationTotal, bad.negationFalsePositives)
+    assertEquals(corpus.size, bad.extraRequests)
+    assertEquals(corpus.size, bad.confidenceBands[1])
+    // Every destination is represented, in Rioplatense phrasing.
+    assertEquals(DecisionsModelComparison.Route.entries.toSet(), good.byRoute.keys)
+    // Nothing of normal use was counted, and the report names no phrase.
+    assertEquals(before, GeminiDiagnostics.snapshot())
+    assertEquals(counters, LocalCounters.peek())
+    val report = DecisionsModelComparison.text(listOf(good, bad))
+    assertTrue(report.contains("negaciones que actuarían: ${bad.negationTotal}/${bad.negationTotal}"))
+    assertFalse(corpus.any { report.contains(it.text) })
+  }
+
+  @Test fun theComparisonDisclosesItsRequestsAndPinsEachModel() {
+    val disclosure = LabRealProviders.comparisonDisclosure(DecisionsModelComparison.CORPUS.size)
+    assertTrue(disclosure.contains("${DecisionsModelComparison.CORPUS.size * 2} pedidos"))
+    assertTrue(disclosure.contains("gemini-decision-1") && disclosure.contains("gemini-decision-2"))
+    assertTrue(disclosure.contains("no se ejecuta"))
+  }
 }
