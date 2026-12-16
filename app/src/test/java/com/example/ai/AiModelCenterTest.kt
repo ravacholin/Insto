@@ -190,6 +190,27 @@ class AiModelCenterTest {
     assertEquals("/v1beta/models/gemini-3.1-flash-lite:generateContent", http.last.path)
   }
 
+  @Test fun hydrogenIsOfferedWithItsOwnReasoningLevelsButNeverByDefault() = runBlocking {
+    val hydrogen = AiModelCatalog.HYDROGEN
+    assertEquals("gemini-4-hydrogen", hydrogen.id)
+    assertTrue(hydrogen in AiModelCatalog.compatible(AiFunction.CONTEXT))
+    assertFalse(hydrogen in AiModelCatalog.compatible(AiFunction.VERIFICATION))
+    AiFunction.entries.forEach { assertFalse(it.name, AiModelPlanner.plan(it, AiModelConfig()).models().contains(hydrogen.id)) }
+    // Gemini 4 has no «minimal»: a minimal choice becomes «low», never a value Google rejects.
+    val choice = AiModelCatalog.sanitize(AiFunction.EXTRACTION, AiFunctionChoice(hydrogen.id, null, false, AiReasoning.MINIMAL))
+    assertEquals(AiReasoning.LOW, choice.reasoning)
+    // As a fallback after 3.5 at minimal, Hydrogen is asked at its own lowest level.
+    val plan = AiModelPlanner.plan(AiFunction.EXTRACTION, AiModelConfig().withChoice(AiFunction.EXTRACTION,
+      AiFunctionChoice("gemini-3.5-flash-lite", hydrogen.id, true, AiReasoning.MINIMAL)))
+    assertEquals(listOf(AiReasoning.MINIMAL, AiReasoning.LOW), plan.steps.map { it.reasoning })
+    AiModelCenter.publish(AiModelConfig().withChoice(AiFunction.EXTRACTION, AiFunctionChoice(hydrogen.id, null, false, AiReasoning.XHIGH)))
+    val http = FakeHttp.json(200, extractionResponse())
+    StructuredCommandClient({ "key" }, http).interpret(InterpretationRequest("pedido"))
+    assertEquals("/v1beta/models/gemini-4-hydrogen:generateContent", http.last.path)
+    assertEquals("xhigh", JSONObject(http.last.bodyText()).getJSONObject("generationConfig")
+      .getJSONObject("thinkingConfig").getString("thinkingLevel"))
+  }
+
   @Test fun availabilitySaysWhatIsMissing() {
     val plan = AiModelPlanner.plan(AiFunction.REWRITE, AiModelConfig())
     assertEquals("Disponible", AiCenterText.availability(plan, AiCenterText.Readiness(true, true, true)))

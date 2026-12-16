@@ -22,7 +22,9 @@ enum class AiReasoning(val id: String, val label: String) {
   MINIMAL("minimal", "Mínimo"),
   LOW("low", "Bajo"),
   MEDIUM("medium", "Medio"),
-  HIGH("high", "Alto");
+  HIGH("high", "Alto"),
+  /** Gemini 4 only. Google warns it can exhaust the output budget on simple prompts such as JSON extraction. */
+  XHIGH("xhigh", "Muy alto");
 
   companion object {
     fun of(id: String?): AiReasoning? = entries.firstOrNull { it.id == id }
@@ -99,6 +101,16 @@ object AiModelCatalog {
     setOf(AiFunction.EXTRACTION, AiFunction.COMPLEX, AiFunction.REWRITE, AiFunction.CONTEXT), gemini)
   val FLASH_LITE_31 = AiModel("gemini-3.1-flash-lite", "Gemini 3.1 Flash-Lite", AiProvider.GEMINI,
     setOf(AiFunction.EXTRACTION, AiFunction.COMPLEX, AiFunction.REWRITE, AiFunction.CONTEXT), gemini)
+  /**
+   * Gemini 4 Hydrogen (stable, Gemini API free and paid tiers; verified 16/12/2026 on aistudio.google.com/docs/models,
+   * /docs/thinking and /docs/pricing). Reads text, images, audio, video and PDF; structured output. Thinking levels
+   * low, medium, high and xhigh: no minimal and no off, Google's default is high. Offered here at «Bajo» by default,
+   * the fastest it accepts. About five times the per-token price of 3.5 Flash-Lite on the paid tier, so it is never a
+   * recommended default until measured on Insto's requests: choose it in Personalizado.
+   */
+  val HYDROGEN = AiModel("gemini-4-hydrogen", "Gemini 4 Hydrogen", AiProvider.GEMINI,
+    setOf(AiFunction.EXTRACTION, AiFunction.COMPLEX, AiFunction.REWRITE, AiFunction.CONTEXT),
+    listOf(AiReasoning.LOW, AiReasoning.MEDIUM, AiReasoning.HIGH, AiReasoning.XHIGH))
   val GPT_OSS_20B = AiModel("openai/gpt-oss-20b", "GPT-OSS 20B (Groq)", AiProvider.GROQ,
     setOf(AiFunction.VERIFICATION, AiFunction.ALTERNATIVE, AiFunction.REWRITE), gptOss)
   val GEMINI_TRANSCRIBE = AiModel("gemini-transcribe-1", "Gemini Transcribe 1", AiProvider.GEMINI,
@@ -115,7 +127,7 @@ object AiModelCatalog {
   val PHONE_RULES = AiModel("insto-local", "Reglas del teléfono", AiProvider.PHONE,
     setOf(AiFunction.CLASSIFICATION, AiFunction.ROUTING, AiFunction.EXTRACTION, AiFunction.COMPLEX))
 
-  val models: List<AiModel> = listOf(DECISION_2, DECISION_1, FLASH_LITE_35, FLASH_LITE_31, GPT_OSS_20B,
+  val models: List<AiModel> = listOf(DECISION_2, DECISION_1, FLASH_LITE_35, FLASH_LITE_31, HYDROGEN, GPT_OSS_20B,
     GEMINI_TRANSCRIBE, WHISPER_TURBO, WHISPER_V3, GEMINI_LIVE, VOSK, PHONE_RULES)
 
   fun model(id: String?): AiModel? = models.firstOrNull { it.id == id }
