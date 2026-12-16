@@ -49,7 +49,7 @@ class MainViewModel @JvmOverloads constructor(
   audioTranscriber: AudioTranscriber? = null,
   private val hybridRouter: com.example.phone.HybridPhoneRouter = com.example.phone.HybridPhoneRouter(
     { com.example.phone.GeminiSettings(application).isEnabled() },
-    com.example.phone.GeminiDecisionsClient({ com.example.phone.GeminiSettings(application).readKey() })),
+    com.example.phone.GeminiSettings(application).decisionsClient()),
   private val structuredExtractor: StructuredCommandExtractor = StructuredCommandClient({ GeminiSettings(application).readKey() }),
   private val monotonicClock: () -> Long = android.os.SystemClock::elapsedRealtime,
   groqFallback: StructuredCommandExtractor? = null,

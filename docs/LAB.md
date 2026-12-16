@@ -34,6 +34,15 @@ aprendidos, hábitos ni memorias. `LabIsolationTest` falla si el paquete o la pa
   (verificación y respaldo) y avisa que consume cuota. Vale mientras la pantalla está abierta. Solo interpreta: una
   interpretación correcta no prueba que el teléfono lo ejecute bien.
 
+### Comparación Gemini Decision 1 / Decision 2
+
+«Comparar Gemini Decision 1 y 2», en el Laboratorio de enrutamiento, clasifica un corpus fijo de 36 frases
+rioplatenses con cada modelo, fijo y sin respaldo entre ellos. Lo hace solo después de un diálogo que dice cuántos
+pedidos se envían y que consumen cuota. Informa el acierto de categoría y de destino, los ambiguos, las negaciones que
+actuarían, los parámetros conservados, la distribución de confianza y de `noul`, la latencia mediana y p90 y los
+pedidos HTTP extra. Solo clasifica, dentro de `Simulation.run`. Ver
+[`releases/migracion-gemini-decision-2.md`](releases/migracion-gemini-decision-2.md).
+
 ### Casos de enrutamiento (1.85.0)
 
 El Laboratorio de enrutamiento (Ajustes → Agente → Enrutamiento automático, ver

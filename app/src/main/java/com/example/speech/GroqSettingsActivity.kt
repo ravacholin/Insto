@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.AssistantPreferencesRepository
 import com.example.data.LearnedPhraseStore
 import com.example.ui.screens.LearnedPhrasesContent
+import com.example.ui.components.SettingsChoices
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsSection
 import com.example.ui.components.SettingsSwitch
@@ -34,7 +35,8 @@ import com.example.ui.components.SettingsTopBar
 import com.example.ui.theme.PingAssistTheme
 import java.io.IOException
 import com.example.phone.DecisionException
-import com.example.phone.GeminiDecisionsClient
+import com.example.phone.DecisionsModelMode
+import com.example.phone.DecisionsModels
 import com.example.phone.GeminiDiagnostics
 import com.example.phone.GeminiSettings
 import kotlinx.coroutines.CancellationException
@@ -85,6 +87,7 @@ class GroqSettingsActivity : ComponentActivity() {
         var geminiConfigured by remember { mutableStateOf(initialGemini == StoredKey.Status.PRESENT) }
         var geminiUnreadable by remember { mutableStateOf(initialGemini == StoredKey.Status.UNREADABLE) }
         var hybridEnabled by remember { mutableStateOf(gemini.isEnabled()) }
+        var decisionsMode by remember { mutableStateOf(gemini.decisionsMode()) }
         val scope = rememberCoroutineScope()
         val assistantPrefs by preferences.preferencesFlow.collectAsStateWithLifecycle(initialValue = null)
         var probeJob by remember { mutableStateOf<Job?>(null) }
@@ -194,13 +197,31 @@ class GroqSettingsActivity : ComponentActivity() {
                         runCatching { gemini.setEnabled(desired) }.onSuccess { hybridEnabled = desired }
                           .onFailure { message = "No se pudo cambiar la interpretación." }
                       })
+                      SettingsDescription("Modelo de Decisions")
+                      SettingsChoices(DecisionsModelMode.entries, decisionsMode, onSelect = { desired ->
+                        probeJob?.cancel()
+                        probing = false
+                        runCatching { gemini.setDecisionsMode(desired) }.onSuccess { decisionsMode = desired }
+                          .onFailure { message = "No se pudo cambiar el modelo de Decisions." }
+                      }, label = { it.label }, description = {
+                        when (it) {
+                          DecisionsModelMode.AUTO -> "Usa ${DecisionsModels.PRIMARY}. Si Google no lo ofrece para tu clave, " +
+                            "responde ${DecisionsModels.COMPATIBILITY} en el mismo pedido."
+                          DecisionsModelMode.DECISION_1 -> "Solo para diagnosticar: vuelve al modelo anterior, sin respaldo."
+                        }
+                      })
                       OutlinedButton(enabled = hybridEnabled && !probing, onClick = {
                         probing = true
                         probeJob = scope.launch {
                           try {
-                            // Probe the provider itself: an offline routing fallback is not a successful connection.
-                            GeminiDecisionsClient(gemini::readKey).classify("ayudame a estudiar geografía")
-                            message = "Decisions respondió correctamente. No se ejecutó ni envió ninguna acción."
+                            // Probe the provider itself: an offline routing fallback is not a successful connection,
+                            // and the compatibility model answering is not a working primary model.
+                            val configured = DecisionsModels.primaryOf(decisionsMode)
+                            val answer = gemini.decisionsClient().classifyDetailed("ayudame a estudiar geografía")
+                            message = if (answer.model == configured)
+                              "Decisions respondió correctamente con ${answer.model} en ${answer.millis} ms. No se ejecutó ni envió ninguna acción."
+                            else "$configured no respondió (${answer.fallback?.label ?: "no disponible"}). Respondió " +
+                              "${answer.model} como respaldo: los pedidos siguen funcionando. No se ejecutó ni envió ninguna acción."
                           } catch (_: TimeoutCancellationException) {
                             message = "Gemini tardó demasiado. Los comandos locales y el envío a ${com.example.phone.AgentIdentity.current} siguen disponibles."
                           } catch (failure: DecisionException) {
@@ -210,6 +231,7 @@ class GroqSettingsActivity : ComponentActivity() {
                         }
                       }) { Text(if (probing) "Probando Gemini…" else "Probar conexión de Gemini") }
                       SettingsDescription("Decisiones: ${diagnostics.decisions} · extracción: ${diagnostics.extractions} · respaldo: ${diagnostics.fallbacks}\nÚltima interpretación: ${diagnostics.lastDurationMillis} ms${diagnostics.lastFailure?.let { " · ${it.label}" } ?: ""}")
+                      SettingsDescription(decisionsModelSummary(decisionsMode, diagnostics))
                       diagnostics.lastExtractionModel?.let {
                         SettingsDescription("Último modelo de extracción: $it")
                       }
@@ -307,4 +329,19 @@ private fun ConnectionStatus(label: String, active: Boolean) {
   ) {
     Text(label, Modifier.padding(horizontal = 10.dp, vertical = 5.dp), style = MaterialTheme.typography.labelLarge)
   }
+}
+
+/** Configured and responding Decisions model, and the counts behind them. Process-local; no text, key or body. */
+internal fun decisionsModelSummary(mode: DecisionsModelMode, diagnostics: GeminiDiagnostics.Snapshot): String = buildString {
+  append("Modelo configurado: ${DecisionsModels.primaryOf(mode)}")
+  if (mode == DecisionsModelMode.AUTO) append(" (respaldo ${DecisionsModels.COMPATIBILITY})")
+  append("\nÚltimo en responder: ")
+  append(diagnostics.lastDecisionsModel?.let { model -> model + (diagnostics.lastDecisionsMillis?.let { " · $it ms" } ?: "") } ?: "todavía ninguno")
+  append("\nClasificaciones: ${diagnostics.decisionsCalls} · pedidos HTTP: ${diagnostics.decisionsRequests}")
+  if (diagnostics.decisionsModelFallbacks > 0)
+    append(" · respaldos de modelo: ${diagnostics.decisionsModelFallbacks}" +
+      (diagnostics.lastDecisionsFallback?.let { " (último: ${it.label})" } ?: ""))
+  if (diagnostics.decisionsModelRejections > 0) append(" · modelo rechazado: ${diagnostics.decisionsModelRejections}")
+  if (diagnostics.decisionsInvalidResponses > 0) append(" · respuestas inválidas: ${diagnostics.decisionsInvalidResponses}")
+  if (diagnostics.decisionsQuotaFailures > 0) append(" · cuota: ${diagnostics.decisionsQuotaFailures}")
 }

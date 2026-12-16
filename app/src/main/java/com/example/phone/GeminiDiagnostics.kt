@@ -17,6 +17,20 @@ object GeminiDiagnostics {
     val lastFailure: GeminiFailureKind? = null,
     val lastExtractionModel: String? = null,
     val cancelledInterpretations: Long = 0,
+    /** Logical Decisions classifications (routing, shortcuts, tests of the connection), one per call of the client. */
+    val decisionsCalls: Long = 0,
+    /** HTTP requests actually sent to Decisions: more than [decisionsCalls] only after a model fallback. */
+    val decisionsRequests: Long = 0,
+    /** Answers that came from the compatibility model, and why the last one did. */
+    val decisionsModelFallbacks: Long = 0,
+    val lastDecisionsFallback: DecisionsFallbackReason? = null,
+    /** Times Google rejected a Decisions model itself (404 or 400 naming the model). */
+    val decisionsModelRejections: Long = 0,
+    val decisionsInvalidResponses: Long = 0,
+    val decisionsQuotaFailures: Long = 0,
+    /** The model that gave the last valid Decisions answer, and how long that classification took. */
+    val lastDecisionsModel: String? = null,
+    val lastDecisionsMillis: Long? = null,
   )
   @Volatile internal var healthObserver: ((String, HealthCode, Long?, String?) -> Unit)? = null
   private val interpretationRef = ThreadLocal<String?>()
@@ -71,6 +85,26 @@ object GeminiDiagnostics {
   @Synchronized internal fun decision() { if (Simulation.running) return; current = current.copy(decisions = current.decisions + 1) }
   @Synchronized internal fun extraction() { if (Simulation.running) return; current = current.copy(extractions = current.extractions + 1) }
   @Synchronized internal fun extractionModel(model: String) { if (Simulation.running) return; current = current.copy(lastExtractionModel = model) }
+  @Synchronized internal fun decisionsCall() { if (Simulation.running) return; current = current.copy(decisionsCalls = current.decisionsCalls + 1) }
+  @Synchronized internal fun decisionsRequest() { if (Simulation.running) return; current = current.copy(decisionsRequests = current.decisionsRequests + 1) }
+  @Synchronized internal fun decisionsModelRejected() {
+    if (Simulation.running) return
+    current = current.copy(decisionsModelRejections = current.decisionsModelRejections + 1)
+  }
+  @Synchronized internal fun decisionsAnswered(model: String, millis: Long, fallback: DecisionsFallbackReason?) {
+    if (Simulation.running) return
+    current = current.copy(lastDecisionsModel = model, lastDecisionsMillis = millis,
+      decisionsModelFallbacks = current.decisionsModelFallbacks + if (fallback != null) 1 else 0,
+      lastDecisionsFallback = fallback ?: current.lastDecisionsFallback)
+  }
+  @Synchronized internal fun decisionsFailure(kind: GeminiFailureKind) {
+    if (Simulation.running) return
+    current = when (kind) {
+      GeminiFailureKind.INVALID_RESPONSE -> current.copy(decisionsInvalidResponses = current.decisionsInvalidResponses + 1)
+      GeminiFailureKind.QUOTA -> current.copy(decisionsQuotaFailures = current.decisionsQuotaFailures + 1)
+      else -> current
+    }
+  }
   @Synchronized internal fun verification() { if (Simulation.running) return; current = current.copy(verifications = current.verifications + 1) }
   @Synchronized internal fun fallback() { if (Simulation.running) return; current = current.copy(fallbacks = current.fallbacks + 1) }
   @Synchronized internal fun connection(provider: GeminiTransport.Provider, millis: Long) {

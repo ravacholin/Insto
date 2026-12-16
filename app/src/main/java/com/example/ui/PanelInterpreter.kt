@@ -7,7 +7,6 @@ import com.example.phone.AiOutcomeTracker
 import com.example.phone.AiStage
 import com.example.phone.AndroidShortcutEngine
 import com.example.phone.GeminiCoordinator
-import com.example.phone.GeminiDecisionsClient
 import com.example.phone.GeminiDiagnostics
 import com.example.phone.GeminiSettings
 import com.example.phone.GroqIntentVerifier
@@ -53,7 +52,7 @@ internal class PanelInterpreter(
   private val keepOutcomes: (List<AiOutcomeTracker.Event>) -> Unit,
 ) {
   private val destinations = com.example.data.AssistantRoutingSettings(app).destinationPreferences
-  private val shortcutDecisions = GeminiDecisionsClient({ GeminiSettings(app).readKey() })
+  private val shortcutDecisions = GeminiSettings(app).decisionsClient()
   private val verifier = GroqIntentVerifier({ GroqKeyStore(app).readValue() })
   private val coordinator = GeminiCoordinator(hybrid, extractor, verifier = verifier, fallback = fallback ?: verifier,
     lookupLearnedPhrase = { learned.lookup(it) }, lookupLearnedPattern = learned::lookupPattern,

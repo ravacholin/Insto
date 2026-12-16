@@ -14,9 +14,12 @@ internal object AiHealthProbe {
     groqKey: () -> String?,
     geminiTransport: Interceptor? = null,
     groqTransport: Interceptor? = null,
+    decisionsMode: () -> DecisionsModelMode = { DecisionsModelMode.AUTO },
   ): String = withContext(Dispatchers.IO) {
     val request = InterpretationRequest("avisame en diez minutos")
-    val decisions = GeminiDecisionsClient(geminiKey, geminiTransport)
+    val decisions = GeminiDecisionsClient(geminiKey, geminiTransport, decisionsMode)
+    val configured = DecisionsModels.primaryOf(decisionsMode())
+    var answered: DecisionsAnswer? = null
     val gemini = StructuredCommandClient(geminiKey, geminiTransport)
     val groq = GroqIntentVerifier(groqKey, groqTransport)
     val router = HybridPhoneRouter({ true }, DecisionClassifier {
@@ -24,10 +27,15 @@ internal object AiHealthProbe {
     })
     val coordinator = GeminiCoordinator(router, gemini, groq, groq, speculation = FallbackSpeculation.NEVER)
     listOf(
-      check("Gemini Decisions") {
-        val decision = decisions.classify(request.text)
-        if (decision.choice == "timer" && DecisionsPolicy().hasAffirmativeSafety(decision)) HealthCode.VERIFIED
-        else HealthCode.INTERPRETATION
+      check("Gemini Decisions · configurado $configured", note = { answered?.let(::modelNote) }) {
+        val answer = decisions.classifyDetailed(request.text).also { answered = it }
+        val decision = answer.decision
+        when {
+          // The compatibility model answering is not a working primary model: never reported as a passed check.
+          answer.model != configured -> HealthCode.MODEL
+          decision.choice == "timer" && DecisionsPolicy().hasAffirmativeSafety(decision) -> HealthCode.VERIFIED
+          else -> HealthCode.INTERPRETATION
+        }
       },
       check("Gemini Structured Extraction") { timerResult(SemanticCommandGuard.review(request, gemini.interpret(request))) },
       check("Groq · verificación") {
@@ -47,7 +55,12 @@ internal object AiHealthProbe {
     result.failureCause()?.healthCode() ?: if ((result as? InterpretationResult.Plan)?.commands == expected)
       HealthCode.VERIFIED else HealthCode.INTERPRETATION
 
-  private suspend fun check(label: String, probe: suspend () -> HealthCode): String {
+  /** Who answered: the model, its latency and, after a fallback, why. Never the request or the provider's body. */
+  internal fun modelNote(answer: DecisionsAnswer): String =
+    "Respondió ${answer.model} en ${answer.millis} ms" + (if (answer.requests > 1) " (${answer.requests} pedidos HTTP)" else "") +
+      (answer.fallback?.let { " · respaldo: ${it.label}" } ?: "") + "."
+
+  private suspend fun check(label: String, note: () -> String? = { null }, probe: suspend () -> HealthCode): String {
     val began = System.nanoTime()
     val code = try {
       GeminiDiagnostics.withoutHealthObservations(probe)
@@ -65,6 +78,6 @@ internal object AiHealthProbe {
       HealthCode.INTERPRETATION -> "Revisá si el modelo configurado interpreta correctamente el pedido de prueba."
       else -> null
     }
-    return listOfNotNull("$label · $elapsed ms · ${code.detail}", action).joinToString(" ")
+    return listOfNotNull("$label · $elapsed ms · ${code.detail}", note(), action).joinToString(" ")
   }
 }
