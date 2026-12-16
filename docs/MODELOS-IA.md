@@ -23,12 +23,12 @@ No aparecen en la pill ni en Inicio.
 | --- | --- | --- |
 | Clasificación de intenciones | Gemini Decision 2, Decision 1, reglas del teléfono | Decision 2 → Decision 1 |
 | Enrutamiento (Insto, ChatGPT o tu agente) | Usa la misma consulta que Clasificación | — |
-| Extracción de parámetros | Gemini 3.5 / 3.1 Flash-Lite, reglas del teléfono | 3.5 → 3.1, razonamiento mínimo |
+| Extracción de parámetros | Gemini 3.5 / 3.1 Flash-Lite, Gemini 4 Hydrogen, reglas del teléfono | 3.5 → 3.1, razonamiento mínimo |
 | Verificación semántica | GPT-OSS 20B (Groq) | GPT-OSS 20B, razonamiento bajo |
-| Pedidos complejos (varios pasos o borrador) | Gemini 3.5 / 3.1 Flash-Lite, reglas del teléfono | 3.5 → 3.1, razonamiento mínimo |
+| Pedidos complejos (varios pasos o borrador) | Gemini 3.5 / 3.1 Flash-Lite, Gemini 4 Hydrogen, reglas del teléfono | 3.5 → 3.1, razonamiento mínimo |
 | Interpretación alternativa | GPT-OSS 20B (Groq) | GPT-OSS 20B, razonamiento bajo |
-| Reescritura de dictados | Gemini 3.5 / 3.1 Flash-Lite, GPT-OSS 20B | 3.5 → GPT-OSS 20B |
-| Contexto e imágenes | Gemini 3.5 / 3.1 Flash-Lite | 3.5, sin respaldo |
+| Reescritura de dictados | Gemini 3.5 / 3.1 Flash-Lite, Gemini 4 Hydrogen, GPT-OSS 20B | 3.5 → GPT-OSS 20B |
+| Contexto e imágenes | Gemini 3.5 / 3.1 Flash-Lite, Gemini 4 Hydrogen | 3.5, sin respaldo |
 | Transcripción de archivos | Gemini Transcribe 1, Whisper Turbo / Large V3, Vosk | Transcribe 1 → Whisper Turbo |
 | Reconocimiento en directo | Gemini Transcribe Live 1 | Live 1 |
 | Reconocimiento offline | Vosk | Vosk |
@@ -39,6 +39,31 @@ no nota ningún cambio. Todos los predeterminados son de proveedores con plan gr
 Clasificación y enrutamiento son hoy **la misma llamada** a Decisions. Por eso el enrutamiento muestra «la misma
 consulta que clasificación» en vez de un selector que no cambiaría nada. Separarlos es parte de la independencia de
 proveedores.
+
+## Gemini 4 Hydrogen
+
+Verificado el 16/12/2026 en la documentación oficial (aistudio.google.com/docs/models, /docs/models/gemini-4-hydrogen,
+/docs/thinking y /docs/pricing):
+
+- **Id:** `gemini-4-hydrogen`, estable. No hay id de vista previa ni alias.
+- **Entrada:** texto, imágenes, video, audio y documentos (PDF, Office, OpenDocument). **Salida:** texto. Admite
+  salida estructurada y llamadas a funciones.
+- **Razonamiento:** `thinking_level` acepta `low`, `medium`, `high` y `xhigh`. El valor predeterminado de Google es
+  `high`. **No admite `minimal`** ni apagarlo. Google advierte que `xhigh` puede agotar `max_output_tokens` en pedidos
+  simples, como extraer JSON. Insto lo ofrece en «Bajo» por defecto, que es el más rápido que acepta. Si se elige
+  «Mínimo», se convierte en «Bajo», nunca en un valor que Google rechace.
+- **Costo:** está en el plan gratuito de la Gemini API, con límites que se ven en AI Studio. La documentación no
+  publica la tabla de RPM y RPD. En el plan pago cuesta USD 1,50 la entrada y USD 7,50 la salida por millón de tokens.
+  El razonamiento se cobra como salida. Es unas cinco veces más caro que 3.5 Flash-Lite (USD 0,30 y 2,50).
+- **Contexto:** 1.048.576 tokens. La salida máxima es de 65.536 tokens.
+- **En Insto:** se puede elegir en Personalizado para extracción, pedidos complejos, reescritura y contexto e
+  imágenes, como principal o como respaldo. **No es predeterminado:** Google lo describe para «coding and agentic
+  workflows», y la guía de modelos sigue proponiendo 3.5 Flash-Lite para procesar datos simples. No se cambia un
+  predeterminado sin medirlo con los pedidos de Insto (`PillPipelineBenchmarkTest` y el Laboratorio).
+- **Sin verificar con la API real:** las páginas de razonamiento muestran ejemplos con la Interactions API. Insto lo
+  llama por `generateContent`, con `thinkingConfig.thinkingLevel`, como a los Gemini 3. Hay que confirmarlo con
+  «Probar» y una clave real. Tampoco se midió si el presupuesto de salida de la extracción (2048 tokens) alcanza con
+  `high` o `xhigh`.
 
 ## Perfiles
 
@@ -92,8 +117,7 @@ texto ni claves.
 
 - **Independencia de proveedores:** separar clasificación y enrutamiento en llamadas distintas y sumar al catálogo
   modelos de otros proveedores por función. Solo con modelos gratuitos como predeterminados.
-- **Gemini 4 Hydrogen:** sumarlo al catálogo con sus funciones y niveles de razonamiento verificados contra la
-  documentación oficial. Hoy no está en el repositorio y no se inventó su id. Después, decidir con mediciones si
-  pasa a ser el recomendado de alguna función.
+- **Gemini 4 Hydrogen:** ya está en el catálogo (ver arriba). Falta confirmar la llamada con una clave real y medir
+  latencia y aciertos con los pedidos de Insto antes de decidir si pasa a ser el recomendado de alguna función.
 - Usar latencia y disponibilidad medidas para que Automático elija entre modelos equivalentes. Hoy elige por tarea y
   disponibilidad (respaldo), con los modelos de siempre.

@@ -12,6 +12,10 @@
   viaja en el respaldo y se conserva al actualizar: si habías elegido un motor de transcripción a mano, empezás en
   Personalizado. El selector «Modelo de Decisions» de Interpretación pasó a este centro. Ver
   [`docs/MODELOS-IA.md`](../MODELOS-IA.md).
+- **Gemini 4 Hydrogen en Modelos de IA:** `gemini-4-hydrogen` se puede elegir en Personalizado para extracción,
+  pedidos complejos, reescritura de dictados y contexto e imágenes, con sus niveles de razonamiento (bajo, medio,
+  alto y muy alto; no admite «mínimo»). No cambia ningún predeterminado. Ver
+  [`docs/MODELOS-IA.md`](../MODELOS-IA.md#gemini-4-hydrogen).
 - **Gemini Decision 2:** Decisions usa `gemini-decision-2` por defecto y guarda `gemini-decision-1` como respaldo de
   compatibilidad. El respaldo se usa solo cuando Google rechaza el modelo mismo, dentro de los mismos 4 s, y un modelo
   rechazado no se vuelve a pedir durante 10 minutos. Una respuesta válida sigue siendo un solo pedido. Los errores de
