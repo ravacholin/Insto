@@ -164,6 +164,8 @@ private fun FunctionDetails(
     return
   }
   SettingsDescription("Configurado: " + AiCenterText.configured(plan))
+  // When the fallback is really asked (docs/MODELOS-IA.md, «Respaldo y plazos»): the same rule the clients apply.
+  com.example.ai.AiRecoveryPolicy.describe(plan)?.let { SettingsDescription(it) }
   readiness?.let { SettingsDescription("Estado: " + AiCenterText.availability(plan, it)) }
   SettingsDescription(AiCenterText.diagnostics(entry))
   if (function.safety) SettingsDescription("Siempre activa: es parte de las comprobaciones antes de preparar una orden.")

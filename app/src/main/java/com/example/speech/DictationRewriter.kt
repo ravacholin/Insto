@@ -23,7 +23,9 @@ class DictationRewriter(
   /** Test seams replacing the network; production uses the shared transport. */
   private val geminiTransport: Interceptor? = null,
   private val groqTransport: Interceptor? = null,
+  /** The most one model may take; the request's own budget ([com.example.ai.AiBudgets.rewrite]) caps every model together. */
   private val timeoutMillis: Long = TIMEOUT_MILLIS,
+  private val clock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
   sealed interface Outcome {
     data class Done(val text: String, val provider: String) : Outcome
@@ -42,12 +44,23 @@ class DictationRewriter(
       "No se pudo trabajar el texto con IA. " + (plan.unavailable ?: "La reescritura está desactivada."))
     val errors = mutableListOf<Pair<com.example.ai.AiStep, Exception>>()
     val started = System.nanoTime()
-    for (step in plan.steps) {
+    // One budget for every model, sized by the text (docs/MODELOS-IA.md, «Respaldo y plazos»): the fallback uses what
+    // is left, never a new full window.
+    val deadline = com.example.ai.AiBudgets.rewrite(source.length, clock)
+    val remote = plan.steps.filter { it.model.provider.remote }
+    for ((index, step) in remote.withIndex()) {
+      // The shared policy: a cause both models share (a key, the connection, the time) is not asked twice.
+      val previous = errors.lastOrNull()
+      if (previous != null &&
+        !com.example.ai.AiRecoveryPolicy.allowsNext(previous.second, previous.first.model.provider, step.model.provider)) break
+      val millis = try { deadline.attempt(timeoutMillis, successors = remote.size - 1 - index) }
+        catch (_: com.example.ai.AiBudgetExhausted) { break }
       try {
-        val done = when (step.model.provider) {
-          com.example.ai.AiProvider.GEMINI -> Outcome.Done(gemini(source, order, step), GeminiTransport.Provider.GEMINI.label)
-          com.example.ai.AiProvider.GROQ -> Outcome.Done(groq(source, order, step), GeminiTransport.Provider.GROQ.label)
-          com.example.ai.AiProvider.PHONE -> continue
+        val done = kotlinx.coroutines.withContext(deadline) {
+          when (step.model.provider) {
+            com.example.ai.AiProvider.GROQ -> Outcome.Done(groq(source, order, step, millis), GeminiTransport.Provider.GROQ.label)
+            else -> Outcome.Done(gemini(source, order, step, millis), GeminiTransport.Provider.GEMINI.label)
+          }
         }
         com.example.ai.AiFunctionStats.answered(com.example.ai.AiFunction.REWRITE, step.model.id,
           (System.nanoTime() - started) / 1_000_000,
@@ -60,22 +73,23 @@ class DictationRewriter(
       }
     }
     com.example.ai.AiFunctionStats.failed(com.example.ai.AiFunction.REWRITE)
-    val first = errors.firstOrNull()?.second ?: DecisionException(INVALID, GeminiFailureKind.INVALID_RESPONSE)
+    val first = errors.firstOrNull()?.second
+      ?: DecisionException("Se agotó el tiempo para trabajar el texto.", GeminiFailureKind.TIMEOUT, HealthCode.BUDGET_EXHAUSTED)
     return Outcome.Failed(failure(first, errors.getOrNull(1)?.second ?: first))
   }
 
-  private suspend fun gemini(text: String, instruction: String, step: com.example.ai.AiStep): String {
+  private suspend fun gemini(text: String, instruction: String, step: com.example.ai.AiStep, millis: Long): String {
     val model = step.model.id
     val body = GeminiTransport.post(geminiKey, geminiRequest(text, instruction, step.reasoning?.id ?: "minimal").toString(),
       "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
-      geminiTransport, timeoutMillis, model = model)
+      geminiTransport, millis, model = model)
     return parseGemini(body)
   }
 
-  private suspend fun groq(text: String, instruction: String, step: com.example.ai.AiStep): String {
+  private suspend fun groq(text: String, instruction: String, step: com.example.ai.AiStep, millis: Long): String {
     val body = groqRequest(text, instruction, step.model.id, step.reasoning?.id ?: "low")
     val response = GeminiTransport.post(groqKey, body.toString(), "https://api.groq.com/openai/v1/chat/completions",
-      groqTransport, timeoutMillis, GeminiTransport.Provider.GROQ, model = step.model.id)
+      groqTransport, millis, GeminiTransport.Provider.GROQ, model = step.model.id)
     return parseGroq(response)
   }
 

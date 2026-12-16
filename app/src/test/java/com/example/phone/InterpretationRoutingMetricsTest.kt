@@ -78,6 +78,8 @@ class InterpretationRoutingMetricsTest {
     // Same failures, but too far apart: each one is outside the previous one's recovery window.
     Scenario("extraction_5xx_sparse", extraction = Fault.SERVER, pauseMs = 40_000),
     Scenario("all_providers_down", decisions = Fault.SERVER, extraction = Fault.SERVER, groq = Fault.SERVER),
+    // Verification, extraction and the fallback all hang: their stage limits add up past the request's budget.
+    Scenario("stacked_timeouts", extraction = Fault.TIMEOUT, groq = Fault.TIMEOUT),
   )
 
   /** Declared simulation latencies (ms of virtual time). */
@@ -88,6 +90,8 @@ class InterpretationRoutingMetricsTest {
   private class Summary(val label: String) {
     var cases = 0; var positive = 0; var correct = 0; var incorrect = 0; var falseRejections = 0
     var unsafe = 0; var wrongInstinct = 0; var lostParameters = 0
+    /** Requests Groq answered as the alternative interpretation; requests no provider was asked for; invalid answers. */
+    var fallbackRequests = 0; var localOnly = 0; var invalid = 0
     val counts = Counts()
     val latencies = mutableListOf<Long>()
     /** Only requests that reached at least one provider. */
@@ -97,11 +101,13 @@ class InterpretationRoutingMetricsTest {
     fun line(): String = String.format(Locale.ROOT,
       "ROUTING_METRICS %s cases=%d correct=%d/%d (%.2f%%) incorrect_accepted=%d false_rejections=%d unsafe=%d wrong_instinct=%d " +
         "lost_parameters=%d decisions=%d gemini_extraction=%d groq=%d groq_verify=%d calls_per_request=%.3f p50_ms=%d p95_ms=%d " +
-        "provider_requests=%d provider_p50_ms=%d provider_p95_ms=%d provider_mean_ms=%d",
+        "provider_requests=%d provider_p50_ms=%d provider_p95_ms=%d provider_mean_ms=%d " +
+        "p90_ms=%d provider_p90_ms=%d fallback_pct=%.1f local_only=%d invalid=%d",
       label, cases, correct, positive, 100.0 * correct / positive, incorrect, falseRejections, unsafe, wrongInstinct,
       lostParameters, counts.decisions, counts.extraction, counts.groq, counts.verify,
       total().toDouble() / cases, p(.5), p(.95), providerLatencies.size, p(.5, providerLatencies), p(.95, providerLatencies),
-      if (providerLatencies.isEmpty()) 0 else providerLatencies.sum() / providerLatencies.size)
+      if (providerLatencies.isEmpty()) 0 else providerLatencies.sum() / providerLatencies.size,
+      p(.9), p(.9, providerLatencies), 100.0 * fallbackRequests / cases, localOnly, invalid)
   }
 
   private suspend fun fault(fault: Fault, provider: String) {
@@ -160,14 +166,25 @@ class InterpretationRoutingMetricsTest {
         fallback = groq, breaker = breaker, speculation = speculation, extractionHealth = extractionHealth)
       val started = currentTime
       val callsBefore = summary.total()
-      val result = coordinator.interpret(InterpretationRequest(case.text, now = now()), parser.parse(case.text))
+      val groqBefore = counts.groq
+      val result = interpret(coordinator, case, parser)
       summary.latencies += currentTime - started
-      if (summary.total() > callsBefore) summary.providerLatencies += currentTime - started
+      if (summary.total() > callsBefore) summary.providerLatencies += currentTime - started else summary.localOnly++
+      if (counts.groq > groqBefore) summary.fallbackRequests++
+      if ((result as? InterpretationResult.Failure)?.kind == GeminiFailureKind.INVALID_RESPONSE) summary.invalid++
       record(summary, case, result)
       // Requests are separated by a human pause; the breaker's recovery window runs on the same clock.
       delay(scenario.pauseMs)
     }
     return summary
+  }
+
+  /** One request inside its end-to-end budget on the virtual clock (com.example.ai.AiDeadline), as the panel runs it. */
+  private suspend fun TestScope.interpret(coordinator: GeminiCoordinator, case: Case, parser: PhoneCommandParser): InterpretationResult {
+    val deadline = com.example.ai.AiBudgets.command { currentTime }
+    return kotlinx.coroutines.withContext(deadline) {
+      coordinator.interpret(InterpretationRequest(case.text, now = now()), parser.parse(case.text))
+    }
   }
 
   private fun record(summary: Summary, case: Case, result: InterpretationResult) {

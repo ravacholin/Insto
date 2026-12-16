@@ -47,15 +47,9 @@ class TranscriptionCircuitBreaker(
     attempt: CircuitAttempt, failure: ProviderHttp.FailureKind?, retryAfterMillis: Long? = null,
     keyFingerprint: Int? = null, error: TranscriptionException? = null,
   ): Boolean {
-    val outcome = when (failure) {
-      null -> ProviderCircuit.Outcome.Success
-      ProviderHttp.FailureKind.AUTH -> ProviderCircuit.Outcome.Open(ProviderCircuit.UNTIL_RESET)
-      ProviderHttp.FailureKind.QUOTA -> ProviderCircuit.Outcome.Open(retryAfterMillis?.takeIf { it > 0 } ?: quotaMillis)
-      ProviderHttp.FailureKind.UNAVAILABLE -> ProviderCircuit.Outcome.Open(unavailableMillis)
-      ProviderHttp.FailureKind.NETWORK, ProviderHttp.FailureKind.TIMEOUT, ProviderHttp.FailureKind.SERVER,
-      ProviderHttp.FailureKind.INVALID_RESPONSE, ProviderHttp.FailureKind.TOO_LARGE -> ProviderCircuit.Outcome.Failure
-      ProviderHttp.FailureKind.INVALID_REQUEST, ProviderHttp.FailureKind.CANCELLED -> ProviderCircuit.Outcome.Neutral
-    }
+    // The shared table (docs/MODELOS-IA.md, «Respaldo y plazos»), with this breaker's own windows.
+    val outcome = com.example.ai.AiCircuitPolicy.outcome(com.example.ai.AiCircuitPolicy.Service.TRANSCRIPTION,
+      failure?.let { com.example.ai.AiFailure.of(it) }, retryAfterMillis, recoveryMillis, quotaMillis, unavailableMillis)
     val opened = circuit.complete(attempt, outcome)
     when (failure) {
       null -> { lastFailure = null; rejectedKey = null }

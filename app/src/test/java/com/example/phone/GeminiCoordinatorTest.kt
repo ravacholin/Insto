@@ -556,6 +556,40 @@ class GeminiCoordinatorTest {
     assertEquals(HealthCode.BUDGET_EXHAUSTED, (result as InterpretationResult.Failure).healthCode())
   }
 
+  @Test fun aBudgetAlmostSpentByDecisionsStartsNoFallback() = runTest {
+    var fallbackCalls = 0
+    val router = HybridPhoneRouter({ true }, DecisionClassifier {
+      delay(3_900)
+      throw DecisionException("falló", GeminiFailureKind.SERVER)
+    })
+    val coordinator = GeminiCoordinator(router, StructuredCommandExtractor { error("No primary extraction") },
+      fallback = StructuredCommandExtractor { fallbackCalls++; listOf(PhoneCommand.Timer(600)) },
+      budgetClock = { testScheduler.currentTime })
+    val deadline = com.example.ai.AiDeadline(com.example.ai.AiBudgets.Kind.COMMAND, 4_200) { testScheduler.currentTime }
+    val result = withContext(deadline) { coordinator.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct) }
+    // 300 ms left: a call that cannot finish is not sent.
+    assertEquals(0, fallbackCalls)
+    assertEquals(HealthCode.BUDGET_EXHAUSTED, (result as InterpretationResult.Failure).healthCode())
+    assertEquals(3_900L, currentTime)
+  }
+
+  @Test fun theFallbackGetsWhatIsLeftNotAWindowOfItsOwn() = runTest {
+    var fallbackStarted = -1L
+    val router = HybridPhoneRouter({ true }, DecisionClassifier {
+      delay(3_000)
+      throw DecisionException("falló", GeminiFailureKind.SERVER)
+    })
+    val coordinator = GeminiCoordinator(router, StructuredCommandExtractor { error("No primary extraction") },
+      fallback = StructuredCommandExtractor { fallbackStarted = testScheduler.currentTime; awaitCancellation() },
+      budgetClock = { testScheduler.currentTime })
+    val deadline = com.example.ai.AiDeadline(com.example.ai.AiBudgets.Kind.COMMAND, 7_000) { testScheduler.currentTime }
+    val result = withContext(deadline) { coordinator.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct) }
+    assertEquals(3_000L, fallbackStarted)
+    // The fallback's own 6 s would have ended at 9 s: it had the 4 s left of the request instead.
+    assertEquals(7_000L, currentTime)
+    assertEquals(GeminiFailureKind.TIMEOUT, (result as InterpretationResult.Failure).kind)
+  }
+
   @Test fun aProviderTimeoutInsideDecisionsLeavesTimeForTheFallback() = runTest {
     var fallbackCalls = 0
     val router = HybridPhoneRouter({ true }, DecisionClassifier {

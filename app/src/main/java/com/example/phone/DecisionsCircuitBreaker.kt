@@ -33,12 +33,9 @@ class DecisionsCircuitBreaker(
 
   internal fun abandon(attempt: CircuitAttempt) = circuit.abandon(attempt)
 
-  private fun outcome(failure: GeminiFailureKind?, retryAfterMillis: Long? = null): ProviderCircuit.Outcome = when (failure) {
-    GeminiFailureKind.QUOTA -> ProviderCircuit.Outcome.Open(retryAfterMillis ?: quotaRecoveryMillis)
-    GeminiFailureKind.UNAVAILABLE -> ProviderCircuit.Outcome.Open(recoveryMillis)
-    GeminiFailureKind.NETWORK, GeminiFailureKind.SERVER, GeminiFailureKind.TIMEOUT,
-    GeminiFailureKind.INVALID_RESPONSE -> ProviderCircuit.Outcome.Failure
-    // As before: an answer that is not an outage (authentication, a bad request) closes the circuit.
-    else -> ProviderCircuit.Outcome.Success
-  }
+  // The shared table ([com.example.ai.AiCircuitPolicy]): an answer that is not an outage (authentication, a bad
+  // request) closes this circuit, as it always did.
+  private fun outcome(failure: GeminiFailureKind?, retryAfterMillis: Long? = null): ProviderCircuit.Outcome =
+    com.example.ai.AiCircuitPolicy.outcome(com.example.ai.AiCircuitPolicy.Service.DECISIONS,
+      failure?.let { com.example.ai.AiFailure.of(it) }, retryAfterMillis, recoveryMillis, quotaRecoveryMillis)
 }
