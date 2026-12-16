@@ -73,15 +73,22 @@ object ExternalChoices {
 /**
  * Delivery policy for external destinations only; local actions keep [DecisionsPolicy]. When Gemini Decisions chooses
  * ChatGPT or the agent, the request goes there without another step: the person asked not to confirm a destination the
- * classifier already chose. Only a choice without a destination (ambiguous, unsupported, a local intent) asks which
- * one. The panel still applies settings, the transcription and the destination's availability ([ExternalDelivery]).
+ * classifier already chose. The one exception is a choice Decisions itself is unsure of: below the line where a phone
+ * action would be kept instead of verified ([DecisionsPolicy.belowVerification], .85), the destination is suggested
+ * and confirmed with one touch. No new threshold: the line is the one already calibrated for local actions, and since
+ * the probabilities add up to one it also covers near ties (a runner-up above .15). Conditions do not count here: they
+ * only hold phone actions ([RequestSafetyPolicy]). A choice without a destination (ambiguous, unsupported, a local
+ * intent) asks which one. Explicit, learned and local-rule destinations never reach this policy. The panel still
+ * applies settings, the transcription and the destination's availability ([ExternalDelivery]).
  */
-class ExternalRoutingPolicy {
+class ExternalRoutingPolicy(private val policy: DecisionsPolicy = DecisionsPolicy()) {
   data class Verdict(val mode: DeliveryMode, val reason: ExternalReason)
 
-  fun decide(decision: SemanticDecision): Verdict =
-    if (ExternalChoices.destination(decision.choice) == null) Verdict(DeliveryMode.CHOOSE, ExternalReason.AMBIGUOUS)
-    else Verdict(DeliveryMode.AUTO, ExternalReason.CLASSIFIED)
+  fun decide(decision: SemanticDecision): Verdict = when {
+    ExternalChoices.destination(decision.choice) == null -> Verdict(DeliveryMode.CHOOSE, ExternalReason.AMBIGUOUS)
+    policy.belowVerification(decision) -> Verdict(DeliveryMode.CONFIRM, ExternalReason.LOW_CONFIDENCE)
+    else -> Verdict(DeliveryMode.AUTO, ExternalReason.CLASSIFIED)
+  }
 }
 
 /**

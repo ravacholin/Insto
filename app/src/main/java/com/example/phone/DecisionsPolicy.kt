@@ -25,6 +25,13 @@ class DecisionsPolicy(
     }
   }
 
+  /**
+   * Whether Decisions' choice falls below the band in which a local action is still worth verifying: the point where
+   * the coordinator keeps a phone action instead of acting. [ExternalRoutingPolicy] uses the same line for destinations.
+   */
+  internal fun belowVerification(decision: SemanticDecision): Boolean =
+    minOf(decision.probability, decision.confidence) < verificationThreshold
+
   internal fun hasAffirmativeSafety(decision: SemanticDecision): Boolean =
     decision.unconditional >= HIGH && decision.safetyConfidence >= HIGH
 

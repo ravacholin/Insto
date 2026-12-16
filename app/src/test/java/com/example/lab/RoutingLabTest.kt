@@ -212,6 +212,38 @@ class RoutingLabTest {
     val report = DecisionsModelComparison.text(listOf(good, bad))
     assertTrue(report.contains("negaciones que actuarían: ${bad.negationTotal}/${bad.negationTotal}"))
     assertFalse(corpus.any { report.contains(it.text) })
+    // Right answers at full confidence are delivered the same way by both policies.
+    assertEquals(good.deliveryBefore, good.deliveryAfter)
+    assertEquals(0, good.deliveryAfter.autoWrong + good.deliveryAfter.confirmed)
+    assertTrue(report.contains("política anterior") && report.contains("política actual"))
+  }
+
+  @Test fun theComparisonShowsWhatTheDestinationPolicyChanges() = runBlocking {
+    // A scripted classifier (a fixture, not a measurement): sure and right on queries, unsure and wrong on tasks,
+    // unsure and right on conditions, and it sends the ambiguous ones to ChatGPT with confidence.
+    val corpus = DecisionsModelComparison.CORPUS
+    val scripted = DecisionsModelComparison.Model("guion") { text ->
+      val case = corpus.first { it.text == text }
+      DecisionsModelComparison.Classified(when (case.group) {
+        DecisionsModelComparison.Group.DELEGATED -> SemanticDecision("general_query", .6, .6, .99, .99, .4)
+        DecisionsModelComparison.Group.CONDITION -> SemanticDecision(case.choice, .7, .7, .5, .9, .3)
+        DecisionsModelComparison.Group.AMBIGUOUS -> SemanticDecision("general_query", .97, .97, .99, .99, .03)
+        else -> SemanticDecision(case.choice, .99, .99, .99, .99, .01)
+      })
+    }
+    val (summary) = DecisionsModelComparison(listOf(scripted)).run(corpus) { 0L }
+    val delegated = corpus.count { it.group == DecisionsModelComparison.Group.DELEGATED }
+    val conditions = corpus.count { it.group == DecisionsModelComparison.Group.CONDITION }
+    val ambiguous = corpus.count { it.group == DecisionsModelComparison.Group.AMBIGUOUS }
+    // Before: every external choice left unasked, the unsure wrong tasks included.
+    assertEquals(0, summary.deliveryBefore.confirmed)
+    assertEquals(delegated + ambiguous, summary.deliveryBefore.autoWrong)
+    // Now the unsure ones are asked (conditions too, which were right), and a confident mistake still goes through:
+    // the policy cannot see an error the classifier is sure of. That is what the real comparison has to measure.
+    assertEquals(ambiguous, summary.deliveryAfter.autoWrong)
+    assertEquals(delegated + conditions, summary.deliveryAfter.confirmed)
+    assertEquals(conditions, summary.deliveryAfter.confirmedRight)
+    assertEquals(summary.deliveryBefore.auto, summary.deliveryAfter.auto + summary.deliveryAfter.confirmed)
   }
 
   @Test fun theComparisonDisclosesItsRequestsAndPinsEachModel() {

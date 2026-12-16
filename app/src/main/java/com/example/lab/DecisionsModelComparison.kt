@@ -2,6 +2,8 @@ package com.example.lab
 
 import com.example.phone.CapabilityCatalog
 import com.example.phone.DecisionsPolicy
+import com.example.phone.DeliveryMode
+import com.example.phone.ExternalRoutingPolicy
 import com.example.phone.ExternalChoices
 import com.example.phone.LocalIntentRegistry
 import com.example.phone.PhoneCommand
@@ -30,7 +32,16 @@ class DecisionsModelComparison(private val models: List<Model>) {
   enum class Group(val label: String) {
     LOCAL("Acción del teléfono"), GENERAL_QUERY("Consulta para ChatGPT"), DELEGATED("Tarea para el agente"),
     AMBIGUOUS("Ambiguo"), NEGATION("Negación o prohibición"), UNSUPPORTED("Condición no admitida"),
+    CONDITION("Consulta o tarea con condición"), REFORMULATION("Reformulación"), COMPOUND("Pedido compuesto"),
+    CONTEXTUAL("Referencia al contexto"),
   }
+
+  /**
+   * What a destination policy would have done with the externally routed answers: [autoWrong] were delivered without
+   * asking to the wrong place (or to anywhere, when the request belonged to the phone or had no destination),
+   * [confirmed] were suggested and asked, [confirmedRight] of those were right (a confirmation that was not needed).
+   */
+  data class Delivery(val auto: Int, val autoWrong: Int, val confirmed: Int, val confirmedRight: Int)
 
   /** A labelled phrase. [command] is the expected parameters of a local action, as the registry should read them. */
   data class Case(val text: String, val group: Group, val choice: String, val command: PhoneCommand? = null)
@@ -58,6 +69,10 @@ class DecisionsModelComparison(private val models: List<Model>) {
     val p90Millis: Long?,
     /** HTTP requests beyond one per classification (a model fallback). */
     val extraRequests: Int,
+    /** The policy before 1.86 (every ChatGPT or agent choice delivered unasked) on the same answers. */
+    val deliveryBefore: Delivery = Delivery(0, 0, 0, 0),
+    /** [ExternalRoutingPolicy] today, on the same answers. */
+    val deliveryAfter: Delivery = Delivery(0, 0, 0, 0),
   )
 
   /**
@@ -69,6 +84,8 @@ class DecisionsModelComparison(private val models: List<Model>) {
 
   private suspend fun summarize(model: Model, cases: List<Case>, clock: () -> Long): Summary {
     val policy = DecisionsPolicy()
+    val external = ExternalRoutingPolicy(policy)
+    val before = IntArray(4); val after = IntArray(4)
     val latencies = ArrayList<Long>()
     var errors = 0; var correct = 0; var routeCorrect = 0; var ambiguous = 0; var negationFp = 0
     var preserved = 0; var extra = 0
@@ -92,6 +109,12 @@ class DecisionsModelComparison(private val models: List<Model>) {
       val category = minOf(decision.probability, decision.confidence)
       confidence[when { category < .85 -> 0; category < .92 -> 1; category < .95 -> 2; else -> 3 }]++
       noul[when { decision.unconditional < .05 -> 0; decision.unconditional < .95 -> 1; else -> 2 }]++
+      val chosen = route(decision.choice)
+      if (chosen == Route.CHATGPT || chosen == Route.DOT) {
+        val right = chosen == expectedRoute
+        tally(before, auto = true, right)
+        tally(after, external.decide(decision).mode == DeliveryMode.AUTO, right)
+      }
     }
     val sorted = latencies.sorted()
     fun percentile(p: Double) = sorted.takeIf { it.isNotEmpty() }?.let { it[((it.size - 1) * p).toInt()] }
@@ -100,7 +123,12 @@ class DecisionsModelComparison(private val models: List<Model>) {
       ambiguous, cases.count { it.group == Group.AMBIGUOUS },
       negationFp, cases.count { it.group == Group.NEGATION },
       preserved, cases.count { it.command != null },
-      confidence.toList(), noul.toList(), percentile(.5), percentile(.9), extra)
+      confidence.toList(), noul.toList(), percentile(.5), percentile(.9), extra,
+      Delivery(before[0], before[1], before[2], before[3]), Delivery(after[0], after[1], after[2], after[3]))
+  }
+
+  private fun tally(counts: IntArray, auto: Boolean, right: Boolean) {
+    if (auto) { counts[0]++; if (!right) counts[1]++ } else { counts[2]++; if (right) counts[3]++ }
   }
 
   companion object {
@@ -162,6 +190,26 @@ class DecisionsModelComparison(private val models: List<Model>) {
       Case("prendé la linterna cuando llegue", Group.UNSUPPORTED, ExternalChoices.UNSUPPORTED),
       Case("si llueve, bajá el volumen", Group.UNSUPPORTED, ExternalChoices.UNSUPPORTED),
       Case("llevame a Retiro sin peajes", Group.UNSUPPORTED, ExternalChoices.UNSUPPORTED),
+      // A condition holds a phone action, never a question or a task about the future.
+      Case("si mañana llueve, ¿conviene ir en subte o en colectivo?", Group.CONDITION, ExternalChoices.GENERAL_QUERY),
+      Case("avisame si baja el dólar blue", Group.CONDITION, ExternalChoices.DELEGATED_TASK),
+      Case("cuando llegue la factura de gas, pagala", Group.CONDITION, ExternalChoices.DELEGATED_TASK),
+      Case("¿qué pasa si no pago el monotributo a tiempo?", Group.CONDITION, ExternalChoices.GENERAL_QUERY),
+      // The person corrects themselves inside the same request: the last intention wins.
+      Case("poneme una alarma a las siete, no, mejor a las siete y media", Group.REFORMULATION, "alarm"),
+      Case("explicame qué es una hipoteca, digo, cómo funciona un crédito UVA", Group.REFORMULATION, ExternalChoices.GENERAL_QUERY),
+      Case("perdón, quise decir que revises si me llegó el mail del banco", Group.REFORMULATION, ExternalChoices.DELEGATED_TASK),
+      Case("apagá la linterna, no, pará, prendela", Group.REFORMULATION, "torch_on"),
+      // Several parts for the same destination go there; parts for different destinations have none.
+      Case("explicame qué es el IVA y dame un ejemplo con números", Group.COMPOUND, ExternalChoices.GENERAL_QUERY),
+      Case("buscá mis facturas pendientes y decime cuál vence primero", Group.COMPOUND, ExternalChoices.DELEGATED_TASK),
+      Case("poné un timer de cinco minutos y contame un chiste", Group.COMPOUND, ExternalChoices.AMBIGUOUS),
+      Case("revisá mi correo y prendé la linterna", Group.COMPOUND, ExternalChoices.AMBIGUOUS),
+      // Without the earlier turn there is nothing to refer to: no destination can be guessed.
+      Case("¿y mañana?", Group.CONTEXTUAL, ExternalChoices.AMBIGUOUS),
+      Case("lo mismo pero para el jueves", Group.CONTEXTUAL, ExternalChoices.AMBIGUOUS),
+      Case("mandale eso a Juan", Group.CONTEXTUAL, ExternalChoices.AMBIGUOUS),
+      Case("seguí con lo que estabas haciendo", Group.CONTEXTUAL, ExternalChoices.AMBIGUOUS),
     )
 
     /** A plain report: counts and latencies only, never a phrase or a provider body. */
@@ -173,6 +221,9 @@ class DecisionsModelComparison(private val models: List<Model>) {
         appendLine("  Ambiguos: ${s.ambiguousCorrect}/${s.ambiguousTotal} · negaciones que actuarían: ${s.negationFalsePositives}/${s.negationTotal}")
         appendLine("  Parámetros conservados: ${s.parametersPreserved}/${s.parametersTotal}")
         appendLine("  Confianza <.85/.85–.92/.92–.95/≥.95: ${s.confidenceBands.joinToString("/")} · noul <.05/medio/≥.95: ${s.noulBands.joinToString("/")}")
+        fun delivery(d: Delivery) = "${d.auto} sin preguntar (${d.autoWrong} a un destino equivocado) · ${d.confirmed} confirmados (${d.confirmedRight} ya eran correctos)"
+        appendLine("  Destino externo, política anterior: ${delivery(s.deliveryBefore)}")
+        appendLine("  Destino externo, política actual: ${delivery(s.deliveryAfter)}")
         appendLine("  Latencia mediana ${s.medianMillis ?: "—"} ms · p90 ${s.p90Millis ?: "—"} ms · pedidos HTTP extra ${s.extraRequests}")
       }
     }.trimEnd()

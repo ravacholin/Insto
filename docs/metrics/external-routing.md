@@ -29,8 +29,10 @@ grep -o 'EXTERNAL_ROUTING[^<]*' app/build/test-results/testDebugUnitTest/TEST-co
 
 ## Umbrales
 
-Desde #294, `ExternalRoutingPolicy` no usa umbrales: una elección de `general_query` o `delegated_task` es `AUTO`.
-Lo que protege es la seguridad semántica (`RequestSafetyPolicy`, negaciones de destino), no la confianza. Para evaluar
+Desde #294 hasta la consolidación de IA, `ExternalRoutingPolicy` no usaba umbrales. Desde el PR 3 usa uno solo, el
+de verificación de `DecisionsPolicy` (0,85): por debajo, el destino se sugiere y se confirma; desde ahí, `AUTO`. Lo
+que protege sigue siendo la seguridad semántica (`RequestSafetyPolicy`, negaciones de destino), no la confianza.
+Evaluación y lo que falta medir: [`ai-consolidation.md`](ai-consolidation.md), PR 3. Para evaluar
 la precisión hace falta, en el Centro de salud, la proporción de entregas automáticas corregidas (`ROUTE_CORRECTED`
 y `ROUTE_POST_CORRECTION` frente a `ROUTE_AUTO`). Pendiente: no hay todavía datos de uso real.
 

@@ -79,9 +79,15 @@ clasificación inexistente nunca es `AUTO`.
 ## Política de confianza
 
 `ExternalRoutingPolicy` (solo destinos externos; las acciones locales siguen con `DecisionsPolicy`). Si Decisions
-elige `general_query` o `delegated_task`, el pedido va a ChatGPT o al agente sin confirmación (`AUTO`), sea cual sea
-la probabilidad: el dueño pidió no confirmar un destino que el clasificador ya eligió. Solo una elección sin destino
-(`ambiguous`, `unsupported`) pide elegir (`CHOOSE`). El panel sigue aplicando los ajustes de enrutamiento automático,
+elige `general_query` o `delegated_task` con confianza (mínimo de probabilidad y confianza declarada) de al menos
+0,85, el pedido va a ChatGPT o al agente sin confirmación (`AUTO`): el dueño pidió no confirmar un destino que el
+clasificador ya eligió. Por debajo de 0,85, la línea en la que una acción del teléfono ya no se verifica sino que se
+conserva (`DecisionsPolicy.belowVerification`), Decisions mismo duda: el destino se sugiere y se confirma con un toque
+(`CONFIRM`, `LOW_CONFIDENCE`). No es un umbral nuevo y se mueve junto con el de las acciones locales; como las
+probabilidades suman uno, también cubre los empates (un segundo candidato por encima de 0,15). La probabilidad de
+condición no cuenta para destinos externos: una condición solo retiene acciones del teléfono (`RequestSafetyPolicy`).
+Los destinos explícitos, aprendidos, corregidos y por regla local nunca pasan por esta política. Solo una elección sin
+destino (`ambiguous`, `unsupported`) pide elegir (`CHOOSE`). El panel sigue aplicando los ajustes de enrutamiento automático,
 el reconocimiento local, el dictado y la disponibilidad del destino (`ExternalDelivery`). Respaldo, cortes de
 circuito y presupuestos son los de siempre; no hay segunda llamada sistemática a Decisions.
 
@@ -170,10 +176,10 @@ Sin modelos, servicios, APIs ni dependencias nuevas, y sin una segunda llamada s
 
 ### Seguridad semántica y negaciones de destino
 
-Con `gemini-decision-2` esto no cambia: una clasificación externa de baja confianza se sigue entregando en `AUTO` (ver
-[`releases/migracion-gemini-decision-2.md`](releases/migracion-gemini-decision-2.md)).
+Desde la consolidación de IA (PR 3), una clasificación externa por debajo de 0,85 se confirma en vez de entregarse
+(ver «Política de confianza» y [`metrics/ai-consolidation.md`](metrics/ai-consolidation.md)).
 
-La confianza del clasificador no decide la seguridad: `AUTO` sigue sin umbral (como en 1.83.0 tras #294) y lo que
+La confianza del clasificador no decide la seguridad: solo separa una entrega directa de una sugerencia, y lo que
 protege es `RequestSafetyPolicy` y las negaciones. `DestinationCues.reply` lee las respuestas a la tarjeta y
 `DestinationCues.mentions` cada mención de destino con su negación (`no`, `nunca`, `jamás`, `ni`, `tampoco`); «mejor»,
 «sino», «pero», «entonces», «y» y la puntuación cortan la negación. Solo se acepta una respuesta formada por palabras

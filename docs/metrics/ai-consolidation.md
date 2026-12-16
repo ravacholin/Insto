@@ -80,3 +80,55 @@ siempre (`reliability-before-after.md`).
 | Sin elección, varios pasos, borrador o workflow | 12 997 | 12 997 |
 
 Los tokens reales y la latencia de Groq con el prompt reducido quedan por medir con una clave real.
+
+## PR 3: calibración de Decisions y enrutamiento externo
+
+**Qué cambió.** `ExternalRoutingPolicy` entregaba sin preguntar cualquier elección de ChatGPT o del agente, aunque
+Decisions mismo dudara. Ahora usa la línea ya calibrada de `DecisionsPolicy` (0,85, `belowVerification`), sin números
+nuevos:
+
+| Confianza de Decisions (mín. de probabilidad y confianza) | Antes | Ahora |
+| --- | --- | --- |
+| ≥ 0,85 | `AUTO` | `AUTO` (sin cambios: no se agregan confirmaciones en la banda que una acción local verifica) |
+| < 0,85 (incluye empates entre ChatGPT y el agente) | `AUTO` | `CONFIRM` con el destino sugerido (`LOW_CONFIDENCE`) |
+| `ambiguous`, `unsupported` | `CHOOSE` | `CHOOSE` |
+
+Una condición no frena una consulta ni una tarea (sí una acción del teléfono). Los destinos explícitos, el selector
+manual, las correcciones aprendidas, las preferencias autorizadas y las reglas locales no consultan a Decisions ni a
+esta política (`ExternalRoutingFlowTest`, `CorrectionPrecedenceTest`). Por qué 0,85 y no 0,95 (el umbral de la
+política anterior a #294): entre 0,85 y 0,95 una acción local se verifica con Groq. En destinos externos no hay
+verificador, y el dueño pidió no confirmar un destino ya elegido. Pedir confirmación ahí volvería a lo que #294 quitó.
+
+**Arnés de interpretación** (`InterpretationRoutingMetricsTest`, mismo corpus y latencias simuladas): todas las filas
+quedan **idénticas** a las del PR 2. Por ejemplo, `healthy/when_degraded` da 88/91 correctas, 0 incorrectas, 0,244
+llamadas por pedido y p50/p90/p95 con proveedor de 1100/1600/1600 ms. El oráculo de ese arnés responde con confianza
+alta, así que la política no interviene. Tampoco agrega llamadas: decide con la respuesta que ya llegó.
+
+**Laboratorio** (`DecisionsModelComparison`). Al corpus de 36 frases rioplatenses se suman 16 en cuatro grupos nuevos:
+
+- consultas y tareas con condición: «avisame si baja el dólar blue»;
+- reformulaciones dentro del mismo pedido: «poneme una alarma a las siete, no, mejor a las siete y media»;
+- pedidos compuestos para uno o dos destinos;
+- referencias al contexto sin turno previo: «lo mismo pero para el jueves».
+
+En total son 52 frases. El informe agrega, por modelo, qué habría hecho cada política con las mismas respuestas:
+entregas sin preguntar, cuántas a un destino equivocado y cuántas confirmaciones de más. `RoutingLabTest` lo
+comprueba con un clasificador **guionado**, que es un fixture y no una medición. Con ese guion, la política nueva
+convierte en confirmación las 5 tareas mal clasificadas con duda, y 4 de las confirmaciones habrían sido correctas.
+Un error con confianza alta pasa igual: ninguna política basada en la confianza lo ve.
+
+**Correcciones aprendidas.** Se resuelven antes que Decisions y no dependen de un modelo: no entran en la comparación
+por modelo. Sus pruebas deterministas siguen pasando sin cambios.
+
+**Pendiente de medir con credenciales reales.** No hay cifras de Decision 1 contra Decision 2 en este documento.
+Hay que correr Ajustes → Laboratorio → «Comparar modelos de Decisions», que hace 104 pedidos. Hay que registrar acá:
+
+- categoría y destino correctos por grupo;
+- negaciones que actuarían y parámetros conservados;
+- bandas de confianza;
+- la fila «Destino externo» de cada política;
+- mediana y p90.
+
+Con esos datos se decide si 0,85 sobra o falta en destinos externos. En el teléfono, la proporción de entregas
+automáticas corregidas (`ROUTE_CORRECTED` y `ROUTE_POST_CORRECTION` frente a `ROUTE_AUTO`) dirá si bajaron los
+errores de destino. Ninguna de las dos cosas se midió todavía.

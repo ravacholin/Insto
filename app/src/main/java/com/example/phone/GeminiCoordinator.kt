@@ -48,8 +48,8 @@ class GeminiCoordinator(
   private val onTerminal: (InterpretationResult, Long) -> Unit = { _, _ -> },
   /** Local rules ([LocalRules]): only the ACTIVE ones resolve a request here; SHADOW ones are compared elsewhere. */
   private val localRules: List<LocalRules.Rule>? = null,
-  /** Thresholds for ChatGPT and the Dot; local actions keep [DecisionsPolicy]. */
-  private val externalPolicy: ExternalRoutingPolicy = ExternalRoutingPolicy(),
+  /** Delivery of ChatGPT and the Dot; by default on the router's own [DecisionsPolicy], one set of thresholds. */
+  externalPolicy: ExternalRoutingPolicy? = null,
   /**
    * A destination the person authorized for this exact request ([DestinationPreferences]): consulted after learned
    * phrases and rules, before any provider. It never overrides a safety refusal, a local action or an explicit address.
@@ -70,6 +70,8 @@ class GeminiCoordinator(
    */
   private val directAlternative: () -> Boolean = { false },
 ) {
+  private val externalPolicy: ExternalRoutingPolicy = externalPolicy ?: ExternalRoutingPolicy(router.policy)
+
   /** Without [localRules], the registry with the rules the person activated in the Centro de salud ([ActivatedRules]). */
   private val activeRules: List<LocalRules.Rule>
     get() = (localRules ?: ActivatedRules.effective()).filter { it.state == LocalRules.State.ACTIVE }

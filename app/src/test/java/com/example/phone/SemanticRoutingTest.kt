@@ -121,14 +121,20 @@ class SemanticRoutingTest {
 
   @Test fun aDestinationDecisionsChoseIsDeliveredWithoutConfirming() = runTest {
     val text = "Buscá una receta de okonomiyaki"
-    // The owner asked not to confirm a destination Decisions already chose, whatever its probability.
-    for (oracle in listOf(Oracle("general_query", .97), Oracle("general_query", .9), Oracle("general_query", .8),
+    // The owner asked not to confirm a destination Decisions already chose: from the line where a phone action would
+    // be verified (.85) up, it goes unasked, whatever the condition probability.
+    for (oracle in listOf(Oracle("general_query", .97), Oracle("general_query", .9), Oracle("general_query", .85),
       Oracle("general_query", .99, runnerUp = .6), Oracle("general_query", .99, unconditional = .5))) {
       val result = route(text, oracle) as InterpretationResult.External
       assertEquals(Destination.CHATGPT, result.destination)
       assertEquals(DeliveryMode.AUTO, result.mode)
       assertEquals(ExternalReason.CLASSIFIED, result.reason)
     }
+    // Below it Decisions is unsure: the destination is suggested and confirmed with one touch, never dropped.
+    val unsure = route(text, Oracle("general_query", .8)) as InterpretationResult.External
+    assertEquals(Destination.CHATGPT, unsure.destination)
+    assertEquals(DeliveryMode.CONFIRM, unsure.mode)
+    assertEquals(ExternalReason.LOW_CONFIDENCE, unsure.reason)
   }
 
   @Test fun aTechnicalFailureNeverDeliversAndAPhoneRequestIsNeverOffered() = runTest {
