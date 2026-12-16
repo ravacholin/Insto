@@ -22,7 +22,10 @@ class ContextExtractionClient(
   private val key: () -> String?,
   private val transport: Interceptor? = null,
   private val clock: () -> Long = System::currentTimeMillis,
-  private val timeoutMillis: Long = 10_000,
+  /** The most one model may take; null: the whole budget of the content ([com.example.ai.AiBudgets.context]). */
+  private val timeoutMillis: Long? = null,
+  /** Monotonic milliseconds for the request's budget; tests pass a virtual one. */
+  private val monotonic: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
   /** Recent extractions by content digest: the same content never calls twice. In memory only. */
   private val cache = object : LinkedHashMap<String, Pair<Long, List<ContextEntity>>>(16, 0.75f, true) {
@@ -65,17 +68,27 @@ class ContextExtractionClient(
     var answered: com.example.ai.AiStep? = null
     var firstError: Exception? = null
     var body: String? = null
-    for (step in steps) {
+    // An image gets more time than a text; both models share it (docs/MODELOS-IA.md, «Respaldo y plazos»).
+    val deadline = com.example.ai.AiBudgets.context(image != null, monotonic)
+    for ((index, step) in steps.withIndex()) {
+      // Both models are Gemini: only a model Google rejected by name is worth a second call. A key, a quota, the
+      // connection or the time would fail the same way.
+      val failed = firstError
+      if (failed != null && !com.example.ai.AiRecoveryPolicy.allowsNext(failed, steps[index - 1].model.provider, step.model.provider)) break
+      val millis = try { deadline.attempt(timeoutMillis ?: deadline.totalMillis, successors = steps.size - 1 - index) }
+        catch (_: com.example.ai.AiBudgetExhausted) { break }
       try {
-        body = GeminiTransport.post(key, request(text, image, now, zone, step.reasoning?.id ?: "minimal").toString(),
-          "https://generativelanguage.googleapis.com/v1beta/models/${step.model.id}:generateContent",
-          transport, timeoutMillis, model = step.model.id)
+        body = kotlinx.coroutines.withContext(deadline) {
+          GeminiTransport.post(key, request(text, image, now, zone, step.reasoning?.id ?: "minimal").toString(),
+            "https://generativelanguage.googleapis.com/v1beta/models/${step.model.id}:generateContent",
+            transport, millis, model = step.model.id)
+        }
         answered = step
         break
       } catch (cancelled: kotlinx.coroutines.CancellationException) {
         throw cancelled
       } catch (error: Exception) {
-        if (firstError == null) firstError = error
+        firstError = error
       }
     }
     if (body == null || answered == null) {

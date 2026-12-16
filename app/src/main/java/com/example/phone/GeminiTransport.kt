@@ -60,6 +60,10 @@ internal object GeminiTransport {
       Provider.GEMINI -> mapOf("x-goog-api-key" to token)
       Provider.GROQ -> mapOf("Authorization" to "Bearer $token")
     }
+    // The request's whole budget (com.example.ai.AiDeadline): a call that cannot finish in what is left is not sent.
+    val deadline = com.example.ai.AiDeadline.current()
+    if (deadline != null && deadline.remaining() < com.example.ai.AiBudgets.MIN_ATTEMPT_MILLIS) throw DecisionException(
+      "Se agotó el tiempo del pedido. El pedido se conserva.", GeminiFailureKind.TIMEOUT, HealthCode.BUDGET_EXHAUSTED)
     val circuit = if (transport == null || circuits !== quotas) circuits.circuit(provider, model ?: url, token) else null
     val attempt = circuit?.acquire()
     if (circuit != null && attempt == null) throw DecisionException(
@@ -72,7 +76,8 @@ internal object GeminiTransport {
       override fun isOneShot() = true
       override fun writeTo(sink: BufferedSink) { sink.write(requestBytes) }
     }
-    val limit = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, timeoutMillis) } ?: timeoutMillis
+    val limit = (currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, timeoutMillis) } ?: timeoutMillis)
+      .let { deadline?.let { d -> minOf(it, d.remaining()) } ?: it }
     fun complete(outcome: ProviderCircuit.Outcome) {
       if (attempt != null) circuit?.complete(attempt, outcome)
     }
@@ -121,19 +126,11 @@ internal object GeminiTransport {
       val classified = error as? DecisionException ?: failure(service, ProviderHttp.classify(error)).let { failure ->
         ProviderHttp.networkHealth(error, exchange)?.let { DecisionException(failure.message ?: service, failure.kind, it) } ?: failure
       }
-      val groq = provider == Provider.GROQ
-      val outcome = when (classified.kind) {
-        GeminiFailureKind.QUOTA -> ProviderCircuit.Outcome.Open(classified.retryAfterMillis ?: 60_000L)
-        GeminiFailureKind.AUTH -> if (groq) ProviderCircuit.Outcome.Open(5 * 60_000L) else ProviderCircuit.Outcome.Neutral
-        GeminiFailureKind.UNAVAILABLE -> if (groq) ProviderCircuit.Outcome.Open(60_000L) else ProviderCircuit.Outcome.Neutral
-        GeminiFailureKind.NETWORK, GeminiFailureKind.TIMEOUT, GeminiFailureKind.SERVER -> when {
-          !groq -> ProviderCircuit.Outcome.Neutral
-          classified.retryAfterMillis != null -> ProviderCircuit.Outcome.Open(checkNotNull(classified.retryAfterMillis))
-          else -> ProviderCircuit.Outcome.Failure
-        }
-        else -> ProviderCircuit.Outcome.Neutral
-      }
-      complete(outcome)
+      // The shared table ([com.example.ai.AiCircuitPolicy]): Groq's chat circuit counts outages, Gemini's only quotas.
+      val service = if (provider == Provider.GROQ) com.example.ai.AiCircuitPolicy.Service.GROQ_CHAT
+        else com.example.ai.AiCircuitPolicy.Service.GEMINI_CHAT
+      complete(com.example.ai.AiCircuitPolicy.outcome(service,
+        com.example.ai.AiFailure.of(classified.kind, classified.operationalCode), classified.retryAfterMillis))
       throw classified
     } finally {
       if (attempt != null) circuit?.abandon(attempt)

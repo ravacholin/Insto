@@ -18,13 +18,11 @@ import kotlinx.coroutines.withTimeout
  * which the local recognizer would not fix.
  */
 object TranscriptionFallbackPolicy {
-  fun eligible(error: Throwable): Boolean = when (error) {
-    is TimeoutCancellationException -> true
-    is CancellationException -> false
-    is TranscriptionException -> !error.doubtful && !error.audioRejected &&
-      error.failureKind != ProviderHttp.FailureKind.INVALID_REQUEST && error.failureKind != ProviderHttp.FailureKind.CANCELLED
-    else -> true
-  }
+  fun eligible(error: Throwable): Boolean = usable(error) &&
+    com.example.ai.AiRecoveryPolicy.allowsNext(error, com.example.ai.AiProvider.GROQ, com.example.ai.AiProvider.PHONE)
+
+  /** The recognizer's own particularities, before the shared table: a doubtful answer or a rejected recording stays. */
+  private fun usable(error: Throwable): Boolean = error !is TranscriptionException || !error.doubtful && !error.audioRejected
 
   /** The [ProviderHttp.FailureKind] a Groq failure counts as, for the circuit and the metrics. */
   internal fun kindOf(error: Throwable): ProviderHttp.FailureKind = when (error) {
@@ -54,9 +52,8 @@ object TranscriptionFallbackPolicy {
    * recording: everything [eligible] accepts, plus a request this provider rejected as such (400, or the audio over its
    * own inline limit), which another API may accept. Never a doubtful answer, a rejected recording or a cancellation.
    */
-  fun eligibleForNextRemote(error: Throwable): Boolean = eligible(error) ||
-    error is TranscriptionException && !error.doubtful && !error.audioRejected &&
-    error.failureKind == ProviderHttp.FailureKind.INVALID_REQUEST
+  fun eligibleForNextRemote(error: Throwable): Boolean = usable(error) &&
+    com.example.ai.AiRecoveryPolicy.allowsNext(error, com.example.ai.AiProvider.GEMINI, com.example.ai.AiProvider.GROQ)
 
   /**
    * How long the first provider of a longer chain (Gemini Transcribe 1) may take: [PRIMARY_FLOOR_MILLIS] plus

@@ -94,6 +94,63 @@ Verificado el 16/12/2026 en la documentación oficial (aistudio.google.com/docs/
   no envía, no guarda nada y no cuenta en el Centro de salud. La voz se prueba en el Centro de salud, que ya tiene sus
   propias pruebas.
 
+## Respaldo y plazos
+
+Una sola política decide qué hacer cuando un modelo falla: `ai/AiRecovery.kt`. La usan Decisions, la extracción de
+parámetros, la verificación y la interpretación alternativa de Groq, la reescritura de dictados, la lectura de
+contexto e imágenes y la transcripción.
+
+**Categorías.** Cada error de un proveedor cae en una sola (`AiFailure`): clave o acceso, cuota, conexión, tiempo de
+espera, modelo inexistente, formato inválido, generación interrumpida, rechazo semántico, solicitud rechazada,
+problema del servicio, pedido inválido, desactivado, suspendido por el circuito, presupuesto agotado y cancelado.
+
+**Cuándo responde el respaldo** (`AiRecoveryPolicy.allowsNext`):
+
+| Siguiente modelo | Se consulta después de |
+| --- | --- |
+| Del **mismo proveedor** | Solo un modelo inexistente: el proveedor rechazó ese modelo por su nombre. La clave, la cuota, la conexión, el tiempo y los 5xx no están probados como causas de un solo modelo, así que repetir la llamada con la misma clave solo repetiría la falla. |
+| De **otro proveedor** | Cualquier falla técnica: tiene su propia clave, su propio servidor y sus propios límites. |
+| **Del teléfono** (Vosk) | Cualquier falla técnica, salvo una solicitud que el proveedor rechazó como tal, que el reconocedor local no arreglaría. |
+
+Nunca después de una cancelación, un rechazo semántico (una verificación que dice «no», una propuesta que las
+comprobaciones locales rechazan), un pedido inválido o un presupuesto agotado.
+
+**Qué queda si nadie responde** (`AiRecoveryPolicy.disposition`): ante una cuota o un circuito abierto, **esperar**.
+El pedido se conserva y nada se reintenta solo. Ante un rechazo semántico o un pedido inválido, **pedir una
+aclaración**. Ante cualquier otra falla, **conservar el pedido** para reintentarlo o decidir a mano. Nunca se entrega a
+ningún destino por una falla técnica.
+
+**Circuitos.** Siguen siendo los mismos (`DecisionsCircuitBreaker`, los de modelo de `GeminiTransport` y los de
+transcripción). Ahora leen una sola tabla, `AiCircuitPolicy`, que conserva a propósito las diferencias de cada
+servicio:
+
+- Decisions se cierra ante una respuesta que no es una caída, como una clave rechazada. El panel informa ese error; no
+  queda oculto tras una suspensión.
+- Los circuitos de Gemini en el transporte solo se abren por cuota. Sus caídas las cuenta el circuito de Decisions,
+  que también observa la extracción, así que una sola falla nunca abre dos circuitos.
+- El de Groq se abre ante una clave rechazada (5 min) y un modelo que no sirve (1 min). Las fallas de red, tiempo y
+  5xx cuentan para abrirlo después de dos seguidas, o lo abren por el `Retry-After` que mandó el proveedor.
+- Transcripción mantiene abierta una clave rechazada hasta que cambia la clave, y no cuenta una solicitud rechazada.
+
+**Presupuesto de extremo a extremo** (`AiDeadline`, `AiBudgets`). Cada pedido tiene un plazo total que viaja en su
+corrutina. Todos los modelos de todas las etapas lo comparten: el respaldo usa **lo que queda**, nunca una ventana
+nueva completa. Si queda menos de medio segundo, no se manda ninguna llamada que no podría terminar. Con más de un
+modelo posible, el primero puede usar como mucho el 60 % de lo que queda, para que el respaldo tenga tiempo real.
+
+| Tipo de pedido | Presupuesto total |
+| --- | --- |
+| Orden (clasificación, verificación, extracción, interpretación alternativa) | 12 s, como antes |
+| Reescritura de un dictado | 24 s + 0,8 s por cada 1000 caracteres, hasta 40 s, para todos los modelos juntos (antes eran 20 s por modelo: hasta 40 s también con un texto corto) |
+| Lectura de un texto compartido | 12 s (antes, 10 s por modelo) |
+| Lectura de una imagen | 20 s (antes, 10 s por modelo, igual que un texto) |
+| Transcripción | El presupuesto de cadena que ya aplicaba Transcripción: escala con la duración del audio |
+
+La cancelación sigue siendo la de la corrutina del pedido. Una respuesta que llega después de una cancelación o del
+fin del plazo se descarta (`ensureActive` en cada etapa) y nunca cuenta como falla del proveedor.
+
+**En el centro de modelos.** Debajo de la cadena configurada, cada función con respaldo dice cuándo se consulta ese
+respaldo, con la misma regla que aplica el cliente.
+
 ## Guardado, actualización y respaldo
 
 - Se guarda en el DataStore del asistente, clave `ai_models`: JSON con ids estables, perfil y elecciones manuales.

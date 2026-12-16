@@ -61,6 +61,8 @@ class GeminiCoordinator(
    * reading (precedence 4), so a deliberate correction never loses to the reading it corrects.
    */
   private val lookupCorrection: suspend (InterpretationRequest) -> LearnedCorrection? = { null },
+  /** Monotonic milliseconds of the request's budget ([com.example.ai.AiDeadline]); tests pass the virtual clock. */
+  private val budgetClock: () -> Long = { System.nanoTime() / 1_000_000 },
 ) {
   /** Without [localRules], the registry with the rules the person activated in the Centro de salud ([ActivatedRules]). */
   private val activeRules: List<LocalRules.Rule>
@@ -268,8 +270,10 @@ class GeminiCoordinator(
     if (request.modelInput().length > 16000) return unavailableRoute(request, local,
       GeminiFailureKind.INVALID_REQUEST, "El pedido o su contexto es demasiado largo. Se conserva para editarlo.")
     try {
-      // Each stage gets what is left of the global deadline, never a fixed limit that outlives it.
-      return withTimeoutOrNull(TOTAL_MILLIS) {
+      // Each stage gets what is left of the global deadline, never a fixed limit that outlives it: the deadline travels
+      // in the context (com.example.ai.AiDeadline), so every provider call and every fallback sees what is left.
+      val deadline = currentCoroutineContext()[com.example.ai.AiDeadline] ?: com.example.ai.AiBudgets.command(budgetClock)
+      return withContext(deadline) { withTimeoutOrNull(deadline.remaining()) {
         if (request.draft != null || directSequence || isSingleNewTurn && (
             local is PhoneRoute.Unsupported && local.recoverable ||
               local is PhoneRoute.Clarify && request.sourceContext != null
@@ -388,7 +392,7 @@ class GeminiCoordinator(
         }
       }
       ?: unavailableRoute(request, local, InterpretationResult.Failure(
-        GeminiFailureKind.TIMEOUT, "Se agotó el presupuesto de interpretación. El pedido se conserva.", HealthCode.BUDGET_EXHAUSTED.name))
+        GeminiFailureKind.TIMEOUT, "Se agotó el presupuesto de interpretación. El pedido se conserva.", HealthCode.BUDGET_EXHAUSTED.name)) }
     } catch (_: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
       return unavailableRoute(request, local, GeminiFailureKind.TIMEOUT, "La interpretación tardó demasiado. Reintentá el pedido.")
@@ -458,8 +462,6 @@ class GeminiCoordinator(
   companion object {
     /** A request the phone cannot resolve by itself, while a local transcription has no Internet. */
     const val OFFLINE_MESSAGE = "Para eso hace falta Internet. El audio se conserva para reintentar."
-    /** The whole interpretation with providers, from the first request to the last answer. */
-    private const val TOTAL_MILLIS = 12_000L
     private val legacyAgentAddress = Regex("^instinct\\b")
     const val MIXED_MESSAGE = "El pedido mezcla una acción del teléfono con una consulta o una tarea. No se ejecutó ni se " +
       "envió nada: pedilo en dos partes."
@@ -628,7 +630,10 @@ class GeminiCoordinator(
     } catch (_: Exception) {
       InterpretationResult.Failure(GeminiFailureKind.INVALID_RESPONSE, "Gemini devolvió datos inválidos.")
     }
-    extractionHealth.record((proposal as? InterpretationResult.Failure)?.kind)
+    // A budget spent by earlier stages says nothing about Gemini's health.
+    (proposal as? InterpretationResult.Failure).let { failed ->
+      if (failed?.healthCode() != HealthCode.BUDGET_EXHAUSTED) extractionHealth.record(failed?.kind)
+    }
     val result = validateProposal(request, local, steps, proposal, choice)
     if (result is InterpretationResult.Failure) {
       if (allowFallback && fallback != null &&
@@ -677,6 +682,11 @@ class GeminiCoordinator(
     speculative: Speculative? = null, choice: String? = null,
   ): InterpretationResult {
     val provider = fallback ?: return unavailableRoute(request, local, failure)
+    // The shared recovery policy (com.example.ai.AiRecoveryPolicy): Groq answers what Gemini could not, except a
+    // cancellation, a semantic refusal, an invalid request or a budget already spent, which a second call never fixes.
+    if (speculative == null && !com.example.ai.AiRecoveryPolicy.allowsNext(
+        com.example.ai.AiFailure.of(failure.kind, failure.healthCode()), com.example.ai.AiProvider.GEMINI, com.example.ai.AiProvider.GROQ))
+      return unavailableRoute(request, local, failure)
     // «Interpretación alternativa» off in this profile (docs/MODELOS-IA.md): the first failure stands, nothing is sent.
     if (com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.ALTERNATIVE).steps.isEmpty())
       return unavailableRoute(request, local, failure)
@@ -845,9 +855,14 @@ internal class ProviderStageLimit(val millis: Long) : kotlin.coroutines.Abstract
   companion object Key : kotlin.coroutines.CoroutineContext.Key<ProviderStageLimit>
 }
 
-private suspend fun <T> providerStage(millis: Long, block: suspend () -> T): T? =
+private suspend fun <T> providerStage(millis: Long, block: suspend () -> T): T? {
+  // Never longer than what is left of the request (com.example.ai.AiDeadline); a stage that cannot finish is not started.
+  val limit = com.example.ai.AiDeadline.cap(millis)
+  if (limit < com.example.ai.AiBudgets.MIN_ATTEMPT_MILLIS) throw DecisionException(
+    "Se agotó el presupuesto de interpretación. El pedido se conserva.", GeminiFailureKind.TIMEOUT, HealthCode.BUDGET_EXHAUSTED)
   // Give the transport time to classify its own timeout before the stage cancels it.
-  withTimeoutOrNull(millis) { withContext(ProviderStageLimit(millis - 50)) { block() } }
+  return withTimeoutOrNull(limit) { withContext(ProviderStageLimit(limit - 50)) { block() } }
+}
 
 /** Patterns used inside functions, compiled once instead of on every call. */
 private object GeminiCoordinatorPatterns {
