@@ -124,8 +124,9 @@ object CapabilityCatalog {
       ?: (PhoneCommandCodec.encode(command).getString("type") == choice)
   }
 
-  fun commandSchema(partial: Boolean = false): JSONObject {
-    val variants = specs.values.flatMap { spec -> when (spec.type) {
+  /** [types]: only those command types (a narrowed proposal for a choice already known); null: the whole catalogue. */
+  fun commandSchema(partial: Boolean = false, types: Set<String>? = null): JSONObject {
+    val variants = specs.values.filter { types == null || it.type in types }.flatMap { spec -> when (spec.type) {
       "volume" -> listOf(
         spec.copy(fields = spec.fields + ("operation" to text("UP", "DOWN"))),
         spec.copy(fields = spec.fields + ("operation" to text("SET")), required = spec.required + "percent"))

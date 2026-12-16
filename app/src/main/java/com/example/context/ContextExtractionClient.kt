@@ -59,7 +59,7 @@ class ContextExtractionClient(
       return Outcome.Found(it, reused = true)
     }
     // The center (docs/MODELOS-IA.md): which Gemini model reads it, and whether a second one may; read per call.
-    val plan = com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.CONTEXT)
+    val plan = com.example.ai.AiModelCenter.requestPlan(com.example.ai.AiFunction.CONTEXT)
     val steps = plan.steps.filter { it.model.provider == com.example.ai.AiProvider.GEMINI }
     if (steps.isEmpty()) return Outcome.Failed(plan.unavailable ?: "La lectura con IA está desactivada.")
     if (!budget(now)) return Outcome.Failed("Ya usé hoy las lecturas con Gemini previstas para lo compartido.")

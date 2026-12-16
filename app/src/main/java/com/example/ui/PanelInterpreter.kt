@@ -59,7 +59,15 @@ internal class PanelInterpreter(
     operationalContext = context, parseWithShortcuts = parser::parse, resolveShortcutWithDecisions = ::resolveShortcut,
     online = online, speculationGate = gate, onTerminal = { result, duration -> GeminiDiagnostics.routerResult(result, duration) },
     lookupDestination = { request -> destinations.lookup(request.text) },
-    lookupCorrection = { request -> com.example.data.RoutingLearningCoordinator.correctionFor(request, learned, destinations) })
+    lookupCorrection = { request -> com.example.data.RoutingLearningCoordinator.correctionFor(request, learned, destinations) },
+    // Gemini off or without a key while classification is remote in this profile and Groq has its key: GPT-OSS 20B
+    // interprets directly (docs/MODELOS-IA.md, «Independencia entre proveedores»). A classification set to the
+    // phone's rules by hand is a choice, not an outage: then nothing changes.
+    directAlternative = {
+      !GeminiSettings(app).isEnabled() &&
+        com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.CLASSIFICATION).remote &&
+        runCatching { GroqKeyStore(app).readValue() }.getOrNull() != null
+    })
   private val outcomes = AiOutcomeTracker()
   private var patternExample: Pair<InterpretationRequest, PhoneCommand>? = null
   var preview: InterpretationRequest? = null
