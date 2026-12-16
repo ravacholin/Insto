@@ -48,8 +48,8 @@ class GeminiCoordinator(
   private val onTerminal: (InterpretationResult, Long) -> Unit = { _, _ -> },
   /** Local rules ([LocalRules]): only the ACTIVE ones resolve a request here; SHADOW ones are compared elsewhere. */
   private val localRules: List<LocalRules.Rule>? = null,
-  /** Thresholds for ChatGPT and the Dot; local actions keep [DecisionsPolicy]. */
-  private val externalPolicy: ExternalRoutingPolicy = ExternalRoutingPolicy(),
+  /** Delivery of ChatGPT and the Dot; by default on the router's own [DecisionsPolicy], one set of thresholds. */
+  externalPolicy: ExternalRoutingPolicy? = null,
   /**
    * A destination the person authorized for this exact request ([DestinationPreferences]): consulted after learned
    * phrases and rules, before any provider. It never overrides a safety refusal, a local action or an explicit address.
@@ -63,7 +63,15 @@ class GeminiCoordinator(
   private val lookupCorrection: suspend (InterpretationRequest) -> LearnedCorrection? = { null },
   /** Monotonic milliseconds of the request's budget ([com.example.ai.AiDeadline]); tests pass the virtual clock. */
   private val budgetClock: () -> Long = { System.nanoTime() / 1_000_000 },
+  /**
+   * Gemini cannot classify now (no usable key, or paused) while the alternative interpretation can: a request the
+   * phone did not resolve goes to it directly, in one call, instead of ending unclassified. False keeps Decisions as
+   * the only classifier (tests, the lab, a classification the person set to the phone's rules).
+   */
+  private val directAlternative: () -> Boolean = { false },
 ) {
+  private val externalPolicy: ExternalRoutingPolicy = externalPolicy ?: ExternalRoutingPolicy(router.policy)
+
   /** Without [localRules], the registry with the rules the person activated in the Centro de salud ([ActivatedRules]). */
   private val activeRules: List<LocalRules.Rule>
     get() = (localRules ?: ActivatedRules.effective()).filter { it.state == LocalRules.State.ACTIVE }
@@ -123,7 +131,9 @@ class GeminiCoordinator(
     val providersBefore = timings?.providerMillis() ?: 0L
     try {
       val fallbackTiming = FallbackTiming()
-      val proposal = withContext(fallbackTiming) { interpretUnchecked(request, local, stage) }
+      // Every stage of this request plans with the configuration in force now (com.example.ai.AiRequestConfig).
+      val config = currentCoroutineContext()[com.example.ai.AiRequestConfig] ?: com.example.ai.AiModelCenter.snapshot()
+      val proposal = withContext(fallbackTiming + config) { interpretUnchecked(request, local, stage) }
       val result = SemanticCommandGuard.review(request, proposal)
       currentCoroutineContext().ensureActive()
       fallbackTiming.millis?.let { GeminiDiagnostics.observe("ai.fallback", GeminiDiagnostics.resultCode(result), it) }
@@ -251,7 +261,12 @@ class GeminiCoordinator(
           ShortcutResolver.CONTEXT)
       }
     }
-    if (!router.needsDecision(request.text, local)) return when (local) {
+    // Precedence 3 without Gemini: the alternative interpretation answers directly, never after a foreseeable failure.
+    val alternativeOnly = !router.isEnabled() && fallback != null && local != PhoneRoute.Cancel &&
+      (local == PhoneRoute.Instinct || local is PhoneRoute.Unsupported && local.recoverable ||
+        request.draft != null && local !is PhoneRoute.Local) &&
+      com.example.ai.AiModelCenter.requestPlan(com.example.ai.AiFunction.ALTERNATIVE).steps.isNotEmpty() && directAlternative()
+    if (!alternativeOnly && !router.needsDecision(request.text, local)) return when (local) {
       is PhoneRoute.Local -> if (isSingleNewTurn) InterpretationResult.Direct(local.command)
         else InterpretationResult.Rejected("No pude interpretar todos los pasos del pedido")
       PhoneRoute.Instinct -> when {
@@ -274,6 +289,9 @@ class GeminiCoordinator(
       // in the context (com.example.ai.AiDeadline), so every provider call and every fallback sees what is left.
       val deadline = currentCoroutineContext()[com.example.ai.AiDeadline] ?: com.example.ai.AiBudgets.command(budgetClock)
       return withContext(deadline) { withTimeoutOrNull(deadline.remaining()) {
+        if (alternativeOnly) return@withTimeoutOrNull interpretWithFallback(request, local, steps, stage, InterpretationResult.Failure(
+          GeminiFailureKind.UNAVAILABLE, "Gemini no está disponible para interpretar. El pedido se conserva.", HealthCode.DISABLED.name),
+          direct = true)
         if (request.draft != null || directSequence || isSingleNewTurn && (
             local is PhoneRoute.Unsupported && local.recoverable ||
               local is PhoneRoute.Clarify && request.sourceContext != null
@@ -680,6 +698,8 @@ class GeminiCoordinator(
     request: InterpretationRequest, local: PhoneRoute, steps: List<String>,
     stage: (String) -> Unit, failure: InterpretationResult.Failure,
     speculative: Speculative? = null, choice: String? = null,
+    /** Gemini was not asked at all ([directAlternative]): the alternative is the first provider, not a recovery. */
+    direct: Boolean = false,
   ): InterpretationResult {
     val provider = fallback ?: return unavailableRoute(request, local, failure)
     // The shared recovery policy (com.example.ai.AiRecoveryPolicy): Groq answers what Gemini could not, except a
@@ -688,14 +708,17 @@ class GeminiCoordinator(
         com.example.ai.AiFailure.of(failure.kind, failure.healthCode()), com.example.ai.AiProvider.GEMINI, com.example.ai.AiProvider.GROQ))
       return unavailableRoute(request, local, failure)
     // «Interpretación alternativa» off in this profile (docs/MODELOS-IA.md): the first failure stands, nothing is sent.
-    if (com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.ALTERNATIVE).steps.isEmpty())
+    if (com.example.ai.AiModelCenter.requestPlan(com.example.ai.AiFunction.ALTERNATIVE).steps.isEmpty())
       return unavailableRoute(request, local, failure)
-    stage("Gemini no completó la interpretación. Probando con Groq")
-    GeminiDiagnostics.fallback()
+    stage(if (direct) "Interpretando con Groq" else "Gemini no completó la interpretación. Probando con Groq")
+    if (direct) LocalCounters.add(LocalCounters.Key.ROUTE_ALTERNATIVE_DIRECT) else GeminiDiagnostics.fallback()
     val started = System.nanoTime()
     val result = try {
       timedStage(InterpretationStage.FALLBACK) {
-        speculative?.await() ?: extract(request, provider, fallback = true, timeout = 6_000)
+        // A choice Decisions already made narrows the alternative's schema (GroqIntentVerifier.extractionPrompt).
+        speculative?.await() ?: withContext(choice?.let(::ExpectedChoice) ?: kotlin.coroutines.EmptyCoroutineContext) {
+          extract(request, provider, fallback = true, timeout = 6_000)
+        }
       }
     } catch (error: CancellationException) {
       throw error

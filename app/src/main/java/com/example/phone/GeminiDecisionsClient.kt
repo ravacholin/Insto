@@ -34,13 +34,13 @@ class GeminiDecisionsClient internal constructor(
    * The models of the center (docs/MODELOS-IA.md), read on every call; null keeps [mode]'s plan (tests, the lab). An
    * empty list means classification does not use Decisions in this profile: nothing is sent.
    */
-  private val models: (() -> List<String>)? = null,
+  private val models: ((com.example.ai.AiModelConfig) -> List<String>)? = null,
 ) : DecisionClassifier {
   constructor(
     key: () -> String?,
     transport: Interceptor? = null,
     mode: () -> DecisionsModelMode = { DecisionsModelMode.AUTO },
-    models: (() -> List<String>)? = null,
+    models: ((com.example.ai.AiModelConfig) -> List<String>)? = null,
   ) : this(key, transport, mode, null, DecisionsModels.availability, models)
 
   override suspend fun classify(text: String): SemanticDecision = classifyDetailed(text).decision
@@ -59,8 +59,8 @@ class GeminiDecisionsClient internal constructor(
    * confidence: the thresholds decide what to do with it.
    */
   private suspend fun ask(request: (String) -> JSONObject, allowed: Set<String>): DecisionsAnswer {
-    val plan = pinned?.let(::listOf) ?: models?.invoke() ?: DecisionsModels.plan(mode())
-    if (plan.isEmpty()) throw com.example.ai.AiModelCenter.disabled(com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.CLASSIFICATION))
+    val plan = pinned?.let(::listOf) ?: models?.invoke(com.example.ai.AiModelCenter.requestConfig()) ?: DecisionsModels.plan(mode())
+    if (plan.isEmpty()) throw com.example.ai.AiModelCenter.disabled(com.example.ai.AiModelCenter.requestPlan(com.example.ai.AiFunction.CLASSIFICATION))
     val budget = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, DecisionsModels.BUDGET_MILLIS) }
       ?: DecisionsModels.BUDGET_MILLIS
     val started = System.nanoTime()

@@ -91,6 +91,7 @@ object LocalCounters {
     ROUTE_FOLLOW_UP_ANSWERED("route.follow_up_answered", "Consultas sobre el último pedido respondidas en el teléfono"),
     ROUTE_PATTERN_SAVED("route.pattern_saved", "Patrones de destino guardados con autorización"),
     ROUTE_SPECULATION_SKIPPED("route.speculation_skipped", "Extracciones especulativas evitadas en pedidos claramente externos"),
+    ROUTE_ALTERNATIVE_DIRECT("route.alternative_direct", "Pedidos interpretados por Groq sin Gemini disponible"),
     // 1.85.0 (docs/APRENDIZAJE.md): learning and correcting interpretations. Counts only, never the texts.
     LEARNING_SAVED("learning.saved", "Correcciones de interpretación guardadas desde Aprendizaje"),
     LEARNING_APPLIED("learning.applied", "Pedidos resueltos por una corrección guardada"),

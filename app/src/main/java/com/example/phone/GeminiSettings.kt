@@ -52,7 +52,7 @@ class GeminiSettings internal constructor(directory: File, private val keys: Gro
    */
   fun decisionsClient(): GeminiDecisionsClient =
     GeminiDecisionsClient(::readKey, mode = { runCatching { decisionsMode() }.getOrDefault(DecisionsModelMode.AUTO) },
-      models = { com.example.ai.AiModelCenter.decisionsModels(runCatching { decisionsMode() }.getOrDefault(DecisionsModelMode.AUTO)) })
+      models = { config -> com.example.ai.AiModelCenter.decisionsModels(runCatching { decisionsMode() }.getOrDefault(DecisionsModelMode.AUTO), config) })
   /** Saves a restored key keeping the restored switch, unlike [saveKey], which turns Decisions on. */
   fun restoreKey(value: String) = changing { keys.save(value) }
 
