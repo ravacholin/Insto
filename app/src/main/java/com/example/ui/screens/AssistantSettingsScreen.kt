@@ -277,6 +277,10 @@ internal fun AssistantSettingsScreen(
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         CustomVocabularySection()
       },
+      // Modelos de IA (docs/MODELOS-IA.md): profile, models per function and their diagnostics; never in the pill.
+      SettingsEntry("ai_models", "Modelos de IA", "Perfil: ${prefs.aiModels.profile.label}") {
+        AiModelCenterSection(prefs)
+      },
       SettingsEntry("answers", "Respuestas y sugerencias",
         "Voz: ${prefs.answerSpeech.label.lowercase()} · Sugerencias: " + if (prefs.habitSuggestions) "activas" else "desactivadas") {
         AnswerHabitSettingsSection(prefs)

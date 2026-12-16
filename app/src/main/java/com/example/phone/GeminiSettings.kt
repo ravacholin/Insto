@@ -51,7 +51,8 @@ class GeminiSettings internal constructor(directory: File, private val keys: Gro
    * mode, both read on every call, so a manual rollback applies to the next request without restarting anything.
    */
   fun decisionsClient(): GeminiDecisionsClient =
-    GeminiDecisionsClient(::readKey, mode = { runCatching { decisionsMode() }.getOrDefault(DecisionsModelMode.AUTO) })
+    GeminiDecisionsClient(::readKey, mode = { runCatching { decisionsMode() }.getOrDefault(DecisionsModelMode.AUTO) },
+      models = { com.example.ai.AiModelCenter.decisionsModels(runCatching { decisionsMode() }.getOrDefault(DecisionsModelMode.AUTO)) })
   /** Saves a restored key keeping the restored switch, unlike [saveKey], which turns Decisions on. */
   fun restoreKey(value: String) = changing { keys.save(value) }
 

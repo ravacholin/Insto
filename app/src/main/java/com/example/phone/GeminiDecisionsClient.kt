@@ -30,12 +30,18 @@ class GeminiDecisionsClient internal constructor(
   private val mode: () -> DecisionsModelMode,
   private val pinned: String?,
   private val availability: DecisionsModels.Availability,
+  /**
+   * The models of the center (docs/MODELOS-IA.md), read on every call; null keeps [mode]'s plan (tests, the lab). An
+   * empty list means classification does not use Decisions in this profile: nothing is sent.
+   */
+  private val models: (() -> List<String>)? = null,
 ) : DecisionClassifier {
   constructor(
     key: () -> String?,
     transport: Interceptor? = null,
     mode: () -> DecisionsModelMode = { DecisionsModelMode.AUTO },
-  ) : this(key, transport, mode, null, DecisionsModels.availability)
+    models: (() -> List<String>)? = null,
+  ) : this(key, transport, mode, null, DecisionsModels.availability, models)
 
   override suspend fun classify(text: String): SemanticDecision = classifyDetailed(text).decision
 
@@ -53,7 +59,8 @@ class GeminiDecisionsClient internal constructor(
    * confidence: the thresholds decide what to do with it.
    */
   private suspend fun ask(request: (String) -> JSONObject, allowed: Set<String>): DecisionsAnswer {
-    val plan = pinned?.let(::listOf) ?: DecisionsModels.plan(mode())
+    val plan = pinned?.let(::listOf) ?: models?.invoke() ?: DecisionsModels.plan(mode())
+    if (plan.isEmpty()) throw com.example.ai.AiModelCenter.disabled(com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.CLASSIFICATION))
     val budget = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, DecisionsModels.BUDGET_MILLIS) }
       ?: DecisionsModels.BUDGET_MILLIS
     val started = System.nanoTime()
@@ -84,6 +91,7 @@ class GeminiDecisionsClient internal constructor(
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Success)
         return DecisionsAnswer(decision, model, fallback, requests, elapsed()).also {
           GeminiDiagnostics.decisionsAnswered(model, it.millis, fallback)
+          if (pinned == null) com.example.ai.AiFunctionStats.answered(com.example.ai.AiFunction.CLASSIFICATION, model, it.millis, fallback?.label)
         }
       } catch (_: GeminiTransport.ModelUnavailable) {
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Open(DecisionsModels.MODEL_RECOVERY_MILLIS))
@@ -94,6 +102,7 @@ class GeminiDecisionsClient internal constructor(
       } catch (error: Exception) {
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Neutral)
         (error as? DecisionException)?.let { GeminiDiagnostics.decisionsFailure(it.kind) }
+        if (pinned == null) com.example.ai.AiFunctionStats.failed(com.example.ai.AiFunction.CLASSIFICATION)
         throw error
       } finally {
         if (attempt != null) circuit.abandon(attempt)

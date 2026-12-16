@@ -298,6 +298,8 @@ internal object ProviderHttp {
     exchange: Exchange? = null,
     read: (Int, (String) -> String?, () -> InputStream) -> T,
   ): T {
+    // Every upload to an AI provider passes here: «Solo local» (docs/MODELOS-IA.md) stops it before any byte leaves.
+    com.example.ai.AiModelCenter.requireRemote()
     val request = Request.Builder().url(url).post(body)
       .tag(Limits::class.java, limits)
       .tag(Exchange::class.java, exchange)

@@ -4,7 +4,6 @@ import com.example.phone.DecisionException
 import com.example.phone.GeminiFailureKind
 import com.example.phone.GeminiTransport
 import com.example.phone.HealthCode
-import com.example.phone.StructuredCommandClient
 import kotlinx.coroutines.CancellationException
 import okhttp3.Interceptor
 import org.json.JSONArray
@@ -37,35 +36,46 @@ class DictationRewriter(
     if (source.isEmpty()) return Outcome.Failed(EMPTY_TEXT)
     if (order.isEmpty()) return Outcome.Failed(EMPTY_INSTRUCTION)
     if (source.length > MAX_TEXT || order.length > MAX_INSTRUCTION) return Outcome.Failed(TOO_LONG)
-    val gemini = try {
-      return Outcome.Done(gemini(source, order), GeminiTransport.Provider.GEMINI.label)
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (error: Exception) {
-      error
+    // The center (docs/MODELOS-IA.md): Gemini then Groq unless the person chose otherwise; read per call.
+    val plan = com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.REWRITE)
+    if (plan.steps.isEmpty()) return Outcome.Failed(
+      "No se pudo trabajar el texto con IA. " + (plan.unavailable ?: "La reescritura está desactivada."))
+    val errors = mutableListOf<Pair<com.example.ai.AiStep, Exception>>()
+    val started = System.nanoTime()
+    for (step in plan.steps) {
+      try {
+        val done = when (step.model.provider) {
+          com.example.ai.AiProvider.GEMINI -> Outcome.Done(gemini(source, order, step), GeminiTransport.Provider.GEMINI.label)
+          com.example.ai.AiProvider.GROQ -> Outcome.Done(groq(source, order, step), GeminiTransport.Provider.GROQ.label)
+          com.example.ai.AiProvider.PHONE -> continue
+        }
+        com.example.ai.AiFunctionStats.answered(com.example.ai.AiFunction.REWRITE, step.model.id,
+          (System.nanoTime() - started) / 1_000_000,
+          errors.firstOrNull()?.let { (failed, error) -> "${failed.model.label}: ${error.message ?: "sin respuesta"}" })
+        return done
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        errors += step to error
+      }
     }
-    val groq = try {
-      return Outcome.Done(groq(source, order), GeminiTransport.Provider.GROQ.label)
-    } catch (cancelled: CancellationException) {
-      throw cancelled
-    } catch (error: Exception) {
-      error
-    }
-    return Outcome.Failed(failure(gemini, groq))
+    com.example.ai.AiFunctionStats.failed(com.example.ai.AiFunction.REWRITE)
+    val first = errors.firstOrNull()?.second ?: DecisionException(INVALID, GeminiFailureKind.INVALID_RESPONSE)
+    return Outcome.Failed(failure(first, errors.getOrNull(1)?.second ?: first))
   }
 
-  private suspend fun gemini(text: String, instruction: String): String {
-    val model = StructuredCommandClient.PRIMARY_MODEL
-    val body = GeminiTransport.post(geminiKey, geminiRequest(text, instruction).toString(),
+  private suspend fun gemini(text: String, instruction: String, step: com.example.ai.AiStep): String {
+    val model = step.model.id
+    val body = GeminiTransport.post(geminiKey, geminiRequest(text, instruction, step.reasoning?.id ?: "minimal").toString(),
       "https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent",
       geminiTransport, timeoutMillis, model = model)
     return parseGemini(body)
   }
 
-  private suspend fun groq(text: String, instruction: String): String {
-    val body = groqRequest(text, instruction)
+  private suspend fun groq(text: String, instruction: String, step: com.example.ai.AiStep): String {
+    val body = groqRequest(text, instruction, step.model.id, step.reasoning?.id ?: "low")
     val response = GeminiTransport.post(groqKey, body.toString(), "https://api.groq.com/openai/v1/chat/completions",
-      groqTransport, timeoutMillis, GeminiTransport.Provider.GROQ, model = GROQ_MODEL)
+      groqTransport, timeoutMillis, GeminiTransport.Provider.GROQ, model = step.model.id)
     return parseGroq(response)
   }
 
@@ -73,7 +83,8 @@ class DictationRewriter(
     const val TIMEOUT_MILLIS = 20_000L
     const val MAX_TEXT = 20_000
     const val MAX_INSTRUCTION = 500
-    const val GROQ_MODEL = "openai/gpt-oss-20b"
+    /** The recommended Groq model of the center, for tests and fixtures. */
+    val GROQ_MODEL = com.example.ai.AiModelCatalog.GPT_OSS_20B.id
     const val EMPTY_TEXT = "No hay texto para trabajar."
     const val EMPTY_INSTRUCTION = "Escribí qué querés hacer con el texto."
     const val TOO_LONG = "El texto es demasiado largo para trabajarlo con IA."
@@ -89,17 +100,17 @@ class DictationRewriter(
     internal fun userContent(text: String, instruction: String): String =
       JSONObject().put("instruction", instruction).put("text", text).toString()
 
-    internal fun geminiRequest(text: String, instruction: String): JSONObject = JSONObject()
+    internal fun geminiRequest(text: String, instruction: String, thinkingLevel: String = "minimal"): JSONObject = JSONObject()
       .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", SYSTEM))))
       .put("contents", JSONArray().put(JSONObject().put("role", "user")
         .put("parts", JSONArray().put(JSONObject().put("text", userContent(text, instruction))))))
       .put("generationConfig", JSONObject().put("maxOutputTokens", 8192)
-        .put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal")))
+        .put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel)))
 
-    internal fun groqRequest(text: String, instruction: String): JSONObject = JSONObject()
-      .put("model", GROQ_MODEL)
+    internal fun groqRequest(text: String, instruction: String, model: String = GROQ_MODEL, effort: String = "low"): JSONObject = JSONObject()
+      .put("model", model)
       .put("temperature", 0.2)
-      .put("reasoning_effort", "low")
+      .put("reasoning_effort", effort)
       .put("max_completion_tokens", 8192)
       .put("include_reasoning", false)
       .put("messages", JSONArray()

@@ -117,6 +117,8 @@ data class AssistantPreferences(
   val groqLanguageAuto: Boolean = false,
   /** Ajustes → Voz e IA → Transcripción: Gemini Transcribe 1 (default, then Groq), Groq Whisper or local only. */
   val transcriptionProvider: com.example.speech.TranscriptionProvider = com.example.speech.TranscriptionProvider.DEFAULT,
+  /** Ajustes › Voz e IA › Modelos de IA (docs/MODELOS-IA.md): the profile and the manual choice of each function. */
+  val aiModels: com.example.ai.AiModelConfig = com.example.ai.AiModelConfig(),
   /** «Transcripción anticipada»: upload the utterance during a pause, before the end of the trailing silence. */
   val earlyTranscriptionEnabled: Boolean = true,
   val openKeyboardWithAssistant: Boolean = true,
@@ -135,4 +137,12 @@ data class AssistantPreferences(
   val followUpListening: com.example.phone.FollowUpMode = com.example.phone.FollowUpMode.PRIVATE,
   /** «Mantener para confirmar llamadas, mensajes y borrados» (1.49.0): [com.example.phone.ConfirmHoldPolicy]. */
   val confirmHold: Boolean = true,
-)
+) {
+  /** What the panel uses under the profile of Modelos de IA: the stored recognizer only in Personalizado. */
+  val effectiveTranscriptionProvider: com.example.speech.TranscriptionProvider
+    get() = com.example.ai.AiSpeech.provider(aiModels, transcriptionProvider)
+  val effectiveWhisperModel: com.example.speech.GroqWhisperModel
+    get() = com.example.ai.AiSpeech.whisper(aiModels, groqWhisperModel)
+  val effectiveLocalFallback: Boolean
+    get() = com.example.ai.AiSpeech.localFallback(aiModels, localTranscriptionFallbackEnabled)
+}

@@ -23,7 +23,12 @@ class GroqIntentVerifier(
   /** Test seam replacing the network; production uses the shared transport. */
   private val transport: Interceptor? = null,
 ) : IntentVerifier, StructuredCommandExtractor {
-  private val model = "openai/gpt-oss-20b"
+  /** The Groq model and reasoning of [function] in the center (docs/MODELOS-IA.md), read per call. */
+  private fun step(function: com.example.ai.AiFunction): com.example.ai.AiStep {
+    val plan = com.example.ai.AiModelCenter.plan(function)
+    return plan.steps.firstOrNull { it.model.provider == com.example.ai.AiProvider.GROQ }
+      ?: throw com.example.ai.AiModelCenter.disabled(plan)
+  }
   private val registry = LocalIntentRegistry.default
   private val registryOnlyIntents by lazy {
     registry.definitions.filter {
@@ -40,8 +45,12 @@ class GroqIntentVerifier(
       Categoría: $criterion
     """.trimIndent()
     return try {
+      // Inside the try: a verification that cannot run is a failed one, never a confirmed one.
+      val step = step(com.example.ai.AiFunction.VERIFICATION)
       GeminiDiagnostics.measure("ai.groq_verify") {
-        val answer = JSONObject(complete(instruction, request.modelInput(), 1500, 192, verificationFormat))
+        val answer = JSONObject(stats(com.example.ai.AiFunction.VERIFICATION, step) {
+          complete(instruction, request.modelInput(), 1500, 192, verificationFormat, step)
+        })
         require(answer.length() == 1)
         when (answer.opt("confirmed")) {
           true -> VerificationResult.Confirmed
@@ -75,9 +84,12 @@ class GroqIntentVerifier(
       si todos sus parámetros se pueden leer del turno o si corresponde pedir un dato. Usá solo estos ID:
       ${JSONObject(registryOnlyIntents)}
     """.trimIndent()
+    val step = step(com.example.ai.AiFunction.ALTERNATIVE)
     return GeminiDiagnostics.measure("ai.groq_extraction") {
       try {
-        val proposal = JSONObject(complete(instructions, input, 6000, 2560, jsonObjectFormat))
+        val proposal = JSONObject(stats(com.example.ai.AiFunction.ALTERNATIVE, step) {
+          complete(instructions, input, 6000, 2560, jsonObjectFormat, step)
+        })
         if (proposal.opt("kind") == "intent") {
           require(request.draft == null && ConversationSession.splitSteps(request.text).size == 1)
           require(proposal.keys().asSequence().toSet() == setOf("kind", "choice"))
@@ -102,12 +114,13 @@ class GroqIntentVerifier(
 
   private suspend fun complete(
     instruction: String, input: String, timeoutMillis: Long,
-    maxTokens: Int, format: JSONObject,
+    maxTokens: Int, format: JSONObject, step: com.example.ai.AiStep,
   ): String {
+    val model = step.model.id
     val body = JSONObject()
       .put("model", model)
       .put("temperature", 0)
-      .put("reasoning_effort", "low")
+      .put("reasoning_effort", step.reasoning?.id ?: "low")
       .put("max_completion_tokens", maxTokens)
       .put("include_reasoning", false)
       .put("response_format", format)
@@ -122,6 +135,18 @@ class GroqIntentVerifier(
       throw DecisionException("Groq interrumpió la generación.", GeminiFailureKind.INVALID_RESPONSE, HealthCode.GENERATION)
     }
     return answer.getJSONObject("message").getString("content").trim()
+  }
+
+  private suspend fun stats(function: com.example.ai.AiFunction, step: com.example.ai.AiStep, call: suspend () -> String): String {
+    val started = System.nanoTime()
+    return try {
+      call().also { com.example.ai.AiFunctionStats.answered(function, step.model.id, (System.nanoTime() - started) / 1_000_000) }
+    } catch (error: CancellationException) {
+      throw error
+    } catch (error: Exception) {
+      com.example.ai.AiFunctionStats.failed(function)
+      throw error
+    }
   }
 
   private companion object {

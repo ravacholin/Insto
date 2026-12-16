@@ -56,6 +56,14 @@ open class InstoApplication:Application() {
   // Opening the panel asks whether Gemini has a usable key and is on; both are computed here once, off the main
   // thread, so the panel does not decrypt the key with the Keystore on every opening.
   BackgroundScope.scope.launch { runCatching { com.example.phone.GeminiSettings(this@InstoApplication).warmCache() } }
+  // Modelos de IA (docs/MODELOS-IA.md): the configuration is read now and kept current, so a change in Ajustes applies
+  // to the next request in every part of the process, and «Solo local» holds from the first upload attempt.
+  com.example.ai.AiModelCenter.loader = {
+    com.example.data.AssistantPreferencesRepository(this@InstoApplication).getCurrentPreferences().aiModels
+  }
+  BackgroundScope.scope.launch {
+   runCatching { com.example.data.AssistantPreferencesRepository(this@InstoApplication).preferencesFlow.collect { } }
+  }
   // 1.45.0: the scenes' names for the grammar and the default travel mode, read once off the main thread.
   BackgroundScope.scope.launch {
    runCatching { com.example.phone.SceneStore(this@InstoApplication).warm() }

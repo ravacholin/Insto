@@ -27,27 +27,44 @@ class StructuredCommandClient(
   override suspend fun interpret(request: InterpretationRequest): InterpretationResult {
     val input = request.modelInput()
     if (input.isBlank() || input.length > 16000) throw DecisionException("El pedido o su contexto es demasiado largo. Se conserva para editarlo.", GeminiFailureKind.INVALID_REQUEST)
-    val payload = buildRequest(input, request.now).toString()
+    // The center (docs/MODELOS-IA.md): several steps or a draft in progress are «pedidos complejos», read per call.
+    val function = if (request.draft != null || ConversationSession.splitSteps(request.text).size > 1)
+      com.example.ai.AiFunction.COMPLEX else com.example.ai.AiFunction.EXTRACTION
+    val plan = com.example.ai.AiModelCenter.plan(function)
+    val steps = plan.steps.filter { it.model.provider == com.example.ai.AiProvider.GEMINI }
+    if (steps.isEmpty()) throw com.example.ai.AiModelCenter.disabled(plan)
+    fun payload(step: com.example.ai.AiStep) = buildRequest(input, request.now, step.reasoning?.id ?: "minimal").toString()
     val budget = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, timeoutMillis) } ?: timeoutMillis
     return GeminiDiagnostics.measure("ai.llm") {
       val started = System.nanoTime()
-      var model = PRIMARY_MODEL
+      fun elapsed() = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
+      val first = steps.first()
+      var model = first.model.id
+      var change: String? = null
       val body = try {
-        post(payload, PRIMARY_MODEL, budget,
-          modelRejected = ::isModelError)
-      } catch (_: GeminiTransport.ModelUnavailable) {
-        model = FALLBACK_MODEL
-        val remaining = budget - TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started)
-        if (remaining <= 0) {
-          throw DecisionException("Gemini tardó demasiado. El pedido se conserva.", GeminiFailureKind.TIMEOUT)
+        try {
+          // The next model is asked only when the provider rejected this one as a model, as before the center.
+          post(payload(first), model, budget, modelRejected = if (steps.size > 1) modelError(model) else null)
+        } catch (_: GeminiTransport.ModelUnavailable) {
+          val next = steps[1]
+          change = "${first.model.label} rechazado por el proveedor"
+          model = next.model.id
+          val remaining = budget - elapsed()
+          if (remaining <= 0) throw DecisionException("Gemini tardó demasiado. El pedido se conserva.", GeminiFailureKind.TIMEOUT)
+          post(payload(next), model, remaining)
         }
-        post(payload, FALLBACK_MODEL, remaining)
+      } catch (error: Exception) {
+        if (error !is kotlinx.coroutines.CancellationException) com.example.ai.AiFunctionStats.failed(function)
+        throw error
       }
       val result = try { parseInterpretation(body, request.now) } catch (error: DecisionException) {
+        com.example.ai.AiFunctionStats.failed(function)
         throw error
       } catch (_: Exception) {
+        com.example.ai.AiFunctionStats.failed(function)
         throw DecisionException("Respuesta inválida de la extracción de Gemini. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
       }
+      com.example.ai.AiFunctionStats.answered(function, model, elapsed(), change)
       GeminiDiagnostics.extractionModel(model)
       result
     }
@@ -66,18 +83,22 @@ class StructuredCommandClient(
   companion object {
     /** Accepted kinds outside a plan; «instinct» is the pre-1.83.0 general query, read from recorded answers. */
     private val externalKinds = ExternalChoices.ids + ExternalChoices.LEGACY_INSTINCT
-    internal const val PRIMARY_MODEL = "gemini-3.5-flash-lite"
-    internal const val FALLBACK_MODEL = "gemini-3.1-flash-lite"
-    private val modelError = Regex(
-      """(?:\b${Regex.escape(PRIMARY_MODEL)}\b|^\s*(?:the\s+)?model\b)["']?\s+""" +
-        """(?:(?:is|was)\s+)?(?:not\s+(?:found|supported|available)|does\s+not\s+exist)\b""" +
-        """|^\s*(?:unsupported|unknown|unrecognized)\s+model(?:\s*[:.]|$)""",
-      RegexOption.IGNORE_CASE,
-    )
+    /** The recommended models of the center ([com.example.ai.AiModelCatalog]); kept for tests and recorded fixtures. */
+    internal val PRIMARY_MODEL = com.example.ai.AiModelCatalog.FLASH_LITE_35.id
+    internal val FALLBACK_MODEL = com.example.ai.AiModelCatalog.FLASH_LITE_31.id
 
-    private fun isModelError(body: String): Boolean {
-      val error = runCatching { JSONObject(body).optJSONObject("error") }.getOrNull() ?: return false
-      return modelError.containsMatchIn(error.optString("message"))
+    /** Whether the provider's error names [model] itself as missing or unsupported. */
+    private fun modelError(model: String): (String) -> Boolean {
+      val pattern = Regex(
+        """(?:\b${Regex.escape(model)}\b|^\s*(?:the\s+)?model\b)["']?\s+""" +
+          """(?:(?:is|was)\s+)?(?:not\s+(?:found|supported|available)|does\s+not\s+exist)\b""" +
+          """|^\s*(?:unsupported|unknown|unrecognized)\s+model(?:\s*[:.]|$)""",
+        RegexOption.IGNORE_CASE,
+      )
+      return { body ->
+        val error = runCatching { JSONObject(body).optJSONObject("error") }.getOrNull()
+        error != null && pattern.containsMatchIn(error.optString("message"))
+      }
     }
 
     private fun content(body: String): JSONObject {
@@ -167,12 +188,12 @@ Ahora: ${java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale
         .put("required", JSONArray(listOf("kind", "steps"))).put("additionalProperties", false)
     }
 
-    fun buildRequest(text: String, now: Calendar): JSONObject {
+    fun buildRequest(text: String, now: Calendar, thinkingLevel: String = "minimal"): JSONObject {
       return JSONObject()
         .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instructions(now)))))
         .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text)))))
         .put("generationConfig", JSONObject().put("maxOutputTokens", 2048)
-          .put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
+          .put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
           .put("responseMimeType", "application/json").put("responseJsonSchema", proposalSchema()))
     }
   }

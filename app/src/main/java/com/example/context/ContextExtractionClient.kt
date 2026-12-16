@@ -2,7 +2,6 @@ package com.example.context
 
 import com.example.phone.GeminiTransport
 import com.example.phone.LocalCounters
-import com.example.phone.StructuredCommandClient
 import java.security.MessageDigest
 
 import java.util.TimeZone
@@ -56,19 +55,39 @@ class ContextExtractionClient(
       LocalCounters.add(LocalCounters.Key.CONTEXT_AI_REUSED)
       return Outcome.Found(it, reused = true)
     }
+    // The center (docs/MODELOS-IA.md): which Gemini model reads it, and whether a second one may; read per call.
+    val plan = com.example.ai.AiModelCenter.plan(com.example.ai.AiFunction.CONTEXT)
+    val steps = plan.steps.filter { it.model.provider == com.example.ai.AiProvider.GEMINI }
+    if (steps.isEmpty()) return Outcome.Failed(plan.unavailable ?: "La lectura con IA está desactivada.")
     if (!budget(now)) return Outcome.Failed("Ya usé hoy las lecturas con Gemini previstas para lo compartido.")
     LocalCounters.add(LocalCounters.Key.CONTEXT_AI)
-    val body = try {
-      GeminiTransport.post(key, request(text, image, now, zone).toString(),
-        "https://generativelanguage.googleapis.com/v1beta/models/${StructuredCommandClient.PRIMARY_MODEL}:generateContent",
-        transport, timeoutMillis, model = StructuredCommandClient.PRIMARY_MODEL)
-    } catch (cancelled: kotlinx.coroutines.CancellationException) {
-      throw cancelled
-    } catch (error: Exception) {
-      LocalCounters.add(LocalCounters.Key.CONTEXT_AI_FAILED)
-      return Outcome.Failed(error.message ?: "Gemini no respondió.")
+    val started = System.nanoTime()
+    var answered: com.example.ai.AiStep? = null
+    var firstError: Exception? = null
+    var body: String? = null
+    for (step in steps) {
+      try {
+        body = GeminiTransport.post(key, request(text, image, now, zone, step.reasoning?.id ?: "minimal").toString(),
+          "https://generativelanguage.googleapis.com/v1beta/models/${step.model.id}:generateContent",
+          transport, timeoutMillis, model = step.model.id)
+        answered = step
+        break
+      } catch (cancelled: kotlinx.coroutines.CancellationException) {
+        throw cancelled
+      } catch (error: Exception) {
+        if (firstError == null) firstError = error
+      }
     }
-    val entities = runCatching { parse(body, text, origin, now, zone) }.getOrElse {
+    if (body == null || answered == null) {
+      LocalCounters.add(LocalCounters.Key.CONTEXT_AI_FAILED)
+      com.example.ai.AiFunctionStats.failed(com.example.ai.AiFunction.CONTEXT)
+      return Outcome.Failed(firstError?.message ?: "Gemini no respondió.")
+    }
+    com.example.ai.AiFunctionStats.answered(com.example.ai.AiFunction.CONTEXT, answered.model.id,
+      (System.nanoTime() - started) / 1_000_000,
+      firstError?.let { "${steps.first().model.label}: ${it.message ?: "sin respuesta"}" })
+    val content: String = body
+    val entities = runCatching { parse(content, text, origin, now, zone) }.getOrElse {
       LocalCounters.add(LocalCounters.Key.CONTEXT_AI_FAILED)
       return Outcome.Failed("Gemini respondió algo que no pude usar.")
     }
@@ -102,7 +121,7 @@ class ContextExtractionClient(
         .put("required", JSONArray(listOf("type", "value"))).put("additionalProperties", false))))
       .put("required", JSONArray(listOf("entities"))).put("additionalProperties", false)
 
-    internal fun request(text: String?, image: SharedImage?, now: Long, zone: TimeZone): JSONObject {
+    internal fun request(text: String?, image: SharedImage?, now: Long, zone: TimeZone, thinkingLevel: String = "minimal"): JSONObject {
       // The content as a JSON string inside a data envelope: quoted, apart from the instructions.
       val parts = JSONArray().put(JSONObject().put("text", JSONObject().put("task", "extract_entities")
         .put("sourceContent", text ?: "(imagen adjunta)").toString()))
@@ -112,7 +131,7 @@ class ContextExtractionClient(
         .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instructions(now, zone)))))
         .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", parts)))
         .put("generationConfig", JSONObject().put("maxOutputTokens", 1024)
-          .put("thinkingConfig", JSONObject().put("thinkingLevel", "minimal"))
+          .put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
           .put("responseMimeType", "application/json").put("responseJsonSchema", schema()))
     }
 

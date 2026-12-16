@@ -26,6 +26,7 @@ object SettingsIndex {
     Section("inicio", "Inicio y Mi día", "Puesta en marcha", "inicio hoy portada pestanas secciones mostrar ocultar esconder mi dia tu dia resumen del dia como viene el dia bitacora ahora para decidir accesos rapidos"),
     Section("statusbar", "Notificaciones en curso", "Puesta en marcha", "notificacion notificaciones en curso temporizador cronometro escena"),
     Section("providers", "Reconocimiento e interpretación", "Voz e IA", "groq gemini clave api transcripcion proveedores ia vocabulario palabras propias"),
+    Section("ai_models", "Modelos de IA", "Voz e IA", "modelos ia perfil automatico rapido solo local personalizado respaldo razonamiento latencia diagnostico gemini groq whisper decisions"),
     Section("weather", "SMN y clima", "Servicios", "clima tiempo temperatura sensacion termica lluvia pronostico localidad smn alias habitual ubicacion modo viaje"),
     Section("phrases", "Frases aprendidas", "Voz e IA", "atajos palabras ensenar frases aprendidas"),
     Section("answers", "Respuestas y sugerencias", "Voz e IA", "leer voz alta respuestas auriculares habitos sugerencias seguir escuchando pausar audio musica"),

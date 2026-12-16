@@ -160,6 +160,8 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
     data object Phone : Type
     /** «No sugerir esto»: keys of [com.example.phone.HabitSuggestions], never free text. */
     data object HabitKeys : Type
+    /** Modelos de IA: the JSON of [com.example.ai.AiModelConfig]; models outside the catalog are dropped on read. */
+    data object AiModels : Type
   }
 
   private fun choices(values: Array<out Enum<*>>) = Type.Choice(values.map { it.name }.toSet())
@@ -179,6 +181,7 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
     "groq_whisper_model_choice" to choices(com.example.speech.GroqWhisperModel.entries.toTypedArray()),
     "groq_language_auto" to Type.Flag,
     "transcription_provider" to choices(com.example.speech.TranscriptionProvider.entries.toTypedArray()),
+    "ai_models" to Type.AiModels,
     "open_keyboard_with_assistant" to Type.Flag, "local_transcription_fallback" to Type.Flag,
     "answer_speech" to choices(com.example.speech.AnswerSpeechMode.entries.toTypedArray()),
     "habit_suggestions" to Type.Flag, "habit_suggestions_muted" to Type.HabitKeys,
@@ -223,6 +226,7 @@ class AssistantSection(private val access: AssistantAccess) : BackupSection {
         Type.Name -> value is String && value.isNotBlank() && value.length <= 100
         Type.Phone -> value is String && value.length <= 40 && PhoneNumberUtils.isValidPhoneNumber(value)
         Type.HabitKeys -> value is String && com.example.phone.HabitSuggestions.validMuted(value)
+        Type.AiModels -> value is String && com.example.ai.AiModelConfig.valid(value)
       }
       require(valid) { "El ajuste «$name» del archivo no es válido." }
       values[name] = value
