@@ -27,7 +27,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.example.lab.LabDecision
 import com.example.lab.LabExport
-import com.example.lab.DecisionsModelComparison
 import com.example.lab.LabRealProviders
 import com.example.lab.LabStore
 import com.example.lab.RoutingLab
@@ -73,8 +72,6 @@ private fun RoutingLabContent(agent: String) {
   var includeText by remember { mutableStateOf(false) }
   var saving by remember { mutableStateOf(false) }
   var notice by remember { mutableStateOf<String?>(null) }
-  var askModels by remember { mutableStateOf(false) }
-  var modelReport by remember { mutableStateOf<String?>(null) }
 
   fun analyze(request: String, destination: ChosenDestination, compare: Boolean = false) {
     if (request.isBlank() || busy) return
@@ -169,13 +166,7 @@ private fun RoutingLabContent(agent: String) {
         }
       }
     }
-    if (LabRealProviders.available(context)) TextButton(onClick = { askModels = true }, enabled = !busy,
-      modifier = Modifier.heightIn(min = 48.dp)) { Text("Comparar arquitecturas de Decisions") }
-    modelReport?.let { report ->
-      Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        report.lines().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
-      }
-    }
+    ArchitectureLabSection()
     TextButton(onClick = {
       scope.launch {
       val cases = withContext(Dispatchers.IO) { RoutingLab.cases(LabStore.of(context).read().cases) }
@@ -189,30 +180,6 @@ private fun RoutingLabContent(agent: String) {
       }
     }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Exportar casos anonimizados") }
   }
-
-  if (askModels) CarbonDialog(onDismissRequest = { askModels = false },
-    title = { Text("¿Comparar las arquitecturas de Decisions?") },
-    text = { Text(LabRealProviders.comparisonDisclosure(DecisionsModelComparison.CORPUS.size)) },
-    confirmButton = { TextButton(onClick = {
-      askModels = false
-      if (busy) return@TextButton
-      busy = true
-      notice = null
-      scope.launch {
-        try {
-          val models = withContext(Dispatchers.Default) { LabRealProviders.decisionsModels(context) }
-          val summaries = withContext(Dispatchers.IO) { DecisionsModelComparison(models).run(DecisionsModelComparison.CORPUS) }
-          modelReport = DecisionsModelComparison.text(summaries)
-        } catch (cancelled: CancellationException) {
-          throw cancelled
-        } catch (error: Exception) {
-          notice = "No se pudo comparar: ${error.message ?: error::class.simpleName}"
-        } finally {
-          busy = false
-        }
-      }
-    }) { Text("Autorizar y comparar") } },
-    dismissButton = { TextButton(onClick = { askModels = false }) { Text("Cancelar") } })
 
   if (askFull) CarbonDialog(onDismissRequest = { askFull = false },
     title = { Text("¿Usar el análisis completo?") },

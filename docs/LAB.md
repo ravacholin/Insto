@@ -48,7 +48,9 @@ pedidos se envían y que consumen cuota. Informa el acierto de categoría y de d
 actuarían, los parámetros conservados, la distribución de confianza y de `noul`, la latencia mediana y p90 y los
 pedidos HTTP extra. Solo clasifica, dentro de `Simulation.run`. «Comparar arquitecturas de Decisions» suma la variante
 multidimensional (Decision 1 clásica, Decision 2 clásica y Decision 2 multidimensional) y además informa tokens,
-aciertos por grupo y cambios de la política; ver [`DECISIONS-MULTIDIMENSIONAL.md`](DECISIONS-MULTIDIMENSIONAL.md). Ver
+aciertos por grupo y cambios de la política; ver [`DECISIONS-MULTIDIMENSIONAL.md`](DECISIONS-MULTIDIMENSIONAL.md). Desde el PR 4 eso está en «Comparación de arquitecturas» (prueba rápida de 30
+frases o completa de 300, reanudable), junto al modo sombra; el paquete `com.example.shadow` cumple las mismas reglas
+de aislamiento (`LabIsolationTest`). Ver
 [`releases/migracion-gemini-decision-2.md`](releases/migracion-gemini-decision-2.md).
 
 ### Casos de enrutamiento (1.85.0)
