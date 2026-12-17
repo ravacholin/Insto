@@ -5,6 +5,9 @@ import com.example.lab.DecisionsModelComparison.Group
 import com.example.lab.DecisionsModelComparison.Model
 import com.example.lab.DecisionsModelComparison.Route
 import com.example.phone.CapabilityCatalog
+import com.example.phone.DecisionException
+import com.example.phone.GeminiFailureKind
+import com.example.phone.HealthCode
 import com.example.phone.ExternalChoices
 import com.example.phone.SemanticDecision
 import com.example.phone.Simulation
@@ -99,6 +102,117 @@ class ArchitectureComparisonTest {
     // Without reviewed real data it stays experimental, however good the corpus numbers are.
     assertTrue(report, report.contains("sigue experimental"))
     assertTrue(report, report.contains("muestras insuficientes"))
+  }
+
+  // --- Cuota, esperas y pausa
+
+  private fun quota(retryAfter: Long? = null) =
+    DecisionException("cuota", GeminiFailureKind.QUOTA, HealthCode.RATE_LIMIT, retryAfter)
+
+  /** A clock that only moves when the run sleeps, and the sleeps it asked for. */
+  private class VirtualTime {
+    var now = 0L
+    val sleeps = ArrayList<Long>()
+    val clock = { now }
+    val sleep: suspend (Long) -> Unit = { sleeps += it; now += it }
+  }
+
+  @Test fun aQuotaOrASuspendedCircuitIsWaitedOutAndNeverRecordedAsAnError() = runBlocking {
+    val time = VirtualTime()
+    val calls = AtomicInteger()
+    val base = exact("Gemini Decision 2 · clásica")
+    // The 4th and 5th calls hit the quota, the 6th finds the circuit suspended: the same phrase is asked again.
+    val flaky = Model(base.name) { text ->
+      when (calls.incrementAndGet()) {
+        4, 5 -> throw quota(retryAfter = 90_000)
+        6 -> throw DecisionException("suspendido", GeminiFailureKind.UNAVAILABLE, HealthCode.CIRCUIT_OPEN)
+        else -> base.classify(text)
+      }
+    }
+    val waits = ArrayList<String?>()
+    val done = ArchitectureComparison(listOf(flaky), time.clock, time.sleep, waiting = { waits += it })
+      .run(ArchitectureComparison.start(ArchitectureComparison.Kind.QUICK, listOf(flaky)))
+    assertTrue(done.done)
+    assertEquals(0, done.answers.count { it.choice == null })
+    assertEquals(33, calls.get())
+    // Retry-After is honoured, and never less than a minute for a quota.
+    assertEquals(listOf(90_000L, 90_000L, 31_000L), time.sleeps)
+    assertTrue(waits.filterNotNull().first().startsWith("Cuota por minuto agotada"))
+    assertNull(waits.last())
+  }
+
+  @Test fun aQuotaThatDoesNotRecoverPausesKeepingEveryAnswerAndResumes() = runBlocking {
+    val time = VirtualTime()
+    val base = exact("m")
+    var exhausted = false
+    val answered = AtomicInteger()
+    val model = Model("m") { text ->
+      if (exhausted) throw quota()
+      base.classify(text).also { if (answered.incrementAndGet() == 5) exhausted = true }
+    }
+    var saved: ArchitectureComparison.Progress? = null
+    val start = ArchitectureComparison.start(ArchitectureComparison.Kind.QUICK, listOf(model))
+    val paused = runCatching {
+      ArchitectureComparison(listOf(model), time.clock, time.sleep).run(start) { saved = it }
+    }.exceptionOrNull()
+    assertTrue(paused.toString(), paused is ArchitectureComparison.Paused)
+    assertEquals(ArchitectureComparison.MAX_WAITS, time.sleeps.size)
+    val kept = ArchitectureComparison.decode(ArchitectureComparison.encode(saved!!))!!
+    assertEquals(5, kept.answers.size)
+    assertTrue(kept.answers.all { it.choice != null })
+    exhausted = false
+    val done = ArchitectureComparison(listOf(model), time.clock, time.sleep).run(kept)
+    assertTrue(done.done)
+    assertEquals(0, done.answers.count { it.choice == null })
+  }
+
+  @Test fun aKeyProblemStopsAtOnceWithoutRecording() = runBlocking {
+    val model = Model("m") { throw DecisionException("Revisá la clave.", GeminiFailureKind.AUTH) }
+    val start = ArchitectureComparison.start(ArchitectureComparison.Kind.QUICK, listOf(model))
+    var saved = 0
+    val paused = runCatching { ArchitectureComparison(listOf(model), sleep = { error("no debe esperar") }).run(start) { saved++ } }
+      .exceptionOrNull()
+    assertTrue(paused is ArchitectureComparison.Paused)
+    assertEquals(0, saved)
+  }
+
+  @Test fun eachModelIsPacedUnderItsTokensPerMinuteAndVariantsOfOneModelShareThem() = runBlocking {
+    val time = VirtualTime()
+    fun costly(name: String) = Model(name) { text ->
+      com.example.ai.AiCallTrace.current()!!.record(com.example.ai.AiCallTrace.Attempt(
+        com.example.ai.AiProvider.GEMINI, name, 1, tokens = com.example.ai.AiCallTrace.Tokens(2_500, 0)))
+      exact(name).classify(text)
+    }
+    val models = listOf(costly("Gemini Decision 2 · clásica"), costly("Gemini Decision 2 · multidimensional experimental"))
+    val done = ArchitectureComparison(models, time.clock, time.sleep, tokensPerMinute = 10_000)
+      .run(ArchitectureComparison.start(ArchitectureComparison.Kind.QUICK, models))
+    assertTrue(done.done)
+    // 60 requests of 2 500 tokens, 4 per minute on the shared model: about 15 minutes of waiting, never a burst.
+    assertTrue(time.sleeps.isNotEmpty())
+    assertTrue(time.now.toString(), time.now >= 14 * 60_000L)
+  }
+
+  @Test fun anInvalidAnswerIsAnErrorOfThePhraseAndTheReportSaysWhenDataAreInsufficient() = runBlocking {
+    val models = listOf(exact("Gemini Decision 2 · clásica"), Model("Gemini Decision 2 · multidimensional experimental") {
+      throw DecisionException("Respuesta inválida.", GeminiFailureKind.INVALID_RESPONSE)
+    })
+    val done = ArchitectureComparison(models, sleep = { error("no debe esperar") })
+      .run(ArchitectureComparison.start(ArchitectureComparison.Kind.QUICK, models))
+    assertTrue(done.done)
+    assertEquals(30, done.answers.count { it.failure == "respuesta inválida" })
+    val kept = ArchitectureComparison.decode(ArchitectureComparison.encode(done))!!
+    assertEquals(done, kept)
+    val report = ArchitectureComparison.report(kept, LabRealProviders::schemaOf)
+    assertTrue(report, report.contains("errores por causa: respuesta inválida 30"))
+    assertTrue(report, report.contains("datos insuficientes"))
+    assertTrue(report, report.contains("Sin evaluar"))
+    assertFalse(report, report.contains("✓"))
+  }
+
+  @Test fun aRunSavedBeforeThisVersionIsKeptOnlyWithoutErrors() {
+    val clean = """{"v":1,"kind":"quick","models":["a"],"answers":[{"case":0,"model":"a","choice":"timer","p":1,"c":1,"u":1,"s":1,"r":0,"ms":1,"req":1,"http":1,"tok":1,"notes":0}]}"""
+    assertNotNull(ArchitectureComparison.decode(clean))
+    assertNull(ArchitectureComparison.decode(clean.replace("\"timer\"", "null")))
   }
 
   // --- Calibración

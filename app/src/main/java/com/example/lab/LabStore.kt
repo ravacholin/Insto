@@ -120,7 +120,9 @@ object LabRealProviders {
     return "${kind.label}: ${kind.cases.size} frases de prueba de Insto (no tus pedidos) a " +
       variants.joinToString(", ") { (m, a) -> variantName(m, a) } + ". Son $total pedidos a Gemini Decisions con tu " +
       "clave, uno por frase y variante, que pueden consumir cuota. Podés cancelar y reanudar sin repetir lo ya " +
-      "respondido. Solo clasifica: no se ejecuta, no se envía ni se guarda ningún pedido tuyo."
+      "respondido. Va a un ritmo limitado para no pasar la cuota por minuto de Google: la prueba rápida tarda unos " +
+      "minutos y la completa, cerca de una hora, con la pantalla encendida. Solo clasifica: no se ejecuta, no se " +
+      "envía ni se guarda ningún pedido tuyo."
   }
 
   fun architectureModels(context: Context, includeDecision1: Boolean): List<DecisionsModelComparison.Model> {

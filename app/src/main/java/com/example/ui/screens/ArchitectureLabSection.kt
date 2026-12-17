@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -19,6 +20,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -59,12 +61,19 @@ internal fun ArchitectureLabSection() {
   var progress by remember { mutableStateOf<ArchitectureComparison.Progress?>(null) }
   var report by remember { mutableStateOf<String?>(null) }
   var notice by remember { mutableStateOf<String?>(null) }
+  var waitingFor by remember { mutableStateOf<String?>(null) }
   var shadow by remember { mutableStateOf(ShadowSettings()) }
   var records by remember { mutableStateOf<List<ShadowRecord>>(emptyList()) }
   var askShadow by remember { mutableStateOf(false) }
   var askDelete by remember { mutableStateOf(false) }
   var includeText by remember { mutableStateOf(false) }
   val store = remember { ShadowStore.of(context) }
+  // A comparison needs the network: with the screen off Android may cut it, so the screen stays on while it runs.
+  val view = LocalView.current
+  DisposableEffect(running) {
+    view.keepScreenOn = running != null
+    onDispose { view.keepScreenOn = false }
+  }
 
   LaunchedEffect(Unit) {
     withContext(Dispatchers.IO) {
@@ -91,7 +100,7 @@ internal fun ArchitectureLabSection() {
       try {
         val models = withContext(Dispatchers.Default) { LabRealProviders.architectureModels(context, includeDecision1) }
         val done = withContext(Dispatchers.IO) {
-          ArchitectureComparison(models).run(start) { saved ->
+          ArchitectureComparison(models, waiting = { waitingFor = it }).run(start) { saved ->
             ArchitectureRunFile.write(context, saved)
             progress = saved
           }
@@ -100,10 +109,13 @@ internal fun ArchitectureLabSection() {
       } catch (cancelled: CancellationException) {
         notice = "Comparación cancelada. Podés reanudarla sin repetir lo ya respondido."
         throw cancelled
+      } catch (paused: ArchitectureComparison.Paused) {
+        notice = "Comparación en pausa. ${paused.reason}"
       } catch (error: Exception) {
         notice = "No se pudo comparar: ${error.message ?: error::class.simpleName}"
       } finally {
         running = null
+        waitingFor = null
       }
     }
   }
@@ -132,6 +144,7 @@ internal fun ArchitectureLabSection() {
     progress?.let { current ->
       Text("${current.kind.label}: ${current.answers.size}/${current.total}", style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+      waitingFor?.takeIf { running != null }?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
       Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         if (running != null) TextButton(onClick = { running?.cancel() }) { Text("Cancelar") }
         else if (!current.done) TextButton(onClick = { resumeAsked = true }, enabled = available) { Text("Reanudar") }
