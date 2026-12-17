@@ -550,7 +550,8 @@ class GeminiCoordinatorTest {
     })
     val coordinator = GeminiCoordinator(router,
       StructuredCommandExtractor { delay(3_900); throw DecisionException("falló", GeminiFailureKind.SERVER) },
-      fallback = StructuredCommandExtractor { awaitCancellation() })
+      // The budget on virtual time: the real clock would let a real millisecond end it at 11 999.
+      fallback = StructuredCommandExtractor { awaitCancellation() }, budgetClock = { testScheduler.currentTime })
     val result = coordinator.interpret(InterpretationRequest("avisame en diez minutos"), PhoneRoute.Instinct)
     assertEquals(12_000L, currentTime)
     assertEquals(HealthCode.BUDGET_EXHAUSTED, (result as InterpretationResult.Failure).healthCode())

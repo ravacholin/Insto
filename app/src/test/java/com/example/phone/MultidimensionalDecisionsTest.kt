@@ -136,6 +136,22 @@ class MultidimensionalDecisionsTest {
     assertTrue(policy.hasAffirmativeSafety(task.decision))
   }
 
+  @Test fun aPhoneActionWithAConditionIsNotATaskEvenWhenTheDestinationSaysAgent() {
+    // «Si llueve, prendé la linterna», sent by the destination question to the agent: the agent cannot run it later.
+    val held = MultidimensionalPolicy.combine(dims(DecisionsDimensions.DOTO, .77, intent = "torch_on", pIntent = .98,
+      request = .44, condition = .98), false)
+    assertEquals(ExternalChoices.UNSUPPORTED, held.decision.choice)
+    assertEquals(listOf("condición en una acción del teléfono"), held.notes)
+    assertFalse(policy.hasAffirmativeSafety(held.decision))
+    policy.validate(held.decision)
+    // «Cuando llegue a casa, revisá mis correos»: no phone action, so the agent waits and does it.
+    val task = MultidimensionalPolicy.combine(dims(DecisionsDimensions.DOTO, condition = .96), false)
+    assertEquals(ExternalChoices.DELEGATED_TASK, task.decision.choice)
+    // A task with no condition keeps its destination whatever action the intent question named.
+    val plain = MultidimensionalPolicy.combine(dims(DecisionsDimensions.DOTO, intent = "file_search", pIntent = .78), false)
+    assertEquals(ExternalChoices.DELEGATED_TASK, plain.decision.choice)
+  }
+
   @Test fun aDestinationCorrectionNeedsSomethingToCorrect() {
     // «No lo mandes a Doto, mandalo a ChatGPT»: alone, «lo» has no referent; with a source context, it does.
     val alone = MultidimensionalPolicy.combine(dims(DecisionsDimensions.CHATGPT, context = .9), contextual = false)

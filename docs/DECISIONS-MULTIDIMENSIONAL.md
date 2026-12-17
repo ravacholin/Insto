@@ -46,6 +46,10 @@ aprendidas) es igual en ambas arquitecturas. La política solo puede volver una 
 - `insto` con `intent = other` → `unsupported`.
 - Prohibición ≥ 0,5 o condición ≥ 0,5 sobre una acción de Insto → `unsupported`: Insto no programa disparadores ni
   ejecuta lo que se le pidió no hacer.
+- `doto` con una acción del teléfono (`intent` ≠ `other`, ≥ 0,5) y condición ≥ 0,5 → `unsupported`. La pregunta de
+  destino tiende a mandar «si llueve, prendé la linterna» al agente porque «vigila un hecho futuro», pero el agente no
+  puede ejecutar después una acción del teléfono. Una tarea propia del agente con condición («cuando llegue a casa,
+  revisá mis correos») sigue yendo al agente, que espera y la hace.
 - Compuesto ≥ 0,5 fuera de un flujo de trabajo → la probabilidad queda limitada a 1 − compuesto.
 - Probabilidad = mín(destino, intención); «sin condición» = mín(pedido, 1 − prohibición, 1 − condición).
 - Acciones de riesgo (mensajes, llamadas, archivos, calendario, flujos…) con cualquier señal de prohibición, condición
@@ -114,6 +118,10 @@ Cada grupo se divide en dos mitades alternadas que nunca se mezclan:
 
 - **Calibración**: solo de ahí salen las recomendaciones de umbrales.
 - **Validación**: solo con ella se juzgan los criterios de aceptación.
+
+Una tarea o consulta con condición va al agente o a ChatGPT; solo una acción del teléfono con condición es
+`unsupported`. Las descripciones de las dos arquitecturas lo dicen así desde que la prueba completa mostró que
+«hipótesis o condición» en `unsupported` mandaba ahí «cuando llueva, revisá mis correos».
 
 ## Modo sombra
 

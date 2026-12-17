@@ -30,11 +30,13 @@ object DecisionsDimensions {
 
   val destinations: Map<String, String> = linkedMapOf(
     INSTO to "Una acción o consulta que resuelve el teléfono con su catálogo (alarmas, temporizadores, calendario, " +
-      "música, Spotify, volumen, linterna, ajustes, apps, llamadas, mensajes, la Mac o el televisor de la casa).",
+      "música, Spotify, volumen, linterna, ajustes, apps, mapas y navegación, llamadas, mensajes, la Mac o el " +
+      "televisor de la casa).",
     CHATGPT to "Quiere una respuesta, explicación, dato público, recomendación o un texto escrito para él, incluida " +
-      "una duda sobre cómo hacer algo o por qué algo no funciona.",
+      "una duda sobre cómo hacer algo o por qué algo no funciona, aunque plantee una hipótesis.",
     DOTO to "Una gestión que alguien haga y siga: revisar o administrar cuentas, correos, facturas, repositorios o " +
-      "servicios de la persona, enviar algo fuera del teléfono o vigilar un hecho futuro.",
+      "servicios de la persona, enviar algo fuera del teléfono o vigilar un hecho futuro, también esperando a que " +
+      "pase algo para hacerla. Una acción del teléfono con una condición no es una gestión.",
     AMBIGUOUS to "No se puede saber qué quiere: referencia sin resolver, pedido incompleto o mezcla de una acción del " +
       "teléfono con una consulta o una tarea.",
     UNSUPPORTED to "Una operación del teléfono que el catálogo no representa.",
@@ -204,6 +206,12 @@ object MultidimensionalPolicy {
         // A question may be hypothetical or about a failure: only an explicit request matters.
         Combined(decision(ExternalChoices.GENERAL_QUERY, pDestination, d.request, destinationRunnerUp), notes)
       DecisionsDimensions.DOTO -> {
+        // A phone action held by a condition is not a task: the agent cannot run it on the phone later.
+        if (d.condition >= PRESENT && d.intentChoice != DecisionsDimensions.OTHER && d.intentProbability() >= PRESENT) {
+          notes += "condición en una acción del teléfono"
+          return Combined(decision(ExternalChoices.UNSUPPORTED, minOf(pDestination, d.condition), 1 - d.condition,
+            destinationRunnerUp), notes)
+        }
         // A condition on an external event is part of a task; a prohibition is not a task.
         val unconditional = minOf(d.request, 1 - d.prohibition)
         if (d.prohibition >= PRESENT) notes += "prohibición en una tarea"

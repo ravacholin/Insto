@@ -54,6 +54,10 @@ class ArchitectureComparisonTest {
     // The expected answers of the brief's kinds of phrases.
     assertTrue(entries.filter { it.case.group == Group.NEGATION }.all { it.case.choice == ExternalChoices.UNSUPPORTED })
     assertTrue(entries.filter { it.case.group == Group.CONTEXTUAL }.all { it.case.choice == ExternalChoices.AMBIGUOUS })
+    // Well-formed Spanish: «del», and «cuando» about the future takes the subjunctive.
+    assertTrue(entries.none { " de el " in it.case.text })
+    assertTrue(entries.any { it.case.text == "cuando llegue tarde, revisá mis correos" })
+    assertTrue(entries.none { it.case.text.startsWith("cuando llueve") })
   }
 
   // --- Corrida reanudable
