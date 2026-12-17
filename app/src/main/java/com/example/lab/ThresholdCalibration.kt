@@ -14,8 +14,9 @@ object ThresholdCalibration {
   enum class Evaluation(val label: String) { CATEGORY("categoría"), UNCONDITIONAL("sin condición") }
   enum class Risk(val label: String) { LOW("riesgo bajo"), HIGH("riesgo alto") }
 
+  /** [destination] null: every destination together (see [recommend]). */
   data class Key(val source: Source, val model: String, val schema: String, val evaluation: Evaluation,
-    val destination: Route, val risk: Risk)
+    val destination: Route?, val risk: Risk)
 
   /** [score]: the probability (or `noul`) the threshold is compared with; [correct]: the answer was the expected one. */
   data class Sample(val key: Key, val score: Double, val correct: Boolean)
@@ -43,7 +44,14 @@ object ThresholdCalibration {
 
   private val grid = (80..99).map { it / 100.0 }
 
-  fun recommend(samples: List<Sample>): List<Recommendation> = samples.groupBy { it.key }.map { (key, group) ->
+  /**
+   * One recommendation per group, and one more per group of every destination together: [current] does not depend on
+   * the destination ([com.example.phone.DecisionsPolicy] has no threshold per destination), and the Lab's corpus has
+   * too few ChatGPT and agent phrases for [MIN_SAMPLES] in each. The pooled group is the one a change would apply to;
+   * a destination with enough samples shows whether it behaves differently.
+   */
+  fun recommend(samples: List<Sample>): List<Recommendation> =
+    (samples.groupBy { it.key } + samples.groupBy { it.key.copy(destination = null) }).map { (key, group) ->
     val current = current(key)
     fun precision(threshold: Double): Pair<Double, Int>? {
       val passed = group.filter { it.score >= threshold }
@@ -56,7 +64,8 @@ object ThresholdCalibration {
     Recommendation(key, group.size, current, atCurrent, found,
       if (found == null) "ningún umbral alcanza la precisión objetivo: se mantiene el actual"
       else "precisión ≥ ${"%.2f".format(java.util.Locale.ROOT, target(key))} desde ${"%.2f".format(java.util.Locale.ROOT, found)}")
-  }.sortedWith(compareBy({ it.key.source }, { it.key.model }, { it.key.evaluation }, { it.key.destination }, { it.key.risk }))
+  }.sortedWith(compareBy<Recommendation>({ it.key.source }, { it.key.model }, { it.key.evaluation }, { it.key.risk })
+    .thenBy(nullsFirst()) { it.key.destination })
 
   /** Categories whose action is hard to undo; the same set the multidimensional policy treats as risky. */
   fun risk(choice: String): Risk =
@@ -80,9 +89,18 @@ object ThresholdCalibration {
     }.flatten()
   }
 
-  fun text(recommendations: List<Recommendation>): String = recommendations.joinToString("\n") { r ->
-    "${r.key.source.label} · ${r.key.model} · ${r.key.schema} · ${r.key.evaluation.label} · " +
-      "${r.key.destination.name.lowercase()} · ${r.key.risk.label}: ${r.samples} muestras · ${r.reason}"
+  /**
+   * The pooled groups, and a destination only when it has enough samples to say something of its own: the rest are
+   * counted in one line, so a short run does not bury the report.
+   */
+  fun text(recommendations: List<Recommendation>): String {
+    val (shown, thin) = recommendations.partition { it.key.destination == null || it.samples >= MIN_SAMPLES }
+    return (shown.map { r ->
+      "${r.key.source.label} · ${r.key.model} · ${r.key.schema} · ${r.key.evaluation.label} · " +
+        "${r.key.destination?.name?.lowercase() ?: "todos los destinos"} · ${r.key.risk.label}: ${r.samples} muestras · ${r.reason}"
+    } + listOfNotNull(thin.takeIf { it.isNotEmpty() }?.let {
+      "${it.size} grupos por destino con menos de $MIN_SAMPLES muestras: los decide «todos los destinos»."
+    })).joinToString("\n")
   }
 }
 
