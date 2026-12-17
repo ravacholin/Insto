@@ -34,6 +34,12 @@ aprendidos, hábitos ni memorias. `LabIsolationTest` falla si el paquete o la pa
   (verificación y respaldo) y avisa que consume cuota. Vale mientras la pantalla está abierta. Solo interpreta: una
   interpretación correcta no prueba que el teléfono lo ejecute bien.
 
+**Circuitos propios.** Dentro de `Simulation`, `GeminiTransport` usa sus propios circuitos de cuota y
+`DecisionsModels` su propia memoria de modelos rechazados (`circuitsInUse`, `availabilityInUse`). Una prueba que
+agota una cuota o ve rechazado a Decision 2 nunca suspende al proveedor del panel, y una suspensión del panel nunca
+decide lo que mide una prueba. Las pruebas de conexión usan el mismo aislamiento (`AiProbe`). El Laboratorio arma
+Decisions como el panel (`GeminiSettings.decisionsClient()`, con el plan de Modelos de IA).
+
 ### Comparación Gemini Decision 1 / Decision 2
 
 «Comparar Gemini Decision 1 y 2», en el Laboratorio de enrutamiento, clasifica un corpus fijo de 36 frases

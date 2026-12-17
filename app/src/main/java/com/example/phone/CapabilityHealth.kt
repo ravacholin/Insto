@@ -66,6 +66,8 @@ internal enum class HealthCode(
   TLS(HealthState.PROVIDER_UNREACHABLE, "Falló la conexión TLS con el proveedor.", "Revisá la fecha del teléfono y la configuración de red.", transient = true),
   HTTP_REQUEST_REJECTED(HealthState.NOT_OPERATIONAL, "El proveedor rechazó la solicitud HTTP.", "Revisá la compatibilidad del modelo y de la API."),
   HTTP_RESPONSE(HealthState.PROVIDER_UNREACHABLE, "No se recibió una respuesta HTTP completa.", "Revisá la conexión y el estado del proveedor.", transient = true),
+  /** The provider refused the content for safety: never a technical failure, never recovered by another provider. */
+  SAFETY_BLOCK(HealthState.USER_REQUIRED, "El proveedor bloqueó el pedido por su política de seguridad.", "Reformulá el pedido si corresponde."),
   GENERATION(HealthState.DEGRADED, "El proveedor interrumpió la generación.", "Revisá el modelo y el límite de salida.", transient = true),
   BUDGET_EXHAUSTED(HealthState.DEGRADED, "Se agotó el presupuesto total de interpretación.", transient = true),
   CIRCUIT_OPEN(HealthState.DEGRADED, "El circuito suspendió temporalmente los pedidos al proveedor.", "Esperá a que termine la suspensión y volvé a probar.", transient = true),

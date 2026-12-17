@@ -202,12 +202,14 @@ class GroqSettingsActivity : ComponentActivity() {
                           try {
                             // Probe the provider itself: an offline routing fallback is not a successful connection,
                             // and the compatibility model answering is not a working primary model.
+                            // The same check and the same words as Modelos de IA and the Centro de salud
+                            // (com.example.ai.AiProbe): configured, requested, answered and why, isolated.
                             val configured = com.example.ai.AiModelCenter.decisionsModels(decisionsMode).firstOrNull()
-                            val answer = gemini.decisionsClient().classifyDetailed("ayudame a estudiar geografía")
-                            message = if (answer.model == configured)
-                              "Decisions respondió correctamente con ${answer.model} en ${answer.millis} ms. No se ejecutó ni envió ninguna acción."
-                            else "$configured no respondió (${answer.fallback?.label ?: "no disponible"}). Respondió " +
-                              "${answer.model} como respaldo: los pedidos siguen funcionando. No se ejecutó ni envió ninguna acción."
+                            val (_, report) = com.example.ai.AiProbe.run(com.example.ai.AiFunction.CLASSIFICATION, configured) {
+                              gemini.decisionsClient().classifyDetailed("ayudame a estudiar geografía")
+                            }
+                            message = com.example.ai.AiProbe.describe(report) +
+                              if (report.answered != null && !report.passed) " Los pedidos siguen funcionando con el respaldo." else ""
                           } catch (_: TimeoutCancellationException) {
                             message = "Gemini tardó demasiado. Los comandos locales y el envío a ${com.example.phone.AgentIdentity.current} siguen disponibles."
                           } catch (failure: DecisionException) {

@@ -100,8 +100,10 @@ class ContextExtractionClient(
       (System.nanoTime() - started) / 1_000_000,
       firstError?.let { "${steps.first().model.label}: ${it.message ?: "sin respuesta"}" })
     val content: String = body
-    val entities = runCatching { parse(content, text, origin, now, zone) }.getOrElse {
+    val entities = runCatching { parse(content, text, origin, now, zone) }.getOrElse { error ->
       LocalCounters.add(LocalCounters.Key.CONTEXT_AI_FAILED)
+      // A safety refusal is said as such, and no other model is asked to read it (ProviderSafety).
+      if ((error as? com.example.phone.DecisionException)?.operationalCode == com.example.phone.HealthCode.SAFETY_BLOCK) return Outcome.Failed(com.example.phone.ProviderSafety.MESSAGE)
       return Outcome.Failed("Gemini respondió algo que no pude usar.")
     }
     synchronized(this) { cache[digest] = now to entities }
@@ -150,7 +152,9 @@ class ContextExtractionClient(
 
     /** The answer, checked again: schema, formats, sensitivity, and for a text, presence in it. */
     internal fun parse(body: String, source: String?, origin: EntityOrigin, now: Long, zone: TimeZone): List<ContextEntity> {
-      val candidate = JSONObject(body).getJSONArray("candidates").getJSONObject(0)
+      val response = JSONObject(body)
+      com.example.phone.ProviderSafety.checkGemini(response)
+      val candidate = response.getJSONArray("candidates").getJSONObject(0)
       require(candidate.optString("finishReason") == "STOP")
       val text = candidate.getJSONObject("content").getJSONArray("parts").let { parts ->
         (0 until parts.length()).map { parts.getJSONObject(it) }.filter { !it.optBoolean("thought") }.joinToString("") { it.optString("text") }

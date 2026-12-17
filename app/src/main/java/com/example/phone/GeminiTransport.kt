@@ -32,6 +32,14 @@ internal object GeminiTransport {
   }
 
   private val quotas = ModelQuotas()
+  /**
+   * The Lab's, the probes' and the shadow evaluation's own circuits ([Simulation]): a test that hits a quota never
+   * suspends the panel's provider, and the panel's suspension never decides what a test measures.
+   */
+  private val simulationQuotas = ModelQuotas()
+
+  /** The circuits a call in this context opens and consults. */
+  internal fun circuitsInUse(): ModelQuotas = if (Simulation.running) simulationQuotas else quotas
 
   /**
    * One JSON POST to an interpretation provider, sent at most once. [transport] replaces the network in tests.
@@ -46,12 +54,14 @@ internal object GeminiTransport {
     provider: Provider = Provider.GEMINI,
     modelRejected: ((String) -> Boolean)? = null,
     model: String? = null,
-    circuits: ModelQuotas = quotas,
+    circuits: ModelQuotas = circuitsInUse(),
     /**
      * Decisions shares one endpoint for every model: a 404 is a model rejection only when Google's error names the
      * model ([modelRejected] on its body). Extraction keeps its rule (any 404 names its per-model URL).
      */
     modelRejectionNeedsDetail: Boolean = false,
+    /** The model the request names, for a traced call ([com.example.ai.AiCallTrace]); Decisions passes it here only. */
+    traceModel: String? = model,
   ): String {
     val service = provider.label
     val token = key()?.trim()?.takeIf { it.isNotBlank() }
@@ -64,7 +74,8 @@ internal object GeminiTransport {
     val deadline = com.example.ai.AiDeadline.current()
     if (deadline != null && deadline.remaining() < com.example.ai.AiBudgets.MIN_ATTEMPT_MILLIS) throw DecisionException(
       "Se agotó el tiempo del pedido. El pedido se conserva.", GeminiFailureKind.TIMEOUT, HealthCode.BUDGET_EXHAUSTED)
-    val circuit = if (transport == null || circuits !== quotas) circuits.circuit(provider, model ?: url, token) else null
+    val circuit = if (transport == null || circuits !== quotas && circuits !== simulationQuotas)
+      circuits.circuit(provider, model ?: url, token) else null
     val attempt = circuit?.acquire()
     if (circuit != null && attempt == null) throw DecisionException(
       "$service está temporalmente suspendido. Esperá antes de reintentar.", GeminiFailureKind.UNAVAILABLE, HealthCode.CIRCUIT_OPEN)
@@ -81,6 +92,15 @@ internal object GeminiTransport {
     fun complete(outcome: ProviderCircuit.Outcome) {
       if (attempt != null) circuit?.complete(attempt, outcome)
     }
+    // Only a traced call ([com.example.ai.AiCallTrace]) records anything: what was sent, never what it said.
+    val trace = currentCoroutineContext()[com.example.ai.AiCallTrace]
+    val sent = System.nanoTime()
+    fun traced(failure: com.example.ai.AiFailure?, answer: String? = null) {
+      trace?.record(com.example.ai.AiCallTrace.Attempt(
+        if (provider == Provider.GROQ) com.example.ai.AiProvider.GROQ else com.example.ai.AiProvider.GEMINI,
+        traceModel ?: url.substringAfterLast('/'), (System.nanoTime() - sent) / 1_000_000, failure,
+        answer?.let(com.example.ai.AiCallTrace::tokens)))
+    }
     return try {
       val result = withTimeoutOrNull(limit) {
         val context = currentCoroutineContext()
@@ -91,10 +111,12 @@ internal object GeminiTransport {
           ProviderHttp.classifyStatus(status)?.let { kind ->
             val retry = ProviderHttp.retryAfterMillis(status, header("Retry-After"))
             val strict404 = status == 404 && modelRejected != null && modelRejectionNeedsDetail
-            val detail = if (strict404 || status == 429 || status == 400 && (modelRejected != null || provider == Provider.GROQ)) try {
+            // Every 400 is read: Decisions reports a safety block there ([ProviderSafety]), which no fallback may answer.
+            val detail = if (strict404 || status == 429 || status == 400) try {
               input().use { it.readBounded(16_384) { OversizedErrorBody() }.toString(Charsets.UTF_8) }
             } catch (_: OversizedErrorBody) { null }
             catch (_: java.io.IOException) { null } else null
+            if (status == 400 && ProviderSafety.isBlockedError(detail)) throw ProviderSafety.blocked()
             if (modelRejected != null && (status == 404 && !modelRejectionNeedsDetail ||
                 (status == 400 || strict404) && detail != null && modelRejected(detail))) throw ModelUnavailable()
             val groqModelError = provider == Provider.GROQ && status == 400 && detail != null &&
@@ -115,11 +137,13 @@ internal object GeminiTransport {
       } ?: throw failure(service, ProviderHttp.FailureKind.TIMEOUT)
       currentCoroutineContext().ensureActive()
       complete(ProviderCircuit.Outcome.Success)
+      traced(null, result)
       result
     } catch (error: CancellationException) {
       throw error
     } catch (error: ModelUnavailable) {
       complete(ProviderCircuit.Outcome.Neutral)
+      traced(com.example.ai.AiFailure.MODEL_MISSING)
       throw error
     } catch (error: Exception) {
       currentCoroutineContext().ensureActive()
@@ -129,8 +153,9 @@ internal object GeminiTransport {
       // The shared table ([com.example.ai.AiCircuitPolicy]): Groq's chat circuit counts outages, Gemini's only quotas.
       val service = if (provider == Provider.GROQ) com.example.ai.AiCircuitPolicy.Service.GROQ_CHAT
         else com.example.ai.AiCircuitPolicy.Service.GEMINI_CHAT
-      complete(com.example.ai.AiCircuitPolicy.outcome(service,
-        com.example.ai.AiFailure.of(classified.kind, classified.operationalCode), classified.retryAfterMillis))
+      val failure = com.example.ai.AiFailure.of(classified.kind, classified.operationalCode)
+      complete(com.example.ai.AiCircuitPolicy.outcome(service, failure, classified.retryAfterMillis))
+      traced(failure)
       throw classified
     } finally {
       if (attempt != null) circuit?.abandon(attempt)

@@ -163,6 +163,36 @@ siguiente y nunca a mitad de camino. La reescritura y el contexto leen el plan u
 configuración vigente gana sobre la del pedido, y la guardia de envío (`requireRemote`) ya cortaba cualquier llamada
 remota.
 
+**Corrección (Gemini Decision 2, PR 1).** `AiModelCenter.decisionsModels(legacy, config)` recibía la configuración del
+pedido pero planificaba con la vigente: si Ajustes cambiaba mientras se interpretaba, Decisions podía usar modelos de
+la configuración nueva. Ahora planifica con la que recibe (`AiModelPlanner.plan(CLASSIFICATION, config)`). Las pruebas
+`GeminiRobustnessTest` cambian Ajustes mientras Decisions responde y comprueban que la clasificación y la extracción
+del mismo pedido usan los modelos con que empezó, que el siguiente pedido ya usa los nuevos y que **Solo local** corta
+la extracción en curso.
+
+## Rechazos de seguridad
+
+Un rechazo de seguridad del proveedor no es una falla técnica (`AiFailure.SAFETY_BLOCK`, `HealthCode.SAFETY_BLOCK`).
+`ProviderSafety` lo reconoce en un solo lugar:
+
+- Decisions: HTTP 400 con `error.code` = `safety`, `prohibited_content`, `blocklist`, `image_safety` o
+  `content_blocked`, sin respuestas (documentación de la Decisions API, leída el 17/12/2026). Antes se trataba como
+  «solicitud rechazada» y el coordinador probaba con Groq.
+- generateContent (extracción, reescritura, contexto): `promptFeedback.blockReason`, o un `finishReason` de seguridad
+  (`SAFETY`, `PROHIBITED_CONTENT`, `BLOCKLIST`, `SPII`, `IMAGE_SAFETY`, `RECITATION`).
+- Groq: `finish_reason` = `content_filter`.
+
+Es definitivo: `AiRecoveryPolicy` no pasa a otro modelo, a otro proveedor ni al teléfono, aunque la extracción de Groq
+ya se hubiera adelantado en paralelo (su resultado se descarta). Tampoco se ofrece la tarjeta de destino: el pedido se
+muestra con el motivo para que la persona lo reformule. No abre ni cierra circuitos.
+
+## Clases de error
+
+`AiFailure.kind` agrupa cada falla en una clase que el diagnóstico muestra por separado: **transporte** (clave, cuota,
+conexión, tiempo, modelo rechazado, solicitud rechazada, servidor, circuito), **respuesta inválida** (formato,
+generación interrumpida), **rechazo semántico**, **rechazo de seguridad del proveedor** y **detenido por Insto**
+(pedido inválido, desactivado, presupuesto agotado, cancelado).
+
 ## Independencia entre proveedores
 
 El orden de preferencia es este:
@@ -214,6 +244,19 @@ Sigue siendo el modelo de verificación e interpretación alternativa. Se ajust�
   de Transcripción no se tocan.
 
 ## Diagnóstico
+
+**Una sola prueba (`AiProbe`).** «Probar conexión de Gemini» (Ajustes de IA), «Probar IA» (Centro de salud) y «Probar»
+(Modelos de IA) usan los clientes de producción tal como los arma el panel (`GeminiSettings.decisionsClient()`, con el
+plan del centro) y describen el resultado con las mismas palabras: **modelo configurado** (el primero del plan),
+**modelos solicitados** (los que recibieron un pedido HTTP, en orden), **modelo que respondió**, **motivo del
+respaldo** y, si falló, la **clase de error**. Antes, «Probar IA» y el Laboratorio armaban el cliente con el modo
+anterior al centro, y «Probar» leía el último modelo de un contador global que otro pedido podía mover.
+
+Los datos salen de `AiCallTrace`: `GeminiTransport` registra cada pedido HTTP (modelo, latencia, falla y tokens que
+informa el proveedor) solo dentro de una traza. Nunca guarda texto, claves ni cuerpos, y nunca se persiste.
+
+Las pruebas corren aisladas como el Laboratorio (`Simulation`): no mueven contadores, observaciones de salud, circuitos
+ni la memoria de modelos rechazados del panel.
 
 Para cada función, en «Opciones avanzadas», se muestra: el modelo configurado, el último que respondió, la
 disponibilidad (por las claves guardadas, sin consultar la red), la latencia media, la tasa de éxito y el motivo del

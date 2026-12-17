@@ -7,8 +7,33 @@ import org.junit.Test
 class CapabilityCatalogTest {
   @Test fun existingPhoneCapabilitiesAreAvailableToTheClassifier() {
     for (choice in listOf("media_play", "media_pause", "media_next", "media_previous", "media_status",
-      "temporary_mode", "end_mode", "open_app", "settings", "workflow")) {
+      "temporary_mode", "end_mode", "app_open", "settings", "workflow")) {
       assertTrue("Missing semantic capability: $choice", choice in GeminiDecisionsClient.choices)
+    }
+  }
+
+  @Test fun redundantCategoriesAreOfferedOnceAndTheirOldNamesStillRead() {
+    // Each intent has one canonical category; the command types keep their own names.
+    assertFalse("open_app" in GeminiDecisionsClient.choices)
+    assertFalse("temporary_mode_end" in GeminiDecisionsClient.choices)
+    assertEquals("app_open", CapabilityCatalog.canonical("open_app"))
+    assertEquals("end_mode", CapabilityCatalog.canonical("temporary_mode_end"))
+    assertEquals("timer", CapabilityCatalog.canonical("timer"))
+    assertTrue(CapabilityCatalog.aliases.values.all { it in GeminiDecisionsClient.choices })
+    // An older answer still means exactly the same command.
+    assertEquals("open_app", CapabilityCatalog.extractionType("app_open"))
+    assertTrue(CapabilityCatalog.accepts("end_mode", PhoneCommand.EndMode))
+    val router = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision("temporary_mode_end", .99, .99, .99, .99) })
+    assertEquals("end_mode", kotlinx.coroutines.runBlocking { router.classify(InterpretationRequest("restaurá ya")) }.choice)
+  }
+
+  @Test fun endingATemporaryModeKeepsTheFixedActionPathItsFixturesRecorded() = kotlinx.coroutines.runBlocking {
+    // The fixed action, not the registry's joined-actions refusal, reads «… y volvé al estado anterior».
+    for (choice in listOf("end_mode", "temporary_mode_end")) {
+      val router = HybridPhoneRouter({ true }, DecisionClassifier { SemanticDecision(choice, .99, .99, .99, .99) })
+      val result = GeminiCoordinator(router, StructuredCommandExtractor { error("No extraction") })
+        .interpret(InterpretationRequest("terminá este modo temporal y volvé al estado anterior"), PhoneRoute.Instinct)
+      assertEquals(choice, InterpretationResult.Direct(PhoneCommand.EndMode), result)
     }
   }
 
@@ -21,14 +46,14 @@ class CapabilityCatalogTest {
       app_settings battery bluetooth_off bluetooth_on brightness_set calendar calendar_agenda
       calendar_delete calendar_query calendar_update call_direct camera_capture camera_photo
       camera_record camera_video contact_phones contact_search dial dialer_open display_settings dnd_off
-      delegated_task dnd_on end_mode file_copy file_delete file_move file_open file_rename file_search file_share
+      delegated_task dnd_on file_copy file_delete file_move file_open file_rename file_search file_share
       files_browse general_query maps media_next media_pause media_pause_spotify media_pause_youtube
       media_play media_previous media_status media_stop media_stop_spotify media_stop_youtube
       message_send music navigate notification_dismiss notification_list
-      notification_open open_app place_save recorder_open recorder_start recorder_stop routine_import
+      notification_open place_save recorder_open recorder_start recorder_stop routine_import
       routine_list routine_run settings settings_bluetooth settings_internet settings_open settings_wifi
       shortcut_run silent_off silent_on spotify stopwatch_pause stopwatch_reset stopwatch_resume
-      stopwatch_show stopwatch_start temporary_mode temporary_mode_end text_share timer timer_dismiss
+      stopwatch_show stopwatch_start temporary_mode end_mode text_share timer timer_dismiss
       timer_pause timer_resume timer_status timer_update timers_show torch_off torch_on unsupported vibrate_on
       volume_down volume_set volume_up wifi_off wifi_on workflow youtube
     """.trim().split(Regex("\\s+")).toSet()

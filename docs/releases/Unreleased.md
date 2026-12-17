@@ -1,5 +1,12 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Gemini Decision 2, robustez (PR 1):** cada pedido conserva sus modelos aunque cambies Ajustes mientras se
+  interpreta; Solo local sigue cortando en el acto. Un rechazo de seguridad del proveedor (Decisions, Gemini o Groq)
+  ya no se reintenta con otro proveedor: se muestra como tal. «Probar conexión», «Probar IA» y «Probar» en Modelos de
+  IA muestran lo mismo: modelo configurado, solicitados, el que respondió, por qué cambió y la clase de error. Decisions
+  ya no recibe categorías duplicadas (`open_app`/`app_open`, `end_mode`/`temporary_mode_end`); los nombres viejos se
+  siguen leyendo. Las pruebas del Laboratorio usan circuitos propios y no suspenden nada del panel. Ver
+  [`docs/MODELOS-IA.md`](../MODELOS-IA.md#rechazos-de-seguridad).
 - **Modelos de IA:** Ajustes → Voz e IA → Modelos de IA reúne qué modelo usa Insto en cada función: clasificación,
   enrutamiento, extracción, verificación, pedidos complejos, interpretación alternativa, reescritura de dictados,
   contexto e imágenes, y los tres reconocedores. Hay cuatro perfiles. Automático (recomendado) usa los mismos modelos

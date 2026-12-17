@@ -52,6 +52,21 @@ dudosa nunca se convierte en externa.
 | `ambiguous` | por decidir | Referencias sin contexto, pedidos incompletos o mezcla de acción y consulta. |
 | `unsupported` | — | Operación del teléfono fuera del catálogo, hipótesis o condición. |
 
+### Identificadores canónicos
+
+Hasta esta versión Decisions recibía dos pares de categorías para la misma intención: `app_open` y `open_app` (abrir
+una app), `temporary_mode_end` y `end_mode` (terminar el modo temporal). Elegir una u otra llevaba por caminos
+distintos y repartía la probabilidad entre dos nombres. Ahora se ofrece un solo nombre por intención, el que conserva el
+camino para el que se grabaron los casos: `app_open` (el registro local primero, después la extracción) y `end_mode`
+(la acción fija, con sus propios controles de datos extra y preguntas). `temporary_mode_end` sigue siendo una
+intención local del registro para sus frases.
+
+`CapabilityCatalog.aliases` conserva los nombres viejos: una respuesta grabada, un caso del Laboratorio, un
+clasificador de prueba o un registro que diga `open_app` o `temporary_mode_end` se lee como la categoría canónica
+(`CapabilityCatalog.canonical`, aplicado en `HybridPhoneRouter` antes de cualquier validación). Los tipos de comando
+`open_app` y `end_mode` de `PhoneCommandCodec` no cambian, así que borradores, frases aprendidas, respaldos y
+contratos siguen iguales.
+
 La categoría genérica `instinct` se migró a `general_query`/`delegated_task`: Decisions ya no la recibe y una
 respuesta con ese id es inválida. Los proveedores de respaldo (Groq, extracción de Gemini) pueden seguir devolviendo
 `instinct` y se lee como `general_query`, siempre como sugerencia para confirmar.

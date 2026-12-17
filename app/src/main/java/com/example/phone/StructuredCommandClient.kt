@@ -102,7 +102,9 @@ class StructuredCommandClient(
     }
 
     private fun content(body: String): JSONObject {
-      val candidates = JSONObject(body).getJSONArray("candidates")
+      val response = JSONObject(body)
+      ProviderSafety.checkGemini(response)
+      val candidates = response.getJSONArray("candidates")
       require(candidates.length() == 1)
       val candidate = candidates.getJSONObject(0)
       if (candidate.getString("finishReason") != "STOP") {

@@ -2,7 +2,6 @@ package com.example.lab
 
 import android.content.Context
 import com.example.phone.DecisionClassifier
-import com.example.phone.DecisionsModelMode
 import com.example.phone.DecisionsModels
 import com.example.phone.DurableFiles
 import com.example.phone.GeminiDecisionsClient
@@ -90,9 +89,9 @@ object LabRealProviders {
     val app = context.applicationContext
     val geminiKey = { runCatching { GeminiSettings(app).readKey() }.getOrNull() }
     val groq = GroqIntentVerifier({ runCatching { GroqKeyStore(app).readValue() }.getOrNull() })
-    // The model mode the person chose, as the panel uses it.
-    val decisions = GeminiDecisionsClient(geminiKey,
-      mode = { runCatching { GeminiSettings(app).decisionsMode() }.getOrDefault(DecisionsModelMode.AUTO) })
+    // The production client, exactly as the panel builds it: the center's plan (docs/MODELOS-IA.md), not the
+    // pre-center mode alone. Its circuits and model memory are the simulation's while the Lab runs (Simulation).
+    val decisions = GeminiSettings(app).decisionsClient()
     return LabSimulator.Providers(NAMES, online = true, classifier = DecisionClassifier { decisions.classify(it) },
       extractor = StructuredCommandClient(geminiKey), verifier = groq, fallback = groq)
   }

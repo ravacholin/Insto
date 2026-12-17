@@ -657,7 +657,8 @@ class GeminiCoordinator(
       if (allowFallback && fallback != null &&
         (result.kind != GeminiFailureKind.INVALID_REQUEST || result.healthCode() == HealthCode.HTTP_REQUEST_REJECTED))
         return interpretWithFallback(request, local, steps, stage, result, speculative, choice)
-      return unavailableRoute(request, local, verificationFailure ?: result)
+      return unavailableRoute(request, local,
+        if (result.healthCode() == HealthCode.SAFETY_BLOCK) result else verificationFailure ?: result)
     }
     if (result is InterpretationResult.Rejected && proposal !is InterpretationResult.Rejected && verificationFailure == null && fallback != null)
       return interpretWithFallback(request, local, steps, stage, invalidDecision(), speculative, choice)
@@ -704,8 +705,11 @@ class GeminiCoordinator(
     val provider = fallback ?: return unavailableRoute(request, local, failure)
     // The shared recovery policy (com.example.ai.AiRecoveryPolicy): Groq answers what Gemini could not, except a
     // cancellation, a semantic refusal, an invalid request or a budget already spent, which a second call never fixes.
-    if (speculative == null && !com.example.ai.AiRecoveryPolicy.allowsNext(
-        com.example.ai.AiFailure.of(failure.kind, failure.healthCode()), com.example.ai.AiProvider.GEMINI, com.example.ai.AiProvider.GROQ))
+    // A provider's safety refusal is final even when Groq's extraction already ran ahead (ProviderSafety): its answer
+    // is discarded, never used to get around the refusal.
+    val failed = com.example.ai.AiFailure.of(failure.kind, failure.healthCode())
+    if (failed == com.example.ai.AiFailure.SAFETY_BLOCK || speculative == null && !com.example.ai.AiRecoveryPolicy.allowsNext(
+        failed, com.example.ai.AiProvider.GEMINI, com.example.ai.AiProvider.GROQ))
       return unavailableRoute(request, local, failure)
     // «Interpretación alternativa» off in this profile (docs/MODELOS-IA.md): the first failure stands, nothing is sent.
     if (com.example.ai.AiModelCenter.requestPlan(com.example.ai.AiFunction.ALTERNATIVE).steps.isEmpty())
@@ -835,8 +839,11 @@ class GeminiCoordinator(
     unavailableRoute(request, local, InterpretationResult.Failure(kind, message))
 
   private fun unavailableRoute(request: InterpretationRequest, local: PhoneRoute, failure: InterpretationResult.Failure): InterpretationResult =
+    // A safety refusal is not a technical failure: it is said as such and never offered to another destination.
+    if (failure.healthCode() == HealthCode.SAFETY_BLOCK)
+      if (request.draft != null) InterpretationResult.Incomplete(request.draft, failure.message, failure = failure) else failure
     // A technical failure never delivers anywhere: the request stays for a manual decision.
-    if (canDeferToInstinct(request, local))
+    else if (canDeferToInstinct(request, local))
       InterpretationResult.External.undecided(ExternalReason.TECHNICAL_FAILURE, failure)
     else if (request.draft != null) InterpretationResult.Incomplete(request.draft, failure.message, failure = failure)
     else failure

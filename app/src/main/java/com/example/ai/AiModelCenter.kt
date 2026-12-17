@@ -55,7 +55,9 @@ object AiModelCenter {
   fun decisionsModels(legacy: DecisionsModelMode, config: AiModelConfig = config()): List<String> {
     if (!config.explicit && config.profile == AiProfile.AUTO && legacy == DecisionsModelMode.DECISION_1)
       return listOf(AiModelCatalog.DECISION_1.id)
-    return plan(AiFunction.CLASSIFICATION).steps.filter { it.model.provider == AiProvider.GEMINI }.map { it.model.id }
+    // The plan of [config], never of the one in force: a request keeps the models it started with (AiRequestConfig).
+    return AiModelPlanner.plan(AiFunction.CLASSIFICATION, config).steps
+      .filter { it.model.provider == AiProvider.GEMINI }.map { it.model.id }
   }
 
   /** Whether a remote AI service may be called now, from what is known without waiting. */
