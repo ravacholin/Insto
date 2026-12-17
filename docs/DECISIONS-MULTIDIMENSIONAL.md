@@ -95,6 +95,10 @@ Por eso:
 - **Suspensión por modelo:** `GeminiDecisionsClient` le pasa el modelo a `GeminiTransport`, así una cuota agotada de
   Decision 2 suspende solo Decision 2 y no Decision 1.
 - **Pantalla encendida** mientras corre, porque con la pantalla apagada Android puede cortar la red.
+- **Frases falladas:** para cada variante, el informe dice cuántas veces se activó cada regla de la política
+  multidimensional y cuántas de esas respuestas quedaron mal. Después lista cada frase del corpus con categoría
+  equivocada: la esperada, la obtenida, las reglas y las dimensiones que respondió el modelo. Son frases de prueba, nunca
+  pedidos reales; el progreso guarda solo las etiquetas fijas de las reglas y los números.
 - **Informe:** desglosa los errores por causa. Si una variante tiene menos del 90 % de respuestas válidas
   (`MIN_ANSWERED`), dice «datos insuficientes» y no evalúa los criterios de aceptación.
 - Una corrida guardada por la versión anterior (`v: 1`) solo se conserva si no tiene errores, porque esa versión
@@ -165,6 +169,10 @@ evaluación (categoría o «sin condición»), destino y riesgo:
 - **Precisión objetivo:** 0,97, o 0,99 con riesgo alto o en «sin condición».
 - **Recomendación:** el umbral más bajo que alcanza la precisión objetivo con al menos 10 respuestas aceptadas.
 - **Pocos datos:** con menos de 40 muestras en un grupo, el umbral no se mueve.
+- **Todos los destinos juntos:** `DecisionsPolicy` no tiene umbrales por destino, y el corpus tiene pocas frases de
+  ChatGPT y del agente (unas 20–25 por variante en la mitad de calibración). Por eso cada grupo se calcula también con
+  todos los destinos juntos, y ese es el que decidiría un cambio. Un destino aparece aparte en el informe solo si junta
+  40 muestras; los demás se resumen en una línea.
 
 **Nada cambia solo**: la recomendación es texto en el informe.
 

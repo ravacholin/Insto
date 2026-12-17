@@ -221,20 +221,60 @@ class ArchitectureComparisonTest {
     val key = ThresholdCalibration.Key(ThresholdCalibration.Source.LAB, "m", "md-1",
       ThresholdCalibration.Evaluation.CATEGORY, Route.INSTO, ThresholdCalibration.Risk.LOW)
     val few = List(10) { ThresholdCalibration.Sample(key, .99, true) }
-    assertNull(ThresholdCalibration.recommend(few).single().recommended)
+    assertTrue(ThresholdCalibration.recommend(few).all { it.recommended == null })
     // Right from .90 up, wrong below: the lowest threshold with precision ≥ .97 is .90.
     val samples = (0 until 60).map { i ->
       val score = .80 + (i % 20) / 100.0
       ThresholdCalibration.Sample(key, score, score >= .90)
     }
-    val r = ThresholdCalibration.recommend(samples).single()
+    val r = ThresholdCalibration.recommend(samples).single { it.key.destination == null }
     assertEquals(.90, r.recommended!!, 1e-9)
     assertEquals(.92, r.current, 1e-9)
     // Real and Lab samples are never mixed.
     val real = samples.map { it.copy(key = it.key.copy(source = ThresholdCalibration.Source.SHADOW)) }
-    assertEquals(2, ThresholdCalibration.recommend(samples + real).size)
+    assertEquals(2, ThresholdCalibration.recommend(samples + real).count { it.key.destination == null })
     assertEquals(.95, ThresholdCalibration.current(key.copy(risk = ThresholdCalibration.Risk.HIGH)), 1e-9)
     assertEquals(ThresholdCalibration.Risk.HIGH, ThresholdCalibration.risk("message_send"))
+  }
+
+  @Test fun destinationsWithFewSamplesAreDecidedTogetherSinceThePolicyHasNoThresholdPerDestination() {
+    fun key(route: Route) = ThresholdCalibration.Key(ThresholdCalibration.Source.LAB, "m", "clásico",
+      ThresholdCalibration.Evaluation.CATEGORY, route, ThresholdCalibration.Risk.LOW)
+    // 20 per destination: none reaches 40 alone; together (80) they do.
+    val samples = listOf(Route.INSTO, Route.CHATGPT, Route.DOT, Route.NONE).flatMap { route ->
+      (0 until 20).map { i -> val score = .80 + i / 100.0; ThresholdCalibration.Sample(key(route), score, score >= .88) }
+    }
+    val recommendations = ThresholdCalibration.recommend(samples)
+    assertTrue(recommendations.filter { it.key.destination != null }.all { it.recommended == null })
+    val pooled = recommendations.single { it.key.destination == null }
+    assertEquals(80, pooled.samples)
+    assertEquals(.88, pooled.recommended!!, 1e-9)
+    val text = ThresholdCalibration.text(recommendations)
+    assertTrue(text, text.contains("todos los destinos · riesgo bajo: 80 muestras"))
+    assertTrue(text, text.contains("4 grupos por destino con menos de 40 muestras"))
+    assertFalse(text, text.contains("· chatgpt ·"))
+  }
+
+  @Test fun theReportListsEachFailedPhraseWithTheRulesAndDimensionsThatDecidedIt() = runBlocking {
+    val cases = ArchitectureComparison.Kind.QUICK.cases
+    val target = cases.first { it.group == Group.DELEGATED }
+    val dims = com.example.phone.DecisionDimensions(mapOf("doto" to .4, "telefono" to .6), mapOf("otro" to .9),
+      request = .9, prohibition = .01, condition = .7, compound = .02, needsContext = .03)
+    val multi = Model("Gemini Decision 2 · multidimensional experimental") { text ->
+      if (text == target.text) Classified(SemanticDecision(ExternalChoices.UNSUPPORTED, .7, .7, .3, .7, dimensions = dims),
+        notes = listOf("condición pendiente"))
+      else exact("x").classify(text)
+    }
+    val models = listOf(exact("Gemini Decision 2 · clásica"), multi)
+    val done = ArchitectureComparison(models).run(ArchitectureComparison.start(ArchitectureComparison.Kind.QUICK, models))
+    val kept = ArchitectureComparison.decode(ArchitectureComparison.encode(done))!!
+    assertEquals(done, kept)
+    val report = ArchitectureComparison.report(kept, LabRealProviders::schemaOf)
+    assertTrue(report, report.contains("multidimensional experimental · reglas de la política: condición pendiente 1 (1 incorrectas)"))
+    assertTrue(report, report.contains("multidimensional experimental · frases falladas (1):"))
+    assertTrue(report, report.contains("«${target.text}» (${Group.DELEGATED.label}) · esperada ${target.choice} · obtuvo ${ExternalChoices.UNSUPPORTED}"))
+    assertTrue(report, report.contains("regla: condición pendiente · destino doto .40 · acción otro .90 · pedido .90 · prohibición .01 · condición .70"))
+    assertFalse(report, report.contains("clásica · frases falladas"))
   }
 
   @Test fun acceptanceNeedsRealReviewedDataAndNoWorseSafety() {

@@ -46,12 +46,14 @@ class ArchitectureComparison(
 
   /**
    * One answer: [choice] null is an error of that phrase, [failure] its kind. [notes]: how many rules of the
-   * multidimensional policy changed it.
+   * multidimensional policy changed it, [rules] which ones (their fixed labels), [dimensions] what the multidimensional
+   * schema answered, in short: to see why a phrase failed.
    */
   data class Answer(
     val case: Int, val model: String, val choice: String?, val probability: Double = 0.0, val confidence: Double = 0.0,
     val unconditional: Double = 0.0, val safety: Double = 0.0, val runnerUp: Double = 0.0, val millis: Long = 0,
     val requests: Int = 1, val http: Int = 0, val tokens: Int = 0, val notes: Int = 0, val failure: String? = null,
+    val rules: List<String> = emptyList(), val dimensions: String? = null,
   )
 
   /** What a failed classification means for the run. */
@@ -98,7 +100,8 @@ class ArchitectureComparison(
           if (trace.tokens > 0) lastTokens[model.name] = trace.tokens
           val d = classified.decision
           answer = Answer(case, model.name, d.choice, d.probability, d.confidence, d.unconditional, d.safetyConfidence,
-            d.runnerUp, millis, classified.requests, trace.httpCalls, trace.tokens, classified.notes.size)
+            d.runnerUp, millis, classified.requests, trace.httpCalls, trace.tokens, classified.notes.size,
+            rules = classified.notes, dimensions = d.dimensions?.let(::describe))
           continue
         }
         when (val failure = failureOf(result.exceptionOrNull())) {
@@ -194,6 +197,7 @@ class ArchitectureComparison(
           appendLine("$model · errores por causa: " + errors.groupingBy { it.failure ?: "sin detalle" }.eachCount()
             .entries.joinToString(" · ") { (cause, n) -> "$cause $n" })
         }
+        failures(progress).takeIf { it.isNotEmpty() }?.let { appendLine(it) }
         val thin = all.filter { it.cases > 0 && answered(it) < MIN_ANSWERED }
         thin.forEach { s -> appendLine("⚠ ${s.model}: datos insuficientes, solo ${(answered(s) * 100).toInt()} % de " +
           "respuestas válidas (mínimo ${(MIN_ANSWERED * 100).toInt()} %). No sirve para comparar.") }
@@ -212,6 +216,45 @@ class ArchitectureComparison(
         }
       }.trimEnd()
 
+    /** How many failed phrases the report lists per variant. */
+    const val MAX_LISTED = 40
+
+    private fun p(value: Double) = "%.2f".format(java.util.Locale.ROOT, value).removePrefix("0")
+
+    /** The multidimensional answer in one line: the two choices and the P(yes) of each other question. */
+    internal fun describe(d: com.example.phone.DecisionDimensions): String =
+      "destino ${d.destinationChoice} ${p(d.destinationProbability())} · acción ${d.intentChoice} ${p(d.intentProbability())} · " +
+        "pedido ${p(d.request)} · prohibición ${p(d.prohibition)} · condición ${p(d.condition)} · " +
+        "varias ${p(d.compound)} · contexto ${p(d.needsContext)}"
+
+    /**
+     * Per variant: how often each rule of the multidimensional policy fired and how many of those answers ended wrong,
+     * then each phrase whose category was wrong (a phrase of the corpus, never one of yours) with what was expected,
+     * what came back, the rules and the dimensions.
+     */
+    fun failures(progress: Progress): String = buildString {
+      val cases = progress.kind.cases
+      fun right(a: Answer) = a.choice != null && com.example.phone.CapabilityCatalog.canonical(a.choice) ==
+        com.example.phone.CapabilityCatalog.canonical(cases[a.case].choice)
+      for (model in progress.models) {
+        val answers = progress.answers.filter { it.model == model && it.choice != null }
+        val fired = answers.flatMap { a -> a.rules.distinct().map { it to right(a) } }.groupBy({ it.first }, { it.second })
+        if (fired.isNotEmpty()) appendLine("$model · reglas de la política: " + fired.entries.sortedByDescending { it.value.size }
+          .joinToString(" · ") { (rule, outcomes) -> "$rule ${outcomes.size} (${outcomes.count { !it }} incorrectas)" })
+        val wrong = answers.filterNot(::right)
+        if (wrong.isEmpty()) continue
+        appendLine("$model · frases falladas (${wrong.size}):")
+        wrong.take(MAX_LISTED).forEach { a ->
+          val case = cases[a.case]
+          appendLine("  • «${case.text}» (${case.group.label}) · esperada ${case.choice} · obtuvo ${a.choice}" +
+            " (${p(minOf(a.probability, a.confidence))})" +
+            (if (a.rules.isNotEmpty()) " · regla: ${a.rules.joinToString(", ")}" else "") +
+            (a.dimensions?.let { " · $it" } ?: ""))
+        }
+        if (wrong.size > MAX_LISTED) appendLine("  … y ${wrong.size - MAX_LISTED} más")
+      }
+    }.trimEnd()
+
     private fun answered(s: DecisionsModelComparison.Summary) = (s.cases - s.errors).toDouble() / s.cases
 
     fun Answer.decision(): SemanticDecision? =
@@ -223,7 +266,11 @@ class ArchitectureComparison(
         JSONObject().put("case", a.case).put("model", a.model).put("choice", a.choice ?: JSONObject.NULL)
           .put("p", a.probability).put("c", a.confidence).put("u", a.unconditional).put("s", a.safety)
           .put("r", a.runnerUp).put("ms", a.millis).put("req", a.requests).put("http", a.http).put("tok", a.tokens)
-          .put("notes", a.notes).apply { a.failure?.let { put("err", it) } }
+          .put("notes", a.notes).apply {
+            a.failure?.let { put("err", it) }
+            if (a.rules.isNotEmpty()) put("rules", JSONArray(a.rules))
+            a.dimensions?.let { put("dims", it) }
+          }
       })).toString()
 
     /**
@@ -240,7 +287,9 @@ class ArchitectureComparison(
         val x = a.getJSONObject(i)
         Answer(x.getInt("case"), x.getString("model"), if (x.isNull("choice")) null else x.getString("choice"),
           x.getDouble("p"), x.getDouble("c"), x.getDouble("u"), x.getDouble("s"), x.getDouble("r"), x.getLong("ms"),
-          x.getInt("req"), x.getInt("http"), x.getInt("tok"), x.getInt("notes"), x.optString("err").ifEmpty { null })
+          x.getInt("req"), x.getInt("http"), x.getInt("tok"), x.getInt("notes"), x.optString("err").ifEmpty { null },
+          x.optJSONArray("rules")?.let { r -> (0 until r.length()).map(r::getString) } ?: emptyList(),
+          x.optString("dims").ifEmpty { null })
       } }
       require(version == 2 || answers.all { it.choice != null })
       Progress(kind, models, answers).also { p ->
