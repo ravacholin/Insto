@@ -132,12 +132,10 @@ class RoutedRequestIntegrityTest {
 
   @Test fun aConfirmedStateNeverGoesBack() {
     record("a", "¿Qué es RAG?", RouteState.QUEUED, Destination.CHATGPT)
-    assertTrue(log.update("a", RouteState.OPENED))
-    assertTrue(log.update("a", RouteState.SENT))
-    // A late «opened», «failed» or «asking» after a verified send changes nothing.
-    for (late in listOf(RouteState.OPENED, RouteState.QUEUED, RouteState.ASKING, RouteState.FAILED, RouteState.UNCERTAIN, RouteState.PREPARED))
+    assertTrue(log.update("a", RouteState.DERIVED))
+    for (late in RouteState.entries.filterNot { it == RouteState.DERIVED })
       assertFalse(late.name, log.update("a", late))
-    assertEquals(RouteState.SENT, log.get("a")!!.state)
+    assertEquals(RouteState.DERIVED, log.get("a")!!.state)
     record("b", "Revisá mis correos", RouteState.QUEUED)
     assertTrue(log.update("b", RouteState.DELIVERED))
     assertFalse(log.update("b", RouteState.QUEUED))
@@ -145,17 +143,46 @@ class RoutedRequestIntegrityTest {
     assertFalse(log.update("b", RouteState.DELIVERED))
   }
 
-  @Test fun anUncertainDeliveryIsResolvedByLaterEvidence() {
-    record("a", "¿Qué es RAG?", RouteState.OPENED, Destination.CHATGPT)
-    assertTrue(log.update("a", RouteState.UNCERTAIN))
-    assertTrue(log.update("a", RouteState.SENT))
-    assertEquals(RouteState.SENT, log.get("a")!!.state)
+  @Test fun onlyTheAgentCanRecordAnUncertainDelivery() {
+    record("chatgpt", "¿Qué es RAG?", RouteState.QUEUED, Destination.CHATGPT)
+    assertFalse(log.update("chatgpt", RouteState.UNCERTAIN))
+    assertTrue(log.update("chatgpt", RouteState.DERIVED))
+    record("dot", "Revisá mis correos", RouteState.QUEUED)
+    assertTrue(log.update("dot", RouteState.UNCERTAIN))
+    assertTrue(log.update("dot", RouteState.DELIVERED))
+  }
+
+  @Test fun legacyChatGptStatesMigrateOnceWithTheOriginalAndDates() {
+    val original = long(2_000)
+    val handoff = RoutedRequest.of("old", original, Destination.CHATGPT, DestinationBasis.DECISIONS,
+      now - 100, RouteState.DERIVED, why = "Clasificación", parentId = "parent").copy(updatedAt = now - 10, attempt = 2)
+    val success = listOf("OPENED", "PREPARED", "SENT", "UNCERTAIN")
+    val failed = handoff.copy(id = "error", state = RouteState.FAILED, failure = "No se pudo abrir ChatGPT.")
+    val dot = handoff.copy(id = "dot", destination = Destination.DOT, state = RouteState.UNCERTAIN)
+    val oldRows = success.map { state ->
+      handoff.copy(id = state).json().put("state", state).put("failure", "Sin confirmación")
+    } + listOf(failed.json(), dot.json())
+    storage.value = JSONObject().put("entries", JSONArray(oldRows)).put("context_ended_at", now - 1_000).toString()
+
+    val rows = log.list().associateBy { it.id }
+    for (state in success) {
+      assertEquals(handoff.copy(id = state), rows[state])
+      assertEquals(RouteFollowUpPolicy.Action.Learn(Destination.DOT, original, false),
+        decide(RouteFollowUp.Teach(Destination.DOT, false), rows[state]))
+    }
+    assertEquals(failed, rows["error"])
+    assertEquals(dot, rows["dot"])
+    assertEquals(1, storage.writes)
+    assertEquals(rows, restarted().list().associateBy { it.id })
+    assertEquals(1, storage.writes)
   }
 
   @Test fun aNewAttemptDoesNotInheritTheOldOnesResult() {
     record("a", "¿Qué es RAG?", RouteState.QUEUED, Destination.CHATGPT)
     assertTrue(log.update("a", RouteState.FAILED, failure = "No se pudo abrir ChatGPT.", attempt = 0))
-    assertTrue(log.update("a", RouteState.ASKING, attempt = 0))
+    assertFalse(log.update("a", RouteState.ASKING, attempt = 0))
+    assertFalse(log.update("a", RouteState.CANCELLED, attempt = 0))
+    assertEquals("No se pudo abrir ChatGPT.", log.get("a")!!.failure)
     val attempt = log.reattempt("a", Destination.DOT, DestinationBasis.NONE, "Lo elegiste en la tarjeta.")!!
     assertEquals(1, attempt)
     assertNull(log.get("a")!!.failure)

@@ -1732,7 +1732,7 @@ private fun StatusSpace(
             state.destinationLabel?.let {
               stateDescription = "Destino: ${it.lowercase()}"
               customActions = listOf(
-                androidx.compose.ui.semantics.CustomAccessibilityAction("Por qué fue ahí") { extras.onExplainRoute(); true },
+                androidx.compose.ui.semantics.CustomAccessibilityAction(destinationDetailsLabel(it)) { extras.onExplainRoute(); true },
                 androidx.compose.ui.semantics.CustomAccessibilityAction("Corregir interpretación") {
                   extras.onCorrectInterpretation(); true
                 },
@@ -1757,6 +1757,9 @@ private fun StatusSpace(
   }
 }
 
+private fun destinationDetailsLabel(label: String) =
+  if (label == com.example.ui.DestinationStatus.CHATGPT) "Ver última consulta" else "Por qué fue ahí"
+
 /**
  * The destination of the request in progress (1.84.0): «LOCAL», «CHATGPT» or the agent's name, in the pill's mono
  * capitals and secondary ink, inside a hairline outline of the system's small shape. Read by TalkBack as «Destino: …»;
@@ -1777,7 +1780,7 @@ private fun DestinationTag(label: String, onExplain: () -> Unit, onCorrect: () -
         .semantics { contentDescription = "Destino: ${label.lowercase()}" }
         .testTag("overlay_destination_tag"))
     com.example.ui.theme.DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-      com.example.ui.theme.DropdownMenuItem(text = { Text("Por qué fue ahí") }, onClick = { menu = false; onExplain() },
+      com.example.ui.theme.DropdownMenuItem(text = { Text(destinationDetailsLabel(label)) }, onClick = { menu = false; onExplain() },
         modifier = Modifier.testTag("overlay_destination_why"))
       com.example.ui.theme.DropdownMenuItem(text = { Text("Corregir interpretación") }, onClick = { menu = false; onCorrect() },
         modifier = Modifier.testTag("overlay_destination_correct"))

@@ -41,7 +41,7 @@ class RouteContinuityTest {
     log.endContext() // «Poné una alarma a las siete»
     assertNull(log.context())
     now += 1_000
-    log.record(entry("b", Destination.CHATGPT, RouteState.OPENED, "¿Qué es RAG?"))
+    log.record(entry("b", Destination.CHATGPT, RouteState.DERIVED, "¿Qué es RAG?"))
     assertEquals("b", log.context()?.id)
   }
 
@@ -58,7 +58,7 @@ class RouteContinuityTest {
   @Test fun retentionAndClearForgetTheTexts() {
     log.record(entry("a", Destination.DOT, RouteState.DELIVERED))
     now += RoutedRequests.RETENTION_MILLIS
-    log.record(entry("b", Destination.CHATGPT, RouteState.SENT, "qué es RAG"))
+    log.record(entry("b", Destination.CHATGPT, RouteState.DERIVED, "qué es RAG"))
     assertEquals(listOf("b"), log.list().map { it.id })
     log.clear()
     assertTrue(log.list().isEmpty())
@@ -99,7 +99,7 @@ class RouteContinuityTest {
   }
 
   @Test fun aContinuationForChatGptNeverWritesIntoAConversationInstoCannotVerify() {
-    val action = decide(RouteFollowUp.Continue("¿Y en Kotlin?"), entry("a", Destination.CHATGPT, RouteState.SENT, "Qué es RAG"))
+    val action = decide(RouteFollowUp.Continue("¿Y en Kotlin?"), entry("a", Destination.CHATGPT, RouteState.DERIVED, "Qué es RAG"))
     assertTrue(action is RouteFollowUpPolicy.Action.Deliver)
     action as RouteFollowUpPolicy.Action.Deliver
     assertEquals(Destination.CHATGPT, action.destination)
@@ -113,18 +113,17 @@ class RouteContinuityTest {
   }
 
   @Test fun aCorrectionNeverResendsSilently() {
-    for (state in RouteState.entries.filter { it.mayHaveArrived }) {
+    for (state in RouteState.entries.filter { it.mayHaveArrived && it.appliesTo(Destination.DOT) }) {
       val action = decide(RouteFollowUp.Redirect(Destination.CHATGPT, false), entry("a", Destination.DOT, state))
       assertTrue("$state -> $action", action is RouteFollowUpPolicy.Action.Confirm)
       assertTrue((action as RouteFollowUpPolicy.Action.Confirm).reason.contains("no se puede retirar"))
     }
-    // Not delivered: moved directly. Prepared in ChatGPT: moved, saying it is still there unsent.
-    for (state in listOf(RouteState.FAILED, RouteState.ASKING, RouteState.PREPARED)) {
+    for (state in listOf(RouteState.FAILED, RouteState.ASKING)) {
       val action = decide(RouteFollowUp.Redirect(Destination.DOT, false), entry("a", Destination.CHATGPT, state))
       assertTrue("$state -> $action", action is RouteFollowUpPolicy.Action.Deliver)
     }
-    assertNotNull((decide(RouteFollowUp.Redirect(Destination.DOT, false), entry("a", Destination.CHATGPT, RouteState.PREPARED))
-      as RouteFollowUpPolicy.Action.Deliver).note)
+    assertTrue(decide(RouteFollowUp.Redirect(Destination.DOT, false), entry("a", Destination.CHATGPT, RouteState.DERIVED))
+      is RouteFollowUpPolicy.Action.Confirm)
   }
 
   @Test fun theSameDestinationIsNotSentTwice() {
@@ -146,8 +145,12 @@ class RouteContinuityTest {
   @Test fun statusNeverEquatesAReplyWithADoneTask() {
     val answered = decide(RouteFollowUp.Status, entry("a", Destination.DOT, RouteState.ANSWERED)) as RouteFollowUpPolicy.Action.Answer
     assertTrue(answered.message.contains("no quiere decir que la tarea esté terminada"))
-    val opened = decide(RouteFollowUp.Status, entry("a", Destination.CHATGPT, RouteState.OPENED)) as RouteFollowUpPolicy.Action.Answer
-    assertTrue(opened.message.contains("chatgpt abierto") && opened.message.contains("no lee las respuestas"))
+    val chatGpt = entry("a", Destination.CHATGPT, RouteState.DERIVED, "¿Qué es RAG?")
+    val summary = decide(RouteFollowUp.ShowLast, chatGpt)
+    assertEquals(summary, decide(RouteFollowUp.Status, chatGpt))
+    assertEquals(summary, decide(RouteFollowUp.Explain, chatGpt))
+    assertEquals(summary, decide(RouteFollowUp.ShowReply, chatGpt))
+    assertTrue((summary as RouteFollowUpPolicy.Action.Answer).message.contains("Derivada"))
     assertEquals(RouteFollowUpPolicy.Action.Answer(RouteFollowUpPolicy.NOTHING), decide(RouteFollowUp.Status, null))
   }
 
@@ -166,12 +169,12 @@ class RouteContinuityTest {
 
   @Test fun teachingUsesTheLatestRequest() {
     assertEquals(RouteFollowUpPolicy.Action.Learn(Destination.DOT, "Revisá los últimos PR de Insto", true),
-      decide(RouteFollowUp.Teach(Destination.DOT, true), entry("a", Destination.CHATGPT, RouteState.SENT)))
+      decide(RouteFollowUp.Teach(Destination.DOT, true), entry("a", Destination.CHATGPT, RouteState.DERIVED)))
   }
 
   @Test fun activityLinesNeverClaimMoreThanTheEvidence() {
-    val opened = RouteActivity.lines(RouteActivity.Effective(entry("a", Destination.CHATGPT, RouteState.OPENED), null, null))
-    assertTrue(opened.any { "no se verificó" in it })
+    val derived = entry("a", Destination.CHATGPT, RouteState.DERIVED).copy(why = "Clasificación", parentId = "parent")
+    assertTrue(RouteActivity.lines(RouteActivity.Effective(derived, null, null)).isEmpty())
     val answered = RouteActivity.lines(RouteActivity.Effective(entry("b", Destination.DOT, RouteState.ANSWERED), null, null))
     assertTrue(answered.any { "no quiere decir que la tarea esté terminada" in it })
     val failed = RouteActivity.lines(RouteActivity.Effective(
@@ -182,7 +185,7 @@ class RouteContinuityTest {
   }
 
   @Test fun activityStatesMapToCarbonWithoutSuccessMarks() {
-    assertEquals(com.example.ui.CarbonActivity.UNCERTAIN, com.example.ui.CarbonActivity.ofRoute(RouteState.OPENED))
+    assertEquals(com.example.ui.CarbonActivity.DELIVERED, com.example.ui.CarbonActivity.ofRoute(RouteState.DERIVED))
     assertEquals(com.example.ui.CarbonActivity.REPLIED, com.example.ui.CarbonActivity.ofRoute(RouteState.ANSWERED))
     RouteState.entries.forEach { assertNotEquals(com.example.ui.CarbonActivity.CONFIRMED, com.example.ui.CarbonActivity.ofRoute(it)) }
   }
@@ -192,7 +195,7 @@ class RouteContinuityTest {
       "La próxima vez resolvelo vos", "eso era una orden del teléfono")) assertEquals(text, RouteFollowUp.Reinterpret, parse(text))
     assertEquals(RouteFollowUpPolicy.Action.Reinterpret, decide(RouteFollowUp.Reinterpret, null))
     // «La próxima vez mandalo al Dot» outside the ten minutes: nothing is taught by accident.
-    val old = entry("a", Destination.CHATGPT, RouteState.SENT)
+    val old = entry("a", Destination.CHATGPT, RouteState.DERIVED)
     val answer = decide(RouteFollowUp.Teach(Destination.DOT, false), old, context = null)
     assertTrue(answer.toString(), answer is RouteFollowUpPolicy.Action.Answer)
     assertEquals(RouteFollowUpPolicy.Action.Learn(Destination.DOT, old.preview, false),

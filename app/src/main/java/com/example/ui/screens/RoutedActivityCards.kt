@@ -135,9 +135,12 @@ private fun loadRouted(context: android.content.Context): List<RoutedActivityRow
     val tracked = effective.tracked
     val slack = tracked?.let { DotSlackLinks.message(it.teamId, it.channelId, it.replyTs ?: it.ts, it.thread) }
       ?.takeIf { effective.thread != null }
-    RoutedActivityRow(entry.id, "${RouteActivity.destinationLabel(entry.destination, agent)} · ${state.label}",
-      CarbonActivity.ofRoute(state), entry.shown, RouteActivity.lines(effective),
-      format.format(java.util.Date(effective.entry.updatedAt)), slack, entry.destination?.let(com.example.phone.LearningTarget::of),
+    val chatGpt = entry.destination == com.example.phone.Destination.CHATGPT
+    val time = if (chatGpt) entry.createdAt else effective.entry.updatedAt
+    val query = if (chatGpt) entry.original ?: entry.shown else entry.shown
+    RoutedActivityRow(entry.id, "${RouteActivity.destinationLabel(entry.destination, agent)} · ${effective.entry.stateLabel}",
+      CarbonActivity.ofRoute(state), query, RouteActivity.lines(effective),
+      format.format(java.util.Date(time)), slack, entry.destination?.let(com.example.phone.LearningTarget::of),
       entry.original ?: entry.shown)
   }
 }

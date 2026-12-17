@@ -14,13 +14,7 @@ import android.os.SystemClock
 internal object ChatGptDelivery {
   const val PACKAGE = ChatGptComposer.PACKAGE
 
-  /** How a launch ended. «Opened» is never «sent»: only the handoff's verified look is ([ChatGptHandoff.Outcome]). */
-  sealed interface Launch {
-    /** [handoff]: the accessibility service watches the composer (writes once, sends once if allowed). */
-    data class Opened(val handoff: Boolean) : Launch
-    data object NotInstalled : Launch
-    data object Failed : Launch
-  }
+  enum class Launch { DERIVED, NOT_INSTALLED, FAILED }
 
   /** Whether an installed ChatGPT takes a share of [mime]. Needs the package in the manifest's queries. */
   fun available(context: Context, mime: String): Boolean = runCatching {
@@ -33,21 +27,22 @@ internal object ChatGptDelivery {
    * runs right before the launch (a URI grant); [undo] after a failed launch.
    */
   fun launch(context: Context, intent: Intent, mime: String, text: String, autoSend: Boolean, requiresImage: Boolean,
-    requestId: String? = null, attempt: Int = 0, beforeStart: () -> Unit = {}, undo: () -> Unit = {}): Launch {
-    if (!available(context, mime)) return Launch.NotInstalled
+    beforeStart: () -> Unit = {}, undo: () -> Unit = {}): Launch {
+    if (!available(context, mime)) return Launch.NOT_INSTALLED
     val service = PingAutoSendAccessibilityService.isConnected()
-    val handoff = if (service) ChatGptHandoff.arm(text, autoSend, SystemClock.uptimeMillis(), requiresImage, requestId, attempt) else null
+    val handoff = if (service) ChatGptHandoff.arm(text, autoSend, SystemClock.uptimeMillis(), requiresImage) else null
     try {
       beforeStart()
       context.startActivity(intent)
     } catch (_: RuntimeException) {
       handoff?.let { ChatGptHandoff.end(it.id) }
       runCatching(undo)
-      return Launch.Failed
+      return Launch.FAILED
     }
-    if (handoff != null && PingAutoSendAccessibilityService.startChatGptHandoff(handoff.id)) return Launch.Opened(true)
-    handoff?.let { ChatGptHandoff.end(it.id) }
-    return Launch.Opened(false)
+    if (handoff != null && !PingAutoSendAccessibilityService.startChatGptHandoff(handoff.id)) {
+      ChatGptHandoff.end(handoff.id)
+    }
+    return Launch.DERIVED
   }
 
   /** ChatGPT's web search for [query] («buscá en ChatGPT…»): opened by whichever app handles the link. */

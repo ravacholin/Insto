@@ -112,8 +112,8 @@ tarjeta no se ofrece y se dice que hace falta conexión.
 consulta completa (y el contexto compartido explícitamente, si lo hay). Si el envío automático de consultas está
 activado (`ChatGptSettings.autoSendText`, ver «Consolidación»), `ChatGptHandoffDriver` verifica por Accesibilidad que el compositor tenga exactamente ese texto, sin otro
 borrador, y toca Enviar una sola vez (`ChatGptComposer.readyToSend(requiresImage = false)`). Sin portapapeles, sin
-coordenadas, sin API de OpenAI, sin intermediarios. Los estados son distintos: abierta, preparada (la persona envía),
-enviada verificada, incierta, fallida (`ChatGptHandoff.Outcome`). La entrega de capturas no cambia.
+coordenadas, sin API de OpenAI, sin intermediarios. La consulta queda «Derivada» cuando Android acepta la apertura.
+Si la apertura falla, queda «Error» y se conserva el pedido. Las capturas usan la misma apertura con el JPEG adjunto.
 
 **Dot** (`InstinctChatPanel`, `AgentTransport`, `DotOutbox`, `DotRequestTracking`): la misma ruta de siempre por
 Slack, con el nombre configurado del agente; los estados guardado, en cola, entregado, respondido, incierto y fallido
@@ -149,8 +149,8 @@ usar Insto y las estructuras («Siempre mandá este tipo de pedidos al Dot») si
 ## Diagnóstico
 
 `LocalCounters` cuenta, sin texto: decisiones por destino explícito, aprendido, regla local, Decisions o respaldo;
-ChatGPT, Dot y por decidir; entregas automáticas, confirmadas y corregidas; fallos técnicos; ChatGPT abierto,
-preparado, enviado, incierto y fallido. `GeminiDiagnostics` cuenta las llamadas a Decisions. Una consulta externa
+ChatGPT, Dot y por decidir; entregas automáticas, confirmadas y corregidas; fallos técnicos; derivaciones y errores
+de apertura de ChatGPT. `GeminiDiagnostics` cuenta las llamadas a Decisions. Una consulta externa
 correcta es `VERIFIED` (no un comando local fallido) y una aclaración legítima no es un fallo de Gemini; un
 `External` con fallo cuenta como el fallo que es. Los pedidos mixtos no entran en «Pedidos que no salieron».
 
@@ -224,26 +224,26 @@ local no lo resolvió, `GeminiCoordinator` no lanza la extracción especulativa 
 (`ROUTE_SPECULATION_SKIPPED`). El camino local rápido no cambia. El respaldo semántico sigue siendo el de Groq ya
 existente (`StructuredCommandClient` ya admite destinos externos y siempre pide confirmación).
 
-### ChatGPT: una sola entrada y verificación del envío
+### ChatGPT: una sola entrada
 
 `ChatGptDelivery` es la fachada común de `ChatGptTextDispatcher` y `ChatGptImageDispatcher` (disponibilidad,
-apertura, armado del handoff con un id de pedido, deshacer si falla) y de la búsqueda (`searchIntent`).
+apertura, armado de la asistencia del compositor, deshacer si falla) y de la búsqueda (`searchIntent`).
 `ChatGptSettings` separa el envío automático de consultas (`chatgpt_auto_send_text`, que hereda una vez el valor de
 capturas) del de capturas, que no cambia. Ajustes → Agente → Enrutamiento automático muestra «Enviar consultas en
 ChatGPT automáticamente».
 
-Después de tocar Enviar, `ChatGptComposer.afterSend` decide con evidencia: si la consulta sigue en la caja, no se
-envió (queda «preparada»); si la caja está vacía **y** aparece la burbuja con ese texto o el control de detener, está
-enviada; cualquier otra cosa es incierta. Un compositor vacío solo no prueba nada. Nunca se toca Enviar dos veces ni
-se reintenta sola.
+La asistencia del compositor termina si la persona toma el control o si los elementos necesarios para escribir o
+tocar Enviar no aparecen dentro de su ventana. Insto no inspecciona la conversación después del toque, no espera
+respuesta y no reintenta por falta de confirmación.
 
 ### Registro de pedidos, continuidad y correcciones
 
 `RoutedRequests` (`routed-requests.json`, sin copia de seguridad, 3 días, 40 pedidos, 500 caracteres) guarda cada
 pedido que sale: destino, base, por qué, estado, id del seguimiento del agente y pedido anterior. No es otra cola:
 la entrega del agente sigue en `DotOutbox` y su seguimiento en `DotRequestTracker` (`RouteActivity` lee de ahí el
-estado real). Estados: pendiente de elección, ChatGPT abierto, preparado, en cola, enviado, entregado, respuesta
-detectada, incierto, fallido, cancelado. Abierto no es enviado, enviado no es respondido y respondido no es terminado.
+estado real). Para ChatGPT, «Derivada» y «Error» son los resultados de la apertura. Al leer el historial se guardan
+como «Derivada» las consultas que figuraban como abiertas, preparadas, enviadas o inciertas. Se conservan las fechas,
+el texto disponible y los errores registrados.
 
 El contexto es solo el último pedido, durante 10 minutos, hasta que llega un pedido nuevo independiente o se borra
 la actividad. Nunca se agrega a la entrada de un proveedor. `RouteFollowUp` reconoce:
@@ -264,12 +264,12 @@ la actividad. Nunca se agrega a la entrada de un proveedor. `RouteFollowUp` reco
 
 ### Actividad reciente e indicación de destino
 
-Insto Main → Hoy muestra **Actividad reciente** (solo si hay algo): destino, estado con su forma Carbon (un pedido
-abierto en ChatGPT sin verificar es «sin confirmar», nunca un tilde), hora, pedido, por qué fue ahí, qué falló,
-«Abrir en Slack» para el hilo del agente y «Borrar actividad».
+Insto Main → Hoy muestra **Actividad reciente** cuando hay pedidos. Para una consulta derivada a ChatGPT, la fila
+muestra «ChatGPT», la hora, el texto y «Derivada». El toque largo permite corregir la interpretación. El agente
+mantiene sus detalles y el acceso al hilo en Slack.
 
-La pill muestra una etiqueta discreta del destino junto al estado («LOCAL», «CHATGPT», el nombre del agente). Un
-toque largo, o la acción de TalkBack «Por qué fue ahí», explica el destino. La tarjeta de destino suma «Es una orden
+La pill muestra el destino junto al estado. Para ChatGPT, «Ver última consulta» muestra los mismos datos que la fila
+de Actividad reciente. «Por qué fue ahí» explica la ruta de los demás destinos. La tarjeta de destino suma «Es una orden
 del teléfono», que vuelve al texto sin autorizar ninguna acción.
 
 ### Contadores nuevos
@@ -281,7 +281,7 @@ del teléfono», que vuelve al texto sin autorizar ninguna acción.
 ### Pruebas
 
 `DestinationNegationTest`, `IndirectQuestionsAndConditionsTest`, `ContrastiveRoutingTest`, `RouteContinuityTest`,
-`DestinationPatternsTest`, `ChatGptSendVerificationTest` (JVM).
+`DestinationPatternsTest`, `ChatGptComposerTest` (JVM).
 
 ### Pendiente de validación en un teléfono
 
@@ -313,9 +313,8 @@ originales de más de 24 horas; un archivo dañado se descarta entero. Límite: 
 
 ### Estados y entregas
 
-`RouteState.canMoveTo` define las transiciones: un estado nunca retrocede (respondido no vuelve a enviado; un
-resultado tardío de un intento viejo no pisa al nuevo), lo incierto puede resolverse (a enviado, entregado o
-respondido) y fallido o pendiente de elección pueden reintentarse con `reattempt`, que abre un intento nuevo (`attempt
+`RouteState.canMoveTo` define las transiciones: un estado nunca retrocede (respondido no vuelve a entregado; un
+resultado tardío de un intento viejo no pisa al nuevo), lo incierto puede resolverse (a entregado o respondido) y fallido o pendiente de elección pueden reintentarse con `reattempt`, que abre un intento nuevo (`attempt
 + 1`) sin heredar error ni id de seguimiento. `update` recibe el intento: el de otro intento no cambia nada. No es una
 jerarquía lineal: `DotOutbox` y `DotRequestTracker` siguen siendo la fuente de verdad del agente.
 
@@ -327,21 +326,6 @@ jerarquía lineal: `DotOutbox` y `DotRequestTracker` siguen siendo la fuente de 
   tarjeta descartada deja el registro como cancelado, con el motivo; editar enlaza el pedido nuevo con el anterior
   (por generación de sesión: una edición vieja no se engancha a una sesión nueva). Cerrar la interfaz no cancela una
   entrega que el outbox ya aceptó.
-
-### ChatGPT: verificación diferencial
-
-`ChatGptComposer.evidence` toma una foto antes de escribir y otra al tocar Enviar: cuántas veces aparece la consulta
-fuera de la caja de texto, si hay un control de respuesta en curso y qué textos identifican la conversación.
-`afterSend` solo da por enviado lo que **aparece de nuevo** en la misma conversación (una copia más, o un control de
-respuesta que antes no estaba). Que la misma consulta ya estuviera en pantalla, que ChatGPT ya estuviera respondiendo o
-un compositor vacío no prueban nada: queda incierto, sin escribir ni tocar Enviar otra vez y sin pisar un borrador
-ajeno. Sin coordenadas ni portapapeles; los ajustes de envío de texto y de capturas siguen separados.
-
-«No se entregó» (`NOT_WRITTEN`) exige haber **visto** la caja vacía: que ChatGPT no la mostrara antes de escribir, o
-que siguiera vacía 1,5 s después de que Insto escribió la consulta (`ChatGptHandoff.writeSettled`). Si en los 12 s Insto
-no pudo leer una caja única (otra pantalla de ChatGPT, una escritura que no vio), el resultado es `UNSEEN`, incierto:
-«no pude comprobar si quedó escrita». Antes eso figuraba como «No se entregó» aunque la consulta estuviera escrita y la
-persona la enviara (auditoría 2026-12, reportado desde un teléfono).
 
 ### Selector rápido de destino
 
@@ -387,14 +371,13 @@ abrirlo). Muestra cómo enrutaría Insto un pedido sin ejecutarlo ni enviarlo.
 ### Pruebas (1.85.0)
 
 `RoutedRequestIntegrityTest` (500, 2.000 y 10.000 caracteres, reinicios, migración, caducidad, reloj, archivo dañado,
-escrituras concurrentes, intentos), `ChatGptSendVerificationTest` (evidencia diferencial), `AgentDeliveryRaceTest`
+escrituras concurrentes, intentos), `ChatGptComposerTest` (compositor y envío único), `AgentDeliveryRaceTest`
 (el id del outbox llega aunque se cierre el panel), `ChosenDestinationTest` y `RoutingLabTest` (JVM), y
 `LabIsolationTest` ampliado a la pantalla nueva.
 
 ### Pendiente de validación en un teléfono
 
-- Que el árbol de Accesibilidad de ChatGPT repita la consulta enviada fuera de la caja (la burbuja) y muestre el
-  control de detener: sin eso, el resultado queda incierto, nunca enviado.
+- Que el compositor de ChatGPT exponga los controles necesarios para completar un envío de texto o con captura.
 - El selector con TalkBack, fuentes grandes, pantallas chicas y teclado físico, y que no demore la apertura de la
   pill ni el comienzo de la grabación (no hace trabajo al abrir: solo se compone).
 - El laboratorio en análisis completo con claves reales (latencias y cuota).

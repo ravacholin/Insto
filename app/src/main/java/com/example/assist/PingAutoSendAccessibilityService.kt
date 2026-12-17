@@ -115,7 +115,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     if (pkg == null) return
     if (pkg == ChatGptComposer.PACKAGE && ChatGptHandoff.pending != null) {
       // A touch of the person's own ends the handoff; Insto's actions never emit a click before it ended.
-      if (type == AccessibilityEvent.TYPE_VIEW_CLICKED) chatGpt.tookOver() else chatGpt.kick()
+      if (type == AccessibilityEvent.TYPE_VIEW_CLICKED) chatGpt.stop() else chatGpt.kick()
       return
     }
     if (type == AccessibilityEvent.TYPE_VIEW_CLICKED && AutoSendCoordinator.isArmedFor(pkg) &&
