@@ -52,12 +52,8 @@ class GroqIntentVerifier(
       schema + tail
   }
 
-  /** The command type a known [choice] narrows the proposal to, when it is a single parameter command. */
-  private fun narrowedType(request: InterpretationRequest, choice: String?): String? {
-    if (choice == null || choice == "workflow" || request.draft != null) return null
-    if (ConversationSession.splitSteps(request.text).size != 1) return null
-    return CapabilityCatalog.extractionType(choice).takeIf { it in CapabilityCatalog.specs }
-  }
+  private fun narrowedType(request: InterpretationRequest, choice: String?): String? =
+    ExpectedChoice.narrowedType(request, choice)
 
   override suspend fun confirm(request: InterpretationRequest, choice: String): VerificationResult {
     val criterion = CapabilityCatalog.verificationCriterion(choice)
@@ -119,7 +115,7 @@ class GroqIntentVerifier(
             is PhoneRoute.Unsupported -> InterpretationResult.Rejected(route.message, route.reason)
             else -> error("Invalid local interpretation")
           }
-        } else StructuredCommandClient.parseProposal(proposal, request.now)
+        } else ExpectedChoice.check(StructuredCommandClient.parseProposal(proposal, request.now), narrowedType(request, choice))
       } catch (error: CancellationException) {
         throw error
       } catch (error: DecisionException) {
@@ -204,5 +200,34 @@ class GroqIntentVerifier(
  * interpretation narrows its schema to it ([GroqIntentVerifier.extractionPrompt]). Never widens what is accepted.
  */
 internal class ExpectedChoice(val choice: String) : kotlin.coroutines.AbstractCoroutineContextElement(Key) {
-  companion object Key : kotlin.coroutines.CoroutineContext.Key<ExpectedChoice>
+  companion object Key : kotlin.coroutines.CoroutineContext.Key<ExpectedChoice> {
+    /**
+     * The command type a known [choice] narrows a proposal to: a single parameter command, outside a draft and a
+     * sequence. The one rule both extractions (Gemini and Groq) follow, so their schemas never differ.
+     */
+    fun narrowedType(request: InterpretationRequest, choice: String?): String? {
+      if (choice == null || choice == "workflow" || request.draft != null) return null
+      if (ConversationSession.splitSteps(request.text).size != 1) return null
+      return CapabilityCatalog.extractionType(choice).takeIf { it in CapabilityCatalog.specs }
+    }
+
+    /**
+     * A narrowed proposal must be of [type]: a plan or a draft whose every step is that command. Anything else is an
+     * invalid answer (format), never a different decision. Without [type] the result passes unchanged.
+     */
+    fun check(result: InterpretationResult, type: String?): InterpretationResult {
+      if (type == null) return result
+      val types = when (result) {
+        is InterpretationResult.Plan -> result.draft?.steps?.map { it.type }
+          ?: result.commands.map { PhoneCommandCodec.encode(it).getString("type") }
+        is InterpretationResult.Incomplete -> result.draft.steps.map { it.type }
+        is InterpretationResult.Clarification, is InterpretationResult.Rejected -> return result
+        else -> null
+      }
+      if (types.isNullOrEmpty() || types.any { it != type })
+        throw DecisionException("La propuesta no coincide con la categoría elegida. El pedido se conserva.",
+          GeminiFailureKind.INVALID_RESPONSE)
+      return result
+    }
+  }
 }
