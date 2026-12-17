@@ -12,9 +12,9 @@ import org.json.JSONObject
  * records are deleted with [clear], kept at most 30 days and 500 records ([ShadowRecords.retain]).
  */
 class ShadowStore internal constructor(private val dir: File, private val clock: () -> Long = System::currentTimeMillis) : ShadowLedger {
-  private val settingsFile = File(dir, "shadow-settings.json")
-  private val dayFile = File(dir, "shadow-day.json")
-  private val recordsFile = File(dir, "shadow-records.json")
+  private val settingsFile = File(dir, SETTINGS_FILE)
+  private val dayFile = File(dir, DAY_FILE)
+  private val recordsFile = File(dir, RECORDS_FILE)
   private val lock = Any()
 
   override fun settings(): ShadowSettings = synchronized(lock) {
@@ -58,6 +58,9 @@ class ShadowStore internal constructor(private val dir: File, private val clock:
   }
 
   companion object {
+    const val SETTINGS_FILE = "shadow-settings.json"
+    const val DAY_FILE = "shadow-day.json"
+    const val RECORDS_FILE = "shadow-records.json"
     @Volatile private var instance: ShadowStore? = null
 
     fun of(context: Context): ShadowStore = instance ?: synchronized(this) {
