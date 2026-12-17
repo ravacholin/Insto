@@ -1,5 +1,10 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Decisions más liviano (PR 3):** cuando Decisions ya eligió la categoría, la extracción de Gemini pide solo el
+  esquema de ese comando con un presupuesto de salida menor y rechaza una propuesta de otro tipo. Si el parser local
+  puede leer los datos de una oración del pedido, no se hace la llamada generativa. La verificación de Groq aparece
+  como etapa propia en el Centro de salud y ya no se cuenta como «Parser local». Ver
+  [`docs/RENDIMIENTO-DECISIONS.md`](../RENDIMIENTO-DECISIONS.md).
 - **Decisions multidimensional (experimental, PR 2):** en Modelos de IA, «Arquitectura de Decisions» elige entre
   Clásica (predeterminada, sin cambios) y Multidimensional experimental: un solo pedido con siete preguntas
   independientes (destino, intención, pedido, prohibición, condición, compuesto, contexto) y una política determinista

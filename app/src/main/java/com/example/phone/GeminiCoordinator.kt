@@ -350,9 +350,10 @@ class GeminiCoordinator(
               // Start the extraction the choice already needs while Groq verifies it. A technical failure can
               // use the same proposal for recovery. A semantic denial always discards it.
               if (verifier != null && extractsAfterVerification(request, local, steps, decision.choice) &&
+                ParameterRecovery.recover(request, decision.choice) == null &&
                 !extractionHealth.openRecently() && speculationGate.allow(SpeculativeOp.PARALLEL_EXTRACTION)) {
                 GeminiDiagnostics.extraction()
-                prefetched = speculate(SpeculativeOp.PARALLEL_EXTRACTION) { primaryExtraction(request) }
+                prefetched = speculate(SpeculativeOp.PARALLEL_EXTRACTION) { primaryExtraction(request, decision.choice) }
               }
               when (val verification = verify(request, decision.choice)) {
                 VerificationResult.Denied -> {
@@ -433,7 +434,7 @@ class GeminiCoordinator(
     GeminiDiagnostics.verification()
     fun timeout() = VerificationResult.Failed(GeminiTransport.failure("Groq", ProviderHttp.FailureKind.TIMEOUT).asFailure())
     return try {
-      providerStage(1_500) { provider.confirm(request, choice) } ?: timeout()
+      timedStage(InterpretationStage.VERIFICATION) { providerStage(1_500) { provider.confirm(request, choice) } } ?: timeout()
     } catch (_: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
       timeout()
@@ -634,11 +635,14 @@ class GeminiCoordinator(
     verificationFailure: InterpretationResult.Failure? = null,
     allowFallback: Boolean = true,
   ): InterpretationResult {
-    val proposal = try {
+    // Parameters the local parser reads by itself save the generative call (ParameterRecovery).
+    val recovered = choice?.let { ParameterRecovery.recover(request, it) }
+    if (recovered != null) prefetched?.cancel()
+    val proposal = if (recovered != null) InterpretationResult.Plan(listOf(recovered)) else try {
       timedStage(InterpretationStage.EXTRACTION) {
         prefetched?.await() ?: run {
           GeminiDiagnostics.extraction()
-          extract(request, extractor, fallback = false, timeout = primaryExtractionMillis())
+          extract(request, extractor, fallback = false, timeout = primaryExtractionMillis(), choice = choice)
         }
       }
     } catch (error: CancellationException) {
@@ -649,7 +653,7 @@ class GeminiCoordinator(
       InterpretationResult.Failure(GeminiFailureKind.INVALID_RESPONSE, "Gemini devolvió datos inválidos.")
     }
     // A budget spent by earlier stages says nothing about Gemini's health.
-    (proposal as? InterpretationResult.Failure).let { failed ->
+    if (recovered == null) (proposal as? InterpretationResult.Failure).let { failed ->
       if (failed?.healthCode() != HealthCode.BUDGET_EXHAUSTED) extractionHealth.record(failed?.kind)
     }
     val result = validateProposal(request, local, steps, proposal, choice)
@@ -668,8 +672,8 @@ class GeminiCoordinator(
   private fun primaryExtractionMillis(): Long = if (fallback == null) 8_000 else 4_000
 
   /** [resolveStructured]'s extraction, with its errors kept as a result for whoever awaits it. */
-  private suspend fun primaryExtraction(request: InterpretationRequest): Result<InterpretationResult> = try {
-    Result.success(extract(request, extractor, fallback = false, timeout = primaryExtractionMillis()))
+  private suspend fun primaryExtraction(request: InterpretationRequest, choice: String? = null): Result<InterpretationResult> = try {
+    Result.success(extract(request, extractor, fallback = false, timeout = primaryExtractionMillis(), choice = choice))
   } catch (error: CancellationException) {
     throw error
   } catch (error: Exception) {
@@ -850,9 +854,13 @@ class GeminiCoordinator(
 
   private suspend fun extract(
     request: InterpretationRequest, provider: StructuredCommandExtractor, fallback: Boolean, timeout: Long,
+    /** A choice Decisions already made: the extraction narrows its schema to it ([ExpectedChoice]). */
+    choice: String? = null,
   ): InterpretationResult {
     val result = try {
-      providerStage(timeout) { provider.interpret(request) }
+      withContext(choice?.let(::ExpectedChoice) ?: kotlin.coroutines.EmptyCoroutineContext) {
+        providerStage(timeout) { provider.interpret(request) }
+      }
     } catch (_: TimeoutCancellationException) {
       currentCoroutineContext().ensureActive()
       null

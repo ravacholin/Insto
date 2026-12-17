@@ -5,7 +5,8 @@ import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.currentCoroutineContext
 
 /** Stages of one interpretation whose duration the voice latency record keeps. */
-enum class InterpretationStage { LOCAL, DECISIONS, EXTRACTION, FALLBACK }
+/** [VERIFICATION]: Groq's confirmation of a choice, measured apart so it is never counted as local work. */
+enum class InterpretationStage { LOCAL, DECISIONS, VERIFICATION, EXTRACTION, FALLBACK }
 
 /**
  * Durations of the stages of one request, carried in the coroutine context so the interpretation code needs no new
@@ -30,7 +31,7 @@ class InterpretationTimings : AbstractCoroutineContextElement(Key) {
     millis.merge(stage, durationMillis.coerceAtLeast(0), Long::plus)
   }
 
-  /** Time spent waiting for the providers (Decisions, extraction and fallback). */
+  /** Time spent waiting for the providers (Decisions, verification, extraction and fallback). */
   fun providerMillis(): Long = millis.entries.filter { it.key != InterpretationStage.LOCAL }.sumOf { it.value }
 
   fun snapshot(): Map<InterpretationStage, Long> = HashMap(millis)

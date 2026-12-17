@@ -25,6 +25,8 @@ enum class VoiceLatencyStage(val key: String, val label: String) {
   TRANSCRIPTION("transcription", "Transcripción"),
   LOCAL("local", "Parser local"),
   DECISIONS("decisions", "Decisions"),
+  /** Groq's confirmation of a Decisions choice; before it was counted inside «Parser local». */
+  AI_VERIFICATION("ai_verification", "Verificación (Groq)"),
   EXTRACTION("extraction", "Extracción"),
   FALLBACK("fallback", "Respaldo (Groq)"),
   /** Transcription by the local recognizer (Vosk) when Groq failed or was skipped; not the interpretation fallback. */
@@ -59,6 +61,7 @@ enum class VoiceLatencyStage(val key: String, val label: String) {
     fun of(stage: InterpretationStage): VoiceLatencyStage = when (stage) {
       InterpretationStage.LOCAL -> LOCAL
       InterpretationStage.DECISIONS -> DECISIONS
+      InterpretationStage.VERIFICATION -> AI_VERIFICATION
       InterpretationStage.EXTRACTION -> EXTRACTION
       InterpretationStage.FALLBACK -> FALLBACK
     }

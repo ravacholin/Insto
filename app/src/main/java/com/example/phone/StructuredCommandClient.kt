@@ -33,7 +33,9 @@ class StructuredCommandClient(
     val plan = com.example.ai.AiModelCenter.requestPlan(function)
     val steps = plan.steps.filter { it.model.provider == com.example.ai.AiProvider.GEMINI }
     if (steps.isEmpty()) throw com.example.ai.AiModelCenter.disabled(plan)
-    fun payload(step: com.example.ai.AiStep) = buildRequest(input, request.now, step.reasoning?.id ?: "minimal").toString()
+    // A choice Decisions already made narrows the schema and the output budget (docs/RENDIMIENTO-DECISIONS.md).
+    val narrowed = ExpectedChoice.narrowedType(request, currentCoroutineContext()[ExpectedChoice]?.choice)
+    fun payload(step: com.example.ai.AiStep) = buildRequest(input, request.now, step.reasoning?.id ?: "minimal", narrowed).toString()
     val budget = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, timeoutMillis) } ?: timeoutMillis
     return GeminiDiagnostics.measure("ai.llm") {
       val started = System.nanoTime()
@@ -57,7 +59,7 @@ class StructuredCommandClient(
         if (error !is kotlinx.coroutines.CancellationException) com.example.ai.AiFunctionStats.failed(function)
         throw error
       }
-      val result = try { parseInterpretation(body, request.now) } catch (error: DecisionException) {
+      val result = try { ExpectedChoice.check(parseInterpretation(body, request.now), narrowed) } catch (error: DecisionException) {
         com.example.ai.AiFunctionStats.failed(function)
         throw error
       } catch (_: Exception) {
@@ -195,13 +197,26 @@ Ahora: ${java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale
         .put("required", JSONArray(listOf("kind", "steps"))).put("additionalProperties", false)
     }
 
-    fun buildRequest(text: String, now: Calendar, thinkingLevel: String = "minimal"): JSONObject {
+    /** The output budget of the whole catalogue, and of one known command type with the least reasoning. */
+    internal const val OUTPUT_TOKENS = 2048
+    internal const val NARROWED_OUTPUT_TOKENS = 1024
+
+    /** Built once: the whole catalogue's schema does not change while the app runs. */
+    private val fullSchema by lazy { proposalSchema() }
+
+    /**
+     * [type]: the one command type a known choice allows ([ExpectedChoice.narrowedType]): only its schema, and a
+     * smaller output budget when reasoning is minimal (with more reasoning the thinking shares the same budget).
+     */
+    fun buildRequest(text: String, now: Calendar, thinkingLevel: String = "minimal", type: String? = null): JSONObject {
+      val schema = type?.let { proposalSchema(setOf(it)) } ?: fullSchema
+      val budget = if (type != null && thinkingLevel == "minimal") NARROWED_OUTPUT_TOKENS else OUTPUT_TOKENS
       return JSONObject()
         .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", instructions(now)))))
         .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", text)))))
-        .put("generationConfig", JSONObject().put("maxOutputTokens", 2048)
+        .put("generationConfig", JSONObject().put("maxOutputTokens", budget)
           .put("thinkingConfig", JSONObject().put("thinkingLevel", thinkingLevel))
-          .put("responseMimeType", "application/json").put("responseJsonSchema", proposalSchema()))
+          .put("responseMimeType", "application/json").put("responseJsonSchema", schema))
     }
   }
 }
