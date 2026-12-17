@@ -129,15 +129,18 @@ private fun loadRouted(context: android.content.Context): List<RoutedActivityRow
   val now = System.currentTimeMillis()
   val agent = com.example.phone.AgentIdentity.name(context)
   val format = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
-  return RoutedRequests.of(context).list().sortedByDescending { it.createdAt }.take(SHOWN).map { entry ->
+  return RoutedRequests.of(context).list().filter(RouteActivity::showInRecent).sortedByDescending { it.createdAt }.take(SHOWN).map { entry ->
     val effective = RouteActivity.effective(context, entry, now)
     val state = effective.entry.state
     val tracked = effective.tracked
     val slack = tracked?.let { DotSlackLinks.message(it.teamId, it.channelId, it.replyTs ?: it.ts, it.thread) }
       ?.takeIf { effective.thread != null }
-    RoutedActivityRow(entry.id, "${RouteActivity.destinationLabel(entry.destination, agent)} · ${state.label}",
-      CarbonActivity.ofRoute(state), entry.shown, RouteActivity.lines(effective),
-      format.format(java.util.Date(effective.entry.updatedAt)), slack, entry.destination?.let(com.example.phone.LearningTarget::of),
+    val chatGpt = entry.destination == com.example.phone.Destination.CHATGPT
+    val time = if (chatGpt) entry.createdAt else effective.entry.updatedAt
+    val query = if (chatGpt) entry.original ?: entry.shown else entry.shown
+    RoutedActivityRow(entry.id, "${RouteActivity.destinationLabel(entry.destination, agent)} · ${effective.entry.stateLabel}",
+      CarbonActivity.ofRoute(state), query, RouteActivity.lines(effective),
+      format.format(java.util.Date(time)), slack, entry.destination?.let(com.example.phone.LearningTarget::of),
       entry.original ?: entry.shown)
   }
 }

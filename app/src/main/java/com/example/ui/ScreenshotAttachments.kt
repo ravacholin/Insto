@@ -166,12 +166,12 @@ internal class ScreenshotAttachments(
         floatingState.value = floatingState.value.copy(status = "Abriendo ChatGPT…")
         val autoSend = com.example.assist.ScreenshotSettings(app).chatGptAutoSend()
         when (com.example.assist.ChatGptImageDispatcher.open(app, uri, text, autoSend)) {
-          is com.example.assist.ChatGptImageDispatcher.Result.Opened -> {
+          com.example.assist.ChatGptDelivery.Launch.HANDED_OFF -> {
             handedOff = true
             finish()
           }
-          com.example.assist.ChatGptImageDispatcher.Result.NotInstalled -> failed(MainViewModel.CHATGPT_MISSING)
-          com.example.assist.ChatGptImageDispatcher.Result.Failed -> failed(MainViewModel.CHATGPT_FAILED)
+          com.example.assist.ChatGptDelivery.Launch.NOT_INSTALLED -> failed(MainViewModel.CHATGPT_MISSING)
+          com.example.assist.ChatGptDelivery.Launch.FAILED -> failed(MainViewModel.CHATGPT_FAILED)
         }
       } finally {
         // Only a launched ChatGPT keeps the file (until its expiry); a failure or a cancellation deletes it now.

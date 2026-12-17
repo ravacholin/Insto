@@ -75,15 +75,11 @@ class ChatGptComposerTest {
     assertFalse(ChatGptComposer.inspect(listOf(box(query), box(query, top = 200), send()), query).readyToSend(requiresImage = false))
   }
 
-  @Test fun `a text handoff is armed without an image and reports its outcome once per call`() {
-    val outcomes = mutableListOf<Pair<ChatGptHandoff.Outcome, Boolean>>()
-    ChatGptHandoff.observer = { outcome, textOnly -> outcomes += outcome to textOnly }
-    try {
-      val pending = ChatGptHandoff.arm("¿Qué es RAG?", autoSend = true, now = 0L, requiresImage = false)
-      assertFalse(pending.requiresImage)
-      ChatGptHandoff.report(ChatGptHandoff.Outcome.SENT, textOnly = true)
-      assertEquals(listOf(ChatGptHandoff.Outcome.SENT to true), outcomes)
-      assertTrue(ChatGptHandoff.end(pending.id))
-    } finally { ChatGptHandoff.observer = null }
+  @Test fun `fallback avoids inserting a second copy of a query already on screen`() {
+    val empty = box(null)
+    val message = UiNode(text = query, bounds = UiNode.Box(0, 200, 500, 300))
+    assertTrue(ChatGptComposer.alreadyVisible(listOf(empty, message), 0, query))
+    assertFalse(ChatGptComposer.alreadyVisible(listOf(empty, message.copy(text = "Otra consulta")), 0, query))
+    assertFalse(ChatGptComposer.alreadyVisible(listOf(empty, message.copy(bounds = empty.bounds)), 0, query))
   }
 }

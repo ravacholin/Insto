@@ -9,6 +9,7 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.graphics.Bitmap
 import android.net.Uri
+import android.os.Looper
 import android.os.PowerManager
 import androidx.core.content.FileProvider
 import androidx.test.core.app.ApplicationProvider
@@ -43,6 +44,7 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
+import java.time.Duration
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -127,6 +129,9 @@ class FloatingScreenshotFlowTest {
       // The query is never copied to the clipboard.
       assertNull(app.getSystemService(android.content.ClipboardManager::class.java).primaryClip)
       assertTrue(bitmap.isRecycled)
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(15))
+      advanceUntilIdle()
+      assertEquals(1, handoffs)
       assertNull(shadowOf(app).nextStartedActivity)
     } finally { vm.dismissFloatingAssistant(); audio.delete(); resetMainForTest() }
   }

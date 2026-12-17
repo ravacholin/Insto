@@ -2039,7 +2039,11 @@ class MainViewModel @JvmOverloads constructor(
     retainLocalAudio = true
     val remember = routingSettings.destinationPreferences.offer(text)
     // Back to the card only while the request did not leave: a delivery that may have arrived is never reopened as one.
-    val id = route?.takeIf { routedRequests.update(it.id, com.example.phone.RouteState.ASKING, attempt = it.attempt) }?.id
+    val id = route?.takeIf {
+      val entry = routedRequests.get(it.id)
+      (entry?.destination == Destination.CHATGPT && entry.state == com.example.phone.RouteState.FAILED && entry.attempt == it.attempt) ||
+        routedRequests.update(it.id, com.example.phone.RouteState.ASKING, attempt = it.attempt)
+    }?.id
       ?: noteRoute(text, result.destination.takeIf { result.mode != com.example.phone.DeliveryMode.CHOOSE }, result.basis,
         com.example.phone.RouteState.ASKING).id
     destinationChoice.show(text, result, reason ?: result.failure?.message, remember, id)
@@ -2139,39 +2143,30 @@ class MainViewModel @JvmOverloads constructor(
     }
   }
 
-  /**
-   * The ChatGPT app with the whole query ([com.example.assist.ChatGptTextDispatcher]). «Abierta» is never «enviada»:
-   * the accessibility handoff reports whether the send was verified. A failure keeps the request for another choice.
-   */
+  /** Hands the whole query to Android and records the launch result before closing the pill. */
   private fun openChatGptQuery(text: String, onDispatched: () -> Unit, route: com.example.phone.RouteRef?, retain: (String) -> Unit) {
     if (offlinePipeline) { needsInternet(); return }
     val query = floatingState.value.sourceContext?.query(text) ?: text
     floatingState.value = floatingState.value.copy(mode = FloatingMode.SENDING, error = null, status = DestinationStatus.OPENING_CHATGPT)
     val app = getApplication<Application>()
-    // Its own setting since 1.84.0 (ChatGptSettings), inherited from the screenshot's until the person sets it.
     val autoSend = com.example.assist.ChatGptSettings(app).autoSendText()
     val began = System.nanoTime()
-    val opened = com.example.assist.ChatGptTextDispatcher.open(app, query, autoSend, route?.id, route?.attempt ?: 0)
-    GeminiDiagnostics.observe("route.chatgpt_open", if (opened is com.example.assist.ChatGptTextDispatcher.Result.Opened)
+    val launch = com.example.assist.ChatGptTextDispatcher.open(app, query, autoSend)
+    val failure = when (launch) {
+      com.example.assist.ChatGptDelivery.Launch.HANDED_OFF -> null
+      com.example.assist.ChatGptDelivery.Launch.NOT_INSTALLED -> DestinationStatus.CHATGPT_MISSING
+      com.example.assist.ChatGptDelivery.Launch.FAILED -> DestinationStatus.CHATGPT_FAILED
+    }
+    GeminiDiagnostics.observe("route.chatgpt_open", if (failure == null)
       com.example.phone.HealthCode.HANDOFF else com.example.phone.HealthCode.LIMITED, (System.nanoTime() - began) / 1_000_000L)
-    when (opened) {
-      is com.example.assist.ChatGptTextDispatcher.Result.Opened -> {
-        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_OPENED)
-        route?.let { routedRequests.update(it.id, com.example.phone.RouteState.OPENED, attempt = it.attempt) }
-        if (!opened.handoff) android.widget.Toast.makeText(app, if (autoSend) DestinationStatus.CHATGPT_HANDOFF
-          else DestinationStatus.CHATGPT_PREPARED, android.widget.Toast.LENGTH_SHORT).show()
-        finishHandoff(onDispatched)
-      }
-      com.example.assist.ChatGptTextDispatcher.Result.NotInstalled -> {
-        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_FAILED)
-        route?.let { routedRequests.update(it.id, com.example.phone.RouteState.FAILED, failure = DestinationStatus.CHATGPT_MISSING, attempt = it.attempt) }
-        retain(DestinationStatus.CHATGPT_MISSING)
-      }
-      com.example.assist.ChatGptTextDispatcher.Result.Failed -> {
-        com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_FAILED)
-        route?.let { routedRequests.update(it.id, com.example.phone.RouteState.FAILED, failure = DestinationStatus.CHATGPT_FAILED, attempt = it.attempt) }
-        retain(DestinationStatus.CHATGPT_FAILED)
-      }
+    if (failure == null) {
+      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_HANDED_OFF)
+      route?.let { routedRequests.update(it.id, com.example.phone.RouteState.HANDED_OFF, attempt = it.attempt) }
+      finishHandoff(onDispatched)
+    } else {
+      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_FAILED)
+      route?.let { routedRequests.update(it.id, com.example.phone.RouteState.FAILED, failure = failure, attempt = it.attempt) }
+      retain(failure)
     }
   }
 
@@ -2205,7 +2200,7 @@ class MainViewModel @JvmOverloads constructor(
       com.example.phone.RouteFollowUpPolicy.Action.Pass -> return null
       is com.example.phone.RouteFollowUpPolicy.Action.Answer -> {
         com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ROUTE_FOLLOW_UP_ANSWERED)
-        panelLocal.routed(action.message)
+        panelLocal.routed(action.message, action.display)
       }
       // 1.85.0 (docs/APRENDIZAJE.md): saved through the learning coordinator, so it is checked against what was
       // already taught and can be seen, edited and revoked in «Lo aprendido». Nothing is resent.
@@ -2297,7 +2292,7 @@ class MainViewModel @JvmOverloads constructor(
     val action = com.example.phone.RouteFollowUpPolicy.decide(com.example.phone.RouteFollowUp.Explain, latest, latest, null, agent) {
       format.format(java.util.Date(it))
     }
-    (action as? com.example.phone.RouteFollowUpPolicy.Action.Answer)?.let { panelLocal.routed(it.message) }
+    (action as? com.example.phone.RouteFollowUpPolicy.Action.Answer)?.let { panelLocal.routed(it.message, it.display) }
   }
 
   /**
@@ -2590,34 +2585,6 @@ class MainViewModel @JvmOverloads constructor(
 
   init {
     live.add(this)
-    // How text queries ended in ChatGPT (1.83.0): verified, prepared or uncertain. Counts only.
-    // The activity follows each routed query's handoff by its id: verified, prepared, uncertain or failed.
-    val app = application
-    com.example.assist.ChatGptHandoff.routeObserver = { id, attempt, outcome ->
-      com.example.phone.RoutedRequests.of(app).update(id, when (outcome) {
-        com.example.assist.ChatGptHandoff.Outcome.SENT -> com.example.phone.RouteState.SENT
-        com.example.assist.ChatGptHandoff.Outcome.PREPARED -> com.example.phone.RouteState.PREPARED
-        com.example.assist.ChatGptHandoff.Outcome.UNCONFIRMED, com.example.assist.ChatGptHandoff.Outcome.UNSEEN ->
-          com.example.phone.RouteState.UNCERTAIN
-        com.example.assist.ChatGptHandoff.Outcome.NOT_WRITTEN, com.example.assist.ChatGptHandoff.Outcome.OTHER_TEXT ->
-          com.example.phone.RouteState.FAILED
-      }, failure = when (outcome) {
-        com.example.assist.ChatGptHandoff.Outcome.UNSEEN -> com.example.assist.ChatGptHandoffDriver.Messages.UNSEEN
-        com.example.assist.ChatGptHandoff.Outcome.NOT_WRITTEN -> com.example.assist.ChatGptHandoffDriver.Messages.NOT_WRITTEN
-        com.example.assist.ChatGptHandoff.Outcome.OTHER_TEXT -> com.example.assist.ChatGptHandoffDriver.Messages.OTHER_TEXT
-        else -> null
-      }, attempt = attempt)
-    }
-    com.example.assist.ChatGptHandoff.observer = { outcome, textOnly ->
-      if (textOnly) com.example.phone.LocalCounters.add(when (outcome) {
-        com.example.assist.ChatGptHandoff.Outcome.SENT -> com.example.phone.LocalCounters.Key.CHATGPT_SENT
-        com.example.assist.ChatGptHandoff.Outcome.PREPARED -> com.example.phone.LocalCounters.Key.CHATGPT_PREPARED
-        com.example.assist.ChatGptHandoff.Outcome.UNCONFIRMED, com.example.assist.ChatGptHandoff.Outcome.UNSEEN ->
-          com.example.phone.LocalCounters.Key.CHATGPT_UNCERTAIN
-        com.example.assist.ChatGptHandoff.Outcome.NOT_WRITTEN, com.example.assist.ChatGptHandoff.Outcome.OTHER_TEXT ->
-          com.example.phone.LocalCounters.Key.CHATGPT_FAILED
-      })
-    }
   }
 
   companion object {

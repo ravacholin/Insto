@@ -115,8 +115,6 @@ internal object DestinationStatus {
   /** The destination tags (1.84.0): an instrument's readout, never a confirmation of success. */
   const val LOCAL = "LOCAL"
   const val CHATGPT = "CHATGPT"
-  const val CHATGPT_PREPARED = "Consulta preparada en ChatGPT. Revisala y tocá Enviar."
-  const val CHATGPT_HANDOFF = "ChatGPT abierto con la consulta."
   const val CHATGPT_MISSING = "ChatGPT no está instalado o no acepta texto. El pedido se conserva."
   const val CHATGPT_FAILED = "No se pudo abrir ChatGPT. El pedido se conserva."
 

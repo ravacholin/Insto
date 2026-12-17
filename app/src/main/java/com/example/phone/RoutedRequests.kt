@@ -5,23 +5,11 @@ import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * The lifecycle of a request that left for ChatGPT or the agent, only from evidence (docs/ENRUTAMIENTO-SEMANTICO.md,
- * «Actividad y continuidad»). Not every state applies to every destination:
- *
- * - ChatGPT: [ASKING] → [OPENED] (the app opened with the query, nothing verified) → [PREPARED] (the query is in the box,
- *   the person sends it) or [SENT] (Send tapped and verified) or [UNCERTAIN] (tapped, not verified; never tapped again).
- * - The agent: [ASKING] → [QUEUED] → [DELIVERED] (Slack accepted it) → [ANSWERED] (the agent wrote in its thread; not
- *   «done»). The agent's states are read from [DotRequestTracker] by [RoutedRequest.dotRequestId]: never copied here.
- *
- * «Opened» is never «sent», «sent» is never «answered», «delivered» is never «completed».
- */
+/** ChatGPT records the Android handoff. The agent's delivery and response come from [DotRequestTracker]. */
 enum class RouteState(val label: String) {
   ASKING("Pendiente de elección"),
-  OPENED("ChatGPT abierto"),
-  PREPARED("Preparado, sin enviar"),
+  HANDED_OFF("Derivada"),
   QUEUED("En cola"),
-  SENT("Enviado"),
   DELIVERED("Entregado"),
   ANSWERED("Respuesta detectada"),
   UNCERTAIN("Entrega incierta"),
@@ -30,27 +18,30 @@ enum class RouteState(val label: String) {
 
   /**
    * Whether it may already be at its destination: moving it elsewhere is a second delivery the person confirms, never a
-   * silent resend. [OPENED] counts: the accessibility handoff may still send it.
+   * silent resend. [HANDED_OFF] counts because Insto has already handed off the query.
    */
-  val mayHaveArrived: Boolean get() = this in setOf(OPENED, QUEUED, SENT, DELIVERED, ANSWERED, UNCERTAIN)
+  val mayHaveArrived: Boolean get() = this in setOf(HANDED_OFF, QUEUED, DELIVERED, ANSWERED, UNCERTAIN)
 
   /**
    * Whether evidence about the same attempt may move this state to [next] (1.85.0). Not a ladder: ChatGPT and the agent
-   * take different paths. What is confirmed never goes back to a guess ([SENT], [DELIVERED] only to [ANSWERED]); an
+   * take different paths. What is confirmed never goes back to a guess ([DELIVERED] only to [ANSWERED]); an
    * [UNCERTAIN] delivery may be resolved by later evidence; [ANSWERED] and [CANCELLED] end the attempt. A new attempt
    * ([RoutedRequests.reattempt]) is not a transition: it starts over.
    */
   fun canMoveTo(next: RouteState): Boolean = next == this || next in when (this) {
-    ASKING -> setOf(QUEUED, OPENED, PREPARED, SENT, DELIVERED, UNCERTAIN, FAILED, CANCELLED)
+    ASKING -> setOf(QUEUED, HANDED_OFF, DELIVERED, UNCERTAIN, FAILED, CANCELLED)
     // The panel's wait for the agent: queued, then Slack's answer; a definite refusal sends the card back.
-    QUEUED -> setOf(OPENED, PREPARED, SENT, DELIVERED, ANSWERED, UNCERTAIN, FAILED, ASKING)
-    OPENED -> setOf(PREPARED, SENT, UNCERTAIN, FAILED)
-    // Prepared in ChatGPT: only the person can send it; a verified look may still see it sent.
-    PREPARED -> setOf(SENT, UNCERTAIN)
-    UNCERTAIN -> setOf(SENT, DELIVERED, ANSWERED)
-    SENT, DELIVERED -> setOf(ANSWERED)
+    QUEUED -> setOf(HANDED_OFF, DELIVERED, ANSWERED, UNCERTAIN, FAILED, ASKING)
+    UNCERTAIN -> setOf(DELIVERED, ANSWERED)
+    DELIVERED -> setOf(ANSWERED)
     FAILED -> setOf(ASKING, CANCELLED)
-    ANSWERED, CANCELLED -> emptySet()
+    HANDED_OFF, ANSWERED, CANCELLED -> emptySet()
+  }
+
+  internal fun appliesTo(destination: Destination?): Boolean = when (this) {
+    HANDED_OFF -> destination == Destination.CHATGPT
+    DELIVERED, ANSWERED, UNCERTAIN -> destination != Destination.CHATGPT
+    else -> true
   }
 }
 
@@ -96,6 +87,9 @@ data class RoutedRequest(
   /** The preview as shown: «…» when it is only the start, so it is never taken for the whole request. */
   val shown: String get() = if (truncated) preview.trimEnd() + "…" else preview
 
+  val stateLabel: String get() =
+    if (destination == Destination.CHATGPT && state == RouteState.FAILED) "Error" else state.label
+
   fun json(): JSONObject = JSONObject().put("id", id).put("text", preview).put("destination", destination?.name ?: JSONObject.NULL)
     .put("basis", basis.name).put("created_at", createdAt).put("state", state.name).put("updated_at", updatedAt)
     .put("why", why ?: JSONObject.NULL).put("dot_request_id", dotRequestId ?: JSONObject.NULL)
@@ -122,9 +116,15 @@ data class RoutedRequest(
       // Before 1.85.0 the record kept only its first MAX_TEXT characters: shorter ones are the whole request.
       val legacy = !o.has("original")
       val original = if (legacy) preview.takeIf { it.length < RoutedRequests.MAX_TEXT } else s("original")
-      return RoutedRequest(o.getString("id"), preview, s("destination")?.let(Destination::valueOf),
-        DestinationBasis.valueOf(o.getString("basis")), o.getLong("created_at"), RouteState.valueOf(o.getString("state")),
-        o.optLong("updated_at", o.getLong("created_at")), s("why"), s("dot_request_id"), s("parent_id"), s("failure"),
+      val destination = s("destination")?.let(Destination::valueOf)
+      val storedState = o.getString("state")
+      val state = if (destination == Destination.CHATGPT &&
+        storedState in setOf("OPENED", "PREPARED", "SENT", "UNCERTAIN")) RouteState.HANDED_OFF
+        else RouteState.valueOf(storedState)
+      return RoutedRequest(o.getString("id"), preview, destination,
+        DestinationBasis.valueOf(o.getString("basis")), o.getLong("created_at"), state,
+        o.optLong("updated_at", o.getLong("created_at")), s("why"), s("dot_request_id"), s("parent_id"),
+        s("failure").takeUnless { state == RouteState.HANDED_OFF },
         original, if (legacy) original == null else o.optBoolean("truncated"), o.optBoolean("shared_context"),
         o.optInt("attempt"))
     }
@@ -170,7 +170,10 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
   @Synchronized fun get(id: String): RoutedRequest? = load().entries.firstOrNull { it.id == id }
 
   /** Adds [entry] or replaces the one with its id. */
-  @Synchronized fun record(entry: RoutedRequest) = change { entries -> entries.filterNot { it.id == entry.id } + entry }
+  @Synchronized fun record(entry: RoutedRequest) {
+    if (!entry.state.appliesTo(entry.destination)) return
+    change { entries -> entries.filterNot { it.id == entry.id } + entry }
+  }
 
   /**
    * Moves [id] to [state] when [RouteState.canMoveTo] allows it: a late or out-of-order report never takes a confirmed
@@ -182,7 +185,11 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
     var moved = false
     change { entries ->
       entries.map { entry ->
-        if (entry.id != id || attempt != null && attempt != entry.attempt || !entry.state.canMoveTo(state)) entry
+        // A retry card can be dismissed without replacing the concrete error from the previous launch.
+        val keepsLaunchError = entry.destination == Destination.CHATGPT && entry.state == RouteState.FAILED &&
+          (state == RouteState.ASKING || state == RouteState.CANCELLED)
+        if (entry.id != id || attempt != null && attempt != entry.attempt || !state.appliesTo(entry.destination) ||
+          !entry.state.canMoveTo(state) || keepsLaunchError) entry
         else {
           moved = true
           entry.copy(state = state, updatedAt = clock(),
@@ -202,7 +209,7 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
   @Synchronized fun reattempt(id: String, destination: Destination, basis: DestinationBasis, why: String,
     state: RouteState = RouteState.QUEUED): Int? {
     val entry = load().entries.firstOrNull { it.id == id } ?: return null
-    if (entry.state !in setOf(RouteState.ASKING, RouteState.FAILED)) return null
+    if (!state.appliesTo(destination) || entry.state !in setOf(RouteState.ASKING, RouteState.FAILED)) return null
     val next = entry.attempt + 1
     record(entry.copy(destination = destination, basis = basis, why = why, state = state, updatedAt = clock(),
       failure = null, dotRequestId = null, attempt = next))
@@ -254,18 +261,24 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
       else runCatching { storage.read() }.getOrNull() ?: return State(emptyList(), 0)
     // Damage in what was read starts over, as always (the file storage already set it aside and tried «.anterior»);
     // only a read that failed ([Storage.readForUpdate] threw) keeps a change from being written.
-    val parsed = runCatching { decode(raw) }.getOrElse { return State(emptyList(), 0) }
+    val (parsed, migrated) = runCatching { decode(raw) }.getOrElse { return State(emptyList(), 0) }
     val kept = retained(parsed.entries, clock())
     val state = parsed.copy(entries = kept)
-    if (kept != parsed.entries.sortedBy { it.createdAt }) runCatching { save(state) }
+    if (migrated || kept != parsed.entries.sortedBy { it.createdAt }) runCatching { save(state) }
     return state
   }
 
-  private fun decode(raw: String): State {
+  private fun decode(raw: String): Pair<State, Boolean> {
     val json = JSONObject(raw)
     val array = json.optJSONArray("entries") ?: JSONArray()
-    return State((0 until array.length()).mapNotNull { runCatching { RoutedRequest.from(array.getJSONObject(it)) }.getOrNull() },
-      json.optLong("context_ended_at"))
+    var migrated = false
+    val entries = (0 until array.length()).mapNotNull { index ->
+      runCatching {
+        val stored = array.getJSONObject(index)
+        RoutedRequest.from(stored).also { if (it.state.name != stored.optString("state")) migrated = true }
+      }.getOrNull()
+    }
+    return State(entries, json.optLong("context_ended_at")) to migrated
   }
 
   private fun save(state: State) = storage.write(JSONObject()
@@ -322,7 +335,7 @@ class RoutedRequests(private val storage: Storage, private val clock: () -> Long
 
 /**
  * A routed request as it stands now: the agent's states come from its follow-up ([DotRequestTracker], by
- * [RoutedRequest.dotRequestId]), never from a copy here; ChatGPT's from the handoff's report.
+ * [RoutedRequest.dotRequestId]), and ChatGPT's comes from the Android handoff.
  */
 object RouteActivity {
   data class Effective(val entry: RoutedRequest, val thread: String?, val tracked: DotTrackedRequest?)
@@ -337,7 +350,7 @@ object RouteActivity {
 
   /** Pure: [tracked] is the agent's follow-up of [entry], when there is one. */
   fun effective(entry: RoutedRequest, tracked: DotTrackedRequest?, now: Long, reading: Boolean, inFlight: Boolean): Effective {
-    if (tracked == null || entry.state == RouteState.CANCELLED) return Effective(entry, null, null)
+    if (tracked == null || entry.destination == Destination.CHATGPT || entry.state == RouteState.CANCELLED) return Effective(entry, null, null)
     val state = stateOf(DotTracking.state(tracked, now, inFlight, reading))
     val thread = tracked.thread.takeIf { tracked.outbox == DotOutboxItem.State.SENT }
     return Effective(entry.copy(state = state), thread, tracked)
@@ -350,18 +363,19 @@ object RouteActivity {
     null -> "Sin destino"
   }
 
-  /**
-   * The lines under a row of «Actividad reciente», pure: why it went there, what failed, and what a state does not
-   * mean. Never the agent's answer (it opens in Slack) nor anything from ChatGPT (Insto does not read it).
-   */
+  /** ChatGPT's activity shows the results of launching, with destination choices kept in the history. */
+  fun showInRecent(entry: RoutedRequest): Boolean = entry.destination != Destination.CHATGPT ||
+    entry.state == RouteState.HANDED_OFF || entry.state == RouteState.FAILED
+
+  /** Detail lines for the recent activity row. */
   fun lines(effective: Effective): List<String> {
     val entry = effective.entry
+    if (entry.destination == Destination.CHATGPT)
+      return if (entry.state == RouteState.FAILED) listOfNotNull(entry.failure) else emptyList()
     return buildList {
       entry.why?.let(::add)
       if (entry.parentId != null) add("Sigue un pedido anterior.")
       when (entry.state) {
-        RouteState.OPENED -> add("Se abrió ChatGPT con la consulta; no se verificó el envío.")
-        RouteState.PREPARED -> add("La consulta quedó escrita en ChatGPT: falta enviarla.")
         RouteState.UNCERTAIN -> add("No se pudo comprobar si llegó. No se reintenta sola.")
         RouteState.ANSWERED -> add("Que haya respondido no quiere decir que la tarea esté terminada.")
         RouteState.FAILED -> add(entry.failure ?: "No se entregó.")
@@ -373,7 +387,7 @@ object RouteActivity {
   }
 
   fun effective(context: Context, entry: RoutedRequest, now: Long = System.currentTimeMillis()): Effective {
-    val id = entry.dotRequestId ?: return Effective(entry, null, null)
+    val id = entry.dotRequestId?.takeUnless { entry.destination == Destination.CHATGPT } ?: return Effective(entry, null, null)
     val tracked = DotRequestTracker.of(context).list().firstOrNull { it.id == id }
     return effective(entry, tracked, now, InstinctProposalSettings(context).isEnabled(), id in DotRequestTracker.inFlight)
   }

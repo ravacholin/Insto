@@ -85,10 +85,10 @@ internal class PanelLocalAnswers(
   }
 
   /** An answer about a routed request (1.84.0): read from the phone's own record, never sent anywhere. */
-  fun routed(text: String) {
+  fun routed(text: String, display: InfoAnswer? = null) {
     ActionRepeatMemory.markOther()
     excludeFollowUp()
-    val answer = InfoAnswer.text("Pedido", text, source = "Registro del teléfono")
+    val answer = display ?: InfoAnswer.text("Pedido", text, source = "Registro del teléfono")
     complete(state.value.copy(answer = answer), text)
     speech.answer(text)
   }

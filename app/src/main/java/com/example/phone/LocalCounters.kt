@@ -99,11 +99,8 @@ object LocalCounters {
     LEARNING_AI_AVOIDED("learning.ai_avoided", "Pedidos que una corrección resolvió sin consultar Gemini Decisions"),
     LEARNING_REVOKED("learning.revoked", "Reglas aprendidas borradas desde Aprendizaje"),
     LEARNING_SAVE_FAILED("learning.save_failed", "Correcciones que no se pudieron guardar (sin cambios a medias)"),
-    CHATGPT_OPENED("chatgpt.opened", "ChatGPT abierto con una consulta de texto"),
-    CHATGPT_SENT("chatgpt.sent", "Consultas de texto enviadas y comprobadas en ChatGPT"),
-    CHATGPT_PREPARED("chatgpt.prepared", "Consultas de texto preparadas en ChatGPT, sin enviar"),
-    CHATGPT_UNCERTAIN("chatgpt.uncertain", "Envíos inciertos en ChatGPT (no se repiten)"),
-    CHATGPT_FAILED("chatgpt.failed", "Consultas que no llegaron a ChatGPT (se conservan)"),
+    CHATGPT_HANDED_OFF("chatgpt.opened", "Consultas de texto derivadas a ChatGPT"),
+    CHATGPT_FAILED("chatgpt.failed", "Errores al derivar consultas a ChatGPT"),
     // An extraction started alongside Groq's confirmation and thrown away because Groq did not confirm.
     EXTRACTION_DISCARDED_UNVERIFIED("extraction.discarded_unverified", "Extracciones descartadas porque Groq no confirmó"),
     // Which source answered each weather query (docs/WEATHER-SMN.md, «Indicador de fuente»). Counts only.

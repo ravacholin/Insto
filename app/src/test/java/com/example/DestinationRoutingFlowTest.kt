@@ -1,6 +1,10 @@
 package com.example
 
 import android.app.Application
+import android.content.ComponentName
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Looper
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import androidx.test.core.app.ApplicationProvider
@@ -9,6 +13,8 @@ import com.example.data.emptyLearnedPhrasesForTest
 import com.example.phone.DecisionClassifier
 import com.example.phone.Destination
 import com.example.phone.HybridPhoneRouter
+import com.example.phone.RoutedRequests
+import com.example.phone.RouteState
 import com.example.phone.SemanticDecision
 import com.example.phone.StructuredCommandExtractor
 import com.example.testsupport.ConnectedAccessibility
@@ -17,6 +23,7 @@ import com.example.testsupport.awaitCachedPreferences
 import com.example.testsupport.resetMainForTest
 import com.example.testsupport.setMainForTest
 import com.example.ui.MainViewModel
+import java.time.Duration
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.*
@@ -117,6 +124,49 @@ class DestinationRoutingFlowTest {
     } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
   }
 
+  @Test fun chatGptHandoffsFinishOnceForAutomaticAndManualRouting() = runTest {
+    setMainForTest(StandardTestDispatcher(testScheduler))
+    val component = ComponentName("com.openai.chatgpt", "com.openai.chatgpt.MainActivity")
+    shadowOf(app.packageManager).apply {
+      addActivityIfNotPresent(component)
+      addIntentFilterForActivity(component, IntentFilter(Intent.ACTION_SEND).apply { addDataType("text/plain") })
+    }
+    val vm = viewModel("ambiguous")
+    val log = RoutedRequests.of(app)
+    try {
+      var dispatched = 0
+      vm.updateFloatingText("Preguntale a ChatGPT qué es RAG")
+      vm.sendFloatingText { dispatched++ }
+      advanceUntilIdle()
+      val first = log.list().single()
+      assertEquals(RouteState.HANDED_OFF, first.state)
+      assertEquals(Destination.CHATGPT, first.destination)
+      assertTrue(first.original.orEmpty().contains("qué es RAG", ignoreCase = true))
+      assertEquals(1, dispatched)
+      assertEquals(0, decisions)
+      assertEquals(Intent.ACTION_SEND, shadowOf(app).nextStartedActivity.action)
+
+      vm.updateFloatingText("lo del viernes")
+      vm.sendFloatingText { fail("Wait for a destination") }
+      advanceUntilIdle()
+      vm.chooseInstinctSend(MainViewModel.InstinctChoice.CHATGPT) { dispatched++ }
+      advanceUntilIdle()
+      assertEquals(2, dispatched)
+      assertEquals(Intent.ACTION_SEND, shadowOf(app).nextStartedActivity.action)
+
+      vm.dismissFloatingAssistant()
+      // No composer or response appears. Advancing past the accessibility window cannot change the activity.
+      shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(15))
+      advanceUntilIdle()
+      val rows = log.list()
+      assertEquals(2, rows.size)
+      assertTrue(rows.all { it.destination == Destination.CHATGPT && it.state == RouteState.HANDED_OFF })
+      assertEquals(setOf(first.original, "lo del viernes"), rows.map { it.original }.toSet())
+      assertNull(shadowOf(app).nextStartedActivity)
+      assertEquals(0, transport.requests)
+    } finally { vm.dismissFloatingAssistant(); resetMainForTest() }
+  }
+
   /** ChatGPT is not installed here: a confident ChatGPT query is never replaced by the Dot; it waits on the card. */
   @Test fun aMissingDestinationIsNeverReplacedByAnother() = runTest {
     setMainForTest(StandardTestDispatcher(testScheduler))
@@ -130,6 +180,13 @@ class DestinationRoutingFlowTest {
       assertEquals(1, decisions)
       assertEquals(0, transport.requests)
       assertNull(shadowOf(app).nextStartedActivity)
+      chatGpt.chooseInstinctSend(MainViewModel.InstinctChoice.CHATGPT) { fail("ChatGPT is missing") }
+      advanceUntilIdle()
+      val failed = RoutedRequests.of(app).list().single()
+      assertEquals(RouteState.FAILED, failed.state)
+      assertNotNull(failed.failure)
+      chatGpt.dismissFloatingAssistant()
+      assertEquals(failed, RoutedRequests.of(app).list().single())
     } finally { chatGpt.dismissFloatingAssistant(); resetMainForTest() }
   }
 }

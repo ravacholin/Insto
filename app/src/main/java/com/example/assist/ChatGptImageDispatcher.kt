@@ -18,13 +18,6 @@ internal object ChatGptImageDispatcher {
   const val PACKAGE = ChatGptComposer.PACKAGE
   const val MIME = "image/jpeg"
 
-  sealed interface Result {
-    /** ChatGPT opened. [handoff]: the accessibility service finishes the message; otherwise only EXTRA_TEXT carries it. */
-    data class Opened(val handoff: Boolean) : Result
-    data object NotInstalled : Result
-    data object Failed : Result
-  }
-
   fun intent(uri: Uri, text: String): Intent = Intent(Intent.ACTION_SEND).apply {
     setPackage(PACKAGE)
     type = MIME
@@ -38,13 +31,9 @@ internal object ChatGptImageDispatcher {
   fun available(context: Context): Boolean = ChatGptDelivery.available(context, MIME)
 
   /** Opens ChatGPT with [uri] and [text]. Main thread: it arms the accessibility handoff before the launch. */
-  fun open(context: Context, uri: Uri, text: String, autoSend: Boolean): Result =
-    when (val launched = ChatGptDelivery.launch(context, intent(uri, text), MIME, text, autoSend, requiresImage = true,
+  fun open(context: Context, uri: Uri, text: String, autoSend: Boolean): ChatGptDelivery.Launch =
+    ChatGptDelivery.launch(context, intent(uri, text), MIME, text, autoSend, requiresImage = true,
       // The package's own grant outlives the share activity (closed pill, ChatGPT restarted); revoked at cleanup.
       beforeStart = { context.grantUriPermission(PACKAGE, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) },
-      undo = { context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) })) {
-      is ChatGptDelivery.Launch.Opened -> Result.Opened(launched.handoff)
-      ChatGptDelivery.Launch.NotInstalled -> Result.NotInstalled
-      ChatGptDelivery.Launch.Failed -> Result.Failed
-    }
+      undo = { context.revokeUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) })
 }

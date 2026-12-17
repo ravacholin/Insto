@@ -10,22 +10,10 @@ import android.content.Intent
  * EXTRA_TEXT the accessibility service writes the query in the box once, never over another draft, and taps Send once
  * only with the automatic send on and the box verified ([ChatGptHandoffDriver]).
  *
- * Opening ChatGPT is never reported as «sent»: [Result.Opened] is «abierta»; only the driver's verified tap is
- * «enviada» ([ChatGptHandoff.Outcome]).
- *
- * The share target ChatGPT declares for text is read at run time ([available]); its behaviour on a real device is the
- * one part not covered by tests (see the document's «Pendiente de validación»).
  */
 internal object ChatGptTextDispatcher {
   const val PACKAGE = ChatGptComposer.PACKAGE
   const val MIME = "text/plain"
-
-  sealed interface Result {
-    /** ChatGPT opened with the query. [handoff]: the accessibility service watches the composer. */
-    data class Opened(val handoff: Boolean) : Result
-    data object NotInstalled : Result
-    data object Failed : Result
-  }
 
   fun intent(text: String): Intent = Intent(Intent.ACTION_SEND).apply {
     setPackage(PACKAGE)
@@ -38,12 +26,8 @@ internal object ChatGptTextDispatcher {
   fun available(context: Context): Boolean = ChatGptDelivery.available(context, MIME)
 
   /** Opens ChatGPT with [text]. Main thread: it arms the accessibility handoff before the launch. */
-  fun open(context: Context, text: String, autoSend: Boolean, requestId: String? = null, attempt: Int = 0): Result {
-    if (text.isBlank()) return Result.Failed
-    return when (val launched = ChatGptDelivery.launch(context, intent(text), MIME, text, autoSend, requiresImage = false, requestId, attempt)) {
-      is ChatGptDelivery.Launch.Opened -> Result.Opened(launched.handoff)
-      ChatGptDelivery.Launch.NotInstalled -> Result.NotInstalled
-      ChatGptDelivery.Launch.Failed -> Result.Failed
-    }
+  fun open(context: Context, text: String, autoSend: Boolean): ChatGptDelivery.Launch {
+    if (text.isBlank()) return ChatGptDelivery.Launch.FAILED
+    return ChatGptDelivery.launch(context, intent(text), MIME, text, autoSend, requiresImage = false)
   }
 }
