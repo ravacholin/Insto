@@ -169,12 +169,32 @@ class MultidimensionalDecisionsTest {
   }
 
   @Test fun severalActionsUnderOneCategoryAreNeverAcceptedAsOne() {
-    val combined = MultidimensionalPolicy.combine(dims(DecisionsDimensions.INSTO, intent = "timer", compound = .9), false)
+    // «Poné un timer y contame un chiste»: the destination doubts that everything is the phone's.
+    val combined = MultidimensionalPolicy.combine(dims(DecisionsDimensions.INSTO, .6, intent = "timer", compound = .9), false)
     assertTrue(combined.decision.probability <= .1 + 1e-9)
     assertEquals(DecisionAction.RETAIN, policy.action(combined.decision, true, "poné un timer y contame un chiste"))
     val workflow = MultidimensionalPolicy.combine(dims(DecisionsDimensions.INSTO, intent = "workflow", compound = .95), false)
     assertEquals("workflow", workflow.decision.choice)
     assertTrue(workflow.decision.probability > .9)
+  }
+
+  @Test fun severalPhoneActionsWithACertainDestinationAreAWorkflow() {
+    // «Prendé la linterna y subí el volumen»: the intent question names only the last action.
+    val both = MultidimensionalPolicy.combine(dims(DecisionsDimensions.INSTO, .98, intent = "volume_up", pIntent = .92,
+      compound = .99), false)
+    assertEquals("workflow", both.decision.choice)
+    assertEquals(.92, both.decision.probability, 1e-9)
+    assertEquals(listOf("varias acciones del teléfono: flujo de trabajo"), both.notes)
+    policy.validate(both.decision)
+    // A workflow is risky: any doubt about context still asks.
+    val unclear = MultidimensionalPolicy.combine(dims(DecisionsDimensions.INSTO, .98, intent = "volume_up",
+      compound = .99, context = .2), false)
+    assertEquals("workflow", unclear.decision.choice)
+    assertTrue(unclear.decision.unconditional <= .5)
+    // Just under the destination's bar, it stays one doubtful action.
+    val doubtful = MultidimensionalPolicy.combine(dims(DecisionsDimensions.INSTO, .89, intent = "volume_up", compound = .99), false)
+    assertEquals("volume_up", doubtful.decision.choice)
+    assertTrue(doubtful.decision.probability <= .01 + 1e-9)
   }
 
   @Test fun thePhoneWithoutACatalogActionIsUnsupported() {

@@ -50,7 +50,11 @@ aprendidas) es igual en ambas arquitecturas. La política solo puede volver una 
   destino tiende a mandar «si llueve, prendé la linterna» al agente porque «vigila un hecho futuro», pero el agente no
   puede ejecutar después una acción del teléfono. Una tarea propia del agente con condición («cuando llegue a casa,
   revisá mis correos») sigue yendo al agente, que espera y la hace.
-- Compuesto ≥ 0,5 fuera de un flujo de trabajo → la probabilidad queda limitada a 1 − compuesto.
+- Compuesto ≥ 0,5 con destino teléfono ≥ 0,9 → `workflow` («prendé la linterna y subí el volumen»), con
+  probabilidad mín(destino, intención, compuesto): la pregunta de intención nombra solo la última acción. Como
+  `workflow` es de riesgo, cualquier duda de contexto, condición o prohibición la lleva a confirmación.
+- Compuesto ≥ 0,5 con un destino menos seguro (una acción y una consulta, una tarea…) → la probabilidad queda
+  limitada a 1 − compuesto.
 - Probabilidad = mín(destino, intención); «sin condición» = mín(pedido, 1 − prohibición, 1 − condición).
 - Acciones de riesgo (mensajes, llamadas, archivos, calendario, flujos…) con cualquier señal de prohibición, condición
   o contexto ≥ 0,05 → «sin condición» ≤ 0,5, o sea siempre verificación o confirmación.

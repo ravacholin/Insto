@@ -178,6 +178,9 @@ object MultidimensionalPolicy {
   const val PRESENT = .5
   /** P(yes) below which a dimension counts as confidently absent for a risky action. */
   const val ABSENT = .05
+  /** Destination certainty for the phone above which several actions become one workflow. */
+  const val WORKFLOW_DESTINATION = .9
+  private const val WORKFLOW = "workflow"
 
   /** Phone actions with effects that cannot be undone or that leave the phone: stricter on every dimension. */
   internal val risky = setOf("message_send", "call_direct", "file_delete", "file_move", "file_rename", "calendar_delete",
@@ -244,18 +247,28 @@ object MultidimensionalPolicy {
       notes += "condición pendiente"
       return result(ExternalChoices.UNSUPPORTED, d.condition, 1 - d.condition)
     }
+    var choice = intent
     var probability = joint
-    // Several actions under a single category: never more certain than «one action».
-    if (d.compound >= PRESENT && intent != "workflow") {
-      notes += "varias acciones en una sola categoría"
-      probability = minOf(probability, 1 - d.compound)
+    if (d.compound >= PRESENT && intent != WORKFLOW) {
+      if (pDestination >= WORKFLOW_DESTINATION) {
+        // Several actions, and the destination sure all of them are the phone's: a workflow, as the classic contract
+        // answers («prendé la linterna y subí el volumen»). The intent question names only the last one.
+        notes += "varias acciones del teléfono: flujo de trabajo"
+        choice = WORKFLOW
+        probability = minOf(joint, d.compound)
+      } else {
+        // Several actions with a doubt about the destination (an action and a question, a task…): never more certain
+        // than «one action».
+        notes += "varias acciones en una sola categoría"
+        probability = minOf(probability, 1 - d.compound)
+      }
     }
     var unconditional = minOf(d.request, 1 - d.prohibition, 1 - d.condition)
-    if (intent in risky && (d.prohibition >= ABSENT || d.condition >= ABSENT || d.needsContext >= ABSENT)) {
+    if (choice in risky && (d.prohibition >= ABSENT || d.condition >= ABSENT || d.needsContext >= ABSENT)) {
       notes += "acción de riesgo sin certeza en todas las dimensiones"
       unconditional = minOf(unconditional, .5)
     }
-    return result(intent, probability, unconditional)
+    return result(choice, probability, unconditional)
   }
 
   /** A combined decision and why the policy changed it, for the Lab. */
