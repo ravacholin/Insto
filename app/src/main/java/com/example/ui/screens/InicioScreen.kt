@@ -782,7 +782,9 @@ private fun RoutedActivitySection(rows: InicioRows, assistant: State<FloatingAss
   LaunchedEffect(active, revision) {
     if (!active) return@LaunchedEffect
     present = withContext(Dispatchers.IO) {
-      runCatching { com.example.phone.RoutedRequests.of(context).list().isNotEmpty() }.getOrDefault(false)
+      runCatching {
+        com.example.phone.RoutedRequests.of(context).list().any(com.example.phone.RouteActivity::showInRecent)
+      }.getOrDefault(false)
     }
   }
   if (!present) return

@@ -363,15 +363,15 @@ object RouteActivity {
     null -> "Sin destino"
   }
 
-  /**
-   * The lines under a row of «Actividad reciente», pure: why it went there, what failed, and what a state does not
-   * mean. Never the agent's answer (it opens in Slack) nor anything from ChatGPT (Insto does not read it).
-   */
+  /** ChatGPT's activity shows the results of launching, with destination choices kept in the history. */
+  fun showInRecent(entry: RoutedRequest): Boolean = entry.destination != Destination.CHATGPT ||
+    entry.state == RouteState.HANDED_OFF || entry.state == RouteState.FAILED
+
+  /** Detail lines for the recent activity row. */
   fun lines(effective: Effective): List<String> {
     val entry = effective.entry
-    if (entry.destination == Destination.CHATGPT && entry.state == RouteState.HANDED_OFF) return emptyList()
-    if (entry.destination == Destination.CHATGPT && entry.state == RouteState.FAILED)
-      return listOfNotNull(entry.failure)
+    if (entry.destination == Destination.CHATGPT)
+      return if (entry.state == RouteState.FAILED) listOfNotNull(entry.failure) else emptyList()
     return buildList {
       entry.why?.let(::add)
       if (entry.parentId != null) add("Sigue un pedido anterior.")

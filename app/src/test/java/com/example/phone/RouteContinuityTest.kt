@@ -178,6 +178,11 @@ class RouteContinuityTest {
 
   @Test fun activityLinesNeverClaimMoreThanTheEvidence() {
     val derived = entry("a", Destination.CHATGPT, RouteState.HANDED_OFF).copy(why = "Clasificación", parentId = "parent")
+    assertTrue(RouteActivity.showInRecent(derived))
+    assertTrue(RouteActivity.showInRecent(derived.copy(state = RouteState.FAILED)))
+    assertFalse(RouteActivity.showInRecent(derived.copy(state = RouteState.ASKING)))
+    assertFalse(RouteActivity.showInRecent(derived.copy(state = RouteState.CANCELLED)))
+    assertTrue(RouteActivity.showInRecent(derived.copy(destination = Destination.DOT, state = RouteState.ASKING)))
     assertTrue(RouteActivity.lines(RouteActivity.Effective(derived, null, null)).isEmpty())
     val answered = RouteActivity.lines(RouteActivity.Effective(entry("b", Destination.DOT, RouteState.ANSWERED), null, null))
     assertTrue(answered.any { "no quiere decir que la tarea esté terminada" in it })

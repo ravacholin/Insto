@@ -129,7 +129,7 @@ private fun loadRouted(context: android.content.Context): List<RoutedActivityRow
   val now = System.currentTimeMillis()
   val agent = com.example.phone.AgentIdentity.name(context)
   val format = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT)
-  return RoutedRequests.of(context).list().sortedByDescending { it.createdAt }.take(SHOWN).map { entry ->
+  return RoutedRequests.of(context).list().filter(RouteActivity::showInRecent).sortedByDescending { it.createdAt }.take(SHOWN).map { entry ->
     val effective = RouteActivity.effective(context, entry, now)
     val state = effective.entry.state
     val tracked = effective.tracked
