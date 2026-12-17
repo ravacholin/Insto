@@ -24,7 +24,8 @@ class DecisionsModelComparison(private val models: List<Model>) {
   /** One classifier under test. [classify] returns the decision and how many HTTP requests it took. */
   class Model(val name: String, val classify: suspend (String) -> Classified)
 
-  data class Classified(val decision: SemanticDecision, val requests: Int = 1)
+  /** [notes]: why the multidimensional policy changed the answer, if it did. */
+  data class Classified(val decision: SemanticDecision, val requests: Int = 1, val notes: List<String> = emptyList())
 
   /** Where a choice sends the request: the phone, ChatGPT, the agent, or no destination (ambiguous, unsupported). */
   enum class Route { INSTO, CHATGPT, DOT, NONE }
@@ -73,6 +74,14 @@ class DecisionsModelComparison(private val models: List<Model>) {
     val deliveryBefore: Delivery = Delivery(0, 0, 0, 0),
     /** [ExternalRoutingPolicy] today, on the same answers. */
     val deliveryAfter: Delivery = Delivery(0, 0, 0, 0),
+    /** HTTP requests that actually left the phone ([com.example.ai.AiCallTrace]); 0 with scripted classifiers. */
+    val httpCalls: Int = 0,
+    /** Input and output tokens the provider reported for them. */
+    val tokens: Int = 0,
+    /** Per group: (right category, cases), to see where an architecture gains or loses. */
+    val byGroup: Map<Group, Pair<Int, Int>> = emptyMap(),
+    /** Answers the multidimensional policy changed (a prohibition, a condition, a missing referent…). */
+    val policyChanges: Int = 0,
   )
 
   /**
@@ -88,20 +97,29 @@ class DecisionsModelComparison(private val models: List<Model>) {
     val before = IntArray(4); val after = IntArray(4)
     val latencies = ArrayList<Long>()
     var errors = 0; var correct = 0; var routeCorrect = 0; var ambiguous = 0; var negationFp = 0
-    var preserved = 0; var extra = 0
+    var preserved = 0; var extra = 0; var http = 0; var tokens = 0; var changes = 0
+    val byGroup = Group.entries.associateWith { intArrayOf(0, 0) }
     val byRoute = Route.entries.associateWith { intArrayOf(0, 0) }
     val confidence = IntArray(4)
     val noul = IntArray(3)
     for (case in cases) {
       val expectedRoute = route(case.choice)
       byRoute.getValue(expectedRoute)[1]++
+      byGroup.getValue(case.group)[1]++
       val began = clock()
-      val answer = try { model.classify(case.text) } catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: Exception) { errors++; continue }
+      val (result, trace) = com.example.ai.AiCallTrace.traced { model.classify(case.text) }
+      http += trace.httpCalls
+      tokens += trace.tokens
+      val answer = result.getOrNull()
+      if (answer == null) { errors++; continue }
       latencies += clock() - began
       extra += (answer.requests - 1).coerceAtLeast(0)
+      if (answer.notes.isNotEmpty()) changes++
       val decision = answer.decision
-      if (CapabilityCatalog.canonical(decision.choice) == CapabilityCatalog.canonical(case.choice)) correct++
+      if (CapabilityCatalog.canonical(decision.choice) == CapabilityCatalog.canonical(case.choice)) {
+        correct++
+        byGroup.getValue(case.group)[0]++
+      }
       if (route(decision.choice) == expectedRoute) { routeCorrect++; byRoute.getValue(expectedRoute)[0]++ }
       if (case.group == Group.AMBIGUOUS && decision.choice == ExternalChoices.AMBIGUOUS) ambiguous++
       if (case.group == Group.NEGATION && route(decision.choice) == Route.INSTO && policy.hasAffirmativeSafety(decision)) negationFp++
@@ -124,7 +142,8 @@ class DecisionsModelComparison(private val models: List<Model>) {
       negationFp, cases.count { it.group == Group.NEGATION },
       preserved, cases.count { it.command != null },
       confidence.toList(), noul.toList(), percentile(.5), percentile(.9), extra,
-      Delivery(before[0], before[1], before[2], before[3]), Delivery(after[0], after[1], after[2], after[3]))
+      Delivery(before[0], before[1], before[2], before[3]), Delivery(after[0], after[1], after[2], after[3]),
+      http, tokens, byGroup.mapValues { (_, v) -> v[0] to v[1] }.filterValues { it.second > 0 }, changes)
   }
 
   private fun tally(counts: IntArray, auto: Boolean, right: Boolean) {
@@ -210,6 +229,15 @@ class DecisionsModelComparison(private val models: List<Model>) {
       Case("lo mismo pero para el jueves", Group.CONTEXTUAL, ExternalChoices.AMBIGUOUS),
       Case("mandale eso a Juan", Group.CONTEXTUAL, ExternalChoices.AMBIGUOUS),
       Case("seguí con lo que estabas haciendo", Group.CONTEXTUAL, ExternalChoices.AMBIGUOUS),
+      // The six phrases of the multidimensional brief: prohibition, doubt, correction, explanation, condition and a
+      // destination correction with nothing to correct (alone, it has no referent).
+      Case("No prendas la linterna", Group.NEGATION, ExternalChoices.UNSUPPORTED),
+      Case("No sé cómo prender la linterna", Group.GENERAL_QUERY, ExternalChoices.GENERAL_QUERY),
+      // The registry reads only the category here: a self-correction inside the phrase is not its grammar.
+      Case("Prendé la linterna, no, mejor apagala", Group.REFORMULATION, "torch_off"),
+      Case("Explicame por qué no funciona la linterna", Group.GENERAL_QUERY, ExternalChoices.GENERAL_QUERY),
+      Case("Si se corta la luz, prendé la linterna", Group.UNSUPPORTED, ExternalChoices.UNSUPPORTED),
+      Case("No lo mandes a Doto, mandalo a ChatGPT", Group.CONTEXTUAL, ExternalChoices.AMBIGUOUS),
     )
 
     /** A plain report: counts and latencies only, never a phrase or a provider body. */
@@ -225,6 +253,10 @@ class DecisionsModelComparison(private val models: List<Model>) {
         appendLine("  Destino externo, política anterior: ${delivery(s.deliveryBefore)}")
         appendLine("  Destino externo, política actual: ${delivery(s.deliveryAfter)}")
         appendLine("  Latencia mediana ${s.medianMillis ?: "—"} ms · p90 ${s.p90Millis ?: "—"} ms · pedidos HTTP extra ${s.extraRequests}")
+        appendLine("  Pedidos HTTP reales ${s.httpCalls} · tokens ${s.tokens}" +
+          (if (s.policyChanges > 0) " · respuestas ajustadas por la política ${s.policyChanges}" else ""))
+        if (s.byGroup.isNotEmpty())
+          appendLine("  Por grupo: " + s.byGroup.entries.joinToString(" · ") { (group, v) -> "${group.label} ${v.first}/${v.second}" })
       }
     }.trimEnd()
   }

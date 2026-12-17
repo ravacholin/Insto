@@ -97,6 +97,18 @@ internal fun AiModelCenterSection(prefs: AssistantPreferences, message: ((String
     SettingsDescription("Ningún pedido, audio ni imagen sale hacia Gemini o Groq. Solo cambia los modelos que usa Insto: " +
       "lo que mandás a ChatGPT o a tu agente sigue llegando a ellos.")
 
+  SettingsGroupHeader("Arquitectura de Decisions")
+  SettingsChoices(
+    options = com.example.ai.DecisionsArchitecture.entries,
+    selected = config.decisionsArchitecture,
+    onSelect = { architecture -> save(config.withArchitecture(architecture)) },
+    label = { it.label },
+    description = { it.description },
+    itemModifier = { Modifier.testTag("decisions_architecture_${it.id}") },
+  )
+  SettingsDescription(if (config.profile == AiProfile.LOCAL_ONLY) "En Solo local no se consulta Decisions."
+    else "Las dos usan una sola consulta a Decisions por pedido y los mismos umbrales. Vale desde el próximo pedido.")
+
   SettingsGroupHeader("Qué usa cada función")
   AiFunction.entries.forEach { function ->
     val plan = plan(function, prefs)

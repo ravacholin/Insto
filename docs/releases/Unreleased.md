@@ -1,5 +1,11 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Decisions multidimensional (experimental, PR 2):** en Modelos de IA, «Arquitectura de Decisions» elige entre
+  Clásica (predeterminada, sin cambios) y Multidimensional experimental: un solo pedido con siete preguntas
+  independientes (destino, intención, pedido, prohibición, condición, compuesto, contexto) y una política determinista
+  que solo puede volver la decisión más cuidadosa. Se cambia sin reiniciar. El Laboratorio compara Decision 1 clásica,
+  Decision 2 clásica y Decision 2 multidimensional sin ejecutar nada. Ver
+  [`docs/DECISIONS-MULTIDIMENSIONAL.md`](../DECISIONS-MULTIDIMENSIONAL.md).
 - **Gemini Decision 2, robustez (PR 1):** cada pedido conserva sus modelos aunque cambies Ajustes mientras se
   interpreta; Solo local sigue cortando en el acto. Un rechazo de seguridad del proveedor (Decisions, Gemini o Groq)
   ya no se reintenta con otro proveedor: se muestra como tal. «Probar conexión», «Probar IA» y «Probar» en Modelos de

@@ -248,7 +248,8 @@ class RoutingLabTest {
 
   @Test fun theComparisonDisclosesItsRequestsAndPinsEachModel() {
     val disclosure = LabRealProviders.comparisonDisclosure(DecisionsModelComparison.CORPUS.size)
-    assertTrue(disclosure.contains("${DecisionsModelComparison.CORPUS.size * 2} pedidos"))
+    assertTrue(disclosure.contains("${DecisionsModelComparison.CORPUS.size * LabRealProviders.ARCHITECTURES.size} pedidos"))
+    assertTrue(disclosure.contains("multidimensional"))
     assertTrue(disclosure.contains("gemini-decision-1") && disclosure.contains("gemini-decision-2"))
     assertTrue(disclosure.contains("no se ejecuta"))
   }

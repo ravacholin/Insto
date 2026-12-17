@@ -264,6 +264,12 @@ disponibilidad (por las claves guardadas, sin consultar la red), la latencia med
 medían los clientes. Los de voz salen de `TranscriptionDiagnostics`. Ninguna llamada periódica, nada persistido, sin
 texto ni claves.
 
+## Arquitectura de Decisions
+
+«Arquitectura de Decisions» (Clásica o Multidimensional experimental) es parte de `AiModelConfig`, se aplica por pedido
+y viaja en el respaldo; solo se guarda si no es la clásica. Ver
+[`DECISIONS-MULTIDIMENSIONAL.md`](DECISIONS-MULTIDIMENSIONAL.md).
+
 ## Pendiente
 
 - Medir con claves reales la latencia y el acierto de GPT-OSS 20B con el esquema reducido y el directo sin Gemini
