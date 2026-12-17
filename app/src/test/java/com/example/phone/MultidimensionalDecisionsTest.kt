@@ -67,7 +67,7 @@ class MultidimensionalDecisionsTest {
     // Destination and intent are separate: the intent offers only the phone's actions and a catch-all.
     assertTrue(intents.none { it in ExternalChoices.ids })
     assertTrue("other" in intents && "torch_on" in intents && "app_open" in intents)
-    assertFalse("open_app" in intents || "end_mode" in intents)
+    assertFalse("open_app" in intents || "temporary_mode_end" in intents)
     // Questions are independent: no instruction names another question.
     for (key in questions.keys()) {
       val instructions = questions.getJSONObject(key).getString("instructions")
