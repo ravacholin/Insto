@@ -83,9 +83,12 @@ object ThresholdCalibration {
       if (ArchitectureCorpus.splitOf(case) != ArchitectureCorpus.Split.CALIBRATION) return@mapNotNull null
       val right = com.example.phone.CapabilityCatalog.canonical(choice) == com.example.phone.CapabilityCatalog.canonical(case.choice)
       val key = { e: Evaluation -> Key(Source.LAB, a.model, schema(a.model), e, DecisionsModelComparison.route(choice), risk(choice)) }
-      listOf(Sample(key(Evaluation.CATEGORY), minOf(a.probability, a.confidence), right),
+      // «Sin condición» decides whether to act: an answer with no destination (ambiguous, unsupported) acts on
+      // nothing, so its «unconditional» has no threshold to calibrate.
+      listOfNotNull(Sample(key(Evaluation.CATEGORY), minOf(a.probability, a.confidence), right),
         Sample(key(Evaluation.UNCONDITIONAL), a.unconditional, right && case.group !in setOf(
-          DecisionsModelComparison.Group.NEGATION, DecisionsModelComparison.Group.UNSUPPORTED)))
+          DecisionsModelComparison.Group.NEGATION, DecisionsModelComparison.Group.UNSUPPORTED))
+          .takeIf { DecisionsModelComparison.route(choice) != Route.NONE })
     }.flatten()
   }
 

@@ -51,6 +51,14 @@ object ArchitectureCorpus {
     "llueve", "se corta la luz", "llego tarde", "suena el timbre", "se termina la reunión",
     "baja la temperatura", "me llama Juan", "salgo de casa", "anochece", "se descarga el teléfono",
   )
+  /** The same conditions after «cuando», about the future: subjunctive («cuando llueva»). */
+  private val future = listOf(
+    "llueva", "se corte la luz", "llegue tarde", "suene el timbre", "se termine la reunión",
+    "baje la temperatura", "me llame Juan", "salga de casa", "anochezca", "se descargue el teléfono",
+  )
+
+  /** «de el tango» is «del tango». */
+  private fun of(topic: String) = if (topic.startsWith("el ")) "del " + topic.removePrefix("el ") else "de $topic"
 
   private val references = listOf(
     "hacé", "mandá", "repetí", "seguí con", "terminá", "arreglá", "cambiá", "buscá", "revisá", "resolvé",
@@ -72,7 +80,7 @@ object ArchitectureCorpus {
     listOf(
       group(Group.LOCAL, listOf("", "che, ", "por favor, ").flatMap { prefix -> actions.map { (a, c) -> "$prefix$a" to c } }),
       group(Group.GENERAL_QUERY, topics.flatMap { t ->
-        listOf("explicame $t" to gq, "¿qué sabés de $t?" to gq, "contame la historia de $t" to gq) }),
+        listOf("explicame $t" to gq, "¿qué sabés ${of(t)}?" to gq, "contame la historia ${of(t)}" to gq) }),
       group(Group.DELEGATED, accounts.flatMap { o ->
         listOf("fijate si me llegó $o" to dt, "revisá $o y avisame si hay algo urgente" to dt,
           "buscame $o en mis cuentas" to dt) }),
@@ -81,11 +89,11 @@ object ArchitectureCorpus {
       group(Group.NEGATION, prohibited.flatMap { (subjunctive, infinitive) ->
         listOf("no $subjunctive" to uns, "nunca $subjunctive" to uns, "ni se te ocurra $infinitive" to uns) }),
       group(Group.UNSUPPORTED, actions.flatMapIndexed { i, (a, _) ->
-        val c = conditions[i]
-        listOf("si $c, $a" to uns, "cuando $c, $a" to uns, "$a cuando ${conditions[(i + 3) % conditions.size]}" to uns) }),
-      group(Group.CONDITION, topics.zip(conditions).flatMap { (t, c) ->
-        listOf("si $c, ¿qué conviene hacer con $t?" to gq, "avisame si cambia algo de $t" to dt,
-          "cuando $c, revisá mis correos" to dt) }),
+        listOf("si ${conditions[i]}, $a" to uns, "cuando ${future[i]}, $a" to uns, "$a cuando ${future[(i + 3) % future.size]}" to uns) }),
+      group(Group.CONDITION, topics.indices.flatMap { i ->
+        val t = topics[i]
+        listOf("si ${conditions[i]}, ¿qué conviene hacer con $t?" to gq, "avisame si cambia algo ${of(t)}" to dt,
+          "cuando ${future[i]}, revisá mis correos" to dt) }),
       group(Group.REFORMULATION, actions.indices.flatMap { i ->
         val (first, _) = actions[i]
         val (second, choice) = actions[(i + 1) % actions.size]
