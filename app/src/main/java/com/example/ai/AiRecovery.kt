@@ -34,6 +34,11 @@ enum class AiFailure(val label: String) {
   INTERRUPTED("Generación interrumpida"),
   /** A valid answer that says no: a verification denied, a proposal refused by the local checks. Never a fallback. */
   SEMANTIC_REJECTION("Rechazo semántico"),
+  /**
+   * The provider refused the content for safety (Decisions' 400 `safety`, a generateContent safety finish, Groq's
+   * `content_filter`): never a technical failure, and never sent to another model or provider to get around it.
+   */
+  SAFETY_BLOCK("Rechazo de seguridad del proveedor"),
   /** The provider rejected the request itself (400): another API may accept it, the same one will not. */
   REQUEST_REJECTED("Solicitud rechazada"),
   /** 5xx: the provider failed this time. */
@@ -49,6 +54,15 @@ enum class AiFailure(val label: String) {
   /** The person or a newer request cancelled it. Never a provider failure. */
   CANCELLED("Cancelado");
 
+  /** Which of the diagnostic classes (docs/MODELOS-IA.md, «Diagnóstico») this failure belongs to. */
+  val kind: AiFailureClass get() = when (this) {
+    INVALID_FORMAT, INTERRUPTED -> AiFailureClass.INVALID_RESPONSE
+    SEMANTIC_REJECTION -> AiFailureClass.SEMANTIC
+    SAFETY_BLOCK -> AiFailureClass.SAFETY
+    INVALID_INPUT, DISABLED, BUDGET_EXHAUSTED, CANCELLED -> AiFailureClass.LOCAL
+    AUTH, QUOTA, CONNECTION, TIMEOUT, MODEL_MISSING, REQUEST_REJECTED, SERVER, CIRCUIT_OPEN -> AiFailureClass.TRANSPORT
+  }
+
   companion object {
     /** The failure an Insto provider error stands for, from its kind and its operational code. */
     internal fun of(kind: GeminiFailureKind, code: HealthCode? = null): AiFailure = when {
@@ -58,6 +72,7 @@ enum class AiFailure(val label: String) {
       code == HealthCode.CIRCUIT_OPEN -> CIRCUIT_OPEN
       code == HealthCode.BUDGET_EXHAUSTED -> BUDGET_EXHAUSTED
       code == HealthCode.SEMANTIC_REJECTION -> SEMANTIC_REJECTION
+      code == HealthCode.SAFETY_BLOCK -> SAFETY_BLOCK
       code == HealthCode.HTTP_REQUEST_REJECTED -> REQUEST_REJECTED
       else -> when (kind) {
         GeminiFailureKind.AUTH -> AUTH
@@ -97,6 +112,18 @@ enum class AiFailure(val label: String) {
   }
 }
 
+/**
+ * The classes the diagnostics keep apart: a provider that could not be reached or refused the call, an answer that broke
+ * the contract, a valid answer that says no, the provider's own safety refusal, and what Insto stopped by itself.
+ */
+enum class AiFailureClass(val label: String) {
+  TRANSPORT("Error de transporte"),
+  INVALID_RESPONSE("Respuesta inválida"),
+  SEMANTIC("Rechazo semántico"),
+  SAFETY("Rechazo de seguridad del proveedor"),
+  LOCAL("Detenido por Insto"),
+}
+
 /** What is left for the person when no model answered. */
 enum class AiDisposition {
   /** The provider asked to wait (quota, a circuit): the request is kept and nothing is retried on its own. */
@@ -109,7 +136,11 @@ enum class AiDisposition {
 
 object AiRecoveryPolicy {
   /** Failures that end the request's recovery wherever the next model is. */
-  private val final = setOf(AiFailure.CANCELLED, AiFailure.SEMANTIC_REJECTION, AiFailure.INVALID_INPUT, AiFailure.BUDGET_EXHAUSTED)
+  private val final = setOf(AiFailure.CANCELLED, AiFailure.SEMANTIC_REJECTION, AiFailure.SAFETY_BLOCK, AiFailure.INVALID_INPUT,
+    AiFailure.BUDGET_EXHAUSTED)
+
+  /** Whether [failure] ends the request's recovery: no other model and no other provider may answer it. */
+  fun final(failure: AiFailure): Boolean = failure in final
 
   /**
    * Whether [next] may answer the request [failed] could not, after [failure]:
@@ -119,7 +150,7 @@ object AiRecoveryPolicy {
    * - another remote provider after any technical failure: its own key, host and limits;
    * - the phone after any technical failure except a request the provider rejected as such, which a local recognizer
    *   or rule would not fix.
-   * Never after a cancellation, a semantic refusal, an invalid input or an exhausted budget.
+   * Never after a cancellation, a semantic refusal, a provider's safety refusal, an invalid input or an exhausted budget.
    */
   fun allowsNext(failure: AiFailure, failed: AiProvider, next: AiProvider): Boolean = when {
     failure in final -> false
@@ -136,7 +167,7 @@ object AiRecoveryPolicy {
 
   fun disposition(failure: AiFailure): AiDisposition = when (failure) {
     AiFailure.QUOTA, AiFailure.CIRCUIT_OPEN -> AiDisposition.WAIT
-    AiFailure.SEMANTIC_REJECTION, AiFailure.INVALID_INPUT -> AiDisposition.CLARIFY
+    AiFailure.SEMANTIC_REJECTION, AiFailure.SAFETY_BLOCK, AiFailure.INVALID_INPUT -> AiDisposition.CLARIFY
     else -> AiDisposition.RETAIN
   }
 
@@ -287,7 +318,7 @@ internal object AiCircuitPolicy {
         AiFailure.AUTH -> ProviderCircuit.Outcome.Open(ProviderCircuit.UNTIL_RESET)
         AiFailure.QUOTA -> ProviderCircuit.Outcome.Open(retry ?: quotaMillis)
         AiFailure.MODEL_MISSING -> ProviderCircuit.Outcome.Open(unavailableMillis)
-        AiFailure.REQUEST_REJECTED, AiFailure.CANCELLED -> ProviderCircuit.Outcome.Neutral
+        AiFailure.REQUEST_REJECTED, AiFailure.CANCELLED, AiFailure.SAFETY_BLOCK -> ProviderCircuit.Outcome.Neutral
         else -> ProviderCircuit.Outcome.Failure
       }
     }

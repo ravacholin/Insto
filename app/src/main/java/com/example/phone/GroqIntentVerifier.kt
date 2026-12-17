@@ -149,6 +149,7 @@ class GroqIntentVerifier(
     val choices = JSONObject(response).getJSONArray("choices")
     require(choices.length() == 1)
     val answer = choices.getJSONObject(0)
+    ProviderSafety.checkGroq(answer.optString("finish_reason"))
     if (answer.getString("finish_reason") != "stop") {
       throw DecisionException("Groq interrumpió la generación.", GeminiFailureKind.INVALID_RESPONSE, HealthCode.GENERATION)
     }

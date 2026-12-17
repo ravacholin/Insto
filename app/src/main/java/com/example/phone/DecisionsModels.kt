@@ -90,4 +90,9 @@ object DecisionsModels {
   }
 
   internal val availability = Availability()
+  /** A simulation's own memory ([Simulation]): a Lab test never marks a model as rejected for the panel. */
+  internal val simulationAvailability = Availability()
+
+  /** The memory a call in this context reads and writes. */
+  internal fun availabilityInUse(): Availability = if (Simulation.running) simulationAvailability else availability
 }

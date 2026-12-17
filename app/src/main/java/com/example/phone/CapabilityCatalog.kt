@@ -85,11 +85,21 @@ object CapabilityCatalog {
     "temporary_mode" to "Aplicar volumen multimedia/silencio/No molestar por duración explícita y restaurar.",
     "workflow" to "Secuencia explícita de dos a diez acciones admitidas para hacer ahora; sin condiciones ni pasos omitidos.",
   )
+  /**
+   * Categories Decisions offered twice under two names until 2.x (docs/ENRUTAMIENTO-SEMANTICO.md, «Identificadores
+   * canónicos»): the same intent as a command type and as a registry id. Only the registry id is offered now; the old
+   * name is still read wherever it was written (answers recorded in tests and fixtures, Lab cases, scripted
+   * classifiers, older logs) and means exactly the canonical one. The command types `open_app` and `end_mode` of
+   * [PhoneCommandCodec] are unchanged: they name a command, not a category.
+   */
+  val aliases: Map<String, String> = mapOf("open_app" to "app_open", "end_mode" to "temporary_mode_end")
+
+  /** The canonical category of [choice]: itself, or the registry id an older alias stands for. */
+  fun canonical(choice: String): String = aliases[choice] ?: choice
+
   val choices: Map<String, String> = LinkedHashMap(LocalIntentRegistry.default.choices).apply {
-    put("end_mode", getValue("temporary_mode_end"))
-    put("open_app", "Abrir una app por su nombre, como app_open. Obligatorios: name.")
     put("settings", "Abrir ajustes de conectividad, sin activar ni desactivar redes. Obligatorios: kind.")
-    parameterChoices.forEach { (key, description) -> putIfAbsent(key, description) }
+    parameterChoices.forEach { (key, description) -> if (key !in aliases) putIfAbsent(key, description) }
   }
 
   // Groq confirmation keeps the metadata it used before Decisions descriptions were compacted.

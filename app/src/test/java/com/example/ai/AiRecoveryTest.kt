@@ -56,7 +56,8 @@ class AiRecoveryTest {
   }
 
   @Test fun anotherProviderAnswersTechnicalFailuresOnly() {
-    val never = setOf(AiFailure.CANCELLED, AiFailure.SEMANTIC_REJECTION, AiFailure.INVALID_INPUT, AiFailure.BUDGET_EXHAUSTED)
+    val never = setOf(AiFailure.CANCELLED, AiFailure.SEMANTIC_REJECTION, AiFailure.SAFETY_BLOCK, AiFailure.INVALID_INPUT,
+      AiFailure.BUDGET_EXHAUSTED)
     for (failure in AiFailure.entries) {
       assertEquals(failure.name, failure !in never, AiRecoveryPolicy.allowsNext(failure, AiProvider.GEMINI, AiProvider.GROQ))
       // The phone would not fix a request the provider rejected as such.

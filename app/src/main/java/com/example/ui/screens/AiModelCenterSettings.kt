@@ -28,7 +28,7 @@ import com.example.ai.AiSpeech
 import com.example.data.AssistantPreferences
 import com.example.data.AssistantPreferencesRepository
 import com.example.phone.DecisionException
-import com.example.phone.GeminiDiagnostics
+import com.example.ai.AiProbe
 import com.example.phone.GeminiSettings
 import com.example.phone.InterpretationRequest
 import com.example.speech.GroqKeyStore
@@ -238,52 +238,46 @@ private val probes = setOf(AiFunction.CLASSIFICATION, AiFunction.EXTRACTION, AiF
   AiFunction.ALTERNATIVE, AiFunction.REWRITE, AiFunction.CONTEXT)
 
 /**
- * One harmless request with the configured models, through the same clients as a real one. Fixed sample texts: nothing
- * of the person's is sent, nothing is executed, sent or saved, and the Centro de salud does not count it.
+ * One harmless request with the configured models, through the same clients as a real one ([AiProbe]). Fixed sample
+ * texts: nothing of the person's is sent, nothing is executed, sent or saved, and neither the Centro de salud nor the
+ * panel's circuits count it. What it reports (configured, requested, answered, why) comes from the requests that were
+ * actually sent, never from process-wide counters another request may have moved meanwhile.
  */
-private suspend fun probe(context: Context, function: AiFunction): String = GeminiDiagnostics.withoutHealthObservations {
+private suspend fun probe(context: Context, function: AiFunction): String {
   val gemini = { GeminiSettings(context).readKey() }
   val groq = { GroqKeyStore(context).readValue() }
-  val started = System.nanoTime()
-  val outcome: String = when (function) {
-    AiFunction.CLASSIFICATION -> GeminiSettings(context).decisionsClient().classifyDetailed("ayudame a estudiar geografía").model
-    AiFunction.EXTRACTION -> {
-      com.example.phone.StructuredCommandClient(gemini).interpret(InterpretationRequest("poné una alarma a las 7 de la mañana"))
-      lastModel(function)
-    }
-    AiFunction.COMPLEX -> {
-      com.example.phone.StructuredCommandClient(gemini)
+  val configured = AiModelCenter.plan(function).primary?.id
+  val (result, report) = AiProbe.run(function, configured) {
+    when (function) {
+      AiFunction.CLASSIFICATION -> GeminiSettings(context).decisionsClient().classifyDetailed("ayudame a estudiar geografía")
+      AiFunction.EXTRACTION ->
+        com.example.phone.StructuredCommandClient(gemini).interpret(InterpretationRequest("poné una alarma a las 7 de la mañana"))
+      AiFunction.COMPLEX -> com.example.phone.StructuredCommandClient(gemini)
         .interpret(InterpretationRequest("poné una alarma a las 7 de la mañana y después bajá el volumen"))
-      lastModel(function)
+      AiFunction.VERIFICATION -> when (val result = com.example.phone.GroqIntentVerifier(groq)
+        .confirm(InterpretationRequest("poné una alarma a las 7 de la mañana"), "alarm")) {
+        is com.example.phone.VerificationResult.Failed ->
+          throw DecisionException(result.failure.message, result.failure.kind, result.failure.healthCode())
+        else -> result
+      }
+      AiFunction.ALTERNATIVE ->
+        com.example.phone.GroqIntentVerifier(groq).interpret(InterpretationRequest("poné una alarma a las 7 de la mañana"))
+      AiFunction.REWRITE -> when (val result = com.example.speech.DictationRewriter(gemini, groq)
+        .rewrite("eh bueno este mañana llego un poco tarde", "sacale las muletillas")) {
+        is com.example.speech.DictationRewriter.Outcome.Failed -> throw DecisionException(result.message)
+        is com.example.speech.DictationRewriter.Outcome.Done -> result
+      }
+      AiFunction.CONTEXT -> when (val result = com.example.context.ContextExtractionClient(gemini)
+        .extract("Turno con la dentista el 12/01/2027 a las 10:30", null, com.example.context.EntityOrigin.SELECTED)) {
+        is com.example.context.ContextExtractionClient.Outcome.Failed -> throw DecisionException(result.message)
+        is com.example.context.ContextExtractionClient.Outcome.Found -> result
+      }
+      else -> throw DecisionException("Esta función se prueba en el Centro de salud.")
     }
-    AiFunction.VERIFICATION -> when (val result = com.example.phone.GroqIntentVerifier(groq)
-      .confirm(InterpretationRequest("poné una alarma a las 7 de la mañana"), "alarm")) {
-      is com.example.phone.VerificationResult.Failed -> throw DecisionException(result.failure.message)
-      else -> lastModel(function)
-    }
-    AiFunction.ALTERNATIVE -> {
-      com.example.phone.GroqIntentVerifier(groq).interpret(InterpretationRequest("poné una alarma a las 7 de la mañana"))
-      lastModel(function)
-    }
-    AiFunction.REWRITE -> when (val result = com.example.speech.DictationRewriter(gemini, groq)
-      .rewrite("eh bueno este mañana llego un poco tarde", "sacale las muletillas")) {
-      is com.example.speech.DictationRewriter.Outcome.Failed -> throw DecisionException(result.message)
-      is com.example.speech.DictationRewriter.Outcome.Done -> lastModel(function)
-    }
-    AiFunction.CONTEXT -> when (val result = com.example.context.ContextExtractionClient(gemini)
-      .extract("Turno con la dentista el 12/01/2027 a las 10:30", null, com.example.context.EntityOrigin.SELECTED)) {
-      is com.example.context.ContextExtractionClient.Outcome.Failed -> throw DecisionException(result.message)
-      is com.example.context.ContextExtractionClient.Outcome.Found -> lastModel(function)
-    }
-    else -> throw DecisionException("Esta función se prueba en el Centro de salud.")
   }
-  val millis = (System.nanoTime() - started) / 1_000_000
-  val label = AiModelCatalog.model(outcome)?.label ?: outcome
-  val configured = AiModelCenter.plan(function).primary
-  if (configured != null && configured.id != outcome)
-    "${function.label}: ${configured.label} no respondió; respondió $label como respaldo en $millis ms. No se ejecutó nada."
-  else "${function.label}: respondió $label en $millis ms. No se ejecutó ni envió nada."
+  // A client that answers its failure as a value (rewrite, context) says why in its own words.
+  val failure = result.exceptionOrNull()
+  return if (failure != null && report.httpCalls == 0) "${function.label}: ${failure.message ?: report.failure?.label}"
+  else AiProbe.describe(report)
 }
 
-private fun lastModel(function: AiFunction): String =
-  AiFunctionStats.snapshot()[function]?.lastModel ?: AiModelCenter.plan(function).primary?.id.orEmpty()

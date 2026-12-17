@@ -11,6 +11,10 @@ internal data class DecisionsAnswer(
   val decision: SemanticDecision,
   /** The model that actually answered (not the configured one). */
   val model: String,
+  /** The first model of the plan this request used: what the settings show as «configurado». */
+  val configured: String = model,
+  /** The models that received an HTTP request, in order. */
+  val requested: List<String> = listOf(model),
   /** Why the compatibility model answered; null when the first model of the plan did. */
   val fallback: DecisionsFallbackReason?,
   /** HTTP requests sent for this answer: 1, or 2 only after Google rejected the primary model. */
@@ -65,31 +69,40 @@ class GeminiDecisionsClient internal constructor(
       ?: DecisionsModels.BUDGET_MILLIS
     val started = System.nanoTime()
     fun elapsed() = (System.nanoTime() - started) / 1_000_000L
+    // The key is read and decrypted once per classification, not once per model and once more per circuit.
+    val token = key()
+    val credential = { token }
+    val requested = ArrayList<String>(plan.size)
     GeminiDiagnostics.decisionsCall()
     var fallback: DecisionsFallbackReason? = null
     var requests = 0
     for ((index, model) in plan.withIndex()) {
       val last = index == plan.lastIndex
       // Only a model that has a successor keeps an availability memory: the last one has nobody to defer to.
-      val circuit = if (last) null else availability.circuit(model, key())
+      // The production memory unless this client was given its own (tests); a simulation never touches the panel's.
+      val memory = if (availability === DecisionsModels.availability) DecisionsModels.availabilityInUse() else availability
+      val circuit = if (last) null else memory.circuit(model, token)
       val attempt = circuit?.acquire()
       if (circuit != null && attempt == null) {
         fallback = DecisionsFallbackReason.MODEL_RECOVERING
+        com.example.ai.AiCallTrace.current()?.note("$model no se consultó: ${fallback.label}.")
         continue
       }
       val remaining = if (requests == 0) budget else budget - elapsed()
       if (remaining <= 0) throw DecisionException("Decisions tardó demasiado. El pedido se conserva.", GeminiFailureKind.TIMEOUT)
       try {
         requests++
+        requested += model
         GeminiDiagnostics.decisionsRequest()
-        val body = GeminiTransport.post(key, request(model).toString(), DecisionsModels.ENDPOINT, transport, remaining,
-          modelRejected = if (last) null else DecisionsModels::isModelRejection, modelRejectionNeedsDetail = true)
+        val body = GeminiTransport.post(credential, request(model).toString(), DecisionsModels.ENDPOINT, transport, remaining,
+          modelRejected = if (last) null else DecisionsModels::isModelRejection, modelRejectionNeedsDetail = true,
+          traceModel = model)
         val decision = try { parseResponse(JSONObject(body), allowed) } catch (_: Exception) {
           throw DecisionException("Respuesta inválida de Decisions. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
         }
         // A valid answer proves the model is served; an invalid one says nothing about the model's availability.
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Success)
-        return DecisionsAnswer(decision, model, fallback, requests, elapsed()).also {
+        return DecisionsAnswer(decision, model, plan.first(), requested.toList(), fallback, requests, elapsed()).also {
           GeminiDiagnostics.decisionsAnswered(model, it.millis, fallback)
           if (pinned == null) com.example.ai.AiFunctionStats.answered(com.example.ai.AiFunction.CLASSIFICATION, model, it.millis, fallback?.label)
         }

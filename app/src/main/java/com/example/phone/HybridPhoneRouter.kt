@@ -19,6 +19,9 @@ data class SemanticDecision(
 )
 
 
+internal fun SemanticDecision.canonical(): SemanticDecision =
+  CapabilityCatalog.canonical(choice).let { if (it == choice) this else copy(choice = it) }
+
 /** Registry access and compatibility routing for callers outside the coordinator. */
 class HybridPhoneRouter(
   private val enabled: () -> Boolean,
@@ -32,7 +35,8 @@ class HybridPhoneRouter(
 
   fun isEnabled(): Boolean = enabled()
   fun needsDecision(text: String, local: PhoneRoute): Boolean = enabled() && local != PhoneRoute.Cancel && CapabilityHealthCommand.of((local as? PhoneRoute.Local)?.command) == null
-  suspend fun classify(request: InterpretationRequest): SemanticDecision = classifier.classify(request)
+  /** Older category names are read as the canonical one ([CapabilityCatalog.canonical]) before any check. */
+  suspend fun classify(request: InterpretationRequest): SemanticDecision = classifier.classify(request).canonical()
   fun resolve(choice: String, text: String): PhoneRoute = registry.resolve(choice, text)
   fun hasIntent(choice: String): Boolean = choice in registry.choices && choice !in LocalIntentRegistry.fallbackIds
   fun recoverSearch(text: String): PhoneRoute.Local? {
@@ -42,7 +46,7 @@ class HybridPhoneRouter(
   }
   suspend fun route(text: String): PhoneRoute {
     if (!enabled()) throw DecisionException("Configurá y activá Gemini Decisions en IA. El pedido se conserva.")
-    val result = classifier.classify(text)
+    val result = classifier.classify(text).canonical()
     currentCoroutineContext().ensureActive()
     try {
       policy.validate(result)

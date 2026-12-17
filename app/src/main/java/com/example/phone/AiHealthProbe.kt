@@ -17,8 +17,11 @@ internal object AiHealthProbe {
     decisionsMode: () -> DecisionsModelMode = { DecisionsModelMode.AUTO },
   ): String = withContext(Dispatchers.IO) {
     val request = InterpretationRequest("avisame en diez minutos")
-    val decisions = GeminiDecisionsClient(geminiKey, geminiTransport, decisionsMode)
-    val configured = DecisionsModels.primaryOf(decisionsMode())
+    // The production client as the panel builds it (GeminiSettings.decisionsClient): the center's plan, with the
+    // manual rollback still honoured for an installation that never saved a configuration.
+    val models = { config: com.example.ai.AiModelConfig -> com.example.ai.AiModelCenter.decisionsModels(decisionsMode(), config) }
+    val decisions = GeminiDecisionsClient(geminiKey, geminiTransport, decisionsMode, models)
+    val configured = models(com.example.ai.AiModelCenter.config()).firstOrNull() ?: DecisionsModels.primaryOf(decisionsMode())
     var answered: DecisionsAnswer? = null
     val gemini = StructuredCommandClient(geminiKey, geminiTransport)
     val groq = GroqIntentVerifier(groqKey, groqTransport)
@@ -58,12 +61,14 @@ internal object AiHealthProbe {
   /** Who answered: the model, its latency and, after a fallback, why. Never the request or the provider's body. */
   internal fun modelNote(answer: DecisionsAnswer): String =
     "Respondió ${answer.model} en ${answer.millis} ms" + (if (answer.requests > 1) " (${answer.requests} pedidos HTTP)" else "") +
+      " · solicitado ${answer.requested.joinToString(" → ")}" +
       (answer.fallback?.let { " · respaldo: ${it.label}" } ?: "") + "."
 
   private suspend fun check(label: String, note: () -> String? = { null }, probe: suspend () -> HealthCode): String {
     val began = System.nanoTime()
     val code = try {
-      GeminiDiagnostics.withoutHealthObservations(probe)
+      // Isolated like the Lab (com.example.ai.AiProbe): no counter, health observation, circuit or model memory moves.
+      Simulation.run { probe() }
     } catch (error: CancellationException) {
       throw error
     } catch (error: DecisionException) {

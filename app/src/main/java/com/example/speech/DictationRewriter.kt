@@ -132,7 +132,9 @@ class DictationRewriter(
         .put(JSONObject().put("role", "user").put("content", userContent(text, instruction))))
 
     internal fun parseGemini(body: String): String {
-      val candidate = JSONObject(body).getJSONArray("candidates").getJSONObject(0)
+      val response = JSONObject(body)
+      com.example.phone.ProviderSafety.checkGemini(response)
+      val candidate = response.getJSONArray("candidates").getJSONObject(0)
       if (candidate.optString("finishReason") != "STOP") throw DecisionException(INVALID, GeminiFailureKind.INVALID_RESPONSE)
       val parts = candidate.getJSONObject("content").getJSONArray("parts")
       val text = (0 until parts.length()).map { parts.getJSONObject(it) }
@@ -143,6 +145,7 @@ class DictationRewriter(
     internal fun parseGroq(body: String): String {
       val choices = JSONObject(body).getJSONArray("choices")
       val answer = choices.getJSONObject(0)
+      com.example.phone.ProviderSafety.checkGroq(answer.optString("finish_reason"))
       if (answer.optString("finish_reason") != "stop") throw DecisionException(INVALID, GeminiFailureKind.INVALID_RESPONSE)
       return clean(answer.getJSONObject("message").optString("content"))
     }

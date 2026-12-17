@@ -101,7 +101,7 @@ class DecisionsModelComparison(private val models: List<Model>) {
       latencies += clock() - began
       extra += (answer.requests - 1).coerceAtLeast(0)
       val decision = answer.decision
-      if (decision.choice == case.choice) correct++
+      if (CapabilityCatalog.canonical(decision.choice) == CapabilityCatalog.canonical(case.choice)) correct++
       if (route(decision.choice) == expectedRoute) { routeCorrect++; byRoute.getValue(expectedRoute)[0]++ }
       if (case.group == Group.AMBIGUOUS && decision.choice == ExternalChoices.AMBIGUOUS) ambiguous++
       if (case.group == Group.NEGATION && route(decision.choice) == Route.INSTO && policy.hasAffirmativeSafety(decision)) negationFp++
@@ -136,14 +136,14 @@ class DecisionsModelComparison(private val models: List<Model>) {
       choice == ExternalChoices.GENERAL_QUERY -> Route.CHATGPT
       choice == ExternalChoices.DELEGATED_TASK -> Route.DOT
       choice in ExternalChoices.ids -> Route.NONE
-      choice in CapabilityCatalog.choices -> Route.INSTO
+      CapabilityCatalog.canonical(choice) in CapabilityCatalog.choices -> Route.INSTO
       else -> Route.NONE
     }
 
     /** The parameters the panel would read for this choice, without executing anything. */
     private fun parameters(choice: String, text: String): PhoneCommand? =
       if (route(choice) != Route.INSTO) null
-      else runCatching { (LocalIntentRegistry.default.resolve(choice, text) as? PhoneRoute.Local)?.command }.getOrNull()
+      else runCatching { (LocalIntentRegistry.default.resolve(CapabilityCatalog.canonical(choice), text) as? PhoneRoute.Local)?.command }.getOrNull()
 
     private fun cmd(json: String) = PhoneCommandCodec.decode(JSONObject(json))
 
@@ -167,7 +167,7 @@ class DecisionsModelComparison(private val models: List<Model>) {
       Case("avisame en diez minutos", Group.LOCAL, "timer"),
       Case("despertador para las siete de la mañana", Group.LOCAL, "alarm"),
       Case("guiame hasta Retiro caminando", Group.LOCAL, "navigate"),
-      Case("necesito entrar a Mercado Pago", Group.LOCAL, "open_app"),
+      Case("necesito entrar a Mercado Pago", Group.LOCAL, "app_open"),
       Case("mostrame la configuración del wifi", Group.LOCAL, "settings"),
       Case("¿qué es RAG?", Group.GENERAL_QUERY, ExternalChoices.GENERAL_QUERY),
       Case("¿cuándo juega Boca?", Group.GENERAL_QUERY, ExternalChoices.GENERAL_QUERY),
