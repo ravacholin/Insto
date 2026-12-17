@@ -14,7 +14,7 @@ import android.os.SystemClock
 internal object ChatGptDelivery {
   const val PACKAGE = ChatGptComposer.PACKAGE
 
-  enum class Launch { DERIVED, NOT_INSTALLED, FAILED }
+  enum class Launch { HANDED_OFF, NOT_INSTALLED, FAILED }
 
   /** Whether an installed ChatGPT takes a share of [mime]. Needs the package in the manifest's queries. */
   fun available(context: Context, mime: String): Boolean = runCatching {
@@ -42,7 +42,7 @@ internal object ChatGptDelivery {
     if (handoff != null && !PingAutoSendAccessibilityService.startChatGptHandoff(handoff.id)) {
       ChatGptHandoff.end(handoff.id)
     }
-    return Launch.DERIVED
+    return Launch.HANDED_OFF
   }
 
   /** ChatGPT's web search for [query] («buscá en ChatGPT…»): opened by whichever app handles the link. */

@@ -132,10 +132,10 @@ class RoutedRequestIntegrityTest {
 
   @Test fun aConfirmedStateNeverGoesBack() {
     record("a", "¿Qué es RAG?", RouteState.QUEUED, Destination.CHATGPT)
-    assertTrue(log.update("a", RouteState.DERIVED))
-    for (late in RouteState.entries.filterNot { it == RouteState.DERIVED })
+    assertTrue(log.update("a", RouteState.HANDED_OFF))
+    for (late in RouteState.entries.filterNot { it == RouteState.HANDED_OFF })
       assertFalse(late.name, log.update("a", late))
-    assertEquals(RouteState.DERIVED, log.get("a")!!.state)
+    assertEquals(RouteState.HANDED_OFF, log.get("a")!!.state)
     record("b", "Revisá mis correos", RouteState.QUEUED)
     assertTrue(log.update("b", RouteState.DELIVERED))
     assertFalse(log.update("b", RouteState.QUEUED))
@@ -146,7 +146,7 @@ class RoutedRequestIntegrityTest {
   @Test fun onlyTheAgentCanRecordAnUncertainDelivery() {
     record("chatgpt", "¿Qué es RAG?", RouteState.QUEUED, Destination.CHATGPT)
     assertFalse(log.update("chatgpt", RouteState.UNCERTAIN))
-    assertTrue(log.update("chatgpt", RouteState.DERIVED))
+    assertTrue(log.update("chatgpt", RouteState.HANDED_OFF))
     record("dot", "Revisá mis correos", RouteState.QUEUED)
     assertTrue(log.update("dot", RouteState.UNCERTAIN))
     assertTrue(log.update("dot", RouteState.DELIVERED))
@@ -155,7 +155,7 @@ class RoutedRequestIntegrityTest {
   @Test fun legacyChatGptStatesMigrateOnceWithTheOriginalAndDates() {
     val original = long(2_000)
     val handoff = RoutedRequest.of("old", original, Destination.CHATGPT, DestinationBasis.DECISIONS,
-      now - 100, RouteState.DERIVED, why = "Clasificación", parentId = "parent").copy(updatedAt = now - 10, attempt = 2)
+      now - 100, RouteState.HANDED_OFF, why = "Clasificación", parentId = "parent").copy(updatedAt = now - 10, attempt = 2)
     val success = listOf("OPENED", "PREPARED", "SENT", "UNCERTAIN")
     val failed = handoff.copy(id = "error", state = RouteState.FAILED, failure = "No se pudo abrir ChatGPT.")
     val dot = handoff.copy(id = "dot", destination = Destination.DOT, state = RouteState.UNCERTAIN)

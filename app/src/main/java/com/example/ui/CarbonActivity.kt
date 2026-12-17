@@ -141,7 +141,7 @@ enum class CarbonActivity(
       com.example.phone.RouteState.ASKING -> AWAITING
       com.example.phone.RouteState.UNCERTAIN -> UNCERTAIN
       com.example.phone.RouteState.QUEUED -> SENDING
-      com.example.phone.RouteState.DERIVED, com.example.phone.RouteState.DELIVERED -> DELIVERED
+      com.example.phone.RouteState.HANDED_OFF, com.example.phone.RouteState.DELIVERED -> DELIVERED
       com.example.phone.RouteState.ANSWERED -> REPLIED
       com.example.phone.RouteState.FAILED -> ERROR
       com.example.phone.RouteState.CANCELLED -> AVAILABLE

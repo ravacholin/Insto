@@ -2153,15 +2153,15 @@ class MainViewModel @JvmOverloads constructor(
     val began = System.nanoTime()
     val launch = com.example.assist.ChatGptTextDispatcher.open(app, query, autoSend)
     val failure = when (launch) {
-      com.example.assist.ChatGptDelivery.Launch.DERIVED -> null
+      com.example.assist.ChatGptDelivery.Launch.HANDED_OFF -> null
       com.example.assist.ChatGptDelivery.Launch.NOT_INSTALLED -> DestinationStatus.CHATGPT_MISSING
       com.example.assist.ChatGptDelivery.Launch.FAILED -> DestinationStatus.CHATGPT_FAILED
     }
     GeminiDiagnostics.observe("route.chatgpt_open", if (failure == null)
       com.example.phone.HealthCode.HANDOFF else com.example.phone.HealthCode.LIMITED, (System.nanoTime() - began) / 1_000_000L)
     if (failure == null) {
-      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_DERIVED)
-      route?.let { routedRequests.update(it.id, com.example.phone.RouteState.DERIVED, attempt = it.attempt) }
+      com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_HANDED_OFF)
+      route?.let { routedRequests.update(it.id, com.example.phone.RouteState.HANDED_OFF, attempt = it.attempt) }
       finishHandoff(onDispatched)
     } else {
       com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.CHATGPT_FAILED)
@@ -2200,7 +2200,7 @@ class MainViewModel @JvmOverloads constructor(
       com.example.phone.RouteFollowUpPolicy.Action.Pass -> return null
       is com.example.phone.RouteFollowUpPolicy.Action.Answer -> {
         com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ROUTE_FOLLOW_UP_ANSWERED)
-        panelLocal.routed(action.message)
+        panelLocal.routed(action.message, action.display)
       }
       // 1.85.0 (docs/APRENDIZAJE.md): saved through the learning coordinator, so it is checked against what was
       // already taught and can be seen, edited and revoked in «Lo aprendido». Nothing is resent.
@@ -2292,7 +2292,7 @@ class MainViewModel @JvmOverloads constructor(
     val action = com.example.phone.RouteFollowUpPolicy.decide(com.example.phone.RouteFollowUp.Explain, latest, latest, null, agent) {
       format.format(java.util.Date(it))
     }
-    (action as? com.example.phone.RouteFollowUpPolicy.Action.Answer)?.let { panelLocal.routed(it.message) }
+    (action as? com.example.phone.RouteFollowUpPolicy.Action.Answer)?.let { panelLocal.routed(it.message, it.display) }
   }
 
   /**

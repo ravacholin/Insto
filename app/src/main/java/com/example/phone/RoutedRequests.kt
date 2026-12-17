@@ -8,7 +8,7 @@ import org.json.JSONObject
 /** ChatGPT records the Android handoff. The agent's delivery and response come from [DotRequestTracker]. */
 enum class RouteState(val label: String) {
   ASKING("Pendiente de elección"),
-  DERIVED("Derivada"),
+  HANDED_OFF("Derivada"),
   QUEUED("En cola"),
   DELIVERED("Entregado"),
   ANSWERED("Respuesta detectada"),
@@ -18,9 +18,9 @@ enum class RouteState(val label: String) {
 
   /**
    * Whether it may already be at its destination: moving it elsewhere is a second delivery the person confirms, never a
-   * silent resend. [DERIVED] counts because Insto has already handed off the query.
+   * silent resend. [HANDED_OFF] counts because Insto has already handed off the query.
    */
-  val mayHaveArrived: Boolean get() = this in setOf(DERIVED, QUEUED, DELIVERED, ANSWERED, UNCERTAIN)
+  val mayHaveArrived: Boolean get() = this in setOf(HANDED_OFF, QUEUED, DELIVERED, ANSWERED, UNCERTAIN)
 
   /**
    * Whether evidence about the same attempt may move this state to [next] (1.85.0). Not a ladder: ChatGPT and the agent
@@ -29,17 +29,17 @@ enum class RouteState(val label: String) {
    * ([RoutedRequests.reattempt]) is not a transition: it starts over.
    */
   fun canMoveTo(next: RouteState): Boolean = next == this || next in when (this) {
-    ASKING -> setOf(QUEUED, DERIVED, DELIVERED, UNCERTAIN, FAILED, CANCELLED)
+    ASKING -> setOf(QUEUED, HANDED_OFF, DELIVERED, UNCERTAIN, FAILED, CANCELLED)
     // The panel's wait for the agent: queued, then Slack's answer; a definite refusal sends the card back.
-    QUEUED -> setOf(DERIVED, DELIVERED, ANSWERED, UNCERTAIN, FAILED, ASKING)
+    QUEUED -> setOf(HANDED_OFF, DELIVERED, ANSWERED, UNCERTAIN, FAILED, ASKING)
     UNCERTAIN -> setOf(DELIVERED, ANSWERED)
     DELIVERED -> setOf(ANSWERED)
     FAILED -> setOf(ASKING, CANCELLED)
-    DERIVED, ANSWERED, CANCELLED -> emptySet()
+    HANDED_OFF, ANSWERED, CANCELLED -> emptySet()
   }
 
   internal fun appliesTo(destination: Destination?): Boolean = when (this) {
-    DERIVED -> destination == Destination.CHATGPT
+    HANDED_OFF -> destination == Destination.CHATGPT
     DELIVERED, ANSWERED, UNCERTAIN -> destination != Destination.CHATGPT
     else -> true
   }
@@ -119,12 +119,12 @@ data class RoutedRequest(
       val destination = s("destination")?.let(Destination::valueOf)
       val storedState = o.getString("state")
       val state = if (destination == Destination.CHATGPT &&
-        storedState in setOf("OPENED", "PREPARED", "SENT", "UNCERTAIN")) RouteState.DERIVED
+        storedState in setOf("OPENED", "PREPARED", "SENT", "UNCERTAIN")) RouteState.HANDED_OFF
         else RouteState.valueOf(storedState)
       return RoutedRequest(o.getString("id"), preview, destination,
         DestinationBasis.valueOf(o.getString("basis")), o.getLong("created_at"), state,
         o.optLong("updated_at", o.getLong("created_at")), s("why"), s("dot_request_id"), s("parent_id"),
-        s("failure").takeUnless { state == RouteState.DERIVED },
+        s("failure").takeUnless { state == RouteState.HANDED_OFF },
         original, if (legacy) original == null else o.optBoolean("truncated"), o.optBoolean("shared_context"),
         o.optInt("attempt"))
     }
@@ -369,7 +369,7 @@ object RouteActivity {
    */
   fun lines(effective: Effective): List<String> {
     val entry = effective.entry
-    if (entry.destination == Destination.CHATGPT && entry.state == RouteState.DERIVED) return emptyList()
+    if (entry.destination == Destination.CHATGPT && entry.state == RouteState.HANDED_OFF) return emptyList()
     if (entry.destination == Destination.CHATGPT && entry.state == RouteState.FAILED)
       return listOfNotNull(entry.failure)
     return buildList {

@@ -99,7 +99,7 @@ object LocalCounters {
     LEARNING_AI_AVOIDED("learning.ai_avoided", "Pedidos que una corrección resolvió sin consultar Gemini Decisions"),
     LEARNING_REVOKED("learning.revoked", "Reglas aprendidas borradas desde Aprendizaje"),
     LEARNING_SAVE_FAILED("learning.save_failed", "Correcciones que no se pudieron guardar (sin cambios a medias)"),
-    CHATGPT_DERIVED("chatgpt.opened", "Consultas de texto derivadas a ChatGPT"),
+    CHATGPT_HANDED_OFF("chatgpt.opened", "Consultas de texto derivadas a ChatGPT"),
     CHATGPT_FAILED("chatgpt.failed", "Errores al derivar consultas a ChatGPT"),
     // An extraction started alongside Groq's confirmation and thrown away because Groq did not confirm.
     EXTRACTION_DISCARDED_UNVERIFIED("extraction.discarded_unverified", "Extracciones descartadas porque Groq no confirmó"),

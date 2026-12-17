@@ -166,7 +166,7 @@ internal class ScreenshotAttachments(
         floatingState.value = floatingState.value.copy(status = "Abriendo ChatGPT…")
         val autoSend = com.example.assist.ScreenshotSettings(app).chatGptAutoSend()
         when (com.example.assist.ChatGptImageDispatcher.open(app, uri, text, autoSend)) {
-          com.example.assist.ChatGptDelivery.Launch.DERIVED -> {
+          com.example.assist.ChatGptDelivery.Launch.HANDED_OFF -> {
             handedOff = true
             finish()
           }

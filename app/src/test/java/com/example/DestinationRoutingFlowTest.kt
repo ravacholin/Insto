@@ -139,7 +139,7 @@ class DestinationRoutingFlowTest {
       vm.sendFloatingText { dispatched++ }
       advanceUntilIdle()
       val first = log.list().single()
-      assertEquals(RouteState.DERIVED, first.state)
+      assertEquals(RouteState.HANDED_OFF, first.state)
       assertEquals(Destination.CHATGPT, first.destination)
       assertTrue(first.original.orEmpty().contains("qué es RAG", ignoreCase = true))
       assertEquals(1, dispatched)
@@ -160,7 +160,7 @@ class DestinationRoutingFlowTest {
       advanceUntilIdle()
       val rows = log.list()
       assertEquals(2, rows.size)
-      assertTrue(rows.all { it.destination == Destination.CHATGPT && it.state == RouteState.DERIVED })
+      assertTrue(rows.all { it.destination == Destination.CHATGPT && it.state == RouteState.HANDED_OFF })
       assertEquals(setOf(first.original, "lo del viernes"), rows.map { it.original }.toSet())
       assertNull(shadowOf(app).nextStartedActivity)
       assertEquals(0, transport.requests)

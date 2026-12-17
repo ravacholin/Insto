@@ -117,7 +117,7 @@ sealed interface RouteFollowUp {
 object RouteFollowUpPolicy {
   sealed interface Action {
     /** Answer on the panel; nothing leaves the phone. */
-    data class Answer(val message: String) : Action
+    data class Answer(val message: String, val display: InfoAnswer? = null) : Action
     /** Send [text] to the agent in [threadTs] (its request's own thread), as a continuation of [parentId]. */
     data class ContinueInThread(val parentId: String, val text: String, val threadTs: String) : Action
     /** Deliver [text] to [destination] as a new request that names the previous one ([parentId]). [note]: what to say. */
@@ -156,8 +156,14 @@ object RouteFollowUpPolicy {
   fun decide(followUp: RouteFollowUp, context: RoutedRequest?, latest: RoutedRequest?, thread: String?, agent: String,
     time: (Long) -> String): Action {
     fun name(destination: Destination?) = when (destination) { Destination.CHATGPT -> "ChatGPT"; Destination.DOT -> agent; null -> "ningún destino" }
-    fun chatGptSummary(entry: RoutedRequest) = Action.Answer(
-      "ChatGPT · ${time(entry.createdAt)} · ${entry.stateLabel}\n${entry.original ?: entry.shown}")
+    fun chatGptSummary(entry: RoutedRequest): Action.Answer {
+      val caption = "${time(entry.createdAt)} · ${entry.stateLabel}"
+      val query = entry.original ?: entry.shown
+      val message = "ChatGPT · $caption\n$query"
+      val display = InfoAnswer(InfoAnswer.Kind.TEXT, "ChatGPT", caption = caption,
+        rows = listOf(InfoAnswer.Row(null, query)), spoken = message)
+      return Action.Answer(message, display)
+    }
     return when (followUp) {
       is RouteFollowUp.ShowLast -> if (latest?.destination == Destination.CHATGPT) chatGptSummary(latest)
       else latest?.let { Action.Answer("Último pedido (${time(it.createdAt)}): «${it.shown}» → " +
@@ -202,12 +208,12 @@ object RouteFollowUpPolicy {
           original == null -> rewrite(entry, followUp.destination)
           followUp.repeat -> Action.Deliver(followUp.destination, original, entry.id, contextNote(entry,
             when {
-              entry.state == RouteState.DERIVED -> CHATGPT_DERIVED_NOTE
+              entry.state == RouteState.HANDED_OFF -> CHATGPT_HANDOFF_NOTE
               entry.state.mayHaveArrived -> "También quedó en ${name(entry.destination)}: no se puede retirar desde Insto."
               else -> null
             }))
-          entry.state == RouteState.DERIVED -> Action.Confirm(followUp.destination, original, contextNote(entry,
-            "$CHATGPT_DERIVED_NOTE ¿Lo mando también a ${name(followUp.destination)}?")!!)
+          entry.state == RouteState.HANDED_OFF -> Action.Confirm(followUp.destination, original, contextNote(entry,
+            "$CHATGPT_HANDOFF_NOTE ¿Lo mando también a ${name(followUp.destination)}?")!!)
           entry.state.mayHaveArrived -> Action.Confirm(followUp.destination, original, contextNote(entry,
             "Ya está en ${name(entry.destination)} (${entry.state.label.lowercase()}) y no se puede retirar desde Insto. " +
               "¿Lo mando también a ${name(followUp.destination)}?")!!)
@@ -216,8 +222,8 @@ object RouteFollowUpPolicy {
       }
       is RouteFollowUp.Forbid -> {
         val entry = context ?: return Action.Answer(NOTHING_RECENT)
-        if (entry.destination == followUp.destination && entry.state == RouteState.DERIVED)
-          Action.Answer(CHATGPT_DERIVED_NOTE)
+        if (entry.destination == followUp.destination && entry.state == RouteState.HANDED_OFF)
+          Action.Answer(CHATGPT_HANDOFF_NOTE)
         else if (entry.destination == followUp.destination && entry.state.mayHaveArrived)
           Action.Answer("Ya está en ${name(entry.destination)} (${entry.state.label.lowercase()}): Insto no puede retirarlo. " +
             "No se manda nada más ahí.")
@@ -242,7 +248,7 @@ object RouteFollowUpPolicy {
     }
   }
 
-  private const val CHATGPT_DERIVED_NOTE = "La consulta se derivó a ChatGPT y no se puede retirar desde Insto."
+  private const val CHATGPT_HANDOFF_NOTE = "La consulta se derivó a ChatGPT y no se puede retirar desde Insto."
 
   const val NOTHING = "No hay pedidos recientes enviados a ChatGPT ni al agente."
   const val NOTHING_RECENT_TEACH = "No hay un pedido reciente para enseñar. Enseñalo desde Aprendizaje, en Insto Main."
