@@ -64,9 +64,106 @@ clásica, Decision 2 clásica y Decision 2 multidimensional. Siempre dentro de `
 toca circuitos, aprendizaje ni métricas. Informa además pedidos HTTP, tokens (del objeto `usage`), aciertos por grupo
 y cuántas veces cambió algo la política.
 
+## Comparación de arquitecturas
+
+En Ajustes → Agente → Enrutamiento automático → Laboratorio de enrutamiento, «Comparación de arquitecturas» ofrece:
+
+- **Prueba rápida** (30 frases: 3 de cada grupo, de las dos mitades).
+- **Prueba completa** (300 frases).
+
+Las dos comparan Decision 2 clásica con Decision 2 multidimensional, y Decision 1 clásica si se activa «Incluir
+Decision 1». Antes de enviar nada, un diálogo dice cuántos pedidos se mandan, a qué modelos y que consumen cuota.
+
+`ArchitectureComparison` guarda cada respuesta en `architecture-run.json` (`noBackupFilesDir`), con números y nunca
+frases. Así, **Cancelar** conserva lo respondido y **Reanudar** pide solo lo que falta. Una corrida guardada con otras
+variantes o un archivo roto no se reanuda. Todo corre dentro de `Simulation.run`.
+
+### Corpus (`ArchitectureCorpus`)
+
+300 frases rioplatenses: 30 por cada uno de los diez grupos (acción del teléfono, consulta, tarea delegada, ambiguo,
+negación, condición no admitida, consulta o tarea con condición, reformulación, compuesto, referencia al contexto).
+Se arman con plantillas fijas, así que cada resultado esperado está decidido antes de preguntarle a un modelo.
+
+Cada grupo se divide en dos mitades alternadas que nunca se mezclan:
+
+- **Calibración**: solo de ahí salen las recomendaciones de umbrales.
+- **Validación**: solo con ella se juzgan los criterios de aceptación.
+
+## Modo sombra
+
+Apagado por defecto. Al activarlo, un diálogo explica qué se envía (el mismo texto que ya recibió Decisions), cuántas
+llamadas extra hace como máximo y cómo pararlo. Los valores predeterminados son:
+
+- 25 % de los pedidos elegibles (opciones: 10, 25, 50 y 100 %);
+- como máximo 30 comparaciones por día (10, 30, 60 o 100);
+- 20 000 tokens por día (5 000, 20 000 o 50 000);
+- 3 días (1, 3 o 7). Al cumplirse el plazo se apaga solo.
+
+`GeminiCoordinator` ofrece cada clasificación clásica a `ShadowDecisions.offer`. Ese llamado no suspende ni lanza
+errores. La comparación (`ShadowRunner`):
+
+- espera a que termine la etapa del pedido principal (`Job.invokeOnCompletion`), así que nunca lo demora;
+- corre en su propio ámbito;
+- pide solo la clasificación multidimensional (Decision 2 fija, sin respaldo, sin extracción ni verificación);
+- corre dentro de `Simulation.run`, así que no toca circuitos, aprendizaje, contadores ni métricas del panel;
+- no ejecuta ni entrega nada.
+
+**Cuándo no compara** (`ShadowGate`, en este orden):
+
+- el modo está apagado o venció;
+- es un Laboratorio o una simulación;
+- está activo Solo local;
+- la arquitectura en uso ya es la multidimensional;
+- el pedido se canceló;
+- no hay conexión;
+- se llegó al límite diario de comparaciones o de tokens;
+- el contenido es sensible (`ShadowSensitivity`: claves, números largos, correos, mensajes y contactos, dinero,
+  salud, texto compartido o con contexto);
+- el pedido quedó fuera de la muestra.
+
+El límite diario se cuenta antes de la llamada, bajo un candado, para que dos pedidos simultáneos no lo excedan.
+
+### Revisión e informe
+
+Las diferencias se pueden marcar como acierto de la clásica, de la multidimensional, de ambas o de ninguna. La
+revisión queda solo en el teléfono (`shadow-records.json`, como máximo 500 registros y 30 días). El texto de una
+diferencia se guarda solo si se activa «Guardar el texto de las diferencias». «Borrar» elimina los registros y el uso
+del día.
+
+El informe (`ShadowReport`) son **datos reales** y nunca se mezcla con los del Laboratorio. Se puede copiar, compartir
+o exportar en JSON o CSV. Por defecto no lleva ningún pedido. Nunca lleva credenciales, porque no se registran. En el
+CSV, las celdas van entre comillas y se neutralizan las fórmulas.
+
+## Calibración de umbrales
+
+`ThresholdCalibration` recomienda umbrales por fuente (Laboratorio o modo sombra, nunca mezcladas), modelo, esquema,
+evaluación (categoría o «sin condición»), destino y riesgo:
+
+- **Umbrales actuales:** 0,92, o 0,95 con riesgo alto o en «sin condición».
+- **Precisión objetivo:** 0,97, o 0,99 con riesgo alto o en «sin condición».
+- **Recomendación:** el umbral más bajo que alcanza la precisión objetivo con al menos 10 respuestas aceptadas.
+- **Pocos datos:** con menos de 40 muestras en un grupo, el umbral no se mueve.
+
+**Nada cambia solo**: la recomendación es texto en el informe.
+
+## Criterios de aceptación (fijados antes de medir)
+
+La multidimensional solo podría dejar de ser experimental si, frente a la clásica, con el mismo modelo y sobre la
+mitad de validación, cumple todo esto:
+
+- acierta el destino al menos igual;
+- no produce más negaciones que actuarían;
+- reconoce al menos los mismos ambiguos;
+- sus errores no superan los de la clásica en más de 1 punto;
+- usa como mucho el doble de tokens;
+- suma como mucho 300 ms al p90.
+
+Además hacen falta **al menos 100 diferencias reales revisadas**, con tantos aciertos de la multidimensional como de
+la clásica. Aun así, es solo una recomendación: el ajuste no cambia solo.
+
 ## Límites
 
 - Experimental: no hay todavía mediciones reales que justifiquen pasarla a predeterminada. Los umbrales son los de la
-  clásica hasta recalibrarlos con datos (PR 4).
+  clásica hasta que la calibración tenga datos suficientes.
 - Siete preguntas suman tokens de instrucción por pedido frente a una: medilo en el Laboratorio antes de usarla a diario.
 - Las pruebas usan respuestas simuladas; ninguna cifra de acierto real sale de este cambio.

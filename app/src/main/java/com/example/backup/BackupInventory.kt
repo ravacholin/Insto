@@ -63,6 +63,14 @@ object BackupInventory {
     // 1.59.0: Insto Lab (docs/LAB.md).
     f("lab-cases.json", Class.HISTORY, null,
       "Laboratorio: casos de prueba elegidos por la persona, en noBackupFilesDir; solo sale del teléfono si los exporta"),
+    // Gemini Decision 2 (docs/DECISIONS-MULTIDIMENSIONAL.md): Lab comparison and shadow mode, never backed up.
+    f("architecture-run.json", Class.TRANSIENT, null,
+      "Laboratorio: progreso de «Comparación de arquitecturas» (solo números, ninguna frase tuya), en noBackupFilesDir"),
+    f("shadow-settings.json", Class.TRANSIENT, null,
+      "modo sombra de Decisions: si está activo, su muestra, límites y plazo; no se restaura, para no reactivarlo en otro teléfono"),
+    f("shadow-day.json", Class.TRANSIENT, null, "modo sombra: comparaciones y tokens del día, en noBackupFilesDir"),
+    f("shadow-records.json", Class.HISTORY, null,
+      "modo sombra: comparaciones y revisiones (texto solo con consentimiento), 30 días, en noBackupFilesDir; solo sale si se exporta"),
     f("routed-requests.json", Class.HISTORY, null,
       "pedidos enviados a ChatGPT o al agente: texto, destino y estado, 3 días, en noBackupFilesDir; nunca sale del teléfono"),
     f("context-memory.json", Class.HISTORY, null,

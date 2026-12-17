@@ -1,5 +1,12 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **Laboratorio, modo sombra y calibración (PR 4):** el Laboratorio de enrutamiento ofrece una prueba rápida (30
+  frases) y una completa (300) que comparan las arquitecturas de Decisions, con la opción de sumar Decision 1. Se
+  pueden cancelar y reanudar. El modo sombra está apagado por defecto. Activo, compara una muestra de tus pedidos con
+  la arquitectura multidimensional sin demorar ni cambiar lo que hace Insto, dentro de límites diarios y por unos días.
+  Las diferencias se revisan en el teléfono, y el informe se copia, se comparte o se exporta en JSON o CSV sin textos
+  por defecto. Los umbrales solo se recomiendan, con datos suficientes. Ver
+  [`docs/DECISIONS-MULTIDIMENSIONAL.md`](../DECISIONS-MULTIDIMENSIONAL.md#modo-sombra).
 - **Decisions más liviano (PR 3):** cuando Decisions ya eligió la categoría, la extracción de Gemini pide solo el
   esquema de ese comando con un presupuesto de salida menor y rechaza una propuesta de otro tipo. Si el parser local
   puede leer los datos de una oración del pedido, no se hace la llamada generativa. La verificación de Groq aparece

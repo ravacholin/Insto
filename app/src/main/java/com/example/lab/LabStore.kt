@@ -110,6 +110,35 @@ object LabRealProviders {
     DecisionsModels.PRIMARY to com.example.ai.DecisionsArchitecture.MULTIDIMENSIONAL,
   )
 
+  /** The variants of «Comparación de arquitecturas»: Decision 2 classic and multidimensional, Decision 1 only if asked. */
+  fun architectures(includeDecision1: Boolean) = if (includeDecision1) ARCHITECTURES else ARCHITECTURES.drop(1)
+
+  /** What «Comparación de arquitecturas» sends, said before anything is sent. */
+  fun architectureDisclosure(kind: ArchitectureComparison.Kind, includeDecision1: Boolean, remaining: Int? = null): String {
+    val variants = architectures(includeDecision1)
+    val total = remaining ?: (kind.cases.size * variants.size)
+    return "${kind.label}: ${kind.cases.size} frases de prueba de Insto (no tus pedidos) a " +
+      variants.joinToString(", ") { (m, a) -> variantName(m, a) } + ". Son $total pedidos a Gemini Decisions con tu " +
+      "clave, uno por frase y variante, que pueden consumir cuota. Podés cancelar y reanudar sin repetir lo ya " +
+      "respondido. Solo clasifica: no se ejecuta, no se envía ni se guarda ningún pedido tuyo."
+  }
+
+  fun architectureModels(context: Context, includeDecision1: Boolean): List<DecisionsModelComparison.Model> {
+    val app = context.applicationContext
+    val geminiKey = { runCatching { GeminiSettings(app).readKey() }.getOrNull() }
+    return architectures(includeDecision1).map { (model, architecture) ->
+      val client = GeminiDecisionsClient.pinned(geminiKey, model, architecture = architecture)
+      DecisionsModelComparison.Model(variantName(model, architecture)) { text ->
+        client.classifyDetailed(text).let { DecisionsModelComparison.Classified(it.decision, it.requests, it.notes) }
+      }
+    }
+  }
+
+  /** The schema a variant's answers were given under, for [ThresholdCalibration]. */
+  fun schemaOf(variant: String): String =
+    if (variant.endsWith(com.example.ai.DecisionsArchitecture.MULTIDIMENSIONAL.label.lowercase()))
+      com.example.phone.DecisionsDimensions.VERSION else "clásico"
+
   fun variantName(model: String, architecture: com.example.ai.DecisionsArchitecture): String =
     "${com.example.ai.AiModelCatalog.model(model)?.label ?: model} · ${architecture.label.lowercase()}"
 
@@ -118,14 +147,19 @@ object LabRealProviders {
    * [DecisionsModelComparison]. Only after the
    * person authorized it in the dialog that shows [comparisonDisclosure].
    */
-  fun decisionsModels(context: Context): List<DecisionsModelComparison.Model> {
-    val app = context.applicationContext
-    val geminiKey = { runCatching { GeminiSettings(app).readKey() }.getOrNull() }
-    return ARCHITECTURES.map { (model, architecture) ->
-      val client = GeminiDecisionsClient.pinned(geminiKey, model, architecture = architecture)
-      DecisionsModelComparison.Model(variantName(model, architecture)) { text ->
-        client.classifyDetailed(text).let { DecisionsModelComparison.Classified(it.decision, it.requests, it.notes) }
-      }
-    }
-  }
+  fun decisionsModels(context: Context): List<DecisionsModelComparison.Model> = architectureModels(context, includeDecision1 = true)
+
+}
+
+/** The progress of «Comparación de arquitecturas», kept so a cancelled run resumes: numbers only, no phrase of yours. */
+object ArchitectureRunFile {
+  private fun file(context: Context) = File(context.applicationContext.noBackupFilesDir, "architecture-run.json")
+
+  fun read(context: Context): ArchitectureComparison.Progress? =
+    file(context).takeIf { it.isFile }?.let { runCatching { ArchitectureComparison.decode(it.readText()) }.getOrNull() }
+
+  fun write(context: Context, progress: ArchitectureComparison.Progress) =
+    DurableFiles.writeAtomically(file(context), ArchitectureComparison.encode(progress))
+
+  fun delete(context: Context) { DurableFiles.delete(file(context)) }
 }

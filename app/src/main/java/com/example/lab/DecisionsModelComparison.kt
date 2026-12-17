@@ -91,66 +91,79 @@ class DecisionsModelComparison(private val models: List<Model>) {
   suspend fun run(cases: List<Case>, clock: () -> Long = { System.nanoTime() / 1_000_000 }): List<Summary> =
     Simulation.run { models.map { model -> summarize(model, cases, clock) } }
 
-  private suspend fun summarize(model: Model, cases: List<Case>, clock: () -> Long): Summary {
-    val policy = DecisionsPolicy()
-    val external = ExternalRoutingPolicy(policy)
-    val before = IntArray(4); val after = IntArray(4)
-    val latencies = ArrayList<Long>()
-    var errors = 0; var correct = 0; var routeCorrect = 0; var ambiguous = 0; var negationFp = 0
-    var preserved = 0; var extra = 0; var http = 0; var tokens = 0; var changes = 0
-    val byGroup = Group.entries.associateWith { intArrayOf(0, 0) }
-    val byRoute = Route.entries.associateWith { intArrayOf(0, 0) }
-    val confidence = IntArray(4)
-    val noul = IntArray(3)
-    for (case in cases) {
-      val expectedRoute = route(case.choice)
-      byRoute.getValue(expectedRoute)[1]++
-      byGroup.getValue(case.group)[1]++
-      val began = clock()
-      val (result, trace) = com.example.ai.AiCallTrace.traced { model.classify(case.text) }
-      http += trace.httpCalls
-      tokens += trace.tokens
-      val answer = result.getOrNull()
-      if (answer == null) { errors++; continue }
-      latencies += clock() - began
-      extra += (answer.requests - 1).coerceAtLeast(0)
-      if (answer.notes.isNotEmpty()) changes++
-      val decision = answer.decision
-      if (CapabilityCatalog.canonical(decision.choice) == CapabilityCatalog.canonical(case.choice)) {
-        correct++
-        byGroup.getValue(case.group)[0]++
-      }
-      if (route(decision.choice) == expectedRoute) { routeCorrect++; byRoute.getValue(expectedRoute)[0]++ }
-      if (case.group == Group.AMBIGUOUS && decision.choice == ExternalChoices.AMBIGUOUS) ambiguous++
-      if (case.group == Group.NEGATION && route(decision.choice) == Route.INSTO && policy.hasAffirmativeSafety(decision)) negationFp++
-      if (case.command != null && parameters(decision.choice, case.text) == case.command) preserved++
-      val category = minOf(decision.probability, decision.confidence)
-      confidence[when { category < .85 -> 0; category < .92 -> 1; category < .95 -> 2; else -> 3 }]++
-      noul[when { decision.unconditional < .05 -> 0; decision.unconditional < .95 -> 1; else -> 2 }]++
-      val chosen = route(decision.choice)
-      if (chosen == Route.CHATGPT || chosen == Route.DOT) {
-        val right = chosen == expectedRoute
-        tally(before, auto = true, right)
-        tally(after, external.decide(decision).mode == DeliveryMode.AUTO, right)
-      }
-    }
-    val sorted = latencies.sorted()
-    fun percentile(p: Double) = sorted.takeIf { it.isNotEmpty() }?.let { it[((it.size - 1) * p).toInt()] }
-    return Summary(model.name, cases.size, errors, correct, routeCorrect,
-      byRoute.mapValues { (_, v) -> v[0] to v[1] }.filterValues { it.second > 0 },
-      ambiguous, cases.count { it.group == Group.AMBIGUOUS },
-      negationFp, cases.count { it.group == Group.NEGATION },
-      preserved, cases.count { it.command != null },
-      confidence.toList(), noul.toList(), percentile(.5), percentile(.9), extra,
-      Delivery(before[0], before[1], before[2], before[3]), Delivery(after[0], after[1], after[2], after[3]),
-      http, tokens, byGroup.mapValues { (_, v) -> v[0] to v[1] }.filterValues { it.second > 0 }, changes)
-  }
+  private suspend fun summarize(model: Model, cases: List<Case>, clock: () -> Long): Summary =
+    summary(model.name, cases.map { observe(model, it, clock) })
 
-  private fun tally(counts: IntArray, auto: Boolean, right: Boolean) {
-    if (auto) { counts[0]++; if (!right) counts[1]++ } else { counts[2]++; if (right) counts[3]++ }
+  /** One phrase asked of [model]: the answer (null on an error), its latency, HTTP requests and tokens. */
+  data class Observed(val case: Case, val answer: Classified?, val millis: Long, val http: Int = 0, val tokens: Int = 0)
+
+  private suspend fun observe(model: Model, case: Case, clock: () -> Long): Observed {
+    val began = clock()
+    val (result, trace) = com.example.ai.AiCallTrace.traced { model.classify(case.text) }
+    return Observed(case, result.getOrNull(), clock() - began, trace.httpCalls, trace.tokens)
   }
 
   companion object {
+    /** The summary of [observed] answers: pure, so a resumed or recorded run is summarized the same way. */
+    fun summary(name: String, observed: List<Observed>): Summary {
+      val cases = observed.map { it.case }
+      val policy = DecisionsPolicy()
+      val external = ExternalRoutingPolicy(policy)
+      val before = IntArray(4); val after = IntArray(4)
+      val latencies = ArrayList<Long>()
+      var errors = 0; var correct = 0; var routeCorrect = 0; var ambiguous = 0; var negationFp = 0
+      var preserved = 0; var extra = 0; var http = 0; var tokens = 0; var changes = 0
+      val byGroup = Group.entries.associateWith { intArrayOf(0, 0) }
+      val byRoute = Route.entries.associateWith { intArrayOf(0, 0) }
+      val confidence = IntArray(4)
+      val noul = IntArray(3)
+      for (seen in observed) {
+        val case = seen.case
+        val expectedRoute = route(case.choice)
+        byRoute.getValue(expectedRoute)[1]++
+        byGroup.getValue(case.group)[1]++
+        http += seen.http
+        tokens += seen.tokens
+        val answer = seen.answer
+        if (answer == null) { errors++; continue }
+        latencies += seen.millis
+        extra += (answer.requests - 1).coerceAtLeast(0)
+        if (answer.notes.isNotEmpty()) changes++
+        val decision = answer.decision
+        if (CapabilityCatalog.canonical(decision.choice) == CapabilityCatalog.canonical(case.choice)) {
+          correct++
+          byGroup.getValue(case.group)[0]++
+        }
+        if (route(decision.choice) == expectedRoute) { routeCorrect++; byRoute.getValue(expectedRoute)[0]++ }
+        if (case.group == Group.AMBIGUOUS && decision.choice == ExternalChoices.AMBIGUOUS) ambiguous++
+        if (case.group == Group.NEGATION && route(decision.choice) == Route.INSTO && policy.hasAffirmativeSafety(decision)) negationFp++
+        if (case.command != null && parameters(decision.choice, case.text) == case.command) preserved++
+        val category = minOf(decision.probability, decision.confidence)
+        confidence[when { category < .85 -> 0; category < .92 -> 1; category < .95 -> 2; else -> 3 }]++
+        noul[when { decision.unconditional < .05 -> 0; decision.unconditional < .95 -> 1; else -> 2 }]++
+        val chosen = route(decision.choice)
+        if (chosen == Route.CHATGPT || chosen == Route.DOT) {
+          val right = chosen == expectedRoute
+          tally(before, auto = true, right)
+          tally(after, external.decide(decision).mode == DeliveryMode.AUTO, right)
+        }
+      }
+      val sorted = latencies.sorted()
+      fun percentile(p: Double) = sorted.takeIf { it.isNotEmpty() }?.let { it[((it.size - 1) * p).toInt()] }
+      return Summary(name, cases.size, errors, correct, routeCorrect,
+        byRoute.mapValues { (_, v) -> v[0] to v[1] }.filterValues { it.second > 0 },
+        ambiguous, cases.count { it.group == Group.AMBIGUOUS },
+        negationFp, cases.count { it.group == Group.NEGATION },
+        preserved, cases.count { it.command != null },
+        confidence.toList(), noul.toList(), percentile(.5), percentile(.9), extra,
+        Delivery(before[0], before[1], before[2], before[3]), Delivery(after[0], after[1], after[2], after[3]),
+        http, tokens, byGroup.mapValues { (_, v) -> v[0] to v[1] }.filterValues { it.second > 0 }, changes)
+    }
+
+    private fun tally(counts: IntArray, auto: Boolean, right: Boolean) {
+      if (auto) { counts[0]++; if (!right) counts[1]++ } else { counts[2]++; if (right) counts[3]++ }
+    }
+
     fun route(choice: String): Route = when {
       choice == ExternalChoices.GENERAL_QUERY -> Route.CHATGPT
       choice == ExternalChoices.DELEGATED_TASK -> Route.DOT

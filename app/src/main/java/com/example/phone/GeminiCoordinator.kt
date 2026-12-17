@@ -616,6 +616,9 @@ class GeminiCoordinator(
         throw DecisionException("Invalid Decisions response", GeminiFailureKind.INVALID_RESPONSE)
       }
       breaker.complete(attempt, null)
+      // The shadow mode (off by default) compares this answer after the request's stage ends; it never waits here.
+      com.example.shadow.ShadowDecisions.offer(request, result, com.example.ai.AiModelCenter.requestConfig(),
+        currentCoroutineContext()[kotlinx.coroutines.Job])
       return result
     } catch (error: DecisionException) {
       breaker.complete(attempt, error.kind, error.retryAfterMillis)
