@@ -16,6 +16,8 @@ data class SemanticDecision(
   val safetyConfidence: Double,
   /** The highest probability among the other categories: a near tie never delivers externally unasked. */
   val runnerUp: Double = 0.0,
+  /** The multidimensional answers this decision was combined from ([MultidimensionalPolicy]); null for the classic one. */
+  val dimensions: DecisionDimensions? = null,
 )
 
 

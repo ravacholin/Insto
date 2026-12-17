@@ -98,21 +98,33 @@ object LabRealProviders {
 
   /** What the Decision 1 / Decision 2 comparison's dialog names, with how many requests it sends. */
   fun comparisonDisclosure(phrases: Int): String =
-    "Se envían $phrases frases de prueba de Insto (no tus pedidos) a ${DecisionsModels.COMPATIBILITY} y a " +
-      "${DecisionsModels.PRIMARY}: ${phrases * 2} pedidos a Gemini Decisions con tu clave, que pueden consumir cuota. " +
-      "Solo clasifica: no se ejecuta, no se envía ni se guarda nada."
+    "Se envían $phrases frases de prueba de Insto (no tus pedidos) a ${DecisionsModels.COMPATIBILITY} (clásica), a " +
+      "${DecisionsModels.PRIMARY} (clásica) y a ${DecisionsModels.PRIMARY} (multidimensional): ${phrases * ARCHITECTURES.size} " +
+      "pedidos a Gemini Decisions con tu clave, uno por frase y variante, que pueden consumir cuota. Solo clasifica: no " +
+      "se ejecuta, no se envía ni se guarda nada."
+
+  /** The variants the comparison asks, in order: the same phrases, the same key, one request each. */
+  val ARCHITECTURES: List<Pair<String, com.example.ai.DecisionsArchitecture>> = listOf(
+    DecisionsModels.COMPATIBILITY to com.example.ai.DecisionsArchitecture.CLASSIC,
+    DecisionsModels.PRIMARY to com.example.ai.DecisionsArchitecture.CLASSIC,
+    DecisionsModels.PRIMARY to com.example.ai.DecisionsArchitecture.MULTIDIMENSIONAL,
+  )
+
+  fun variantName(model: String, architecture: com.example.ai.DecisionsArchitecture): String =
+    "${com.example.ai.AiModelCatalog.model(model)?.label ?: model} · ${architecture.label.lowercase()}"
 
   /**
-   * Decision 1 and Decision 2, each pinned (no fallback between them), for [DecisionsModelComparison]. Only after the
+   * Decision 1 and Decision 2 classic and Decision 2 multidimensional, each pinned (no fallback between them), for
+   * [DecisionsModelComparison]. Only after the
    * person authorized it in the dialog that shows [comparisonDisclosure].
    */
   fun decisionsModels(context: Context): List<DecisionsModelComparison.Model> {
     val app = context.applicationContext
     val geminiKey = { runCatching { GeminiSettings(app).readKey() }.getOrNull() }
-    return listOf(DecisionsModels.COMPATIBILITY, DecisionsModels.PRIMARY).map { model ->
-      val client = GeminiDecisionsClient.pinned(geminiKey, model)
-      DecisionsModelComparison.Model(model) { text ->
-        client.classifyDetailed(text).let { DecisionsModelComparison.Classified(it.decision, it.requests) }
+    return ARCHITECTURES.map { (model, architecture) ->
+      val client = GeminiDecisionsClient.pinned(geminiKey, model, architecture = architecture)
+      DecisionsModelComparison.Model(variantName(model, architecture)) { text ->
+        client.classifyDetailed(text).let { DecisionsModelComparison.Classified(it.decision, it.requests, it.notes) }
       }
     }
   }

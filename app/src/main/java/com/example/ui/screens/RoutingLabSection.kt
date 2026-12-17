@@ -170,7 +170,7 @@ private fun RoutingLabContent(agent: String) {
       }
     }
     if (LabRealProviders.available(context)) TextButton(onClick = { askModels = true }, enabled = !busy,
-      modifier = Modifier.heightIn(min = 48.dp)) { Text("Comparar Gemini Decision 1 y 2") }
+      modifier = Modifier.heightIn(min = 48.dp)) { Text("Comparar arquitecturas de Decisions") }
     modelReport?.let { report ->
       Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(2.dp)) {
         report.lines().forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
@@ -191,7 +191,7 @@ private fun RoutingLabContent(agent: String) {
   }
 
   if (askModels) CarbonDialog(onDismissRequest = { askModels = false },
-    title = { Text("¿Comparar los modelos de Decisions?") },
+    title = { Text("¿Comparar las arquitecturas de Decisions?") },
     text = { Text(LabRealProviders.comparisonDisclosure(DecisionsModelComparison.CORPUS.size)) },
     confirmButton = { TextButton(onClick = {
       askModels = false

@@ -20,6 +20,10 @@ internal data class DecisionsAnswer(
   /** HTTP requests sent for this answer: 1, or 2 only after Google rejected the primary model. */
   val requests: Int,
   val millis: Long,
+  /** How Decisions was asked. */
+  val architecture: com.example.ai.DecisionsArchitecture = com.example.ai.DecisionsArchitecture.CLASSIC,
+  /** The deterministic policy's reasons, when it changed a multidimensional answer ([MultidimensionalPolicy]). */
+  val notes: List<String> = emptyList(),
 )
 
 /**
@@ -39,6 +43,8 @@ class GeminiDecisionsClient internal constructor(
    * empty list means classification does not use Decisions in this profile: nothing is sent.
    */
   private val models: ((com.example.ai.AiModelConfig) -> List<String>)? = null,
+  /** The Lab's comparison asks one architecture whatever is configured; null reads it from the request's configuration. */
+  private val pinnedArchitecture: com.example.ai.DecisionsArchitecture? = null,
 ) : DecisionClassifier {
   constructor(
     key: () -> String?,
@@ -52,7 +58,20 @@ class GeminiDecisionsClient internal constructor(
   /** [classify] plus the model that answered, for the connection test, the health probe and the lab. */
   internal suspend fun classifyDetailed(text: String): DecisionsAnswer {
     if (text.isBlank() || text.length > 16000) throw DecisionException("El pedido está vacío o es demasiado largo. Se conserva para editarlo.", GeminiFailureKind.INVALID_REQUEST)
-    return GeminiDiagnostics.measure("ai.gemini") { ask({ buildRequest(text, it) }, choices.keys) }
+    // The architecture of the request's configuration, read once like its models (com.example.ai.AiRequestConfig).
+    val architecture = pinnedArchitecture ?: com.example.ai.AiModelCenter.requestConfig().decisionsArchitecture
+    return GeminiDiagnostics.measure("ai.gemini") {
+      when (architecture) {
+        com.example.ai.DecisionsArchitecture.CLASSIC -> ask({ buildRequest(text, it) }) { parseResponse(it, choices.keys) to emptyList() }
+        com.example.ai.DecisionsArchitecture.MULTIDIMENSIONAL -> {
+          // A JSON input carries a source context or a draft (InterpretationRequest.modelInput): references may resolve.
+          val contextual = text.trimStart().startsWith("{")
+          ask({ DecisionsDimensions.buildRequest(text, it) }) { response ->
+            MultidimensionalPolicy.combine(DecisionsDimensions.parse(response), contextual).let { it.decision to it.notes }
+          }
+        }
+      }.copy(architecture = architecture)
+    }
   }
 
   /**
@@ -62,7 +81,7 @@ class GeminiDecisionsClient internal constructor(
    * model on the same endpoint and key would only repeat it. A valid answer is never asked again, whatever its
    * confidence: the thresholds decide what to do with it.
    */
-  private suspend fun ask(request: (String) -> JSONObject, allowed: Set<String>): DecisionsAnswer {
+  private suspend fun ask(request: (String) -> JSONObject, parse: (JSONObject) -> Pair<SemanticDecision, List<String>>): DecisionsAnswer {
     val plan = pinned?.let(::listOf) ?: models?.invoke(com.example.ai.AiModelCenter.requestConfig()) ?: DecisionsModels.plan(mode())
     if (plan.isEmpty()) throw com.example.ai.AiModelCenter.disabled(com.example.ai.AiModelCenter.requestPlan(com.example.ai.AiFunction.CLASSIFICATION))
     val budget = currentCoroutineContext()[ProviderStageLimit]?.millis?.let { minOf(it, DecisionsModels.BUDGET_MILLIS) }
@@ -97,12 +116,12 @@ class GeminiDecisionsClient internal constructor(
         val body = GeminiTransport.post(credential, request(model).toString(), DecisionsModels.ENDPOINT, transport, remaining,
           modelRejected = if (last) null else DecisionsModels::isModelRejection, modelRejectionNeedsDetail = true,
           traceModel = model)
-        val decision = try { parseResponse(JSONObject(body), allowed) } catch (_: Exception) {
+        val (decision, notes) = try { parse(JSONObject(body)) } catch (_: Exception) {
           throw DecisionException("Respuesta inválida de Decisions. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
         }
         // A valid answer proves the model is served; an invalid one says nothing about the model's availability.
         if (attempt != null) circuit.complete(attempt, ProviderCircuit.Outcome.Success)
-        return DecisionsAnswer(decision, model, plan.first(), requested.toList(), fallback, requests, elapsed()).also {
+        return DecisionsAnswer(decision, model, plan.first(), requested.toList(), fallback, requests, elapsed(), notes = notes).also {
           GeminiDiagnostics.decisionsAnswered(model, it.millis, fallback)
           if (pinned == null) com.example.ai.AiFunctionStats.answered(com.example.ai.AiFunction.CLASSIFICATION, model, it.millis, fallback?.label)
         }
@@ -137,7 +156,8 @@ class GeminiDecisionsClient internal constructor(
         .put("criteria", JSONObject(criteria)))
       .put("unconditional", JSONObject().put("type", "noul")
         .put("instructions", "¿El pedido identifica un solo acceso directo de forma explícita e incondicional?"))) }
-    val decision = ask(request, criteria.keys).decision
+    // A shortcut is always the classic contract: one choice among its candidates and one «unconditional» question.
+    val decision = ask(request) { parseResponse(it, criteria.keys) to emptyList() }.decision
     // The same bar for both models: a shortcut opens without asking, so only an affirmative, near-certain choice.
     return options[decision.choice]?.takeIf {
       DecisionsPolicy().hasAffirmativeSafety(decision) && minOf(decision.confidence, decision.probability) >= SHORTCUT_THRESHOLD
@@ -177,9 +197,13 @@ class GeminiDecisionsClient internal constructor(
 
   companion object {
     /** One model, no fallback: the lab's explicit comparison, never the panel's routing. */
-    internal fun pinned(key: () -> String?, model: String, transport: Interceptor? = null): GeminiDecisionsClient {
+    internal fun pinned(
+      key: () -> String?, model: String, transport: Interceptor? = null,
+      architecture: com.example.ai.DecisionsArchitecture = com.example.ai.DecisionsArchitecture.CLASSIC,
+    ): GeminiDecisionsClient {
       require(model == DecisionsModels.PRIMARY || model == DecisionsModels.COMPATIBILITY)
-      return GeminiDecisionsClient(key, transport, { DecisionsModelMode.AUTO }, model, DecisionsModels.availability)
+      return GeminiDecisionsClient(key, transport, { DecisionsModelMode.AUTO }, model, DecisionsModels.availability,
+        pinnedArchitecture = architecture)
     }
 
     val choices: Map<String, String> get() = CapabilityCatalog.choices

@@ -46,7 +46,9 @@ Decisions como el panel (`GeminiSettings.decisionsClient()`, con el plan de Mode
 rioplatenses con cada modelo, fijo y sin respaldo entre ellos. Lo hace solo después de un diálogo que dice cuántos
 pedidos se envían y que consumen cuota. Informa el acierto de categoría y de destino, los ambiguos, las negaciones que
 actuarían, los parámetros conservados, la distribución de confianza y de `noul`, la latencia mediana y p90 y los
-pedidos HTTP extra. Solo clasifica, dentro de `Simulation.run`. Ver
+pedidos HTTP extra. Solo clasifica, dentro de `Simulation.run`. «Comparar arquitecturas de Decisions» suma la variante
+multidimensional (Decision 1 clásica, Decision 2 clásica y Decision 2 multidimensional) y además informa tokens,
+aciertos por grupo y cambios de la política; ver [`DECISIONS-MULTIDIMENSIONAL.md`](DECISIONS-MULTIDIMENSIONAL.md). Ver
 [`releases/migracion-gemini-decision-2.md`](releases/migracion-gemini-decision-2.md).
 
 ### Casos de enrutamiento (1.85.0)
