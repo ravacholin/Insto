@@ -87,17 +87,20 @@ object CapabilityCatalog {
   )
   /**
    * Categories Decisions offered twice under two names until 2.x (docs/ENRUTAMIENTO-SEMANTICO.md, «Identificadores
-   * canónicos»): the same intent as a command type and as a registry id. Only the registry id is offered now; the old
-   * name is still read wherever it was written (answers recorded in tests and fixtures, Lab cases, scripted
-   * classifiers, older logs) and means exactly the canonical one. The command types `open_app` and `end_mode` of
-   * [PhoneCommandCodec] are unchanged: they name a command, not a category.
+   * canónicos»). One name per intent is offered now; the other is still read wherever it was written (answers
+   * recorded in tests and fixtures, Lab cases, scripted classifiers, older logs) and means exactly the canonical one.
+   * Each canonical name keeps the path its fixtures were written for: opening an app is the registry's `app_open`
+   * (local reading first, then extraction); ending a temporary mode is the fixed action `end_mode`, whose own checks
+   * (extra parameters, questions) already apply. The command types of [PhoneCommandCodec] are unchanged.
    */
-  val aliases: Map<String, String> = mapOf("open_app" to "app_open", "end_mode" to "temporary_mode_end")
+  val aliases: Map<String, String> = mapOf("open_app" to "app_open", "temporary_mode_end" to "end_mode")
 
-  /** The canonical category of [choice]: itself, or the registry id an older alias stands for. */
+  /** The canonical category of [choice]: itself, or the one an alias stands for. */
   fun canonical(choice: String): String = aliases[choice] ?: choice
 
   val choices: Map<String, String> = LinkedHashMap(LocalIntentRegistry.default.choices).apply {
+    // The registry's own id for ending a temporary mode stays a local intent; Decisions is offered the fixed action.
+    remove("temporary_mode_end")?.let { put("end_mode", it) }
     put("settings", "Abrir ajustes de conectividad, sin activar ni desactivar redes. Obligatorios: kind.")
     parameterChoices.forEach { (key, description) -> if (key !in aliases) putIfAbsent(key, description) }
   }
