@@ -115,7 +115,8 @@ class GeminiDecisionsClient internal constructor(
         GeminiDiagnostics.decisionsRequest()
         val body = GeminiTransport.post(credential, request(model).toString(), DecisionsModels.ENDPOINT, transport, remaining,
           modelRejected = if (last) null else DecisionsModels::isModelRejection, modelRejectionNeedsDetail = true,
-          traceModel = model)
+          // Each model has its own quota: one model's «cuota agotada» suspends that model, not the other.
+          model = model)
         val (decision, notes) = try { parse(JSONObject(body)) } catch (_: Exception) {
           throw DecisionException("Respuesta inválida de Decisions. El pedido se conserva.", GeminiFailureKind.INVALID_RESPONSE)
         }

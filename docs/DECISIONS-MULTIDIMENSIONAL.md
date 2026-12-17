@@ -78,6 +78,28 @@ Decision 1». Antes de enviar nada, un diálogo dice cuántos pedidos se mandan,
 frases. Así, **Cancelar** conserva lo respondido y **Reanudar** pide solo lo que falta. Una corrida guardada con otras
 variantes o un archivo roto no se reanuda. Todo corre dentro de `Simulation.run`.
 
+### Cuota, esperas y pausa
+
+El plan gratis de Decisions permite unos 50 000 tokens por minuto **por modelo**, y cada clasificación usa unos
+2 600–2 900. La clásica y la multidimensional comparten Decision 2, así que cada frase le cuesta unos 5 000 tokens.
+Sin freno, la cuota se agotaba a las ~9 frases y el resto quedaba anotado como error sin haber llegado a Google.
+Por eso:
+
+- **Ritmo:** cada modelo va por debajo de `TOKENS_PER_MINUTE` (40 000 en el último minuto, con los tokens que informó
+  Google). Las variantes de un mismo modelo comparten ese cupo. La prueba rápida tarda unos minutos y la completa,
+  cerca de una hora.
+- **Solo se anota lo que dice algo de la frase:** respuesta inválida, pedido rechazado o bloqueo de seguridad quedan
+  como error de esa frase, con su causa. Cuota agotada, pedidos suspendidos, red, servicio o demora nunca se anotan:
+  la corrida espera (`Retry-After`, como mínimo un minuto ante una cuota) y repite la misma frase. Después de
+  `MAX_WAITS` esperas seguidas, o ante un problema de clave, queda **en pausa** (`Paused`) sin perder nada.
+- **Suspensión por modelo:** `GeminiDecisionsClient` le pasa el modelo a `GeminiTransport`, así una cuota agotada de
+  Decision 2 suspende solo Decision 2 y no Decision 1.
+- **Pantalla encendida** mientras corre, porque con la pantalla apagada Android puede cortar la red.
+- **Informe:** desglosa los errores por causa. Si una variante tiene menos del 90 % de respuestas válidas
+  (`MIN_ANSWERED`), dice «datos insuficientes» y no evalúa los criterios de aceptación.
+- Una corrida guardada por la versión anterior (`v: 1`) solo se conserva si no tiene errores, porque esa versión
+  anotaba como error la cuota y la suspensión.
+
 ### Corpus (`ArchitectureCorpus`)
 
 300 frases rioplatenses: 30 por cada uno de los diez grupos (acción del teléfono, consulta, tarea delegada, ambiguo,

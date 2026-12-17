@@ -60,7 +60,7 @@ internal object GeminiTransport {
      * model ([modelRejected] on its body). Extraction keeps its rule (any 404 names its per-model URL).
      */
     modelRejectionNeedsDetail: Boolean = false,
-    /** The model the request names, for a traced call ([com.example.ai.AiCallTrace]); Decisions passes it here only. */
+    /** The model the request names, for a traced call ([com.example.ai.AiCallTrace]). */
     traceModel: String? = model,
   ): String {
     val service = provider.label
