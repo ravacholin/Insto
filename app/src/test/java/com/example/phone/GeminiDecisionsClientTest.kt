@@ -23,7 +23,8 @@ class GeminiDecisionsClientTest {
     assertEquals("gemini-decision-2", request.getString("model"))
     assertEquals("iluminá acá", request.getString("input"))
     assertEquals("choice", request.getJSONObject("questions").getJSONObject("action").getString("type"))
-    assertTrue(request.getJSONObject("questions").getJSONObject("action").getJSONObject("criteria").keys().asSequence().toSet().containsAll(LocalIntentRegistry.default.choices.keys))
+    assertTrue(request.getJSONObject("questions").getJSONObject("action").getJSONObject("criteria").keys().asSequence().toSet().containsAll(
+      LocalIntentRegistry.default.choices.keys.map(CapabilityCatalog::canonical)))
     assertFalse(request.has("generationConfig"))
     assertFalse(request.toString().contains("personal-key"))
     assertTrue(http.closed)
