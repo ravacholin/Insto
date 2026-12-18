@@ -286,6 +286,11 @@ ventana enfocada de ChatGPT, `ACTION_SET_TEXT`, `ACTION_CLICK` y el toque altern
 - No se usan identificadores de recursos de ChatGPT: todavía no se observó ninguno en un dispositivo. Si la validación
   muestra identificadores estables, se agregan con un fixture del árbol real.
 
+**Lectura del árbol.** Para ChatGPT el recorrido llega a profundidad 64 y 1200 nodos (WhatsApp sigue en 28 y 800).
+Si aun así no aparece un campo editable, se busca el nodo con foco de entrada (`findFocus(FOCUS_INPUT)`, el campo
+donde escribe el teclado) y se suma el subárbol de sus seis ancestros más cercanos: la tarjeta del compositor con
+Enviar. Un diagnóstico de Android 16 mostró 24 miradas de la ventana de ChatGPT sin ningún campo ni botón.
+
 **Lectura completa.** `AccessibilityUiTree.snapshot` sigue copiando 512 caracteres por nodo para WhatsApp y los demás
 usos. Para ChatGPT, los campos editables se leen completos y los demás textos hasta el largo de la consulta más un
 margen, para reconocer una copia en la conversación. Así una consulta larga, con código o con una transcripción no se

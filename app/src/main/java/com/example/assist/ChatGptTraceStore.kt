@@ -74,6 +74,7 @@ internal class ChatGptTraceStore(context: Context) {
       appendLine("Escrituras de Insto: ${trace.writes} · Enviar por posición: ${if (trace.sendByPosition) "sí" else "no"}")
       appendLine("Miradas con la ventana de ChatGPT: ${trace.looksWithWindow} · sin ella: ${trace.looksWithout}")
       trace.lastMiss?.let { appendLine("Última mirada sin ChatGPT, ventanas: $it") }
+      trace.readStats?.let { appendLine("Lectura de la ventana de ChatGPT: $it") }
       appendLine("Pantalla (estructura, sin textos):")
       if (trace.screen.isEmpty()) appendLine(if (trace.looksWithWindow > 0) "(la ventana de ChatGPT no tenía campos ni botones)"
         else "(ChatGPT no estuvo en primer plano)")

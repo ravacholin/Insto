@@ -80,6 +80,7 @@ internal class ChatGptHandoffDriver(
     var looksWithWindow = 0
     var looksWithout = 0
     var lastMiss: String? = null
+    var lastStats: String? = null
 
     override fun run() {
       if (attempt !== this) return
@@ -161,7 +162,7 @@ internal class ChatGptHandoffDriver(
       trace(ChatGptTrace(event, pending.requiresImage, pending.autoSend, since(current.windowAt), since(current.seenAt),
         since(current.matchedAt), scheduler.now() - pending.armedAt, current.writes, current.positional != null,
         ChatGptComposer.describe(current.lastNodes, pending.text), current.looksWithWindow, current.looksWithout,
-        current.lastMiss))
+        current.lastMiss, current.lastStats))
     }
   }
 
@@ -182,6 +183,7 @@ internal class ChatGptHandoffDriver(
     current.looksWithWindow++
     window.use {
       current.lastNodes = window.nodes
+      current.lastStats = window.stats
       val inspection = ChatGptComposer.inspect(window.nodes, pending.text)
       val composer = inspection.composer ?: run {
         current.waiting = Event.NO_COMPOSER
@@ -313,6 +315,8 @@ internal data class ChatGptTrace(
   val looksWithout: Int = 0,
   /** [ChatGptScreen.lastMiss] of the last look without ChatGPT's window. */
   val lastMiss: String? = null,
+  /** [ChatGptScreen.Window.stats] of the last look of ChatGPT's window. */
+  val readStats: String? = null,
 )
 
 /** The driver's [ChatGptHandoffDriver.Event]s as local counters ([LocalCounters]): counts and a latency sum, no text. */
