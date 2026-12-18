@@ -78,7 +78,7 @@ class LearnedPhrasesScreenTest {
     assertEquals(PhoneCommand.Volume(com.example.phone.VolumeOp.SET, 30), runBlocking { store.lookup(InterpretationRequest("claridad")) })
   }
 
-  @Test fun unaFraseQueInstoYaEntiendeNoSePuedeGuardar() {
+  @Test fun unaFraseQueInstoLeeDeOtraFormaSeGuardaConAviso() {
     val store = LearnedPhraseStore(PhraseTestDataStore(), { true })
     composeRule.setContent { PingAssistTheme { Column(Modifier.verticalScroll(rememberScrollState())) { LearnedPhrasesContent(store, onMessage = {}) } } }
     composeRule.onNode(hasText("Agregar frase") and hasClickAction()).performScrollTo().performClick()
@@ -87,7 +87,9 @@ class LearnedPhrasesScreenTest {
     composeRule.onNodeWithTag("action_picker_search").performTextInput("linterna")
     composeRule.onNodeWithText("Encender la linterna").performClick()
     settle()
-    composeRule.onNodeWithText("Insto ya entiende", substring = true).assertExists()
-    composeRule.onNodeWithText("Guardar").assertIsNotEnabled()
+    composeRule.onNodeWithText("La asociación tiene prioridad", substring = true).assertExists()
+    composeRule.onNodeWithText("Guardar").assertIsEnabled().performClick()
+    composeRule.waitForIdle()
+    assertEquals(PhoneCommand.Torch(true), runBlocking { store.lookupCorrection(InterpretationRequest("Subí el volumen")) })
   }
 }

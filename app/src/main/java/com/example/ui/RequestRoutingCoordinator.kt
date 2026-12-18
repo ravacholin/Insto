@@ -108,10 +108,15 @@ internal class RequestRoutingCoordinator(
     data object Cancel : Review
   }
 
-  fun review(turn: Turn, pending: Pending): Review? {
+  /**
+   * Cancellations first, always. [taught]: the person associated these exact words with an action or a destination
+   * (docs/APRENDIZAJE.md); the words are then not read as a prohibition.
+   */
+  fun review(turn: Turn, pending: Pending, taught: Boolean = false): Review? {
     if (turn.cancelsWorkflow(pending)) return Review.Cancel
     if (RequestSafetyPolicy.cancelsPending(turn.text)) return if (pending.hasAction) Review.Cancel else
       Review.Retain("No hay ninguna acción pendiente. No se ejecutó ni se envió nada.")
+    if (taught) return null
     return RequestSafetyPolicy.prohibitionRefusal(turn.text)?.let { Review.Refused(it) }
   }
 

@@ -51,13 +51,13 @@ class DestinationPreferences(private val storage: Storage) {
    * never a similar wording.
    */
   @Synchronized fun correction(text: String): Destination? {
-    val key = key(text) ?: return null
+    val key = exactKey(text) ?: return null
     return load().entries.firstOrNull { it.correction && !it.pattern && it.phrase == key }?.destination
   }
 
   /** The exact entry saved for [text], or null. */
   @Synchronized fun exact(text: String): Entry? {
-    val key = key(text) ?: return null
+    val key = exactKey(text) ?: return null
     return load().entries.firstOrNull { !it.pattern && it.phrase == key }
   }
 
@@ -94,7 +94,8 @@ class DestinationPreferences(private val storage: Storage) {
   }
 
   @Synchronized fun remember(text: String, destination: Destination, now: Long, correction: Boolean = false): Boolean {
-    val key = key(text) ?: return false
+    // A correction is set on purpose: any form of words ([exactKey]). What the card offers keeps [key]'s minimum.
+    val key = (if (correction) exactKey(text) else key(text)) ?: return false
     val state = load()
     // A correction stays a correction when the same destination is remembered again from the card.
     val wasCorrection = state.entries.any { !it.pattern && it.phrase == key && it.destination == destination && it.correction }
@@ -188,7 +189,20 @@ class DestinationPreferences(private val storage: Storage) {
       return key.removePrefix("$frame ").split(' ').count { it.isNotBlank() } in 1..MAX_SLOT_WORDS
     }
 
-    /** The request's folded wording: the same key typed or spoken. Null for too short or too long requests. */
+    /** Longest exact correction kept, in folded characters ([exactKey]). */
+    const val EXACT_LIMIT = 300
+
+    /**
+     * The folded wording of an exact correction the person saved on purpose (docs/APRENDIZAJE.md, «Asociaciones
+     * exactas»): one word, an acronym or a question are valid. Null only when nothing is left or it is too long.
+     */
+    fun exactKey(text: String): String? = PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(text))
+      .takeIf { it.isNotBlank() && it.length <= EXACT_LIMIT }
+
+    /**
+     * The request's folded wording: the same key typed or spoken, for what is offered and remembered from the card and
+     * for patterns. Null for too short or too long requests.
+     */
     fun key(text: String): String? = PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(text))
       .takeIf { it.length in 3..200 && it.split(' ').size >= 2 }
   }

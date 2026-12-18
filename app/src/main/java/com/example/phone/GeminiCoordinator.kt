@@ -133,8 +133,12 @@ class GeminiCoordinator(
       val fallbackTiming = FallbackTiming()
       // Every stage of this request plans with the configuration in force now (com.example.ai.AiRequestConfig).
       val config = currentCoroutineContext()[com.example.ai.AiRequestConfig] ?: com.example.ai.AiModelCenter.snapshot()
-      val proposal = withContext(fallbackTiming + config) { interpretUnchecked(request, local, stage) }
-      val result = SemanticCommandGuard.review(request, proposal)
+      // An exact association the person taught (docs/APRENDIZAJE.md, «Precedencia») is the person's own reading of
+      // these words: it answers before the safety heuristics, the local grammar and every model, and the semantic
+      // guard does not second-guess it. The executor still applies its permissions and confirmations.
+      val taught = corrected(request, local)
+      val result = taught ?: SemanticCommandGuard.review(request,
+        withContext(fallbackTiming + config) { interpretUnchecked(request, local, stage) })
       currentCoroutineContext().ensureActive()
       fallbackTiming.millis?.let { GeminiDiagnostics.observe("ai.fallback", GeminiDiagnostics.resultCode(result), it) }
       onTerminal(result, (System.nanoTime() - began) / 1_000_000L)
@@ -153,7 +157,6 @@ class GeminiCoordinator(
   ): InterpretationResult {
     RequestSafetyPolicy.refusal(request.text)?.let { return it.asResult() }
     mixedRequest(request)?.let { return it }
-    corrected(request, local)?.let { return it }
     val canDeferToInstinct = canDeferToInstinct(request, local)
     val indirectPhoneRequest = RequestSafetyPolicy.isIndirectPhoneRequest(request.text)
     val steps = ConversationSession.splitSteps(request.text)
@@ -524,9 +527,12 @@ class GeminiCoordinator(
   }
 
   /**
-   * An exact correction the person saved (precedence 4): only for a new, single-step request without a draft, shared
-   * text or explicit address. Safety and mixed requests were already refused above; what runs keeps its usual
-   * permissions and confirmations, and an external destination its usual delivery checks ([ExternalDelivery]).
+   * An exact association the person saved (docs/APRENDIZAJE.md, «Precedencia»): the exact words they taught, whatever
+   * their form (one word, a question, a condition, a negation, several steps, an address). It is the person's own
+   * configuration, so it comes before safety heuristics, mixed requests, explicit addresses, the local grammar and
+   * every model. Never for a draft that waits (an operational confirmation), shared text, or a cancellation; what runs
+   * keeps its usual permissions and confirmations, and an external destination its usual delivery checks
+   * ([ExternalDelivery]). Local: no provider is called.
    */
   private suspend fun corrected(request: InterpretationRequest, local: PhoneRoute): InterpretationResult? {
     if (!correctable(request, local)) return null
@@ -542,15 +548,11 @@ class GeminiCoordinator(
     }
   }
 
-  private fun correctable(request: InterpretationRequest, local: PhoneRoute): Boolean {
-    if (request.draft != null || request.sourceContext != null || local == PhoneRoute.Cancel) return false
-    if (ConversationSession.splitSteps(request.text).size != 1) return false
-    return DestinationCues.explicit(request.text) == null &&
-      !legacyAgentAddress.containsMatchIn(PhoneCommandParser.normalize(request.text))
-  }
+  private fun correctable(request: InterpretationRequest, local: PhoneRoute): Boolean =
+    request.draft == null && request.sourceContext == null && local != PhoneRoute.Cancel
 
   /**
-   * 1.86.0: whether an exact correction would answer [request] ([corrected]'s same rules; no counters, no provider).
+   * 1.86.0: whether an exact association would answer [request] ([corrected]'s same rules; no counters, no provider).
    * The panel's own capabilities that answer before this coordinator (catalogue, notes, reminders, briefings, weather,
    * searches) step aside for it, so a correction never loses to the reading it corrects.
    */

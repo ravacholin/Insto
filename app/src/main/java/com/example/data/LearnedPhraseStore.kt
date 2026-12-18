@@ -72,10 +72,9 @@ class LearnedPhraseStore internal constructor(
     /** When false, a phrase with a value («al 30») is used only with that exact value. */
     val generalize: Boolean = true,
     /**
-     * 1.85.0 (docs/APRENDIZAJE.md): a correction the person made on purpose from «Aprendizaje» or «Corregir
-     * interpretación». Its [phrase] is a [correctionKey], which also admits questions («cuanto falta para que suene»)
-     * and requests the phone already reads another way. It is consulted before the phone's own reading
-     * ([lookupCorrection]). Only [Source.MANUAL] entries are corrections.
+     * 1.85.0 (docs/APRENDIZAJE.md): saved from «Aprendizaje» or «Corregir interpretación», only to list it there. Every
+     * [Source.MANUAL] entry is an exact association ([ExplicitAssociations]) consulted before the phone's own reading
+     * ([lookupCorrection]), whatever screen taught it.
      */
     val correction: Boolean = false,
   )
@@ -199,29 +198,27 @@ class LearnedPhraseStore internal constructor(
   }
 
   /**
-   * An exact correction for [request] ([Entry.correction]): the same normalized words, or the same canonical form
-   * (voseo, tuteo, filler words). Never a similar spelling nor a template: a correction only answers what it names.
-   * Off while «Aprender y usar frases» is off. A question taught with its «?» also answers the same words transcribed
-   * without it («cuando termina el temporizador»), and only those exact words.
+   * The exact association the person taught for [request] ([ExplicitAssociations]): every [Source.MANUAL] entry, from
+   * any screen, with the same normalized words («¿Cuándo va a llover?» and «cuando va a llover» are the same phrase), or
+   * the same canonical form (voseo, tuteo, filler words; never a negation or a condition word). Never a similar spelling
+   * nor a template: an exact association only answers what it names. Off while «Aprender y usar frases» is off.
+   * Local: no model is consulted.
    */
   suspend fun lookupCorrection(request: InterpretationRequest): PhoneCommand? {
-    val asked = correctionKey(request)
-    val phrase = asked ?: correctionKey(request.copy(text = request.text.trim() + "?")) ?: return null
+    val phrase = ExplicitAssociations.key(request.text) ?: return null
     val prefs = try { current() } catch (_: IOException) { return null }
     if (prefs[enabled] == false) return null
-    val corrections = phraseCache(prefs).entries.filter { it.correction && allows(it) }
-    if (corrections.isEmpty()) return null
-    if (asked == null) return corrections.firstOrNull { it.phrase == phrase }?.command
-      ?.takeIf { (it as? PhoneCommand.OpenApp)?.packageName?.let(isLaunchable) != false }
-    val entry = corrections.firstOrNull { it.phrase == phrase } ?: PhraseCanonicalizer.canonical(phrase).let { canonical ->
-      corrections.filter { PhraseCanonicalizer.canonical(it.phrase) == canonical }.distinctBy { it.command }.singleOrNull()
+    val taught = phraseCache(prefs).entries.filter { it.source == Source.MANUAL && allows(it) }
+    if (taught.isEmpty()) return null
+    val entry = taught.firstOrNull { it.phrase == phrase } ?: PhraseCanonicalizer.canonical(phrase).let { canonical ->
+      taught.filter { PhraseCanonicalizer.canonical(it.phrase) == canonical }.distinctBy { it.command }.singleOrNull()
     } ?: return null
     val packageName = (entry.command as? PhoneCommand.OpenApp)?.packageName
     if (packageName != null && !isLaunchable(packageName)) return null
     return entry.command
   }
 
-  /** The saved entry for [phrase] (a [key] or a [correctionKey]), or null. */
+  /** The saved entry for [phrase] (a [key] or an [ExplicitAssociations.key]), or null. */
   suspend fun entry(phrase: String): Entry? = entries(current()).firstOrNull { it.phrase == phrase }
 
   /** Every entry, as stored. */
@@ -376,13 +373,20 @@ class LearnedPhraseStore internal constructor(
   }
 
   internal suspend fun recordUse(request: InterpretationRequest, command: PhoneCommand) {
-    val phrase = key(request) ?: return
+    // An exact association answers any form of words; generalization only the ones [key] takes.
+    val exact = ExplicitAssociations.key(request.text)
+    val phrase = key(request)
+    if (exact == null && phrase == null) return
     commit { prefs ->
       if (prefs[enabled] == false) return@commit
       val current = entries(prefs)
       // A similar phrase or a template counts as a use of the phrase it came from.
-      val source = current.firstOrNull { it.phrase == phrase && it.command == command }?.phrase
-        ?: phraseIndex(prefs).match(phrase, resolveApp)?.takeIf { it.command == command }?.source?.phrase
+      val source = current.firstOrNull { it.phrase == exact && it.command == command }?.phrase
+        ?: phrase?.let { current.firstOrNull { entry -> entry.phrase == it && entry.command == command }?.phrase }
+        ?: phrase?.let { phraseIndex(prefs).match(it, resolveApp)?.takeIf { match -> match.command == command }?.source?.phrase }
+        ?: exact?.let { words -> PhraseCanonicalizer.canonical(words).let { canonical ->
+          current.filter { it.source == Source.MANUAL && it.command == command && PhraseCanonicalizer.canonical(it.phrase) == canonical }
+            .singleOrNull()?.phrase } }
       val entry = current.firstOrNull { it.phrase == source } ?: return@commit
       write(prefs, listOf(entry.copy(date = clock(), uses = entry.uses + 1)) + current.filterNot { it == entry })
       prefs[lastUsed] = entry.phrase
@@ -416,15 +420,16 @@ class LearnedPhraseStore internal constructor(
     correction: Boolean = false,
   ): Boolean {
     if (!allowsManual(command)) return false
-    if (if (correction) !isCorrectionKey(phrase, display) else key(InterpretationRequest(phrase)) != phrase) return false
+    // The one rule of every screen (ExplicitAssociations): the normalized words, whatever their form.
+    if (ExplicitAssociations.key(phrase) != phrase) return false
     commit { prefs ->
       val current = entries(prefs)
       val previous = current.firstOrNull { it.phrase == (replacing ?: phrase) } ?: current.firstOrNull { it.phrase == phrase }
-      val written = displayOf(display)?.takeIf { (if (correction) correctionKey(InterpretationRequest(it)) else key(InterpretationRequest(it))) == phrase }
+      val written = displayOf(display)?.takeIf { ExplicitAssociations.key(it) == phrase }
         ?: previous?.display?.takeIf { previous.phrase == phrase }
       val entry = Entry(phrase, command, clock(), previous?.uses ?: 0, Source.MANUAL, target?.trim()?.takeIf(String::isNotEmpty),
         written, generalize ?: previous?.generalize ?: true,
-        correction = correction || previous?.correction == true && previous.phrase == phrase && key(InterpretationRequest(phrase)) == null)
+        correction = correction || previous?.correction == true && previous.phrase == phrase)
       write(prefs, listOf(entry) + current.filterNot { it.phrase == phrase || it.phrase == replacing })
       prefs[lastUsed] = phrase
     }
@@ -469,11 +474,13 @@ class LearnedPhraseStore internal constructor(
   }
 
   /** «Bajá la música al {número}» for a phrase that also works with other values, or null. */
-  fun template(entry: Entry): String? =
-    LearnedPhraseIndex.templateOf(entry.toIndexItem())?.let { LearnedPhraseIndex.describe(it, entry.display) }
+  fun template(entry: Entry): String? = entry.takeIf(::generalizable)?.let {
+    LearnedPhraseIndex.templateOf(it.toIndexItem())?.let { template -> LearnedPhraseIndex.describe(template, it.display) }
+  }
 
   /** The template the phrase would have with generalization turned on, to offer the switch. */
-  fun canGeneralize(entry: Entry): Boolean = LearnedPhraseIndex.templateOf(entry.toIndexItem().copy(generalize = true)) != null
+  fun canGeneralize(entry: Entry): Boolean =
+    generalizable(entry) && LearnedPhraseIndex.templateOf(entry.toIndexItem().copy(generalize = true)) != null
 
   /** Everything a configuration backup carries: the switch, phrases with their metadata and structures. */
   data class BackupData(val enabled: Boolean?, val entries: List<Entry>, val patterns: List<PatternEntry>)
@@ -583,7 +590,8 @@ class LearnedPhraseStore internal constructor(
     private fun Entry.toIndexItem() = LearnedPhraseIndex.Item(phrase, command, source == Source.MANUAL, generalize)
 
     /** Only entries the lookup accepts take part in canonical and template matches. */
-    internal fun indexOf(entries: List<Entry>) = LearnedPhraseIndex(entries.filter { allows(it) }.map { it.toIndexItem() })
+    internal fun indexOf(entries: List<Entry>) =
+      LearnedPhraseIndex(entries.filter { allows(it) && generalizable(it) }.map { it.toIndexItem() })
 
     private fun canonicalPattern(pattern: PhrasePatterns.Pattern): PhrasePatterns.Pattern {
       fun part(text: String) = PhraseCanonicalizer.canonicalTokens(PhraseCanonicalizer.tokens(text)).joinToString(" ")
@@ -606,14 +614,19 @@ class LearnedPhraseStore internal constructor(
     private val patternData = stringPreferencesKey("patterns")
     const val PATTERN_LIMIT = 60
     private const val MAX_PATTERN_VALUES = 6
-    // Conditions and restrictions a learned command cannot keep. A negation is part of the phrase's meaning:
-    // «no quiero escuchar más música» may be taught; a prohibition is refused by [RequestSafetyPolicy] above.
+    // What automatic learning and generalization never take ([key]); an exact association taught on purpose is not
+    // checked against them ([ExplicitAssociations]).
     private val conditional = Regex(
       "\\b(?:sin|si|cuando|salvo|excepto|mientras|siempre que|a condicion de|en caso de)\\b",
     )
-    private val questionConditional = Regex("\\b(?:sin|si|salvo|excepto|mientras|siempre que|a condicion de|en caso de)\\b")
     private val questionHead = Regex("^(?:(?:me )?pod(?:es|rias|ria|emos|riamos)|se puede|es posible|sabes|seria posible)\\b")
 
+    /**
+     * The key of what Insto learns or generalizes by itself: a phrase learned after a confirmed model proposal, a
+     * learned structure, or the template of a taught phrase ([generalizable]). Conservative on purpose: no question,
+     * condition, prohibition or joined action is taken by inference. It never decides whether the person may teach an
+     * exact association: that is [ExplicitAssociations.key].
+     */
     internal fun key(request: InterpretationRequest): String? {
       if (request.draft != null || request.sourceContext != null ||
         ConversationSession.splitSteps(request.text).size != 1 ||
@@ -627,28 +640,11 @@ class LearnedPhraseStore internal constructor(
     }
 
     /**
-     * The key of a correction ([Entry.correction]): like [key], but a question or a general request may be corrected
-     * too («¿cuánto falta para que suene?» → the timer). Still one step, no draft or shared text, no safety refusal,
-     * no condition or restriction, no quote.
+     * Whether [entry] may stand for other phrases: canonical forms, a tolerated transcription difference or a template
+     * with another value. Automatic entries always passed [key]. A taught one generalizes only when its words have the
+     * shape [key] accepts; otherwise it is still an exact association ([lookupCorrection]) and answers only its words.
      */
-    /**
-     * Whether [phrase] is the [correctionKey] of itself or of the words as written ([display]): a question's key has no
-     * «?» left, so «cuando termina el temporizador» is checked against «¿Cuándo termina el temporizador?».
-     */
-    internal fun isCorrectionKey(phrase: String, display: String?): Boolean =
-      correctionKey(InterpretationRequest(phrase)) == phrase ||
-        display?.let { correctionKey(InterpretationRequest(it)) == phrase } == true
-
-    internal fun correctionKey(request: InterpretationRequest): String? {
-      if (request.draft != null || request.sourceContext != null ||
-        ConversationSession.splitSteps(request.text).size != 1 ||
-        RequestSafetyPolicy.refusal(request.text) != null || request.text.any { it in "\"“”«»" }) return null
-      return PhoneCommandParser.normalize(request.text).takeIf {
-        it.isNotBlank() && it.length <= 300 && it.split(' ').size >= 2 &&
-          // «¿Cuándo termina el temporizador?» asks when; «cuando» only conditions an order.
-          !(if (request.text.any { c -> c == '?' || c == '¿' }) questionConditional else conditional).containsMatchIn(it)
-      }
-    }
+    internal fun generalizable(entry: Entry): Boolean = entry.source == Source.AUTOMATIC || key(InterpretationRequest(entry.phrase)) == entry.phrase
 
     /**
      * Merge rules of a restore: a phrase taught here is never replaced; a taught phrase from the backup replaces one
@@ -808,7 +804,7 @@ class LearnedPhraseStore internal constructor(
             displayOf(obj.optString("display")), obj.optBoolean("generalize", true),
             correction = source == Source.MANUAL && obj.optBoolean("correction"))
         }.getOrNull()
-        require(entry != null && (if (entry.correction) isCorrectionKey(entry.phrase, entry.display)
+        require(entry != null && (if (entry.source == Source.MANUAL) ExplicitAssociations.key(entry.phrase) == entry.phrase
           else key(InterpretationRequest(entry.phrase)) == entry.phrase) && allows(entry)) {
           "La frase ${i + 1} no es válida."
         }

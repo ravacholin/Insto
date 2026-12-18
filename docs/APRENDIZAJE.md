@@ -23,6 +23,45 @@ de datos, otro enrutador, embeddings, RAG ni llamadas nuevas a la IA.
   enseñadas, los patrones y las reformulaciones siguen en sus listas de siempre.
 - **Inicio › Aprender:** «Lo aprendido · ver y editar» abre esa pantalla.
 
+## Asociaciones exactas (2026-12)
+
+Enseñar una frase es una configuración explícita, no una hipótesis lingüística que Insto tenga que aprobar.
+`ExplicitAssociations` (paquete `data`) es la única regla de todas las pantallas («Enseñar a Insto», «Corregir
+interpretación», «Frases aprendidas», «Lo aprendido», la edición, la pill e Insto Main por voz), así que una frase
+válida en una nunca se rechaza en otra. Separa lo que el pedido mezcla:
+
+| Qué | Dónde |
+| --- | --- |
+| La frase que la persona va a decir | `ExplicitAssociations.key`: las palabras normalizadas (sin tildes, mayúsculas ni signos) |
+| La acción que eligió | `LearnedPhraseStore.allowsManual` → `TeachableActions` |
+| Las condiciones de ejecución y los permisos | el ejecutor, igual que para cualquier pedido: confirmaciones y permisos no cambian |
+| La generalización a otras frases | `LearnedPhraseStore.key`/`generalizable`, más estricta y aparte |
+
+- **Cualquier forma de palabras vale:** una palabra («Luz»), siglas («SMN», «TV»), preguntas («¿Cuándo va a
+  llover?», «¿Y si escuchamos música?»), condiciones, expresiones temporales, negaciones («No quiero escuchar más
+  música»), citas, frases coloquiales o incompletas, nombres propios, de hasta 2000 caracteres normalizados. No se
+  exige un imperativo ni una orden directa, ni un mínimo de palabras.
+- **Solo se rechaza por un motivo técnico concreto**, con ese motivo en el mensaje: no queda nada que reconocer
+  («¿?»), es demasiado larga para guardarla, o son palabras que Insto ya reserva y lee antes que cualquier frase
+  aprendida (confirmar, cancelar o seguir un pedido pendiente: «sí», «no», «dale», «cancelar»…; las órdenes de
+  frases: «olvidá esta frase»; y las de redirigir el último pedido: «eso era para ChatGPT»). La acción, además, tiene
+  que ser de las que se pueden enseñar. No hay listas de palabras prohibidas.
+- **La vista previa avisa, no rechaza** (`ExplicitAssociations.notes`): cómo leería Insto esas palabras sin la
+  asociación (`ExplicitAssociations.reading`: pregunta, condición, prohibición, negación, restricción con «sin»,
+  hipótesis o varios pasos) y qué no hace la asociación. Una condición en la frase nunca se elimina en silencio: el
+  aviso dice que la frase exacta hace la acción apenas se dice, sin esperar ni comprobar la condición. Varios pasos:
+  una asociación hace una sola acción; para varios, una rutina.
+- **Un pedido no enseñado sigue igual:** «Si llueve mañana, prendé la linterna» sigue bloqueado por su condición,
+  «No prendas la linterna» sigue siendo una prohibición y una pregunta con «si» o «cuando» se procesa como pregunta.
+  La asociación responde solo a sus palabras (o a su forma canónica: voseo, tuteo, muletillas; nunca sin una negación o
+  una palabra de condición).
+- **Reemplazar:** cualquier asociación se puede reemplazar; la vista previa muestra la acción nueva y lo que reemplaza.
+- **Persistencia:** todas las frases enseñadas (`Source.MANUAL`, de cualquier pantalla) son exactas y prioritarias;
+  se exportan, se importan y viajan en la copia de configuración con la misma regla. Una frase enseñada vieja sigue
+  valiendo: su clave ya eran las palabras normalizadas.
+- **Destinos:** una corrección a ChatGPT o al agente usa `DestinationPreferences.exactKey` (una palabra o una
+  pregunta valen); lo que ofrece la tarjeta y las estructuras siguen con `key`.
+
 ## El editor («Enseñar a Insto»)
 
 Se abre desde «Enseñar», desde «Corregir interpretación» o desde «Editar» en «Lo aprendido». Muestra el pedido
@@ -75,9 +114,10 @@ el comando sobreviva a `PhoneCommandCodec`, así que lo que se guarda es lo que 
 | Estructura externa | `DestinationPreferences.rememberPattern` (como «Siempre mandá este tipo de pedidos al Dot») |
 | Estructura interna | `LearnedPhraseStore` con `generalize` (las plantillas de siempre) |
 
-- **Valida:** un solo paso; sin prohibición, condición, hipótesis ni cita; sin destino explícito; no es una orden de
-  control; la acción es de las que se pueden enseñar (`allowsManual`: nunca llamadas, mensajes, archivos ni cambios de
-  calendario); no es lo que Insto ya hace; `SemanticCommandGuard` acepta la acción para esas palabras.
+- **Valida** con `ExplicitAssociations.check` (ver «Asociaciones exactas») y que la acción sea de las que se pueden
+  enseñar (`allowsManual`: nunca llamadas, mensajes, archivos ni cambios de calendario). Lo que Insto ya hacía, una
+  pregunta, una condición o lo que `SemanticCommandGuard` objetaría se avisan en la vista previa. «Pedidos parecidos»
+  sigue pidiendo una estructura segura: eso es generalización, no la asociación exacta.
 - **Resuelve contradicciones:** una corrección a Insto borra el destino exacto de las mismas palabras y otras
   correcciones con la misma forma canónica y otra acción; una corrección a ChatGPT o al Dot borra las frases con las
   mismas palabras. Nunca quedan dos reglas activas contradictorias. Una estructura más general no se borra: la frase
@@ -94,29 +134,35 @@ lee igual (sin correcciones) y una nueva en una versión vieja ignora el campo. 
 
 En `GeminiCoordinator.interpretUnchecked` y en `MainViewModel.routeTurn`, de arriba abajo:
 
-1. Seguridad, negaciones, condiciones, hipótesis y pedidos mixtos (`RequestSafetyPolicy`, `mixedRequest`).
-2. Confirmaciones, continuaciones y respuestas a la tarjeta de destino (antes del coordinador, en el `ViewModel`).
-3. Destino explícito («Preguntale a ChatGPT…», «Al Dot: …»): una corrección nunca lo pisa.
-4. **Correcciones exactas de la persona** (`lookupCorrection` → `RoutingLearningCoordinator.correctionFor`): la misma
-   frase o su forma canónica. Si hay una acción y un destino para las mismas palabras (una copia vieja restaurada), no
-   decide ninguna: sigue el enrutamiento normal.
+1. Lo pendiente: confirmaciones, cancelaciones activas, borradores, opciones, continuaciones, la tarjeta de destino y
+   el selector de destino (en el `ViewModel`). Son respuestas operativas: una asociación nunca las responde, y sus
+   palabras de control no se pueden enseñar.
+2. **Asociaciones exactas de la persona** (`lookupCorrection` → `RoutingLearningCoordinator.correctionFor`): la misma
+   frase o su forma canónica, cualquiera sea su forma. Van antes que las heurísticas que leerían esas palabras de otra
+   manera (prohibiciones, condiciones, hipótesis, pedidos mixtos, rectificaciones, correcciones por voz de la última
+   acción, destino explícito) y antes que todo lo que sigue. Si hay una acción y un destino para las mismas palabras
+   (una copia vieja restaurada), no decide ninguna: sigue el enrutamiento normal.
+3. Seguridad, negaciones, condiciones, hipótesis y pedidos mixtos (`RequestSafetyPolicy`, `mixedRequest`) para todo
+   pedido no enseñado.
+4. Destino explícito («Preguntale a ChatGPT…», «Al Dot: …»).
 5. Interpretación local (`PhoneCommandParser`, reglas locales activas).
-6. Frases y estructuras aprendidas; destinos aprendidos.
+6. Frases y estructuras aprendidas; destinos aprendidos (generalización).
 7. Reglas semánticas locales (`DestinationCues.recognized`).
 8. Gemini Decisions, una sola llamada.
 9. Respaldos.
 
-Una corrección no se aplica a borradores, texto compartido, pedidos de varios pasos ni cancelaciones, y nunca evita
-permisos ni confirmaciones: el resultado pasa por `SemanticCommandGuard.review` y por el ejecutor como cualquier otro.
-Aplicarla no llama a ningún proveedor; funciona sin conexión y con Decisions apagado.
+Una asociación no se aplica a borradores, texto compartido ni cancelaciones, y nunca evita permisos ni
+confirmaciones: el ejecutor los aplica como a cualquier pedido. `SemanticCommandGuard.review` no la vuelve a juzgar,
+porque es la lectura que la persona eligió para esas palabras. Aplicarla no llama a ningún proveedor; funciona sin
+conexión y con Decisions apagado.
 
 **Capacidades del panel (1.86.0):** las que viven en `MainViewModel.routeTurn` antes del coordinador (cuentas,
 catálogo, «¿qué tengo puesto?», resúmenes, feriados, notas, recordatorios, cadenas, búsqueda de ChatGPT, clima y
 contexto) se hacen a un lado cuando hay una corrección exacta para esas palabras (`GeminiCoordinator.hasCorrection`,
-con las mismas reglas que la aplica: un solo paso, sin destino explícito, sin borrador ni texto compartido). La
-consulta es local, sin proveedor ni contadores. Siguen antes que la corrección, como corresponde: la seguridad, las
-respuestas a la tarjeta de destino, las continuaciones, el selector de destino, las correcciones por voz de la última
-acción («no, a las 8») y lo que está pendiente. Prueba: `CorrectionPrecedenceTest`.
+con las mismas reglas que la aplica: sin borrador ni texto compartido). La
+consulta es local, sin proveedor ni contadores. Siguen antes que la corrección, como corresponde: las
+respuestas a la tarjeta de destino, las continuaciones, el selector de destino, las cancelaciones y lo que está
+pendiente. Prueba: `CorrectionPrecedenceTest`.
 
 **Una búsqueda por turno, en memoria (2026-12):** `routeTurn` busca la corrección una sola vez
 (`GeminiCoordinator.correctionFor`) y la interpretación del mismo texto aplica esa respuesta
@@ -160,13 +206,20 @@ respondió un pedido que habría ido a un proveedor), `LEARNING_REVOKED`, `LEARN
 
 ## Pruebas
 
+- `ExplicitAssociationsTest`: los ejemplos «SMN», «TV», «Luz», «¿Cuándo va a llover?», «¿Cuándo termina el
+  temporizador?», «¿Cuándo juega Boca?», «¿Me podés mostrar el clima?», «¿Y si escuchamos música?», «Quiero escuchar
+  música sin abrir YouTube», «No quiero escuchar más música» y «¿Qué pasa si llueve mañana?» se enseñan desde cada
+  pantalla, persisten, se editan, se reemplazan, se exportan, se importan y se aplican sin red ni modelos; preguntas
+  temporales, condiciones reales, negaciones y alias se distinguen; una asociación no responde otras palabras ni
+  quita la condición de un pedido no enseñado; lo pendiente y el texto compartido no se responden con una asociación.
 - `RoutingLearningCoordinatorTest`: todas las combinaciones (no entendido → Insto/ChatGPT/Dot, Insto ↔ ChatGPT ↔ Dot,
-  acción → acción), conflictos, preguntas sí y negaciones/condiciones/hipótesis no, lo que nunca se aprende, fallas de
+  acción → acción), conflictos, cualquier forma de palabras con su aviso, el motivo concreto de cada rechazo, fallas de
   escritura en cada fuente con restauración, listado y revocación, estructura con vista previa, persistencia,
   ambigüedad, exportación con el campo nuevo e importación de exportaciones viejas.
-- `CorrectionPrecedenceTest`: la corrección le gana a la lectura local, a las reglas locales y a Decisions sin
-  llamarlo; seguridad, negaciones, condiciones, mixtos y destino explícito le ganan a la corrección; texto compartido y
-  varios pasos no se corrigen; Decisions apagado y sin conexión.
+- `CorrectionPrecedenceTest`: la asociación le gana a la lectura local, a las reglas locales y a Decisions sin
+  llamarlo, y responde a sus palabras aunque sean una negación, una condición, varios pasos o tengan un destino; sin
+  asociación esas palabras siguen su lectura de siempre; el texto compartido no se corrige; Decisions apagado y sin
+  conexión.
 - `MissedRequestsTest`: destino y acción equivocados, «semántico» vs técnico, reenviar no borra la corrección
   pendiente, formato viejo.
 - `RouteContinuityTest`: las frases de voz nuevas y «la próxima vez…» solo con contexto.

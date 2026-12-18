@@ -1,9 +1,7 @@
 package com.example.data
 
 import com.example.phone.AgentIdentity
-import com.example.phone.ConversationSession
 import com.example.phone.Destination
-import com.example.phone.DestinationCues
 import com.example.phone.DestinationPreferences
 import com.example.phone.InterpretationRequest
 import com.example.phone.LearnedCorrection
@@ -15,9 +13,6 @@ import com.example.phone.PhoneCommandCodec
 import com.example.phone.PhoneCommandParser
 import com.example.phone.PhoneRoute
 import com.example.phone.PhraseCanonicalizer
-import com.example.phone.RequestSafetyPolicy
-import com.example.phone.RouteFollowUp
-import com.example.phone.SemanticCommandGuard
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -217,18 +212,15 @@ class RoutingLearningCoordinator(
 
   // ---- Validation ----
 
+  /**
+   * The same rule as every other screen ([ExplicitAssociations]): the words are the person's to choose. Only a
+   * technical reason refuses them (nothing to recognize, too long, a control word of Insto), or an action that cannot
+   * be bound. How Insto reads the words otherwise is shown in the preview, never used to refuse.
+   */
   private fun validate(draft: Draft): String? {
     val text = draft.text.trim()
     if (text.isEmpty()) return "No hay pedido para enseñar."
-    val normalized = PhoneCommandParser.normalize(text)
-    if (normalized in PhraseTeaching.controls || PhraseVoiceCommands.parse(text, parser) != null || RouteFollowUp.parse(text, agent()) != null)
-      return "«$text» es una orden de control de Insto: no se aprende."
-    RequestSafetyPolicy.refusal(text)?.let {
-      return "«$text» es una prohibición, una condición, una hipótesis o una cita. Eso no se aprende: Insto lo sigue respetando así."
-    }
-    if (ConversationSession.splitSteps(text).size != 1) return "«$text» tiene varios pasos. Enseñá un pedido de un solo paso."
-    if (DestinationCues.explicit(text, agent()) != null)
-      return "«$text» ya dice a dónde va. Un destino dicho en el pedido siempre gana; no hace falta enseñarlo."
+    (ExplicitAssociations.check(text, parser, agent()) as? ExplicitAssociations.Check.Unusable)?.let { return it.message }
     return when (draft.target) {
       LearningTarget.INSTO -> validateInternal(draft)
       else -> validateExternal(draft)
@@ -239,22 +231,15 @@ class RoutingLearningCoordinator(
     val command = draft.command ?: return "Elegí qué tiene que hacer Insto."
     if (!LearnedPhraseStore.allowsManual(command)) return "Esa acción no se puede asociar a un pedido. Las llamadas, los " +
       "mensajes, los archivos y los cambios de calendario siempre se piden completos."
-    internalKey(draft.text) ?: return "Ese pedido no se puede aprender: tiene que ser de un solo paso, sin condiciones ni citas."
-    val local = parser.parse(draft.text)
-    if (local is PhoneRoute.Local && local.command == command) return "Insto ya lo resuelve así: ${PhoneCommandCodec.summary(command)}."
-    when (val meaning = SemanticCommandGuard.check(draft.text, listOf(command), java.util.Calendar.getInstance(), grounded = false)) {
-      SemanticCommandGuard.Verdict.Accepted -> Unit
-      is SemanticCommandGuard.Verdict.Rejected -> return "El pedido incluye datos que esa acción no conserva. " +
-        meaning.reason.substringBefore(" No se ejecut")
-      is SemanticCommandGuard.Verdict.NeedsClarification -> return "El pedido tiene una hora ambigua. Elegí una acción sin hora o una hora completa."
-    }
     if (draft.scope == Scope.STRUCTURE && structureOfInternal(draft.text, command) == null)
-      return "Este pedido no tiene una estructura segura para generalizar. Guardalo solo con estas palabras."
+      return "Para generalizar, Insto necesita una orden de un solo paso con un valor que cambie (por ejemplo «bajá la música " +
+        "al 30»); estas palabras no lo tienen. Guardalas como «Solo esta frase»."
     return null
   }
 
   private fun validateExternal(draft: Draft): String? {
-    DestinationPreferences.key(draft.text) ?: return "Ese pedido es demasiado corto o demasiado largo para recordarlo."
+    if (draft.scope == Scope.EXACT) DestinationPreferences.exactKey(draft.text)
+      ?: return "Insto guarda destinos para pedidos de hasta ${DestinationPreferences.EXACT_LIMIT} caracteres. Acortalo."
     if (draft.scope == Scope.STRUCTURE) {
       DestinationPreferences.template(draft.text) ?: return "Este pedido no tiene una estructura segura (por ejemplo «revisá los " +
         "PR de …»). Guardalo solo con estas palabras."
@@ -277,7 +262,7 @@ class RoutingLearningCoordinator(
       notes += "«${it.label}» sigue yendo a ${LearningTarget.of(it.destination).label(agent())} para otros pedidos; este queda en Insto."
     }
     val structure = if (draft.scope == Scope.STRUCTURE) structureOfInternal(draft.text, command) else null
-    if (parser.parse(draft.text) is PhoneRoute.Local) notes += "Antes Insto lo leía de otra forma: esta corrección tiene prioridad."
+    notes += ExplicitAssociations.notes(draft.text, command, parser)
     return Preview.Ready("«${draft.text.trim()}» → Insto: ${PhoneCommandCodec.summary(command)}", structure, replaces.distinct(), notes)
   }
 
@@ -336,11 +321,12 @@ class RoutingLearningCoordinator(
       touched.forEach { (phrase, entry) -> phrases.restore(phrase, entry) }
     }.isSuccess
 
-  private fun internalKey(text: String): String? = LearnedPhraseStore.correctionKey(InterpretationRequest(text))
+  private fun internalKey(text: String): String? = ExplicitAssociations.key(text)
 
   /** «bajá la música al {número}» for a phrase whose value can change; null when there is no safe structure. */
   private fun structureOfInternal(text: String, command: PhoneCommand): String? {
     val key = internalKey(text) ?: return null
+    // Generalization keeps its own, stricter rule: an exact association never needs it.
     if (LearnedPhraseStore.key(InterpretationRequest(text)) != key) return null
     return LearnedPhraseIndex.templateOf(LearnedPhraseIndex.Item(key, command, true))?.let { LearnedPhraseIndex.describe(it, text) }
   }

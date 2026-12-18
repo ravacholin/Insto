@@ -97,31 +97,50 @@ class RoutingLearningCoordinatorTest {
     assertEquals(1, phrases.entries().size)
   }
 
-  @Test fun questionsCanBeCorrectedButNotHypothesesNegationsOrConditions() = runTest {
+  @Test fun anyFormOfWordsCanBeAssociatedAndThePreviewSaysHowInstoReadsIt() = runTest {
     saved(Draft("¿Cuándo termina el temporizador?", LearningTarget.INSTO, PhoneCommand.TimerControl(com.example.phone.TimerOp.STATUS)))
     assertNotNull(correction("cuando termina el temporizador"))
-    for (text in listOf("No prendas la linterna del pasillo", "Si llego tarde, prendé la linterna", "Suponete que prendo la linterna")) {
+    for (text in listOf("No prendas la linterna del pasillo", "Si llego tarde, prendé la linterna", "Suponete que prendo la linterna",
+      "Prendé la linterna y poné música", "Preguntale a ChatGPT por el viaje", "Prendé la linterna", "SMN", "Hola")) {
       val preview = learning.preview(Draft(text, LearningTarget.INSTO, torchOn))
-      assertTrue(text, preview is Preview.Invalid)
-      assertTrue(text, learning.save(Draft(text, LearningTarget.CHATGPT)) is Outcome.Failed)
+      assertTrue("$text: $preview", preview is Preview.Ready)
+      saved(Draft(text, LearningTarget.INSTO, torchOn))
+      assertEquals(text, LearnedCorrection.Internal(torchOn), correction(text))
     }
+    val condition = learning.preview(Draft("Si llego tarde, prendé la linterna", LearningTarget.INSTO, torchOn)) as Preview.Ready
+    assertTrue(condition.notes.toString(), condition.notes.any { it.contains("no espera ese momento ni comprueba la condición") })
+    val steps = learning.preview(Draft("Prendé la linterna y poné música", LearningTarget.INSTO, torchOn)) as Preview.Ready
+    assertTrue(steps.notes.toString(), steps.notes.any { it.contains("una asociación hace una sola acción") })
   }
 
   @Test fun whatIsNeverLearned() = runTest {
     val refused = listOf(
-      Draft("Preguntale a ChatGPT por el viaje", LearningTarget.DOT),
-      Draft("Prendé la linterna y poné música", LearningTarget.INSTO, torchOn),
       Draft("Iluminá el pasillo", LearningTarget.INSTO, null),
       Draft("Llamá a Ana ahora", LearningTarget.INSTO, PhoneCommand.Dial("123")),
       Draft("cancelá", LearningTarget.CHATGPT),
       Draft("Eso era para ChatGPT", LearningTarget.CHATGPT),
-      Draft("Prendé la linterna", LearningTarget.INSTO, torchOn),
-      Draft("Hola", LearningTarget.CHATGPT),
+      Draft("¿?", LearningTarget.CHATGPT),
     )
     for (draft in refused) assertTrue(draft.toString(), learning.save(draft) is Outcome.Failed)
     assertTrue(phrases.entries().isEmpty())
     assertTrue(destinations.entries().isEmpty())
     assertTrue("nothing leaves Aprendizaje", resolved.isEmpty())
+  }
+
+  @Test fun theRefusalNamesTheConcreteReasonNeverTheShapeOfTheWords() = runTest {
+    val control = learning.preview(Draft("cancelá", LearningTarget.INSTO, torchOn)) as Preview.Invalid
+    assertTrue(control.message, control.message.contains("confirmar, cancelar o seguir"))
+    val action = learning.preview(Draft("Llamá a Ana ahora", LearningTarget.INSTO, PhoneCommand.Dial("123"))) as Preview.Invalid
+    assertTrue(action.message, action.message.contains("llamadas"))
+    for (message in listOf(control.message, action.message))
+      assertFalse(message, message.contains("un solo paso") || message.contains("sin condiciones"))
+  }
+
+  @Test fun oneWordAndQuestionsAlsoGoToChatGptOrTheAgent() = runTest {
+    saved(Draft("SMN", LearningTarget.CHATGPT))
+    assertEquals(LearnedCorrection.External(Destination.CHATGPT), correction("smn"))
+    saved(Draft("¿Cuándo juega Boca?", LearningTarget.DOT))
+    assertEquals(LearnedCorrection.External(Destination.DOT), correction("Cuándo juega Boca"))
   }
 
   @Test fun aFailedWriteLeavesEverythingAsItWas() = runTest {

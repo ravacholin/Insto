@@ -167,7 +167,9 @@ class LearnedPhraseStoreTest {
     assertEquals("prendé la linterna", entry.target)
     store.learn(request("luz"), PhoneCommand.Volume(VolumeOp.UP), true, PhoneActionResult("Listo."))
     assertEquals(torch, store.lookup(request("luz")))
-    assertFalse(store.teach("no prendas la luz", torch))
+    // An exact association is the person's choice whatever its form (docs/APRENDIZAJE.md, «Asociaciones exactas»).
+    assertTrue(store.teach("no prendas la luz", torch))
+    assertFalse("only its normalized words are a key", store.teach("No prendas la luz!", torch))
     // A negation is not a prohibition: «no veo nada» may turn the torch on if the person teaches it.
     assertTrue(store.teach("no veo nada", torch))
     assertFalse(store.teach("llamá a mamá", PhoneCommand.Dial("123")))
@@ -228,7 +230,8 @@ class LearnedPhraseStoreTest {
     assertEquals(torch, target.lookup(request("luz")))
     assertEquals("com.ejemplo.app", (target.lookup(request("quiero entrar al reproductor")) as PhoneCommand.OpenApp).packageName)
     assertEquals(LearnedPhraseStore.Source.MANUAL, target.uiSettings.first().entries.first { it.phrase == "luz" }.source)
-    val dangerous = json.replace("\"luz\"", "\"no prendas la luz\"")
+    // A phrase that is not its own normalized key was not written by Insto: the whole file is refused.
+    val dangerous = json.replace("\"luz\"", "\"Luz!\"")
     for (bad in listOf("[]", "{}", dangerous)) {
       try { target.import(bad); fail(bad) } catch (_: IllegalArgumentException) { }
     }

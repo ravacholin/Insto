@@ -118,8 +118,10 @@ class FloatingLearnedPhrasesTest {
       vm.updateFloatingText("Cuando diga subí el volumen, bajá el volumen")
       vm.sendFloatingText { fail("Se envió a Instinct") }
       runCurrent()
-      assertTrue(vm.floatingAssistant.value.error.orEmpty().startsWith("Insto ya entiende"))
-      assertNull(store.lookup(InterpretationRequest("subí el volumen")))
+      // The person decides what the words mean, even words Insto already reads: it says so, and the association wins.
+      val status = vm.floatingAssistant.value.status.orEmpty()
+      assertTrue(status, status.startsWith("Aprendí «subi el volumen»") && status.contains("La asociación tiene prioridad"))
+      assertEquals(command, store.lookupCorrection(InterpretationRequest("Subí el volumen")))
     } finally {
       vm.dismissFloatingAssistant()
       resetMainForTest()

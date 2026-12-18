@@ -392,13 +392,20 @@ private fun PhraseEditorDialog(
         }
         when (val state = check) {
           is PhraseTeaching.Phrase.Invalid -> Text(state.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-          is PhraseTeaching.Phrase.Valid -> if (state.replaces) SettingsDescription("Ya existe esa frase. Se reemplaza su acción.")
+          is PhraseTeaching.Phrase.Valid -> {
+            if (state.replaces) SettingsDescription("Ya existe esa frase. Se reemplaza su acción por la elegida.")
+            // How Insto reads the words without the association: informative, never a refusal.
+            state.notes.forEach { SettingsDescription(it) }
+          }
           null -> if (phrase.isNotBlank() && command != null) SettingsDescription("Revisando…")
         }
         val valid = check as? PhraseTeaching.Phrase.Valid
         val chosen = command
+        // Generalizing to other values keeps its own, stricter rule (LearnedPhraseStore.generalizable).
         val template = if (valid != null && chosen != null) remember(valid.key, chosen) {
-          com.example.phone.LearnedPhraseIndex.templateOf(com.example.phone.LearnedPhraseIndex.Item(valid.key, chosen, true))
+          com.example.phone.LearnedPhraseIndex.Item(valid.key, chosen, true)
+            .takeIf { LearnedPhraseStore.key(com.example.phone.InterpretationRequest(valid.key)) == valid.key }
+            ?.let(com.example.phone.LearnedPhraseIndex::templateOf)
         } else null
         if (template != null) {
           Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

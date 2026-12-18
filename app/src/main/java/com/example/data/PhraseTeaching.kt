@@ -1,23 +1,16 @@
 package com.example.data
 
-import com.example.phone.DecisionClassifier
-import com.example.phone.GeminiCoordinator
-import com.example.phone.HybridPhoneRouter
-import com.example.phone.InterpretationRequest
-import com.example.phone.InterpretationResult
 import com.example.phone.PhoneCommand
 import com.example.phone.PhoneCommandCodec
 import com.example.phone.PhoneCommandParser
 import com.example.phone.PhoneRoute
-import com.example.phone.SemanticCommandGuard
-import com.example.phone.StructuredCommandExtractor
 
 /**
  * Checks what a user teaches explicitly: «cuando diga luz, prendé la linterna».
  *
  * The action always comes from a request the local parser already understands, so a taught phrase can never
- * do more than the full request would. The phrase must reach the learned-phrase lookup: a phrase the parser
- * already understands, a question or a control word would never use the saved action.
+ * do more than the full request would. The phrase follows [ExplicitAssociations]: any form of words is valid, and the
+ * association is resolved locally before Insto's own reading. Only a technical reason refuses it.
  */
 object PhraseTeaching {
   sealed interface Target {
@@ -26,8 +19,11 @@ object PhraseTeaching {
   }
 
   sealed interface Phrase {
-    /** [key] is the normalized form the store saves. [replaces] is true when another entry already uses it. */
-    data class Valid(val key: String, val replaces: Boolean = false) : Phrase
+    /**
+     * [key] is the normalized form the store saves. [replaces] is true when another entry already uses it. [notes]
+     * say how Insto reads the words without the association ([ExplicitAssociations.notes]); they never block saving.
+     */
+    data class Valid(val key: String, val replaces: Boolean = false, val notes: List<String> = emptyList()) : Phrase
     data class Invalid(val message: String) : Phrase
   }
 
@@ -56,60 +52,16 @@ object PhraseTeaching {
     return Target.Valid(command, PhoneCommandCodec.summary(command))
   }
 
-  /**
-   * [existing] are the phrases already saved. [editing] is the phrase being edited, which may keep its text.
-   * The check runs the same coordinator path a request takes, without network, so a valid phrase is reachable.
-   */
+  /** [existing] are the phrases already saved. [editing] is the phrase being edited, which may keep its text. */
   suspend fun checkPhrase(
     phrase: String,
     command: PhoneCommand,
     existing: Collection<String> = emptyList(),
     editing: String? = null,
     parser: PhoneCommandParser = PhoneCommandParser(),
-  ): Phrase {
-    val text = phrase.trim()
-    if (text.isEmpty()) return Phrase.Invalid("Escribí la frase que vas a decir.")
-    val normalized = PhoneCommandParser.normalize(text)
-    if (normalized in controls || PhraseVoiceCommands.parse(text) != null)
-      return Phrase.Invalid("«$text» es una orden de control de Insto. Elegí otra frase.")
-    val key = LearnedPhraseStore.key(InterpretationRequest(text)) ?: return Phrase.Invalid(
-      "Usá una frase de un solo paso, sin preguntas, prohibiciones ni condiciones como «si» o «cuando».",
-    )
-    when (val local = parser.parse(text)) {
-      is PhoneRoute.Local -> return Phrase.Invalid(
-        "Insto ya entiende «$text»: ${PhoneCommandCodec.summary(local.command)}. No hace falta enseñársela.",
-      )
-      is PhoneRoute.Clarify -> return Phrase.Invalid("Insto ya reconoce «$text» como un pedido propio. Elegí otra frase.")
-      is PhoneRoute.Unsupported -> if (!local.recoverable) return Phrase.Invalid(
-        "Insto reconoce «$text» como un pedido que no puede usar como frase. Elegí otra.",
-      )
-      else -> Unit
-    }
-    if (parser.chatGptSearchQuery(text) != null)
-      return Phrase.Invalid("Insto manda «$text» a una búsqueda. Elegí una frase que no empiece como una búsqueda.")
-    when (val meaning = SemanticCommandGuard.check(text, listOf(command), java.util.Calendar.getInstance(), grounded = false)) {
-      SemanticCommandGuard.Verdict.Accepted -> Unit
-      is SemanticCommandGuard.Verdict.Rejected -> return Phrase.Invalid(
-        "«$text» incluye datos que la acción elegida no conserva. ${meaning.reason.substringBefore(" No se ejecut")}")
-      is SemanticCommandGuard.Verdict.NeedsClarification -> return Phrase.Invalid(
-        "«$text» tiene una hora ambigua. Indicá el período, por ejemplo «de la mañana», o una hora como 17:30.")
-    }
-    if (!reachesLookup(text, command, parser)) return Phrase.Invalid(
-      "Insto interpreta «$text» como una consulta para ${com.example.phone.AgentIdentity.current}. Elegí una frase más corta y directa.",
-    )
-    return Phrase.Valid(key, replaces = key != editing && key in existing)
-  }
-
-  private suspend fun reachesLookup(text: String, command: PhoneCommand, parser: PhoneCommandParser): Boolean {
-    val offline = GeminiCoordinator(
-      HybridPhoneRouter({ false }, DecisionClassifier { error("Sin red al validar frases") }),
-      StructuredCommandExtractor { error("Sin red al validar frases") },
-      lookupLearnedPhrase = { command },
-    )
-    val request = InterpretationRequest(text)
-    val result = try { offline.interpret(request, parser.parse(text)) }
-      catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-      catch (_: Exception) { return false }
-    return result == InterpretationResult.Direct(command, learned = true)
+  ): Phrase = when (val checked = ExplicitAssociations.check(phrase, parser)) {
+    is ExplicitAssociations.Check.Unusable -> Phrase.Invalid(checked.message)
+    is ExplicitAssociations.Check.Usable -> Phrase.Valid(checked.key, replaces = checked.key != editing && checked.key in existing,
+      notes = ExplicitAssociations.notes(phrase, command, parser))
   }
 }

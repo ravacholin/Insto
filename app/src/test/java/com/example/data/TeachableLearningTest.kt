@@ -129,7 +129,7 @@ class TeachableLearningTest {
 
   @Test fun aTaughtOmniremotePhraseIsReachableOfflineAndAppliedWithoutAI() = runTest {
     val text = "Pausá la compu"
-    assertEquals(PhraseTeaching.Phrase.Valid(key(text)), PhraseTeaching.checkPhrase(text, spotify))
+    assertEquals(key(text), (PhraseTeaching.checkPhrase(text, spotify) as PhraseTeaching.Phrase.Valid).key)
     store.teach(key(text), spotify)
     var providerCalls = 0
     val coordinator = GeminiCoordinator(HybridPhoneRouter({ true }, DecisionClassifier { providerCalls++; error("no AI") }),
