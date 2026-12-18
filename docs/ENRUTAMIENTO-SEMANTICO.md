@@ -344,7 +344,8 @@ fin), escrituras, si Enviar se encontró por posición, cuántas miradas encontr
 alguna no, qué ventanas listaba Android (tipo, paquete, foco, capa), y la estructura de la última pantalla vista
 (`ChatGptComposer.describe`: campos y controles con clic, sus ids, banderas y posiciones). Nunca la consulta ni la
 conversación: un campo muestra solo su largo y si es la consulta, y una etiqueta solo si es corta y no es parte de la
-consulta. En Ajustes → Agente → Enrutamiento automático aparece «Último intento en ChatGPT» y **Compartir
+consulta. En Ajustes → Agente → Enrutamiento automático aparece siempre el estado (último intento o ninguno, y si la
+accesibilidad de Insto está conectada) y **Compartir
 diagnóstico**, que abre el menú de compartir de Android: Insto no lo envía a ningún lado.
 
 **Búsqueda.** «Buscá en ChatGPT…» sigue abriendo el enlace de búsqueda (`ChatGptDelivery.searchIntent`) sin envío

@@ -60,21 +60,22 @@ internal fun DestinationRoutingSettingsSection(agent: String) {
     chatGptSettings.setAutoSendText(it)
   }, "Con la accesibilidad de Insto, la consulta se envía sola en ChatGPT: no hace falta tocar Enviar. Si Insto no " +
     "reconoce la pantalla de ChatGPT, la deja escrita para que la envíes vos. Las capturas siguen su propio ajuste.")
+  // Always shown: before any attempt it says why there is none (the accessibility service, most often).
   val traces = remember(context) { com.example.assist.ChatGptTraceStore(context) }
   val lastAttempt = remember(traces) { traces.outcome() }
-  if (lastAttempt != null) {
-    SettingsDescription("Último intento en ChatGPT: $lastAttempt. El diagnóstico describe la pantalla de ChatGPT sin " +
-      "tus textos, para revisar por qué no se envió.")
-    TextButton(onClick = {
-      val report = traces.read() ?: return@TextButton
-      val share = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
-        .putExtra(android.content.Intent.EXTRA_TEXT, report)
-      runCatching {
-        context.startActivity(android.content.Intent.createChooser(share, "Compartir diagnóstico")
-          .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-      }
-    }, modifier = Modifier.heightIn(min = 48.dp).testTag("chatgpt_trace_share")) { Text("Compartir diagnóstico") }
-  }
+  val serviceConnected = com.example.assist.PingAutoSendAccessibilityService.isConnected()
+  SettingsDescription((if (lastAttempt != null) "Último intento en ChatGPT: $lastAttempt. " else
+    "Todavía no hay intentos de envío en ChatGPT registrados. ") +
+    "Accesibilidad de Insto: ${if (serviceConnected) "conectada" else "desconectada (sin ella no se envía solo)"}. " +
+    "El diagnóstico no incluye tus textos.")
+  TextButton(onClick = {
+    val share = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+      .putExtra(android.content.Intent.EXTRA_TEXT, traces.report(serviceConnected))
+    runCatching {
+      context.startActivity(android.content.Intent.createChooser(share, "Compartir diagnóstico")
+        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+  }, modifier = Modifier.heightIn(min = 48.dp).testTag("chatgpt_trace_share")) { Text("Compartir diagnóstico") }
   Text("Destinos aprendidos", style = MaterialTheme.typography.titleMedium)
   if (learned.isEmpty()) SettingsDescription("Todavía no hay. Si corregís varias veces el destino de un mismo pedido, " +
     "Insto te ofrece recordarlo. Nunca reemplaza una orden explícita ni una del teléfono.")

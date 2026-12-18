@@ -40,11 +40,11 @@ internal object ChatGptDelivery {
       runCatching(undo)
       return Launch.FAILED
     }
-    if (handoff != null && !PingAutoSendAccessibilityService.startChatGptHandoff(handoff.id)) {
-      ChatGptHandoff.end(handoff.id)
+    val started = handoff != null && PingAutoSendAccessibilityService.startChatGptHandoff(handoff.id)
+    if (!started) {
+      handoff?.let { ChatGptHandoff.end(it.id) }
       ChatGptSendDiagnostics.serviceOff()
-    } else if (handoff == null) {
-      ChatGptSendDiagnostics.serviceOff()
+      runCatching { ChatGptTraceStore(context).serviceOff(requiresImage, autoSend) }
     }
     return Launch.HANDED_OFF
   }
