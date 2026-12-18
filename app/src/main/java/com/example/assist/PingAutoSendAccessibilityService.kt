@@ -91,6 +91,11 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   @Volatile private var checkingScreenshot: String? = null
   private var screenshotPermission: Boolean? = null
+  /**
+   * Modo bancario: this instance quieted down and asked Android to disable it ([pauseForBankingMode]). From then on it
+   * reads no event, holds no key, shows no pill and starts no automation until the system unbinds it.
+   */
+  @Volatile private var bankingPause = false
 
   override fun onServiceConnected() {
     super.onServiceConnected()
@@ -107,10 +112,51 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
     screenshotPermission = canTakeScreenshot()
     connectedRef = java.lang.ref.WeakReference(this)
+    // Modo bancario: a connection confirms the reactivation and ends the pause (its alarm and notification). Whatever
+    // was armed before the pause is dropped, never run now; the pill follows the preferences, which the pause never changed.
+    val endedPause = runCatching { com.example.banking.BankingModeAndroid.manager(this).onServiceConnected() }.getOrDefault(false)
+    if (endedPause) {
+      AutoSendCoordinator.disarm()
+      chatGpt.stop()
+    }
+  }
+
+  /**
+   * Modo bancario (main thread): the same releases as [onInterrupt] and [onDestroy] (polls, the held volume key, the
+   * WhatsApp window, the ChatGPT handoff, the posted checks and gestures' follow-ups, the pending capture and the pill),
+   * then [disableSelf]. Sends already dispatched are not repeated, and deliveries owned elsewhere (the outbox, the
+   * agent) are not touched. False when Android refused the call: the service then goes on as before.
+   */
+  private fun pauseForBankingMode(): Boolean {
+    bankingPause = true
+    autoSendPoll?.let { mainHandler.removeCallbacks(it) }
+    autoSendPoll = null
+    pollingRequestId = -1L
+    textAttempt = null
+    shareAttempt = null
+    volumeHoldRunnable?.let { mainHandler.removeCallbacks(it) }
+    volumeHoldRunnable = null
+    volumeHoldTriggered = false
+    HotkeyHoldTracker.reset()
+    AutoSendCoordinator.disarm()
+    chatGpt.stop()
+    fullscreenCheck?.let { mainHandler.removeCallbacks(it) }
+    fullscreenCheck = null
+    mainHandler.removeCallbacksAndMessages(null)
+    checkingScreenshot = null
+    ScreenCapture.clear()
+    removeFloatingPill(animate = false)
+    val called = runCatching { disableSelf(); true }.getOrDefault(false)
+    if (!called) {
+      bankingPause = false
+      syncFloatingPillVisibility()
+    }
+    return called
   }
 
   override fun onAccessibilityEvent(event: AccessibilityEvent?) {
     com.example.phone.LocalCounters.add(com.example.phone.LocalCounters.Key.ACCESSIBILITY_EVENTS)
+    if (bankingPause) return
     val type = event?.eventType ?: return
     val windowChange = type == AccessibilityEvent.TYPE_WINDOWS_CHANGED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
     if (windowChange) scheduleFullscreenCheck()
@@ -221,6 +267,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   private fun schedulePoll(poll: Runnable, delay: Long) {
     mainHandler.removeCallbacks(poll)
+    if (bankingPause) return
     nextPollAt = SystemClock.uptimeMillis() + delay
     mainHandler.postDelayed(poll, delay)
   }
@@ -347,6 +394,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   private fun confirmTextSubmitted(pkg: String, request: Long, text: String, phone: String,
     name: String?, boomerang: Boolean, returnPkg: String?) {
+    if (bankingPause) return
     val deadline = SystemClock.elapsedRealtime() + 3_000
     val check = object : Runnable {
       override fun run() {
@@ -377,7 +425,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   override fun onKeyEvent(event: KeyEvent?): Boolean {
-    if (event == null) return super.onKeyEvent(event)
+    if (event == null || bankingPause) return super.onKeyEvent(event)
     // Observe only (never consume): lets the assist hotkey tell a tap from a hold.
     HotkeyHoldTracker.onKeyEvent(event)
     val trigger = cachedPrefs.volumeKeyTrigger
@@ -670,6 +718,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
   private fun confirmShareSubmitted(pkg: String, request: Long, phone: String, name: String?, boomerang: Boolean,
     returnPkg: String?, imageCaption: String?) {
+    if (bankingPause) return
     val deadline = SystemClock.elapsedRealtime() + 3_000
     val check = object : Runnable {
       override fun run() {
@@ -828,6 +877,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   private fun scheduleBoomerangReturn(returnPkg: String?) {
+    if (bankingPause) return
     mainHandler.postDelayed(
       {
         if (returnPkg != null) {
@@ -848,6 +898,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   }
 
   private fun syncFloatingPillVisibility() {
+    if (bankingPause) { removeFloatingPill(animate = false); return }
     val prefs = cachedPrefs
     val shouldShow =
       when (prefs.floatingPillMode) {
@@ -1295,7 +1346,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
           onOpened()
         }
       }
-      val service = connectedInstance
+      val service = connectedInstance?.takeUnless { it.bankingPause }
       if (capture && service?.screenshotPermission == true &&
         service.checkingScreenshot == null && ScreenCapture.waiting(id) && !ScreenCapture.panelVisible &&
         ScreenCapture.unlocked(context)) {
@@ -1306,7 +1357,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     }
 
     fun requestTextSend(pkg: String, request: Long) {
-      val service = connectedInstance ?: return
+      val service = connectedInstance?.takeUnless { it.bankingPause } ?: return
       service.mainHandler.post {
         if (AutoSendCoordinator.isArmedFor(pkg) && AutoSendCoordinator.requestId == request) {
           service.scheduleTextSendPoll(pkg, request)
@@ -1329,7 +1380,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
     }
 
     fun requestShareSend(pkg: String, request: Long) {
-      val service = connectedInstance ?: return
+      val service = connectedInstance?.takeUnless { it.bankingPause } ?: return
       service.mainHandler.post {
         if (AutoSendCoordinator.isArmedFor(pkg) && AutoSendCoordinator.requestId == request) {
           service.scheduleShareSendPoll(pkg, request)
@@ -1339,8 +1390,18 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
     /** Starts the ChatGPT handoff [id] ([ChatGptHandoff]); false without a connected service. */
     fun startChatGptHandoff(id: Long): Boolean {
-      val service = connectedInstance ?: return false
+      val service = connectedInstance?.takeUnless { it.bankingPause } ?: return false
       service.mainHandler.post { if (ChatGptHandoff.pending?.id == id) service.chatGpt.start(id) }
+      return true
+    }
+
+    /**
+     * Modo bancario: the connected instance quiets down and calls [disableSelf] on its own thread; [done] gets whether
+     * the call was made. False without a connected instance (or one already pausing): [done] is not called.
+     */
+    fun enterBankingPause(done: (Boolean) -> Unit): Boolean {
+      val service = connectedInstance?.takeUnless { it.bankingPause } ?: return false
+      service.mainHandler.post { done(service.pauseForBankingMode()) }
       return true
     }
 

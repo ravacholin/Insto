@@ -135,6 +135,15 @@ class AssistActivity : ComponentActivity() {
   /** A send, a handoff to another window or the toast of a completion: finish now, with the theme's transition. */
   private fun finishPanel() = closer.finishNow()
 
+  /**
+   * Modo bancario, before the service is disabled: the pill leaves now, letting go of the session as the person's
+   * close does (the microphone, the capture, the request on screen); work already delivered keeps its own course.
+   */
+  private val bankingReleaser = com.example.banking.BankingReleaser {
+    if (!handingOff) viewModel.dismissFloatingAssistant()
+    finishPanel()
+  }
+
   private fun finishWindow(ownExit: Boolean) {
     // Only after the panel's own exit: the system's closing animation would play on top of it. Elsewhere the theme's.
     // A handoff to Inicio too: the panel already stretched to the whole screen, and Inicio takes it as it is.
@@ -265,6 +274,7 @@ class AssistActivity : ComponentActivity() {
       getSystemService(PowerManager::class.java)?.isInteractive == true
     super.onCreate(savedInstanceState)
     ownerId = savedInstanceState?.getString(AssistantSession.OWNER_STATE) ?: java.util.UUID.randomUUID().toString()
+    com.example.banking.BankingModeAndroid.manager(this).addReleaser(bankingReleaser)
     // La app es siempre oscura: íconos claros en las barras aunque el sistema esté en modo claro.
     enableEdgeToEdge(
       statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -660,6 +670,7 @@ class AssistActivity : ComponentActivity() {
   }
 
   override fun onDestroy() {
+    com.example.banking.BankingModeAndroid.manager(this).removeReleaser(bankingReleaser)
     if (screenOffRegistered) unregisterReceiver(screenOff)
     if (isFinishing && !handingOff) viewModel.clearScreenshot()
     // 1.63.0: the panel ending lets go of the session as its own view model's end always did ([MainViewModel.onCleared]);

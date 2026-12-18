@@ -1088,6 +1088,8 @@ private fun OverlayHeader(
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
       }
+      // Modo bancario: pauses Insto's accessibility service; the same key and state as Insto Main's.
+      com.example.ui.BankingModeButton(quiet = quiet, testTag = "overlay_banking_button")
       if (onExpand != null) IconButton(onClick = onExpand, modifier = Modifier.testTag("overlay_expand_button")) {
         Icon(Icons.Filled.OpenInFull, stringResource(R.string.overlay_open_home), tint = quiet, modifier = Modifier.size(18.dp))
       }

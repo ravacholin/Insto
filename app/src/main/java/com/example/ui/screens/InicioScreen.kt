@@ -474,6 +474,8 @@ private fun InicioTopBar(
         else IconButton(onClick = onSearch, modifier = Modifier.testTag("inicio_search")) {
           InstoGlyphs.Search("Buscar", tint = InicioInk.secondary)
         }
+        // Modo bancario: the pill's money key, on the same manager and state.
+        if (!searching) com.example.ui.BankingModeButton(quiet = InicioInk.secondary, testTag = "inicio_banking_button")
         IconButton(onClick = onSettings, modifier = Modifier.testTag("inicio_settings")) {
           InstoGlyphs.Settings("Ajustes", tint = InicioInk.secondary)
         }
