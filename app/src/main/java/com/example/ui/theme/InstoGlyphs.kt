@@ -77,6 +77,20 @@ object InstoGlyphs {
       drawLine(color, Offset(3f * u, 10f * u), Offset(17f * u, 10f * u), strokeWidth = stroke.width, cap = StrokeCap.Butt)
     }
 
+  /**
+   * Modo bancario: a banknote, a 16 × 10 rectangle with a ring at its centre and a short stroke at each end, on the
+   * same grid and stroke as the gear beside it.
+   */
+  @Composable
+  fun Money(contentDescription: String?, modifier: Modifier = Modifier, tint: Color = Color.Unspecified, size: Dp = Grid) =
+    Glyph(contentDescription, tint, size, modifier) { stroke, color ->
+      val u = this.size.width / 20f
+      drawRect(color, topLeft = Offset(2f * u, 5f * u), size = androidx.compose.ui.geometry.Size(16f * u, 10f * u), style = stroke)
+      drawCircle(color, radius = 2.5f * u, center = Offset(10f * u, 10f * u), style = stroke)
+      drawLine(color, Offset(5f * u, 10f * u), Offset(6f * u, 10f * u), strokeWidth = stroke.width, cap = StrokeCap.Butt)
+      drawLine(color, Offset(14f * u, 10f * u), Offset(15f * u, 10f * u), strokeWidth = stroke.width, cap = StrokeCap.Butt)
+    }
+
   /** ↗, which JetBrains Mono lacks: «sent to the app». Usually decorative, sized to the text it goes with. */
   @Composable
   fun ArrowUpRight(contentDescription: String?, modifier: Modifier = Modifier, tint: Color = Color.Unspecified, size: Dp = Grid) =

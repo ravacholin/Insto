@@ -122,7 +122,16 @@ class MainActivity : ComponentActivity() {
     super.onStop()
   }
 
+  /**
+   * Modo bancario, before the service is disabled: Insto Main stays, but its session lets go of the microphone, the
+   * capture and the request on screen, as a close does. Deliveries already handed off keep their own course.
+   */
+  private val bankingReleaser = com.example.banking.BankingReleaser {
+    viewModel.dismissFloatingAssistant(endOperationalContext = false)
+  }
+
   override fun onDestroy() {
+    com.example.banking.BankingModeAndroid.manager(this).removeReleaser(bankingReleaser)
     // Inicio leaving lets go of the session; the last surface to let go ends it ([MainViewModel.onCleared]). When the
     // pill still holds it but is not on screen, the same release is made here, as a closed panel always did.
     val shared = session
@@ -158,6 +167,7 @@ class MainActivity : ComponentActivity() {
     val splash = installSplashScreen()
     super.onCreate(savedInstanceState)
     ownerId = savedInstanceState?.getString(AssistantSession.OWNER_STATE) ?: java.util.UUID.randomUUID().toString()
+    com.example.banking.BankingModeAndroid.manager(this).addReleaser(bankingReleaser)
     introGate.value = savedInstanceState != null
     splash.setOnExitAnimationListener { provider -> leaveSplash(provider) }
     // La app es siempre oscura: íconos claros en las barras aunque el sistema esté en modo claro.
