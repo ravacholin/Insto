@@ -37,6 +37,8 @@ internal interface ChatGptScreen {
     fun setText(index: Int, text: String): Boolean
     /** ACTION_CLICK on [index]; the result is the framework's own. */
     fun click(index: Int): Boolean
+    /** How the window was read (node counts, depth, limits, input focus), for the diagnosis. No content. */
+    val stats: String? get() = null
   }
 }
 
@@ -66,12 +68,12 @@ internal class AccessibilityChatGptScreen(
     if (!ScreenCapture.unlocked(service)) { lastMiss = "pantalla apagada o bloqueada"; return null }
     val root = chatGptRoot() ?: return null
     lastMiss = null
-    val live = collect(root)
+    val (live, stats) = collect(root)
     val nodes = live.map { node ->
       AccessibilityUiTree.snapshot(node,
         if (node.isEditable || node.className?.endsWith("EditText") == true) Int.MAX_VALUE else textLimit)
     }
-    return LiveWindow(live, nodes)
+    return LiveWindow(live, nodes, stats)
   }
 
   override fun tap(box: UiNode.Box, done: (Boolean) -> Unit): Boolean {
@@ -133,25 +135,52 @@ internal class AccessibilityChatGptScreen(
       flags.ifEmpty { null }, "capa ${window.layer}").joinToString(" ")
   }
 
-  /** Live nodes of one window, bounded as [AccessibilityUiTree]; recycled when the window closes. */
-  private fun collect(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+  /**
+   * Live nodes of one window, recycled when the window closes. Deeper than [AccessibilityUiTree]'s walk: ChatGPT's
+   * Compose tree can hold its composer past depth 28. If the walk still finds no editable field, the field with input
+   * focus (the keyboard's) is looked up directly, and the subtree of its nearest ancestors is added: the composer's card
+   * with Send. Returns the nodes and how the read went.
+   */
+  private fun collect(root: AccessibilityNodeInfo): Pair<List<AccessibilityNodeInfo>, String> {
     val result = mutableListOf<AccessibilityNodeInfo>()
-    fun visit(node: AccessibilityNodeInfo, depth: Int) {
+    var deepest = 0
+    var depthCut = false
+    fun visit(node: AccessibilityNodeInfo, depth: Int, limit: Int, maxDepth: Int) {
       result += node
-      if (result.size >= AccessibilityUiTree.MAX_NODES || depth >= AccessibilityUiTree.MAX_DEPTH) return
+      deepest = maxOf(deepest, depth)
+      if (result.size >= limit) return
+      if (depth >= maxDepth) { if (node.childCount > 0) depthCut = true; return }
       for (i in 0 until node.childCount) {
-        if (result.size >= AccessibilityUiTree.MAX_NODES) return
+        if (result.size >= limit) return
         val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-        visit(child, depth + 1)
+        visit(child, depth + 1, limit, maxDepth)
       }
     }
-    visit(root, 0)
-    return result
+    visit(root, 0, MAX_NODES, MAX_DEPTH)
+    val walked = result.size
+    var focus = "no buscado"
+    if (result.none { it.isEditable }) {
+      val input = runCatching { root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT) }.getOrNull()
+      focus = if (input == null) "sin foco de entrada" else "foco de entrada ${input.className?.toString()?.substringAfterLast('.')}" +
+        (if (input.isEditable) " editable" else "")
+      if (input != null) {
+        var top: AccessibilityNodeInfo = input
+        repeat(ANCESTORS) { top = runCatching { top.parent }.getOrNull() ?: return@repeat }
+        visit(top, 0, result.size + EXTRA_NODES, MAX_DEPTH)
+        if (result.none { it === input }) result += input
+      }
+    }
+    val stats = "nodos ${result.size} (recorrido $walked de $MAX_NODES), profundidad ${deepest}" +
+      (if (depthCut) " (cortada en $MAX_DEPTH)" else "") + ", raíz ${root.className?.toString()?.substringAfterLast('.')} " +
+      "con ${root.childCount} hijos, visibles ${result.count { it.isVisibleToUser }}, editables ${result.count { it.isEditable }}, " +
+      "con clic ${result.count { it.isClickable }}, $focus"
+    return result to stats
   }
 
   private class LiveWindow(
     private val live: List<AccessibilityNodeInfo>,
     override val nodes: List<UiNode>,
+    override val stats: String?,
   ) : ChatGptScreen.Window {
     override fun setText(index: Int, text: String): Boolean = runCatching {
       val args = Bundle().apply { putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text) }
@@ -166,6 +195,10 @@ internal class AccessibilityChatGptScreen(
 
   private companion object {
     const val MIN_TARGET_PX = 8
+    const val MAX_NODES = 1_200
+    const val MAX_DEPTH = 64
+    const val ANCESTORS = 6
+    const val EXTRA_NODES = 300
     const val TAP_MS = 70L
   }
 }

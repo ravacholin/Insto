@@ -110,6 +110,7 @@ class ChatGptHandoffDriverTest {
           return clickWorks
         }
         override fun close() {}
+        override val stats = "nodos ${snapshot.size}, profundidad 3"
       }
     }
 
@@ -548,6 +549,7 @@ class ChatGptHandoffDriverTest {
     assertFalse(text, text.contains(query))
     assertTrue(text, text.contains("Resultado: enviada con el clic de accesibilidad"))
     assertTrue(text, text.contains("← Enviar"))
+    assertTrue(text, text.contains("Lectura de la ventana de ChatGPT: nodos"))
   }
 
   @Test fun `a failed attempt says why in its trace`() {
