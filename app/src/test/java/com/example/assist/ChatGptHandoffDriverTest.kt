@@ -90,6 +90,8 @@ class ChatGptHandoffDriverTest {
       history++
     }
 
+    override val lastMiss: String? get() = if (visible) null else "app com.android.launcher3 foco activa capa 1"
+
     override fun open(textLimit: Int): ChatGptScreen.Window? {
       lastLimit = textLimit
       if (!visible) return null
@@ -555,5 +557,18 @@ class ChatGptHandoffDriverTest {
     clock.advance(ChatGptHandoff.WINDOW_MS + 500)
     assertEquals(ChatGptHandoffDriver.Event.NO_SEND, traces.single().event)
     assertTrue(ChatGptTraceStore.format(traces.single(), "x", "y", "z").contains("no se encontró el botón Enviar habilitado"))
+  }
+
+  @Test fun `a trace of a window never found says which windows Android listed`() {
+    screen.visible = false
+    arm()
+    clock.advance(ChatGptHandoff.WINDOW_MS + 500)
+    val trace = traces.single()
+    assertEquals(ChatGptHandoffDriver.Event.NO_WINDOW, trace.event)
+    assertEquals(0, trace.looksWithWindow)
+    assertTrue(trace.looksWithout > 10)
+    val text = ChatGptTraceStore.format(trace, "x", "y", "z")
+    assertTrue(text, text.contains("Última mirada sin ChatGPT, ventanas: app com.android.launcher3"))
+    assertTrue(text, text.contains("(ChatGPT no estuvo en primer plano)"))
   }
 }
