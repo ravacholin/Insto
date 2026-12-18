@@ -16,6 +16,34 @@ internal class ChatGptTraceStore(context: Context) {
     prefs.edit().putString(KEY_LAST, format(trace, chatGptVersion())).putLong(KEY_AT, System.currentTimeMillis()).apply()
   }
 
+  /** ChatGPT opened without Insto's accessibility service connected: nothing could be written or sent. */
+  fun serviceOff(image: Boolean, autoSend: Boolean) {
+    val report = buildString {
+      appendLine("Insto · último intento de envío en ChatGPT")
+      appendLine(OUTCOME + "la Accesibilidad de Insto no estaba conectada al abrir ChatGPT")
+      appendLine("Tipo: ${if (image) "captura con consulta" else "consulta de texto"} · envío automático: " +
+        if (autoSend) "sí" else "no")
+      append("ChatGPT ${chatGptVersion()} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · " +
+        "${Build.MANUFACTURER} ${Build.MODEL}")
+    }
+    prefs.edit().putString(KEY_LAST, report).putLong(KEY_AT, System.currentTimeMillis()).apply()
+  }
+
+  /**
+   * What «Compartir diagnóstico» shares: the last attempt's report, or, before any, the state that explains why there
+   * is none (the service, ChatGPT's version, the phone).
+   */
+  fun report(serviceConnected: Boolean): String = read()?.let { "$it\nAccesibilidad de Insto ahora: ${state(serviceConnected)}" }
+    ?: buildString {
+      appendLine("Insto · envío en ChatGPT")
+      appendLine(OUTCOME + "todavía no hay intentos registrados")
+      appendLine("Accesibilidad de Insto ahora: ${state(serviceConnected)}")
+      append("ChatGPT ${chatGptVersion()} · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT}) · " +
+        "${Build.MANUFACTURER} ${Build.MODEL}")
+    }
+
+  private fun state(connected: Boolean) = if (connected) "conectada" else "desconectada"
+
   /** The last attempt's report, or null when there was none. */
   fun read(): String? = prefs.getString(KEY_LAST, null)
 
