@@ -24,6 +24,8 @@ internal class ChatGptHandoffDriver(
   private val screen: ChatGptScreen,
   private val scheduler: HandoffScheduler,
   private val report: (Event, latencyMs: Long?) -> Unit = ChatGptSendDiagnostics::record,
+  /** Once per attempt, at its end: how it went and the screen's structure, never a text ([ChatGptTrace]). */
+  private val trace: (ChatGptTrace) -> Unit = {},
 ) {
   /** What happened, for the local counters: never shown as a delivery state, never with content. */
   enum class Event {
@@ -69,6 +71,11 @@ internal class ChatGptHandoffDriver(
     /** Events Insto's own write may cause are not the person's touch until then. */
     var ownActionUntil = 0L
     var waiting: Event = Event.NO_WINDOW
+    /** A Send found only by its place must be in the same place in two looks in a row before it is clicked. */
+    var positional: UiNode.Box? = null
+    var windowAt: Long? = null
+    /** The last look of ChatGPT's window, detached, for the trace at the end. */
+    var lastNodes: List<UiNode> = emptyList()
 
     override fun run() {
       if (attempt !== this) return
@@ -139,7 +146,18 @@ internal class ChatGptHandoffDriver(
   /** Ends the attempt without sending; counted only if this attempt still held the handoff. */
   private fun end(current: Attempt, event: Event) {
     clear(current)
-    if (ChatGptHandoff.end(current.pending.id)) report(event, null)
+    if (ChatGptHandoff.end(current.pending.id)) done(current, event, null)
+  }
+
+  private fun done(current: Attempt, event: Event, latency: Long?) {
+    report(event, latency)
+    val pending = current.pending
+    fun since(at: Long?) = at?.let { it - pending.armedAt }
+    runCatching {
+      trace(ChatGptTrace(event, pending.requiresImage, pending.autoSend, since(current.windowAt), since(current.seenAt),
+        since(current.matchedAt), scheduler.now() - pending.armedAt, current.writes, current.positional != null,
+        ChatGptComposer.describe(current.lastNodes, pending.text)))
+    }
   }
 
   /** One look. Returns the delay of the next one, or null when the attempt is over. */
@@ -153,7 +171,9 @@ internal class ChatGptHandoffDriver(
       if (current.seenAt == null) current.waiting = Event.NO_WINDOW
       return POLL_STARTING_MS
     }
+    if (current.windowAt == null) current.windowAt = now
     window.use {
+      current.lastNodes = window.nodes
       val inspection = ChatGptComposer.inspect(window.nodes, pending.text)
       val composer = inspection.composer ?: run {
         current.waiting = Event.NO_COMPOSER
@@ -200,7 +220,14 @@ internal class ChatGptHandoffDriver(
           val send = inspection.send
           if (send == null || !inspection.readyToSend(pending.requiresImage)) {
             current.waiting = Event.NO_SEND
+            current.positional = null
             return POLL_FAST_MS
+          }
+          if (inspection.sendByPosition) {
+            val place = window.nodes[send].bounds
+            if (current.positional != place) { current.positional = place; return POLL_FAST_MS }
+          } else {
+            current.positional = null
           }
           send(current, window, send, baseline)
           return null
@@ -215,22 +242,23 @@ internal class ChatGptHandoffDriver(
     clear(current)
     if (!ChatGptHandoff.end(pending.id)) return
     val latency = scheduler.now() - pending.armedAt
-    if (window.click(send)) { report(Event.CLICKED, latency); return }
+    if (window.click(send)) { done(current, Event.CLICKED, latency); return }
     val again = screen.open(textLimit(pending))
-    if (again == null) { report(Event.CLICK_FAILED, null); return }
+    if (again == null) { done(current, Event.CLICK_FAILED, null); return }
     again.use {
+      current.lastNodes = again.nodes
       val inspection = ChatGptComposer.inspect(again.nodes, pending.text)
       // The query already left the box: the click did more than it said. No tap.
       if (inspection.composer != null && (inspection.text == ChatGptComposer.Text.EMPTY || inspection.copies > baseline)) {
-        report(Event.ALREADY_SENT, latency); return
+        done(current, Event.ALREADY_SENT, latency); return
       }
       val button = inspection.send
-      if (button == null || !inspection.readyToSend(pending.requiresImage)) { report(Event.CLICK_FAILED, null); return }
+      if (button == null || !inspection.readyToSend(pending.requiresImage)) { done(current, Event.CLICK_FAILED, null); return }
       val dispatched = screen.tap(again.nodes[button].bounds) { completed ->
         // Late: the attempt is over whatever this says; only counted.
         if (!completed) report(Event.GESTURE_CANCELLED, null)
       }
-      report(if (dispatched) Event.GESTURE else Event.CLICK_FAILED, if (dispatched) latency else null)
+      done(current, if (dispatched) Event.GESTURE else Event.CLICK_FAILED, if (dispatched) latency else null)
     }
   }
 
@@ -256,6 +284,24 @@ internal class ChatGptHandoffDriver(
     const val TEXT_MARGIN = 16
   }
 }
+
+/**
+ * How one attempt went, for the person's own diagnosis ([ChatGptTraceStore]): the outcome, the times from the launch
+ * (ChatGPT's window, its composer, the query in the box, the end), the writes, whether Send was found by its place, and
+ * [ChatGptComposer.describe]'s structure of the last look. Never the query, the conversation or an image.
+ */
+internal data class ChatGptTrace(
+  val event: ChatGptHandoffDriver.Event,
+  val image: Boolean,
+  val autoSend: Boolean,
+  val windowMs: Long?,
+  val composerMs: Long?,
+  val matchedMs: Long?,
+  val endMs: Long,
+  val writes: Int,
+  val sendByPosition: Boolean,
+  val screen: List<String>,
+)
 
 /** The driver's [ChatGptHandoffDriver.Event]s as local counters ([LocalCounters]): counts and a latency sum, no text. */
 internal object ChatGptSendDiagnostics {

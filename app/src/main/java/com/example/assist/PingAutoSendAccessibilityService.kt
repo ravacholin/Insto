@@ -61,7 +61,9 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private var shareAttempt: ShareSendAttempt? = null
   /** A query or a screenshot handed to ChatGPT (1.75.0): its own driver, never armed by WhatsApp's coordinator. */
   private val chatGpt by lazy {
-    ChatGptHandoffDriver(AccessibilityChatGptScreen(this, mainHandler), HandlerScheduler(mainHandler))
+    val traces = ChatGptTraceStore(this)
+    ChatGptHandoffDriver(AccessibilityChatGptScreen(this, mainHandler), HandlerScheduler(mainHandler),
+      trace = { traces.save(it) })
   }
 
 

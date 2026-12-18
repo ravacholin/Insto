@@ -120,9 +120,10 @@ class ChatGptComposerTest {
 
   @Test fun `other buttons are never taken for Send`() {
     assertNull(ChatGptComposer.inspect(listOf(root, image, box(query), send("Send feedback")), query).send)
-    // An arrow with no label, or a voice button, is not Send.
+    // An arrow with no label is Send only by its place, which the driver confirms over two looks; a voice button never.
     val arrow = send(label = "").copy(description = null)
-    assertNull(ChatGptComposer.inspect(listOf(root, box(query), arrow), query).send)
+    assertTrue(ChatGptComposer.inspect(listOf(root, box(query), arrow), query).sendByPosition)
+    assertNull(ChatGptComposer.inspect(listOf(root, box(query), arrow.copy(bounds = UiNode.Box(0, 1960, 30, 2040))), query).send)
     assertNull(ChatGptComposer.inspect(listOf(root, box(query), send("Start voice mode")), query).send)
     // A Send far from the box (another screen's toolbar) is not the composer's.
     assertNull(ChatGptComposer.inspect(listOf(root, box(query), send(top = 50)), query).send)
@@ -169,5 +170,73 @@ class ChatGptComposerTest {
     assertTrue(ChatGptComposer.alreadyVisible(listOf(empty, shown), 0, query))
     assertFalse(ChatGptComposer.alreadyVisible(listOf(empty, shown.copy(text = "Otra consulta")), 0, query))
     assertFalse(ChatGptComposer.alreadyVisible(listOf(empty, shown.copy(bounds = empty.bounds)), 0, query))
+  }
+
+  /**
+   * Shaped after a real screenshot of ChatGPT on a Motorola (Android 16, Gboard open, December 2026): the box with the
+   * query, then a row with «+», the model chip, dictation and a round Send with an arrow. The labels of those controls
+   * were not observable in the screenshot, so Send carries none here.
+   */
+  private val phoneRoot = UiNode(bounds = UiNode.Box(0, 0, 918, 1999))
+  private val phoneCard = UiNode(className = "android.view.View", bounds = UiNode.Box(22, 1153, 896, 1373))
+  private fun phoneBox(text: String?) = UiNode(className = "android.widget.EditText", text = text, editable = true,
+    focused = true, bounds = UiNode.Box(40, 1180, 870, 1280))
+  private val plus = UiNode(className = "android.view.View", clickable = true, bounds = UiNode.Box(40, 1302, 95, 1357))
+  private val chip = UiNode(className = "android.view.View", text = "6.2 Sol High", clickable = true,
+    bounds = UiNode.Box(115, 1305, 300, 1355))
+  private val dictate = UiNode(className = "android.view.View", description = "Dictate", clickable = true,
+    bounds = UiNode.Box(735, 1301, 790, 1357))
+  private val roundSend = UiNode(className = "android.view.View", clickable = true, bounds = UiNode.Box(820, 1301, 875, 1357))
+  private val phoneQuery = "a qué hora, qué día y quien televisa la despedida de Tévez?"
+  private fun phone(vararg extra: UiNode, box: String? = phoneQuery) =
+    listOf(phoneRoot, message("Morning! What’s on the agenda today?", top = 620), phoneCard, phoneBox(box), plus, chip) + extra
+
+  @Test fun `without a known label, Send is the round button at the right end of the composer`() {
+    val screen = phone(dictate, roundSend)
+    val inspection = ChatGptComposer.inspect(screen, phoneQuery)
+    assertEquals(screen.indexOf(roundSend), inspection.send)
+    assertTrue(inspection.sendByPosition)
+    assertTrue(inspection.readyToSend(requiresImage = false))
+  }
+
+  @Test fun `a known label wins over the place`() {
+    val labelled = roundSend.copy(description = "Send prompt")
+    val inspection = ChatGptComposer.inspect(phone(dictate, labelled), phoneQuery)
+    assertFalse(inspection.sendByPosition)
+    assertTrue(inspection.readyToSend(requiresImage = false))
+  }
+
+  @Test fun `by its place, voice, dictation, the model chip or two buttons at the end are never Send`() {
+    // With the box empty ChatGPT shows voice mode where Send goes; it is excluded by its label.
+    val voice = roundSend.copy(description = "Start voice mode")
+    assertNull(ChatGptComposer.inspect(phone(dictate, voice), phoneQuery).send)
+    assertNull(ChatGptComposer.inspect(phone(dictate.copy(bounds = roundSend.bounds)), phoneQuery).send)
+    assertNull(ChatGptComposer.inspect(phone(chip.copy(bounds = UiNode.Box(600, 1305, 875, 1355))), phoneQuery).send)
+    val twin = roundSend.copy(bounds = UiNode.Box(822, 1240, 875, 1296))
+    assertNull(ChatGptComposer.inspect(phone(roundSend, twin), phoneQuery).send)
+    // Left of the box's middle («+»): never.
+    assertNull(ChatGptComposer.inspect(phone(), phoneQuery).send)
+  }
+
+  @Test fun `a disabled round button is waited for`() {
+    val inspection = ChatGptComposer.inspect(phone(dictate, roundSend.copy(enabled = false)), phoneQuery)
+    assertNull(inspection.send)
+    assertTrue(inspection.sendDisabled)
+  }
+
+  @Test fun `an EditText that does not say it is editable is still the composer`() {
+    val screen = phone(dictate, roundSend).map { if (it.className == "android.widget.EditText") it.copy(editable = false) else it }
+    assertTrue(ChatGptComposer.inspect(screen, phoneQuery).readyToSend(requiresImage = false))
+  }
+
+  @Test fun `the description of the screen carries no text of the person's`() {
+    val screen = phone(dictate, roundSend) + UiNode(description = phoneQuery, clickable = true, bounds = UiNode.Box(100, 400, 800, 500))
+    val lines = ChatGptComposer.describe(screen, phoneQuery)
+    val all = lines.joinToString("\n")
+    assertFalse(all, all.contains("Tévez"))
+    assertFalse(all.contains("Morning"))
+    assertTrue(all, lines.any { it.contains("editable") && it.contains("es la consulta") && it.contains("← caja") })
+    assertTrue(all, lines.any { it.contains("← Enviar (por posición)") })
+    assertTrue(all, lines.any { it.contains("«Dictate»") })
   }
 }

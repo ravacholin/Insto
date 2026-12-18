@@ -32,6 +32,11 @@ internal object ChatGptComposer {
     val sendDisabled: Boolean = false,
     /** Messages outside the box whose whole text is the query: compared between looks, never alone. */
     val copies: Int = 0,
+    /**
+     * Send was found by its place, not its label ([positionalSend]): no control of the composer carries a known Send
+     * label. The driver acts on it only when two looks in a row agree.
+     */
+    val sendByPosition: Boolean = false,
   ) {
     /** Everything the automatic send needs: one box with exactly the query, the image, and one enabled Send. */
     val readyToSend: Boolean get() = readyToSend(requiresImage = true)
@@ -66,7 +71,7 @@ internal object ChatGptComposer {
     val target = normalize(expected)
     val boxes = nodes.indices.filter { index ->
       val node = nodes[index]
-      node.visible && node.enabled && node.editable && node.bounds.area > 0
+      node.visible && node.enabled && node.isField && node.bounds.area > 0
     }.distinctBy { nodes[it].bounds }
     // Send labels first: with two editable fields, the one next to Send is the composer.
     val labelled = sendCandidates(nodes)
@@ -77,7 +82,9 @@ internal object ChatGptComposer {
     }
     val text = composer?.let { index -> textOf(nodes[index], target) } ?: Text.OTHER
     val box = composer?.let { nodes[it].bounds }
-    val sends = if (box == null) labelled else labelled.filter { near(nodes[it].bounds, box) }
+    val byLabel = if (box == null) labelled else labelled.filter { near(nodes[it].bounds, box) }
+    val byPosition = if (byLabel.isEmpty() && composer != null) positionalSend(nodes, composer) else null
+    val sends = byPosition?.let(::listOf) ?: byLabel
     val enabled = sends.filter { nodes[it].enabled }
     val send = enabled.singleOrNull()
     val card = if (box != null && sends.size == 1) card(nodes, box, nodes[sends.single()].bounds) else null
@@ -96,7 +103,103 @@ internal object ChatGptComposer {
       send = send,
       sendDisabled = send == null && enabled.isEmpty() && sends.size == 1,
       copies = copies(nodes, outside, target),
+      sendByPosition = byPosition != null && send != null,
     )
+  }
+
+  /** Labels of the composer's other controls: never taken for Send by their place. */
+  private val notSendLabel = Regex(
+    "\\b(voice|voz|audio|waveform|dictat\\w*|dictar|dictado|mic\\w*|micrófono|stop|detener|parar|cancel\\w*|add|agregar|" +
+      "añadir|attach\\w*|adjuntar|upload|subir|model\\w*|modelo|tools?|herramientas?|search|buscar|camera|cámara|photos?|" +
+      "fotos?|files?|archivos?|keyboard|teclado|menu|menú|more|más|options?|opciones|close|cerrar|plus|think\\w*|razon\\w*|" +
+      // A label that says send but is not exactly Send («Send feedback») names another control.
+      "send|enviar|feedback|comentarios?)\\b",
+    RegexOption.IGNORE_CASE)
+
+  /**
+   * Send when no control carries a known Send label (a ChatGPT version that names it otherwise, or not at all): the one
+   * button at the right end of the composer's bottom row. The composer's region is its card when there is one (the
+   * smallest node holding the box that is not half the screen), else the box's own row and the row under it. The
+   * button must be about square, no bigger than the row, offer a click, sit right of the box's middle and on or under
+   * its first line, and carry none of the labels of the composer's other controls (voice, dictation, add, model…). It
+   * is only ever used with the box holding exactly the query, which is when ChatGPT shows Send there; two buttons
+   * equally at the right end are no answer.
+   */
+  private fun positionalSend(nodes: List<UiNode>, composer: Int): Int? {
+    val box = nodes[composer].bounds
+    val boxHeight = (box.bottom - box.top).coerceAtLeast(1)
+    val screen = nodes.maxOfOrNull { it.bounds.bottom - it.bounds.top } ?: return null
+    // Innermost first: a wrapper of the field alone holds no button, the card does; the row zone is the last resort.
+    val regions = nodes.asSequence().map { it.bounds }
+      .filter { it != box && it.contains(box) && (it.bottom - it.top) * 2 < screen }
+      .distinct().sortedBy { it.area }.toList() +
+      UiNode.Box(box.left, box.top, Int.MAX_VALUE, box.bottom + boxHeight * 2)
+    val rowLimit = boxHeight * 3
+    fun eligible(index: Int, region: UiNode.Box): Boolean {
+      val node = nodes[index]
+      val b = node.bounds
+      val width = b.right - b.left
+      val height = b.bottom - b.top
+      return index != composer && node.visible && !node.editable && node.canClick && width > 0 && height > 0 &&
+        region.contains(b) && !b.contains(box) && !box.contains(b) &&
+        width * 10 >= height * 6 && width * 6 <= height * 10 && height <= rowLimit &&
+        (b.left + b.right) / 2 > (box.left + box.right) / 2 && (b.top + b.bottom) / 2 >= box.top &&
+        listOfNotNull(node.description, node.text).none { notSendLabel.containsMatchIn(it) }
+    }
+    for (region in regions) {
+      val candidates = nodes.indices.filter { eligible(it, region) }.distinctBy { nodes[it].bounds }
+      if (candidates.isEmpty()) continue
+      val rightmost = candidates.maxOf { nodes[it].bounds.right }
+      return candidates.filter { nodes[it].bounds.right >= rightmost - EDGE_TOLERANCE }.singleOrNull()
+    }
+    return null
+  }
+
+  /**
+   * A structural description of the screen for the person's own diagnosis (Ajustes → Enrutamiento automático →
+   * «Compartir diagnóstico»): the editable fields, the controls that take a click and the ids ChatGPT exposes, with
+   * their flags and bounds. Never a text: a field shows only its length and whether it is the query; a control's label
+   * only when it is short and not part of the query. The marks name what [inspect] chose.
+   */
+  fun describe(nodes: List<UiNode>, expected: String, limit: Int = DESCRIBE_LINES): List<String> {
+    val target = normalize(expected)
+    val inspection = inspect(nodes, expected)
+    val lines = mutableListOf<String>()
+    for (index in nodes.indices) {
+      val node = nodes[index]
+      if (!node.visible) continue
+      if (!node.isField && !node.canClick && node.id == null) continue
+      val b = node.bounds
+      val parts = mutableListOf("#$index ${node.className?.substringAfterLast('.') ?: "?"}")
+      node.id?.let { parts += "id=$it" }
+      if (node.isField) {
+        val current = normalize(node.text)
+        parts += "editable, ${current.length} caracteres, " + when (textOf(node, target)) {
+          Text.EMPTY -> "vacío"
+          Text.MATCHES -> "es la consulta"
+          Text.OTHER -> "otro texto"
+        }
+        if (node.hint != null) parts += "con placeholder"
+      } else {
+        val label = listOfNotNull(node.description, node.text).firstOrNull { it.isNotBlank() }?.let(::normalize)
+        when {
+          label == null -> parts += "sin etiqueta"
+          label.length <= LABEL_MAX && (target.isEmpty() || !target.contains(label, ignoreCase = true) || label.length < 4) ->
+            parts += "«$label»"
+          else -> parts += "etiqueta de ${label.length} caracteres"
+        }
+      }
+      parts += listOfNotNull("clic".takeIf { node.clickable }, "ACTION_CLICK".takeIf { node.clickAction && !node.clickable },
+        "deshabilitado".takeIf { !node.enabled }, "foco".takeIf { node.focused }).joinToString(" ")
+      parts += "[${b.left},${b.top},${b.right},${b.bottom}]"
+      when (index) {
+        inspection.composer -> parts += "← caja"
+        inspection.send -> parts += if (inspection.sendByPosition) "← Enviar (por posición)" else "← Enviar"
+      }
+      lines += parts.filter { it.isNotBlank() }.joinToString(" ")
+      if (lines.size >= limit) { lines += "…"; break }
+    }
+    return lines
   }
 
   private fun textOf(node: UiNode, target: String): Text {
@@ -158,7 +261,12 @@ internal object ChatGptComposer {
   }
 
   private const val BUTTON_GROWTH = 9
+  private const val EDGE_TOLERANCE = 4
+  private const val LABEL_MAX = 40
+  private const val DESCRIBE_LINES = 80
   private val UiNode.canClick: Boolean get() = clickable || clickAction
+  /** A text field: editable, or an EditText that does not say so (some Compose versions). */
+  private val UiNode.isField: Boolean get() = editable || className?.endsWith("EditText") == true
   private val UiNode.Box.area: Long get() = (right - left).coerceAtLeast(0).toLong() * (bottom - top).coerceAtLeast(0)
   private fun UiNode.Box.contains(other: UiNode.Box): Boolean =
     other.left >= left && other.top >= top && other.right <= right && other.bottom <= bottom
