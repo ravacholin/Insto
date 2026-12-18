@@ -1,61 +1,140 @@
 package com.example.assist
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** What Insto reads of ChatGPT's composer before it writes or sends (1.75.0): fail closed on every doubt. */
+/**
+ * What Insto reads of ChatGPT's composer before it writes or sends: fail closed on every doubt. The screens are
+ * synthetic (no ChatGPT resource id is assumed), shaped like ChatGPT's composer card: attachments on top, the box,
+ * and Send next to it, under the conversation.
+ */
 class ChatGptComposerTest {
   private val query = "¿Qué dice este error?"
-  private fun box(text: String?, hint: Boolean = false, top: Int = 900) =
+  private val root = UiNode(className = "android.widget.FrameLayout", bounds = UiNode.Box(0, 0, 1080, 2400))
+  private val card = UiNode(className = "android.view.View", bounds = UiNode.Box(0, 1750, 1080, 2100))
+  private fun box(text: String?, hint: Boolean = false, top: Int = 1950, focused: Boolean = false, hintText: String? = null) =
     UiNode(className = "android.widget.EditText", text = text, editable = true, clickable = true, showingHint = hint,
-      bounds = UiNode.Box(0, top, 800, top + 100))
-  private fun send(label: String = "Send prompt", enabled: Boolean = true, left: Int = 900) =
+      focused = focused, hint = hintText, bounds = UiNode.Box(40, top, 900, top + 100))
+  private fun send(label: String = "Send prompt", enabled: Boolean = true, left: Int = 920, top: Int = 1960) =
     UiNode(className = "android.widget.Button", description = label, clickable = true, enabled = enabled,
-      bounds = UiNode.Box(left, 900, left + 100, 1000))
-  private val image = UiNode(className = "android.widget.ImageView", description = "Imagen", bounds = UiNode.Box(0, 700, 200, 880))
+      bounds = UiNode.Box(left, top, left + 120, top + 80))
+  private val image = UiNode(className = "android.widget.ImageView", description = "Imagen", bounds = UiNode.Box(40, 1770, 200, 1930))
   private val addPhotos = UiNode(className = "android.widget.Button", description = "Agregar fotos y archivos", clickable = true,
-    bounds = UiNode.Box(0, 1000, 100, 1100))
+    bounds = UiNode.Box(40, 2060, 120, 2095))
+  private fun message(text: String, top: Int = 400) = UiNode(className = "android.widget.TextView", text = text,
+    bounds = UiNode.Box(100, top, 1000, top + 150))
+
+  @After fun reset() { ChatGptHandoff.pending?.let { ChatGptHandoff.end(it.id) } }
 
   @Test fun `the query, the image and one Send make it ready`() {
-    val screen = listOf(image, box(query), send(), addPhotos)
+    val screen = listOf(root, card, image, box(query), send(), addPhotos)
     val inspection = ChatGptComposer.inspect(screen, query)
-    assertEquals(1, inspection.composer)
+    assertEquals(3, inspection.composer)
     assertEquals(ChatGptComposer.Text.MATCHES, inspection.text)
     assertTrue(inspection.imageAttached)
-    assertEquals(2, inspection.send)
+    assertEquals(4, inspection.send)
     assertTrue(inspection.readyToSend)
   }
 
-  @Test fun `spacing differences still match, any other text does not`() {
-    assertEquals(ChatGptComposer.Text.MATCHES, ChatGptComposer.inspect(listOf(box("  ¿Qué dice\neste error? ")), query).text)
-    assertEquals(ChatGptComposer.Text.OTHER, ChatGptComposer.inspect(listOf(box("Otro borrador")), query).text)
+  @Test fun `a short query, alone, is ready without an image`() {
+    val inspection = ChatGptComposer.inspect(listOf(root, card, box(query), send()), query)
+    assertTrue(inspection.readyToSend(requiresImage = false))
+    assertFalse(inspection.readyToSend(requiresImage = true))
   }
 
-  @Test fun `a hint or an empty box reads as empty`() {
+  @Test fun `a query far longer than 512 characters is compared whole`() {
+    val long = buildString { repeat(40) { append("Línea $it: fun main() { println(\"¡hola, 世界! 🚀\") }\n") } }
+    assertTrue(long.length > 1_500)
+    assertEquals(ChatGptComposer.Text.MATCHES, ChatGptComposer.inspect(listOf(root, card, box(long), send()), long).text)
+    // The same text cut where a 512-character snapshot used to cut it is another text: never taken for the query.
+    assertEquals(ChatGptComposer.Text.OTHER, ChatGptComposer.inspect(listOf(root, card, box(long.take(512)), send()), long).text)
+    assertEquals(ChatGptComposer.Text.OTHER, ChatGptComposer.inspect(listOf(root, card, box(long + "más"), send()), long).text)
+  }
+
+  @Test fun `spacing, line breaks, no-break spaces and Unicode forms still match, any other text does not`() {
+    assertEquals(ChatGptComposer.Text.MATCHES, ChatGptComposer.inspect(listOf(box("  ¿Qué dice\neste error? ")), query).text)
+    assertEquals(ChatGptComposer.Text.MATCHES, ChatGptComposer.inspect(listOf(box("¿Qué\u00A0dice\r\neste error?")), query).text)
+    val decomposed = "¿Que\u0301 dice este error?"
+    assertEquals(ChatGptComposer.Text.MATCHES, ChatGptComposer.inspect(listOf(box(decomposed)), query).text)
+    assertEquals(ChatGptComposer.Text.OTHER, ChatGptComposer.inspect(listOf(box("Otro borrador")), query).text)
+    assertEquals(ChatGptComposer.Text.OTHER, ChatGptComposer.inspect(listOf(box("¿Que dice este error?")), query).text)
+  }
+
+  @Test fun `a hint, an empty box or a box whose text is its own placeholder reads as empty`() {
     assertEquals(ChatGptComposer.Text.EMPTY, ChatGptComposer.inspect(listOf(box("Preguntá lo que quieras", hint = true)), query).text)
     assertEquals(ChatGptComposer.Text.EMPTY, ChatGptComposer.inspect(listOf(box(null)), query).text)
+    assertEquals(ChatGptComposer.Text.EMPTY,
+      ChatGptComposer.inspect(listOf(box("Ask anything", hintText = "Ask anything")), query).text)
   }
 
-  @Test fun `without a sign of the image it is not ready`() {
-    val inspection = ChatGptComposer.inspect(listOf(box(query), send(), addPhotos), query)
+  @Test fun `without a sign of the image in the composer it is not ready`() {
+    val inspection = ChatGptComposer.inspect(listOf(root, card, box(query), send(), addPhotos), query)
     assertFalse(inspection.imageAttached)
     assertFalse(inspection.readyToSend)
   }
 
-  @Test fun `two boxes or two Send buttons are ambiguous`() {
-    assertNull(ChatGptComposer.inspect(listOf(image, box(query), box(query, top = 200), send()), query).composer)
-    assertNull(ChatGptComposer.inspect(listOf(image, box(query), send(), send("Enviar", left = 600)), query).send)
+  @Test fun `an image of the conversation is not the attachment`() {
+    val history = UiNode(className = "android.widget.ImageView", description = "Imagen", bounds = UiNode.Box(100, 1400, 600, 1700))
+    assertFalse(ChatGptComposer.inspect(listOf(root, history, card, box(query), send()), query).imageAttached)
+    // Without a composer card to hold it, no image counts: the send waits instead of guessing.
+    assertFalse(ChatGptComposer.inspect(listOf(root, image, box(query), send()), query).imageAttached)
   }
 
-  @Test fun `a disabled Send, while the image uploads, is not ready`() {
-    assertFalse(ChatGptComposer.inspect(listOf(image, box(query), send(enabled = false)), query).readyToSend)
+  @Test fun `two boxes or two Send buttons next to the box are ambiguous`() {
+    assertNull(ChatGptComposer.inspect(listOf(root, image, box(query), box(query, top = 200), send(), send(top = 210)), query).composer)
+    assertNull(ChatGptComposer.inspect(listOf(root, card, image, box(query), send(), send("Enviar", left = 600)), query).send)
+  }
+
+  @Test fun `with several editable fields, the focused one or the one next to Send is the composer`() {
+    val search = box(null, top = 100)
+    assertEquals(2, ChatGptComposer.inspect(listOf(root, search, box(query, focused = true), send()), query).composer)
+    // The keyboard is closed and nothing has focus: the box beside Send is still the composer.
+    assertEquals(2, ChatGptComposer.inspect(listOf(root, search, box(query), send()), query).composer)
+  }
+
+  @Test fun `with the keyboard open the composer moves up and is still found`() {
+    val raised = listOf(root, card.copy(bounds = UiNode.Box(0, 900, 1080, 1250)), box(query, top = 1100), send(top = 1110))
+    val inspection = ChatGptComposer.inspect(raised, query)
+    assertTrue(inspection.readyToSend(requiresImage = false))
+  }
+
+  @Test fun `a Send label on the icon inside a clickable button names the button`() {
+    val button = UiNode(className = "android.view.View", clickable = true, bounds = UiNode.Box(920, 1960, 1040, 2040))
+    val icon = UiNode(className = "android.view.View", description = "Enviar", bounds = UiNode.Box(950, 1980, 1010, 2020))
+    assertEquals(3, ChatGptComposer.inspect(listOf(root, box(query), card, button, icon), query).send)
+    // A node offering ACTION_CLICK without saying it is clickable (Compose) is a button too.
+    val compose = send().copy(clickable = false, clickAction = true)
+    assertEquals(2, ChatGptComposer.inspect(listOf(root, box(query), compose), query).send)
+  }
+
+  @Test fun `a disabled Send, while the image uploads, is not ready and says so`() {
+    val inspection = ChatGptComposer.inspect(listOf(root, card, image, box(query), send(enabled = false)), query)
+    assertFalse(inspection.readyToSend)
+    assertNull(inspection.send)
+    assertTrue(inspection.sendDisabled)
   }
 
   @Test fun `other buttons are never taken for Send`() {
-    assertNull(ChatGptComposer.inspect(listOf(image, box(query), send("Send feedback")), query).send)
+    assertNull(ChatGptComposer.inspect(listOf(root, image, box(query), send("Send feedback")), query).send)
+    // An arrow with no label, or a voice button, is not Send.
+    val arrow = send(label = "").copy(description = null)
+    assertNull(ChatGptComposer.inspect(listOf(root, box(query), arrow), query).send)
+    assertNull(ChatGptComposer.inspect(listOf(root, box(query), send("Start voice mode")), query).send)
+    // A Send far from the box (another screen's toolbar) is not the composer's.
+    assertNull(ChatGptComposer.inspect(listOf(root, box(query), send(top = 50)), query).send)
+  }
+
+  @Test fun `copies of the query in the conversation are counted outside the composer only`() {
+    val screen = listOf(root, message(query), message("Otra cosa", top = 700), card, box(query), send())
+    assertEquals(1, ChatGptComposer.inspect(screen, query).copies)
+    // A message and its own text node are one copy.
+    val bubble = UiNode(className = "android.view.View", description = query, bounds = UiNode.Box(50, 380, 1050, 580))
+    assertEquals(1, ChatGptComposer.inspect(listOf(root, bubble, message(query), card, box(null), send()), query).copies)
+    assertEquals(0, ChatGptComposer.inspect(listOf(root, card, box(query), send()), query).copies)
   }
 
   @Test fun `a newer handoff is never ended by an older one`() {
@@ -68,18 +147,27 @@ class ChatGptComposerTest {
     assertFalse(ChatGptHandoff.end(second.id))
   }
 
+  @Test fun `an image handoff waits longer than a text one`() {
+    val text = ChatGptHandoff.arm("uno", autoSend = true, now = 1_000L, requiresImage = false)
+    assertEquals(1_000L + ChatGptHandoff.WINDOW_MS, text.deadline)
+    assertEquals(1_000L, text.armedAt)
+    val image = ChatGptHandoff.arm("dos", autoSend = true, now = 1_000L, requiresImage = true)
+    assertEquals(1_000L + ChatGptHandoff.IMAGE_WINDOW_MS, image.deadline)
+  }
+
   @Test fun `a text-only query needs no image but still exactly its text and one enabled Send`() {
     assertTrue(ChatGptComposer.inspect(listOf(box(query), send(), addPhotos), query).readyToSend(requiresImage = false))
     assertFalse(ChatGptComposer.inspect(listOf(box("Otro borrador"), send()), query).readyToSend(requiresImage = false))
     assertFalse(ChatGptComposer.inspect(listOf(box(query), send(enabled = false)), query).readyToSend(requiresImage = false))
-    assertFalse(ChatGptComposer.inspect(listOf(box(query), box(query, top = 200), send()), query).readyToSend(requiresImage = false))
+    assertFalse(ChatGptComposer.inspect(listOf(box(query), box(query, top = 200), send(), send(top = 210)), query)
+      .readyToSend(requiresImage = false))
   }
 
   @Test fun `fallback avoids inserting a second copy of a query already on screen`() {
     val empty = box(null)
-    val message = UiNode(text = query, bounds = UiNode.Box(0, 200, 500, 300))
-    assertTrue(ChatGptComposer.alreadyVisible(listOf(empty, message), 0, query))
-    assertFalse(ChatGptComposer.alreadyVisible(listOf(empty, message.copy(text = "Otra consulta")), 0, query))
-    assertFalse(ChatGptComposer.alreadyVisible(listOf(empty, message.copy(bounds = empty.bounds)), 0, query))
+    val shown = message(query)
+    assertTrue(ChatGptComposer.alreadyVisible(listOf(empty, shown), 0, query))
+    assertFalse(ChatGptComposer.alreadyVisible(listOf(empty, shown.copy(text = "Otra consulta")), 0, query))
+    assertFalse(ChatGptComposer.alreadyVisible(listOf(empty, shown.copy(bounds = empty.bounds)), 0, query))
   }
 }

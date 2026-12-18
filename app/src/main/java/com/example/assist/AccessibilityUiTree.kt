@@ -44,20 +44,29 @@ class AccessibilityUiTree(private val root: AccessibilityNodeInfo) : UiTree {
   companion object {
     const val MAX_NODES = 800
     const val MAX_DEPTH = 28
+    /** What a node's text and description keep in a snapshot: enough for labels and WhatsApp's checks. */
+    const val TEXT_LIMIT = 512
 
-    fun snapshot(node: AccessibilityNodeInfo): UiNode {
+    /**
+     * [textLimit] bounds the copied text and description. Only a caller that must compare a whole message (ChatGPT's
+     * composer, [ChatGptScreen]) asks for more, and only for the nodes it needs.
+     */
+    fun snapshot(node: AccessibilityNodeInfo, textLimit: Int = TEXT_LIMIT): UiNode {
       val rect = Rect()
       node.getBoundsInScreen(rect)
       return UiNode(
         id = node.viewIdResourceName,
-        text = node.text?.toString()?.take(512),
-        description = node.contentDescription?.toString()?.take(512),
+        text = node.text?.toString()?.take(textLimit),
+        description = node.contentDescription?.toString()?.take(textLimit),
         className = node.className?.toString(),
         clickable = node.isClickable,
         editable = node.isEditable,
         visible = node.isVisibleToUser,
         enabled = node.isEnabled,
         showingHint = node.isShowingHintText,
+        hint = node.hintText?.toString()?.take(TEXT_LIMIT),
+        focused = node.isFocused,
+        clickAction = node.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK },
         bounds = UiNode.Box(rect.left, rect.top, rect.right, rect.bottom),
       )
     }

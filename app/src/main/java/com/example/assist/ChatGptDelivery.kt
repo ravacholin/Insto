@@ -24,7 +24,8 @@ internal object ChatGptDelivery {
 
   /**
    * Starts [intent] with [text]'s handoff armed when the accessibility service is connected. Main thread. [beforeStart]
-   * runs right before the launch (a URI grant); [undo] after a failed launch.
+   * runs right before the launch (a URI grant); [undo] after a failed launch. Without the service the query still goes
+   * in EXTRA_TEXT: ChatGPT shows it for the person to send (the last resort, counted, never a delivery state).
    */
   fun launch(context: Context, intent: Intent, mime: String, text: String, autoSend: Boolean, requiresImage: Boolean,
     beforeStart: () -> Unit = {}, undo: () -> Unit = {}): Launch {
@@ -41,6 +42,9 @@ internal object ChatGptDelivery {
     }
     if (handoff != null && !PingAutoSendAccessibilityService.startChatGptHandoff(handoff.id)) {
       ChatGptHandoff.end(handoff.id)
+      ChatGptSendDiagnostics.serviceOff()
+    } else if (handoff == null) {
+      ChatGptSendDiagnostics.serviceOff()
     }
     return Launch.HANDED_OFF
   }

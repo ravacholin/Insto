@@ -125,10 +125,11 @@ tarjeta no se ofrece y se dice que hace falta conexión.
 
 **ChatGPT** (`ChatGptTextDispatcher`): abre la app oficial con `ACTION_SEND` de texto (`com.openai.chatgpt`), con la
 consulta completa (y el contexto compartido explícitamente, si lo hay). Si el envío automático de consultas está
-activado (`ChatGptSettings.autoSendText`, ver «Consolidación»), `ChatGptHandoffDriver` verifica por Accesibilidad que el compositor tenga exactamente ese texto, sin otro
-borrador, y toca Enviar una sola vez (`ChatGptComposer.readyToSend(requiresImage = false)`). Sin portapapeles, sin
-coordenadas, sin API de OpenAI, sin intermediarios. La consulta queda «Derivada» cuando Android acepta la apertura.
-Si la apertura falla, queda «Error» y se conserva el pedido. Las capturas usan la misma apertura con el JPEG adjunto.
+activado (`ChatGptSettings.autoSendText`, ver «Consolidación»), `ChatGptHandoffDriver` escribe la consulta si ChatGPT
+no tomó `EXTRA_TEXT`, verifica por Accesibilidad que el compositor tenga exactamente ese texto y la envía una sola vez,
+sin que la persona toque Enviar (ver «Envío automático en ChatGPT»). Sin portapapeles, sin coordenadas fijas, sin API
+de OpenAI, sin intermediarios. La consulta queda «Derivada» cuando Android acepta la apertura. Si la apertura falla,
+queda «Error» y se conserva el pedido. Las capturas usan la misma apertura con el JPEG adjunto.
 
 **Dot** (`InstinctChatPanel`, `AgentTransport`, `DotOutbox`, `DotRequestTracking`): la misma ruta de siempre por
 Slack, con el nombre configurado del agente; los estados guardado, en cola, entregado, respondido, incierto y fallido
@@ -174,15 +175,15 @@ correcta es `VERIFIED` (no un comando local fallido) y una aclaración legítima
 - `SemanticRoutingTest`: los ejemplos del pedido, precedencia, prohibiciones, mixtos, destinos aprendidos, política de
   confianza, fallos, y que las órdenes conocidas, reglas locales y destinos aprendidos no llaman a Gemini.
 - `DestinationCuesTest`, `ExternalRoutingPolicyTest`, `DestinationPreferencesTest`, `ExternalDeliveryTest` (JVM).
-- `ChatGptComposerTest` (texto sin imagen), `GeminiTransportTest` (tipos del respaldo).
+- `ChatGptComposerTest` (compositor, consultas largas, Unicode, botones y adjuntos) y `ChatGptHandoffDriverTest`
+  (envío automático en tiempo virtual), `GeminiTransportTest` (tipos del respaldo).
 - `DestinationRoutingFlowTest` (Robolectric, informativa): destino explícito sin Gemini, tarjeta con respuesta
   escrita, cancelación, destino ausente sin sustitución y sin duplicados.
 
 ## Pendiente de validación en un teléfono
 
-- La entrega de **texto** a la app real de ChatGPT (`ACTION_SEND` text/plain) y la verificación del compositor sin
-  imagen no se probaron en un dispositivo: las pruebas usan Robolectric y un árbol de Accesibilidad simulado. Hasta
-  validarlo, «enviada» solo se informa cuando el driver lo verifica; si no, queda como preparada o incierta.
+- El envío automático en la app real de ChatGPT (texto y capturas) no se probó en un dispositivo: las pruebas usan un
+  árbol de Accesibilidad simulado. Ver «Envío automático en ChatGPT → Validación en un teléfono».
 - Ver también «Consolidación → Pendiente de validación en un teléfono».
 
 ## Consolidación (1.84.0)
@@ -248,8 +249,111 @@ capturas) del de capturas, que no cambia. Ajustes → Agente → Enrutamiento au
 ChatGPT automáticamente».
 
 La asistencia del compositor termina si la persona toma el control o si los elementos necesarios para escribir o
-tocar Enviar no aparecen dentro de su ventana. Insto no inspecciona la conversación después del toque, no espera
-respuesta y no reintenta por falta de confirmación.
+tocar Enviar no aparecen dentro de su ventana. Insto no inspecciona la conversación después del envío, no espera
+respuesta y no reintenta después de una acción de envío aceptada.
+
+### Envío automático en ChatGPT
+
+Con el ajuste activado y la Accesibilidad de Insto conectada, una consulta derivada sale sola: ChatGPT se abre, la
+consulta queda escrita y se envía. La persona no toca nada. No hay estados nuevos ni avisos: «Derivada» sigue siendo el
+resultado de la apertura y «Error» el de una apertura fallida.
+
+**Piezas.** `ChatGptComposer` decide sobre copias inmutables de los nodos (`UiNode`), `ChatGptHandoffDriver` decide
+cuándo mirar y qué hacer, y `ChatGptScreen` (`AccessibilityChatGptScreen`) es lo único que toca el framework: mirar la
+ventana enfocada de ChatGPT, `ACTION_SET_TEXT`, `ACTION_CLICK` y el toque alternativo con `dispatchGesture`.
+
+**Reconocimiento** (`ChatGptComposer.inspect`):
+
+- El compositor es el campo editable visible y habilitado. Con varios, el enfocado o, si no hay foco, el único que tiene
+  un botón Enviar al lado. Si siguen dudas, no hay compositor.
+- El texto se compara completo, con Unicode normalizado (NFC) y espacios, saltos de línea y espacios duros
+  colapsados. Lo que se escribe es siempre el texto original. Un campo que muestra su propio placeholder
+  (`isShowingHintText` o texto igual a `hintText`) está vacío.
+- Enviar es una etiqueta exacta («Send», «Send message», «Send prompt», «Enviar», «Enviar mensaje», «Enviar prompt»)
+  en un nodo que acepta clic (`isClickable` o `ACTION_CLICK`), o en el ícono de un botón con clic que lo contiene. Tiene
+  que estar en la fila del compositor o debajo de él. Un botón con una flecha y sin esa etiqueta no es Enviar.
+- La imagen de una captura cuenta solo dentro de la tarjeta del compositor (el nodo más chico que contiene el campo y
+  Enviar, sin ser la pantalla entera). Una imagen de la conversación no es el adjunto.
+- No se usan identificadores de recursos de ChatGPT: todavía no se observó ninguno en un dispositivo. Si la validación
+  muestra identificadores estables, se agregan con un fixture del árbol real.
+
+**Lectura completa.** `AccessibilityUiTree.snapshot` sigue copiando 512 caracteres por nodo para WhatsApp y los demás
+usos. Para ChatGPT, los campos editables se leen completos y los demás textos hasta el largo de la consulta más un
+margen, para reconocer una copia en la conversación. Así una consulta larga, con código o con una transcripción no se
+confunde con otro texto.
+
+**Esperas** (tiempo monotónico, `SystemClock.uptimeMillis`):
+
+- Una sola tarea programada por intento. La primera mirada es inmediata. Después, cada 200 ms mientras ChatGPT no está
+  en pantalla, 150 ms mientras falta el compositor y 80 ms cuando solo falta un cambio corto. Un evento de ChatGPT
+  adelanta la mirada a 40 ms y nunca la atrasa: una ráfaga de eventos no impide el envío.
+- Plazo: 15 s para texto y 20 s para capturas (la imagen tiene que subirse), contados desde la apertura.
+- Con la consulta y Enviar listos, se envía en esa misma mirada.
+- Un compositor vacío espera 700 ms a que llegue `EXTRA_TEXT` antes de escribir.
+
+**Escritura.** Solo en un compositor vacío. `ACTION_SET_TEXT` reemplaza, no agrega. Si Android rechaza la escritura,
+o si no aparece en la caja en 600 ms, se intenta una vez más (dos escrituras como máximo). Otro texto en la caja
+(un borrador) espera 1,5 s por si ChatGPT lo reemplaza con lo compartido. Si no, queda para la persona: nunca se pisa.
+
+**Envío.** El handoff se reclama (`ChatGptHandoff.end`) antes del clic: ninguna mirada, evento o callback posterior
+puede volver a actuar. Si `ACTION_CLICK` devuelve `true`, terminó. Si devuelve `false`, Insto vuelve a mirar. Si la
+consulta ya salió de la caja (caja vacía o una copia nueva en la conversación), no hace nada más. Si la caja sigue con
+la consulta y el mismo Enviar habilitado, toca una vez el centro actual de ese botón con `dispatchGesture`, la misma
+técnica del envío de WhatsApp. Nunca hay coordenadas fijas ni un toque después de un clic aceptado.
+
+**Duplicados e interferencias.**
+
+- Cada handoff tiene su id. Un intento anterior no puede actuar sobre un pedido nuevo: cada mirada comprueba el id y un
+  `start` nuevo cancela la tarea anterior.
+- Las copias de la consulta en la conversación se cuentan en la primera mirada. Una pregunta idéntica del historial no
+  es un envío. Una copia nueva, o una consulta que estaba en la caja y desapareció, sí: no se vuelve a escribir.
+- Un toque de la persona en ChatGPT (`TYPE_VIEW_CLICKED`) le devuelve el control, salvo en los 400 ms posteriores a una
+  escritura de Insto. Si ChatGPT deja de estar en primer plano por 1,5 s después de verse el compositor, también.
+- Cerrar la pill no termina el handoff. La desconexión, la interrupción o la destrucción del servicio sí, y cancelan la
+  tarea pendiente.
+- Solo se mira la ventana de aplicación enfocada cuando es de `com.openai.chatgpt` y el teléfono está desbloqueado
+  (`ScreenCapture.unlocked`). Nunca se actúa sobre otra app ni sobre la pantalla bloqueada.
+
+**Último recurso.** Sin el servicio de Accesibilidad conectado, o si Insto no reconoce la pantalla antes del plazo, la
+consulta queda en ChatGPT (por `EXTRA_TEXT` o por la escritura de Insto) para enviarla a mano. No hay aviso ni estado
+nuevo.
+
+**Diagnóstico.** Solo `LocalCounters`, sin textos ni imágenes: `chatgpt.send.click`, `chatgpt.send.gesture`,
+`chatgpt.send.click_failed`, `chatgpt.send.gesture_cancelled`, `chatgpt.send.latency_ms` (suma de milisegundos desde
+la apertura hasta el envío; dividido por clics más gestos da el promedio), `chatgpt.assist.service_off`,
+`chatgpt.assist.no_window`, `chatgpt.assist.no_composer`, `chatgpt.assist.no_send`, `chatgpt.assist.other_text`,
+`chatgpt.assist.write_failed`, `chatgpt.assist.already_sent`, `chatgpt.assist.prepared` y
+`chatgpt.assist.taken_over`. No son estados de entrega.
+
+**Búsqueda.** «Buscá en ChatGPT…» sigue abriendo el enlace de búsqueda (`ChatGptDelivery.searchIntent`) sin envío
+automático: es una búsqueda web que ChatGPT ejecuta al abrir el enlace, no un mensaje del compositor.
+
+#### Validación en un teléfono
+
+Nada de esto se validó todavía en un dispositivo real. Las pruebas (`ChatGptComposerTest`,
+`ChatGptHandoffDriverTest`) usan pantallas simuladas. Prueba manual para los Motorola con Android 15 y Android 16,
+con Gboard, la Accesibilidad de Insto activa y la última versión de ChatGPT:
+
+1. **Árbol real.** Con ChatGPT abierto en un chat nuevo, volcar el árbol de Accesibilidad
+   (`adb shell uiautomator dump /sdcard/chatgpt.xml && adb pull /sdcard/chatgpt.xml`) con el teclado cerrado, con el
+   teclado abierto, con texto escrito y con una imagen adjunta. Anotar `resource-id`, `content-desc`, `clickable`,
+   `enabled`, `focused` y `bounds` del campo, de Enviar, del ícono de Enviar y de la vista previa de la imagen. Con
+   esos datos, agregar un fixture a `ChatGptComposerTest`, y los identificadores solo si son estables.
+2. **Consulta corta**, apertura fría (ChatGPT cerrado) y caliente (ChatGPT en segundo plano): la consulta aparece
+   como mensaje enviado y ChatGPT empieza a responder sin tocar nada.
+3. **Consulta larga** (más de 512 caracteres, con saltos de línea, código y emojis) y una con contexto compartido.
+4. **Borrador preexistente** en ChatGPT: no se pisa ni se envía.
+5. **Captura con consulta**: se envía cuando la imagen terminó de subir. Con «Enviar automáticamente en ChatGPT»
+   (capturas) apagado, queda lista sin enviar.
+6. **Ajuste de consultas apagado**: la consulta queda escrita y no se envía.
+7. **Tocar ChatGPT** mientras abre: Insto no envía.
+8. **Dos consultas seguidas**: cada una se envía una vez y en su orden.
+9. **Latencia**: anotar `chatgpt.send.latency_ms` y la cantidad de envíos (Centro de salud → contadores) antes y
+   después de cada serie, para obtener el promedio de apertura → envío. Anotar también si hubo
+   `chatgpt.send.gesture` (el clic falló) o `chatgpt.assist.no_send`.
+
+Registrar el modelo, la versión de Android, la de ChatGPT y la de Gboard. Hasta hacerlo, el envío automático se
+considera implementado y probado con simulaciones, no validado en un teléfono.
 
 ### Registro de pedidos, continuidad y correcciones
 

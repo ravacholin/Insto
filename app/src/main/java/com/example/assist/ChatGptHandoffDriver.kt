@@ -1,120 +1,284 @@
 package com.example.assist
 
-import android.accessibilityservice.AccessibilityService
-import android.os.Bundle
-import android.os.Handler
-import android.os.SystemClock
-import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
+import com.example.phone.LocalCounters
 
 /**
- * Completes the optional composer actions after Android opens the share. The driver can fill the query once and
- * click Send once when the expected text and attachment are ready in ChatGPT's focused window.
+ * Finishes a ChatGPT handoff ([ChatGptHandoff]) from Insto's accessibility service: once ChatGPT's composer is on
+ * screen it writes the query if ChatGPT ignored EXTRA_TEXT, and with the automatic send on it sends it, so the person
+ * never has to touch Send (docs/ENRUTAMIENTO-SEMANTICO.md «Envío automático en ChatGPT»).
+ *
+ * Send, in order: the button's own ACTION_CLICK; only when Android answers that click with an explicit failure, a new
+ * look that still shows the query in the box and the same Send, and one tap at that button's current center. Never a
+ * fixed coordinate, never a tap after an accepted click, never a tap once the query left the box.
+ *
+ * Once per handoff: the handoff is claimed ([ChatGptHandoff.end]) before the click, so no later look, event or callback
+ * can act again, and an older attempt can never touch a newer request. Waiting is one scheduled look at a time, polled
+ * at a short interval, brought forward (never pushed back) by ChatGPT's events, and bounded by the handoff's monotonic
+ * deadline: a stream of events cannot starve it.
+ *
+ * Fail towards the person: whatever cannot be verified (another draft in the box, no Send, ChatGPT gone, the deadline)
+ * ends the attempt quietly with the query left in ChatGPT to send by hand. Nothing of the screen or the query is
+ * logged; [report] gets only what happened ([Event]).
  */
-internal class ChatGptHandoffDriver(private val service: AccessibilityService, private val handler: Handler) {
-  private var poll: Runnable? = null
+internal class ChatGptHandoffDriver(
+  private val screen: ChatGptScreen,
+  private val scheduler: HandoffScheduler,
+  private val report: (Event, latencyMs: Long?) -> Unit = ChatGptSendDiagnostics::record,
+) {
+  /** What happened, for the local counters: never shown as a delivery state, never with content. */
+  enum class Event {
+    /** Sent with the button's own click. */
+    CLICKED,
+    /** The click was refused; sent with one tap at the button's current center. */
+    GESTURE,
+    /** The click was refused and the tap could not be made (Android refused it, or the screen no longer matched). */
+    CLICK_FAILED,
+    /** Android cancelled the alternative tap after dispatching it (reported late, changes nothing). */
+    GESTURE_CANCELLED,
+    /** The query left the box without Insto's click (ChatGPT sent the share itself, or the person did). */
+    ALREADY_SENT,
+    /** Automatic send off: the query was left in the box. */
+    PREPARED,
+    /** The box held another text: never overwritten, never sent. */
+    OTHER_TEXT,
+    /** Writing the query in the box failed twice. */
+    WRITE_FAILED,
+    /** The person touched ChatGPT or left it: theirs now. */
+    TAKEN_OVER,
+    /** The deadline came while ChatGPT was not on screen (or the screen was locked). */
+    NO_WINDOW,
+    /** The deadline came without a composer to work with. */
+    NO_COMPOSER,
+    /** The deadline came with the query in the box but no enabled Send (or the image not yet in the composer). */
+    NO_SEND,
+  }
 
-  fun start(id: Long) {
-    poll?.let(handler::removeCallbacks)
-    val runnable = object : Runnable {
-      override fun run() {
-        val pending = ChatGptHandoff.pending?.takeIf { it.id == id } ?: return
-        if (step(pending)) handler.postDelayed(this, POLL_MS)
-        else ChatGptHandoff.end(id)
-      }
+  private inner class Attempt(val pending: ChatGptHandoff.Pending) : Runnable {
+    var nextAt = Long.MAX_VALUE
+    var running = false
+    /** Copies of the query in the conversation at the first look: an identical older question is not a delivery. */
+    var baseline: Int? = null
+    /** When a composer was first seen, and last seen (null: not yet). Monotonic times. */
+    var seenAt: Long? = null
+    var lastSeenAt = 0L
+    var emptySince: Long? = null
+    var writes = 0
+    var writtenAt = 0L
+    var matchedAt: Long? = null
+    var otherSince: Long? = null
+    /** Events Insto's own write may cause are not the person's touch until then. */
+    var ownActionUntil = 0L
+    var waiting: Event = Event.NO_WINDOW
+
+    override fun run() {
+      if (attempt !== this) return
+      nextAt = Long.MAX_VALUE
+      if (ChatGptHandoff.pending?.id != pending.id) { clear(this); return }
+      running = true
+      val next = try { step(this) } finally { running = false }
+      if (attempt !== this) return
+      if (next == null) clear(this) else schedule(this, next)
     }
-    poll = runnable
-    handler.postDelayed(runnable, FIRST_POLL_MS)
   }
 
-  /** A window event can make the composer ready before the next scheduled look. */
+  private var attempt: Attempt? = null
+
+  /** Starts handoff [id] (the current one), replacing any earlier attempt: it can no longer act. */
+  fun start(id: Long) {
+    attempt?.let { scheduler.cancel(it) }
+    attempt = null
+    val pending = ChatGptHandoff.pending?.takeIf { it.id == id } ?: return
+    val fresh = Attempt(pending)
+    attempt = fresh
+    // The first look right away: ChatGPT may already be on screen, and its conversation is the reference.
+    schedule(fresh, 0L)
+  }
+
+  /** ChatGPT changed its window: look sooner than the next scheduled look, never later. */
   fun kick() {
-    val runnable = poll ?: return
-    handler.removeCallbacks(runnable)
-    handler.postDelayed(runnable, EVENT_DEBOUNCE_MS)
+    val current = attempt ?: return
+    if (current.running) return
+    val due = scheduler.now() + EVENT_MS
+    if (current.nextAt <= due) return
+    scheduler.cancel(current)
+    schedule(current, EVENT_MS)
   }
 
+  /** The person touched ChatGPT while Insto waited: it is theirs now. Insto's own write is not such a touch. */
+  fun tookOver() {
+    val current = attempt ?: return
+    if (scheduler.now() < current.ownActionUntil) return
+    end(current, Event.TAKEN_OVER)
+  }
+
+  /** The service is going away (or interrupted): nothing stays scheduled, and the handoff ends. */
   fun stop() {
-    ChatGptHandoff.pending?.let { ChatGptHandoff.end(it.id) }
-    poll?.let(handler::removeCallbacks)
-    poll = null
+    val current = attempt
+    if (current != null) {
+      scheduler.cancel(current)
+      ChatGptHandoff.end(current.pending.id)
+      attempt = null
+    } else {
+      ChatGptHandoff.pending?.let { ChatGptHandoff.end(it.id) }
+    }
   }
 
-  /** Waits only for the controls needed to perform the original composer actions. */
-  private fun step(pending: ChatGptHandoff.Pending): Boolean {
-    val now = SystemClock.uptimeMillis()
-    if (now >= pending.deadline) return false
-    val root = chatGptRoot() ?: return true
-    val live = collect(root)
-    try {
-      val nodes = live.map { AccessibilityUiTree.snapshot(it) }
-      val inspection = ChatGptComposer.inspect(nodes, pending.text)
-      val composer = inspection.composer ?: return true
-      return when (inspection.text) {
-        ChatGptComposer.Text.OTHER -> false
+  /** Whether an attempt is in progress (tests). */
+  internal val active: Boolean get() = attempt != null
+
+  private fun schedule(current: Attempt, delayMs: Long) {
+    current.nextAt = scheduler.now() + delayMs
+    scheduler.post(delayMs, current)
+  }
+
+  private fun clear(current: Attempt) {
+    scheduler.cancel(current)
+    if (attempt === current) attempt = null
+  }
+
+  /** Ends the attempt without sending; counted only if this attempt still held the handoff. */
+  private fun end(current: Attempt, event: Event) {
+    clear(current)
+    if (ChatGptHandoff.end(current.pending.id)) report(event, null)
+  }
+
+  /** One look. Returns the delay of the next one, or null when the attempt is over. */
+  private fun step(current: Attempt): Long? {
+    val pending = current.pending
+    val now = scheduler.now()
+    if (now >= pending.deadline) { end(current, current.waiting); return null }
+    val window = screen.open(textLimit(pending)) ?: run {
+      // ChatGPT was there and is gone: the person went elsewhere. While it starts, only the deadline ends the wait.
+      if (current.seenAt != null && now - current.lastSeenAt >= LEFT_MS) { end(current, Event.TAKEN_OVER); return null }
+      if (current.seenAt == null) current.waiting = Event.NO_WINDOW
+      return POLL_STARTING_MS
+    }
+    window.use {
+      val inspection = ChatGptComposer.inspect(window.nodes, pending.text)
+      val composer = inspection.composer ?: run {
+        current.waiting = Event.NO_COMPOSER
+        return POLL_MS
+      }
+      if (current.seenAt == null) current.seenAt = now
+      current.lastSeenAt = now
+      val baseline = current.baseline ?: inspection.copies.also { current.baseline = it }
+      val newCopy = inspection.copies > baseline
+      when (inspection.text) {
+        ChatGptComposer.Text.OTHER -> {
+          // A draft of the person's, or ChatGPT still replacing what it restored: a moment, then theirs.
+          val since = current.otherSince ?: now.also { current.otherSince = it }
+          if (now - since >= OTHER_GRACE_MS) { end(current, Event.OTHER_TEXT); return null }
+          return POLL_MS
+        }
         ChatGptComposer.Text.EMPTY -> {
-          val writtenAt = pending.writtenAt
-          if (writtenAt != null) return now - writtenAt < SETTLE_MS
-          if (pending.composerSeenAt == 0L) pending.composerSeenAt = now
-          if (now - pending.composerSeenAt < SETTLE_MS) return true
-          // Some versions handle the share themselves. Avoid inserting another copy into an empty composer.
-          if (ChatGptComposer.alreadyVisible(nodes, composer, pending.text)) return false
-          pending.writtenAt = now
-          val args = Bundle().apply {
-            putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, pending.text)
+          current.otherSince = null
+          // Matched before and empty now, or a new copy in the conversation: it went out. Never written again.
+          if (current.matchedAt != null || newCopy) { end(current, Event.ALREADY_SENT); return null }
+          val emptySince = current.emptySince ?: now.also { current.emptySince = it }
+          if (current.writes == 0) {
+            // A moment for EXTRA_TEXT to land, so the query is never in the box twice.
+            if (now - emptySince < SETTLE_MS) return POLL_FAST_MS
+          } else if (now - current.writtenAt < WRITE_SETTLE_MS) {
+            return POLL_FAST_MS
+          } else if (current.writes >= MAX_WRITES) {
+            end(current, Event.WRITE_FAILED); return null
           }
-          live[composer].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+          current.writes++
+          current.writtenAt = now
+          current.ownActionUntil = now + OWN_ACTION_MS
+          if (!window.setText(composer, pending.text)) {
+            // An explicit refusal: one more try on the next look, which inspects the box again first.
+            if (current.writes >= MAX_WRITES) { end(current, Event.WRITE_FAILED); return null }
+            current.writtenAt = now - WRITE_SETTLE_MS
+          }
+          return POLL_FAST_MS
         }
         ChatGptComposer.Text.MATCHES -> {
-          if (!pending.autoSend) return false
+          current.otherSince = null
+          if (current.matchedAt == null) current.matchedAt = now
+          if (!pending.autoSend) { end(current, Event.PREPARED); return null }
           val send = inspection.send
-          if (send != null && inspection.readyToSend(pending.requiresImage)) {
-            if (ChatGptHandoff.end(pending.id)) live[send].performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            return false
+          if (send == null || !inspection.readyToSend(pending.requiresImage)) {
+            current.waiting = Event.NO_SEND
+            return POLL_FAST_MS
           }
-          if (pending.matchedAt == 0L) pending.matchedAt = now
-          now - pending.matchedAt < READY_WAIT_MS
+          send(current, window, send, baseline)
+          return null
         }
       }
-    } finally {
-      live.forEach { runCatching { it.recycle() } }
     }
   }
 
-  /** The focused application window, only when it is ChatGPT's (the keyboard may own the active window). */
-  private fun chatGptRoot(): AccessibilityNodeInfo? {
-    val window = runCatching { service.windows }.getOrNull().orEmpty()
-      .filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && (it.isFocused || it.isActive) }
-      .maxByOrNull { it.layer }
-    val root = window?.root ?: return null
-    if (root.packageName?.toString() != ChatGptComposer.PACKAGE) {
-      root.recycle()
-      return null
-    }
-    return root
-  }
-
-  /** Live nodes of one window, bounded as [AccessibilityUiTree]; the caller recycles them all. */
-  private fun collect(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
-    val result = mutableListOf<AccessibilityNodeInfo>()
-    fun visit(node: AccessibilityNodeInfo, depth: Int) {
-      result += node
-      if (result.size >= AccessibilityUiTree.MAX_NODES || depth >= AccessibilityUiTree.MAX_DEPTH) return
-      for (i in 0 until node.childCount) {
-        if (result.size >= AccessibilityUiTree.MAX_NODES) return
-        val child = runCatching { node.getChild(i) }.getOrNull() ?: continue
-        visit(child, depth + 1)
+  /** The send, once: claimed first, then the click, then (only after an explicit refusal) the verified tap. */
+  private fun send(current: Attempt, window: ChatGptScreen.Window, send: Int, baseline: Int) {
+    val pending = current.pending
+    clear(current)
+    if (!ChatGptHandoff.end(pending.id)) return
+    val latency = scheduler.now() - pending.armedAt
+    if (window.click(send)) { report(Event.CLICKED, latency); return }
+    val again = screen.open(textLimit(pending))
+    if (again == null) { report(Event.CLICK_FAILED, null); return }
+    again.use {
+      val inspection = ChatGptComposer.inspect(again.nodes, pending.text)
+      // The query already left the box: the click did more than it said. No tap.
+      if (inspection.composer != null && (inspection.text == ChatGptComposer.Text.EMPTY || inspection.copies > baseline)) {
+        report(Event.ALREADY_SENT, latency); return
       }
+      val button = inspection.send
+      if (button == null || !inspection.readyToSend(pending.requiresImage)) { report(Event.CLICK_FAILED, null); return }
+      val dispatched = screen.tap(again.nodes[button].bounds) { completed ->
+        // Late: the attempt is over whatever this says; only counted.
+        if (!completed) report(Event.GESTURE_CANCELLED, null)
+      }
+      report(if (dispatched) Event.GESTURE else Event.CLICK_FAILED, if (dispatched) latency else null)
     }
-    visit(root, 0)
-    return result
   }
 
-  private companion object {
-    const val FIRST_POLL_MS = 500L
-    const val POLL_MS = 250L
-    const val EVENT_DEBOUNCE_MS = 80L
-    const val SETTLE_MS = 1_200L
-    const val READY_WAIT_MS = 5_000L
+  /** Conversation texts are compared whole only as far as the query needs; the box is always read whole. */
+  private fun textLimit(pending: ChatGptHandoff.Pending): Int =
+    maxOf(AccessibilityUiTree.TEXT_LIMIT, pending.text.length + TEXT_MARGIN)
+
+  internal companion object {
+    /** ChatGPT not on screen yet (starting): its window events bring the look forward anyway. */
+    const val POLL_STARTING_MS = 200L
+    const val POLL_MS = 150L
+    /** The box is there and Insto waits for a short change (EXTRA_TEXT, its own write, Send enabling). */
+    const val POLL_FAST_MS = 80L
+    const val EVENT_MS = 40L
+    /** How long an empty box waits for EXTRA_TEXT before Insto writes the query. */
+    const val SETTLE_MS = 700L
+    /** How long Insto's write has to show in the box before it counts as not taken. */
+    const val WRITE_SETTLE_MS = 600L
+    const val MAX_WRITES = 2
+    const val OTHER_GRACE_MS = 1_500L
+    const val LEFT_MS = 1_500L
+    const val OWN_ACTION_MS = 400L
+    const val TEXT_MARGIN = 16
+  }
+}
+
+/** The driver's [ChatGptHandoffDriver.Event]s as local counters ([LocalCounters]): counts and a latency sum, no text. */
+internal object ChatGptSendDiagnostics {
+  fun record(event: ChatGptHandoffDriver.Event, latencyMs: Long?) {
+    LocalCounters.add(key(event))
+    if (latencyMs != null && latencyMs >= 0) LocalCounters.add(LocalCounters.Key.CHATGPT_SEND_LATENCY_MS, latencyMs)
+  }
+
+  /** The service was not connected when ChatGPT opened: the query stays in ChatGPT for the person. */
+  fun serviceOff() = LocalCounters.add(LocalCounters.Key.CHATGPT_ASSIST_SERVICE_OFF)
+
+  private fun key(event: ChatGptHandoffDriver.Event): LocalCounters.Key = when (event) {
+    ChatGptHandoffDriver.Event.CLICKED -> LocalCounters.Key.CHATGPT_SEND_CLICKED
+    ChatGptHandoffDriver.Event.GESTURE -> LocalCounters.Key.CHATGPT_SEND_GESTURE
+    ChatGptHandoffDriver.Event.CLICK_FAILED -> LocalCounters.Key.CHATGPT_SEND_CLICK_FAILED
+    ChatGptHandoffDriver.Event.GESTURE_CANCELLED -> LocalCounters.Key.CHATGPT_SEND_GESTURE_CANCELLED
+    ChatGptHandoffDriver.Event.ALREADY_SENT -> LocalCounters.Key.CHATGPT_ASSIST_ALREADY_SENT
+    ChatGptHandoffDriver.Event.PREPARED -> LocalCounters.Key.CHATGPT_ASSIST_PREPARED
+    ChatGptHandoffDriver.Event.OTHER_TEXT -> LocalCounters.Key.CHATGPT_ASSIST_OTHER_TEXT
+    ChatGptHandoffDriver.Event.WRITE_FAILED -> LocalCounters.Key.CHATGPT_ASSIST_WRITE_FAILED
+    ChatGptHandoffDriver.Event.TAKEN_OVER -> LocalCounters.Key.CHATGPT_ASSIST_TAKEN_OVER
+    ChatGptHandoffDriver.Event.NO_WINDOW -> LocalCounters.Key.CHATGPT_ASSIST_NO_WINDOW
+    ChatGptHandoffDriver.Event.NO_COMPOSER -> LocalCounters.Key.CHATGPT_ASSIST_NO_COMPOSER
+    ChatGptHandoffDriver.Event.NO_SEND -> LocalCounters.Key.CHATGPT_ASSIST_NO_SEND
   }
 }

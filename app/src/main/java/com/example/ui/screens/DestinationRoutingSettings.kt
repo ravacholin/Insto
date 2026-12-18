@@ -58,8 +58,8 @@ internal fun DestinationRoutingSettingsSection(agent: String) {
   SettingsSwitch("Enviar consultas en ChatGPT automáticamente", sendText, {
     sendText = it
     chatGptSettings.setAutoSendText(it)
-  }, "Con la accesibilidad de Insto, toca Enviar en ChatGPT y lo comprueba. Si no puede comprobarlo, lo marca como " +
-    "incierto y no lo vuelve a tocar. Las capturas siguen su propio ajuste.")
+  }, "Con la accesibilidad de Insto, la consulta se envía sola en ChatGPT: no hace falta tocar Enviar. Si Insto no " +
+    "reconoce la pantalla de ChatGPT, la deja escrita para que la envíes vos. Las capturas siguen su propio ajuste.")
   Text("Destinos aprendidos", style = MaterialTheme.typography.titleMedium)
   if (learned.isEmpty()) SettingsDescription("Todavía no hay. Si corregís varias veces el destino de un mismo pedido, " +
     "Insto te ofrece recordarlo. Nunca reemplaza una orden explícita ni una del teléfono.")
