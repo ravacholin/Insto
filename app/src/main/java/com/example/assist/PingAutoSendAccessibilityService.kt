@@ -59,8 +59,10 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
   private var pollingRequestId = -1L
   private var textAttempt: TextSendAttempt? = null
   private var shareAttempt: ShareSendAttempt? = null
-  /** A screenshot's query handed to ChatGPT (1.75.0): its own driver, never armed by WhatsApp's coordinator. */
-  private val chatGpt by lazy { ChatGptHandoffDriver(this, mainHandler) }
+  /** A query or a screenshot handed to ChatGPT (1.75.0): its own driver, never armed by WhatsApp's coordinator. */
+  private val chatGpt by lazy {
+    ChatGptHandoffDriver(AccessibilityChatGptScreen(this, mainHandler), HandlerScheduler(mainHandler))
+  }
 
 
   private lateinit var repository: AssistantPreferencesRepository
@@ -114,8 +116,9 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
 
     if (pkg == null) return
     if (pkg == ChatGptComposer.PACKAGE && ChatGptHandoff.pending != null) {
-      // A touch of the person's own ends the handoff; Insto's actions never emit a click before it ended.
-      if (type == AccessibilityEvent.TYPE_VIEW_CLICKED) chatGpt.stop() else chatGpt.kick()
+      // A touch of the person's own ends the handoff (Insto's own click and tap come after it ended); any other change
+      // of ChatGPT's window only brings the next look forward.
+      if (type == AccessibilityEvent.TYPE_VIEW_CLICKED) chatGpt.tookOver() else chatGpt.kick()
       return
     }
     if (type == AccessibilityEvent.TYPE_VIEW_CLICKED && AutoSendCoordinator.isArmedFor(pkg) &&
@@ -427,6 +430,7 @@ class PingAutoSendAccessibilityService : AccessibilityService() {
    * later destroy): both drop the static handle and the pill's windows, so neither keeps the service alive.
    */
   override fun onUnbind(intent: Intent?): Boolean {
+    chatGpt.stop()
     releaseConnection()
     removeFloatingPill(animate = false)
     return super.onUnbind(intent)

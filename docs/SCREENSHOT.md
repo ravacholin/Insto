@@ -21,25 +21,23 @@ Insto abre ChatGPT con un `ACTION_SEND` explícito al paquete: `image/jpeg`, la 
 ## El texto y el envío automático
 
 No se sabe si toda versión de ChatGPT toma `EXTRA_TEXT` junto con una imagen. Por eso, con la Accesibilidad de
-Insto activa, Insto mira la pantalla de ChatGPT hasta 12 s después de abrirla:
+Insto activa, Insto mira la pantalla de ChatGPT hasta 20 s después de abrirla (el mismo mecanismo que las consultas de
+texto: [`ENRUTAMIENTO-SEMANTICO.md`](ENRUTAMIENTO-SEMANTICO.md#envío-automático-en-chatgpt)):
 
 - Si la caja de ChatGPT tiene tu consulta, no la toca.
-- Si está vacía, espera un momento (por si el texto llega tarde) y la escribe **una sola vez** con la acción de
-  Accesibilidad del propio campo.
-- Si tiene **otro** texto (un borrador, por ejemplo), no lo pisa ni envía nada: copia tu consulta al portapapeles y
-  te avisa.
+- Si está vacía, espera un momento (por si el texto llega tarde) y la escribe con la acción de Accesibilidad del
+  propio campo. Si Android rechaza la escritura, la intenta una vez más.
+- Si tiene **otro** texto (un borrador, por ejemplo), no lo pisa ni envía nada.
 - Con **Enviar automáticamente en ChatGPT** activo (Ajustes → Activación → Captura de pantalla; activo de fábrica),
-  toca Enviar solo si comprobó todo: ChatGPT es la app en primer plano, hay una sola caja y tiene exactamente tu
-  consulta, se ve la imagen adjunta, y hay un único botón Enviar habilitado. Usa la acción de clic del botón, nunca
-  coordenadas. Termina el intento **antes** de tocar: nunca toca dos veces. Si después no puede confirmar que la
-  caja se vació, avisa que no pudo confirmarlo y no repite.
-- Si algo no se puede comprobar (la imagen todavía se sube, otro diseño de pantalla), deja el mensaje preparado:
-  «Consulta preparada en ChatGPT. Revisala y tocá Enviar.»
-- Si tocás ChatGPT mientras Insto espera, Insto se retira sin aviso. Si ya había visto tu consulta en la caja,
-  Actividad la deja «Preparado, sin enviar»; si todavía no la había visto, queda «ChatGPT abierto» (sin verificar).
+  espera a que la imagen esté dentro del compositor y Enviar esté habilitado, y envía una sola vez: primero con la
+  acción de clic del botón y, solo si Android la rechaza, con un toque en la posición actual de ese mismo botón. Una
+  imagen de la conversación no cuenta como adjunto.
+- Si algo no se puede comprobar (otro diseño de pantalla, la imagen no terminó de subir dentro del plazo), deja el
+  mensaje listo en ChatGPT para que lo envíes vos, sin aviso.
+- Si tocás ChatGPT mientras Insto espera, Insto se retira sin aviso.
 
-Sin la Accesibilidad conectada, la consulta va al portapapeles (marcada como sensible) y un aviso lo dice, porque
-ChatGPT podría no haber tomado el texto.
+Sin la Accesibilidad conectada, la consulta y la captura quedan en ChatGPT tal como las tomó para que las envíes vos.
+Nada va al portapapeles.
 
 ## Errores
 

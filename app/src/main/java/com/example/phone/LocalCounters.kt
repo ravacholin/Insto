@@ -101,6 +101,22 @@ object LocalCounters {
     LEARNING_SAVE_FAILED("learning.save_failed", "Correcciones que no se pudieron guardar (sin cambios a medias)"),
     CHATGPT_HANDED_OFF("chatgpt.opened", "Consultas de texto derivadas a ChatGPT"),
     CHATGPT_FAILED("chatgpt.failed", "Errores al derivar consultas a ChatGPT"),
+    // The automatic send inside ChatGPT (docs/ENRUTAMIENTO-SEMANTICO.md «Envío automático en ChatGPT»): how it ended
+    // and how long it took from the launch. Technical counts only, never the query nor the screen; no delivery state.
+    CHATGPT_SEND_CLICKED("chatgpt.send.click", "ChatGPT: Enviar con el clic de accesibilidad"),
+    CHATGPT_SEND_GESTURE("chatgpt.send.gesture", "ChatGPT: Enviar con el toque alternativo (el clic falló)"),
+    CHATGPT_SEND_CLICK_FAILED("chatgpt.send.click_failed", "ChatGPT: el clic en Enviar falló y no se pudo tocar"),
+    CHATGPT_SEND_GESTURE_CANCELLED("chatgpt.send.gesture_cancelled", "ChatGPT: Android canceló el toque alternativo"),
+    CHATGPT_SEND_LATENCY_MS("chatgpt.send.latency_ms", "ChatGPT: milisegundos sumados desde la apertura hasta Enviar"),
+    CHATGPT_ASSIST_SERVICE_OFF("chatgpt.assist.service_off", "ChatGPT: accesibilidad desconectada al abrir"),
+    CHATGPT_ASSIST_ALREADY_SENT("chatgpt.assist.already_sent", "ChatGPT: la consulta salió sin el toque de Insto"),
+    CHATGPT_ASSIST_PREPARED("chatgpt.assist.prepared", "ChatGPT: consulta lista, envío automático apagado"),
+    CHATGPT_ASSIST_OTHER_TEXT("chatgpt.assist.other_text", "ChatGPT: la caja tenía otro texto"),
+    CHATGPT_ASSIST_WRITE_FAILED("chatgpt.assist.write_failed", "ChatGPT: no se pudo escribir la consulta"),
+    CHATGPT_ASSIST_TAKEN_OVER("chatgpt.assist.taken_over", "ChatGPT: la persona tomó el control"),
+    CHATGPT_ASSIST_NO_WINDOW("chatgpt.assist.no_window", "ChatGPT: venció el plazo sin ChatGPT en pantalla"),
+    CHATGPT_ASSIST_NO_COMPOSER("chatgpt.assist.no_composer", "ChatGPT: venció el plazo sin encontrar la caja"),
+    CHATGPT_ASSIST_NO_SEND("chatgpt.assist.no_send", "ChatGPT: venció el plazo sin Enviar habilitado"),
     // An extraction started alongside Groq's confirmation and thrown away because Groq did not confirm.
     EXTRACTION_DISCARDED_UNVERIFIED("extraction.discarded_unverified", "Extracciones descartadas porque Groq no confirmó"),
     // Which source answered each weather query (docs/WEATHER-SMN.md, «Indicador de fuente»). Counts only.

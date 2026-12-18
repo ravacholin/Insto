@@ -1,5 +1,12 @@
 # Sin versión todavía: dictado, cuentas y aprendizaje
 
+- **ChatGPT envía solo:** con «Enviar consultas en ChatGPT automáticamente» activo y la Accesibilidad de Insto, una
+  consulta derivada aparece enviada en ChatGPT sin tocar Enviar. Insto reconoce mejor la caja y el botón (inglés y
+  español, teclado abierto o cerrado, varios campos), compara consultas largas completas (sin el límite de 512
+  caracteres), no se confunde con una pregunta igual del historial, y si el clic de Accesibilidad falla prueba un único
+  toque sobre el mismo botón. Una ráfaga de eventos ya no demora el envío. Las capturas esperan a que la imagen esté en
+  el compositor. Sin estados ni avisos nuevos. Ver
+  [`docs/ENRUTAMIENTO-SEMANTICO.md`](../ENRUTAMIENTO-SEMANTICO.md#envío-automático-en-chatgpt).
 - **Laboratorio, modo sombra y calibración (PR 4):** el Laboratorio de enrutamiento ofrece una prueba rápida (30
   frases) y una completa (300) que comparan las arquitecturas de Decisions, con la opción de sumar Decision 1. Se
   pueden cancelar y reanudar. El modo sombra está apagado por defecto. Activo, compara una muestra de tus pedidos con

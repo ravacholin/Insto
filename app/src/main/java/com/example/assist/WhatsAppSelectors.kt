@@ -15,6 +15,12 @@ data class UiNode(
   val bounds: Box = Box(0, 0, 0, 0),
   /** An empty field that reports its placeholder («Mensaje») as text. */
   val showingHint: Boolean = false,
+  /** The field's own placeholder, when it reports one: an empty box whose text is its hint is still empty. */
+  val hint: String? = null,
+  /** Whether the node has input focus (the field the keyboard writes to). */
+  val focused: Boolean = false,
+  /** Whether the node offers ACTION_CLICK, even when it does not report itself clickable (Compose semantics). */
+  val clickAction: Boolean = false,
 ) {
   data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
