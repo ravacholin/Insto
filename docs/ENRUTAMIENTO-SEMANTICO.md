@@ -271,7 +271,16 @@ ventana enfocada de ChatGPT, `ACTION_SET_TEXT`, `ACTION_CLICK` y el toque altern
   (`isShowingHintText` o texto igual a `hintText`) está vacío.
 - Enviar es una etiqueta exacta («Send», «Send message», «Send prompt», «Enviar», «Enviar mensaje», «Enviar prompt»)
   en un nodo que acepta clic (`isClickable` o `ACTION_CLICK`), o en el ícono de un botón con clic que lo contiene. Tiene
-  que estar en la fila del compositor o debajo de él. Un botón con una flecha y sin esa etiqueta no es Enviar.
+  que estar en la fila del compositor o debajo de él.
+- Si ningún control lleva esa etiqueta (la primera prueba en un Motorola con Android 16 mostró que el envío no
+  ocurría: muy probablemente el botón redondo con la flecha no se llama así), Enviar es **por posición** el único
+  botón del extremo derecho de la tarjeta del compositor (o de su fila, si no hay tarjeta): más o menos cuadrado, no
+  más alto que tres veces la caja, a la derecha de su mitad y a la altura de su primera línea o más abajo, con clic, y
+  sin una etiqueta de los otros controles (voz, dictado, micrófono, agregar, modelo, herramientas, detener, «Send
+  feedback»…). Solo se usa con la caja que tiene exactamente la consulta (cuando ChatGPT muestra Enviar ahí), y el
+  driver lo toca únicamente si dos miradas seguidas lo ven en el mismo lugar. Dos botones igual de a la derecha no
+  son respuesta.
+- Un `EditText` que no se declara editable cuenta igual como campo.
 - La imagen de una captura cuenta solo dentro de la tarjeta del compositor (el nodo más chico que contiene el campo y
   Enviar, sin ser la pantalla entera). Una imagen de la conversación no es el adjunto.
 - No se usan identificadores de recursos de ChatGPT: todavía no se observó ninguno en un dispositivo. Si la validación
@@ -325,12 +334,22 @@ la apertura hasta el envío; dividido por clics más gestos da el promedio), `ch
 `chatgpt.assist.write_failed`, `chatgpt.assist.already_sent`, `chatgpt.assist.prepared` y
 `chatgpt.assist.taken_over`. No son estados de entrega.
 
+**Diagnóstico para compartir.** Cada intento deja un informe (`ChatGptTraceStore`, solo el último): resultado,
+versión de ChatGPT, Android y modelo del teléfono, tiempos desde la apertura (ventana, caja, consulta en la caja,
+fin), escrituras, si Enviar se encontró por posición, y la estructura de la última pantalla vista
+(`ChatGptComposer.describe`: campos y controles con clic, sus ids, banderas y posiciones). Nunca la consulta ni la
+conversación: un campo muestra solo su largo y si es la consulta, y una etiqueta solo si es corta y no es parte de la
+consulta. En Ajustes → Agente → Enrutamiento automático aparece «Último intento en ChatGPT» y **Compartir
+diagnóstico**, que abre el menú de compartir de Android: Insto no lo envía a ningún lado.
+
 **Búsqueda.** «Buscá en ChatGPT…» sigue abriendo el enlace de búsqueda (`ChatGptDelivery.searchIntent`) sin envío
 automático: es una búsqueda web que ChatGPT ejecuta al abrir el enlace, no un mensaje del compositor.
 
 #### Validación en un teléfono
 
-Nada de esto se validó todavía en un dispositivo real. Las pruebas (`ChatGptComposerTest`,
+La primera prueba real (Motorola, Android 16, Gboard) mostró la consulta en la caja de ChatGPT sin enviarse. El
+reconocimiento por posición y el diagnóstico para compartir vienen de ahí. El paso 1 de abajo se puede reemplazar por
+**Compartir diagnóstico** después de un intento. Fuera de eso, nada se validó todavía en un dispositivo real. Las pruebas (`ChatGptComposerTest`,
 `ChatGptHandoffDriverTest`) usan pantallas simuladas. Prueba manual para los Motorola con Android 15 y Android 16,
 con Gboard, la Accesibilidad de Insto activa y la última versión de ChatGPT:
 

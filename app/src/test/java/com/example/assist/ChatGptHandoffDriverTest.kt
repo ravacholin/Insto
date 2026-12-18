@@ -61,13 +61,15 @@ class ChatGptHandoffDriverTest {
     /** A write that Android accepts but ChatGPT never shows. */
     var writeShows = true
     var clickEmptiesBox = false
+    /** Send without a label (found by its place), and where it is. */
+    var unlabelledSend = false
+    var sendBounds = UiNode.Box(920, 1960, 1040, 2040)
     val writes = mutableListOf<String>()
     var clicks = 0
     val taps = mutableListOf<UiNode.Box>()
     var lastLimit = 0
     var tapDone: ((Boolean) -> Unit)? = null
 
-    val sendBounds = UiNode.Box(920, 1960, 1040, 2040)
 
     private fun nodes(): List<UiNode> = buildList {
       add(UiNode(bounds = UiNode.Box(0, 0, 1080, 2400)))
@@ -77,8 +79,8 @@ class ChatGptHandoffDriverTest {
       if (composer) {
         add(UiNode(className = "android.widget.EditText", text = box, editable = true, clickable = true,
           bounds = UiNode.Box(40, 1950, 900, 2050)))
-        add(UiNode(className = "android.widget.Button", description = "Send prompt", clickable = true, enabled = sendEnabled,
-          bounds = sendBounds))
+        add(UiNode(className = "android.widget.Button", description = if (unlabelledSend) null else "Send prompt",
+          clickable = true, enabled = sendEnabled, bounds = sendBounds))
       }
     }
 
@@ -121,7 +123,9 @@ class ChatGptHandoffDriverTest {
   private val screen = Screen()
   private val events = mutableListOf<ChatGptHandoffDriver.Event>()
   private val latencies = mutableListOf<Long?>()
-  private val driver = ChatGptHandoffDriver(screen, clock) { event, latency -> events += event; latencies += latency }
+  private val traces = mutableListOf<ChatGptTrace>()
+  private val driver = ChatGptHandoffDriver(screen, clock, { event, latency -> events += event; latencies += latency },
+    { traces += it })
 
   @Before fun clean() { ChatGptHandoff.pending?.let { ChatGptHandoff.end(it.id) } }
   @After fun reset() { ChatGptHandoff.pending?.let { ChatGptHandoff.end(it.id) } }
@@ -498,5 +502,58 @@ class ChatGptHandoffDriverTest {
     clock.advance(1_000)
     assertEquals(0, screen.clicks)
     assertFalse(driver.active)
+  }
+
+  @Test fun `a Send found only by its place is clicked once two looks agree`() {
+    screen.box = query
+    screen.unlabelledSend = true
+    screen.sendBounds = UiNode.Box(920, 1960, 1000, 2040)
+    arm()
+    clock.runDue()
+    assertEquals("not at the first look", 0, screen.clicks)
+    clock.advance(ChatGptHandoffDriver.POLL_FAST_MS)
+    assertEquals(1, screen.clicks)
+    assertTrue(traces.single().sendByPosition)
+    assertOver()
+  }
+
+  @Test fun `a Send found by its place that moves between looks is not clicked yet`() {
+    screen.box = query
+    screen.unlabelledSend = true
+    screen.sendBounds = UiNode.Box(920, 1960, 1000, 2040)
+    arm()
+    clock.runDue()
+    screen.sendBounds = UiNode.Box(930, 1960, 1010, 2040)
+    clock.advance(ChatGptHandoffDriver.POLL_FAST_MS)
+    assertEquals(0, screen.clicks)
+    clock.advance(ChatGptHandoffDriver.POLL_FAST_MS)
+    assertEquals(1, screen.clicks)
+  }
+
+  @Test fun `every attempt leaves one trace with times and structure, without the query`() {
+    screen.visible = false
+    arm()
+    clock.advance(400)
+    screen.visible = true
+    screen.box = query
+    clock.advance(400)
+    val trace = traces.single()
+    assertEquals(ChatGptHandoffDriver.Event.CLICKED, trace.event)
+    assertTrue(trace.windowMs!! in 400L..600L)
+    assertEquals(trace.windowMs, trace.matchedMs)
+    assertFalse(trace.sendByPosition)
+    val text = ChatGptTraceStore.format(trace, "1.2026.350", device = "motorola edge", android = "16 (API 36)")
+    assertFalse(text, text.contains(query))
+    assertTrue(text, text.contains("Resultado: enviada con el clic de accesibilidad"))
+    assertTrue(text, text.contains("← Enviar"))
+  }
+
+  @Test fun `a failed attempt says why in its trace`() {
+    screen.box = query
+    screen.sendEnabled = false
+    arm()
+    clock.advance(ChatGptHandoff.WINDOW_MS + 500)
+    assertEquals(ChatGptHandoffDriver.Event.NO_SEND, traces.single().event)
+    assertTrue(ChatGptTraceStore.format(traces.single(), "x", "y", "z").contains("no se encontró el botón Enviar habilitado"))
   }
 }

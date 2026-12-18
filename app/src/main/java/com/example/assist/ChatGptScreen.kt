@@ -58,7 +58,8 @@ internal class AccessibilityChatGptScreen(
     val root = chatGptRoot() ?: return null
     val live = collect(root)
     val nodes = live.map { node ->
-      AccessibilityUiTree.snapshot(node, if (node.isEditable) Int.MAX_VALUE else textLimit)
+      AccessibilityUiTree.snapshot(node,
+        if (node.isEditable || node.className?.endsWith("EditText") == true) Int.MAX_VALUE else textLimit)
     }
     return LiveWindow(live, nodes)
   }
