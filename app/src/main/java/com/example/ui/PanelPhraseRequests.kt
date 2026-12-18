@@ -81,7 +81,8 @@ internal class PanelPhraseRequests(
     if (!isCurrent() || !learned.teach(phrase.key, resolved.command, order.target, display = order.phrase))
       return Reply.Retain("No pude guardar la frase. Volvé a intentarlo.")
     val replaced = if (phrase.replaces) " Reemplacé la acción anterior." else ""
-    return Reply.Done("Aprendí «${order.phrase}»: ${resolved.summary}.$replaced Si no es así, decí «olvidá esta frase»." +
+    val notes = phrase.notes.joinToString("") { " $it" }
+    return Reply.Done("Aprendí «${order.phrase}»: ${resolved.summary}.$replaced$notes Si no es así, decí «olvidá esta frase»." +
       disabledHint(settings.enabled))
   }
 

@@ -366,6 +366,15 @@ object RequestSafetyPolicy {
   /** «No dejes de contar el tiempo»: it asks to keep going, so no command may stop or pause what it names. */
   internal fun forbidsStopping(text: String): Boolean = clauses(text).any { keepGoing.containsMatchIn(syntax(it)) }
 
+  /**
+   * «Quiero escuchar música sin abrir YouTube» → «abrir youtube»: the actions a «sin» + infinitive of a command verb
+   * excludes, as written. Only informative for explicit associations (docs/APRENDIZAJE.md): never a refusal.
+   */
+  internal fun excludedActions(text: String): List<String> = clauses(text).mapNotNull { part ->
+    val match = withoutAction.find(part) ?: return@mapNotNull null
+    syntax(match.value).removePrefix("sin ").takeIf { PhoneCommandParser.canonicalVerb(syntax(match.groupValues[1])) != null }
+  }
+
   /** The orders [text] forbids, written as affirmative orders («no abras Spotify» → «abras Spotify»). */
   internal fun prohibitedOrders(text: String): List<String> = clauses(text).filter(::isProhibition).map { clause ->
     val s = syntax(clause)

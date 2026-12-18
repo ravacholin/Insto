@@ -1229,7 +1229,15 @@ class MainViewModel @JvmOverloads constructor(
       else { retainDecisionRequest(workflowLoadError + " Decí cancelar para descartar el registro dañado."); return Outcome.Handled }
     }
     val pending = routingPending()
-    when (val review = requestRouting.review(turn, pending)) {
+    val sharedContext = floatingState.value.sourceContext != null
+    // An exact association the person taught for these words (docs/APRENDIZAJE.md, «Precedencia»), read on the phone,
+    // never from a provider, and only when nothing waits (a confirmation, a draft, options, a plan) and no text is
+    // shared: those stay operational answers. It comes before the heuristics that would read the words otherwise
+    // (prohibitions, rectifications, voice corrections, explicit addresses, the panel's own capabilities below).
+    // Looked up once: the interpretation below applies this same answer (ResolvedCorrection).
+    val resolvedCorrection = if (requestRouting.permitsLocalExtras(pending, sharedContext)) interpreter.correctionFor(text) else null
+    val taught = resolvedCorrection?.correction != null
+    when (val review = requestRouting.review(turn, pending, taught)) {
       RequestRoutingCoordinator.Review.Cancel -> { cancelFloatingWorkflow(); return Outcome.Handled }
       is RequestRoutingCoordinator.Review.Retain -> { retainDecisionRequest(review.message); return Outcome.Handled }
       is RequestRoutingCoordinator.Review.Refused -> { refuseRoute(review.refusal); return Outcome.Handled }
@@ -1248,16 +1256,11 @@ class MainViewModel @JvmOverloads constructor(
       }
       return Outcome.Handled
     }
-    val sharedContext = floatingState.value.sourceContext != null
-    // 1.86.0 (precedence 4): an exact correction the person saved for these words skips the panel's own capabilities
-    // below (math, catalogue, notes, reminders, briefings, weather, searches); the coordinator applies it. Read on
-    // the phone, never a provider; never over something pending, a plan or shared text (the same rule as the extras).
-    // Looked up once: the interpretation below applies this same answer (ResolvedCorrection).
-    val resolvedCorrection = if (requestRouting.permitsLocalExtras(pending, sharedContext)) interpreter.correctionFor(text) else null
-    val taught = resolvedCorrection?.correction != null
+    // The panel's own capabilities below (math, catalogue, notes, reminders, briefings, weather, searches) step aside
+    // for a taught association; the coordinator applies it.
     if (!taught && !pending.hasAction && panelLocal.math(text)) return Outcome.Handled
-    requestRouting.correction(turn, pending)?.let { scope.corrected = true; return runCorrection(it.edit, it.historyId, text) }
-    requestRouting.repeat(turn, pending, sharedContext)?.let {
+    if (!taught) requestRouting.correction(turn, pending)?.let { scope.corrected = true; return runCorrection(it.edit, it.historyId, text) }
+    if (!taught) requestRouting.repeat(turn, pending, sharedContext)?.let {
       spokenRepeat.offer(it, ::confirmRepeat) { entries -> chains.offerRepeat(entries) }
       return Outcome.Handled
     }
@@ -1268,7 +1271,7 @@ class MainViewModel @JvmOverloads constructor(
       is PanelLocalExtras.Result.Reroute -> return routeTurn(extra.text, onDispatched, voice, scope, chosen)
       null -> Unit
     }
-    when (val rectification = requestRouting.rectification(turn, pending) {
+    if (!taught) when (val rectification = requestRouting.rectification(turn, pending) {
       continuation.rectificationContext(confirmation, activeWorkflow()?.steps.orEmpty().map { it.command })
     }) {
       is RequestRoutingCoordinator.Rectification.Reroute -> {
@@ -1294,14 +1297,14 @@ class MainViewModel @JvmOverloads constructor(
     }
     if (confirmation != null) turn.actionReply()?.let { confirmFloatingAction(it); return Outcome.Handled }
     // An explicit destination (precedence 3): before the phone's own reading, never over what is pending.
-    requestRouting.explicitDestination(turn, routingPending(active))?.let { explicit ->
+    if (!taught) requestRouting.explicitDestination(turn, routingPending(active))?.let { explicit ->
       RequestSafetyPolicy.refusal(explicit.body)?.let { refuseRoute(it); return Outcome.Handled }
       dropDestinationCard()
       return Outcome.External(InterpretationResult.External.recognized(explicit.destination, DestinationBasis.EXPLICIT), explicit.body)
     }
     val reading = requestRouting.readLocal(turn, voice)
     val remoteOrder = reading.remote
-    val local = if (remoteOrder == null) reading.route else {
+    val local = if (remoteOrder == null || taught) reading.route else {
       val generation = floatingGeneration
       val mode = floatingState.value.mode
       decidingRequest = true
@@ -1334,7 +1337,7 @@ class MainViewModel @JvmOverloads constructor(
       return Outcome.Handled
     }
     retryLocalCommand = null; retryLocalText = null
-    if (candidate.search == null) RequestSafetyPolicy.refusal(text)?.let { refuseRoute(it); return Outcome.Handled }
+    if (!taught && candidate.search == null) RequestSafetyPolicy.refusal(text)?.let { refuseRoute(it); return Outcome.Handled }
     if (continuation.editsDraft(candidate)) {
       workflow.invalidatePreview()
       syncWorkflow()

@@ -4,9 +4,10 @@ package com.example.phone
  * Deterministic canonical form of a learned-phrase key, so «Che, prendeme la luz porfa», «prendé la luz» and
  * «prender la luz» compare equal.
  *
- * It runs after [com.example.data.LearnedPhraseStore.key], which already rejected questions, prohibitions, conditions and
- * joined actions. It never drops negation or condition words. Verbs are reduced only to their own infinitive, never to
- * a synonym: «prender» and «encender» stay different. Equivalence of meaning belongs to the local grammar and Decisions.
+ * It compares learned phrases ([com.example.data.LearnedPhraseStore.key]) and exact associations
+ * ([com.example.data.ExplicitAssociations.key]), whatever their form. It never drops negation or condition words.
+ * Verbs are reduced only to their own infinitive, never to a synonym: «prender» and «encender» stay different.
+ * Equivalence of meaning belongs to the local grammar and Decisions.
  */
 object PhraseCanonicalizer {
   private val leadingFillers = listOf(listOf("a", "ver"), listOf("che"), listOf("dale"), listOf("bueno"), listOf("eh"))

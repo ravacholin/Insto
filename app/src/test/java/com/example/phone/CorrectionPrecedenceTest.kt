@@ -7,9 +7,10 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * Where a correction the person saved sits in the routing ladder (1.85.0, docs/APRENDIZAJE.md «Precedencia»): after
- * safety, negations, conditions and mixed requests; before an explicit destination never; before the local reading,
- * learned patterns, local rules and Gemini Decisions always. Applying one never calls a provider.
+ * Where an exact association the person saved sits in the routing ladder (docs/APRENDIZAJE.md «Precedencia»): first,
+ * for its exact words whatever their form (questions, negations, conditions, several steps, an address), before the
+ * safety heuristics, the local reading, learned patterns, local rules and Gemini Decisions. Never over a draft or
+ * shared text. Applying one never calls a provider.
  */
 class CorrectionPrecedenceTest {
   private val parser = PhoneCommandParser()
@@ -55,9 +56,10 @@ class CorrectionPrecedenceTest {
     val chatGpt = oracle.coordinator(correction = LearnedCorrection.External(Destination.CHATGPT))
     // A holiday question the panel answers before the coordinator: with a correction it is the coordinator's.
     assertTrue(chatGpt.hasCorrection(InterpretationRequest("¿Cuánto falta para el feriado?")))
-    // An explicit destination, several steps, a draft or shared text: the correction would not apply, nothing steps aside.
-    assertFalse(chatGpt.hasCorrection(InterpretationRequest("Preguntale a ChatGPT cuánto falta para el feriado")))
-    assertFalse(chatGpt.hasCorrection(InterpretationRequest("Prendé la linterna y después poné música")))
+    // Taught words with an address or several steps are the person's own: the panel steps aside for them too.
+    assertTrue(chatGpt.hasCorrection(InterpretationRequest("Preguntale a ChatGPT cuánto falta para el feriado")))
+    assertTrue(chatGpt.hasCorrection(InterpretationRequest("Prendé la linterna y después poné música")))
+    // Shared text: the association would not apply, nothing steps aside.
     assertFalse(chatGpt.hasCorrection(InterpretationRequest("Cuánto falta",
       sourceContext = com.example.context.SharedTextContext("Texto compartido", com.example.context.SharedTextContext.Source.SHARED))))
     assertFalse(oracle.coordinator(correction = null).hasCorrection(InterpretationRequest("¿Cuánto falta para el feriado?")))
@@ -86,28 +88,29 @@ class CorrectionPrecedenceTest {
     assertEquals(2, lookups)
   }
 
-  @Test fun safetyNegationsConditionsAndMixedRequestsComeFirst() = runTest {
+  @Test fun aTaughtAssociationAnswersItsWordsWhateverTheirForm() = runTest {
     for (text in listOf("No prendas la linterna", "Si llego tarde, prendé la linterna", "Suponete que prendo la linterna",
-      "Prendé la linterna y preguntale a ChatGPT qué es la luz")) {
-      val result = route(text, LearnedCorrection.Internal(torch))
-      assertNotEquals(text, InterpretationResult.Direct(torch, learned = true), result)
+      "Prendé la linterna y preguntale a ChatGPT qué es la luz", "¿Y si escuchamos música?", "Quiero luz sin abrir YouTube",
+      "Preguntale a ChatGPT qué es la luz", "Dot, revisá los PR de Insto", "Prendé la linterna y después poné música")) {
+      assertEquals(text, InterpretationResult.Direct(torch, learned = true), route(text, LearnedCorrection.Internal(torch)))
     }
   }
 
-  @Test fun anExplicitDestinationAlwaysWins() = runTest {
+  @Test fun withoutAnAssociationTheSameWordsKeepTheirUsualReading() = runTest {
+    for (text in listOf("No prendas la linterna", "Si llego tarde, prendé la linterna", "Suponete que prendo la linterna")) {
+      val result = route(text, null)
+      assertTrue("$text: $result", result is InterpretationResult.Rejected)
+    }
     for (text in listOf("Preguntale a ChatGPT qué es la luz", "Dot, revisá los PR de Insto")) {
-      val result = route(text, LearnedCorrection.Internal(torch))
-      assertNotEquals(text, InterpretationResult.Direct(torch, learned = true), result)
+      val result = route(text, null)
       assertFalse(text, result is InterpretationResult.External && result.basis == DestinationBasis.LEARNED)
     }
   }
 
-  @Test fun sharedTextDraftsAndSeveralStepsAreNeverCorrected() = runTest {
+  @Test fun sharedTextIsNeverCorrected() = runTest {
     val shared = InterpretationRequest("Necesito un poco de luz acá", sourceContext = com.example.context.SharedTextContext("un texto compartido", com.example.context.SharedTextContext.Source.SHARED))
     assertNotEquals(InterpretationResult.Direct(torch, learned = true), route(shared.text, LearnedCorrection.Internal(torch),
       request = shared))
-    assertNotEquals(InterpretationResult.Direct(torch, learned = true),
-      route("Prendé la linterna y después poné música", LearnedCorrection.Internal(torch)))
   }
 
   @Test fun itWorksWithDecisionsOffAndOffline() = runTest {
