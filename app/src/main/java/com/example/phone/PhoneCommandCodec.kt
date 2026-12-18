@@ -245,7 +245,8 @@ object PhoneCommandCodec {
   is PhoneCommand.Platform -> {
     if (command.action == PlatformAction.EXECUTE_APP_SHORTCUT) "Abrir acceso directo"
     else if (command.action == PlatformAction.WEATHER_LOCATION) WeatherIntentParser.locationSummary(command)
-    else if (command.action == PlatformAction.INSTINCT_CAPABILITY) command.argument ?: "acción local" else {
+    else if (command.action == PlatformAction.INSTINCT_CAPABILITY)
+      TeachableActions.omniremoteSummary(command)?.let { "OmniRemote: $it" } ?: command.argument ?: "acción local" else {
       val calendar = if (command.action in CalendarSelection.actions) CalendarSelection.decode(command) else null
       val content = if (calendar == null) command.content else listOfNotNull(
         calendar.from,

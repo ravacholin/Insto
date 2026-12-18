@@ -28,8 +28,8 @@ de datos, otro enrutador, embeddings, RAG ni llamadas nuevas a la IA.
 Se abre desde «Enseñar», desde «Corregir interpretación» o desde «Editar» en «Lo aprendido». Muestra el pedido
 (editable), lo que Insto entendió y tres destinos:
 
-- **Insto** (resolverlo en el teléfono): una acción del selector de siempre (`PhraseActions`, el mismo de las frases
-  enseñadas) con sus parámetros. «Reformular el pedido» abre las reformulaciones existentes.
+- **Insto** (resolverlo en el teléfono): una acción del selector de acciones (`ActionPickerDialog`, el mismo de las
+  frases enseñadas) con sus parámetros. «Reformular el pedido» abre las reformulaciones existentes.
 - **ChatGPT** o **el agente** (`DestinationPreferences`).
 
 Alcance: **«Solo esta frase»** o **«Pedidos parecidos»**. La segunda aparece solo cuando hay una estructura segura,
@@ -37,6 +37,32 @@ que se muestra antes de guardar («revisá los PR de …», «bajá la música a
 guarda, qué reemplaza y qué sigue igual. **Guardar no ejecuta ni envía el pedido**: aprender y ejecutar son
 operaciones separadas. Cancelar «Corregir interpretación» deja el caso en «Aprendizaje» (si la opción está encendida
 y el texto pasa los filtros).
+
+## Catálogo de acciones enseñables
+
+`TeachableActions` (paquete `phone`) es la única lista de lo que se puede elegir en «Enseñar a Insto», «Corregir
+interpretación» y «Frases aprendidas». Cada acción declara id, nombre en castellano, categoría, parámetros
+(obligatorios u opcionales, con su validación), lo que necesita en el teléfono y lo que sigue confirmándose al
+ejecutarla. Arma el mismo `PhoneCommand` que el pedido hablado, valida los valores antes de armarlo y comprueba que
+el comando sobreviva a `PhoneCommandCodec`, así que lo que se guarda es lo que después se ejecuta, sin IA.
+
+- **Selector** (`ActionPicker.kt`): búsqueda sin tildes, categorías plegables, formularios según el tipo de dato
+  (número, hora, opciones, app, rutina, escena, acceso directo, dispositivo, enlace), vista previa «Va a hacer: …» y
+  avisos de lo que falta (permiso, acceso a notificaciones, una rutina o escena). Elegir o guardar nunca ejecuta.
+- **OmniRemote:** la categoría «Otros dispositivos» lista los dispositivos registrados
+  (`OmniremoteDeviceDirectory`, que lee el catálogo de `OmniremoteLocalProvider` con su caché, fuera del hilo
+  principal) y, para cada uno, solo los controles que anunció. En una Mac no se ofrece «Encender o apagar»: se ofrece
+  «Dormir la pantalla», que no apaga la Mac. Reproductores de la Mac: Spotify (app o Chrome), YouTube y YouTube
+  Music; Apple Music no. Se guarda el id del dispositivo (`omniremote:N`), nunca el nombre: si se renombra, la frase
+  muestra el nombre nuevo; si se borra o deja de anunciar el control, «Lo aprendido» lo avisa y la frase no se
+  redirige a otro dispositivo.
+- **Qué no se puede enseñar** (`TeachableActions.excluded`, con el motivo de cada una): llamadas, mensajes,
+  archivos, cambios y consultas de fecha fija en la agenda, capturas directas, contactos, diagnósticos y todo lo de
+  Instinct que no es OmniRemote. `LearnedPhraseStore.allowsManual` delega en `TeachableActions.teachable`, que además
+  acepta las variantes que ya se aceptaban de un pedido escrito («despertame los martes a las 7»).
+- **Cobertura:** `TeachableActionsTest` recorre cada clase de `PhoneCommand`, cada `PlatformAction`, cada capacidad
+  de Instinct y cada intent de `LocalIntentRegistry`; una capacidad nueva que no esté en el catálogo ni en las
+  exclusiones hace fallar la prueba. Agregar una acción es agregar una entrada en `TeachableActions`.
 
 ## Coordinador
 
@@ -144,6 +170,13 @@ respondió un pedido que habría ido a un proveedor), `LEARNING_REVOKED`, `LEARN
 - `MissedRequestsTest`: destino y acción equivocados, «semántico» vs técnico, reenviar no borra la corrección
   pendiente, formato viejo.
 - `RouteContinuityTest`: las frases de voz nuevas y «la próxima vez…» solo con contexto.
+- `TeachableActionsTest`: cobertura del catálogo, ids únicos, cada acción arma, se valida, pasa por el códec y se
+  reconoce al editar; parámetros inválidos; esquemas de OmniRemote; controles por tipo de dispositivo (Android TV,
+  Samsung Tizen, Mac); sin Apple Music; dispositivo borrado, renombrado o sin el control; frases viejas.
+- `OmniremoteDeviceDirectoryTest`: lista por id, alias, OmniRemote sin respuesta.
+- `TeachableLearningTest`: cada acción se enseña y se recupera después de reiniciar; exportar e importar con el id del
+  dispositivo; formato viejo; editar y borrar; sin generalización; corrección de ChatGPT o del agente a una acción de
+  OmniRemote aplicada sin llamar a ningún proveedor.
 
 ## Pendiente de validación en un teléfono
 
@@ -151,6 +184,8 @@ respondió un pedido que habría ido a un proveedor), `LEARNING_REVOKED`, `LEARN
 - Abrir el editor desde la pill sobre otra app (la pill se cierra y se abre Ajustes › Frases aprendidas).
 - Pulsación larga en Actividad reciente y la opción en la Bitácora.
 - Las frases de voz nuevas con el transcriptor real (signos de pregunta, «resolvelo vos»).
+- El selector de acciones con OmniRemote real: lista de dispositivos, controles de un Android TV, un Samsung Tizen y
+  una iMac, y la frase aprendida ejecutada con el dispositivo encendido y apagado.
 
 ## Capturas
 

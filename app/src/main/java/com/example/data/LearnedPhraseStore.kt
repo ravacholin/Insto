@@ -825,40 +825,11 @@ class LearnedPhraseStore internal constructor(
     }
 
     /**
-     * Actions a user may bind to a phrase explicitly. They come from a request the local parser understood
-     * and keep their usual confirmations. Calls, messages, files and calendar changes always need the full request.
+     * Actions a user may bind to a phrase explicitly: [com.example.phone.TeachableActions] decides (its picker's actions
+     * and the variants a written request may produce). They keep their usual confirmations. Calls, messages, files and
+     * calendar changes always need the full request.
      */
-    internal fun allowsManual(command: PhoneCommand): Boolean = allows(command) || when (command) {
-      is PhoneCommand.Timer, is PhoneCommand.ClockList, is PhoneCommand.Navigate, is PhoneCommand.MapSearch,
-      is PhoneCommand.YouTubeSearch, is PhoneCommand.SpotifySearch, is PhoneCommand.MusicSearch,
-      is PhoneCommand.Settings, PhoneCommand.EndMode, is PhoneCommand.Route -> true
-      // 1.85.0: «¿cuánto falta?», pausar, seguir o cancelar the running timer; never one by id, label or amount.
-      is PhoneCommand.TimerControl -> command.operation != com.example.phone.TimerOp.ADD && command.label.isBlank() &&
-        command.id.isBlank() && command.seconds == 0
-      // 1.45.0: a scene without a fixed end (a duration is relative, like a timer).
-      is PhoneCommand.Scene -> command.name.isNotBlank()
-      // 1.46.0: only the contact, place and mode; the message is always reviewed and sent from its card.
-      is PhoneCommand.Arrival -> command.contact.isNotBlank() && command.message == null && command.number == null &&
-        command.then.isEmpty() && !command.withoutTime && !command.choose
-      is PhoneCommand.Alarm -> command.date == null
-      is PhoneCommand.TemporaryMode -> command.deadlineMillis == null
-      is PhoneCommand.Platform -> when (command.action) {
-        PlatformAction.EXECUTE_APP_SHORTCUT -> command.argument?.matches(com.example.phone.ShortcutResolver.token) == true &&
-          command.content == null && command.percent == null
-        PlatformAction.ROUTINE_RUN -> !command.argument.isNullOrBlank()
-        PlatformAction.DND_ON, PlatformAction.DND_OFF, PlatformAction.BATTERY, PlatformAction.ROUTINE_LIST,
-        PlatformAction.ALARM_SNOOZE, PlatformAction.TIMER_DISMISS, PlatformAction.CALENDAR_AGENDA,
-        PlatformAction.DIALER_OPEN, PlatformAction.FILES_BROWSE, PlatformAction.RECORDER_OPEN,
-        PlatformAction.DISPLAY_SETTINGS, PlatformAction.ACCESSIBILITY_SETTINGS, PlatformAction.NOTIFICATION_LIST,
-        PlatformAction.BRIGHTNESS, PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN ->
-          command.argument == null && command.content == null
-        // Today's or tomorrow's forecast for the place in use; a phrase never carries a place.
-        PlatformAction.WEATHER_FORECAST -> command.argument in setOf(com.example.phone.WeatherIntentParser.TODAY,
-          com.example.phone.WeatherIntentParser.TOMORROW) && command.content == null && command.percent == null
-        else -> false
-      }
-      else -> false
-    }
+    internal fun allowsManual(command: PhoneCommand): Boolean = com.example.phone.TeachableActions.teachable(command)
 
     internal fun allows(command: PhoneCommand): Boolean = when (command) {
       is PhoneCommand.Torch, is PhoneCommand.Volume, is PhoneCommand.Camera,
