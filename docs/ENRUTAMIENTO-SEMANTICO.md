@@ -320,8 +320,12 @@ técnica del envío de WhatsApp. Nunca hay coordenadas fijas ni un toque despué
   escritura de Insto. Si ChatGPT deja de estar en primer plano por 1,5 s después de verse el compositor, también.
 - Cerrar la pill no termina el handoff. La desconexión, la interrupción o la destrucción del servicio sí, y cancelan la
   tarea pendiente.
-- Solo se mira la ventana de aplicación enfocada cuando es de `com.openai.chatgpt` y el teléfono está desbloqueado
-  (`ScreenCapture.unlocked`). Nunca se actúa sobre otra app ni sobre la pantalla bloqueada.
+- Solo se mira la ventana de ChatGPT cuando es la app en pantalla: la ventana de aplicación de más arriba que no sea
+  de Insto (su panel puede estar cerrándose encima), y solo si es de `com.openai.chatgpt`, con el teléfono
+  desbloqueado (`ScreenCapture.unlocked`). No se exige que Android la marque enfocada o activa: en un Motorola con
+  Android 16, mientras ChatGPT tardaba unos segundos en abrir, Insto la vio una vez y después no volvió a reconocerla
+  con esa condición. Si otra app está encima, no se hace nada. Nunca se actúa sobre otra app ni sobre la pantalla
+  bloqueada.
 
 **Último recurso.** Sin el servicio de Accesibilidad conectado, o si Insto no reconoce la pantalla antes del plazo, la
 consulta queda en ChatGPT (por `EXTRA_TEXT` o por la escritura de Insto) para enviarla a mano. No hay aviso ni estado
@@ -336,7 +340,8 @@ la apertura hasta el envío; dividido por clics más gestos da el promedio), `ch
 
 **Diagnóstico para compartir.** Cada intento deja un informe (`ChatGptTraceStore`, solo el último): resultado,
 versión de ChatGPT, Android y modelo del teléfono, tiempos desde la apertura (ventana, caja, consulta en la caja,
-fin), escrituras, si Enviar se encontró por posición, y la estructura de la última pantalla vista
+fin), escrituras, si Enviar se encontró por posición, cuántas miradas encontraron la ventana de ChatGPT y, si
+alguna no, qué ventanas listaba Android (tipo, paquete, foco, capa), y la estructura de la última pantalla vista
 (`ChatGptComposer.describe`: campos y controles con clic, sus ids, banderas y posiciones). Nunca la consulta ni la
 conversación: un campo muestra solo su largo y si es la consulta, y una etiqueta solo si es corta y no es parte de la
 consulta. En Ajustes → Agente → Enrutamiento automático aparece «Último intento en ChatGPT» y **Compartir

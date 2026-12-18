@@ -76,6 +76,10 @@ internal class ChatGptHandoffDriver(
     var windowAt: Long? = null
     /** The last look of ChatGPT's window, detached, for the trace at the end. */
     var lastNodes: List<UiNode> = emptyList()
+    /** How many looks found ChatGPT's window, and why the last one that did not. */
+    var looksWithWindow = 0
+    var looksWithout = 0
+    var lastMiss: String? = null
 
     override fun run() {
       if (attempt !== this) return
@@ -156,7 +160,8 @@ internal class ChatGptHandoffDriver(
     runCatching {
       trace(ChatGptTrace(event, pending.requiresImage, pending.autoSend, since(current.windowAt), since(current.seenAt),
         since(current.matchedAt), scheduler.now() - pending.armedAt, current.writes, current.positional != null,
-        ChatGptComposer.describe(current.lastNodes, pending.text)))
+        ChatGptComposer.describe(current.lastNodes, pending.text), current.looksWithWindow, current.looksWithout,
+        current.lastMiss))
     }
   }
 
@@ -167,11 +172,14 @@ internal class ChatGptHandoffDriver(
     if (now >= pending.deadline) { end(current, current.waiting); return null }
     val window = screen.open(textLimit(pending)) ?: run {
       // ChatGPT was there and is gone: the person went elsewhere. While it starts, only the deadline ends the wait.
+      current.looksWithout++
+      screen.lastMiss?.let { current.lastMiss = it }
       if (current.seenAt != null && now - current.lastSeenAt >= LEFT_MS) { end(current, Event.TAKEN_OVER); return null }
       if (current.seenAt == null) current.waiting = Event.NO_WINDOW
       return POLL_STARTING_MS
     }
     if (current.windowAt == null) current.windowAt = now
+    current.looksWithWindow++
     window.use {
       current.lastNodes = window.nodes
       val inspection = ChatGptComposer.inspect(window.nodes, pending.text)
@@ -301,6 +309,10 @@ internal data class ChatGptTrace(
   val writes: Int,
   val sendByPosition: Boolean,
   val screen: List<String>,
+  val looksWithWindow: Int = 0,
+  val looksWithout: Int = 0,
+  /** [ChatGptScreen.lastMiss] of the last look without ChatGPT's window. */
+  val lastMiss: String? = null,
 )
 
 /** The driver's [ChatGptHandoffDriver.Event]s as local counters ([LocalCounters]): counts and a latency sum, no text. */
