@@ -9,7 +9,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import com.example.ui.theme.Button
@@ -22,14 +21,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.LearnedPhraseStore
-import com.example.data.PhraseActions
 import com.example.data.PhraseTeaching
 import com.example.phone.PhoneCommand
-import com.example.phone.PhoneCommandCodec
 import com.example.ui.components.SettingsDescription
 import com.example.ui.components.SettingsSection
 import com.example.ui.components.SettingsSwitch
@@ -139,13 +135,14 @@ fun LearnedPhrasesContent(
       }
     }
     if (settings != null && entries.isEmpty()) SettingsDescription("Todavía no hay frases. Agregá una o usá Insto y va a aprender las que confirmes.")
+    val devices = rememberOmniremoteDevices(entries.any { com.example.phone.TeachableActions.deviceOf(it.command) != null })
     if (entries.size > 6) {
       CarbonTextField(query, { query = it }, label = { Text("Buscar") }, singleLine = true, modifier = Modifier.fillMaxWidth())
     }
     val needle = com.example.phone.PhoneCommandParser.normalize(query)
     val visible = entries.filter { entry ->
       needle.isEmpty() || needle in entry.phrase ||
-        needle in com.example.phone.PhoneCommandParser.normalize(PhoneCommandCodec.summary(entry.command))
+        needle in com.example.phone.PhoneCommandParser.normalize(describe(entry.command, devices))
     }
     if (entries.isNotEmpty() && visible.isEmpty()) SettingsDescription("Ninguna frase coincide con la búsqueda.")
     for (entry in visible) {
@@ -153,6 +150,7 @@ fun LearnedPhrasesContent(
       PhraseRow(
         entry,
         template = remember(entry) { store.template(entry) },
+        devices = devices,
         onEdit = { editing = PhraseEditor(entry.phrase, entry) },
         onDelete = {
           scope.launch {
@@ -307,7 +305,8 @@ private fun HowItWorks(title: String, body: String) {
 }
 
 @Composable
-private fun PhraseRow(entry: LearnedPhraseStore.Entry, template: String?, onEdit: () -> Unit, onDelete: () -> Unit) {
+private fun PhraseRow(entry: LearnedPhraseStore.Entry, template: String?, devices: com.example.phone.OmniremoteDeviceDirectory.State?,
+  onEdit: () -> Unit, onDelete: () -> Unit) {
   Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Editar", onClick = onEdit).padding(vertical = 4.dp),
     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -317,7 +316,10 @@ private fun PhraseRow(entry: LearnedPhraseStore.Entry, template: String?, onEdit
         Text("Ejemplo: «$written» · también funciona con otros valores", style = MaterialTheme.typography.bodySmall,
           color = MaterialTheme.colorScheme.onSurfaceVariant)
       } else Text("«$written»", style = MaterialTheme.typography.bodyLarge)
-      Text(PhoneCommandCodec.summary(entry.command), style = MaterialTheme.typography.bodyMedium)
+      Text(describe(entry.command, devices), style = MaterialTheme.typography.bodyMedium)
+      deviceProblem(entry.command, devices)?.let {
+        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+      }
       val origin = if (entry.source == LearnedPhraseStore.Source.MANUAL) "La agregaste vos" else "Aprendida sola"
       val uses = when (entry.uses) { 0L -> "sin usar"; 1L -> "1 uso"; else -> "${entry.uses} usos" }
       val date = if (entry.date > 0) " · " + DateFormat.getDateInstance(DateFormat.SHORT).format(Date(entry.date)) else ""
@@ -329,8 +331,8 @@ private fun PhraseRow(entry: LearnedPhraseStore.Entry, template: String?, onEdit
 }
 
 /**
- * Phrase and action are edited by tapping: the action comes from [PhraseActions], with installed apps and
- * configured routines to choose from. Writing a request stays available as an advanced option. The preview runs
+ * Phrase and action are edited by tapping: the action comes from [com.example.phone.TeachableActions] through
+ * [ActionPickerDialog], with installed apps, routines, scenes, shortcuts and Omniremote devices to choose from. Writing a request stays available as an advanced option. The preview runs
  * the same checks as the voice order, so what you see is what Insto will do.
  */
 @Composable
@@ -378,9 +380,11 @@ private fun PhraseEditorDialog(
         CarbonTextField(phrase, { phrase = it }, label = { Text("Cuando diga") }, placeholder = { Text("luz") },
           singleLine = true, modifier = Modifier.fillMaxWidth())
         Text("Insto hace", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        val devices = rememberOmniremoteDevices(command?.let(com.example.phone.TeachableActions::deviceOf) != null)
         OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth()) {
-          Text(command?.let(PhoneCommandCodec::summary) ?: "Elegir acción")
+          Text(command?.let { describe(it, devices) } ?: "Elegir acción")
         }
+        command?.let { deviceProblem(it, devices) }?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium) }
         if (command != null) TextButton(onClick = { picking = true }) { Text("Cambiar acción") }
         if (onRewrite != null) {
           OutlinedButton(onClick = { onRewrite(phrase) }, modifier = Modifier.fillMaxWidth()) { Text("Reemplazar por un texto") }
@@ -415,172 +419,16 @@ private fun PhraseEditorDialog(
   )
 }
 
-/** Step one lists the actions by group. Step two asks for the value an action needs. */
-@Composable
-internal fun ActionPickerDialog(current: PhoneCommand?, onDismiss: () -> Unit, onPick: (PhoneCommand, String?) -> Unit) {
-  val context = androidx.compose.ui.platform.LocalContext.current
-  val engine = remember(context) { com.example.phone.AndroidShortcutEngine.of(context) }
-  val shortcuts by engine.state.collectAsStateWithLifecycle()
-  val parser = remember(engine) { engine.parser() }
-  var selected by remember { mutableStateOf(current?.let(PhraseActions::optionFor)?.takeIf { it.input != PhraseActions.Input.NONE }) }
-  var writing by remember { mutableStateOf(false) }
-  var value by remember {
-    mutableStateOf(when (current) {
-      is PhoneCommand.Volume -> current.percent.takeIf { current.operation == com.example.phone.VolumeOp.SET }?.toString().orEmpty()
-      is PhoneCommand.Timer -> (current.seconds / 60).toString()
-      is PhoneCommand.SpotifySearch -> current.query
-      is PhoneCommand.YouTubeSearch -> current.query
-      is PhoneCommand.Navigate -> current.destination
-      is PhoneCommand.Platform -> current.argument.orEmpty()
-      else -> ""
-    })
-  }
-  val option = selected
-  val title = when {
-    writing -> "Escribir un pedido"
-    option != null -> option.label
-    else -> "Elegir acción"
-  }
-  val written = remember(value, writing, shortcuts) {
-    if (!writing || value.isBlank()) null else when (val result = PhraseTeaching.resolveTarget(value, parser)) {
-      is PhraseTeaching.Target.Valid -> result.copy(summary = engine.summary(result.command))
-      else -> result
-    }
-  }
-  val ready: Pair<PhoneCommand, String?>? = when {
-    writing -> (written as? PhraseTeaching.Target.Valid)?.let { it.command to value.trim() }
-    option != null && option.input != PhraseActions.Input.APP && option.input != PhraseActions.Input.ROUTINE ->
-      option.build(value)?.let { it to null }
-    else -> null
-  }
-
-  CarbonDialog(
-    onDismissRequest = onDismiss,
-    title = { Text(title) },
-    text = {
-      Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        when {
-          writing -> WrittenRequest(value, { value = it }, written)
-          option == null -> {
-            for ((group, options) in PhraseActions.groups) {
-              Text(group, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(top = 8.dp))
-              for (item in options) {
-                val chosen = current != null && item.input == PhraseActions.Input.NONE && item.build() == current
-                Text(
-                  (if (chosen) "✓ " else "") + item.label,
-                  style = MaterialTheme.typography.bodyLarge,
-                  modifier = Modifier.fillMaxWidth().clickable {
-                    if (item.input == PhraseActions.Input.NONE) item.build()?.let { onPick(it, null) }
-                    else { value = ""; selected = item }
-                  }.padding(vertical = 10.dp),
-                )
-              }
-            }
-            HorizontalDivider()
-            Text("Escribir un pedido (avanzado)", style = MaterialTheme.typography.bodyLarge,
-              modifier = Modifier.fillMaxWidth().clickable { value = ""; writing = true }.padding(vertical = 10.dp))
-          }
-          option.input == PhraseActions.Input.APP -> AppChooser { label, pkg -> onPick(PhraseActions.openApp(label, pkg), null) }
-          option.input == PhraseActions.Input.ROUTINE -> RoutineChooser(value, { value = it }) { name ->
-            option.build(name)?.let { onPick(it, null) }
-          }
-          else -> {
-            val numeric = option.input == PhraseActions.Input.PERCENT || option.input == PhraseActions.Input.MINUTES ||
-              option.input == PhraseActions.Input.SECONDS
-            CarbonTextField(
-              value, { value = it },
-              label = { Text(when (option.input) {
-                PhraseActions.Input.PERCENT -> "Porcentaje (0 a 100)"
-                PhraseActions.Input.MINUTES -> "Minutos"
-                PhraseActions.Input.PLACE -> "Lugar o dirección"
-                PhraseActions.Input.SECONDS -> "Segundos"
-                PhraseActions.Input.SCENE -> "Nombre de la escena (como en Ajustes › Escenas)"
-                PhraseActions.Input.CONTACT -> "Contacto (como lo decís, por ejemplo Laura)"
-                else -> "Qué buscar"
-              }) },
-              singleLine = true,
-              keyboardOptions = if (numeric) KeyboardOptions(keyboardType = KeyboardType.Number) else KeyboardOptions.Default,
-              modifier = Modifier.fillMaxWidth(),
-            )
-            ready?.let { SettingsDescription("Va a hacer: ${PhoneCommandCodec.summary(it.first)}") }
-          }
-        }
-      }
-    },
-    confirmButton = {
-      val needsConfirm = writing || option != null && option.input !in setOf(PhraseActions.Input.APP, PhraseActions.Input.ROUTINE)
-      if (needsConfirm) TextButton(enabled = ready != null, onClick = { ready?.let { onPick(it.first, it.second) } }) { Text("Listo") }
-    },
-    dismissButton = {
-      if (writing || option != null) TextButton(onClick = { writing = false; selected = null }) { Text("Volver") }
-      else TextButton(onClick = onDismiss) { Text("Cancelar") }
-    },
-  )
+/** What [command] does, with the current name of its Omniremote device when [devices] was read. */
+internal fun describe(command: PhoneCommand, devices: com.example.phone.OmniremoteDeviceDirectory.State?): String {
+  val names = (devices as? com.example.phone.OmniremoteDeviceDirectory.State.Ready)?.devices?.associate { it.id to it.name }.orEmpty()
+  return com.example.phone.TeachableActions.describe(command) { names[it] }
 }
 
-@Composable
-private fun WrittenRequest(value: String, onValue: (String) -> Unit, resolved: PhraseTeaching.Target?) {
-  CarbonTextField(value, onValue, label = { Text("Pedido") }, placeholder = { Text("prendé la linterna") },
-    singleLine = true, modifier = Modifier.fillMaxWidth())
-  when (resolved) {
-    null -> SettingsDescription("Escribilo como se lo pedirías a Insto.")
-    is PhraseTeaching.Target.Invalid -> Text(resolved.message, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
-    is PhraseTeaching.Target.Valid -> SettingsDescription("Va a hacer: ${resolved.summary}")
-  }
-}
-
-@Composable
-private fun AppChooser(onPick: (String, String) -> Unit) {
-  val context = LocalContext.current
-  var apps by remember { mutableStateOf<List<com.example.phone.AppOption>?>(null) }
-  var query by remember { mutableStateOf("") }
-  LaunchedEffect(Unit) {
-    apps = withContext(Dispatchers.IO) {
-      runCatching { com.example.phone.launcherApps(context).filter { it.packageName != context.packageName }.sortedBy { it.label.lowercase() } }
-        .getOrDefault(emptyList())
-    }
-  }
-  CarbonTextField(query, { query = it }, label = { Text("Buscar app") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-  val list = apps
-  when {
-    list == null -> SettingsDescription("Cargando apps…")
-    list.isEmpty() -> SettingsDescription("No encontré apps para abrir.")
-    else -> {
-      val needle = com.example.phone.PhoneCommandParser.normalize(query)
-      val visible = list.filter { needle.isEmpty() || needle in com.example.phone.PhoneCommandParser.normalize(it.label) }
-      if (visible.isEmpty()) SettingsDescription("Ninguna app coincide.")
-      for (app in visible.take(80)) {
-        Text(app.label, style = MaterialTheme.typography.bodyLarge,
-          modifier = Modifier.fillMaxWidth().clickable { onPick(app.label, app.packageName) }.padding(vertical = 10.dp))
-      }
-    }
-  }
-}
-
-@Composable
-private fun RoutineChooser(value: String, onValue: (String) -> Unit, onPick: (String) -> Unit) {
-  val context = LocalContext.current
-  var routines by remember { mutableStateOf<List<String>?>(null) }
-  LaunchedEffect(Unit) {
-    routines = withContext(Dispatchers.IO) {
-      runCatching {
-        com.example.phone.ConfiguredRoutineStore(java.io.File(context.noBackupFilesDir, "configured-routines.json")).read().map { it.name }
-      }.getOrDefault(emptyList())
-    }
-  }
-  val list = routines
-  when {
-    list == null -> SettingsDescription("Cargando rutinas…")
-    list.isEmpty() -> {
-      SettingsDescription("Todavía no hay rutinas configuradas. Podés importarlas pidiéndole a Insto «importá rutinas», o escribir el nombre de una que vas a importar.")
-      CarbonTextField(value, onValue, label = { Text("Nombre de la rutina") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-      TextButton(enabled = value.isNotBlank(), onClick = { onPick(value) }) { Text("Usar este nombre") }
-    }
-    else -> for (name in list) {
-      Text((if (com.example.phone.PhoneCommandParser.normalize(name) == com.example.phone.PhoneCommandParser.normalize(value)) "✓ " else "") + name,
-        style = MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.fillMaxWidth().clickable { onPick(name) }.padding(vertical = 10.dp))
-    }
-  }
+/** Why a saved Omniremote action cannot run now (device removed or control gone); null otherwise or while unknown. */
+internal fun deviceProblem(command: PhoneCommand, devices: com.example.phone.OmniremoteDeviceDirectory.State?): String? = when (devices) {
+  null -> null
+  is com.example.phone.OmniremoteDeviceDirectory.State.Unavailable ->
+    if (com.example.phone.TeachableActions.deviceOf(command) != null) "OmniRemote no está disponible: ${devices.reason}" else null
+  is com.example.phone.OmniremoteDeviceDirectory.State.Ready -> com.example.phone.TeachableActions.deviceProblem(command, devices.devices)
 }

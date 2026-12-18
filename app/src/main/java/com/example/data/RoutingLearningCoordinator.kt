@@ -97,6 +97,8 @@ class RoutingLearningCoordinator(
     val correction: Boolean = false,
     val manual: Boolean = false,
     val date: Long = 0,
+    /** The saved action of an [Kind.INTERNAL] phrase or correction, to describe it with its device's current name. */
+    val command: PhoneCommand? = null,
   )
 
   enum class Kind(val label: String) {
@@ -180,7 +182,7 @@ class RoutingLearningCoordinator(
       val template = runCatching { phrases.template(entry) }.getOrNull()
       out += Rule(if (template != null) Kind.STRUCTURE else Kind.INTERNAL, template ?: (entry.display ?: entry.phrase),
         LearningTarget.INSTO, PhoneCommandCodec.summary(entry.command), entry.phrase, entry.correction,
-        entry.source == LearnedPhraseStore.Source.MANUAL, entry.date)
+        entry.source == LearnedPhraseStore.Source.MANUAL, entry.date, entry.command)
     }
     runCatching { phrases.backupData().patterns }.getOrDefault(emptyList()).filter { it.active }.forEach { pattern ->
       out += Rule(Kind.STRUCTURE, pattern.template, LearningTarget.INSTO, pattern.action.label, "pattern:${pattern.template}",

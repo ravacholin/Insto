@@ -35,6 +35,7 @@ internal object PhoneReadiness {
       Requirement.AI_KEY -> com.example.phone.GeminiSettings(context).hasUsableKey() ||
         com.example.speech.GroqKeyStore(context).readValue() != null
       Requirement.NETWORK -> context.internetValidated()
+      Requirement.OMNIREMOTE -> installed(context, com.example.phone.OmniremoteBinding.PACKAGE)
     }
   }.getOrDefault(true)
 
@@ -62,6 +63,12 @@ internal object PhoneReadiness {
   fun notificationAccess(context: Context) =
     NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
 
+  private fun installed(context: Context, packageName: String) = try {
+    context.packageManager.getPackageInfo(packageName, 0).packageName == packageName
+  } catch (_: PackageManager.NameNotFoundException) {
+    false
+  }
+
   private fun granted(context: Context, permission: String) =
     ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
 
@@ -81,7 +88,7 @@ internal object PhoneReadiness {
     Requirement.ACCESSIBILITY -> PanelFix.Accessibility
     Requirement.NOTIFICATION_ACCESS -> PanelFix.NotificationAccess
     Requirement.AI_KEY -> PanelFix.ProviderKey(PanelFix.Provider.GROQ)
-    Requirement.NETWORK -> null
+    Requirement.NETWORK, Requirement.OMNIREMOTE -> null
   }
 
   /**

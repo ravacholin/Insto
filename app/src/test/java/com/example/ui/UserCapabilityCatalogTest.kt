@@ -55,6 +55,7 @@ class UserCapabilityCatalogTest {
     UserCapabilityCatalog.Path.SCENE -> SceneParser.parse(PhoneCommandParser.canonicalRequest(PhoneCommandParser.normalize(example)),
       listOf(SceneParser.Entry("clase", setOf("clase")))) is PhoneRoute.Local
     UserCapabilityCatalog.Path.ROUTINE -> com.example.phone.RoutineVoice.request(example) is com.example.phone.RoutineVoiceRequest.Save
+    UserCapabilityCatalog.Path.OMNIREMOTE -> com.example.phone.OmniremoteCommands.parse(example)?.let { it.refusal == null } == true
     UserCapabilityCatalog.Path.AI, UserCapabilityCatalog.Path.INSTINCT -> error("excluded")
   }
 
@@ -69,10 +70,20 @@ class UserCapabilityCatalogTest {
   @Test fun `every capability has two or three examples, every category a key of its own`() {
     val keys = UserCapabilityCatalog.categories.map { it.key }
     assertEquals(keys.distinct(), keys)
-    assertEquals(15, keys.size)
+    assertEquals(16, keys.size)
     UserCapabilityCatalog.categories.flatMap { it.capabilities }.forEach { cap ->
       assertTrue(cap.title, cap.examples.size in 1..3)
     }
+  }
+
+  /** Every control a device can announce in OmniRemote has an example in «Otros dispositivos», read as that control. */
+  @Test fun `every omniremote control has a real example`() {
+    val devices = UserCapabilityCatalog.category("devices")!!
+    assertTrue(devices.capabilities.all { it.path == UserCapabilityCatalog.Path.OMNIREMOTE &&
+      it.requirement == UserCapabilityCatalog.Requirement.OMNIREMOTE })
+    val read = devices.capabilities.flatMap { it.examples }.mapNotNull { com.example.phone.OmniremoteCommands.parse(it)?.control }.toSet()
+    assertEquals(com.example.phone.OmniremoteAdapter.Control.entries.toSet(), read)
+    assertEquals(devices, UserCapabilityCatalog.bestCategory("la tele"))
   }
 
   @Test fun `the spoken questions open the catalog or one category, and only the exact phrases`() {

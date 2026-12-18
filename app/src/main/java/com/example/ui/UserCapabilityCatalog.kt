@@ -23,6 +23,8 @@ object UserCapabilityCatalog {
     NOTIFICATION_ACCESS("acceso a notificaciones"),
     AI_KEY("clave de Groq o Gemini"),
     NETWORK("conexión a Internet"),
+    /** Another app: OmniRemote installed, with its devices registered there. Checked without asking it anything. */
+    OMNIREMOTE("OmniRemote instalado, con tus dispositivos registrados"),
   }
 
   /** The local path that reads a capability's examples. */
@@ -55,6 +57,8 @@ object UserCapabilityCatalog {
     REPLY,
     /** 1.79.0: where a finished dictation goes, read by [com.example.speech.DictationVoice]. */
     DICTATION,
+    /** An order for a device registered in OmniRemote, read by [com.example.phone.OmniremoteCommands.parse]. */
+    OMNIREMOTE,
     /** Goes to the model: excluded from the parser test. */
     AI,
     /** Goes to Instinct: excluded from the parser test. */
@@ -96,6 +100,8 @@ object UserCapabilityCatalog {
       // 1.51.0: the timers are Insto's own, so each one can be paused, extended or cancelled by its name.
       Capability("Manejar un temporizador", listOf("Pausá el timer de la pasta", "Sumale dos minutos al timer", "Cancelá el timer de los huevos"),
         accepts = { it is PhoneCommand.TimerControl }),
+      Capability("Ver y posponer alarmas", listOf("Mostrame las alarmas", "Posponé la alarma"),
+        accepts = { it is PhoneCommand.ClockList || it is PhoneCommand.Platform && it.action == PlatformAction.ALARM_SNOOZE }),
       Capability("Cronómetro", listOf("Iniciá el cronómetro", "¿Cuánto lleva el cronómetro?"), accepts = { it is PhoneCommand.Stopwatch }),
       Capability("Lo que dejé corriendo", listOf("¿Qué tengo puesto?", "¿Qué está corriendo?"), path = Path.NOW),
       // 1.52.0; 1.60.0: the same things, as ongoing notifications with their buttons.
@@ -125,10 +131,12 @@ object UserCapabilityCatalog {
       Capability("Qué suena y lo de antes", listOf("¿Qué está sonando?", "Poné lo que estaba escuchando"), Requirement.NOTIFICATION_ACCESS,
         accepts = { it is PhoneCommand.Media && it.operation in setOf(MediaOp.STATUS, MediaOp.RESUME_LAST) }),
       Capability("Volumen", listOf("Poné el volumen al cincuenta por ciento", "Subí el volumen"), accepts = { it is PhoneCommand.Volume }),
+      Capability("Seguir o parar lo que sonaba", listOf("Pará la música", "Poné lo que estaba escuchando"), Requirement.NOTIFICATION_ACCESS,
+        accepts = { it is PhoneCommand.Media && it.operation in setOf(MediaOp.STOP, MediaOp.PLAY, MediaOp.RESUME_LAST) }),
       Capability("Música para el momento", listOf("Poné algo tranquilo para concentrarme"), Requirement.AI_KEY, Path.AI),
     )),
     Category("agenda", "Agenda", "agenda calendario eventos reunion reuniones turno dia feriado feriados finde largo", listOf(
-      Capability("Consultar la agenda", listOf("¿Qué tengo mañana?", "¿Qué tengo hoy?"), Requirement.CALENDAR,
+      Capability("Consultar la agenda", listOf("¿Qué tengo mañana?", "¿Qué tengo hoy?", "¿Cuáles son mis próximos eventos?"), Requirement.CALENDAR,
         accepts = platform(PlatformAction.CALENDAR_QUERY, PlatformAction.CALENDAR_AGENDA)),
       Capability("Agendar", listOf("Agendá reunión mañana a las 17:00 durante una hora"), Requirement.CALENDAR,
         accepts = { it is PhoneCommand.CalendarEvent }),
@@ -140,8 +148,8 @@ object UserCapabilityCatalog {
         Requirement.NETWORK, Path.HOLIDAYS),
     )),
     Category("weather", "Clima", "clima tiempo lluvia llueve temperatura pronostico smn", listOf(
-      Capability("Temperatura y lluvia", listOf("¿Qué temperatura hace?", "¿Llueve mañana?"), Requirement.NETWORK,
-        accepts = platform(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_FORECAST)),
+      Capability("Temperatura y lluvia", listOf("¿Qué temperatura hace?", "¿Llueve mañana?", "¿Cuál es la sensación térmica?"),
+        Requirement.NETWORK, accepts = platform(PlatformAction.WEATHER_TEMPERATURE, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_FORECAST)),
       Capability("Pronóstico", listOf("Pronóstico del tiempo para mañana", "¿Cómo va a estar el clima mañana?",
         "¿Cómo va a estar mañana en Basavilbaso?"), Requirement.NETWORK,
         accepts = platform(PlatformAction.WEATHER_FORECAST, PlatformAction.WEATHER_RAIN, PlatformAction.WEATHER_TEMPERATURE)),
@@ -186,7 +194,10 @@ object UserCapabilityCatalog {
       Capability("Modos hasta que pase algo", listOf("No molestar hasta que llegue a casa", "Silenciá el teléfono hasta que salga del trabajo",
         "No molestar hasta que me saque los auriculares"), accepts = { it is PhoneCommand.TemporaryMode && it.until != null }),
       Capability("No molestar", listOf("Activá No molestar", "Desactivá No molestar"), accepts = platform(PlatformAction.DND_ON, PlatformAction.DND_OFF)),
+      Capability("Silencio y vibración", listOf("Poné el teléfono en silencio", "Poné el teléfono en vibrar"),
+        accepts = platform(PlatformAction.SILENT_ON, PlatformAction.SILENT_OFF, PlatformAction.VIBRATE_ON)),
       Capability("Linterna", listOf("Prendé la linterna", "Apagá la linterna"), accepts = { it is PhoneCommand.Torch }),
+      Capability("Brillo de la pantalla", listOf("Poné el brillo al 40 por ciento"), accepts = platform(PlatformAction.BRIGHTNESS)),
     )),
     Category("navigation", "Navegación", "navegacion llevame mapa mapas ir como llego cerca cuanto tardo colectivo caminando bici auto", listOf(
       Capability("Cuánto tardo", listOf("¿Cuánto tardo a casa?", "¿Cuánto tardo en colectivo a Plaza de Mayo?"), Requirement.LOCATION,
@@ -197,7 +208,13 @@ object UserCapabilityCatalog {
     Category("apps", "Apps y accesos directos", "apps app aplicaciones abrir accesos directos atajos ajustes camara", listOf(
       Capability("Abrir apps", listOf("Abrí Spotify", "Abrí la cámara para grabar"),
         accepts = { it is PhoneCommand.OpenApp || it is PhoneCommand.Camera }),
-      Capability("Ajustes del teléfono", listOf("Activá el wifi"), accepts = { it is PhoneCommand.Settings }),
+      Capability("Ajustes del teléfono", listOf("Activá el wifi", "Abrí ajustes de pantalla", "Abrí accesibilidad"),
+        accepts = { it is PhoneCommand.Settings ||
+          it is PhoneCommand.Platform && it.action in setOf(PlatformAction.DISPLAY_SETTINGS, PlatformAction.ACCESSIBILITY_SETTINGS) }),
+      Capability("Batería, archivos y grabadora", listOf("¿Cuánta batería tengo?", "Abrí la grabadora", "Abrí mis archivos"),
+        accepts = platform(PlatformAction.BATTERY, PlatformAction.RECORDER_OPEN, PlatformAction.FILES_BROWSE)),
+      Capability("Leer tus notificaciones", listOf("Leé mis notificaciones"), Requirement.NOTIFICATION_ACCESS,
+        accepts = platform(PlatformAction.NOTIFICATION_LIST)),
       Capability("Ajustes de Insto", listOf("Abrí los ajustes del clima", "Configurá los lugares"), path = Path.SETTINGS),
       Capability("Frases con tus palabras", listOf("Cuando diga buenas noches, activá No molestar", "Mostrame las frases aprendidas"),
         path = Path.PHRASES),
@@ -213,6 +230,19 @@ object UserCapabilityCatalog {
       Capability("Después del clima", listOf("¿Y mañana?", "¿Y en Rosario?"), path = Path.FOLLOW_UP_WEATHER),
       Capability("Después de una lista", listOf("Agregá también café"), path = Path.NOTES_AFTER_LIST),
       Capability("Corregir lo último", listOf("Mejor a las 8", "No, mejor a las 7:30"), path = Path.CORRECTION),
+    )),
+    // OmniRemote's own catalogue decides which device offers what; a Mac's «apagar» only sleeps its display.
+    Category("devices", "Otros dispositivos (OmniRemote)",
+      "omniremote dispositivos dispositivo tele tv televisor television mac imac compu computadora samsung google android", listOf(
+      Capability("Prender o apagar la tele", listOf("Prendé la tele", "Apagá la tele del living"), Requirement.OMNIREMOTE, Path.OMNIREMOTE),
+      Capability("Volumen y silencio", listOf("Poné el volumen de la tele al 20 %", "Subile el volumen a la tele", "Silenciá la tele"),
+        Requirement.OMNIREMOTE, Path.OMNIREMOTE),
+      Capability("Música en la Mac: Spotify y YouTube", listOf("Pausá Spotify en la Mac", "Siguiente canción en la Mac",
+        "¿Qué está sonando en la Mac?"), Requirement.OMNIREMOTE, Path.OMNIREMOTE),
+      Capability("Abrir un enlace en la Mac", listOf("Abrí https://www.youtube.com en la Mac"), Requirement.OMNIREMOTE, Path.OMNIREMOTE),
+      Capability("Dormir la pantalla de la Mac", listOf("Apagá la pantalla de la Mac"), Requirement.OMNIREMOTE, Path.OMNIREMOTE),
+      Capability("Consultar un dispositivo", listOf("¿Está silenciada la tele?", "¿A qué volumen está la tele?", "¿Está conectada la Mac?"),
+        Requirement.OMNIREMOTE, Path.OMNIREMOTE),
     )),
     Category("instinct", "Agente", "instinct agente dot slack consulta preguntas chat", listOf(
       Capability("Preguntas y pedidos largos", listOf("Instinct, resumime las noticias de hoy", "Explicame cómo funciona la fotosíntesis"),
@@ -257,12 +287,16 @@ object UserCapabilityCatalog {
   fun bestCategory(subject: String): Category? {
     val words = SettingsIndex.normalized(subject).split(' ').filter { it.length >= 3 }
     if (words.isEmpty()) return null
+    // Exact words first: «la tele» names the TV, not «teléfono»; prefixes only break what exact words leave tied.
     val scored = categories.map { c ->
       val hay = SettingsIndex.normalized("${c.title} ${c.keywords}").split(' ')
-      c to words.count { w -> hay.any { it == w || it.length >= 4 && w.length >= 4 && (it.startsWith(w) || w.startsWith(it)) } }
-    }.filter { it.second > 0 }
-    val best = scored.maxOfOrNull { it.second } ?: return null
-    return scored.filter { it.second == best }.singleOrNull()?.first
+      Triple(c, words.count { w -> w in hay },
+        words.count { w -> hay.any { it == w || it.length >= 4 && w.length >= 4 && (it.startsWith(w) || w.startsWith(it)) } })
+    }.filter { it.third > 0 }
+    val exact = scored.maxOfOrNull { it.second } ?: return null
+    val tied = scored.filter { it.second == exact }
+    val best = tied.maxOf { it.third }
+    return tied.filter { it.third == best }.singleOrNull()?.first
   }
 
   /** What is read aloud: the categories' names, or the first three examples of the one asked about. */

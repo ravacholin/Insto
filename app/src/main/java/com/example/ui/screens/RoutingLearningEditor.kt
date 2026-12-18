@@ -23,7 +23,6 @@ import androidx.compose.ui.unit.dp
 import com.example.data.RoutingLearningCoordinator
 import com.example.phone.LearningTarget
 import com.example.phone.PhoneCommand
-import com.example.phone.PhoneCommandCodec
 import com.example.ui.components.CarbonSegmented
 import com.example.ui.components.CarbonTextField
 import com.example.ui.components.SettingsDescription
@@ -121,8 +120,12 @@ internal fun RoutingLearningEditor(
         CarbonSegmented(LearningTarget.entries, target, { target = it }, { it.label(agent) },
           tag = { "learning_target_${it.name.lowercase()}" })
         if (target == LearningTarget.INSTO) {
+          val devices = rememberOmniremoteDevices(command?.let(com.example.phone.TeachableActions::deviceOf) != null)
           OutlinedButton(onClick = { picking = true }, modifier = Modifier.fillMaxWidth().testTag("learning_action")) {
-            Text(command?.let(PhoneCommandCodec::summary) ?: "Elegir acción")
+            Text(command?.let { describe(it, devices) } ?: "Elegir acción")
+          }
+          command?.let { deviceProblem(it, devices) }?.let {
+            Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
           }
           TextButton(onClick = { onRewrite(text) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Reformular el pedido") }
         }
@@ -205,6 +208,7 @@ internal fun LearnedRulesSection(
       needle.isEmpty() || needle in com.example.phone.PhoneCommandParser.normalize(it.text + " " + it.detail + " " + it.kind.label)
     }
     if (shown.isEmpty()) SettingsDescription("Nada coincide con la búsqueda.")
+    val devices = rememberOmniremoteDevices(all.any { rule -> rule.command?.let(com.example.phone.TeachableActions::deviceOf) != null })
     Column(Modifier.testTag("learned_rules"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
       RoutingLearningCoordinator.Kind.entries.forEach { kind ->
         val group = shown.filter { it.kind == kind }
@@ -219,8 +223,12 @@ internal fun LearnedRulesSection(
             rule.manual -> "la enseñaste vos"
             else -> "aprendida al usar Insto"
           }
-          val what = if (rule.target == LearningTarget.INSTO) "Insto: ${rule.detail}" else "Va a ${rule.target.label(agent)}"
+          val what = if (rule.target == LearningTarget.INSTO) "Insto: ${rule.command?.let { describe(it, devices) } ?: rule.detail}"
+            else "Va a ${rule.target.label(agent)}"
           SettingsDescription("$what · $origin")
+          rule.command?.let { deviceProblem(it, devices) }?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+          }
           androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             // Generalized structures are switched off or deleted, never rewritten as text (as before).
             if (!rule.key.startsWith("frame:") && !rule.key.startsWith("pattern:")) TextButton(onClick = { onEdit(rule) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Editar") }
